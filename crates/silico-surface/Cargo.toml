@@ -1,6 +1,6 @@
 [package]
 name = "silico-surface"
-description = "The viewport's frames shared with the GPUI window on macOS: NV12 IOSurfaces as wgpu textures (docs/design/gpui-port.md)"
+description = "The viewport's view in the GPUI window on macOS: an NSView backed by a CAMetalLayer, shown by GPUI as a native view and drawn into as a wgpu surface (docs/design/gpui-port.md)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,18 +10,14 @@ publish.workspace = true
 # Everything here is macOS's: elsewhere the crate is empty, so the workspace builds and lints
 # on Linux without it.
 [target.'cfg(target_os = "macos")'.dependencies]
+gpui.workspace = true
 wgpu.workspace = true
 tracing.workspace = true
-# The versions wgpu-hal 30 and gpui-pre 0.3.12 use, so the Metal texture wgpu takes and the
-# pixel buffer GPUI's `paint_surface` takes are their own types.
+# The versions wgpu-hal 30 and GPUI 0.3.0 use, so the layer wgpu draws into and the view
+# GPUI shows are their own types.
 objc2 = "0.6"
-objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString"] }
-objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVReturn", "objc2-io-surface"] }
-objc2-io-surface = { version = "0.3", default-features = false, features = ["std", "IOSurfaceRef", "IOSurfaceTypes", "objc2-core-foundation"] }
-objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture", "MTLTypes", "objc2-io-surface"] }
-
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-pollster.workspace = true
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSView", "objc2-quartz-core"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer"] }
 
 [lints]
 workspace = true

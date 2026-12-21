@@ -33,11 +33,11 @@ deny = [
     { crate = "egui_kittest", wrappers = ["silico-app"], reason = "only the app's tests drive a window" },
     { crate = "egui-wgpu", wrappers = ["eframe", "egui_kittest"], reason = "only the window crates draw with wgpu" },
     # The GPUI app (docs/design/gpui-port.md) draws its viewport on a wgpu device of its own
-    # (silico-app-gpui), shares its frames through silico-surface (macOS), and its tests
-    # measure text with gpui-pre-wgpu's cosmic-text system on Linux, whose window renderer
-    # is wgpu's: the window's crates, as eframe's are.
-    { crate = "wgpu", wrappers = ["silico-render", "re_renderer", "silico-app", "egui-wgpu", "eframe", "egui_kittest", "silico-app-gpui", "silico-surface", "gpui-pre-wgpu"], reason = "only the crates that draw: the render worker and the app" },
-    { crate = "gpui-pre", wrappers = ["silico-app-gpui", "gpui-core", "gpui-pre-platform", "gpui-pre-macos", "gpui-pre-apple", "gpui-pre-linux", "gpui-pre-windows", "gpui-pre-wgpu", "gpui-pre-web", "gpui-pre-ios"], reason = "only the GPUI app opens a GPUI window" },
+    # (silico-app-gpui), into the view silico-surface makes (macOS), and GPUI's Linux window
+    # renderer (gpui_renderer_wgpu, on wgpu 31, not this wgpu 30) measures the Linux tests'
+    # text: the window's crates, as eframe's are.
+    { crate = "wgpu", wrappers = ["silico-render", "re_renderer", "silico-app", "egui-wgpu", "eframe", "egui_kittest", "silico-app-gpui", "silico-surface", "gpui_renderer_wgpu"], reason = "only the crates that draw: the render worker and the app" },
+    { crate = "gpui", wrappers = ["silico-app-gpui", "silico-surface", "gpui-core", "gpui_platform", "gpui_platform_macos", "gpui_platform_apple", "gpui_platform_linux", "gpui_platform_windows", "gpui_platform_web", "gpui_platform_ios", "gpui_renderer_wgpu", "gpui_renderer_d3d11"], reason = "only the GPUI app opens a GPUI window, its view shown by silico-surface" },
 ]
 
 [licenses]
@@ -84,7 +84,6 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant is unmaintained (as a crate of its own), reached only through eframe's Linux screen-reader bridge (accesskit_unix); not a vulnerability" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names is unmaintained (as a crate of its own), reached only through eframe's Linux screen-reader bridge (accesskit_unix); not a vulnerability" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is unmaintained (as a crate of its own), reached only through eframe's Linux screen-reader bridge (accesskit_unix); not a vulnerability" },
-    { id = "RUSTSEC-2026-0206", reason = "rustybuzz is unmaintained, not vulnerable; it comes in through GPUI's SVG drawing (usvg, under gpui-pre), the GPUI app's alone (docs/design/gpui-port.md), which draws only its own icons; revisit when GPUI moves off it" },
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained, not vulnerable; it comes in through GPUI's text and SVG crates (fontdb, under cosmic-text and usvg), the GPUI app's alone, which loads only its own fonts; revisit when GPUI moves off it" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained, not vulnerable; it comes in through GPUI itself and its text crates (fontdb, under cosmic-text), the GPUI app's alone, which loads only its own fonts; revisit when GPUI moves off it" },
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not vulnerable, with no safe upgrade; it comes in through Rerun (arrow's date types, under re_renderer and rerun), which Silico never hands a date or user text; revisit when Rerun drops it" },
 ]

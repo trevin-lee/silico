@@ -1,14 +1,13 @@
 //! The viewport's GPU side (docs/design/gpui-port.md, section 3): a wgpu device and queue of
-//! its own, never GPUI's, with silico-render's renderer on it. Each frame is drawn into a
-//! texture of the viewport's own ([`nv12::FRAME_FORMAT`]); on macOS it's then written, by the
-//! conversion pass, into the back one of two shared frames, and once that submission has
-//! finished on this queue the back frame becomes the front, which GPUI draws. The picking
-//! reads back from this device too, so it works where no frame is shown (Linux, for now, and
-//! the headless tests).
+//! its own, never GPUI's, with silico-render's renderer on it. On macOS each frame is drawn
+//! straight into the window's view, a surface on the `CAMetalLayer` GPUI shows as a native
+//! view beneath its content ([`Gpu::show`]); without one (Linux, for now, and the headless
+//! tests) into a texture of its own, which nothing shows. The picking reads back from this
+//! device either way, so it works where no frame is shown.
 //!
-//! Nothing here waits for the GPU: the device is polled, never waited on, and a frame that
-//! can't be drawn yet (the back frame still held) is drawn at a later paint. A lost device
-//! is kept as a fault, said by the pane; nothing else of the window depends on it.
+//! Nothing here waits for the GPU: the device is polled, never waited on, and a frame isn't
+//! drawn while the one before it is still on the GPU. A lost device is kept as a fault, said
+//! by the pane; nothing else of the window depends on it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -18,12 +17,10 @@ pub use silico_render::render::{
     Element, Frame, Outlines, Pick, Picking, PixelRect, RenderFailure, Renderer, Tint, Tinted,
 };
 
-use crate::nv12::{self, Nv12Pass};
-
 /// Which GPU the viewport draws on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Adapter {
-    /// The machine's GPU through Metal: the only one a shared frame can be made on.
+    /// The machine's GPU through Metal: the only one the window's view can be drawn by.
     Metal,
     /// A CPU rasterizer (lavapipe on Vulkan): the headless tests', which show no frame.
     Software,
@@ -36,7 +33,7 @@ pub enum Fault {
     NoDevice(String),
     /// The device was lost (a GPU reset, a driver's fault, or its destruction).
     Lost(String),
-    /// A shared frame couldn't be made.
+    /// The window's view couldn't be made or drawn into.
     Surface(String),
     /// The renderer refused or failed a frame.
     Render(String),
@@ -47,7 +44,7 @@ impl std::fmt::Display for Fault {
         match self {
             Fault::NoDevice(why) => write!(f, "The viewport has no GPU device: {why}"),
             Fault::Lost(why) => write!(f, "The viewport's GPU device was lost: {why}"),
-            Fault::Surface(why) => write!(f, "The viewport can't share its frames: {why}"),
+            Fault::Surface(why) => write!(f, "The viewport can't show its frames: {why}"),
             Fault::Render(why) => write!(f, "The viewport can't draw: {why}"),
         }
     }
@@ -55,69 +52,67 @@ impl std::fmt::Display for Fault {
 
 /// The colour the viewport's frame is cleared to under the bodies: the middle of the
 /// prototype's viewport gradient (0x141517 to 0x2a2c30, `theme::VIEWPORT_BG_*`), which the
-/// spike draws flat.
+/// spike draws flat. Also the colour the window shows where the view hasn't caught up with
+/// its pane, as the window is resized.
 pub const BACKGROUND: [u8; 3] = [0x1f, 0x20, 0x23];
 
-/// The frame texture, the size it's drawn at.
-struct Target {
-    size: [u32; 2],
-    /// re_renderer composites into this view, sRGB.
-    write: wgpu::TextureView,
-    /// The conversion pass reads the same bytes through this one, as stored.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    read: wgpu::TextureView,
-}
-
-/// A submission not yet finished: set by the queue once it has.
-struct InFlight {
-    done: Arc<AtomicBool>,
-    /// The shared frame it writes, if any.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    frame: Option<usize>,
+/// What a frame is drawn into.
+enum Output {
+    /// A texture of the viewport's own, at the size it was made at: shown nowhere.
+    Offscreen(Option<([u32; 2], wgpu::TextureView)>),
+    /// The window's view, and the size its surface was configured at.
+    Shown {
+        surface: wgpu::Surface<'static>,
+        configured: Option<[u32; 2]>,
+    },
 }
 
 /// The viewport's device and what's drawn on it.
 pub struct Gpu {
+    instance: Option<wgpu::Instance>,
+    adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
     renderer: Renderer,
-    nv12: Nv12Pass,
-    target: Option<Target>,
-    in_flight: Option<InFlight>,
+    format: wgpu::TextureFormat,
+    output: Output,
+    /// The last submission, set by the queue once it has finished.
+    in_flight: Option<Arc<AtomicBool>>,
     lost: Arc<Mutex<Option<String>>>,
-    #[cfg(target_os = "macos")]
-    shared: Shared,
 }
 
-/// A device and its renderer, made off the UI thread: what a [`Gpu`] is made of, but the
-/// shared frames, which stay on the thread that shows them.
+/// A device and its renderer, made off the UI thread: what a [`Gpu`] is made of.
 pub struct Started {
+    instance: Option<wgpu::Instance>,
+    adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
     renderer: Renderer,
-    nv12: Nv12Pass,
+    format: wgpu::TextureFormat,
     lost: Arc<Mutex<Option<String>>>,
 }
 
 impl From<Started> for Gpu {
     fn from(started: Started) -> Gpu {
         let Started {
+            instance,
+            adapter,
             device,
             queue,
             renderer,
-            nv12,
+            format,
             lost,
         } = started;
         Gpu {
+            instance,
+            adapter,
             device,
             queue,
             renderer,
-            nv12,
-            target: None,
+            format,
+            output: Output::Offscreen(None),
             in_flight: None,
             lost,
-            #[cfg(target_os = "macos")]
-            shared: Shared::default(),
         }
     }
 }
@@ -125,9 +120,9 @@ impl From<Started> for Gpu {
 impl Gpu {
     /// A device on `adapter` and a renderer on it. This waits for the device: call it off
     /// the UI thread, and make the [`Gpu`] of what it gives on that thread ([`Gpu::from`]).
-    pub fn start(adapter: Adapter) -> Result<Started, Fault> {
-        let _span = tracing::info_span!("viewport_gpu", ?adapter).entered();
-        let adapter = pick(adapter).map_err(Fault::NoDevice)?;
+    pub fn start(choice: Adapter) -> Result<Started, Fault> {
+        let _span = tracing::info_span!("viewport_gpu", adapter = ?choice).entered();
+        let (instance, adapter) = pick(choice).map_err(Fault::NoDevice)?;
         let (device, queue) = silico_render::render::device(&adapter).map_err(Fault::NoDevice)?;
         let lost = Arc::new(Mutex::new(None));
         let told = Arc::clone(&lost);
@@ -136,16 +131,42 @@ impl Gpu {
             *told.lock().unwrap_or_else(PoisonError::into_inner) =
                 Some(format!("{reason:?}: {message}"));
         });
-        let renderer = Renderer::new(&adapter, device.clone(), queue.clone(), nv12::FRAME_FORMAT)
+        // Metal's layer takes BGRA; the offscreen texture is the renderer's usual RGBA. Both
+        // sRGB, so the renderer's linear output is encoded as the window's own colours are.
+        let format = match choice {
+            Adapter::Metal => wgpu::TextureFormat::Bgra8UnormSrgb,
+            Adapter::Software => wgpu::TextureFormat::Rgba8UnormSrgb,
+        };
+        let renderer = Renderer::new(&adapter, device.clone(), queue.clone(), format)
             .map_err(Fault::NoDevice)?;
-        let nv12 = Nv12Pass::new(&device);
         Ok(Started {
+            instance,
+            adapter,
             device,
             queue,
             renderer,
-            nv12,
+            format,
             lost,
         })
+    }
+
+    /// The instance the device's adapter is of, which a surface for it is made on: none for
+    /// the software rasterizer, which shows nothing.
+    pub fn instance(&self) -> Option<&wgpu::Instance> {
+        self.instance.as_ref()
+    }
+
+    /// Frames drawn into `surface` from now on: the window's view.
+    pub fn show(&mut self, surface: wgpu::Surface<'static>) {
+        self.output = Output::Shown {
+            surface,
+            configured: None,
+        };
+    }
+
+    /// Whether frames are drawn into the window's view.
+    pub fn showing(&self) -> bool {
+        matches!(self.output, Output::Shown { .. })
     }
 
     /// The device, for what the viewport's tests do to it (destroying it, as a GPU reset
@@ -186,26 +207,23 @@ impl Gpu {
         self.renderer.take_picking()
     }
 
-    /// Callbacks and readbacks moved on, never waiting; and a submission that has finished
-    /// made the front frame.
+    /// Callbacks and readbacks moved on, never waiting.
     pub fn poll(&mut self) {
         if let Err(e) = self.device.poll(wgpu::PollType::Poll) {
             tracing::debug!(error = %e, "the viewport's device couldn't be polled");
         }
-        if let Some(flight) = &self.in_flight
-            && flight.done.load(Ordering::Acquire)
+        if self
+            .in_flight
+            .as_ref()
+            .is_some_and(|done| done.load(Ordering::Acquire))
         {
-            #[cfg(target_os = "macos")]
-            if let Some(index) = flight.frame {
-                self.shared.front = Some(index);
-            }
             self.in_flight = None;
         }
     }
 
     /// `frame` drawn, if it can be now: whether the pane should paint again soon (a
-    /// submission in flight, faces still being made, or the frame put off because the back
-    /// frame was still held).
+    /// submission in flight, faces still being made, or the frame put off: the one before
+    /// it still on the GPU, or the view's next drawable not yet to be had).
     pub fn draw(&mut self, frame: &Frame<'_>) -> Result<bool, Fault> {
         let _span = tracing::debug_span!(
             "viewport_frame",
@@ -221,21 +239,51 @@ impl Gpu {
             return Ok(true);
         }
         self.sized(frame.size_px)?;
-        #[cfg(target_os = "macos")]
-        let back = match self.shared.writable() {
-            Some(back) => Some(back),
-            // GPUI still holds both: drawn at a later paint.
-            None => return Ok(true),
-        };
-        #[cfg(not(target_os = "macos"))]
-        let back: Option<usize> = None;
         let prepared = match self.renderer.prepare(frame) {
             Ok(prepared) => prepared,
             Err(RenderFailure::BackingOff { .. }) => return Ok(true),
             Err(e) => return Err(Fault::Render(e.to_string())),
         };
-        let Some(target) = &self.target else {
-            return Ok(true);
+        let (view, shown) = match &self.output {
+            Output::Offscreen(Some((_, view))) => (view.clone(), None),
+            Output::Offscreen(None) => return Ok(true),
+            Output::Shown { surface, .. } => match surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(texture) => (
+                    texture
+                        .texture
+                        .create_view(&wgpu::TextureViewDescriptor::default()),
+                    Some(texture),
+                ),
+                wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
+                    self.reconfigure();
+                    (
+                        texture
+                            .texture
+                            .create_view(&wgpu::TextureViewDescriptor::default()),
+                        Some(texture),
+                    )
+                }
+                // Drawn at a later paint, its picking's readback submitted now.
+                wgpu::CurrentSurfaceTexture::Timeout => {
+                    self.queue.submit([prepared]);
+                    return Ok(true);
+                }
+                // The window isn't seen: drawn when it's shown again, which paints anew.
+                wgpu::CurrentSurfaceTexture::Occluded => {
+                    self.queue.submit([prepared]);
+                    return Ok(false);
+                }
+                wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                    self.reconfigure();
+                    self.queue.submit([prepared]);
+                    return Ok(true);
+                }
+                wgpu::CurrentSurfaceTexture::Validation => {
+                    return Err(Fault::Surface(
+                        "the view's next drawable was refused".to_owned(),
+                    ));
+                }
+            },
         };
         let mut encoder = self
             .device
@@ -247,7 +295,7 @@ impl Gpu {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("viewport composite"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &target.write,
+                    view: &view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -259,134 +307,129 @@ impl Gpu {
             });
             self.renderer.composite(&mut pass);
         }
-        #[cfg(target_os = "macos")]
-        if let Some(index) = back
-            && let Some(shared) = self.shared.frames.get(index)
-        {
-            let luma = shared
-                .luma()
-                .create_view(&wgpu::TextureViewDescriptor::default());
-            let chroma = shared
-                .chroma()
-                .create_view(&wgpu::TextureViewDescriptor::default());
-            self.nv12
-                .encode(&self.device, &mut encoder, &target.read, &luma, &chroma);
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = &self.nv12;
         self.queue.submit([prepared, encoder.finish()]);
+        if let Some(texture) = shown {
+            self.queue.present(texture);
+        }
         let done = Arc::new(AtomicBool::new(false));
         let told = Arc::clone(&done);
         self.queue
             .on_submitted_work_done(move || told.store(true, Ordering::Release));
-        self.in_flight = Some(InFlight { done, frame: back });
+        self.in_flight = Some(done);
         Ok(true)
     }
 
-    /// Whether the renderer still has faces to make, or a picking to answer, so the pane
+    /// Whether the renderer still has faces to make, or a frame is on the GPU, so the pane
     /// should paint again.
     pub fn busy(&self) -> bool {
         self.renderer.uploading() || self.in_flight.is_some()
     }
 
-    /// The frame GPUI should draw now, if one is ready.
-    #[cfg(target_os = "macos")]
-    pub fn shown(&self) -> Option<silico_surface::CFRetained<silico_surface::CVPixelBuffer>> {
-        let front = self.shared.front?;
-        self.shared
-            .frames
-            .get(front)
-            .map(silico_surface::Nv12Frame::pixel_buffer)
+    /// The view's surface configured again at the next frame.
+    fn reconfigure(&mut self) {
+        if let Output::Shown { configured, .. } = &mut self.output {
+            *configured = None;
+        }
     }
 
-    /// The frame texture, and on macOS both shared frames, made at `size` if they're not.
+    /// What's drawn into made `size` pixels, if it isn't: the offscreen texture made anew,
+    /// or the view's surface configured at it.
     fn sized(&mut self, size: [u32; 2]) -> Result<(), Fault> {
-        if self.target.as_ref().map(|t| t.size) != Some(size) {
-            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("viewport frame"),
-                size: wgpu::Extent3d {
-                    width: size[0],
-                    height: size[1],
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: nv12::FRAME_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[nv12::READ_FORMAT],
-            });
-            let write = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            let read = texture.create_view(&wgpu::TextureViewDescriptor {
-                format: Some(nv12::READ_FORMAT),
-                ..Default::default()
-            });
-            self.target = Some(Target { size, write, read });
+        let largest = self.device.limits().max_texture_dimension_2d;
+        if size.iter().any(|&side| side == 0 || side > largest) {
+            return Err(Fault::Render(format!(
+                "a frame of {} × {} pixels is past the device's largest, {largest}",
+                size[0], size[1]
+            )));
         }
-        #[cfg(target_os = "macos")]
-        self.shared
-            .sized(&self.device, size)
-            .map_err(|e| Fault::Surface(e.to_string()))?;
+        match &mut self.output {
+            Output::Offscreen(made) => {
+                if made.as_ref().map(|(at, _)| *at) != Some(size) {
+                    let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("viewport frame"),
+                        size: wgpu::Extent3d {
+                            width: size[0],
+                            height: size[1],
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: self.format,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                        view_formats: &[],
+                    });
+                    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                    *made = Some((size, view));
+                }
+            }
+            Output::Shown {
+                surface,
+                configured,
+            } => {
+                if *configured != Some(size) {
+                    let _span = tracing::debug_span!(
+                        "viewport_surface_configure",
+                        width = size[0],
+                        height = size[1]
+                    )
+                    .entered();
+                    let caps = surface.get_capabilities(&self.adapter);
+                    if !caps.formats.contains(&self.format) {
+                        return Err(Fault::Surface(format!(
+                            "its layer doesn't take {:?}, the renderer's format",
+                            self.format
+                        )));
+                    }
+                    if !caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
+                        return Err(Fault::Surface("its layer can't be drawn opaque".to_owned()));
+                    }
+                    let config = wgpu::SurfaceConfiguration {
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                        format: self.format,
+                        color_space: wgpu::SurfaceColorSpace::Srgb,
+                        width: size[0],
+                        height: size[1],
+                        desired_maximum_frame_latency: 2,
+                        present_mode: wgpu::PresentMode::Fifo,
+                        alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+                        view_formats: Vec::new(),
+                    };
+                    let validity = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+                    surface.configure(&self.device, &config);
+                    // On wgpu's native backends this is answered at once: no wait.
+                    if let Some(e) = pollster::block_on(validity.pop()) {
+                        return Err(Fault::Surface(e.to_string()));
+                    }
+                    *configured = Some(size);
+                }
+            }
+        }
         Ok(())
     }
 }
 
-/// The two shared frames, and which is shown.
-#[cfg(target_os = "macos")]
-#[derive(Default)]
-struct Shared {
-    frames: Vec<silico_surface::Nv12Frame>,
-    front: Option<usize>,
-}
-
-#[cfg(target_os = "macos")]
-impl Shared {
-    /// Both made anew at `size` if they're another size (GPUI keeps its own hold on any it
-    /// was drawing, until it's done).
-    fn sized(
-        &mut self,
-        device: &wgpu::Device,
-        size: [u32; 2],
-    ) -> Result<(), silico_surface::SurfaceError> {
-        if self.frames.first().map(silico_surface::Nv12Frame::size) == Some(size) {
-            return Ok(());
-        }
-        self.frames = vec![
-            silico_surface::Nv12Frame::new(device, size)?,
-            silico_surface::Nv12Frame::new(device, size)?,
-        ];
-        self.front = None;
-        Ok(())
-    }
-
-    /// The frame to draw into: not the front, and held by nothing of GPUI's (neither its
-    /// scene nor a command buffer of its still sampling it).
-    fn writable(&self) -> Option<usize> {
-        (0..self.frames.len()).find(|&i| {
-            Some(i) != self.front && self.frames.get(i).is_some_and(|f| !f.held_elsewhere())
-        })
-    }
-}
-
-/// The adapter `choice` names, or why there's none.
-fn pick(choice: Adapter) -> Result<wgpu::Adapter, String> {
+/// The adapter `choice` names, and the instance it's of where a surface may be made on it,
+/// or why there's none.
+fn pick(choice: Adapter) -> Result<(Option<wgpu::Instance>, wgpu::Adapter), String> {
     match choice {
         Adapter::Software => silico_render::adapters(silico_protocol::RenderAdapter::Software)?
             .into_iter()
             .next()
+            .map(|adapter| (None, adapter))
             .ok_or_else(|| "no software rasterizer was found".to_owned()),
         Adapter::Metal => {
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
                 backends: wgpu::Backends::METAL,
                 ..wgpu::InstanceDescriptor::new_without_display_handle()
             });
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                ..Default::default()
-            }))
-            .map_err(|e| format!("no Metal adapter: {e}"))
+            let adapter =
+                pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::HighPerformance,
+                    ..Default::default()
+                }))
+                .map_err(|e| format!("no Metal adapter: {e}"))?;
+            Ok((Some(instance), adapter))
         }
     }
 }
@@ -400,18 +443,17 @@ fn srgb_to_linear(c: f64) -> f64 {
     }
 }
 
-/// The frame's size in pixels for a pane `size` pixels: each side rounded up to even (the
-/// shared frame's chroma is half each way) and at least 2.
+/// The frame's size in pixels for a pane `size` pixels: each side rounded up, and at least 1
+/// and at most 16,384 (Metal's largest texture side on every Mac GPU Silico runs on).
 pub fn frame_size(size: [f32; 2]) -> [u32; 2] {
     size.map(|side| {
         let whole = if side.is_finite() && side > 0.0 {
-            // Within u32 for any window: the largest is the device's texture limit, well
-            // under it.
+            // Within u32: at most 16,384.
             libm::ceilf(side.min(16_384.0)) as u32
         } else {
             0
         };
-        (whole.max(2) + 1) & !1
+        whole.max(1)
     })
 }
 
@@ -420,13 +462,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_frame_is_even_each_way_and_never_empty() {
+    fn a_frame_covers_its_pane_and_is_never_empty() {
         assert_eq!(frame_size([800.0, 600.0]), [800, 600]);
-        assert_eq!(frame_size([801.0, 599.0]), [802, 600]);
-        assert_eq!(frame_size([800.5, 0.4]), [802, 2]);
-        assert_eq!(frame_size([0.0, -3.0]), [2, 2]);
-        assert_eq!(frame_size([f32::NAN, f32::INFINITY]), [2, 2]);
-        assert_eq!(frame_size([1e9, 1.0]), [16_384, 2]);
+        assert_eq!(frame_size([801.0, 599.0]), [801, 599]);
+        assert_eq!(frame_size([800.5, 0.4]), [801, 1]);
+        assert_eq!(frame_size([0.0, -3.0]), [1, 1]);
+        assert_eq!(frame_size([f32::NAN, f32::INFINITY]), [1, 1]);
+        assert_eq!(frame_size([1e9, 1.0]), [16_384, 1]);
     }
 
     #[test]

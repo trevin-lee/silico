@@ -6,32 +6,39 @@
 //! generated from its sketch's face, a revolution's faces from the sketch's edges), at points
 //! worked out by hand from the part's dimensions.
 //!
-//! Its clicks go through GPUI's own event dispatch to the viewport's handler, at the window
-//! point where the face's point projects; what's selected is read from the shell's state and
-//! from the elements drawn (`debug_selector`), since GPUI's test windows never build the
-//! accessibility tree (the design's section 7).
+//! Its clicks, hovers, drags, and scrolls go through GPUI's own event dispatch to the
+//! viewport's handlers, at the window point where the face's point projects, as a window's
+//! mouse reaches them on macOS over the view GPUI shows; what's selected is read from the
+//! shell's state and from the elements drawn (`debug_selector`), since GPUI's test windows
+//! never build the accessibility tree (the design's section 7).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::cell::RefCell;
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, Entity, Modifiers, TestAppContext, TestDispatcher, VisualTestContext, Window,
-    point, px,
+    AppContext as _, Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext,
+    TestDispatcher, VisualTestContext, Window, point, px, size,
 };
 use silico_app_gpui::{Adapter, Shell, Start};
 use silico_core::cache::Cache;
 use silico_core::command::Sessions;
 use silico_core::pool::KernelPool;
 use silico_core::views::NamedView;
+use silico_protocol::{Camera, Projection};
 
-/// How long anything here may take: the kernel's rebuild and the meshes on a loaded runner,
-/// and lavapipe's frames.
-const PATIENCE: Duration = Duration::from_secs(120);
+/// How long any one wait here may take: the kernel's rebuild and the meshes on a loaded
+/// runner, and lavapipe's frames.
+const PATIENCE: Duration = Duration::from_secs(45);
+
+/// How long the whole test may take in its run on lavapipe, before it's stopped and what it
+/// said so far reported: under nextest's limit, so a hang says where it hung.
+const WHOLE: Duration = Duration::from_secs(110);
 
 /// The boss's top, the disc swept by the boss profile's top line `na000003` ((5, 14) to
 /// (0, 14) on xz, turned about the sketch's y axis): at (0, 0, 14).
@@ -44,9 +51,9 @@ const PLATE_TOP: &str = "p0000001.pad.Face(G s0000001.sketch.Face1)";
 type Spike = Shell<KernelPool>;
 
 #[test]
-fn the_plate_opens_lists_its_timeline_and_picks_its_faces_by_name_and_survives_a_lost_device() {
+fn the_plate_opens_lists_its_timeline_picks_and_navigates_and_survives_a_lost_device() {
     on_lavapipe(
-        "the_plate_opens_lists_its_timeline_and_picks_its_faces_by_name_and_survives_a_lost_device",
+        "the_plate_opens_lists_its_timeline_picks_and_navigates_and_survives_a_lost_device",
         run,
     );
 }
@@ -87,6 +94,9 @@ fn run() {
         gpui_core::Root::new(shell, window, cx)
     });
     let shell = made.borrow().clone().unwrap();
+    // A window of a laptop's size, not the test platform's 1920 × 1080, so lavapipe draws a
+    // fraction of the pixels.
+    vcx.simulate_resize(size(px(800.0), px(600.0)));
 
     // The timeline, as the file lists its features.
     until(vcx, &shell, "the timeline is read", |s, _| {
@@ -169,10 +179,124 @@ fn run() {
         s.viewport().selected().is_none()
     });
 
-    // The viewport's device lost: the pane says so, and the rest of the window goes on.
-    vcx.update(|_, cx| {
-        shell.read(cx).viewport().gpu().unwrap().device().destroy();
+    // The pointer resting on the boss's top pre-selects it, selecting nothing.
+    hover_at(vcx, &shell, [0.0, 0.0, 14.0]);
+    until(vcx, &shell, "the boss's top is hovered", |s, _| {
+        s.viewport().hovered().is_some()
     });
+    assert_eq!(
+        read(vcx, &shell, |s, _| s
+            .viewport()
+            .hovered()
+            .map(|h| h.name.clone()))
+        .as_deref(),
+        Some(BOSS_TOP)
+    );
+    assert_eq!(selected(vcx, &shell), None);
+
+    // A click on Home, which lies over the view, is Home's alone: nothing is picked.
+    let read_camera = camera(vcx, &shell);
+    let home = vcx.debug_bounds("viewport-home").expect("Home isn't drawn");
+    vcx.simulate_click(home.center(), Modifiers::none());
+    for _ in 0..5 {
+        step(vcx, &shell);
+    }
+    assert_eq!(selected(vcx, &shell), None);
+    assert_eq!(camera(vcx, &shell), read_camera);
+
+    // 200 points of scroll at the view's centre halve its height (2^(−200 / 200)), the point
+    // under the pointer, the target, kept.
+    let centre = read(vcx, &shell, |s, _| s.viewport_bounds().unwrap().center());
+    vcx.simulate_event(ScrollEvent {
+        position: centre,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(200.0))),
+        ..Default::default()
+    });
+    step(vcx, &shell);
+    let zoomed = camera(vcx, &shell);
+    assert_eq!(
+        zoomed.projection,
+        Projection::Orthographic {
+            view_height: height(&read_camera) / 2.0
+        }
+    );
+    assert_eq!(zoomed.target, read_camera.target);
+
+    // Shift and the middle button dragged 180 points right orbit a quarter turn about z (half
+    // a degree a point): the view's up from the top view's +y to +x.
+    let to = centre + point(px(180.0), px(0.0));
+    vcx.simulate_mouse_down(centre, MouseButton::Middle, Modifiers::shift());
+    vcx.simulate_mouse_move(to, MouseButton::Middle, Modifiers::shift());
+    vcx.simulate_mouse_up(to, MouseButton::Middle, Modifiers::shift());
+    step(vcx, &shell);
+    let up = camera(vcx, &shell).frame().unwrap().up;
+    assert!(
+        (up[0] - 1.0).abs() < 1e-9 && up[1].abs() < 1e-9 && up[2].abs() < 1e-9,
+        "{up:?}"
+    );
+    // The middle button alone pans: 40 points right moves the target left, along the view's
+    // right (+x now), by 40 points' worth at the view's scale, selecting nothing.
+    let before = camera(vcx, &shell);
+    let points_high = f64::from(f32::from(
+        read(vcx, &shell, |s, _| s.viewport_bounds().unwrap())
+            .size
+            .height,
+    ));
+    let pan_to = centre + point(px(40.0), px(0.0));
+    vcx.simulate_mouse_down(centre, MouseButton::Middle, Modifiers::none());
+    vcx.simulate_mouse_move(pan_to, MouseButton::Middle, Modifiers::none());
+    vcx.simulate_mouse_up(pan_to, MouseButton::Middle, Modifiers::none());
+    step(vcx, &shell);
+    let panned = camera(vcx, &shell);
+    let moved = panned.target[0] - before.target[0];
+    let expected_move = -40.0 * height(&before) / points_high;
+    assert!(
+        (moved - expected_move).abs() < 1e-9,
+        "{moved} {expected_move}"
+    );
+    assert_eq!(selected(vcx, &shell), None);
+
+    // The nav bar's Orbit: a primary drag orbits, and selects nothing.
+    let orbit = vcx
+        .debug_bounds("viewport-orbit")
+        .expect("Orbit isn't drawn");
+    vcx.simulate_click(orbit.center(), Modifiers::none());
+    step(vcx, &shell);
+    assert!(read(vcx, &shell, |s, _| s.orbiting()));
+    let before = camera(vcx, &shell);
+    vcx.simulate_mouse_down(centre, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    step(vcx, &shell);
+    assert_ne!(camera(vcx, &shell).up, before.up);
+    vcx.simulate_click(orbit.center(), Modifiers::none());
+    step(vcx, &shell);
+    assert!(!read(vcx, &shell, |s, _| s.orbiting()));
+
+    // Home: the named view again, exactly as it was read.
+    vcx.simulate_click(home.center(), Modifiers::none());
+    step(vcx, &shell);
+    assert_eq!(camera(vcx, &shell), read_camera);
+
+    // A right click opens the menu, over the view; its Clear Selection clears a selection.
+    click_at(vcx, &shell, [-25.0, 10.0, 8.0]);
+    until(vcx, &shell, "the plate's top is selected again", |s, _| {
+        s.viewport().selected().is_some()
+    });
+    vcx.simulate_mouse_down(centre, MouseButton::Right, Modifiers::none());
+    vcx.simulate_mouse_up(centre, MouseButton::Right, Modifiers::none());
+    step(vcx, &shell);
+    assert!(read(vcx, &shell, |s, _| s.menu_open()));
+    let clear = vcx
+        .debug_bounds("viewport-menu-clear")
+        .expect("the menu's Clear Selection isn't drawn");
+    vcx.simulate_click(clear.center(), Modifiers::none());
+    step(vcx, &shell);
+    assert!(!read(vcx, &shell, |s, _| s.menu_open()));
+    assert_eq!(selected(vcx, &shell), None);
+
+    // The viewport's device lost: the pane says so, and the rest of the window goes on.
+    vcx.update(|_, cx| shell.update(cx, |s, cx| s.lose_device(cx)));
     until(vcx, &shell, "the lost device is said", |s, _| {
         s.viewport().fault().is_some()
     });
@@ -202,9 +326,11 @@ fn test_app() -> TestAppContext {
     let dispatcher = TestDispatcher::new(0);
     #[cfg(target_os = "linux")]
     {
-        let text = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
-            silico_app_gpui::UI_FONT,
-        ));
+        let text = Arc::new(
+            gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts(
+                silico_app_gpui::UI_FONT,
+            ),
+        );
         TestAppContext::build_with_text_system(dispatcher, Some("spike"), text)
     }
     #[cfg(not(target_os = "linux"))]
@@ -229,14 +355,31 @@ fn until(
     loop {
         step(vcx, shell);
         if read(vcx, shell, &done) {
+            // Where a run that hangs got to, in what it said ([`on_lavapipe`]).
+            let _ = writeln!(
+                std::io::stderr(),
+                "spike: {what}, after {:?}",
+                started.elapsed()
+            );
             return;
         }
-        let (fault, problem) = read(vcx, shell, |s, _| {
-            (s.viewport().fault(), s.problem().map(str::to_owned))
+        let state = read(vcx, shell, |s, _| {
+            format!(
+                "the session {:?}, the timeline's {} features, the device ready {}, {} bodies, \
+                 a camera {}, the frame {:?}, the viewport's fault {:?}, the shell's problem {:?}",
+                s.session(),
+                s.timeline().entries().len(),
+                s.viewport().ready(),
+                s.viewport().bodies(),
+                s.viewport().camera().is_some(),
+                s.viewport().size(),
+                s.viewport().fault(),
+                s.problem(),
+            )
         });
         assert!(
             started.elapsed() < PATIENCE,
-            "waited {PATIENCE:?} till {what}: the viewport says {fault:?}, the shell {problem:?}"
+            "waited {PATIENCE:?} till {what}: {state}"
         );
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -256,9 +399,37 @@ fn selected(vcx: &mut VisualTestContext, shell: &Entity<Spike>) -> Option<String
     })
 }
 
-/// A click where `world` is seen in the viewport: projected by the camera the meshes were
-/// read for, at the frame's size, and taken back to the window's points.
+fn camera(vcx: &mut VisualTestContext, shell: &Entity<Spike>) -> Camera {
+    read(vcx, shell, |s, _| s.viewport().camera().cloned().unwrap())
+}
+
+/// An orthographic camera's view height.
+fn height(camera: &Camera) -> f64 {
+    match camera.projection {
+        Projection::Orthographic { view_height } => view_height,
+        Projection::Perspective { .. } => panic!("the spike's view is orthographic"),
+    }
+}
+
+/// A click where `world` is seen in the viewport.
 fn click_at(vcx: &mut VisualTestContext, shell: &Entity<Spike>, world: [f64; 3]) {
+    let at = seen_at(vcx, shell, world);
+    vcx.simulate_click(at, Modifiers::none());
+}
+
+/// The pointer moved, no button held, to where `world` is seen in the viewport.
+fn hover_at(vcx: &mut VisualTestContext, shell: &Entity<Spike>, world: [f64; 3]) {
+    let at = seen_at(vcx, shell, world);
+    vcx.simulate_mouse_move(at, None, Modifiers::none());
+}
+
+/// Where `world` is seen in the viewport: projected by the pane's camera at the frame's
+/// size, and taken back to the window's points.
+fn seen_at(
+    vcx: &mut VisualTestContext,
+    shell: &Entity<Spike>,
+    world: [f64; 3],
+) -> gpui::Point<gpui::Pixels> {
     let (camera, size, bounds, scale) = read(vcx, shell, |s, window| {
         (
             s.viewport().camera().cloned().unwrap(),
@@ -270,7 +441,7 @@ fn click_at(vcx: &mut VisualTestContext, shell: &Entity<Spike>, world: [f64; 3])
     let [x, y] = silico_render::render::project(&camera, size, world).unwrap();
     let at = bounds.origin + point(px(x as f32 / scale), px(y as f32 / scale));
     assert!(bounds.contains(&at), "{world:?} is outside the viewport");
-    vcx.simulate_click(at, Modifiers::none());
+    at
 }
 
 /// A file of `tests/golden`, read only.
@@ -289,17 +460,34 @@ fn on_lavapipe(name: &str, test: impl FnOnce()) {
             .iter()
             .any(|(k, v)| std::env::var(k).map_or(true, |have| have != *v))
     {
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
+        // Its output to files, read whether it ends or is stopped.
+        let logs = tempfile::tempdir().unwrap();
+        let (out_path, err_path) = (logs.path().join("out"), logs.path().join("err"));
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([name, "--exact", "--nocapture"])
             .envs(vars)
-            .output()
+            .stdout(std::fs::File::create(&out_path).unwrap())
+            .stderr(std::fs::File::create(&err_path).unwrap())
+            .spawn()
             .unwrap();
-        let said = String::from_utf8_lossy(&out.stdout);
-        assert!(
-            out.status.success(),
-            "{said}{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let started = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status);
+            }
+            if started.elapsed() > WHOLE {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let said = std::fs::read_to_string(&out_path).unwrap_or_default();
+        let err = std::fs::read_to_string(&err_path).unwrap_or_default();
+        let Some(status) = status else {
+            panic!("{name} ran past {WHOLE:?} on lavapipe and was stopped:\n{said}{err}");
+        };
+        assert!(status.success(), "{said}{err}");
         assert!(said.contains("1 passed"), "{name} didn't run: {said}");
         return;
     }

@@ -1,9 +1,9 @@
 //! The viewport pane (docs/design/gpui-port.md, section 3): the model's display meshes, read
 //! through the command API (`meshes`), drawn by [`crate::gpu`] on the viewport's own device,
-//! and shown in the window through a shared frame on macOS; a click picked from the frame's
-//! ID buffer on that device and resolved at once to the element's name, from the mesh read
-//! that drew it. The shown sketches' lines (`sketch`) are drawn among the bodies in their
-//! state's colour.
+//! straight into the window's view on macOS; a click or a hover picked from the frame's ID
+//! buffer on that device and resolved at once to the element's name, from the mesh read that
+//! drew it. The shown sketches' lines (`sketch`) are drawn among the bodies in their state's
+//! colour. The camera is the pane's own once it's moved ([`Viewport::navigate`]).
 //!
 //! Every command runs off the UI thread ([`Running`]), polled at each paint; the device is
 //! started off it too. Nothing here waits.
@@ -38,10 +38,9 @@ pub struct Selected {
     pub name: String,
 }
 
-/// A body as the last mesh read gave it: its feature, and its elements' names in the mesh's
-/// order, which the ID buffer numbers from 1.
+/// A body as the last mesh read gave it: its elements' names in the mesh's order, which the
+/// ID buffer numbers from 1.
 struct Body {
-    feature: FeatureId,
     faces: Vec<String>,
     edges: Vec<String>,
     vertices: Vec<String>,
@@ -49,6 +48,15 @@ struct Body {
 
 /// A frame's elements, each of a body.
 type Elements = Vec<(u32, Element)>;
+
+/// What a picking was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    /// A click: what it finds is selected.
+    Click,
+    /// The pointer resting over the pane: what it finds is hovered (pre-selected).
+    Hover,
+}
 
 /// The device, as it stands.
 enum Device {
@@ -66,6 +74,10 @@ pub struct Viewport {
     /// Whether the model changed since the last read was asked.
     stale: bool,
     camera: Option<Camera>,
+    /// The camera the last read gave for the pane's named view: Home's.
+    home: Option<Camera>,
+    /// Whether the camera has been moved from the read's since Home.
+    navigated: bool,
     bodies: BTreeMap<u32, Body>,
     /// Meshes read but not yet uploaded (the device still starting).
     waiting: Vec<(u32, Arc<silico_protocol::Mesh>)>,
@@ -73,10 +85,16 @@ pub struct Viewport {
     lines: Vec<(Strips, [u8; 4])>,
     /// The pixel last clicked, whose picking is asked for at the next frame.
     click: Option<[i32; 2]>,
-    /// The rectangle asked for, once a frame has asked: its answer selects.
-    asked: Option<PixelRect>,
+    /// The pixel the pointer rests on, if it's over the pane, and whether it has moved
+    /// since its picking was last asked.
+    hover_at: Option<[i32; 2]>,
+    hover_moved: bool,
+    /// The rectangle asked for, once a frame has asked, and why: its answer selects or
+    /// hovers.
+    asked: Option<(PixelRect, Purpose)>,
     serial: u64,
     selected: Option<Selected>,
+    hovered: Option<Selected>,
     /// What the last read or rebuild said that keeps the bodies from being drawn.
     problem: Option<String>,
     /// The frame's size in pixels last drawn, and the pane's scale.
@@ -106,14 +124,19 @@ impl Viewport {
             reading: None,
             stale: true,
             camera: None,
+            home: None,
+            navigated: false,
             bodies: BTreeMap::new(),
             waiting: Vec::new(),
             sketches: Vec::new(),
             lines: Vec::new(),
             click: None,
+            hover_at: None,
+            hover_moved: false,
             asked: None,
             serial: 0,
             selected: None,
+            hovered: None,
             problem: None,
             size: [0, 0],
         }
@@ -127,6 +150,16 @@ impl Viewport {
     /// What's selected.
     pub fn selected(&self) -> Option<&Selected> {
         self.selected.as_ref()
+    }
+
+    /// What's under the pointer (pre-selected).
+    pub fn hovered(&self) -> Option<&Selected> {
+        self.hovered.as_ref()
+    }
+
+    /// The selection cleared.
+    pub fn clear_selection(&mut self) {
+        self.selected = None;
     }
 
     /// Why the viewport can't draw, if it can't: its device's fault or the read's.
@@ -144,9 +177,36 @@ impl Viewport {
         matches!(self.device, Device::Ready(_))
     }
 
-    /// The camera the meshes were read for, once one has been.
+    /// The camera the pane draws with: the one the meshes were read for, once one has
+    /// been, or where the pane has moved it since.
     pub fn camera(&self) -> Option<&Camera> {
         self.camera.as_ref()
+    }
+
+    /// The camera `step` makes of the pane's, taken if it makes a view of the frame's size
+    /// ([`Camera::check`]); otherwise the view stays as it was. Whether it was taken.
+    pub fn navigate(&mut self, step: impl FnOnce(&Camera) -> Option<Camera>) -> bool {
+        let Some(moved) = self.camera.as_ref().and_then(step) else {
+            return false;
+        };
+        let [width, height] = self.size;
+        if moved.check(width.max(1), height.max(1)).is_err() {
+            return false;
+        }
+        self.camera = Some(moved);
+        self.navigated = true;
+        // What's under the pointer has moved under it.
+        self.hover_moved = self.hover_at.is_some();
+        true
+    }
+
+    /// The pane's named view again, as the last read gave it (the ViewCube's Home).
+    pub fn home(&mut self) {
+        if let Some(home) = &self.home {
+            self.camera = Some(home.clone());
+            self.navigated = false;
+            self.hover_moved = self.hover_at.is_some();
+        }
     }
 
     /// How many bodies it holds.
@@ -171,6 +231,52 @@ impl Viewport {
     /// once a frame's picking answers.
     pub fn click(&mut self, pixel: [i32; 2]) {
         self.click = Some(pixel);
+    }
+
+    /// The pointer at `pixel` in the frame, or off the pane: what's there hovered once a
+    /// frame's picking answers.
+    pub fn hover(&mut self, pixel: Option<[i32; 2]>) {
+        if pixel != self.hover_at {
+            self.hover_at = pixel;
+            self.hover_moved = pixel.is_some();
+            if pixel.is_none() {
+                self.hovered = None;
+            }
+        }
+    }
+
+    /// The window's view made the device's output, once the device is ready and while it
+    /// isn't already: `make` gives a surface on the device's instance. A view that can't be
+    /// made is the pane's fault. Whether the device now draws into the window.
+    pub fn show_with(
+        &mut self,
+        make: impl FnOnce(&wgpu::Instance) -> Result<wgpu::Surface<'static>, String>,
+    ) -> bool {
+        let Device::Ready(gpu) = &mut self.device else {
+            return false;
+        };
+        if gpu.showing() {
+            return true;
+        }
+        let Some(instance) = gpu.instance() else {
+            return false;
+        };
+        match make(instance) {
+            Ok(surface) => {
+                gpu.show(surface);
+                true
+            }
+            Err(why) => {
+                self.device = Device::Failed(Fault::Surface(why));
+                false
+            }
+        }
+    }
+
+    /// Whether the pane draws into the window's view: its device ready, not lost, and
+    /// drawing there.
+    pub fn showing(&self) -> bool {
+        matches!(&self.device, Device::Ready(gpu) if gpu.lost().is_none() && gpu.showing())
     }
 
     /// A paint of the pane at `size` pixels: the device's start taken, the reads moved on,
@@ -212,30 +318,47 @@ impl Viewport {
         let Device::Ready(gpu) = &mut self.device else {
             return again;
         };
-        let picking = self.click.take().map(|[x, y]| PixelRect {
-            min: [x - PICK_REACH, y - PICK_REACH],
-            size: [(2 * PICK_REACH + 1) as u32; 2],
-        });
-        if picking.is_some() {
-            self.asked = picking;
-        }
-        let bodies: Vec<u32> = self.bodies.keys().copied().collect();
-        let (highlights, tinted): (Elements, Elements) = match &self.selected {
-            Some(Selected {
-                body,
-                element: element @ Element::Face(_),
-                ..
-            }) => (Vec::new(), vec![(*body, *element)]),
-            Some(Selected { body, element, .. }) => (vec![(*body, *element)], Vec::new()),
-            None => (Vec::new(), Vec::new()),
+        // A click's picking first; the hover's only once none is awaited, and only where
+        // the pointer has moved (or the view under it).
+        let asking = match self.click.take() {
+            Some(pixel) => Some((pixel, Purpose::Click)),
+            None if self.asked.is_none() && self.hover_moved => {
+                self.hover_moved = false;
+                self.hover_at.map(|pixel| (pixel, Purpose::Hover))
+            }
+            None => None,
         };
-        let groups = [Tinted {
-            faces: &tinted,
-            tint: Tint {
-                colour: theme::VIEWPORT_SELECTION_TINT,
-                amount: theme::VIEWPORT_SELECTION_TINT_AMOUNT,
-            },
-        }];
+        let picking = asking.map(|([x, y], purpose)| {
+            let rect = PixelRect {
+                min: [x - PICK_REACH, y - PICK_REACH],
+                size: [(2 * PICK_REACH + 1) as u32; 2],
+            };
+            self.asked = Some((rect, purpose));
+            rect
+        });
+        let bodies: Vec<u32> = self.bodies.keys().copied().collect();
+        let (highlights, selected_faces) = split(self.selected.as_ref());
+        let (hovered, hovered_faces) = split(self.hovered.as_ref());
+        let mut groups = Vec::new();
+        // The selection's tint first, so a face both selected and hovered shows selected.
+        if !selected_faces.is_empty() {
+            groups.push(Tinted {
+                faces: &selected_faces,
+                tint: Tint {
+                    colour: theme::VIEWPORT_SELECTION_TINT,
+                    amount: theme::VIEWPORT_SELECTION_TINT_AMOUNT,
+                },
+            });
+        }
+        if !hovered_faces.is_empty() {
+            groups.push(Tinted {
+                faces: &hovered_faces,
+                tint: Tint {
+                    colour: theme::VIEWPORT_HOVER_TINT,
+                    amount: theme::VIEWPORT_HOVER_TINT_AMOUNT,
+                },
+            });
+        }
         let lines: Vec<Lines<'_>> = self
             .lines
             .iter()
@@ -253,12 +376,12 @@ impl Viewport {
             pixels_per_point,
             bodies: &bodies,
             highlights: &highlights,
-            hovered: &[],
+            hovered: &hovered,
             outlines: Outlines {
                 selected: theme::VIEWPORT_SELECTION_EDGE,
                 hovered: theme::VIEWPORT_HOVER_EDGE,
             },
-            tinted: if tinted.is_empty() { &[] } else { &groups },
+            tinted: &groups,
             picking,
             edges: true,
             vertices: None,
@@ -285,15 +408,6 @@ impl Viewport {
             Err(fault) => self.problem = Some(fault.to_string()),
         }
         again
-    }
-
-    /// The frame to show in the window, if one is ready.
-    #[cfg(target_os = "macos")]
-    pub fn shown(&self) -> Option<silico_surface::CFRetained<silico_surface::CVPixelBuffer>> {
-        match &self.device {
-            Device::Ready(gpu) if gpu.lost().is_none() => gpu.shown(),
-            _ => None,
-        }
     }
 
     /// The device taken once it has started: whether to paint again.
@@ -383,9 +497,14 @@ impl Viewport {
         self.sketches = still;
     }
 
-    /// A mesh read taken: its camera, and each body's mesh to upload and its names.
+    /// A mesh read taken: its camera, Home's, and the pane's unless it has been moved; and
+    /// each body's mesh to upload and its names.
     fn took(&mut self, read: MeshesRead) {
-        self.camera = Some(read.camera.camera());
+        let camera = read.camera.camera();
+        if !self.navigated || self.camera.is_none() {
+            self.camera = Some(camera.clone());
+        }
+        self.home = Some(camera);
         let mut bodies = BTreeMap::new();
         for meshed in read.bodies {
             let Some(body) = meshed.body else {
@@ -400,7 +519,6 @@ impl Viewport {
             bodies.insert(
                 body,
                 Body {
-                    feature: meshed.feature.clone(),
                     faces: names(&meshed.faces),
                     edges: names(&meshed.edges),
                     vertices: names(&meshed.vertices),
@@ -414,30 +532,40 @@ impl Viewport {
         }
         self.bodies = bodies;
         self.problem = None;
-        // A selection of a body no longer drawn goes.
+        // A selection or hover of a body no longer drawn goes; a hover of one that is is
+        // picked again, the body perhaps changed under it.
         if let Some(selected) = &self.selected
             && !self.bodies.contains_key(&selected.body)
         {
             self.selected = None;
         }
+        self.hovered = None;
+        self.hover_moved = self.hover_at.is_some();
     }
 
-    /// A picking answered: the click it answers selects what it found (an edge within the
-    /// reach before the face under the pointer), or clears the selection. Whether to paint
-    /// again (a stale answer asks again).
+    /// A picking answered: what it found (an edge within the reach before the face under
+    /// the pointer), or nothing, selected if a click asked for it and hovered if the pointer
+    /// did. Whether to paint again (a stale answer asks again).
     fn picked(&mut self, picking: &Picking) -> bool {
-        if self.asked != Some(picking.rect) {
+        let Some((rect, purpose)) = self.asked else {
+            return false;
+        };
+        if rect != picking.rect {
             return false;
         }
+        self.asked = None;
         if picking.stale {
-            let [x, y] = picking.rect.min;
-            self.click = Some([x + PICK_REACH, y + PICK_REACH]);
-            self.asked = None;
+            match purpose {
+                Purpose::Click => {
+                    let [x, y] = picking.rect.min;
+                    self.click = Some([x + PICK_REACH, y + PICK_REACH]);
+                }
+                Purpose::Hover => self.hover_moved = self.hover_at.is_some(),
+            }
             return true;
         }
-        self.asked = None;
         let hit = picking.edge.or(picking.hit);
-        self.selected = hit.and_then(|pick| {
+        let found = hit.and_then(|pick| {
             let body = self.bodies.get(&pick.body)?;
             let (list, n) = match pick.hit {
                 Element::Face(n) => (&body.faces, n),
@@ -445,14 +573,37 @@ impl Viewport {
                 Element::Vertex(n) => (&body.vertices, n),
             };
             let name = list.get(usize::try_from(n).ok()?.checked_sub(1)?)?.clone();
-            tracing::info!(%name, feature = body.feature.as_str(), "selected");
             Some(Selected {
                 body: pick.body,
                 element: pick.hit,
                 name,
             })
         });
+        match purpose {
+            Purpose::Click => {
+                if let Some(found) = &found {
+                    tracing::info!(name = %found.name, "selected");
+                }
+                self.selected = found;
+            }
+            // A hover answered after the pointer left the pane is let go.
+            Purpose::Hover if self.hover_at.is_none() => self.hovered = None,
+            Purpose::Hover => self.hovered = found,
+        }
         true
+    }
+}
+
+/// What `element` is drawn as: an edge or a vertex outlined, a face tinted.
+fn split(element: Option<&Selected>) -> (Elements, Elements) {
+    match element {
+        Some(Selected {
+            body,
+            element: element @ Element::Face(_),
+            ..
+        }) => (Vec::new(), vec![(*body, *element)]),
+        Some(Selected { body, element, .. }) => (vec![(*body, *element)], Vec::new()),
+        None => (Vec::new(), Vec::new()),
     }
 }
 

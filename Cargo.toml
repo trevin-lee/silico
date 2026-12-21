@@ -100,14 +100,14 @@ smallvec = "1"
 # The render worker's PNG (silico-render), the version Rerun already brings.
 png = "0.18"
 tracing = "0.1"
-# GPUI, for the GPUI app (crates/silico-app-gpui, docs/design/gpui-port.md): gpui-essentials'
-# pin, exactly (gpui-pre, a weekly snapshot of Zed's GPUI), so the app and gpui-essentials'
-# crates link one GPUI; its platform crate with font-kit, without which macOS draws no text;
-# Linux's wgpu renderer crate for its text system in tests; and gpui-essentials at one commit.
-gpui = { package = "gpui-pre", version = "=0.3.12" }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["font-kit"] }
-gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.12" }
-gpui-core = { git = "https://github.com/trevin-lee/gpui-essentials", rev = "0235f5796ffcc1b52bc63360e1c092081abba633" }
+# GPUI, for the GPUI app (crates/silico-app-gpui, docs/design/gpui-port.md): Zed's GPUI from
+# crates.io (gpui 0.3.0), exactly gpui-essentials' pin, so the app and gpui-essentials' crates
+# link one GPUI; its platform crate with font-kit, without which macOS draws no text; its wgpu
+# renderer crate, for Linux's text system in tests; and gpui-essentials at one commit.
+gpui = { version = "=0.3.0" }
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+gpui_renderer_wgpu = { version = "=0.3.0" }
+gpui-core = { git = "https://github.com/trevin-lee/gpui-essentials", rev = "6dcbd3ef43b1b46c3a6f2e3a4a29973128add40d" }
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 # SIGTERM for `silico serve` (MCP's stdio shutdown), through its safe `flag::register`: no
 # `unsafe` of Silico's own.

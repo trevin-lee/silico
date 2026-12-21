@@ -51,3 +51,12 @@ pub fn sketch_state_colour(state: silico_core::sketch_states::SketchState) -> [u
         SketchState::Invalid => SKETCH_INVALID,
     }
 }
+
+/// `VIEWPORT_HOVER_TINT` and its amount: a hovered face's tint, white.
+pub const VIEWPORT_HOVER_TINT: [u8; 3] = [0xff, 0xff, 0xff];
+pub const VIEWPORT_HOVER_TINT_AMOUNT: f32 = 0.28;
+/// `SELECTION_BG`, a pressed toggle's fill (the nav bar's Orbit while it's on) and a menu
+/// item's under the pointer.
+pub const SELECTION_BG: u32 = 0x186add;
+/// `WIDGET_BG` (GRAY_300), a button's fill at rest.
+pub const WIDGET_BG: u32 = 0x2c2b2b;

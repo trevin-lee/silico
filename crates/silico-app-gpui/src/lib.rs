@@ -1,15 +1,18 @@
 //! Silico's app on GPUI: phase 0's spike (docs/design/gpui-port.md). A window with the 3D
-//! viewport, drawn by silico-render on a wgpu device of its own and shown through a shared
-//! frame GPUI composites (macOS), picked on that device and resolved to names at once; the
-//! timeline, read from `timeline`; and a status line saying what's selected. One client of
-//! the command API, as the egui app, MCP, and the CLI are (ARCHITECTURE.md, invariant 3),
-//! never waiting on a command or the GPU on the UI thread (invariant 4).
+//! viewport, drawn by silico-render on a wgpu device of its own straight into a view GPUI
+//! shows beneath its content (a native view on macOS), picked on that device and resolved to
+//! names at once; orbited, panned, zoomed, hovered, and clicked through GPUI's own mouse
+//! events, from an element over the view, with a ViewCube's Home, a nav bar's Orbit, and a
+//! right click's menu over it; the timeline, read from `timeline`; and a status line saying
+//! what's selected. One client of the command API, as the egui app, MCP, and the CLI are
+//! (ARCHITECTURE.md, invariant 3), never waiting on a command or the GPU on the UI thread
+//! (invariant 4).
 //!
-//! It proves the choice of GPUI (gpui-essentials on gpui-pre 0.3.12); it isn't the port,
+//! It proves the choice of GPUI (gpui-essentials on Zed's gpui 0.3.0); it isn't the port,
 //! which moves the egui app over pane by pane (the design's section 8).
 
 pub mod gpu;
-pub mod nv12;
+pub mod navigate;
 pub mod theme;
 pub mod timeline;
 pub mod viewport;
@@ -19,9 +22,10 @@ use std::sync::Arc;
 
 use futures::StreamExt as _;
 use gpui::{
-    Bounds, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement as _, Pixels, Point, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Task, Window, canvas, div, px, rgb,
+    AnyElement, Bounds, ClickEvent, Context, DispatchPhase, FontWeight, InteractiveElement as _,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    Pixels, Point, Render, Role, ScrollEvent, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Task, Window, anchored, canvas, deferred, div, px, rgb,
 };
 use silico_core::command::{Opened, Running, SessionId, Sessions};
 use silico_core::kernel::Clients;
@@ -30,6 +34,9 @@ use silico_core::views::NamedView;
 pub use gpu::Adapter;
 pub use timeline::Timeline;
 pub use viewport::{Selected, Viewport};
+
+/// How far a primary press may move, in points, and still be a click.
+pub const CLICK_SLOP: f32 = 3.0;
 
 /// The family of the app's type ([`silico_font::INTER_MEDIUM`]).
 pub const UI_FONT: &str = "Inter";
@@ -55,6 +62,26 @@ pub struct Start {
     pub scale: Option<f32>,
 }
 
+/// A press in the viewport and what its drag does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Drag {
+    /// A primary press not yet moved past [`CLICK_SLOP`]: a click if it's released so.
+    Press { at: Point<Pixels> },
+    /// A primary press moved past it: nothing, in the spike (the port's box select).
+    Moved,
+    /// Orbiting, from the pointer's last place.
+    Orbit { last: Point<Pixels> },
+    /// Panning, from the pointer's last place.
+    Pan { last: Point<Pixels> },
+}
+
+/// The window's view of the viewport on macOS: the view GPUI shows, and its handle.
+#[cfg(target_os = "macos")]
+struct Native {
+    view: silico_surface::MetalView,
+    shown: gpui::NativeView,
+}
+
 /// The window's root view: the viewport over the status line and the timeline.
 pub struct Shell<P: Clients + 'static> {
     sessions: Arc<Sessions<P>>,
@@ -62,11 +89,19 @@ pub struct Shell<P: Clients + 'static> {
     session: Option<SessionId>,
     timeline: Timeline,
     viewport: Viewport,
-    /// Where the viewport was last painted, in the window's points: a click's pixel is
+    adapter: Adapter,
+    /// Where the viewport was last painted, in the window's points: a pointer's pixel is
     /// taken from its corner.
     viewport_at: Option<Bounds<Pixels>>,
     scale: Option<f32>,
-    /// Why the document couldn't be opened, if it couldn't.
+    drag: Option<Drag>,
+    /// Whether the nav bar's Orbit is on, a primary drag orbiting.
+    orbit_tool: bool,
+    /// Where the right click's menu is open, in the window's points.
+    menu: Option<Point<Pixels>>,
+    #[cfg(target_os = "macos")]
+    native: Option<Native>,
+    /// Why the document couldn't be opened, or the window's view made, if it couldn't.
     problem: Option<String>,
     /// The task that turns the core's wakes (and the device's start) into redraws.
     _wakes: Task<()>,
@@ -99,8 +134,14 @@ impl<P: Clients + 'static> Shell<P> {
             session: None,
             timeline: Timeline::default(),
             viewport,
+            adapter: start.adapter,
             viewport_at: None,
             scale: start.scale,
+            drag: None,
+            orbit_tool: false,
+            menu: None,
+            #[cfg(target_os = "macos")]
+            native: None,
             problem: None,
             _wakes: wakes,
         }
@@ -121,7 +162,7 @@ impl<P: Clients + 'static> Shell<P> {
         &self.viewport
     }
 
-    /// Why the document couldn't be opened, if it couldn't.
+    /// Why the document couldn't be opened, or the window's view made, if it couldn't.
     pub fn problem(&self) -> Option<&str> {
         self.problem.as_deref()
     }
@@ -134,6 +175,26 @@ impl<P: Clients + 'static> Shell<P> {
     /// The pixels per point the viewport draws at.
     pub fn scale(&self, window: &Window) -> f32 {
         self.scale.unwrap_or_else(|| window.scale_factor())
+    }
+
+    /// Whether the nav bar's Orbit is on.
+    pub fn orbiting(&self) -> bool {
+        self.orbit_tool
+    }
+
+    /// Whether the right click's menu is open.
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    /// The viewport's device lost, as a GPU reset would lose it: the spike's proof that the
+    /// rest of the window goes on (its test's, and a key of the spike's window).
+    pub fn lose_device(&mut self, cx: &mut Context<Self>) {
+        if let Some(gpu) = self.viewport.gpu() {
+            tracing::warn!("the viewport's device destroyed, on request");
+            gpu.device().destroy();
+        }
+        cx.notify();
     }
 
     /// Commands' answers taken, never waiting: the open, and the timeline; and the
@@ -174,22 +235,164 @@ impl<P: Clients + 'static> Shell<P> {
         }
     }
 
-    /// A press in the viewport: its pixel picked at the next frame.
-    fn pressed(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(bounds) = self.viewport_at else {
+    /// The window's view of the viewport made and shown, once, where the viewport draws on
+    /// Metal; a view that can't be is the shell's problem, and the pane draws nowhere.
+    #[cfg(target_os = "macos")]
+    fn native(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.adapter != Adapter::Metal || self.native.is_some() || self.problem.is_some() {
             return;
-        };
+        }
+        let made = silico_surface::MetalView::new().and_then(|view| {
+            let shown = view.attach(window, cx)?;
+            Ok(Native { view, shown })
+        });
+        match made {
+            Ok(native) => {
+                let [r, g, b] = gpu::BACKGROUND;
+                native.shown.set_background(
+                    rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)),
+                    cx,
+                );
+                self.native = Some(native);
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "the viewport's view couldn't be shown");
+                self.problem = Some(format!("The viewport can't show its frames: {e}"));
+            }
+        }
+    }
+
+    /// The pixel of the frame at `at`, a point of the window.
+    fn pixel(&self, at: Point<Pixels>, window: &Window) -> Option<[i32; 2]> {
+        let bounds = self.viewport_at?;
         let offset = at - bounds.origin;
-        let pixel = viewport::pixel_of(
+        Some(viewport::pixel_of(
             [f32::from(offset.x), f32::from(offset.y)],
             self.scale(window),
-        );
-        self.viewport.click(pixel);
+        ))
+    }
+
+    /// A press in the viewport: a primary press a click or, with Orbit on, an orbit; the
+    /// middle button's a pan, or with Shift an orbit (Fusion's); the secondary's, its menu.
+    fn pressed(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        self.menu = None;
+        let at = event.position;
+        self.drag = match event.button {
+            MouseButton::Left if self.orbit_tool => Some(Drag::Orbit { last: at }),
+            MouseButton::Left => Some(Drag::Press { at }),
+            MouseButton::Middle if event.modifiers.shift => Some(Drag::Orbit { last: at }),
+            MouseButton::Middle => Some(Drag::Pan { last: at }),
+            MouseButton::Right => {
+                self.menu = Some(at);
+                None
+            }
+            _ => None,
+        };
         cx.notify();
     }
 
-    /// The viewport painted into `bounds`: its frame drawn on its own device, and on macOS
-    /// the newest finished frame composited by GPUI.
+    /// The pointer moved over the viewport, no button held: what's under it hovered.
+    fn hovering(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        if self.drag.is_none() {
+            let pixel = self.pixel(at, window);
+            self.viewport.hover(pixel);
+            cx.notify();
+        }
+    }
+
+    /// The pointer moved anywhere in the window while a press in the viewport is held: the
+    /// drag's orbit or pan moved on.
+    fn dragged(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag else {
+            return;
+        };
+        let height = self
+            .viewport_at
+            .map_or(0.0, |b| f64::from(f32::from(b.size.height)));
+        self.drag = Some(match drag {
+            Drag::Press { at: from } => {
+                let moved = at - from;
+                if libm::hypotf(f32::from(moved.x), f32::from(moved.y)) > CLICK_SLOP {
+                    Drag::Moved
+                } else {
+                    drag
+                }
+            }
+            Drag::Moved => drag,
+            Drag::Orbit { last } => {
+                let d = at - last;
+                self.viewport.navigate(|camera| {
+                    navigate::orbit(camera, f64::from(f32::from(d.x)), f64::from(f32::from(d.y)))
+                });
+                Drag::Orbit { last: at }
+            }
+            Drag::Pan { last } => {
+                let d = at - last;
+                self.viewport.navigate(|camera| {
+                    navigate::pan(
+                        camera,
+                        f64::from(f32::from(d.x)),
+                        f64::from(f32::from(d.y)),
+                        height,
+                    )
+                });
+                Drag::Pan { last: at }
+            }
+        });
+        cx.notify();
+    }
+
+    /// A button released anywhere in the window: a press that didn't move a click, its
+    /// pixel picked at the next frame.
+    fn released(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        if let Some(Drag::Press { .. }) = self.drag.take()
+            && let Some(pixel) = self.pixel(at, window)
+        {
+            self.viewport.click(pixel);
+        }
+        cx.notify();
+    }
+
+    /// The wheel or a trackpad's scroll over the viewport: a zoom toward the pointer.
+    fn scrolled(&mut self, event: &ScrollEvent, window: &Window, cx: &mut Context<Self>) {
+        let Some(bounds) = self.viewport_at else {
+            return;
+        };
+        let delta = event.delta.pixel_delta(window.line_height());
+        let centre = bounds.center();
+        let cursor = [
+            f64::from(f32::from(event.position.x - centre.x)),
+            f64::from(f32::from(event.position.y - centre.y)),
+        ];
+        let height = f64::from(f32::from(bounds.size.height));
+        self.viewport.navigate(|camera| {
+            navigate::zoom(camera, f64::from(f32::from(delta.y)), cursor, height)
+        });
+        cx.notify();
+    }
+
+    /// The ViewCube's Home: the named view again.
+    pub fn home(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.viewport.home();
+        cx.notify();
+    }
+
+    /// The nav bar's Orbit switched.
+    pub fn toggle_orbit(&mut self, cx: &mut Context<Self>) {
+        self.orbit_tool = !self.orbit_tool;
+        cx.notify();
+    }
+
+    /// The menu's Clear Selection.
+    pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.viewport.clear_selection();
+        cx.notify();
+    }
+
+    /// The viewport painted into `bounds`: its frame drawn on its own device, into the
+    /// window's view on macOS.
     fn paint_viewport(&mut self, bounds: Bounds<Pixels>, window: &mut Window) {
         self.viewport_at = Some(bounds);
         let scale = self.scale(window);
@@ -197,6 +400,12 @@ impl<P: Clients + 'static> Shell<P> {
             f32::from(bounds.size.width) * scale,
             f32::from(bounds.size.height) * scale,
         ]);
+        #[cfg(target_os = "macos")]
+        if let Some(native) = &self.native {
+            native.view.set_scale(f64::from(scale));
+            self.viewport
+                .show_with(|instance| native.view.surface(instance).map_err(|e| e.to_string()));
+        }
         let sketches = self.timeline.sketches();
         let again = self.viewport.paint(
             &self.sessions,
@@ -205,27 +414,170 @@ impl<P: Clients + 'static> Shell<P> {
             &sketches,
             scale,
         );
-        #[cfg(target_os = "macos")]
-        if let Some(buffer) = self.viewport.shown() {
-            // The frame's own size in points: a side rounded up to even overhangs the pane
-            // by a pixel, which its content mask clips.
-            let shown = Bounds::new(
-                bounds.origin,
-                gpui::size(px(size[0] as f32 / scale), px(size[1] as f32 / scale)),
-            );
-            window.paint_surface(shown, buffer);
-        }
         if again {
             window.request_animation_frame();
         }
     }
+
+    /// The window's view of the viewport, while it's drawn into: an element GPUI shows it
+    /// at, beneath everything painted after it. Not painted, GPUI hides the view.
+    fn shown_view(&self) -> Option<AnyElement> {
+        #[cfg(target_os = "macos")]
+        if let Some(native) = &self.native
+            && self.viewport.showing()
+        {
+            return Some(
+                div()
+                    .absolute()
+                    .size_full()
+                    .child(native.shown.clone())
+                    .into_any_element(),
+            );
+        }
+        None
+    }
+
+    /// The viewport's overlays: the ViewCube's Home, the nav bar's Orbit, and the right
+    /// click's menu, each over the window's view and taking the mouse from it.
+    fn overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let home = div()
+            .id("viewport-home")
+            .role(Role::Button)
+            .aria_label("Home")
+            .debug_selector(|| "viewport-home".to_owned())
+            .occlude()
+            .absolute()
+            .top(px(12.0))
+            .right(px(12.0))
+            .size(px(64.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.0))
+            .bg(rgb(theme::WIDGET_BG))
+            .border_1()
+            .border_color(rgb(theme::PANEL_BORDER))
+            .text_size(px(12.0))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.home(cx)))
+            .child("Home");
+        let orbit = div()
+            .id("viewport-orbit")
+            .role(Role::Button)
+            .aria_label("Orbit")
+            .debug_selector(|| "viewport-orbit".to_owned())
+            .px(px(10.0))
+            .py(px(4.0))
+            .rounded(px(4.0))
+            .bg(rgb(if self.orbit_tool {
+                theme::SELECTION_BG
+            } else {
+                theme::WIDGET_BG
+            }))
+            .text_size(px(12.0))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_orbit(cx)))
+            .child("Orbit");
+        let nav = div()
+            .id("viewport-nav")
+            .debug_selector(|| "viewport-nav".to_owned())
+            .occlude()
+            .absolute()
+            .bottom(px(12.0))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .p(px(4.0))
+                    .rounded(px(6.0))
+                    .bg(rgb(theme::BOTTOM_BAR_BG))
+                    .border_1()
+                    .border_color(rgb(theme::PANEL_BORDER))
+                    .child(orbit),
+            );
+        let mut overlays = vec![home.into_any_element(), nav.into_any_element()];
+        if let Some(at) = self.menu {
+            let item = |id: &'static str, label: &'static str| {
+                div()
+                    .id(id)
+                    .role(Role::MenuItem)
+                    .aria_label(label)
+                    .debug_selector(move || id.to_owned())
+                    .px(px(8.0))
+                    .h(px(24.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(4.0))
+                    .hover(|style| style.bg(rgb(theme::SELECTION_BG)))
+                    .cursor_pointer()
+                    .child(label)
+            };
+            let menu =
+                div()
+                    .id("viewport-menu")
+                    .role(Role::Menu)
+                    .aria_label("Viewport menu")
+                    .debug_selector(|| "viewport-menu".to_owned())
+                    .occlude()
+                    .min_w(px(200.0))
+                    .p(px(4.0))
+                    .rounded(px(6.0))
+                    .bg(rgb(theme::BOTTOM_BAR_BG))
+                    .border_1()
+                    .border_color(rgb(theme::PANEL_BORDER))
+                    .text_size(px(12.0))
+                    .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        this.menu = None;
+                        cx.notify();
+                    }))
+                    .child(
+                        item("viewport-menu-home", "Home View")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.home(cx))),
+                    )
+                    .child(item("viewport-menu-clear", "Clear Selection").on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.clear_selection(cx)),
+                    ));
+            overlays.push(deferred(anchored().position(at).child(menu)).into_any_element());
+        }
+        overlays
+    }
 }
 
 impl<P: Clients + 'static> Render for Shell<P> {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.poll();
+        #[cfg(target_os = "macos")]
+        self.native(window, cx);
+        #[cfg(not(target_os = "macos"))]
+        let _ = window;
         let shell = cx.entity();
         let fault = self.viewport.fault().or_else(|| self.problem.clone());
+        let [r, g, b] = gpu::BACKGROUND;
+        // Over the window's view, taking every press, move, and scroll from it: the
+        // viewport's input reaches this code through GPUI's events on every platform.
+        let input = div()
+            .id("viewport-input")
+            .debug_selector(|| "viewport-input".to_owned())
+            .occlude()
+            .absolute()
+            .size_full()
+            .on_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.pressed(event, cx);
+            }))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.hovering(event.position, window, cx);
+            }))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !*hovered {
+                    this.viewport.hover(None);
+                    cx.notify();
+                }
+            }))
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                this.scrolled(event, window, cx);
+            }));
         let mut viewport = div()
             .id("viewport")
             .role(Role::Canvas)
@@ -235,21 +587,34 @@ impl<P: Clients + 'static> Render for Shell<P> {
             .flex_1()
             .w_full()
             .overflow_hidden()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    this.pressed(event.position, window, cx);
-                }),
-            )
+            .bg(rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)))
+            .children(self.shown_view())
             .child(
                 canvas(
                     |_, _, _| (),
                     move |bounds, (), window, cx| {
                         shell.update(cx, |shell, _| shell.paint_viewport(bounds, window));
+                        // A drag that started in the viewport is followed across the whole
+                        // window, and ended wherever it's released.
+                        let moved = shell.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
+                            if phase == DispatchPhase::Bubble {
+                                moved.update(cx, |s, cx| s.dragged(event.position, cx));
+                            }
+                        });
+                        let released = shell.clone();
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Bubble {
+                                released.update(cx, |s, cx| s.released(event.position, window, cx));
+                            }
+                        });
                     },
                 )
+                .absolute()
                 .size_full(),
-            );
+            )
+            .child(input)
+            .children(self.overlays(cx));
         if let Some(fault) = fault {
             viewport = viewport.child(
                 div()

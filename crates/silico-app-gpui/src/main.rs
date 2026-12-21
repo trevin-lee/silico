@@ -1,17 +1,24 @@
 //! `silico-app-gpui [FILE]`: the GPUI spike's window (docs/design/gpui-port.md), the
 //! document at FILE open in it. Its workers are found beside it, as the egui app's are.
 //!
-//! `SILICO_VIEWPORT_SCALE=1` draws the viewport at one pixel a point whatever the screen,
-//! GPUI scaling the frame to it: how a 1x screen shows the frame, on a Retina one.
+//! `SILICO_VIEWPORT_SCALE=1` draws the viewport at one pixel a point whatever the screen, its
+//! layer scaling the frame to the window: how a 1x screen shows the frame, on a Retina one.
+//! Ctrl+Alt+Shift+L destroys the viewport's device, as a GPU reset would lose it: the spike's
+//! proof that the rest of the window goes on.
 
 use std::io::Write as _;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui::{
+    AppContext as _, Bounds, KeyBinding, TaskExt as _, WindowBounds, WindowOptions, actions, px,
+    size,
+};
 use silico_app_gpui::{Adapter, Shell, Start};
 use silico_core::command::Sessions;
 use silico_core::views::NamedView;
+
+actions!(silico_app_gpui, [LoseViewportDevice]);
 
 fn main() -> ExitCode {
     silico_core::logging::init();
@@ -49,17 +56,32 @@ fn main() -> ExitCode {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         };
-        let opened = cx.open_window(options, move |window, cx| {
+        cx.bind_keys([KeyBinding::new(
+            "ctrl-alt-shift-l",
+            LoseViewportDevice,
+            None,
+        )]);
+        let opening = cx.open_window(options, move |window, cx| {
             let shell = cx.new(|cx| Shell::new(sessions, start, cx));
+            let lose = shell.clone();
+            cx.on_action(move |_: &LoseViewportDevice, cx| {
+                lose.update(cx, |shell, cx| shell.lose_device(cx));
+            });
             cx.new(|cx| gpui_core::Root::new(shell, window, cx))
         });
-        match opened {
-            Ok(_) => cx.activate(true),
+        // The window opens a tick later, off this closure.
+        cx.spawn(async move |cx| match opening.await {
+            Ok(_) => {
+                cx.update(|cx| cx.activate(true));
+                Ok(())
+            }
             Err(e) => {
                 tracing::error!("the window couldn't be opened: {e}");
-                cx.quit();
+                cx.update(|cx| cx.quit());
+                Err(e)
             }
-        }
+        })
+        .detach_and_log_err(cx);
     });
     ExitCode::SUCCESS
 }
