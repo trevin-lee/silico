@@ -91,9 +91,13 @@ workspace's `rust-version`). What the move brought:
 - **Waking.** The core's waker (`Sessions::on_change`, called off the UI thread with no lock
   held) sends on an unbounded channel; a task on GPUI's foreground (`cx.spawn`) takes each
   message and notifies the shell, which renders and takes what's come. The viewport's device,
-  started on a thread of its own, wakes it the same way. The viewport asks for the next frame
-  (`Window::request_animation_frame`) only while it has work: a read running, a submission in
-  flight, faces still being made, or a picking awaited. An idle window draws nothing.
+  started on a thread of its own, wakes it the same way. The viewport draws a frame only when
+  something it shows has changed (the model's meshes, the shown sketches, the camera, the
+  selection or the hover, the pane's size or scale) or a pick is asked, and asks for the next
+  frame (`Window::request_animation_frame`) only while it has work no waker will tell it of: a
+  submission still on the GPU, a drawable that wasn't free, faces still being uploaded, or a
+  picking awaited (let go after eight frames). An idle window draws nothing, which the spike's
+  test checks.
 - **The window opens a tick later.** `App::open_window` is a task in gpui 0.3.0; `main` awaits
   it on GPUI's foreground and quits, saying why, if it fails.
 - **Fonts.** Inter Medium and JetBrains Mono, from `silico-font`, added to GPUI's text system
@@ -118,8 +122,10 @@ its own. Two devices cost a little more memory and buy (Trevin, 2026-12-20):
   running: its pane says so (`Fault::Lost`), the view is hidden, and every other pane goes on.
   The spike's test destroys the viewport's device and checks it; on the Mac, Ctrl+Alt+Shift+L
   does the same in the spike's window (section 12).
-- **Independent pacing.** The viewport draws only when it has something new, at its own pace,
-  and a slow frame (a large model's first upload) never holds a frame of the window's.
+- **Independent pacing.** The viewport draws only when it has something new (section 2), at
+  its own pace, and a slow frame (a large model's first upload) never holds a frame of the
+  window's: while its last submission is unfinished it skips drawing and tries at the next
+  frame, and the rest of the window paints as ever.
 - **Independent upgrades.** silico-render's `re_renderer` and its wgpu (30.0.1) move when
   Silico moves them, never when GPUI's renderer does (GPUI's Linux renderer is already on wgpu
   31).
@@ -171,10 +177,10 @@ or keyboard focus (a plain `NSView` doesn't accept first responder), so no key g
   the egui app's look). Leaving the pane, or a new read of the model, clears it.
 - **Orbit**: Shift and the middle button (Fusion's), or a primary drag with the nav bar's Orbit
   on. **Pan**: the middle button. **Zoom**: the wheel or a trackpad's scroll, toward the pointer.
-  Each is the egui app's arithmetic (`navigate`, copied until `silico-ui`, section 5), and a
-  camera that makes no frame at the pane's size is refused, the view staying as it was. A drag is
-  followed across the whole window (`Window::on_mouse_event` from the viewport's paint) and ends
-  wherever it's released.
+  Each is the egui app's arithmetic, which both apps read from `silico_render::navigate`, and
+  a camera that makes no frame at the pane's size is refused, the view staying as it was. A
+  drag is followed across the whole window (`Window::on_mouse_event` from the viewport's paint)
+  and ends wherever it's released.
 - **Overlays**: Home (the ViewCube's stand-in, top right), the nav bar's Orbit, and a right
   click's menu (Home View, Clear Selection), each an element over the view that occludes it, so
   a press on one is its own and never picks. The spike's test presses each.
@@ -211,7 +217,8 @@ had in time is drawn at a later paint.
 - **The fallback**, if native views couldn't carry input or overlays: `Window::paint_surface`,
   which in gpui 0.3.0 still takes NV12 full range alone (`gpui_platform_apple`'s
   `metal_renderer.rs` 1216): a YUV 4:2:0 conversion pass and IOSurface frames, as the spike first
-  did (in this branch's history: `nv12.rs` and silico-surface's `Nv12Frame`), or a patch of about
+  did (its NV12 pass and IOSurface frames are in PR #756's first commits, kept on the
+  repository as `refs/pull/756/head` whatever is squash-merged), or a patch of about
   40 lines to `gpui_platform_apple` adding a BGRA branch, carried as `[patch.crates-io]` (Trevin's
   call). It isn't needed: the native view carries both (section 12).
 

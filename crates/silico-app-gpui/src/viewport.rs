@@ -5,30 +5,47 @@
 //! drew it. The shown sketches' lines (`sketch`) are drawn among the bodies in their state's
 //! colour. The camera is the pane's own once it's moved ([`Viewport::navigate`]).
 //!
+//! A frame is drawn only when something it shows has changed (the camera, the size, the
+//! bodies, a selection or hover, the lines) or a picking is to be asked, and another is asked
+//! for only while there's GPU work to finish: an idle pane draws nothing.
+//!
 //! Every command runs off the UI thread ([`Running`]), polled at each paint; the device is
 //! started off it too. Nothing here waits.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
-use silico_core::command::meshes::{Meshes, MeshesRead};
+use silico_core::command::meshes::{MeshElement, Meshes, MeshesRead};
 use silico_core::command::sketch::SketchRead;
 use silico_core::command::{ModelChoice, Running, SessionId, Sessions};
 use silico_core::document::FeatureId;
 use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
-use silico_protocol::{Camera, MAX_RENDER_SIDE};
+use silico_protocol::{Camera, MAX_RENDER_SIDE, Mesh};
 use silico_render::render::{Lines, Look, Strips};
 
 use crate::gpu::{
-    self, Adapter, Element, Fault, Frame, Gpu, Outlines, Picking, PixelRect, Tint, Tinted,
+    self, Adapter, Drawn, Element, Fault, Frame, Gpu, Outlines, Picking, PixelRect, Tint, Tinted,
 };
 use crate::theme;
 
 /// How far from the pointer a click takes an edge, in pixels, each way: the picking
 /// rectangle's half side.
 pub const PICK_REACH: i32 = 3;
+
+/// How many paints a picking waits for its answer, which comes a frame or two after it's
+/// asked: past this it's let go (a renderer that answers none), so the frames asked for
+/// while one waits stop. The egui app's `PICK_FRAMES`.
+pub const PICK_FRAMES: u32 = 8;
+
+/// The first delay before a mesh read that was refused is asked again; each refusal after
+/// it doubles it, up to [`RETRY_MOST`]. The egui app's.
+pub const RETRY_FIRST: Duration = Duration::from_millis(250);
+
+/// The longest delay before a refused mesh read is asked again.
+pub const RETRY_MOST: Duration = Duration::from_secs(8);
 
 /// A face, edge, or vertex the viewport has selected: its body and element, and its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +63,34 @@ struct Body {
     vertices: Vec<String>,
 }
 
+impl Body {
+    /// The names of `element`'s kind, and its number in them.
+    fn names(&self, element: Element) -> (&[String], u32) {
+        match element {
+            Element::Face(n) => (&self.faces, n),
+            Element::Edge(n) => (&self.edges, n),
+            Element::Vertex(n) => (&self.vertices, n),
+        }
+    }
+
+    /// The name of `element`, if the body has it.
+    fn name(&self, element: Element) -> Option<&String> {
+        let (names, n) = self.names(element);
+        names.get(usize::try_from(n).ok()?.checked_sub(1)?)
+    }
+
+    /// The element of `kind`'s kind named `name`, if the body has one.
+    fn find(&self, kind: Element, name: &str) -> Option<Element> {
+        let (names, _) = self.names(kind);
+        let n = u32::try_from(names.iter().position(|x| x == name)? + 1).ok()?;
+        Some(match kind {
+            Element::Face(_) => Element::Face(n),
+            Element::Edge(_) => Element::Edge(n),
+            Element::Vertex(_) => Element::Vertex(n),
+        })
+    }
+}
+
 /// A frame's elements, each of a body.
 type Elements = Vec<(u32, Element)>;
 
@@ -56,6 +101,31 @@ enum Purpose {
     Click,
     /// The pointer resting over the pane: what it finds is hovered (pre-selected).
     Hover,
+}
+
+/// A picking a frame asked for, awaiting its answer.
+#[derive(Debug, Clone, Copy)]
+struct Asked {
+    rect: PixelRect,
+    purpose: Purpose,
+    /// Paints since it was asked.
+    paints: u32,
+}
+
+/// A shown sketch's lines, as [`Viewport::sketch_lines`] gives them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShownLines {
+    /// Each strip's points, in the document's space.
+    pub strips: Vec<Vec<[f64; 3]>>,
+    /// The colour they're drawn in.
+    pub colour: [u8; 4],
+}
+
+/// A shown sketch's lines: their points, kept to be read back, and the strips drawn.
+struct SketchLines {
+    points: Vec<Vec<[f64; 3]>>,
+    strips: Strips,
+    colour: [u8; 4],
 }
 
 /// The device, as it stands.
@@ -71,34 +141,44 @@ pub struct Viewport {
     view: NamedView,
     device: Device,
     reading: Option<Running<MeshesRead>>,
-    /// Whether the model changed since the last read was asked.
+    /// Whether the model changed since the last mesh read was asked.
     stale: bool,
+    /// When a refused mesh read is asked again, and the delay after the next refusal.
+    retry_at: Option<Instant>,
+    retry_delay: Duration,
+    /// Whether the shown sketches are to be read again (the timeline listed them anew).
+    sketches_stale: bool,
     camera: Option<Camera>,
     /// The camera the last read gave for the pane's named view: Home's.
     home: Option<Camera>,
     /// Whether the camera has been moved from the read's since Home.
     navigated: bool,
     bodies: BTreeMap<u32, Body>,
-    /// Meshes read but not yet uploaded (the device still starting).
-    waiting: Vec<(u32, Arc<silico_protocol::Mesh>)>,
+    /// Each body's newest mesh read but not yet uploaded (the device still starting).
+    waiting: BTreeMap<u32, Arc<Mesh>>,
     sketches: Vec<(FeatureId, Running<SketchRead>)>,
-    lines: Vec<(Strips, [u8; 4])>,
-    /// The pixel last clicked, whose picking is asked for at the next frame.
+    lines: BTreeMap<FeatureId, SketchLines>,
+    /// The pixel last clicked, whose picking is asked for at the next frame drawn.
     click: Option<[i32; 2]>,
     /// The pixel the pointer rests on, if it's over the pane, and whether it has moved
-    /// since its picking was last asked.
+    /// (or the view under it) since its picking was last asked.
     hover_at: Option<[i32; 2]>,
     hover_moved: bool,
-    /// The rectangle asked for, once a frame has asked, and why: its answer selects or
-    /// hovers.
-    asked: Option<(PixelRect, Purpose)>,
+    asked: Option<Asked>,
     serial: u64,
     selected: Option<Selected>,
     hovered: Option<Selected>,
-    /// What the last read or rebuild said that keeps the bodies from being drawn.
-    problem: Option<String>,
-    /// The frame's size in pixels last drawn, and the pane's scale.
+    /// Why the last mesh read gave no bodies, if it didn't.
+    read_problem: Option<String>,
+    /// Why the last frame couldn't be drawn, if it couldn't.
+    draw_fault: Option<Fault>,
+    /// The frame's size in pixels, and the pane's pixels per point, last painted.
     size: [u32; 2],
+    pixels_per_point: f32,
+    /// Whether something the frame shows has changed since it was last drawn.
+    dirty: bool,
+    /// How many mesh reads have been taken.
+    reads: u64,
 }
 
 impl Viewport {
@@ -123,13 +203,16 @@ impl Viewport {
             device,
             reading: None,
             stale: true,
+            retry_at: None,
+            retry_delay: RETRY_FIRST,
+            sketches_stale: false,
             camera: None,
             home: None,
             navigated: false,
             bodies: BTreeMap::new(),
-            waiting: Vec::new(),
+            waiting: BTreeMap::new(),
             sketches: Vec::new(),
-            lines: Vec::new(),
+            lines: BTreeMap::new(),
             click: None,
             hover_at: None,
             hover_moved: false,
@@ -137,14 +220,25 @@ impl Viewport {
             serial: 0,
             selected: None,
             hovered: None,
-            problem: None,
+            read_problem: None,
+            draw_fault: None,
             size: [0, 0],
+            pixels_per_point: 0.0,
+            dirty: true,
+            reads: 0,
         }
     }
 
-    /// The model changed: read it again at the next paint.
+    /// The model changed: its meshes read again at the next paint.
     pub fn model_changed(&mut self) {
         self.stale = true;
+        self.retry_at = None;
+    }
+
+    /// The timeline listed the features anew: the shown sketches read again at the next
+    /// paint, from its listing.
+    pub fn sketches_changed(&mut self) {
+        self.sketches_stale = true;
     }
 
     /// What's selected.
@@ -159,17 +253,21 @@ impl Viewport {
 
     /// The selection cleared.
     pub fn clear_selection(&mut self) {
-        self.selected = None;
+        if self.selected.take().is_some() {
+            self.dirty = true;
+        }
     }
 
-    /// Why the viewport can't draw, if it can't: its device's fault or the read's.
+    /// Why the viewport can't draw, if it can't: its device's fault, the last frame's, or
+    /// the read's.
     pub fn fault(&self) -> Option<String> {
         match &self.device {
             Device::Failed(fault) => Some(fault.to_string()),
             Device::Ready(gpu) => gpu.lost().map(|why| Fault::Lost(why).to_string()),
             Device::Starting(_) => None,
         }
-        .or_else(|| self.problem.clone())
+        .or_else(|| self.draw_fault.as_ref().map(Fault::to_string))
+        .or_else(|| self.read_problem.clone())
     }
 
     /// Whether the device is ready.
@@ -195,6 +293,7 @@ impl Viewport {
         }
         self.camera = Some(moved);
         self.navigated = true;
+        self.dirty = true;
         // What's under the pointer has moved under it.
         self.hover_moved = self.hover_at.is_some();
         true
@@ -205,6 +304,7 @@ impl Viewport {
         if let Some(home) = &self.home {
             self.camera = Some(home.clone());
             self.navigated = false;
+            self.dirty = true;
             self.hover_moved = self.hover_at.is_some();
         }
     }
@@ -212,6 +312,22 @@ impl Viewport {
     /// How many bodies it holds.
     pub fn bodies(&self) -> usize {
         self.bodies.len()
+    }
+
+    /// The shown sketches' lines, by sketch, in ID order.
+    pub fn sketch_lines(&self) -> Vec<(FeatureId, ShownLines)> {
+        self.lines
+            .iter()
+            .map(|(id, lines)| {
+                (
+                    id.clone(),
+                    ShownLines {
+                        strips: lines.points.clone(),
+                        colour: lines.colour,
+                    },
+                )
+            })
+            .collect()
     }
 
     /// The device, for the tests that lose it.
@@ -222,9 +338,34 @@ impl Viewport {
         }
     }
 
-    /// The frame's size in pixels last drawn.
+    /// The frame's size in pixels last painted.
     pub fn size(&self) -> [u32; 2] {
         self.size
+    }
+
+    /// Whether a picking awaits its answer, and how many paints it has waited.
+    pub fn picking(&self) -> Option<u32> {
+        self.asked.map(|asked| asked.paints)
+    }
+
+    /// The name the last mesh read gives `element` of `body`, if it has one.
+    pub fn name_of(&self, body: u32, element: Element) -> Option<&String> {
+        self.bodies.get(&body)?.name(element)
+    }
+
+    /// How many frames have been drawn (each frame's serial).
+    pub fn frames(&self) -> u64 {
+        self.serial
+    }
+
+    /// How many mesh reads have been taken: one more each time the model is read again.
+    pub fn reads(&self) -> u64 {
+        self.reads
+    }
+
+    /// When a refused mesh read is to be asked again, if one is.
+    pub fn retry_at(&self) -> Option<Instant> {
+        self.retry_at
     }
 
     /// A click at `pixel` in the frame (its top-left the pane's): the element there selected
@@ -239,37 +380,34 @@ impl Viewport {
         if pixel != self.hover_at {
             self.hover_at = pixel;
             self.hover_moved = pixel.is_some();
-            if pixel.is_none() {
-                self.hovered = None;
+            if pixel.is_none() && self.hovered.take().is_some() {
+                self.dirty = true;
             }
         }
     }
 
     /// The window's view made the device's output, once the device is ready and while it
     /// isn't already: `make` gives a surface on the device's instance. A view that can't be
-    /// made is the pane's fault. Whether the device now draws into the window.
+    /// made is the pane's fault.
     pub fn show_with(
         &mut self,
         make: impl FnOnce(&wgpu::Instance) -> Result<wgpu::Surface<'static>, String>,
-    ) -> bool {
+    ) {
         let Device::Ready(gpu) = &mut self.device else {
-            return false;
+            return;
         };
         if gpu.showing() {
-            return true;
+            return;
         }
         let Some(instance) = gpu.instance() else {
-            return false;
+            return;
         };
         match make(instance) {
             Ok(surface) => {
                 gpu.show(surface);
-                true
+                self.dirty = true;
             }
-            Err(why) => {
-                self.device = Device::Failed(Fault::Surface(why));
-                false
-            }
+            Err(why) => self.device = Device::Failed(Fault::Surface(why)),
         }
     }
 
@@ -280,8 +418,9 @@ impl Viewport {
     }
 
     /// A paint of the pane at `size` pixels: the device's start taken, the reads moved on,
-    /// and a frame drawn. Whether to paint again soon: for the GPU's work alone (a
-    /// submission in flight, faces still being made, a picking awaited), since a command's
+    /// and a frame drawn if anything it shows has changed or a picking is to be asked.
+    /// Whether to paint again soon: for the GPU's work alone (a picking awaited, faces still
+    /// being made, a change to draw once the frame before it is done), since a command's
     /// answer wakes the window itself (`Sessions::on_change`).
     pub fn paint<P: Clients + 'static>(
         &mut self,
@@ -292,49 +431,66 @@ impl Viewport {
         pixels_per_point: f32,
     ) -> bool {
         let mut again = self.started();
-        self.size = size;
+        if size != self.size || pixels_per_point != self.pixels_per_point {
+            self.size = size;
+            self.pixels_per_point = pixels_per_point;
+            self.dirty = true;
+        }
+        let gone = match &self.device {
+            Device::Failed(_) => true,
+            Device::Ready(gpu) => gpu.lost().is_some(),
+            Device::Starting(_) => false,
+        };
+        // A failed or lost device is asked nothing more, and nothing is read for it: the
+        // pane says so (`fault`), and the rest of the window goes on.
+        if gone {
+            return false;
+        }
         if let Some(session) = session {
             self.read(sessions, session, sketch_ids);
         }
         let Device::Ready(gpu) = &mut self.device else {
             return again;
         };
-        // A lost device is asked nothing more: the pane says so (`fault`), and the rest of
-        // the window goes on.
-        if gpu.lost().is_some() {
-            return false;
-        }
-        for (body, mesh) in self.waiting.drain(..) {
-            if let Err(e) = gpu.upload(body, &mesh) {
-                self.problem = Some(e.to_string());
+        gpu.poll();
+        for (body, mesh) in std::mem::take(&mut self.waiting) {
+            match gpu.upload(body, &mesh) {
+                Ok(()) => self.dirty = true,
+                Err(e) => self.draw_fault = Some(e),
             }
         }
         let Some(camera) = self.camera.clone() else {
             return again;
         };
         if let Some(picking) = gpu.take_picking() {
-            again |= self.picked(&picking);
+            self.picked(&picking);
+        }
+        if let Some(asked) = &mut self.asked {
+            asked.paints += 1;
+            if asked.paints > PICK_FRAMES {
+                tracing::debug!(?asked, "a picking went unanswered and was let go");
+                self.asked = None;
+            }
         }
         let Device::Ready(gpu) = &mut self.device else {
             return again;
         };
         // A click's picking first; the hover's only once none is awaited, and only where
-        // the pointer has moved (or the view under it).
-        let asking = match self.click.take() {
+        // the pointer has moved (or the view under it). Taken only once a frame has asked
+        // for it.
+        let asking = match self.click {
             Some(pixel) => Some((pixel, Purpose::Click)),
             None if self.asked.is_none() && self.hover_moved => {
-                self.hover_moved = false;
                 self.hover_at.map(|pixel| (pixel, Purpose::Hover))
             }
             None => None,
         };
-        let picking = asking.map(|([x, y], purpose)| {
-            let rect = PixelRect {
-                min: [x - PICK_REACH, y - PICK_REACH],
-                size: [(2 * PICK_REACH + 1) as u32; 2],
-            };
-            self.asked = Some((rect, purpose));
-            rect
+        if !self.dirty && asking.is_none() && !gpu.uploading() {
+            return again || self.asked.is_some();
+        }
+        let picking = asking.map(|([x, y], _)| PixelRect {
+            min: [x - PICK_REACH, y - PICK_REACH],
+            size: [(2 * PICK_REACH + 1) as u32; 2],
         });
         let bodies: Vec<u32> = self.bodies.keys().copied().collect();
         let (highlights, selected_faces) = split(self.selected.as_ref());
@@ -361,10 +517,10 @@ impl Viewport {
         }
         let lines: Vec<Lines<'_>> = self
             .lines
-            .iter()
-            .map(|(strips, colour)| Lines {
-                strips,
-                colour: *colour,
+            .values()
+            .map(|lines| Lines {
+                strips: &lines.strips,
+                colour: lines.colour,
                 width: theme::VIEWPORT_SKETCH_WIDTH,
             })
             .collect();
@@ -390,24 +546,43 @@ impl Viewport {
             planes: &[],
             dim: 1.0,
         };
-        match gpu.draw(&frame) {
-            Ok(more) => {
-                again |= more || self.asked.is_some() || gpu.busy();
-                if self
-                    .problem
-                    .as_deref()
-                    .is_some_and(|p| p.starts_with("The viewport can't draw"))
-                {
-                    self.problem = None;
+        let drawn = gpu.draw(&frame);
+        let uploading = gpu.uploading();
+        match drawn {
+            Ok(Drawn::Deferred) => again = true,
+            Ok(drawn @ (Drawn::Shown | Drawn::Unshown { .. })) => {
+                // The frame was prepared, so its picking was asked: taken now.
+                if let (Some(rect), Some((_, purpose))) = (picking, asking) {
+                    match purpose {
+                        Purpose::Click => self.click = None,
+                        Purpose::Hover => self.hover_moved = false,
+                    }
+                    self.asked = Some(Asked {
+                        rect,
+                        purpose,
+                        paints: 0,
+                    });
+                }
+                self.draw_fault = None;
+                match drawn {
+                    Drawn::Shown => self.dirty = false,
+                    Drawn::Unshown { again: soon } => again |= soon,
+                    Drawn::Deferred => {}
                 }
             }
             Err(Fault::Lost(why)) => {
                 // Kept by the device; said by `fault`.
                 tracing::warn!(%why, "the viewport stopped: its device was lost");
+                return false;
             }
-            Err(fault) => self.problem = Some(fault.to_string()),
+            Err(fault) => {
+                // Said over the pane, and not drawn again until something changes.
+                tracing::warn!(%fault, "the viewport's frame wasn't drawn");
+                self.draw_fault = Some(fault);
+                self.dirty = false;
+            }
         }
-        again
+        again || self.asked.is_some() || uploading
     }
 
     /// The device taken once it has started: whether to paint again.
@@ -423,6 +598,7 @@ impl Viewport {
                     return true;
                 }
                 self.device = Device::Ready(Box::new(gpu));
+                self.dirty = true;
                 true
             }
             Ok(Err(fault)) => {
@@ -438,27 +614,36 @@ impl Viewport {
         }
     }
 
-    /// The mesh and sketch reads asked and taken.
+    /// The mesh and sketch reads asked and taken: a refused mesh read asked again after a
+    /// delay that doubles.
     fn read<P: Clients + 'static>(
         &mut self,
         sessions: &Arc<Sessions<P>>,
         session: &SessionId,
         sketch_ids: &[FeatureId],
     ) {
+        if self.retry_at.is_some_and(|at| Instant::now() >= at) {
+            self.retry_at = None;
+            self.stale = true;
+        }
         if self.stale && self.reading.is_none() && self.size[0] > 0 && self.size[1] > 0 {
             self.stale = false;
+            let [width, height] = read_size(self.size);
             self.reading = Some(sessions.meshes(
                 session,
                 ModelChoice::Current,
                 Meshes {
                     view: Some(self.view),
                     camera: None,
-                    width: read_size(self.size)[0],
-                    height: read_size(self.size)[1],
+                    width,
+                    height,
                     features: None,
                     held: Vec::new(),
                 },
             ));
+        }
+        if self.sketches_stale {
+            self.sketches_stale = false;
             self.sketches = sketch_ids
                 .iter()
                 .map(|id| {
@@ -468,14 +653,25 @@ impl Viewport {
                     )
                 })
                 .collect();
-            self.lines.clear();
+            // A sketch no longer listed is no longer drawn.
+            let before = self.lines.len();
+            self.lines.retain(|id, _| sketch_ids.contains(id));
+            self.dirty |= self.lines.len() != before;
         }
         if let Some(running) = self.reading.take() {
             match running.try_take() {
                 Ok(response) => match response.result {
-                    Ok(read) => self.took(read),
+                    Ok(read) => {
+                        self.retry_delay = RETRY_FIRST;
+                        self.took(read);
+                    }
                     Err(problems) => {
-                        self.problem = problems.errors().first().map(|e| e.message().to_owned());
+                        self.read_problem = Some(problems.errors().first().map_or_else(
+                            || "The model's meshes couldn't be read.".to_owned(),
+                            |e| e.message().to_owned(),
+                        ));
+                        self.retry_at = Some(Instant::now() + self.retry_delay);
+                        self.retry_delay = (self.retry_delay * 2).min(RETRY_MOST);
                     }
                 },
                 Err(running) => self.reading = Some(running),
@@ -485,11 +681,16 @@ impl Viewport {
         for (id, running) in std::mem::take(&mut self.sketches) {
             match running.try_take() {
                 Ok(response) => {
-                    if let Ok(read) = response.result
-                        && let Some(lines) = sketch_lines(&read)
-                    {
-                        self.lines.push(lines);
+                    let lines = response.result.ok().and_then(|read| sketch_lines(&read));
+                    match lines {
+                        Some(lines) => {
+                            self.lines.insert(id, lines);
+                        }
+                        None => {
+                            self.lines.remove(&id);
+                        }
                     }
+                    self.dirty = true;
                 }
                 Err(running) => still.push((id, running)),
             }
@@ -497,9 +698,10 @@ impl Viewport {
         self.sketches = still;
     }
 
-    /// A mesh read taken: its camera, Home's, and the pane's unless it has been moved; and
-    /// each body's mesh to upload and its names.
+    /// A mesh read taken: its camera, Home's, and the pane's unless it has been moved; each
+    /// body's mesh to upload and its names; and the selection found again by its name.
     fn took(&mut self, read: MeshesRead) {
+        self.reads += 1;
         let camera = read.camera.camera();
         if !self.navigated || self.camera.is_none() {
             self.camera = Some(camera.clone());
@@ -511,11 +713,10 @@ impl Viewport {
                 continue;
             };
             if let Some(mesh) = &meshed.mesh {
-                self.waiting.push((body, Arc::clone(mesh)));
+                self.waiting.insert(body, Arc::clone(mesh));
             }
-            let names = |elements: &[silico_core::command::meshes::MeshElement]| {
-                elements.iter().map(|e| e.name.to_string()).collect()
-            };
+            let names =
+                |elements: &[MeshElement]| elements.iter().map(|e| e.name.to_string()).collect();
             bodies.insert(
                 body,
                 Body {
@@ -530,67 +731,75 @@ impl Viewport {
                 gpu.forget(*gone);
             }
         }
+        self.waiting.retain(|body, _| bodies.contains_key(body));
         self.bodies = bodies;
-        self.problem = None;
-        // A selection or hover of a body no longer drawn goes; a hover of one that is is
-        // picked again, the body perhaps changed under it.
-        if let Some(selected) = &self.selected
-            && !self.bodies.contains_key(&selected.body)
-        {
-            self.selected = None;
-        }
+        self.read_problem = None;
+        // The selection by its name, never its number, which the new meshes may give
+        // another element: found again in the new read, or dropped if it's gone.
+        self.selected = self.selected.take().and_then(|selected| {
+            self.bodies.iter().find_map(|(&body, b)| {
+                b.find(selected.element, &selected.name)
+                    .map(|element| Selected {
+                        body,
+                        element,
+                        name: selected.name.clone(),
+                    })
+            })
+        });
+        // A hover is picked again, the bodies perhaps changed under it.
         self.hovered = None;
         self.hover_moved = self.hover_at.is_some();
+        self.dirty = true;
     }
 
     /// A picking answered: what it found (an edge within the reach before the face under
     /// the pointer), or nothing, selected if a click asked for it and hovered if the pointer
-    /// did. Whether to paint again (a stale answer asks again).
-    fn picked(&mut self, picking: &Picking) -> bool {
-        let Some((rect, purpose)) = self.asked else {
-            return false;
+    /// did. A stale answer (a body replaced since) asks again.
+    fn picked(&mut self, picking: &Picking) {
+        let Some(asked) = self.asked else {
+            return;
         };
-        if rect != picking.rect {
-            return false;
+        if asked.rect != picking.rect {
+            return;
         }
         self.asked = None;
         if picking.stale {
-            match purpose {
+            match asked.purpose {
                 Purpose::Click => {
                     let [x, y] = picking.rect.min;
                     self.click = Some([x + PICK_REACH, y + PICK_REACH]);
                 }
                 Purpose::Hover => self.hover_moved = self.hover_at.is_some(),
             }
-            return true;
+            return;
         }
         let hit = picking.edge.or(picking.hit);
         let found = hit.and_then(|pick| {
-            let body = self.bodies.get(&pick.body)?;
-            let (list, n) = match pick.hit {
-                Element::Face(n) => (&body.faces, n),
-                Element::Edge(n) => (&body.edges, n),
-                Element::Vertex(n) => (&body.vertices, n),
-            };
-            let name = list.get(usize::try_from(n).ok()?.checked_sub(1)?)?.clone();
+            let name = self.bodies.get(&pick.body)?.name(pick.hit)?.clone();
             Some(Selected {
                 body: pick.body,
                 element: pick.hit,
                 name,
             })
         });
-        match purpose {
+        let was = match asked.purpose {
             Purpose::Click => {
                 if let Some(found) = &found {
                     tracing::info!(name = %found.name, "selected");
                 }
-                self.selected = found;
+                std::mem::replace(&mut self.selected, found)
             }
             // A hover answered after the pointer left the pane is let go.
-            Purpose::Hover if self.hover_at.is_none() => self.hovered = None,
-            Purpose::Hover => self.hovered = found,
+            Purpose::Hover if self.hover_at.is_none() => self.hovered.take(),
+            Purpose::Hover => std::mem::replace(&mut self.hovered, found),
+        };
+        let now = match asked.purpose {
+            Purpose::Click => &self.selected,
+            Purpose::Hover => &self.hovered,
+        };
+        if was != *now {
+            self.dirty = true;
         }
-        true
     }
 }
 
@@ -621,7 +830,7 @@ fn gpu_look(gpu: &mut Gpu) -> Result<(), Fault> {
 /// plane isn't placed or it draws nothing. Arcs are left out: the spike shows the lines its
 /// pads and pockets are made of (the port takes the egui app's `sketch::lines`, chords and
 /// dashes and all).
-fn sketch_lines(read: &SketchRead) -> Option<(Strips, [u8; 4])> {
+fn sketch_lines(read: &SketchRead) -> Option<SketchLines> {
     let plane = *read.plane.as_ref().ok()?;
     let points: BTreeMap<_, _> = read
         .members
@@ -655,7 +864,11 @@ fn sketch_lines(read: &SketchRead) -> Option<(Strips, [u8; 4])> {
         return None;
     }
     let [r, g, b] = theme::sketch_state_colour(read.states.state);
-    Strips::new(strips).ok().map(|s| (s, [r, g, b, 255]))
+    Strips::new(strips.clone()).ok().map(|drawn| SketchLines {
+        points: strips,
+        strips: drawn,
+        colour: [r, g, b, 255],
+    })
 }
 
 /// The size a `meshes` read asks for: the frame's, scaled by one factor so its longer side

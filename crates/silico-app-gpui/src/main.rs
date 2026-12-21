@@ -11,14 +11,14 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use gpui::{
-    AppContext as _, Bounds, KeyBinding, TaskExt as _, WindowBounds, WindowOptions, actions, px,
-    size,
+    AppContext as _, Bounds, KeyBinding, QuitMode, TaskExt as _, WindowBounds, WindowOptions,
+    actions, px, size,
 };
 use silico_app_gpui::{Adapter, Shell, Start};
 use silico_core::command::Sessions;
 use silico_core::views::NamedView;
 
-actions!(silico_app_gpui, [LoseViewportDevice]);
+actions!(silico_app_gpui, [LoseViewportDevice, Quit]);
 
 fn main() -> ExitCode {
     silico_core::logging::init();
@@ -56,11 +56,14 @@ fn main() -> ExitCode {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         };
-        cx.bind_keys([KeyBinding::new(
-            "ctrl-alt-shift-l",
-            LoseViewportDevice,
-            None,
-        )]);
+        // Closing the window quits, as the egui app's does, its session, workers, and disk
+        // watch with it; and Cmd+Q quits too.
+        cx.set_quit_mode(QuitMode::LastWindowClosed);
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.bind_keys([
+            KeyBinding::new("ctrl-alt-shift-l", LoseViewportDevice, None),
+            KeyBinding::new("cmd-q", Quit, None),
+        ]);
         let opening = cx.open_window(options, move |window, cx| {
             let shell = cx.new(|cx| Shell::new(sessions, start, cx));
             let lose = shell.clone();

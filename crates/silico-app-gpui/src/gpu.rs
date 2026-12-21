@@ -12,6 +12,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::theme;
 use silico_protocol::Mesh;
 pub use silico_render::render::{
     Element, Frame, Outlines, Pick, Picking, PixelRect, RenderFailure, Renderer, Tint, Tinted,
@@ -50,11 +51,26 @@ impl std::fmt::Display for Fault {
     }
 }
 
-/// The colour the viewport's frame is cleared to under the bodies: the middle of the
-/// prototype's viewport gradient (0x141517 to 0x2a2c30, `theme::VIEWPORT_BG_*`), which the
-/// spike draws flat. Also the colour the window shows where the view hasn't caught up with
-/// its pane, as the window is resized.
-pub const BACKGROUND: [u8; 3] = [0x1f, 0x20, 0x23];
+/// The colour the viewport's frame is cleared to under the bodies ([`theme::VIEWPORT_BG`]),
+/// as bytes.
+pub const BACKGROUND: [u8; 3] = {
+    let [_, r, g, b] = theme::VIEWPORT_BG.to_be_bytes();
+    [r, g, b]
+};
+
+/// What became of a frame [`Gpu::draw`] was given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drawn {
+    /// Not drawn, nor its picking asked: the frame before it still on the GPU, or the
+    /// renderer backing off. Drawn at a later paint.
+    Deferred,
+    /// Prepared and submitted, its picking with it, but not shown: the view's next drawable
+    /// not to be had now. Drawn again at a later paint: soon, or (`again` false: the window
+    /// isn't seen) when the window paints anew.
+    Unshown { again: bool },
+    /// Drawn whole.
+    Shown,
+}
 
 /// What a frame is drawn into.
 enum Output {
@@ -221,10 +237,8 @@ impl Gpu {
         }
     }
 
-    /// `frame` drawn, if it can be now: whether the pane should paint again soon (a
-    /// submission in flight, faces still being made, or the frame put off: the one before
-    /// it still on the GPU, or the view's next drawable not yet to be had).
-    pub fn draw(&mut self, frame: &Frame<'_>) -> Result<bool, Fault> {
+    /// `frame` drawn, if it can be now, and what became of it.
+    pub fn draw(&mut self, frame: &Frame<'_>) -> Result<Drawn, Fault> {
         let _span = tracing::debug_span!(
             "viewport_frame",
             width = frame.size_px[0],
@@ -236,17 +250,20 @@ impl Gpu {
             return Err(Fault::Lost(why));
         }
         if self.in_flight.is_some() {
-            return Ok(true);
+            return Ok(Drawn::Deferred);
         }
         self.sized(frame.size_px)?;
         let prepared = match self.renderer.prepare(frame) {
             Ok(prepared) => prepared,
-            Err(RenderFailure::BackingOff { .. }) => return Ok(true),
+            Err(RenderFailure::BackingOff { .. }) => return Ok(Drawn::Deferred),
             Err(e) => return Err(Fault::Render(e.to_string())),
         };
         let (view, shown) = match &self.output {
             Output::Offscreen(Some((_, view))) => (view.clone(), None),
-            Output::Offscreen(None) => return Ok(true),
+            Output::Offscreen(None) => {
+                self.queue.submit([prepared]);
+                return Ok(Drawn::Unshown { again: true });
+            }
             Output::Shown { surface, .. } => match surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(texture) => (
                     texture
@@ -266,17 +283,17 @@ impl Gpu {
                 // Drawn at a later paint, its picking's readback submitted now.
                 wgpu::CurrentSurfaceTexture::Timeout => {
                     self.queue.submit([prepared]);
-                    return Ok(true);
+                    return Ok(Drawn::Unshown { again: true });
                 }
                 // The window isn't seen: drawn when it's shown again, which paints anew.
                 wgpu::CurrentSurfaceTexture::Occluded => {
                     self.queue.submit([prepared]);
-                    return Ok(false);
+                    return Ok(Drawn::Unshown { again: false });
                 }
                 wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                     self.reconfigure();
                     self.queue.submit([prepared]);
-                    return Ok(true);
+                    return Ok(Drawn::Unshown { again: true });
                 }
                 wgpu::CurrentSurfaceTexture::Validation => {
                     return Err(Fault::Surface(
@@ -316,13 +333,12 @@ impl Gpu {
         self.queue
             .on_submitted_work_done(move || told.store(true, Ordering::Release));
         self.in_flight = Some(done);
-        Ok(true)
+        Ok(Drawn::Shown)
     }
 
-    /// Whether the renderer still has faces to make, or a frame is on the GPU, so the pane
-    /// should paint again.
-    pub fn busy(&self) -> bool {
-        self.renderer.uploading() || self.in_flight.is_some()
+    /// Whether the renderer still has faces to make, which only frames drawn make.
+    pub fn uploading(&self) -> bool {
+        self.renderer.uploading()
     }
 
     /// The view's surface configured again at the next frame.

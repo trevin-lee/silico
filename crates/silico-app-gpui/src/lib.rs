@@ -12,7 +12,6 @@
 //! which moves the egui app over pane by pane (the design's section 8).
 
 pub mod gpu;
-pub mod navigate;
 pub mod theme;
 pub mod timeline;
 pub mod viewport;
@@ -27,9 +26,10 @@ use gpui::{
     Pixels, Point, Render, Role, ScrollEvent, SharedString, StatefulInteractiveElement as _,
     Styled as _, Task, Window, anchored, canvas, deferred, div, px, rgb,
 };
-use silico_core::command::{Opened, Running, SessionId, Sessions};
+use silico_core::command::{Opened, Revision, Running, SessionId, Sessions};
 use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
+use silico_render::navigate;
 
 pub use gpu::Adapter;
 pub use timeline::Timeline;
@@ -88,8 +88,15 @@ pub struct Shell<P: Clients + 'static> {
     opening: Option<Running<Opened>>,
     session: Option<SessionId>,
     timeline: Timeline,
+    /// The revision the timeline and the meshes were last asked for: asked again only once
+    /// the session's moves past it, so a read refused is never asked again at every wake.
+    asked: Option<Revision>,
     viewport: Viewport,
+    /// The GPU the viewport draws on: on Metal, into the window's view (macOS's alone).
+    #[cfg(target_os = "macos")]
     adapter: Adapter,
+    /// When the shell is woken to ask a refused mesh read again, and the task that wakes it.
+    retry: Option<(std::time::Instant, Task<()>)>,
     /// Where the viewport was last painted, in the window's points: a pointer's pixel is
     /// taken from its corner.
     viewport_at: Option<Bounds<Pixels>>,
@@ -133,8 +140,11 @@ impl<P: Clients + 'static> Shell<P> {
             opening,
             session: None,
             timeline: Timeline::default(),
+            asked: None,
             viewport,
+            #[cfg(target_os = "macos")]
             adapter: start.adapter,
+            retry: None,
             viewport_at: None,
             scale: start.scale,
             drag: None,
@@ -197,9 +207,9 @@ impl<P: Clients + 'static> Shell<P> {
         cx.notify();
     }
 
-    /// Commands' answers taken, never waiting: the open, and the timeline; and the
-    /// timeline and the meshes read again when the session's revision moves past the
-    /// listing's.
+    /// Commands' answers taken, never waiting: the open, and the timeline (the viewport's
+    /// sketches read again from its new listing); and the timeline and the meshes read again
+    /// when the session's revision moves past the one they were last asked for.
     fn poll(&mut self) {
         if let Some(running) = self.opening.take() {
             match running.try_take() {
@@ -215,7 +225,9 @@ impl<P: Clients + 'static> Shell<P> {
                 Err(running) => self.opening = Some(running),
             }
         }
-        self.timeline.poll();
+        if self.timeline.poll() {
+            self.viewport.sketches_changed();
+        }
         let Some(session) = &self.session else {
             return;
         };
@@ -226,7 +238,8 @@ impl<P: Clients + 'static> Shell<P> {
             Ok(status) => Some(status.rebuild.revision),
             Err(_) => None,
         };
-        if revision.is_some() && revision != self.timeline.revision() {
+        if revision.is_some() && revision != self.asked {
+            self.asked = revision;
             self.timeline.reading(
                 self.sessions
                     .timeline(session, silico_core::command::ModelChoice::Current),
@@ -248,11 +261,7 @@ impl<P: Clients + 'static> Shell<P> {
         });
         match made {
             Ok(native) => {
-                let [r, g, b] = gpu::BACKGROUND;
-                native.shown.set_background(
-                    rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)),
-                    cx,
-                );
+                native.shown.set_background(rgb(theme::VIEWPORT_BG), cx);
                 self.native = Some(native);
             }
             Err(e) => {
@@ -365,10 +374,11 @@ impl<P: Clients + 'static> Shell<P> {
             f64::from(f32::from(event.position.y - centre.y)),
         ];
         let height = f64::from(f32::from(bounds.size.height));
-        self.viewport.navigate(|camera| {
+        if self.viewport.navigate(|camera| {
             navigate::zoom(camera, f64::from(f32::from(delta.y)), cursor, height)
-        });
-        cx.notify();
+        }) {
+            cx.notify();
+        }
     }
 
     /// The ViewCube's Home: the named view again.
@@ -392,8 +402,13 @@ impl<P: Clients + 'static> Shell<P> {
     }
 
     /// The viewport painted into `bounds`: its frame drawn on its own device, into the
-    /// window's view on macOS.
-    fn paint_viewport(&mut self, bounds: Bounds<Pixels>, window: &mut Window) {
+    /// window's view on macOS; and the shell woken when a refused read is to be asked again.
+    fn paint_viewport(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.viewport_at = Some(bounds);
         let scale = self.scale(window);
         let size = gpu::frame_size([
@@ -416,6 +431,17 @@ impl<P: Clients + 'static> Shell<P> {
         );
         if again {
             window.request_animation_frame();
+        }
+        let retry_at = self.viewport.retry_at();
+        if retry_at != self.retry.as_ref().map(|(at, _)| *at) {
+            self.retry = retry_at.map(|at| {
+                let wait = at.saturating_duration_since(std::time::Instant::now());
+                let wake = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                });
+                (at, wake)
+            });
         }
     }
 
@@ -554,7 +580,6 @@ impl<P: Clients + 'static> Render for Shell<P> {
         let _ = window;
         let shell = cx.entity();
         let fault = self.viewport.fault().or_else(|| self.problem.clone());
-        let [r, g, b] = gpu::BACKGROUND;
         // Over the window's view, taking every press, move, and scroll from it: the
         // viewport's input reaches this code through GPUI's events on every platform.
         let input = div()
@@ -587,13 +612,13 @@ impl<P: Clients + 'static> Render for Shell<P> {
             .flex_1()
             .w_full()
             .overflow_hidden()
-            .bg(rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)))
+            .bg(rgb(theme::VIEWPORT_BG))
             .children(self.shown_view())
             .child(
                 canvas(
                     |_, _, _| (),
                     move |bounds, (), window, cx| {
-                        shell.update(cx, |shell, _| shell.paint_viewport(bounds, window));
+                        shell.update(cx, |shell, cx| shell.paint_viewport(bounds, window, cx));
                         // A drag that started in the viewport is followed across the whole
                         // window, and ended wherever it's released.
                         let moved = shell.clone();

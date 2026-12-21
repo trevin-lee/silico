@@ -2,6 +2,26 @@
 //! values the egui app's `theme` holds, written here as plain sRGB so this crate needn't link
 //! egui. The port moves the theme into a module of its own both apps read (docs/design/
 //! gpui-port.md, section 5); until then these are copies, each named after its egui twin.
+//!
+//! Most of them are Rerun's design tokens, from `re_ui` 0.38.1 (`data/dark_theme.ron`,
+//! `data/color_table.ron`, and `src/design_tokens.rs`), as the egui app's are. They are
+//! Copyright (c) 2022 Rerun Technologies AB <opensource@rerun.io>, and used under its terms:
+//! licensed under either of the Apache License, Version 2.0
+//! (<http://www.apache.org/licenses/LICENSE-2.0>) or the MIT license
+//! (<http://opensource.org/licenses/MIT>), at your option. Under the MIT license:
+//!
+//! > Permission is hereby granted, free of charge, to any person obtaining a copy of this
+//! > software and associated documentation files (the "Software"), to deal in the Software
+//! > without restriction, including without limitation the rights to use, copy, modify,
+//! > merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+//! > permit persons to whom the Software is furnished to do so, subject to the following
+//! > conditions: The above copyright notice and this permission notice shall be included in
+//! > all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS",
+//! > WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+//! > WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+//! > NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+//! > OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+//! > OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 /// `PANEL_BG`, the panes' fill (GRAY_100).
 pub const PANEL_BG: u32 = 0x0d0d0d;
@@ -20,6 +40,10 @@ pub const WARNING: u32 = 0xff7a0c;
 /// `ERROR_TEXT`.
 pub const ERROR_TEXT: u32 = 0xff3865;
 
+/// The viewport's background: the middle of the prototype's viewport gradient (0x141517 to
+/// 0x2a2c30, `VIEWPORT_BG_*`), which the spike draws flat. Also the colour the window shows
+/// where the viewport's view hasn't caught up with its pane, as the window is resized.
+pub const VIEWPORT_BG: u32 = 0x1f2023;
 /// `VIEWPORT_BODY`, `VIEWPORT_EDGE`, and `VIEWPORT_EDGE_WIDTH`: the bodies' look.
 pub const VIEWPORT_BODY: [u8; 3] = [0xb9, 0xc0, 0xca];
 pub const VIEWPORT_EDGE: [u8; 3] = [0x10, 0x10, 0x10];

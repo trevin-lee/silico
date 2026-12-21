@@ -1,13 +1,12 @@
-//! The viewport's camera controls: orbit about the target, pan, and zoom toward the cursor,
-//! as the egui app's `navigate::orbit`, `pan`, and `zoom` make them (docs/design/m5.0-app.md,
-//! section 8, *Navigation*), copied here because that module is written against egui's types;
-//! the port moves it whole into a module both apps read (docs/design/gpui-port.md,
-//! section 8). Each gives the camera it makes, or none when that camera makes no frame, so
-//! the view stays as it was.
+//! The viewport's camera controls both apps share (docs/design/m5.0-app.md, section 8,
+//! *Navigation*; docs/ux/fusion.md, *Navigation defaults*): orbit about the target, pan, and
+//! zoom toward the cursor, on the core's [`Camera`] in `f64`. The egui app's `navigate`
+//! re-exports them beside its fits and named views, and the GPUI app reads them here
+//! (docs/design/gpui-port.md, section 4). Each gives the camera it makes, or none when that
+//! camera makes no frame ([`Camera::frame`]), so the view stays as it was.
 
-use silico_protocol::Camera;
-use silico_protocol::Projection;
 use silico_protocol::vec3::{cross, dot, sub};
+use silico_protocol::{Camera, Projection};
 
 /// How far a drag of one point orbits, in degrees: half a turn across 360 points.
 pub const ORBIT_DEGREES_PER_POINT: f64 = 0.5;
@@ -38,8 +37,9 @@ fn checked(camera: Camera) -> Option<Camera> {
     camera.frame().ok().map(|_| camera)
 }
 
-/// How many mm a point spans at the target's depth, in a view `height` points high.
-fn mm_per_point(camera: &Camera, height: f64) -> Option<f64> {
+/// How many mm a point spans at the target's depth, in a view `height` points high: what a
+/// pan moves the view by for each point dragged.
+pub fn mm_per_point(camera: &Camera, height: f64) -> Option<f64> {
     let frame = camera.frame().ok()?;
     let view_height = match camera.projection {
         Projection::Orthographic { view_height } => view_height,
@@ -50,9 +50,10 @@ fn mm_per_point(camera: &Camera, height: f64) -> Option<f64> {
     (height > 0.0 && height.is_finite()).then(|| view_height / height)
 }
 
-/// Orbits about the target by a drag of `dx`, `dy` points (y down), as Fusion's constrained
-/// orbit turns a Z-up model: across, about the world's Z through the target; up and down,
-/// about the view's right. The model turns with the pointer.
+/// Orbits about the target by a drag of `dx`, `dy` points (y down, as the screen's), as
+/// Fusion's constrained orbit turns a Z-up model: across, about the world's Z through the
+/// target; up and down, about the view's right. The model turns with the pointer: a drag to
+/// the right brings its left side into view, and a drag up its bottom.
 pub fn orbit(camera: &Camera, dx: f64, dy: f64) -> Option<Camera> {
     let frame = camera.frame().ok()?;
     let per_point = ORBIT_DEGREES_PER_POINT.to_radians();
@@ -81,10 +82,10 @@ pub fn pan(camera: &Camera, dx: f64, dy: f64, height: f64) -> Option<Camera> {
     })
 }
 
-/// Zooms by `scroll` points of the wheel (positive in) toward the point under the cursor,
-/// `cursor` points from the view's centre (y down), in a view `height` points high: that
-/// point, at the target's depth, stays under the cursor. The view's size scales by
-/// 2^(−scroll / 200).
+/// Zooms by `scroll` points of the wheel (positive toward the model: in) toward the point
+/// under the cursor, `cursor` points from the view's centre (y down), in a view `height`
+/// points high: that point, at the target's depth, stays under the cursor (#196's M5.6;
+/// docs/design/m5.0-app.md, section 8). The view's size scales by 2^(−scroll / 200).
 pub fn zoom(camera: &Camera, scroll: f64, cursor: [f64; 2], height: f64) -> Option<Camera> {
     let frame = camera.frame().ok()?;
     let mm = mm_per_point(camera, height)?;

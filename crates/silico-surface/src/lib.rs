@@ -6,11 +6,11 @@
 //! drawable's size, which GPUI leaves alone. The view takes no mouse and no keys of its own:
 //! the viewport covers it with a GPUI element that takes them.
 //!
-//! An FFI crate: `unsafe` is permitted here and nowhere else (ARCHITECTURE.md, invariant 8),
+//! An FFI crate, where `unsafe` is permitted (ARCHITECTURE.md, invariant 8, which names it),
 //! for AppKit's and QuartzCore's calls, GPUI's attachment of a native view, and wgpu's surface
 //! on a layer. Elsewhere than macOS it's empty: GPUI shows native views on macOS alone.
 
-// FFI crate: `unsafe` is permitted here and nowhere else (see ARCHITECTURE.md).
+// FFI crate: `unsafe` is permitted here (ARCHITECTURE.md, invariant 8).
 #![allow(unsafe_code)]
 
 use std::fmt;

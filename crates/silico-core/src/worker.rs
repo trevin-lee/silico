@@ -1892,10 +1892,10 @@ fn profile_dir(dir: &Path) -> Option<&Path> {
 }
 
 /// `binary` beside `exe` once `exe`'s links are resolved (or, for a test binary, in the
-/// build's directory above it, [`profile_dir`]), if it's a file there. An `exe` that can't be resolved is looked beside as it's
-/// given: on Linux, an executable replaced while it runs (a rebuild, an upgrade) reads as
-/// `PATH (deleted)`, whose directory is the one it ran from, as the lookup did before
-/// it resolved links.
+/// build's directory above it, [`profile_dir`]), if it's a file there. An `exe` that can't
+/// be resolved is looked beside as it's given: on Linux, an executable replaced while it runs
+/// (a rebuild, an upgrade) reads as `PATH (deleted)`, whose directory is the one it ran
+/// from, as the lookup did before it resolved links.
 fn beside(exe: &Path, env: &str, binary: &str, noun: &str, build: &str) -> Result<PathBuf, Error> {
     let resolved = std::fs::canonicalize(exe).unwrap_or_else(|_| {
         use std::os::unix::ffi::OsStrExt as _;
