@@ -357,6 +357,24 @@ mod window {
                 view.visible()
             ));
         }
+        // Its layer's pixels per point: each finite scale above 0 it's given, the rest left
+        // out (not a number, infinite, 0, or below), a change after them taken.
+        view.set_scale(2.5);
+        for (given, want) in [
+            (f64::NAN, 2.5),
+            (f64::INFINITY, 2.5),
+            (0.0, 2.5),
+            (-1.0, 2.5),
+            (3.0, 3.0),
+        ] {
+            view.set_scale(given);
+            if view.scale() != want {
+                return Err(format!(
+                    "a view's scale, {given} given after those before it, is {}, not {want}",
+                    view.scale()
+                ));
+            }
+        }
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::METAL,
             ..wgpu::InstanceDescriptor::new_without_display_handle()

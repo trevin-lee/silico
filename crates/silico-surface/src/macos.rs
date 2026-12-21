@@ -80,6 +80,11 @@ impl MetalView {
         }
     }
 
+    /// The layer's pixels per point, as the layer has it.
+    pub fn scale(&self) -> f64 {
+        self.layer.contentsScale()
+    }
+
     /// A wgpu surface on the layer, of `instance` (a Metal one). The surface holds the layer
     /// itself, so it may outlive the view.
     pub fn surface(
