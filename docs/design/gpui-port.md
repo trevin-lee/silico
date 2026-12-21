@@ -342,18 +342,21 @@ The spike's test (`crates/silico-app-gpui/tests/spike.rs`) opens `tests/golden/p
 
 `tests/shell.rs` drives the shell on the fake kernel the same way: a document that can't be
 opened is the shell's problem in the core's words, the viewport draws at the scale it's given
-(its frame two pixels a point at 2), and a refused mesh read is asked again when its delay is
-up by the window's own timer, with no frame asked for by the test; a body the model no longer has
-is let go by the device (`Renderer::holds`, a two-block document with one block removed); a
-block's faces made one a frame when the upload budget is one face (`Gpu::set_upload_budget`),
-so frames keep coming till they're all made; and a move or a release that an element over the
-viewport keeps (stopping its propagation) never reaches the viewport's drag, which goes on
-after a release over it. `tests/binary.rs` runs the executable alone, with no workers beside
+(its frame three pixels a point at 3, where GPUI's test window is 2), and a refused mesh read is
+asked again when its delay is up by the window's own timer, with no frame asked for by the
+test; a body the model no longer has is let go by the device (`Renderer::holds`, a two-block
+document with one block removed); a block's faces made one a frame when the upload budget is
+one face (`Gpu::set_upload_budget`), the viewport asking for each frame till they're all made,
+as many frames as the block has faces, with no frame asked for by the test; and a move that an
+element over the viewport keeps (stopping its propagation) never turns the view, while a
+release there ends the drag all the same, as a release anywhere does in SolidWorks and Fusion. `tests/binary.rs` runs the executable alone, with no workers beside
 it: exit 2, naming each one missing, before any window. The viewport's rules that
 need no device are its unit tests, on a device that never starts: a picking taken only from the
 frame that asked, and let go after eight paints with nothing on the GPU, none counted while it's
 busy; the picking square and its centre; the tints' order; the bodies a read drops; a read for a
-pane of no pixels; a view never navigated following each read, one navigated kept.
+pane of no pixels; a view never navigated following each read, one navigated kept; and what a
+frame given to the device became (`Viewport::after_draw`): one deferred while the GPU is busy
+keeps its click to ask at the next, one drawn takes it and awaits its picking.
 
 A headless window has no surface, so the window's view is tested on macOS's Metal, on GitHub's
 macos-15 runner (its GPU Apple's paravirtual device), never on a developer's machine:
@@ -361,8 +364,11 @@ macos-15 runner (its GPU Apple's paravirtual device), never on a developer's mac
 test harness runs a test on), listed and run only where `SILICO_METAL_WINDOW=1`. It opens the
 shell in a real window on the fake kernel, Metal its adapter, and checks the block drawn into
 the window's view, which is seen and is the one drawn into (`Shell::view_seen`), its surface
-configured at the frame's size; frames drawn as the model is read again three times, the
-view neither made nor configured again; the surface configured again once it's said outdated
+configured at the frame's size; the frame shown read back from the view's drawable
+(`Gpu::capture_next_frame`, which makes the surface copyable only once a test asks), the
+block's lit colour at its centre and the background at its corner; a view made alone neither
+seen nor drawn into till a surface is made on it; frames drawn as the model is read again
+three times, the view neither made nor configured again; the surface configured again once it's said outdated
 (`Viewport::surface_outdated`, standing in for the system's word) and at the new size once the
 window is resized; and the device lost, said as `Destroyed` and the view hidden.
 `.github/workflows/app-macos.yml` runs it on every change to the app, its view, or the
