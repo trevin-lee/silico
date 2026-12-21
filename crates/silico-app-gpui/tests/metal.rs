@@ -270,8 +270,8 @@ mod window {
                  drawn into: {still})"
             ));
         }
-        // The pixels the window shows, read back from the view's drawable: the block at the
-        // frame's centre, the background at its corner.
+        // The pixels the window shows, read back from the view's drawable: the block lit, the
+        // background at its corner.
         pixels(cx, shell).await?;
         // Its surface outdated: configured again, at the same size.
         let (now, _, _) = surface(cx, shell);
@@ -370,8 +370,8 @@ mod window {
         Ok(())
     }
 
-    /// The frame shown read back: the block's lit colour at its centre (the Top view's frame
-    /// centred on the block's top), the viewport's background at its corner.
+    /// The frame shown read back: the block's lit colour over a hundredth of it at least, the
+    /// viewport's background at its corner.
     async fn pixels<P: Clients + 'static>(
         cx: &mut AsyncApp,
         shell: &Entity<Shell<P>>,
@@ -416,13 +416,36 @@ mod window {
                 "the frame's corner is {corner:02x?}, not the background {background:02x?}"
             ));
         }
-        // The block's top faces the eye: its body colour (`theme::VIEWPORT_BODY`, b9 c0 ca)
-        // lit, so far brighter than the background, and bluer than it is red, as the body is.
-        let centre = rgb(width / 2, height / 2);
-        let [r, g, b] = centre;
-        if !(r <= g && g <= b && r > background[0] + 64) {
+        // The block as the fake kernel meshes it: one triangle across its box, its normals the
+        // eye's way, and its edges along the box's diagonal, through the frame's centre (so the
+        // centre is an edge's stroke, not the body). Its lit body colour (`theme::VIEWPORT_BODY`,
+        // b9 c0 ca) is far brighter than the background, and no redder than it is blue, as the
+        // body is: at least a hundredth of the frame is so lit.
+        let lit = |[r, g, b]: [u8; 3]| {
+            let floor = background[2] + 64;
+            r > floor && g > floor && b > floor && r <= b
+        };
+        let total = width as usize * height as usize;
+        let mut count = 0usize;
+        let mut brightest = [0u8; 3];
+        for y in 0..height {
+            for x in 0..width {
+                let pixel = rgb(x, y);
+                if lit(pixel) {
+                    count += 1;
+                }
+                if pixel.iter().map(|&c| u32::from(c)).sum::<u32>()
+                    > brightest.iter().map(|&c| u32::from(c)).sum::<u32>()
+                {
+                    brightest = pixel;
+                }
+            }
+        }
+        if count * 100 < total {
             return Err(format!(
-                "the frame's centre is {centre:02x?}, not the block's lit body colour"
+                "{count} of the frame's {total} pixels are the block's lit body colour (the \
+                 brightest {brightest:?}, the centre {:?})",
+                rgb(width / 2, height / 2)
             ));
         }
         Ok(())

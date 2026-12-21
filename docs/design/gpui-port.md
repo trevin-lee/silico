@@ -366,7 +366,8 @@ shell in a real window on the fake kernel, Metal its adapter, and checks the blo
 the window's view, which is seen and is the one drawn into (`Shell::view_seen`), its surface
 configured at the frame's size; the frame shown read back from the view's drawable
 (`Gpu::capture_next_frame`, which makes the surface copyable only once a test asks), the
-block's lit colour at its centre and the background at its corner; a view made alone neither
+block's lit colour over a hundredth of the frame at least (the fake kernel meshes it as one
+triangle, its edges through the frame's centre) and the background at its corner; a view made alone neither
 seen nor drawn into till a surface is made on it; frames drawn as the model is read again
 three times, the view neither made nor configured again; the surface configured again once it's said outdated
 (`Viewport::surface_outdated`, standing in for the system's word) and at the new size once the
