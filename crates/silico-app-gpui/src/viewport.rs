@@ -1202,7 +1202,10 @@ mod tests {
             threads.iter().all(JoinHandle::is_finished)
         };
         while !ended() {
-            assert!(Instant::now() < deadline, "the first device's thread never ended");
+            assert!(
+                Instant::now() < deadline,
+                "the first device's thread never ended"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
         // The second held in its wake: running when it's taken, the first gone.
