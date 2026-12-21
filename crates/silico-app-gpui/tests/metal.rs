@@ -16,16 +16,32 @@ mod common;
 
 const NAME: &str = "the_viewport_draws_into_the_windows_view_on_metal";
 
+/// libtest's options given their value as the next argument.
+const TAKES_VALUE: [&str; 7] = [
+    "--format",
+    "--test-threads",
+    "--skip",
+    "--color",
+    "--logfile",
+    "--shuffle-seed",
+    "-Z",
+];
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let wanted = cfg!(target_os = "macos")
         && std::env::var_os("SILICO_METAL_WINDOW").is_some_and(|v| v == "1");
     let exact = args.iter().any(|a| a == "--exact");
-    let filters: Vec<&str> = args
-        .iter()
-        .map(String::as_str)
-        .filter(|a| !a.starts_with('-'))
-        .collect();
+    // The test's name filters: libtest's arguments but the options and their values.
+    let mut filters = Vec::new();
+    let mut given = args.iter().map(String::as_str);
+    while let Some(arg) = given.next() {
+        if TAKES_VALUE.contains(&arg) {
+            given.next();
+        } else if !arg.starts_with('-') {
+            filters.push(arg);
+        }
+    }
     let chosen = filters
         .iter()
         .all(|f| if exact { *f == NAME } else { NAME.contains(f) });
