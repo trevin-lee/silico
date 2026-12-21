@@ -30,7 +30,6 @@ use silico_app_gpui::{Adapter, Shell, Start};
 use silico_core::cache::Cache;
 use silico_core::command::Sessions;
 use silico_core::document::FeatureId;
-use silico_core::document::json;
 use silico_core::fake::never_waits;
 use silico_core::pool::KernelPool;
 use silico_core::views::NamedView;
@@ -55,6 +54,8 @@ const PLATE_TOP: &str = "p0000001.pad.Face(G s0000001.sketch.Face1)";
 /// (-30, 15)) at z = 8: (-20, 15, 8) is on it, 10 from its end.
 const BACK_EDGE: &str = "p0000001.pad.Edge(G s0000001.sketch.Edge.na000003)";
 const BACK_EDGE_AT: [f64; 3] = [-20.0, 15.0, 8.0];
+/// Past the plate's back (y = 15), 3 mm out, inside the top view's fit: nothing.
+const PAST_THE_PART: [f64; 3] = [-25.0, 18.0, 8.0];
 
 type Spike = Shell<KernelPool>;
 
@@ -223,6 +224,10 @@ fn run() {
     for (circle, centre, radius) in [(&circles[0], -15.0, 3.0), (&circles[1], 15.0, 4.0)] {
         assert_eq!(circle.len(), 73);
         assert_eq!(circle[0], [centre + radius, 0.0, 0.0]);
+        // A quarter of the way round, its top; and closed.
+        let near = |p: [f64; 3], q: [f64; 3]| p.iter().zip(q).all(|(a, b)| (a - b).abs() < 1e-9);
+        assert!(near(circle[18], [centre, radius, 0.0]), "{:?}", circle[18]);
+        assert!(near(circle[72], circle[0]), "{:?}", circle[72]);
         for p in circle {
             let off = libm::hypot(p[0] - centre, p[1]);
             assert!((off - radius).abs() < 1e-9 && p[2] == 0.0, "{p:?}");
@@ -251,7 +256,7 @@ fn run() {
 
     // A click on the boss's top selects it by name; one on the plate's top, the plate's.
     click_at(vcx, &shell, [0.0, 0.0, 14.0]);
-    until(vcx, &shell, "the boss's top is selected", |s, _| {
+    until_drawn(vcx, &shell, "the boss's top is selected", |s, _| {
         s.viewport().selected().is_some()
     });
     assert_eq!(selected(vcx, &shell).as_deref(), Some(BOSS_TOP));
@@ -259,7 +264,7 @@ fn run() {
     step(vcx, &shell);
     assert!(node(&a11y(vcx), "Status", BOSS_TOP).is_some());
     click_at(vcx, &shell, [-25.0, 10.0, 8.0]);
-    until(vcx, &shell, "the plate's top is selected", |s, _| {
+    until_drawn(vcx, &shell, "the plate's top is selected", |s, _| {
         s.viewport().selected().is_some_and(|x| x.name != BOSS_TOP)
     });
     assert_eq!(selected(vcx, &shell).as_deref(), Some(PLATE_TOP));
@@ -269,20 +274,54 @@ fn run() {
     // A click on the plate's back top edge selects the edge, within a few pixels of it,
     // over the face beside it.
     click_at(vcx, &shell, BACK_EDGE_AT);
-    until(vcx, &shell, "the back edge is selected", |s, _| {
+    until_drawn(vcx, &shell, "the back edge is selected", |s, _| {
         s.viewport().selected().is_some_and(|x| x.name != PLATE_TOP)
     });
     assert_eq!(selected(vcx, &shell).as_deref(), Some(BACK_EDGE));
 
     // Past the part, nothing.
-    click_at(vcx, &shell, [-29.0, 40.0, 8.0]);
-    until(vcx, &shell, "the selection is cleared", |s, _| {
+    click_at(vcx, &shell, PAST_THE_PART);
+    until_drawn(vcx, &shell, "the selection is cleared", |s, _| {
+        s.viewport().selected().is_none()
+    });
+
+    // A click while the frame before is still on the GPU waits for it: no picking is asked
+    // till a frame can be drawn, and then the click selects.
+    settle(vcx, &shell);
+    hold(vcx, &shell, true);
+    click_at(vcx, &shell, [0.0, 0.0, 14.0]);
+    for _ in 0..10 {
+        step(vcx, &shell);
+    }
+    assert_eq!(selected(vcx, &shell), None);
+    assert_eq!(read(vcx, &shell, |s, _| s.viewport().picking()), None);
+    hold(vcx, &shell, false);
+    until_drawn(vcx, &shell, "the held click selects", |s, _| {
+        s.viewport().selected().is_some()
+    });
+    assert_eq!(selected(vcx, &shell).as_deref(), Some(BOSS_TOP));
+    // A picking whose answer never comes is let go after a few frames, and the viewport
+    // rests again, the selection as it was.
+    vcx.update(|_, cx| shell.update(cx, |s, _| s.viewport_mut().drop_answers(true)));
+    click_at(vcx, &shell, [-25.0, 10.0, 8.0]);
+    until(
+        vcx,
+        &shell,
+        "the dropped click's picking is asked",
+        |s, _| s.viewport().picking().is_some(),
+    );
+    idle(vcx, &shell);
+    assert_eq!(read(vcx, &shell, |s, _| s.viewport().picking()), None);
+    assert_eq!(selected(vcx, &shell).as_deref(), Some(BOSS_TOP));
+    vcx.update(|_, cx| shell.update(cx, |s, _| s.viewport_mut().drop_answers(false)));
+    click_at(vcx, &shell, PAST_THE_PART);
+    until(vcx, &shell, "the selection is cleared again", |s, _| {
         s.viewport().selected().is_none()
     });
 
     // The pointer resting on the boss's top pre-selects it, selecting nothing.
     hover_at(vcx, &shell, [0.0, 0.0, 14.0]);
-    until(vcx, &shell, "the boss's top is hovered", |s, _| {
+    until_drawn(vcx, &shell, "the boss's top is hovered", |s, _| {
         s.viewport().hovered().is_some()
     });
     assert_eq!(hovered(vcx, &shell).as_deref(), Some(BOSS_TOP));
@@ -292,10 +331,14 @@ fn run() {
         .debug_bounds("timeline")
         .expect("the timeline isn't drawn")
         .center();
+    let drawn = frames(vcx, &shell);
     vcx.simulate_mouse_move(away, None, Modifiers::none());
     until(vcx, &shell, "the hover is let go", |s, _| {
         s.viewport().hovered().is_none()
     });
+    // And the frame without it drawn.
+    settle(vcx, &shell);
+    assert!(frames(vcx, &shell) > drawn);
 
     // The plate's top selected for what follows, each of which must leave it so.
     click_at(vcx, &shell, [-25.0, 10.0, 8.0]);
@@ -326,12 +369,15 @@ fn run() {
     // 200 points of scroll at the view's centre halve its height (2^(−200 / 200)), the point
     // under the pointer, the target, kept.
     let centre = read(vcx, &shell, |s, _| s.viewport_bounds().unwrap().center());
+    let drawn = frames(vcx, &shell);
     vcx.simulate_event(ScrollEvent {
         position: centre,
         delta: ScrollDelta::Pixels(point(px(0.0), px(200.0))),
         ..Default::default()
     });
-    step(vcx, &shell);
+    // The view moved is drawn (once the frame before is off the GPU).
+    settle(vcx, &shell);
+    assert!(frames(vcx, &shell) > drawn);
     let zoomed = camera(vcx, &shell);
     assert_eq!(
         zoomed.projection,
@@ -340,6 +386,29 @@ fn run() {
         }
     );
     assert_eq!(zoomed.target, read_camera.target);
+    // Off the centre, 100 points of scroll toward the pointer: the point under it, at the
+    // target's depth (the top view looks down z), stays under it, and the view's height
+    // goes by 2^(−100 / 200).
+    let under = [
+        zoomed.target[0] + 10.0,
+        zoomed.target[1] - 6.0,
+        zoomed.target[2],
+    ];
+    let pointer = seen_at(vcx, &shell, under);
+    vcx.simulate_event(ScrollEvent {
+        position: pointer,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(100.0))),
+        ..Default::default()
+    });
+    step(vcx, &shell);
+    let still = seen_at(vcx, &shell, under);
+    let off = (still - pointer).map(f32::from);
+    assert!(
+        off.x.abs() < 0.01 && off.y.abs() < 0.01,
+        "{pointer:?} {still:?}"
+    );
+    let expected_height = height(&zoomed) * libm::exp2(-0.5);
+    assert!((height(&camera(vcx, &shell)) - expected_height).abs() < 1e-9);
 
     // Shift and the middle button dragged 180 points right orbit a quarter turn about z (half
     // a degree a point): the view's up from the top view's +y to +x.
@@ -353,25 +422,30 @@ fn run() {
         (up[0] - 1.0).abs() < 1e-9 && up[1].abs() < 1e-9 && up[2].abs() < 1e-9,
         "{up:?}"
     );
-    // The middle button alone pans: 40 points right moves the target left, along the view's
-    // right (+x now), by 40 points' worth at the view's scale.
+    // The middle button alone pans, the model following the pointer: 40 points right and 20
+    // down move the view by as many points' worth at its scale against the drag, along its
+    // right (now −y) and its up (now +x): the target by (20, 40) points' worth.
     let before = camera(vcx, &shell);
     let points_high = f64::from(f32::from(
         read(vcx, &shell, |s, _| s.viewport_bounds().unwrap())
             .size
             .height,
     ));
-    let pan_to = centre + point(px(40.0), px(0.0));
+    let mm = height(&before) / points_high;
+    let pan_to = centre + point(px(40.0), px(20.0));
     vcx.simulate_mouse_down(centre, MouseButton::Middle, Modifiers::none());
     vcx.simulate_mouse_move(pan_to, MouseButton::Middle, Modifiers::none());
     vcx.simulate_mouse_up(pan_to, MouseButton::Middle, Modifiers::none());
     step(vcx, &shell);
     let panned = camera(vcx, &shell);
-    let moved = panned.target[0] - before.target[0];
-    let expected_move = -40.0 * height(&before) / points_high;
+    let moved = [0, 1, 2].map(|i| panned.target[i] - before.target[i]);
+    let expected_move = [20.0 * mm, 40.0 * mm, 0.0];
     assert!(
-        (moved - expected_move).abs() < 1e-9,
-        "{moved} {expected_move}"
+        moved
+            .iter()
+            .zip(expected_move)
+            .all(|(a, b)| (a - b).abs() < 1e-9),
+        "{moved:?} {expected_move:?}"
     );
 
     // The nav bar's Orbit: a primary drag orbits.
@@ -386,7 +460,13 @@ fn run() {
     vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
     vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
     step(vcx, &shell);
-    assert_ne!(camera(vcx, &shell).up, before.up);
+    // Another quarter turn about z: the view's up from +x to −y.
+    let up = camera(vcx, &shell).frame().unwrap().up;
+    assert_ne!(up, before.up);
+    assert!(
+        up[0].abs() < 1e-9 && (up[1] + 1.0).abs() < 1e-9 && up[2].abs() < 1e-9,
+        "{up:?}"
+    );
     vcx.simulate_click(orbit.center(), Modifiers::none());
     step(vcx, &shell);
     assert!(!read(vcx, &shell, |s, _| s.orbiting()));
@@ -412,14 +492,15 @@ fn run() {
     assert!(!read(vcx, &shell, |s, _| s.menu_open()));
     assert_eq!(selected(vcx, &shell), None);
 
-    // The model changed by another client (the pad renamed, as an agent might): read again,
-    // the view kept where it was moved to, the selection found again by its name, and the
-    // timeline saying the new name.
+    // The model changed by another client (the fillet removed, as an agent might): read
+    // again, the view kept where it was moved to, and the selection found again by its name
+    // though the new read numbers the edges otherwise.
     click_at(vcx, &shell, BACK_EDGE_AT);
     until(vcx, &shell, "the back edge is selected again", |s, _| {
         s.viewport().selected().is_some()
     });
     assert_eq!(selected(vcx, &shell).as_deref(), Some(BACK_EDGE));
+    let before = read(vcx, &shell, |s, _| s.viewport().selected().cloned()).unwrap();
     vcx.simulate_event(ScrollEvent {
         position: centre,
         delta: ScrollDelta::Pixels(point(px(0.0), px(100.0))),
@@ -428,37 +509,60 @@ fn run() {
     step(vcx, &shell);
     let moved_to = camera(vcx, &shell);
     assert_ne!(moved_to, read_camera);
-    let reads = read(vcx, &shell, |s, _| s.viewport().reads());
     let id = read(vcx, &shell, |s, _| s.session().cloned()).unwrap();
-    // The test's own wait, for the edit, not the window's: the thread unmarked meanwhile.
-    drop(marked);
-    let revision = sessions.status(&id).session.unwrap().revision;
-    sessions
-        .set_field(
-            &id,
-            revision,
-            FeatureId::new("p0000001").unwrap(),
-            "name".to_owned(),
-            json::read(b"\"Base plate\"").unwrap(),
-        )
-        .wait()
-        .result
-        .unwrap();
-    let marked = never_waits::marked();
-    until(vcx, &shell, "the model is read again", |s, _| {
-        s.viewport().reads() > reads
-            && s.timeline()
-                .entries()
-                .iter()
-                .any(|e| silico_app_gpui::timeline::label(e) == "Base plate, Pad, Healthy")
-    });
+    let edit = |vcx: &mut VisualTestContext, marked: never_waits::Marked, feature: &str| {
+        let reads = read(vcx, &shell, |s, _| s.viewport().reads());
+        // The test's own wait, for the edit, not the window's: the thread unmarked meanwhile.
+        drop(marked);
+        let revision = sessions.status(&id).session.unwrap().revision;
+        sessions
+            .remove_feature(&id, revision, FeatureId::new(feature).unwrap())
+            .wait()
+            .result
+            .unwrap();
+        let marked = never_waits::marked();
+        until(vcx, &shell, "the model is read again", |s, _| {
+            s.viewport().reads() > reads
+                && !s
+                    .timeline()
+                    .entries()
+                    .iter()
+                    .any(|e| e.id.as_str() == feature)
+        });
+        marked
+    };
+    let marked = edit(vcx, marked, "f0000001");
     assert_eq!(camera(vcx, &shell), moved_to);
-    assert_eq!(selected(vcx, &shell).as_deref(), Some(BACK_EDGE));
-    let found = read(vcx, &shell, |s, _| {
-        let x = s.viewport().selected().cloned().unwrap();
-        s.viewport().name_of(x.body, x.element).cloned()
+    let after = read(vcx, &shell, |s, _| s.viewport().selected().cloned()).unwrap();
+    assert_eq!(after.name, BACK_EDGE);
+    assert_ne!(
+        after.element, before.element,
+        "the edit didn't renumber the edge"
+    );
+    let named = read(vcx, &shell, |s, _| {
+        s.viewport()
+            .name_of(after.body, after.element)
+            .map(str::to_owned)
     });
-    assert_eq!(found.as_deref(), Some(BACK_EDGE));
+    assert_eq!(named.as_deref(), Some(BACK_EDGE));
+    // And a selection the model no longer has is dropped: the boss's top, the boss removed.
+    vcx.update(|_, cx| shell.update(cx, |s, cx| s.home(cx)));
+    step(vcx, &shell);
+    click_at(vcx, &shell, [0.0, 0.0, 14.0]);
+    until(vcx, &shell, "the boss's top is selected again", |s, _| {
+        s.viewport().selected().is_some_and(|x| x.name == BOSS_TOP)
+    });
+    let marked = edit(vcx, marked, "r0000001");
+    assert_eq!(selected(vcx, &shell), None);
+    // Select the back edge again, for the lost device to keep.
+    click_at(vcx, &shell, BACK_EDGE_AT);
+    until(
+        vcx,
+        &shell,
+        "the back edge is selected once more",
+        |s, _| s.viewport().selected().is_some(),
+    );
+    assert_eq!(selected(vcx, &shell).as_deref(), Some(BACK_EDGE));
 
     // The viewport's device lost: the pane says so, and the rest of the window goes on.
     vcx.update(|_, cx| shell.update(cx, |s, cx| s.lose_device(cx)));
@@ -467,6 +571,8 @@ fn run() {
     });
     let fault = read(vcx, &shell, |s, _| s.viewport().fault()).unwrap();
     assert!(fault.contains("was lost"), "{fault}");
+    // Shown over the pane from the next frame (the fault was found as the last painted).
+    step(vcx, &shell);
     assert!(vcx.debug_bounds("viewport-fault").is_some());
     // A click on the lost viewport changes nothing and breaks nothing: the selection stays.
     click_at(vcx, &shell, [0.0, 0.0, 14.0]);
@@ -475,8 +581,13 @@ fn run() {
     assert!(vcx.debug_bounds("timeline-p0000001").is_some());
     assert_eq!(
         read(vcx, &shell, |s, _| s.timeline().entries().len()),
-        expected.len()
+        expected.len() - 2
     );
+    // Nothing more is read for a lost device.
+    let reads = read(vcx, &shell, |s, _| s.viewport().reads());
+    vcx.update(|_, cx| shell.update(cx, |s, _| s.viewport_mut().model_changed()));
+    settle(vcx, &shell);
+    assert_eq!(read(vcx, &shell, |s, _| s.viewport().reads()), reads);
 
     // And never, on the window's thread, a wait on a command.
     drop(marked);
@@ -527,28 +638,73 @@ fn until(
             );
             return;
         }
-        let state = read(vcx, shell, |s, _| {
-            format!(
-                "the session {:?}, the timeline's {} features, the device ready {}, {} bodies, \
-                 a camera {}, the frame {:?}, a picking awaited for {:?} frames, the viewport's \
-                 fault {:?}, the shell's problem {:?}",
-                s.session(),
-                s.timeline().entries().len(),
-                s.viewport().ready(),
-                s.viewport().bodies(),
-                s.viewport().camera().is_some(),
-                s.viewport().size(),
-                s.viewport().picking(),
-                s.viewport().fault(),
-                s.problem(),
-            )
-        });
+        let state = read(vcx, shell, |s, _| state(s));
         assert!(
             started.elapsed() < PATIENCE,
             "waited {PATIENCE:?} till {what}: {state}"
         );
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// What the shell and its viewport stand at, for a failure to say.
+fn state(s: &Spike) -> String {
+    format!(
+        "the session {:?}, the timeline's {} features, the device ready {}, {} bodies, \
+             a camera {}, the frame {:?}, a picking awaited for {:?} frames, the viewport's \
+             fault {:?}, the shell's problem {:?}, {} frames drawn, selected {:?}, hovered {:?}",
+        s.session(),
+        s.timeline().entries().len(),
+        s.viewport().ready(),
+        s.viewport().bodies(),
+        s.viewport().camera().is_some(),
+        s.viewport().size(),
+        s.viewport().picking(),
+        s.viewport().fault(),
+        s.problem(),
+        s.viewport().frames(),
+        s.viewport().selected().map(|x| &x.name),
+        s.viewport().hovered().map(|x| &x.name),
+    )
+}
+
+/// As [`until`], and a frame drawn from the paint that found `done` on: what changed shown.
+fn until_drawn(
+    vcx: &mut VisualTestContext,
+    shell: &Entity<Spike>,
+    what: &str,
+    done: impl Fn(&Spike, &Window) -> bool,
+) {
+    let started = Instant::now();
+    loop {
+        let drawn = frames(vcx, shell);
+        step(vcx, shell);
+        if read(vcx, shell, &done) {
+            // Drawn at that paint, or once the frame before is off the GPU.
+            settle(vcx, shell);
+            assert!(
+                frames(vcx, shell) > drawn,
+                "{what}, but no frame was drawn for it"
+            );
+            return;
+        }
+        let state = read(vcx, shell, |s, _| state(s));
+        assert!(
+            started.elapsed() < PATIENCE,
+            "waited {PATIENCE:?} till {what}: {state}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// How many frames the viewport has drawn.
+fn frames(vcx: &mut VisualTestContext, shell: &Entity<Spike>) -> u64 {
+    read(vcx, shell, |s, _| s.viewport().frames())
+}
+
+/// Frames held back, as if the GPU were busy, or let go.
+fn hold(vcx: &mut VisualTestContext, shell: &Entity<Spike>, held: bool) {
+    vcx.update(|_, cx| shell.update(cx, |s, _| s.viewport_mut().hold(held)));
 }
 
 /// Frames drawn till nothing is awaited (a picking, a submission, an upload), so what the

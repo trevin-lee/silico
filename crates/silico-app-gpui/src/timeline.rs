@@ -11,7 +11,7 @@ use gpui::{
     AnyElement, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px, rgb,
 };
-use silico_core::command::{Revision, Running, TimelineAnswer};
+use silico_core::command::{Running, TimelineAnswer};
 use silico_core::document::FeatureId;
 use silico_core::timeline::{Entry, Health};
 
@@ -22,8 +22,6 @@ use crate::theme;
 pub struct Timeline {
     reading: Option<Running<TimelineAnswer>>,
     entries: Vec<Entry>,
-    /// The revision the listing is of.
-    revision: Option<Revision>,
     /// Why there's no listing, if the read said why.
     problem: Option<String>,
 }
@@ -48,7 +46,6 @@ impl Timeline {
             Ok(response) => {
                 match response.result {
                     Ok(answer) => {
-                        self.revision = Some(answer.revision);
                         self.problem = answer
                             .features
                             .is_none()
@@ -69,11 +66,6 @@ impl Timeline {
                 false
             }
         }
-    }
-
-    /// The revision the listing is of, once one has been read.
-    pub fn revision(&self) -> Option<Revision> {
-        self.revision
     }
 
     /// The features listed, in timeline order.

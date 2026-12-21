@@ -2,7 +2,7 @@
 //! *Navigation*; docs/ux/fusion.md, *Navigation defaults*): orbit about the target, pan, and
 //! zoom toward the cursor, on the core's [`Camera`] in `f64`. The egui app's `navigate`
 //! re-exports them beside its fits and named views, and the GPUI app reads them here
-//! (docs/design/gpui-port.md, section 4). Each gives the camera it makes, or none when that
+//! (docs/design/gpui-port.md, section 3, *Input*). Each gives the camera it makes, or none when that
 //! camera makes no frame ([`Camera::frame`]), so the view stays as it was.
 
 use silico_protocol::vec3::{cross, dot, sub};

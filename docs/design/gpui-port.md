@@ -93,11 +93,16 @@ workspace's `rust-version`). What the move brought:
   message and notifies the shell, which renders and takes what's come. The viewport's device,
   started on a thread of its own, wakes it the same way. The viewport draws a frame only when
   something it shows has changed (the model's meshes, the shown sketches, the camera, the
-  selection or the hover, the pane's size or scale) or a pick is asked, and asks for the next
-  frame (`Window::request_animation_frame`) only while it has work no waker will tell it of: a
-  submission still on the GPU, a drawable that wasn't free, faces still being uploaded, or a
-  picking awaited (let go after eight frames). An idle window draws nothing, which the spike's
-  test checks.
+  selection or the hover, the pane's size or scale), a pick is asked, or a picking is awaited
+  (re_renderer maps a frame's readback only as the next frame begins, so an answer comes back
+  only once a later frame is drawn). It asks for the next frame
+  (`Window::request_animation_frame`) only while it has work no waker will tell it of: a change
+  waiting behind a submission still on the GPU, a drawable that wasn't free, the renderer
+  backing off after a failed frame, faces still being uploaded, or a picking awaited (matched
+  to the frame that asked, and let go after eight frames with nothing on the GPU). A mesh read
+  the core refused is asked again after a delay, 250 ms doubling to 8 s, by a timer that wakes
+  the shell; a new revision asks at once. An idle window draws nothing, which the spike's test
+  checks.
 - **The window opens a tick later.** `App::open_window` is a task in gpui 0.3.0; `main` awaits
   it on GPUI's foreground and quits, saying why, if it fails.
 - **Fonts.** Inter Medium and JetBrains Mono, from `silico-font`, added to GPUI's text system
@@ -244,8 +249,8 @@ no fork.
   device, a refused frame, or a read's error is said over the pane.
 - **The timeline** (`silico_app_gpui::timeline`): `timeline`'s features in order along the bar
   at the window's foot, each a list item labelled with its name, its type, and its health (the
-  egui app's words), coloured by its health, read again when the session's revision moves past
-  the listing's.
+  egui app's words), coloured by its health, asked again when the session's revision moves
+  past the one it was last asked for (so a read refused isn't asked again at every wake).
 - **The status line** says what's selected, by name.
 
 ## 5. The crates
@@ -262,7 +267,11 @@ no fork.
   (`sketch::lines`, `sketch::draw`'s shapes before they become egui's), box selection's
   arithmetic, and the dialogs' states. Much of `silico-app` is already written so (one function
   turns data into egui's shapes); what isn't is moved as each pane is ported.
-- **`silico-render`**, unchanged: both apps draw through its frame API.
+- **`silico-render`**: both apps draw through its frame API, and read the viewport's camera
+  controls from it (`navigate`: orbit, pan, and zoom, moved there from the egui app in the
+  spike). The rest of the egui app's `navigate` (its fits, named views, Look At, and the
+  ViewCube's arithmetic) is camera arithmetic too, apart from one `egui::Vec2`, and moves there
+  as well when its pane is ported, not to `silico-ui`, so camera arithmetic has one home.
 
 ## 6. Tests
 
@@ -302,21 +311,37 @@ The spike's test (`crates/silico-app-gpui/tests/spike.rs`) opens `tests/golden/p
 
 - the timeline lists its seven features in order with their health, each drawn left to right,
   and the accessibility tree reads the same labels in the same order;
+- the shown sketches' lines, each strip's points the file's placed on its plane, in the
+  under-defined colour;
+- the viewport idle once nothing is awaited: no frame asked for, and a repaint drawing none;
 - a click where the boss's top projects selects
   `r0000001.revolve.Face(G s0000003.sketch.Edge.na000003)`, which the status line says (in the
   tree too), one on the plate's top at (−25, 10, 8) selects
-  `p0000001.pad.Face(G s0000001.sketch.Face1)`, and one past the part clears it (each point by
-  hand from the part's dimensions, each name by the naming rules);
-- the pointer resting on the boss's top hovers it, selecting nothing;
-- a click on Home, over the view, picks nothing;
-- 200 points of scroll at the centre halve the view's height (2^(−200/200)) about the target;
-  Shift and the middle button dragged 180 points turn the view's up from +y to +x (half a degree
-  a point, a quarter turn about z); the middle button alone pans 40 points' worth of millimetres
-  at the view's scale; the nav bar's Orbit makes a primary drag orbit; Home gives back the read's
-  camera exactly;
+  `p0000001.pad.Face(G s0000001.sketch.Face1)`, one at (−20, 15, 8) the back top edge
+  `p0000001.pad.Edge(G s0000001.sketch.Edge.na000003)`, and one past the part clears it (each
+  point by hand from the part's dimensions, each name by the naming rules), each change drawn;
+- a click while frames are held (as if the GPU were busy) asks no picking till they're let go,
+  then selects; a picking whose answer never comes is let go, and the viewport rests;
+- the pointer resting on the boss's top hovers it, selecting nothing, and leaving the pane
+  lets the hover go;
+- with the plate's top selected, a primary drag past the click's slop, a click on Home, the
+  scroll, the drags, and the nav bar's clicks each leave it selected;
+- 200 points of scroll at the centre halve the view's height (2^(−200/200)) about the target,
+  and 100 off the centre keep the point under the pointer under it; Shift and the middle button
+  dragged 180 points turn the view's up from +y to +x (half a degree a point, a quarter turn
+  about z); the middle button alone pans (40, 20) points' worth along the view's right and up;
+  the nav bar's Orbit makes a primary drag orbit another quarter turn; Home gives back the
+  read's camera exactly;
 - a right click opens the menu over the view, and its Clear Selection clears the selection;
-- the viewport's device destroyed, the pane says it was lost, a click selects nothing, and the
-  timeline is still drawn and read.
+- the fillet removed through the core: the model read again, the moved camera kept, and the
+  back edge still selected by its name though its number changed; the boss removed, its top's
+  selection dropped;
+- the viewport's device destroyed, the pane says it was lost, a click changes nothing, nothing
+  more is read, and the timeline is still drawn and read;
+- and the window's thread never waits on a command (`never_waits`).
+
+A headless window has no surface, so the surface's states (a drawable not free, the window not
+seen, a surface outdated, a drawable refused) are met only on the Mac (section 12).
 
 It runs in a process of its own on lavapipe, stopped and reported with what it had said (each
 wait's progress) if it runs past 110 seconds, so a hang says where it hung.
@@ -438,7 +463,12 @@ In this PR, with Trevin's agreement (2026-12-20):
 - *Rendering and UI*: "egui with `egui_tiles` for docking" becomes GPUI with gpui-essentials'
   components, the viewport on a wgpu device of its own drawing into a native view GPUI shows,
   with a pointer here.
-- The licence line: MIT/Apache now names GPUI and gpui-essentials among the crates.
+- Invariant 8: `silico-surface` named an FFI crate, and what its `unsafe` covers (AppKit's and
+  QuartzCore's calls, `gpui::NativeView::new`, and wgpu's surface on a layer), on Trevin's
+  approval of the two-device viewport.
+- *Rendering and UI*: `re_ui`'s styling scoped to the egui app, the GPUI app copying its values.
+- The licence line: MIT/Apache now names GPUI and gpui-essentials among the crates, and Rerun's
+  notice both apps' themes.
 
 ## 12. The spike's evidence
 

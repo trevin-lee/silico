@@ -65,9 +65,9 @@ pub enum Drawn {
     /// renderer backing off. Drawn at a later paint.
     Deferred,
     /// Prepared and submitted, its picking with it, but not shown: the view's next drawable
-    /// not to be had now. Drawn again at a later paint: soon, or (`again` false: the window
-    /// isn't seen) when the window paints anew.
-    Unshown { again: bool },
+    /// not to be had now (none free in time, the window not seen, or the surface outdated).
+    /// Drawn again at a later paint.
+    Unshown,
     /// Drawn whole.
     Shown,
 }
@@ -261,8 +261,8 @@ impl Gpu {
         let (view, shown) = match &self.output {
             Output::Offscreen(Some((_, view))) => (view.clone(), None),
             Output::Offscreen(None) => {
-                self.queue.submit([prepared]);
-                return Ok(Drawn::Unshown { again: true });
+                self.submit([prepared]);
+                return Ok(Drawn::Unshown);
             }
             Output::Shown { surface, .. } => match surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(texture) => (
@@ -282,18 +282,20 @@ impl Gpu {
                 }
                 // Drawn at a later paint, its picking's readback submitted now.
                 wgpu::CurrentSurfaceTexture::Timeout => {
-                    self.queue.submit([prepared]);
-                    return Ok(Drawn::Unshown { again: true });
+                    self.submit([prepared]);
+                    return Ok(Drawn::Unshown);
                 }
-                // The window isn't seen: drawn when it's shown again, which paints anew.
+                // The window isn't seen. Drawn again at a later paint all the same: GPUI
+                // gives no paint when the window is seen again, and gives none at all while
+                // it isn't (its display link stopped), so asking costs nothing.
                 wgpu::CurrentSurfaceTexture::Occluded => {
-                    self.queue.submit([prepared]);
-                    return Ok(Drawn::Unshown { again: false });
+                    self.submit([prepared]);
+                    return Ok(Drawn::Unshown);
                 }
                 wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                     self.reconfigure();
-                    self.queue.submit([prepared]);
-                    return Ok(Drawn::Unshown { again: true });
+                    self.submit([prepared]);
+                    return Ok(Drawn::Unshown);
                 }
                 wgpu::CurrentSurfaceTexture::Validation => {
                     return Err(Fault::Surface(
@@ -324,16 +326,28 @@ impl Gpu {
             });
             self.renderer.composite(&mut pass);
         }
-        self.queue.submit([prepared, encoder.finish()]);
+        self.submit([prepared, encoder.finish()]);
         if let Some(texture) = shown {
             self.queue.present(texture);
         }
+        Ok(Drawn::Shown)
+    }
+
+    /// `buffers` submitted, and the submission kept in flight till the queue has finished
+    /// it, so no frame is drawn over it and a surface is never configured while it runs
+    /// (wgpu waits for the device to be idle to configure one).
+    fn submit(&mut self, buffers: impl IntoIterator<Item = wgpu::CommandBuffer>) {
+        self.queue.submit(buffers);
         let done = Arc::new(AtomicBool::new(false));
         let told = Arc::clone(&done);
         self.queue
             .on_submitted_work_done(move || told.store(true, Ordering::Release));
         self.in_flight = Some(done);
-        Ok(Drawn::Shown)
+    }
+
+    /// Whether a submission is still on the GPU.
+    pub fn in_flight(&self) -> bool {
+        self.in_flight.is_some()
     }
 
     /// Whether the renderer still has faces to make, which only frames drawn make.

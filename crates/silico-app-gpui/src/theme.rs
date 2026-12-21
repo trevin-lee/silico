@@ -1,7 +1,7 @@
 //! The colours the spike draws with: the approved prototype's (docs/design/m5-ui/), the
 //! values the egui app's `theme` holds, written here as plain sRGB so this crate needn't link
 //! egui. The port moves the theme into a module of its own both apps read (docs/design/
-//! gpui-port.md, section 5); until then these are copies, each named after its egui twin.
+//! gpui-port.md, section 5); until then these are copies, most named after their egui twins.
 //!
 //! Most of them are Rerun's design tokens, from `re_ui` 0.38.1 (`data/dark_theme.ron`,
 //! `data/color_table.ron`, and `src/design_tokens.rs`), as the egui app's are. They are

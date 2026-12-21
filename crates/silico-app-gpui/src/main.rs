@@ -56,8 +56,9 @@ fn main() -> ExitCode {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         };
-        // Closing the window quits, as the egui app's does, its session, workers, and disk
-        // watch with it; and Cmd+Q quits too.
+        // Closing the window quits, as the egui app's does, and so does Cmd+Q. GPUI ends the
+        // process without dropping the sessions; each worker ends once its socket closes
+        // with the process, after the request it's running, if any.
         cx.set_quit_mode(QuitMode::LastWindowClosed);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([

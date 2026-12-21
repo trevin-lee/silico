@@ -106,9 +106,12 @@ enum Purpose {
 /// A picking a frame asked for, awaiting its answer.
 #[derive(Debug, Clone, Copy)]
 struct Asked {
+    /// The serial of the frame that asked: only its answer is taken.
+    frame: u64,
     rect: PixelRect,
     purpose: Purpose,
-    /// Paints since it was asked.
+    /// Paints since it was asked with nothing on the GPU: each a chance the answer had to
+    /// come back, however slow the GPU.
     paints: u32,
 }
 
@@ -177,8 +180,13 @@ pub struct Viewport {
     pixels_per_point: f32,
     /// Whether something the frame shows has changed since it was last drawn.
     dirty: bool,
-    /// How many mesh reads have been taken.
+    /// How many mesh reads have been taken, and frames drawn.
     reads: u64,
+    drawn: u64,
+    /// For the tests: every frame deferred, as if the one before it were still on the GPU
+    /// ([`Viewport::hold`]); and every picking's answer thrown away ([`Viewport::drop_answers`]).
+    held: bool,
+    dropping: bool,
 }
 
 impl Viewport {
@@ -198,6 +206,11 @@ impl Viewport {
                 "the thread to start it couldn't be made: {e}"
             ))),
         };
+        Viewport::with_device(view, device)
+    }
+
+    /// A viewport of `view` on `device`, as it stands.
+    fn with_device(view: NamedView, device: Device) -> Viewport {
         Viewport {
             view,
             device,
@@ -226,6 +239,9 @@ impl Viewport {
             pixels_per_point: 0.0,
             dirty: true,
             reads: 0,
+            drawn: 0,
+            held: false,
+            dropping: false,
         }
     }
 
@@ -330,7 +346,7 @@ impl Viewport {
             .collect()
     }
 
-    /// The device, for the tests that lose it.
+    /// The device: for the tests that lose it, and the key that does (`Shell::lose_device`).
     pub fn gpu(&self) -> Option<&Gpu> {
         match &self.device {
             Device::Ready(gpu) => Some(gpu),
@@ -349,13 +365,25 @@ impl Viewport {
     }
 
     /// The name the last mesh read gives `element` of `body`, if it has one.
-    pub fn name_of(&self, body: u32, element: Element) -> Option<&String> {
-        self.bodies.get(&body)?.name(element)
+    pub fn name_of(&self, body: u32, element: Element) -> Option<&str> {
+        self.bodies.get(&body)?.name(element).map(String::as_str)
     }
 
-    /// How many frames have been drawn (each frame's serial).
+    /// For the tests: while `held`, every frame is deferred as if the one before it were
+    /// still on the GPU, its picking not asked.
+    pub fn hold(&mut self, held: bool) {
+        self.held = held;
+    }
+
+    /// For the tests: while `dropping`, each picking's answer is thrown away, as if it never
+    /// came back.
+    pub fn drop_answers(&mut self, dropping: bool) {
+        self.dropping = dropping;
+    }
+
+    /// How many frames have been drawn: prepared and submitted, shown or not.
     pub fn frames(&self) -> u64 {
-        self.serial
+        self.drawn
     }
 
     /// How many mesh reads have been taken: one more each time the model is read again.
@@ -462,10 +490,15 @@ impl Viewport {
         let Some(camera) = self.camera.clone() else {
             return again;
         };
-        if let Some(picking) = gpu.take_picking() {
+        let busy = gpu.in_flight() || self.held;
+        if let Some(picking) = gpu.take_picking()
+            && !self.dropping
+        {
             self.picked(&picking);
         }
-        if let Some(asked) = &mut self.asked {
+        if let Some(asked) = &mut self.asked
+            && !busy
+        {
             asked.paints += 1;
             if asked.paints > PICK_FRAMES {
                 tracing::debug!(?asked, "a picking went unanswered and was let go");
@@ -485,8 +518,11 @@ impl Viewport {
             }
             None => None,
         };
-        if !self.dirty && asking.is_none() && !gpu.uploading() {
-            return again || self.asked.is_some();
+        // A frame is drawn while a picking is awaited too: re_renderer maps a frame's
+        // readback only as the next frame begins, so an answer comes back only once a frame
+        // after the one that asked is drawn.
+        if !self.dirty && asking.is_none() && self.asked.is_none() && !gpu.uploading() {
+            return again;
         }
         let picking = asking.map(|([x, y], _)| PixelRect {
             min: [x - PICK_REACH, y - PICK_REACH],
@@ -546,29 +582,23 @@ impl Viewport {
             planes: &[],
             dim: 1.0,
         };
-        let drawn = gpu.draw(&frame);
+        let drawn = if self.held {
+            Ok(Drawn::Deferred)
+        } else {
+            gpu.draw(&frame)
+        };
         let uploading = gpu.uploading();
         match drawn {
             Ok(Drawn::Deferred) => again = true,
-            Ok(drawn @ (Drawn::Shown | Drawn::Unshown { .. })) => {
-                // The frame was prepared, so its picking was asked: taken now.
-                if let (Some(rect), Some((_, purpose))) = (picking, asking) {
-                    match purpose {
-                        Purpose::Click => self.click = None,
-                        Purpose::Hover => self.hover_moved = false,
-                    }
-                    self.asked = Some(Asked {
-                        rect,
-                        purpose,
-                        paints: 0,
-                    });
-                }
+            Ok(Drawn::Unshown) => {
+                self.frame_drawn(picking, asking);
                 self.draw_fault = None;
-                match drawn {
-                    Drawn::Shown => self.dirty = false,
-                    Drawn::Unshown { again: soon } => again |= soon,
-                    Drawn::Deferred => {}
-                }
+                again = true;
+            }
+            Ok(Drawn::Shown) => {
+                self.frame_drawn(picking, asking);
+                self.draw_fault = None;
+                self.dirty = false;
             }
             Err(Fault::Lost(why)) => {
                 // Kept by the device; said by `fault`.
@@ -576,13 +606,34 @@ impl Viewport {
                 return false;
             }
             Err(fault) => {
-                // Said over the pane, and not drawn again until something changes.
+                // Said over the pane, and not drawn again until something changes; nothing
+                // was prepared, so nothing is uploading for it.
                 tracing::warn!(%fault, "the viewport's frame wasn't drawn");
                 self.draw_fault = Some(fault);
                 self.dirty = false;
+                return again || self.asked.is_some();
             }
         }
         again || self.asked.is_some() || uploading
+    }
+
+    /// A frame drawn (the newest serial's), which asked for `picking` for `asking`'s
+    /// purpose if it asked: counted, and its asking taken and awaited.
+    fn frame_drawn(&mut self, picking: Option<PixelRect>, asking: Option<([i32; 2], Purpose)>) {
+        self.drawn += 1;
+        let (Some(rect), Some((_, purpose))) = (picking, asking) else {
+            return;
+        };
+        match purpose {
+            Purpose::Click => self.click = None,
+            Purpose::Hover => self.hover_moved = false,
+        }
+        self.asked = Some(Asked {
+            frame: self.serial,
+            rect,
+            purpose,
+            paints: 0,
+        });
     }
 
     /// The device taken once it has started: whether to paint again.
@@ -759,7 +810,7 @@ impl Viewport {
         let Some(asked) = self.asked else {
             return;
         };
-        if asked.rect != picking.rect {
+        if asked.frame != picking.frame || asked.rect != picking.rect {
             return;
         }
         self.asked = None;
@@ -900,6 +951,90 @@ pub fn pixel_of(at: [f32; 2], scale: f32) -> [i32; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use silico_core::cache::Cache;
+    use silico_core::fake::{FakeKernel, FakeSketches};
+    use silico_core::kernel::Op;
+    use silico_core::sketch::SketchSolver;
+    use silico_core::{Error, ErrorCode};
+
+    /// A block, the M2.1 example's.
+    const BLOCK: &str = r#"{
+  "silico": 1,
+  "units": {"length": "mm", "resolution": "1nm"},
+  "naming": 11,
+  "features": [
+    {"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 40, "width": 20, "height": 10}
+  ]
+}
+"#;
+
+    #[test]
+    fn a_refused_read_is_asked_again_on_a_doubling_backoff_and_at_once_for_a_new_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("block.silico");
+        std::fs::write(&path, BLOCK).unwrap();
+        let kernel = Arc::new(FakeKernel::new(1).unwrap());
+        kernel.refuse(|op| {
+            matches!(op, Op::Tessellate { .. })
+                .then(|| Error::new(ErrorCode::WorkerCrashed, "the worker crashed meshing"))
+        });
+        let secret = dir.path().join("secret");
+        let solver = FakeSketches::new();
+        let sessions = Arc::new(Sessions::with_stand_ins(
+            Arc::clone(&kernel),
+            move |cache| Cache::with_secret(cache, &secret),
+            move || Ok(Box::new(solver.clone()) as Box<dyn SketchSolver>),
+        ));
+        let session = sessions.open(&path, false).wait().result.unwrap().session;
+        // A device that never starts: the reads go on all the same, and nothing is drawn.
+        let (_starting, never) = mpsc::channel();
+        let mut viewport = Viewport::with_device(NamedView::Top, Device::Starting(never));
+        // Painted till the read in flight is refused, the instants either side of the paint
+        // that took the refusal given back.
+        let refused = |viewport: &mut Viewport| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let before = Instant::now();
+                viewport.paint(&sessions, Some(&session), [200, 100], &[], 1.0);
+                let after = Instant::now();
+                if viewport.reading.is_none() && viewport.retry_at.is_some() {
+                    return (before, after);
+                }
+                assert!(Instant::now() < deadline, "the read was never refused");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        for wait in [250, 500, 1000, 2000, 4000, 8000, 8000] {
+            let (before, after) = refused(&mut viewport);
+            let at = viewport.retry_at.unwrap();
+            let wait = Duration::from_millis(wait);
+            assert!(at >= before + wait && at <= after + wait, "{wait:?}");
+            let fault = viewport.fault().unwrap();
+            assert!(fault.contains("the worker crashed meshing"), "{fault}");
+            // Not yet due: painting asks nothing.
+            viewport.paint(&sessions, Some(&session), [200, 100], &[], 1.0);
+            assert!(viewport.reading.is_none());
+            assert_eq!(viewport.retry_at, Some(at));
+            // Due (moved to now, not waited for): asked again at the next paint, so the due
+            // time is gone, and any there is is the next refusal's.
+            let due = Instant::now();
+            viewport.retry_at = Some(due);
+            viewport.paint(&sessions, Some(&session), [200, 100], &[], 1.0);
+            assert!(viewport.retry_at.is_none_or(|next| next > due));
+            assert!(viewport.reading.is_some() || viewport.retry_at.is_some());
+        }
+        // A new revision: asked at once, however long the backoff had to go.
+        refused(&mut viewport);
+        viewport.model_changed();
+        assert_eq!(viewport.retry_at, None);
+        viewport.paint(&sessions, Some(&session), [200, 100], &[], 1.0);
+        assert!(viewport.reading.is_some() || viewport.retry_at.is_some());
+        // The backoff isn't reset by a refusal: only a read that answers resets it.
+        let (before, after) = refused(&mut viewport);
+        let at = viewport.retry_at.unwrap();
+        let most = Duration::from_secs(8);
+        assert!(at >= before + most && at <= after + most);
+    }
 
     #[test]
     fn a_read_is_never_larger_than_a_read_takes_and_keeps_the_frames_shape() {

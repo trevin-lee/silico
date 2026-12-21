@@ -90,7 +90,7 @@ pub struct Shell<P: Clients + 'static> {
     timeline: Timeline,
     /// The revision the timeline and the meshes were last asked for: asked again only once
     /// the session's moves past it, so a read refused is never asked again at every wake.
-    asked: Option<Revision>,
+    asked_revision: Option<Revision>,
     viewport: Viewport,
     /// The GPU the viewport draws on: on Metal, into the window's view (macOS's alone).
     #[cfg(target_os = "macos")]
@@ -140,7 +140,7 @@ impl<P: Clients + 'static> Shell<P> {
             opening,
             session: None,
             timeline: Timeline::default(),
-            asked: None,
+            asked_revision: None,
             viewport,
             #[cfg(target_os = "macos")]
             adapter: start.adapter,
@@ -170,6 +170,11 @@ impl<P: Clients + 'static> Shell<P> {
     /// The viewport's state.
     pub fn viewport(&self) -> &Viewport {
         &self.viewport
+    }
+
+    /// The viewport's state, to change: for the tests' hooks ([`Viewport::hold`]).
+    pub fn viewport_mut(&mut self) -> &mut Viewport {
+        &mut self.viewport
     }
 
     /// Why the document couldn't be opened, or the window's view made, if it couldn't.
@@ -238,8 +243,8 @@ impl<P: Clients + 'static> Shell<P> {
             Ok(status) => Some(status.rebuild.revision),
             Err(_) => None,
         };
-        if revision.is_some() && revision != self.asked {
-            self.asked = revision;
+        if revision.is_some() && revision != self.asked_revision {
+            self.asked_revision = revision;
             self.timeline.reading(
                 self.sessions
                     .timeline(session, silico_core::command::ModelChoice::Current),
