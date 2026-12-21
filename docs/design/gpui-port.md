@@ -472,11 +472,27 @@ In this PR, with Trevin's agreement (2026-12-20):
 
 ## 12. The spike's evidence
 
-- **The headless test** passes on CI's Linux runners (the gate, on lavapipe and cosmic-text).
-- **The Mac** draws the window with the viewport in its native view, at Retina 2x and at 1x
-  (`SILICO_VIEWPORT_SCALE=1`, the frame drawn at a pixel a point and the layer scaling it to
-  the screen), the screenshots showing a 1-pixel selected edge, a sketch line in its state's
-  colour, and a selected face's tint at its boundary; input over the view (orbit, pan, zoom,
-  hover, click) and the overlays over it; a resize; and the device lost (Ctrl+Alt+Shift+L).
-- **The determinism references** under Rust 1.100: the gate's stress run and golden,
-  sketch-stress, oracle, and expression tests on Linux, and the same on the Mac.
+- **The headless test** (`tests/spike.rs`) runs on lavapipe and cosmic-text: on the Mac's
+  lavapipe at every commit through the round-3 fixes, and on CI's Linux runners in the gate.
+  Its first CI run failed for a cause worth keeping: re_renderer 0.38.1 maps a frame's
+  picking readback only in the next `begin_frame`, so a picking is answered by the frames
+  after the click, never by its own. A viewport that draws only when something changes must
+  keep drawing while a picking is awaited (section 2), or no click ever selects.
+- **The Mac at Retina 2x**: the window with the viewport in its native view under GPUI's
+  panes; a selected back edge one device pixel wide with its name in the status bar; a sketch
+  line in its state's colour; a selected face's tint ending cleanly at its boundary; hover
+  pre-selection; orbit, pan, and zoom by mouse and the Orbit tool, and Home; the context
+  menu and the status line over the view, taking their own input; a resize, the view
+  re-fitted with no strip visible in 13 sampled frames; and the device lost
+  (Ctrl+Alt+Shift+L), the pane saying so and the timeline still working. That run found the
+  loss said only at the next repaint: wgpu calls the loss callback from the next poll, inside
+  a paint, after the pane was laid out, and nothing asked for another frame. The callback now
+  wakes the window, and the headless test waits for the fault with no frame of its own.
+- **Still to run on a Mac** (on a Mac mini, not the maintainer's laptop, where test windows
+  took his focus): the 1x screenshots (`SILICO_VIEWPORT_SCALE=1`, the frame drawn at a pixel
+  a point and the layer scaling it), the device lost again after the wake, and a resize
+  recorded at a higher frame rate.
+- **The determinism references** under Rust 1.100: the gate's stress run on Linux matched
+  its committed reference byte for byte, as did the golden, sketch-stress, oracle, and
+  expression tests in its test shards. Clippy 1.100 flags one loop in a kernel test
+  (`needless_range_loop`), rewritten with no change to what it computes.
