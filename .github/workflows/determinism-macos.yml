@@ -33,6 +33,8 @@ on:
       - tests/determinism/**
       - tests/golden/**
       - tests/oracle/**
+      - crates/silico-core/tests/fixtures/histories/**
+      - crates/silico-kernel/tests/step_export.rs
       - .github/workflows/determinism-macos.yml
   push:
     branches: [main]
@@ -54,6 +56,8 @@ on:
       - tests/determinism/**
       - tests/golden/**
       - tests/oracle/**
+      - crates/silico-core/tests/fixtures/histories/**
+      - crates/silico-kernel/tests/step_export.rs
       - .github/workflows/determinism-macos.yml
   workflow_dispatch:
 
