@@ -1062,6 +1062,99 @@ fn through_all_holes_their_bases_measure_failed_are_drawn_side_by_side() {
     );
 }
 
+#[test]
+fn through_all_holes_their_bases_measure_failed_wake_threads_that_had_nothing_to_do() {
+    // As above, but the measure's summary is held until the round's other threads have had
+    // nothing to do for a while, and only then refused: the two holes it releases are
+    // given to those threads, each woken for one, not left to the measure's thread, which
+    // can take one at a time. Each hole's own summary of the base is held, so the second
+    // is asked only if another thread took its hole.
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    fn the_base(op: &Op) -> bool {
+        match op {
+            Op::Summarize { shape } => FakeKernel::describe(shape).is_some_and(|m| {
+                m.contains("box(40, 40, 10)") && !m.contains("cut") && !m.contains("copies")
+            }),
+            _ => false,
+        }
+    }
+    let asked = |engine: &silico_core::recompute::Recompute<FakeKernel>| {
+        engine
+            .kernel()
+            .asked()
+            .into_iter()
+            .filter(|call| the_base(&call.op))
+            .count()
+    };
+    // Polls until the base has been summarized `n` times, for at most `timeout`: whether
+    // it was.
+    let wait_asked =
+        |engine: &silico_core::recompute::Recompute<FakeKernel>, n: usize, timeout: Duration| {
+            let deadline = std::time::Instant::now() + timeout;
+            while asked(engine) < n {
+                if std::time::Instant::now() >= deadline {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            true
+        };
+    let engine = engine();
+    let refused = AtomicUsize::new(0);
+    engine.kernel().refuse(move |op| {
+        (the_base(op) && refused.fetch_add(1, Ordering::SeqCst) == 0).then(|| {
+            silico_core::Error::new(ErrorCode::KernelFailed, "the box couldn't be measured")
+        })
+    });
+    let measures = AtomicUsize::new(0);
+    let measure = engine
+        .kernel()
+        .hold(move |op| the_base(op) && measures.fetch_add(1, Ordering::SeqCst) == 0);
+    let holes = AtomicUsize::new(0);
+    let hold = engine
+        .kernel()
+        .hold(move |op| the_base(op) && holes.fetch_add(1, Ordering::SeqCst) >= 1);
+    let run = engine.start(super::pattern_docs::checked(&[
+        box_at("k0000001", [-20.0, -20.0, -10.0], 40.0, 40.0, 10.0),
+        box_at("k0000002", [-20.0, -20.0, -10.0], 40.0, 40.0, 10.0),
+        points("s0000002", "xy", &[("pa000001", [0.0, 0.0], false)]),
+        hole(
+            "h0000001",
+            "k0000001",
+            "s0000002",
+            "6",
+            NONE,
+            &through(false),
+        ),
+        hole(
+            "h0000002",
+            "k0000002",
+            "s0000002",
+            "6",
+            NONE,
+            &through(false),
+        ),
+    ]));
+    let measuring = wait_asked(&engine, 1, Duration::from_secs(20));
+    // The holes, taken before the measure, wait for it; every other thread finds nothing
+    // ready and waits to be woken.
+    std::thread::sleep(Duration::from_millis(200));
+    measure.release();
+    let side_by_side = wait_asked(&engine, 3, Duration::from_secs(20));
+    let summaries = asked(&engine);
+    hold.release();
+    assert!(
+        run.wait_timeout(Duration::from_secs(60)).is_ok(),
+        "the recompute didn't finish"
+    );
+    assert!(measuring, "the base's measure wasn't asked");
+    assert_eq!(summaries, 3, "the measure's, then each hole's own");
+    assert!(
+        side_by_side,
+        "the two holes' summaries weren't asked side by side"
+    );
+}
+
 /// The plate drilled twice: `h0000001` ⌀2 through at (−15, 5), and on it `h0000002` ⌀4
 /// through under a ⌀6 × 2 counterbore at (−10, −10) and (−10, 10); then `t0000001`, a
 /// linear pattern of `copies` on `h0000002`, 2 instances 15 apart along x.

@@ -1022,3 +1022,9 @@ crates/silico-core/src/path.rs | Outline::reach | replace > with >= | #758
 crates/silico-core/src/profile.rs | encloses | replace > with >= | #759
 crates/silico-core/src/profile.rs | heading | replace > with >= | #759
 crates/silico-core/src/profile.rs | heading | replace > with >= | #759
+# Equivalent (#NNN): the milestone mutants' m10. `Shell::direction`'s `thickness < 0.0` as
+# `<=` differs only at a thickness of 0 or −0, and a shell's is never either: the rebuild's
+# `Made::Shell` gives the kernel the document's thickness in mm, negated inside, and the gate
+# keeps only thicknesses of 1 nm to a kilometre (`validate`, a field's expression evaluated
+# and checked as a number), so its magnitude, nm / 1e6, is at least 1e-6.
+crates/silico-core/src/shell.rs | Shell<'_>::direction | replace < with <= | #NNN
