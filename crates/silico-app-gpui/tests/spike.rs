@@ -54,8 +54,6 @@ const PLATE_TOP: &str = "p0000001.pad.Face(G s0000001.sketch.Face1)";
 /// (-30, 15)) at z = 8: (-20, 15, 8) is on it, 10 from its end.
 const BACK_EDGE: &str = "p0000001.pad.Edge(G s0000001.sketch.Edge.na000003)";
 const BACK_EDGE_AT: [f64; 3] = [-20.0, 15.0, 8.0];
-/// Past the plate's back (y = 15), 3 mm out, inside the top view's fit: nothing.
-const PAST_THE_PART: [f64; 3] = [-25.0, 18.0, 8.0];
 
 type Spike = Shell<KernelPool>;
 
@@ -280,7 +278,7 @@ fn run() {
     assert_eq!(selected(vcx, &shell).as_deref(), Some(BACK_EDGE));
 
     // Past the part, nothing.
-    click_at(vcx, &shell, PAST_THE_PART);
+    click_past_the_part(vcx, &shell);
     until_drawn(vcx, &shell, "the selection is cleared", |s, _| {
         s.viewport().selected().is_none()
     });
@@ -321,7 +319,7 @@ fn run() {
     assert_eq!(read(vcx, &shell, |s, _| s.viewport().picking()), None);
     assert_eq!(selected(vcx, &shell).as_deref(), Some(BOSS_TOP));
     vcx.update(|_, cx| shell.update(cx, |s, _| s.viewport_mut().drop_answers(false)));
-    click_at(vcx, &shell, PAST_THE_PART);
+    click_past_the_part(vcx, &shell);
     until(vcx, &shell, "the selection is cleared again", |s, _| {
         s.viewport().selected().is_none()
     });
@@ -799,6 +797,27 @@ fn height(camera: &Camera) -> f64 {
 /// A click where `world` is seen in the viewport.
 fn click_at(vcx: &mut VisualTestContext, shell: &Entity<Spike>, world: [f64; 3]) {
     let at = seen_at(vcx, shell, world);
+    vcx.simulate_click(at, Modifiers::none());
+}
+
+/// A click past the plate's back edge, on nothing: from the plate's top below the edge
+/// through the edge, 15 points on (well past the few pixels an edge is picked within), so
+/// it's past the part however the view was fitted to the pane.
+fn click_past_the_part(vcx: &mut VisualTestContext, shell: &Entity<Spike>) {
+    let edge = seen_at(vcx, shell, BACK_EDGE_AT);
+    let below = seen_at(vcx, shell, [BACK_EDGE_AT[0], 0.0, BACK_EDGE_AT[2]]);
+    let [dx, dy] = [edge.x - below.x, edge.y - below.y].map(f32::from);
+    let length = libm::hypotf(dx, dy);
+    assert!(
+        length > 1.0,
+        "the plate's back edge is edge-on: {edge:?}, {below:?}"
+    );
+    let at = edge + point(px(15.0 * dx / length), px(15.0 * dy / length));
+    let bounds = read(vcx, shell, |s, _| s.viewport_bounds().unwrap());
+    assert!(
+        bounds.contains(&at),
+        "past the part, {at:?}, is outside the viewport"
+    );
     vcx.simulate_click(at, Modifiers::none());
 }
 
