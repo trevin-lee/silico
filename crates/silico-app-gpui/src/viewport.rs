@@ -14,8 +14,9 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::sync::{Mutex, PoisonError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use silico_core::command::meshes::{MeshElement, Meshes, MeshesRead};
@@ -189,25 +190,16 @@ pub struct Viewport {
     dropping_answers: bool,
 }
 
-/// The devices whose threads are starting them, a device sent and nobody to take it dropped
-/// on its thread included.
-static STARTING: AtomicUsize = AtomicUsize::new(0);
+/// The threads starting viewports' devices, kept so a test can join them before its process
+/// ends: one still making a device, or dropping one nobody took, at an exit meets glibc's
+/// teardown with lavapipe's threads (`free(): invalid pointer`, gate 50798225585). One a
+/// viewport: a window's few.
+static STARTING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
-/// Held by a device's starting thread: counted down as it ends, however it ends.
-struct Started;
-
-impl Drop for Started {
-    fn drop(&mut self) {
-        STARTING.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-/// How many viewports' devices are being started (or let go, unwanted) on threads of their
-/// own: a test waits for none before its process ends, as lavapipe's threads meet glibc's
-/// teardown at an exit (`free(): invalid pointer`).
+/// The threads starting viewports' devices, taken to be joined.
 #[doc(hidden)]
-pub fn devices_starting() -> usize {
-    STARTING.load(Ordering::SeqCst)
+pub fn take_device_threads() -> Vec<JoinHandle<()>> {
+    std::mem::take(&mut *STARTING.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 impl Viewport {
@@ -220,22 +212,23 @@ impl Viewport {
     ) -> Viewport {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let (send, receive) = mpsc::channel();
-        STARTING.fetch_add(1, Ordering::SeqCst);
         let started = std::thread::Builder::new()
             .name("silico-viewport-gpu".to_owned())
             .spawn(move || {
-                let _started = Started;
                 let _ = send.send(Gpu::start(adapter, Arc::clone(&wake)));
                 wake();
             });
         let device = match started {
-            Ok(_) => Device::Starting(receive),
-            Err(e) => {
-                STARTING.fetch_sub(1, Ordering::SeqCst);
-                Device::Failed(Fault::NoDevice(format!(
-                    "the thread to start it couldn't be made: {e}"
-                )))
+            Ok(thread) => {
+                STARTING
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(thread);
+                Device::Starting(receive)
             }
+            Err(e) => Device::Failed(Fault::NoDevice(format!(
+                "the thread to start it couldn't be made: {e}"
+            ))),
         };
         Viewport::with_device(view, device)
     }
