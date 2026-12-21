@@ -641,9 +641,13 @@ impl<P: Clients + 'static> Render for Shell<P> {
                                 moved.update(cx, |s, cx| s.dragged(event.position, cx));
                             }
                         });
+                        // A release ends the drag wherever it is, as SolidWorks' and Fusion's
+                        // do: taken in the capture phase, before any element over it can keep
+                        // it from what's under it (a move is taken in the bubble phase, so an
+                        // element that keeps a move keeps it from the drag).
                         let released = shell.clone();
                         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                            if phase == DispatchPhase::Bubble {
+                            if phase == DispatchPhase::Capture {
                                 released.update(cx, |s, cx| s.released(event.position, window, cx));
                             }
                         });
