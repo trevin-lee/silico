@@ -186,6 +186,16 @@ impl<P: Clients + 'static> Shell<P> {
         self.problem.as_deref()
     }
 
+    /// Whether the window's view of the viewport (macOS's native view) is seen and is the one
+    /// frames are drawn into: a surface made on its layer, and the view in the window, not
+    /// hidden.
+    #[cfg(target_os = "macos")]
+    pub fn view_seen(&self) -> bool {
+        self.native
+            .as_ref()
+            .is_some_and(|n| n.view.surfaced() && n.view.visible())
+    }
+
     /// Where the viewport was last painted, in the window's points.
     pub fn viewport_bounds(&self) -> Option<Bounds<Pixels>> {
         self.viewport_at

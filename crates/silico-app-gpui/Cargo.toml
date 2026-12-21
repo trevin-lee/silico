@@ -35,6 +35,13 @@ tracing.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 silico-surface.workspace = true
 
+# The viewport drawn by Metal into the window's view: a window of its own, on the main thread,
+# so no test harness's (tests/metal.rs). Run where SILICO_METAL_WINDOW=1 alone (the app's
+# macOS lane, .github/workflows/app-macos.yml); elsewhere it lists no test.
+[[test]]
+name = "metal"
+harness = false
+
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 silico-core = { workspace = true, features = ["fake"] }

@@ -1162,6 +1162,19 @@ impl Renderer {
         self.waiting.remove(&body);
     }
 
+    /// Whether body `body` is uploaded: given to [`Renderer::upload`] and not forgotten since.
+    pub fn holds(&self, body: u32) -> bool {
+        self.newest(body).is_some()
+    }
+
+    /// How much face-making each frame does from now on, in [`UPLOAD_BUDGET`]'s units (the
+    /// budget's own, unless this is called): for the tests of a client's frames, so a small
+    /// model takes several to make.
+    #[doc(hidden)]
+    pub fn set_upload_budget(&mut self, budget: u64) {
+        self.budget = budget;
+    }
+
     /// Body `body`'s newest mesh, the one its pickings and highlights are of: the one
     /// waiting, if one is, else its own.
     fn newest(&self, body: u32) -> Option<&Uploaded> {

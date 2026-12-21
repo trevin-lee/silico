@@ -19,6 +19,8 @@ pub struct MetalView {
     layer: Retained<CAMetalLayer>,
     attached: Cell<bool>,
     scale: Cell<f64>,
+    /// Whether a surface has been made on the layer ([`MetalView::surface`]).
+    surfaced: Cell<bool>,
 }
 
 impl MetalView {
@@ -44,6 +46,7 @@ impl MetalView {
             layer,
             attached: Cell::new(false),
             scale,
+            surfaced: Cell::new(false),
         })
     }
 
@@ -86,10 +89,26 @@ impl MetalView {
         let layer: *mut c_void = Retained::as_ptr(&self.layer).cast_mut().cast();
         // SAFETY: `layer` is a live CAMetalLayer, retained by `self` for this call; wgpu's
         // Metal surface retains it again for its own life (wgpu-hal's `Surface::from_layer`).
-        unsafe {
+        let surface = unsafe {
             instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer))
         }
-        .map_err(|e| SurfaceError::Surface(e.to_string()))
+        .map_err(|e| SurfaceError::Surface(e.to_string()))?;
+        self.surfaced.set(true);
+        Ok(surface)
+    }
+
+    /// Whether a surface has been made on the layer: the view is one frames are drawn into.
+    pub fn surfaced(&self) -> bool {
+        self.surfaced.get()
+    }
+
+    /// Whether the view is seen: in a view of the window's, and neither it nor a view it's
+    /// in hidden (GPUI hides the view's container while the view isn't painted).
+    pub fn visible(&self) -> bool {
+        // SAFETY: the view is live, retained by `self`, and on the main thread (an NSView's
+        // methods are called there alone); its superview is only looked at, not kept.
+        let placed = unsafe { self.view.superview() }.is_some();
+        placed && !self.view.isHiddenOrHasHiddenAncestor()
     }
 }
 

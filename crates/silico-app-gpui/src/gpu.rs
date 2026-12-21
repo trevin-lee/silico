@@ -95,6 +95,8 @@ pub struct Gpu {
     /// The last submission, set by the queue once it has finished.
     in_flight: Option<Arc<AtomicBool>>,
     lost: Arc<Mutex<Option<String>>>,
+    /// How many times a surface has been configured ([`Gpu::configurations`]).
+    configurations: u64,
 }
 
 /// A device and its renderer, made off the UI thread: what a [`Gpu`] is made of.
@@ -129,6 +131,7 @@ impl From<Started> for Gpu {
             output: Output::Offscreen(None),
             in_flight: None,
             lost,
+            configurations: 0,
         }
     }
 }
@@ -167,23 +170,48 @@ impl Gpu {
         })
     }
 
-    /// The instance the device's adapter is of, which a surface for it is made on: none for
-    /// the software rasterizer, which shows nothing.
-    pub fn instance(&self) -> Option<&wgpu::Instance> {
-        self.instance.as_ref()
-    }
-
-    /// Frames drawn into `surface` from now on: the window's view.
-    pub fn show(&mut self, surface: wgpu::Surface<'static>) {
+    /// Frames drawn from now on into the surface `make` gives on the device's instance: the
+    /// window's view. Whether they are: not for the software rasterizer, which has no
+    /// instance a view's surface is made on, and shows nothing.
+    pub fn show(
+        &mut self,
+        make: impl FnOnce(&wgpu::Instance) -> Result<wgpu::Surface<'static>, String>,
+    ) -> Result<bool, String> {
+        let Some(instance) = &self.instance else {
+            return Ok(false);
+        };
+        let surface = make(instance)?;
         self.output = Output::Shown {
             surface,
             configured: None,
         };
+        Ok(true)
     }
 
     /// Whether frames are drawn into the window's view.
     pub fn showing(&self) -> bool {
         matches!(self.output, Output::Shown { .. })
+    }
+
+    /// The size the view's surface is configured at, if frames are drawn into it and it is.
+    pub fn configured(&self) -> Option<[u32; 2]> {
+        match &self.output {
+            Output::Shown { configured, .. } => *configured,
+            Output::Offscreen(_) => None,
+        }
+    }
+
+    /// How many times a surface has been configured on this device.
+    pub fn configurations(&self) -> u64 {
+        self.configurations
+    }
+
+    /// The view's surface said outdated, as its next drawable would say it when the
+    /// window's screen changes: configured again at the next frame. For the tests, which
+    /// can't make the system say it.
+    #[doc(hidden)]
+    pub fn surface_outdated(&mut self) {
+        self.reconfigure();
     }
 
     /// The device, for what the viewport's tests do to it (destroying it, as a GPU reset
@@ -222,6 +250,18 @@ impl Gpu {
     /// Body `body` forgotten.
     pub fn forget(&mut self, body: u32) {
         self.renderer.forget(body);
+    }
+
+    /// Whether body `body` is uploaded ([`Renderer::holds`]).
+    pub fn holds(&self, body: u32) -> bool {
+        self.renderer.holds(body)
+    }
+
+    /// How much face-making a frame does ([`Renderer::set_upload_budget`]): for the tests,
+    /// so a small model takes frames to make.
+    #[doc(hidden)]
+    pub fn set_upload_budget(&mut self, budget: u64) {
+        self.renderer.set_upload_budget(budget);
     }
 
     /// The newest picking answered ([`Renderer::take_picking`]).
@@ -368,7 +408,7 @@ impl Gpu {
     }
 
     /// What's drawn into made `size` pixels, if it isn't: the offscreen texture made anew,
-    /// or the view's surface configured at it.
+    /// or the view's surface configured at it ([`Gpu::shown_at`]).
     fn sized(&mut self, size: [u32; 2]) -> Result<(), Fault> {
         let largest = self.device.limits().max_texture_dimension_2d;
         if !drawable(size, largest) {
@@ -377,69 +417,78 @@ impl Gpu {
                 size[0], size[1]
             )));
         }
-        match &mut self.output {
-            Output::Offscreen(made) => {
-                if made.as_ref().map(|(at, _)| *at) != Some(size) {
-                    let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                        label: Some("viewport frame"),
-                        size: wgpu::Extent3d {
-                            width: size[0],
-                            height: size[1],
-                            depth_or_array_layers: 1,
-                        },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: self.format,
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                        view_formats: &[],
-                    });
-                    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-                    *made = Some((size, view));
-                }
-            }
-            Output::Shown {
-                surface,
-                configured,
-            } => {
-                if *configured != Some(size) {
-                    let _span = tracing::debug_span!(
-                        "viewport_surface_configure",
-                        width = size[0],
-                        height = size[1]
-                    )
-                    .entered();
-                    let caps = surface.get_capabilities(&self.adapter);
-                    if !caps.formats.contains(&self.format) {
-                        return Err(Fault::Surface(format!(
-                            "its layer doesn't take {:?}, the renderer's format",
-                            self.format
-                        )));
-                    }
-                    if !caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
-                        return Err(Fault::Surface("its layer can't be drawn opaque".to_owned()));
-                    }
-                    let config = wgpu::SurfaceConfiguration {
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                        format: self.format,
-                        color_space: wgpu::SurfaceColorSpace::Srgb,
-                        width: size[0],
-                        height: size[1],
-                        desired_maximum_frame_latency: 2,
-                        present_mode: wgpu::PresentMode::Fifo,
-                        alpha_mode: wgpu::CompositeAlphaMode::Opaque,
-                        view_formats: Vec::new(),
-                    };
-                    let validity = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-                    surface.configure(&self.device, &config);
-                    // On wgpu's native backends this is answered at once: no wait.
-                    if let Some(e) = pollster::block_on(validity.pop()) {
-                        return Err(Fault::Surface(e.to_string()));
-                    }
-                    *configured = Some(size);
-                }
-            }
+        let Output::Offscreen(made) = &mut self.output else {
+            return self.shown_at(size);
+        };
+        if made.as_ref().map(|(at, _)| *at) != Some(size) {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("viewport frame"),
+                size: wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            *made = Some((size, view));
         }
+        Ok(())
+    }
+
+    /// The view's surface configured at `size` pixels, if it isn't: its layer taking the
+    /// renderer's format, drawn opaque.
+    fn shown_at(&mut self, size: [u32; 2]) -> Result<(), Fault> {
+        let Output::Shown {
+            surface,
+            configured,
+        } = &mut self.output
+        else {
+            return Ok(());
+        };
+        if *configured == Some(size) {
+            return Ok(());
+        }
+        let _span = tracing::debug_span!(
+            "viewport_surface_configure",
+            width = size[0],
+            height = size[1]
+        )
+        .entered();
+        let caps = surface.get_capabilities(&self.adapter);
+        if !caps.formats.contains(&self.format) {
+            return Err(Fault::Surface(format!(
+                "its layer doesn't take {:?}, the renderer's format",
+                self.format
+            )));
+        }
+        if !caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
+            return Err(Fault::Surface("its layer can't be drawn opaque".to_owned()));
+        }
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: self.format,
+            color_space: wgpu::SurfaceColorSpace::Srgb,
+            width: size[0],
+            height: size[1],
+            desired_maximum_frame_latency: 2,
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+            view_formats: Vec::new(),
+        };
+        let validity = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        surface.configure(&self.device, &config);
+        // On wgpu's native backends this is answered at once: no wait.
+        if let Some(e) = pollster::block_on(validity.pop()) {
+            return Err(Fault::Surface(e.to_string()));
+        }
+        *configured = Some(size);
+        self.configurations += 1;
         Ok(())
     }
 }

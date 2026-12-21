@@ -10,59 +10,82 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, Window, px, size};
+use gpui::{
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Modifiers, MouseButton,
+    ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div, point,
+    px, size,
+};
 use silico_app_gpui::gpu::frame_size;
 use silico_app_gpui::{Adapter, Shell, Start};
-use silico_core::cache::Cache;
 use silico_core::command::Sessions;
-use silico_core::fake::{FakeKernel, FakeSketches};
-use silico_core::kernel::{Clients, Op};
-use silico_core::sketch::SketchSolver;
+use silico_core::document::FeatureId;
+use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
-use silico_core::{Error, ErrorCode};
 
 mod common;
-use common::{close, on_lavapipe, test_app};
+use common::{BLOCK, close, on_lavapipe, sessions, test_app};
 
 /// How long any one wait here may take.
 const PATIENCE: Duration = Duration::from_secs(30);
 
-/// A block, the M2.1 example's.
-const BLOCK: &str = r#"{
+/// Two blocks apart: two bodies.
+const TWO_BLOCKS: &str = r#"{
   "silico": 1,
   "units": {"length": "mm", "resolution": "1nm"},
   "naming": 11,
   "features": [
-    {"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 40, "width": 20, "height": 10}
+    {"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 40, "width": 20, "height": 10},
+    {"id": "m3q8zz1a", "type": "box", "v": 1, "name": "Other block", "position": [100, 0, 0], "length": 40, "width": 20, "height": 10}
   ]
 }
 "#;
-
-/// Sessions on the fake kernel, its meshing refused while `refusing` is set.
-fn sessions(
-    dir: &std::path::Path,
-    refusing: &Arc<AtomicBool>,
-) -> Arc<Sessions<impl Clients + use<>>> {
-    let kernel = Arc::new(FakeKernel::new(1).unwrap());
-    let refuses = Arc::clone(refusing);
-    kernel.refuse(move |op| {
-        (matches!(op, Op::Tessellate { .. }) && refuses.load(Ordering::SeqCst))
-            .then(|| Error::new(ErrorCode::WorkerCrashed, "the worker crashed meshing"))
-    });
-    let secret = dir.join("secret");
-    let solver = FakeSketches::new();
-    Arc::new(Sessions::with_stand_ins(
-        kernel,
-        move |cache| Cache::with_secret(cache, &secret),
-        move || Ok(Box::new(solver.clone()) as Box<dyn SketchSolver>),
-    ))
-}
 
 /// A window of the shell on `sessions`, started as `start` says, 800 × 600 points.
 fn window<'a, P: Clients + 'static>(
     cx: &'a mut TestAppContext,
     sessions: &Arc<Sessions<P>>,
     start: Start,
+) -> (&'a mut VisualTestContext, Entity<Shell<P>>) {
+    window_of(cx, sessions, start, false)
+}
+
+/// Where [`Covered`]'s square is, in the window's points: over the viewport, clear of its
+/// Home and its nav bar.
+const COVER: [f32; 4] = [100.0, 100.0, 100.0, 100.0];
+
+/// The shell under a square ([`COVER`]) that stops the mouse's moves and primary releases
+/// over it from reaching anything under it, as an element over the viewport may.
+struct Covered<P: Clients + 'static> {
+    shell: Entity<Shell<P>>,
+}
+
+impl<P: Clients + 'static> Render for Covered<P> {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let [x, y, width, height] = COVER;
+        div()
+            .relative()
+            .size_full()
+            .child(self.shell.clone())
+            .child(
+                div()
+                    .id("cover")
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(width))
+                    .h(px(height))
+                    .on_mouse_move(|_, _, cx| cx.stop_propagation())
+                    .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+            )
+    }
+}
+
+/// [`window`]'s, the shell under [`Covered`]'s square if `covered`.
+fn window_of<'a, P: Clients + 'static>(
+    cx: &'a mut TestAppContext,
+    sessions: &Arc<Sessions<P>>,
+    start: Start,
+    covered: bool,
 ) -> (&'a mut VisualTestContext, Entity<Shell<P>>) {
     cx.executor().allow_parking();
     cx.update(gpui_core::init);
@@ -77,7 +100,12 @@ fn window<'a, P: Clients + 'static>(
     let (_, vcx) = cx.add_window_view(move |window, cx| {
         let shell = cx.new(|cx| Shell::new(sessions, start, cx));
         *keep.borrow_mut() = Some(shell.clone());
-        gpui_core::Root::new(shell, window, cx)
+        if covered {
+            let covered = cx.new(|_| Covered { shell });
+            gpui_core::Root::new(covered, window, cx)
+        } else {
+            gpui_core::Root::new(shell, window, cx)
+        }
     });
     let shell = made.borrow().clone().unwrap();
     vcx.simulate_resize(size(px(800.0), px(600.0)));
@@ -233,6 +261,213 @@ fn a_refused_mesh_read_is_asked_again_when_its_delay_is_up_with_no_frame_asked_f
                 std::thread::sleep(Duration::from_millis(10));
             }
             assert_eq!(read(vcx, &shell, |s, _| s.viewport().fault()), None);
+            close(cx, shell);
+        },
+    );
+}
+
+/// The window's shell on `sessions`, its document at `path` opened, its meshes refused (by
+/// `refusing`, set) till the device is ready and `ready` has run on the viewport's device,
+/// then read once the refused read's delay is up: one body or more, drawn.
+fn read_after<P: Clients + 'static>(
+    vcx: &mut VisualTestContext,
+    shell: &Entity<Shell<P>>,
+    refusing: &AtomicBool,
+    ready: impl FnOnce(&mut silico_app_gpui::gpu::Gpu),
+) {
+    until(vcx, shell, "the mesh read is refused", |s, _| {
+        s.viewport().ready() && s.viewport().retry_at().is_some()
+    });
+    vcx.update(|_, cx| {
+        shell.update(cx, |s, _| ready(s.viewport_mut().gpu_mut().unwrap()));
+    });
+    refusing.store(false, Ordering::SeqCst);
+    let due = read(vcx, shell, |s, _| s.viewport().retry_at()).unwrap();
+    std::thread::sleep(due.saturating_duration_since(Instant::now()));
+    let started = Instant::now();
+    while read(vcx, shell, |s, _| s.viewport().bodies()) == 0 {
+        assert!(started.elapsed() < PATIENCE, "the meshes were never read");
+        vcx.executor().advance_clock(Duration::from_secs(1));
+        vcx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The bodies (numbered 1 to 16) the viewport's device holds.
+fn held<P: Clients + 'static>(vcx: &mut VisualTestContext, shell: &Entity<Shell<P>>) -> Vec<u32> {
+    read(vcx, shell, |s, _| {
+        let gpu = s.viewport().gpu().unwrap();
+        (1..=16).filter(|&body| gpu.holds(body)).collect()
+    })
+}
+
+#[test]
+fn a_body_the_model_no_longer_has_is_let_go_by_the_device() {
+    on_lavapipe(
+        "a_body_the_model_no_longer_has_is_let_go_by_the_device",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("blocks.silico");
+            std::fs::write(&path, TWO_BLOCKS).unwrap();
+            let refusing = Arc::new(AtomicBool::new(false));
+            let sessions = sessions(dir.path(), &refusing);
+            let mut cx = test_app();
+            let (vcx, shell) = window(
+                &mut cx,
+                &sessions,
+                Start {
+                    path: Some(path),
+                    view: NamedView::Top,
+                    adapter: Adapter::Software,
+                    scale: None,
+                },
+            );
+            until(vcx, &shell, "both blocks are uploaded", |s, _| {
+                s.viewport().bodies() == 2
+                    && s.viewport()
+                        .gpu()
+                        .is_some_and(|gpu| (1..=16).filter(|&b| gpu.holds(b)).count() == 2)
+            });
+            let before = held(vcx, &shell);
+            assert_eq!(before.len(), 2, "{before:?}");
+            // The other block removed: its body is gone from the next read, and the device.
+            let id = read(vcx, &shell, |s, _| s.session().cloned()).unwrap();
+            let reads = read(vcx, &shell, |s, _| s.viewport().reads());
+            let revision = sessions.status(&id).session.unwrap().revision;
+            sessions
+                .remove_feature(&id, revision, FeatureId::new("m3q8zz1a").unwrap())
+                .wait()
+                .result
+                .unwrap();
+            until(vcx, &shell, "the model is read again", |s, _| {
+                s.viewport().reads() > reads
+            });
+            assert_eq!(read(vcx, &shell, |s, _| s.viewport().bodies()), 1);
+            let after = held(vcx, &shell);
+            assert_eq!(after.len(), 1, "{after:?}");
+            assert!(before.contains(&after[0]), "{before:?} then {after:?}");
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn faces_past_a_frames_budget_are_made_over_the_frames_after() {
+    on_lavapipe(
+        "faces_past_a_frames_budget_are_made_over_the_frames_after",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("block.silico");
+            std::fs::write(&path, BLOCK).unwrap();
+            let refusing = Arc::new(AtomicBool::new(true));
+            let sessions = sessions(dir.path(), &refusing);
+            let mut cx = test_app();
+            let (vcx, shell) = window(
+                &mut cx,
+                &sessions,
+                Start {
+                    path: Some(path),
+                    view: NamedView::Top,
+                    adapter: Adapter::Software,
+                    scale: None,
+                },
+            );
+            // One face a frame (a budget of 1 makes one face, and no more).
+            read_after(vcx, &shell, &refusing, |gpu| gpu.set_upload_budget(1));
+            let uploading = |vcx: &mut VisualTestContext| {
+                read(vcx, &shell, |s, _| s.viewport().gpu().unwrap().uploading())
+            };
+            let frames = read(vcx, &shell, |s, _| s.viewport().frames());
+            until(vcx, &shell, "a frame is drawn with the block", |s, _| {
+                s.viewport().frames() > frames
+            });
+            assert!(
+                uploading(vcx),
+                "the block's faces were all made in one frame"
+            );
+            let first = read(vcx, &shell, |s, _| s.viewport().frames());
+            until(vcx, &shell, "the block's faces are all made", |s, _| {
+                !s.viewport().gpu().unwrap().uploading()
+            });
+            // A face a frame: the block's six over six frames, five after the first.
+            let made_in = read(vcx, &shell, |s, _| s.viewport().frames()) - first;
+            assert!(made_in >= 5, "made in {made_in} more frames");
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn a_move_or_release_an_element_over_the_viewport_keeps_doesnt_reach_its_drag() {
+    on_lavapipe(
+        "a_move_or_release_an_element_over_the_viewport_keeps_doesnt_reach_its_drag",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("block.silico");
+            std::fs::write(&path, BLOCK).unwrap();
+            let refusing = Arc::new(AtomicBool::new(false));
+            let sessions = sessions(dir.path(), &refusing);
+            let mut cx = test_app();
+            let (vcx, shell) = window_of(
+                &mut cx,
+                &sessions,
+                Start {
+                    path: Some(path),
+                    view: NamedView::Top,
+                    adapter: Adapter::Software,
+                    scale: None,
+                },
+                true,
+            );
+            until(vcx, &shell, "the block is read", |s, _| {
+                s.viewport().bodies() == 1 && s.viewport().camera().is_some()
+            });
+            let bounds = read(vcx, &shell, |s, _| s.viewport_bounds()).unwrap();
+            let [x, y, width, height] = COVER;
+            let (right, bottom) = (x + width, y + height);
+            assert!(
+                f32::from(bounds.origin.x) < x
+                    && f32::from(bounds.origin.y) < y
+                    && right + 300.0 < f32::from(bounds.origin.x + bounds.size.width)
+                    && bottom < f32::from(bounds.origin.y + bounds.size.height),
+                "the square isn't over the viewport: {bounds:?}"
+            );
+            let camera = |vcx: &mut VisualTestContext| {
+                read(vcx, &shell, |s, _| s.viewport().camera().cloned()).unwrap()
+            };
+            let at = |dx: f32, dy: f32| point(px(right + dx), px(y + dy));
+            // A primary drag orbits, with Orbit on.
+            vcx.update(|_, cx| shell.update(cx, |s, cx| s.toggle_orbit(cx)));
+            step(vcx, &shell);
+            vcx.simulate_mouse_down(at(100.0, 50.0), MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_move(at(120.0, 60.0), MouseButton::Left, Modifiers::none());
+            step(vcx, &shell);
+            let orbited = camera(vcx);
+            // Over the square, which keeps the move: the view doesn't turn.
+            let over = point(px(x + width / 2.0), px(y + height / 2.0));
+            vcx.simulate_mouse_move(over, MouseButton::Left, Modifiers::none());
+            step(vcx, &shell);
+            assert_eq!(
+                camera(vcx),
+                orbited,
+                "a move the square kept turned the view"
+            );
+            // Released over it, which keeps the release: the drag goes on.
+            vcx.simulate_mouse_up(over, MouseButton::Left, Modifiers::none());
+            step(vcx, &shell);
+            vcx.simulate_mouse_move(at(140.0, 70.0), MouseButton::Left, Modifiers::none());
+            step(vcx, &shell);
+            let after = camera(vcx);
+            assert_ne!(after, orbited, "a release the square kept ended the drag");
+            // Released past it: the drag ends, and a move turns nothing.
+            vcx.simulate_mouse_up(at(140.0, 70.0), MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_move(at(160.0, 80.0), None, Modifiers::none());
+            step(vcx, &shell);
+            assert_eq!(
+                camera(vcx),
+                after,
+                "a move after the release turned the view"
+            );
             close(cx, shell);
         },
     );

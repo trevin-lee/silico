@@ -349,6 +349,27 @@ impl Viewport {
             .collect()
     }
 
+    /// The device, to change: for the tests' hooks ([`Gpu::set_upload_budget`],
+    /// [`Gpu::surface_outdated`]).
+    #[doc(hidden)]
+    pub fn gpu_mut(&mut self) -> Option<&mut Gpu> {
+        match &mut self.device {
+            Device::Ready(gpu) => Some(gpu),
+            _ => None,
+        }
+    }
+
+    /// The window's view's surface said outdated, as its next drawable would say it when
+    /// the window's screen changes: configured again at the next frame, which is drawn. For
+    /// the tests, which can't make the system say it ([`Gpu::surface_outdated`]).
+    #[doc(hidden)]
+    pub fn surface_outdated(&mut self) {
+        if let Device::Ready(gpu) = &mut self.device {
+            gpu.surface_outdated();
+            self.dirty = true;
+        }
+    }
+
     /// The device: for the tests that lose it, and the key that does (`Shell::lose_device`).
     pub fn gpu(&self) -> Option<&Gpu> {
         match &self.device {
@@ -425,14 +446,8 @@ impl Viewport {
         if gpu.showing() {
             return;
         }
-        let Some(instance) = gpu.instance() else {
-            return;
-        };
-        match make(instance) {
-            Ok(surface) => {
-                gpu.show(surface);
-                self.dirty = true;
-            }
+        match gpu.show(make) {
+            Ok(_) => self.dirty = true,
             Err(why) => self.device = Device::Failed(Fault::Surface(why)),
         }
     }
