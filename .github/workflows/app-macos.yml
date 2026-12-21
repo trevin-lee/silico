@@ -15,6 +15,9 @@ on:
       - crates/silico-surface/**
       - crates/silico-render/**
       - .github/workflows/app-macos.yml
+      - .github/mutants-triaged.txt
+      - .github/mutants-macos-only.txt
+      - .github/mutants-new.sh
   push:
     branches: [main]
     paths:
@@ -25,6 +28,9 @@ on:
       - crates/silico-surface/**
       - crates/silico-render/**
       - .github/workflows/app-macos.yml
+      - .github/mutants-triaged.txt
+      - .github/mutants-macos-only.txt
+      - .github/mutants-new.sh
   workflow_dispatch:
 
 concurrency:
@@ -75,6 +81,15 @@ jobs:
           cargo test -p silico-app-gpui --test metal -- --list --format terse | tee "$RUNNER_TEMP/listed"
           grep -qF 'the_viewport_draws_into_the_windows_view_on_metal: test' "$RUNNER_TEMP/listed" \
             || { echo "the Metal window's test wasn't listed" >&2; exit 1; }
+          # Skipped by name, in either of libtest's spellings, it's listed nowhere.
+          for skip in "--skip the_viewport" "--skip=the_viewport"; do
+            # shellcheck disable=SC2086 # split, as libtest's two arguments or one
+            skipped=$(cargo test -p silico-app-gpui --test metal -- --list --format terse $skip)
+            if grep -qF 'the_viewport_draws_into_the_windows_view_on_metal: test' <<<"$skipped"; then
+              echo "the Metal window's test was listed with $skip" >&2
+              exit 1
+            fi
+          done
           cargo test -p silico-app-gpui --test metal
 
   # The mutants of the code only macOS runs (the window's view and its surface), which
@@ -105,8 +120,10 @@ jobs:
       # (five times the baseline's), so the limit is 180 s, and a mutant that breaks a wait
       # fails rather than times out. cargo-mutants adds its field deletions whatever the names
       # asked for; those outside these functions are Linux's mutants run's, and left out of the
-      # verdict. One of these missed fails the step, unless the triaged list argues it
-      # equivalent (as Linux's run reads it), as any timeout does.
+      # verdict. One of these missed fails the step, unless .github/mutants-triaged.txt argues
+      # it equivalent, as any timeout does (cargo-mutants' exit 3). Linux's verdict leaves out
+      # the mutants .github/mutants-macos-only.txt names, as this lane catches them; this
+      # verdict never reads that list.
       - name: The mutants
         env:
           SILICO_METAL_WINDOW: "1"
@@ -135,19 +152,16 @@ jobs:
             [ -f "$out/$list.txt" ] || { echo "cargo-mutants wrote no $list.txt" >&2; exit 1; }
           done
           wc -l "$out"/caught.txt "$out"/missed.txt "$out"/timeout.txt "$out"/unviable.txt
-          # Those in these functions, less those .github/mutants-triaged.txt argues equivalent
-          # ("file | function | description | #PR", a miss named "file:line:col: description in
-          # function"). grep's own exit: 0, a line found; 1, none; 2, an error, which fails the
-          # step.
+          # The misses .github/mutants-triaged.txt doesn't argue equivalent, keyed exactly by
+          # file, function, and description as Linux's verdict keys them
+          # (.github/mutants-new.sh); never .github/mutants-macos-only.txt, which names the
+          # mutants only this lane catches. Of those, the ones in these functions.
+          bash .github/mutants-new.sh --list .github/mutants-triaged.txt "$out/missed.txt" \
+            >"$RUNNER_TEMP/new.txt" || { echo "the outcomes couldn't be read" >&2; exit 1; }
+          # grep's own exit: 0, a line found; 1, none; 2, an error, which fails the step.
           found=0
-          grep -hE "$FUNCTIONS" "$out/missed.txt" "$out/timeout.txt" >"$RUNNER_TEMP/named.txt" \
-            || found=$?
-          case $found in 0|1) ;; *) echo "the outcomes couldn't be read" >&2; exit 1 ;; esac
-          awk -F ' [|] ' '$0 !~ /^#/ && NF >= 4 { print $3 " in " $2 }' \
-            .github/mutants-triaged.txt >"$RUNNER_TEMP/triaged.txt"
-          kept=0
-          grep -vFf "$RUNNER_TEMP/triaged.txt" "$RUNNER_TEMP/named.txt" || kept=$?
-          case $kept in
+          grep -E "$FUNCTIONS" "$RUNNER_TEMP/new.txt" || found=$?
+          case $found in
             0) echo "the mutants above weren't caught by the Metal window's test" >&2; exit 1 ;;
             1) ;;
             *) echo "the outcomes couldn't be read" >&2; exit 1 ;;

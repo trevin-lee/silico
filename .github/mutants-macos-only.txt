@@ -1,0 +1,43 @@
+# Mutants Linux's mutants runs can't catch and the macOS lane does (.github/workflows/app-macos.yml):
+# code only a window's surface on Metal runs, or code built for macOS alone. Linux's verdict
+# (mutants.yml's summary) reads this list beside .github/mutants-triaged.txt; the macOS
+# lane's never does, so each is still a miss there. Not equivalents: each names the macOS
+# test that catches it, after its PR.
+#
+# Lines are "file | function | description | #PR test", keyed as .github/mutants-new.sh
+# keys a mutant (its file, function, and description, without the line and column), one
+# line per mutant: three alike are three lines.
+#
+# The frame shown read back (`Gpu::capture_next_frame`, its copy, map, and read), which only
+# the Metal test asks for, its pixels checked; and the surface said outdated.
+crates/silico-app-gpui/src/gpu.rs | Gpu::capture_copy | delete ! | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/gpu.rs | Gpu::capture_copy | replace Gpu::capture_copy with () | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/gpu.rs | Gpu::capture_copy | replace * with + | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/gpu.rs | Gpu::capture_copy | replace * with / | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/gpu.rs | Gpu::capture_copy | replace * with + | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/gpu.rs | Gpu::capture_copy | replace * with / | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/gpu.rs | Gpu::capture_copy | replace * with + | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/gpu.rs | Gpu::capture_copy | replace * with / | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/gpu.rs | Gpu::capture_map | replace Gpu::capture_map with () | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/gpu.rs | Gpu::capture_read | replace Gpu::capture_read with () | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/gpu.rs | Gpu::capture_read | delete ! | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/gpu.rs | Gpu::capture_read | replace * with + | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/gpu.rs | Gpu::capture_read | replace * with / | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/viewport.rs | Viewport::surface_outdated | replace Viewport::surface_outdated with () | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/viewport.rs | Viewport::capture_next_frame | replace Viewport::capture_next_frame with () | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+# The shell's native view, built for macOS alone.
+crates/silico-app-gpui/src/lib.rs | Shell<P>::view_seen | replace Shell<P>::view_seen -> bool with false | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/lib.rs | Shell<P>::view_seen | replace Shell<P>::view_seen -> bool with true | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/lib.rs | Shell<P>::view_seen | replace && with || | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/lib.rs | Shell<P>::native | replace != with == | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/lib.rs | Shell<P>::native | replace || with && | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/lib.rs | Shell<P>::native | replace || with && | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/lib.rs | Shell<P>::native | replace Shell<P>::native with () | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-app-gpui/src/lib.rs | Shell<P>::shown_view | replace Shell<P>::shown_view -> Option<AnyElement> with None | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+# The view's surface and whether it's seen (silico-surface's macOS module).
+crates/silico-surface/src/macos.rs | MetalView::surfaced | replace MetalView::surfaced -> bool with false | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/macos.rs | MetalView::surfaced | replace MetalView::surfaced -> bool with true | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/macos.rs | MetalView::visible | replace MetalView::visible -> bool with false | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/macos.rs | MetalView::visible | replace MetalView::visible -> bool with true | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/macos.rs | MetalView::visible | replace && with || | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/macos.rs | MetalView::visible | delete ! | #756 metal::the_viewport_draws_into_the_windows_view_on_metal

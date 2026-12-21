@@ -43,7 +43,8 @@ summarize() {
   run=$((run + 1))
   local dir=$tmp/case/checkout
   rm -rf "$dir" && mkdir -p "$dir/.github"
-  cp "$repo/.github/mutants-triaged.txt" "$dir/.github/"
+  cp "$repo/.github/mutants-triaged.txt" "$repo/.github/mutants-macos-only.txt" \
+    "$repo/.github/mutants-new.sh" "$dir/.github/"
   status=0
   said=$(cd "$dir" && env -i PATH="$PATH" HOME="$tmp/case/home" GITHUB_RUN_ID=7 \
     GITHUB_STEP_SUMMARY="$tmp/case/step-summary.md" RESULTS="$tmp/case/results" SHARDS="${SHARDS:-1}" \
@@ -189,6 +190,111 @@ printf 'a.rs:2:1: replace f -> u8 with 0\n' >"$d/missed.txt"
 printf 'a.rs:1:1: replace + with - in f\n' >"$d/caught.txt"
 FILES="crates/a.rs" summarize
 expect fail "1 mutants missed" "one missed"
+pass
+
+# 9. A miss the macOS lane catches (.github/mutants-macos-only.txt) isn't a new miss to
+# Linux's summary (a run that misses any fails, the new ones those someone has to look at);
+# one in neither list is.
+fresh
+d=$(shard 0)
+echo 0 >"$d/shard"
+echo '[{"name": "a"}]' >"$d/mutants.json"
+macos_only=$(grep -v '^#' "$repo/.github/mutants-macos-only.txt" | grep -m1 'Gpu::capture_map')
+[ -n "$macos_only" ] || fail "no Gpu::capture_map line in .github/mutants-macos-only.txt"
+printf 'crates/silico-app-gpui/src/gpu.rs:297:9: replace Gpu::capture_map with ()\n' >"$d/missed.txt"
+summarize
+expect fail "| 0 | 1 | 0 | 0 | 0 | 1 of 1 |" "a miss the macOS lane catches"
+case $said in *"### New misses"*) fail "a miss the macOS lane catches, listed as new: $said" ;; esac
+pass
+echo '[{"name": "a"}, {"name": "b"}]' >"$d/mutants.json"
+printf 'crates/silico-app-gpui/src/gpu.rs:297:9: replace Gpu::capture_map with ()\ncrates/a.rs:1:1: replace + with - in f\n' >"$d/missed.txt"
+summarize
+expect fail "| 0 | 2 | 0 | 0 | 1 | 1 of 1 |" "a miss in neither list"
+listed=$(printf '%s\n' "$said" | awk '/^### New misses/ { on = 1; next } on && /^```$/ { if (++fence == 2) exit; next } on')
+[ "$listed" = "crates/a.rs:1:1: replace + with - in f" ] || fail "a miss in neither list, the new misses: $listed"
+pass
+
+# .github/mutants-new.sh: a miss keyed exactly by its file, function, and description.
+lists=$tmp/lists
+mkdir -p "$lists"
+new() { # the lists' lines (one file), then the misses; prints what's new
+  printf '%s' "$1" >"$lists/list.txt"
+  printf '%s' "$2" >"$lists/missed.txt"
+  bash "$repo/.github/mutants-new.sh" --list "$lists/list.txt" "$lists/missed.txt"
+}
+# A function's name a prefix of another's: `Gpu::show`'s entry holds neither `showing`'s
+# nor `shown_at`'s, and `MetalView::surface`'s not `surfaced`'s.
+got=$(new 'g.rs | Gpu::show | replace Gpu::show -> bool with true | #1
+m.rs | MetalView::surface | delete ! | #1
+' 'g.rs:1:1: replace Gpu::show -> bool with true
+g.rs:2:1: replace Gpu::showing -> bool with true
+g.rs:3:1: replace Gpu::shown_at -> bool with true
+m.rs:4:2: delete ! in MetalView::surface
+m.rs:5:2: delete ! in MetalView::surfaced
+')
+[ "$got" = "g.rs:2:1: replace Gpu::showing -> bool with true
+g.rs:3:1: replace Gpu::shown_at -> bool with true
+m.rs:5:2: delete ! in MetalView::surfaced" ] || fail "mutants-new, prefixes: $got"
+pass
+# Three alike missed, the list holding two: all three new; holding three: none.
+three='g.rs:1:1: replace * with + in Gpu::capture_copy
+g.rs:2:1: replace * with + in Gpu::capture_copy
+g.rs:3:1: replace * with + in Gpu::capture_copy
+'
+two='g.rs | Gpu::capture_copy | replace * with + | #1
+g.rs | Gpu::capture_copy | replace * with + | #1
+'
+got=$(new "$two" "$three")
+[ "$got" = "${three%$'\n'}" ] || fail "mutants-new, three alike and two listed: $got"
+pass
+got=$(new "$two"'g.rs | Gpu::capture_copy | replace * with + | #1 metal::a_test
+' "$three")
+[ -z "$got" ] || fail "mutants-new, three alike and three listed: $got"
+pass
+# The same function and description in another file: new.
+got=$(new 'g.rs | f | replace + with - | #1
+' 'h.rs:1:1: replace + with - in f
+')
+[ "$got" = "h.rs:1:1: replace + with - in f" ] || fail "mutants-new, another file: $got"
+pass
+# A whole function replaced, and descriptions that hold `|`, matched as the list writes
+# them; a note after the PR (the macOS-only list's test) left out of the key.
+got=$(new 'g.rs | Gpu::capture_map | replace Gpu::capture_map with () | #1 metal::a_test
+g.rs | Gpu::poll | replace | with ^ | #1
+g.rs | <impl Render for Shell<P>>::render | replace || with && | #1
+g.rs | <impl Render for Shell<P>>::render | replace <impl Render for Shell<P>>::render -> AnyElement with Default::default() | #1
+' 'g.rs:1:1: replace Gpu::capture_map with ()
+g.rs:2:1: replace | with ^ in Gpu::poll
+g.rs:3:1: replace || with && in <impl Render for Shell<P>>::render
+g.rs:4:1: replace <impl Render for Shell<P>>::render -> AnyElement with Default::default()
+g.rs:5:1: replace | with & in Gpu::poll
+')
+[ "$got" = "g.rs:5:1: replace | with & in Gpu::poll" ] || fail "mutants-new, whole functions and |: $got"
+pass
+# A timed-out mutant is marked; a list that isn't there fails.
+printf 'g.rs:1:1: replace + with - in f\n' >"$lists/timeout.txt"
+got=$(bash "$repo/.github/mutants-new.sh" --list "$lists/list.txt" "$lists/timeout.txt")
+[ "$got" = "g.rs:1:1: replace + with - in f (timed out)" ] || fail "mutants-new, a timeout: $got"
+pass
+if bash "$repo/.github/mutants-new.sh" --list "$lists/absent.txt" "$lists/timeout.txt" 2>/dev/null; then
+  fail "mutants-new: a list that isn't there passed"
+fi
+pass
+
+# The macOS-only list: each line a mutant keyed as mutants-new.sh keys it, naming the Metal
+# test that catches it (a test the Metal suite holds); and the macOS lane's verdict never
+# reads it, so each is still a miss there.
+while IFS= read -r line; do
+  case $line in '#'* | '') continue ;; esac
+  [[ $line =~ \ \|\ #[0-9]+\ metal::([a-z_0-9]+)$ ]] || fail "macOS-only list, no test named: $line"
+  grep -q "^const NAME: &str = \"${BASH_REMATCH[1]}\";" "$repo/crates/silico-app-gpui/tests/metal.rs" ||
+    fail "macOS-only list, a test the Metal suite hasn't: ${BASH_REMATCH[1]}"
+done <"$repo/.github/mutants-macos-only.txt"
+pass
+grep -q 'mutants-new.sh --list .github/mutants-triaged.txt "$out/missed.txt"' "$repo/.github/workflows/app-macos.yml" ||
+  fail "app-macos.yml's verdict doesn't read the triaged list through mutants-new.sh"
+! grep -q -- '--list .github/mutants-macos-only.txt' "$repo/.github/workflows/app-macos.yml" ||
+  fail "app-macos.yml's verdict reads the macOS-only list"
 pass
 
 # .github/mutants-none.sh, against a tree of three files.
