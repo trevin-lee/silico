@@ -180,13 +180,12 @@ pub struct Viewport {
     pixels_per_point: f32,
     /// Whether something the frame shows has changed since it was last drawn.
     dirty: bool,
-    /// How many mesh reads have been taken, and frames drawn.
+    /// How many mesh reads have been taken.
     reads: u64,
+    /// How many frames have been drawn ([`Viewport::frames`]).
     drawn: u64,
-    /// For the tests: every frame deferred, as if the one before it were still on the GPU
-    /// ([`Viewport::hold`]); and every picking's answer thrown away ([`Viewport::drop_answers`]).
-    held: bool,
-    dropping: bool,
+    /// For the tests: every picking's answer thrown away ([`Viewport::drop_answers`]).
+    dropping_answers: bool,
 }
 
 impl Viewport {
@@ -240,8 +239,7 @@ impl Viewport {
             dirty: true,
             reads: 0,
             drawn: 0,
-            held: false,
-            dropping: false,
+            dropping_answers: false,
         }
     }
 
@@ -369,16 +367,20 @@ impl Viewport {
         self.bodies.get(&body)?.name(element).map(String::as_str)
     }
 
-    /// For the tests: while `held`, every frame is deferred as if the one before it were
-    /// still on the GPU, its picking not asked.
-    pub fn hold(&mut self, held: bool) {
-        self.held = held;
+    /// For the tests: while `held`, the device's GPU reads as busy ([`Gpu::hold_frames`]):
+    /// every frame deferred, its picking not asked, and an awaited picking not let go.
+    #[doc(hidden)]
+    pub fn hold_frames(&mut self, held: bool) {
+        if let Device::Ready(gpu) = &mut self.device {
+            gpu.hold_frames(held);
+        }
     }
 
     /// For the tests: while `dropping`, each picking's answer is thrown away, as if it never
     /// came back.
+    #[doc(hidden)]
     pub fn drop_answers(&mut self, dropping: bool) {
-        self.dropping = dropping;
+        self.dropping_answers = dropping;
     }
 
     /// How many frames have been drawn: prepared and submitted, shown or not.
@@ -490,9 +492,9 @@ impl Viewport {
         let Some(camera) = self.camera.clone() else {
             return again;
         };
-        let busy = gpu.in_flight() || self.held;
+        let busy = gpu.in_flight();
         if let Some(picking) = gpu.take_picking()
-            && !self.dropping
+            && !self.dropping_answers
         {
             self.picked(&picking);
         }
@@ -582,11 +584,7 @@ impl Viewport {
             planes: &[],
             dim: 1.0,
         };
-        let drawn = if self.held {
-            Ok(Drawn::Deferred)
-        } else {
-            gpu.draw(&frame)
-        };
+        let drawn = gpu.draw(&frame);
         let uploading = gpu.uploading();
         match drawn {
             Ok(Drawn::Deferred) => again = true,
@@ -951,6 +949,9 @@ pub fn pixel_of(at: [f32; 2], scale: f32) -> [i32; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use crate::gpu::Pick;
     use silico_core::cache::Cache;
     use silico_core::fake::{FakeKernel, FakeSketches};
     use silico_core::kernel::Op;
@@ -968,14 +969,90 @@ mod tests {
 }
 "#;
 
+    /// A viewport on a device that never starts, holding one body of one face, one edge,
+    /// and one vertex, its click's picking asked by frame `frame` at `rect`; and the start's
+    /// sender, held so the device stays starting.
+    fn awaiting(
+        frame: u64,
+        rect: PixelRect,
+    ) -> (mpsc::Sender<Result<gpu::Started, Fault>>, Viewport) {
+        let (starting, never) = mpsc::channel();
+        let mut viewport = Viewport::with_device(NamedView::Top, Device::Starting(never));
+        viewport.bodies.insert(
+            1,
+            Body {
+                faces: vec!["F".to_owned()],
+                edges: vec!["E".to_owned()],
+                vertices: vec!["V".to_owned()],
+            },
+        );
+        viewport.asked = Some(Asked {
+            frame,
+            rect,
+            purpose: Purpose::Click,
+            paints: 0,
+        });
+        (starting, viewport)
+    }
+
+    /// Frame `frame`'s answer at `rect`: `hit` of body 1.
+    fn answer(frame: u64, rect: PixelRect, hit: Element) -> Picking {
+        Picking {
+            frame,
+            rect,
+            hit: Some(Pick {
+                body: 1,
+                hit,
+                pixel: [3, 3],
+                point: None,
+            }),
+            edge: None,
+            stale: false,
+        }
+    }
+
+    #[test]
+    fn a_picking_is_taken_only_from_the_frame_that_asked_for_it() {
+        let rect = PixelRect {
+            min: [0, 0],
+            size: [7, 7],
+        };
+        let (_starting, mut viewport) = awaiting(5, rect);
+        // An earlier frame's answer at the same rectangle (a hover's, say): not this click's.
+        viewport.picked(&answer(4, rect, Element::Face(1)));
+        assert_eq!(viewport.selected, None);
+        assert!(viewport.asked.is_some());
+        // Another rectangle's, of the same frame: not it either.
+        let elsewhere = PixelRect {
+            min: [1, 0],
+            size: [7, 7],
+        };
+        viewport.picked(&answer(5, elsewhere, Element::Face(1)));
+        assert_eq!(viewport.selected, None);
+        assert!(viewport.asked.is_some());
+        // Its own: selected by its name.
+        viewport.picked(&answer(5, rect, Element::Edge(1)));
+        assert_eq!(
+            viewport.selected,
+            Some(Selected {
+                body: 1,
+                element: Element::Edge(1),
+                name: "E".to_owned(),
+            })
+        );
+        assert!(viewport.asked.is_none());
+    }
+
     #[test]
     fn a_refused_read_is_asked_again_on_a_doubling_backoff_and_at_once_for_a_new_revision() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("block.silico");
         std::fs::write(&path, BLOCK).unwrap();
         let kernel = Arc::new(FakeKernel::new(1).unwrap());
-        kernel.refuse(|op| {
-            matches!(op, Op::Tessellate { .. })
+        let refusing = Arc::new(AtomicBool::new(true));
+        let refuses = Arc::clone(&refusing);
+        kernel.refuse(move |op| {
+            (matches!(op, Op::Tessellate { .. }) && refuses.load(Ordering::SeqCst))
                 .then(|| Error::new(ErrorCode::WorkerCrashed, "the worker crashed meshing"))
         });
         let secret = dir.path().join("secret");
@@ -991,11 +1068,11 @@ mod tests {
         let mut viewport = Viewport::with_device(NamedView::Top, Device::Starting(never));
         // Painted till the read in flight is refused, the instants either side of the paint
         // that took the refusal given back.
-        let refused = |viewport: &mut Viewport| {
+        let refused = |viewport: &mut Viewport, size: [u32; 2]| {
             let deadline = Instant::now() + Duration::from_secs(10);
             loop {
                 let before = Instant::now();
-                viewport.paint(&sessions, Some(&session), [200, 100], &[], 1.0);
+                viewport.paint(&sessions, Some(&session), size, &[], 1.0);
                 let after = Instant::now();
                 if viewport.reading.is_none() && viewport.retry_at.is_some() {
                     return (before, after);
@@ -1005,7 +1082,7 @@ mod tests {
             }
         };
         for wait in [250, 500, 1000, 2000, 4000, 8000, 8000] {
-            let (before, after) = refused(&mut viewport);
+            let (before, after) = refused(&mut viewport, [200, 100]);
             let at = viewport.retry_at.unwrap();
             let wait = Duration::from_millis(wait);
             assert!(at >= before + wait && at <= after + wait, "{wait:?}");
@@ -1024,16 +1101,34 @@ mod tests {
             assert!(viewport.reading.is_some() || viewport.retry_at.is_some());
         }
         // A new revision: asked at once, however long the backoff had to go.
-        refused(&mut viewport);
+        refused(&mut viewport, [200, 100]);
         viewport.model_changed();
         assert_eq!(viewport.retry_at, None);
         viewport.paint(&sessions, Some(&session), [200, 100], &[], 1.0);
         assert!(viewport.reading.is_some() || viewport.retry_at.is_some());
         // The backoff isn't reset by a refusal: only a read that answers resets it.
-        let (before, after) = refused(&mut viewport);
+        let (before, after) = refused(&mut viewport, [200, 100]);
         let at = viewport.retry_at.unwrap();
         let most = Duration::from_secs(8);
         assert!(at >= before + most && at <= after + most);
+        // A read answered resets it: the next refusal waits the first delay again.
+        refusing.store(false, Ordering::SeqCst);
+        viewport.model_changed();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while viewport.reads == 0 {
+            viewport.paint(&sessions, Some(&session), [200, 100], &[], 1.0);
+            assert!(Instant::now() < deadline, "the read was never answered");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(viewport.fault(), None);
+        // (At ten times the size, so the body is meshed finer and the mesh isn't the one the
+        // core keeps from the read answered.)
+        refusing.store(true, Ordering::SeqCst);
+        viewport.model_changed();
+        let (before, after) = refused(&mut viewport, [2000, 1000]);
+        let at = viewport.retry_at.unwrap();
+        let first = Duration::from_millis(250);
+        assert!(at >= before + first && at <= after + first);
     }
 
     #[test]

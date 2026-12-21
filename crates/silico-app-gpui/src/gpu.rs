@@ -94,6 +94,9 @@ pub struct Gpu {
     output: Output,
     /// The last submission, set by the queue once it has finished.
     in_flight: Option<Arc<AtomicBool>>,
+    /// For the tests: the GPU read as busy, as if a submission never finished
+    /// ([`Gpu::hold_frames`]).
+    held: bool,
     lost: Arc<Mutex<Option<String>>>,
 }
 
@@ -128,6 +131,7 @@ impl From<Started> for Gpu {
             format,
             output: Output::Offscreen(None),
             in_flight: None,
+            held: false,
             lost,
         }
     }
@@ -249,7 +253,7 @@ impl Gpu {
         if let Some(why) = self.lost() {
             return Err(Fault::Lost(why));
         }
-        if self.in_flight.is_some() {
+        if self.in_flight() {
             return Ok(Drawn::Deferred);
         }
         self.sized(frame.size_px)?;
@@ -345,9 +349,16 @@ impl Gpu {
         self.in_flight = Some(done);
     }
 
-    /// Whether a submission is still on the GPU.
+    /// Whether a submission is still on the GPU (or the tests hold it so).
     pub fn in_flight(&self) -> bool {
-        self.in_flight.is_some()
+        self.in_flight.is_some() || self.held
+    }
+
+    /// For the tests: while `held`, the GPU reads as busy ([`Gpu::in_flight`]), as if a
+    /// submission never finished, so every frame is deferred.
+    #[doc(hidden)]
+    pub fn hold_frames(&mut self, held: bool) {
+        self.held = held;
     }
 
     /// Whether the renderer still has faces to make, which only frames drawn make.

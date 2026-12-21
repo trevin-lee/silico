@@ -172,7 +172,8 @@ impl<P: Clients + 'static> Shell<P> {
         &self.viewport
     }
 
-    /// The viewport's state, to change: for the tests' hooks ([`Viewport::hold`]).
+    /// The viewport's state, to change: for the tests' hooks ([`Viewport::hold_frames`]).
+    #[doc(hidden)]
     pub fn viewport_mut(&mut self) -> &mut Viewport {
         &mut self.viewport
     }

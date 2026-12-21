@@ -310,6 +310,13 @@ fn run() {
         "the dropped click's picking is asked",
         |s, _| s.viewport().picking().is_some(),
     );
+    // Not while the GPU is busy, however many frames: its answer could still come.
+    hold(vcx, &shell, true);
+    for _ in 0..20 {
+        step(vcx, &shell);
+    }
+    assert!(read(vcx, &shell, |s, _| s.viewport().picking()).is_some());
+    hold(vcx, &shell, false);
     idle(vcx, &shell);
     assert_eq!(read(vcx, &shell, |s, _| s.viewport().picking()), None);
     assert_eq!(selected(vcx, &shell).as_deref(), Some(BOSS_TOP));
@@ -581,6 +588,7 @@ fn run() {
     assert!(vcx.debug_bounds("timeline-p0000001").is_some());
     assert_eq!(
         read(vcx, &shell, |s, _| s.timeline().entries().len()),
+        // The fillet and the boss removed.
         expected.len() - 2
     );
     // Nothing more is read for a lost device.
@@ -704,7 +712,7 @@ fn frames(vcx: &mut VisualTestContext, shell: &Entity<Spike>) -> u64 {
 
 /// Frames held back, as if the GPU were busy, or let go.
 fn hold(vcx: &mut VisualTestContext, shell: &Entity<Spike>, held: bool) {
-    vcx.update(|_, cx| shell.update(cx, |s, _| s.viewport_mut().hold(held)));
+    vcx.update(|_, cx| shell.update(cx, |s, _| s.viewport_mut().hold_frames(held)));
 }
 
 /// Frames drawn till nothing is awaited (a picking, a submission, an upload), so what the
