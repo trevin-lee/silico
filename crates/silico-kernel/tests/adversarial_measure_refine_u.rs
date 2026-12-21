@@ -406,10 +406,10 @@ impl Rough {
     fn rows(&self, knots: &[f64], k: usize, u: f64) -> [([f64; 3], [f64; 3]); 2] {
         let n = self.spans() as f64;
         let mut rows = [([0.0; 3], [0.0; 3]); 2];
-        for i in k..k + 4 {
+        for (i, z) in self.z.iter().enumerate().skip(k).take(4) {
             let (b, db) = (basis(knots, i, 3, u), basis_derivative(knots, i, 3, u));
             for (j, (point, tangent)) in rows.iter_mut().enumerate() {
-                let pole = [i as f64 / n, j as f64, self.z[i][j]];
+                let pole = [i as f64 / n, j as f64, z[j]];
                 for d in 0..3 {
                     point[d] += b * pole[d];
                     tangent[d] += db * pole[d];
