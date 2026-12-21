@@ -374,10 +374,16 @@ impl Viewport {
 
     /// For the tests: while `held`, the device's GPU reads as busy ([`Gpu::hold_frames`]):
     /// every frame deferred, its picking not asked, and an awaited picking not let go.
+    /// Whether it took: only a ready device has frames to hold.
     #[doc(hidden)]
-    pub fn hold_frames(&mut self, held: bool) {
-        if let Device::Ready(gpu) = &mut self.device {
-            gpu.hold_frames(held);
+    #[must_use]
+    pub fn hold_frames(&mut self, held: bool) -> bool {
+        match &mut self.device {
+            Device::Ready(gpu) => {
+                gpu.hold_frames(held);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -1025,6 +1031,10 @@ mod tests {
         let (_starting, mut viewport) = awaiting(5, rect);
         // An earlier frame's answer at the same rectangle (a hover's, say): not this click's.
         viewport.picked(&answer(4, rect, Element::Face(1)));
+        assert_eq!(viewport.selected, None);
+        assert!(viewport.asked.is_some());
+        // A later frame's at the same rectangle: not this click's either.
+        viewport.picked(&answer(6, rect, Element::Face(1)));
         assert_eq!(viewport.selected, None);
         assert!(viewport.asked.is_some());
         // Another rectangle's, of the same frame: not it either.

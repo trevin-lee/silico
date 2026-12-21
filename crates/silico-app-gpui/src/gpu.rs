@@ -149,11 +149,7 @@ impl Gpu {
         // The loss kept, and the window woken to say so: nothing else would paint it.
         device.set_device_lost_callback(move |reason, message| {
             tracing::warn!(?reason, %message, "the viewport's device was lost");
-            *told.lock().unwrap_or_else(PoisonError::into_inner) = Some(if message.is_empty() {
-                format!("{reason:?}")
-            } else {
-                format!("{reason:?}: {message}")
-            });
+            *told.lock().unwrap_or_else(PoisonError::into_inner) = Some(loss(reason, &message));
             wake();
         });
         // Metal's layer takes BGRA; the offscreen texture is the renderer's usual RGBA. Both
@@ -503,9 +499,28 @@ pub fn frame_size(size: [f32; 2]) -> [u32; 2] {
     })
 }
 
+/// Why a device was lost, in words: its reason, and wgpu's message if it gave one (a
+/// destroyed device's gives none).
+fn loss(reason: wgpu::DeviceLostReason, message: &str) -> String {
+    if message.is_empty() {
+        format!("{reason:?}")
+    } else {
+        format!("{reason:?}: {message}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_loss_is_its_reason_and_its_message_if_any() {
+        assert_eq!(loss(wgpu::DeviceLostReason::Destroyed, ""), "Destroyed");
+        assert_eq!(
+            loss(wgpu::DeviceLostReason::Unknown, "the driver reset"),
+            "Unknown: the driver reset"
+        );
+    }
 
     #[test]
     fn a_frame_covers_its_pane_and_is_never_empty() {

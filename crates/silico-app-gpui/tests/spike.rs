@@ -573,7 +573,12 @@ fn run() {
 
     // The viewport's device lost: the pane says so, and the rest of the window goes on.
     // Nothing but the loss itself asks for the frame that says so: the device tells of it as
-    // it's next polled, in a paint after the pane was laid out, and wakes the window.
+    // it's next polled, in a paint after the pane was laid out, and wakes the window. Its
+    // queue first left empty, so that poll is the one that tells (wgpu tells a destroyed
+    // device's loss only once its queue is done).
+    until(vcx, &shell, "the GPU idle before the loss", |s, _| {
+        s.viewport().gpu().is_some_and(|gpu| !gpu.in_flight())
+    });
     vcx.update(|_, cx| shell.update(cx, |s, cx| s.lose_device(cx)));
     let started = Instant::now();
     while vcx.debug_bounds("viewport-fault").is_none() {
@@ -721,7 +726,10 @@ fn frames(vcx: &mut VisualTestContext, shell: &Entity<Spike>) -> u64 {
 
 /// Frames held back, as if the GPU were busy, or let go.
 fn hold(vcx: &mut VisualTestContext, shell: &Entity<Spike>, held: bool) {
-    vcx.update(|_, cx| shell.update(cx, |s, _| s.viewport_mut().hold_frames(held)));
+    assert!(
+        vcx.update(|_, cx| shell.update(cx, |s, _| s.viewport_mut().hold_frames(held))),
+        "frames held before the device was ready"
+    );
 }
 
 /// Frames drawn till nothing is awaited (a picking, a submission, an upload), so what the
