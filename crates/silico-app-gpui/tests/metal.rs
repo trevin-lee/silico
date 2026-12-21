@@ -88,8 +88,9 @@ mod window {
     use super::NAME;
     use crate::common::{BLOCK, sessions};
 
-    /// How long any one wait may take.
-    const PATIENCE: Duration = Duration::from_secs(60);
+    /// How long any one wait may take: each takes a second or two, and a mutant that breaks
+    /// one fails in this, under the macOS lane's mutants' limit for the whole test.
+    const PATIENCE: Duration = Duration::from_secs(30);
 
     /// The app run on this (the main) thread, the window opened and its checks run; the
     /// process ended by them, passed or failed, as GPUI's app never returns.

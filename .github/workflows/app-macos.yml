@@ -100,7 +100,9 @@ jobs:
           echo "$RUNNER_TEMP/tools/bin" >>"$GITHUB_PATH"
 
       # Every mutant in the functions macOS alone runs (named here: one added there is named
-      # here too), each tested by the Metal window's test alone. cargo-mutants adds its field
+      # here too), each tested by the Metal window's test alone, which fails a broken wait in
+      # 30 s: past cargo-mutants' own limit (five times the baseline's), so the limit is 180 s,
+      # and a mutant that breaks a wait fails rather than times out. cargo-mutants adds its field
       # deletions whatever the names asked for; those outside these functions are Linux's
       # mutants run's, and left out of the verdict. Missed or timed out, one of these fails it.
       - name: The mutants
@@ -113,7 +115,7 @@ jobs:
           cargo mutants --no-config --test-tool cargo -p silico-app-gpui \
             --file crates/silico-app-gpui/src/gpu.rs --file crates/silico-app-gpui/src/viewport.rs \
             --file crates/silico-app-gpui/src/lib.rs --re "$FUNCTIONS" \
-            --output "$RUNNER_TEMP" -- --test metal
+            --timeout 180 --output "$RUNNER_TEMP" -- --test metal
           ended=$?
           # 0: every mutant caught or unviable; 2: some missed; 3: some timed out.
           case $ended in 0|2|3) ;; *) echo "cargo-mutants ended $ended" >&2; exit 1 ;; esac
