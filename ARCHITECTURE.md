@@ -82,8 +82,8 @@ Evidence, in `tests/determinism/`: with OCCT 7.9.3, PR #1600, and the full shim,
 | `silico-assembly` | OndselSolver binding and assembly worker (planned, not yet a crate) |
 | `silico-render` | `re_renderer` rendering: the render worker binary (headless PNGs on lavapipe, M4.6) and the viewport (M5) |
 | `silico-app` | The egui UI client, shipping until the GPUI app reaches parity, then removed (docs/design/gpui-port.md) |
-| `silico-app-gpui` | The GPUI UI client: GPUI (gpui-pre, gpui-essentials' pin) with gpui-essentials' components; its viewport on a wgpu device of its own (docs/design/gpui-port.md) |
-| `silico-surface` | The viewport's frames shared with GPUI's window (an IOSurface-backed NV12 `CVPixelBuffer`, its planes rendered by wgpu; macOS), an FFI crate |
+| `silico-app-gpui` | The GPUI UI client: Zed's GPUI (gpui 0.3.0, gpui-essentials' pin) with gpui-essentials' components; its viewport on a wgpu device of its own, drawing into a native view GPUI shows (docs/design/gpui-port.md) |
+| `silico-surface` | The viewport's view in GPUI's window (an `NSView` hosting a `CAMetalLayer`, shown by GPUI as a native view and drawn into as a wgpu surface; macOS), an FFI crate |
 | `silico-font` | The app's fonts (Inter Medium, JetBrains Mono Regular) with their OFL-1.1 licences, a crate of its own so `deny.toml` admits that licence for it alone |
 | `silico-mcp` | MCP server client, including the perception tools |
 | `silico-cli` | `check`, `fmt`, `show`, `export`, `serve`, CI commands |
@@ -210,8 +210,8 @@ FreeCAD avoids this problem by storing each feature's B-rep in the file and load
 
 Rerun's `re_ui` provides the dark styling toolkit (color, type, density) used to build that UI.
 
-- GPUI, as gpui-essentials pins it (gpui-pre, a snapshot of Zed's GPUI), with gpui-essentials' components (Trevin, 2026-12-20; docs/design/gpui-port.md). The egui app (egui with `egui_tiles`) ships until the GPUI app reaches parity, then is removed.
-- The viewport draws on a wgpu device of its own, never GPUI's, and hands each frame to the window through shared memory (on macOS an IOSurface GPUI composites with `paint_surface`), so a lost viewport device leaves the window running, the viewport paces itself, and its wgpu moves apart from GPUI's renderer. Picking reads back on the viewport's device.
+- GPUI, as gpui-essentials pins it (Zed's gpui 0.3.0, from crates.io), with gpui-essentials' components (Trevin, 2026-12-20; docs/design/gpui-port.md). The egui app (egui with `egui_tiles`) ships until the GPUI app reaches parity, then is removed.
+- The viewport draws on a wgpu device of its own, never GPUI's, and draws straight into a view GPUI shows beneath its content (on macOS an `NSView` hosting a `CAMetalLayer`, GPUI's `NativeView`), its input taken through GPUI's events from an element over it, so a lost viewport device leaves the window running, the viewport paces itself, and its wgpu moves apart from GPUI's renderer. Picking reads back on the viewport's device.
 - The viewport is built on `re_renderer`, pinned to a version. Fork it only if CAD features need changes to its internals.
 - The hard parts are in the viewport: crisp edges, hidden-line display, silhouettes, precise picking, and sketch overlays.
 

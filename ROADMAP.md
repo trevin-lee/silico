@@ -69,7 +69,7 @@ Named parameters at the top of the document, and any feature's value or sketch's
 The plan, its decisions taken: [docs/roadmap/m7-parameters.md](docs/roadmap/m7-parameters.md).
 
 ### The GPUI port
-The app moves from egui to GPUI, as gpui-essentials pins it (gpui-pre 0.3.12) with its components (Trevin, 2026-12-20). Phase 0 is a spike (`silico-app-gpui`): a window with the viewport, drawn by silico-render on a wgpu device of its own and shown through a shared frame GPUI composites, picking by name; the timeline from `timeline`; and a test driving it headless on Linux. Then the egui app's panes move over one PR each, in the design's order, the egui app shipping until the GPUI app reaches parity, then removed.
+The app moves from egui to GPUI, as gpui-essentials pins it (Zed's gpui 0.3.0) with its components (Trevin, 2026-12-20). Phase 0 is a spike (`silico-app-gpui`): a window with the viewport, drawn by silico-render on a wgpu device of its own straight into a native view GPUI shows beneath its content, picking by name, orbited, panned, zoomed, and hovered through GPUI's events, with overlays over it; the timeline from `timeline`; and a test driving it headless on Linux. Then the egui app's panes move over one PR each, in the design's order, the egui app shipping until the GPUI app reaches parity, then removed.
 
 **Done when** the GPUI app does everything the egui app does, `slice.rs` among its tests, and the egui app is gone.
 

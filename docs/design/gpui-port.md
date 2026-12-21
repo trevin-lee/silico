@@ -14,38 +14,44 @@ are no `unwrap`, `expect`, or `panic!` on input paths, work is instrumented with
 the visuals follow the approved prototype (docs/design/m5-ui/) and Fusion while behaviour follows
 SolidWorks. Only ARCHITECTURE.md's commitment to egui changes (section 11).
 
-## 1. The source: gpui-essentials on gpui-pre 0.3.12
+## 1. The source: gpui-essentials on Zed's gpui 0.3.0
 
-- **GPUI** is `gpui-pre`, a weekly crates.io snapshot of Zed's GPUI (0.3.12 is
-  zed@d2a4fb6), published by huacnlee, taken at exactly `=0.3.12`, with its platform crate
-  `gpui-pre-platform =0.3.12` and the `font-kit` feature, without which macOS draws no text.
-  In the workspace they're named `gpui` and `gpui_platform`, so GPUI's macros' `gpui::` paths
-  resolve.
+- **GPUI** is Zed's own, from crates.io: `gpui =0.3.0` (zed-industries/gpui, tag v0.3.0), with
+  its platform crate `gpui_platform =0.3.0` and the `font-kit` feature, without which macOS
+  draws no text, and, for Linux's text system in tests, `gpui_renderer_wgpu =0.3.0`. Every GPUI
+  crate is taken at exactly one version and moved in one commit, or Cargo links a second GPUI.
+  There's no `package =` alias: GPUI's macros write `::gpui::` paths.
 - **Components** come from gpui-essentials (Trevin's, Apache-2.0,
   https://github.com/trevin-lee/gpui-essentials): `gpui-core`, its theme, `Root`, and its
-  controls, taken by git at one commit (`rev = "0235f579…"`), never a branch. gpui-essentials
-  pins `gpui-pre =0.3.12` itself, so the app and its components link one GPUI.
+  controls, taken by git at one commit (`rev = "6dcbd3ef…"`, its #502, which moved it to
+  gpui 0.3.0), never a branch. gpui-essentials pins `gpui =0.3.0` itself, so the app and its
+  components link one GPUI.
 - **Why** (Trevin, 2026-12-20): gpui-essentials is his, maintained for apps like this one, with
-  components written to its pin, and gpui-pre is a published, pinned snapshot that Cargo can
-  take from crates.io, where Zed's own GPUI is a crate of Zed's workspace with no releases. The
-  comparison with upstream Zed, gpui-ce, and WGPUI was dropped when the source was decided.
+  components written to its pin; and since Zed publishes GPUI on crates.io, the pin is Zed's own
+  release, with its native views (section 3), not a third party's snapshot. (The spike began on
+  gpui-pre 0.3.12, a weekly snapshot, and moved when gpui-essentials did.)
 - **Changes to gpui-essentials** are never pushed from Silico's work: a change Silico needs is
   written up and sent to Trevin (section 9 lists the ones known).
 - **Where it's admitted:** `deny.toml` admits the gpui-essentials repository as the one git
-  source (`[sources] allow-git`), bans `gpui-pre` outside the GPUI app and GPUI's own crates,
-  and adds `silico-app-gpui`, `silico-surface`, and `gpui-pre-wgpu` to `wgpu`'s wrappers. Two
-  advisories come in with it, both crates unmaintained, neither vulnerable: rustybuzz
-  (RUSTSEC-2026-0206, through GPUI's SVG drawing) and ttf-parser (RUSTSEC-2026-0192, through
-  GPUI's text and SVG crates); each is ignored by name with its reason, as eframe's were.
+  source (`[sources] allow-git`), bans `gpui` outside the GPUI app, silico-surface, and GPUI's
+  own crates, and adds `silico-app-gpui`, `silico-surface`, and `gpui_renderer_wgpu` to `wgpu`'s
+  wrappers. One advisory comes in with it, ttf-parser unmaintained, not vulnerable
+  (RUSTSEC-2026-0192, through GPUI and its text crates), ignored by name with its reason, as
+  eframe's were.
+- **Two wgpus on Linux.** GPUI's Linux renderer is on wgpu 31 (`gpui_renderer_wgpu`), the
+  viewport's `re_renderer` on wgpu 30: Cargo links both, which is the independence section 3
+  wants, at the cost of building wgpu twice there. On macOS GPUI draws with Metal and only wgpu
+  30 is built.
 - **No C++ comes in.** GPUI's macOS platform calls the system's frameworks through `objc2`;
   `deny.toml`'s bans on `cxx`, `cxx-build`, and `link-cplusplus` cover the GPUI app as every
   other crate.
 
 ### The toolchain: Rust 1.100
 
-gpui-pre-macos 0.3.12 calls `Option::map_or_default` (stable from 1.100; E0658 on 1.97.1, at
-`window.rs` 896, 957, and 1068), and gpui-core declares `rust-version = "1.100"`, so Silico moves
-to Rust 1.100.0 (`rust-toolchain.toml`, the workspace's `rust-version`). What the move brought:
+GPUI tracks the latest stable Rust, and gpui-essentials pins 1.100.0 and declares
+`rust-version = "1.100"` (gpui-pre's macOS crate, where the spike began, already needed 1.100's
+`Option::map_or_default`), so Silico moves to Rust 1.100.0 (`rust-toolchain.toml`, the
+workspace's `rust-version`). What the move brought:
 
 - **Clippy 1.100's new lints**, fixed where they fire (`as_chunks` for a constant
   `chunks_exact`, `fill`, `first_mut`, `to_owned` for a `format!` of a literal, an import its
@@ -68,11 +74,12 @@ to Rust 1.100.0 (`rust-toolchain.toml`, the workspace's `rust-version`). What th
 ┌─ silico-app-gpui (one process) ───────────────────────────────────────────┐
 │ GPUI window (Metal on macOS, its own renderer)                            │
 │   Shell (root view) ─ viewport pane ─ status line ─ timeline pane         │
-│     │                    │ paint_surface(CVPixelBuffer)                    │
+│     │                    │ input element over the view (GPUI's events)   │
+│     │                    │ NativeView: NSView + CAMetalLayer (beneath)    │
 │     │                    ▲                                                │
 │     │          ┌─────────┴─────────── viewport device (wgpu 30, its own) ─┐│
-│     │          │ silico-render frame → RGBA texture → NV12 pass → shared  ││
-│     │          │ frame (IOSurface, silico-surface) ; picking read back    ││
+│     │          │ silico-render frame → the layer's drawable (wgpu surface)││
+│     │          │ ; picking read back                                      ││
 │     │          └──────────────────────────────────────────────────────────┘│
 │     └► command API (Sessions) ── off the UI thread ── workers              │
 └───────────────────────────────────────────────────────────────────────────┘
@@ -87,214 +94,147 @@ to Rust 1.100.0 (`rust-toolchain.toml`, the workspace's `rust-version`). What th
   started on a thread of its own, wakes it the same way. The viewport asks for the next frame
   (`Window::request_animation_frame`) only while it has work: a read running, a submission in
   flight, faces still being made, or a picking awaited. An idle window draws nothing.
+- **The window opens a tick later.** `App::open_window` is a task in gpui 0.3.0; `main` awaits
+  it on GPUI's foreground and quits, saying why, if it fails.
 - **Fonts.** Inter Medium and JetBrains Mono, from `silico-font`, added to GPUI's text system
   at start (`silico_app_gpui::fonts`).
 
-## 3. The viewport: two devices and a shared frame
+## 3. The viewport: two devices, and a native view
 
-Trevin approved this design (option D, 2026-12-20): GPUI keeps its own renderer, and the
-viewport draws on a wgpu device of its own, its frames handed to GPUI through shared memory with
-no CPU copy.
+Trevin approved two devices (option D, 2026-12-20): GPUI keeps its own renderer, and the
+viewport draws on a wgpu device of its own. How the viewport's frames reach the window changed
+with gpui 0.3.0 (the coordinator's ruling, 2026-12-20): GPUI shows a platform view of the
+viewport's beneath its content, and the viewport draws straight into it. No frame is copied,
+converted, or handed to GPUI.
 
 ### Why two devices
 
-The first plan was one wgpu device shared by GPUI and the viewport. It can't be done on gpui-pre
-0.3.12: on macOS GPUI's window draws with its Metal renderer (`gpui-pre-apple`'s
-`MetalRenderer`, wired into the window at `gpui-pre-macos`'s `window.rs` 1010), not wgpu, and on
-Linux, where it draws with wgpu (`gpui-pre-wgpu`), its `GpuContext` is private. Sharing would take
-a fork of GPUI. Two devices cost a hand-off each frame (a conversion pass and a shared texture)
-and buy:
+The first plan was one wgpu device shared by GPUI and the viewport. It can't be done without a
+fork: on macOS GPUI's window draws with its Metal renderer (`gpui_platform_apple`'s
+`MetalRenderer`), not wgpu, and on Linux its wgpu context (`gpui_renderer_wgpu`, on wgpu 31) is
+its own. Two devices cost a little more memory and buy (Trevin, 2026-12-20):
 
 - **Isolation.** A viewport whose device is lost (a GPU reset, a driver fault) leaves the window
-  running: its pane says so (`Fault::Lost`) and every other pane goes on. The spike's test
-  destroys the viewport's device and checks it.
+  running: its pane says so (`Fault::Lost`), the view is hidden, and every other pane goes on.
+  The spike's test destroys the viewport's device and checks it; on the Mac, Ctrl+Alt+Shift+L
+  does the same in the spike's window (section 12).
 - **Independent pacing.** The viewport draws only when it has something new, at its own pace,
   and a slow frame (a large model's first upload) never holds a frame of the window's.
 - **Independent upgrades.** silico-render's `re_renderer` and its wgpu (30.0.1) move when
-  Silico moves them, never when GPUI's renderer does.
+  Silico moves them, never when GPUI's renderer does (GPUI's Linux renderer is already on wgpu
+  31).
+
+The hand-off cost two devices had under the first route (a conversion pass to NV12 and two
+shared IOSurface frames each frame) is gone with the native view: the viewport's device draws
+into its own drawable, and Core Animation composites it with GPUI's layer.
 
 Picking stays on the viewport's device (`Renderer::take_picking`), resolved to names at once from
 the mesh read that drew the frame, so a test picks on lavapipe with no frame shown anywhere.
 
-### A frame's path (macOS)
+### The view (macOS)
 
-1. **The frame.** silico-render draws the frame (`Renderer::prepare`, then `composite`) into a
-   texture of the viewport's own, `Rgba8UnormSrgb`, cleared to the viewport's background.
-2. **The conversion** (`silico_app_gpui::nv12::Nv12Pass`, a pass of its own, so the format can
-   change alone). It reads the frame's bytes as stored (an `Rgba8Unorm` view of the same
-   texture, so the values are sRGB-encoded, as GPUI's own textures are) and writes:
-   - the luma plane, `R8Unorm` at the frame's size: Y = 0.299 R + 0.587 G + 0.114 B;
-   - the chroma plane, `RG8Unorm` at half each way: each 2×2 block's average colour, Cb =
-     (B − Y) / 1.772 + ½ and Cr = (R − Y) / 1.402 + ½.
+`silico-surface` (the FFI crate, section 5) makes `MetalView`: an `NSView` hosting a
+`CAMetalLayer` (the layer set, then `wantsLayer`, so the layer is the view's own and AppKit keeps
+it at the view's bounds). The layer is opaque, its contents kept at the top left
+(`kCAGravityTopLeft`), never stretched, and its `contentsScale` set by the viewport.
 
-   That's BT.601 full range, exactly the inverse of the matrix GPUI's `surface_fragment` applies
-   (R = Y + 1.402 Cr − 0.701, G = Y − 0.3441 Cb − 0.7141 Cr + 0.5291, B = Y + 1.772 Cb − 0.886);
-   a unit test round-trips the prototype's colours through it within 1e-3. GPUI samples both
-   planes linearly into a non-sRGB target, so no gamma step is on either side.
-3. **The shared frame** (`silico_surface::Nv12Frame`, the FFI crate). A `CVPixelBuffer` of
-   `kCVPixelFormatType_420YpCbCr8BiPlanarFullRange`, IOSurface-backed and Metal-compatible
-   (`CVPixelBufferCreate` with `kCVPixelBufferIOSurfacePropertiesKey` and
-   `kCVPixelBufferMetalCompatibilityKey`), each plane a Metal texture made on the viewport's
-   device from the IOSurface (`newTextureWithDescriptor:iosurface:plane:`), wrapped for wgpu
-   (`wgpu_hal::metal::Device::texture_from_raw`, `Device::create_texture_from_hal`). The
-   conversion pass renders into those. A unit test on Metal clears both planes through wgpu and
-   reads the bytes back through `CVPixelBufferLockBaseAddress`.
-4. **The hand-off.** Once the submission writing a frame has finished on the viewport's queue
-   (`Queue::on_submitted_work_done`, seen by a `poll` that never waits), that frame becomes the
-   front, and the shell paints it: `Window::paint_surface(bounds, pixel_buffer)`, in a `canvas`
-   inside the viewport's pane, which clips it to the pane.
+- **Shown by GPUI.** `MetalView::attach` hands the view to `gpui::NativeView::new` (unsafe: the
+  view must be live and in no other hierarchy, which `MetalView` keeps by attaching once). GPUI
+  then owns its frame, whether it's hidden, and its order among the window's views; nothing of
+  Silico's sets them. The handle is an element: the viewport's pane paints it first, so
+  everything painted after it (the input element, Home, the nav bar, the menu, the fault) covers
+  it. GPUI punches the view's rectangle out of its own layer, which is then not opaque.
+- **Drawn by the viewport.** `MetalView::surface` makes a wgpu surface on the layer
+  (`SurfaceTargetUnsafe::CoreAnimationLayer`; wgpu's Metal surface retains the layer). The
+  viewport configures it at the pane's size in pixels (`Bgra8UnormSrgb`, sRGB, opaque, FIFO, a
+  latency of two), re-configures it when the size changes, and each frame takes the next
+  drawable, composites silico-render's frame into it, submits, and presents. GPUI sets neither
+  the layer's `drawableSize` nor its `contentsScale`; the viewport sets both, from the pane's
+  bounds and the window's scale (or `SILICO_VIEWPORT_SCALE`, for the 1x screenshots on a Retina
+  screen), so a frame never stretches or blurs.
+- **Full colour.** The frame is the renderer's own pixels in the layer's BGRA, with no YUV step:
+  the 4:2:0 question the first route raised (a 1-pixel coloured edge losing colour) doesn't
+  arise.
 
-### The rules the hand-off keeps
+### Input: an element over the view
 
-- **Only NV12 full range is ever made.** GPUI's `draw_surfaces` takes no other format, and one
-  it doesn't take drops the whole window's frame, not just the viewport's (gpui-essentials'
-  answer, 2026-12-20). silico-surface makes no other kind, and refuses an odd or oversized side
-  before it makes anything (`SurfaceError::Size`).
-- **Two frames.** The viewport draws into one while GPUI shows the other. A frame is written
-  only when it isn't the front and nothing of GPUI's holds it: GPUI retains the pixel buffer in
-  its scene and in its command buffer's completion handler until the GPU has read it, and
-  `CVMetalTextureCache` holds it too, so the viewport takes its retain count as the test
-  (`Nv12Frame::held_elsewhere`, a count above its own one). Both held, the frame waits for a
-  later paint. There's no other synchronization: GPUI holds the texture until its command
-  buffer completes, and the viewport never writes one GPUI may still sample.
-  The retain count is the spike's rule; the port replaces it with an explicit hand-back if
-  GPUI ever retains a buffer in a way the count doesn't show (a risk, section 10).
-- **A resize** makes both frames anew at the new size (GPUI keeps its own hold on the one it
-  was drawing until it's done), and nothing is shown until the first frame at the new size is
-  finished: a frame's flash of the pane's fill on a resize, which the port can hide by showing
-  the old frame scaled until then.
-- **Sizes.** Each side is rounded up to even (the chroma plane is half each way), at least 2
-  and at most 16,384, so the shared frame can overhang the pane by a pixel; the pane's content
-  mask clips it.
-- **Repaint.** GPUI repaints only on `cx.notify()` or `request_animation_frame()`: the viewport
-  asks for a frame while a submission is in flight, and the one after it paints the new front.
+GPUI sends the mouse over a native view to the view, unless an element painted after it blocks
+the mouse. The viewport takes the mouse itself: a transparent element covering the pane, painted
+after the view, with `occlude()`. So every press, move, and scroll over the viewport reaches the
+shell through GPUI's own events, as on Linux and in the tests, and the view never takes the mouse
+or keyboard focus (a plain `NSView` doesn't accept first responder), so no key goes to it.
 
-### What YUV 4:2:0 costs, and the BGRA route
+- **Click** (a primary press released within 3 points): its pixel picked at the next frame,
+  the element selected.
+- **Hover**: a move with no button held asks the next frame that has no click to pick under the
+  pointer; what it finds is pre-selected (a face tinted white at 0.28, an edge outlined white,
+  the egui app's look). Leaving the pane, or a new read of the model, clears it.
+- **Orbit**: Shift and the middle button (Fusion's), or a primary drag with the nav bar's Orbit
+  on. **Pan**: the middle button. **Zoom**: the wheel or a trackpad's scroll, toward the pointer.
+  Each is the egui app's arithmetic (`navigate`, copied until `silico-ui`, section 5), and a
+  camera that makes no frame at the pane's size is refused, the view staying as it was. A drag is
+  followed across the whole window (`Window::on_mouse_event` from the viewport's paint) and ends
+  wherever it's released.
+- **Overlays**: Home (the ViewCube's stand-in, top right), the nav bar's Orbit, and a right
+  click's menu (Home View, Clear Selection), each an element over the view that occludes it, so
+  a press on one is its own and never picks. The spike's test presses each.
+- **Keys** stay GPUI's: the view never has focus. Were a later native view to take keys, its
+  must-win shortcuts would use `NativeView::reserve_action`.
 
-4:2:0 keeps luma at every pixel and colour at one sample per 2×2 block. A thin coloured line on
-a grey body loses saturation and bleeds half a block: the worst cases are a 1-pixel selected edge
-(blue on grey), a sketch line in its state's colour, and a selected face's tint at its boundary.
-The spike's screenshots show each at 1x and on a Retina 2x screen (section 12). Trevin rules on
-BGRA against YUV; the spike stays on YUV meanwhile, its conversion a pass of its own so the swap
-is small on Silico's side.
+### Resizing
 
-GPUI has no GPU path for BGRA and no plan for one (gpui-essentials' answer, 2026-12-20). The
-routes:
+GPUI moves and sizes the view through AppKit, which lags its own content by a frame or two on a
+resize: for that time part of the pane can be uncovered (the example's "catching up" strip). The
+viewport hides it two ways. The window's colour behind native views is the viewport's background
+(`NativeView::set_background`), and the layer keeps its last drawable at the top left, at its
+size, until the next is drawn, so the strip is the background's colour, never a stretched or
+blurred frame, and picks stay aligned with what's shown. The viewport's present isn't synchronized
+with GPUI's (`presentsWithTransaction` stays off; turning it on would make wgpu wait on the UI
+thread for each frame to be scheduled). Section 12 has what the Mac showed.
 
-- **CPU (a stopgap only).** `Window::paint_image` with an `Arc<RenderImage>`: the frame read
-  back each time, and the image before it dropped (`drop_image`). A copy through the CPU every
-  frame.
-- **A native `CAMetalLayer` under the content view.** Unsuitable: GPUI draws nothing over it, so
-  no overlays (the ViewCube, the triad, the canvas's menus and hints).
-- **A patch to gpui-pre-apple (gpui-essentials' pick).** A BGRA branch in `draw_surfaces`: one
-  `BGRA8Unorm` texture from the `CVMetalTextureCache` and a fragment that samples it plainly,
-  beside `surface_fragment`, about 40 lines, carried as `[patch.crates-io]` until GPUI takes it.
+### Device loss
 
-The patch, exactly, against gpui-pre-apple 0.3.12 (its crates.io source vendored into
-`third_party/gpui-pre-apple`, the patch kept beside it and applied once, as OCCT's patches are):
+A lost device (its callback, `Device::set_device_lost_callback`) is kept as a fault. The viewport
+stops drawing, the shell stops painting the view's element, so GPUI hides the view, and the pane
+shows the fault over its background; the timeline, the status line, and every command go on. A
+surface that's outdated or lost is configured again at the next frame; a drawable that can't be
+had in time is drawn at a later paint.
 
-1. In the workspace's `Cargo.toml`:
+### What could fail, and the fallback
 
-   ```toml
-   [patch.crates-io]
-   gpui-pre-apple = { path = "third_party/gpui-pre-apple" }
-   ```
-
-2. In `src/metal_renderer.rs`, the import: add `kCVPixelFormatType_32BGRA` to the
-   `objc2_core_video` list.
-3. A pipeline state beside `surfaces_pipeline_state` (the struct field, and in `new` after
-   `surfaces_pipeline_state` is built, and in the struct literal):
-
-   ```rust
-   bgra_surfaces_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
-   ```
-   ```rust
-   let bgra_surfaces_pipeline_state = build_pipeline_state(
-       &device,
-       &library,
-       "bgra_surfaces",
-       "surface_vertex",
-       "bgra_surface_fragment",
-       MTLPixelFormat::BGRA8Unorm,
-   )?;
-   ```
-
-4. In `draw_surfaces`, the format check and the textures, replacing the
-   `anyhow::ensure!(pixel_format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, …)` and
-   everything from `let y_texture = plane_texture(0, …)` to
-   `surface_textures.extend([y_texture, cb_cr_texture]);` with:
-
-   ```rust
-   // SAFETY: as the YUV branch's: the size is copied from a live value.
-   unsafe {
-       command_encoder.setVertexBytes_length_atIndex(
-           ptr::NonNull::from(&texture_size).cast(),
-           mem::size_of_val(&texture_size),
-           SurfaceInputIndex::TextureSize as usize,
-       );
-   }
-   if pixel_format == kCVPixelFormatType_32BGRA {
-       command_encoder.setRenderPipelineState(&self.bgra_surfaces_pipeline_state);
-       let bgra = plane_texture(0, MTLPixelFormat::BGRA8Unorm)?;
-       let bgra_metal = CVMetalTextureGetTexture(&bgra).context("retrieving BGRA Metal texture")?;
-       // SAFETY: the one plane matches the shader's texture slot.
-       unsafe {
-           command_encoder
-               .setFragmentTexture_atIndex(Some(&bgra_metal), SurfaceInputIndex::YTexture as usize);
-       }
-       surface_textures.push(bgra);
-   } else {
-       anyhow::ensure!(
-           pixel_format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
-           "unsupported surface pixel format: {pixel_format:#x}"
-       );
-       command_encoder.setRenderPipelineState(&self.surfaces_pipeline_state);
-       // … the YUV branch's two plane textures and setFragmentTexture calls as they are,
-       // without its setVertexBytes for TextureSize (now above) …
-       surface_textures.extend([y_texture, cb_cr_texture]);
-   }
-   ```
-
-   (`plane_texture` takes plane 0 of a one-plane buffer as `CVMetalTextureCache` does for a
-   non-planar one; `CVPixelBufferGetWidthOfPlane` answers 0 for one, so for the BGRA branch use
-   `CVPixelBufferGetWidth`/`GetHeight`: the closure gains a `planar: bool`, or the branch calls
-   `create_texture_from_image` itself with plane 0 and the buffer's width and height.)
-5. In `src/shaders.metal`, after `surface_fragment`:
-
-   ```metal
-   fragment float4 bgra_surface_fragment(SurfaceFragmentInput input [[stage_in]],
-                                         texture2d<float> bgra_texture
-                                         [[texture(SurfaceInputIndex_YTexture)]]) {
-     constexpr sampler texture_sampler(mag_filter::linear, min_filter::linear);
-     return bgra_texture.sample(texture_sampler, input.texture_position);
-   }
-   ```
-
-On Silico's side the swap is then: silico-surface makes a `kCVPixelFormatType_32BGRA` buffer
-with one `BGRA8Unorm` plane, and the viewport copies its frame into it (a texture copy, or the
-frame rendered into it directly, `Bgra8Unorm` read as stored) in place of the NV12 pass. GPUI's
-crates.io owner is huacnlee; the patch would go to Zed upstream and come back through a later
-snapshot, after which the `[patch]` goes.
+- **Waiting on the UI thread.** wgpu's Metal surface disables `nextDrawable`'s timeout
+  (`allowsNextDrawableTimeout = NO`), so taking a drawable waits for one to be free. With three
+  drawables (a latency of two) and at most one frame on the GPU (the viewport doesn't draw while
+  its last submission is unfinished), one is free at each paint, so the wait is nil in practice;
+  if a profile ever shows one, the viewport's drawing moves to a thread of its own (the device
+  and surface are `Send`), the UI thread only telling it what to draw.
+- **The fallback**, if native views couldn't carry input or overlays: `Window::paint_surface`,
+  which in gpui 0.3.0 still takes NV12 full range alone (`gpui_platform_apple`'s
+  `metal_renderer.rs` 1216): a YUV 4:2:0 conversion pass and IOSurface frames, as the spike first
+  did (in this branch's history: `nv12.rs` and silico-surface's `Nv12Frame`), or a patch of about
+  40 lines to `gpui_platform_apple` adding a BGRA branch, carried as `[patch.crates-io]` (Trevin's
+  call). It isn't needed: the native view carries both (section 12).
 
 ### Linux
 
-No viewport is shown on Linux for now. gpui-pre-wgpu's renderer drops surfaces
-(`PrimitiveBatch::Surfaces(_surfaces) => {}`, wgpu_renderer.rs 1639), and `paint_surface` is
-macOS's and iOS's alone. The viewport draws and picks there all the same (its device is its own),
-which is what the headless tests use. Linux is a later platform (ARCHITECTURE.md, *Platforms*).
-Its route is an upstream change to GPUI that paints a wgpu texture as a surface (gpui#11), taken
-only if Zed takes it; Silico keeps no fork.
+No viewport is shown on Linux for now: `NativeView::new` fails off macOS, and the shell doesn't
+make one there. The viewport draws and picks all the same (its device is its own, into a texture
+nothing shows), which is what the headless tests use, and its input element is there too. Linux
+is a later platform (ARCHITECTURE.md, *Platforms*); its route is a native view on Linux in GPUI
+(an X11 or Wayland subsurface the viewport draws into), taken only if Zed builds it; Silico keeps
+no fork.
 
 ## 4. The panes in the spike
 
 - **The viewport** (`silico_app_gpui::viewport`). It reads `meshes` for its named view at the
   pane's pixel size, uploads each body's mesh once, draws the shown sketches' lines (from
   `sketch`, their lines and circles placed by their planes, in their state's colour), and on a
-  click asks the next frame to pick a 7×7 square about the pixel; the answer (an edge in the
-  square before the face under the centre, as the egui app's click) is the element's name from
-  the read that drew the frame, the selection drawn back as a tinted face or an outlined edge. A
-  stale answer (a body replaced since) asks again. A lost device, a refused frame, or a read's
-  error is said over the pane.
+  click or a hover asks the next frame to pick a 7×7 square about the pixel; the answer (an edge
+  in the square before the face under the centre, as the egui app's click) is the element's name
+  from the read that drew the frame, the selection drawn back as a tinted face or an outlined
+  edge, the hover as a lighter one. A stale answer (a body replaced since) asks again. Its camera
+  is the read's until it's orbited, panned, or zoomed (section 3), and Home's again after. A lost
+  device, a refused frame, or a read's error is said over the pane.
 - **The timeline** (`silico_app_gpui::timeline`): `timeline`'s features in order along the bar
   at the window's foot, each a list item labelled with its name, its type, and its health (the
   egui app's words), coloured by its health, read again when the session's revision moves past
@@ -303,9 +243,9 @@ only if Zed takes it; Silico keeps no fork.
 
 ## 5. The crates
 
-- **`silico-surface`** (new, an FFI crate: its `unsafe` is the Core Video and Metal calls). The
-  shared frame on macOS, and its size rules on every platform. It has no other job and stays
-  small; the BGRA route adds one frame kind to it.
+- **`silico-surface`** (new, an FFI crate: its `unsafe` is AppKit's and QuartzCore's calls,
+  `NativeView::new`, and wgpu's surface on a layer). The viewport's view on macOS (`MetalView`),
+  empty elsewhere. It has no other job and stays small.
 - **`silico-app-gpui`** (new): the GPUI app. Phase 0's spike, then the port's home; renamed
   `silico-app` when the egui app is removed.
 - **`silico-ui`** (proposed, the port's first step): the egui app's logic that isn't egui's,
@@ -327,22 +267,22 @@ GPUI's test platform (`TestAppContext`, `VisualTestContext`, with `gpui/test-sup
   dirty window is drawn at the end of each effect flush), so `canvas` callbacks run and the
   viewport draws its frames on its own device.
 - **Text measured as a window's is.** On Linux the test platform's text system is replaced by
-  cosmic-text (`gpui_wgpu::CosmicTextSystem::new_without_system_fonts`, through
+  cosmic-text (`gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts`, through
   `TestAppContext::build_with_text_system`), the app's fonts added, so layout is real; the
   default measures nothing.
-- **Input** through GPUI's own dispatch: `simulate_click`, `simulate_mouse_move`,
-  `simulate_keystrokes`.
-- **Finding what's drawn.** `debug_selector`s on the panes and items, read back with
-  `debug_bounds` (recorded with `debug_assertions` and `test-support`), and the shell's state
-  read directly.
-- **The accessibility tree isn't there.** GPUI's `TestWindow` doesn't implement `a11y_init`, so
-  no window in a test activates accessibility, and `Window::debug_a11y_tree_json` answers
-  `None` (read in gpui-pre 0.3.12's `platform.rs` 1441 and `window.rs` 1735; gpui-core's own
-  tests say the same and have their controls report themselves). The fix is small and GPUI's: a
-  test window that activates accessibility at `a11y_init` (calls its activation callback), so
-  the tree is built and `debug_a11y_tree_json` gives it. Until then tests find things by
-  `debug_selector` and read labels from state; every control still gets its role and label
-  (`role`, `aria_label`), checked by eye in macOS's Accessibility Inspector.
+- **Input** through GPUI's own dispatch: `simulate_click`, `simulate_mouse_down`, `_move`,
+  `_up`, `simulate_event` (a scroll), and `simulate_keystrokes`: the same events the viewport's
+  input element takes over the native view on macOS.
+- **The accessibility tree.** gpui 0.3.0's test windows build it once a screen reader is said
+  to have connected (`VisualTestContext::simulate_accessibility_activation`), and
+  `Window::debug_a11y_tree_json` gives the last frame's tree as JSON: each node's role, label,
+  and children. The spike's test reads the timeline's items in order by their labels, the
+  viewport's controls by role and label, and the status line's selection from it, as
+  egui_kittest's tests read egui's tree. (gpui-pre 0.3.12's test windows built none; that gap is
+  closed.)
+- **Finding where things are drawn.** `debug_selector`s on the panes and items, read back with
+  `debug_bounds` (recorded with `debug_assertions` and `test-support`) for where to click, and
+  the shell's state read directly.
 - **Real time.** The core's commands and the viewport's device work on threads of their own,
   so a test steps frames a few milliseconds apart until what it waits for is there, with a
   generous limit (`until`), after `executor().allow_parking()`. That's the egui tests'
@@ -351,12 +291,28 @@ GPUI's test platform (`TestAppContext`, `VisualTestContext`, with `gpui/test-sup
   with lavapipe's variables as the egui tests are (`on_lavapipe`).
 
 The spike's test (`crates/silico-app-gpui/tests/spike.rs`) opens `tests/golden/plate-with-boss.silico`
-(copied, read only) on the real kernel in the Top view and checks: the timeline lists its seven
-features in order with their health, each drawn left to right; a click where the boss's top
-projects selects `r0000001.revolve.Face(G s0000003.sketch.Edge.na000003)`, one on the plate's top
-at (−25, 10, 8) selects `p0000001.pad.Face(G s0000001.sketch.Face1)`, and one past the part
-clears it (each point by hand from the part's dimensions, each name by the naming rules); and the
-viewport's device destroyed, the pane says it was lost while the timeline is still drawn and read.
+(copied, read only) on the real kernel in the Top view, in an 800 × 600 window, and checks:
+
+- the timeline lists its seven features in order with their health, each drawn left to right,
+  and the accessibility tree reads the same labels in the same order;
+- a click where the boss's top projects selects
+  `r0000001.revolve.Face(G s0000003.sketch.Edge.na000003)`, which the status line says (in the
+  tree too), one on the plate's top at (−25, 10, 8) selects
+  `p0000001.pad.Face(G s0000001.sketch.Face1)`, and one past the part clears it (each point by
+  hand from the part's dimensions, each name by the naming rules);
+- the pointer resting on the boss's top hovers it, selecting nothing;
+- a click on Home, over the view, picks nothing;
+- 200 points of scroll at the centre halve the view's height (2^(−200/200)) about the target;
+  Shift and the middle button dragged 180 points turn the view's up from +y to +x (half a degree
+  a point, a quarter turn about z); the middle button alone pans 40 points' worth of millimetres
+  at the view's scale; the nav bar's Orbit makes a primary drag orbit; Home gives back the read's
+  camera exactly;
+- a right click opens the menu over the view, and its Clear Selection clears the selection;
+- the viewport's device destroyed, the pane says it was lost, a click selects nothing, and the
+  timeline is still drawn and read.
+
+It runs in a process of its own on lavapipe, stopped and reported with what it had said (each
+wait's progress) if it runs past 110 seconds, so a hang says where it hung.
 
 ### How the egui suites move
 
@@ -367,12 +323,12 @@ expectations kept and its driving rewritten:
 | egui_kittest | GPUI |
 |---|---|
 | `Harness::builder().build_ui_state` | `TestAppContext::build_with_text_system`, `add_window_view` with the shell in `gpui_core::Root` |
-| `get_by_label`, `query_by_role` | `debug_bounds(selector)` and state reads; the tree's own queries once test windows build it |
+| `get_by_label`, `query_by_role` | the tree's nodes by role and label (`debug_a11y_tree_json`), `debug_bounds(selector)` for where to press |
 | `click()`, `hover()`, key events | `simulate_click`, `simulate_mouse_move`, `simulate_keystrokes` |
 | `step`, `run_steps`, `step_until` | `until` (frames stepped a few ms apart) |
 | `never_waits::marked()` (a wait on the UI thread fails the test) | the same marker, set on GPUI's foreground thread |
 | `LavapipeRenderer` (egui's frame on lavapipe) | the viewport's own device on lavapipe; GPUI's frame isn't rasterized in tests |
-| snapshot of the accessibility tree | `debug_a11y_tree_json` once test windows build it |
+| snapshot of the accessibility tree | `debug_a11y_tree_json` |
 
 The UI-neutral tests (the sketch tools, selection, box select, the arrows, the words) move with
 `silico-ui` unchanged. `slice.rs`, M5.12's bracket built through the UI alone, moves last, when
@@ -431,36 +387,37 @@ app keeps working throughout.
 
 None blocks the spike. Each is written up for Trevin, never pushed from here:
 
-- **Test windows that build the accessibility tree** (gpui-pre's `TestWindow::a11y_init`), so
-  tests drive the app as egui's do, through labels.
-- **BGRA surfaces** on macOS, if Trevin rules for BGRA (section 3).
-- **wgpu texture surfaces** on Linux (gpui#11), for a Linux viewport.
+- **Native views on Linux** (and Windows), for a viewport there: an X11 or Wayland subsurface
+  GPUI places as it places an `NSView`, which the viewport's wgpu device draws into.
 - **A vertical `SplitView`** and **a tree view** in gpui-core, or Silico builds its own
   (section 7).
+- **One-axis scrolling** is still broken upstream; gpui-core's `Scroller` stands in where a pane
+  scrolls one way (the browser, the properties).
 
 ## 10. Risks
 
-- **The pin goes stale.** gpui-essentials has no plan to move off 0.3.12 (0.3.14 is out).
-  Silico moves only when gpui-essentials does, as one change: the new pin, gpui-essentials'
-  new commit, the spike's test and every ported pane's tests passing, and the screenshots
-  checked again. Between moves nothing in GPUI changes under Silico.
+- **The pin goes stale.** Zed publishes GPUI on crates.io now, so newer versions will come.
+  Silico moves only when gpui-essentials does, as one change: the new pin of every GPUI crate in
+  one commit, gpui-essentials' new commit, the toolchain GPUI then needs, the spike's test and
+  every ported pane's tests passing, and the Mac's screenshots and native view checked again
+  (its API is young: `NativeView` landed in 0.3.0). Between moves nothing in GPUI changes under
+  Silico.
 - **The pin breaks** (a crates.io yank, a build that fails on a new macOS or Xcode). The crates
   stay in Cargo's cache and `Cargo.lock`; a yanked version still builds from the lock. If one
   can't be built, its source is vendored into `third_party/` under its licence and taken by
   `[patch.crates-io]`, a stopgap until gpui-essentials moves; Silico keeps no fork of GPUI.
 - **gpui-essentials changes under the pin.** It's taken at one commit, so it can't.
-- **The hand-off's rule.** The retain count says when GPUI holds a frame; were GPUI to hold one
-  without retaining it, the viewport could write a frame being sampled (a torn frame, never a
-  crash). The port adds a check (the frame GPUI last painted is never written until a later
-  window frame has drawn) if the screenshots or a stress of resizes ever show a tear.
-- **An unsupported surface drops the window's frame.** Only NV12 full range is ever made, by
-  one constructor, and its size is checked before anything is made.
+- **The native view's contract.** GPUI owns the view's frame and visibility; Silico owns the
+  layer's scale and drawable. A later GPUI that set either would fight the viewport: the spike's
+  `MetalView` is the one place to change.
+- **A wait for a drawable** on the UI thread (section 3): nil in practice, a render thread if
+  ever not.
 - **Rust 1.100's Cargo** moved test binaries (fixed, section 1); later toolchains may move
   things again, which the gate finds.
 - **Two text systems.** Tests measure text with cosmic-text on Linux and the app with Core Text
   on macOS, so a layout that fits on one may wrap on the other: tests assert what's drawn and
   where in order, never pixel widths.
-- **Linux shows no viewport** until GPUI paints wgpu textures (section 3).
+- **Linux shows no viewport** until GPUI shows native views there (section 9).
 
 ## 11. ARCHITECTURE.md
 
@@ -472,16 +429,17 @@ In this PR, with Trevin's agreement (2026-12-20):
 - The crate table: `silico-app` (the egui app, until the port reaches parity), and
   `silico-app-gpui` and `silico-surface`.
 - *Rendering and UI*: "egui with `egui_tiles` for docking" becomes GPUI with gpui-essentials'
-  components, the viewport on a wgpu device of its own, its frames shared with the window, with
-  a pointer here.
+  components, the viewport on a wgpu device of its own drawing into a native view GPUI shows,
+  with a pointer here.
 - The licence line: MIT/Apache now names GPUI and gpui-essentials among the crates.
 
 ## 12. The spike's evidence
 
 - **The headless test** passes on CI's Linux runners (the gate, on lavapipe and cosmic-text).
-- **The Mac** draws the window with the viewport through the shared frames, at Retina 2x and at
-  1x (`SILICO_VIEWPORT_SCALE=1`, the frame drawn at a pixel a point and GPUI scaling it to the
-  screen), the screenshots showing a 1-pixel selected edge, a sketch line in its state's
-  colour, and a selected face's tint at its boundary.
+- **The Mac** draws the window with the viewport in its native view, at Retina 2x and at 1x
+  (`SILICO_VIEWPORT_SCALE=1`, the frame drawn at a pixel a point and the layer scaling it to
+  the screen), the screenshots showing a 1-pixel selected edge, a sketch line in its state's
+  colour, and a selected face's tint at its boundary; input over the view (orbit, pan, zoom,
+  hover, click) and the overlays over it; a resize; and the device lost (Ctrl+Alt+Shift+L).
 - **The determinism references** under Rust 1.100: the gate's stress run and golden,
   sketch-stress, oracle, and expression tests on Linux, and the same on the Mac.
