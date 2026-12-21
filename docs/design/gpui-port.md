@@ -379,14 +379,19 @@ and then the mutants of the functions macOS alone runs, each against it: `Gpu`'s
 `showing`, `reconfigure`, `shown_at`, `configured`, `configurations`, `surface_outdated`,
 `capture_next_frame`, `captured`, `capture_copy`, `capture_map`, and `capture_read`;
 `Viewport`'s `show_with`, `showing`, `surface_outdated`, and `capture_next_frame`; `Shell`'s
-`native`, `shown_view`, and `view_seen`; and `MetalView`'s `new`, `attach`, `set_scale`,
-`scale`, `surface`, `surfaced`, and `visible` (the workflow's `FUNCTIONS`), and the field
-deletions cargo-mutants adds in their files. It fails on a miss in those functions that
-`.github/mutants-triaged.txt` doesn't argue equivalent or unviable. Those Linux's mutants runs
-can't catch, and this lane does, are in `.github/mutants-macos-only.txt`, each in one of those
-functions (`tests/mutants-summary-test.sh` checks it against `FUNCTIONS`) and naming the Metal
-test that catches it: Linux's verdict leaves them out, this one never does (both read their
-lists through `.github/mutants-new.sh`, keyed by file, function, and description).
+`native`, `shown_view`, and `view_seen`; and `MetalView`'s `attach`, `set_scale`, `scale`,
+`surface`, `surfaced`, and `visible` (the workflow's `FUNCTIONS`), and the field deletions
+cargo-mutants adds in their files. cargo-mutants never replaces the body of a function named
+`new`, and neither `MetalView::new` nor `Viewport::new` holds anything else it mutates (runs
+50842343885 and 50848713128 list no mutant of either), so `MetalView::new` isn't among them, and
+`Viewport::new`'s keeping of its device threads (only those running, an ended one joined as
+another starts) is covered by its unit test, not by mutants. It fails on a miss in those
+functions that `.github/mutants-triaged.txt` doesn't argue equivalent or unviable. Those Linux's
+mutants runs can't catch, and this lane does, are in `.github/mutants-macos-only.txt`, each in
+one of those functions (`tests/mutants-summary-test.sh` checks it against `FUNCTIONS`) and
+naming the Metal test that catches it: Linux's verdict leaves them out, this one never does
+(both read their lists through `.github/mutants-new.sh`, keyed by file, function, and
+description).
 
 It runs in a process of its own on lavapipe, stopped and reported with what it had said (each
 wait's progress) if it runs past 110 seconds, so a hang says where it hung.
