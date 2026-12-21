@@ -965,3 +965,4 @@ crates/silico-core/src/naming/build/loft.rs | ElementMap::loft | replace > with 
 # `Namer::pieces`' guard `chain == Chain::Hole` as `true`: `Chain` is `Outer` or `Hole`, and
 # the arm before takes `Outer`, so the guard is true wherever it's asked.
 crates/silico-core/src/naming/build/loft.rs | Namer<'a>::pieces | replace match guard chain == Chain::Hole with true | #755
+crates/silico-app-gpui/src/gpu.rs | Gpu::draw | delete field label from struct wgpu::RenderPassDescriptor expression | #756

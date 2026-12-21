@@ -94,9 +94,6 @@ pub struct Gpu {
     output: Output,
     /// The last submission, set by the queue once it has finished.
     in_flight: Option<Arc<AtomicBool>>,
-    /// For the tests: the GPU read as busy, as if a submission never finished
-    /// ([`Gpu::hold_frames`]).
-    held: bool,
     lost: Arc<Mutex<Option<String>>>,
 }
 
@@ -131,7 +128,6 @@ impl From<Started> for Gpu {
             format,
             output: Output::Offscreen(None),
             in_flight: None,
-            held: false,
             lost,
         }
     }
@@ -216,6 +212,11 @@ impl Gpu {
         self.renderer
             .set_look(look)
             .map_err(|e| Fault::Render(e.message))
+    }
+
+    /// How the renderer draws the bodies, their edges, and the outlines ([`Gpu::set_look`]).
+    pub fn look(&self) -> silico_render::render::Look {
+        self.renderer.look()
     }
 
     /// Body `body` forgotten.
@@ -315,7 +316,6 @@ impl Gpu {
                 label: Some("viewport"),
             });
         {
-            let [r, g, b] = BACKGROUND.map(|c| srgb_to_linear(f64::from(c) / 255.0));
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("viewport composite"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -323,7 +323,7 @@ impl Gpu {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }),
+                        load: wgpu::LoadOp::Clear(clear_colour()),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -350,16 +350,9 @@ impl Gpu {
         self.in_flight = Some(done);
     }
 
-    /// Whether a submission is still on the GPU (or the tests hold it so).
+    /// Whether a submission is still on the GPU.
     pub fn in_flight(&self) -> bool {
-        self.in_flight.is_some() || self.held
-    }
-
-    /// For the tests: while `held`, the GPU reads as busy ([`Gpu::in_flight`]), as if a
-    /// submission never finished, so every frame is deferred.
-    #[doc(hidden)]
-    pub fn hold_frames(&mut self, held: bool) {
-        self.held = held;
+        self.in_flight.is_some()
     }
 
     /// Whether the renderer still has faces to make, which only frames drawn make.
@@ -378,7 +371,7 @@ impl Gpu {
     /// or the view's surface configured at it.
     fn sized(&mut self, size: [u32; 2]) -> Result<(), Fault> {
         let largest = self.device.limits().max_texture_dimension_2d;
-        if size.iter().any(|&side| side == 0 || side > largest) {
+        if !drawable(size, largest) {
             return Err(Fault::Render(format!(
                 "a frame of {} × {} pixels is past the device's largest, {largest}",
                 size[0], size[1]
@@ -461,19 +454,41 @@ fn pick(choice: Adapter) -> Result<(Option<wgpu::Instance>, wgpu::Adapter), Stri
             .map(|adapter| (None, adapter))
             .ok_or_else(|| "no software rasterizer was found".to_owned()),
         Adapter::Metal => {
-            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-                backends: wgpu::Backends::METAL,
-                ..wgpu::InstanceDescriptor::new_without_display_handle()
-            });
-            let adapter =
-                pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                    power_preference: wgpu::PowerPreference::HighPerformance,
-                    ..Default::default()
-                }))
+            let instance = wgpu::Instance::new(metal_instance());
+            let adapter = pollster::block_on(instance.request_adapter(&metal_adapter()))
                 .map_err(|e| format!("no Metal adapter: {e}"))?;
             Ok((Some(instance), adapter))
         }
     }
+}
+
+/// The instance the Metal adapter is found on: Metal's backend alone.
+fn metal_instance() -> wgpu::InstanceDescriptor {
+    wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::METAL,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    }
+}
+
+/// How the Metal adapter is chosen: the faster GPU on a Mac with two (a discrete one over
+/// the integrated).
+fn metal_adapter() -> wgpu::RequestAdapterOptions<'static, 'static> {
+    wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        ..Default::default()
+    }
+}
+
+/// Whether a frame of `size` pixels can be drawn on a device whose largest texture side is
+/// `largest`: neither side 0, nor past it.
+fn drawable(size: [u32; 2], largest: u32) -> bool {
+    size.iter().all(|&side| side != 0 && side <= largest)
+}
+
+/// The colour the frame is cleared to, [`BACKGROUND`] in linear light.
+fn clear_colour() -> wgpu::Color {
+    let [r, g, b] = BACKGROUND.map(|c| srgb_to_linear(f64::from(c) / 255.0));
+    wgpu::Color { r, g, b, a: 1.0 }
 }
 
 /// An sRGB-encoded component in linear light, as wgpu's clear colour takes it.
@@ -489,9 +504,9 @@ fn srgb_to_linear(c: f64) -> f64 {
 /// and at most 16,384 (Metal's largest texture side on every Mac GPU Silico runs on).
 pub fn frame_size(size: [f32; 2]) -> [u32; 2] {
     size.map(|side| {
-        let whole = if side.is_finite() && side > 0.0 {
-            // Within u32: at most 16,384.
-            libm::ceilf(side.min(16_384.0)) as u32
+        let whole = if side.is_finite() {
+            // Within u32: from 0 to 16,384.
+            libm::ceilf(side.clamp(0.0, 16_384.0)) as u32
         } else {
             0
         };
@@ -538,5 +553,43 @@ mod tests {
         assert!((srgb_to_linear(1.0) - 1.0).abs() < 1e-12);
         // 0x1f (31/255): (0.1216 + 0.055) / 1.055 to the 2.4, about 0.01370.
         assert!((srgb_to_linear(31.0 / 255.0) - 0.013_702).abs() < 1e-5);
+        // Under 0.04045 the curve is a line: 0.04 / 12.92.
+        assert!((srgb_to_linear(0.04) - 0.003_095_975_232).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_frame_is_cleared_to_the_viewports_background_in_linear_light() {
+        // #1f2023: 31, 32, and 35 of 255, by sRGB's curve (worked in Python).
+        let colour = clear_colour();
+        for (got, want) in [
+            (colour.r, 0.013_702_083),
+            (colour.g, 0.014_443_844),
+            (colour.b, 0.016_807_376),
+        ] {
+            assert!((got - want).abs() < 1e-9, "{got} for {want}");
+        }
+        assert_eq!(colour.a, 1.0);
+    }
+
+    #[test]
+    fn a_frame_is_drawn_only_with_neither_side_empty_nor_past_the_largest() {
+        assert!(drawable([1, 1], 16));
+        assert!(drawable([16, 16], 16));
+        assert!(!drawable([0, 5], 16));
+        assert!(!drawable([5, 0], 16));
+        assert!(!drawable([17, 1], 16));
+        assert!(!drawable([1, 17], 16));
+    }
+
+    #[test]
+    fn the_metal_adapter_is_found_on_metal_alone_and_the_faster_gpu_is_asked_for() {
+        assert_eq!(metal_instance().backends, wgpu::Backends::METAL);
+        let options = metal_adapter();
+        assert_eq!(
+            options.power_preference,
+            wgpu::PowerPreference::HighPerformance
+        );
+        assert!(!options.force_fallback_adapter);
+        assert!(options.compatible_surface.is_none());
     }
 }

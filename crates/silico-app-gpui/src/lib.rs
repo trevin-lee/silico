@@ -16,6 +16,9 @@ pub mod theme;
 pub mod timeline;
 pub mod viewport;
 
+#[cfg(test)]
+mod testing;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -172,7 +175,7 @@ impl<P: Clients + 'static> Shell<P> {
         &self.viewport
     }
 
-    /// The viewport's state, to change: for the tests' hooks ([`Viewport::hold_frames`]).
+    /// The viewport's state, to change: for the tests' hooks ([`Viewport::drop_answers`]).
     #[doc(hidden)]
     pub fn viewport_mut(&mut self) -> &mut Viewport {
         &mut self.viewport
@@ -280,11 +283,7 @@ impl<P: Clients + 'static> Shell<P> {
     /// The pixel of the frame at `at`, a point of the window.
     fn pixel(&self, at: Point<Pixels>, window: &Window) -> Option<[i32; 2]> {
         let bounds = self.viewport_at?;
-        let offset = at - bounds.origin;
-        Some(viewport::pixel_of(
-            [f32::from(offset.x), f32::from(offset.y)],
-            self.scale(window),
-        ))
+        Some(frame_pixel(at, bounds.origin, self.scale(window)))
     }
 
     /// A press in the viewport: a primary press a click or, with Orbit on, an orbit; the
@@ -326,8 +325,7 @@ impl<P: Clients + 'static> Shell<P> {
             .map_or(0.0, |b| f64::from(f32::from(b.size.height)));
         self.drag = Some(match drag {
             Drag::Press { at: from } => {
-                let moved = at - from;
-                if libm::hypotf(f32::from(moved.x), f32::from(moved.y)) > CLICK_SLOP {
+                if past_slop(from, at) {
                     Drag::Moved
                 } else {
                     drag
@@ -695,5 +693,49 @@ impl<P: Clients + 'static> Render for Shell<P> {
             .child(viewport)
             .child(status)
             .child(self.timeline.element())
+    }
+}
+
+/// The frame's pixel at `at`, a point of the window, the viewport's top-left at `origin`
+/// and its frame drawn at `scale` pixels a point.
+fn frame_pixel(at: Point<Pixels>, origin: Point<Pixels>, scale: f32) -> [i32; 2] {
+    let offset = at - origin;
+    viewport::pixel_of([f32::from(offset.x), f32::from(offset.y)], scale)
+}
+
+/// Whether a press at `from` moved to `at` has gone past [`CLICK_SLOP`]: no longer a click.
+fn past_slop(from: Point<Pixels>, at: Point<Pixels>) -> bool {
+    let moved = at - from;
+    libm::hypotf(f32::from(moved.x), f32::from(moved.y)) > CLICK_SLOP
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::point;
+
+    #[test]
+    fn a_point_is_the_frames_pixel_from_the_viewports_corner_at_its_scale() {
+        let origin = point(px(100.0), px(50.0));
+        assert_eq!(
+            frame_pixel(point(px(110.5), px(53.0)), origin, 1.0),
+            [10, 3]
+        );
+        assert_eq!(
+            frame_pixel(point(px(110.5), px(53.0)), origin, 2.0),
+            [21, 6]
+        );
+        assert_eq!(frame_pixel(origin, origin, 2.0), [0, 0]);
+    }
+
+    #[test]
+    fn a_press_is_a_click_till_it_moves_past_three_points() {
+        let from = point(px(100.0), px(100.0));
+        assert!(!past_slop(from, from));
+        // 3 points exactly, either way: still a click.
+        assert!(!past_slop(from, point(px(103.0), px(100.0))));
+        assert!(!past_slop(from, point(px(100.0), px(97.0))));
+        assert!(past_slop(from, point(px(103.01), px(100.0))));
+        assert!(past_slop(from, point(px(100.0), px(96.9))));
     }
 }

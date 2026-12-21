@@ -320,8 +320,8 @@ The spike's test (`crates/silico-app-gpui/tests/spike.rs`) opens `tests/golden/p
   `p0000001.pad.Face(G s0000001.sketch.Face1)`, one at (−20, 15, 8) the back top edge
   `p0000001.pad.Edge(G s0000001.sketch.Edge.na000003)`, and one past the part clears it (each
   point by hand from the part's dimensions, each name by the naming rules), each change drawn;
-- a click while frames are held (as if the GPU were busy) asks no picking till they're let go,
-  then selects; a picking whose answer never comes is let go, and the viewport rests;
+- a picking whose answer never comes is let go, and the viewport rests, the selection as it
+  was;
 - the pointer resting on the boss's top hovers it, selecting nothing, and leaving the pane
   lets the hover go;
 - with the plate's top selected, a primary drag past the click's slop, a click on Home, the
@@ -339,6 +339,15 @@ The spike's test (`crates/silico-app-gpui/tests/spike.rs`) opens `tests/golden/p
 - the viewport's device destroyed, the pane says it was lost, a click changes nothing, nothing
   more is read, and the timeline is still drawn and read;
 - and the window's thread never waits on a command (`never_waits`).
+
+`tests/shell.rs` drives the shell on the fake kernel the same way: a document that can't be
+opened is the shell's problem in the core's words, the viewport draws at the scale it's given
+(its frame two pixels a point at 2), and a refused mesh read is asked again when its delay is
+up by the window's own timer, with no frame asked for by the test. The viewport's rules that
+need no device are its unit tests, on a device that never starts: a picking taken only from the
+frame that asked, and let go after eight paints with nothing on the GPU, none counted while it's
+busy; the picking square and its centre; the tints' order; the bodies a read drops; a read for a
+pane of no pixels; a view never navigated following each read, one navigated kept.
 
 A headless window has no surface, so the surface's states (a drawable not free, the window not
 seen, a surface outdated, a drawable refused) are met only on the Mac (section 12).

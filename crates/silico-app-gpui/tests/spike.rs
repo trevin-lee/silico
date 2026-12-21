@@ -23,10 +23,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AppContext as _, Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext,
-    TestDispatcher, VisualTestContext, Window, point, px, size,
+    AppContext as _, Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, VisualTestContext,
+    Window, point, px, size,
 };
 use silico_app_gpui::{Adapter, Shell, Start};
+
+mod common;
+use common::{on_lavapipe, test_app};
 use silico_core::cache::Cache;
 use silico_core::command::Sessions;
 use silico_core::document::FeatureId;
@@ -38,10 +41,6 @@ use silico_protocol::{Camera, Projection};
 /// How long any one wait here may take: the kernel's rebuild and the meshes on a loaded
 /// runner, and lavapipe's frames.
 const PATIENCE: Duration = Duration::from_secs(45);
-
-/// How long the whole test may take in its run on lavapipe, before it's stopped and what it
-/// said so far reported: under nextest's limit, so a hang says where it hung.
-const WHOLE: Duration = Duration::from_secs(110);
 
 /// The boss's top, the disc swept by the boss profile's top line `na000003` ((5, 14) to
 /// (0, 14) on xz, turned about the sketch's y axis): at (0, 0, 14).
@@ -189,6 +188,13 @@ fn run() {
     );
     assert_eq!(read(vcx, &shell, |s, _| s.viewport().fault()), None);
     assert_eq!(selected(vcx, &shell), None);
+    // Drawn in the theme's look: its edges 1.5 points wide, an outline reaching a point out
+    // from one to the selection's 3.5.
+    let look = read(vcx, &shell, |s, _| s.viewport().gpu().unwrap().look());
+    assert_eq!(look.body, silico_app_gpui::theme::VIEWPORT_BODY);
+    assert_eq!(look.edge, silico_app_gpui::theme::VIEWPORT_EDGE);
+    assert_eq!(look.edge_width, 1.5);
+    assert_eq!(look.outline_reach, 1.0);
 
     // The shown sketches' lines, each in its state's colour: the file's points placed on
     // their planes (xy as it is, xz's (x, y) at (x, 0, y)), the circles from their rightmost
@@ -283,23 +289,13 @@ fn run() {
         s.viewport().selected().is_none()
     });
 
-    // A click while the frame before is still on the GPU waits for it: no picking is asked
-    // till a frame can be drawn, and then the click selects.
-    settle(vcx, &shell);
-    hold(vcx, &shell, true);
+    // A picking whose answer never comes is let go after a few frames, and the viewport
+    // rests again, the selection as it was.
     click_at(vcx, &shell, [0.0, 0.0, 14.0]);
-    for _ in 0..10 {
-        step(vcx, &shell);
-    }
-    assert_eq!(selected(vcx, &shell), None);
-    assert_eq!(read(vcx, &shell, |s, _| s.viewport().picking()), None);
-    hold(vcx, &shell, false);
-    until_drawn(vcx, &shell, "the held click selects", |s, _| {
+    until_drawn(vcx, &shell, "the boss's top is selected again", |s, _| {
         s.viewport().selected().is_some()
     });
     assert_eq!(selected(vcx, &shell).as_deref(), Some(BOSS_TOP));
-    // A picking whose answer never comes is let go after a few frames, and the viewport
-    // rests again, the selection as it was.
     vcx.update(|_, cx| shell.update(cx, |s, _| s.viewport_mut().drop_answers(true)));
     click_at(vcx, &shell, [-25.0, 10.0, 8.0]);
     until(
@@ -308,13 +304,9 @@ fn run() {
         "the dropped click's picking is asked",
         |s, _| s.viewport().picking().is_some(),
     );
-    // Not while the GPU is busy, however many frames: its answer could still come.
-    hold(vcx, &shell, true);
-    for _ in 0..20 {
-        step(vcx, &shell);
-    }
-    assert!(read(vcx, &shell, |s, _| s.viewport().picking()).is_some());
-    hold(vcx, &shell, false);
+    // (Not while the GPU is busy, however many frames, since its answer could still come:
+    // the viewport's unit test
+    // `an_awaited_picking_is_let_go_after_eight_paints_with_nothing_on_the_gpu`.)
     idle(vcx, &shell);
     assert_eq!(read(vcx, &shell, |s, _| s.viewport().picking()), None);
     assert_eq!(selected(vcx, &shell).as_deref(), Some(BOSS_TOP));
@@ -614,24 +606,6 @@ fn run() {
     assert_eq!(never_waits::waits(), 0);
 }
 
-/// GPUI's test app, with Linux's real text system (cosmic-text, the system's fonts left out,
-/// the app's own added) so its text is measured as a window's is; elsewhere the platform's
-/// test default.
-fn test_app() -> TestAppContext {
-    let dispatcher = TestDispatcher::new(0);
-    #[cfg(target_os = "linux")]
-    {
-        let text = Arc::new(
-            gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts(
-                silico_app_gpui::UI_FONT,
-            ),
-        );
-        TestAppContext::build_with_text_system(dispatcher, Some("spike"), text)
-    }
-    #[cfg(not(target_os = "linux"))]
-    TestAppContext::build(dispatcher, Some("spike"))
-}
-
 /// One frame: the shell asked to draw, and the app's queue run.
 fn step(vcx: &mut VisualTestContext, shell: &Entity<Spike>) {
     vcx.update(|_, cx| shell.update(cx, |_, cx| cx.notify()));
@@ -720,14 +694,6 @@ fn until_drawn(
 /// How many frames the viewport has drawn.
 fn frames(vcx: &mut VisualTestContext, shell: &Entity<Spike>) -> u64 {
     read(vcx, shell, |s, _| s.viewport().frames())
-}
-
-/// Frames held back, as if the GPU were busy, or let go.
-fn hold(vcx: &mut VisualTestContext, shell: &Entity<Spike>, held: bool) {
-    assert!(
-        vcx.update(|_, cx| shell.update(cx, |s, _| s.viewport_mut().hold_frames(held))),
-        "frames held before the device was ready"
-    );
 }
 
 /// Frames drawn till nothing is awaited (a picking, a submission, an upload), so what the
@@ -880,47 +846,4 @@ fn golden(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/golden")
         .join(name)
-}
-
-/// `test` run where lavapipe is this process's Vulkan driver, as the egui app's tests run
-/// theirs (`tests/common/ui.rs`): in a run of this test alone with lavapipe's variables, if
-/// this process hasn't them (a loader's path can't be set once the process runs).
-fn on_lavapipe(name: &str, test: impl FnOnce()) {
-    if let Some(vars) = silico_render::lavapipe::environment()
-        && vars
-            .iter()
-            .any(|(k, v)| std::env::var(k).map_or(true, |have| have != *v))
-    {
-        // Its output to files, read whether it ends or is stopped.
-        let logs = tempfile::tempdir().unwrap();
-        let (out_path, err_path) = (logs.path().join("out"), logs.path().join("err"));
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([name, "--exact", "--nocapture"])
-            .envs(vars)
-            .stdout(std::fs::File::create(&out_path).unwrap())
-            .stderr(std::fs::File::create(&err_path).unwrap())
-            .spawn()
-            .unwrap();
-        let started = Instant::now();
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break Some(status);
-            }
-            if started.elapsed() > WHOLE {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        };
-        let said = std::fs::read_to_string(&out_path).unwrap_or_default();
-        let err = std::fs::read_to_string(&err_path).unwrap_or_default();
-        let Some(status) = status else {
-            panic!("{name} ran past {WHOLE:?} on lavapipe and was stopped:\n{said}{err}");
-        };
-        assert!(status.success(), "{said}{err}");
-        assert!(said.contains("1 passed"), "{name} didn't run: {said}");
-        return;
-    }
-    test();
 }

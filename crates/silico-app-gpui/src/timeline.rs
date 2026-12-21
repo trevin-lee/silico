@@ -192,10 +192,20 @@ pub fn health_words(health: Health) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+
+    use crate::testing::opened;
+    use silico_core::command::ModelChoice;
 
     fn entry(name: &str, kind: &'static str, health: Health) -> Entry {
+        entry_of("p0000001", name, kind, health)
+    }
+
+    fn entry_of(id: &str, name: &str, kind: &'static str, health: Health) -> Entry {
         Entry {
-            id: FeatureId::new("p0000001").unwrap(),
+            id: FeatureId::new(id).unwrap(),
             kind,
             name: name.to_owned(),
             suppressed: health == Health::Suppressed,
@@ -220,5 +230,43 @@ mod tests {
             label(&entry("Bore", "hole", Health::Unknown)),
             "Bore, hole, Not built"
         );
+    }
+
+    #[test]
+    fn the_viewport_shows_the_sketches_listed_and_not_suppressed() {
+        let timeline = Timeline {
+            entries: vec![
+                entry_of("s0000001", "Outline", "sketch", Health::Healthy),
+                entry_of("p0000001", "Plate", "pad", Health::Healthy),
+                entry_of("s0000002", "Holes", "sketch", Health::Suppressed),
+                entry_of("s0000003", "Boss", "sketch", Health::Error),
+            ],
+            ..Timeline::default()
+        };
+        let ids: Vec<String> = timeline
+            .sketches()
+            .iter()
+            .map(|id| id.as_str().to_owned())
+            .collect();
+        assert_eq!(ids, ["s0000001", "s0000003"]);
+    }
+
+    #[test]
+    fn a_read_running_is_busy_till_its_listing_is_taken() {
+        let refusing = Arc::new(AtomicBool::new(false));
+        let (_dir, sessions, session) = opened(&refusing);
+        let mut timeline = Timeline::default();
+        assert!(!timeline.busy());
+        timeline.reading(sessions.timeline(&session, ModelChoice::Current));
+        assert!(timeline.busy());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !timeline.poll() {
+            assert!(timeline.busy());
+            assert!(Instant::now() < deadline, "the timeline was never read");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!timeline.busy());
+        assert_eq!(timeline.entries().len(), 1);
+        assert_eq!(timeline.entries()[0].name, "Block");
     }
 }

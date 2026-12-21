@@ -372,21 +372,6 @@ impl Viewport {
         self.bodies.get(&body)?.name(element).map(String::as_str)
     }
 
-    /// For the tests: while `held`, the device's GPU reads as busy ([`Gpu::hold_frames`]):
-    /// every frame deferred, its picking not asked, and an awaited picking not let go.
-    /// Whether it took: only a ready device has frames to hold.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn hold_frames(&mut self, held: bool) -> bool {
-        match &mut self.device {
-            Device::Ready(gpu) => {
-                gpu.hold_frames(held);
-                true
-            }
-            _ => false,
-        }
-    }
-
     /// For the tests: while `dropping`, each picking's answer is thrown away, as if it never
     /// came back.
     #[doc(hidden)]
@@ -509,15 +494,7 @@ impl Viewport {
         {
             self.picked(&picking);
         }
-        if let Some(asked) = &mut self.asked
-            && !busy
-        {
-            asked.paints += 1;
-            if asked.paints > PICK_FRAMES {
-                tracing::debug!(?asked, "a picking went unanswered and was let go");
-                self.asked = None;
-            }
-        }
+        self.waited(busy);
         let Device::Ready(gpu) = &mut self.device else {
             return again;
         };
@@ -537,33 +514,11 @@ impl Viewport {
         if !self.dirty && asking.is_none() && self.asked.is_none() && !gpu.uploading() {
             return again;
         }
-        let picking = asking.map(|([x, y], _)| PixelRect {
-            min: [x - PICK_REACH, y - PICK_REACH],
-            size: [(2 * PICK_REACH + 1) as u32; 2],
-        });
+        let picking = asking.map(|(pixel, _)| pick_rect(pixel));
         let bodies: Vec<u32> = self.bodies.keys().copied().collect();
         let (highlights, selected_faces) = split(self.selected.as_ref());
         let (hovered, hovered_faces) = split(self.hovered.as_ref());
-        let mut groups = Vec::new();
-        // The selection's tint first, so a face both selected and hovered shows selected.
-        if !selected_faces.is_empty() {
-            groups.push(Tinted {
-                faces: &selected_faces,
-                tint: Tint {
-                    colour: theme::VIEWPORT_SELECTION_TINT,
-                    amount: theme::VIEWPORT_SELECTION_TINT_AMOUNT,
-                },
-            });
-        }
-        if !hovered_faces.is_empty() {
-            groups.push(Tinted {
-                faces: &hovered_faces,
-                tint: Tint {
-                    colour: theme::VIEWPORT_HOVER_TINT,
-                    amount: theme::VIEWPORT_HOVER_TINT_AMOUNT,
-                },
-            });
-        }
+        let groups = tints(&selected_faces, &hovered_faces);
         let lines: Vec<Lines<'_>> = self
             .lines
             .values()
@@ -573,9 +528,8 @@ impl Viewport {
                 width: theme::VIEWPORT_SKETCH_WIDTH,
             })
             .collect();
-        self.serial += 1;
         let frame = Frame {
-            serial: self.serial,
+            serial: next_serial(&mut self.serial),
             camera: &camera,
             size_px: size,
             pixels_per_point,
@@ -614,16 +568,34 @@ impl Viewport {
                 tracing::warn!(%why, "the viewport stopped: its device was lost");
                 return false;
             }
-            Err(fault) => {
-                // Said over the pane, and not drawn again until something changes; nothing
-                // was prepared, so nothing is uploading for it.
-                tracing::warn!(%fault, "the viewport's frame wasn't drawn");
-                self.draw_fault = Some(fault);
-                self.dirty = false;
-                return again || self.asked.is_some();
-            }
+            Err(fault) => return self.faulted(fault, again),
         }
         again || self.asked.is_some() || uploading
+    }
+
+    /// A paint with nothing on the GPU: an awaited picking's wait counted, and past
+    /// [`PICK_FRAMES`] it's let go. A paint while the GPU is busy counts nothing, since the
+    /// answer can't have come back however long it takes.
+    fn waited(&mut self, busy: bool) {
+        if let Some(asked) = &mut self.asked
+            && !busy
+        {
+            asked.paints += 1;
+            if asked.paints > PICK_FRAMES {
+                tracing::debug!(?asked, "a picking went unanswered and was let go");
+                self.asked = None;
+            }
+        }
+    }
+
+    /// A frame that couldn't be drawn: said over the pane, and not drawn again until
+    /// something changes (nothing was prepared, so nothing is uploading for it). Whether to
+    /// paint again: for the device's start, or a picking still awaited.
+    fn faulted(&mut self, fault: Fault, again: bool) -> bool {
+        tracing::warn!(%fault, "the viewport's frame wasn't drawn");
+        self.draw_fault = Some(fault);
+        self.dirty = false;
+        again || self.asked.is_some()
     }
 
     /// A frame drawn (the newest serial's), which asked for `picking` for `asking`'s
@@ -686,7 +658,7 @@ impl Viewport {
             self.retry_at = None;
             self.stale = true;
         }
-        if self.stale && self.reading.is_none() && self.size[0] > 0 && self.size[1] > 0 {
+        if self.stale && self.reading.is_none() && !self.size.contains(&0) {
             self.stale = false;
             let [width, height] = read_size(self.size);
             self.reading = Some(sessions.meshes(
@@ -714,9 +686,9 @@ impl Viewport {
                 })
                 .collect();
             // A sketch no longer listed is no longer drawn.
-            let before = self.lines.len();
-            self.lines.retain(|id, _| sketch_ids.contains(id));
-            self.dirty |= self.lines.len() != before;
+            if keep_listed(&mut self.lines, sketch_ids) {
+                self.dirty = true;
+            }
         }
         if let Some(running) = self.reading.take() {
             match running.try_take() {
@@ -763,7 +735,8 @@ impl Viewport {
     fn took(&mut self, read: MeshesRead) {
         self.reads += 1;
         let camera = read.camera.camera();
-        if !self.navigated || self.camera.is_none() {
+        // (A camera moved from the read's is one there was a read to move from.)
+        if !self.navigated {
             self.camera = Some(camera.clone());
         }
         self.home = Some(camera);
@@ -787,8 +760,8 @@ impl Viewport {
             );
         }
         if let Device::Ready(gpu) = &mut self.device {
-            for gone in self.bodies.keys().filter(|b| !bodies.contains_key(b)) {
-                gpu.forget(*gone);
+            for gone in gone_bodies(&self.bodies, &bodies) {
+                gpu.forget(gone);
             }
         }
         self.waiting.retain(|body, _| bodies.contains_key(body));
@@ -825,10 +798,7 @@ impl Viewport {
         self.asked = None;
         if picking.stale {
             match asked.purpose {
-                Purpose::Click => {
-                    let [x, y] = picking.rect.min;
-                    self.click = Some([x + PICK_REACH, y + PICK_REACH]);
-                }
+                Purpose::Click => self.click = Some(pick_centre(picking.rect)),
                 Purpose::Hover => self.hover_moved = self.hover_at.is_some(),
             }
             return;
@@ -876,14 +846,74 @@ fn split(element: Option<&Selected>) -> (Elements, Elements) {
     }
 }
 
-/// The renderer's look, the egui app's (`renderer::look`).
-fn gpu_look(gpu: &mut Gpu) -> Result<(), Fault> {
-    gpu.set_look(Look {
+/// The next frame's serial after `serial`, each frame's one more than the last's.
+fn next_serial(serial: &mut u64) -> u64 {
+    *serial += 1;
+    *serial
+}
+
+/// The picking rectangle of a click or the pointer at `pixel`: [`PICK_REACH`] each way.
+fn pick_rect([x, y]: [i32; 2]) -> PixelRect {
+    PixelRect {
+        min: [x - PICK_REACH, y - PICK_REACH],
+        size: [PICK_REACH.unsigned_abs() * 2 + 1; 2],
+    }
+}
+
+/// The pixel a picking rectangle was asked about: its centre ([`pick_rect`]'s inverse).
+fn pick_centre(rect: PixelRect) -> [i32; 2] {
+    let [x, y] = rect.min;
+    [x + PICK_REACH, y + PICK_REACH]
+}
+
+/// The faces a frame tints: the selection's first, so a face both selected and hovered
+/// shows selected, then the hover's; neither if it has no faces.
+fn tints<'a>(selected: &'a [(u32, Element)], hovered: &'a [(u32, Element)]) -> Vec<Tinted<'a>> {
+    let selection = Tint {
+        colour: theme::VIEWPORT_SELECTION_TINT,
+        amount: theme::VIEWPORT_SELECTION_TINT_AMOUNT,
+    };
+    let hover = Tint {
+        colour: theme::VIEWPORT_HOVER_TINT,
+        amount: theme::VIEWPORT_HOVER_TINT_AMOUNT,
+    };
+    [(selected, selection), (hovered, hover)]
+        .into_iter()
+        .filter(|(faces, _)| !faces.is_empty())
+        .map(|(faces, tint)| Tinted { faces, tint })
+        .collect()
+}
+
+/// The bodies a read had that the next has not, in order: each forgotten by the device.
+fn gone_bodies<V, W>(before: &BTreeMap<u32, V>, after: &BTreeMap<u32, W>) -> Vec<u32> {
+    before
+        .keys()
+        .filter(|body| !after.contains_key(body))
+        .copied()
+        .collect()
+}
+
+/// The shown sketches kept to those `listed`: whether any was dropped.
+fn keep_listed<V>(lines: &mut BTreeMap<FeatureId, V>, listed: &[FeatureId]) -> bool {
+    let before = lines.len();
+    lines.retain(|id, _| listed.contains(id));
+    lines.len() != before
+}
+
+/// The renderer's look, the egui app's (`renderer::look`): an outline reaching out from its
+/// edge's stroke to the selection's width, half the difference each side.
+fn look() -> Look {
+    Look {
         body: theme::VIEWPORT_BODY,
         edge: theme::VIEWPORT_EDGE,
         edge_width: theme::VIEWPORT_EDGE_WIDTH,
         outline_reach: (theme::VIEWPORT_SELECTION_EDGE_WIDTH - theme::VIEWPORT_EDGE_WIDTH) / 2.0,
-    })
+    }
+}
+
+/// The renderer given its look ([`look`]).
+fn gpu_look(gpu: &mut Gpu) -> Result<(), Fault> {
+    gpu.set_look(look())
 }
 
 /// A sketch's lines and circles as strips in 3D, in its state's colour, or none if its
@@ -963,22 +993,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use crate::gpu::Pick;
-    use silico_core::cache::Cache;
-    use silico_core::fake::{FakeKernel, FakeSketches};
-    use silico_core::kernel::Op;
-    use silico_core::sketch::SketchSolver;
-    use silico_core::{Error, ErrorCode};
-
-    /// A block, the M2.1 example's.
-    const BLOCK: &str = r#"{
-  "silico": 1,
-  "units": {"length": "mm", "resolution": "1nm"},
-  "naming": 11,
-  "features": [
-    {"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 40, "width": 20, "height": 10}
-  ]
-}
-"#;
+    use crate::testing::opened;
 
     /// A viewport on a device that never starts, holding one body of one face, one edge,
     /// and one vertex, its click's picking asked by frame `frame` at `rect`; and the start's
@@ -1058,29 +1073,21 @@ mod tests {
         assert!(viewport.asked.is_none());
     }
 
+    /// A viewport on a device that never starts (the reads go on all the same, and nothing
+    /// is drawn); and the start's sender, held so it stays starting.
+    fn starting() -> (mpsc::Sender<Result<gpu::Started, Fault>>, Viewport) {
+        let (starting, never) = mpsc::channel();
+        (
+            starting,
+            Viewport::with_device(NamedView::Top, Device::Starting(never)),
+        )
+    }
+
     #[test]
     fn a_refused_read_is_asked_again_on_a_doubling_backoff_and_at_once_for_a_new_revision() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("block.silico");
-        std::fs::write(&path, BLOCK).unwrap();
-        let kernel = Arc::new(FakeKernel::new(1).unwrap());
         let refusing = Arc::new(AtomicBool::new(true));
-        let refuses = Arc::clone(&refusing);
-        kernel.refuse(move |op| {
-            (matches!(op, Op::Tessellate { .. }) && refuses.load(Ordering::SeqCst))
-                .then(|| Error::new(ErrorCode::WorkerCrashed, "the worker crashed meshing"))
-        });
-        let secret = dir.path().join("secret");
-        let solver = FakeSketches::new();
-        let sessions = Arc::new(Sessions::with_stand_ins(
-            Arc::clone(&kernel),
-            move |cache| Cache::with_secret(cache, &secret),
-            move || Ok(Box::new(solver.clone()) as Box<dyn SketchSolver>),
-        ));
-        let session = sessions.open(&path, false).wait().result.unwrap().session;
-        // A device that never starts: the reads go on all the same, and nothing is drawn.
-        let (_starting, never) = mpsc::channel();
-        let mut viewport = Viewport::with_device(NamedView::Top, Device::Starting(never));
+        let (_dir, sessions, session) = opened(&refusing);
+        let (_starting, mut viewport) = starting();
         // Painted till the read in flight is refused, the instants either side of the paint
         // that took the refusal given back.
         let refused = |viewport: &mut Viewport, size: [u32; 2]| {
@@ -1098,7 +1105,7 @@ mod tests {
         };
         for wait in [250, 500, 1000, 2000, 4000, 8000, 8000] {
             let (before, after) = refused(&mut viewport, [200, 100]);
-            let at = viewport.retry_at.unwrap();
+            let at = viewport.retry_at().unwrap();
             let wait = Duration::from_millis(wait);
             assert!(at >= before + wait && at <= after + wait, "{wait:?}");
             let fault = viewport.fault().unwrap();
@@ -1163,5 +1170,220 @@ mod tests {
         assert_eq!(pixel_of([10.4, 3.9], 1.0), [10, 3]);
         assert_eq!(pixel_of([10.4, 3.9], 2.0), [20, 7]);
         assert_eq!(pixel_of([-0.5, f32::NAN], 2.0), [-1, 0]);
+    }
+
+    #[test]
+    fn nothing_is_read_for_a_pane_with_no_pixels() {
+        let refusing = Arc::new(AtomicBool::new(false));
+        let (_dir, sessions, session) = opened(&refusing);
+        let (_starting, mut viewport) = starting();
+        for size in [[0, 100], [100, 0], [0, 0]] {
+            viewport.paint(&sessions, Some(&session), size, &[], 1.0);
+            assert!(viewport.reading.is_none(), "{size:?}");
+        }
+        viewport.paint(&sessions, Some(&session), [1, 1], &[], 1.0);
+        assert!(viewport.reading.is_some() || viewport.reads == 1);
+    }
+
+    #[test]
+    fn a_new_read_moves_a_view_never_navigated_and_keeps_one_that_was() {
+        let refusing = Arc::new(AtomicBool::new(false));
+        let (_dir, sessions, session) = opened(&refusing);
+        let (_starting, mut viewport) = starting();
+        let read = |viewport: &mut Viewport, size: [u32; 2]| {
+            let reads = viewport.reads;
+            viewport.model_changed();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while viewport.reads == reads {
+                viewport.paint(&sessions, Some(&session), size, &[], 1.0);
+                assert!(Instant::now() < deadline, "the read was never answered");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        assert_eq!(viewport.bodies(), 0);
+        read(&mut viewport, [200, 100]);
+        assert_eq!(viewport.bodies(), 1);
+        let first = viewport.camera().cloned().unwrap();
+        // Read again for a pane of another shape: the view never navigated follows the read.
+        read(&mut viewport, [100, 200]);
+        let second = viewport.camera().cloned().unwrap();
+        assert_ne!(
+            second, first,
+            "the two reads gave one camera: the test proves nothing"
+        );
+        assert_eq!(Some(&second), viewport.home.as_ref());
+        // Navigated, it stays where it was moved to, Home the read's.
+        assert!(viewport.navigate(|camera| { silico_render::navigate::orbit(camera, 30.0, 10.0) }));
+        let moved = viewport.camera().cloned().unwrap();
+        read(&mut viewport, [200, 100]);
+        assert_eq!(viewport.camera(), Some(&moved));
+        assert_eq!(viewport.home.as_ref(), Some(&first));
+    }
+
+    #[test]
+    fn a_hover_answered_after_the_pointer_left_is_let_go() {
+        let rect = pick_rect([10, 10]);
+        let (_starting, mut viewport) = awaiting(5, rect);
+        viewport.asked = viewport.asked.map(|asked| Asked {
+            purpose: Purpose::Hover,
+            ..asked
+        });
+        viewport.hover_at = None;
+        viewport.picked(&answer(5, rect, Element::Face(1)));
+        assert_eq!(viewport.hovered, None);
+        // Over the pane still: what it found is hovered.
+        viewport.hover_at = Some([10, 10]);
+        viewport.asked = Some(Asked {
+            frame: 6,
+            rect,
+            purpose: Purpose::Hover,
+            paints: 0,
+        });
+        viewport.picked(&answer(6, rect, Element::Face(1)));
+        assert_eq!(viewport.hovered.map(|h| h.name), Some("F".to_owned()));
+    }
+
+    #[test]
+    fn a_stale_clicks_picking_is_asked_again_at_the_pixel_clicked() {
+        let rect = pick_rect([40, 25]);
+        let (_starting, mut viewport) = awaiting(2, rect);
+        viewport.picked(&Picking {
+            stale: true,
+            ..answer(2, rect, Element::Face(1))
+        });
+        assert_eq!(viewport.click, Some([40, 25]));
+        assert_eq!(viewport.selected, None);
+    }
+
+    #[test]
+    fn a_picking_is_the_square_reaching_three_pixels_each_way_from_its_pixel() {
+        let rect = pick_rect([10, 20]);
+        assert_eq!(
+            rect,
+            PixelRect {
+                min: [7, 17],
+                size: [7, 7],
+            }
+        );
+        assert_eq!(pick_centre(rect), [10, 20]);
+        assert_eq!(pick_centre(pick_rect([-2, 5])), [-2, 5]);
+    }
+
+    #[test]
+    fn an_awaited_picking_is_let_go_after_eight_paints_with_nothing_on_the_gpu() {
+        let (_starting, mut viewport) = awaiting(1, pick_rect([0, 0]));
+        // While the GPU is busy, however long, nothing is counted.
+        for _ in 0..20 {
+            viewport.waited(true);
+        }
+        assert_eq!(viewport.picking(), Some(0));
+        for paints in 1..=PICK_FRAMES {
+            viewport.waited(false);
+            assert_eq!(viewport.picking(), Some(paints));
+        }
+        viewport.waited(false);
+        assert_eq!(viewport.picking(), None);
+    }
+
+    #[test]
+    fn each_frame_has_a_serial_one_past_the_last() {
+        let mut serial = 0;
+        assert_eq!(next_serial(&mut serial), 1);
+        assert_eq!(next_serial(&mut serial), 2);
+        assert_eq!(next_serial(&mut serial), 3);
+        assert_eq!(serial, 3);
+    }
+
+    #[test]
+    fn a_frame_not_drawn_is_said_and_painted_again_only_for_a_start_or_a_picking() {
+        let fault = || Fault::Render("refused".to_owned());
+        let (_starting, mut viewport) = starting();
+        assert!(!viewport.faulted(fault(), false));
+        assert!(viewport.faulted(fault(), true));
+        assert!(!viewport.dirty);
+        assert_eq!(
+            viewport.fault().as_deref(),
+            Some(fault().to_string().as_str())
+        );
+        let (_starting, mut viewport) = awaiting(1, pick_rect([0, 0]));
+        assert!(viewport.faulted(fault(), false));
+    }
+
+    #[test]
+    fn the_selections_tint_comes_before_the_hovers_and_neither_without_faces() {
+        let selected = [(1, Element::Face(2))];
+        let hovered = [(1, Element::Face(3))];
+        assert!(tints(&[], &[]).is_empty());
+        let both = tints(&selected, &hovered);
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[0].faces, &selected);
+        assert_eq!(both[0].tint.colour, theme::VIEWPORT_SELECTION_TINT);
+        assert_eq!(both[0].tint.amount, theme::VIEWPORT_SELECTION_TINT_AMOUNT);
+        assert_eq!(both[1].faces, &hovered);
+        assert_eq!(both[1].tint.colour, theme::VIEWPORT_HOVER_TINT);
+        assert_eq!(both[1].tint.amount, theme::VIEWPORT_HOVER_TINT_AMOUNT);
+        let only_hovered = tints(&[], &hovered);
+        assert_eq!(only_hovered.len(), 1);
+        assert_eq!(only_hovered[0].tint.colour, theme::VIEWPORT_HOVER_TINT);
+        let only_selected = tints(&selected, &[]);
+        assert_eq!(only_selected.len(), 1);
+        assert_eq!(only_selected[0].tint.colour, theme::VIEWPORT_SELECTION_TINT);
+    }
+
+    #[test]
+    fn a_face_is_tinted_and_an_edge_or_vertex_outlined() {
+        let of = |element| Selected {
+            body: 4,
+            element,
+            name: "N".to_owned(),
+        };
+        assert_eq!(
+            split(Some(&of(Element::Face(2)))),
+            (vec![], vec![(4, Element::Face(2))])
+        );
+        assert_eq!(
+            split(Some(&of(Element::Edge(2)))),
+            (vec![(4, Element::Edge(2))], vec![])
+        );
+        assert_eq!(
+            split(Some(&of(Element::Vertex(1)))),
+            (vec![(4, Element::Vertex(1))], vec![])
+        );
+        assert_eq!(split(None), (vec![], vec![]));
+    }
+
+    #[test]
+    fn the_bodies_gone_from_a_read_are_those_the_last_had_and_it_has_not() {
+        let before: BTreeMap<u32, ()> = [(1, ()), (2, ()), (3, ())].into();
+        let after: BTreeMap<u32, ()> = [(2, ()), (4, ())].into();
+        assert_eq!(gone_bodies(&before, &after), [1, 3]);
+        assert!(gone_bodies(&after, &after).is_empty());
+    }
+
+    #[test]
+    fn a_sketch_no_longer_listed_is_dropped_and_said() {
+        let id = |s: &str| FeatureId::new(s).unwrap();
+        let mut lines: BTreeMap<FeatureId, ()> =
+            [(id("s0000001"), ()), (id("s0000002"), ())].into();
+        assert!(keep_listed(&mut lines, &[id("s0000002")]));
+        assert_eq!(lines.keys().cloned().collect::<Vec<_>>(), [id("s0000002")]);
+        assert!(!keep_listed(&mut lines, &[id("s0000002"), id("s0000003")]));
+    }
+
+    #[test]
+    fn the_outline_reaches_from_an_edges_stroke_to_the_selections_width() {
+        let look = look();
+        // (3.5 − 1.5) / 2: an outline a point each side of a 1.5-point stroke.
+        assert_eq!(look.outline_reach, 1.0);
+        assert_eq!(look.edge_width, 1.5);
+        assert_eq!(look.body, theme::VIEWPORT_BODY);
+        assert_eq!(look.edge, theme::VIEWPORT_EDGE);
+    }
+
+    #[test]
+    fn a_device_still_starting_is_neither_ready_nor_showing() {
+        let (_starting, viewport) = starting();
+        assert!(!viewport.ready());
+        assert!(!viewport.showing());
     }
 }
