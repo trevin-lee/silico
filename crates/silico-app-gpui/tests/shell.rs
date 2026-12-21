@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Entity, VisualTestContext, Window, px, size};
+use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, Window, px, size};
 use silico_app_gpui::gpu::frame_size;
 use silico_app_gpui::{Adapter, Shell, Start};
 use silico_core::cache::Cache;
@@ -22,7 +22,7 @@ use silico_core::views::NamedView;
 use silico_core::{Error, ErrorCode};
 
 mod common;
-use common::{on_lavapipe, test_app};
+use common::{close, on_lavapipe, test_app};
 
 /// How long any one wait here may take.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -59,11 +59,11 @@ fn sessions(
 }
 
 /// A window of the shell on `sessions`, started as `start` says, 800 × 600 points.
-fn window<P: Clients + 'static>(
+fn window<'a, P: Clients + 'static>(
+    cx: &'a mut TestAppContext,
     sessions: &Arc<Sessions<P>>,
     start: Start,
-) -> (&'static mut VisualTestContext, Entity<Shell<P>>) {
-    let cx = Box::leak(Box::new(test_app()));
+) -> (&'a mut VisualTestContext, Entity<Shell<P>>) {
     cx.executor().allow_parking();
     cx.update(gpui_core::init);
     cx.update(|cx| {
@@ -132,7 +132,9 @@ fn a_document_that_cant_be_opened_is_the_shells_problem_in_the_cores_words() {
             let said = sessions.open(&missing, false).wait().result.err().unwrap();
             let said = said.errors()[0].message().to_owned();
             assert!(!said.is_empty());
+            let mut cx = test_app();
             let (vcx, shell) = window(
+                &mut cx,
                 &sessions,
                 Start {
                     path: Some(missing),
@@ -149,6 +151,7 @@ fn a_document_that_cant_be_opened_is_the_shells_problem_in_the_cores_words() {
                 Some(said)
             );
             assert!(read(vcx, &shell, |s, _| s.timeline().entries().is_empty()));
+            close(cx, shell);
         },
     );
 }
@@ -161,7 +164,9 @@ fn the_viewport_draws_at_the_scale_it_is_given() {
         std::fs::write(&path, BLOCK).unwrap();
         let refusing = Arc::new(AtomicBool::new(false));
         let sessions = sessions(dir.path(), &refusing);
+        let mut cx = test_app();
         let (vcx, shell) = window(
+            &mut cx,
             &sessions,
             Start {
                 path: Some(path),
@@ -180,6 +185,7 @@ fn the_viewport_draws_at_the_scale_it_is_given() {
         });
         let points = [f32::from(bounds.size.width), f32::from(bounds.size.height)];
         assert_eq!(drawn, frame_size(points.map(|side| side * 2.0)));
+        close(cx, shell);
     });
 }
 
@@ -193,7 +199,9 @@ fn a_refused_mesh_read_is_asked_again_when_its_delay_is_up_with_no_frame_asked_f
             std::fs::write(&path, BLOCK).unwrap();
             let refusing = Arc::new(AtomicBool::new(true));
             let sessions = sessions(dir.path(), &refusing);
+            let mut cx = test_app();
             let (vcx, shell) = window(
+                &mut cx,
                 &sessions,
                 Start {
                     path: Some(path),
@@ -225,6 +233,7 @@ fn a_refused_mesh_read_is_asked_again_when_its_delay_is_up_with_no_frame_asked_f
                 std::thread::sleep(Duration::from_millis(10));
             }
             assert_eq!(read(vcx, &shell, |s, _| s.viewport().fault()), None);
+            close(cx, shell);
         },
     );
 }

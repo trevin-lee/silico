@@ -29,7 +29,7 @@ use gpui::{
 use silico_app_gpui::{Adapter, Shell, Start};
 
 mod common;
-use common::{on_lavapipe, test_app};
+use common::{close, on_lavapipe, test_app};
 use silico_core::cache::Cache;
 use silico_core::command::Sessions;
 use silico_core::document::FeatureId;
@@ -604,6 +604,7 @@ fn run() {
     // And never, on the window's thread, a wait on a command.
     drop(marked);
     assert_eq!(never_waits::waits(), 0);
+    close(cx, shell);
 }
 
 /// One frame: the shell asked to draw, and the app's queue run.

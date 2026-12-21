@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{TestAppContext, TestDispatcher};
+use gpui::{Entity, TestAppContext, TestDispatcher};
 
 /// How long the whole test may take in its run on lavapipe, before it's stopped and what it
 /// said so far reported: under nextest's limit, so a hang says where it hung.
@@ -27,6 +27,14 @@ pub fn test_app() -> TestAppContext {
     }
     #[cfg(not(target_os = "linux"))]
     TestAppContext::build(dispatcher, Some("spike"))
+}
+
+/// The test's app shut down, `view` let go first, so its windows, and the viewport's device
+/// on lavapipe with them, are dropped while the test runs, not left to the process's exit,
+/// where lavapipe's threads met glibc's teardown (`malloc(): mismatching next->prev_size`).
+pub fn close<T: 'static>(cx: TestAppContext, view: Entity<T>) {
+    drop(view);
+    cx.quit();
 }
 
 /// `test` run where lavapipe is this process's Vulkan driver, as the egui app's tests run
