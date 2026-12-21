@@ -1148,11 +1148,11 @@ fn through_all_holes_their_bases_measure_failed_wake_threads_that_had_nothing_to
         "the recompute didn't finish"
     );
     assert!(measuring, "the base's measure wasn't asked");
-    assert_eq!(summaries, 3, "the measure's, then each hole's own");
     assert!(
         side_by_side,
         "the two holes' summaries weren't asked side by side"
     );
+    assert_eq!(summaries, 3, "the measure's, then each hole's own");
 }
 
 /// The plate drilled twice: `h0000001` ⌀2 through at (−15, 5), and on it `h0000002` ⌀4
