@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -188,6 +189,27 @@ pub struct Viewport {
     dropping_answers: bool,
 }
 
+/// The devices whose threads are starting them, a device sent and nobody to take it dropped
+/// on its thread included.
+static STARTING: AtomicUsize = AtomicUsize::new(0);
+
+/// Held by a device's starting thread: counted down as it ends, however it ends.
+struct Started;
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        STARTING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// How many viewports' devices are being started (or let go, unwanted) on threads of their
+/// own: a test waits for none before its process ends, as lavapipe's threads meet glibc's
+/// teardown at an exit (`free(): invalid pointer`).
+#[doc(hidden)]
+pub fn devices_starting() -> usize {
+    STARTING.load(Ordering::SeqCst)
+}
+
 impl Viewport {
     /// A viewport of `view`, its device started on `adapter` off this thread, telling `wake`
     /// once it has (or has failed), and again if the device is ever lost.
@@ -198,17 +220,22 @@ impl Viewport {
     ) -> Viewport {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let (send, receive) = mpsc::channel();
+        STARTING.fetch_add(1, Ordering::SeqCst);
         let started = std::thread::Builder::new()
             .name("silico-viewport-gpu".to_owned())
             .spawn(move || {
+                let _started = Started;
                 let _ = send.send(Gpu::start(adapter, Arc::clone(&wake)));
                 wake();
             });
         let device = match started {
             Ok(_) => Device::Starting(receive),
-            Err(e) => Device::Failed(Fault::NoDevice(format!(
-                "the thread to start it couldn't be made: {e}"
-            ))),
+            Err(e) => {
+                STARTING.fetch_sub(1, Ordering::SeqCst);
+                Device::Failed(Fault::NoDevice(format!(
+                    "the thread to start it couldn't be made: {e}"
+                )))
+            }
         };
         Viewport::with_device(view, device)
     }
@@ -1129,20 +1156,24 @@ mod tests {
         let refusing = Arc::new(AtomicBool::new(true));
         let (_dir, sessions, session) = opened(&refusing);
         let (_starting, mut viewport) = starting();
-        // Painted till the read in flight is refused, the instants either side of the paint
-        // that took the refusal given back.
+        // Every paint, with the instants either side of the last kept: a refusal may be taken
+        // by any paint that asks, the one that asked included.
+        let last = std::cell::Cell::new((Instant::now(), Instant::now()));
+        let paint = |viewport: &mut Viewport, size: [u32; 2]| {
+            let before = Instant::now();
+            viewport.paint(&sessions, Some(&session), size, &[], 1.0);
+            last.set((before, Instant::now()));
+        };
+        // Painted till the read in flight is refused, unless the last paint took the refusal:
+        // the instants either side of the paint that took it given back.
         let refused = |viewport: &mut Viewport, size: [u32; 2]| {
             let deadline = Instant::now() + Duration::from_secs(10);
-            loop {
-                let before = Instant::now();
-                viewport.paint(&sessions, Some(&session), size, &[], 1.0);
-                let after = Instant::now();
-                if viewport.reading.is_none() && viewport.retry_at.is_some() {
-                    return (before, after);
-                }
+            while viewport.reading.is_some() || viewport.retry_at.is_none() {
                 assert!(Instant::now() < deadline, "the read was never refused");
                 std::thread::sleep(Duration::from_millis(5));
+                paint(viewport, size);
             }
+            last.get()
         };
         for wait in [250, 500, 1000, 2000, 4000, 8000, 8000] {
             let (before, after) = refused(&mut viewport, [200, 100]);
@@ -1152,14 +1183,14 @@ mod tests {
             let fault = viewport.fault().unwrap();
             assert!(fault.contains("the worker crashed meshing"), "{fault}");
             // Not yet due: painting asks nothing.
-            viewport.paint(&sessions, Some(&session), [200, 100], &[], 1.0);
+            paint(&mut viewport, [200, 100]);
             assert!(viewport.reading.is_none());
             assert_eq!(viewport.retry_at, Some(at));
             // Due (moved to now, not waited for): asked again at the next paint, so the due
             // time is gone, and any there is is the next refusal's.
             let due = Instant::now();
             viewport.retry_at = Some(due);
-            viewport.paint(&sessions, Some(&session), [200, 100], &[], 1.0);
+            paint(&mut viewport, [200, 100]);
             assert!(viewport.retry_at.is_none_or(|next| next > due));
             assert!(viewport.reading.is_some() || viewport.retry_at.is_some());
         }
@@ -1167,7 +1198,7 @@ mod tests {
         refused(&mut viewport, [200, 100]);
         viewport.model_changed();
         assert_eq!(viewport.retry_at, None);
-        viewport.paint(&sessions, Some(&session), [200, 100], &[], 1.0);
+        paint(&mut viewport, [200, 100]);
         assert!(viewport.reading.is_some() || viewport.retry_at.is_some());
         // The backoff isn't reset by a refusal: only a read that answers resets it.
         let (before, after) = refused(&mut viewport, [200, 100]);
@@ -1179,7 +1210,7 @@ mod tests {
         viewport.model_changed();
         let deadline = Instant::now() + Duration::from_secs(10);
         while viewport.reads == 0 {
-            viewport.paint(&sessions, Some(&session), [200, 100], &[], 1.0);
+            paint(&mut viewport, [200, 100]);
             assert!(Instant::now() < deadline, "the read was never answered");
             std::thread::sleep(Duration::from_millis(5));
         }

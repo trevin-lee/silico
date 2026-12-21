@@ -33,10 +33,20 @@ pub fn test_app() -> TestAppContext {
 
 /// The test's app shut down, `view` let go first, so its windows, and the viewport's device
 /// on lavapipe with them, are dropped while the test runs, not left to the process's exit,
-/// where lavapipe's threads met glibc's teardown (`malloc(): mismatching next->prev_size`).
+/// where lavapipe's threads met glibc's teardown (`malloc(): mismatching next->prev_size`);
+/// and any device still starting on its own thread waited for, as that thread made and
+/// dropped one at an exit too (`free(): invalid pointer`, gate 50798225585).
 pub fn close<T: 'static>(cx: TestAppContext, view: Entity<T>) {
     drop(view);
     cx.quit();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while silico_app_gpui::viewport::devices_starting() > 0 {
+        assert!(
+            Instant::now() < deadline,
+            "a viewport's device was still starting a minute after its app closed"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// `test` run where lavapipe is this process's Vulkan driver, as the egui app's tests run
