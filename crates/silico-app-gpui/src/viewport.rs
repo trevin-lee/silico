@@ -1145,6 +1145,28 @@ mod tests {
     }
 
     #[test]
+    fn a_viewport_that_starts_a_device_leaves_its_thread_to_be_taken_once() {
+        // An adapter this platform hasn't, so its thread ends at once, having made no device
+        // (nextest runs each test in a process of its own: no other viewport starts here).
+        let missing = if cfg!(target_os = "macos") {
+            Adapter::Software
+        } else {
+            Adapter::Metal
+        };
+        assert!(take_device_threads().is_empty());
+        let viewport = Viewport::new(NamedView::Top, missing, || {});
+        let threads = take_device_threads();
+        assert_eq!(threads.len(), 1);
+        assert_eq!(threads[0].thread().name(), Some("silico-viewport-gpu"));
+        // Taken once: a second take, as a second test's close would, finds none.
+        assert!(take_device_threads().is_empty());
+        drop(viewport);
+        for thread in threads {
+            thread.join().unwrap();
+        }
+    }
+
+    #[test]
     fn a_refused_read_is_asked_again_on_a_doubling_backoff_and_at_once_for_a_new_revision() {
         let refusing = Arc::new(AtomicBool::new(true));
         let (_dir, sessions, session) = opened(&refusing);
