@@ -983,9 +983,10 @@ crates/silico-core/src/path.rs | heading_at | replace > with >= | #758
 crates/silico-core/src/path.rs | occt_spans | replace > with >= | #758
 # `meetings_of`'s `amp == 0.0 || h.abs() > amp` as `&&`: amp = 0 with h = 0 has returned
 # before (both within the length tolerance), and amp = 0 with h NaN ends empty either way
-# (`acos` of NaN), so they differ only at 0 < amp < |h|. There |h| / amp is above 1, and correctly rounded so stays above 1 (its least, from the
-# next float past amp, is 1 + 2^−52 / m for amp's mantissa m < 2, past the half-way 1 +
-# 2^−53), so `acos(−h / amp)` is NaN, every crossing s NaN, none kept: empty, as returned.
+# (`acos` of NaN), so they differ only at 0 < amp < |h|. There |h| / amp is above 1, and
+# correctly rounded so stays above 1 (its least, from the next float past amp, is
+# 1 + 2^−52 / m for amp's mantissa m < 2, past the half-way 1 + 2^−53), so `acos(−h / amp)`
+# is NaN, every crossing s NaN, none kept: empty, as returned.
 crates/silico-core/src/path.rs | meetings_of | replace || with && | #758
 # `clear_of_axes`' and `never_turns_back`'s `dot(normal, heading) > 0.0` as `>=`: each
 # heading is the one `leaves` found more than RULE_TOLERANCE (1e-9) off the profile's plane
