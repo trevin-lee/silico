@@ -369,18 +369,24 @@ configured at the frame's size; the frame shown read back from the view's drawab
 (`Gpu::capture_next_frame`, which makes the surface copyable only once a test asks), the block's
 lit colour over a hundredth of the frame at least (the fake kernel meshes it as one triangle,
 its edges through the frame's centre) and the background at its corner; a view made alone
-neither seen nor drawn into till a surface is made on it; frames drawn as the model is read
-again three times, the view neither made nor configured again; the surface configured again once
-it's said outdated (`Viewport::surface_outdated`, standing in for the system's word) and at the
-new size once the window is resized; and the device lost, said as `Destroyed` and the view
-hidden. `.github/workflows/app-macos.yml` runs it on every change to the app, its view, or the
-renderer, and then the mutants of the functions macOS alone runs (the view's show, its surface's
-configuration, the frame's read-back, `Shell::native`, `shown_view`, and the view's own
-`MetalView` functions), each against it, failing on one it misses that
-`.github/mutants-triaged.txt` doesn't argue equivalent. Those Linux's mutants runs can't catch
-are in `.github/mutants-macos-only.txt`, each naming the Metal test that catches it: Linux's
-verdict leaves them out, this one never does (both read their lists through
-`.github/mutants-new.sh`, keyed by file, function, and description).
+neither seen nor drawn into till a surface is made on it, its layer's scale taken only when it's
+finite and above 0 (`MetalView::set_scale`, `scale`); frames drawn as the model is read again
+three times, the view neither made nor configured again; the surface configured again once it's
+said outdated (`Viewport::surface_outdated`, standing in for the system's word) and at the new
+size once the window is resized; and the device lost, said as `Destroyed` and the view hidden.
+`.github/workflows/app-macos.yml` runs it on every change to the app, its view, or the renderer,
+and then the mutants of the functions macOS alone runs, each against it: `Gpu`'s `show`,
+`showing`, `reconfigure`, `shown_at`, `configured`, `configurations`, `surface_outdated`,
+`capture_next_frame`, `captured`, `capture_copy`, `capture_map`, and `capture_read`;
+`Viewport`'s `show_with`, `showing`, `surface_outdated`, and `capture_next_frame`; `Shell`'s
+`native`, `shown_view`, and `view_seen`; and `MetalView`'s `new`, `attach`, `set_scale`,
+`scale`, `surface`, `surfaced`, and `visible` (the workflow's `FUNCTIONS`), and the field
+deletions cargo-mutants adds in their files. It fails on a miss in those functions that
+`.github/mutants-triaged.txt` doesn't argue equivalent or unviable. Those Linux's mutants runs
+can't catch, and this lane does, are in `.github/mutants-macos-only.txt`, each in one of those
+functions (`tests/mutants-summary-test.sh` checks it against `FUNCTIONS`) and naming the Metal
+test that catches it: Linux's verdict leaves them out, this one never does (both read their
+lists through `.github/mutants-new.sh`, keyed by file, function, and description).
 
 It runs in a process of its own on lavapipe, stopped and reported with what it had said (each
 wait's progress) if it runs past 110 seconds, so a hang says where it hung.
