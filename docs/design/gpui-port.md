@@ -472,8 +472,8 @@ In this PR, with Trevin's agreement (2026-12-20):
 
 ## 12. The spike's evidence
 
-- **The headless test** (`tests/spike.rs`) runs on lavapipe and cosmic-text: on the Mac's
-  lavapipe at every commit through the round-3 fixes, and on CI's Linux runners in the gate.
+- **The headless test** (`tests/spike.rs`) runs on lavapipe and cosmic-text, and passes on
+  CI's Linux runners (gate run 50724388711, at deffbe0b), as it did on the Mac's lavapipe.
   Its first CI run failed for a cause worth keeping: re_renderer 0.38.1 maps a frame's
   picking readback only in the next `begin_frame`, so a picking is answered by the frames
   after the click, never by its own. A viewport that draws only when something changes must
@@ -492,7 +492,12 @@ In this PR, with Trevin's agreement (2026-12-20):
   took his focus): the 1x screenshots (`SILICO_VIEWPORT_SCALE=1`, the frame drawn at a pixel
   a point and the layer scaling it), the device lost again after the wake, and a resize
   recorded at a higher frame rate.
-- **The determinism references** under Rust 1.100: the gate's stress run on Linux matched
-  its committed reference byte for byte, as did the golden, sketch-stress, oracle, and
-  expression tests in its test shards. Clippy 1.100 flags one loop in a kernel test
-  (`needless_range_loop`), rewritten with no change to what it computes.
+- **The determinism references** under Rust 1.100, none of their files changed: on Linux x86
+  (the gate, run 50724388711, at deffbe0b), the stress run matching `stress-reference.json`
+  byte for byte, and the golden models (14 tests), sketch-stress (3), the oracle's (3), the
+  expression reference (1), the kernel's STEP file (11), and its histories (1) passing in the
+  test shards; on macOS ARM (GitHub's macos-15 runner, run 50724388698, at deffbe0b,
+  `.github/workflows/determinism-macos.yml`, which now runs on every change to what they
+  depend on), ten stress runs matching the reference byte for byte, every helix, sweep, loft,
+  and draft at its values by hand, and the same 33 tests passing. Clippy 1.100 flags one loop
+  in a kernel test (`needless_range_loop`), rewritten with no change to what it computes.
