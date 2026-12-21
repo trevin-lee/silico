@@ -2983,21 +2983,11 @@ fn tessellated(
     // out; on one that isn't, the mesh is refused, naming the first hundred and counting them
     // all (there a face that can't be meshed says something is broken: one whose edges
     // cross, its area, its halves cancelling, saying nothing).
-    let triples = |values: &[f64]| -> Vec<[f64; 3]> {
-        values.as_chunks::<3>().0.to_vec()
-    };
+    let triples = |values: &[f64]| -> Vec<[f64; 3]> { values.as_chunks::<3>().0.to_vec() };
     let mesh = Mesh {
         positions: triples(raw.positions()),
-        normals: raw
-            .normals()
-            .as_chunks::<3>()
-            .0
-            .to_vec(),
-        triangles: raw
-            .triangles()
-            .as_chunks::<3>()
-            .0
-            .to_vec(),
+        normals: raw.normals().as_chunks::<3>().0.to_vec(),
+        triangles: raw.triangles().as_chunks::<3>().0.to_vec(),
         face_triangles: raw.face_triangles().to_vec(),
         edge_points: triples(raw.edge_points()),
         edge_point_counts: raw.edge_points_per_edge().to_vec(),
@@ -3078,20 +3068,14 @@ fn export_mesh_within(
         force_face_deflection,
     )
     .map_err(KernelError::new)?;
-    let triples = |values: &[f64]| -> Vec<[f64; 3]> {
-        values.as_chunks::<3>().0.to_vec()
-    };
+    let triples = |values: &[f64]| -> Vec<[f64; 3]> { values.as_chunks::<3>().0.to_vec() };
     Ok(ExportMesh {
         tolerance,
         deflection,
         force_face_deflection,
         nodes: triples(raw.nodes()),
         face_nodes: raw.face_nodes().to_vec(),
-        triangles: raw
-            .triangles()
-            .as_chunks::<3>()
-            .0
-            .to_vec(),
+        triangles: raw.triangles().as_chunks::<3>().0.to_vec(),
         face_triangles: raw.face_triangles().to_vec(),
         face_numbers: raw.face_numbers().to_vec(),
         face_deflections: raw.face_deflections().to_vec(),
@@ -3106,11 +3090,7 @@ fn export_mesh_within(
         edge_faces: raw.edge_faces().to_vec(),
         edge_numbers: raw.edge_numbers().to_vec(),
         edge_degenerate: raw.edge_degenerate().iter().map(|&b| b != 0).collect(),
-        edge_vertices: raw
-            .edge_vertices()
-            .as_chunks::<2>()
-            .0
-            .to_vec(),
+        edge_vertices: raw.edge_vertices().as_chunks::<2>().0.to_vec(),
         edge_deflections: raw.edge_deflections().to_vec(),
         edge_node_counts: raw.edge_node_counts().to_vec(),
         edge_nodes: raw.edge_nodes().to_vec(),
