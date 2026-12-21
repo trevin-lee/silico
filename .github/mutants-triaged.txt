@@ -965,3 +965,21 @@ crates/silico-core/src/naming/build/loft.rs | ElementMap::loft | replace > with 
 # `Namer::pieces`' guard `chain == Chain::Hole` as `true`: `Chain` is `Outer` or `Hole`, and
 # the arm before takes `Outer`, so the guard is true wherever it's asked.
 crates/silico-core/src/naming/build/loft.rs | Namer<'a>::pieces | replace match guard chain == Chain::Hole with true | #755
+# Equivalent (#759): the milestone mutants' m09, in `encloses` and `heading`, which take
+# curves only as `profile::sent` gives them: a region's loops (`Region::outer`'s edges and
+# `Loop::sent`) and a path's chain (`profile::chain`'s edges), each built after `joined` has
+# refused, for the profile and the path alike, every line whose ends are not more than
+# LENGTH_TOLERANCE (1e-7 mm) apart by `hypot`; `path.rs`'s `reversed` only swaps a sent
+# curve's ends and angles. `sent` makes an arc only where `arc_from_points` gives one, whose
+# angles are finite (`atan2`'s) and whose sweep, end − start, is above 0 (and below a turn):
+# for finite doubles, end − start > 0 exactly when end > start, so a sent arc's end angle is
+# above its start's, or, walked reversed, below it, never equal. `encloses`' and `heading`'s
+# `end_angle > start_angle` as `>=` differ only at an arc of equal angles, which never
+# reaches them.
+# `heading`'s `length > 0.0` as `>=` differs only where dot(direction, direction) is 0 (NaN
+# fails both): an arc's direction is (∓sin a, ±cos a), its squared length 1 to rounding, and
+# a line's ends are more than 1e-7 apart, so one coordinate's difference is above
+# 1e-7 / √2 and its square, above 5e-15, can't underflow to 0.
+crates/silico-core/src/profile.rs | encloses | replace > with >= | #759
+crates/silico-core/src/profile.rs | heading | replace > with >= | #759
+crates/silico-core/src/profile.rs | heading | replace > with >= | #759
