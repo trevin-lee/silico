@@ -965,7 +965,7 @@ crates/silico-core/src/naming/build/loft.rs | ElementMap::loft | replace > with 
 # `Namer::pieces`' guard `chain == Chain::Hole` as `true`: `Chain` is `Outer` or `Hole`, and
 # the arm before takes `Outer`, so the guard is true wherever it's asked.
 crates/silico-core/src/naming/build/loft.rs | Namer<'a>::pieces | replace match guard chain == Chain::Hole with true | #755
-# Equivalent (#NNN): the milestone mutants' m09, in `encloses` and `heading`, which take
+# Equivalent (#759): the milestone mutants' m09, in `encloses` and `heading`, which take
 # curves only as `profile::sent` gives them: a region's loops (`Region::outer`'s edges and
 # `Loop::sent`) and a path's chain (`profile::chain`'s edges), each built after `joined` has
 # refused, for the profile and the path alike, every line whose ends are not more than
@@ -979,6 +979,6 @@ crates/silico-core/src/naming/build/loft.rs | Namer<'a>::pieces | replace match 
 # fails both): an arc's direction is (∓sin a, ±cos a), its squared length 1 to rounding, and
 # a line's ends are more than 1e-7 apart, so one coordinate's difference is above
 # 1e-7 / √2 and its square, above 5e-15, can't underflow to 0.
-crates/silico-core/src/profile.rs | encloses | replace > with >= | #NNN
-crates/silico-core/src/profile.rs | heading | replace > with >= | #NNN
-crates/silico-core/src/profile.rs | heading | replace > with >= | #NNN
+crates/silico-core/src/profile.rs | encloses | replace > with >= | #759
+crates/silico-core/src/profile.rs | heading | replace > with >= | #759
+crates/silico-core/src/profile.rs | heading | replace > with >= | #759
