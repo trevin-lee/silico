@@ -638,7 +638,9 @@ fn listed(path: &str, node: &Node, fields: &mut Vec<String>) {
 
 /// The refusal of a sketch's driving dimension holding an expression made a reference by
 /// setting `field`, its `driving`, to false in `tree`, as
-/// [`driven_refusal`](crate::sketch_tools::driven_refusal) words it.
+/// [`driven_refusal`](crate::sketch_tools::driven_refusal) words it. Only a sketch's
+/// constraints have a `driving` (and a string `value` beside it), so the member `field`
+/// ends in is one of them wherever it has both.
 fn driven_to_reference(
     feature: &Feature,
     tree: &Node,
@@ -646,9 +648,6 @@ fn driven_to_reference(
     field: &str,
 ) -> Option<Error> {
     let member = field.strip_suffix(".driving")?;
-    if !member.starts_with("constraints.") || !matches!(feature.operation, Operation::Sketch(_)) {
-        return None;
-    }
     let (_, parent) = steps.split_last()?;
     let Plain::Object(fields) = found(tree, parent) else {
         return None;
@@ -2160,5 +2159,24 @@ mod tests {
             )
         );
         assert_eq!(ids.next_member(&taken).unwrap().as_str(), "zzzzzzzz");
+    }
+
+    #[test]
+    fn a_sketch_edited_keeps_only_its_driving_dimensions_expressions() {
+        // A driving length keeps its expression; a reference dimension's, a relation's, and
+        // a constraint's gone are dropped (docs/design/m7.0-parameters.md, section 3.2).
+        let text = r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "features": [{"id": "k7f2qx3m", "type": "sketch", "v": 1, "name": "S", "plane": "xy", "points": [{"id": "pa000000", "x": 0, "y": 0, "construction": false}, {"id": "pb000000", "x": 10, "y": 0, "construction": false}], "lines": [{"id": "na000000", "from": "pa000000", "to": "pb000000", "construction": false}], "circles": [], "arcs": [], "constraints": [{"id": "kb000001", "type": "length", "line": "na000000", "value": 10, "driving": true}, {"id": "kb000002", "type": "distance_x", "a": "pa000000", "b": "pb000000", "value": 10, "driving": false}, {"id": "kb000003", "type": "parallel", "a": "na000000", "b": "x_axis"}]}]}"#;
+        let mut document = document::read(text.as_bytes()).unwrap();
+        let feature = &mut document.features[0];
+        for id in ["kb000001", "kb000002", "kb000003", "kb000009"] {
+            feature
+                .expressions
+                .insert(format!("constraints.{id}.value"), "=w".to_owned());
+        }
+        kept_dimensions(feature);
+        assert_eq!(
+            feature.expressions.keys().collect::<Vec<_>>(),
+            ["constraints.kb000001.value"]
+        );
     }
 }

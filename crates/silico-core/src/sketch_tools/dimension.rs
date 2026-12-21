@@ -1680,9 +1680,9 @@ fn past_bounds(field: &TypedField<'_>, text: &str) -> Option<Message> {
     if !number.bytes().any(|b| b.is_ascii_digit()) {
         return None;
     }
-    // Its shape, the number put by one that reads: a unit literal, or no such text.
-    let sign = if unsigned.len() < text.len() { "-" } else { "" };
-    if !Expression::parse(&format!("={sign}1{unit}")).is_ok_and(|e| e.is_unit_literal()) {
+    // Its shape, the number put by one that reads: a unit literal, or no such text. A unit
+    // literal negated is one too (`is_unit_literal`), so the sign is left off.
+    if !Expression::parse(&format!("=1{unit}")).is_ok_and(|e| e.is_unit_literal()) {
         return None;
     }
     let what = format!("\"{text}\"");

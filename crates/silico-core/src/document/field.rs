@@ -315,8 +315,8 @@ impl std::fmt::Display for Held {
 
 /// The field at `path` of `operation` set to `value`, if it has that field and the field
 /// is of `value`'s kind: whether it was.
-/// `places` is the operation's sketch's ([`DimensionPlaces`]), if it's a sketch whose places
-/// were worked out already; they're worked out here if not.
+/// `places` is the operation's sketch's ([`DimensionPlaces`]), worked out once for all its
+/// fields: a sketch's dimension is found by them alone, none for any other operation.
 pub(crate) fn set(
     operation: &mut Operation,
     path: &str,
@@ -372,7 +372,7 @@ fn sketch_places(operation: &Operation) -> Option<DimensionPlaces> {
 
 /// The field at `path` of `operation`, if it's one that takes an expression ([`FIELDS`])
 /// and the operation has it in the form it's in: a sketch's dimension found in `places`, its
-/// sketch's, or in places worked out here if there are none.
+/// sketch's, and none without them.
 fn slot<'a>(
     operation: &'a mut Operation,
     path: &str,
@@ -520,10 +520,7 @@ fn slot<'a>(
             _ => return None,
         },
         Operation::Sketch(sketch) => {
-            let place = match places {
-                Some(places) => places.place(path)?,
-                None => DimensionPlaces::of(sketch).place(path)?,
-            };
+            let place = places?.place(path)?;
             let form = &mut sketch.constraints.get_mut(place)?.form;
             if form.driving() != Some(true) {
                 return None;

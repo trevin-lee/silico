@@ -5503,6 +5503,42 @@ fn the_design_examples_of_the_modify_boxs_core() {
 }
 
 #[test]
+fn an_expression_typed_is_worked_out_unless_it_reads_a_parameter_with_no_value() {
+    // `w` 40; `bad` "=nowhere * 2", which has no value (it reads a name no parameter has).
+    let sketch = sketch_id();
+    let w = length_parameter("w", "40");
+    let bad = crate::document::Parameter {
+        name: "bad".to_owned(),
+        kind: crate::document::ParameterKind::Length,
+        value: crate::document::ParameterValue::Expression("=nowhere * 2".to_owned()),
+        note: None,
+    };
+    let length = Form::Length {
+        line: el("n0000001"),
+        value: mm("15"),
+        driving: true,
+    };
+    let with_bad = [w.clone(), bad];
+    let at = field(&sketch, &length, None, &with_bad);
+    // Reading `bad`, it's sent as it reads, for the gate to refuse by `bad`'s own name.
+    assert_eq!(
+        read_typed(&at, "=bad + w").unwrap(),
+        Typed::Expression("=bad + w".to_owned())
+    );
+    // Not reading it, it's worked out: an angle at a length is refused here, as it is with
+    // no `bad` at all.
+    let alone = [w];
+    let refusal = |parameters: &[crate::document::Parameter]| match read_typed(
+        &field(&sketch, &length, None, parameters),
+        "=w * 1 deg / 1 mm",
+    ) {
+        Err(Message::ValueRefused(error)) => error,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(refusal(&with_bad), refusal(&alone));
+}
+
+#[test]
 fn a_number_typed_where_an_expression_drives_the_dimension_is_answered_as_data() {
     // `width` 40, `pitch` 10, `hole_y` "=(width - pitch) / 2" (15).
     let sketch = sketch_id();

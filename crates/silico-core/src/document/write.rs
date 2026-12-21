@@ -328,22 +328,25 @@ pub(crate) fn feature(feature: &Feature) -> Out<'_> {
     let mut out = Out::Object(members);
     // Each expression in place of its field's number (docs/design/m7.0-parameters.md,
     // section 3.2).
-    let written_places = match operation {
-        Operation::Sketch(sketch) if !expressions.is_empty() => Some((
-            super::field::DimensionPlaces::of(sketch),
-            written_places(&sketch.constraints, |c| &c.id),
-        )),
-        _ => None,
-    };
+    // A sketch's places, worked out at its first expression, once.
+    let mut sketch_places = None;
     for (path, text) in expressions {
-        let written = match &written_places {
+        let written = match operation {
             // A dimension's value, by its constraint's place in the list as written, which
             // writes the constraints in ID order.
-            Some((places, written_at)) => places
-                .place(path)
-                .and_then(|place| written_at.get(place))
-                .map(|at| format!("constraints.{at}.value")),
-            None => Some(path.clone()),
+            Operation::Sketch(sketch) => {
+                let (places, written_at) = sketch_places.get_or_insert_with(|| {
+                    (
+                        super::field::DimensionPlaces::of(sketch),
+                        written_places(&sketch.constraints, |c| &c.id),
+                    )
+                });
+                places
+                    .place(path)
+                    .and_then(|place| written_at.get(place))
+                    .map(|at| format!("constraints.{at}.value"))
+            }
+            _ => Some(path.clone()),
         };
         if let Some(slot) = written.and_then(|path| at_path(&mut out, &path)) {
             *slot = Out::Str(text);
