@@ -264,7 +264,7 @@ impl Gpu {
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("viewport capture"),
             size: u64::from(row) * u64::from(size[1]),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            usage: wgpu::BufferUsages::COPY_DST.union(wgpu::BufferUsages::MAP_READ),
             mapped_at_creation: false,
         });
         encoder.copy_texture_to_buffer(
@@ -598,7 +598,7 @@ impl Gpu {
         let usage = if matches!(self.capture, Capture::Off) {
             wgpu::TextureUsages::RENDER_ATTACHMENT
         } else {
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC
+            wgpu::TextureUsages::RENDER_ATTACHMENT.union(wgpu::TextureUsages::COPY_SRC)
         };
         if !caps.usages.contains(usage) {
             return Err(Fault::Surface(format!(
