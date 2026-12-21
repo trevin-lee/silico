@@ -281,11 +281,22 @@ if bash "$repo/.github/mutants-new.sh" --list "$lists/absent.txt" "$lists/timeou
 fi
 pass
 
-# The macOS-only list: each line a mutant keyed as mutants-new.sh keys it, naming the Metal
+# The macOS-only list: each line a mutant keyed as mutants-new.sh keys it, in a function the
+# macOS lane mutates (app-macos.yml's FUNCTIONS, read from the workflow), naming the Metal
 # test that catches it (a test the Metal suite holds); and the macOS lane's verdict never
-# reads it, so each is still a miss there.
+# reads it, so each is still a miss there. An entry for a function the lane doesn't mutate
+# would leave its mutant tested by no lane.
+functions=$(awk '/^ *FUNCTIONS: >-$/ { getline; sub(/^ +/, ""); print; exit }' "$repo/.github/workflows/app-macos.yml")
+case $functions in *'MetalView::('*) ;; *) fail "couldn't read FUNCTIONS from app-macos.yml: $functions" ;; esac
+in_lane() { printf '%s \n' "$1" | grep -qE "^$functions"; }
+in_lane 'MetalView::set_scale' && in_lane 'Gpu::capture_copy' || fail "FUNCTIONS, as read, matches none of its own"
+! in_lane 'MetalView::set_scales' && ! in_lane 'Gpu::draw' && ! in_lane 'XGpu::show' ||
+  fail "FUNCTIONS, as read, matches a function it doesn't name"
 while IFS= read -r line; do
   case $line in '#'* | '') continue ;; esac
+  rest=${line#* | }
+  named=${rest%% | *}
+  in_lane "$named" || fail "macOS-only list, a function the macOS lane doesn't mutate: $line"
   [[ $line =~ \ \|\ #[0-9]+\ metal::([a-z_0-9]+)$ ]] || fail "macOS-only list, no test named: $line"
   grep -q "^const NAME: &str = \"${BASH_REMATCH[1]}\";" "$repo/crates/silico-app-gpui/tests/metal.rs" ||
     fail "macOS-only list, a test the Metal suite hasn't: ${BASH_REMATCH[1]}"

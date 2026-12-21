@@ -1023,3 +1023,10 @@ crates/silico-core/src/path.rs | Outline::reach | replace > with >= | #758
 crates/silico-core/src/profile.rs | encloses | replace > with >= | #759
 crates/silico-core/src/profile.rs | heading | replace > with >= | #759
 crates/silico-core/src/profile.rs | heading | replace > with >= | #759
+# Unviable where they're built (#756): silico-surface's macOS module is built for macOS alone,
+# where these don't compile (neither `MetalView`, `gpui::NativeView`, nor `wgpu::Surface` has a
+# `Default`; the macOS lane, .github/workflows/app-macos.yml, reports each unviable), so a
+# Linux run, which doesn't build the module, reads each as missed.
+crates/silico-surface/src/macos.rs | MetalView::new | replace MetalView::new -> Result<MetalView, SurfaceError> with Ok(Default::default()) | #756
+crates/silico-surface/src/macos.rs | MetalView::attach | replace MetalView::attach -> Result<gpui::NativeView, SurfaceError> with Ok(Default::default()) | #756
+crates/silico-surface/src/macos.rs | MetalView::surface | replace MetalView::surface -> Result<wgpu::Surface<'static>, SurfaceError> with Ok(Default::default()) | #756

@@ -34,10 +34,21 @@ crates/silico-app-gpui/src/lib.rs | Shell<P>::native | replace || with && | #756
 crates/silico-app-gpui/src/lib.rs | Shell<P>::native | replace || with && | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
 crates/silico-app-gpui/src/lib.rs | Shell<P>::native | replace Shell<P>::native with () | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
 crates/silico-app-gpui/src/lib.rs | Shell<P>::shown_view | replace Shell<P>::shown_view -> Option<AnyElement> with None | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
-# The view's surface and whether it's seen (silico-surface's macOS module).
+# The view's scale, its surface, and whether it's seen (silico-surface's macOS module, built
+# for macOS alone).
 crates/silico-surface/src/macos.rs | MetalView::surfaced | replace MetalView::surfaced -> bool with false | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
 crates/silico-surface/src/macos.rs | MetalView::surfaced | replace MetalView::surfaced -> bool with true | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
 crates/silico-surface/src/macos.rs | MetalView::visible | replace MetalView::visible -> bool with false | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
 crates/silico-surface/src/macos.rs | MetalView::visible | replace MetalView::visible -> bool with true | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
 crates/silico-surface/src/macos.rs | MetalView::visible | replace && with || | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
 crates/silico-surface/src/macos.rs | MetalView::visible | delete ! | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/macos.rs | MetalView::set_scale | replace MetalView::set_scale with () | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/macos.rs | MetalView::set_scale | replace && with || | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/macos.rs | MetalView::set_scale | replace && with || | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/macos.rs | MetalView::set_scale | replace > with == | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/macos.rs | MetalView::set_scale | replace > with < | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/macos.rs | MetalView::set_scale | replace > with >= | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/macos.rs | MetalView::set_scale | replace != with == | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/macos.rs | MetalView::scale | replace MetalView::scale -> f64 with 0.0 | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/macos.rs | MetalView::scale | replace MetalView::scale -> f64 with 1.0 | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/macos.rs | MetalView::scale | replace MetalView::scale -> f64 with -1.0 | #756 metal::the_viewport_draws_into_the_windows_view_on_metal

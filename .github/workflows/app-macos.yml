@@ -128,7 +128,7 @@ jobs:
         env:
           SILICO_METAL_WINDOW: "1"
           FUNCTIONS: >-
-            (Gpu::(show|showing|reconfigure|shown_at|configured|configurations|surface_outdated|capture_next_frame|captured|capture_copy|capture_map|capture_read)|Viewport::(show_with|showing|surface_outdated|capture_next_frame)|Shell<P>::(native|shown_view|view_seen)|MetalView::(surface|surfaced|visible))( |$)
+            (Gpu::(show|showing|reconfigure|shown_at|configured|configurations|surface_outdated|capture_next_frame|captured|capture_copy|capture_map|capture_read)|Viewport::(show_with|showing|surface_outdated|capture_next_frame)|Shell<P>::(native|shown_view|view_seen)|MetalView::(new|attach|set_scale|scale|surface|surfaced|visible))( |$)
         run: |
           set -uo pipefail
           ended=0
