@@ -6,29 +6,54 @@
 # tests/determinism/README.md asks for the stress run on every OCCT, patch, and toolchain
 # change; this runs it, and the rest, on the other platform the references were written on,
 # for a pull request or a push to main that changes what they depend on, or on dispatch.
+# Also the kernel's STEP file held to its SHA-256 and the real kernel's histories held to
+# their fixtures. Left out: the recorded MCP sessions (silico-cli's plate and bracket tests),
+# which need all four workers and the oracle's environment, more than this runner's disk
+# holds beside the rest. It's advisory, not part of silico/gate: a toolchain or recipe
+# change waits for its pass before it merges.
 name: determinism on macOS
 
 on:
   pull_request:
     paths:
       - rust-toolchain.toml
+      - Cargo.toml
       - Cargo.lock
+      - .cargo/config.toml
       - pixi.toml
       - pixi.lock
       - third_party/occt/**
       - third_party/planegcs/**
+      - crates/silico-kernel/build.rs
+      - crates/silico-kernel/recipe.rs
+      - crates/silico-kernel/cxx_env.rs
+      - crates/silico-kernel/cpp/**
+      - crates/silico-sketch/build.rs
+      - crates/silico-sketch/cpp/**
       - tests/determinism/**
+      - tests/golden/**
+      - tests/oracle/**
       - .github/workflows/determinism-macos.yml
   push:
     branches: [main]
     paths:
       - rust-toolchain.toml
+      - Cargo.toml
       - Cargo.lock
+      - .cargo/config.toml
       - pixi.toml
       - pixi.lock
       - third_party/occt/**
       - third_party/planegcs/**
+      - crates/silico-kernel/build.rs
+      - crates/silico-kernel/recipe.rs
+      - crates/silico-kernel/cxx_env.rs
+      - crates/silico-kernel/cpp/**
+      - crates/silico-sketch/build.rs
+      - crates/silico-sketch/cpp/**
       - tests/determinism/**
+      - tests/golden/**
+      - tests/oracle/**
       - .github/workflows/determinism-macos.yml
   workflow_dispatch:
 
@@ -53,7 +78,7 @@ jobs:
     # real guard is).
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: macos-15
-    # A cold run: OCCT, PlaneGCS, and four packages' tests built on three CPUs.
+    # A cold run: OCCT, PlaneGCS, and five packages' tests built on three CPUs.
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -68,15 +93,23 @@ jobs:
           cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           post-cleanup: false
 
-      # rustup installs rust-toolchain.toml's toolchain as it's first used.
+      # rust-toolchain.toml's toolchain, and nextest at .github/tools.sh's version (keep the
+      # two alike) in a directory of the job's own.
       - name: The toolchains
         run: |
           set -euo pipefail
-          rustup show active-toolchain || rustup toolchain install
+          rustup toolchain install
           rustc --version
-          curl --connect-timeout 30 -LsSf "https://get.nexte.st/$NEXTEST_VERSION/mac" |
-            tar zxf - -C "$HOME/.cargo/bin"
-          cargo nextest --version
+          bin=$RUNNER_TEMP/bin
+          mkdir -p "$bin"
+          for attempt in 1 2 3 4 5; do
+            curl --connect-timeout 30 --speed-limit 1024 --speed-time 60 -fLsS \
+              "https://get.nexte.st/$NEXTEST_VERSION/mac" | tar zxf - -C "$bin" && break
+            [ "$attempt" = 5 ] && exit 1
+            sleep $((attempt * 10))
+          done
+          echo "$bin" >>"$GITHUB_PATH"
+          "$bin/cargo-nextest" nextest --version
 
       # OCCT's build cache, keyed as the gate's prepare keys it (.github/actions/prepare),
       # by the recipe's inputs and the runner's image.
@@ -101,13 +134,35 @@ jobs:
       - name: The stress test, ten runs against stress-reference.json
         run: pixi run stress
 
-      # The workers the golden models' and the oracle's tests start, beside their binaries
-      # (target/debug), then the tests that hold to a committed reference, and nothing else:
-      # four packages, not the app's, whose GPU tests don't run here.
-      - name: The workers
-        run: pixi run cargo build -p silico-kernel -p silico-sketch --bins
-      - name: The golden models, sketch-stress, oracle, and expression references
+      # The tests that hold to a committed reference, and nothing else: the packages' own
+      # workers built beside them (target/debug) for their integration tests, and no test
+      # target but these. Each group is listed first, and the run fails if one selects no
+      # test, so a renamed module or binary can't pass by being left out.
+      - name: The golden models, sketch-stress, oracle, STEP, and history references
+        env:
+          SELECTION: >-
+            -p silico-cli -p silico-sketch -p silico-oracle -p silico-kernel
+            --test golden --test stress --test determinism --test all_geometry --test all_naming
+          FILTER: >-
+            binary_id(silico-cli::golden) | binary_id(silico-sketch::stress) |
+            binary_id(silico-oracle::determinism) |
+            (binary_id(silico-kernel::all_geometry) & test(/^step_export::/)) |
+            (binary_id(silico-kernel::all_naming) & test(/^history_fixtures::/))
         run: |
-          pixi run cargo nextest run --no-fail-fast \
-            -p silico-cli -p silico-sketch -p silico-oracle -p silico-core \
-            -E 'binary_id(silico-cli::golden) | binary_id(silico-sketch::stress) | binary_id(silico-oracle::determinism) | (binary_id(silico-core) & test(/^expr::reference::/))'
+          set -euo pipefail
+          # shellcheck disable=SC2086
+          pixi run cargo nextest list $SELECTION -E "$FILTER" --message-format oneline >"$RUNNER_TEMP/listed"
+          cat "$RUNNER_TEMP/listed"
+          for group in 'silico-cli::golden ' 'silico-sketch::stress ' 'silico-oracle::determinism ' \
+            'silico-kernel::all_geometry step_export::' 'silico-kernel::all_naming history_fixtures::'; do
+            grep -qF "$group" "$RUNNER_TEMP/listed" || { echo "no test selected for $group" >&2; exit 1; }
+          done
+          # shellcheck disable=SC2086
+          pixi run cargo nextest run --no-fail-fast --no-tests=fail $SELECTION -E "$FILTER"
+      - name: The expression reference
+        run: |
+          set -euo pipefail
+          pixi run cargo nextest list -p silico-core --lib -E 'test(/^expr::reference::/)' --message-format oneline >"$RUNNER_TEMP/listed"
+          cat "$RUNNER_TEMP/listed"
+          grep -qF 'silico-core expr::reference::' "$RUNNER_TEMP/listed" || { echo "no expression reference test selected" >&2; exit 1; }
+          pixi run cargo nextest run --no-fail-fast --no-tests=fail -p silico-core --lib -E 'test(/^expr::reference::/)'
