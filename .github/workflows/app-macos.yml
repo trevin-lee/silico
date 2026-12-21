@@ -1,0 +1,60 @@
+# The GPUI app's window on macOS (docs/design/gpui-port.md): what Linux's headless tests can't
+# reach, the viewport drawn by Metal into the window's native view. On GitHub's macos-15 runner
+# (Apple silicon, a VM whose GPU is Apple's paravirtual one), never on a developer's machine:
+# its window opens on the runner's own screen. First the runner's Metal device is found, or the
+# job stops saying there's none.
+name: app on macOS
+
+on:
+  pull_request:
+    paths:
+      - rust-toolchain.toml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/silico-app-gpui/**
+      - crates/silico-surface/**
+      - crates/silico-render/**
+      - .github/workflows/app-macos.yml
+  push:
+    branches: [main]
+    paths:
+      - rust-toolchain.toml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/silico-app-gpui/**
+      - crates/silico-surface/**
+      - crates/silico-render/**
+      - .github/workflows/app-macos.yml
+  workflow_dispatch:
+
+concurrency:
+  group: app-macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  window:
+    name: the app's window on macOS's Metal
+    # A fork's pull request is skipped, as the gate's is (gate.yml says why).
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # The runner's Metal device, by Metal's own default: none, and the job stops saying so.
+      - name: The runner's Metal device
+        run: |
+          set -euo pipefail
+          system_profiler SPDisplaysDataType || true
+          cat >"$RUNNER_TEMP/metal.swift" <<'EOF'
+          import Metal
+          guard let device = MTLCreateSystemDefaultDevice() else {
+              print("no Metal device")
+              exit(1)
+          }
+          print("Metal device: \(device.name), unified memory \(device.hasUnifiedMemory)")
+          EOF
+          swift "$RUNNER_TEMP/metal.swift"
