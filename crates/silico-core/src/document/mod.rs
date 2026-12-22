@@ -32,7 +32,7 @@ pub(crate) use decode::{
     angle_suggestion, area_suggestion, field_name, length_suggestion, shown_number,
 };
 
-pub(crate) use decode::optional_members;
+pub(crate) use decode::{optional_members, string_refused};
 pub use diff::{Change, ParameterChange, ParameterField, diff, diff_parameters, diff_until};
 pub use draft::{MAX_DRAFT_NDEG, MIN_DRAFT_NDEG, NeutralPlane};
 pub use fingerprint::{Difference, Fingerprint, MEASURE_DECIMALS, Measure};
@@ -70,9 +70,9 @@ pub use quantity::{
 pub(crate) use reach::changed as changed_features;
 pub use reach::{Before, QuotedIds, net_reach, net_reach_but, with_users};
 pub use sketch::{
-    AxisToken, CONSTRAINT_TYPES, Coordinate, Direction, ElementId, ElementKind, FacePlane,
-    FeaturePlane, Form, LineSide, OriginPlane, Plane, Reference, Sketch, SketchArc, SketchCircle,
-    SketchConstraint, SketchLine, SketchPoint, TangentSide,
+    AxisToken, CONSTRAINT_TYPES, Coordinate, DimensionValue, Direction, ElementId, ElementKind,
+    FacePlane, FeaturePlane, Form, LineSide, OriginPlane, Plane, Reference, Sketch, SketchArc,
+    SketchCircle, SketchConstraint, SketchLine, SketchPoint, TangentSide,
 };
 pub(crate) use sketch::{MemberPaths, member_id};
 pub(crate) use sketch_gate::{
@@ -83,7 +83,7 @@ pub(crate) use sketch_gate::{
 pub use sketch_gate::{MAX_ANGLE_DEGREES, MAX_REFERENCE_LENGTH};
 pub use validate::{Checked, Invalid, MAX_DOCUMENT_HELIX_TURNS, PROBLEMS_LISTED, validate};
 pub(crate) use validate::{takeable_pitch, takeable_turns};
-pub(crate) use write::sketch_elements;
+pub(crate) use write::{sketch_elements, sketch_elements_shown};
 
 use schemars::generate::SchemaSettings;
 

@@ -159,10 +159,11 @@ pub const SELECT_ONE_TO_MAKE_DRIVEN: &str =
     "Several dimensions over-define the sketch: select the one to make driven";
 
 /// What the card's Make it driven would make driven ([`SketchMode::make_driven`]): the
-/// dimension, or why it's off; and its value, as the property panel writes it.
+/// dimension, or why it's off (among the reasons, `set_field`'s refusal of one holding an
+/// expression, its message byte for byte); and its value, as the property panel writes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MakeDriven {
-    pub target: Result<ElementId, &'static str>,
+    pub target: Result<ElementId, String>,
     pub value: Option<String>,
 }
 
@@ -550,19 +551,29 @@ impl SketchMode {
     }
 
     /// `read` kept as the newest, and the selection kept to what it still holds, in its
-    /// order (the origin and the axes always); Smart Dimension given it (`settle`); and an
+    /// order (the origin and the axes always); an open edit box closed if its dimension is
+    /// gone or now a reference; Smart Dimension given it (`settle`); and an
     /// edit of a dimension judged on it, if it's of the revision the edit made, or its offer
     /// let go, if it's of a later one.
     pub(crate) fn took(&mut self, read: Read) {
         if let Ok(sketch) = &read.result {
             self.selection.retain_held(sketch);
-            if let Some(edit) = &self.edit_box
-                && !sketch
+            // A box closes, its text dropped and nothing sent, when the read no longer holds
+            // its dimension, or shows it a reference, which has no box (Fable's ruling;
+            // docs/design/m7.0-parameters.md, section 7).
+            if let Some(edit) = &self.edit_box {
+                let held = sketch
                     .members
                     .elements()
-                    .any(|(id, _)| *id == edit.constraint)
-            {
-                self.edit_box = None;
+                    .any(|(id, _)| *id == edit.constraint);
+                let reference = sketch
+                    .members
+                    .constraints
+                    .iter()
+                    .any(|c| c.id == edit.constraint && c.form.driving() == Some(false));
+                if !held || reference {
+                    self.edit_box = None;
+                }
             }
         }
         self.read = Some(read);
@@ -1133,14 +1144,25 @@ impl SketchMode {
             sketch: name.to_owned(),
             value,
             flagged,
+            driven_off: offer
+                .driven_refusal()
+                .map(|refusal| refusal.message().to_owned()),
         })
     }
 
     /// The offer open answered with `choice` (SD7): what it sends asked, made against the
     /// revision its add or edit made (Driven's `set_field`, Cancel's `undo`; Leave's
-    /// nothing), and the offer let go, so the next dimension may be placed. Whether one was
-    /// open to answer.
+    /// nothing), and the offer let go, so the next dimension may be placed. Whether it was
+    /// answered: not with none open, nor with Driven where it's off (the dimension holds an
+    /// expression, [`Offer::driven_refusal`]), which leaves the offer open and sends nothing.
     pub fn answer_offer(&mut self, choice: OfferChoice) -> bool {
+        if choice == OfferChoice::Driven
+            && self
+                .offer()
+                .is_some_and(|offer| offer.driven_refusal().is_some())
+        {
+            return false;
+        }
         let (request, constraint) = if let Some((offer, _)) = self.edit_offer.take() {
             (offer.request(choice), offer.constraint)
         } else if let Some(offer) = self.tools.open_offer() {
@@ -1165,11 +1187,15 @@ impl SketchMode {
     /// defined or unsolvable state"), and only for a driving dimension. Which one, as
     /// SolidWorks has it (docs/ux/solidworks.md, §2; its prompt is about the dimension just
     /// placed, its right-click Driven about the one selected):
-    /// - the newest dimension whose prompt was answered "Leave it driving" that still drives
-    ///   and still over-defines (or the sketch has no solution, which flags nothing);
+    /// - the newest dimension whose prompt was answered "Leave it driving" that still drives,
+    ///   still over-defines (or the sketch has no solution, which flags nothing), and holds
+    ///   no expression;
     /// - else the one driving dimension that over-defines, if there's one;
     /// - else the one of those selected, if one is;
     /// - else none: off, saying to select one.
+    ///
+    /// The one chosen off where it holds an expression, saying why: `set_field` would refuse
+    /// it, in the words given ([`driven_refusal`](silico_core::sketch_tools::driven_refusal), Fable's SD7 ruling).
     ///
     /// None where there's no driving dimension to offer (a conflict of relations alone).
     ///
@@ -1195,7 +1221,9 @@ impl SketchMode {
                 .any(|c| &c.id == id && c.form.driving() == Some(true))
         };
         let left = self.left_driving.iter().rev().find(|left| {
-            driving(left) && (over.contains(left) || state == SketchState::NoSolution)
+            driving(left)
+                && !read.expressions.contains_key(*left)
+                && (over.contains(left) || state == SketchState::NoSolution)
         });
         if left.is_none() && over.is_empty() {
             return None;
@@ -1209,8 +1237,20 @@ impl SketchMode {
         let target = match (left, over.as_slice(), selected.as_slice()) {
             (Some(left), _, _) => Ok(left.clone()),
             (None, [one], _) | (None, _, [one]) => Ok((*one).clone()),
-            (None, _, _) => Err(SELECT_ONE_TO_MAKE_DRIVEN),
+            (None, _, _) => Err(SELECT_ONE_TO_MAKE_DRIVEN.to_owned()),
         };
+        // SEAM: the refusal says "reference" under a button that says "driven"; M7.8's
+        // prototype shows it to Trevin.
+        let target = target.and_then(|id| match read.expressions.get(&id) {
+            Some(expression) => Err(silico_core::sketch_tools::driven_refusal(
+                read.sketch.as_str(),
+                &format!("constraints.{id}"),
+                expression,
+            )
+            .message()
+            .to_owned()),
+            None => Ok(id),
+        });
         let value = target.as_ref().ok().and_then(|id| {
             constraints
                 .iter()
@@ -1309,7 +1349,7 @@ impl SketchMode {
                     else {
                         return;
                     };
-                    match dimension::edit_value(form, &edit.text) {
+                    match dimension::edit_value(read, &sketch, &edit.constraint, form, &edit.text) {
                         Ok(value) => {
                             edit.sent = true;
                             self.edited = Some(Edited::of(read, model, edit.constraint.clone()));

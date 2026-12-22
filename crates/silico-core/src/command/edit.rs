@@ -19,7 +19,7 @@
 //! session decides, with the revision and the transaction, what an edit's candidate
 //! becomes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::elements::{worded, worded_of};
@@ -161,6 +161,9 @@ pub(super) fn set_field(
     json::unplace(&mut edited);
     json::unplace(&mut value);
     put(feature, &mut edited, &target.steps, value);
+    if let Some(error) = driven_to_reference(feature, &edited, &target.steps, field) {
+        return Err(Problems::from(error));
+    }
     let set = document::read_feature(index, edited)?;
     if let (Operation::Sketch(sketch), Some(sketched)) = (&set.operation, target.sketched) {
         repeated_ids(sketch, sketched, field, id)?;
@@ -631,6 +634,31 @@ fn listed(path: &str, node: &Node, fields: &mut Vec<String>) {
             listed(&format!("{path}.{}", member.key), &member.value, fields);
         }
     }
+}
+
+/// The refusal of a sketch's driving dimension holding an expression made a reference by
+/// setting `field`, its `driving`, to false in `tree`, as
+/// [`driven_refusal`](crate::sketch_tools::driven_refusal) words it. Only a sketch's
+/// constraints have a `driving` (and a string `value` beside it), so the member `field`
+/// ends in is one of them wherever it has both.
+fn driven_to_reference(
+    feature: &Feature,
+    tree: &Node,
+    steps: &[Step],
+    field: &str,
+) -> Option<Error> {
+    let member = field.strip_suffix(".driving")?;
+    let (_, parent) = steps.split_last()?;
+    let Plain::Object(fields) = found(tree, parent) else {
+        return None;
+    };
+    let get = |key: &str| fields.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+    let (Some(Plain::Bool(false)), Some(Plain::String(text))) = (get("driving"), get("value"))
+    else {
+        return None;
+    };
+    text.starts_with('=')
+        .then(|| crate::sketch_tools::driven_refusal(feature.id.as_str(), member, text))
 }
 
 /// What `steps` reach in `tree`, as it is; `null` for a member the feature hasn't.
@@ -1314,9 +1342,33 @@ pub(super) fn sketch_add(
     members: NewMembers,
 ) -> Result<(SketchChanges, Option<Candidate>), Problems> {
     let (index, feature, sketch) = sketch_of(document, id)?;
-    let members = read_members(index, feature, members)?;
+    let (mut members, expressions) = read_members(index, feature, members)?;
+    held_for_the_gate(&mut members, &expressions);
     let edited = sketch_edit::add(sketch, &members).map_err(|refused| of_sketch(id, refused))?;
-    sketch_edited(document, index, sketch, edited)
+    let (changes, candidate) = sketch_edited(document, index, sketch, edited, expressions)?;
+    Ok((changes, candidate))
+}
+
+/// Each new dimension an expression drives, among `members`, given a value every dimension
+/// takes, 1 mm or 1°, for the 0 the reader leaves it: the add's own check of the batch knows
+/// no expressions, so it mustn't judge the value; the gate, after it, works the value out
+/// from the expression and judges that, its cause the expression's (docs/design/
+/// m7.0-parameters.md, sections 3.2 and 4.3), and the add's result is never written with
+/// this value.
+fn held_for_the_gate(members: &mut sketch_edit::Members, expressions: &BTreeMap<String, String>) {
+    use crate::document::{Angle, DimensionValue, Length};
+    const MM: Length = Length::from_nm(1_000_000);
+    const DEGREE: Angle = Angle::from_ndeg(1_000_000_000);
+    for constraint in &mut members.constraints {
+        if !expressions.contains_key(&format!("constraints.{}.value", constraint.id)) {
+            continue;
+        }
+        match constraint.form.value_mut() {
+            Some(DimensionValue::Length(value)) => *value = MM,
+            Some(DimensionValue::Angle(value)) => *value = DEGREE,
+            None => {}
+        }
+    }
 }
 
 /// `members` removed from the sketch `id` of `document` (docs/design/m5.0-app.md, section
@@ -1336,7 +1388,7 @@ pub(super) fn sketch_remove(
 ) -> Result<(SketchChanges, Option<Candidate>), Problems> {
     let (index, _, sketch) = sketch_of(document, id)?;
     let edited = sketch_edit::remove(sketch, members).map_err(|refused| of_sketch(id, refused))?;
-    sketch_edited(document, index, sketch, edited)
+    sketch_edited(document, index, sketch, edited, BTreeMap::new())
 }
 
 /// The sketch `id` of `document` replaced by `after`, its points where a drag's release
@@ -1355,8 +1407,20 @@ pub(super) fn sketch_replaced(
     let mut edited = document.clone();
     if let Some(feature) = edited.features.get_mut(index) {
         feature.operation = Operation::Sketch(after);
+        kept_dimensions(feature);
     }
     Ok(Some(candidate(&edited, "sketch")?))
+}
+
+/// `feature`, a sketch just edited, keeping the expression of each of its driving
+/// dimensions still there: one removed, or made a reference, takes its expression with it,
+/// so none is kept for a value the sketch no longer has (docs/design/m7.0-parameters.md,
+/// section 3.2).
+fn kept_dimensions(feature: &mut Feature) {
+    let fields = document::field::Fields::of(&feature.operation);
+    feature
+        .expressions
+        .retain(|path, _| fields.kind(path).is_some());
 }
 
 /// What a split or a trim did (docs/design/m5.0-app.md, section 7, `sketch_split` and
@@ -1386,7 +1450,8 @@ pub(super) fn sketch_split(
     let (index, _, sketch) = sketch_of(document, id)?;
     let split = sketch_edit::split_with(sketch, curve, at, ids).map_err(|e| one(id, e))?;
     let references = referencing(document, id, sketch, curve);
-    let (changes, candidate) = sketch_edited(document, index, sketch, split.edited)?;
+    let (changes, candidate) =
+        sketch_edited(document, index, sketch, split.edited, BTreeMap::new())?;
     Ok((
         Cut {
             changes,
@@ -1408,10 +1473,22 @@ pub(super) fn sketch_trim(
     pick: [f64; 2],
     ids: sketch_edit::NewIds<'_>,
 ) -> Result<(Cut, Option<Candidate>), Problems> {
-    let (index, _, sketch) = sketch_of(document, id)?;
+    let (index, feature, sketch) = sketch_of(document, id)?;
     let trim = sketch_edit::trim_with(sketch, curve, pick, ids).map_err(|e| one(id, e))?;
     let references = referencing(document, id, sketch, curve);
-    let (changes, candidate) = sketch_edited(document, index, sketch, trim.edited)?;
+    // A dimension copied to the second piece keeps its original's expression, as FreeCAD's
+    // trim keeps it (`3a6c095194`), so both pieces follow the parameter.
+    let copied = trim
+        .copied
+        .iter()
+        .filter_map(|(copy, original)| {
+            let text = feature
+                .expressions
+                .get(&format!("constraints.{original}.value"))?;
+            Some((format!("constraints.{copy}.value"), text.clone()))
+        })
+        .collect();
+    let (changes, candidate) = sketch_edited(document, index, sketch, trim.edited, copied)?;
     Ok((
         Cut {
             changes,
@@ -1435,7 +1512,7 @@ pub(super) fn sketch_unjoin(
 ) -> Result<(SketchChanges, Option<Candidate>), Problems> {
     let (index, _, sketch) = sketch_of(document, id)?;
     let edited = sketch_edit::unjoin_with(sketch, point, curve, ids).map_err(|e| one(id, e))?;
-    sketch_edited(document, index, sketch, edited)
+    sketch_edited(document, index, sketch, edited, BTreeMap::new())
 }
 
 /// `points` of the sketch `id` of `document` made one, the first kept
@@ -1450,7 +1527,7 @@ pub(super) fn sketch_merge(
 ) -> Result<(SketchChanges, Option<Candidate>), Problems> {
     let (index, _, sketch) = sketch_of(document, id)?;
     let edited = sketch_edit::merge(sketch, points).map_err(|e| one(id, e))?;
-    sketch_edited(document, index, sketch, edited)
+    sketch_edited(document, index, sketch, edited, BTreeMap::new())
 }
 
 /// `curve`'s `end` of the sketch `id` of `document` extended `by` (docs/design/m5.0-app.md,
@@ -1488,7 +1565,7 @@ pub(super) fn sketch_extend(
     // Begun from the solve written back, the edit writes every value the solve moved too:
     // each change is listed against the sketch the document held, not the solved copy.
     edited.modified = extend::changed(sketch, &edited.sketch);
-    sketch_edited(document.document(), index, sketch, edited)
+    sketch_edited(document.document(), index, sketch, edited, BTreeMap::new())
 }
 
 /// What a join did (docs/design/m5.0-app.md, section 7, `sketch_join`): what it changed
@@ -1513,7 +1590,8 @@ pub(super) fn sketch_join(
     let (index, _, sketch) = sketch_of(document, id)?;
     let joined = sketch_edit::join(sketch, point).map_err(|e| one(id, e))?;
     let references = referencing_any(document, id, sketch, &joined.pieces);
-    let (changes, candidate) = sketch_edited(document, index, sketch, joined.edited)?;
+    let (changes, candidate) =
+        sketch_edited(document, index, sketch, joined.edited, BTreeMap::new())?;
     Ok((
         Join {
             changes,
@@ -1626,7 +1704,7 @@ fn read_members(
     index: usize,
     feature: &Feature,
     members: NewMembers,
-) -> Result<sketch_edit::Members, Problems> {
+) -> Result<(sketch_edit::Members, BTreeMap<String, String>), Problems> {
     let (_, mut tree) = feature_tree(feature)?;
     let NewMembers {
         points,
@@ -1651,13 +1729,16 @@ fn read_members(
     }
     let read = document::read_feature(index, tree)?;
     match read.operation {
-        Operation::Sketch(sketch) => Ok(sketch_edit::Members {
-            points: sketch.points,
-            lines: sketch.lines,
-            circles: sketch.circles,
-            arcs: sketch.arcs,
-            constraints: sketch.constraints,
-        }),
+        Operation::Sketch(sketch) => Ok((
+            sketch_edit::Members {
+                points: sketch.points,
+                lines: sketch.lines,
+                circles: sketch.circles,
+                arcs: sketch.arcs,
+                constraints: sketch.constraints,
+            },
+            read.expressions,
+        )),
         _ => Err(Problems::from(Error::bug(
             "a sketch's lists, read as its own, didn't read as a sketch",
         ))),
@@ -1686,6 +1767,7 @@ fn sketch_edited(
     index: usize,
     sketch: &Sketch,
     edited: sketch_edit::Edited,
+    expressions: BTreeMap<String, String>,
 ) -> Result<(SketchChanges, Option<Candidate>), Problems> {
     let sketch_edit::Edited {
         sketch: after,
@@ -1704,6 +1786,9 @@ fn sketch_edited(
     let mut edited = document.clone();
     if let Some(feature) = edited.features.get_mut(index) {
         feature.operation = Operation::Sketch(after);
+        // The members added bring their expressions; a dimension gone takes its own.
+        feature.expressions.extend(expressions);
+        kept_dimensions(feature);
     }
     Ok((changes, Some(candidate(&edited, "sketch")?)))
 }
@@ -2074,5 +2159,24 @@ mod tests {
             )
         );
         assert_eq!(ids.next_member(&taken).unwrap().as_str(), "zzzzzzzz");
+    }
+
+    #[test]
+    fn a_sketch_edited_keeps_only_its_driving_dimensions_expressions() {
+        // A driving length keeps its expression; a reference dimension's, a relation's, and
+        // a constraint's gone are dropped (docs/design/m7.0-parameters.md, section 3.2).
+        let text = r#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "features": [{"id": "k7f2qx3m", "type": "sketch", "v": 1, "name": "S", "plane": "xy", "points": [{"id": "pa000000", "x": 0, "y": 0, "construction": false}, {"id": "pb000000", "x": 10, "y": 0, "construction": false}], "lines": [{"id": "na000000", "from": "pa000000", "to": "pb000000", "construction": false}], "circles": [], "arcs": [], "constraints": [{"id": "kb000001", "type": "length", "line": "na000000", "value": 10, "driving": true}, {"id": "kb000002", "type": "distance_x", "a": "pa000000", "b": "pb000000", "value": 10, "driving": false}, {"id": "kb000003", "type": "parallel", "a": "na000000", "b": "x_axis"}]}]}"#;
+        let mut document = document::read(text.as_bytes()).unwrap();
+        let feature = &mut document.features[0];
+        for id in ["kb000001", "kb000002", "kb000003", "kb000009"] {
+            feature
+                .expressions
+                .insert(format!("constraints.{id}.value"), "=w".to_owned());
+        }
+        kept_dimensions(feature);
+        assert_eq!(
+            feature.expressions.keys().collect::<Vec<_>>(),
+            ["constraints.kb000001.value"]
+        );
     }
 }

@@ -23,7 +23,8 @@ use silico_core::command::sketch::SketchRead;
 use silico_core::command::{Revision, SessionId};
 use silico_core::document::{ElementId, FeatureId, Form};
 use silico_core::sketch_tools::{
-    Offer, OfferChoice, OfferRequest, Placement, PlacementKind, offer, read_typed,
+    Message, Offer, OfferChoice, OfferRequest, Placement, PlacementKind, Typed, TypedField, offer,
+    read_typed,
 };
 
 use super::style::*;
@@ -106,13 +107,36 @@ impl Edited {
     }
 }
 
-/// What a placed dimension's Modify box sends of `text`, typed for the dimension of form
-/// `form`: the `set_field` value of its `value`, as the core's `read_typed` reads it (as
-/// Smart Dimension's own box reads its text), or what it says of the text, refused.
-pub fn edit_value(form: &Form, text: &str) -> Result<silico_core::document::json::Node, String> {
-    read_typed(form, text)
-        .map(|typed| typed.node())
-        .map_err(|message| message.text())
+/// What a placed dimension's Modify box sends of `text`, typed for the dimension
+/// `constraint` of form `form` in the sketch `sketch`, as `read` gives it: the `set_field`
+/// value of its `value`, as the core's `read_typed` reads it (as Smart Dimension's own box
+/// reads its text), a number or an expression; or what it says of the text, refused, or of
+/// a number typed where an expression drives the dimension, which the box doesn't send
+/// (docs/design/m7.0-parameters.md, section 7; its words are M7.8's to settle).
+pub fn edit_value(
+    read: &SketchRead,
+    sketch: &FeatureId,
+    constraint: &ElementId,
+    form: &Form,
+    text: &str,
+) -> Result<silico_core::document::json::Node, String> {
+    let path = format!("constraints.{constraint}.value");
+    let expression = read.expressions.get(constraint).map(String::as_str);
+    // SEAM: the document's parameters reach the app with M7.5's `parameters` read; until
+    // then the box is given none, so a name typed is offered as a new one.
+    let Some(field) = TypedField::dimension(sketch, &path, form, expression, &[]) else {
+        return Err(Message::NotANumber.text());
+    };
+    match read_typed(&field, text).map_err(|message| message.text())? {
+        Typed::NewParameter(name) => Err(Message::NewParameter(name).text()),
+        Typed::Held { expression, .. } => Err(format!(
+            "this dimension is driven by \"{expression}\": type an expression to replace it"
+        )),
+        Typed::SetParameter { name, .. } => Err(format!(
+            "this dimension is {name}: change {name} to change it"
+        )),
+        typed => typed.node().ok_or_else(|| Message::NotANumber.text()),
+    }
 }
 
 /// A dimension's value as the document writes it, and its unit: the Modify box's text when
@@ -388,6 +412,9 @@ pub struct OfferView {
     pub sketch: String,
     pub value: Option<String>,
     pub flagged: Vec<String>,
+    /// Why Make it driven is off, where it is: `set_field`'s refusal of a dimension holding
+    /// an expression made a reference, its message byte for byte (Fable's SD7 ruling).
+    pub driven_off: Option<String>,
 }
 
 /// The over-define prompt's modal, by its name: what it's drawn on.
@@ -398,7 +425,12 @@ pub fn offer_id() -> egui::Id {
 /// The over-define prompt (SD7; the prototype's modal "This dimension over-defines …"): a
 /// word on what the dimension repeats, the constraints flagged, and SolidWorks' three
 /// choices, each with its key (1, 2, and Esc, which the tab's Esc takes). The choice made,
-/// if one was.
+/// if one was. Make it driven is drawn off where the dimension holds an expression
+/// (`view.driven_off`), its reason in place of its words: a click or 1 chooses nothing, and
+/// the prompt stays open (Fable's SD7 ruling).
+///
+/// SEAM: the reason says "reference" under a choice that says "driven"; M7.8's prototype
+/// shows it to Trevin.
 pub fn offer_prompt(ctx: &egui::Context, view: &OfferView) -> Option<OfferChoice> {
     let mut chose = None;
     egui::Modal::new(offer_id())
@@ -449,28 +481,36 @@ pub fn offer_prompt(ctx: &egui::Context, view: &OfferView) -> Option<OfferChoice
             }
             ui.add_space(12.0);
             ui.spacing_mut().item_spacing.y = SKETCH_PROMPT_CHOICE_GAP;
-            for (choice, title, words, key) in [
+            let driven_on = view.driven_off.is_none();
+            let driven_words = view.driven_off.as_deref().unwrap_or(
+                "Shows the measured value in parentheses, and constrains nothing.",
+            );
+            for (choice, title, words, key, on) in [
                 (
                     OfferChoice::Driven,
                     "Make it driven",
-                    "Shows the measured value in parentheses, and constrains nothing.",
+                    driven_words,
                     "1",
+                    driven_on,
                 ),
                 (
                     OfferChoice::Leave,
                     "Leave it driving",
                     "The sketch is over defined, drawn red, and what's built on it won't build until a dimension goes.",
                     "2",
+                    true,
                 ),
-                (OfferChoice::Cancel, "Cancel", "Removes the dimension.", "Esc"),
+                (OfferChoice::Cancel, "Cancel", "Removes the dimension.", "Esc", true),
             ] {
-                if choice_row(ui, title, words, key) {
+                if choice_row(ui, title, words, key, on) {
                     chose = Some(choice);
                 }
             }
             let key = |key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
             if key(egui::Key::Num1) {
-                chose = Some(OfferChoice::Driven);
+                if driven_on {
+                    chose = Some(OfferChoice::Driven);
+                }
             } else if key(egui::Key::Num2) {
                 chose = Some(OfferChoice::Leave);
             }
@@ -480,9 +520,15 @@ pub fn offer_prompt(ctx: &egui::Context, view: &OfferView) -> Option<OfferChoice
 
 /// One of the prompt's choices (the prototype's `.choice`): the prompt's whole width, its
 /// title and its words in a column that wraps them, and its key's badge ([`key_badge`]) at
-/// the top right, [`SKETCH_PROMPT_CHOICE_PADDING`]'s gap from them; the whole row a button.
-/// Whether it was clicked.
-fn choice_row(ui: &mut Ui, title: &str, words: &str, key: &str) -> bool {
+/// the top right, [`SKETCH_PROMPT_CHOICE_PADDING`]'s gap from them; the whole row a button,
+/// off unless `on`, its title and words then drawn in the disabled text colour. Whether it
+/// was clicked, never where it's off.
+fn choice_row(ui: &mut Ui, title: &str, words: &str, key: &str, on: bool) -> bool {
+    let (title_colour, words_colour) = if on {
+        (TEXT_STRONG, TEXT_SUBDUED)
+    } else {
+        (TEXT_DISABLED, TEXT_DISABLED)
+    };
     let padding = SKETCH_PROMPT_CHOICE_PADDING;
     let frame = egui::Frame::new()
         .stroke(Stroke::new(1.0, SKETCH_PROMPT_CHOICE_STROKE))
@@ -499,12 +545,12 @@ fn choice_row(ui: &mut Ui, title: &str, words: &str, key: &str) -> bool {
             ui.vertical(|ui| {
                 ui.set_width(column);
                 ui.spacing_mut().item_spacing.y = 2.0;
-                ui.add(egui::Label::new(RichText::new(title).color(TEXT_STRONG)).wrap());
+                ui.add(egui::Label::new(RichText::new(title).color(title_colour)).wrap());
                 ui.add(
                     egui::Label::new(
                         RichText::new(words)
                             .size(CANVAS_LABEL_SIZE)
-                            .color(TEXT_SUBDUED),
+                            .color(words_colour),
                     )
                     .wrap(),
                 );
@@ -512,13 +558,14 @@ fn choice_row(ui: &mut Ui, title: &str, words: &str, key: &str) -> bool {
             key_badge(ui, key, badge);
         });
     });
-    let response = ui.interact(
-        shown.response.rect,
-        ui.id().with(title),
-        egui::Sense::click(),
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
-    response.clicked()
+    let sense = if on {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let response = ui.interact(shown.response.rect, ui.id().with(title), sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, on, title));
+    on && response.clicked()
 }
 
 /// A key's badge's size (the prototype's `.kbd`): [`SKETCH_KEY_HEIGHT`] high, and as wide

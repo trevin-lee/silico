@@ -146,6 +146,7 @@ pub(crate) fn read(
         regions: Vec::new(),
         profile_problems: Vec::new(),
         profile_problems_total: 0,
+        expressions: Default::default(),
     }
 }
 
@@ -5431,16 +5432,36 @@ fn a_double_click_on_a_dimension_opens_its_box_with_its_value_whose_text_is_aske
     assert_eq!(edit.constraint, id("ka000001"));
     let view = mode.modify_view().unwrap();
     assert!(!view.placing && !view.waiting);
-    // Not a number, as the core's `read_typed` reads text (SD9): units, a word, JSON's true,
-    // null, a string. Each said, nothing asked.
-    let not_a_number = silico_core::sketch_tools::Message::NotANumber.text();
-    for text in ["25mm", "abc", "true", "null", "\"25\"", ""] {
+    // No value, as the core's `read_typed` reads text (docs/design/m7.0-parameters.md,
+    // section 7): a word no parameter has, offered (null is no reserved word); a string
+    // that's no expression, in section 4.1's words (true is reserved, a JSON string, and
+    // nothing); an angle at a length, in section 4.3's, quoted as typed. Each said, nothing
+    // asked.
+    let not_a_string =
+        "constraints.ka000001.value is a string, not a length in millimetres or an expression";
+    for (text, want) in [
+        (
+            "abc",
+            "no parameter is named abc: make it, then use it here",
+        ),
+        (
+            "null",
+            "no parameter is named null: make it, then use it here",
+        ),
+        ("true", not_a_string),
+        ("\"25\"", not_a_string),
+        ("", not_a_string),
+        (
+            "9deg",
+            "\"9deg\" is an angle, and constraints.ka000001.value is a length",
+        ),
+    ] {
         mode.modify(ModifyAction::Typed(text.to_owned()));
         mode.modify(ModifyAction::Accept);
         assert!(mode.take_asks().is_empty(), "{text}");
         assert_eq!(
             mode.edit_box.as_ref().unwrap().said.as_deref(),
-            Some(not_a_number.as_str()),
+            Some(want),
             "{text}"
         );
     }
@@ -5450,7 +5471,7 @@ fn a_double_click_on_a_dimension_opens_its_box_with_its_value_whose_text_is_aske
     assert!(mode.take_asks().is_empty());
     let said = mode.edit_box.as_ref().unwrap().said.clone().unwrap();
     assert!(said.starts_with("1.2345678 "), "{said}");
-    assert_ne!(said, not_a_number);
+    assert_ne!(said, not_a_string);
     // " 1e1 ": asked whole, as the core reads it: 10, as the document writes it.
     mode.modify(ModifyAction::Typed(" 1e1 ".to_owned()));
     assert!(mode.edit_box.as_ref().unwrap().said.is_none());
@@ -5480,6 +5501,73 @@ fn a_double_click_on_a_dimension_opens_its_box_with_its_value_whose_text_is_aske
     mode.modify(ModifyAction::Skip);
     assert!(mode.edit_box.is_none());
     assert!(mode.take_asks().is_empty());
+}
+
+#[test]
+fn an_open_box_closes_when_a_read_shows_its_dimension_a_reference_its_text_dropped() {
+    // Fable's ruling (docs/design/m7.0-parameters.md, section 7): a reference dimension has
+    // no box, so a box open on a driving dimension closes when a read shows it a reference,
+    // as it closes when a read no longer holds it: its text dropped, nothing asked. A read
+    // where it still drives (at 45) leaves the box open with its text.
+    use dimension::ModifyAction;
+    let at = |value: &str, driving: bool| {
+        under(rectangle(vec![length(
+            "ka000001", "na000001", value, driving,
+        )]))
+    };
+    for typed in ["=w", "25"] {
+        let mut mode = mode_at(at("40", true));
+        let mut dragged: Option<drag::Drag> = None;
+        frame_of(&mut mode, &mut dragged, &[]);
+        let label = mode
+            .last_drawn()
+            .iter()
+            .find_map(|d| match d {
+                Drawn::Label {
+                    of: Some(of), at, ..
+                } if of.as_str() == "ka000001" => Some(*at),
+                _ => None,
+            })
+            .unwrap();
+        let mut clicks = press(label, false).to_vec();
+        clicks.extend(press(label, false));
+        clicks.push(event(PointerAction::DoubleClick, label, false));
+        frame_of(&mut mode, &mut dragged, &clicks);
+        assert_eq!(mode.edit_box.as_ref().unwrap().constraint, id("ka000001"));
+        mode.modify(ModifyAction::Typed(typed.to_owned()));
+        // Still driving, at 45: open, its text kept.
+        mode.took(Read {
+            model: silico_core::command::Revision::from_number(5),
+            result: Ok(at("45", true)),
+        });
+        assert_eq!(
+            mode.edit_box.as_ref().map(|edit| edit.text.as_str()),
+            Some(typed),
+            "{typed}"
+        );
+        // A reference: closed, nothing asked, Accept answering nothing.
+        mode.took(Read {
+            model: silico_core::command::Revision::from_number(6),
+            result: Ok(at("40", false)),
+        });
+        assert!(mode.edit_box.is_none(), "{typed}");
+        assert_eq!(mode.modify_view(), None, "{typed}");
+        mode.modify(ModifyAction::Accept);
+        assert!(mode.take_asks().is_empty(), "{typed}");
+    }
+}
+
+#[test]
+fn a_reference_dimensions_edit_value_sends_nothing() {
+    // Its value is the solve's: no box reads it, so nothing is sent (its words unpinned).
+    let read = under(rectangle(vec![length("ka000001", "na000001", "40", false)]));
+    let form = read.members.constraints[0].form.clone();
+    for text in ["25", "=w", "=10 mm"] {
+        assert!(
+            dimension::edit_value(&read, &read.sketch, &id("ka000001"), &form, text).is_err(),
+            "{text}"
+        );
+    }
 }
 
 #[test]
@@ -6992,6 +7080,94 @@ fn offer_prompt_shapes(view: &dimension::OfferView) -> Vec<egui::Shape> {
     shapes
 }
 
+/// The over-define prompt's choice when `key` is pressed, once it has settled.
+fn offer_prompt_choice(view: &dimension::OfferView, key: egui::Key) -> Option<OfferChoice> {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(crate::theme::fonts());
+    let mut chose = None;
+    for second in 0..5 {
+        let events = if second == 4 {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        } else {
+            Vec::new()
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+            time: Some(f64::from(second)),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            chose = dimension::offer_prompt(ui.ctx(), view);
+        });
+        output.textures_delta.clear();
+    }
+    chose
+}
+
+#[test]
+fn the_over_define_prompts_1_chooses_driven_only_where_driven_is_on() {
+    // Fable's SD7 ruling: with Driven off (the dimension holds an expression), 1 chooses
+    // nothing; 2 still chooses Leave. With it on, 1 chooses Driven.
+    let on = dimension::OfferView {
+        sketch: "Sketch1".to_owned(),
+        value: Some("30 mm".to_owned()),
+        flagged: vec!["ka000002".to_owned()],
+        driven_off: None,
+    };
+    let off = dimension::OfferView {
+        driven_off: Some(
+            "constraints.ka000002 is driven by \"=30 mm\": write its value as a number before making it a reference"
+                .to_owned(),
+        ),
+        ..on.clone()
+    };
+    assert_eq!(
+        offer_prompt_choice(&on, egui::Key::Num1),
+        Some(OfferChoice::Driven)
+    );
+    assert_eq!(offer_prompt_choice(&off, egui::Key::Num1), None);
+    for view in [&on, &off] {
+        assert_eq!(
+            offer_prompt_choice(view, egui::Key::Num2),
+            Some(OfferChoice::Leave)
+        );
+    }
+}
+
+#[test]
+fn driven_answered_where_it_is_off_answers_nothing_and_leaves_the_edits_offer_open() {
+    // Fable's SD7 ruling, at an edit's offer: the right side's length edited into a conflict,
+    // its read holding "=w" for it, offers it with Driven off. Driven answers nothing: the
+    // offer stays open, nothing is asked, nothing is left driving; the prompt says why.
+    let two = Revision::OPENED.next().unwrap().next().unwrap();
+    let mut over = two_lengths_over();
+    over.expressions.insert(id("ka000002"), "=w".to_owned());
+    let offered = edited_right().judged(&over, two).unwrap().unwrap();
+    let reason = "constraints.ka000002 is driven by \"=w\": write its value as a number before making it a reference";
+    assert_eq!(offered.driven_refusal().map(|e| e.message()), Some(reason));
+    let mut mode = mode_at(over);
+    mode.edit_offer = Some((offered.clone(), two));
+    assert_eq!(
+        mode.offer_view("Sketch1").unwrap().driven_off.as_deref(),
+        Some(reason)
+    );
+    assert!(!mode.answer_offer(OfferChoice::Driven));
+    assert_eq!(mode.offer(), Some(&offered));
+    assert!(mode.take_asks().is_empty());
+    assert!(mode.left_driving.is_empty());
+    // Cancel answers it, as for any dimension: its undo.
+    assert!(mode.answer_offer(OfferChoice::Cancel));
+    assert!(mode.offer().is_none());
+    assert_eq!(mode.take_asks().len(), 1);
+}
+
 #[test]
 fn the_over_define_prompts_key_badges_are_sized_and_placed_as_the_prototypes_kbd() {
     use egui::epaint::{RectShape, TextShape};
@@ -7006,6 +7182,7 @@ fn the_over_define_prompts_key_badges_are_sized_and_placed_as_the_prototypes_kbd
         sketch: "Sketch1".to_owned(),
         value: Some("20 mm".to_owned()),
         flagged: vec!["ka000002".to_owned()],
+        driven_off: None,
     };
     let shapes = offer_prompt_shapes(&view);
     // Each badge: its border's colour under the whole of it, then its fill, then its key.
@@ -9176,7 +9353,7 @@ fn twice_measured(state: SketchState, flagged: &[(&str, ConstraintState)]) -> Sk
     mode
 }
 
-fn target(mode: &SketchMode) -> Option<Result<String, &'static str>> {
+fn target(mode: &SketchMode) -> Option<Result<String, String>> {
     mode.make_driven()
         .map(|driven| driven.target.map(|id| id.as_str().to_owned()))
 }
@@ -9206,23 +9383,99 @@ fn make_it_driven_means_the_dimension_left_driving_else_the_one_over_defining_el
         ("kb000001", Conflicting),
     ];
     let mut mode = twice_measured(SketchState::OverDefined, &flagged);
-    assert_eq!(target(&mode), Some(Err(SELECT_ONE_TO_MAKE_DRIVEN)));
+    assert_eq!(
+        target(&mode),
+        Some(Err(SELECT_ONE_TO_MAKE_DRIVEN.to_owned()))
+    );
     // The relation selected, or the bottom's length (which over-defines nothing): still off.
     select_constraint(&mut mode, "kb000001");
     select_constraint(&mut mode, "ka000003");
-    assert_eq!(target(&mode), Some(Err(SELECT_ONE_TO_MAKE_DRIVEN)));
+    assert_eq!(
+        target(&mode),
+        Some(Err(SELECT_ONE_TO_MAKE_DRIVEN.to_owned()))
+    );
     // One of the two selected: it (SolidWorks' right-click Driven acts on the selection).
     select_constraint(&mut mode, "ka000001");
     assert_eq!(target(&mode), Some(Ok("ka000001".to_owned())));
     // Both selected: off again.
     select_constraint(&mut mode, "ka000002");
-    assert_eq!(target(&mode), Some(Err(SELECT_ONE_TO_MAKE_DRIVEN)));
+    assert_eq!(
+        target(&mode),
+        Some(Err(SELECT_ONE_TO_MAKE_DRIVEN.to_owned()))
+    );
     // Left driving at its prompt: it, whatever's selected (the prompt's "this dimension").
     mode.left_driving = vec![id("ka000002")];
     assert_eq!(target(&mode), Some(Ok("ka000002".to_owned())));
     // The newest left driving that still over-defines; one that doesn't (ka000003) passed.
     mode.left_driving = vec![id("ka000002"), id("ka000001"), id("ka000003")];
     assert_eq!(target(&mode), Some(Ok("ka000001".to_owned())));
+}
+
+/// `mode`'s read with `held`'s dimensions holding their expressions, by ID.
+fn holding(mode: &mut SketchMode, held: &[(&str, &str)]) {
+    let read = mode.read.as_mut().unwrap().result.as_mut().unwrap();
+    read.expressions = held
+        .iter()
+        .map(|(k, text)| (id(k), (*text).to_owned()))
+        .collect();
+}
+
+/// `set_field`'s refusal of `constraints.<k>.driving` set to false where `k` holds "=w",
+/// as section 4.3 words it: why the card's Make it driven is off for it.
+fn held_reason(k: &str) -> String {
+    format!(
+        "constraints.{k} is driven by \"=w\": write its value as a number before making it a reference"
+    )
+}
+
+#[test]
+fn make_it_driven_is_off_saying_why_where_the_one_it_means_holds_an_expression_and_asks_nothing() {
+    // Fable's SD7 ruling: ka000002, the one driving dimension that over-defines, holds "=w":
+    // the card's Make it driven means it, off, saying `set_field`'s refusal; asked for it,
+    // nothing is asked.
+    use ConstraintState::Redundant;
+    let mut mode = twice_measured(SketchState::OverDefined, &[("ka000002", Redundant)]);
+    holding(&mut mode, &[("ka000002", "=w")]);
+    assert_eq!(
+        mode.make_driven(),
+        Some(MakeDriven {
+            target: Err(held_reason("ka000002")),
+            value: None,
+        })
+    );
+    assert!(!mode.ask_driven(&id("ka000002")));
+    assert!(mode.take_asks().is_empty());
+    // Another's expression alone: on, as before.
+    holding(&mut mode, &[("ka000001", "=w")]);
+    assert_eq!(target(&mode), Some(Ok("ka000002".to_owned())));
+}
+
+#[test]
+fn make_it_driven_passes_over_a_dimension_left_driving_that_holds_an_expression() {
+    // ka000002 left driving at its prompt holds "=w"; ka000001, a number, over-defines too.
+    // The lookup passes over ka000002, so the card means the one selected: none, off saying
+    // to select one; ka000001, it; ka000002, off, saying why.
+    use ConstraintState::Conflicting;
+    let flagged = [("ka000001", Conflicting), ("ka000002", Conflicting)];
+    let fresh = || {
+        let mut mode = twice_measured(SketchState::OverDefined, &flagged);
+        holding(&mut mode, &[("ka000002", "=w")]);
+        mode.left_driving = vec![id("ka000002")];
+        mode
+    };
+    let mode = fresh();
+    assert_eq!(
+        target(&mode),
+        Some(Err(SELECT_ONE_TO_MAKE_DRIVEN.to_owned()))
+    );
+    let mut mode = fresh();
+    select_constraint(&mut mode, "ka000001");
+    assert_eq!(target(&mode), Some(Ok("ka000001".to_owned())));
+    let mut mode = fresh();
+    select_constraint(&mut mode, "ka000002");
+    assert_eq!(target(&mode), Some(Err(held_reason("ka000002"))));
+    assert!(!mode.ask_driven(&id("ka000002")));
+    assert!(mode.take_asks().is_empty());
 }
 
 #[test]
@@ -9342,7 +9595,10 @@ fn leave_it_driving_at_an_edits_prompt_makes_the_card_mean_the_edited_dimension(
     assert_eq!(offered.constraint, id("ka000002"));
     let mut mode = mode_at(both);
     mode.edit_offer = Some((offered, two));
-    assert_eq!(target(&mode), Some(Err(SELECT_ONE_TO_MAKE_DRIVEN)));
+    assert_eq!(
+        target(&mode),
+        Some(Err(SELECT_ONE_TO_MAKE_DRIVEN.to_owned()))
+    );
     assert!(mode.answer_offer(OfferChoice::Leave));
     assert!(mode.take_asks().is_empty());
     assert_eq!(target(&mode), Some(Ok("ka000002".to_owned())));
@@ -9542,6 +9798,7 @@ fn the_over_define_prompt_lists_the_constraints_flagged_and_says_nothing_of_none
         sketch: "Sketch1".to_owned(),
         value: Some("20 mm".to_owned()),
         flagged: vec!["ka000001".to_owned(), "ka000002".to_owned()],
+        driven_off: None,
     };
     let texts = |view: &dimension::OfferView| -> Vec<String> {
         offer_prompt_shapes(view)

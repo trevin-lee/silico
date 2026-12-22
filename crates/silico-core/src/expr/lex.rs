@@ -143,7 +143,7 @@ fn allowed(c: char) -> bool {
 /// Where the number starting at `start` ends: `digits [ "." [ digits ] ] [ exponent ]` or
 /// `"." digits [ exponent ]`, the exponent taken only when digits follow its `e` (and its
 /// sign), so `2e` is the number 2 and the word `e`.
-fn number_end(bytes: &[u8], start: usize) -> usize {
+pub(crate) fn number_end(bytes: &[u8], start: usize) -> usize {
     let digits = |from: usize| {
         bytes
             .iter()

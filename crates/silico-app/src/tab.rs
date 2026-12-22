@@ -8638,7 +8638,7 @@ impl Tab {
         Some(crate::sketch::MakeDriven {
             target: driven.target.and_then(|id| {
                 if self.closing() {
-                    Err(crate::feature_menu::DOCUMENT_CLOSING)
+                    Err(crate::feature_menu::DOCUMENT_CLOSING.to_owned())
                 } else {
                     Ok(id)
                 }
@@ -8828,7 +8828,11 @@ impl Tab {
         }
         for request in requests {
             let next = match request {
-                Request::Add { token, members } => match NewMembers::of(&members) {
+                Request::Add {
+                    token,
+                    members,
+                    expressions,
+                } => match NewMembers::with_expressions(&members, &expressions) {
                     Ok(members) if !closing => Queued::SketchAdd {
                         serial,
                         sketch: sketch.clone(),
@@ -13575,7 +13579,7 @@ mod tests {
         tab.edits.queue.push_back(Queued::Save { then_close: true });
         assert_eq!(
             tab.sketch_make_driven_offer().map(|driven| driven.target),
-            Some(Err(crate::feature_menu::DOCUMENT_CLOSING))
+            Some(Err(crate::feature_menu::DOCUMENT_CLOSING.to_owned()))
         );
         let sent = tab.sent.clone();
         tab.sketch_make_driven(&sessions, &constraint);

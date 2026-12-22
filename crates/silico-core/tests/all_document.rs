@@ -116,6 +116,8 @@ mod adversarial_session_timeline;
 mod adversarial_session_undo;
 #[path = "adversarial_sketch_edit_commands.rs"]
 mod adversarial_sketch_edit_commands;
+#[path = "adversarial_sketch_expressions.rs"]
+mod adversarial_sketch_expressions;
 #[path = "adversarial_sketch_geometry_edits.rs"]
 mod adversarial_sketch_geometry_edits;
 #[path = "adversarial_sketch_read.rs"]
@@ -252,6 +254,8 @@ mod session_untitled;
 mod session_workspace;
 #[path = "shared_result_checks.rs"]
 mod shared_result_checks;
+#[path = "sketch_expressions.rs"]
+mod sketch_expressions;
 #[path = "wire_commands.rs"]
 mod wire_commands;
 #[path = "wire_meshes.rs"]

@@ -308,6 +308,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - A result that copies the first hundred of a helper's refusals (`Refused::errors()`) without its count (`total()`): 202 profile refusals read as 100, with nothing saying there are more, though `check` words the count
 - Tagged objects read by returning at a bad tag (`type: "lenght"`): the tag's own fields go unread and are refused too as fields the request hasn't ("leave it out"), sending the caller to delete the value it got right; misspell each tag beside its fields
 - Refusals that print the values they compared rounded coarser than the tolerance that refused them, or scaled first (a placement 1e-7 to 5e-7 off, printed to the nanometre: "0 mm, not 0 mm"; `(x * 1e6).round() / 1e6` of a finite 1e303: "not inf mm"): send values in the band between the tolerance and the print's step, and the largest finite the check takes
+- An offer to make what the next command would refuse (a new parameter named as a case twin of one, or past the name's length limit): type each name the make-it-now path takes, and check the command it offers takes it
 
 ## Kernel worker and IPC
 

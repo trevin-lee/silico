@@ -12,6 +12,8 @@
 //! the rebuild found, and asks no worker anything: neither the sketch worker nor the kernel
 //! (M5.0's A8: "`sketch` and `timeline` need none").
 
+use std::collections::BTreeMap;
+
 use super::elements::{built, worded};
 use super::of_kind::{Kind, feature_of};
 use super::{ModelChoice, Problems, ReadCommand, Running, SessionId, Sessions};
@@ -83,6 +85,10 @@ pub struct SketchRead {
     /// How many refusals there are, listed or not (M3.5's count, as `check` gives it for a
     /// feature that sweeps the sketch).
     pub profile_problems_total: u64,
+    /// Each dimension driven by an expression, by its ID, and the expression the document
+    /// holds for its `value` (docs/design/m7.0-parameters.md, section 6.4): its value in
+    /// [`members`](Self::members) is the expression's, rounded, as the solve took it.
+    pub expressions: BTreeMap<ElementId, String>,
 }
 
 /// One region of a sketch's profile, by its curves' IDs.
@@ -130,6 +136,7 @@ fn read_sketch(model: &Model, id: &FeatureId) -> Result<SketchRead, Problems> {
         Err(_) => (sketch.clone(), Vec::new(), (Vec::new(), 0)),
     };
     every_member_stated(id, &members, &states)?;
+    let expressions = expressions_of(model, id, sketch);
     Ok(SketchRead {
         sketch: id.clone(),
         plane,
@@ -138,7 +145,25 @@ fn read_sketch(model: &Model, id: &FeatureId) -> Result<SketchRead, Problems> {
         regions,
         profile_problems,
         profile_problems_total,
+        expressions,
     })
+}
+
+/// Each of the sketch `id`'s dimensions driven by an expression, by its ID, and the
+/// expression: from its feature's, each kept by its value's path (`constraints.<id>.value`).
+fn expressions_of(model: &Model, id: &FeatureId, sketch: &Sketch) -> BTreeMap<ElementId, String> {
+    let Some(feature) = model.document().features.iter().find(|f| f.id == *id) else {
+        return BTreeMap::new();
+    };
+    let places = crate::document::field::DimensionPlaces::of(sketch);
+    feature
+        .expressions
+        .iter()
+        .filter_map(|(path, text)| {
+            let constraint = sketch.constraints.get(places.place(path)?)?;
+            Some((constraint.id.clone(), text.clone()))
+        })
+        .collect()
 }
 
 /// The sketch `id`'s plane, `plane` as its document writes it, as `model`'s rebuild resolved
