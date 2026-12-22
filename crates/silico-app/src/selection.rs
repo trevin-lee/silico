@@ -197,10 +197,9 @@ pub const CLICK_REDRAWN: &str =
 /// edge 3 wide; the renderer outlines both at one width (re_renderer's outline has one
 /// radius).
 pub fn outlines() -> Outlines {
-    let rgb = |[r, g, b, _]: theme::Rgba8| [r, g, b];
     Outlines {
-        selected: rgb(theme::VIEWPORT_SELECTION_EDGE),
-        hovered: rgb(theme::VIEWPORT_HOVER_EDGE),
+        selected: theme::rgb_of(theme::VIEWPORT_SELECTION_EDGE),
+        hovered: theme::rgb_of(theme::VIEWPORT_HOVER_EDGE),
     }
 }
 

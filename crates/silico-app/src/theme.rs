@@ -47,13 +47,13 @@ use eframe::egui::{
 
 use silico_ui::theme::{self as ui, rgba8};
 
-// The values the GPUI app shares (`silico_ui::theme`), as they are: the renderer takes them
-// so.
+// The values the GPUI app shares (`silico_ui::theme`), as they are, since the renderer takes
+// them so (`rgb_of` for those it takes without their alpha).
 pub use silico_ui::theme::{
     AXIS_X, AXIS_Y, AXIS_Z, Rgba8, VIEWPORT_BG_BOTTOM, VIEWPORT_BG_TOP, VIEWPORT_BODY,
     VIEWPORT_EDGE, VIEWPORT_EDGE_WIDTH, VIEWPORT_HOVER_EDGE, VIEWPORT_HOVER_TINT,
     VIEWPORT_HOVER_TINT_AMOUNT, VIEWPORT_SELECTION_EDGE, VIEWPORT_SELECTION_EDGE_WIDTH,
-    VIEWPORT_SELECTION_TINT, VIEWPORT_SELECTION_TINT_AMOUNT, VIEWPORT_SKETCH_WIDTH,
+    VIEWPORT_SELECTION_TINT, VIEWPORT_SELECTION_TINT_AMOUNT, VIEWPORT_SKETCH_WIDTH, rgb_of,
 };
 
 // ---- Colour forms ----

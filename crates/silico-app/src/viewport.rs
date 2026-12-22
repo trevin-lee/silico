@@ -2452,8 +2452,7 @@ pub fn feature_tint() -> Tint {
 fn hover_look(candidate: bool) -> (crate::renderer::Outlines, bool) {
     let mut outlines = crate::selection::outlines();
     if candidate {
-        let [r, g, b, _] = theme::VIEWPORT_CANDIDATE;
-        outlines.hovered = [r, g, b];
+        outlines.hovered = theme::rgb_of(theme::VIEWPORT_CANDIDATE);
     }
     (outlines, candidate)
 }

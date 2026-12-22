@@ -16,7 +16,7 @@ use silico_core::document::FeatureId;
 use silico_core::timeline::{Entry, Health};
 use silico_ui::words::{health_words, kind_words};
 
-use crate::theme::{self, rgb};
+use crate::theme::{self, rgba};
 
 /// What the pane holds: the newest listing, and a read running.
 #[derive(Default)]
@@ -97,13 +97,13 @@ impl Timeline {
             .px(px(8.0))
             .h(px(36.0))
             .w_full()
-            .bg(rgb(theme::BOTTOM_BAR_BG))
+            .bg(rgba(theme::BOTTOM_BAR_BG))
             .border_t_1()
-            .border_color(rgb(theme::PANEL_BORDER));
+            .border_color(rgba(theme::PANEL_BORDER));
         if let Some(problem) = &self.problem {
             list = list.child(
                 div()
-                    .text_color(rgb(theme::ERROR_TEXT))
+                    .text_color(rgba(theme::ERROR_TEXT))
                     .child(SharedString::from(problem.clone())),
             );
         }
@@ -133,12 +133,12 @@ fn item(k: usize, entry: &Entry) -> impl IntoElement {
         .py(px(2.0))
         .rounded(px(4.0))
         .border_1()
-        .border_color(rgb(theme::PANEL_BORDER))
+        .border_color(rgba(theme::PANEL_BORDER))
         .text_size(px(12.0))
-        .text_color(rgb(colour))
+        .text_color(rgba(colour))
         .child(SharedString::from(entry.name.clone()));
     if matches!(entry.health, Health::Error | Health::Warning) {
-        chip = chip.border_b_2().border_color(rgb(colour));
+        chip = chip.border_b_2().border_color(rgba(colour));
     }
     if entry.suppressed {
         chip = chip.line_through();

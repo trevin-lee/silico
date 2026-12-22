@@ -266,15 +266,17 @@ no fork.
   as data (`sketch::lines`, `sketch::draw`'s shapes before they become egui's), box selection's
   arithmetic, and the dialogs' states. Much of `silico-app` is already written so (one function
   turns data into egui's shapes); what isn't is moved as each pane is ported. Step 1 moved
-  what both apps read now and nothing of egui's touches: the theme's values the GPUI app draws
-  with (Rerun's greys, the surfaces, text, selection, and state colours, the axes, the sketch
-  states' colours, and the viewport's, each an `[u8; 4]` the egui app's `theme` turns into
-  egui's colour or re-exports, and the GPUI app's into GPUI's), the words (`words.rs`, with a
-  feature's type and health), and the timeline's steps (`step_of_each`). The rest is woven
-  through egui's types (the shortcut registry is egui's `Key`s and `Modifiers`, the sketch
-  overlay's modules read `sketch::draw`'s egui shapes, selection's rules sit in
-  `selection.rs` with its egui drawing), so each moves with its pane, its egui types replaced
-  as it goes.
+  the parts nothing of egui's touches. The theme's values the GPUI app draws with, each an
+  `[u8; 4]` the egui app's `theme` turns into egui's colour or re-exports and the GPUI app's
+  into GPUI's: Rerun's greys; the surfaces, text, selection, and state colours; the sketch
+  states' colours (the under-defined one is Z's blue, so the axes came too); and the
+  viewport's, the canvas's gradient among them. The words (`words.rs`, with a feature's type
+  and health), which both apps say. And the timeline's steps (`step_of_each`), which the egui
+  app reads and the GPUI app will once its timeline shows a rebuild running (step 4). The
+  rest is woven through egui's types (the shortcut registry is egui's `Key`s and
+  `Modifiers`, the sketch overlay's modules read `sketch::draw`'s egui shapes, selection's
+  rules sit in `selection.rs` with its egui drawing), so each moves with its pane, its egui
+  types replaced as it goes.
 - **`silico-render`**: both apps draw through its frame API, and read the viewport's camera
   controls from it (`navigate`: orbit, pan, and zoom, moved there from the egui app in the
   spike). The rest of the egui app's `navigate` (its fits, named views, Look At, and the
@@ -449,8 +451,8 @@ Each step is one PR, through `/adversarial-review`, with its tests moved and pas
 app keeps working throughout.
 
 1. **`silico-ui`**: the shared logic moved out of `silico-app` (section 5), the egui app on it,
-   no behaviour changed: the theme's shared values, the words, and the timeline's steps, the
-   GPUI app's copies of them gone.
+   no behaviour changed: the theme's shared values, the words, and the timeline's steps, and
+   the GPUI app's copies of the values and words gone.
 2. **The shell and the frame loop**: the window, the panes' layout (Fusion's, resizable,
    widths kept), the waker, the warm start, the missing-workers window, Open, New, Save, Save
    As, Revert, Close, and the file dialogs.

@@ -34,7 +34,7 @@ use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
 use silico_render::navigate;
 
-use crate::theme::rgb;
+use crate::theme::rgba;
 
 pub use gpu::Adapter;
 pub use timeline::Timeline;
@@ -282,7 +282,7 @@ impl<P: Clients + 'static> Shell<P> {
         });
         match made {
             Ok(native) => {
-                native.shown.set_background(rgb(theme::VIEWPORT_BG), cx);
+                native.shown.set_background(rgba(theme::VIEWPORT_BG), cx);
                 self.native = Some(native);
             }
             Err(e) => {
@@ -496,9 +496,9 @@ impl<P: Clients + 'static> Shell<P> {
             .items_center()
             .justify_center()
             .rounded(px(4.0))
-            .bg(rgb(theme::WIDGET_BG))
+            .bg(rgba(theme::WIDGET_BG))
             .border_1()
-            .border_color(rgb(theme::PANEL_BORDER))
+            .border_color(rgba(theme::PANEL_BORDER))
             .text_size(px(12.0))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.home(cx)))
@@ -511,7 +511,7 @@ impl<P: Clients + 'static> Shell<P> {
             .px(px(10.0))
             .py(px(4.0))
             .rounded(px(4.0))
-            .bg(rgb(if self.orbit_tool {
+            .bg(rgba(if self.orbit_tool {
                 theme::SELECTION_BG
             } else {
                 theme::WIDGET_BG
@@ -534,9 +534,9 @@ impl<P: Clients + 'static> Shell<P> {
                 div()
                     .p(px(4.0))
                     .rounded(px(6.0))
-                    .bg(rgb(theme::BOTTOM_BAR_BG))
+                    .bg(rgba(theme::BOTTOM_BAR_BG))
                     .border_1()
-                    .border_color(rgb(theme::PANEL_BORDER))
+                    .border_color(rgba(theme::PANEL_BORDER))
                     .child(orbit),
             );
         let mut overlays = vec![home.into_any_element(), nav.into_any_element()];
@@ -552,7 +552,7 @@ impl<P: Clients + 'static> Shell<P> {
                     .flex()
                     .items_center()
                     .rounded(px(4.0))
-                    .hover(|style| style.bg(rgb(theme::SELECTION_BG)))
+                    .hover(|style| style.bg(rgba(theme::SELECTION_BG)))
                     .cursor_pointer()
                     .child(label)
             };
@@ -566,9 +566,9 @@ impl<P: Clients + 'static> Shell<P> {
                     .min_w(px(200.0))
                     .p(px(4.0))
                     .rounded(px(6.0))
-                    .bg(rgb(theme::BOTTOM_BAR_BG))
+                    .bg(rgba(theme::BOTTOM_BAR_BG))
                     .border_1()
-                    .border_color(rgb(theme::PANEL_BORDER))
+                    .border_color(rgba(theme::PANEL_BORDER))
                     .text_size(px(12.0))
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
                         this.menu = None;
@@ -628,7 +628,7 @@ impl<P: Clients + 'static> Render for Shell<P> {
             .flex_1()
             .w_full()
             .overflow_hidden()
-            .bg(rgb(theme::VIEWPORT_BG))
+            .bg(rgba(theme::VIEWPORT_BG))
             .children(self.shown_view())
             .child(
                 canvas(
@@ -673,8 +673,8 @@ impl<P: Clients + 'static> Render for Shell<P> {
                     .px(px(8.0))
                     .py(px(4.0))
                     .rounded(px(4.0))
-                    .bg(rgb(theme::BOTTOM_BAR_BG))
-                    .text_color(rgb(theme::ERROR_TEXT))
+                    .bg(rgba(theme::BOTTOM_BAR_BG))
+                    .text_color(rgba(theme::ERROR_TEXT))
                     .child(SharedString::from(fault)),
             );
         }
@@ -691,21 +691,21 @@ impl<P: Clients + 'static> Render for Shell<P> {
             .px(px(8.0))
             .flex()
             .items_center()
-            .bg(rgb(theme::BOTTOM_BAR_BG))
+            .bg(rgba(theme::BOTTOM_BAR_BG))
             .border_t_1()
-            .border_color(rgb(theme::PANEL_BORDER))
+            .border_color(rgba(theme::PANEL_BORDER))
             .text_size(px(12.0))
-            .text_color(rgb(theme::TEXT_SUBDUED))
+            .text_color(rgba(theme::TEXT_SUBDUED))
             .font_family(MONO_FONT)
             .child(SharedString::from(selected));
         div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(theme::PANEL_BG))
+            .bg(rgba(theme::PANEL_BG))
             .font_family(UI_FONT)
             .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(theme::TEXT_ROW))
+            .text_color(rgba(theme::TEXT_ROW))
             .child(viewport)
             .child(status)
             .child(self.timeline.element())

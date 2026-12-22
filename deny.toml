@@ -32,6 +32,9 @@ deny = [
     { crate = "eframe", wrappers = ["silico-app"], reason = "only the app opens a window" },
     { crate = "egui_kittest", wrappers = ["silico-app"], reason = "only the app's tests drive a window" },
     { crate = "egui-wgpu", wrappers = ["eframe", "egui_kittest"], reason = "only the window crates draw with wgpu" },
+    # egui itself, under the egui app alone: silico-ui is what both apps share, so neither
+    # toolkit's (docs/design/gpui-port.md, section 5), and the GPUI app links no egui.
+    { crate = "egui", wrappers = ["silico-app", "eframe", "egui-wgpu", "egui-winit", "egui_extras", "egui_glow", "egui_kittest", "egui_tiles"], reason = "only the egui app and egui's own crates use egui" },
     # The GPUI app (docs/design/gpui-port.md) draws its viewport on a wgpu device of its own
     # (silico-app-gpui), into the view silico-surface makes (macOS), and GPUI's Linux window
     # renderer (gpui_renderer_wgpu, on wgpu 31, not this wgpu 30) measures the Linux tests'
