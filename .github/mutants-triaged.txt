@@ -1028,3 +1028,27 @@ crates/silico-core/src/profile.rs | heading | replace > with >= | #759
 # keeps only thicknesses of 1 nm to a kilometre (`validate`, a field's expression evaluated
 # and checked as a number), so its magnitude, nm / 1e6, is at least 1e-6.
 crates/silico-core/src/shell.rs | Shell<'_>::direction | replace < with <= | #760
+# Equivalent (#761): the milestone mutants' m11, in sketch_feature.rs.
+# `nearest_distances`' `c.abs() > radius` as `>=`: they differ only at |c| = radius, where
+# the mutant adds a distance of c.abs() − radius, exactly 0, to `check_axis`' `near`. `near`
+# is read by `slit_radius`, which keeps only distances above LENGTH_TOLERANCE, and by the slit
+# refusal's `d == at`, where `at` is one of those, so a 0 changes neither.
+# `judged`'s `after.volume < before.volume` as `<=`: it's asked only where `change < 0.0`, and
+# both volumes are finite by then (checked just above), so change, after − before or before −
+# after, is below 0 only when the two differ: they're never equal there.
+# `significant`'s `value == 0.0 || !value.is_finite()` and `!scale.is_finite() || scale == 0.0`
+# as `&&`: `significant` is private, and its one caller passes `change` and `limit` only where
+# 0 < change ≤ limit = 1e-9 × a finite volume, so every value it takes is finite and above 0,
+# where both sides of the first are false. For such a value, 8 − floor(log10 v) lies in
+# [−300, 332], so `scale`, 10 to that power, is never 0 or NaN, but is +inf for v below about
+# 1e-300. There the original returns v, and the mutant goes on to round(v × inf) / inf =
+# inf / inf, NaN, not finite, and returns v too.
+# `prism_direction`'s `c * sign` as `c / sign`: `sign` is 1 or −1, and for every finite c
+# (every caller's normal is `SketchPlane::normal`: an origin plane's axis, or the normalized
+# cross of a checked face frame's finite unit axes) c × 1 = c / 1 = c and c × −1 = c / −1 =
+# −c exactly.
+crates/silico-core/src/sketch_feature.rs | nearest_distances | replace > with >= | #761
+crates/silico-core/src/sketch_feature.rs | judged | replace < with <= | #761
+crates/silico-core/src/sketch_feature.rs | significant | replace || with && | #761
+crates/silico-core/src/sketch_feature.rs | significant | replace || with && | #761
+crates/silico-core/src/sketch_feature.rs | prism_direction | replace * with / | #761
