@@ -80,7 +80,7 @@ render = { max-threads = 1 }
 # The refused million's cost (silico-core adversarial_validate): a million refused features'
 # least CPU against its probe's, under REFUSED_PER_PROBE, so a refusal three times slower
 # fails. Beside the gate's other tests, which slow its validation more than its probe, it read
-# 3.82 and 4.10 on hosted runners (gates 50780642338 and 50580593055); alone, 2.50 to 3.19
+# 3.83 and 4.11 on hosted runners (gates 50780642338 and 50580593055); alone, 2.50 to 3.19
 # over four CPUs, and 8.47 to 9.42 three times over. So it runs alone, with every test thread,
 # and first, at 100, as naming's cost does (about 30 s on the slowest hosted CPU). Before the
 # document-heavy override below, since nextest takes each setting from the first override that
