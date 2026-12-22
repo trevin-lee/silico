@@ -1028,7 +1028,7 @@ crates/silico-core/src/profile.rs | heading | replace > with >= | #759
 # keeps only thicknesses of 1 nm to a kilometre (`validate`, a field's expression evaluated
 # and checked as a number), so its magnitude, nm / 1e6, is at least 1e-6.
 crates/silico-core/src/shell.rs | Shell<'_>::direction | replace < with <= | #760
-# Equivalent (#NNN): the milestone mutants' m11, in sketch_feature.rs.
+# Equivalent (#761): the milestone mutants' m11, in sketch_feature.rs.
 # `nearest_distances`' `c.abs() > radius` as `>=`: they differ only at |c| = radius, where
 # the mutant adds a distance of c.abs() − radius, exactly 0, to `check_axis`' `near`. `near`
 # is read by `slit_radius`, which keeps only distances above LENGTH_TOLERANCE, and by the slit
@@ -1047,8 +1047,8 @@ crates/silico-core/src/shell.rs | Shell<'_>::direction | replace < with <= | #76
 # (every caller's normal is `SketchPlane::normal`: an origin plane's axis, or the normalized
 # cross of a checked face frame's finite unit axes) c × 1 = c / 1 = c and c × −1 = c / −1 =
 # −c exactly.
-crates/silico-core/src/sketch_feature.rs | nearest_distances | replace > with >= | #NNN
-crates/silico-core/src/sketch_feature.rs | judged | replace < with <= | #NNN
-crates/silico-core/src/sketch_feature.rs | significant | replace || with && | #NNN
-crates/silico-core/src/sketch_feature.rs | significant | replace || with && | #NNN
-crates/silico-core/src/sketch_feature.rs | prism_direction | replace * with / | #NNN
+crates/silico-core/src/sketch_feature.rs | nearest_distances | replace > with >= | #761
+crates/silico-core/src/sketch_feature.rs | judged | replace < with <= | #761
+crates/silico-core/src/sketch_feature.rs | significant | replace || with && | #761
+crates/silico-core/src/sketch_feature.rs | significant | replace || with && | #761
+crates/silico-core/src/sketch_feature.rs | prism_direction | replace * with / | #761
