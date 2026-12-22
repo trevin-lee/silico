@@ -176,7 +176,22 @@ trap 'rm -f "$nextest_config"' EXIT
 # run 39630661896's 11 timeouts.) A hung test, retried twice on CI, takes 15 minutes from
 # when it starts, at most about 5 into the run: nextest ends it first, and its failure
 # catches the mutant. A run past its limit times out, and a timeout is triaged as missed.
-cargo mutants --in-place --minimum-test-timeout 1800 --timeout-multiplier 4 \
+#
+# A mutant that runs every workspace test (no --test-package: silico-protocol's, and the
+# worker binaries' code, .github/mutants-tests.py) gets 60 minutes, not 30: run 50976422174's
+# history.rs:365:47 mutant, which changes nothing, passed 11,443 of the workspace's 11,886
+# tests in 1,798 s on a hosted runner before 30 minutes cut it off (2026-12-22), so a whole
+# pass, about 31 minutes at that rate, can't finish in 30, and every mutant there that no test
+# catches ended as a timeout, read by hand from its log, never as missed. 60 is about twice
+# that pass. A shard has room for some three mutants that run to it past their 14-minute
+# estimate (mutants.yml's plan).
+floor=3600
+for arg in "$@"; do
+  case $arg in
+  --test-package | --test-package=*) floor=1800 ;;
+  esac
+done
+cargo mutants --in-place --minimum-test-timeout "$floor" --timeout-multiplier 4 \
   --cargo-test-arg=-E --cargo-test-arg="$filter" \
   --cargo-test-arg=--config-file --cargo-test-arg="$nextest_config" \
   --cargo-test-arg=--profile --cargo-test-arg=silico-mutants "$@"

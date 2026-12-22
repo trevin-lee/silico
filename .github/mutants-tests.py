@@ -29,7 +29,13 @@ shard's mean, from its outcomes.json, 2026-11-28 to 2026-12-04):
 - silico-core's and its dependents', some 10,800 tests: 4.1 to 9.7, about 7 (47287494559,
   10 shards; 46170330821 and 46245768318, 4 each);
 - every workspace test: 5.8 to 12.3, about 9 (47300845475, 5 shards; 47233810357; c09's
-  silico-render 46634040509, 4 shards);
+  silico-render 46634040509, 4 shards); then, for the M6 milestone's silico-protocol
+  mutants (its batch m13, 488 mutants in 28 shards of runs 50940202409, 50960602260,
+  50976422174, 51002960001, 51021596420, and 51049270360, 2026-12-22), 11.3 a mutant (11.7
+  a caught one), its shards' means 6.6 to 22.1. The slowest two, 21.5 and 22.1, mostly
+  refusal.rs mutants only late tests catch, held 16 and 15 mutants and passed the job's six
+  hours, each one mutant short: taken at 14, a shard of 180 minutes holds about 13, which at
+  22.1 is about 285 minutes, under the job's 350 with its setup and baseline;
 - silico-oracle's mutants, which only its tests catch, each comparing with FreeCAD: 9.4 to
   11.9 (47306665882, 46734021567), when silico-core's mutants beside them were 7.
 """
@@ -44,9 +50,9 @@ WORKER = "silico-worker"
 # or, for silico-oracle, by where it is: measured as the docstring says, rounded up. Each
 # figure is a measurement, not a rule: a package goes in SLOW_TESTS once its mutants are
 # measured slower than OTHER_TESTS (silico-app's and silico-cli's suites drive workers too,
-# yet their mutants took 1 to 2 minutes). mutants.yml's plan takes every mutant at 12, the
+# yet their mutants took 1 to 2 minutes). mutants.yml's plan takes every mutant at 14, the
 # slowest figure here, if this script fails: keep the two equal.
-EVERY_TEST = 9
+EVERY_TEST = 14
 SLOW_TESTS = {
     # Measured, or tested with silico-core's (kernel, sketch, render, oracle), at about 7.
     "silico-core": 7,

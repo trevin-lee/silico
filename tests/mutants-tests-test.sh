@@ -117,8 +117,8 @@ expect prefix "" "a mutant in crates/silico-corex/src/lib.rs is in no package" "
 # minutes NAME WANT TESTS MUTANT...: the minutes mutants named as `cargo mutants --list` names
 # them are expected to take, each running TESTS' tests (empty: every workspace test). The
 # measured figures: 7 a mutant with silico-core's, silico-kernel's, silico-sketch's,
-# silico-render's, or silico-oracle's tests among them, 2 with none of those, 9 with every
-# workspace test, and 12 for a silico-oracle mutant, whichever tests it runs.
+# silico-render's, or silico-oracle's tests among them, 2 with none of those, 14 with every
+# workspace test, and 12 for a silico-oracle mutant with fewer tests, 14 with every one.
 minutes() {
   local name=$1 want=$2 tests=$3 got
   shift 3
@@ -137,8 +137,13 @@ minutes mcp 2 "silico-cli silico-mcp" "$(m silico-mcp)"
 minutes core 14 "$core_tests" "$(m silico-core)" "$(m silico-core)"
 # An app mutant in that run runs the same tests as core's: 7, not 2.
 minutes app-with-core 14 "$core_tests" "$(m silico-core)" "$(m silico-app)"
-# Every workspace test: 9 each, whatever the package (protocol's, then the app's).
-minutes workspace 18 "" "$(m silico-protocol)" "$(m silico-app)"
+# Every workspace test: 14 each, whatever the package (protocol's, then the app's).
+minutes workspace 28 "" "$(m silico-protocol)" "$(m silico-app)"
+# A silico-protocol mutant, which the plan gives every workspace test, alone: 14 (the M6
+# milestone's, 22.1 a mutant in its slowest shards, which at 9 passed the job's limit), and
+# a kernel one, linked into the worker binaries, the same.
+minutes protocol-every 14 "" "$(m silico-protocol)"
+minutes kernel-every 14 "" "$(m silico-kernel)"
 # One slow package among quick ones decides: the kernel's tests named alone, 7.
 minutes kernel 7 "silico-kernel" "$(m silico-kernel)"
 minutes mixed-tests 7 "silico-app silico-sketch" "$(m silico-app)"
@@ -147,14 +152,14 @@ minutes mixed-tests 7 "silico-app silico-sketch" "$(m silico-app)"
 minutes render 7 "silico-render" "$(m silico-render)"
 minutes core-alone 7 "silico-core" "$(m silico-core)"
 minutes oracle-tests 7 "silico-oracle" "$(m silico-core)"
-# A silico-oracle mutant is 12 with its own tests, with core's beside them, and with every
-# workspace test; core's beside it in that run stay at 7: 12 + 12 + 7 + 12.
+# A silico-oracle mutant is 12 with its own tests and with core's beside them, core's beside
+# it in that run staying at 7 (12 + 12 + 7), and 14 with every workspace test.
 minutes oracle 12 "silico-oracle" "$(m silico-oracle)"
 minutes oracle-with-core 31 "$core_tests" "$(m silico-oracle)" "$(m silico-oracle)" "$(m silico-core)"
-minutes oracle-every 12 "" "$(m silico-oracle)"
-# A mutant in no package of the workspace is taken at the slowest figure, 12, beside an app
+minutes oracle-every 14 "" "$(m silico-oracle)"
+# A mutant in no package of the workspace is taken at the slowest figure, 14, beside an app
 # one at 2.
-minutes stray 14 "silico-app" "tools/x.rs:1:1: replace g with ()" "$(m silico-app)"
+minutes stray 16 "silico-app" "tools/x.rs:1:1: replace g with ()" "$(m silico-app)"
 # No mutants (an empty line is none): 0.
 minutes none 0 "silico-app" ""
 
