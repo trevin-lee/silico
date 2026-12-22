@@ -77,6 +77,21 @@ thread-exhausting = { max-threads = 1 }
 # runs beside it. The render worker's other tests are small and run as any.
 render = { max-threads = 1 }
 
+# The refused million's cost (silico-core adversarial_validate): a million refused features'
+# least CPU against its probe's, under REFUSED_PER_PROBE, so a refusal three times slower
+# fails. Beside the gate's other tests, which slow its validation more than its probe, it read
+# 3.82 and 4.10 on hosted runners (gates 50780642338 and 50580593055); alone, 2.50 to 3.19
+# over four CPUs, and 8.47 to 9.42 three times over. So it runs alone, with every test thread,
+# and first, at 100, as naming's cost does (about 30 s on the slowest hosted CPU). Before the
+# document-heavy override below, since nextest takes each setting from the first override that
+# matches: this one takes it out of that group, whose one at a time it keeps by running alone.
+# Renaming it means renaming it here.
+[[profile.default.overrides]]
+filter = 'package(silico-core) & test(=adversarial_validate::a_million_features_all_refused_validate_promptly)'
+test-group = '@global'
+threads-required = 'num-test-threads'
+priority = 100
+
 [[profile.default.overrides]]
 filter = 'package(silico-core) & test(/_promptly$|size_or_memory_limits|opens_exactly_when|exactly_the_size|exponent_past_i128|loosely_spelled|exactly_when_it_takes_more|exactly_when_they_take_more/)'
 test-group = 'document-heavy'
