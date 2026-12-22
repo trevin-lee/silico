@@ -1035,7 +1035,7 @@ crates/silico-core/src/shell.rs | Shell<'_>::direction | replace < with <= | #76
 # refusal's `d == at`, where `at` is one of those, so a 0 changes neither.
 # `judged`'s `after.volume < before.volume` as `<=`: it's asked only where `change < 0.0`, and
 # both volumes are finite by then (checked just above), so change, after − before or before −
-# after, is below 0 exactly when the two differ: they're never equal there.
+# after, is below 0 only when the two differ: they're never equal there.
 # `significant`'s `value == 0.0 || !value.is_finite()` and `!scale.is_finite() || scale == 0.0`
 # as `&&`: `significant` is private, and its one caller passes `change` and `limit` only where
 # 0 < change ≤ limit = 1e-9 × a finite volume, so every value it takes is finite and above 0,
