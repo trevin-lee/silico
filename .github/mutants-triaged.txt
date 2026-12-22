@@ -1052,3 +1052,15 @@ crates/silico-core/src/sketch_feature.rs | judged | replace < with <= | #761
 crates/silico-core/src/sketch_feature.rs | significant | replace || with && | #761
 crates/silico-core/src/sketch_feature.rs | significant | replace || with && | #761
 crates/silico-core/src/sketch_feature.rs | prism_direction | replace * with / | #761
+# Equivalent (#762): the milestone mutants' m13, which timed out without failing a test: in
+# run 50976422174's shard 4, nextest passed 11,443 of the workspace's 11,886 tests, none
+# failing or hung, before cargo-mutants' 1,800 s cap stopped the rest ("192s build + 1800s
+# test"), so a whole pass of every workspace test there takes longer than the cap.
+# `Topology::validate`'s solids' faces sorted check, `w[0] < w[1]` as `<=`: they differ only
+# where two neighbours are equal, and the loop just before it has
+# already refused any list of `solid_faces` that repeats an element ("the topology's solids'
+# faces for element N repeat one"), so no two neighbours there are equal, for any topology.
+# (Its outer edges' sorted check, the function's other `<`, shares this key and is equivalent
+# for the same reason, `outer_edges` being among those lists: a miss of it needs a second
+# line, not a test.)
+crates/silico-protocol/src/history.rs | Topology::validate | replace < with <= | #762
