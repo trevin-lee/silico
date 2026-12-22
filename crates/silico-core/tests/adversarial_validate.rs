@@ -838,22 +838,23 @@ fn a_million_features_all_refused_validate_promptly() {
     );
 }
 
-/// The most a million refused features' validation may take in CPU time, as a multiple of
-/// its probe's ([`probe`]), each the least of five runs: between what GitHub's hosted runners
+/// The most a million refused features' validation may take in CPU time, as a multiple of its
+/// probe's ([`probe`]), each the least of five runs: between what GitHub's hosted runners
 /// measure of it and what they measure of a validation three times slower, about 1.41 times
 /// clear of each. It runs alone on its runner (.config/nextest.toml): beside the gate's other
-/// tests the ratio reached 3.83 and 4.11 (gates 50780642338 and 50580593055, 2026-12-20 and
-/// 21, both on an Intel Xeon 6975P-C, which the runs below didn't draw alone), the validation
-/// slowed by what its neighbours ran more than the probe was. Alone, in 36 runs over four CPUs (runs 51138830672 and 51138837124, 2026-12-22): 2.50 to 2.52 on an
-/// Intel Xeon Platinum 8573C, 2.75 to 2.88 on an AMD EPYC 9V45, 3.03 to 3.04 on a 9V74, and
-/// 3.10 to 3.19 on a 7763; and 8.47 to 9.42 for a validation run three times over (12 runs,
-/// the AMD CPUs). The ratio moves with a build's code layout too: on the 8573C the probe, the
-/// same code in every build, took 1.03 s in one build and 1.32 s in another, and the commit
-/// before M7.2 (c530401d's parent) read 2.68 where the one before M7.3 (b6b44d1c), with more
-/// work, read 2.12. So a validation three times slower could read 6.36 there. 4.5 is 1.41
-/// times the 3.19 and 6.36 / 1.41: a refusal three times slower fails it on every hosted CPU,
-/// and the most a gate has read beside its other tests, 4.11, passes it. A refusal quadratic
-/// in the count fails the growth bound instead (about 100 against 30).
+/// tests the ratio reached 3.83 and 4.11 (gates 50780642338 and 50580593055, 2026-12-20 and 21,
+/// both on an Intel Xeon 6975P-C, which the runs below didn't draw alone), the validation
+/// slowed by what its neighbours ran more than the probe was. Alone, in 36 runs over four CPUs
+/// (runs 51138830672 and 51138837124, 2026-12-22): 2.50 to 2.52 on an Intel Xeon Platinum
+/// 8573C, 2.75 to 2.88 on an AMD EPYC 9V45, 3.03 to 3.04 on a 9V74, and 3.10 to 3.19 on a 7763;
+/// and 8.47 to 9.42 for a validation run three times over (12 runs, the AMD CPUs). The ratio
+/// moves with a build's code layout too: on the 8573C the probe, the same code in every build,
+/// took 1.03 s in one build and 1.32 s in another, and the commit before M7.2 (c530401d's
+/// parent) read 2.68 where the one before M7.3 (b6b44d1c), with more work, read 2.12. So a
+/// validation three times slower could read 6.36 there. 4.5 is 1.41 times the 3.19 and 6.36 /
+/// 1.41: a refusal three times slower fails it on every hosted CPU, and the most a gate has
+/// read beside its other tests, 4.11, passes it. A refusal quadratic in the count fails the
+/// growth bound instead (about 100 against 30).
 const REFUSED_PER_PROBE: f64 = 4.5;
 
 /// The most a million refused features' validation may take in CPU time: the 7.5 s it was
