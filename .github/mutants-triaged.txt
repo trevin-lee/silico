@@ -965,6 +965,7 @@ crates/silico-core/src/naming/build/loft.rs | ElementMap::loft | replace > with 
 # `Namer::pieces`' guard `chain == Chain::Hole` as `true`: `Chain` is `Outer` or `Hole`, and
 # the arm before takes `Outer`, so the guard is true wherever it's asked.
 crates/silico-core/src/naming/build/loft.rs | Namer<'a>::pieces | replace match guard chain == Chain::Hole with true | #755
+crates/silico-app-gpui/src/gpu.rs | Gpu::draw | delete field label from struct wgpu::RenderPassDescriptor expression | #756
 # Equivalent (#758): the milestone mutants' m07 and m08, in `path::place`'s helpers, which
 # only `place` calls, and only after it has refused any path or profile curve whose length
 # isn't finite and above 0 (`has_length`), and a profile's outer loop of one curve but not a
@@ -1022,6 +1023,12 @@ crates/silico-core/src/path.rs | Outline::reach | replace > with >= | #758
 crates/silico-core/src/profile.rs | encloses | replace > with >= | #759
 crates/silico-core/src/profile.rs | heading | replace > with >= | #759
 crates/silico-core/src/profile.rs | heading | replace > with >= | #759
+# Unviable where they're built (#756): silico-surface's macOS module is built for macOS alone,
+# where these don't compile (neither `gpui::NativeView` nor `wgpu::Surface` has a `Default`;
+# the macOS lane, .github/workflows/app-macos.yml, reports each unviable), so a
+# Linux run, which doesn't build the module, reads each as missed.
+crates/silico-surface/src/macos.rs | MetalView::attach | replace MetalView::attach -> Result<gpui::NativeView, SurfaceError> with Ok(Default::default()) | #756
+crates/silico-surface/src/macos.rs | MetalView::surface | replace MetalView::surface -> Result<wgpu::Surface<'static>, SurfaceError> with Ok(Default::default()) | #756
 # Equivalent (#760): the milestone mutants' m10. `Shell::direction`'s `thickness < 0.0` as
 # `<=` differs only at a thickness of 0 or −0, and a shell's is never either: the rebuild's
 # `Made::Shell` gives the kernel the document's thickness in mm, negated inside, and the gate
@@ -1052,3 +1059,15 @@ crates/silico-core/src/sketch_feature.rs | judged | replace < with <= | #761
 crates/silico-core/src/sketch_feature.rs | significant | replace || with && | #761
 crates/silico-core/src/sketch_feature.rs | significant | replace || with && | #761
 crates/silico-core/src/sketch_feature.rs | prism_direction | replace * with / | #761
+# Equivalent (#762): the milestone mutants' m13, which timed out without failing a test: in
+# run 50976422174's shard 4, nextest passed 11,443 of the workspace's 11,886 tests, none
+# failing or hung, before cargo-mutants' 1,800 s cap stopped the rest ("192s build + 1800s
+# test"), so a whole pass of every workspace test there takes longer than the cap.
+# `Topology::validate`'s solids' faces sorted check, `w[0] < w[1]` as `<=`: they differ only
+# where two neighbours are equal, and the loop just before it has
+# already refused any list of `solid_faces` that repeats an element ("the topology's solids'
+# faces for element N repeat one"), so no two neighbours there are equal, for any topology.
+# (Its outer edges' sorted check, the function's other `<`, shares this key and is equivalent
+# for the same reason, `outer_edges` being among those lists: a miss of it needs a second
+# line, not a test.)
+crates/silico-protocol/src/history.rs | Topology::validate | replace < with <= | #762

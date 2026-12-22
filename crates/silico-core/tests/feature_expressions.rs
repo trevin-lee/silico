@@ -641,9 +641,10 @@ fn checks_that_read_a_field_of_no_value_with_another_say_nothing() {
         r_refused(&errors[0]);
     };
     // A torus's tube against its ring.
-    alone(vec![format!(
-        r#"{{"id": "t0000001", "type": "torus", "v": 1, "name": "T", "position": [0, 0, 0], "radius1": "=r", "radius2": 5}}"#
-    )]);
+    alone(vec![
+        r#"{"id": "t0000001", "type": "torus", "v": 1, "name": "T", "position": [0, 0, 0], "radius1": "=r", "radius2": 5}"#
+            .to_owned(),
+    ]);
     // A two-sided pad's whole length.
     alone(vec![
         rectangle("s0000001", "xy", [0.0, 0.0], 10.0, 10.0),

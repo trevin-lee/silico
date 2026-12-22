@@ -522,8 +522,12 @@ fn composited_sized(
     wait(r);
     let data = buffer.slice(..).get_mapped_range().unwrap();
     data.chunks_exact(usize::try_from(row).unwrap())
-        .flat_map(|line| line[..usize::try_from(width * 4).unwrap()].chunks_exact(4))
-        .map(|p| [p[0], p[1], p[2], p[3]])
+        .flat_map(|line| {
+            line[..usize::try_from(width * 4).unwrap()]
+                .as_chunks::<4>()
+                .0
+        })
+        .copied()
         .collect()
 }
 
@@ -7011,7 +7015,9 @@ fn png_image(png: &[u8], size: [u32; 2]) -> Drawn {
     Drawn {
         size,
         pixels: rgb
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|p| [p[0], p[1], p[2], 255])
             .collect(),
     }

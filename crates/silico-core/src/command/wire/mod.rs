@@ -801,9 +801,7 @@ impl<'a> RequestFields<'a> {
     /// Every key not taken yet, taken unread: for an object whose tag was refused (`type`),
     /// so the fields the tag would have decided aren't each refused as unknown too.
     fn take_rest(&mut self) {
-        for taken in &mut self.taken {
-            *taken = true;
-        }
+        self.taken.fill(true);
     }
 
     /// The value of `key`, or `Some(None)` if it's `null`.

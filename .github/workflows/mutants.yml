@@ -54,7 +54,7 @@ on:
         description: "Empty (the default) for a run that gates a merge: at most six shards, six at once. Set (true) for a long one, a milestone's or a whole crate's, hours long: up to 32 shards, twelve at once. A run without it whose plan needs more than six shards is refused at the plan, saying so"
         default: ""
       filler:
-        description: "Empty for a real run. Set (a, or b and a number, as the CI VM's filler named its runs) for a background sample: it stops after an hour, has exactly the shards asked for, tests its mutants in random order, and fails only on misses not in .github/mutants-triaged.txt"
+        description: "Empty for a real run. Set (a, or b and a number, as the CI VM's filler named its runs) for a background sample: it stops after an hour, has exactly the shards asked for, tests its mutants in random order, and fails only on misses in neither .github/mutants-triaged.txt nor .github/mutants-macos-only.txt"
         default: ""
 
 # Read only. Only write-access users start this workflow, on refs they choose, and each job
@@ -139,11 +139,14 @@ jobs:
           # is mostly its tests', so it's estimated from the tests the plan gives it
           # (.github/mutants-tests.py --minutes, which says how it was measured): about 2
           # minutes with silico-app's tests alone, 7 with silico-core's and its dependents'
-          # (some 10,800 tests), 9 with every workspace test, 12 for a silico-oracle mutant. A
+          # (some 10,800 tests), 14 with every workspace test, 12 for a silico-oracle mutant. A
           # flat 2 minutes each, as before, put 40 of silico-core's in a shard, and runs
           # 47287494559 and 47300845475 lost shards to the job's limit, at 9.7 and 10.4 minutes
           # a mutant. The slowest shard seen ran 1.4 times its run's mean, so 180 minutes is
-          # some 250 at worst, and its setup and baseline under 25 more (a baseline is the
+          # some 250 at worst; with every workspace test, 2 times (the M6 milestone's
+          # silico-protocol mutants: 22.1 minutes a mutant against 11.3, so two shards of 15
+          # and 16 lost a mutant each to the job's limit), which the 14 a mutant takes, not its
+          # mean, keeps to some 287; and its setup and baseline under 25 more (a baseline is the
           # mutated packages' tests alone, at most 19 minutes so far). The 40 keeps a run of
           # quick mutants (silico-app's, 1 to 2 minutes each) in shards of about an hour.
           # Counted as the shards will list them, in a tree of the ref; past 32 shards' worth, a
@@ -190,11 +193,11 @@ jobs:
               tests_why=${chosen#*$'\n'}
             fi
             echo "Tests: ${TESTS:-every workspace test} ($tests_why)" | tee -a "$GITHUB_STEP_SUMMARY"
-            # A fault here takes every mutant at 12 minutes, the script's slowest figure
-            # (OWN_TESTS_ONLY; keep the two equal): more shards, none past the job's limit.
+            # A fault here takes every mutant at 14 minutes, the script's slowest figure
+            # (EVERY_TEST; keep the two equal): more shards, none past the job's limit.
             minutes=$(python3 -I .github/mutants-tests.py --minutes "$RUNNER_TEMP/metadata.json" "$RUNNER_TEMP/mutants.txt" "$TESTS") || {
-              echo "::warning::.github/mutants-tests.py --minutes failed: every mutant taken at 12 minutes"
-              minutes=$(( mutants * 12 ))
+              echo "::warning::.github/mutants-tests.py --minutes failed: every mutant taken at 14 minutes"
+              minutes=$(( mutants * 14 ))
             }
             budget=180 per=40
             needed=$(( (minutes + budget - 1) / budget ))
@@ -403,10 +406,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      # Only the triaged list, from the branch this runs on.
+      # Only the lists of misses accounted for and the script that reads them, from the
+      # branch this runs on.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          sparse-checkout: .github/mutants-triaged.txt
+          sparse-checkout: |
+            .github/mutants-triaged.txt
+            .github/mutants-macos-only.txt
+            .github/mutants-new.sh
           sparse-checkout-cone-mode: false
       # Each shard's outcomes, as its keep step left them. A download that fails, or takes
       # past its minutes, leaves the shards it didn't fetch reading as incomplete, below.
@@ -503,44 +510,13 @@ jobs:
               echo "shard $n tested $outcomes of $planned$why" >>all/incomplete.txt
             fi
           done
-          # The missed and timed-out mutants .github/mutants-triaged.txt doesn't account for.
-          # Its lines are "file | function | description | #PR", one per mutant argued
-          # equivalent or unreachable, keyed without the line and column, which move. A key
-          # missed more times than the list has it is new, and each of its misses is listed.
-          awk -v list=.github/mutants-triaged.txt '
-            # The key of a mutant named "file:line:col: description[ in function]".
-            function key(name,   c, file, desc, at, off, j, fn, end) {
-              c = index(name, ": ")
-              file = substr(name, 1, c - 1)
-              sub(/:[0-9]+:[0-9]+$/, "", file)
-              desc = substr(name, c + 2)
-              # The function follows the last " in ".
-              at = 0
-              off = 0
-              while ((j = index(substr(desc, off + 1), " in ")) > 0) { at = off + j; off = at + 3 }
-              if (at) return file " | " substr(desc, at + 4) " | " substr(desc, 1, at - 1)
-              # A whole function replaced names it; outside a function, there is none.
-              fn = ""
-              if (desc ~ /^replace ([A-Za-z_]|<impl )/) {
-                fn = substr(desc, 9)
-                end = index(fn, " -> ")
-                if (!end) end = index(fn, " with ")
-                fn = substr(fn, 1, end - 1)
-              }
-              return file " | " fn " | " desc
-            }
-            FILENAME == list {
-              if ($0 !~ /^#/ && NF) { sub(/ \| #[0-9]+[ \t]*$/, ""); triaged[$0]++ }
-              next
-            }
-            {
-              n++
-              name[n] = $0 (FILENAME ~ /timeout/ ? " (timed out)" : "")
-              k[n] = key($0)
-              seen[k[n]]++
-            }
-            END { for (i = 1; i <= n; i++) if (seen[k[i]] > triaged[k[i]]) print name[i] }
-          ' .github/mutants-triaged.txt all/missed.txt all/timeout.txt >all/new.txt
+          # The missed and timed-out mutants neither .github/mutants-triaged.txt (each argued
+          # equivalent or unreachable) nor .github/mutants-macos-only.txt (each caught by the
+          # macOS lane alone, which Linux can't run) accounts for, keyed by file, function,
+          # and description (.github/mutants-new.sh, which app-macos.yml's verdict reads too,
+          # with the triaged list alone).
+          bash .github/mutants-new.sh --list .github/mutants-triaged.txt \
+            --list .github/mutants-macos-only.txt all/missed.txt all/timeout.txt >all/new.txt
           sort -o all/new.txt all/new.txt
           {
             echo "## Mutants${FILLER:+ (filler $FILLER)}: $REF${BASE:+ since $BASE}${PACKAGES:+ ($PACKAGES)}${FILES:+ in $FILES}${RE:+ matching \`$RE\`}"
@@ -573,7 +549,7 @@ jobs:
             fi
             if [ -s all/new.txt ]; then
               echo
-              echo "### New misses (missed or timed out, not in .github/mutants-triaged.txt)"
+              echo "### New misses (missed or timed out, in neither .github/mutants-triaged.txt nor .github/mutants-macos-only.txt)"
               echo '```'
               cat all/new.txt
               echo '```'
@@ -601,7 +577,7 @@ jobs:
             fi
             if [ -s all/new.txt ]; then
               head -n 20 all/new.txt | while read -r line; do echo "::error::new miss: $line"; done
-              echo "::error::$(count new) new misses: mutants missed or timed out that .github/mutants-triaged.txt doesn't hold"
+              echo "::error::$(count new) new misses: mutants missed or timed out that neither .github/mutants-triaged.txt nor .github/mutants-macos-only.txt holds"
               exit 1
             fi
             exit 0

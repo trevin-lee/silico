@@ -1,0 +1,21 @@
+[package]
+name = "silico-surface"
+description = "The viewport's view in the GPUI window on macOS: an NSView backed by a CAMetalLayer, shown by GPUI as a native view and drawn into as a wgpu surface (docs/design/gpui-port.md)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Everything here is macOS's: elsewhere the crate is empty, so the workspace builds and lints
+# on Linux without it.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui.workspace = true
+wgpu.workspace = true
+tracing.workspace = true
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-quartz-core.workspace = true
+
+[lints]
+workspace = true

@@ -1008,7 +1008,9 @@ pub(crate) fn tessellate(loops: &[Vec<[f64; 2]>]) -> Option<Vec<[[f64; 2]; 3]>> 
     let vertex = |i: u32| buffers.vertices.get(i as usize).copied();
     buffers
         .indices
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|t| Some([vertex(t[0])?, vertex(t[1])?, vertex(t[2])?]))
         .collect()
 }

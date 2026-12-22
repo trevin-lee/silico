@@ -1,0 +1,58 @@
+[package]
+name = "silico-app-gpui"
+description = "Silico's app on GPUI, its spike: the viewport and the timeline over the core's commands (docs/design/gpui-port.md)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "silico-app-gpui"
+path = "src/main.rs"
+
+[dependencies]
+silico-core.workspace = true
+silico-protocol.workspace = true
+silico-font.workspace = true
+# The viewport's renderer (re_renderer's, as the egui app's), on a device of its own.
+silico-render.workspace = true
+wgpu.workspace = true
+# GPUI as gpui-essentials pins it (Zed's gpui 0.3.0, exactly: one GPUI in the build), and its
+# platform, with font-kit, without which macOS draws no text.
+gpui.workspace = true
+gpui_platform.workspace = true
+# gpui-essentials' components (its theme, Root, and the controls), at one commit.
+gpui-core.workspace = true
+# The bridge from the core's waker (any thread) to GPUI's foreground.
+futures.workspace = true
+libm.workspace = true
+pollster.workspace = true
+tracing.workspace = true
+
+# The viewport's view in GPUI's window, a native view hosting the layer it draws into: macOS's
+# alone (GPUI shows native views on macOS alone).
+[target.'cfg(target_os = "macos")'.dependencies]
+silico-surface.workspace = true
+
+# The viewport drawn by Metal into the window's view: a window of its own, on the main thread,
+# so no test harness's (tests/metal.rs). Run where SILICO_METAL_WINDOW=1 alone (the app's
+# macOS lane, .github/workflows/app-macos.yml); elsewhere it lists no test.
+[[test]]
+name = "metal"
+harness = false
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+silico-core = { workspace = true, features = ["fake"] }
+# The accessibility tree GPUI's test windows give, read as a screen reader would.
+serde_json.workspace = true
+tempfile.workspace = true
+
+# Linux's text system for the test platform (cosmic-text), in place of its default, which
+# measures nothing.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_renderer_wgpu.workspace = true
+
+[lints]
+workspace = true

@@ -192,7 +192,12 @@ bash "$scripts/verify-patches.sh" "$work/src"
 CARGO_TARGET_DIR=$work/shim-target cargo rustc --quiet \
   --manifest-path "$here/libm-shim/Cargo.toml" --release --target "$triple" \
   --crate-type staticlib -- --emit=obj
-built=("$work/shim-target/$triple/release/deps/"silico_libm_shim-*.o)
+# Wherever Cargo's build directory puts it: deps/ before Cargo 1.100, and since then
+# build/silico-libm-shim/<hash>/out/ (its new build-dir layout).
+built=()
+while IFS= read -r found; do
+  built+=("$found")
+done < <(find "$work/shim-target/$triple/release" -type f -name 'silico_libm_shim-*.o')
 if [ ${#built[@]} -ne 1 ] || [ ! -f "${built[0]}" ]; then
   echo "occt: expected exactly one shim object, found: ${built[*]}" >&2
   exit 1

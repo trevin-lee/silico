@@ -996,9 +996,7 @@ fn the_tolerance_suggested_for_a_raised_face_is_whole_nanometres_the_worker_wont
         for r in [&mut m, &mut unraised] {
             r.tolerance = tolerance;
             r.deflection = tolerance - margin;
-            for d in &mut r.edge_deflections {
-                *d = 0.0;
-            }
+            r.edge_deflections.fill(0.0);
         }
         let face4 = unraised.face_ranges()[3].start as usize;
         unraised.nodes[face4][2] += 1e-3;
@@ -1054,9 +1052,7 @@ fn the_tolerance_suggested_is_the_least_whole_nanometre_that_clears_the_raise() 
     let (mut m, mut unraised) = loose_tetra(&[(3, 0.06)]);
     for r in [&mut m, &mut unraised] {
         r.deflection = 0.1 - 3e-7;
-        for d in &mut r.edge_deflections {
-            *d = 0.0;
-        }
+        r.edge_deflections.fill(0.0);
     }
     let face4 = unraised.face_ranges()[3].start as usize;
     unraised.nodes[face4][0] += 1e-3;

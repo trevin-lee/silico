@@ -156,8 +156,8 @@ const CONVERT_DEADLINE: Duration = Duration::from_secs(60);
 
 /// The text B-rep at `path` as Silico's B-rep, through `silico-brep-convert` (from the
 /// kernel crate, the only one that reads B-reps): beside this executable, its links resolved
-/// (or its `deps/` directory's parent, for tests), or where [`BREP_CONVERT_ENV`] says, as
-/// the core finds its workers (`silico_core::worker::worker_path`).
+/// (or, for a test binary, in the build's directory above it), or where [`BREP_CONVERT_ENV`]
+/// says, as the core finds its workers (`silico_core::worker::worker_path`).
 fn converted(path: &Path) -> Result<ShapeData, Error> {
     let tool = silico_core::worker::worker_path(
         BREP_CONVERT_ENV,

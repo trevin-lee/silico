@@ -163,13 +163,15 @@ fn report(r: &Raw) -> ExportMesh {
         deflection: r.deflection,
         force_face_deflection: false,
         nodes: floats(nodes * 3)
-            .chunks_exact(3)
-            .map(|c| [c[0], c[1], c[2]])
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .copied()
             .chain(std::iter::repeat([0.0; 3]))
             .take(nodes)
             .collect(),
         face_nodes: l(0),
-        triangles: l(1).chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect(),
+        triangles: l(1).as_chunks::<3>().0.to_vec(),
         face_triangles: l(2),
         face_numbers: l(3),
         face_deflections: floats(r.lists[3].len()),
@@ -184,7 +186,7 @@ fn report(r: &Raw) -> ExportMesh {
         edge_faces: l(7),
         edge_numbers: l(8),
         edge_degenerate: r.flags.clone(),
-        edge_vertices: l(9).chunks_exact(2).map(|v| [v[0], v[1]]).collect(),
+        edge_vertices: l(9).as_chunks::<2>().0.to_vec(),
         edge_deflections: floats(r.lists[7].len()),
         edge_node_counts: l(10),
         edge_nodes: l(11),

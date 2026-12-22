@@ -1551,7 +1551,9 @@ fn measured(out: ffi::DistanceOut) -> Result<silico_protocol::Distance, KernelEr
     let point = |p: &ffi::Point3| [p.x, p.y, p.z];
     let pairs: Vec<[[f64; 3]; 2]> = out
         .pairs
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| [point(&pair[0]), point(&pair[1])])
         .collect();
     let Some([from, to]) =
@@ -2819,17 +2821,16 @@ fn skipped_words(elements: &[ffi::SkippedElement], input: fn(u32) -> String) -> 
     // The bridge gives them two by two.
     let key = |e: &ffi::SkippedElement| (e.kind.repr, e.input, e.index);
     let mut seen = std::collections::BTreeSet::new();
-    let pairs: Vec<&[ffi::SkippedElement]> = elements
-        .chunks_exact(2)
+    let pairs: Vec<&[ffi::SkippedElement; 2]> = elements
+        .as_chunks::<2>()
+        .0
+        .iter()
         .filter(|pair| seen.insert(pair.iter().map(key).collect::<Vec<_>>()))
         .collect();
     let mut named: Vec<String> = pairs
         .iter()
         .take(PAIRS_NAMED)
-        .filter_map(|pair| match pair {
-            [first, second] => Some(format!("{} with {}", one(first), one(second))),
-            _ => None,
-        })
+        .map(|[first, second]| format!("{} with {}", one(first), one(second)))
         .collect();
     match pairs.len().saturating_sub(PAIRS_NAMED) {
         0 => {}
@@ -2982,21 +2983,11 @@ fn tessellated(
     // out; on one that isn't, the mesh is refused, naming the first hundred and counting them
     // all (there a face that can't be meshed says something is broken: one whose edges
     // cross, its area, its halves cancelling, saying nothing).
-    let triples = |values: &[f64]| -> Vec<[f64; 3]> {
-        values.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect()
-    };
+    let triples = |values: &[f64]| -> Vec<[f64; 3]> { values.as_chunks::<3>().0.to_vec() };
     let mesh = Mesh {
         positions: triples(raw.positions()),
-        normals: raw
-            .normals()
-            .chunks_exact(3)
-            .map(|n| [n[0], n[1], n[2]])
-            .collect(),
-        triangles: raw
-            .triangles()
-            .chunks_exact(3)
-            .map(|t| [t[0], t[1], t[2]])
-            .collect(),
+        normals: raw.normals().as_chunks::<3>().0.to_vec(),
+        triangles: raw.triangles().as_chunks::<3>().0.to_vec(),
         face_triangles: raw.face_triangles().to_vec(),
         edge_points: triples(raw.edge_points()),
         edge_point_counts: raw.edge_points_per_edge().to_vec(),
@@ -3077,20 +3068,14 @@ fn export_mesh_within(
         force_face_deflection,
     )
     .map_err(KernelError::new)?;
-    let triples = |values: &[f64]| -> Vec<[f64; 3]> {
-        values.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect()
-    };
+    let triples = |values: &[f64]| -> Vec<[f64; 3]> { values.as_chunks::<3>().0.to_vec() };
     Ok(ExportMesh {
         tolerance,
         deflection,
         force_face_deflection,
         nodes: triples(raw.nodes()),
         face_nodes: raw.face_nodes().to_vec(),
-        triangles: raw
-            .triangles()
-            .chunks_exact(3)
-            .map(|t| [t[0], t[1], t[2]])
-            .collect(),
+        triangles: raw.triangles().as_chunks::<3>().0.to_vec(),
         face_triangles: raw.face_triangles().to_vec(),
         face_numbers: raw.face_numbers().to_vec(),
         face_deflections: raw.face_deflections().to_vec(),
@@ -3105,11 +3090,7 @@ fn export_mesh_within(
         edge_faces: raw.edge_faces().to_vec(),
         edge_numbers: raw.edge_numbers().to_vec(),
         edge_degenerate: raw.edge_degenerate().iter().map(|&b| b != 0).collect(),
-        edge_vertices: raw
-            .edge_vertices()
-            .chunks_exact(2)
-            .map(|v| [v[0], v[1]])
-            .collect(),
+        edge_vertices: raw.edge_vertices().as_chunks::<2>().0.to_vec(),
         edge_deflections: raw.edge_deflections().to_vec(),
         edge_node_counts: raw.edge_node_counts().to_vec(),
         edge_nodes: raw.edge_nodes().to_vec(),

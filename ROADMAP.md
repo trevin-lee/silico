@@ -16,6 +16,7 @@ Every milestone ends with `/adversarial-review --milestone`, and the council mus
 | M5 | This file | Detailed when M4 ends |
 | M6 – Modeling features | [docs/roadmap/m6-features.md](docs/roadmap/m6-features.md) | Detailed, under way |
 | M7 – Parameters and expressions | [docs/roadmap/m7-parameters.md](docs/roadmap/m7-parameters.md) | Planned, its decisions taken (Fable, 2026-12-14); M7.1, the language alone, and M7.2, parameters in the document, are built ahead of M6's milestone review (Fable, 2026-12-17), and M7.3, expressions in feature fields, and M7.4, expressions in sketch dimensions, after them (2026-12-19); M7.5 onward waits on it |
+| The GPUI port | [docs/design/gpui-port.md](docs/design/gpui-port.md) | Decided (Trevin, 2026-12-20); phase 0, the spike and the design, under way; then the egui app's panes moved one PR each, and the egui app removed at parity |
 | FreeCAD file import | [docs/roadmap/freecad-import.md](docs/roadmap/freecad-import.md) | Outline, detailed when its prerequisites exist |
 
 **How to work through a plan:**
@@ -66,6 +67,11 @@ Named parameters at the top of the document, and any feature's value or sketch's
 **Done when** M4.9's bracket, re-driven by parameters over MCP, rebuilds each variant to its volume by hand and to FreeCAD 1.1.3's build, its fillet's edge found by name in each.
 
 The plan, its decisions taken: [docs/roadmap/m7-parameters.md](docs/roadmap/m7-parameters.md).
+
+### The GPUI port
+The app moves from egui to GPUI, as gpui-essentials pins it (Zed's gpui 0.3.0) with its components (Trevin, 2026-12-20). Phase 0 is a spike (`silico-app-gpui`): a window with the viewport, drawn by silico-render on a wgpu device of its own straight into a native view GPUI shows beneath its content, picking by name, orbited, panned, zoomed, and hovered through GPUI's events, with overlays over it; the timeline from `timeline`; and a test driving it headless on Linux. Then the egui app's panes move over one PR each, in the design's order, the egui app shipping until the GPUI app reaches parity, then removed.
+
+**Done when** the GPUI app does everything the egui app does, `slice.rs` among its tests, and the egui app is gone.
 
 ### FreeCAD file import
 Once M2, M3, refine, and the `import` feature (with a deterministic STEP writer) exist; it doesn't block the slice. Silico opens a FreeCAD `.FCStd` file and saves it as a Silico document, one way: features Silico has become Silico features, checked against the shapes FreeCAD stored, and the rest come in as shapes with no history or are left out, reported. Silico never writes `.FCStd`.

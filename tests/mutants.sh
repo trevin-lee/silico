@@ -154,15 +154,16 @@ trap 'rm -f "$nextest_config"' EXIT
 # 43796510701's took up to 965 s against its 280 s baseline (3.4 times, 2026-11-16). Load
 # lengthens both alike, so at 3 times the widest of them would time out once load took the
 # baseline past about 520 s; at 4 it never does. A package with many dependents and few tests of
-# its own (silico-protocol, whose mutants run every workspace test) can still pass the
-# limit: its small baseline leaves it at the 30-minute floor. cargo-mutants has no upper
+# its own (silico-protocol, whose mutants run every workspace test) is left at the floor by
+# its small baseline: the 60 minutes below. cargo-mutants has no upper
 # bound on the limit, and the worst case is a mutant that slows tests without failing them
 # (one that fails a test ends the run there: the profile keeps nextest's fail-fast), which
 # runs to the limit. On CI's hosted runners (mutants.yml) a shard holds about 180 minutes of
 # mutants, each estimated by the tests it runs (.github/mutants-tests.py --minutes), and at
 # most 40, in a job of 6 hours (350 minutes): with its setup and baseline under half an hour,
 # that leaves about 2.5 hours for mutants slower than their estimate, room for four that run
-# past it to a 30-minute limit, or fewer at a longer one (a baseline past 450 s). A shard past
+# past it to a 30-minute limit, or fewer at a longer one (a baseline past 450 s, or a
+# workspace-wide mutant's 60 minutes, below). A shard past
 # them ends at its job's limit, and the summary reads it incomplete. (On the CI VM, loaded, at 80 mutants
 # a shard of 24 hours, run 44253716210's took about 250 s each against a 1305 s baseline.) A
 # fixed 30 minutes would instead time out every mutant once the baseline passed it, each a
@@ -176,7 +177,23 @@ trap 'rm -f "$nextest_config"' EXIT
 # run 39630661896's 11 timeouts.) A hung test, retried twice on CI, takes 15 minutes from
 # when it starts, at most about 5 into the run: nextest ends it first, and its failure
 # catches the mutant. A run past its limit times out, and a timeout is triaged as missed.
-cargo mutants --in-place --minimum-test-timeout 1800 --timeout-multiplier 4 \
+#
+# A mutant that runs every workspace test (no --test-package: silico-protocol's, and the
+# worker binaries' code, .github/mutants-tests.py) gets 60 minutes, not 30: run 50976422174's
+# history.rs:365:47 mutant, which changes nothing, passed 11,443 of the workspace's 11,886
+# tests in 1,798 s on a hosted runner before 30 minutes cut it off (2026-12-22), so a whole
+# pass, about 31 minutes at that rate, can't finish in 30, and every mutant there that no test
+# catches ended as a timeout, read by hand from its log, never as missed. 60 is about twice
+# that pass. A shard running at its estimate (mutants.yml's plan, 14 minutes a mutant) has
+# room for some three that run to it; the slowest shards measured, at 22.1 a mutant, about
+# one, beside setups and baselines of some 7 minutes (run 51049270360).
+floor=3600
+for arg in "$@"; do
+  case $arg in
+  --test-package | --test-package=*) floor=1800 ;;
+  esac
+done
+cargo mutants --in-place --minimum-test-timeout "$floor" --timeout-multiplier 4 \
   --cargo-test-arg=-E --cargo-test-arg="$filter" \
   --cargo-test-arg=--config-file --cargo-test-arg="$nextest_config" \
   --cargo-test-arg=--profile --cargo-test-arg=silico-mutants "$@"

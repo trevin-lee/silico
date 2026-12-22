@@ -889,7 +889,9 @@ pub(crate) mod tests {
     /// the solid colour's.
     pub(crate) fn cover(mesh: &epaint::Mesh, at: Pos2) -> f32 {
         mesh.indices
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .filter_map(|triangle| {
                 let [a, b, c] = [0, 1, 2].map(|k| &mesh.vertices[triangle[k] as usize]);
                 let (ab, ac, ap) = (b.pos - a.pos, c.pos - a.pos, at - a.pos);

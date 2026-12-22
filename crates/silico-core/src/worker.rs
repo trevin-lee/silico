@@ -1842,8 +1842,9 @@ pub(crate) fn thread_error(what: &str, e: &io::Error) -> Error {
 
 /// A worker executable: the one `env` names, or `binary` beside the running executable, its
 /// links resolved, so a `silico` reached through a link (on `PATH`, in a pixi environment)
-/// finds the workers beside the build it links to. Cargo puts test binaries in a `deps`
-/// directory below the worker's, so from there it looks one directory up. `noun` names the
+/// finds the workers beside the build it links to. Cargo puts test binaries below the
+/// workers' directory (`deps/`, or since Cargo 1.100 `build/<package>/<hash>/out/`), so
+/// from there it looks in that directory ([`profile_dir`]). `noun` names the
 /// worker in errors, and `build` says how to build it. Not found, it's `worker_unavailable`,
 /// naming the directory looked in and the worker looked for.
 pub fn worker_path(env: &str, binary: &str, noun: &str, build: &str) -> Result<PathBuf, Error> {
@@ -1872,11 +1873,29 @@ pub fn worker_path(env: &str, binary: &str, noun: &str, build: &str) -> Result<P
     beside(&exe, env, binary, noun, build)
 }
 
-/// `binary` beside `exe` once `exe`'s links are resolved (or beside its `deps` directory's
-/// parent), if it's a file there. An `exe` that can't be resolved is looked beside as it's
-/// given: on Linux, an executable replaced while it runs (a rebuild, an upgrade) reads as
-/// `PATH (deleted)`, whose directory is the one it ran from, as the lookup did before
-/// it resolved links.
+/// The build's directory (`target/debug`, say) holding a test binary that's in `dir`, if
+/// `dir` is where Cargo puts test binaries: `deps/` below it, or since Cargo 1.100 (its
+/// build-dir layout) `build/<package>/<hash>/out/`. Cargo puts the workspace's executables,
+/// the workers among them, in the build's directory itself.
+fn profile_dir(dir: &Path) -> Option<&Path> {
+    let name = dir.file_name()?;
+    if name == "deps" {
+        return dir.parent();
+    }
+    if name == "out" {
+        let build = dir.parent()?.parent()?.parent()?;
+        if build.file_name()? == "build" {
+            return build.parent();
+        }
+    }
+    None
+}
+
+/// `binary` beside `exe` once `exe`'s links are resolved (or, for a test binary, in the
+/// build's directory above it, [`profile_dir`]), if it's a file there. An `exe` that can't
+/// be resolved is looked beside as it's given: on Linux, an executable replaced while it runs
+/// (a rebuild, an upgrade) reads as `PATH (deleted)`, whose directory is the one it ran
+/// from, as the lookup did before it resolved links.
 fn beside(exe: &Path, env: &str, binary: &str, noun: &str, build: &str) -> Result<PathBuf, Error> {
     let resolved = std::fs::canonicalize(exe).unwrap_or_else(|_| {
         use std::os::unix::ffi::OsStrExt as _;
@@ -1890,11 +1909,7 @@ fn beside(exe: &Path, env: &str, binary: &str, noun: &str, build: &str) -> Resul
     });
     let name = format!("{binary}{}", std::env::consts::EXE_SUFFIX);
     let dir = resolved.parent().unwrap_or(Path::new("."));
-    let dir = if dir.file_name().is_some_and(|n| n == "deps") {
-        dir.parent().unwrap_or(dir)
-    } else {
-        dir
-    };
+    let dir = profile_dir(dir).unwrap_or(dir);
     let worker = dir.join(&name);
     if worker.is_file() {
         return Ok(worker);
@@ -3608,9 +3623,11 @@ mod tests {
         // Resolved, as the lookup resolves it (macOS's temporary directory is a link).
         let base = std::fs::canonicalize(root.path()).unwrap();
         std::fs::create_dir_all(base.join("bin/deps")).unwrap();
+        std::fs::create_dir_all(base.join("bin/build/silico-core/0123abcd/out")).unwrap();
         std::fs::create_dir_all(base.join("link")).unwrap();
         std::fs::write(base.join("bin/silico"), "").unwrap();
         std::fs::write(base.join("bin/deps/a-test"), "").unwrap();
+        std::fs::write(base.join("bin/build/silico-core/0123abcd/out/a-test"), "").unwrap();
         if with_worker {
             std::fs::write(base.join("bin/silico-kernel-worker"), "").unwrap();
         }
@@ -3639,6 +3656,23 @@ mod tests {
     }
 
     #[test]
+    fn a_test_binary_is_looked_beside_from_cargos_build_directory_alone() {
+        use std::path::Path;
+        let profile = |dir: &str| super::profile_dir(Path::new(dir)).map(Path::to_path_buf);
+        assert_eq!(profile("/t/debug/deps"), Some("/t/debug".into()));
+        assert_eq!(
+            profile("/t/debug/build/silico-core/0123abcd/out"),
+            Some("/t/debug".into())
+        );
+        // An `out` that isn't three below a `build`, and any other directory: none.
+        assert_eq!(profile("/t/debug/silico-core/0123abcd/out"), None);
+        assert_eq!(profile("/t/debug/build/0123abcd/out"), None);
+        assert_eq!(profile("/out"), None);
+        assert_eq!(profile("/t/debug"), None);
+        assert_eq!(profile("/t/debug/build/silico-core/0123abcd"), None);
+    }
+
+    #[test]
     fn a_worker_is_found_beside_the_executable_a_link_leads_to() {
         let (_root, base) = install(true);
         let worker = base.join("bin/silico-kernel-worker");
@@ -3656,6 +3690,11 @@ mod tests {
         // A test binary in deps/: one directory up.
         assert_eq!(
             kernel_worker_beside(&base.join("bin/deps/a-test")).unwrap(),
+            worker
+        );
+        // One where Cargo 1.100 puts it, build/<package>/<hash>/out/: four up.
+        assert_eq!(
+            kernel_worker_beside(&base.join("bin/build/silico-core/0123abcd/out/a-test")).unwrap(),
             worker
         );
         // A link to a link.
@@ -3690,6 +3729,11 @@ mod tests {
         let deps = kernel_worker_beside(&bin.join("deps/a-test")).unwrap_err();
         assert_eq!(deps.message(), missing(&bin, &bin.join("deps/a-test"), ""));
         assert_eq!(deps.suggestion(), Some(suggestion.as_str()));
+        // And one in build/<package>/<hash>/out/: bin/ too.
+        let out = bin.join("build/silico-core/0123abcd/out/a-test");
+        let built = kernel_worker_beside(&out).unwrap_err();
+        assert_eq!(built.message(), missing(&bin, &out, ""));
+        assert_eq!(built.suggestion(), Some(suggestion.as_str()));
         // A worker that's a directory isn't one, and is said to be one.
         std::fs::create_dir(bin.join("silico-kernel-worker")).unwrap();
         let dir = kernel_worker_beside(&bin.join("silico")).unwrap_err();
