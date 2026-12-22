@@ -15,14 +15,13 @@
 
 use eframe::egui::Vec2;
 use silico_core::views::{self, NamedView};
-use silico_protocol::vec3::{cross, dot, sub};
+use silico_protocol::vec3::{dot, sub};
 use silico_protocol::{Camera, Frame, Projection, least_view_height};
 
-/// How far a drag of one point orbits, in degrees: half a turn across 360 points.
-pub const ORBIT_DEGREES_PER_POINT: f64 = 0.5;
-
-/// How far the wheel scrolls, in points, to halve (or double) the view's size.
-pub const ZOOM_POINTS_PER_OCTAVE: f64 = 200.0;
+/// Orbit, pan, and zoom, shared with the GPUI app (`silico_render::navigate`).
+pub use silico_render::navigate::{
+    ORBIT_DEGREES_PER_POINT, ZOOM_POINTS_PER_OCTAVE, mm_per_point, orbit, pan, zoom,
+};
 
 /// A perspective view's vertical angle, in degrees, when the view is switched to one.
 pub const PERSPECTIVE_FIELD_OF_VIEW: f64 = 30.0;
@@ -46,16 +45,6 @@ fn scaled(a: [f64; 3], s: f64) -> [f64; 3] {
     [a[0] * s, a[1] * s, a[2] * s]
 }
 
-/// `v` turned by `angle` radians about the unit `axis` (Rodrigues' formula).
-fn rotated(v: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
-    let (sin, cos) = (libm::sin(angle), libm::cos(angle));
-    let along = dot(axis, v) * (1.0 - cos);
-    add(
-        add(scaled(v, cos), scaled(cross(axis, v), sin)),
-        scaled(axis, along),
-    )
-}
-
 /// `camera` if it makes a frame ([`Camera::frame`]).
 fn checked(camera: Camera) -> Option<Camera> {
     camera.frame().ok().map(|_| camera)
@@ -64,85 +53,6 @@ fn checked(camera: Camera) -> Option<Camera> {
 /// `camera` if it passes its check at an image `width` by `height`.
 fn checked_at(camera: Camera, width: u32, height: u32) -> Option<Camera> {
     camera.check(width, height).ok().map(|_| camera)
-}
-
-/// How many mm a point spans at the target's depth, in a view `height` points high: what a
-/// pan moves the view by for each point dragged.
-pub fn mm_per_point(camera: &Camera, height: f64) -> Option<f64> {
-    let frame = camera.frame().ok()?;
-    let view_height = match camera.projection {
-        Projection::Orthographic { view_height } => view_height,
-        Projection::Perspective { field_of_view } => {
-            2.0 * frame.distance * libm::tan(field_of_view.to_radians() / 2.0)
-        }
-    };
-    (height > 0.0 && height.is_finite()).then(|| view_height / height)
-}
-
-/// Orbits about the target by a drag of `dx`, `dy` points (y down, as the screen's), as
-/// Fusion's constrained orbit turns a Z-up model: across, about the world's Z through the
-/// target; up and down, about the view's right. The model turns with the pointer: a drag to
-/// the right brings its left side into view, and a drag up its bottom.
-pub fn orbit(camera: &Camera, dx: f64, dy: f64) -> Option<Camera> {
-    let frame = camera.frame().ok()?;
-    let per_point = ORBIT_DEGREES_PER_POINT.to_radians();
-    let turn = |v: [f64; 3]| {
-        let tilted = rotated(v, frame.right, -dy * per_point);
-        rotated(tilted, [0.0, 0.0, 1.0], -dx * per_point)
-    };
-    let offset = turn(sub(camera.eye, camera.target));
-    checked(Camera {
-        eye: add(camera.target, offset),
-        up: turn(frame.up),
-        ..*camera
-    })
-}
-
-/// Pans by a drag of `dx`, `dy` points (y down) in a view `height` points high: the model
-/// follows the pointer at the target's depth.
-pub fn pan(camera: &Camera, dx: f64, dy: f64, height: f64) -> Option<Camera> {
-    let frame = camera.frame().ok()?;
-    let mm = mm_per_point(camera, height)?;
-    let shift = add(scaled(frame.right, -dx * mm), scaled(frame.up, dy * mm));
-    checked(Camera {
-        eye: add(camera.eye, shift),
-        target: add(camera.target, shift),
-        ..*camera
-    })
-}
-
-/// Zooms by `scroll` points of the wheel (positive toward the model: in) toward the point
-/// under the cursor, `cursor` points from the view's centre (y down), in a view `height`
-/// points high: that point, at the target's depth, stays under the cursor (#196's M5.6;
-/// docs/design/m5.0-app.md, section 8). The view's size scales by 2^(−scroll / 200).
-pub fn zoom(camera: &Camera, scroll: f64, cursor: [f64; 2], height: f64) -> Option<Camera> {
-    let frame = camera.frame().ok()?;
-    let mm = mm_per_point(camera, height)?;
-    let factor = libm::exp2(-scroll / ZOOM_POINTS_PER_OCTAVE);
-    let under = add(
-        camera.target,
-        add(
-            scaled(frame.right, cursor[0] * mm),
-            scaled(frame.up, -cursor[1] * mm),
-        ),
-    );
-    let about = |p: [f64; 3]| add(under, scaled(sub(p, under), factor));
-    let target = about(camera.target);
-    let (eye, projection) = match camera.projection {
-        Projection::Orthographic { view_height } => (
-            add(camera.eye, sub(target, camera.target)),
-            Projection::Orthographic {
-                view_height: view_height * factor,
-            },
-        ),
-        Projection::Perspective { .. } => (about(camera.eye), camera.projection),
-    };
-    checked(Camera {
-        projection,
-        eye,
-        target,
-        up: camera.up,
-    })
 }
 
 /// Fits the view to `bounds` in an image `width` by `height`, looking the way it looks: the

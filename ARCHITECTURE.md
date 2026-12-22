@@ -1,6 +1,6 @@
 # Silico architecture
 
-Silico is a parametric CAD system with a Rust core, an egui/wgpu UI, and OpenCascade (OCCT) as the geometry kernel. FreeCAD is the reference implementation: we study how it solves hard problems such as topological naming and the edge cases its history records, then re-implement that behavior in idiomatic Rust. Humans and agents are equal clients of the same core.
+Silico is a parametric CAD system with a Rust core, a GPUI UI with a wgpu viewport, and OpenCascade (OCCT) as the geometry kernel. FreeCAD is the reference implementation: we study how it solves hard problems such as topological naming and the edge cases its history records, then re-implement that behavior in idiomatic Rust. Humans and agents are equal clients of the same core.
 
 This document records decisions. The **Invariants** section is enforced by the review skills in `.claude/skills/`. Change an invariant only with the maintainer's explicit agreement, and record why.
 
@@ -8,12 +8,12 @@ This document records decisions. The **Invariants** section is enforced by the r
 
 1. **No C++ runs in the app process.** OCCT, PlaneGCS, and OndselSolver run only in worker processes. A worker crash becomes a structured error, never an app crash.
 2. **Workers are dumb.** A geometry operation goes in; a shape plus raw history (input sub-shape → output sub-shapes) comes out. Topological naming, the feature graph, recompute, caching, and error reporting all live in the Rust core. The render worker is dumb the same way: a scene (the kernel's meshes, the core's camera and highlights) goes in; a PNG and, when asked, the ID buffer come out; the core has decided every name and every refusal but a worker fault before it asks.
-3. **One headless core, many clients.** The egui app, the MCP server, the CLI, and the tests all go through the same command API. Anything the UI can do, the API can do.
+3. **One headless core, many clients.** The app, the MCP server, the CLI, and the tests all go through the same command API. Anything the UI can do, the API can do.
 4. **The UI thread never blocks** on recompute, worker calls, or IO.
 5. **Recompute is bit-identical on every checked platform.** The same document rebuilt by the same build of Silico's workers gives byte-identical shapes, names, and saved documents in every run and on every checked platform. Checked platforms are macOS ARM and Linux x86; a platform joins the list once it gives every determinism reference byte for byte: the stress test's (`pixi run stress`, `tests/determinism/stress-reference.json`), the sketch solver's (`generated_sketches_solve_to_the_references_bits`, crates/silico-sketch/tests/stress.rs, `sketch-stress-reference.json`), the oracle cases' (`every_oracle_case_builds_the_same_every_time_and_everywhere`, crates/silico-oracle/tests/determinism.rs, `oracle-reference.json`), the golden models', the saved documents and their stored names (`every_golden_model_rebuilds_to_its_fingerprints_and_formats_to_its_own_bytes` and the naming schemes' documents, crates/silico-cli/tests/golden.rs, `tests/golden/`), and the expressions' (`generated_expressions_evaluate_to_the_references_bits`, crates/silico-core/src/expr/reference.rs, `expression-reference.json`). The *Deterministic kernel* section explains how. Any difference is a bug: a rebuild that doesn't match a stored fingerprint fails as drift and is never smoothed over.
 6. **Documents are git-native text.** The file stores the feature timeline, never B-rep. B-rep and meshes are rebuildable caches and are never committed. No LFS.
 7. **One modeling workflow.** There is no Part vs PartDesign split. Primitives, booleans, and sketch-based features are all features in one timeline, and a feature can target any body.
-8. **`unsafe` appears only in FFI crates**, and in one OS-boundary exception: `silico-worker`, for a worker's inherited descriptors only (taking its socket, descriptor 3, and closing the others it inherited), agreed by the maintainer on 2026-10-16 so both workers share one copy. No panics on paths reachable from user, agent, file, or worker input. Those return structured errors.
+8. **`unsafe` appears only in FFI crates**, and in one OS-boundary exception: `silico-worker`, for a worker's inherited descriptors only (taking its socket, descriptor 3, and closing the others it inherited), agreed by the maintainer on 2026-10-16 so both workers share one copy. `silico-surface`, the GPUI app's macOS view and its Metal layer, is an FFI crate in this sense (AppKit's and QuartzCore's calls through `objc2`, `gpui::NativeView::new`, and wgpu's `create_surface_unsafe` on the layer), agreed by the maintainer on 2026-12-20 with the two-device viewport (docs/design/gpui-port.md, section 3). No panics on paths reachable from user, agent, file, or worker input. Those return structured errors.
 9. **Errors are structured:** a stable code, the feature, the sub-elements at fault (every one, or, where there are too many to list, the first hundred and how many there are), the parameter at fault, the cause, and a suggestion. `tracing` spans follow work across the worker boundary.
 10. **Port behavior, not lines.** FreeCAD is the reference for *what* the code must do and *why*. The Rust is idiomatic in *how*.
 11. **Oracle and golden tests are protected.** Any change to `tests/oracle/` or `tests/golden/` needs the maintainer's review.
@@ -22,7 +22,7 @@ This document records decisions. The **Invariants** section is enforced by the r
 
 ```
 ┌─ silico app ────────┐  ┌─ silico serve ──────┐  ┌─ silico (CLI) ──────┐
-│ egui UI             │  │ MCP server (stdio)  │  │ check · fmt · show  │
+│ GPUI UI             │  │ MCP server (stdio)  │  │ check · fmt · show  │
 │   └► command API    │  │   └► command API    │  │   └► command API    │
 └─────────┬───────────┘  └─────────┬───────────┘  └─────────┬───────────┘
           └────────────────────────┬────────────────────────┘
@@ -80,15 +80,17 @@ Evidence, in `tests/determinism/`: with OCCT 7.9.3, PR #1600, and the full shim,
 | `silico-sketch` | PlaneGCS binding and sketch worker |
 | `silico-worker` | What every worker process is: the inherited socket, the request loop, and logging, shared by every worker; the floating-point trap checks, by those whose output is a result |
 | `silico-assembly` | OndselSolver binding and assembly worker (planned, not yet a crate) |
-| `silico-render` | `re_renderer` rendering: the render worker binary (headless PNGs on lavapipe, M4.6) and the viewport (M5) |
-| `silico-app` | egui UI client |
+| `silico-render` | `re_renderer` rendering: the render worker binary (headless PNGs on lavapipe, M4.6) and the viewport (M5), and the viewport's camera controls both apps share (`navigate`) |
+| `silico-app` | The egui UI client, shipping until the GPUI app reaches parity, then removed (docs/design/gpui-port.md) |
+| `silico-app-gpui` | The GPUI UI client: Zed's GPUI (gpui 0.3.0, gpui-essentials' pin) with gpui-essentials' components; its viewport on a wgpu device of its own, drawing into a native view GPUI shows (docs/design/gpui-port.md) |
+| `silico-surface` | The viewport's view in GPUI's window (an `NSView` hosting a `CAMetalLayer`, shown by GPUI as a native view and drawn into as a wgpu surface; macOS), an FFI crate |
 | `silico-font` | The app's fonts (Inter Medium, JetBrains Mono Regular) with their OFL-1.1 licences, a crate of its own so `deny.toml` admits that licence for it alone |
 | `silico-mcp` | MCP server client, including the perception tools |
 | `silico-cli` | `check`, `fmt`, `show`, `export`, `serve`, CI commands |
 | `silico-oracle` | Differential test harness against FreeCAD |
 | `silico-view` | Debug views of geometry in the Rerun viewer, beside the app (`pixi run view`) |
 
-`silico-core` must never depend on egui, wgpu, or any client crate.
+`silico-core` must never depend on egui, GPUI, wgpu, or any client crate.
 
 ## Document model
 
@@ -206,9 +208,10 @@ FreeCAD avoids this problem by storing each feature's B-rep in the file and load
 - **Behavior follows SolidWorks:** what a tool does, sketch inference and auto-constraints, selection and pre-selection, dragging, how features react to edits, and rebuild and error feedback.
 - **Visuals and UI follow Fusion 360:** layout (browser tree, timeline bar, toolbar organization), dialogs and in-canvas manipulators, and the overall look.
 
-Rerun's `re_ui` provides the dark styling toolkit (color, type, density) used to build that UI.
+In the egui app, Rerun's `re_ui` provides the dark styling toolkit (color, type, density) used to build that UI; the GPUI app copies its values (`silico-app-gpui`'s `theme`).
 
-- egui with `egui_tiles` for docking.
+- GPUI, as gpui-essentials pins it (Zed's gpui 0.3.0, from crates.io), with gpui-essentials' components (Trevin, 2026-12-20; docs/design/gpui-port.md). The egui app (egui with `egui_tiles`) ships until the GPUI app reaches parity, then is removed.
+- The viewport draws on a wgpu device of its own, never GPUI's, and draws straight into a view GPUI shows beneath its content (on macOS an `NSView` hosting a `CAMetalLayer`, GPUI's `NativeView`), its input taken through GPUI's events from an element over it, so a lost viewport device leaves the window running, the viewport paces itself, and its wgpu moves apart from GPUI's renderer. Picking reads back on the viewport's device.
 - The viewport is built on `re_renderer`, pinned to a version. Fork it only if CAD features need changes to its internals.
 - The hard parts are in the viewport: crisp edges, hidden-line display, silhouettes, precise picking, and sketch overlays.
 
@@ -242,7 +245,7 @@ FreeCAD's spreadsheet *capability* (named parameters driving the model) is in st
 
 ## License
 
-AGPL-3.0-or-later ([LICENSE](LICENSE)). Silico's dependencies are LGPL (FreeCAD, OCCT, PlaneGCS, OndselSolver) and MIT/Apache (egui, wgpu, Rerun crates), all compatible with AGPL-3.0; the fonts in `silico-font` are OFL-1.1, distributed alongside the code under their own license. Code taken from them keeps its own license and notice: PlaneGCS in `third_party/planegcs` (LGPL-2.1-or-later, `LICENSE.FreeCAD`), the fonts' OFL texts, Rerun's MIT notice on the style constants `silico-app`'s theme takes from `re_ui`, and three.js's MIT notice beside the copy the prototype in `docs/design/m5-ui/` vendors. `deny.toml` admits only licenses compatible with Silico's.
+AGPL-3.0-or-later ([LICENSE](LICENSE)). Silico's dependencies are LGPL (FreeCAD, OCCT, PlaneGCS, OndselSolver) and MIT/Apache (GPUI, gpui-essentials, egui, wgpu, Rerun crates), all compatible with AGPL-3.0; the fonts in `silico-font` are OFL-1.1, distributed alongside the code under their own license. Code taken from them keeps its own license and notice: PlaneGCS in `third_party/planegcs` (LGPL-2.1-or-later, `LICENSE.FreeCAD`), the fonts' OFL texts, Rerun's MIT notice on the style constants `silico-app`'s and `silico-app-gpui`'s themes take from `re_ui`, and three.js's MIT notice beside the copy the prototype in `docs/design/m5-ui/` vendors. `deny.toml` admits only licenses compatible with Silico's.
 
 ## Open questions
 

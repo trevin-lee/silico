@@ -173,8 +173,10 @@ mod tests {
             .downcast_ref::<Float32Array>()
             .unwrap()
             .values()
-            .chunks_exact(3)
-            .map(|n| [n[0], n[1], n[2]])
+            .as_chunks::<3>()
+            .0
+            .to_vec()
+            .into_iter()
             .collect::<Vec<_>>();
         assert_eq!(values, triangle().normals);
     }

@@ -27,7 +27,6 @@ use super::draw::{
 use super::draw::{add, direction, mul};
 use super::hit::{Hit, SketchPick, hit};
 use super::screen::Placed;
-use super::style::*;
 use super::*;
 
 pub(crate) fn id(text: &str) -> ElementId {

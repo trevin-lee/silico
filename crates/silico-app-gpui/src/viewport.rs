@@ -1,0 +1,1583 @@
+//! The viewport pane (docs/design/gpui-port.md, section 3): the model's display meshes, read
+//! through the command API (`meshes`), drawn by [`crate::gpu`] on the viewport's own device,
+//! straight into the window's view on macOS; a click or a hover picked from the frame's ID
+//! buffer on that device and resolved at once to the element's name, from the mesh read that
+//! drew it. The shown sketches' lines (`sketch`) are drawn among the bodies in their state's
+//! colour. The camera is the pane's own once it's moved ([`Viewport::navigate`]).
+//!
+//! A frame is drawn only when something it shows has changed (the camera, the size, the
+//! bodies, a selection or hover, the lines) or a picking is to be asked, and another is asked
+//! for only while there's GPU work to finish: an idle pane draws nothing.
+//!
+//! Every command runs off the UI thread ([`Running`]), polled at each paint; the device is
+//! started off it too. Nothing here waits.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::mpsc;
+use std::sync::{Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use silico_core::command::meshes::{MeshElement, Meshes, MeshesRead};
+use silico_core::command::sketch::SketchRead;
+use silico_core::command::{ModelChoice, Running, SessionId, Sessions};
+use silico_core::document::FeatureId;
+use silico_core::kernel::Clients;
+use silico_core::views::NamedView;
+use silico_protocol::{Camera, MAX_RENDER_SIDE, Mesh};
+use silico_render::render::{Lines, Look, Strips};
+
+use crate::gpu::{
+    self, Adapter, Drawn, Element, Fault, Frame, Gpu, Outlines, Picking, PixelRect, Tint, Tinted,
+};
+use crate::theme;
+
+/// How far from the pointer a click takes an edge, in pixels, each way: the picking
+/// rectangle's half side.
+pub const PICK_REACH: i32 = 3;
+
+/// How many paints a picking waits for its answer, which comes a frame or two after it's
+/// asked: past this it's let go (a renderer that answers none), so the frames asked for
+/// while one waits stop. The egui app's `PICK_FRAMES`.
+pub const PICK_FRAMES: u32 = 8;
+
+/// The first delay before a mesh read that was refused is asked again; each refusal after
+/// it doubles it, up to [`RETRY_MOST`]. The egui app's.
+pub const RETRY_FIRST: Duration = Duration::from_millis(250);
+
+/// The longest delay before a refused mesh read is asked again.
+pub const RETRY_MOST: Duration = Duration::from_secs(8);
+
+/// A face, edge, or vertex the viewport has selected: its body and element, and its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selected {
+    pub body: u32,
+    pub element: Element,
+    pub name: String,
+}
+
+/// A body as the last mesh read gave it: its elements' names in the mesh's order, which the
+/// ID buffer numbers from 1.
+struct Body {
+    faces: Vec<String>,
+    edges: Vec<String>,
+    vertices: Vec<String>,
+}
+
+impl Body {
+    /// The names of `element`'s kind, and its number in them.
+    fn names(&self, element: Element) -> (&[String], u32) {
+        match element {
+            Element::Face(n) => (&self.faces, n),
+            Element::Edge(n) => (&self.edges, n),
+            Element::Vertex(n) => (&self.vertices, n),
+        }
+    }
+
+    /// The name of `element`, if the body has it.
+    fn name(&self, element: Element) -> Option<&String> {
+        let (names, n) = self.names(element);
+        names.get(usize::try_from(n).ok()?.checked_sub(1)?)
+    }
+
+    /// The element of `kind`'s kind named `name`, if the body has one.
+    fn find(&self, kind: Element, name: &str) -> Option<Element> {
+        let (names, _) = self.names(kind);
+        let n = u32::try_from(names.iter().position(|x| x == name)? + 1).ok()?;
+        Some(match kind {
+            Element::Face(_) => Element::Face(n),
+            Element::Edge(_) => Element::Edge(n),
+            Element::Vertex(_) => Element::Vertex(n),
+        })
+    }
+}
+
+/// A frame's elements, each of a body.
+type Elements = Vec<(u32, Element)>;
+
+/// What a picking was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    /// A click: what it finds is selected.
+    Click,
+    /// The pointer resting over the pane: what it finds is hovered (pre-selected).
+    Hover,
+}
+
+/// A picking a frame asked for, awaiting its answer.
+#[derive(Debug, Clone, Copy)]
+struct Asked {
+    /// The serial of the frame that asked: only its answer is taken.
+    frame: u64,
+    rect: PixelRect,
+    purpose: Purpose,
+    /// Paints since it was asked with nothing on the GPU: each a chance the answer had to
+    /// come back, however slow the GPU.
+    paints: u32,
+}
+
+/// A shown sketch's lines, as [`Viewport::sketch_lines`] gives them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShownLines {
+    /// Each strip's points, in the document's space.
+    pub strips: Vec<Vec<[f64; 3]>>,
+    /// The colour they're drawn in.
+    pub colour: [u8; 4],
+}
+
+/// A shown sketch's lines: their points, kept to be read back, and the strips drawn.
+struct SketchLines {
+    points: Vec<Vec<[f64; 3]>>,
+    strips: Strips,
+    colour: [u8; 4],
+}
+
+/// The device, as it stands.
+enum Device {
+    /// Being made, off the UI thread.
+    Starting(mpsc::Receiver<Result<gpu::Started, Fault>>),
+    Ready(Box<Gpu>),
+    Failed(Fault),
+}
+
+/// The viewport's state: what it reads, what it holds, and what it's been asked.
+pub struct Viewport {
+    view: NamedView,
+    device: Device,
+    reading: Option<Running<MeshesRead>>,
+    /// Whether the model changed since the last mesh read was asked.
+    stale: bool,
+    /// When a refused mesh read is asked again, and the delay after the next refusal.
+    retry_at: Option<Instant>,
+    retry_delay: Duration,
+    /// Whether the shown sketches are to be read again (the timeline listed them anew).
+    sketches_stale: bool,
+    camera: Option<Camera>,
+    /// The camera the last read gave for the pane's named view: Home's.
+    home: Option<Camera>,
+    /// Whether the camera has been moved from the read's since Home.
+    navigated: bool,
+    bodies: BTreeMap<u32, Body>,
+    /// Each body's newest mesh read but not yet uploaded (the device still starting).
+    waiting: BTreeMap<u32, Arc<Mesh>>,
+    sketches: Vec<(FeatureId, Running<SketchRead>)>,
+    lines: BTreeMap<FeatureId, SketchLines>,
+    /// The pixel last clicked, whose picking is asked for at the next frame drawn.
+    click: Option<[i32; 2]>,
+    /// The pixel the pointer rests on, if it's over the pane, and whether it has moved
+    /// (or the view under it) since its picking was last asked.
+    hover_at: Option<[i32; 2]>,
+    hover_moved: bool,
+    asked: Option<Asked>,
+    serial: u64,
+    selected: Option<Selected>,
+    hovered: Option<Selected>,
+    /// Why the last mesh read gave no bodies, if it didn't.
+    read_problem: Option<String>,
+    /// Why the last frame couldn't be drawn, if it couldn't.
+    draw_fault: Option<Fault>,
+    /// The frame's size in pixels, and the pane's pixels per point, last painted.
+    size: [u32; 2],
+    pixels_per_point: f32,
+    /// Whether something the frame shows has changed since it was last drawn.
+    dirty: bool,
+    /// How many mesh reads have been taken.
+    reads: u64,
+    /// How many frames have been drawn ([`Viewport::frames`]).
+    drawn: u64,
+    /// For the tests: every picking's answer thrown away ([`Viewport::drop_answers`]).
+    dropping_answers: bool,
+}
+
+/// The threads starting viewports' devices, kept so a test can join them before its process
+/// ends: one still making a device, or dropping one nobody took, at an exit meets glibc's
+/// teardown with lavapipe's threads (`free(): invalid pointer`, gate 50798225585). Only
+/// those running: each that has ended is joined as another is added.
+static STARTING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+
+/// The threads starting viewports' devices, taken to be joined.
+#[doc(hidden)]
+pub fn take_device_threads() -> Vec<JoinHandle<()>> {
+    std::mem::take(&mut *STARTING.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// A panic's message, if it's a string, as `panic!` makes them.
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("a panic with no message")
+}
+
+impl Viewport {
+    /// A viewport of `view`, its device started on `adapter` off this thread, telling `wake`
+    /// once it has (or has failed), and again if the device is ever lost.
+    pub fn new(
+        view: NamedView,
+        adapter: Adapter,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Viewport {
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
+        let (send, receive) = mpsc::channel();
+        let started = std::thread::Builder::new()
+            .name("silico-viewport-gpu".to_owned())
+            .spawn(move || {
+                let _ = send.send(Gpu::start(adapter, Arc::clone(&wake)));
+                wake();
+            });
+        let device = match started {
+            Ok(thread) => {
+                let ended = {
+                    let mut threads = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+                    let (ended, running): (Vec<_>, Vec<_>) = std::mem::take(&mut *threads)
+                        .into_iter()
+                        .partition(JoinHandle::is_finished);
+                    *threads = running;
+                    threads.push(thread);
+                    ended
+                };
+                for thread in ended {
+                    if let Err(payload) = thread.join() {
+                        tracing::error!(
+                            panic = panic_message(payload.as_ref()),
+                            "a thread that started a viewport's device panicked"
+                        );
+                    }
+                }
+                Device::Starting(receive)
+            }
+            Err(e) => Device::Failed(Fault::NoDevice(format!(
+                "the thread to start it couldn't be made: {e}"
+            ))),
+        };
+        Viewport::with_device(view, device)
+    }
+
+    /// A viewport of `view` on `device`, as it stands.
+    fn with_device(view: NamedView, device: Device) -> Viewport {
+        Viewport {
+            view,
+            device,
+            reading: None,
+            stale: true,
+            retry_at: None,
+            retry_delay: RETRY_FIRST,
+            sketches_stale: false,
+            camera: None,
+            home: None,
+            navigated: false,
+            bodies: BTreeMap::new(),
+            waiting: BTreeMap::new(),
+            sketches: Vec::new(),
+            lines: BTreeMap::new(),
+            click: None,
+            hover_at: None,
+            hover_moved: false,
+            asked: None,
+            serial: 0,
+            selected: None,
+            hovered: None,
+            read_problem: None,
+            draw_fault: None,
+            size: [0, 0],
+            pixels_per_point: 0.0,
+            dirty: true,
+            reads: 0,
+            drawn: 0,
+            dropping_answers: false,
+        }
+    }
+
+    /// The model changed: its meshes read again at the next paint.
+    pub fn model_changed(&mut self) {
+        self.stale = true;
+        self.retry_at = None;
+    }
+
+    /// The timeline listed the features anew: the shown sketches read again at the next
+    /// paint, from its listing.
+    pub fn sketches_changed(&mut self) {
+        self.sketches_stale = true;
+    }
+
+    /// What's selected.
+    pub fn selected(&self) -> Option<&Selected> {
+        self.selected.as_ref()
+    }
+
+    /// What's under the pointer (pre-selected).
+    pub fn hovered(&self) -> Option<&Selected> {
+        self.hovered.as_ref()
+    }
+
+    /// The selection cleared.
+    pub fn clear_selection(&mut self) {
+        if self.selected.take().is_some() {
+            self.dirty = true;
+        }
+    }
+
+    /// Why the viewport can't draw, if it can't: its device's fault, the last frame's, or
+    /// the read's.
+    pub fn fault(&self) -> Option<String> {
+        match &self.device {
+            Device::Failed(fault) => Some(fault.to_string()),
+            Device::Ready(gpu) => gpu.lost().map(|why| Fault::Lost(why).to_string()),
+            Device::Starting(_) => None,
+        }
+        .or_else(|| self.draw_fault.as_ref().map(Fault::to_string))
+        .or_else(|| self.read_problem.clone())
+    }
+
+    /// Whether the device is ready.
+    pub fn ready(&self) -> bool {
+        matches!(self.device, Device::Ready(_))
+    }
+
+    /// The camera the pane draws with: the one the meshes were read for, once one has
+    /// been, or where the pane has moved it since.
+    pub fn camera(&self) -> Option<&Camera> {
+        self.camera.as_ref()
+    }
+
+    /// The camera `step` makes of the pane's, taken if it makes a view of the frame's size
+    /// ([`Camera::check`]); otherwise the view stays as it was. Whether it was taken.
+    pub fn navigate(&mut self, step: impl FnOnce(&Camera) -> Option<Camera>) -> bool {
+        let Some(moved) = self.camera.as_ref().and_then(step) else {
+            return false;
+        };
+        let [width, height] = self.size;
+        if moved.check(width.max(1), height.max(1)).is_err() {
+            return false;
+        }
+        self.camera = Some(moved);
+        self.navigated = true;
+        self.dirty = true;
+        // What's under the pointer has moved under it.
+        self.hover_moved = self.hover_at.is_some();
+        true
+    }
+
+    /// The pane's named view again, as the last read gave it (the ViewCube's Home).
+    pub fn home(&mut self) {
+        if let Some(home) = &self.home {
+            self.camera = Some(home.clone());
+            self.navigated = false;
+            self.dirty = true;
+            self.hover_moved = self.hover_at.is_some();
+        }
+    }
+
+    /// How many bodies it holds.
+    pub fn bodies(&self) -> usize {
+        self.bodies.len()
+    }
+
+    /// The shown sketches' lines, by sketch, in ID order.
+    pub fn sketch_lines(&self) -> Vec<(FeatureId, ShownLines)> {
+        self.lines
+            .iter()
+            .map(|(id, lines)| {
+                (
+                    id.clone(),
+                    ShownLines {
+                        strips: lines.points.clone(),
+                        colour: lines.colour,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// The device, to change: for the tests' hooks ([`Gpu::set_upload_budget`],
+    /// [`Gpu::surface_outdated`]).
+    #[doc(hidden)]
+    pub fn gpu_mut(&mut self) -> Option<&mut Gpu> {
+        match &mut self.device {
+            Device::Ready(gpu) => Some(gpu),
+            _ => None,
+        }
+    }
+
+    /// The window's view's surface said outdated, as its next drawable would say it when
+    /// the window's screen changes: configured again at the next frame, which is drawn. For
+    /// the tests, which can't make the system say it ([`Gpu::surface_outdated`]).
+    #[doc(hidden)]
+    pub fn surface_outdated(&mut self) {
+        if let Device::Ready(gpu) = &mut self.device {
+            gpu.surface_outdated();
+            self.dirty = true;
+        }
+    }
+
+    /// The next frame shown read back, for the tests that read the window's pixels
+    /// ([`Gpu::capture_next_frame`], [`Gpu::captured`]): a frame drawn for it.
+    #[doc(hidden)]
+    pub fn capture_next_frame(&mut self) {
+        if let Device::Ready(gpu) = &mut self.device {
+            gpu.capture_next_frame();
+            self.dirty = true;
+        }
+    }
+
+    /// The device: for the tests that lose it, and the key that does (`Shell::lose_device`).
+    pub fn gpu(&self) -> Option<&Gpu> {
+        match &self.device {
+            Device::Ready(gpu) => Some(gpu),
+            _ => None,
+        }
+    }
+
+    /// The frame's size in pixels last painted.
+    pub fn size(&self) -> [u32; 2] {
+        self.size
+    }
+
+    /// Whether a picking awaits its answer, and how many paints it has waited.
+    pub fn picking(&self) -> Option<u32> {
+        self.asked.map(|asked| asked.paints)
+    }
+
+    /// The name the last mesh read gives `element` of `body`, if it has one.
+    pub fn name_of(&self, body: u32, element: Element) -> Option<&str> {
+        self.bodies.get(&body)?.name(element).map(String::as_str)
+    }
+
+    /// For the tests: while `dropping`, each picking's answer is thrown away, as if it never
+    /// came back.
+    #[doc(hidden)]
+    pub fn drop_answers(&mut self, dropping: bool) {
+        self.dropping_answers = dropping;
+    }
+
+    /// How many frames have been drawn: prepared and submitted, shown or not.
+    pub fn frames(&self) -> u64 {
+        self.drawn
+    }
+
+    /// How many mesh reads have been taken: one more each time the model is read again.
+    pub fn reads(&self) -> u64 {
+        self.reads
+    }
+
+    /// When a refused mesh read is to be asked again, if one is.
+    pub fn retry_at(&self) -> Option<Instant> {
+        self.retry_at
+    }
+
+    /// A click at `pixel` in the frame (its top-left the pane's): the element there selected
+    /// once a frame's picking answers.
+    pub fn click(&mut self, pixel: [i32; 2]) {
+        self.click = Some(pixel);
+    }
+
+    /// The pointer at `pixel` in the frame, or off the pane: what's there hovered once a
+    /// frame's picking answers.
+    pub fn hover(&mut self, pixel: Option<[i32; 2]>) {
+        if pixel != self.hover_at {
+            self.hover_at = pixel;
+            self.hover_moved = pixel.is_some();
+            if pixel.is_none() && self.hovered.take().is_some() {
+                self.dirty = true;
+            }
+        }
+    }
+
+    /// The window's view made the device's output, once the device is ready and while it
+    /// isn't already: `make` gives a surface on the device's instance. A view that can't be
+    /// made is the pane's fault.
+    pub fn show_with(
+        &mut self,
+        make: impl FnOnce(&wgpu::Instance) -> Result<wgpu::Surface<'static>, String>,
+    ) {
+        let Device::Ready(gpu) = &mut self.device else {
+            return;
+        };
+        if gpu.showing() {
+            return;
+        }
+        match gpu.show(make) {
+            Ok(()) => self.dirty = true,
+            Err(why) => self.device = Device::Failed(Fault::Surface(why)),
+        }
+    }
+
+    /// Whether the pane draws into the window's view: its device ready, not lost, and
+    /// drawing there.
+    pub fn showing(&self) -> bool {
+        matches!(&self.device, Device::Ready(gpu) if gpu.lost().is_none() && gpu.showing())
+    }
+
+    /// A paint of the pane at `size` pixels: the device's start taken, the reads moved on,
+    /// and a frame drawn if anything it shows has changed or a picking is to be asked.
+    /// Whether to paint again soon: for the GPU's work alone (a picking awaited, faces still
+    /// being made, a change to draw once the frame before it is done), since a command's
+    /// answer wakes the window itself (`Sessions::on_change`).
+    pub fn paint<P: Clients + 'static>(
+        &mut self,
+        sessions: &Arc<Sessions<P>>,
+        session: Option<&SessionId>,
+        size: [u32; 2],
+        sketch_ids: &[FeatureId],
+        pixels_per_point: f32,
+    ) -> bool {
+        let again = self.started();
+        if size != self.size || pixels_per_point != self.pixels_per_point {
+            self.size = size;
+            self.pixels_per_point = pixels_per_point;
+            self.dirty = true;
+        }
+        let gone = match &self.device {
+            Device::Failed(_) => true,
+            Device::Ready(gpu) => gpu.lost().is_some(),
+            Device::Starting(_) => false,
+        };
+        // A failed or lost device is asked nothing more, and nothing is read for it: the
+        // pane says so (`fault`), and the rest of the window goes on.
+        if gone {
+            return false;
+        }
+        if let Some(session) = session {
+            self.read(sessions, session, sketch_ids);
+        }
+        let Device::Ready(gpu) = &mut self.device else {
+            return again;
+        };
+        gpu.poll();
+        for (body, mesh) in std::mem::take(&mut self.waiting) {
+            match gpu.upload(body, &mesh) {
+                Ok(()) => self.dirty = true,
+                Err(e) => self.draw_fault = Some(e),
+            }
+        }
+        let Some(camera) = self.camera.clone() else {
+            return again;
+        };
+        let busy = gpu.in_flight();
+        if let Some(picking) = gpu.take_picking()
+            && !self.dropping_answers
+        {
+            self.picked(&picking);
+        }
+        self.waited(busy);
+        let Device::Ready(gpu) = &mut self.device else {
+            return again;
+        };
+        // A click's picking first; the hover's only once none is awaited, and only where
+        // the pointer has moved (or the view under it). Taken only once a frame has asked
+        // for it.
+        let asking = match self.click {
+            Some(pixel) => Some((pixel, Purpose::Click)),
+            None if self.asked.is_none() && self.hover_moved => {
+                self.hover_at.map(|pixel| (pixel, Purpose::Hover))
+            }
+            None => None,
+        };
+        // A frame is drawn while a picking is awaited too: re_renderer maps a frame's
+        // readback only as the next frame begins, so an answer comes back only once a frame
+        // after the one that asked is drawn.
+        if !self.dirty && asking.is_none() && self.asked.is_none() && !gpu.uploading() {
+            return again;
+        }
+        let picking = asking.map(|(pixel, _)| pick_rect(pixel));
+        let bodies: Vec<u32> = self.bodies.keys().copied().collect();
+        let (highlights, selected_faces) = split(self.selected.as_ref());
+        let (hovered, hovered_faces) = split(self.hovered.as_ref());
+        let groups = tints(&selected_faces, &hovered_faces);
+        let lines: Vec<Lines<'_>> = self
+            .lines
+            .values()
+            .map(|lines| Lines {
+                strips: &lines.strips,
+                colour: lines.colour,
+                width: theme::VIEWPORT_SKETCH_WIDTH,
+            })
+            .collect();
+        let frame = Frame {
+            serial: next_serial(&mut self.serial),
+            camera: &camera,
+            size_px: size,
+            pixels_per_point,
+            bodies: &bodies,
+            highlights: &highlights,
+            hovered: &hovered,
+            outlines: Outlines {
+                selected: theme::VIEWPORT_SELECTION_EDGE,
+                hovered: theme::VIEWPORT_HOVER_EDGE,
+            },
+            tinted: &groups,
+            picking,
+            edges: true,
+            vertices: None,
+            background: None,
+            lines: &lines,
+            planes: &[],
+            dim: 1.0,
+        };
+        let drawn = gpu.draw(&frame);
+        let uploading = gpu.uploading();
+        self.after_draw(drawn, picking, asking, again, uploading)
+    }
+
+    /// What a frame given to the device became (`drawn`), the frame having asked for
+    /// `picking` for `asking`'s purpose, if it asked: whether to paint again, given
+    /// `again` (for the device's start) and `uploading` (faces left to make). A frame
+    /// deferred (the GPU still busy) keeps its click or hover to ask at the next; one drawn,
+    /// shown or not, takes it and awaits its picking; one that failed is said by `fault`.
+    fn after_draw(
+        &mut self,
+        drawn: Result<Drawn, Fault>,
+        picking: Option<PixelRect>,
+        asking: Option<([i32; 2], Purpose)>,
+        again: bool,
+        uploading: bool,
+    ) -> bool {
+        match drawn {
+            Ok(Drawn::Deferred) => true,
+            Ok(Drawn::Unshown) => {
+                self.frame_drawn(picking, asking);
+                self.draw_fault = None;
+                true
+            }
+            Ok(Drawn::Shown) => {
+                self.frame_drawn(picking, asking);
+                self.draw_fault = None;
+                self.dirty = false;
+                again || self.asked.is_some() || uploading
+            }
+            Err(Fault::Lost(why)) => {
+                // Kept by the device; said by `fault`.
+                tracing::warn!(%why, "the viewport stopped: its device was lost");
+                false
+            }
+            Err(fault) => self.faulted(fault, again),
+        }
+    }
+
+    /// A paint with nothing on the GPU: an awaited picking's wait counted, and past
+    /// [`PICK_FRAMES`] it's let go. A paint while the GPU is busy counts nothing, since the
+    /// answer can't have come back however long it takes.
+    fn waited(&mut self, busy: bool) {
+        if let Some(asked) = &mut self.asked
+            && !busy
+        {
+            asked.paints += 1;
+            if asked.paints > PICK_FRAMES {
+                tracing::debug!(?asked, "a picking went unanswered and was let go");
+                self.asked = None;
+            }
+        }
+    }
+
+    /// A frame that couldn't be drawn: said over the pane, and not drawn again until
+    /// something changes (nothing was prepared, so nothing is uploading for it). Whether to
+    /// paint again: for the device's start, or a picking still awaited.
+    fn faulted(&mut self, fault: Fault, again: bool) -> bool {
+        tracing::warn!(%fault, "the viewport's frame wasn't drawn");
+        self.draw_fault = Some(fault);
+        self.dirty = false;
+        again || self.asked.is_some()
+    }
+
+    /// A frame drawn (the newest serial's), which asked for `picking` for `asking`'s
+    /// purpose if it asked: counted, and its asking taken and awaited.
+    fn frame_drawn(&mut self, picking: Option<PixelRect>, asking: Option<([i32; 2], Purpose)>) {
+        self.drawn += 1;
+        let (Some(rect), Some((_, purpose))) = (picking, asking) else {
+            return;
+        };
+        match purpose {
+            Purpose::Click => self.click = None,
+            Purpose::Hover => self.hover_moved = false,
+        }
+        self.asked = Some(Asked {
+            frame: self.serial,
+            rect,
+            purpose,
+            paints: 0,
+        });
+    }
+
+    /// The device taken once it has started: whether to paint again.
+    fn started(&mut self) -> bool {
+        let Device::Starting(receive) = &self.device else {
+            return false;
+        };
+        match receive.try_recv() {
+            Ok(Ok(started)) => {
+                let mut gpu = Gpu::from(started);
+                if let Err(e) = gpu_look(&mut gpu) {
+                    self.device = Device::Failed(e);
+                    return true;
+                }
+                self.device = Device::Ready(Box::new(gpu));
+                self.dirty = true;
+                true
+            }
+            Ok(Err(fault)) => {
+                self.device = Device::Failed(fault);
+                true
+            }
+            Err(mpsc::TryRecvError::Empty) => false,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.device =
+                    Device::Failed(Fault::NoDevice("its start ended without a word".to_owned()));
+                true
+            }
+        }
+    }
+
+    /// The mesh and sketch reads asked and taken: a refused mesh read asked again after a
+    /// delay that doubles.
+    fn read<P: Clients + 'static>(
+        &mut self,
+        sessions: &Arc<Sessions<P>>,
+        session: &SessionId,
+        sketch_ids: &[FeatureId],
+    ) {
+        if self.retry_at.is_some_and(|at| Instant::now() >= at) {
+            self.retry_at = None;
+            self.stale = true;
+        }
+        if self.stale && self.reading.is_none() && !self.size.contains(&0) {
+            self.stale = false;
+            let [width, height] = read_size(self.size);
+            self.reading = Some(sessions.meshes(
+                session,
+                ModelChoice::Current,
+                Meshes {
+                    view: Some(self.view),
+                    camera: None,
+                    width,
+                    height,
+                    features: None,
+                    held: Vec::new(),
+                },
+            ));
+        }
+        if self.sketches_stale {
+            self.sketches_stale = false;
+            self.sketches = sketch_ids
+                .iter()
+                .map(|id| {
+                    (
+                        id.clone(),
+                        sessions.sketch(session, ModelChoice::Current, id.clone()),
+                    )
+                })
+                .collect();
+            // A sketch no longer listed is no longer drawn.
+            if keep_listed(&mut self.lines, sketch_ids) {
+                self.dirty = true;
+            }
+        }
+        if let Some(running) = self.reading.take() {
+            match running.try_take() {
+                Ok(response) => match response.result {
+                    Ok(read) => {
+                        self.retry_delay = RETRY_FIRST;
+                        self.took(read);
+                    }
+                    Err(problems) => {
+                        self.read_problem = Some(problems.errors().first().map_or_else(
+                            || "The model's meshes couldn't be read.".to_owned(),
+                            |e| e.message().to_owned(),
+                        ));
+                        self.retry_at = Some(Instant::now() + self.retry_delay);
+                        self.retry_delay = (self.retry_delay * 2).min(RETRY_MOST);
+                    }
+                },
+                Err(running) => self.reading = Some(running),
+            }
+        }
+        let mut still = Vec::new();
+        for (id, running) in std::mem::take(&mut self.sketches) {
+            match running.try_take() {
+                Ok(response) => {
+                    let lines = response.result.ok().and_then(|read| sketch_lines(&read));
+                    match lines {
+                        Some(lines) => {
+                            self.lines.insert(id, lines);
+                        }
+                        None => {
+                            self.lines.remove(&id);
+                        }
+                    }
+                    self.dirty = true;
+                }
+                Err(running) => still.push((id, running)),
+            }
+        }
+        self.sketches = still;
+    }
+
+    /// A mesh read taken: its camera, Home's, and the pane's unless it has been moved; each
+    /// body's mesh to upload and its names; and the selection found again by its name.
+    fn took(&mut self, read: MeshesRead) {
+        self.reads += 1;
+        let camera = read.camera.camera();
+        // (A camera moved from the read's is one there was a read to move from.)
+        if !self.navigated {
+            self.camera = Some(camera.clone());
+        }
+        self.home = Some(camera);
+        let mut bodies = BTreeMap::new();
+        for meshed in read.bodies {
+            let Some(body) = meshed.body else {
+                continue;
+            };
+            if let Some(mesh) = &meshed.mesh {
+                self.waiting.insert(body, Arc::clone(mesh));
+            }
+            let names =
+                |elements: &[MeshElement]| elements.iter().map(|e| e.name.to_string()).collect();
+            bodies.insert(
+                body,
+                Body {
+                    faces: names(&meshed.faces),
+                    edges: names(&meshed.edges),
+                    vertices: names(&meshed.vertices),
+                },
+            );
+        }
+        if let Device::Ready(gpu) = &mut self.device {
+            for gone in gone_bodies(&self.bodies, &bodies) {
+                gpu.forget(gone);
+            }
+        }
+        self.waiting.retain(|body, _| bodies.contains_key(body));
+        self.bodies = bodies;
+        self.read_problem = None;
+        // The selection by its name, never its number, which the new meshes may give
+        // another element: found again in the new read, or dropped if it's gone.
+        self.selected = self.selected.take().and_then(|selected| {
+            self.bodies.iter().find_map(|(&body, b)| {
+                b.find(selected.element, &selected.name)
+                    .map(|element| Selected {
+                        body,
+                        element,
+                        name: selected.name.clone(),
+                    })
+            })
+        });
+        // A hover is picked again, the bodies perhaps changed under it.
+        self.hovered = None;
+        self.hover_moved = self.hover_at.is_some();
+        self.dirty = true;
+    }
+
+    /// A picking answered: what it found (an edge within the reach before the face under
+    /// the pointer), or nothing, selected if a click asked for it and hovered if the pointer
+    /// did. A stale answer (a body replaced since) asks again.
+    fn picked(&mut self, picking: &Picking) {
+        let Some(asked) = self.asked else {
+            return;
+        };
+        if asked.frame != picking.frame || asked.rect != picking.rect {
+            return;
+        }
+        self.asked = None;
+        if picking.stale {
+            match asked.purpose {
+                Purpose::Click => self.click = Some(pick_centre(picking.rect)),
+                Purpose::Hover => self.hover_moved = self.hover_at.is_some(),
+            }
+            return;
+        }
+        let hit = picking.edge.or(picking.hit);
+        let found = hit.and_then(|pick| {
+            let name = self.bodies.get(&pick.body)?.name(pick.hit)?.clone();
+            Some(Selected {
+                body: pick.body,
+                element: pick.hit,
+                name,
+            })
+        });
+        let was = match asked.purpose {
+            Purpose::Click => {
+                if let Some(found) = &found {
+                    tracing::info!(name = %found.name, "selected");
+                }
+                std::mem::replace(&mut self.selected, found)
+            }
+            // A hover answered after the pointer left the pane is let go.
+            Purpose::Hover if self.hover_at.is_none() => self.hovered.take(),
+            Purpose::Hover => std::mem::replace(&mut self.hovered, found),
+        };
+        let now = match asked.purpose {
+            Purpose::Click => &self.selected,
+            Purpose::Hover => &self.hovered,
+        };
+        if was != *now {
+            self.dirty = true;
+        }
+    }
+}
+
+/// What `element` is drawn as: an edge or a vertex outlined, a face tinted.
+fn split(element: Option<&Selected>) -> (Elements, Elements) {
+    match element {
+        Some(Selected {
+            body,
+            element: element @ Element::Face(_),
+            ..
+        }) => (Vec::new(), vec![(*body, *element)]),
+        Some(Selected { body, element, .. }) => (vec![(*body, *element)], Vec::new()),
+        None => (Vec::new(), Vec::new()),
+    }
+}
+
+/// The next frame's serial after `serial`, each frame's one more than the last's.
+fn next_serial(serial: &mut u64) -> u64 {
+    *serial += 1;
+    *serial
+}
+
+/// The picking rectangle of a click or the pointer at `pixel`: [`PICK_REACH`] each way.
+fn pick_rect([x, y]: [i32; 2]) -> PixelRect {
+    PixelRect {
+        min: [x - PICK_REACH, y - PICK_REACH],
+        size: [PICK_REACH.unsigned_abs() * 2 + 1; 2],
+    }
+}
+
+/// The pixel a picking rectangle was asked about: its centre ([`pick_rect`]'s inverse).
+fn pick_centre(rect: PixelRect) -> [i32; 2] {
+    let [x, y] = rect.min;
+    [x + PICK_REACH, y + PICK_REACH]
+}
+
+/// The faces a frame tints: the selection's first, so a face both selected and hovered
+/// shows selected, then the hover's; neither if it has no faces.
+fn tints<'a>(selected: &'a [(u32, Element)], hovered: &'a [(u32, Element)]) -> Vec<Tinted<'a>> {
+    let selection = Tint {
+        colour: theme::VIEWPORT_SELECTION_TINT,
+        amount: theme::VIEWPORT_SELECTION_TINT_AMOUNT,
+    };
+    let hover = Tint {
+        colour: theme::VIEWPORT_HOVER_TINT,
+        amount: theme::VIEWPORT_HOVER_TINT_AMOUNT,
+    };
+    [(selected, selection), (hovered, hover)]
+        .into_iter()
+        .filter(|(faces, _)| !faces.is_empty())
+        .map(|(faces, tint)| Tinted { faces, tint })
+        .collect()
+}
+
+/// The bodies a read had that the next has not, in order: each forgotten by the device.
+fn gone_bodies<V, W>(before: &BTreeMap<u32, V>, after: &BTreeMap<u32, W>) -> Vec<u32> {
+    before
+        .keys()
+        .filter(|body| !after.contains_key(body))
+        .copied()
+        .collect()
+}
+
+/// The shown sketches kept to those `listed`: whether any was dropped.
+fn keep_listed<V>(lines: &mut BTreeMap<FeatureId, V>, listed: &[FeatureId]) -> bool {
+    let before = lines.len();
+    lines.retain(|id, _| listed.contains(id));
+    lines.len() != before
+}
+
+/// The renderer's look, the egui app's (`renderer::look`): an outline reaching out from its
+/// edge's stroke to the selection's width, half the difference each side.
+fn look() -> Look {
+    Look {
+        body: theme::VIEWPORT_BODY,
+        edge: theme::VIEWPORT_EDGE,
+        edge_width: theme::VIEWPORT_EDGE_WIDTH,
+        outline_reach: (theme::VIEWPORT_SELECTION_EDGE_WIDTH - theme::VIEWPORT_EDGE_WIDTH) / 2.0,
+    }
+}
+
+/// The renderer given its look ([`look`]).
+fn gpu_look(gpu: &mut Gpu) -> Result<(), Fault> {
+    gpu.set_look(look())
+}
+
+/// A sketch's lines and circles as strips in 3D, in its state's colour, or none if its
+/// plane isn't placed or it draws nothing. Arcs are left out: the spike shows the lines its
+/// pads and pockets are made of (the port takes the egui app's `sketch::lines`, chords and
+/// dashes and all).
+fn sketch_lines(read: &SketchRead) -> Option<SketchLines> {
+    let plane = *read.plane.as_ref().ok()?;
+    let points: BTreeMap<_, _> = read
+        .members
+        .points
+        .iter()
+        .map(|p| (&p.id, [p.x.mm(), p.y.mm()]))
+        .collect();
+    let mut strips = Vec::new();
+    for line in read.members.lines.iter().filter(|l| !l.construction) {
+        let (Some(a), Some(b)) = (points.get(&line.from), points.get(&line.to)) else {
+            continue;
+        };
+        strips.push(vec![plane.place(*a), plane.place(*b)]);
+    }
+    for circle in read.members.circles.iter().filter(|c| !c.construction) {
+        let Some(&[cx, cy]) = points.get(&circle.center) else {
+            continue;
+        };
+        let r = circle.radius.mm();
+        let steps = 72;
+        strips.push(
+            (0..=steps)
+                .map(|k| {
+                    let t = 2.0 * std::f64::consts::PI * f64::from(k) / f64::from(steps);
+                    plane.place([cx + r * libm::cos(t), cy + r * libm::sin(t)])
+                })
+                .collect(),
+        );
+    }
+    if strips.is_empty() {
+        return None;
+    }
+    let [r, g, b] = theme::sketch_state_colour(read.states.state);
+    Strips::new(strips.clone()).ok().map(|drawn| SketchLines {
+        points: strips,
+        strips: drawn,
+        colour: [r, g, b, 255],
+    })
+}
+
+/// The size a `meshes` read asks for: the frame's, scaled by one factor so its longer side
+/// is at most [`MAX_RENDER_SIDE`], the most a read takes, so the view's fit (the width over
+/// the height) fits the shape shown; each side at least 1. The egui app's `read_size`.
+pub fn read_size(size_px: [u32; 2]) -> [u32; 2] {
+    let longer = size_px[0].max(size_px[1]);
+    if longer <= MAX_RENDER_SIDE {
+        return size_px.map(|side| side.max(1));
+    }
+    let scale = f64::from(MAX_RENDER_SIDE) / f64::from(longer);
+    // At most MAX_RENDER_SIDE, so the cast keeps every value.
+    size_px.map(|side| ((f64::from(side) * scale).round() as u32).clamp(1, MAX_RENDER_SIDE))
+}
+
+/// The frame's pixel of a point in the pane, `at` its offset from the pane's top-left in
+/// points, at `scale` pixels a point.
+pub fn pixel_of(at: [f32; 2], scale: f32) -> [i32; 2] {
+    at.map(|c| {
+        let p = libm::floorf(c * scale);
+        if p.is_finite() {
+            p.clamp(-1e6, 1e6) as i32
+        } else {
+            0
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use crate::gpu::Pick;
+    use crate::testing::opened;
+
+    /// A viewport on a device that never starts, holding one body of one face, one edge,
+    /// and one vertex, its click's picking asked by frame `frame` at `rect`; and the start's
+    /// sender, held so the device stays starting.
+    fn awaiting(
+        frame: u64,
+        rect: PixelRect,
+    ) -> (mpsc::Sender<Result<gpu::Started, Fault>>, Viewport) {
+        let (starting, never) = mpsc::channel();
+        let mut viewport = Viewport::with_device(NamedView::Top, Device::Starting(never));
+        viewport.bodies.insert(
+            1,
+            Body {
+                faces: vec!["F".to_owned()],
+                edges: vec!["E".to_owned()],
+                vertices: vec!["V".to_owned()],
+            },
+        );
+        viewport.asked = Some(Asked {
+            frame,
+            rect,
+            purpose: Purpose::Click,
+            paints: 0,
+        });
+        (starting, viewport)
+    }
+
+    /// Frame `frame`'s answer at `rect`: `hit` of body 1.
+    fn answer(frame: u64, rect: PixelRect, hit: Element) -> Picking {
+        Picking {
+            frame,
+            rect,
+            hit: Some(Pick {
+                body: 1,
+                hit,
+                pixel: [3, 3],
+                point: None,
+            }),
+            edge: None,
+            stale: false,
+        }
+    }
+
+    #[test]
+    fn a_picking_is_taken_only_from_the_frame_that_asked_for_it() {
+        let rect = PixelRect {
+            min: [0, 0],
+            size: [7, 7],
+        };
+        let (_starting, mut viewport) = awaiting(5, rect);
+        // An earlier frame's answer at the same rectangle (a hover's, say): not this click's.
+        viewport.picked(&answer(4, rect, Element::Face(1)));
+        assert_eq!(viewport.selected, None);
+        assert!(viewport.asked.is_some());
+        // A later frame's at the same rectangle: not this click's either.
+        viewport.picked(&answer(6, rect, Element::Face(1)));
+        assert_eq!(viewport.selected, None);
+        assert!(viewport.asked.is_some());
+        // Another rectangle's, of the same frame: not it either.
+        let elsewhere = PixelRect {
+            min: [1, 0],
+            size: [7, 7],
+        };
+        viewport.picked(&answer(5, elsewhere, Element::Face(1)));
+        assert_eq!(viewport.selected, None);
+        assert!(viewport.asked.is_some());
+        // Its own: selected by its name.
+        viewport.picked(&answer(5, rect, Element::Edge(1)));
+        assert_eq!(
+            viewport.selected,
+            Some(Selected {
+                body: 1,
+                element: Element::Edge(1),
+                name: "E".to_owned(),
+            })
+        );
+        assert!(viewport.asked.is_none());
+    }
+
+    /// A viewport on a device that never starts (the reads go on all the same, and nothing
+    /// is drawn); and the start's sender, held so it stays starting.
+    fn starting() -> (mpsc::Sender<Result<gpu::Started, Fault>>, Viewport) {
+        let (starting, never) = mpsc::channel();
+        (
+            starting,
+            Viewport::with_device(NamedView::Top, Device::Starting(never)),
+        )
+    }
+
+    /// The threads that start viewports' devices: each viewport's kept while it runs, each
+    /// taken once, and one that has ended let go as another starts. One test, as the threads
+    /// are the process's: on Linux alone, where Metal, the adapter asked for, is never found,
+    /// so each thread fails at once and makes no device (lavapipe, which pixi installs on
+    /// macOS too, would make real ones).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_threads_that_start_devices_are_kept_while_they_run_and_taken_once() {
+        // Two, both held in their wakes, so neither has ended when it's taken.
+        let held = Arc::new(std::sync::Barrier::new(3));
+        let wake = || {
+            let held = Arc::clone(&held);
+            move || {
+                held.wait();
+            }
+        };
+        assert!(take_device_threads().is_empty());
+        let first = Viewport::new(NamedView::Top, Adapter::Metal, wake());
+        let second = Viewport::new(NamedView::Top, Adapter::Metal, wake());
+        let threads = take_device_threads();
+        assert_eq!(threads.len(), 2);
+        for thread in &threads {
+            assert_eq!(thread.thread().name(), Some("silico-viewport-gpu"));
+        }
+        // Taken once: a second take, as a second test's close would, finds none.
+        assert!(take_device_threads().is_empty());
+        held.wait();
+        drop((first, second));
+        for thread in threads {
+            thread.join().unwrap();
+        }
+
+        // One that has ended, let go as the next starts, which is kept.
+        let (woke, waking) = mpsc::channel();
+        let first = Viewport::new(NamedView::Top, Adapter::Metal, move || {
+            let _ = woke.send(());
+        });
+        waking.recv_timeout(Duration::from_secs(60)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let ended = || {
+            let threads = STARTING.lock().unwrap();
+            threads.iter().all(JoinHandle::is_finished)
+        };
+        while !ended() {
+            assert!(
+                Instant::now() < deadline,
+                "the first device's thread never ended"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let held = Arc::new(std::sync::Barrier::new(2));
+        let holding = Arc::clone(&held);
+        let second = Viewport::new(NamedView::Top, Adapter::Metal, move || {
+            holding.wait();
+        });
+        let threads = take_device_threads();
+        assert_eq!(threads.len(), 1);
+        assert!(!threads[0].is_finished());
+        held.wait();
+        drop((first, second));
+        for thread in threads {
+            thread.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn a_panics_message_is_its_string() {
+        let said: Box<dyn std::any::Any + Send> = Box::new("lost");
+        assert_eq!(panic_message(said.as_ref()), "lost");
+        let said: Box<dyn std::any::Any + Send> = Box::new(String::from("lost twice"));
+        assert_eq!(panic_message(said.as_ref()), "lost twice");
+        let said: Box<dyn std::any::Any + Send> = Box::new(7);
+        assert_eq!(panic_message(said.as_ref()), "a panic with no message");
+    }
+
+    #[test]
+    fn a_refused_read_is_asked_again_on_a_doubling_backoff_and_at_once_for_a_new_revision() {
+        let refusing = Arc::new(AtomicBool::new(true));
+        let (_dir, sessions, session) = opened(&refusing);
+        let (_starting, mut viewport) = starting();
+        // Every paint, with the instants either side of the last kept: a refusal may be taken
+        // by any paint that asks, the one that asked included.
+        let last = std::cell::Cell::new((Instant::now(), Instant::now()));
+        let paint = |viewport: &mut Viewport, size: [u32; 2]| {
+            let before = Instant::now();
+            viewport.paint(&sessions, Some(&session), size, &[], 1.0);
+            last.set((before, Instant::now()));
+        };
+        // Painted till the read in flight is refused, unless the last paint took the refusal:
+        // the instants either side of the paint that took it given back.
+        let refused = |viewport: &mut Viewport, size: [u32; 2]| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while viewport.reading.is_some() || viewport.retry_at.is_none() {
+                assert!(Instant::now() < deadline, "the read was never refused");
+                std::thread::sleep(Duration::from_millis(5));
+                paint(viewport, size);
+            }
+            last.get()
+        };
+        for wait in [250, 500, 1000, 2000, 4000, 8000, 8000] {
+            let (before, after) = refused(&mut viewport, [200, 100]);
+            let at = viewport.retry_at().unwrap();
+            let wait = Duration::from_millis(wait);
+            assert!(at >= before + wait && at <= after + wait, "{wait:?}");
+            let fault = viewport.fault().unwrap();
+            assert!(fault.contains("the worker crashed meshing"), "{fault}");
+            // Not yet due: painting asks nothing.
+            paint(&mut viewport, [200, 100]);
+            assert!(viewport.reading.is_none());
+            assert_eq!(viewport.retry_at, Some(at));
+            // Due (moved to now, not waited for): asked again at the next paint, so the due
+            // time is gone, and any there is is the next refusal's.
+            let due = Instant::now();
+            viewport.retry_at = Some(due);
+            paint(&mut viewport, [200, 100]);
+            assert!(viewport.retry_at.is_none_or(|next| next > due));
+            assert!(viewport.reading.is_some() || viewport.retry_at.is_some());
+        }
+        // A new revision: asked at once, however long the backoff had to go.
+        refused(&mut viewport, [200, 100]);
+        viewport.model_changed();
+        assert_eq!(viewport.retry_at, None);
+        paint(&mut viewport, [200, 100]);
+        assert!(viewport.reading.is_some() || viewport.retry_at.is_some());
+        // The backoff isn't reset by a refusal: only a read that answers resets it.
+        let (before, after) = refused(&mut viewport, [200, 100]);
+        let at = viewport.retry_at.unwrap();
+        let most = Duration::from_secs(8);
+        assert!(at >= before + most && at <= after + most);
+        // A read answered resets it: the next refusal waits the first delay again.
+        refusing.store(false, Ordering::SeqCst);
+        viewport.model_changed();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while viewport.reads == 0 {
+            paint(&mut viewport, [200, 100]);
+            assert!(Instant::now() < deadline, "the read was never answered");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(viewport.fault(), None);
+        // (At ten times the size, so the body is meshed finer and the mesh isn't the one the
+        // core keeps from the read answered.)
+        refusing.store(true, Ordering::SeqCst);
+        viewport.model_changed();
+        let (before, after) = refused(&mut viewport, [2000, 1000]);
+        let at = viewport.retry_at.unwrap();
+        let first = Duration::from_millis(250);
+        assert!(at >= before + first && at <= after + first);
+    }
+
+    #[test]
+    fn a_read_is_never_larger_than_a_read_takes_and_keeps_the_frames_shape() {
+        assert_eq!(read_size([3840, 2000]), [3840, 2000]);
+        assert_eq!(read_size([4096, 4096]), [4096, 4096]);
+        // 5120 × 2880 (a 5K screen) by 4096 / 5120 = 0.8: 4096 × 2304.
+        assert_eq!(read_size([5120, 2880]), [4096, 2304]);
+        assert_eq!(read_size([2880, 5120]), [2304, 4096]);
+        // A side scaled under 1 is 1.
+        assert_eq!(read_size([16_384, 2]), [4096, 1]);
+        assert_eq!(read_size([0, 0]), [1, 1]);
+    }
+
+    #[test]
+    fn a_point_lands_on_the_pixel_it_is_in() {
+        assert_eq!(pixel_of([10.4, 3.9], 1.0), [10, 3]);
+        assert_eq!(pixel_of([10.4, 3.9], 2.0), [20, 7]);
+        assert_eq!(pixel_of([-0.5, f32::NAN], 2.0), [-1, 0]);
+    }
+
+    #[test]
+    fn nothing_is_read_for_a_pane_with_no_pixels() {
+        let refusing = Arc::new(AtomicBool::new(false));
+        let (_dir, sessions, session) = opened(&refusing);
+        let (_starting, mut viewport) = starting();
+        for size in [[0, 100], [100, 0], [0, 0]] {
+            viewport.paint(&sessions, Some(&session), size, &[], 1.0);
+            assert!(viewport.reading.is_none(), "{size:?}");
+        }
+        viewport.paint(&sessions, Some(&session), [1, 1], &[], 1.0);
+        assert!(viewport.reading.is_some() || viewport.reads == 1);
+    }
+
+    #[test]
+    fn a_new_read_moves_a_view_never_navigated_and_keeps_one_that_was() {
+        let refusing = Arc::new(AtomicBool::new(false));
+        let (_dir, sessions, session) = opened(&refusing);
+        let (_starting, mut viewport) = starting();
+        let read = |viewport: &mut Viewport, size: [u32; 2]| {
+            let reads = viewport.reads;
+            viewport.model_changed();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while viewport.reads == reads {
+                viewport.paint(&sessions, Some(&session), size, &[], 1.0);
+                assert!(Instant::now() < deadline, "the read was never answered");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        assert_eq!(viewport.bodies(), 0);
+        read(&mut viewport, [200, 100]);
+        assert_eq!(viewport.bodies(), 1);
+        let first = viewport.camera().cloned().unwrap();
+        // Read again for a pane of another shape: the view never navigated follows the read.
+        read(&mut viewport, [100, 200]);
+        let second = viewport.camera().cloned().unwrap();
+        assert_ne!(
+            second, first,
+            "the two reads gave one camera: the test proves nothing"
+        );
+        assert_eq!(Some(&second), viewport.home.as_ref());
+        // Navigated, it stays where it was moved to, Home the read's.
+        assert!(viewport.navigate(|camera| { silico_render::navigate::orbit(camera, 30.0, 10.0) }));
+        let moved = viewport.camera().cloned().unwrap();
+        read(&mut viewport, [200, 100]);
+        assert_eq!(viewport.camera(), Some(&moved));
+        assert_eq!(viewport.home.as_ref(), Some(&first));
+    }
+
+    #[test]
+    fn a_hover_answered_after_the_pointer_left_is_let_go() {
+        let rect = pick_rect([10, 10]);
+        let (_starting, mut viewport) = awaiting(5, rect);
+        viewport.asked = viewport.asked.map(|asked| Asked {
+            purpose: Purpose::Hover,
+            ..asked
+        });
+        viewport.hover_at = None;
+        viewport.picked(&answer(5, rect, Element::Face(1)));
+        assert_eq!(viewport.hovered, None);
+        // Over the pane still: what it found is hovered.
+        viewport.hover_at = Some([10, 10]);
+        viewport.asked = Some(Asked {
+            frame: 6,
+            rect,
+            purpose: Purpose::Hover,
+            paints: 0,
+        });
+        viewport.picked(&answer(6, rect, Element::Face(1)));
+        assert_eq!(viewport.hovered.map(|h| h.name), Some("F".to_owned()));
+    }
+
+    #[test]
+    fn a_stale_clicks_picking_is_asked_again_at_the_pixel_clicked() {
+        let rect = pick_rect([40, 25]);
+        let (_starting, mut viewport) = awaiting(2, rect);
+        viewport.picked(&Picking {
+            stale: true,
+            ..answer(2, rect, Element::Face(1))
+        });
+        assert_eq!(viewport.click, Some([40, 25]));
+        assert_eq!(viewport.selected, None);
+    }
+
+    #[test]
+    fn a_click_while_the_gpu_is_busy_is_kept_till_a_frame_is_drawn_for_it() {
+        let (_starting, mut viewport) = starting();
+        let pixel = [40, 25];
+        viewport.click(pixel);
+        let rect = pick_rect(pixel);
+        let asking = Some((pixel, Purpose::Click));
+        // Deferred: the click kept to ask at the next frame, nothing awaited, nothing drawn,
+        // and a frame asked for.
+        assert!(viewport.after_draw(Ok(Drawn::Deferred), Some(rect), asking, false, false));
+        assert_eq!(viewport.click, Some(pixel));
+        assert!(viewport.asked.is_none());
+        assert_eq!(viewport.frames(), 0);
+        // Drawn but not shown: the click taken and its picking awaited, a frame asked for.
+        assert!(viewport.after_draw(Ok(Drawn::Unshown), Some(rect), asking, false, false));
+        assert_eq!(viewport.click, None);
+        assert_eq!(
+            viewport.asked.map(|a| (a.rect, a.purpose)),
+            Some((rect, Purpose::Click))
+        );
+        assert_eq!(viewport.frames(), 1);
+        // Shown with nothing awaited, nothing starting, and no faces left: no frame asked
+        // for; with faces left to make, one is.
+        viewport.asked = None;
+        viewport.dirty = true;
+        assert!(!viewport.after_draw(Ok(Drawn::Shown), None, None, false, false));
+        assert!(!viewport.dirty);
+        assert!(viewport.after_draw(Ok(Drawn::Shown), None, None, false, true));
+        assert!(viewport.after_draw(Ok(Drawn::Shown), None, None, true, false));
+        assert_eq!(viewport.frames(), 4);
+    }
+
+    #[test]
+    fn a_picking_is_the_square_reaching_three_pixels_each_way_from_its_pixel() {
+        let rect = pick_rect([10, 20]);
+        assert_eq!(
+            rect,
+            PixelRect {
+                min: [7, 17],
+                size: [7, 7],
+            }
+        );
+        assert_eq!(pick_centre(rect), [10, 20]);
+        assert_eq!(pick_centre(pick_rect([-2, 5])), [-2, 5]);
+    }
+
+    #[test]
+    fn an_awaited_picking_is_let_go_after_eight_paints_with_nothing_on_the_gpu() {
+        let (_starting, mut viewport) = awaiting(1, pick_rect([0, 0]));
+        // While the GPU is busy, however long, nothing is counted.
+        for _ in 0..20 {
+            viewport.waited(true);
+        }
+        assert_eq!(viewport.picking(), Some(0));
+        for paints in 1..=PICK_FRAMES {
+            viewport.waited(false);
+            assert_eq!(viewport.picking(), Some(paints));
+        }
+        viewport.waited(false);
+        assert_eq!(viewport.picking(), None);
+    }
+
+    #[test]
+    fn each_frame_has_a_serial_one_past_the_last() {
+        let mut serial = 0;
+        assert_eq!(next_serial(&mut serial), 1);
+        assert_eq!(next_serial(&mut serial), 2);
+        assert_eq!(next_serial(&mut serial), 3);
+        assert_eq!(serial, 3);
+    }
+
+    #[test]
+    fn a_frame_not_drawn_is_said_and_painted_again_only_for_a_start_or_a_picking() {
+        let fault = || Fault::Render("refused".to_owned());
+        let (_starting, mut viewport) = starting();
+        assert!(!viewport.faulted(fault(), false));
+        assert!(viewport.faulted(fault(), true));
+        assert!(!viewport.dirty);
+        assert_eq!(
+            viewport.fault().as_deref(),
+            Some(fault().to_string().as_str())
+        );
+        let (_starting, mut viewport) = awaiting(1, pick_rect([0, 0]));
+        assert!(viewport.faulted(fault(), false));
+    }
+
+    #[test]
+    fn the_selections_tint_comes_before_the_hovers_and_neither_without_faces() {
+        let selected = [(1, Element::Face(2))];
+        let hovered = [(1, Element::Face(3))];
+        assert!(tints(&[], &[]).is_empty());
+        let both = tints(&selected, &hovered);
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[0].faces, &selected);
+        assert_eq!(both[0].tint.colour, theme::VIEWPORT_SELECTION_TINT);
+        assert_eq!(both[0].tint.amount, theme::VIEWPORT_SELECTION_TINT_AMOUNT);
+        assert_eq!(both[1].faces, &hovered);
+        assert_eq!(both[1].tint.colour, theme::VIEWPORT_HOVER_TINT);
+        assert_eq!(both[1].tint.amount, theme::VIEWPORT_HOVER_TINT_AMOUNT);
+        let only_hovered = tints(&[], &hovered);
+        assert_eq!(only_hovered.len(), 1);
+        assert_eq!(only_hovered[0].tint.colour, theme::VIEWPORT_HOVER_TINT);
+        let only_selected = tints(&selected, &[]);
+        assert_eq!(only_selected.len(), 1);
+        assert_eq!(only_selected[0].tint.colour, theme::VIEWPORT_SELECTION_TINT);
+    }
+
+    #[test]
+    fn a_face_is_tinted_and_an_edge_or_vertex_outlined() {
+        let of = |element| Selected {
+            body: 4,
+            element,
+            name: "N".to_owned(),
+        };
+        assert_eq!(
+            split(Some(&of(Element::Face(2)))),
+            (vec![], vec![(4, Element::Face(2))])
+        );
+        assert_eq!(
+            split(Some(&of(Element::Edge(2)))),
+            (vec![(4, Element::Edge(2))], vec![])
+        );
+        assert_eq!(
+            split(Some(&of(Element::Vertex(1)))),
+            (vec![(4, Element::Vertex(1))], vec![])
+        );
+        assert_eq!(split(None), (vec![], vec![]));
+    }
+
+    #[test]
+    fn the_bodies_gone_from_a_read_are_those_the_last_had_and_it_has_not() {
+        let before: BTreeMap<u32, ()> = [(1, ()), (2, ()), (3, ())].into();
+        let after: BTreeMap<u32, ()> = [(2, ()), (4, ())].into();
+        assert_eq!(gone_bodies(&before, &after), [1, 3]);
+        assert!(gone_bodies(&after, &after).is_empty());
+    }
+
+    #[test]
+    fn a_sketch_no_longer_listed_is_dropped_and_said() {
+        let id = |s: &str| FeatureId::new(s).unwrap();
+        let mut lines: BTreeMap<FeatureId, ()> =
+            [(id("s0000001"), ()), (id("s0000002"), ())].into();
+        assert!(keep_listed(&mut lines, &[id("s0000002")]));
+        assert_eq!(lines.keys().cloned().collect::<Vec<_>>(), [id("s0000002")]);
+        assert!(!keep_listed(&mut lines, &[id("s0000002"), id("s0000003")]));
+    }
+
+    #[test]
+    fn the_outline_reaches_from_an_edges_stroke_to_the_selections_width() {
+        let look = look();
+        // (3.5 − 1.5) / 2: an outline a point each side of a 1.5-point stroke.
+        assert_eq!(look.outline_reach, 1.0);
+        assert_eq!(look.edge_width, 1.5);
+        assert_eq!(look.body, theme::VIEWPORT_BODY);
+        assert_eq!(look.edge, theme::VIEWPORT_EDGE);
+    }
+
+    #[test]
+    fn a_device_still_starting_is_neither_ready_nor_showing() {
+        let (_starting, viewport) = starting();
+        assert!(!viewport.ready());
+        assert!(!viewport.showing());
+    }
+}

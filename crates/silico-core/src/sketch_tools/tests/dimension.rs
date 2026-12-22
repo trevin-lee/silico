@@ -1002,7 +1002,7 @@ fn a_points_distance_from_a_line_is_on_the_side_it_is_drawn() {
         .escape();
     assert_eq!(d.placed(), pld("p0000002", "4", LineSide::Right));
     let mut reversed = s;
-    let l = reversed.lines.iter_mut().next().unwrap();
+    let l = reversed.lines.first_mut().unwrap();
     std::mem::swap(&mut l.from, &mut l.to);
     let mut d = Dim::new(reversed);
     d.click(30.0, 7.0)
