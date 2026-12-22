@@ -277,6 +277,55 @@ fn of_two_ends_on_the_plane_the_one_inside_or_on_the_profile_starts() {
 }
 
 #[test]
+fn a_path_walked_from_its_far_end_runs_against_each_curve_as_drawn() {
+    // Two lines on XZ through (0, 0), (0, 10), and (0, 20), drawn downward, top to middle
+    // and middle to bottom. The chain walks from its end with the least ID; the sweep starts
+    // from its end on the profile's plane, z = 0, the bottom. With the top drawn first, the
+    // chain walks down, with each line as drawn, and the sweep walks it back up, against
+    // each: middle to bottom, then top to middle, both reversed. With the bottom drawn first,
+    // the chain already walks up, against each line, and the sweep keeps that walk.
+    let downward = |top_first: bool| {
+        let mut d = on_xz(Draw::new());
+        let (top, middle, bottom) = if top_first {
+            let top = d.point(0.0, 20.0);
+            let middle = d.point(0.0, 10.0);
+            (top, middle, d.point(0.0, 0.0))
+        } else {
+            let bottom = d.point(0.0, 0.0);
+            let middle = d.point(0.0, 10.0);
+            (d.point(0.0, 20.0), middle, bottom)
+        };
+        let upper = d.line(&top, &middle);
+        let lower = d.line(&middle, &bottom);
+        (d, [lower, upper], [bottom, middle, top])
+    };
+    for top_first in [true, false] {
+        let (d, [lower, upper], [bottom, middle, top]) = downward(top_first);
+        let placed = follow(&d, &disc(0.0, 0.0, 2.0)).unwrap();
+        assert_eq!(first_point(&placed), [0.0, 0.0], "top first {top_first}");
+        let walked: Vec<(String, Option<[String; 2]>, bool)> = placed
+            .edges
+            .iter()
+            .map(|e| {
+                (
+                    e.curve.to_string(),
+                    e.ends.as_ref().map(|[a, b]| [a.to_string(), b.to_string()]),
+                    e.reversed,
+                )
+            })
+            .collect();
+        assert_eq!(
+            walked,
+            [
+                (lower, Some([bottom, middle.clone()]), true),
+                (upper, Some([middle, top]), true),
+            ],
+            "top first {top_first}"
+        );
+    }
+}
+
+#[test]
 fn a_path_starting_along_the_plane_is_refused() {
     // A line on XY's plane, z = 0, then nothing: both ends on it, one inside.
     let profile = disc(0.0, 0.0, 2.0);
