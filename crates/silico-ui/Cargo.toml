@@ -1,0 +1,15 @@
+[package]
+name = "silico-ui"
+description = "What Silico's two apps share while the GPUI port runs: the theme's values as plain sRGB, the words, and the timeline's steps, none of it either toolkit's (docs/design/gpui-port.md, section 5)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+silico-core.workspace = true
+silico-protocol.workspace = true
+
+[lints]
+workspace = true

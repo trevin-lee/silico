@@ -2994,8 +2994,8 @@ fn cube_menu(ui: &mut Ui, perspective: bool) -> Option<CubeAct> {
     lines.push(menu::Line::Separator);
     lines.push(menu::Line::Head("Camera"));
     for (word, wanted) in [
-        (crate::words::ORTHOGRAPHIC, false),
-        (crate::words::PERSPECTIVE, true),
+        (silico_ui::words::ORTHOGRAPHIC, false),
+        (silico_ui::words::PERSPECTIVE, true),
     ] {
         let item = menu::Item {
             icon: None,
@@ -3048,7 +3048,7 @@ fn display_menu(ui: &mut Ui, perspective: bool, grid: bool) -> Option<DisplayAct
         menu::Line::Item(
             item(
                 Some(Icon::Ortho),
-                crate::words::ORTHOGRAPHIC,
+                silico_ui::words::ORTHOGRAPHIC,
                 Checked::Choice(!perspective),
             ),
             DisplayAct::Perspective(false),
@@ -3056,7 +3056,7 @@ fn display_menu(ui: &mut Ui, perspective: bool, grid: bool) -> Option<DisplayAct
         menu::Line::Item(
             item(
                 Some(Icon::Persp),
-                crate::words::PERSPECTIVE,
+                silico_ui::words::PERSPECTIVE,
                 Checked::Choice(perspective),
             ),
             DisplayAct::Perspective(true),
@@ -3151,7 +3151,7 @@ fn view_cube(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2]) {
             };
             paint_cube_face(&painter, on, cube_face_fill(face.view));
             if faced > CUBE_FACE_LABELLED {
-                let label = crate::words::view_words(face.view);
+                let label = silico_ui::words::view_words(face.view);
                 label_cube_face(&painter, on, scale as f32, &label.to_uppercase());
                 let part = Rect::from_center_size(on.centre, Vec2::splat(side * 0.3));
                 let response = cube_part(ui, part, &label);
@@ -3201,7 +3201,7 @@ fn view_cube(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2]) {
                 continue;
             }
             let point = Rect::from_center_size(at(named.axes()), Vec2::splat(CUBE_CORNER_SIDE));
-            let response = cube_part(ui, point, &crate::words::view_words(named));
+            let response = cube_part(ui, point, &silico_ui::words::view_words(named));
             if response.clicked() {
                 chosen = Some(ViewAsk::Named(named));
             }
@@ -3862,7 +3862,7 @@ mod tests {
         // Its words, as the cube labels its parts: an edge's two faces, as a corner's three.
         let words: Vec<String> = points[..12]
             .iter()
-            .map(|v| crate::words::view_words(*v))
+            .map(|v| silico_ui::words::view_words(*v))
             .collect();
         assert_eq!(
             words,

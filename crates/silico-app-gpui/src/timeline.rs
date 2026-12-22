@@ -9,13 +9,14 @@
 
 use gpui::{
     AnyElement, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px, rgb,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use silico_core::command::{Running, TimelineAnswer};
 use silico_core::document::FeatureId;
 use silico_core::timeline::{Entry, Health};
+use silico_ui::words::{health_words, kind_words};
 
-use crate::theme;
+use crate::theme::{self, rgb};
 
 /// What the pane holds: the newest listing, and a read running.
 #[derive(Default)]
@@ -154,39 +155,6 @@ pub fn label(entry: &Entry) -> String {
         kind_words(entry.kind),
         health_words(entry.health)
     )
-}
-
-/// A feature's type in words: the egui app's `timeline::kind_words`.
-pub fn kind_words(kind: &str) -> &str {
-    match kind {
-        "sketch" => "Sketch",
-        "pad" => "Pad",
-        "pocket" => "Pocket",
-        "fillet" => "Fillet",
-        "chamfer" => "Chamfer",
-        "revolve" => "Revolve",
-        "groove" => "Groove",
-        "box" => "Box",
-        "cylinder" => "Cylinder",
-        "sphere" => "Sphere",
-        "cone" => "Cone",
-        "torus" => "Torus",
-        "fuse" => "Union",
-        "cut" => "Subtract",
-        "common" => "Intersect",
-        other => other,
-    }
-}
-
-/// A health in words: the egui app's `Step::words` for a settled feature.
-pub fn health_words(health: Health) -> &'static str {
-    match health {
-        Health::Healthy => "Healthy",
-        Health::Warning => "Warning",
-        Health::Error => "Error",
-        Health::Suppressed => "Suppressed",
-        Health::Unknown => "Not built",
-    }
 }
 
 #[cfg(test)]

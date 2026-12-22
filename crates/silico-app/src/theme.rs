@@ -11,7 +11,9 @@
 //! for focus, and the invalid, dangling, and changed-outside colours `re_ui` lacks. Each
 //! constant says which it is. The viewport's values are plain `[u8; 4]`s ([`Rgba8`]), which
 //! the app passes to `silico-render`'s frames; [`color32`] gives egui's form of one. No
-//! lighting value is here: those are `silico-render`'s alone.
+//! lighting value is here: those are `silico-render`'s alone. The values the GPUI app draws
+//! with too are `silico_ui::theme`'s (docs/design/gpui-port.md, section 5): this module
+//! gives egui's form of each, or re-exports it as it is.
 //!
 //! The values are Rerun's design tokens, from `re_ui` 0.38.1 (`data/dark_theme.ron`,
 //! `data/color_table.ron`, and `src/design_tokens.rs`). They are
@@ -43,11 +45,18 @@ use eframe::egui::{
     Stroke, TextStyle, Theme, ThemePreference, Vec2,
 };
 
-// ---- Colour forms ----
+use silico_ui::theme::{self as ui, rgba8};
 
-/// A colour as the renderer takes it: sRGB red, green, and blue, and alpha (not
-/// premultiplied).
-pub type Rgba8 = [u8; 4];
+// The values the GPUI app shares (`silico_ui::theme`), as they are: the renderer takes them
+// so.
+pub use silico_ui::theme::{
+    AXIS_X, AXIS_Y, AXIS_Z, Rgba8, VIEWPORT_BG_BOTTOM, VIEWPORT_BG_TOP, VIEWPORT_BODY,
+    VIEWPORT_EDGE, VIEWPORT_EDGE_WIDTH, VIEWPORT_HOVER_EDGE, VIEWPORT_HOVER_TINT,
+    VIEWPORT_HOVER_TINT_AMOUNT, VIEWPORT_SELECTION_EDGE, VIEWPORT_SELECTION_EDGE_WIDTH,
+    VIEWPORT_SELECTION_TINT, VIEWPORT_SELECTION_TINT_AMOUNT, VIEWPORT_SKETCH_WIDTH,
+};
+
+// ---- Colour forms ----
 
 /// `rgba` as egui's colour.
 pub const fn color32(rgba: Rgba8) -> Color32 {
@@ -76,57 +85,51 @@ const fn rgba8_of(color: Color32, alpha: u8) -> Rgba8 {
     [color.r(), color.g(), color.b(), alpha]
 }
 
-/// An opaque [`Rgba8`] from its hex value, `0xrrggbb`.
-const fn rgba8(rgb: u32) -> Rgba8 {
-    let [_, r, g, b] = rgb.to_be_bytes();
-    [r, g, b, 0xff]
-}
-
 // ---- Rerun's greys (`color_table.ron`'s Gray scale), which the tokens below name ----
 
 /// Gray.0.
-pub const GRAY_0: Color32 = hex(0x000000);
+pub const GRAY_0: Color32 = color32(ui::GRAY_0);
 /// Gray.100.
-pub const GRAY_100: Color32 = hex(0x0d0d0d);
+pub const GRAY_100: Color32 = color32(ui::GRAY_100);
 /// Gray.150.
-pub const GRAY_150: Color32 = hex(0x171717);
+pub const GRAY_150: Color32 = color32(ui::GRAY_150);
 /// Gray.200.
-pub const GRAY_200: Color32 = hex(0x212121);
+pub const GRAY_200: Color32 = color32(ui::GRAY_200);
 /// Gray.250.
-pub const GRAY_250: Color32 = hex(0x272626);
+pub const GRAY_250: Color32 = color32(ui::GRAY_250);
 /// Gray.300.
-pub const GRAY_300: Color32 = hex(0x2c2b2b);
+pub const GRAY_300: Color32 = color32(ui::GRAY_300);
 /// Gray.350.
-pub const GRAY_350: Color32 = hex(0x525151);
+pub const GRAY_350: Color32 = color32(ui::GRAY_350);
 /// Gray.400.
-pub const GRAY_400: Color32 = hex(0x646363);
+pub const GRAY_400: Color32 = color32(ui::GRAY_400);
 /// Gray.500.
-pub const GRAY_500: Color32 = hex(0x827f7f);
+pub const GRAY_500: Color32 = color32(ui::GRAY_500);
 /// Gray.550.
-pub const GRAY_550: Color32 = hex(0x939090);
+pub const GRAY_550: Color32 = color32(ui::GRAY_550);
 /// Gray.600.
-pub const GRAY_600: Color32 = hex(0x9f9f9f);
+pub const GRAY_600: Color32 = color32(ui::GRAY_600);
 /// Gray.700.
-pub const GRAY_700: Color32 = hex(0xbfbfbf);
+pub const GRAY_700: Color32 = color32(ui::GRAY_700);
 /// Gray.750.
-pub const GRAY_750: Color32 = hex(0xcfcfcf);
+pub const GRAY_750: Color32 = color32(ui::GRAY_750);
 /// Gray.800.
-pub const GRAY_800: Color32 = hex(0xe0dfdf);
+pub const GRAY_800: Color32 = color32(ui::GRAY_800);
 /// Gray.850.
-pub const GRAY_850: Color32 = hex(0xe6e6e5);
+pub const GRAY_850: Color32 = color32(ui::GRAY_850);
 /// Gray.900.
-pub const GRAY_900: Color32 = hex(0xeeeeed);
+pub const GRAY_900: Color32 = color32(ui::GRAY_900);
 /// Gray.1000.
-pub const GRAY_1000: Color32 = hex(0xffffff);
+pub const GRAY_1000: Color32 = color32(ui::GRAY_1000);
 
 // ---- Surfaces ----
 
 /// The app bar's and the toolbar's background (`top_bar_color`, Gray.100).
 pub const TOP_BAR_BG: Color32 = GRAY_100;
 /// The side panels' background (`panel_bg_color`, Gray.100).
-pub const PANEL_BG: Color32 = GRAY_100;
+pub const PANEL_BG: Color32 = color32(ui::PANEL_BG);
 /// The timeline's and the status bar's background (`bottom_bar_color`, Gray.150).
-pub const BOTTOM_BAR_BG: Color32 = GRAY_150;
+pub const BOTTOM_BAR_BG: Color32 = color32(ui::BOTTOM_BAR_BG);
 /// Menus', dialogs', and the navigation bar's background (`floating_color`, Gray.200).
 pub const FLOATING_BG: Color32 = GRAY_200;
 /// A text field's background (`text_edit_bg_color`, Gray.200).
@@ -139,12 +142,12 @@ pub const MODIFY_FIELD_BG: Color32 = GRAY_150;
 pub const HOVER_BG: Color32 = GRAY_250;
 /// The 1 px border between panels, and separators (`widget_noninteractive_bg_stroke`,
 /// Gray.250), [`BORDER_WIDTH`] wide.
-pub const PANEL_BORDER: Color32 = GRAY_250;
+pub const PANEL_BORDER: Color32 = color32(ui::PANEL_BORDER);
 /// A border's and a separator's width (`border: 1px`).
 pub const BORDER_WIDTH: f32 = 1.0;
 /// A button's background at rest, and a toolbar button's hovered
 /// (`widget_inactive_bg_fill`, Gray.300).
-pub const WIDGET_BG: Color32 = GRAY_300;
+pub const WIDGET_BG: Color32 = color32(ui::WIDGET_BG);
 /// A button's background hovered (the prototype's `.btn-secondary:hover`, Gray.350).
 pub const WIDGET_HOVER_BG: Color32 = GRAY_350;
 /// Key caps' and glyphs' borders, and a field's at rest (`form_selectable_stroke`,
@@ -157,14 +160,14 @@ pub const MODAL_BACKDROP: Color32 = with_alpha(GRAY_0, 153);
 // ---- Text ----
 
 /// Labels, hints, units, and section headers (`text_subdued`, Gray.550).
-pub const TEXT_SUBDUED: Color32 = GRAY_550;
+pub const TEXT_SUBDUED: Color32 = color32(ui::TEXT_SUBDUED);
 /// Disabled text and icons (`text_readonly`, Gray.400: the prototype's `.ab-btn:disabled`,
 /// `.tb-btn:disabled`, and `.menu .mi:disabled`).
-pub const TEXT_DISABLED: Color32 = GRAY_400;
+pub const TEXT_DISABLED: Color32 = color32(ui::TEXT_DISABLED);
 /// A browser row's icon (`list_item_default_icon`, Gray.500; the prototype's `.row .r-icon`).
 pub const ROW_ICON: Color32 = GRAY_500;
 /// A browser row's name (`list_item_default_text`, Gray.700).
-pub const TEXT_ROW: Color32 = GRAY_700;
+pub const TEXT_ROW: Color32 = color32(ui::TEXT_ROW);
 /// A hovered browser row's name (Gray.800; the prototype's `.row:hover`).
 pub const TEXT_ROW_HOVER: Color32 = GRAY_800;
 /// Body text (`text_default`, Gray.750).
@@ -176,7 +179,7 @@ pub const TEXT_STRONG: Color32 = GRAY_1000;
 
 /// A selected row's, the active tool's, and the selection's fill (`selection_bg_fill`,
 /// Blue.500).
-pub const SELECTION_BG: Color32 = hex(0x186add);
+pub const SELECTION_BG: Color32 = color32(ui::SELECTION_BG);
 /// Text on [`SELECTION_BG`] (`selection_stroke_color`, `text_color_on_primary`, Blue.900).
 pub const ON_SELECTION: Color32 = hex(0xf0f2ff);
 /// The keyboard focus ring (Blue.525; approved over `re_ui`'s Blue.400, `#004bc2`, which is
@@ -327,12 +330,12 @@ fn key_cap_border(rect: egui::Rect, colour: Color32, feather: f32) -> egui::Mesh
 /// An error's badges and marks, filled (`error_fg_color`, `#ab0116`).
 pub const ERROR_FILL: Color32 = hex(0xab0116);
 /// Error text and icons (Red.550; approved, since `#ab0116` is too dark for text on black).
-pub const ERROR_TEXT: Color32 = hex(0xff3865);
+pub const ERROR_TEXT: Color32 = color32(ui::ERROR_TEXT);
 /// An error card's fill: Red.500 at 18%, the prototype's `--alert-red-bg` (`re_ui`'s
 /// `alert_error` has it at alpha 50, 19.6%).
 pub const ALERT_ERROR_BG: Color32 = hex_alpha(0xec004f, 46);
 /// A blocked feature's mark, and warnings (`warn_fg_color`, `#ff7a0c`).
-pub const WARNING: Color32 = hex(0xff7a0c);
+pub const WARNING: Color32 = color32(ui::WARNING);
 /// A warning banner's fill: `#df7700` at 18%, the prototype's `--alert-warn-bg` (`re_ui`'s
 /// `alert_warning` has it at alpha 50, 19.6%).
 pub const ALERT_WARNING_BG: Color32 = hex_alpha(0xdf7700, 46);
@@ -371,42 +374,26 @@ pub const DANGER_BUTTON_HOVER_BG: Color32 = hex(0x730022);
 /// Its text hovered.
 pub const DANGER_BUTTON_HOVER_TEXT: Color32 = GRAY_1000;
 
-// ---- Axes: the grid's, the triad's, and the view cube's stubs (`axis_color_x/y/z`) ----
-
-/// X (Red.600).
-pub const AXIS_X: Rgba8 = rgba8(0xff6981);
-/// Y (Green.600).
-pub const AXIS_Y: Rgba8 = rgba8(0x00b266);
-/// Z (Blue.600).
-pub const AXIS_Z: Rgba8 = rgba8(0x7a95ff);
-
 // ---- Sketches: definition states as SolidWorks means them, in the dark theme's colours ----
 
 /// Under defined (Blue.600, [`AXIS_Z`]'s blue).
-pub const SKETCH_UNDER_DEFINED: Color32 = color32(AXIS_Z);
+pub const SKETCH_UNDER_DEFINED: Color32 = color32(ui::SKETCH_UNDER_DEFINED);
 /// Fully defined (Gray.900: SolidWorks' black on a dark canvas).
-pub const SKETCH_FULLY_DEFINED: Color32 = GRAY_900;
+pub const SKETCH_FULLY_DEFINED: Color32 = color32(ui::SKETCH_FULLY_DEFINED);
 /// Over defined, and unsolvable ([`ERROR_TEXT`]'s red).
-pub const SKETCH_OVER_DEFINED: Color32 = ERROR_TEXT;
+pub const SKETCH_OVER_DEFINED: Color32 = color32(ui::SKETCH_OVER_DEFINED);
 /// Invalid geometry (approved; `re_ui` has no yellow).
-pub const SKETCH_INVALID: Color32 = hex(0xf2c94c);
+pub const SKETCH_INVALID: Color32 = color32(ui::SKETCH_INVALID);
 /// Dangling (approved).
 pub const SKETCH_DANGLING: Color32 = hex(0xb5b84a);
 /// A driven dimension (Gray.500).
 pub const SKETCH_DRIVEN: Color32 = GRAY_500;
 
 /// The colour a sketch in `state` is drawn and worded in, wherever it shows (sketch mode's
-/// status, a shown sketch's lines): DESIGN.md's *Sketch definition states*, under defined
-/// [`SKETCH_UNDER_DEFINED`], fully defined [`SKETCH_FULLY_DEFINED`], over defined and
-/// unsolvable [`SKETCH_OVER_DEFINED`], invalid [`SKETCH_INVALID`].
+/// status, a shown sketch's lines): `silico_ui::theme::sketch_state_colour`'s, as egui's
+/// colour.
 pub fn sketch_state_colour(state: silico_core::sketch_states::SketchState) -> Color32 {
-    use silico_core::sketch_states::SketchState;
-    match state {
-        SketchState::UnderDefined => SKETCH_UNDER_DEFINED,
-        SketchState::FullyDefined => SKETCH_FULLY_DEFINED,
-        SketchState::OverDefined | SketchState::NoSolution => SKETCH_OVER_DEFINED,
-        SketchState::Invalid => SKETCH_INVALID,
-    }
+    color32(ui::sketch_state_colour(state))
 }
 /// A curve's stroke.
 pub const SKETCH_STROKE_WIDTH: f32 = 1.8;
@@ -514,27 +501,13 @@ pub const SKETCH_BAR_HEIGHT: f32 = 32.0;
 /// take the same factor.
 pub const SKETCH_MODEL_DIM: f32 = 0.18;
 
-/// The canvas: a vertical gradient, soft charcoal along its top to a lighter grey along its
-/// bottom, as Fusion's dark theme's canvas is (Trevin's change of 2026-11-09, DESIGN.md's
-/// *Changes since approval*: a black canvas "looks like the void"), in place of `re_ui`'s
-/// `viewport_background`, Gray.0, then darkened by him the same day once he saw it: its
-/// first ends, #1e1f22 and #3a3c41, were "too light". Each end its own constant, to be set
-/// from a screenshot.
-pub const VIEWPORT_BG_TOP: Rgba8 = rgba8(0x141517);
-pub const VIEWPORT_BG_BOTTOM: Rgba8 = rgba8(0x2a2c30);
+// The canvas's gradient (`VIEWPORT_BG_TOP`, `VIEWPORT_BG_BOTTOM`), the bodies' colour, their
+// edges' colour and width, a shown sketch's width, and a hovered or selected face's tint and
+// edge's colour (and a selected one's width) are `silico_ui::theme`'s, re-exported above.
+
 /// The renderer's frames' own background: none, so they're composited over the canvas's
 /// gradient, painted under them, which shows wherever no body is.
 pub const VIEWPORT_FRAME_BG: Option<[u8; 3]> = None;
-/// A body's colour (the prototype's; `re_ui` has none), as the renderer takes it
-/// (`crate::renderer::look`).
-pub const VIEWPORT_BODY: Rgba8 = rgba8(0xb9c0ca);
-/// A body's edges (the prototype's).
-pub const VIEWPORT_EDGE: Rgba8 = rgba8(0x101010);
-/// Their width, in points: drawn and picked so.
-pub const VIEWPORT_EDGE_WIDTH: f32 = 1.5;
-/// A shown sketch's curves drawn among the bodies (the prototype's `syncSketchLines`
-/// lines), their width in points.
-pub const VIEWPORT_SKETCH_WIDTH: f32 = 1.5;
 /// An origin plane's fill (`crate::planes`, the prototype's `buildPlanes`): `#9f9f9f` at
 /// 0.08.
 pub const VIEWPORT_PLANE_FILL: Rgba8 = rgba8_of(GRAY_600, 20);
@@ -546,23 +519,6 @@ pub const VIEWPORT_PLANE_WIDTH: f32 = 1.0;
 pub const VIEWPORT_PLANE_HOVER_FILL: Rgba8 = rgba8_of(SELECTION_BG, 82);
 /// Its outline: `#4676ff` at 0.6.
 pub const VIEWPORT_PLANE_HOVER_OUTLINE: Rgba8 = rgba8_of(FOCUS, 153);
-/// A hovered face's tint: white, mixed in at [`VIEWPORT_HOVER_TINT_AMOUNT`].
-pub const VIEWPORT_HOVER_TINT: Rgba8 = rgba8(0xffffff);
-/// How much of [`VIEWPORT_HOVER_TINT`] a hovered face takes.
-pub const VIEWPORT_HOVER_TINT_AMOUNT: f32 = 0.28;
-/// A hovered edge, drawn as a selected one is wide ([`VIEWPORT_SELECTION_EDGE_WIDTH`]; the
-/// prototype's is 3: `crate::renderer::look`'s SEAM).
-pub const VIEWPORT_HOVER_EDGE: Rgba8 = rgba8(0xffffff);
-/// A selected face's tint, mixed in at [`VIEWPORT_SELECTION_TINT_AMOUNT`]: the prototype's
-/// own blue, a little brighter than [`SELECTION_BG`] so it reads on a lit grey body.
-pub const VIEWPORT_SELECTION_TINT: Rgba8 = rgba8(0x2f7bff);
-/// How much of [`VIEWPORT_SELECTION_TINT`] a selected face takes.
-pub const VIEWPORT_SELECTION_TINT_AMOUNT: f32 = 0.55;
-/// A selected edge (the prototype's).
-pub const VIEWPORT_SELECTION_EDGE: Rgba8 = rgba8(0x5b95ff);
-/// A selected edge's width, in points: its stroke, [`VIEWPORT_EDGE_WIDTH`], and its outline
-/// either side (`crate::renderer::look`).
-pub const VIEWPORT_SELECTION_EDGE_WIDTH: f32 = 3.5;
 /// The faces a feature made, while it's hovered in the timeline: Blue.800, mixed into a
 /// face's colour in linear light at [`VIEWPORT_FEATURE_HOVER_TINT_AMOUNT`], before it's lit
 /// (`crate::viewport::feature_tint`).

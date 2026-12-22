@@ -27,12 +27,14 @@ use gpui::{
     AnyElement, Bounds, ClickEvent, Context, DispatchPhase, FontWeight, InteractiveElement as _,
     IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
     Pixels, Point, Render, Role, ScrollEvent, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Task, Window, anchored, canvas, deferred, div, px, rgb,
+    Styled as _, Task, Window, anchored, canvas, deferred, div, px,
 };
 use silico_core::command::{Opened, Revision, Running, SessionId, Sessions};
 use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
 use silico_render::navigate;
+
+use crate::theme::rgb;
 
 pub use gpu::Adapter;
 pub use timeline::Timeline;
