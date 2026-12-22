@@ -1,6 +1,6 @@
 # M7 – Parameters and expressions
 
-**Status: a plan, its decisions taken (Fable, 2026-12-14, under the maintainer's standing brief; *Decisions* and *Decided* below).** Fable chose parameters and expressions as the milestone after M6. M7.1, the language alone, and M7.2, parameters in the document, are built ahead of M6's milestone review (Fable, 2026-12-17), and M7.3, expressions in feature fields, and M7.4, expressions in sketch dimensions, after them (2026-12-19); M7.5 onward waits on it, as ROADMAP.md requires. The first step after this plan is M7.0, `docs/design/m7.0-parameters.md`, which settles the expression language and the format from the decisions below as taken. Its sources:
+**Status: a plan, its decisions taken (Fable, 2026-12-14, under the maintainer's standing brief; *Decisions* and *Decided* below).** Fable chose parameters and expressions as the milestone after M6. M7.1, the language alone, was built ahead of M6's milestone review (Fable, 2026-12-17), and M7.2, parameters in the document, M7.3, expressions in feature fields, and M7.4, expressions in sketch dimensions, after the review approved M6 (2026-12-18), as ROADMAP.md requires. The first step after this plan is M7.0, `docs/design/m7.0-parameters.md`, which settles the expression language and the format from the decisions below as taken. Its sources:
 
 - **docs/ports/expressions.md,** this plan's port note: FreeCAD 1.1.3's `App::Expression`, its units, VarSet and the spreadsheet's aliases, sketch constraints bound to expressions, their fixes by hash, the tests to port, and edge cases probed in FreeCAD 1.1.3.
 - **docs/ux/solidworks.md §8** (*Equations and global variables*) and **docs/ux/fusion.md** (*Parameters*), written from SOLIDWORKS 2027's and Fusion's help in this plan's PR, each line with its page.
@@ -49,7 +49,7 @@ The core before the app, as every milestone since M4: the language alone first, 
 
 ## Steps
 
-Each step is one branch and one PR. A capability lands as a command, with its contract snapshot (and so on MCP), before the UI that uses it. Every step waits for M7.0 (merged, #695). M7.1, the language alone, and M7.2, parameters in the document, are built ahead of M6's milestone review (Fable, 2026-12-17), and M7.3, expressions in feature fields, and M7.4, expressions in sketch dimensions, after them (2026-12-19); M7.5 onward waits on it (this plan's decisions are taken).
+Each step is one branch and one PR. A capability lands as a command, with its contract snapshot (and so on MCP), before the UI that uses it. Every step waits for M7.0 (merged, #695). M7.1, the language alone, was built ahead of M6's milestone review (Fable, 2026-12-17), and M7.2 onward after the review approved M6 (2026-12-18) (this plan's decisions are taken).
 
 | Step | Needs | Builds | Done when |
 |---|---|---|---|

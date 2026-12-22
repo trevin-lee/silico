@@ -14,8 +14,8 @@ Every milestone ends with `/adversarial-review --milestone`, and the council mus
 | M3 – Sketcher | [docs/roadmap/m3-sketcher.md](docs/roadmap/m3-sketcher.md) | Detailed |
 | M4 – MCP, before any UI | [docs/roadmap/m4-mcp.md](docs/roadmap/m4-mcp.md) | Detailed, with each step as built |
 | M5 | This file | Detailed when M4 ends |
-| M6 – Modeling features | [docs/roadmap/m6-features.md](docs/roadmap/m6-features.md) | Detailed, under way |
-| M7 – Parameters and expressions | [docs/roadmap/m7-parameters.md](docs/roadmap/m7-parameters.md) | Planned, its decisions taken (Fable, 2026-12-14); M7.1, the language alone, and M7.2, parameters in the document, are built ahead of M6's milestone review (Fable, 2026-12-17), and M7.3, expressions in feature fields, and M7.4, expressions in sketch dimensions, after them (2026-12-19); M7.5 onward waits on it |
+| M6 – Modeling features | [docs/roadmap/m6-features.md](docs/roadmap/m6-features.md) | Detailed; its milestone review approved it (2026-12-18; its fixes #704–#722), its milestone mutants still running and triaged as they finish; it closes once the maintainer settles its close packet |
+| M7 – Parameters and expressions | [docs/roadmap/m7-parameters.md](docs/roadmap/m7-parameters.md) | Planned, its decisions taken (Fable, 2026-12-14); M7.1, the language alone, built ahead of M6's milestone review (Fable, 2026-12-17), and M7.2, parameters in the document, M7.3, expressions in feature fields, and M7.4, expressions in sketch dimensions, after the review approved M6 (2026-12-18) |
 | The GPUI port | [docs/design/gpui-port.md](docs/design/gpui-port.md) | Decided (Trevin, 2026-12-20); phase 0, the spike and the design, under way; then the egui app's panes moved one PR each, and the egui app removed at parity |
 | FreeCAD file import | [docs/roadmap/freecad-import.md](docs/roadmap/freecad-import.md) | Outline, detailed when its prerequisites exist |
 
