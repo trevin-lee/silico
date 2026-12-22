@@ -1052,3 +1052,9 @@ crates/silico-core/src/sketch_feature.rs | judged | replace < with <= | #761
 crates/silico-core/src/sketch_feature.rs | significant | replace || with && | #761
 crates/silico-core/src/sketch_feature.rs | significant | replace || with && | #761
 crates/silico-core/src/sketch_feature.rs | prism_direction | replace * with / | #761
+# Equivalent (#NNN): the milestone mutants' m13, which timed out on a loaded runner rather
+# than failing a test. `Topology::validate`'s solids' faces sorted check, `w[0] < w[1]` as
+# `<=`: they differ only where two neighbours are equal, and the loop just before it has
+# already refused any list of `solid_faces` that repeats an element ("the topology's solids'
+# faces for element N repeat one"), so no two neighbours there are equal, for any topology.
+crates/silico-protocol/src/history.rs | Topology::validate | replace < with <= | #NNN
