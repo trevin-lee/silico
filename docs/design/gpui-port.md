@@ -385,13 +385,13 @@ cargo-mutants adds in their files. cargo-mutants mutates nothing inside a functi
 (runs 50842343885 and 50848713128 list no mutant of `MetalView::new` or `Viewport::new`), so
 `MetalView::new` isn't among them, and `Viewport::new` keeps nothing there to test but what its
 unit test covers: its device threads, only those running kept, and those that have ended joined
-as another starts, by `reap`, which says each one's panic and is mutated and tested on its own.
-It fails on a miss in those functions that `.github/mutants-triaged.txt` doesn't argue
-equivalent or unviable. Those Linux's mutants runs can't catch, and this lane does, are in
-`.github/mutants-macos-only.txt`, each in one of those functions
-(`tests/mutants-summary-test.sh` checks it against `FUNCTIONS`) and naming the Metal test that
-catches it: Linux's verdict leaves them out, this one never does (both read their lists through
-`.github/mutants-new.sh`, keyed by file, function, and description).
+as another starts, by `reap`, which says each one's panic and is mutated and tested on its own;
+that `new` logs what `reap` says is in no test. It fails on a miss in those functions that
+`.github/mutants-triaged.txt` doesn't argue equivalent or unviable. Those Linux's mutants runs
+can't catch, and this lane does, are in `.github/mutants-macos-only.txt`, each in one of those
+functions (`tests/mutants-summary-test.sh` checks it against `FUNCTIONS`) and naming the Metal
+test that catches it: Linux's verdict leaves them out, this one never does (both read their
+lists through `.github/mutants-new.sh`, keyed by file, function, and description).
 
 It runs in a process of its own on lavapipe, stopped and reported with what it had said (each
 wait's progress) if it runs past 110 seconds, so a hang says where it hung.
