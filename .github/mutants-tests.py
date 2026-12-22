@@ -35,7 +35,7 @@ shard's mean, from its outcomes.json, 2026-11-28 to 2026-12-04):
   a caught one), its shards' means 6.6 to 22.1. The slowest two, 21.5 and 22.1, mostly
   refusal.rs mutants only late tests catch, held 16 and 15 mutants and passed the job's six
   hours, each one mutant short: taken at 14, a shard of 180 minutes holds about 13, which at
-  22.1 is about 285 minutes, under the job's 350 with its setup and baseline;
+  22.1 is about 287 minutes, under the job's 350 with its setup and baseline;
 - silico-oracle's mutants, which only its tests catch, each comparing with FreeCAD: 9.4 to
   11.9 (47306665882, 46734021567), when silico-core's mutants beside them were 7.
 """

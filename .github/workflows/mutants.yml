@@ -146,7 +146,7 @@ jobs:
           # some 250 at worst; with every workspace test, 2 times (the M6 milestone's
           # silico-protocol mutants: 22.1 minutes a mutant against 11.3, so two shards of 15
           # and 16 lost a mutant each to the job's limit), which the 14 a mutant takes, not its
-          # mean, keeps to some 285; and its setup and baseline under 25 more (a baseline is the
+          # mean, keeps to some 287; and its setup and baseline under 25 more (a baseline is the
           # mutated packages' tests alone, at most 19 minutes so far). The 40 keeps a run of
           # quick mutants (silico-app's, 1 to 2 minutes each) in shards of about an hour.
           # Counted as the shards will list them, in a tree of the ref; past 32 shards' worth, a
