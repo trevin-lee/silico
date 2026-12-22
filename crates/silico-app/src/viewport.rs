@@ -2476,9 +2476,9 @@ pub fn hover_tint() -> Tint {
 }
 
 /// The theme's `colour` at `amount`, as the renderer takes a tint.
-fn tint_of([r, g, b, _]: theme::Rgba8, amount: f32) -> Tint {
+fn tint_of(colour: theme::Rgba8, amount: f32) -> Tint {
     Tint {
-        colour: [r, g, b],
+        colour: theme::rgb_of(colour),
         amount,
     }
 }
