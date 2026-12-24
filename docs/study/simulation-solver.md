@@ -188,7 +188,7 @@ A balance is the strongest check there is on a solve, and it's cheap. `RF` gives
 
 1. Before it starts, since ccx won't say: every separate body is held against all six motions (docs/ports/fem.md, question 13, has the rule); every element's Jacobian is positive at its corners and midnodes too, not only inside; every number is finite, and is written in 20 characters or fewer.
 2. ccx exited 0 **and** said "Job finished".
-3. Its output has no `*ERROR`, and no `*WARNING` that isn't on a short list of expected ones. 212 of the 215 places where its C code exits with 0 have just printed an `*ERROR`.
+3. Its output has no `*ERROR` and no `*WARNING`. None of section 3's cases, static or modal, gives a warning (run 51666150508), so for those studies any warning is a fault. (Contact prints one of its own on a sound deck.) 212 of the 215 places where its C code exits with 0 have just printed an `*ERROR`.
 4. The results file has its end mark, every result asked for, and every node once in each.
 5. Every value is finite.
 6. The forces balance, to 10⁻⁴ of the load from a text file, or closer from doubles.
