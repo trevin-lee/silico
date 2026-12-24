@@ -18,6 +18,7 @@ Every milestone ends with `/adversarial-review --milestone`, and the council mus
 | M7 – Parameters and expressions | [docs/roadmap/m7-parameters.md](docs/roadmap/m7-parameters.md) | Under way, its decisions taken (Fable, 2026-12-14); M7.1, the language alone, begun ahead of M6's milestone review (Fable, 2026-12-17), and M7.2, parameters in the document, M7.3, expressions in feature fields, and M7.4, expressions in sketch dimensions, are built, all merged after its approval (2026-12-18): M7.1 on 2026-12-18, M7.2 and M7.3 on 2026-12-19, M7.4 on 2026-12-22; M7.5 onward follows |
 | The GPUI port | [docs/design/gpui-port.md](docs/design/gpui-port.md) | Decided (Trevin, 2026-12-20); phase 0, the spike and the design, built (#756), its 1x screenshots and a resize recorded at a higher frame rate on a Mac still to run; then the egui app's panes moved one PR each, and the egui app removed at parity |
 | STEP import, and several bodies in one part | [docs/roadmap/import-and-bodies.md](docs/roadmap/import-and-bodies.md) | Proposed (2026-12-24): its place in the order is the maintainer's to decide |
+| Simulation | [docs/roadmap/simulation.md](docs/roadmap/simulation.md) | Proposed (2026-12-24), pulled forward from stage 3 by the maintainer to run beside the milestones; designed in [docs/design/simulation.md](docs/design/simulation.md), and waiting on his answers to its invariants and format, and on the solver and mesher studies |
 | FreeCAD file import | [docs/roadmap/freecad-import.md](docs/roadmap/freecad-import.md) | Outline, detailed when its prerequisites exist |
 
 **How to work through a plan:**
@@ -88,4 +89,4 @@ Deferred, not a milestone: **sketch solver quality, maybe later.** Decomposition
 Surface modeling, mesh editing, text-to-geometry, and DXF/SVG import into sketches.
 
 ## Stage 3
-CAM, FEA, and TechDraw.
+CAM and TechDraw. (FEA was here: see Simulation, above.)
