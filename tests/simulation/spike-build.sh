@@ -51,12 +51,12 @@ each() { xargs -P "$jobs" -I{} bash -c "$1" _ {}; }
 
 find spooles -path '*/src/*.c' ! -path '*/MPI/*' ! -path '*/MT/*' >spooles.list
 export cflags fflags sysroot
-each 'clang $cflags $sysroot -std=gnu89 -w -c "$1" -o obj/spooles/$(echo "$1" | tr / _).o' <spooles.list
+each 'clang $cflags $sysroot -std=gnu89 -w -Wno-error=int-conversion -Wno-error=implicit-function-declaration -Wno-error=incompatible-function-pointer-types -Wno-error=return-type -Wno-error=implicit-int -c "$1" -o obj/spooles/$(echo "$1" | tr / _).o' <spooles.list
 took "SPOOLES ($(wc -l <spooles.list) files)"
 
 (cd obj/lapack && gfortran $fflags -c ../../lapack/SRC/la_constants.f90 ../../lapack/SRC/la_xisnan.F90)
-ls lapack/BLAS/SRC/*.f lapack/BLAS/SRC/*.f90 lapack/SRC/[di]*.f lapack/SRC/[di]*.f90 lapack/SRC/{lsame,xerbla}.f \
-  lapack/INSTALL/{dlamch,droundup_lwork}.f lapack/INSTALL/second_NONE.f | grep -vE '/(la_constants|la_xisnan)' | sort -u >lapack.list
+ls lapack/BLAS/SRC/*.f lapack/BLAS/SRC/*.f90 lapack/SRC/[di]*.f lapack/SRC/[di]*.f90 \
+  lapack/INSTALL/{dlamch,droundup_lwork,ilaver}.f | grep -vE '/(la_constants|la_xisnan)' | sort -u >lapack.list
 each 'gfortran $fflags -Iobj/lapack -c "$1" -o obj/lapack/$(echo "$1" | tr / _).o' <lapack.list
 took "BLAS and LAPACK ($(wc -l <lapack.list) files)"
 
@@ -74,15 +74,14 @@ took "CalculiX ($(wc -l <ccx.list) files)"
 
 for lib in spooles lapack arpack ccx; do
   rm -f lib$lib.a
-  find obj/$lib -name '*.o' ! -name 'CalculiX.c.o' ! -name '*xerbla*' | sort | xargs ar -crs lib$lib.a
+  find obj/$lib -name '*.o' ! -name 'CalculiX.c.o' | sort | xargs ar -crs lib$lib.a
 done
-xerbla=$(find obj/lapack -name '*BLAS_SRC_xerbla.f.o')
 if [ "$(uname)" = Darwin ]; then
-  gfortran -static-libgfortran -static-libgcc -o ccx-recipe obj/ccx/CalculiX.c.o libccx.a libspooles.a libarpack.a liblapack.a "$xerbla" "$shim"
-  strip -x ccx-recipe
+  gfortran -static-libgfortran -static-libgcc -o ccx-recipe obj/ccx/CalculiX.c.o libccx.a libspooles.a libarpack.a liblapack.a "$shim"
+  xcrun strip -x ccx-recipe
   otool -L ccx-recipe
 else
-  gfortran -static-libgfortran -static-libgcc -o ccx-recipe obj/ccx/CalculiX.c.o libccx.a libspooles.a libarpack.a liblapack.a "$xerbla" "$shim" -lpthread -lm
+  gfortran -static-libgfortran -static-libgcc -o ccx-recipe obj/ccx/CalculiX.c.o libccx.a libspooles.a libarpack.a liblapack.a "$shim" -lpthread -lm
   strip ccx-recipe
   ldd ccx-recipe
 fi
