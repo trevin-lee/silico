@@ -1,0 +1,43 @@
+# A throwaway: tests/quit.swift on the app as this branch has it, and on it without its menu.
+name: tmp-app-quit-fixed
+on:
+  push:
+    branches: [tmp/app-quit-fixed]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  quit:
+    name: the egui app's quits, fixed and not
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: The test
+        run: swiftc -o "$RUNNER_TEMP/quit" crates/silico-app/tests/quit.swift
+      - name: The app
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          cargo clippy -p silico-app --bins --lib -- -D warnings
+          cargo build -p silico-app --bin silico-app
+      - name: Its quits
+        run: mkdir "$RUNNER_TEMP/fixed" && "$RUNNER_TEMP/quit" target/debug/silico-app "$RUNNER_TEMP/fixed"
+      - name: Its quits with winit's menu
+        if: ${{ always() }}
+        run: |
+          set -uo pipefail
+          sed -i '' 's/silico_app::mac_menu::show(&creation.egui_ctx)/Ok::<(), String>(())/' crates/silico-app/src/main.rs
+          git diff --stat
+          cargo build -p silico-app --bin silico-app || exit 1
+          mkdir "$RUNNER_TEMP/unfixed"
+          if "$RUNNER_TEMP/quit" target/debug/silico-app "$RUNNER_TEMP/unfixed"; then echo "it passed without the fix" >&2; exit 1; fi
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: quits
+          path: |
+            ${{ runner.temp }}/fixed
+            ${{ runner.temp }}/unfixed
