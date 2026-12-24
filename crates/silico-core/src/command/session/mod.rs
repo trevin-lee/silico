@@ -116,8 +116,8 @@ use super::logs::{LogBuffer, LogQuery, Logs};
 use super::{Cancellable, Gated, Problems, ReadCommand, RunningCommand, SessionCommand};
 use crate::cache::{Cache, Cleared};
 use crate::disk::{DISK_CHECK_INTERVAL, Disk, DiskWatch};
-use crate::document::FeatureId;
 use crate::document::json::Node;
+use crate::document::{Document, FeatureId};
 use crate::file::{Workspace, shown_path};
 use crate::kernel::{Clients, Kernel};
 use crate::recompute::{self, SketchSolvers};
@@ -1146,7 +1146,8 @@ impl<P: Clients + 'static> Sessions<P> {
     /// [`read_model`](Self::read_model), but answering a document the gate (or the reader)
     /// refused, where there's no model to read (the current one, or nothing published),
     /// with `answer_refused`, given the session's revision and that document, the response
-    /// naming no model: for `timeline` and `parameters`, which answer one.
+    /// naming no model: for `timeline`, and `parameters` of the published model, which answer
+    /// one.
     pub(super) fn read_model_or<T: Send + 'static>(
         &self,
         session: &SessionId,
@@ -1284,12 +1285,23 @@ impl<P: Clients + 'static> Sessions<P> {
     /// `session`'s document's outline ([`super::outline`]), as `silico show` prints it.
     /// Refused, with the reader's error, if the text doesn't read as a document.
     pub fn outline(&self, session: &SessionId) -> Running<OutlineAnswer> {
-        self.queued(session, SessionCommand::Outline, |session, _, _| {
+        self.read_held(session, SessionCommand::Outline, |document| OutlineAnswer {
+            outline: super::outline(document),
+        })
+    }
+
+    /// `read` of the document `session` holds, in its turn, waiting for no rebuild and
+    /// starting none, the response naming no model: whether the gate takes the document or
+    /// not. Refused, with the reader's error, if the text doesn't read as a document.
+    pub(super) fn read_held<T: Send + 'static>(
+        &self,
+        session: &SessionId,
+        command: SessionCommand,
+        read: impl FnOnce(&Document) -> T + Send + 'static,
+    ) -> Running<T> {
+        self.queued(session, command, move |session, _, _| {
             let (_, gated) = session.document();
-            let document = gated.document().map_err(Clone::clone)?;
-            Ok(OutlineAnswer {
-                outline: super::outline(document),
-            })
+            Ok(read(gated.document().map_err(Clone::clone)?))
         })
     }
 

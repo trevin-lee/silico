@@ -14,7 +14,7 @@ use silico_core::command::wire::parameters::{
     SetParameterRequest,
 };
 use silico_core::command::wire::{Json, Layout, ToWire, write as wire};
-use silico_core::command::{Problems, SessionId, Sessions};
+use silico_core::command::{CheckModel, Problems, RebuildState, SessionId, Sessions};
 use silico_core::document::json::{self, Node, Value};
 use silico_core::document::{MAX_PARAMETERS, NamingScheme, read, write};
 use silico_core::fake::{FakeKernel, FakeSketches};
@@ -59,6 +59,7 @@ fn number(name: &str, value: &str) -> String {
 
 struct Opened {
     _dir: TempDir,
+    kernel: Arc<FakeKernel>,
     sessions: Sessions<Arc<FakeKernel>>,
     id: SessionId,
     path: PathBuf,
@@ -73,8 +74,9 @@ fn opened(text: &str) -> Opened {
     let dir = tempfile::tempdir().unwrap();
     let secret = dir.path().join("secret");
     let solver = FakeSketches::new();
+    let kernel = Arc::new(FakeKernel::new(2).unwrap());
     let sessions = Sessions::with_stand_ins(
-        Arc::new(FakeKernel::new(2).unwrap()),
+        Arc::clone(&kernel),
         move |cache| Cache::with_secret(cache, &secret),
         move || Ok(Box::new(solver.clone()) as Box<dyn SketchSolver>),
     );
@@ -89,6 +91,7 @@ fn opened(text: &str) -> Opened {
     assert_eq!(id.to_string(), "s1");
     Opened {
         _dir: dir,
+        kernel,
         sessions,
         id,
         path,
@@ -553,6 +556,15 @@ fn past_the_most_parameters_each_is_listed_with_no_value_and_no_problem() {
         read.iter()
             .all(|p| p["value"].is_null() && p["problem"].is_null())
     );
+    // None's readers are listed there, and all are counted.
+    let mut reading = many.clone();
+    let both = length("p1000", r#""=p0 + p1""#);
+    reading[MAX_PARAMETERS] = &both;
+    let counted = opened(&text(&reading, "")).parameters();
+    for (at, total) in [(0, 1), (1, 1), (2, 0)] {
+        assert_eq!(counted[at]["readers"], serde_json::json!([]));
+        assert_eq!(counted[at]["readers_total"], total);
+    }
     // One fewer, and each has its value; one more can't be added, at the block.
     let f = opened(&text(&many[1..], ""));
     let read = f.parameters();
@@ -652,9 +664,126 @@ fn readers_are_the_parameters_in_list_order_then_the_fields_as_the_document_writ
 }
 
 #[test]
+fn every_types_readers_come_in_the_order_its_text_writes_its_fields() {
+    // Each field its own expression, `=w + 1` on, numbered as the text writes them, so a
+    // field out of its place is out of order. References and units needn't hold: the gate
+    // refuses the document, and it's read all the same.
+    let n = std::cell::Cell::new(0);
+    let e = || {
+        n.set(n.get() + 1);
+        format!(r#""=w + {}""#, n.get())
+    };
+    let head =
+        |id: &str, r#type: &str| format!(r#""id": "{id}", "type": "{type}", "v": 1, "name": "N""#);
+    let mut features = vec![
+        format!(
+            r#"{{{}, "position": [{}, {}, {}], "radius1": {}, "radius2": {}, "height": {}}}"#,
+            head("c0000001", "cone"),
+            e(),
+            e(),
+            e(),
+            e(),
+            e(),
+            e()
+        ),
+        format!(
+            r#"{{{}, "position": [{}, {}, {}], "radius1": {}, "radius2": {}}}"#,
+            head("c0000002", "torus"),
+            e(),
+            e(),
+            e(),
+            e(),
+            e()
+        ),
+        format!(
+            r#"{{{}, "sketch": "s0000009", "extent": {{"type": "two_sides", "length": {}, "length2": {}}}}}"#,
+            head("p0000001", "pad"),
+            e(),
+            e()
+        ),
+    ];
+    features.push(format!(
+        r#"{{{}, "base": "c0000001", "sketch": "s0000009", "diameter": {}, "head": {{"type": "counterbore", "diameter": {}, "depth": {}}}, "extent": {{"type": "blind", "depth": {}, "drill_point": {{"type": "angle", "angle": {}, "depth_to": "tip"}}, "reversed": false}}}}"#,
+        head("h0000001", "hole"), e(), e(), e(), e(), e()
+    ));
+    features.push(format!(
+        r#"{{{}, "plane": "xy", "points": [], "lines": [], "circles": [], "arcs": [], "constraints": [{{"id": "k0000001", "type": "distance_x", "a": "origin", "b": "pa000001", "value": {}, "driving": true}}, {{"id": "k0000002", "type": "distance_y", "a": "origin", "b": "pa000001", "value": {}, "driving": true}}]}}"#,
+        head("s0000001", "sketch"), e(), e()
+    ));
+    let f = opened(&text(&[&length("w", "1")], &features.join(", ")));
+    let written = f.text();
+    let w = f.parameter("w");
+    assert_eq!(w["readers_total"], n.get());
+    // Where the text holds each reader's expression, by its field's number.
+    let places: Vec<usize> = (1..=n.get())
+        .map(|i| written.find(&format!(r#""=w + {i}""#)).unwrap())
+        .collect();
+    assert!(places.is_sorted(), "{written}");
+    let fields: Vec<&str> = readers(&w["readers"])
+        .into_iter()
+        .map(|(_, field)| field)
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            "position.0",
+            "position.1",
+            "position.2",
+            "radius1",
+            "radius2",
+            "height",
+            "position.0",
+            "position.1",
+            "position.2",
+            "radius1",
+            "radius2",
+            "extent.length",
+            "extent.length2",
+            "diameter",
+            "head.diameter",
+            "head.depth",
+            "extent.depth",
+            "extent.drill_point.angle",
+            "constraints.k0000001.value",
+            "constraints.k0000002.value",
+        ]
+    );
+}
+
+#[test]
+fn a_read_of_the_current_document_waits_for_no_rebuild_and_starts_none() {
+    // The document alone answers it (section 6.1), in its turn behind the edit before it.
+    let f = plate();
+    f.begin();
+    f.edited(
+        "set_parameter",
+        r#""parameter": "width", "field": "value", "value": 50"#,
+    );
+    let hold = f.kernel.hold(|_| true);
+    let answered = calls::call(
+        &f.sessions,
+        "parameters",
+        r#"{"session": "s1", "model": "current"}"#,
+    );
+    let envelope: serde_json::Value = serde_json::from_str(&answered.text).unwrap();
+    assert_eq!(envelope["model"], serde_json::Value::Null);
+    assert_eq!(envelope["result"]["parameters"][1]["value"], 50);
+    // An edit in a transaction starts no rebuild, and nor did the read.
+    let rebuilt = f.sessions.status(&f.id).result.unwrap().rebuild;
+    assert_eq!(
+        (rebuilt.revision.number(), rebuilt.state),
+        (2, RebuildState::Idle)
+    );
+    drop(hold);
+}
+
+#[test]
 fn a_published_read_gives_its_own_models_parameters_until_the_edit_is_rebuilt() {
     let f = plate();
-    assert_eq!(f.parameter("width")["value"], 40);
+    answer(
+        f.sessions
+            .check(&f.id, CheckModel::Current { fresh: false }),
+    );
     f.begin();
     f.edited(
         "set_parameter",
@@ -680,6 +809,11 @@ fn a_parameter_is_added_at_its_place_a_null_note_left_out_and_read_by_a_field_th
         r#""parameter": {"value": "=2*thickness", "kind": "length", "name": "rim", "note": null}, "before": "thickness""#,
     );
     assert_eq!(added["index"], 0);
+    // Given back as the document holds it.
+    assert_eq!(
+        added["parameter"],
+        serde_json::json!({"name": "rim", "kind": "length", "value": "=2 * thickness"})
+    );
     let last = f.edited(
         "add_parameter",
         r#""parameter": {"name": "lean", "kind": "angle", "value": 3.5}, "before": null"#,
@@ -789,6 +923,17 @@ fn an_added_name_is_refused_at_the_requests_own_field_and_the_rest_where_the_gat
             r#""none""#
         ),
         one("before", nowhere)
+    );
+    // `before`'s own suggestion, and the names near the one given.
+    let near = f.edit_refused(
+        "add_parameter",
+        r#""parameter": {"name": "new", "kind": "length", "value": 1}, "before": "pich""#,
+    );
+    let near: serde_json::Value = serde_json::from_str(&near.one()).unwrap();
+    assert_eq!(near["candidates"], serde_json::json!(["pitch"]));
+    assert_eq!(
+        near["suggestion"],
+        "name a parameter by its name, or give null to add at the end"
     );
     // No name, or one that's no string, at the request's field; the rest at the parameter's.
     for (parameter, path, message) in [
@@ -952,13 +1097,14 @@ fn a_value_its_parameter_or_a_reader_cant_take_is_refused_whole_where_it_is() {
             r#"parameters width and hole_y read each other: width = "=hole_y", hole_y = "=(width - pitch) / 2""#
         )]
     );
-    // −40 mm: the pad's own refusal, at the pad, its cause the parameter; (−40 − 16) / 2 is
-    // −28, which a distance along y refuses too, at its constraint.
+    // −40 mm: the pad's own refusal, at the pad, its cause the parameter, and no other:
+    // (−40 − 16) / 2 is −28, which a distance along y may be.
     let negative = f.edit_refused(
         "set_parameter",
         r#""parameter": "width", "field": "value", "value": -40"#,
     );
     let said = negative.said();
+    assert_eq!(negative.total, 1);
     assert_eq!(
         said[0],
         (
@@ -1010,7 +1156,140 @@ fn a_value_its_parameter_or_a_reader_cant_take_is_refused_whole_where_it_is() {
     assert_eq!(f.revision(), 1);
 }
 
+#[test]
+fn a_value_two_readers_cant_take_names_both() {
+    let block = |id: &str| {
+        format!(
+            r#"{{"id": "{id}", "type": "box", "v": 1, "name": "B", "position": [0, 0, 0], "length": "=w", "width": 20, "height": 10}}"#
+        )
+    };
+    let f = opened(&text(
+        &[&length("w", "40")],
+        &[block("k0000001"), block("k0000002")].join(", "),
+    ));
+    let refused = f.edit_refused(
+        "set_parameter",
+        r#""parameter": "w", "field": "value", "value": 0"#,
+    );
+    assert_eq!(refused.total, 2);
+    let at: Vec<_> = refused
+        .said()
+        .into_iter()
+        .map(|(feature, path, _)| (feature.unwrap(), path))
+        .collect();
+    assert_eq!(
+        at,
+        ["k0000001", "k0000002"].map(|id| (id.to_owned(), "length".to_owned()))
+    );
+}
+
+#[test]
+fn each_edit_outside_a_transaction_says_its_commit_and_is_in_the_file() {
+    for (name, fields, there, gone) in [
+        (
+            "add_parameter",
+            r#""parameter": {"name": "rim", "kind": "length", "value": 3}, "before": null"#,
+            r#"{"name": "rim", "kind": "length", "value": 3}"#,
+            None,
+        ),
+        (
+            "set_parameter",
+            r#""parameter": "width", "field": "value", "value": 50"#,
+            r#""value": 50"#,
+            None,
+        ),
+        (
+            "rename_parameter",
+            r#""parameter": "pitch", "to": "spacing""#,
+            r#""value": "=(width - spacing) / 2""#,
+            Some("pitch"),
+        ),
+        (
+            "remove_parameter",
+            r#""parameter": "holes""#,
+            r#""name": "hole_y""#,
+            Some(r#""name": "holes""#),
+        ),
+    ] {
+        let f = plate();
+        let answered = f
+            .edit(name, fields)
+            .unwrap_or_else(|refused| panic!("{name}: {:?}", refused.errors));
+        holds(name, "result", &answered);
+        let answered: serde_json::Value = serde_json::from_str(&answered).unwrap();
+        assert_eq!(answered["commit"]["written"], true, "{name}");
+        assert!(f.file().contains(there), "{name}: {}", f.file());
+        assert!(gone.is_none_or(|gone| !f.file().contains(gone)), "{name}");
+    }
+}
+
+#[test]
+fn no_edit_is_made_of_a_document_the_gate_refuses() {
+    let f = opened(&text(&[&length("a", r#""=nothing""#)], ""));
+    for (name, fields) in [
+        (
+            "add_parameter",
+            r#""parameter": {"name": "nothing", "kind": "length", "value": 1}, "before": null"#,
+        ),
+        (
+            "set_parameter",
+            r#""parameter": "a", "field": "value", "value": 1"#,
+        ),
+        ("rename_parameter", r#""parameter": "a", "to": "b""#),
+        ("remove_parameter", r#""parameter": "a""#),
+    ] {
+        let said = f.edit_refused(name, fields).said();
+        assert_eq!(
+            said[0].2,
+            "session s1's document is one the gate refuses, so only replace_text edits it",
+            "{name}"
+        );
+    }
+}
+
 // `rename_parameter`.
+
+#[test]
+fn a_rename_changes_no_value_so_it_writes_over_no_readers_drift() {
+    // The box 40 × 20 × 10 = 8000, its stored volume 1e-6 over: drift, which only `format`
+    // accepts (docs/design/m4.1-command-api.md, decision 28; m7.0, section 5.2).
+    let features = r#"{"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": "=w", "width": 20, "height": 10, "fingerprint": {"volume": 8000.000001, "area": 2800, "center": [20, 10, 5], "bbox": [0, 0, 0, 40, 20, 10], "faces": 6, "edges": 12, "vertices": 8}}"#;
+    let f = opened(&text(&[&length("w", "40")], features));
+    // Outside a transaction: committed as it's made.
+    let renamed = f.edited("rename_parameter", r#""parameter": "w", "to": "depth""#);
+    let commit = &renamed["commit"];
+    assert_eq!(commit["refingerprinted"], serde_json::json!([]));
+    assert_eq!(commit["problems_total"], 1, "{commit}");
+    assert_eq!(commit["problems"][0]["code"], "drift");
+    assert!(f.file().contains(r#""length": "=depth""#));
+    assert!(f.file().contains(r#""volume": 8000.000001"#));
+    // Another value does reach it: 50 × 20 × 10 = 10000.
+    let set = f.edited(
+        "set_parameter",
+        r#""parameter": "depth", "field": "value", "value": 50"#,
+    );
+    assert_eq!(
+        set["commit"]["refingerprinted"],
+        serde_json::json!(["k7f2qx3m"])
+    );
+    assert!(f.file().contains(r#""volume": 10000,"#), "{}", f.file());
+}
+
+#[test]
+fn a_rename_undone_is_redone_with_every_reader() {
+    // FreeCAD's RenameProperty.redoRenameProperty (2bf376cffb), its readers added.
+    let f = plate();
+    f.begin();
+    let before = f.text();
+    f.edited("rename_parameter", r#""parameter": "width", "to": "depth""#);
+    let renamed = f.text();
+    assert_ne!(renamed, before);
+    f.edited("undo", r#""to": null"#);
+    assert_eq!(f.text(), before);
+    f.edited("redo", r#""to": null"#);
+    assert_eq!(f.text(), renamed);
+    assert_eq!(readers(&f.parameter("depth")["readers"]).len(), 2);
+}
 
 #[test]
 fn a_rename_rewrites_that_word_and_no_other_everywhere_in_one_step() {

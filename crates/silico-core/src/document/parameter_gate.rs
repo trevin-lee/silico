@@ -111,6 +111,32 @@ fn refusal(path: String, message: String, suggestion: impl Into<String>) -> Erro
         .with_suggestion(suggestion)
 }
 
+/// What a refusal of a parameter's name suggests, the gate's and an edit's alike.
+pub(crate) const ANOTHER_NAME: &str = "give it another name";
+
+/// Why `name` isn't spelled as a parameter's name may be ([`well_formed_name`]), if it isn't:
+/// the words after what names it (section 4.2). Cut short, as the reader shows a document's
+/// strings: a name refused for its length is never repeated whole.
+pub(crate) fn misspelling(name: &str) -> Option<String> {
+    (!well_formed_name(name)).then(|| {
+        format!(
+            "{} isn't a name: a letter or _, then letters, digits, or _, at most {MAX_NAME_BYTES} bytes",
+            shown(name)
+        )
+    })
+}
+
+/// Why `name` can't name a parameter, if it's a word the language keeps (section 4.2).
+pub(crate) fn reservation(name: &str) -> Option<String> {
+    Reserved::of(name).map(|reserved| {
+        format!(
+            "{} is reserved ({}), and can't name a parameter",
+            quoted(name),
+            reserved.what()
+        )
+    })
+}
+
 /// What [`run`] hands each problem to, as it's found: the place of the parameter whose it is
 /// (none for the document's count of them), and what makes its error, so one that isn't
 /// listed is never made.
@@ -193,36 +219,23 @@ fn run(parameters: &[Parameter], found: Found<'_>) -> Vec<Option<Quantity>> {
     let mut misspelt: BTreeSet<&str> = BTreeSet::new();
     for (index, parameter) in parameters.iter().enumerate() {
         let name = parameter.name.as_str();
-        if !well_formed_name(name) {
+        if let Some(fault) = misspelling(name) {
             faults.push((
                 index,
                 Fault::Refused(refusal(
                     path(index, "name"),
-                    format!(
-                        "parameter {index}'s name {} isn't a name: a letter or _, then letters, digits, or _, at most {MAX_NAME_BYTES} bytes",
-                        // Cut short, as the reader shows a document's strings: a name refused
-                        // for its length is never repeated whole.
-                        shown(name)
-                    ),
-                    "give it another name",
+                    format!("parameter {index}'s name {fault}"),
+                    ANOTHER_NAME,
                 )),
             ));
             misnamed[index] = true;
             misspelt.insert(name);
             continue;
         }
-        if let Some(reserved) = Reserved::of(name) {
+        if let Some(fault) = reservation(name) {
             faults.push((
                 index,
-                Fault::Refused(refusal(
-                    path(index, "name"),
-                    format!(
-                        "{} is reserved ({}), and can't name a parameter",
-                        quoted(name),
-                        reserved.what()
-                    ),
-                    "give it another name",
-                )),
+                Fault::Refused(refusal(path(index, "name"), fault, ANOTHER_NAME)),
             ));
             misnamed[index] = true;
             continue;

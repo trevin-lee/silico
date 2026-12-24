@@ -22,7 +22,8 @@
     "description": "`parameters`' request: the document's parameters, as the model named holds them.",
     "properties": {
       "model": {
-        "$ref": "#/$defs/ModelChoice"
+        "$ref": "#/$defs/ModelChoice",
+        "description": "`current`: the document as the session holds it now, waiting for no rebuild;\n`published`: the newest published model's document."
       },
       "session": {
         "description": "The session's ID, as `open` gave it.",
@@ -216,11 +217,16 @@
             "description": "The first problem with this parameter itself, as `check` words it: null for none."
           },
           "readers": {
-            "description": "Each place that reads it directly: the parameters whose values do, in the document's\norder, then the features' fields, in timeline order. What reads it only through\nanother parameter is that parameter's reader.",
+            "description": "The first 100 places that read it directly: the parameters whose values do, in the document's\norder, then the features' fields, in timeline order. What reads it only through\nanother parameter is that parameter's reader.",
             "items": {
               "$ref": "#/$defs/Reader"
             },
             "type": "array"
+          },
+          "readers_total": {
+            "description": "How many places read it directly, listed or not.",
+            "minimum": 0,
+            "type": "integer"
           },
           "value": {
             "description": "Its value: a length in millimetres or an angle in degrees, rounded to the document's 6\nor 9 decimals, or a number, never rounded. An expression that reads it takes it\nunrounded. Null where it couldn't be worked out: `problem` says why, or, where that's\nnull too, the problem is another parameter's, one it reads, or the document's own, which\n`check` gives.",
@@ -237,6 +243,7 @@
           "note",
           "problem",
           "readers",
+          "readers_total",
           "value"
         ],
         "type": "object"

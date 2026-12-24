@@ -316,11 +316,16 @@
         "type": "string"
       },
       "rewritten": {
-        "description": "Each place whose expression read it, now written with its new name, as `parameters`\nlists its readers.",
+        "description": "The first 100 places whose expressions read it, now written with its new name, as\n`parameters` lists its readers.",
         "items": {
           "$ref": "#/$defs/Reader"
         },
         "type": "array"
+      },
+      "rewritten_total": {
+        "description": "How many places it rewrote, listed or not.",
+        "minimum": 0,
+        "type": "integer"
       },
       "to": {
         "description": "Its name after.",
@@ -332,6 +337,7 @@
       "commit",
       "parameter",
       "rewritten",
+      "rewritten_total",
       "to"
     ],
     "title": "RenameParameterResult",

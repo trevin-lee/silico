@@ -19,7 +19,7 @@ use crate::command::{
     ModelChoice, ParameterPlaced, ParameterRenamed, ParameterSet, Problems, Revision, SessionId,
 };
 use crate::document::json::Node;
-use crate::document::{FeatureId, Parameter, ParameterKind, Reader};
+use crate::document::{FeatureId, Parameter, ParameterKind, Reader, Readers};
 
 /// A `parameters` request: the session, and the model whose document's parameters it reads.
 #[derive(Debug, Clone, PartialEq)]
@@ -229,9 +229,9 @@ impl ToWire for Reader {
     }
 }
 
-/// Each of `readers`, in its order.
-fn readers(readers: &[Reader]) -> Json<'_> {
-    Json::array(readers.iter().map(ToWire::to_wire))
+/// The readers listed, in their order.
+fn listed(readers: &Readers) -> Json<'_> {
+    Json::array(readers.listed.iter().map(ToWire::to_wire))
 }
 
 impl ToWire for ParametersRead {
@@ -256,7 +256,8 @@ impl ToWire for ParameterRead {
                 Json::or_null(self.expression.as_deref(), Json::str),
             ),
             ("note", Json::or_null(self.note.as_deref(), Json::str)),
-            ("readers", readers(&self.readers)),
+            ("readers", listed(&self.readers)),
+            ("readers_total", Json::count(self.readers.total)),
             (
                 "problem",
                 Json::or_null(self.problem.as_ref(), ToWire::to_wire),
@@ -291,7 +292,8 @@ impl ToWire for ParameterSet {
             ("field", Json::str(&self.field)),
             ("before", Json::plain(&self.before)),
             ("after", Json::plain(&self.after)),
-            ("readers", readers(&self.readers)),
+            ("readers", listed(&self.readers)),
+            ("readers_total", Json::count(self.readers.total)),
             ("changed", Json::bool(self.changed)),
             (
                 "commit",
@@ -308,7 +310,8 @@ impl ToWire for ParameterRenamed {
         Json::object([
             ("parameter", Json::str(&self.parameter)),
             ("to", Json::str(&self.to)),
-            ("rewritten", readers(&self.rewritten)),
+            ("rewritten", listed(&self.rewritten)),
+            ("rewritten_total", Json::count(self.rewritten.total)),
             ("changed", Json::bool(self.changed)),
             (
                 "commit",
@@ -325,6 +328,8 @@ pub struct ParametersRequestSchema {
     /// The session's ID, as `open` gave it.
     #[schemars(regex(pattern = SESSION_ID_PATTERN))]
     pub session: String,
+    /// `current`: the document as the session holds it now, waiting for no rebuild;
+    /// `published`: the newest published model's document.
     pub model: ModelChoiceSchema,
 }
 
@@ -356,10 +361,12 @@ pub struct ParameterReadSchema {
     pub expression: Option<String>,
     /// Its note: null for none.
     pub note: Option<String>,
-    /// Each place that reads it directly: the parameters whose values do, in the document's
+    /// The first 100 places that read it directly: the parameters whose values do, in the document's
     /// order, then the features' fields, in timeline order. What reads it only through
     /// another parameter is that parameter's reader.
     pub readers: Vec<ReaderSchema>,
+    /// How many places read it directly, listed or not.
+    pub readers_total: u64,
     /// The first problem with this parameter itself, as `check` words it: null for none.
     pub problem: Option<ErrorSchema>,
 }
@@ -486,9 +493,11 @@ pub struct SetParameterResultSchema {
     pub before: FieldValueSchema,
     /// The field's value after, as the document writes it.
     pub after: FieldValueSchema,
-    /// Each place that reads the parameter directly, as `parameters` lists them: where a new
-    /// value reaches first.
+    /// The first 100 places that read the parameter directly, as `parameters` lists them:
+    /// where a new value reaches first.
     pub readers: Vec<ReaderSchema>,
+    /// How many places read it directly, listed or not.
+    pub readers_total: u64,
     /// Whether the document changed: false for a field given the value it had, which makes
     /// no new revision and writes nothing.
     pub changed: bool,
@@ -523,9 +532,11 @@ pub struct RenameParameterResultSchema {
     pub parameter: String,
     /// Its name after.
     pub to: String,
-    /// Each place whose expression read it, now written with its new name, as `parameters`
-    /// lists its readers.
+    /// The first 100 places whose expressions read it, now written with its new name, as
+    /// `parameters` lists its readers.
     pub rewritten: Vec<ReaderSchema>,
+    /// How many places it rewrote, listed or not.
+    pub rewritten_total: u64,
     /// Whether the document changed: false for the name it had, which makes no new revision
     /// and writes nothing.
     pub changed: bool,

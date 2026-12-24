@@ -446,7 +446,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::Parameters => (
             "Read the parameters",
-            "The document's parameters, the named values its expressions read, in the document's order: each one's `name`, `kind` (`length`, `angle`, or `number`), and `value` worked out (millimetres or degrees); its `expression` where it holds one, or null; its `note`; `readers`, every place that reads it directly, a feature's field by its path (`extent.length`, which `set_field` sets) or another parameter's value; and its `problem`, or null. Read it before changing a value, to see what will follow. A document the gate refuses is answered too, so its parameters can be mended (`replace_text`).",
+            "The document's parameters, the named values its expressions read, in the document's order: each one's `name`, `kind` (`length`, `angle`, or `number`), and `value` worked out (millimetres or degrees); its `expression` where it holds one, or null; its `note`; `readers`, the first 100 places that read it directly (`readers_total` counts them all), a feature's field by its path (`extent.length`, which `set_field` sets) or another parameter's value; and its `problem`, or null. Read it before changing a value, to see what will follow. A document the gate refuses is answered too, so its parameters can be mended (`replace_text`). `model: \"current\"` reads the document as it is now, waiting for no rebuild; `published` reads the newest rebuilt model's document, which may be older.",
         ),
         Command::AddParameter => (
             "Add a parameter",
@@ -454,11 +454,11 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::SetParameter => (
             "Set a parameter",
-            "Set one parameter's `value` (a number, or an expression starting with `=`) or its `note` (null removes it), by its name: every field and parameter that reads it follows, and the model is rebuilt from them. `readers` lists those that read it directly. Refused whole if any of them can't take its new value, each naming the field and why. A number replaces an expression, exactly as given. Its `kind` can't be set, and `rename_parameter` changes its name. Give the revision the edit was made against.",
+            "Set one parameter's `value` (a number, or an expression starting with `=`) or its `note` (null removes it), by its name: every field and parameter that reads it follows, and the model is rebuilt from them. `readers` lists the first 100 that read it directly, `readers_total` counting them all. Refused whole if any of them can't take its new value, each naming the field and why. A number replaces an expression, exactly as given. Its `kind` can't be set, and `rename_parameter` changes its name. Give the revision the edit was made against.",
         ),
         Command::RenameParameter => (
             "Rename a parameter",
-            "Rename one parameter, and rewrite its name in every expression that reads it, as one edit; each place rewritten is in `rewritten`. No value changes. Refused, naming `to`, for a name that's reserved (a unit, a function, `pi`), or another parameter's in any case. Give the revision the edit was made against.",
+            "Rename one parameter, and rewrite its name in every expression that reads it, as one edit; the first 100 places rewritten are in `rewritten`, `rewritten_total` counting them all. No value changes, so no fingerprint is rewritten. Refused, naming `to`, for a name that's reserved (a unit, a function, `pi`), or another parameter's in any case. Give the revision the edit was made against.",
         ),
         Command::RemoveParameter => (
             "Remove a parameter",
@@ -516,7 +516,6 @@ fn words(command: Command) -> (&'static str, String) {
         | Command::Meshes
         | Command::Sketch
         | Command::Draft
-        | Command::Parameters
         | Command::Undo
         | Command::Redo => &[READ_CURRENT],
         Command::Open => &[UNTITLED],
@@ -538,7 +537,8 @@ fn words(command: Command) -> (&'static str, String) {
         | Command::CacheClear
         | Command::Export
         | Command::DragBegin
-        | Command::DragMove => &[],
+        | Command::DragMove
+        | Command::Parameters => &[],
     };
     let mut description = what.to_owned();
     for tip in tips {

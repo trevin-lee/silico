@@ -3,6 +3,7 @@
 //! names it reads. What `parameters` lists, `remove_parameter` refuses by, and
 //! `rename_parameter` rewrites.
 
+use super::PROBLEMS_LISTED;
 use super::field;
 use super::model::{Document, FeatureId};
 use super::parameter::{ParameterValue, parameter_keys};
@@ -14,6 +15,28 @@ use crate::expr::Expression;
 pub struct Reader {
     pub feature: Option<FeatureId>,
     pub field: String,
+}
+
+/// The most readers of a parameter an answer lists: as many as it lists problems
+/// ([`PROBLEMS_LISTED`]), the rest counted.
+pub const READERS_LISTED: usize = PROBLEMS_LISTED;
+
+/// The places that read a parameter: the first [`READERS_LISTED`] of them, in readers' order
+/// ([`readings`]), and how many there are.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Readers {
+    pub listed: Vec<Reader>,
+    pub total: usize,
+}
+
+impl Readers {
+    /// One more, after the rest: listed while fewer than [`READERS_LISTED`] are.
+    pub(crate) fn push(&mut self, reader: &Reader) {
+        self.total += 1;
+        if self.listed.len() < READERS_LISTED {
+            self.listed.push(reader.clone());
+        }
+    }
 }
 
 /// A place that holds an expression, and the expression: one that reads, so has names.
@@ -68,6 +91,14 @@ pub(crate) fn readings(document: &Document) -> impl Iterator<Item = Reading> {
                 })
         });
     parameters.chain(fields)
+}
+
+/// The [`readings`] of `document` that read the parameter `name`.
+pub(crate) fn readings_of<'a>(
+    document: &'a Document,
+    name: &'a str,
+) -> impl Iterator<Item = Reading> + 'a {
+    readings(document).filter(move |reading| reading.expression.names().contains(&name))
 }
 
 /// The expression `text` that `holder`'s `field` holds, if it reads.

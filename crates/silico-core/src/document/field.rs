@@ -735,19 +735,10 @@ pub(crate) fn settle(document: &Document, scope: &Values<'_>) -> Vec<Vec<(String
 }
 
 /// Each of `document`'s features' fields that hold an expression, by path, and its value if
-/// it has one, as the gate would work it out: what an edit's reach compares (section 5.2).
-/// A list for each feature, in timeline order; none for a feature with no expression.
+/// it has one, as the gate would work it out: what an outline shows (section 6.4). A list for
+/// each feature, in timeline order; none for a feature with no expression.
 pub(crate) fn values(document: &Document) -> Vec<Vec<(String, Option<Held>)>> {
-    if document.features.iter().all(|f| f.expressions.is_empty()) {
-        return vec![Vec::new(); document.features.len()];
-    }
-    let evaluated: Vec<(String, Quantity)> = document
-        .parameters
-        .iter()
-        .zip(parameter_gate::evaluate(&document.parameters))
-        .filter_map(|(parameter, value)| value.map(|value| (parameter.name.clone(), value)))
-        .collect();
-    settle(document, &scope(&document.parameters, &evaluated))
+    outcomes(document)
         .into_iter()
         .map(|outcomes| {
             outcomes
@@ -762,6 +753,39 @@ pub(crate) fn values(document: &Document) -> Vec<Vec<(String, Option<Held>)>> {
                 .collect()
         })
         .collect()
+}
+
+/// `document`'s features, in timeline order, each with every expression that has a value, as
+/// the gate would work it out, replaced by that value: what an edit's reach compares (section
+/// 5.2). One with no value stays as written, its field at the reader's 0.
+pub(crate) fn settled(document: &Document) -> Cow<'_, [Feature]> {
+    let mut outcomes = outcomes(document);
+    let Some(mut features) = substituted(&document.features, &mut outcomes) else {
+        return Cow::Borrowed(&document.features);
+    };
+    for (feature, outcomes) in features.iter_mut().zip(outcomes) {
+        for (path, outcome) in outcomes {
+            if let Outcome::Settled { .. } = outcome {
+                feature.expressions.remove(&path);
+            }
+        }
+    }
+    Cow::Owned(features)
+}
+
+/// What each expression `document`'s features hold comes to over its parameters, whether the
+/// gate takes the document or not: a list for each feature, in timeline order.
+fn outcomes(document: &Document) -> Vec<Vec<(String, Outcome)>> {
+    if document.features.iter().all(|f| f.expressions.is_empty()) {
+        return document.features.iter().map(|_| Vec::new()).collect();
+    }
+    let evaluated: Vec<(String, Quantity)> = document
+        .parameters
+        .iter()
+        .zip(parameter_gate::evaluate(&document.parameters))
+        .filter_map(|(parameter, value)| value.map(|value| (parameter.name.clone(), value)))
+        .collect();
+    settle(document, &scope(&document.parameters, &evaluated))
 }
 
 /// `features` with each value `outcomes` gives (as [`settle`] gives them, in timeline order)

@@ -355,11 +355,16 @@
         "type": "string"
       },
       "readers": {
-        "description": "Each place that reads the parameter directly, as `parameters` lists them: where a new\nvalue reaches first.",
+        "description": "The first 100 places that read the parameter directly, as `parameters` lists them:\nwhere a new value reaches first.",
         "items": {
           "$ref": "#/$defs/Reader"
         },
         "type": "array"
+      },
+      "readers_total": {
+        "description": "How many places read it directly, listed or not.",
+        "minimum": 0,
+        "type": "integer"
       }
     },
     "required": [
@@ -369,7 +374,8 @@
       "commit",
       "field",
       "parameter",
-      "readers"
+      "readers",
+      "readers_total"
     ],
     "title": "SetParameterResult",
     "type": "object"

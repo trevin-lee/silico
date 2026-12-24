@@ -5,6 +5,7 @@
     {"feature": null, "field": "parameters.hole_y.value"},
     {"feature": "s0000002", "field": "constraints.kb000006.value"}
   ],
+  "rewritten_total": 2,
   "changed": true,
   "commit": null
 }

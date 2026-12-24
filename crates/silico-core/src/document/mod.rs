@@ -56,7 +56,9 @@ pub use parameter::{
     ParameterValue, parameter_keys, well_formed_name,
 };
 pub use parameter_gate::evaluate as evaluate_parameters;
-pub(crate) use parameter_gate::judged as judged_parameters;
+pub(crate) use parameter_gate::{
+    ANOTHER_NAME, judged as judged_parameters, misspelling, reservation,
+};
 pub use pattern::{
     AxisReference, Copies, DirectionReference, LinearDirection, LinearDistribution, MOST_INSTANCES,
     MirrorPlane, OriginAxis, OriginOrName, PatternFeature, PolarDistribution, Skipped,
@@ -71,8 +73,8 @@ pub use quantity::{
 };
 pub(crate) use reach::changed as changed_features;
 pub use reach::{Before, QuotedIds, net_reach, net_reach_but, with_users};
-pub use readers::Reader;
-pub(crate) use readers::{Holder, Reading, readings};
+pub(crate) use readers::{Holder, readings, readings_of};
+pub use readers::{READERS_LISTED, Reader, Readers};
 pub use sketch::{
     AxisToken, CONSTRAINT_TYPES, Coordinate, DimensionValue, Direction, ElementId, ElementKind,
     FacePlane, FeaturePlane, Form, LineSide, OriginPlane, Plane, Reference, Sketch, SketchArc,

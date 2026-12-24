@@ -9,28 +9,35 @@ use super::{ModelChoice, ReadCommand, Running, SessionId, Sessions};
 use crate::Error;
 use crate::document::json::Plain;
 use crate::document::{
-    self, Document, Parameter, ParameterKind, ParameterValue, Reader, judged_parameters,
+    self, Document, MAX_PARAMETERS, Parameter, ParameterKind, ParameterValue, Readers,
+    judged_parameters,
 };
 use crate::expr::Quantity;
 use crate::kernel::Clients;
 
 impl<P: Clients + 'static> Sessions<P> {
     /// `parameters`: the parameters of the document whose model `model` names, in the
-    /// document's order ([`ParametersRead`]). Read as every model is
-    /// ([`read_model`](Self::read_model)): the current one queued, waiting for the revision's
-    /// rebuild, or the newest published at once, whose own document's it gives. A document the
-    /// gate refused is answered, not refused, each parameter's own problem beside it, so one
-    /// can be mended by what it says; a text that doesn't read as a document is refused, with
-    /// the reader's error, as [`outline`](Self::outline) refuses it.
+    /// document's order ([`ParametersRead`]). The current one's are the document the session holds,
+    /// read in its turn as [`outline`](Self::outline) reads it, waiting for no rebuild and
+    /// starting none, the response naming no model: nothing of the answer comes from one. The
+    /// published one's are the newest published model's own document's, read as every
+    /// published model is ([`read_model`](Self::read_model)). A document the gate refused is
+    /// answered, not refused, each parameter's own problem beside it, so one can be mended by
+    /// what it says; a text that doesn't read as a document is refused, with the reader's
+    /// error, as `outline` refuses it.
     pub fn parameters(&self, session: &SessionId, model: ModelChoice) -> Running<ParametersRead> {
+        if model == ModelChoice::Current {
+            return self.read_held(session, ReadCommand::Parameters.into(), |document| {
+                let _span = tracing::info_span!("parameters", model = "current").entered();
+                self::read(document)
+            });
+        }
         self.read_model_or(
             session,
             ReadCommand::Parameters,
             model,
             |read| {
-                let _span =
-                    tracing::info_span!("parameters", model = read.model_read().of.as_str())
-                        .entered();
+                let _span = tracing::info_span!("parameters", model = "published").entered();
                 Ok(self::read(read.model().document()))
             },
             |_, gated| {
@@ -61,23 +68,31 @@ pub struct ParameterRead {
     pub note: Option<String>,
     /// Each place that reads it itself, not through another parameter: the parameters, in
     /// list order, then the features' fields, in timeline order, each feature's as the
-    /// document writes them. A name two parameters have is the first's.
-    pub readers: Vec<Reader>,
+    /// document writes them. The first of them listed, and all counted. A name two parameters
+    /// have is the first's; past the most parameters a document may have, none is listed.
+    pub readers: Readers,
     /// The first problem the gate finds at its own path.
     pub problem: Option<Error>,
 }
 
 /// `document`'s parameters as `parameters` answers them, whether the gate takes it or not.
 pub fn read(document: &Document) -> ParametersRead {
-    let mut readers: BTreeMap<&str, Vec<Reader>> = document
+    // A document refused for its count of parameters could have any number of them, so listing
+    // some readers for each would be bounded by nothing but its text.
+    let listed = document.parameters.len() <= MAX_PARAMETERS;
+    let mut readers: BTreeMap<&str, Readers> = document
         .parameters
         .iter()
-        .map(|parameter| (parameter.name.as_str(), Vec::new()))
+        .map(|parameter| (parameter.name.as_str(), Readers::default()))
         .collect();
     for reading in document::readings(document) {
         for name in reading.expression.names() {
             if let Some(readers) = readers.get_mut(name) {
-                readers.push(reading.reader.clone());
+                if listed {
+                    readers.push(&reading.reader);
+                } else {
+                    readers.total += 1;
+                }
             }
         }
     }
@@ -121,11 +136,12 @@ fn shown(held: &ParameterValue, value: &Quantity) -> Plain {
     }
 }
 
-/// The places of `document` that read the parameter `name` themselves, in the order
+/// The places of `document` that read the parameter `name` themselves, as
 /// [`ParameterRead::readers`] gives them.
-pub(super) fn readers(document: &Document, name: &str) -> Vec<Reader> {
-    document::readings(document)
-        .filter(|reading| reading.expression.names().contains(&name))
-        .map(|reading| reading.reader)
-        .collect()
+pub(super) fn readers(document: &Document, name: &str) -> Readers {
+    let mut readers = Readers::default();
+    for reading in document::readings_of(document, name) {
+        readers.push(&reading.reader);
+    }
+    readers
 }

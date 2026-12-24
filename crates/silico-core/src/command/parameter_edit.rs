@@ -9,11 +9,8 @@ use super::edit::{Candidate, candidate, shown_field};
 use super::parameters::readers;
 use super::quoted;
 use crate::document::json::{self, Node, Plain, Value};
-use crate::document::{
-    self, Document, Holder, MAX_NAME_BYTES, Parameter, ParameterField, ParameterValue, Reader,
-    Reading, well_formed_name,
-};
-use crate::expr::{self, Reserved};
+use crate::document::{self, Document, Holder, Parameter, ParameterField, ParameterValue, Readers};
+use crate::expr;
 use crate::{Error, ErrorCode};
 
 /// What an edit's request suggests for a parameter it names that the document hasn't.
@@ -69,21 +66,10 @@ fn judge_name(
     let refused = |message: String| {
         Err(Error::new(ErrorCode::InvalidInput, message)
             .with_parameter(field)
-            .with_suggestion("give it another name"))
+            .with_suggestion(document::ANOTHER_NAME))
     };
-    if !well_formed_name(name) {
-        return refused(format!(
-            "{} isn't a name: a letter or _, then letters, digits, or _, at most {MAX_NAME_BYTES} bytes",
-            // Cut short, so a name refused for its length is never repeated whole.
-            json::shown(name)
-        ));
-    }
-    if let Some(reserved) = Reserved::of(name) {
-        return refused(format!(
-            "{} is reserved ({}), and can't name a parameter",
-            quoted(name),
-            reserved.what()
-        ));
+    if let Some(fault) = document::misspelling(name).or_else(|| document::reservation(name)) {
+        return refused(fault);
     }
     let twin = document
         .parameters
@@ -154,7 +140,7 @@ pub(super) fn add(
 pub(super) struct ValueSet {
     pub(super) before: Plain,
     pub(super) after: Plain,
-    pub(super) readers: Vec<Reader>,
+    pub(super) readers: Readers,
 }
 
 /// `field` (`value` or `note`) of the parameter `name` of `document` set to `value`, read as
@@ -168,24 +154,22 @@ pub(super) fn set(
     let (at, held) = named(document, name)?;
     let field = settable(field)?;
     json::unplace(&mut value);
-    let path = format!("parameters.{name}.{}", field.as_str());
+    let path = format!("parameters.{name}.{}", field.held().as_str());
     let mut parameter = held.clone();
     match field {
-        ParameterField::Value => {
+        Settable::Value => {
             parameter.value = document::parameter_value(value, held.kind, &path)?;
         }
-        ParameterField::Note => {
+        Settable::Note => {
             parameter.note = match value.value {
                 Value::Null => None,
                 _ => Some(document::string(value, None, &path)?),
             };
         }
-        // Refused by `settable`.
-        ParameterField::Kind => {}
     }
     let set = ValueSet {
-        before: field.of(held),
-        after: field.of(&parameter),
+        before: field.held().of(held),
+        after: field.held().of(&parameter),
         readers: readers(document, name),
     };
     if parameter == *held {
@@ -198,16 +182,33 @@ pub(super) fn set(
     Ok((set, Some(candidate(&edited, "value")?)))
 }
 
+/// A parameter's field an edit can set.
+#[derive(Clone, Copy)]
+enum Settable {
+    Value,
+    Note,
+}
+
+impl Settable {
+    /// It among all a parameter's fields.
+    fn held(self) -> ParameterField {
+        match self {
+            Settable::Value => ParameterField::Value,
+            Settable::Note => ParameterField::Note,
+        }
+    }
+}
+
 /// The parameter's field `field` names, one an edit can set; or its refusal.
-fn settable(field: &str) -> Result<ParameterField, Error> {
+fn settable(field: &str) -> Result<Settable, Error> {
     let refused = |message: String, suggestion: &str| {
         Error::new(ErrorCode::InvalidInput, message)
             .with_parameter("field")
             .with_suggestion(suggestion)
     };
     match field {
-        "value" => Ok(ParameterField::Value),
-        "note" => Ok(ParameterField::Note),
+        "value" => Ok(Settable::Value),
+        "note" => Ok(Settable::Note),
         "kind" => Err(refused(
             "a parameter's kind can't be set".to_owned(),
             "add a parameter of the kind you want, and remove this one",
@@ -231,14 +232,14 @@ pub(super) fn rename(
     document: &Document,
     name: &str,
     to: &str,
-) -> Result<(Vec<Reader>, Option<Candidate>), Problems> {
+) -> Result<(Readers, Option<Candidate>), Problems> {
     let (at, _) = named(document, name)?;
     if to == name {
-        return Ok((Vec::new(), None));
+        return Ok((Readers::default(), None));
     }
     judge_name(document, to, Some(at), "to")?;
     let mut edited = document.clone();
-    let mut rewritten = Vec::new();
+    let mut rewritten = Readers::default();
     for reading in document::readings(document) {
         let Some(text) = reading.expression.renamed(name, to) else {
             continue;
@@ -257,7 +258,7 @@ pub(super) fn rename(
                 }
             }
         }
-        rewritten.push(reading.reader);
+        rewritten.push(&reading.reader);
     }
     if let Some(parameter) = edited.parameters.get_mut(at) {
         to.clone_into(&mut parameter.name);
@@ -272,11 +273,11 @@ pub(super) fn remove(
     name: &str,
 ) -> Result<(Placed, Option<Candidate>), Problems> {
     let (index, held) = named(document, name)?;
-    let reading: Vec<Reading> = document::readings(document)
-        .filter(|reading| reading.expression.names().contains(&name))
-        .collect();
-    if !reading.is_empty() {
-        return Err(in_use(name, reading));
+    // Counted first, and each reading then made as it's listed: a document's readings, each
+    // with its parsed expression, aren't held at once.
+    let count = document::readings_of(document, name).count();
+    if count > 0 {
+        return Err(in_use(document, name, count));
     }
     let parameter = held.clone();
     let mut edited = document.clone();
@@ -285,10 +286,9 @@ pub(super) fn remove(
     Ok((Placed { parameter, index }, Some(candidate)))
 }
 
-/// The refusal of the removal of `name`, which `reading` read: how many fields read it, then
-/// one error for each, as many as are listed.
-fn in_use(name: &str, reading: Vec<Reading>) -> Problems {
-    let count = reading.len();
+/// The refusal of the removal of `document`'s `name`, which `count` fields read: how many do,
+/// then one error for each, as many as are listed.
+fn in_use(document: &Document, name: &str, count: usize) -> Problems {
     let fields = if count == 1 { "field" } else { "fields" };
     let mut problems = Problems::none();
     problems.push(
@@ -299,7 +299,7 @@ fn in_use(name: &str, reading: Vec<Reading>) -> Problems {
         .with_parameter(format!("parameters.{name}"))
         .with_suggestion(format!("write each of them without {name} first")),
     );
-    for found in reading {
+    for found in document::readings_of(document, name) {
         problems.push_with(|| {
             let error = Error::new(
                 ErrorCode::InvalidInput,

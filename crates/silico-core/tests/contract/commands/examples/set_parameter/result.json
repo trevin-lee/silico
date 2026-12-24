@@ -7,6 +7,7 @@
     {"feature": null, "field": "parameters.hole_y.value"},
     {"feature": "p0000001", "field": "extent.length"}
   ],
+  "readers_total": 2,
   "changed": true,
   "commit": null
 }

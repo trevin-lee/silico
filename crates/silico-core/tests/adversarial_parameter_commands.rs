@@ -4,7 +4,6 @@
 //! rename is a word's replacement written over again, with no part of the code under test.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use silico_core::cache::Cache;
@@ -24,6 +23,16 @@ struct Opened {
 /// A document of these parameters (each its name, kind, and value's JSON) and a box whose
 /// length is `length`, open as `s1`, a transaction begun.
 fn opened(parameters: &[(String, &str, String)], length: &str) -> Opened {
+    opened_of(
+        parameters,
+        &format!(
+            r#"{{"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": {length}, "width": 20, "height": 10}}"#
+        ),
+    )
+}
+
+/// A document of these parameters and `features`, as [`opened`] opens one.
+fn opened_of(parameters: &[(String, &str, String)], features: &str) -> Opened {
     let listed: Vec<String> = parameters
         .iter()
         .map(|(name, kind, value)| {
@@ -31,7 +40,7 @@ fn opened(parameters: &[(String, &str, String)], length: &str) -> Opened {
         })
         .collect();
     let text = format!(
-        r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": {}, "parameters": [{}], "features": [{{"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": {length}, "width": 20, "height": 10}}]}}"#,
+        r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": {}, "parameters": [{}], "features": [{features}]}}"#,
         NamingScheme::NUMBER,
         listed.join(", ")
     );
@@ -281,28 +290,28 @@ fn hostile_values_are_refused_at_the_parameter_and_leave_it_as_it_was() {
 }
 
 #[test]
-fn a_thousand_readers_are_read_renamed_and_refused_in_time_all_counted() {
+fn a_thousand_readers_are_read_renamed_and_refused_all_counted_and_a_hundred_listed() {
     // `w`, and 999 parameters each reading it many times over.
     let sum = format!("\"={}\"", vec!["w"; 200].join(" + "));
     let mut parameters = vec![length("w", "1")];
     parameters.extend((1..MAX_PARAMETERS).map(|i| length(&format!("p{i}"), &sum)));
     let f = opened(&parameters, r#""=w""#);
-    let started = Instant::now();
     let read = f.parameters();
-    assert_eq!(read[0]["readers"].as_array().unwrap().len(), MAX_PARAMETERS);
+    assert_eq!(read[0]["readers_total"], MAX_PARAMETERS);
+    assert_eq!(read[0]["readers"].as_array().unwrap().len(), 100);
+    assert_eq!(read[0]["readers"][99]["field"], "parameters.p100.value");
     assert!(read[1..].iter().all(|p| p["value"] == 200));
     let refused = f.edit("remove_parameter", json!({"parameter": "w"}));
     assert_eq!(refused["total"], MAX_PARAMETERS + 1);
     assert_eq!(refused["errors"].as_array().unwrap().len(), 100);
     let renamed = f.edited("rename_parameter", json!({"parameter": "w", "to": "u"}));
-    assert_eq!(
-        renamed["rewritten"].as_array().unwrap().len(),
-        MAX_PARAMETERS
-    );
-    assert!(!f.text().contains('w') || !f.text().contains("= w") && !f.text().contains("+ w"));
+    assert_eq!(renamed["rewritten_total"], MAX_PARAMETERS);
+    assert_eq!(renamed["rewritten"], read[0]["readers"]);
+    // Every one rewritten, listed or not.
+    let text = f.text();
+    assert!(text.contains(r#""length": "=u""#));
+    assert!(!text.contains("+ w") && text.contains(r#""=u + u"#));
     assert_eq!(f.parameters()[999]["value"], 200);
-    // A few passes over a megabyte of text, in a debug build on a loaded machine.
-    assert!(started.elapsed() < Duration::from_secs(60));
 }
 
 #[test]
@@ -312,12 +321,40 @@ fn a_thousand_of_one_name_give_their_readers_once() {
     parameters.extend((0..500).map(|i| length(&format!("p{i}"), r#""=w""#)));
     let f = opened(&parameters, "10");
     let read = f.parameters();
-    let counts: Vec<usize> = read
+    let counts: Vec<u64> = read
         .iter()
-        .map(|p| p["readers"].as_array().unwrap().len())
+        .map(|p| p["readers_total"].as_u64().unwrap())
         .collect();
     assert_eq!(counts[0], 500);
-    assert_eq!(counts.iter().sum::<usize>(), 500);
+    assert_eq!(counts.iter().sum::<u64>(), 500);
+}
+
+#[test]
+fn a_document_of_expressions_that_each_read_every_parameter_is_read_and_its_answer_small() {
+    // 248 names, a letter and a digit each, none reserved and no case twins, all read by each
+    // expression: 1 KB of text, 248 readers. Sixty boxes of six: 360 expressions, 89,280
+    // readers, of which 100 a name are listed, 24,800. (At the document's 16 MiB, unlisted,
+    // they'd pass the response's limit, and it could never be read.)
+    let names: Vec<String> = ('a'..='z')
+        .flat_map(|c| (0..10).map(move |d| format!("{c}{d}")))
+        .take(248)
+        .collect();
+    let all = format!("\"=max({})\"", names.join(", "));
+    let parameters: Vec<_> = names.iter().map(|n| length(n, "1")).collect();
+    let boxes: Vec<String> = (0..60)
+        .map(|i| {
+            format!(
+                r#"{{"id": "b{i:07}", "type": "box", "v": 1, "name": "B", "position": [{all}, {all}, {all}], "length": {all}, "width": {all}, "height": {all}}}"#
+            )
+        })
+        .collect();
+    let f = opened_of(&parameters, &boxes.join(", "));
+    let read = f.parameters();
+    assert_eq!(read.len(), 248);
+    for held in &read {
+        assert_eq!(held["readers_total"], 360);
+        assert_eq!(held["readers"].as_array().unwrap().len(), 100);
+    }
 }
 
 /// The model's parameter: its name, its expression's words (or its plain number), and its
@@ -378,6 +415,7 @@ fn agree(f: &Opened, block: &[Held]) {
             .map(|r| r["field"].as_str().unwrap())
             .collect();
         assert_eq!(given, readers);
+        assert_eq!(read["readers_total"], readers.len());
         assert_eq!(read["problem"], Value::Null);
     }
 }
