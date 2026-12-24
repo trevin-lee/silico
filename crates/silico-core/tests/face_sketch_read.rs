@@ -9,7 +9,8 @@
 //! side, a repair that pads the box's top) are silico-kernel's tests/face_sketches.rs.
 
 use super::model::WAIT;
-use super::sweeps::{box_at, document, one_side, pad, rectangle};
+use super::plane_docs::{cube, on_face, sketch_on, strs};
+use super::sweeps::{document, one_side, pad};
 
 use std::sync::Arc;
 
@@ -21,21 +22,6 @@ use silico_core::kernel::Op;
 use silico_core::sketch::SketchSolver;
 use silico_core::{Error, ErrorCode};
 use silico_protocol::{SolveStatus, Solved, Value as Unknown};
-
-fn face(name: &str, x: &str, reversed: bool) -> String {
-    format!(r#"{{"face": "{name}", "x": "{x}", "reversed": {reversed}}}"#)
-}
-
-/// A 4 × 2 rectangle from (1, 1) on the plane `plane` (its text: a face plane's object, or
-/// an origin plane's word quoted), sketch `id`.
-fn on(id: &str, plane: &str) -> String {
-    rectangle(id, "xy", [1.0, 1.0], 4.0, 2.0)
-        .replace(r#""plane": "xy""#, &format!(r#""plane": {plane}"#))
-}
-
-fn cube() -> String {
-    box_at("b0000001", [0.0, 0.0, 0.0], 10.0, 10.0, 10.0)
-}
 
 /// Sessions on `kernel` and `sketches`, with `features` opened as session s1.
 struct Opened {
@@ -51,8 +37,7 @@ fn opened_on(kernel: FakeKernel, sketches: FakeSketches, features: &[String]) ->
         move || Ok(Box::new(sketches.clone()) as Box<dyn SketchSolver>),
     );
     let path = dir.path().join("part.silico");
-    let features: Vec<&str> = features.iter().map(String::as_str).collect();
-    std::fs::write(&path, document(&features)).unwrap();
+    std::fs::write(&path, document(&strs(features))).unwrap();
     let opened = Opened {
         _dir: dir,
         sessions,
@@ -198,9 +183,9 @@ fn a_face_sketch_whose_face_names_nothing_reads_its_2d_whole_with_its_plane_null
     for padded in [false, true] {
         let mut broken = vec![
             cube(),
-            on("s0000001", &face("b0000001.box.Face7", "+x", false)),
+            sketch_on("s0000001", &on_face("b0000001.box.Face7", "+x", false)),
         ];
-        let mut flat = vec![cube(), on("s0000001", r#""xy""#)];
+        let mut flat = vec![cube(), sketch_on("s0000001", r#""xy""#)];
         if padded {
             for features in [&mut broken, &mut flat] {
                 features.push(pad(
@@ -283,16 +268,16 @@ fn a_face_sketch_whose_face_names_nothing_reads_its_2d_whole_with_its_plane_null
 fn chain(s2_plane: &str) -> Vec<String> {
     vec![
         cube(),
-        on("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &on_face("b0000001.box.Face6", "+x", false)),
         pad("p0000001", Some("b0000001"), "s0000001", &one_side("1")),
-        on("s0000002", s2_plane),
+        sketch_on("s0000002", s2_plane),
         pad("p0000002", Some("p0000001"), "s0000002", &one_side("1")),
     ]
 }
 
 #[test]
 fn a_face_sketch_blocked_upstream_reads_its_2d_whole_its_plane_problem_naming_the_root() {
-    let s2_face = face("p0000001.pad.Face(G s0000001.sketch.Face1)", "+x", false);
+    let s2_face = on_face("p0000001.pad.Face(G s0000001.sketch.Face1)", "+x", false);
     let chained = opened(&chain(&s2_face));
     // s1: its own face refused, as not planar, with no planar face to offer.
     let s1 = chained.read("s0000001");
@@ -346,7 +331,7 @@ fn a_face_sketch_whose_faces_description_crashed_the_worker_reads_with_the_fault
     // The worker describing the box crashes: s1 fails with the fault, and s2 is blocked on
     // it. Each reads its 2D, the fault in plane_problem as every read words a kept kernel
     // fault (its suggestion saying to try again with check's fresh), never `internal`.
-    let s2_face = face("p0000001.pad.Face(G s0000001.sketch.Face1)", "+x", false);
+    let s2_face = on_face("p0000001.pad.Face(G s0000001.sketch.Face1)", "+x", false);
     let kernel = FakeKernel::new(2).unwrap();
     kernel.refuse(|op| {
         matches!(op, Op::DescribeAll { .. }).then(|| {
@@ -412,7 +397,7 @@ fn a_broken_face_sketch_whose_solve_was_refused_reads_both_problems_each_in_its_
     });
     let features = vec![
         cube(),
-        on("s0000001", &face("b0000001.box.Face7", "+x", false)),
+        sketch_on("s0000001", &on_face("b0000001.box.Face7", "+x", false)),
     ];
     let both = opened_on(FakeKernel::new(2).unwrap(), sketches.clone(), &features);
     let read = both.read("s0000001");
@@ -445,7 +430,7 @@ fn a_broken_face_sketch_is_still_refused_where_the_model_holds_no_data() {
     });
     let features = vec![
         cube(),
-        on("s0000001", &face("b0000001.box.Face7", "+x", false)),
+        sketch_on("s0000001", &on_face("b0000001.box.Face7", "+x", false)),
     ];
     let failed = opened_on(FakeKernel::new(2).unwrap(), sketches, &features);
     let read = failed.read("s0000001");
@@ -453,7 +438,7 @@ fn a_broken_face_sketch_is_still_refused_where_the_model_holds_no_data() {
     assert_eq!(read["errors"][0]["code"], "worker_crashed", "{read}");
     assert_eq!(read["result"], Value::Null, "{read}");
     // A suppressed sketch on a broken face: never solved, so refused, naming it.
-    let suppressed = on("s0000001", &face("b0000001.box.Face7", "+x", false)).replace(
+    let suppressed = sketch_on("s0000001", &on_face("b0000001.box.Face7", "+x", false)).replace(
         r#""name": "Sketch","#,
         r#""name": "Sketch", "suppressed": true,"#,
     );
@@ -483,7 +468,7 @@ fn a_face_sketch_whose_x_lies_along_its_faces_normal_reads_with_the_axes_that_wo
     // with the four axes off the normal (AxisToken's order) as candidates; the 2D whole.
     let features = vec![
         cube(),
-        on("s0000001", &face("b0000001.box.Face6", "-z", false)),
+        sketch_on("s0000001", &on_face("b0000001.box.Face6", "-z", false)),
     ];
     let along = opened_on(planar_kernel(), FakeSketches::new(), &features);
     let text = along.read_text("s0000001");
@@ -501,7 +486,7 @@ fn a_face_sketch_whose_x_lies_along_its_faces_normal_reads_with_the_axes_that_wo
     );
     assert_eq!(read["result"]["plane_problem"], parallel, "{text}");
     assert_eq!(along.problems(), [parallel]);
-    let flat = opened(&[cube(), on("s0000001", r#""xy""#)]);
+    let flat = opened(&[cube(), sketch_on("s0000001", r#""xy""#)]);
     assert_eq!(two_d(&text), two_d(&flat.read_text("s0000001")));
 }
 
@@ -553,7 +538,7 @@ fn a_broken_face_sketchs_2d_is_its_solve_not_its_file_a_moved_free_corner_as_on_
         drifting(),
         &[
             cube(),
-            on("s0000001", &face("b0000001.box.Face7", "+x", false)),
+            sketch_on("s0000001", &on_face("b0000001.box.Face7", "+x", false)),
         ],
     );
     let text = broken.read_text("s0000001");
@@ -607,7 +592,7 @@ fn a_broken_face_sketchs_2d_is_its_solve_not_its_file_a_moved_free_corner_as_on_
     let flat = opened_on(
         FakeKernel::new(2).unwrap(),
         drifting(),
-        &[cube(), on("s0000001", r#""xy""#)],
+        &[cube(), sketch_on("s0000001", r#""xy""#)],
     );
     assert_eq!(two_d(&text), two_d(&flat.read_text("s0000001")));
 }
@@ -630,7 +615,7 @@ fn a_face_sketch_placed_whose_solve_was_refused_reads_its_frame_and_the_solves_r
         sketches,
         &[
             cube(),
-            on("s0000001", &face("b0000001.box.Face6", "+x", false)),
+            sketch_on("s0000001", &on_face("b0000001.box.Face6", "+x", false)),
         ],
     );
     let read = placed.read("s0000001");
@@ -662,7 +647,7 @@ fn a_face_sketch_whose_faces_solid_couldnt_be_described_reads_the_fault_as_the_s
     });
     let features = vec![
         cube(),
-        on("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &on_face("b0000001.box.Face6", "+x", false)),
     ];
     let crashed = opened_on(kernel, FakeSketches::new(), &features);
     let suggestion = "check with fresh to try it again";
@@ -737,7 +722,7 @@ fn a_face_sketch_whose_frame_lies_past_the_reach_is_the_documents_refusal_on_pla
     });
     let features = vec![
         cube(),
-        on("s0000001", &face("b0000001.box.Face6", "+y", false)),
+        sketch_on("s0000001", &on_face("b0000001.box.Face6", "+y", false)),
     ];
     let far = opened_on(kernel, FakeSketches::new(), &features);
     let refused = error(

@@ -20,6 +20,10 @@
 //! times the sum of the absolute terms it's computed from (section 7.8).
 
 use super::model::{WAIT, promptly};
+use super::outcomes::failed;
+use super::plane_docs::{
+    angled, boxed, copies_asked, mirror, nth_id, offset, on_face, on_plane, plane, sketch_on, strs,
+};
 use super::sweeps::{TEN, box_at, checked_document, document, id, pad, rectangle, rectangles};
 
 use std::sync::Arc;
@@ -137,57 +141,17 @@ fn engine(kernel: FakeKernel) -> Recompute<FakeKernel> {
     Recompute::new(kernel).with_sketches(FakeSketches::new())
 }
 
-fn strs(features: &[String]) -> Vec<&str> {
-    features.iter().map(String::as_str).collect()
-}
-
 fn published(engine: &Recompute<FakeKernel>, features: &[String]) -> Arc<Model> {
-    match engine
-        .start(checked_document(&strs(features)))
-        .wait_timeout(WAIT)
-    {
-        Ok(Ok(RunOutcome::Published(model))) => model,
-        Ok(other) => panic!("not published: {other:?}"),
-        Err(_) => panic!("the recompute didn't finish in {WAIT:?}"),
-    }
+    super::fake_rebuild::published(engine, &strs(features))
 }
 
 // ---------------------------------------------------------------------------------------
 // Documents.
 
-/// A box `id` `length` long, 1 × 1, at the origin.
-fn boxed(id: &str, length: f64) -> String {
-    box_at(id, [0.0, 0.0, 0.0], length, 1.0, 1.0)
-}
-
-/// A plane `id` of `method`'s object, flipped if `reversed`.
-fn plane(id: &str, method: &str, reversed: bool) -> String {
-    format!(
-        r#"{{"id": "{id}", "type": "plane", "v": 1, "name": "Plane", "method": {method}, "reversed": {reversed}}}"#
-    )
-}
-
-fn offset(id: &str, from: &str, distance: &str) -> String {
-    plane(
-        id,
-        &format!(r#"{{"type": "offset", "from": "{from}", "distance": {distance}}}"#),
-        false,
-    )
-}
-
-fn angled(id: &str, from: &str, hinge: &str, angle: &str) -> String {
-    plane(
-        id,
-        &format!(r#"{{"type": "angle", "from": "{from}", "hinge": "{hinge}", "angle": {angle}}}"#),
-        false,
-    )
-}
-
 fn square_to(id: &str, edge: &str, at: &str) -> String {
     plane(
         id,
         &format!(r#"{{"type": "normal_to_edge", "edge": "{edge}", "at": {at}}}"#),
-        false,
     )
 }
 
@@ -198,40 +162,7 @@ fn three(id: &str, points: [&str; 3]) -> String {
             r#"{{"type": "three_points", "points": ["{}", "{}", "{}"]}}"#,
             points[0], points[1], points[2]
         ),
-        false,
     )
-}
-
-/// A 4 × 2 rectangle from (1, 1), sketch `id`, on the plane object `plane` (its text).
-fn sketch_on(id: &str, plane: &str) -> String {
-    rectangle(id, "xy", [1.0, 1.0], 4.0, 2.0)
-        .replace(r#""plane": "xy""#, &format!(r#""plane": {plane}"#))
-}
-
-fn on_plane(feature: &str, x: &str, reversed: bool) -> String {
-    format!(r#"{{"feature": "{feature}", "x": "{x}", "reversed": {reversed}}}"#)
-}
-
-fn on_face(face: &str, x: &str, reversed: bool) -> String {
-    format!(r#"{{"face": "{face}", "x": "{x}", "reversed": {reversed}}}"#)
-}
-
-fn mirror(id: &str, base: &str, about: &str) -> String {
-    format!(
-        r#"{{"id": "{id}", "type": "mirror", "v": 1, "name": "Mirror", "base": "{base}", "copies": {{"type": "solid"}}, "plane": "{about}"}}"#
-    )
-}
-
-/// The `n`th ID with `prefix`: `prefix` then `n` in seven of the ID alphabet's digits.
-fn nth_id(prefix: char, n: usize) -> String {
-    const ALPHABET: &[u8] = b"0123456789abcdefghjkmnpqrstvwxyz";
-    let mut digits = [b'0'; 7];
-    let mut k = n;
-    for digit in digits.iter_mut().rev() {
-        *digit = ALPHABET[k % 32];
-        k /= 32;
-    }
-    format!("{prefix}{}", std::str::from_utf8(&digits).unwrap())
 }
 
 // ---------------------------------------------------------------------------------------
@@ -269,14 +200,6 @@ fn frame(model: &Model, sketch: &str) -> [[f64; 3]; 3] {
         .frame(&id(sketch))
         .unwrap_or_else(|| panic!("{sketch}: {:?}", model.outcome(&id(sketch))));
     [f.origin, f.x, f.y]
-}
-
-#[track_caller]
-fn failed(model: &Model, feature: &str) -> silico_core::Error {
-    match model.outcome(&id(feature)) {
-        Some(FeatureOutcome::Failed(error)) => error.clone(),
-        other => panic!("{feature}: {other:?}"),
-    }
 }
 
 #[track_caller]
@@ -683,18 +606,6 @@ fn a_sketch_on_a_plane_offset_0_from_a_tilted_face_sits_exactly_where_one_on_the
 
 // ---------------------------------------------------------------------------------------
 // A mirror about a plane on a tilted face.
-
-fn copies_asked(engine: &Recompute<FakeKernel>) -> Vec<Vec<Placement>> {
-    engine
-        .kernel()
-        .asked()
-        .into_iter()
-        .filter_map(|call| match call.op {
-            Op::Copies { placements, .. } => Some(placements),
-            _ => None,
-        })
-        .collect()
-}
 
 #[test]
 fn a_mirror_about_a_plane_on_a_tilted_face_reflects_in_the_planes_own_place() {
