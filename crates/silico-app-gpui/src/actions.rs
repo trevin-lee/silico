@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, App, AppContext, Entity, KeyBinding, Menu, MenuItem, WeakEntity, Window,
@@ -83,6 +84,9 @@ pub fn install<P: Clients + 'static>(shell: &Entity<Shell<P>>, window: &Window, 
     on(&shell, cx, |_: &Quit, documents| documents.ask_quit());
 }
 
+/// How long GPUI is left before a quit it was too busy for is asked about again.
+const BUSY_WAIT: Duration = Duration::from_millis(50);
+
 /// Whether the app may end now, asked by what isn't a window's close or an action: the quits
 /// macOS asks for (the Dock's, a logout, a restart). As `window`'s close ([`Shell::may_close`]),
 /// it asks the person first if a document holds edits, and the window closes, ending the app,
@@ -116,18 +120,22 @@ pub fn may_end<P: Clients + 'static>(
                 tracing::info!("a quit is asked about once the app is free: {e:#}");
                 let (shell, closed, later) = (shell.clone(), Rc::clone(&closed), Rc::clone(&later));
                 cx.spawn(async move |cx| {
-                    later.set(false);
-                    cx.update(|cx| {
-                        // GPUI is free here, so an error is the window gone: nothing is left to
-                        // ask, now or at the quit's own asking.
-                        let may = ask_to_end(&shell, window, cx).unwrap_or_else(|_| {
-                            closed.set(true);
-                            true
-                        });
-                        if may {
-                            cx.quit();
+                    // GPUI runs this once it's free. Were it not, it's asked again, never
+                    // borrowed by force: a panic here would end the app, its edits lost. With the
+                    // window gone, nothing is left to ask, and the app is ending.
+                    let may = loop {
+                        if closed.get() {
+                            break false;
                         }
-                    });
+                        match ask_to_end(&shell, window, cx) {
+                            Ok(may) => break may,
+                            Err(_) => cx.background_executor().timer(BUSY_WAIT).await,
+                        }
+                    };
+                    later.set(false);
+                    if may {
+                        cx.update(|cx| cx.quit());
+                    }
                 })
                 .detach();
             }

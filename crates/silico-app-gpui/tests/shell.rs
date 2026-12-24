@@ -1060,16 +1060,18 @@ fn a_quit_macos_asks_for_is_refused_till_the_person_has_answered_for_their_edits
             let mut cx = test_app();
             let (vcx, shell, _) = edited_block(&mut cx, dir.path(), &sessions);
             let may_end = vcx.update(|window, cx| actions::may_end(&shell, window, cx));
-            // Asked while GPUI is in the middle of something, it's refused, and asked about, once,
-            // as soon as GPUI is free, the window brought forward.
-            vcx.deactivate_window();
-            vcx.update(|_, _| assert!(!may_end() && !may_end()));
-            step(vcx, &shell);
-            assert!(says(vcx, "Save changes before quitting?"));
-            assert!(read(vcx, &shell, |_, window| window.is_window_active()));
-            press(vcx, &shell, "asking-cancel");
-            step(vcx, &shell);
-            assert!(!read(vcx, &shell, |s, _| s.is_asking()));
+            // Asked while GPUI is in the middle of something, it's refused, and asked about as
+            // soon as GPUI is free, the window brought forward: one alone, and one after it.
+            for _ in 0..2 {
+                vcx.deactivate_window();
+                vcx.update(|_, _| assert!(!may_end()));
+                step(vcx, &shell);
+                assert!(says(vcx, "Save changes before quitting?"));
+                assert!(read(vcx, &shell, |_, window| window.is_window_active()));
+                press(vcx, &shell, "asking-cancel");
+                step(vcx, &shell);
+                assert!(!read(vcx, &shell, |s, _| s.is_asking()));
+            }
             // Refused, and asked as Silico's own Quit asks; asked again, the question stays, one.
             // Each time the window is brought forward to ask it, wherever it was put meanwhile.
             for _ in 0..2 {
@@ -1119,6 +1121,66 @@ fn a_quit_macos_asks_for_goes_ahead_at_once_with_nothing_unsaved() {
             let (vcx, shell) = window(&mut cx, &sessions, start);
             until(vcx, &shell, "it's open", |s, _| s.session().is_some());
             let may_end = vcx.update(|window, cx| actions::may_end(&shell, window, cx));
+            assert!(may_end());
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn a_quit_asked_for_again_while_a_file_dialog_holds_it_brings_the_window_forward() {
+    on_lavapipe(
+        "a_quit_asked_for_again_while_a_file_dialog_holds_it_brings_the_window_forward",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = window(&mut cx, &sessions, untitled());
+            vcx.simulate_accessibility_activation();
+            command(vcx, "n");
+            until(vcx, &shell, "the part is made", |s, _| {
+                s.session().is_some()
+            });
+            let id = read(vcx, &shell, |s, _| s.session().copied()).unwrap();
+            edit(&sessions, &id, 41);
+            step(vcx, &shell);
+            let may_end = vcx.update(|window, cx| actions::may_end(&shell, window, cx));
+            assert!(!may_end());
+            step(vcx, &shell);
+            // Saved first: the part has no file, so its dialog asks for one.
+            press(vcx, &shell, "asking-save");
+            assert!(vcx.did_prompt_for_new_path());
+            vcx.deactivate_window();
+            step(vcx, &shell);
+            assert!(!read(vcx, &shell, |_, window| window.is_window_active()));
+            assert!(!may_end());
+            step(vcx, &shell);
+            assert!(!read(vcx, &shell, |s, _| s.is_asking()));
+            assert!(read(vcx, &shell, |_, window| window.is_window_active()));
+            vcx.simulate_new_path_selection(|_| None);
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn a_quit_refused_while_gpui_is_busy_is_let_be_once_the_window_is_gone() {
+    on_lavapipe(
+        "a_quit_refused_while_gpui_is_busy_is_let_be_once_the_window_is_gone",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell, _) = edited_block(&mut cx, dir.path(), &sessions);
+            let may_end = vcx.update(|window, cx| actions::may_end(&shell, window, cx));
+            // The window goes before what's queued is run.
+            vcx.update(|window, _| {
+                assert!(!may_end());
+                window.remove_window();
+            });
+            vcx.run_until_parked();
+            assert!(vcx.windows().is_empty());
+            assert!(!shell.read_with(vcx, |s, _| s.is_asking()));
             assert!(may_end());
             close(cx, shell);
         },
