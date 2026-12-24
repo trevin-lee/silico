@@ -4,7 +4,7 @@
 //! Expected values by hand: where PlaneGCS must put each point, or the gate's verdict.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use super::fixture::{circle, document, fields, line, point};
+use super::fixture::{arc, circle, document, fields, line, point};
 
 use std::path::Path;
 
@@ -143,6 +143,149 @@ fn extend_a_line_whose_end_its_constraints_hold_is_refused_and_the_worker_goes_o
             assert_eq!(e.elements(), ["a0000000", "p0000001"], "{e}");
         }
     }
+}
+
+/// `before`'s line `curve`, its `end` extended by `by`, refused as changing nothing: naming
+/// the line and `moving`, the end its constraints hold.
+#[track_caller]
+fn held(before: &Document, curve: &str, end: End, by: f64, moving: &str) {
+    assert!(gate(before, sketch_of(before)).is_empty());
+    let mut worker = worker();
+    let got = extend(sketch_of(before), &id(curve), end, mm(by), &mut worker);
+    still_works(&mut worker);
+    match got {
+        Ok(edited) => panic!(
+            "Ok: {moving} drawn at {:?}, made at {:?}, modified {:?}",
+            at(sketch_of(before), moving),
+            at(&edited.sketch, moving),
+            edited.modified
+        ),
+        Err(e) => {
+            assert_eq!(e.code(), ErrorCode::InvalidResult, "{e}");
+            assert_eq!(e.parameter(), Some("by"), "{e}");
+            assert_eq!(e.elements(), [curve, moving], "{e}");
+            assert!(e.message().contains("changes nothing"), "{e}");
+        }
+    }
+}
+
+#[test]
+fn a_line_whose_end_its_constraints_hold_is_refused_where_the_drag_leaves_it_a_rounding_off() {
+    // Three of the extend sweep's sketches, each a line's end its constraints hold where it's
+    // drawn, which the drag's solve leaves a few units in its last place away (2.2e-16 to
+    // 3.6e-15 mm, for increments of 5 to 23 mm).
+    // extend_254_479 (the nightly sweep of 2026-12-24): n5 horizontal, 31.76 long, from p1 at
+    // (-13.606, -6.552), so p2 is at (18.154, -6.552) and nowhere else; the upright n6 from it,
+    // shortened there by 11.893.
+    held(
+        &doc(
+            &[
+                point("p0000001", -13.606, -6.552),
+                point("p0000002", 18.154000000000003, -6.552),
+                point("p0000003", 18.154000000000003, 14.552),
+                point("p0000004", -13.606, 14.552),
+                point("p0000014", 11.199, -7.749),
+                point("p0000015", 11.199, 16.018),
+                point("p0000018", 7.387, -3.8799999999999994),
+                point("p0000021", 7.387, -1.2079999999999993),
+                point("p0000022", 15.16, -1.2079999999999993),
+                point("p0000025", -13.606, 14.552),
+                point("p0000026", -21.434, 18.772),
+            ],
+            &[
+                line("n0000005", "p0000001", "p0000002"),
+                line("n0000006", "p0000002", "p0000003"),
+                line("n0000007", "p0000003", "p0000004"),
+                line("n0000008", "p0000004", "p0000001"),
+                line("n0000016", "p0000014", "p0000015"),
+                line("n0000023", "p0000021", "p0000022"),
+                line("n0000027", "p0000025", "p0000026"),
+            ],
+            &circle("c0000019", "p0000018", 2.672),
+            r#"{"id": "k0000009", "type": "horizontal", "line": "n0000005"}, {"id": "k0000010", "type": "vertical", "line": "n0000006"}, {"id": "k0000011", "type": "length", "line": "n0000005", "value": 31.76, "driving": true}, {"id": "k0000012", "type": "distance_x", "a": "origin", "b": "p0000001", "value": -13.606, "driving": true}, {"id": "k0000013", "type": "distance_y", "a": "origin", "b": "p0000001", "value": -6.552, "driving": true}, {"id": "k0000017", "type": "vertical", "line": "n0000016"}, {"id": "k0000020", "type": "tangent", "a": "n0000005", "b": "c0000019", "side": "left"}, {"id": "k0000024", "type": "tangent_on", "a": "n0000023", "at": "p0000021", "b": "c0000019", "direction": "opposite"}"#,
+        ),
+        "n0000006",
+        End::Start,
+        -11.893,
+        "p0000002",
+    );
+    // extend_37_442: n5 horizontal from p1 at (-13.92, -2.341), so p2 slides along y -2.341
+    // alone; the upright n6 from it, shortened there by 5.191, straight up.
+    held(
+        &doc(
+            &[
+                point("p0000001", -13.92, -2.341),
+                point("p0000002", -2.3859999999999992, -2.341),
+                point("p0000003", -2.3859999999999992, 24.894),
+                point("p0000004", -13.92, 24.894),
+                point("p0000015", -18.924, 5.475),
+                point("p0000016", -0.9199999999999993, 5.475),
+                point("p0000019", -12.317, -6.503),
+                point("p0000020", 13.718, 19.532),
+                point("p0000022", -10.494, -0.5360000000000003),
+                point("p0000023", -10.494, -4.146),
+                point("p0000025", -8.152999999999999, -2.341),
+            ],
+            &[
+                line("n0000005", "p0000001", "p0000002"),
+                line("n0000006", "p0000002", "p0000003"),
+                line("n0000007", "p0000003", "p0000004"),
+                line("n0000008", "p0000004", "p0000001"),
+                line("n0000017", "p0000015", "p0000016"),
+                line("n0000021", "p0000019", "p0000020"),
+            ],
+            "",
+            r#"{"id": "k0000009", "type": "horizontal", "line": "n0000005"}, {"id": "k0000010", "type": "horizontal", "line": "n0000007"}, {"id": "k0000011", "type": "vertical", "line": "n0000008"}, {"id": "k0000012", "type": "length", "line": "n0000005", "value": 11.534, "driving": false}, {"id": "k0000013", "type": "distance_x", "a": "origin", "b": "p0000001", "value": -13.92, "driving": true}, {"id": "k0000014", "type": "distance_y", "a": "origin", "b": "p0000001", "value": -2.341, "driving": true}, {"id": "k0000018", "type": "horizontal", "line": "n0000017"}, {"id": "k0000024", "type": "symmetric", "a": "p0000022", "b": "p0000023", "about": "n0000005"}, {"id": "k0000026", "type": "midpoint", "point": "p0000025", "line": "n0000005"}"#,
+        ),
+        "n0000006",
+        End::Start,
+        -5.191,
+        "p0000002",
+    );
+    // extend_137_246: n5 23.156 long from p1 at (-11.838, -1.059), so p2 turns on a circle
+    // about it, and is drawn at the circle's nearest place to the target, straight out along
+    // n5 by 23.178. Made, its end came back to within 1.3e-5 mm and its neighbours swung mm.
+    let turning = document(&fields(
+        &[
+            point("p0000001", -11.838, -1.059),
+            point("p0000002", 11.318, -1.059),
+            point("p0000003", 11.318, 26.686),
+            point("p0000004", -11.838, 26.686),
+            point("p0000013", 21.889, -1.059),
+            point("p0000015", 21.889, 4.5969999999999995),
+            point("p0000016", 27.544999999999998, 4.5969999999999995),
+            point("p0000020", -5.841, -2.9210000000000003),
+            point("p0000021", -5.841, 27.705),
+            point("p0000024", -13.655, 7.431),
+            point("p0000025", 13.779, 7.431),
+            point("p0000028", 0.713, 5.282),
+            point("p0000032", -8.133, -1.059),
+            point("p0000034", -11.838, 26.686),
+            point("p0000035", -19.523, 33.839),
+        ]
+        .join(", "),
+        &[
+            line("n0000005", "p0000001", "p0000002"),
+            line("n0000006", "p0000002", "p0000003"),
+            line("n0000007", "p0000003", "p0000004"),
+            line("n0000008", "p0000004", "p0000001"),
+            line("n0000014", "p0000002", "p0000013"),
+            line("n0000022", "p0000020", "p0000021"),
+            line("n0000026", "p0000024", "p0000025"),
+            line("n0000036", "p0000034", "p0000035"),
+        ]
+        .join(", "),
+        &circle("c0000029", "p0000028", 6.341),
+        &arc("a0000017", "p0000015", "p0000013", "p0000016"),
+        r#"{"id": "k0000009", "type": "vertical", "line": "n0000006"}, {"id": "k0000010", "type": "length", "line": "n0000005", "value": 23.156, "driving": true}, {"id": "k0000011", "type": "distance_x", "a": "origin", "b": "p0000001", "value": -11.838, "driving": true}, {"id": "k0000012", "type": "distance_y", "a": "origin", "b": "p0000001", "value": -1.059, "driving": true}, {"id": "k0000018", "type": "tangent_at", "a": "n0000014", "b": "a0000017", "at": "p0000013", "direction": "same"}, {"id": "k0000019", "type": "radius", "curve": "a0000017", "value": 5.656, "driving": true}, {"id": "k0000023", "type": "perpendicular", "a": "n0000005", "b": "n0000022"}, {"id": "k0000027", "type": "horizontal", "line": "n0000026"}, {"id": "k0000030", "type": "tangent", "a": "n0000005", "b": "c0000029", "side": "left"}, {"id": "k0000031", "type": "radius", "curve": "c0000029", "value": 6.341, "driving": true}, {"id": "k0000033", "type": "on", "point": "p0000032", "curve": "n0000005"}"#,
+    ));
+    held(
+        &read(turning.as_bytes()).unwrap(),
+        "n0000005",
+        End::End,
+        23.178,
+        "p0000002",
+    );
 }
 
 #[test]
