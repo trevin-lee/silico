@@ -63856,3 +63856,82 @@ fn gap_e_command_w_sends_the_typed_name_and_asks() {
         anywhere(h, "Save changes to a.silico before closing?")
     });
 }
+
+/// Pin's name typed in its field, another program then writing the file, and Ctrl+W: the
+/// name sent behind a held queue, to be refused (its `begin` reloads the file, and it was
+/// sent against the revision before), and the question up.
+fn command_w_on_a_name_to_be_refused(
+    f: &Fixture,
+) -> (AppHarness, PathBuf, Hold, Running<CheckAnswer>, String) {
+    let (mut h, path) = f.opened("a.silico", EXAMPLE);
+    step_until(&mut h, "its features", |h| shows(h, "Timeline", "Pin"));
+    f2_typed(&mut h, "Pin", "Dowel");
+    let (hold, check) = hold_queue(f, &h, 0);
+    let theirs = EXAMPLE.replace(r#""name": "Hole""#, r#""name": "Bore""#);
+    std::fs::write(&path, &theirs).unwrap();
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
+    step_until(&mut h, "the question", |h| {
+        anywhere(h, "Save changes to a.silico before closing?")
+    });
+    assert!(
+        !h.state().tabs()[0].edits.idle(),
+        "the name not yet answered"
+    );
+    (h, path, hold, check, theirs)
+}
+
+#[test]
+fn gap_f_command_ws_save_pressed_before_a_name_is_refused_keeps_the_tab_and_says_so() {
+    let f = fixture();
+    let (mut h, path, hold, check, theirs) = command_w_on_a_name_to_be_refused(&f);
+    h.query_all_by_role_and_label(Role::Button, "Save")
+        .last()
+        .unwrap()
+        .click_accesskit();
+    step(&mut h);
+    assert!(!anywhere(&h, "Save changes to a.silico before closing?"));
+    assert_eq!(h.state().tabs().len(), 1, "nothing answered yet");
+    hold.release();
+    let _ = check.wait();
+    // Every message the tab gives, frame by frame, for 3 s or till it's gone.
+    let mut messages: Vec<String> = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && !h.state().tabs().is_empty() {
+        step(&mut h);
+        if let Some(message) = h.state().tabs().first().and_then(|tab| tab.message.clone())
+            && messages.last() != Some(&message)
+        {
+            messages.push(message);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let open = h.state().tabs().len();
+    let file = std::fs::read_to_string(&path).unwrap();
+    let kept = file.contains("Dowel");
+    assert!(
+        open == 1 && !messages.is_empty(),
+        "{open} tab open, the name in the file: {kept}, the file as the other program wrote it: {}, said: {messages:?}",
+        file == theirs
+    );
+}
+
+#[test]
+fn gap_g_command_ws_question_goes_once_the_name_is_refused() {
+    let f = fixture();
+    let (mut h, _path, hold, check, _theirs) = command_w_on_a_name_to_be_refused(&f);
+    hold.release();
+    let _ = check.wait();
+    step_until(&mut h, "the name answered", |h| {
+        h.state().tabs()[0].edits.idle() && !h.state().tabs()[0].unsettled()
+    });
+    for _ in 0..20 {
+        step(&mut h);
+    }
+    let tab = &h.state().tabs()[0];
+    let (said, unsaved) = (tab.message.clone(), tab.unsaved());
+    let asked = anywhere(&h, "Save changes to a.silico before closing?");
+    assert!(
+        said.is_some() && !asked,
+        "said: {said:?}; unsaved: {unsaved}; the question still up: {asked}"
+    );
+}
