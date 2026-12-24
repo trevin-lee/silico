@@ -164,6 +164,7 @@ fn main() -> BuildResult<()> {
         "cpp/draft.h",
         "cpp/helix.h",
         "cpp/loft.h",
+        "cpp/quiet.h",
         "cpp/step.h",
         "cpp/step.cpp",
         "cpp/step_read.h",

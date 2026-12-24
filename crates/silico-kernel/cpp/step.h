@@ -11,6 +11,7 @@
 
 #include <TopoDS_Shape.hxx>
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -96,46 +97,61 @@ std::unique_ptr<StepWriter> step_writer();
 
 struct StepHold;
 struct StepFar;
-struct StepNoUnit;
-struct StepRescaled;
+struct StepUnits;
+struct StepOperator;
 struct StepCounts;
+struct StepProduct;
 
-// A STEP file being read, by step_read.h's recipe: parsed; asked what the caller must refuse
-// before anything is transferred; transferred; then asked what came. An entity is its place in
-// the file's model, from 1, and 0 is none; a solid is its place among those that came, from 0,
-// but `brep`, `closed`, and `tolerance` answer only for one that `came`. The file's bytes must
-// outlive it.
+// A STEP file being read, by step_read.h's recipe: parsed; asked for what the caller refuses
+// it by before anything is transferred; transferred; then asked what came. Three things are
+// numbered. An entity, by its index in the file's model, from 1, with 0 for none (`number` is
+// the one the file knows it by); a shape, what came of an entity's solid, from 0; and a
+// solid, a shape at one of its places, from 0. `brep`, `brep_there`, and `closed` answer only
+// for a shape that `came`. The file's bytes must outlive it.
 class StepReading {
 public:
   explicit StepReading(rust::Slice<const uint8_t> file);
   ~StepReading();
 
   bool parsed() const;
-  uint32_t label(uint32_t entity) const;
+  uint32_t number(uint32_t index) const;
   StepFar far_point(double limit) const;
+  rust::Vec<uint32_t> stated() const;
   rust::Vec<StepHold> holds() const;
-  StepNoUnit no_unit() const;
+  rust::Vec<StepUnits> units() const;
+  uint32_t angle_in(uint32_t representation);
 
   bool transfer(uint64_t most);
   StepCounts counts() const;
-  StepRescaled rescaled() const;
+  rust::Vec<StepOperator> operators() const;
+
+  uint32_t shapes() const;
+  uint32_t entity(uint32_t shape) const;
+  bool came(uint32_t shape) const;
+  StepCounts came_as(uint32_t shape) const;
+  StepProduct product(uint32_t shape) const;
+  bool closed(uint32_t shape) const;
+  std::unique_ptr<std::string> brep(uint32_t shape) const;
 
   uint32_t solids() const;
-  uint32_t entity(uint32_t solid) const;
-  bool came(uint32_t solid) const;
-  StepCounts came_as(uint32_t entity) const;
-  rust::String product(uint32_t entity) const;
-  std::unique_ptr<std::string> brep(uint32_t solid) const;
-  bool closed(uint32_t solid) const;
-  double tolerance(uint32_t solid) const;
+  uint32_t shape_of(uint32_t solid) const;
+  std::array<double, 12> place(uint32_t solid) const;
+  std::unique_ptr<std::string> brep_there(uint32_t solid) const;
 
   uint64_t unplaced() const;
   uint32_t triangulated() const;
   uint32_t other_files() const;
 
 private:
+  // What came of the shape's solid, at the first place it's at.
+  const silico_step::Placed &first(uint32_t shape) const;
+  const TopoDS_Shape &sound(uint32_t shape) const;
+
   std::unique_ptr<silico_step::Reading> reading_;
   std::vector<silico_step::Placed> placed_;
+  // Each shape's first solid, and each solid's shape.
+  std::vector<uint32_t> first_;
+  std::vector<uint32_t> shape_of_;
 };
 
 std::unique_ptr<StepReading> step_reading(rust::Slice<const uint8_t> file);

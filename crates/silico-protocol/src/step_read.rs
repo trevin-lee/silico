@@ -4,13 +4,12 @@
 //! keep theirs; and what isn't a solid, counted. The STEP worker reads the file's bytes and
 //! says what came as data; the words are here, for the core.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Description, ElementCounts, InvalidParameter, MAX_LENGTH, Refusal, ShapeData, ShapeSummary,
+    Description, ElementCounts, Failure, InvalidParameter, MAX_LENGTH, ShapeData, ShapeSummary,
     Topology, format_number, format_significant,
 };
 
@@ -23,16 +22,33 @@ pub const MAX_STEP_FILE: usize = 256 * 1024 * 1024;
 /// few kilobytes.
 pub const MAX_STEP_SOLIDS: u32 = 1000;
 
+/// The most products, representations, and solids a STEP file's assembly may come to, each
+/// counted at each way down to it: OCCT goes every way, before it says how many solids there
+/// are. A thousand solids, each its own product ten assemblies down, come to some 12,000.
+pub const MAX_STEP_PLACES: u64 = 100_000;
+
 /// The largest coordinate a STEP file's points may have, either way, in the file's own unit:
 /// a kilometre in micrometres. Good files hold points far from their parts (a line's origin
 /// 4 km away in one of NIST's), so this only keeps from OCCT the numbers it hangs or crashes
-/// on; the solids themselves are held to a kilometre once they're read ([`SolidFault`]).
+/// on; the solids themselves are held to a kilometre once they're read ([`StepSolid::far`]).
 pub const MAX_STEP_COORDINATE: f64 = 1e9;
+
+/// The least and the greatest a STEP file's unit of length may be, in millimetres: an
+/// ångström to ten kilometres.
+pub const STEP_LENGTH_UNITS: [f64; 2] = [1e-7, 1e7];
+
+/// The least and the greatest its unit of angle may be, in radians: under a second of arc to a
+/// little over a whole turn.
+pub const STEP_ANGLE_UNITS: [f64; 2] = [1e-7, 7.0];
 
 /// The largest tolerance an element of a solid read may have, in millimetres: as far as
 /// healing may loosen one (`read.maxprecision.val`). OCCT calls valid a solid whose vertex
 /// has one of 10¹⁵.
 pub const MAX_STEP_TOLERANCE: f64 = 1.0;
+
+/// How far a place may be from a turn and a move, as each entry of its turn's columns against
+/// each other: rounding, through as deep an assembly as is read.
+const RIGID: f64 = 1e-9;
 
 /// Refused, unless a STEP file of `bytes` bytes may be read.
 pub fn check_step_file(bytes: usize) -> Result<(), InvalidParameter> {
@@ -50,13 +66,16 @@ pub fn check_step_file(bytes: usize) -> Result<(), InvalidParameter> {
 /// A STEP file read ([`crate::Op::ReadStep`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StepRead {
-    /// Each solid the file states, once for each place its assembly puts it, in the order
-    /// OCCT's reader comes to them: a solid's number is its place here, from 1.
+    /// What came of each solid the file states, once however often it's placed, in the order
+    /// they're first placed in.
+    pub shapes: Vec<StepShape>,
+    /// Each solid, once for each place the file's assembly puts it, in the order OCCT's reader
+    /// comes to them: a solid's number is its place here, from 1.
     pub solids: Vec<StepSolid>,
     /// What came in no solid.
-    pub loose: StepLoose,
+    pub loose: LooseShapes,
     /// Solids the file states that came to no place: in no product, or in one an assembly
-    /// says it uses without saying where.
+    /// says it uses without saying where, or of a kind OCCT reads only as part of another.
     pub unplaced: u64,
     /// The solids and shells the file holds as triangles, which aren't read.
     pub triangulated: u32,
@@ -64,32 +83,49 @@ pub struct StepRead {
     pub other_files: u32,
 }
 
-/// One solid a STEP file states, at one of its places.
+/// What came of one solid a STEP file states.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StepSolid {
-    /// Its entity's number in the file (`#214`), 0 if OCCT made it of something the file
+pub struct StepShape {
+    /// Its entity's number in the file (`#214`), none if OCCT made it of something the file
     /// doesn't call a solid.
-    pub entity: u32,
-    /// Its product's name, empty if it's in none or that has none; anything that isn't UTF-8
-    /// replaced.
+    pub entity: Option<u32>,
+    /// Its product's name, or its id if it has no name, empty if it's in none or that has
+    /// neither; anything that isn't UTF-8 replaced.
     pub product: String,
     pub came: StepCame,
 }
 
+/// A solid of a STEP file, at one of its places.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StepSolid {
+    /// What it is, by its place in [`StepRead::shapes`].
+    pub shape: u32,
+    /// Where it is, of its shape's own frame.
+    pub place: StepPlace,
+    /// How far from the origin along an axis it reaches there, in mm, if that's past a
+    /// kilometre: such a solid isn't sound. None too for one that didn't come as a solid.
+    pub far: Option<f64>,
+}
+
+/// A place: a turn, then a move, as the rows of a matrix. A point's x there is the first
+/// row's first three, each times the point's x, y, and z, and its fourth, in mm; and so on.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct StepPlace(pub [[f64; 4]; 3]);
+
 /// What came of a solid a STEP file states.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum StepCame {
-    /// One solid, closed, valid, of a volume above 0, within a kilometre, no tolerance past
+    /// One solid, closed, valid, of a volume above 0, no tolerance past
     /// [`MAX_STEP_TOLERANCE`].
     Solid(Box<ReadSolid>),
     /// One solid that isn't sound.
     Faulty(SolidFault),
     /// Not one solid: what it came as, all 0 if as nothing.
-    Otherwise(StepLoose),
+    Otherwise(ShapeCounts),
 }
 
-/// A solid read: its shape, its measures, each element described, and how they bound each
-/// other, which together are what an imported element's name is a number in.
+/// A solid read, in its own frame: its shape, its measures, each element described, and how
+/// they bound each other, which together are what an imported element's name is a number in.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReadSolid {
     pub shape: ShapeData,
@@ -98,7 +134,7 @@ pub struct ReadSolid {
     pub topology: Topology,
 }
 
-/// Why a solid read isn't sound.
+/// Why a solid read isn't sound, wherever it is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum SolidFault {
     /// A shell of it has a free edge.
@@ -107,24 +143,28 @@ pub enum SolidFault {
     Invalid,
     /// Its volume isn't above 0, or isn't a number.
     Volume { volume: f64 },
-    /// It reaches `distance` mm from the origin along an axis, past a kilometre.
-    Far { distance: f64 },
     /// An element of it has a tolerance past [`MAX_STEP_TOLERANCE`].
     Tolerance { tolerance: f64 },
     /// The kernel refused it, or an element of it: its B-rep, or a measure of it.
-    Refused(Box<Refusal>),
+    Refused(Box<Failure>),
 }
 
-/// Shapes counted: each solid; each shell in no solid, face in no shell, wire in no face,
-/// edge in no wire, and vertex in no edge.
+/// Shapes in no solid, counted: each shell, face in no shell, wire in no face, edge in no
+/// wire, and vertex in no edge.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StepLoose {
-    pub solids: u64,
+pub struct LooseShapes {
     pub shells: u64,
     pub faces: u64,
     pub wires: u64,
     pub edges: u64,
     pub vertices: u64,
+}
+
+/// Solids counted, and what's in none of them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShapeCounts {
+    pub solids: u64,
+    pub loose: LooseShapes,
 }
 
 /// Why a STEP file isn't read at all. Entities are by their number in the file.
@@ -137,15 +177,25 @@ pub enum StepFault {
     FarPoint { entity: u32, value: f64 },
     /// An assembly or a representation that holds itself.
     HoldsItself { entity: u32 },
+    /// The assembly comes to more than [`MAX_STEP_PLACES`] places, `u64::MAX` for that many
+    /// or more.
+    TooManyPlaces { places: u64 },
+    /// A representation (`entity`) of solids, or that places one, whose lengths have no unit.
+    NoLengthUnit { entity: u32 },
+    /// A representation of solids whose angles have no unit, and `angle`, an entity of it that
+    /// states one: a cone, or a curve or surface cut at an angle.
+    NoAngleUnit { entity: u32, angle: u32 },
+    /// A representation whose unit of length is outside [`STEP_LENGTH_UNITS`].
+    LengthUnit { entity: u32, millimetres: f64 },
+    /// A representation whose unit of angle is outside [`STEP_ANGLE_UNITS`].
+    AngleUnit { entity: u32, radians: f64 },
     /// A placement that scales what it places, by `scale`: OCCT places it unscaled.
     Scales { entity: u32, scale: f64 },
     /// A placement that mirrors what it places: OCCT places it unmirrored.
     Mirrors { entity: u32 },
-    /// A solid whose lengths have no unit: `entity`, the solid's.
-    NoLengthUnit { entity: u32 },
-    /// A solid whose angles have no unit, in a file that states one (`angle`, the entity: a
-    /// cone, or a curve or surface cut at an angle).
-    NoAngleUnit { entity: u32, angle: u32 },
+    /// A placement that gives only some of its three axes, or not three ways: OCCT fills in
+    /// the rest by a rule that isn't the standard's.
+    AxesUnsaid { entity: u32 },
     /// The solids come to more than [`MAX_STEP_SOLIDS`].
     TooManySolids { solids: u64 },
     /// Marked where they stand, the solids that failed change the order of the rest, so
@@ -153,27 +203,24 @@ pub enum StepFault {
     Unnumbered,
 }
 
-impl StepLoose {
+impl ShapeCounts {
     /// Whether it's one solid and nothing else.
     pub fn is_one_solid(&self) -> bool {
-        *self
-            == StepLoose {
-                solids: 1,
-                ..StepLoose::default()
-            }
+        self.solids == 1 && self.loose == LooseShapes::default()
     }
 }
 
 /// `2 shells and 14 edges`, or `nothing`.
-impl fmt::Display for StepLoose {
+impl fmt::Display for ShapeCounts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let loose = &self.loose;
         let counts: Vec<String> = [
             (self.solids, "solid", "solids"),
-            (self.shells, "shell", "shells"),
-            (self.faces, "face", "faces"),
-            (self.wires, "wire", "wires"),
-            (self.edges, "edge", "edges"),
-            (self.vertices, "vertex", "vertices"),
+            (loose.shells, "shell", "shells"),
+            (loose.faces, "face", "faces"),
+            (loose.wires, "wire", "wires"),
+            (loose.edges, "edge", "edges"),
+            (loose.vertices, "vertex", "vertices"),
         ]
         .into_iter()
         .filter(|&(n, ..)| n > 0)
@@ -188,6 +235,26 @@ impl fmt::Display for StepLoose {
     }
 }
 
+/// A measured `value` past `limit`, to say beside it: to six digits, or whole where those are
+/// the limit's own.
+fn past(value: f64, limit: f64) -> String {
+    let said = format_significant(value);
+    if said.trim_start_matches('-') == format_number(limit) {
+        format_number(value)
+    } else {
+        said
+    }
+}
+
+/// How many: `u64::MAX` is as many as were counted.
+fn many(count: u64) -> String {
+    if count == u64::MAX {
+        format!("{count} or more")
+    } else {
+        count.to_string()
+    }
+}
+
 /// `isn't closed: …`, said of the solid.
 impl fmt::Display for SolidFault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -197,30 +264,23 @@ impl fmt::Display for SolidFault {
                 "isn't closed: a face of it is missing, or doesn't meet the next"
             ),
             SolidFault::Invalid => write!(f, "isn't valid, even healed"),
-            SolidFault::Volume { volume } => {
-                write!(
-                    f,
-                    "has a volume of {} mm³, which isn't above 0",
-                    format_significant(*volume)
-                )
-            }
-            SolidFault::Far { distance } => write!(
+            SolidFault::Volume { volume } => write!(
                 f,
-                "reaches {} mm from the origin, past {} mm",
-                format_significant(*distance),
-                format_number(MAX_LENGTH)
+                "has a volume of {} mm³, which isn't above 0",
+                format_significant(*volume)
             ),
             SolidFault::Tolerance { tolerance } => write!(
                 f,
                 "has a tolerance of {} mm, past {} mm",
-                format_significant(*tolerance),
+                past(*tolerance, MAX_STEP_TOLERANCE),
                 format_number(MAX_STEP_TOLERANCE)
             ),
-            SolidFault::Refused(refusal) => write!(
+            SolidFault::Refused(failure) => write!(
                 f,
                 "can't be used: {}",
-                refusal
-                    .describe(None, &|element| element.to_string())
+                failure
+                    .refusal
+                    .describe(failure.cause.as_deref(), &|element| element.to_string())
                     .message
             ),
         }
@@ -231,6 +291,17 @@ impl StepFault {
     /// What it says, and what to try.
     pub fn describe(&self) -> (String, String) {
         const EXPORT: &str = "export the file again as STEP (AP203, AP214, or AP242)";
+        const FEWER: &str = "export the parts you need, or fewer of them at a time";
+        let damaged = || format!("the file is damaged: {EXPORT}");
+        let unit = |entity: u32, what: &str, size: f64, name: &str, [least, most]: [f64; 2]| {
+            format!(
+                "the STEP file's unit of {what} for its representation #{entity} is {} {name}, \
+                 and Silico reads one from {} to {} {name}",
+                format_significant(size),
+                format_number(least),
+                format_number(most)
+            )
+        };
         match self {
             StepFault::NotStep => (
                 "the file isn't a STEP file Silico can read".to_owned(),
@@ -240,7 +311,7 @@ impl StepFault {
                 if value.is_finite() {
                     format!(
                         "the STEP file's point #{entity} has a coordinate of {}, past {}",
-                        format_significant(*value),
+                        past(*value, MAX_STEP_COORDINATE),
                         format_number(MAX_STEP_COORDINATE)
                     )
                 } else {
@@ -249,17 +320,49 @@ impl StepFault {
                          number ({value})"
                     )
                 },
-                format!("the file is damaged: {EXPORT}"),
+                damaged(),
             ),
             StepFault::HoldsItself { entity } => (
                 format!("the STEP file's assembly holds itself, at #{entity}"),
-                format!("the file is damaged: {EXPORT}"),
+                damaged(),
+            ),
+            StepFault::TooManyPlaces { places } => (
+                format!(
+                    "the STEP file's assembly comes to {} places, more than the \
+                     {MAX_STEP_PLACES} Silico reads",
+                    many(*places)
+                ),
+                FEWER.to_owned(),
+            ),
+            StepFault::NoLengthUnit { entity } => (
+                format!(
+                    "the STEP file gives no unit for the lengths of its representation #{entity}"
+                ),
+                "export it again with a length unit".to_owned(),
+            ),
+            StepFault::NoAngleUnit { entity, angle } => (
+                format!(
+                    "the STEP file gives no unit for the angles of its representation #{entity}, \
+                     and #{angle} states one"
+                ),
+                "export it again with an angle unit".to_owned(),
+            ),
+            StepFault::LengthUnit {
+                entity,
+                millimetres,
+            } => (
+                unit(*entity, "length", *millimetres, "mm", STEP_LENGTH_UNITS),
+                damaged(),
+            ),
+            StepFault::AngleUnit { entity, radians } => (
+                unit(*entity, "angle", *radians, "radians", STEP_ANGLE_UNITS),
+                damaged(),
             ),
             StepFault::Scales { entity, scale } => (
                 format!(
                     "the STEP file's placement #{entity} scales what it places by {}, and a part \
                      is placed at its own size",
-                    format_significant(*scale)
+                    past(*scale, 1.0)
                 ),
                 "scale the part itself in the program that made it, and export it again".to_owned(),
             ),
@@ -271,27 +374,19 @@ impl StepFault {
                 "mirror the part itself in the program that made it, and export it again"
                     .to_owned(),
             ),
-            StepFault::NoLengthUnit { entity } => (
-                format!("the STEP file gives no unit for the lengths of its solid #{entity}"),
-                "export it again with a length unit".to_owned(),
-            ),
-            StepFault::NoAngleUnit { entity, angle } => (
+            StepFault::AxesUnsaid { entity } => (
                 format!(
-                    "the STEP file gives no unit for the angles of its solid #{entity}, and #{angle} \
-                     states one"
+                    "the STEP file's placement #{entity} doesn't say which way each of its three \
+                     axes points, so what it places could be mirrored"
                 ),
-                "export it again with an angle unit".to_owned(),
+                "place the part itself in the program that made it, and export it again".to_owned(),
             ),
             StepFault::TooManySolids { solids } => (
                 format!(
                     "the STEP file comes to {} solids, more than the {MAX_STEP_SOLIDS} Silico reads",
-                    if *solids == u64::MAX {
-                        format!("{solids} or more")
-                    } else {
-                        solids.to_string()
-                    }
+                    many(*solids)
                 ),
-                "export the parts you need, or fewer of them at a time".to_owned(),
+                FEWER.to_owned(),
             ),
             StepFault::Unnumbered => (
                 "the STEP file's solids can't be told apart from those that failed".to_owned(),
@@ -301,20 +396,58 @@ impl StepFault {
     }
 }
 
+impl StepPlace {
+    /// Whether it turns and moves, and does nothing else: each number finite, its turn's
+    /// columns each a unit long and square to each other, and right-handed.
+    pub fn is_rigid(&self) -> bool {
+        let rows = &self.0;
+        let column = |k: usize| rows.map(|row| row[k]);
+        let [x, y, z] = [column(0), column(1), column(2)];
+        let square = |a, b| crate::vec3::dot(a, b).abs() <= RIGID;
+        let unit = |a| (crate::vec3::dot(a, a) - 1.0).abs() <= RIGID;
+        column(3).iter().all(|x| x.is_finite())
+            && [x, y, z].into_iter().all(unit)
+            && square(x, y)
+            && square(y, z)
+            && square(z, x)
+            && crate::vec3::dot(crate::vec3::cross(x, y), z) > 0.0
+    }
+
+    /// The farthest from the origin along an axis that a shape within `bounds` (its least and
+    /// greatest corners) can reach here: its box's farthest corner, which the shape itself may
+    /// fall short of.
+    pub fn reach(&self, [low, high]: [[f64; 3]; 2]) -> f64 {
+        self.0
+            .iter()
+            .flat_map(|row| {
+                // The least and the greatest along the row, each axis's end taken apart.
+                [f64::min, f64::max].map(|pick| {
+                    (0..3).fold(row[3], |at, k| at + pick(row[k] * low[k], row[k] * high[k]))
+                })
+            })
+            .fold(0.0, |far: f64, x| far.max(x.abs()))
+    }
+}
+
 impl StepRead {
+    /// Each solid with what it is, in order.
+    pub fn placed(&self) -> impl Iterator<Item = (&StepSolid, &StepShape)> {
+        self.solids
+            .iter()
+            .filter_map(|solid| Some((solid, self.shapes.get(solid.shape as usize)?)))
+    }
+
     /// Whether it can be trusted, saying what's wrong if not: at most [`MAX_STEP_SOLIDS`]
-    /// solids, one that came as a solid sound as [`StepCame::Solid`] says, one that didn't
-    /// not said to have, and each solid's tables those of one shape
-    /// ([`ReadSolid::validate`]).
+    /// solids, each a turn and a move from its shape's own frame, the shapes in the order
+    /// they're placed in and none unplaced, a shape that came as a solid sound as
+    /// [`StepCame::Solid`] says, one that didn't not said to have, and each solid's tables
+    /// those of one shape ([`ReadSolid::validate`]).
     pub fn validate(&self) -> Result<(), String> {
         if self.solids.len() > MAX_STEP_SOLIDS as usize {
             return Err(format!("it has {} solids", self.solids.len()));
         }
-        if self.loose.solids != 0 {
-            return Err(format!("it counts {} solids as loose", self.loose.solids));
-        }
-        for (n, solid) in self.solids.iter().enumerate() {
-            let fault = match &solid.came {
+        for (n, shape) in self.shapes.iter().enumerate() {
+            let fault = match &shape.came {
                 StepCame::Solid(read) => read.validate().err(),
                 StepCame::Otherwise(counts) if counts.is_one_solid() => {
                     Some("it's one solid said to be something else".to_owned())
@@ -322,8 +455,36 @@ impl StepRead {
                 _ => None,
             };
             if let Some(fault) = fault {
+                return Err(format!("shape {n}: {fault}"));
+            }
+        }
+        let mut placed = 0;
+        for (n, solid) in self.solids.iter().enumerate() {
+            let shape = solid.shape as usize;
+            if shape == placed {
+                placed += 1;
+            }
+            let fault = match self.shapes.get(shape) {
+                None => Some(format!("it's shape {shape} of {}", self.shapes.len())),
+                Some(_) if shape > placed => {
+                    Some(format!("it's shape {shape}, and shape {placed} isn't placed"))
+                }
+                _ if !solid.place.is_rigid() => {
+                    Some(format!("its place isn't a turn and a move: {:?}", solid.place.0))
+                }
+                Some(shape) => solid.far.and_then(|far| match shape.came {
+                    // A distance that isn't a number is past it too.
+                    StepCame::Solid(_) if far > MAX_LENGTH || far.is_nan() => None,
+                    StepCame::Solid(_) => Some(format!("it's said to reach {far} mm, too far")),
+                    _ => Some("it's said to be too far, and it isn't a solid".to_owned()),
+                }),
+            };
+            if let Some(fault) = fault {
                 return Err(format!("solid {}: {fault}", n + 1));
             }
+        }
+        if placed < self.shapes.len() {
+            return Err(format!("shape {placed} is placed nowhere"));
         }
         Ok(())
     }
@@ -366,76 +527,18 @@ impl ReadSolid {
     }
 }
 
-/// What keeps a solid of these measures from being sound, if anything: its volume, or how
-/// far from the origin it reaches.
+/// What keeps a solid of these measures from being sound, if anything: its volume.
 pub fn unsound(summary: &ShapeSummary) -> Option<SolidFault> {
     let volume = summary.volume;
-    if !(volume.is_finite() && volume > 0.0) {
-        return Some(SolidFault::Volume { volume });
-    }
-    // No bounds is a shape with nothing in it, which has no volume either.
-    let distance = summary
-        .bounds
-        .iter()
-        .flatten()
-        .flatten()
-        .fold(0.0, |far: f64, x| {
-            if x.is_nan() || x.abs() > far {
-                x.abs()
-            } else {
-                far
-            }
-        });
-    // A distance that isn't a number is past it too.
-    (distance > MAX_LENGTH || distance.is_nan()).then_some(SolidFault::Far { distance })
-}
-
-/// An entity of a STEP file that holds itself, by what `holds` what (each a pair: an entity,
-/// and one it holds), or none: the first one come back to, going into each entity in order,
-/// and into what it holds in the order given.
-pub fn holds_itself(holds: &[(u32, u32)]) -> Option<u32> {
-    let mut held: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    for &(holder, one) in holds {
-        held.entry(holder).or_default().push(one);
-    }
-    // The way gone into, each entity with how many of those it holds have been looked at, and
-    // the entities on it; and those come out of, with no way back found.
-    let mut way: Vec<(u32, usize)> = Vec::new();
-    let mut on_the_way = BTreeSet::new();
-    let mut done = BTreeSet::new();
-    for &start in held.keys() {
-        if done.contains(&start) {
-            continue;
-        }
-        way.push((start, 0));
-        on_the_way.insert(start);
-        while let Some((at, looked_at)) = way.last_mut() {
-            let at = *at;
-            let next = held.get(&at).and_then(|held| held.get(*looked_at)).copied();
-            *looked_at += 1;
-            match next {
-                Some(next) if on_the_way.contains(&next) => return Some(next),
-                Some(next) if done.contains(&next) => {}
-                Some(next) => {
-                    way.push((next, 0));
-                    on_the_way.insert(next);
-                }
-                None => {
-                    way.pop();
-                    on_the_way.remove(&at);
-                    done.insert(at);
-                }
-            }
-        }
-    }
-    None
+    (!(volume.is_finite() && volume > 0.0)).then_some(SolidFault::Volume { volume })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        Blob, EdgeCurve, EdgeDescription, FaceDescription, FaceOrientation, LoftStatus, Surface,
+        Blob, EdgeCurve, EdgeDescription, FaceDescription, FaceOrientation, LoftStatus, Refusal,
+        Surface,
     };
 
     #[test]
@@ -453,21 +556,17 @@ mod tests {
 
     #[test]
     fn counts_are_said_by_kind_each_in_its_number() {
-        let nothing = StepLoose::default();
-        assert_eq!(nothing.to_string(), "nothing");
-        let shell = StepLoose {
-            shells: 1,
-            ..nothing
-        };
-        assert_eq!(shell.to_string(), "1 shell");
-        let two = StepLoose {
+        let of = |solids: u64, loose: LooseShapes| ShapeCounts { solids, loose }.to_string();
+        let none = LooseShapes::default();
+        assert_eq!(of(0, none), "nothing");
+        assert_eq!(of(0, LooseShapes { shells: 1, ..none }), "1 shell");
+        let two = LooseShapes {
             shells: 2,
             edges: 14,
-            ..nothing
+            ..none
         };
-        assert_eq!(two.to_string(), "2 shells and 14 edges");
-        let all = StepLoose {
-            solids: 3,
+        assert_eq!(of(0, two), "2 shells and 14 edges");
+        let all = LooseShapes {
             shells: 1,
             faces: 2,
             wires: 1,
@@ -475,33 +574,42 @@ mod tests {
             vertices: 5,
         };
         assert_eq!(
-            all.to_string(),
+            of(3, all),
             "3 solids, 1 shell, 2 faces, 1 wire, 1 edge, and 5 vertices"
         );
     }
 
     #[test]
     fn one_solid_is_one_and_nothing_beside_it() {
-        let one = StepLoose {
-            solids: 1,
-            ..StepLoose::default()
-        };
-        assert!(one.is_one_solid());
-        assert!(!StepLoose::default().is_one_solid());
+        let none = LooseShapes::default();
+        let one = |solids: u64, loose: LooseShapes| ShapeCounts { solids, loose }.is_one_solid();
+        assert!(one(1, none));
+        assert!(!one(0, none) && !one(2, none));
         for beside in [
-            StepLoose { solids: 2, ..one },
-            StepLoose { shells: 1, ..one },
-            StepLoose { faces: 1, ..one },
-            StepLoose { wires: 1, ..one },
-            StepLoose { edges: 1, ..one },
-            StepLoose { vertices: 1, ..one },
+            LooseShapes { shells: 1, ..none },
+            LooseShapes { faces: 1, ..none },
+            LooseShapes { wires: 1, ..none },
+            LooseShapes { edges: 1, ..none },
+            LooseShapes {
+                vertices: 1,
+                ..none
+            },
         ] {
-            assert!(!beside.is_one_solid(), "{beside:?}");
+            assert!(!one(1, beside), "{beside:?}");
         }
     }
 
     #[test]
     fn a_solids_fault_says_whats_wrong_with_it() {
+        let refused = |cause: Option<&str>| {
+            SolidFault::Refused(Box::new(Failure {
+                refusal: Refusal::LoftNotDone {
+                    chain: 0,
+                    status: LoftStatus::Done,
+                },
+                cause: cause.map(str::to_owned),
+            }))
+        };
         let said = [
             (
                 SolidFault::Open,
@@ -513,20 +621,17 @@ mod tests {
                 "has a volume of -6000 mm³, which isn't above 0",
             ),
             (
-                SolidFault::Far {
-                    distance: 1_000_010.0,
-                },
-                "reaches 1000010 mm from the origin, past 1000000 mm",
-            ),
-            (
                 SolidFault::Tolerance { tolerance: 1e15 },
                 "has a tolerance of 1e15 mm, past 1 mm",
             ),
             (
-                SolidFault::Refused(Box::new(Refusal::LoftNotDone {
-                    chain: 0,
-                    status: LoftStatus::Done,
-                })),
+                SolidFault::Tolerance {
+                    tolerance: 1.000_000_1,
+                },
+                "has a tolerance of 1.0000001 mm, past 1 mm",
+            ),
+            (
+                refused(None),
                 "can't be used: OCCT couldn't loft the sections' outer loops: OCCT failed inside \
                  the loft and caught its own error",
             ),
@@ -534,12 +639,18 @@ mod tests {
         for (fault, words) in said {
             assert_eq!(fault.to_string(), words);
         }
+        // What OCCT said of it is kept, for the core to say as an error's cause.
+        let SolidFault::Refused(kept) = refused(Some("StdFail_NotDone")) else {
+            panic!("a refusal");
+        };
+        assert_eq!(kept.cause.as_deref(), Some("StdFail_NotDone"));
     }
 
     #[test]
     fn a_file_not_read_says_why_by_its_entitys_number_and_what_to_do() {
         let export = "export the file again as STEP (AP203, AP214, or AP242)";
         let damaged = format!("the file is damaged: {export}");
+        let fewer = "export the parts you need, or fewer of them at a time";
         let said = [
             (
                 StepFault::NotStep,
@@ -552,6 +663,15 @@ mod tests {
                     value: -2e9,
                 },
                 "the STEP file's point #17 has a coordinate of -2e9, past 1e9",
+                &damaged,
+            ),
+            // Rounded, it would be the limit: it's said whole.
+            (
+                StepFault::FarPoint {
+                    entity: 17,
+                    value: -1_000_000_100.0,
+                },
+                "the STEP file's point #17 has a coordinate of -1.0000001e9, past 1e9",
                 &damaged,
             ),
             (
@@ -576,6 +696,17 @@ mod tests {
                 &damaged,
             ),
             (
+                StepFault::TooManyPlaces { places: 163_838 },
+                "the STEP file's assembly comes to 163838 places, more than the 100000 Silico reads",
+                fewer,
+            ),
+            (
+                StepFault::TooManyPlaces { places: u64::MAX },
+                "the STEP file's assembly comes to 18446744073709551615 or more places, more than \
+                 the 100000 Silico reads",
+                fewer,
+            ),
+            (
                 StepFault::Scales {
                     entity: 88,
                     scale: 2.0,
@@ -585,13 +716,28 @@ mod tests {
                 "scale the part itself in the program that made it, and export it again",
             ),
             (
+                StepFault::Scales {
+                    entity: 88,
+                    scale: 1.000_000_000_1,
+                },
+                "the STEP file's placement #88 scales what it places by 1.0000000001, and a part \
+                 is placed at its own size",
+                "scale the part itself in the program that made it, and export it again",
+            ),
+            (
                 StepFault::Mirrors { entity: 88 },
                 "the STEP file's placement #88 mirrors what it places, and a part is placed as it is",
                 "mirror the part itself in the program that made it, and export it again",
             ),
             (
+                StepFault::AxesUnsaid { entity: 88 },
+                "the STEP file's placement #88 doesn't say which way each of its three axes \
+                 points, so what it places could be mirrored",
+                "place the part itself in the program that made it, and export it again",
+            ),
+            (
                 StepFault::NoLengthUnit { entity: 214 },
-                "the STEP file gives no unit for the lengths of its solid #214",
+                "the STEP file gives no unit for the lengths of its representation #214",
                 "export it again with a length unit",
             ),
             (
@@ -599,19 +745,38 @@ mod tests {
                     entity: 214,
                     angle: 30,
                 },
-                "the STEP file gives no unit for the angles of its solid #214, and #30 states one",
+                "the STEP file gives no unit for the angles of its representation #214, and #30 \
+                 states one",
                 "export it again with an angle unit",
+            ),
+            (
+                StepFault::LengthUnit {
+                    entity: 214,
+                    millimetres: 1e300,
+                },
+                "the STEP file's unit of length for its representation #214 is 1e300 mm, and \
+                 Silico reads one from 1e-7 to 1e7 mm",
+                &damaged,
+            ),
+            (
+                StepFault::AngleUnit {
+                    entity: 214,
+                    radians: -0.0174533,
+                },
+                "the STEP file's unit of angle for its representation #214 is -0.0174533 radians, \
+                 and Silico reads one from 1e-7 to 7 radians",
+                &damaged,
             ),
             (
                 StepFault::TooManySolids { solids: 1024 },
                 "the STEP file comes to 1024 solids, more than the 1000 Silico reads",
-                "export the parts you need, or fewer of them at a time",
+                fewer,
             ),
             (
                 StepFault::TooManySolids { solids: u64::MAX },
                 "the STEP file comes to 18446744073709551615 or more solids, more than the 1000 \
                  Silico reads",
-                "export the parts you need, or fewer of them at a time",
+                fewer,
             ),
             (
                 StepFault::Unnumbered,
@@ -660,76 +825,91 @@ mod tests {
         ));
     }
 
+    /// No turn, moved by `by`.
+    fn moved(by: [f64; 3]) -> StepPlace {
+        StepPlace([
+            [1.0, 0.0, 0.0, by[0]],
+            [0.0, 1.0, 0.0, by[1]],
+            [0.0, 0.0, 1.0, by[2]],
+        ])
+    }
+
+    /// Turned 60° about z, then moved by `by`: x goes to (½, √3⁄2, 0), and y to (−√3⁄2, ½, 0).
+    fn turned(by: [f64; 3]) -> StepPlace {
+        let h = 3f64.sqrt() / 2.0;
+        StepPlace([
+            [0.5, -h, 0.0, by[0]],
+            [h, 0.5, 0.0, by[1]],
+            [0.0, 0.0, 1.0, by[2]],
+        ])
+    }
+
     #[test]
-    fn a_solid_within_a_kilometre_either_way_is_sound_and_one_past_it_isnt() {
-        let of = |low: [f64; 3], high: [f64; 3]| {
-            unsound(&ShapeSummary {
-                bounds: Some([low, high]),
-                ..boxed()
-            })
-        };
-        assert_eq!(of([-1e6; 3], [1e6; 3]), None);
-        for k in 0..3 {
-            let mut low = [0.0; 3];
-            low[k] = -1_000_000.5;
-            assert_eq!(
-                of(low, [10.0; 3]),
-                Some(SolidFault::Far {
-                    distance: 1_000_000.5
-                })
-            );
-            let mut high = [10.0; 3];
-            high[k] = 2e6;
-            // The farther of two past it.
-            assert_eq!(of(low, high), Some(SolidFault::Far { distance: 2e6 }));
-            // One that isn't a number, among others that are.
-            high[k] = f64::NAN;
-            assert!(matches!(
-                of([0.0; 3], high),
-                Some(SolidFault::Far { distance }) if distance.is_nan()
-            ));
+    fn a_place_is_a_turn_and_a_move_and_nothing_else() {
+        // As it is, moved, turned, turned half round about x, and out by a rounding.
+        for place in [
+            moved([0.0; 3]),
+            moved([1e9, -3.0, 0.0]),
+            turned([1.0, 2.0, 3.0]),
+            StepPlace([
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, -1.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
+            ]),
+            StepPlace([
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0 + 4e-10, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ]),
+        ] {
+            assert!(place.is_rigid(), "{place:?}");
         }
-        // No bounds is a shape with nothing in it: only its volume is judged.
-        assert_eq!(
-            unsound(&ShapeSummary {
-                bounds: None,
-                ..boxed()
-            }),
-            None
-        );
+        // A mirror in each axis's plane, and in the origin; a scale, along one axis or all; a
+        // shear each way; a column of nothing; and what isn't a number.
+        let with = |row: usize, column: usize, value: f64| {
+            let mut place = moved([0.0; 3]);
+            place.0[row][column] = value;
+            place
+        };
+        let mut hostile = vec![
+            StepPlace([
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, -1.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
+            ]),
+            StepPlace([
+                [2.0, 0.0, 0.0, 0.0],
+                [0.0, 2.0, 0.0, 0.0],
+                [0.0, 0.0, 2.0, 0.0],
+            ]),
+        ];
+        for k in 0..3 {
+            hostile.extend([-1.0, 2.0, 0.0, 1.0 + 1e-8, f64::NAN].map(|x| with(k, k, x)));
+            hostile.extend([1e-8, -1e-8, f64::NAN].map(|x| with(k, (k + 1) % 3, x)));
+            hostile.extend([1e-8, f64::INFINITY].map(|x| with(k, (k + 2) % 3, x)));
+            hostile.extend([f64::NAN, f64::INFINITY].map(|x| with(k, 3, x)));
+        }
+        for place in hostile {
+            assert!(!place.is_rigid(), "{place:?}");
+        }
     }
 
     #[test]
-    fn a_ring_is_found_wherever_it_is_and_nothing_else_is_one() {
-        // Nothing, a chain, and a diamond (1 holds 4 by two ways) hold no ring.
-        assert_eq!(holds_itself(&[]), None);
-        assert_eq!(holds_itself(&[(1, 2), (2, 3), (3, 4)]), None);
-        assert_eq!(holds_itself(&[(1, 2), (1, 3), (2, 4), (3, 4)]), None);
-        // The same pair twice: an assembly that uses a part twice.
-        assert_eq!(holds_itself(&[(1, 2), (1, 2)]), None);
-        // One that holds itself; two that hold each other; a ring below a root, come back to
-        // at 2, and one no lower entity leads to.
-        assert_eq!(holds_itself(&[(7, 7)]), Some(7));
-        assert_eq!(holds_itself(&[(1, 2), (2, 1)]), Some(1));
-        assert_eq!(holds_itself(&[(1, 2), (2, 3), (3, 4), (4, 2)]), Some(2));
-        assert_eq!(holds_itself(&[(1, 2), (5, 9), (9, 5)]), Some(5));
-        // One past a branch already gone through.
-        assert_eq!(
-            holds_itself(&[(1, 2), (2, 3), (1, 4), (4, 3), (4, 1)]),
-            Some(1)
-        );
-    }
-
-    #[test]
-    fn a_deep_assembly_and_a_wide_one_are_gone_through_once() {
-        // 200,000 deep: no recursion. 2⁶⁰ ways down through 60 pairs: each entity once.
-        let deep: Vec<(u32, u32)> = (0..200_000).map(|n| (n, n + 1)).collect();
-        assert_eq!(holds_itself(&deep), None);
-        let wide: Vec<(u32, u32)> = (0..60).flat_map(|n| [(n, n + 1), (n, n + 1)]).collect();
-        assert_eq!(holds_itself(&wide), None);
-        let mut ring = deep;
-        ring.push((200_000, 100_000));
-        assert_eq!(holds_itself(&ring), Some(100_000));
+    fn a_places_reach_is_its_boxs_farthest_corner() {
+        // Where it is, a 10 × 20 × 30 box reaches its farthest side: 30, or 1005 moved 1000
+        // below; and either way along an axis.
+        let box_ = [[0.0; 3], [10.0, 20.0, 30.0]];
+        assert_eq!(moved([0.0; 3]).reach(box_), 30.0);
+        assert_eq!(moved([0.0, -1000.0, 0.0]).reach(box_), 1000.0);
+        assert_eq!(moved([0.0, 1000.0, 0.0]).reach(box_), 1020.0);
+        assert_eq!(moved([-1000.0, 0.0, 0.0]).reach([[-5.0; 3], [5.0; 3]]), 1005.0);
+        // Turned 60° about z, its corner (10, 20) is at y = 10·√3⁄2 + 20·½ and (0, 20) at
+        // x = −20·√3⁄2, each then moved.
+        let h = 3f64.sqrt() / 2.0;
+        let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-12 * b, "{a} for {b}");
+        close(turned([0.0, 100.0, 0.0]).reach(box_), 110.0 + 10.0 * h);
+        close(turned([-100.0, 0.0, 0.0]).reach(box_), 100.0 + 20.0 * h);
+        close(turned([0.0, 0.0, 100.0]).reach(box_), 130.0);
     }
 
     /// A solid whose tables agree: one face, bounded by one edge with one vertex (a cap closed
@@ -768,61 +948,155 @@ mod tests {
         }
     }
 
-    fn stated(came: StepCame) -> StepSolid {
-        StepSolid {
-            entity: 1,
+    fn stated(came: StepCame) -> StepShape {
+        StepShape {
+            entity: Some(1),
             product: String::new(),
             came,
         }
     }
 
-    fn file(solids: Vec<StepSolid>) -> StepRead {
+    fn sound() -> StepShape {
+        stated(StepCame::Solid(Box::new(read())))
+    }
+
+    fn at(shape: u32) -> StepSolid {
+        StepSolid {
+            shape,
+            place: moved([0.0; 3]),
+            far: None,
+        }
+    }
+
+    /// `shapes`, placed as `solids` says.
+    fn file(shapes: Vec<StepShape>, solids: Vec<StepSolid>) -> StepRead {
         StepRead {
+            shapes,
             solids,
-            loose: StepLoose::default(),
+            loose: LooseShapes::default(),
             unplaced: 0,
             triangulated: 0,
             other_files: 0,
         }
     }
 
+    const NOTHING: ShapeCounts = ShapeCounts {
+        solids: 0,
+        loose: LooseShapes {
+            shells: 0,
+            faces: 0,
+            wires: 0,
+            edges: 0,
+            vertices: 0,
+        },
+    };
+
     #[test]
     fn a_reply_whose_tables_agree_is_taken() {
         assert_eq!(read().validate(), Ok(()));
-        let mut good = file(vec![
-            stated(StepCame::Solid(Box::new(read()))),
-            stated(StepCame::Faulty(SolidFault::Open)),
-            stated(StepCame::Otherwise(StepLoose::default())),
-            stated(StepCame::Otherwise(StepLoose {
-                solids: 2,
-                ..StepLoose::default()
-            })),
-        ]);
+        let mut good = file(
+            vec![
+                sound(),
+                stated(StepCame::Faulty(SolidFault::Open)),
+                stated(StepCame::Otherwise(NOTHING)),
+                stated(StepCame::Otherwise(ShapeCounts {
+                    solids: 2,
+                    ..NOTHING
+                })),
+            ],
+            // The first placed again after the others, turned; and too far.
+            vec![
+                at(0),
+                at(1),
+                at(2),
+                StepSolid {
+                    place: turned([1.0; 3]),
+                    ..at(0)
+                },
+                at(3),
+                StepSolid {
+                    place: moved([0.0, 1e6, 0.0]),
+                    far: Some(1_000_020.0),
+                    ..at(0)
+                },
+            ],
+        );
         good.loose.shells = 3;
         good.unplaced = u64::MAX;
         assert_eq!(good.validate(), Ok(()));
-        assert_eq!(file(vec![]).validate(), Ok(()));
-        let failed = stated(StepCame::Otherwise(StepLoose::default()));
-        assert_eq!(file(vec![failed.clone(); 1000]).validate(), Ok(()));
+        // Each solid with its shape, in order.
+        let shapes: Vec<&StepCame> = good.placed().map(|(_, shape)| &shape.came).collect();
+        assert_eq!(shapes.len(), 6);
+        assert_eq!(shapes[3], &good.shapes[0].came);
+        assert_eq!(shapes[4], &good.shapes[3].came);
+        assert_eq!(file(vec![], vec![]).validate(), Ok(()));
+        let failed = stated(StepCame::Otherwise(NOTHING));
         assert_eq!(
-            file(vec![failed; 1001]).validate(),
+            file(vec![failed.clone()], vec![at(0); 1000]).validate(),
+            Ok(())
+        );
+        assert_eq!(
+            file(vec![failed], vec![at(0); 1001]).validate(),
             Err("it has 1001 solids".to_owned())
         );
     }
 
     #[test]
-    fn a_reply_that_contradicts_itself_isnt_taken_and_says_which_solid() {
+    fn a_reply_whose_places_contradict_it_isnt_taken() {
+        let two = || vec![sound(), stated(StepCame::Faulty(SolidFault::Invalid))];
+        let far = |shape: u32, far: f64| StepSolid {
+            far: Some(far),
+            ..at(shape)
+        };
+        let mirrored = StepSolid {
+            place: StepPlace([
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ]),
+            ..at(1)
+        };
+        for (solids, wrong) in [
+            (vec![at(0), at(1), at(2)], "solid 3: it's shape 2 of 2"),
+            (vec![at(1), at(0)], "solid 1: it's shape 1, and shape 0 isn't placed"),
+            (vec![at(0), at(0)], "shape 1 is placed nowhere"),
+            (vec![], "shape 0 is placed nowhere"),
+            (
+                vec![at(0), mirrored],
+                "solid 2: its place isn't a turn and a move: [[-1.0, 0.0, 0.0, 0.0], [0.0, 1.0, \
+                 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]",
+            ),
+            (
+                vec![far(0, 1e6), at(1)],
+                "solid 1: it's said to reach 1000000 mm, too far",
+            ),
+            (
+                vec![at(0), far(1, 2e6)],
+                "solid 2: it's said to be too far, and it isn't a solid",
+            ),
+        ] {
+            assert_eq!(file(two(), solids).validate(), Err(wrong.to_owned()));
+        }
+        // A distance that isn't a number is past it.
+        assert_eq!(
+            file(two(), vec![far(0, f64::NAN), at(1)]).validate(),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_reply_that_contradicts_itself_isnt_taken_and_says_which_shape() {
         let of = |change: &dyn Fn(&mut ReadSolid)| {
             let mut solid = read();
             change(&mut solid);
-            file(vec![
-                stated(StepCame::Solid(Box::new(read()))),
-                stated(StepCame::Solid(Box::new(solid))),
-            ])
+            file(
+                vec![sound(), stated(StepCame::Solid(Box::new(solid)))],
+                vec![at(0), at(1)],
+            )
             .validate()
             .unwrap_err()
         };
-        let not_valid = "solid 2: it isn't said to be valid";
+        let not_valid = "shape 1: it isn't said to be valid";
         assert_eq!(of(&|s| s.summary.valid = false), not_valid);
         for shape in [
             ShapeData::unchecked(Blob::inline(vec![1])),
@@ -832,37 +1106,31 @@ mod tests {
         }
         assert_eq!(
             of(&|s| s.summary.volume = 0.0),
-            "solid 2: it has a volume of 0 mm³, which isn't above 0"
+            "shape 1: it has a volume of 0 mm³, which isn't above 0"
         );
         assert_eq!(
             of(&|s| s.summary.faces = 2),
-            "solid 2: it describes 1 faces, and its summary counts 2"
+            "shape 1: it describes 1 faces, and its summary counts 2"
         );
         assert_eq!(
             of(&|s| s.summary.edges = 0),
-            "solid 2: it describes 1 edges, and its summary counts 0"
+            "shape 1: it describes 1 edges, and its summary counts 0"
         );
         assert_eq!(
             of(&|s| s.description.vertices.clear()),
-            "solid 2: it describes 0 vertices, and its summary counts 1"
+            "shape 1: it describes 0 vertices, and its summary counts 1"
         );
         // The description's own check, and the topology's, each in its own words.
-        assert!(of(&|s| s.description.edges[0].length = f64::NAN).starts_with("solid 2: "),);
-        assert!(of(&|s| s.topology.solid_faces.clear()).starts_with("solid 2: "));
-        // A solid said to have come as something else, and one counted in no solid.
+        assert!(of(&|s| s.description.edges[0].length = f64::NAN).starts_with("shape 1: "));
+        assert!(of(&|s| s.topology.solid_faces.clear()).starts_with("shape 1: "));
+        // A solid said to have come as something else.
+        let one = StepCame::Otherwise(ShapeCounts {
+            solids: 1,
+            ..NOTHING
+        });
         assert_eq!(
-            file(vec![stated(StepCame::Otherwise(StepLoose {
-                solids: 1,
-                ..StepLoose::default()
-            }))])
-            .validate(),
-            Err("solid 1: it's one solid said to be something else".to_owned())
-        );
-        let mut loose = file(vec![]);
-        loose.loose.solids = 1;
-        assert_eq!(
-            loose.validate(),
-            Err("it counts 1 solids as loose".to_owned())
+            file(vec![stated(one)], vec![at(0)]).validate(),
+            Err("shape 0: it's one solid said to be something else".to_owned())
         );
     }
 }

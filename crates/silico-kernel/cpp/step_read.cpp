@@ -5,15 +5,16 @@
 #include "silico-kernel/cpp/step_read.h"
 #include "silico-kernel/src/bin/silico-step-worker.rs.h"
 
-#include <BinTools.hxx>
-#include <BinTools_FormatVersion.hxx>
 #include <Standard_OutOfRange.hxx>
+#include <gp_Trsf.hxx>
 
+#include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
-#include <sstream>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -24,13 +25,9 @@ StepCounts of(const silico_step::Counts &counts) {
   return {counts.solids, counts.shells, counts.faces, counts.wires, counts.edges, counts.vertices};
 }
 
-const TopoDS_Shape &solid_of(const std::vector<silico_step::Placed> &placed, uint32_t solid) {
-  const TopoDS_Shape &shape = placed.at(solid).solid;
-  if (shape.IsNull()) {
-    throw Standard_OutOfRange("that solid didn't come as one");
-  }
-  return shape;
-}
+// An entity's index as OCCT's calls take it.
+int index_of(uint32_t index) { return static_cast<int>(index); }
+uint32_t index_of(int index) { return static_cast<uint32_t>(index); }
 } // namespace
 
 StepReading::StepReading(rust::Slice<const uint8_t> file)
@@ -41,77 +38,140 @@ StepReading::~StepReading() = default;
 
 bool StepReading::parsed() const { return reading_->parsed(); }
 
-uint32_t StepReading::label(uint32_t entity) const {
-  return static_cast<uint32_t>(reading_->label(static_cast<int>(entity)));
+uint32_t StepReading::number(uint32_t index) const {
+  return static_cast<uint32_t>(reading_->number(index_of(index)));
 }
 
 StepFar StepReading::far_point(double limit) const {
   const silico_step::FarPoint far = reading_->far_point(limit);
-  return {static_cast<uint32_t>(far.entity), far.value};
+  return {index_of(far.entity), far.value};
+}
+
+rust::Vec<uint32_t> StepReading::stated() const {
+  rust::Vec<uint32_t> all;
+  for (const int one : reading_->stated()) {
+    all.push_back(index_of(one));
+  }
+  return all;
 }
 
 rust::Vec<StepHold> StepReading::holds() const {
   rust::Vec<StepHold> all;
   for (const auto &[holder, held] : reading_->holds()) {
-    all.push_back({static_cast<uint32_t>(holder), static_cast<uint32_t>(held)});
+    all.push_back({index_of(holder), index_of(held)});
   }
   return all;
 }
 
-StepNoUnit StepReading::no_unit() const {
-  const silico_step::NoUnit none = reading_->no_unit();
-  return {static_cast<uint32_t>(none.length), static_cast<uint32_t>(none.angle),
-          static_cast<uint32_t>(none.angle_stated)};
+rust::Vec<StepUnits> StepReading::units() const {
+  rust::Vec<StepUnits> all;
+  for (const silico_step::Units &one : reading_->units()) {
+    all.push_back({index_of(one.representation), one.length, one.angle, one.places});
+  }
+  return all;
+}
+
+uint32_t StepReading::angle_in(uint32_t representation) {
+  return index_of(reading_->angle_in(index_of(representation)));
 }
 
 bool StepReading::transfer(uint64_t most) {
   const bool numbered = reading_->transfer(most);
-  if (reading_->counts().solids <= most) {
-    placed_ = reading_->placed();
+  if (reading_->counts().solids > most) {
+    return numbered;
+  }
+  placed_ = reading_->placed();
+  // One shape for each solid the file states, and for each OCCT made of something else: a
+  // solid that failed is told by its entity, another by its geometry, looked up by address
+  // and never gone through.
+  std::map<std::tuple<int, const TopoDS_TShape *, int>, uint32_t> known;
+  for (uint32_t n = 0; n < placed_.size(); ++n) {
+    const silico_step::Placed &one = placed_[n];
+    const auto key = one.solid.IsNull()
+                         ? std::make_tuple(one.entity, static_cast<const TopoDS_TShape *>(nullptr), 0)
+                         : std::make_tuple(one.entity,
+                                           static_cast<const TopoDS_TShape *>(one.solid.TShape().get()),
+                                           static_cast<int>(one.solid.Orientation()));
+    const auto [at, is_new] = known.emplace(key, static_cast<uint32_t>(first_.size()));
+    if (is_new) {
+      first_.push_back(n);
+    }
+    shape_of_.push_back(at->second);
   }
   return numbered;
 }
 
 StepCounts StepReading::counts() const { return of(reading_->counts()); }
 
-StepRescaled StepReading::rescaled() const {
-  const silico_step::Rescaled by = reading_->rescaled();
-  return {static_cast<uint32_t>(by.entity), by.scale, by.mirrors};
+rust::Vec<StepOperator> StepReading::operators() const {
+  rust::Vec<StepOperator> all;
+  for (const silico_step::Operator &one : reading_->operators()) {
+    StepOperator out{index_of(one.entity), one.scale, {}, {}, one.solids};
+    for (size_t k = 0; k < one.axes.size(); ++k) {
+      if (const auto &axis = one.axes[k]) {
+        out.given[k] = true;
+        out.axes[3 * k] = axis->X();
+        out.axes[3 * k + 1] = axis->Y();
+        out.axes[3 * k + 2] = axis->Z();
+      }
+    }
+    all.push_back(out);
+  }
+  return all;
+}
+
+const silico_step::Placed &StepReading::first(uint32_t shape) const {
+  return placed_.at(first_.at(shape));
+}
+
+const TopoDS_Shape &StepReading::sound(uint32_t shape) const {
+  const TopoDS_Shape &solid = first(shape).solid;
+  if (solid.IsNull()) {
+    throw Standard_OutOfRange("that solid didn't come as one");
+  }
+  return solid;
+}
+
+uint32_t StepReading::shapes() const { return static_cast<uint32_t>(first_.size()); }
+
+uint32_t StepReading::entity(uint32_t shape) const { return index_of(first(shape).entity); }
+
+bool StepReading::came(uint32_t shape) const { return !first(shape).solid.IsNull(); }
+
+StepCounts StepReading::came_as(uint32_t shape) const {
+  return of(reading_->came_as(first(shape).entity));
+}
+
+StepProduct StepReading::product(uint32_t shape) const {
+  // As the file's bytes give them: what isn't UTF-8 replaced, never a reason to stop.
+  const silico_step::Product product = reading_->product(first(shape).entity);
+  return {rust::String::lossy(product.name), rust::String::lossy(product.id)};
+}
+
+bool StepReading::closed(uint32_t shape) const { return silico_step::closed(sound(shape)); }
+
+std::unique_ptr<std::string> StepReading::brep(uint32_t shape) const {
+  return std::make_unique<std::string>(brep_bytes(sound(shape).Located(TopLoc_Location())));
 }
 
 uint32_t StepReading::solids() const { return static_cast<uint32_t>(placed_.size()); }
 
-uint32_t StepReading::entity(uint32_t solid) const {
-  return static_cast<uint32_t>(placed_.at(solid).entity);
-}
+uint32_t StepReading::shape_of(uint32_t solid) const { return shape_of_.at(solid); }
 
-bool StepReading::came(uint32_t solid) const { return !placed_.at(solid).solid.IsNull(); }
-
-StepCounts StepReading::came_as(uint32_t entity) const {
-  return of(reading_->came_as(static_cast<int>(entity)));
-}
-
-rust::String StepReading::product(uint32_t entity) const {
-  // As the file's bytes give it: what isn't UTF-8 replaced, never a reason to stop.
-  return rust::String::lossy(reading_->product(static_cast<int>(entity)));
-}
-
-std::unique_ptr<std::string> StepReading::brep(uint32_t solid) const {
-  // Written as the kernel's bridge writes one (bridge.cpp, brep_bytes): no triangles.
-  std::ostringstream out(std::ios::binary);
-  BinTools::Write(solid_of(placed_, solid), out, false, false, BinTools_FormatVersion_CURRENT);
-  if (!out) {
-    throw Standard_Failure("writing the B-rep failed");
+std::array<double, 12> StepReading::place(uint32_t solid) const {
+  const gp_Trsf by = placed_.at(solid).at.Transformation();
+  std::array<double, 12> rows{};
+  for (int row = 1; row <= 3; ++row) {
+    for (int column = 1; column <= 4; ++column) {
+      rows[static_cast<size_t>(4 * (row - 1) + column - 1)] = by.Value(row, column);
+    }
   }
-  return std::make_unique<std::string>(std::move(out).str());
+  return rows;
 }
 
-bool StepReading::closed(uint32_t solid) const {
-  return silico_step::closed(solid_of(placed_, solid));
-}
-
-double StepReading::tolerance(uint32_t solid) const {
-  return silico_step::largest_tolerance(solid_of(placed_, solid));
+std::unique_ptr<std::string> StepReading::brep_there(uint32_t solid) const {
+  return std::make_unique<std::string>(
+      brep_bytes(sound(shape_of(solid)).Located(placed_.at(solid).at)));
 }
 
 uint64_t StepReading::unplaced() const { return reading_->unplaced(placed_); }

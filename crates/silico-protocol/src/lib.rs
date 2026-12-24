@@ -118,8 +118,9 @@ pub use step::{
     step_encoded,
 };
 pub use step_read::{
-    MAX_STEP_COORDINATE, MAX_STEP_FILE, MAX_STEP_SOLIDS, MAX_STEP_TOLERANCE, ReadSolid, SolidFault,
-    StepCame, StepFault, StepLoose, StepRead, StepSolid, check_step_file, holds_itself, unsound,
+    LooseShapes, MAX_STEP_COORDINATE, MAX_STEP_FILE, MAX_STEP_PLACES, MAX_STEP_SOLIDS,
+    MAX_STEP_TOLERANCE, ReadSolid, STEP_ANGLE_UNITS, STEP_LENGTH_UNITS, ShapeCounts, SolidFault,
+    StepCame, StepFault, StepPlace, StepRead, StepShape, StepSolid, check_step_file, unsound,
 };
 pub use sweep::{
     ANGULAR_TOLERANCE, EndAtStart, MEASURE_PRECISION, SlitAt, SweepKind, THROUGH_ALL_FACTOR,
