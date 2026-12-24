@@ -4199,7 +4199,10 @@ fn freecad_refusing_an_extend_the_note_has_it_make_is_a_difference() {
                 "{}: {v}",
                 p.name
             );
-        } else if matches!(r, Rule::ExtendFrame | Rule::ExtendShortOrFlipped) {
+        } else if matches!(
+            r,
+            Rule::ExtendFrame | Rule::ExtendShortOrFlipped | Rule::ExtendGated
+        ) {
             // Its drag failing as FreeCAD's `extend` raises it: the note's other outcome.
             assert_eq!(
                 r.pinned(),

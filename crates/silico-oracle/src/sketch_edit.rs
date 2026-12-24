@@ -2070,12 +2070,13 @@ impl Rule {
             | Rule::ExtendZero
             | Rule::ExtendTurnTooSmall
             | Rule::ExtendHeld
-            | Rule::ExtendGated
             | Rule::ExtendWholeTurn
             | Rule::ExtendSolveFails => Some(Pinned::Edits),
             Rule::ExtendKind => Some(Pinned::Raises("Not able to extend geometry")),
             Rule::ExtendArcToNothing => Some(Pinned::Raises("Geom_TrimmedCurve::U1 == U2")),
-            Rule::ExtendFrame | Rule::ExtendShortOrFlipped => Some(Pinned::EditsOrDragFails),
+            Rule::ExtendFrame | Rule::ExtendShortOrFlipped | Rule::ExtendGated => {
+                Some(Pinned::EditsOrDragFails)
+            }
             Rule::MergeSolveUnbuildable | Rule::MergeSolveFails => Some(Pinned::SolvesOrRollsBack),
             Rule::MergeHoldsOwn(_) | Rule::MergeSolveWorse => Some(Pinned::RollsBack),
             Rule::RemovePointInUse => Some(Pinned::UnjoinsVertex),
