@@ -38,9 +38,9 @@ fn unit(v: [f64; 3]) -> [f64; 3] {
 
 /// The rotation by `angle` about the unit `k` (Rodrigues), as a frame from `origin` (its
 /// first two columns, each made a unit, as the core makes a frame's axes: the formula's own
-/// is off by more than the check's 4ε about one turn in a million, silico-protocol's
-/// `a_turns_own_column_can_be_too_short_for_a_frame_and_made_a_unit_is_sound`), and its
-/// normal, its third column.
+/// can be off by more than the check's 4ε, as silico-protocol's
+/// `a_turns_own_column_can_be_too_short_for_a_frame_and_made_a_unit_is_sound` has it), and
+/// its normal, its third column.
 fn rotation(k: [f64; 3], angle: f64, origin: [f64; 3]) -> (FaceFrame, [f64; 3]) {
     let (s, c) = (libm::sin(angle), libm::cos(angle));
     let column = |e: [f64; 3]| -> [f64; 3] {

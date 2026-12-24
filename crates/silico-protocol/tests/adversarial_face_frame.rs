@@ -1,6 +1,6 @@
 //! M5.9, hostile face frames (`/break-it`): `FaceFrame::check` at and either side of its
-//! bounds, frames built the ways the core will build them (a rotation's columns, or
-//! `FaceFrame::from_normal`, a face's normal and a stored axis projected onto its plane, as
+//! bounds, frames of a rotation's columns made units, and frames as the core builds them
+//! (`FaceFrame::from_normal`, a face's normal and a stored axis projected onto its plane, as
 //! docs/ports/attacher.md's F1 and F2 derive them, against the note's worked tables), and
 //! `SketchPlane::place` on them. Every expected value is a hand calculation or a property of
 //! a rotation.
@@ -44,9 +44,10 @@ fn rotated(k: [f64; 3], angle: f64, e: [f64; 3]) -> [f64; 3] {
 /// The formula's own column isn't always a unit to the check's 4ε. [`unit`]'s k is a unit
 /// only to its rounding, 1 + δ long with |δ| up to about 1.1ε, and the column k(k·e)(1 − cos)
 /// takes that twice, so near a half turn about an axis near e it's off by 2δ(k·e)²(1 − cos),
-/// up to 4δ, besides its own rounding: up to 5.5ε in 90 million turns, about one turn in a
-/// million past 4ε
-/// ([`a_turns_own_column_can_be_too_short_for_a_frame_and_made_a_unit_is_sound`]).
+/// up to 4δ, besides its own rounding. Of 90 million random turns (axes uniform in a cube,
+/// angles uniform but every third a half turn) 379 had an x or y past 4ε, by up to 5.5ε in
+/// all ([`a_turns_own_column_can_be_too_short_for_a_frame_and_made_a_unit_is_sound`]); of
+/// 300 million of the property's own, 53.
 fn rotation(k: [f64; 3], angle: f64, origin: [f64; 3]) -> FaceFrame {
     FaceFrame {
         origin,
@@ -655,9 +656,9 @@ fn a_frames_origin_past_max_length_on_its_axis_is_n_n_dot_p_to_rounding() {
 /// root, a division), which moves a column by at most |δ|(sin a + 2(1 − cos a)) ≤ 7.5ε; its
 /// own sines, products, and sums, by at most 8.6ε more: 16.1ε a column. The normal carries
 /// both its columns', each made a unit (1.75ε), and its own cross product's and unit's:
-/// 39.5ε, and the third column 16.1ε. In 90 million turns the most was 6.6ε, and 1,529 were
-/// past the 1e-15 this was held to. A reversed normal, or another column, is off by 0.8 or
-/// more.
+/// 39.5ε, and the third column 16.1ε. In [`rotation`]'s 90 million turns the most was 6.6ε,
+/// and 1,529 were past the 1e-15 this was held to. A reversed normal, or another column, is
+/// off by 0.8 or more.
 fn rotations_frame_is_sound(k: [f64; 3], a: f64, o: [f64; 3]) -> Result<(), TestCaseError> {
     let frame = rotation(k, a, o);
     prop_assert_eq!(frame.check(), Ok(()), "{:?}", frame);
@@ -677,7 +678,7 @@ fn a_turns_own_column_can_be_too_short_for_a_frame_and_made_a_unit_is_sound() {
     // The turn's x column as the formula gives it: 4.15ε short of a unit, by exact decimal
     // arithmetic on its digits (its length 0.99999999999999907759), so past the 4ε a unit
     // may be off by, and refused. The check is right: the core makes every axis it sends a
-    // unit, within an ulp, however it was turned. So made a unit, it's sound.
+    // unit, to about 1.1ε, however it was turned. So made a unit, it's sound.
     let (k, a) = SHORT_TURN;
     let column = rotated(k, a, [1.0, 0.0, 0.0]);
     assert_eq!(
@@ -695,8 +696,9 @@ fn a_turns_own_column_can_be_too_short_for_a_frame_and_made_a_unit_is_sound() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(4000))]
 
-    /// Every rotation's columns, from anywhere within reach, are a sound frame, whose normal
-    /// is the rotation's third column: a frame is right-handed by construction.
+    /// Every rotation's columns, each made a unit, from anywhere within reach, are a sound
+    /// frame, whose normal is the rotation's third column: a frame is right-handed by
+    /// construction.
     #[test]
     fn every_rotation_is_a_sound_frame_whose_normal_is_its_third_column(
         k in axis(), a in angle(), o in point()
