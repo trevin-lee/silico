@@ -66,8 +66,10 @@ pub enum End {
 /// curve's carrier (a line's line, an arc's circle, as [`next_crossing`] measures it), as it
 /// gives one: a line's one move goes toward it (its constraints winning, as for a length)
 /// and its end is then written there exactly, an arc's end put there. The edit's solve,
-/// from there, keeps an end its constraints leave free exactly there, and lands one they
-/// hold off it where that solve puts it (docs/ports/sketch-edit.md#se-extend-built).
+/// from there, keeps an end its constraints leave free exactly there, and lands one the drag
+/// moves but they hold off it where that solve puts it
+/// (docs/ports/sketch-edit.md#se-extend-built); one the drag leaves where it was is refused
+/// unless that solve keeps it there (#se-a-line-s-end-that-stays).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum By {
     Length(Length),
@@ -649,9 +651,9 @@ fn solved_end(
     moving: &ElementId,
     solver: &mut dyn SketchSolver,
 ) -> Result<Option<[f64; 2]>, Error> {
-    let translation = match Translation::new(edited) {
-        Err(error) if !error.code().is_kernel_fault() => return Ok(None),
-        translation => translation?,
+    // Refused only for where the end is now: the drag's own translation took the rest.
+    let Ok(translation) = Translation::new(edited) else {
+        return Ok(None);
     };
     match translation.solve(solver)?.into_outcome() {
         Err(error) if !error.code().is_kernel_fault() => Ok(None),
