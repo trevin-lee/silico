@@ -684,7 +684,9 @@ impl<P: Clients + 'static> Sessions<P> {
     /// the gate. The session opens even if the gate refuses the document, holding it and the
     /// gate's problems (decision 21). With `create`, writes a new, empty document at `path`
     /// in canonical form first, refusing if anything is there. Refused if the file is open
-    /// in another session of this process (by any path to it), if [`MAX_SESSIONS`] are open
+    /// in another session of this process (by any path to it), that session the refusal's
+    /// one candidate where going on in it is working on this file (#524: not where the file
+    /// was moved or replaced outside it, say), if [`MAX_SESSIONS`] are open
     /// or opening, or if `path` isn't UTF-8 (a response couldn't name it exactly). The
     /// session's ID is taken when the open is asked for, since its thread is named by it:
     /// an open refused on that thread (no such file, open already) uses an ID no session

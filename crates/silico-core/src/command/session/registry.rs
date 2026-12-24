@@ -17,7 +17,7 @@ use super::cancel::Ticket;
 use super::holding::Holding;
 use super::rebuilds::{Newest, Rebuilds};
 use super::threads::{Reads, Threads};
-use super::transaction::{Held, HeldFile, not_reloaded, of_file, put_back, too_long};
+use super::transaction::{Held, HeldFile, leads_to, not_reloaded, of_file, put_back, too_long};
 use super::waking::Waker;
 use super::{
     Gated, Job, Opened, Problems, Response, Revision, Session, SessionId, Turn, closing, shown_path,
@@ -523,7 +523,8 @@ fn open<P: Clients + 'static>(
         if text.len() > MAX_INPUT_LEN {
             return Err(Problems::from(too_long(path)));
         }
-        claim(registry, opened, &resolved, &resolved, id).map_err(|e| e.opening(path))?;
+        claim(registry, opened, &resolved, &resolved, id)
+            .map_err(|e| e.opening(path, |holder, found| works_on(registry, holder, found)))?;
         (resolved, text, None)
     };
     let cache = registry.cache(&file::cache_directory(&resolved));
@@ -643,7 +644,8 @@ fn made<P: Clients + 'static>(
         text: text.clone(),
         kept: false,
     };
-    claim(registry, made, &resolved, &resolved, id).map_err(|e| e.opening(path))?;
+    // No session found holding it works on it: it's new, and goes as the refusal answers.
+    claim(registry, made, &resolved, &resolved, id).map_err(|e| e.opening(path, |_, _| false))?;
     Ok((resolved, text, unmade))
 }
 
@@ -690,7 +692,7 @@ pub(super) fn claim<P: Clients + 'static>(
         .chain(book.paths.get(found_at).copied())
         .find(|holder| *holder != id);
     match holder {
-        Some(holder) => Err(Unclaimed::Held(holder)),
+        Some(holder) => Err(Unclaimed::Held(holder, opened)),
         None => {
             let had_path = book.paths.get(resolved) == Some(&id);
             let moved = book.held_by(id) != [file];
@@ -707,27 +709,40 @@ pub(super) fn claim<P: Clients + 'static>(
 
 /// Why a file couldn't be claimed for a session ([`claim`]).
 pub(super) enum Unclaimed {
-    /// Another session holds it, or is opening it.
-    Held(SessionId),
+    /// Another session holds it, or is opening it; and the file, still open, so what it is
+    /// can be compared with what's at that session's path ([`works_on`]).
+    Held(SessionId, std::fs::File),
     /// What file it is couldn't be read.
     Unreadable(Error),
 }
 
 impl Unclaimed {
     /// The refusal of `open` of the file at `given`, as `open` was given it: held by
-    /// another session, that session its one candidate, what to use in place of the open
-    /// (#524).
-    fn opening(self, given: &Path) -> Problems {
+    /// another session, that session its one candidate if it `works_on` the file, what to
+    /// use in place of the open (#524); if not, a session to close, not to go on in.
+    fn opening(
+        self,
+        given: &Path,
+        works_on: impl FnOnce(SessionId, &std::fs::File) -> bool,
+    ) -> Problems {
         Problems::from(match self {
-            Unclaimed::Held(holder) => Error::new(
-                ErrorCode::InvalidInput,
-                format!("{} is already open in session {holder}", shown_path(given)),
-            )
-            .with_parameter("path")
-            .with_suggestion(format!(
-                "use session {holder}, which this client opened, or close it first"
-            ))
-            .with_candidates([holder.to_string()]),
+            Unclaimed::Held(holder, found) => {
+                let held = Error::new(
+                    ErrorCode::InvalidInput,
+                    format!("{} is already open in session {holder}", shown_path(given)),
+                )
+                .with_parameter("path");
+                if works_on(holder, &found) {
+                    held.with_suggestion(format!(
+                        "use session {holder}, which this client opened, or close it first"
+                    ))
+                    .with_candidates([holder.to_string()])
+                } else {
+                    held.with_suggestion(format!(
+                        "close session {holder}, which this client opened, then open again: {holder} claims it, but may hold another file, or none"
+                    ))
+                }
+            }
             Unclaimed::Unreadable(error) => error.with_parameter("path"),
         })
     }
@@ -737,7 +752,7 @@ impl Unclaimed {
     pub(super) fn rereading(self, path: &str) -> Error {
         let named = shown_path(Path::new(path));
         match self {
-            Unclaimed::Held(holder) => not_reloaded(
+            Unclaimed::Held(holder, _) => not_reloaded(
                 Error::new(
                     ErrorCode::InvalidInput,
                     format!("{named} is already open in session {holder}"),
@@ -749,6 +764,31 @@ impl Unclaimed {
             Unclaimed::Unreadable(error) => not_reloaded(of_file(path, &error), put_back(path)),
         }
     }
+}
+
+/// Whether going on in session `holder` is working on the file `found`, which it claims
+/// (#524): it claims one file at one path, and that path leads now, inside the workspace, to
+/// `found`, so its next command reads that file and its edits save there. A change made
+/// outside a session leaves its claim behind: its file moved, or another put at its path. And
+/// a Save As claims its target before it writes there: a second path or, an untitled
+/// session's first, a path with no file claimed yet.
+fn works_on<P: Clients + 'static>(
+    registry: &Registry<P>,
+    holder: SessionId,
+    found: &std::fs::File,
+) -> bool {
+    let path = {
+        let book = lock(&registry.book);
+        let mut paths = book.paths.iter().filter(|(_, held)| **held == holder);
+        match (paths.next(), paths.next()) {
+            (Some((path, _)), None) if !book.held_by(holder).is_empty() => path.clone(),
+            _ => return false,
+        }
+    };
+    // Looked up with the book let go: it reads the disk.
+    leads_to(registry.workspace.as_ref(), &path)
+        .and_then(|leads| file_at(&leads))
+        .is_some_and(|there| FileId::of(found).is_ok_and(|file| file == there))
 }
 
 /// Session `id`'s claim on its file moved to the file at `resolved` now, which the session's

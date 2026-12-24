@@ -850,10 +850,15 @@ fn a_file_an_open_in_progress_claimed_is_refused_to_another_open_at_once() {
         refusal(&second).1,
         format!("\"{}\" is already open in session s1", path.display())
     );
-    // Its candidate the session still opening: a command sent to it waits for its open.
+    // Its candidate the session still opening: a command sent to it waits for its open, but
+    // `status`, answered at once, says it isn't open yet.
     assert_eq!(second.result.unwrap_err().errors()[0].candidates(), ["s1"]);
+    let s1 = SessionId::parse("s1").unwrap();
+    assert_eq!(refusal(&f.sessions.status(&s1)), not_open("s1"));
+    let text = f.sessions.text(&s1, None);
     release.send(()).unwrap();
-    assert_eq!(answer(first).session.unwrap().id.to_string(), "s1");
+    assert_eq!(answer(first).session.unwrap().id, s1);
+    assert_eq!(answer(text).result.unwrap().text, BOX);
 }
 
 #[test]

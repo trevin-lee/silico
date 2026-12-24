@@ -3,8 +3,9 @@
 //! relative to the workspace's root, and a path outside it, or one that reaches out of it
 //! through a link, refused as `invalid_input` naming the field, with the design's message and
 //! suggestion; the check made again where a session's file is read again and saved, and
-//! where its `.silico-cache/` is opened; and, with no workspace (the CLI), paths as the
-//! system resolves them. Expected values are the design's text, the files' bytes as the
+//! where its `.silico-cache/` is opened; which session an `open` refused as open already
+//! gives as its candidate (#524); and, with no workspace (the CLI), paths as the system
+//! resolves them. Expected values are the design's text, the files' bytes as the
 //! tests wrote them, and paths worked out by hand.
 
 use std::path::{Path, PathBuf};
@@ -156,8 +157,7 @@ fn an_open_refused_as_open_already_gives_the_session_that_holds_the_file_as_its_
     // s2 the one candidate, and the session a client goes on in, reading no message.
     let f = fixture();
     f.file("part.silico", BOX);
-    let other = BOX.replace("\"length\": 40", "\"length\": 41");
-    assert_ne!(other, BOX);
+    let other = longer();
     f.file("other.silico", &other);
     f.session_of("part.silico");
     f.session_of("other.silico");
@@ -175,14 +175,206 @@ fn an_open_refused_as_open_already_gives_the_session_that_holds_the_file_as_its_
         let text = answer(f.sessions.text(&holder, None)).result.unwrap();
         assert_eq!(text.text, other, "{again}");
     }
-    // Made where s2's file was, gone from disk since: s2 holds the path all the same.
-    std::fs::remove_file(f.work.join("other.silico")).unwrap();
-    let made = answer(f.sessions.open("other.silico", true));
-    assert_eq!(field_and_candidates(&made), (Some("path"), vec!["s2"]));
+}
+
+/// [`BOX`] 41 long, by hand.
+fn longer() -> String {
+    let longer = BOX.replace("\"length\": 40", "\"length\": 41");
+    assert_ne!(longer, BOX);
+    longer
+}
+
+#[test]
+fn a_candidate_works_on_the_file_the_open_asked_for_however_it_was_reached() {
+    // #524: s1's `part.silico` changed outside it, s1's own path still leading to the file
+    // asked for: by a save that renames a new file over it, which s1 hasn't read; by a
+    // second hard link; and moved, a link to it left at s1's path. Going on in s1, as the
+    // candidate says, reads that file, and an edit there is saved to it.
+    // What's done in the workspace, the path then opened, and the text it holds.
+    type Case = (&'static str, fn(&Path), &'static str, String);
+    let cases: [Case; 3] = [
+        (
+            "saved by a rename",
+            |work| {
+                std::fs::write(work.join("new"), longer()).unwrap();
+                std::fs::rename(work.join("new"), work.join("part.silico")).unwrap();
+            },
+            "part.silico",
+            longer(),
+        ),
+        (
+            "a hard link",
+            |work| std::fs::hard_link(work.join("part.silico"), work.join("b.silico")).unwrap(),
+            "b.silico",
+            BOX.to_owned(),
+        ),
+        (
+            "moved, a link to it left",
+            |work| {
+                std::fs::rename(work.join("part.silico"), work.join("b.silico")).unwrap();
+                std::os::unix::fs::symlink(work.join("b.silico"), work.join("part.silico"))
+                    .unwrap();
+            },
+            "b.silico",
+            BOX.to_owned(),
+        ),
+    ];
+    for (what, change, asked, text) in cases {
+        let f = fixture();
+        f.file("part.silico", BOX);
+        let s1 = f.session_of("part.silico");
+        change(&f.work);
+        let refused = answer(f.sessions.open(asked, false));
+        assert_eq!(
+            field_and_candidates(&refused),
+            (Some("path"), vec!["s1"]),
+            "{what}"
+        );
+        let read = answer(f.sessions.text(&s1, None));
+        assert_eq!(read.result.unwrap().text, text, "{what}");
+        let set = answer(f.sessions.set_field(
+            &s1,
+            read.session.unwrap().revision,
+            id("k7f2qx3m"),
+            "length".to_owned(),
+            value("42"),
+        ));
+        assert!(set.result.unwrap().commit.unwrap().written, "{what}");
+        let saved = std::fs::read_to_string(f.work.join(asked)).unwrap();
+        assert!(saved.contains("\"length\": 42,"), "{what}: {saved}");
+    }
+}
+
+#[test]
+fn a_session_whose_path_leads_elsewhere_is_no_candidate_and_closed_the_file_opens() {
+    // #524: s1's `part.silico` or s2's `other.silico` changed outside its session, whose
+    // claim is left behind: s1's next command would read another file, or none, and an edit
+    // there would be saved to it. So it's named, but no candidate: closed, as the suggestion
+    // says, the file asked for opens, holding its own text.
+    // What's done in the workspace, `open`'s path and `create` then, the session named, and
+    // the text the path opens with once that's closed.
+    type Case = (
+        &'static str,
+        fn(&Path),
+        (&'static str, bool),
+        &'static str,
+        &'static str,
+    );
+    let empty = "{\n  \"silico\": 1,\n  \"units\": {\"length\": \"mm\", \"resolution\": \"1nm\"},\n  \"naming\": 11,\n  \"features\": []\n}\n";
+    let cases: [Case; 5] = [
+        (
+            "moved, another document put at its path",
+            |work| {
+                std::fs::rename(work.join("part.silico"), work.join("old.silico")).unwrap();
+                std::fs::write(work.join("part.silico"), longer()).unwrap();
+            },
+            ("old.silico", false),
+            "s1",
+            BOX,
+        ),
+        (
+            "moved, a copy of it put at its path",
+            |work| {
+                std::fs::rename(work.join("part.silico"), work.join("old.silico")).unwrap();
+                std::fs::write(work.join("part.silico"), BOX).unwrap();
+            },
+            ("old.silico", false),
+            "s1",
+            BOX,
+        ),
+        (
+            "moved",
+            |work| std::fs::rename(work.join("part.silico"), work.join("old.silico")).unwrap(),
+            ("old.silico", false),
+            "s1",
+            BOX,
+        ),
+        // Two more names for the file, one outside the workspace, where s1's path leads now:
+        // the same file, but s1's every command is refused.
+        (
+            "its path led out of the workspace",
+            |work| {
+                let out = work.join("../outside/hard.silico");
+                std::fs::hard_link(work.join("part.silico"), work.join("old.silico")).unwrap();
+                std::fs::hard_link(work.join("part.silico"), &out).unwrap();
+                swap_for_link(&work.join("part.silico"), &out);
+            },
+            ("old.silico", false),
+            "s1",
+            BOX,
+        ),
+        // The new document at s2's path is the open's own, gone as it's refused.
+        (
+            "gone, and made anew",
+            |work| std::fs::remove_file(work.join("other.silico")).unwrap(),
+            ("other.silico", true),
+            "s2",
+            empty,
+        ),
+    ];
+    for (what, change, (asked, create), holder, text) in cases {
+        let f = fixture();
+        f.file("part.silico", BOX);
+        f.file("other.silico", BOX);
+        f.session_of("part.silico");
+        f.session_of("other.silico");
+        change(&f.work);
+        let refused = answer(f.sessions.open(asked, create));
+        assert_eq!(refused.session, None, "{what}");
+        assert_eq!(
+            refusal(&refused),
+            (
+                ErrorCode::InvalidInput,
+                format!("\"{asked}\" is already open in session {holder}"),
+                Some("path".to_owned()),
+                Some(format!(
+                    "close session {holder}, which this client opened, then open again: {holder} claims it, but may hold another file, or none"
+                )),
+            ),
+            "{what}"
+        );
+        assert_eq!(
+            field_and_candidates(&refused),
+            (Some("path"), vec![]),
+            "{what}"
+        );
+        let holder = SessionId::parse(holder).unwrap();
+        answer(f.sessions.close(&holder)).result.unwrap();
+        let opened = answer(f.sessions.open(asked, create)).session.unwrap().id;
+        let read = answer(f.sessions.text(&opened, None)).result.unwrap();
+        assert_eq!(read.text, text, "{what}");
+    }
+}
+
+#[test]
+fn a_file_moved_onto_another_sessions_path_has_no_candidate_until_the_session_it_left_closes() {
+    // #524: s1's `part.silico` renamed over s2's `other.silico`: s1 claims the file there and
+    // s2 its path, and neither works on it (s1's path leads to nothing, and s2 is refused the
+    // file, s1's). s1 closed, s2 does: its next command reloads it, BOX.
+    let f = fixture();
+    f.file("part.silico", BOX);
+    f.file("other.silico", &longer());
+    let s1 = f.session_of("part.silico");
+    let s2 = f.session_of("other.silico");
+    std::fs::rename(f.work.join("part.silico"), f.work.join("other.silico")).unwrap();
+    let refused = answer(f.sessions.open("other.silico", false));
+    assert_eq!(
+        refusal(&refused).1,
+        "\"other.silico\" is already open in session s1"
+    );
+    assert_eq!(field_and_candidates(&refused), (Some("path"), vec![]));
+    assert!(answer(f.sessions.text(&s1, None)).result.is_err());
+    assert!(answer(f.sessions.text(&s2, None)).result.is_err());
+    answer(f.sessions.close(&s1)).result.unwrap();
+    let refused = answer(f.sessions.open("other.silico", false));
+    assert_eq!(field_and_candidates(&refused), (Some("path"), vec!["s2"]));
+    let text = answer(f.sessions.text(&s2, None)).result.unwrap();
+    assert_eq!(text.text, BOX);
 }
 
 #[test]
 fn no_other_refusal_of_an_open_and_no_other_refusal_naming_a_holder_carries_a_candidate() {
+    use std::os::unix::ffi::OsStrExt as _;
     // #524: a candidate says "go on in this session", so no other refusal of an `open` has
     // one, nor a Save As onto a file s2 holds, or a command that finds s2's file at its own
     // path, where s2 is no fix.
@@ -192,20 +384,58 @@ fn no_other_refusal_of_an_open_and_no_other_refusal_naming_a_holder_carries_a_ca
     std::fs::create_dir(f.work.join("sub")).unwrap();
     let s1 = f.session_of("part.silico");
     f.session_of("other.silico");
-    for (given, create, field) in [
-        ("missing.silico", false, "path"),
-        ("sub", false, "path"),
-        ("../outside/part.silico", false, "path"),
-        ("../outside/new.silico", true, "path"),
-        ("nowhere/new.silico", true, "path"),
-        ("sub/", true, "path"),
-        ("part.silico", true, "create"),
+    // One byte past the 64 MiB, 4 × 16, Silico reads of a document.
+    std::fs::File::create(f.work.join("long.silico"))
+        .unwrap()
+        .set_len(4 * 16 * 1024 * 1024 + 1)
+        .unwrap();
+    let not_utf8 = std::ffi::OsStr::from_bytes(b"a\xff.silico");
+    for (given, create, field, says) in [
+        (
+            "missing.silico".as_ref(),
+            false,
+            "path",
+            "couldn't be read: ",
+        ),
+        ("sub".as_ref(), false, "path", "it isn't a regular file"),
+        (
+            "long.silico".as_ref(),
+            false,
+            "path",
+            " bytes Silico reads of a document",
+        ),
+        (not_utf8, false, "path", " isn't UTF-8, "),
+        (
+            "../outside/part.silico".as_ref(),
+            false,
+            "path",
+            " is outside the workspace ",
+        ),
+        (
+            "../outside/new.silico".as_ref(),
+            true,
+            "path",
+            " is outside the workspace ",
+        ),
+        (
+            "nowhere/new.silico".as_ref(),
+            true,
+            "path",
+            "couldn't be made: ",
+        ),
+        ("sub/".as_ref(), true, "path", " names no file to make"),
+        ("part.silico".as_ref(), true, "create", " already exists"),
     ] {
         let refused = answer(f.sessions.open(given, create));
+        let message = refusal(&refused).1;
+        assert!(
+            message.contains(says),
+            "{given:?}, create {create}: {message}"
+        );
         assert_eq!(
             field_and_candidates(&refused),
             (Some(field), vec![]),
-            "{given}, create {create}"
+            "{given:?}, create {create}"
         );
     }
     answer(f.sessions.begin(&s1)).result.unwrap();
