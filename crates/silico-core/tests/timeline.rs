@@ -13,7 +13,7 @@ use silico_core::timeline::{Entry, Excepted, Health, Timeline, timeline};
 use silico_core::{Error, ErrorCode};
 use silico_protocol::Op;
 
-use crate::commands::engine;
+use crate::fake_rebuild::engine;
 use crate::model::published;
 use crate::sweeps::{TEN, block, document, pad, rectangle};
 

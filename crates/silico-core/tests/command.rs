@@ -7,7 +7,8 @@ use super::commands;
 use super::example;
 use super::model::WAIT;
 
-use commands::{check_bytes, engine, format_bytes};
+use super::fake_rebuild::engine;
+use commands::{check_bytes, format_bytes};
 use example::EXAMPLE;
 use silico_core::command::{self, Formatted};
 use silico_core::document::{FeatureId, read};
