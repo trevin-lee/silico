@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use eframe::egui::{self, Key, Modifiers, Ui};
 use silico_core::command::{Closed, Opened, Response, Running, SessionId, Sessions};
@@ -570,6 +570,8 @@ pub struct App<P: Clients + 'static> {
     /// open, isn't shown over that one.
     open_numbers: BTreeMap<SessionId, u64>,
     asking: Option<Asking>,
+    /// Whether any tab held unsaved edits when the last frame ended.
+    holds_unsaved: Arc<AtomicBool>,
     /// The typed-path Open's field, kept from the last time it was open; and the typed Save
     /// As's, empty each time it opens.
     open_path: String,
@@ -744,6 +746,7 @@ impl<P: Clients + 'static> App<P> {
             quit_saves: VecDeque::new(),
             open_numbers: BTreeMap::new(),
             asking: None,
+            holds_unsaved: Arc::new(AtomicBool::new(false)),
             open_path: String::new(),
             save_as_path: String::new(),
             export: None,
@@ -1599,6 +1602,8 @@ impl<P: Clients + 'static> App<P> {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.refuse_close(ui.ctx());
+        let unsaved = self.tabs.iter().any(Tab::unsaved);
+        self.holds_unsaved.store(unsaved, Ordering::Relaxed);
         // A modal opened or closed after the window was drawn (a click's, a quit's): the
         // window drawn again at once, inert under it or taking input again.
         next_frame |= self.on_top() != top;
@@ -1611,6 +1616,12 @@ impl<P: Clients + 'static> App<P> {
         // With nothing pending, a frame each interval, whose `status` compares the files on
         // disk; with something pending, the same, the waker telling of each answer.
         ui.ctx().request_repaint_after(IDLE_FRAME);
+    }
+
+    /// Whether any tab holds unsaved edits, kept as of each frame's end: what a quit macOS
+    /// asks for between frames reads (`mac_quit`).
+    pub fn holds_unsaved(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.holds_unsaved)
     }
 
     /// The window's close refused, if it's asked to while a tab holds edits, which it never

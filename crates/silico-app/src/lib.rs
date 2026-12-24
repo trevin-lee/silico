@@ -24,7 +24,7 @@ pub mod feature_menu;
 pub mod grid;
 pub mod icons;
 #[cfg(target_os = "macos")]
-pub mod mac_menu;
+pub mod mac_quit;
 pub mod measures;
 mod menu;
 pub mod missing;

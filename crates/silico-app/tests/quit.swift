@@ -186,10 +186,16 @@ final class App {
     }
 }
 
-/// A quit, as a person or macOS asks for it.
+/// A quit, as a person or macOS asks for it: of the app in front, or (`outside`) from
+/// elsewhere, of one hidden too.
 struct Quit {
     let name: String
+    var outside = false
     let ask: (App) -> Void
+}
+
+func code(_ four: String) -> FourCharCode {
+    return four.utf8.reduce(0) { $0 << 8 | FourCharCode($1) }
 }
 
 let quits = [
@@ -203,6 +209,24 @@ let quits = [
             app.fail("the menu bar has no Quit Silico: \(bar.flatMap(said))")
         }
         AXUIElementPerformAction(item, "AXPress" as CFString)
+    },
+    // The Apple event the Dock's Quit sends.
+    Quit(name: "the Dock's Quit", outside: true) { app in
+        NSRunningApplication(processIdentifier: app.pid)?.terminate()
+    },
+    // And a logout's, which says why.
+    Quit(name: "a logout", outside: true) { app in
+        let event = NSAppleEventDescriptor(
+            eventClass: code("aevt"), eventID: code("quit"),
+            targetDescriptor: NSAppleEventDescriptor(processIdentifier: app.pid),
+            returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID))
+        event.setAttribute(NSAppleEventDescriptor(enumCode: code("rlgo")), forKeyword: code("why?"))
+        do {
+            _ = try event.sendEvent(options: .noReply, timeout: 5)
+        } catch {
+            app.fail("the logout's event wasn't sent: \(error)")
+        }
     },
 ]
 
@@ -227,6 +251,17 @@ for quit in quits {
     sleep(1)
     if !app.run.isRunning || app.find("Unsaved") == nil {
         app.fail("\(quit.name) cancelled ended the app, or dropped the edit")
+    }
+    // Asked again of a hidden app, which shows itself to ask.
+    if quit.outside, let running = NSRunningApplication(processIdentifier: app.pid) {
+        running.hide()
+        app.until("the app is hidden") { running.isHidden }
+        quit.ask(app)
+        app.until("\(quit.name), hidden, shows the app") { !app.run.isRunning || !running.isHidden }
+        app.asks("\(quit.name), hidden,")
+        app.front()
+        app.key(53)
+        app.until("the question is gone") { app.find(question) == nil }
     }
     // Asked again of a window in the Dock, which comes back to ask.
     app.minimized = true

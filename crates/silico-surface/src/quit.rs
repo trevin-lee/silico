@@ -2,16 +2,19 @@
 //! end the app. Each reaches AppKit's `terminate:`, which asks the app's delegate whether to
 //! (`applicationShouldTerminate:`), and ends the app if the delegate has no such method.
 //! GPUI's has none (gpui 0.3.0, and its main branch as of 2026-12-24), and its own
-//! `App::on_app_quit` runs too late to refuse. So the method is added to GPUI's delegate
-//! class here, before the app runs; it goes once GPUI has a quit that can be refused.
+//! `App::on_app_quit` runs too late to refuse; nor has winit's (0.30.13), which the egui app's
+//! window is. So the method is added to the delegate's class here; it goes once GPUI has a
+//! quit that can be refused, and the egui app is gone.
 
 use std::cell::RefCell;
+use std::ffi::CStr;
 use std::marker::PhantomData;
 use std::ptr;
 use std::rc::Rc;
 
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{MainThreadMarker, ffi, sel};
+use objc2_app_kit::NSApplication;
 
 use crate::QuitError;
 
@@ -35,12 +38,13 @@ pub struct QuitRequests {
 }
 
 impl QuitRequests {
-    /// Catches them from now on: once, on the main thread, before GPUI's app runs, which gives
-    /// AppKit its delegate. An error where GPUI's delegate isn't the class this knows, or
-    /// answers `applicationShouldTerminate:` itself, as a later GPUI's may.
-    pub fn catch() -> Result<QuitRequests, QuitError> {
+    /// Catches them from now on, asked of an app delegate of the class named `delegate`: once,
+    /// on the main thread, before GPUI's app runs, which gives AppKit its delegate, or once
+    /// winit's event loop is made, which makes its class. An error where there's no such class,
+    /// or it answers `applicationShouldTerminate:` itself, as a later GPUI's or winit's may.
+    pub fn catch(delegate: &CStr) -> Result<QuitRequests, QuitError> {
         MainThreadMarker::new().ok_or(QuitError::NotMainThread)?;
-        let class = AnyClass::get(c"GPUIApplicationDelegate").ok_or(QuitError::NoDelegate)?;
+        let class = AnyClass::get(delegate).ok_or(QuitError::NoDelegate)?;
         let method: extern "C-unwind" fn(*const AnyObject, Sel, *const AnyObject) -> usize =
             should_terminate;
         // SAFETY: a function's pointer as the untyped one the runtime takes, which calls it by
@@ -72,8 +76,9 @@ impl QuitRequests {
         })
     }
 
-    /// Has each ask `may_end` whether the app may end now. If not, it goes on, and a logout or
-    /// a restart is called off, as other apps with unsaved documents do. Asked on the main
+    /// Has each ask `may_end` whether the app may end now. If not, it goes on, shown again if
+    /// it was hidden, for the question it then asks, and a logout or a restart is called off,
+    /// as other apps with unsaved documents do. Asked on the main
     /// thread, from AppKit's run loop, once for each quit, GPUI's own among them (`App::quit`,
     /// which is a `terminate:` too).
     pub fn ask(&self, may_end: impl Fn() -> bool + 'static) {
@@ -81,13 +86,19 @@ impl QuitRequests {
     }
 }
 
-/// `applicationShouldTerminate:`, as GPUI's delegate now answers it.
+/// `applicationShouldTerminate:`, as the delegate now answers it.
 extern "C-unwind" fn should_terminate(_: *const AnyObject, _: Sel, _: *const AnyObject) -> usize {
     // Its own clone, so nothing is borrowed while it's asked.
     let may_end = MAY_END.with_borrow(Option::clone);
     let now = may_end.is_none_or(|may_end| may_end());
     tracing::debug!(now, "macOS asked the app to quit");
-    if now { NOW } else { CANCEL }
+    if now {
+        return NOW;
+    }
+    if let Some(main_thread) = MainThreadMarker::new() {
+        NSApplication::sharedApplication(main_thread).unhide(None);
+    }
+    CANCEL
 }
 
 #[cfg(test)]
@@ -98,7 +109,7 @@ mod tests {
     fn quits_are_caught_on_the_main_thread_alone() {
         // The test harness runs each test on a thread of its own, never the main one.
         assert!(matches!(
-            QuitRequests::catch(),
+            QuitRequests::catch(c"NSObject"),
             Err(QuitError::NotMainThread)
         ));
     }

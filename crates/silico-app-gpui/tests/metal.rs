@@ -97,6 +97,9 @@ mod window {
     use super::NAME;
     use crate::common::fake::{BLOCK, edit, sessions};
 
+    /// GPUI's app delegate's class.
+    const DELEGATE: &std::ffi::CStr = c"GPUIApplicationDelegate";
+
     /// How long any one wait may take: each takes a second or two, and a mutant that breaks
     /// one fails in this, under the macOS lane's mutants' limit for the whole test.
     const PATIENCE: Duration = Duration::from_secs(30);
@@ -108,10 +111,10 @@ mod window {
         let path = dir.path().join("block.silico");
         std::fs::write(&path, BLOCK).unwrap();
         let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
-        let quits = silico_surface::QuitRequests::catch().unwrap();
+        let quits = silico_surface::QuitRequests::catch(DELEGATE).unwrap();
         // GPUI's delegate answers them now, so they're caught once.
         assert_eq!(
-            silico_surface::QuitRequests::catch().err(),
+            silico_surface::QuitRequests::catch(DELEGATE).err(),
             Some(silico_surface::QuitError::Answered)
         );
         gpui_platform::application().run(move |cx| {

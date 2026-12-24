@@ -43,7 +43,8 @@ png.workspace = true
 tracing.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-muda.workspace = true
+# The quits macOS asks for, asked about first.
+silico-surface.workspace = true
 
 [dev-dependencies]
 # Its wgpu renderer: a test draws the viewport through silico-render on lavapipe.

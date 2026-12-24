@@ -102,7 +102,7 @@ fn main() -> ExitCode {
     };
     // Before the app runs, which gives AppKit its delegate.
     #[cfg(target_os = "macos")]
-    let quits = silico_surface::QuitRequests::catch()
+    let quits = silico_surface::QuitRequests::catch(c"GPUIApplicationDelegate")
         .inspect_err(|e| tracing::error!("the Dock's Quit and a logout won't ask first: {e}"));
     show(move |window, cx| {
         let shell = cx.new(|cx| Shell::new(sessions, start, cx));

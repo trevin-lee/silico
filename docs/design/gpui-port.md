@@ -295,7 +295,9 @@ no fork.
   asked about as soon as GPUI is free, the app ending then if nothing is unsaved. Cancelling calls
   off a logout or a restart, as other Mac apps do while a document is unsaved: macOS says which app
   stopped it, and the person logs out again once
-  they've answered. It has no other job and stays small.
+  they've answered. Until it's removed, the egui app has them caught too (`silico_app::mac_quit`),
+  winit's delegate having no such method either: it takes the crate without the view (the feature
+  `view`), so it links no GPUI. It has no other job and stays small.
 - **`silico-app-gpui`** (new): the GPUI app. Phase 0's spike, then the port's home; renamed
   `silico-app` when the egui app is removed.
 - **`silico-ui`** (new, the port's first step): the egui app's logic that isn't egui's, moved
