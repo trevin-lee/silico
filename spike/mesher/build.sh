@@ -64,13 +64,14 @@ build_gmsh() (
 build_netgen() (
   set -euo pipefail
   fetch netgen https://github.com/NGSolve/netgen/archive/refs/tags/v6.2.2602.tar.gz "$(cat "$here/netgen.sha256")"
-  link="$SILICO_LDFLAGS $SILICO_SHIM_HIDE_FLAG $rpaths"
+  # -L here: nglib is declared before the point its CMakeLists.txt learns of OCCT's directory.
+  link="$SILICO_LDFLAGS $SILICO_SHIM_HIDE_FLAG -L$occt/lib $rpaths"
   cmake -S "$work/netgen" -B "$work/netgen-build" -G Ninja \
     -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_FLAGS="$SILICO_CXXFLAGS" -DCMAKE_CXX_FLAGS="$SILICO_CXXFLAGS" \
     -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
     -DCMAKE_SHARED_LINKER_FLAGS="$link" -DCMAKE_MODULE_LINKER_FLAGS="$link" \
-    -DCMAKE_EXE_LINKER_FLAGS="$SILICO_LDFLAGS $rpaths" -DCMAKE_CXX_STANDARD_LIBRARIES="$SILICO_LIBM_SHIM" \
+    -DCMAKE_EXE_LINKER_FLAGS="$SILICO_LDFLAGS -L$occt/lib $rpaths" -DCMAKE_CXX_STANDARD_LIBRARIES="$SILICO_LIBM_SHIM" \
     -DCMAKE_INSTALL_PREFIX="$out/netgen" \
     -DNG_INSTALL_DIR_PYTHON=python -DNG_INSTALL_DIR_LIB=lib -DNG_INSTALL_DIR_BIN=bin \
     -DNG_INSTALL_DIR_INCLUDE=include -DNG_INSTALL_DIR_CMAKE=lib/cmake/netgen -DNG_INSTALL_DIR_RES=share/res \

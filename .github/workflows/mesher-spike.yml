@@ -106,11 +106,12 @@ jobs:
           key: spike-tools-${{ matrix.os }}-${{ hashFiles('third_party/occt/**', 'spike/mesher/build.sh', 'spike/mesher/*.patch', 'spike/mesher/silico_rand.c', 'spike/mesher/pixi.toml') }}
       - name: The meshers by Silico's recipe
         id: build
+        continue-on-error: true
         run: |
           set -euo pipefail
           cd "$TREE"
           pixi run bash spike/mesher/build.sh "$HOME/spike-tools" "$PWD/spike/mesher/.pixi/envs/default"
-      - if: ${{ steps.tools.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.tools.outputs.cache-hit != 'true' && steps.build.outcome == 'success' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/spike-tools

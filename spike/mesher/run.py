@@ -90,10 +90,12 @@ def run(spec, check=True, keep=None, then=None):
     try:
         path = spec.get("path") or form(spec["shape"], spec["via"])
     except Exception as e:
-        return {**row, "outcome": "unconverted", "why": str(e)[:300]}
+        return {**row, "outcome": "unconverted", "why": str(e)[:300], "wall": 0, "rss_mb": 0, "exit": None, "made": None}
     job["shape"] = path
     if spec["build"] == "recipe":
         job["lib"] = f"{TOOLS}/gmsh" if spec["mesher"] == "gmsh" else f"{TOOLS}/netgen/python"
+        if not os.path.isdir(job["lib"]):
+            return {**row, "outcome": "not built", "wall": 0, "rss_mb": 0, "exit": None, "made": None}
     if spec["via"] == "pointer":
         job["pointer"] = f"{TOOLS}/libreadbin.{SO}"
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", OMP_NUM_THREADS=str(job.get("threads", 1) or 1), **spec.get("env", {}))
