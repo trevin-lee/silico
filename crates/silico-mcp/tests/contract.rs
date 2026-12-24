@@ -523,12 +523,14 @@ fn no_tools_schema_gives_a_format() {
 /// The most bytes the tool list may put in every agent's context: each tool's `name`,
 /// `description`, and `inputSchema` as one compact JSON object, summed over the tools (an
 /// `outputSchema` isn't counted: clients check results against it, and few put it before
-/// the model). Measured at 164,260 on 2026-12-18 (Fable's ruling of that day).
+/// the model). Measured at 164,260 on 2026-12-18 (Fable's ruling of that day), and at
+/// 179,568 on 2026-12-24, with M7.5's five tools: `add_parameter` 4,814, `set_parameter`
+/// 2,327, `parameters` 1,663, `rename_parameter` 1,575, and `remove_parameter` 1,480.
 ///
 /// This is a ratchet. Raising it is an ordinary reviewed edit that names the tool that
-/// grew and by how many bytes; M7 may raise it to at most 180,000 by M7.6, and a
-/// prose-only trim of the descriptions after M7.6 will lower it.
-const TOOL_LIST_CEILING: usize = 168_000;
+/// grew and by how many bytes; 180,000 is the most M7 may raise it to, and a prose-only
+/// trim of the descriptions after M7.6 will lower it.
+const TOOL_LIST_CEILING: usize = 180_000;
 
 #[test]
 fn the_tool_list_in_an_agents_context_stays_under_its_ceiling() {

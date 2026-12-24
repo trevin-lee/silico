@@ -16,7 +16,7 @@ use silico_core::command::wire::parameters::{
 use silico_core::command::wire::{Json, Layout, ToWire, write as wire};
 use silico_core::command::{Problems, SessionId, Sessions};
 use silico_core::document::json::{self, Node, Value};
-use silico_core::document::{MAX_PARAMETERS, NamingScheme};
+use silico_core::document::{MAX_PARAMETERS, NamingScheme, read, write};
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::sketch::SketchSolver;
 use tempfile::TempDir;
@@ -79,6 +79,11 @@ fn opened(text: &str) -> Opened {
         move || Ok(Box::new(solver.clone()) as Box<dyn SketchSolver>),
     );
     let path = dir.path().join("a.silico");
+    // As a save writes it, so an edit's text can be compared with it; one that doesn't read,
+    // as given.
+    let text = read(text.as_bytes())
+        .map(|document| write(&document).unwrap())
+        .unwrap_or_else(|_| text.to_owned());
     std::fs::write(&path, text).unwrap();
     let id = answer(sessions.open(&path, false)).session.unwrap().id;
     assert_eq!(id.to_string(), "s1");
@@ -452,7 +457,10 @@ fn a_document_the_gate_refuses_is_answered_each_parameters_own_problem_beside_it
         "set_parameter",
         r#""parameter": "hole_y", "field": "value", "value": 12"#,
     );
-    assert_eq!(refused.said()[0].1, "parameters.hole_y.value");
+    assert_eq!(
+        refused.said()[0].2,
+        "session s1's document is one the gate refuses, so only replace_text edits it"
+    );
     // Text that doesn't read as a document is refused in the reader's words.
     let unread = opened("{");
     let refused = unread.refused("parameters", r#"{"session": "s1", "model": "current"}"#);
@@ -577,7 +585,7 @@ fn readers_are_the_parameters_in_list_order_then_the_fields_as_the_document_writ
         )
     };
     let features = format!(
-        r#"{{"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, "=w", "=w"], "length": "=w", "width": 20, "height": "=w"}}, {{"id": "t0000001", "type": "linear_pattern", "v": 1, "name": "Row", "base": "k7f2qx3m", "copies": {{"type": "solid"}}, "directions": [{}, {}]}}"#,
+        r#"{{"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, "=w", "=w"], "length": "=w", "width": 20, "height": "=w"}}, {{"id": "t0000001", "type": "linear_pattern", "v": 1, "name": "Row", "base": "k7f2qx3m", "copies": {{"type": "solid"}}, "directions": [{}, {}], "skip": []}}"#,
         axis("x", true),
         axis("y", false)
     );
@@ -679,8 +687,7 @@ fn a_parameter_is_added_at_its_place_a_null_note_left_out_and_read_by_a_field_th
         r#""feature": "p0000001", "field": "extent.length", "value": "=rim""#,
     );
     assert!(
-        f.outline()
-            .contains(r#"extent one_side length "=rim" (10)"#),
+        f.outline().contains(r#"extent.length "=rim" (10)"#),
         "{}",
         f.outline()
     );
@@ -1007,7 +1014,10 @@ fn a_rename_rewrites_that_word_and_no_other_everywhere_in_one_step() {
     };
     // 40; 80 + 1 = 81; (81 − 40) / 2 + 40 = 60.5; 81 / 60.5, unrounded.
     let was = values(&f);
-    assert_eq!(was[..3], [40.into(), 81.into(), 60.5.into()]);
+    assert_eq!(
+        serde_json::Value::from(was[..3].to_vec()),
+        serde_json::json!([40, 81, 60.5])
+    );
     let renamed = f.edited("rename_parameter", r#""parameter": "w", "to": "depth""#);
     assert_eq!(
         readers(&renamed["rewritten"]),
@@ -1223,7 +1233,7 @@ fn set_field_takes_an_expression_and_a_number_replaces_it() {
         (&first["before"], &first["after"]),
         (&"=width".into(), &"=width / 2".into())
     );
-    assert!(f.outline().contains(r#"length "=width / 2" (20)"#));
+    assert!(f.outline().contains(r#"extent.length "=width / 2" (20)"#));
     let second = set("5");
     assert_eq!(
         (&second["before"], &second["after"]),
