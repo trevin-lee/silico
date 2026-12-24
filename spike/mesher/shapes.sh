@@ -26,7 +26,11 @@ for name in sorted(os.listdir(f"{work}/nist")):
     r = subprocess.run([f"{work}/tools/meshkit", "step", f"{work}/nist/{name}", d, stem], capture_output=True, text=True)
     print(r.stdout.strip(), r.stderr.strip())
     for solid in sorted(os.listdir(d)):
-        f = json.loads(subprocess.run([f"{work}/tools/meshkit", "facts", f"{d}/{solid}"], capture_output=True, text=True, check=True).stdout)
+        r = subprocess.run([f"{work}/tools/meshkit", "facts", f"{d}/{solid}"], capture_output=True, text=True)
+        if r.returncode:  # a file of triangles alone has no surfaces to measure
+            print(f"  {solid}: left out: {r.stderr.strip()[:200]}")
+            continue
+        f = json.loads(r.stdout)
         same = (len(f["faces"]), round(f["volume"], 3), round(f["area"], 3))  # one part, saved by several programs
         if same in seen:
             print(f"  {solid}: as {seen[same]}")
