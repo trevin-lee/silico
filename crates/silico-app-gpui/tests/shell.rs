@@ -1072,6 +1072,19 @@ fn a_quit_macos_asks_for_is_refused_till_the_person_has_answered_for_their_edits
                 step(vcx, &shell);
                 assert!(!read(vcx, &shell, |s, _| s.is_asking()));
             }
+            // Still busy when what's queued is run, it's asked about after a while, not dropped.
+            let executor = vcx.executor();
+            vcx.update(|_, _| {
+                assert!(!may_end());
+                executor.run_until_parked();
+            });
+            step(vcx, &shell);
+            assert!(!read(vcx, &shell, |s, _| s.is_asking()));
+            executor.advance_clock(Duration::from_millis(50));
+            step(vcx, &shell);
+            assert!(says(vcx, "Save changes before quitting?"));
+            press(vcx, &shell, "asking-cancel");
+            step(vcx, &shell);
             // Refused, and asked as Silico's own Quit asks; asked again, the question stays, one.
             // Each time the window is brought forward to ask it, wherever it was put meanwhile.
             for _ in 0..2 {

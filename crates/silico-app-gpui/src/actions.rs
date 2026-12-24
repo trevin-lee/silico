@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext, Entity, KeyBinding, Menu, MenuItem, WeakEntity, Window,
-    actions,
+    AnyWindowHandle, App, AppContext, BackgroundExecutor, Entity, KeyBinding, Menu, MenuItem,
+    WeakEntity, Window, actions,
 };
 use silico_core::kernel::Clients;
 
@@ -120,18 +120,11 @@ pub fn may_end<P: Clients + 'static>(
                 tracing::info!("a quit is asked about once the app is free: {e:#}");
                 let (shell, closed, later) = (shell.clone(), Rc::clone(&closed), Rc::clone(&later));
                 cx.spawn(async move |cx| {
-                    // GPUI runs this once it's free. Were it not, it's asked again, never
-                    // borrowed by force: a panic here would end the app, its edits lost. With the
-                    // window gone, nothing is left to ask, and the app is ending.
-                    let may = loop {
-                        if closed.get() {
-                            break false;
-                        }
-                        match ask_to_end(&shell, window, cx) {
-                            Ok(may) => break may,
-                            Err(_) => cx.background_executor().timer(BUSY_WAIT).await,
-                        }
-                    };
+                    // GPUI runs this once it's free. Were it not, the app is never borrowed by
+                    // force: a panic here would end it, its edits lost.
+                    let executor = cx.background_executor().clone();
+                    let may = ask_till_free(&closed, &executor, || ask_to_end(&shell, window, cx));
+                    let may = may.await;
                     later.set(false);
                     if may {
                         cx.update(|cx| cx.quit());
@@ -142,6 +135,22 @@ pub fn may_end<P: Clients + 'static>(
             false
         })
     }
+}
+
+/// `ask`'s answer once it gives one: asked now, and again each [`BUSY_WAIT`] it can't be. False if
+/// the window is `closed` first: nothing is left to ask, and the app is ending.
+async fn ask_till_free(
+    closed: &Cell<bool>,
+    executor: &BackgroundExecutor,
+    mut ask: impl FnMut() -> gpui::Result<bool>,
+) -> bool {
+    while !closed.get() {
+        match ask() {
+            Ok(may) => return may,
+            Err(_) => executor.timer(BUSY_WAIT).await,
+        }
+    }
+    false
 }
 
 /// The shell in `window` asked whether the app may end, its window brought forward if not (a
@@ -178,4 +187,67 @@ fn on<P: Clients + 'static, A: gpui::Action>(
             shell.command(cx, |documents| f(action, documents));
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    /// How many times `answers` are asked for at first and after each [`BUSY_WAIT`] since, an
+    /// error once they've run out, and what it comes to; the window closed after `closes` waits.
+    fn asked(
+        answers: &'static [Option<bool>],
+        closes: Option<usize>,
+    ) -> (Vec<usize>, Option<bool>) {
+        let cx = TestAppContext::single();
+        let closed = Rc::new(Cell::new(closes == Some(0)));
+        let asks = Rc::new(Cell::new(0));
+        let ended = Rc::new(Cell::new(None));
+        let executor = cx.executor();
+        let (closing, asking, ending) = (Rc::clone(&closed), Rc::clone(&asks), Rc::clone(&ended));
+        cx.foreground_executor()
+            .spawn(async move {
+                let may = ask_till_free(&closing, &executor, || {
+                    let answer = answers.get(asking.get()).copied().flatten();
+                    asking.set(asking.get() + 1);
+                    answer.ok_or_else(|| std::io::Error::other("the app is busy").into())
+                });
+                ending.set(Some(may.await));
+            })
+            .detach();
+        let mut counts = Vec::new();
+        for waited in 1..=4 {
+            cx.run_until_parked();
+            counts.push(asks.get());
+            // Just short of the wait, nothing's asked again.
+            cx.executor()
+                .advance_clock(BUSY_WAIT - Duration::from_millis(1));
+            cx.run_until_parked();
+            assert_eq!(asks.get(), counts[waited - 1]);
+            if closes == Some(waited) {
+                closed.set(true);
+            }
+            cx.executor().advance_clock(Duration::from_millis(1));
+        }
+        cx.quit();
+        (counts, ended.get())
+    }
+
+    #[test]
+    fn a_quit_is_asked_about_till_the_app_is_free_or_its_window_closed() {
+        assert_eq!(asked(&[Some(true)], None), (vec![1, 1, 1, 1], Some(true)));
+        assert_eq!(
+            asked(&[None, None, Some(true)], None),
+            (vec![1, 2, 3, 3], Some(true))
+        );
+        assert_eq!(
+            asked(&[None, None, Some(false)], None),
+            (vec![1, 2, 3, 3], Some(false))
+        );
+        // Busy throughout, it's still being asked; closed, it's asked no more.
+        assert_eq!(asked(&[], None), (vec![1, 2, 3, 4], None));
+        assert_eq!(asked(&[], Some(2)), (vec![1, 2, 2, 2], Some(false)));
+        assert_eq!(asked(&[], Some(0)), (vec![0, 0, 0, 0], Some(false)));
+    }
 }
