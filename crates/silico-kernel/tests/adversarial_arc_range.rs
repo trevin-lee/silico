@@ -252,15 +252,15 @@ fn cap_edges(d: &Description) -> impl Iterator<Item = &EdgeDescription> {
 /// The most that such an edge, ending 1 mm off its corner, can put the volume of a result in
 /// the box `low` to `high` off, X × Y × Z: a third of each of its two faces' areas' error
 /// times how high the face is over the point the volume is summed about, which is in the box
-/// ([`super::corners`]). The cap is in a plane of z, X × Y, so its area is off by at most
+/// ([`super::reach`]). The cap is in a plane of z, X × Y, so its area is off by at most
 /// √(X² + Y²), at a height of at most Z; the other face is in y = Y0, X × Z, so its area is
 /// off by at most Z (the edge runs along x), at a height of at most Y.
 ///
-/// By hand on [`BARRELS`]' first, whose cap's edge ends 3.1966e-5 past its corner: OCCT
-/// measures the cap across the revolve's own frame, turned −1.7687 rad, in which 0.98048 of
-/// that is along the boundary, 2.6192 from its far side. So the cap's area is 3.1966e-5 ×
-/// 0.98048 × 2.6192 = 8.2092e-5 over, and being 1.00058 over the corners' mean, it puts the
-/// volume 8.2092e-5 × 1.00058 / 3 = 2.7380e-5 over. The box's face is level with that mean, so
+/// By hand on [`BARRELS`]' first, whose cap's edge ends 3.19665e-5 past its corner: OCCT
+/// measures the cap in the revolve's own frame, turned −1.7687 rad. There 0.980475 of that is
+/// along y, and the cap reaches 2.61922 across x from it. So the cap's area is 3.19665e-5 ×
+/// 0.980475 × 2.61922 = 8.2093e-5 over, and being 1.00058 over the corners' mean, it puts the
+/// volume 8.2093e-5 × 1.00058 / 3 = 2.7380e-5 over. The box's face is level with that mean, so
 /// it adds nothing. FreeCAD 1.1.3's common is 2.7380e-5 over its own with no fuzzy value.
 fn cost_of_a_corner([low, high]: [[f64; 3]; 2]) -> f64 {
     let [x, y, z] = [0, 1, 2].map(|k| high[k] - low[k]);

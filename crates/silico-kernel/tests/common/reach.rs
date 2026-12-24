@@ -41,8 +41,9 @@ pub fn ends_off(edge: &EdgeDescription) -> f64 {
     longer(edge).abs().max(2.0 * middle_off(edge))
 }
 
-/// How far the farther of a straight edge's two ends is off its corner, along the edge;
-/// across it, if only one is, at least half of it.
+/// How far the farther of a straight edge's two ends is off its corner: exact along the edge;
+/// across it, if only one end is, half of it; and with one end off along it and the other
+/// across it, up to √2 times it.
 pub fn farther_end_off(edge: &EdgeDescription) -> f64 {
     longer(edge).abs() / 2.0 + middle_off(edge)
 }

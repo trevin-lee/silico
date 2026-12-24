@@ -7,10 +7,10 @@
 use super::close;
 use super::geometry::{cross, dot, norm, sub};
 use super::numbers;
-use super::reach::{ends_off, farther_end_off};
+use super::reach::{CONFUSION, ends_off, farther_end_off};
 
 use std::cell::Cell;
-use std::f64::consts::{FRAC_PI_2, PI};
+use std::f64::consts::{FRAC_PI_2, PI, SQRT_2};
 use std::path::Path;
 
 use close::assert_close;
@@ -837,9 +837,12 @@ fn build(part: &Part) -> Option<Shape> {
 }
 
 /// The furthest an edge's end may be from its corner in a random boolean, whatever the
-/// corner's tolerance. The furthest of [`open_cornered`]'s is 1.01e-3, about its plate's
-/// thickness, and these solids come no thinner.
-const FARTHEST_END: f64 = 2e-3;
+/// corner's tolerance, so that a tolerance gone wild excuses nothing. A corner takes in
+/// another across a plate 0.001 thick, the thinnest these solids come, so the furthest of
+/// [`open_cornered`]'s is 1.0e-3; and where a side crosses the plate at a slant φ the two are
+/// 0.001 / sin φ apart, up to this at 5.7°: past it in about one random round in ten thousand,
+/// by a simulation of the corners alone.
+const FARTHEST_END: f64 = 1e-2;
 
 /// A flat solid whose every measure held.
 struct Flat {
@@ -857,10 +860,10 @@ struct Flat {
 ///
 /// OCCT's booleans, run with FreeCAD's fuzzy value, can end an edge off its corner, by up to
 /// the corner's tolerance, as FreeCAD 1.1.3's do ([`open_cornered`]). Then each end is held
-/// to that tolerance and to [`FARTHEST_END`], and Σ A·n to what the open corners can put the
-/// faces' areas off: an end `g` off its corner leaves the boundary of each of the edge's two
-/// faces open by `g`, and its area off by at most `g · D`, for a solid `D` across
-/// ([`super::reach`]).
+/// to that tolerance and to [`FARTHEST_END`] (to √2 of them, the most [`farther_end_off`]
+/// overstates it by), and Σ A·n to what the open corners can put the faces' areas off: an end
+/// `g` off its corner leaves the boundary of each of the edge's two faces open by `g`, and its
+/// area off by at most `g · D`, for a solid `D` across ([`super::reach`]).
 fn flat_solid_is_closed(
     a: &Part,
     b: &Part,
@@ -896,7 +899,7 @@ fn flat_solid_is_closed(
             continue;
         }
         prop_assert!(
-            op.is_some() && end <= tolerance.min(FARTHEST_END),
+            op.is_some() && end <= SQRT_2 * tolerance.min(FARTHEST_END),
             "Edge{}, an end {end:e} off its corner, the solid's tolerance {tolerance:e}: {e:?}",
             i + 1
         );
@@ -1510,6 +1513,13 @@ fn open_cornered_misses(
 
 #[test]
 fn booleans_occt_leaves_a_corner_of_open_are_freecads_and_off_by_no_more_than_it_costs() {
+    // A box's largest tolerance is OCCT's confusion: what the ends are held to is the shape's.
+    let plain = make(&Primitive::Box {
+        dx: 1.0,
+        dy: 1.0,
+        dz: 1.0,
+    });
+    assert_eq!(max_tolerance(&plain.unwrap()).unwrap(), CONFUSION);
     let mut wrong = Vec::new();
     for case in open_cornered() {
         let [a, b] = [&case.a, &case.b].map(|p| summarize(&build(p).unwrap()).unwrap().volume);
