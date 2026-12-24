@@ -1,0 +1,24 @@
+# Temporary: where the prototype leaves free parts, and how its drags go, as its weights change
+# (docs/roadmap/m8-assembly.md, decision 7), on this branch only.
+name: assembly settle
+
+on:
+  push:
+    branches: [spike/assembly-settle]
+
+permissions:
+  contents: read
+
+jobs:
+  settle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: rustup toolchain install
+      - run: bash spike/settle.sh "$PWD/settle"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: settle
+          path: settle
+          retention-days: 14
