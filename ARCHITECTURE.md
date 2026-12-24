@@ -84,6 +84,7 @@ Evidence, in `tests/determinism/`: with OCCT 7.9.3, PR #1600, and the full shim,
 | `silico-app` | The egui UI client, shipping until the GPUI app reaches parity, then removed (docs/design/gpui-port.md) |
 | `silico-app-gpui` | The GPUI UI client: Zed's GPUI (gpui 0.3.0, gpui-essentials' pin) with gpui-essentials' components; its viewport on a wgpu device of its own, drawing into a native view GPUI shows (docs/design/gpui-port.md) |
 | `silico-surface` | The viewport's view in GPUI's window (an `NSView` hosting a `CAMetalLayer`, shown by GPUI as a native view and drawn into as a wgpu surface; macOS), an FFI crate |
+| `silico-ui` | What the two apps share while the port runs, neither toolkit's: the theme's values as plain sRGB, the words, and the timeline's steps, the rest of the egui app's shared logic moving in as each pane is ported (docs/design/gpui-port.md, section 5) |
 | `silico-font` | The app's fonts (Inter Medium, JetBrains Mono Regular) with their OFL-1.1 licences, a crate of its own so `deny.toml` admits that licence for it alone |
 | `silico-mcp` | MCP server client, including the perception tools |
 | `silico-cli` | `check`, `fmt`, `show`, `export`, `serve`, CI commands |
@@ -208,7 +209,7 @@ FreeCAD avoids this problem by storing each feature's B-rep in the file and load
 - **Behavior follows SolidWorks:** what a tool does, sketch inference and auto-constraints, selection and pre-selection, dragging, how features react to edits, and rebuild and error feedback.
 - **Visuals and UI follow Fusion 360:** layout (browser tree, timeline bar, toolbar organization), dialogs and in-canvas manipulators, and the overall look.
 
-In the egui app, Rerun's `re_ui` provides the dark styling toolkit (color, type, density) used to build that UI; the GPUI app copies its values (`silico-app-gpui`'s `theme`).
+In the egui app, Rerun's `re_ui` provides the dark styling toolkit (color, type, density) used to build that UI; the values the GPUI app draws with too are in `silico-ui`'s `theme`, which both apps read.
 
 - GPUI, as gpui-essentials pins it (Zed's gpui 0.3.0, from crates.io), with gpui-essentials' components (Trevin, 2026-12-20; docs/design/gpui-port.md). The egui app (egui with `egui_tiles`) ships until the GPUI app reaches parity, then is removed.
 - The viewport draws on a wgpu device of its own, never GPUI's, and draws straight into a view GPUI shows beneath its content (on macOS an `NSView` hosting a `CAMetalLayer`, GPUI's `NativeView`), its input taken through GPUI's events from an element over it, so a lost viewport device leaves the window running, the viewport paces itself, and its wgpu moves apart from GPUI's renderer. Picking reads back on the viewport's device.
@@ -245,7 +246,7 @@ FreeCAD's spreadsheet *capability* (named parameters driving the model) is in st
 
 ## License
 
-AGPL-3.0-or-later ([LICENSE](LICENSE)). Silico's dependencies are LGPL (FreeCAD, OCCT, PlaneGCS, OndselSolver) and MIT/Apache (GPUI, gpui-essentials, egui, wgpu, Rerun crates), all compatible with AGPL-3.0; the fonts in `silico-font` are OFL-1.1, distributed alongside the code under their own license. Code taken from them keeps its own license and notice: PlaneGCS in `third_party/planegcs` (LGPL-2.1-or-later, `LICENSE.FreeCAD`), the fonts' OFL texts, Rerun's MIT notice on the style constants `silico-app`'s and `silico-app-gpui`'s themes take from `re_ui`, and three.js's MIT notice beside the copy the prototype in `docs/design/m5-ui/` vendors. `deny.toml` admits only licenses compatible with Silico's.
+AGPL-3.0-or-later ([LICENSE](LICENSE)). Silico's dependencies are LGPL (FreeCAD, OCCT, PlaneGCS, OndselSolver) and MIT/Apache (GPUI, gpui-essentials, egui, wgpu, Rerun crates), all compatible with AGPL-3.0; the fonts in `silico-font` are OFL-1.1, distributed alongside the code under their own license. Code taken from them keeps its own license and notice: PlaneGCS in `third_party/planegcs` (LGPL-2.1-or-later, `LICENSE.FreeCAD`), the fonts' OFL texts, Rerun's MIT notice on the style constants `silico-app`'s and `silico-ui`'s themes take from `re_ui`, and three.js's MIT notice beside the copy the prototype in `docs/design/m5-ui/` vendors. `deny.toml` admits only licenses compatible with Silico's.
 
 ## Open questions
 

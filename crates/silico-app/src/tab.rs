@@ -1950,7 +1950,7 @@ impl Listed {
         };
         Some(format!(
             "{} {uses} the {noun}{several} you {}: check {them}",
-            crate::words::listed(&names, "and"),
+            silico_ui::words::listed(&names, "and"),
             self.edit.done()
         ))
     }

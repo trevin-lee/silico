@@ -188,11 +188,11 @@ fn run() {
     );
     assert_eq!(read(vcx, &shell, |s, _| s.viewport().fault()), None);
     assert_eq!(selected(vcx, &shell), None);
-    // Drawn in the theme's look: its edges 1.5 points wide, an outline reaching a point out
-    // from one to the selection's 3.5.
+    // Drawn in the prototype's look (viewport.js's `BODY` and `EDGE`): its edges 1.5 points
+    // wide, an outline reaching a point out from one to the selection's 3.5.
     let look = read(vcx, &shell, |s, _| s.viewport().gpu().unwrap().look());
-    assert_eq!(look.body, silico_app_gpui::theme::VIEWPORT_BODY);
-    assert_eq!(look.edge, silico_app_gpui::theme::VIEWPORT_EDGE);
+    assert_eq!(look.body, [0xb9, 0xc0, 0xca]);
+    assert_eq!(look.edge, [0x10, 0x10, 0x10]);
     assert_eq!(look.edge_width, 1.5);
     assert_eq!(look.outline_reach, 1.0);
 
