@@ -1357,18 +1357,18 @@ const INVALID: Freecads = Err(ErrorCode::InvalidResult);
 /// Barrels turned whole from where their seam meets the section, the face y = Y0 or y = 0 of
 /// the box they're cut by, and the volumes FreeCAD 1.1.3's `-1.0` cut, common, and fuse of each
 /// with it have. The two about y = 0 are cut in half, their seams a hair off the face; the last
-/// eight's seams are exactly on a corner. With no fuzzy value FreeCAD's are right, but for the
+/// nine's seams are exactly on a corner. With no fuzzy value FreeCAD's are right, but for the
 /// last's common, 2.3e-5 of it off.
 ///
 /// By hand, about Y0, SPLIT's and ONE's cut and common are 45.6882482 and 31.2143836, THIN's
 /// 0.0550003631 and 0.0321387780, RING's 12.0769994 and 7.6576583, and TORUS's 29.1849968 and
-/// 22.4617448; in half, SPLIT's are 38.4513159 and RING's 9.8673289. So of SPLIT's third and of
-/// all of RING's the cut removes nothing; a cut of THIN's is 4% short, and a common 23%. A fuse
-/// of SPLIT's or RING's is both solids whole, overlapping, or, of the halves, the box alone, as
-/// three of THIN's are; another of THIN's is 0.0034 short. Of UNEVEN_TORUS only the fuse is
-/// off, 3.9e-4 for its corner on the box's face. A miss here towards the value by hand is OCCT
+/// 22.4617448; in half, SPLIT's are 38.4513159 and RING's 9.8673289. So the third row's cut and
+/// each of RING's removes nothing; a cut of THIN's is 4% short, and a common 23%. A fuse of
+/// SPLIT's or RING's is both solids whole, overlapping, or, of the halves, the box alone, as
+/// three of THIN's are; another of THIN's is 0.0034 short. Of UNEVEN_TORUS only the fuses are
+/// off, 3.9e-4 for a corner on the box's face. A miss here towards the value by hand is OCCT
 /// mended, not Silico broken.
-const SEAMS: [(Barrel, f64, f64, [Freecads; 3]); 18] = [
+const SEAMS: [(Barrel, f64, f64, [Freecads; 3]); 19] = [
     (
         SPLIT,
         2.618017445836063,
@@ -1439,6 +1439,16 @@ const SEAMS: [(Barrel, f64, f64, [Freecads; 3]); 18] = [
             Ok(26.714416461657652),
             Ok(20.560672239118922),
             Ok(47317.57203697583),
+        ],
+    ),
+    (
+        UNEVEN_TORUS,
+        3.0162648224217277,
+        Y0,
+        [
+            Ok(26.71441678792772),
+            Ok(20.560672614617545),
+            Ok(47317.57203748626),
         ],
     ),
     (
@@ -1615,14 +1625,18 @@ fn a_barrel_cut_in_half_along_or_across_its_seam_is_cut_as_by_hand() {
         for start in [0.0, PI, FRAC_PI_2] {
             let solid = revolved(&mut k, &regions, Z_AXIS, start, TAU);
             let block = slab_of(&mut k, half, 0.0, half);
-            for (op, want) in [
-                (BooleanOp::Cut, half_volume),
-                (BooleanOp::Common, half_volume),
-                (BooleanOp::Fuse, 4.0 * half * half * half + half_volume),
+            for (op, want, within) in [
+                (BooleanOp::Cut, half_volume, 1e-9),
+                (BooleanOp::Common, half_volume, 1e-9),
+                (
+                    BooleanOp::Fuse,
+                    4.0 * half * half * half + half_volume,
+                    1e-8,
+                ),
             ] {
                 let result = k.boolean(op, &solid, &block).unwrap().shape;
                 let got = k.summarize(&result).unwrap().volume;
-                if (got - want).abs() > 1e-8 * half_volume {
+                if (got - want).abs() > within * half_volume {
                     misses.push(format!("{barrel:?} from {start}, {op:?}: {got} for {want}"));
                 }
             }
