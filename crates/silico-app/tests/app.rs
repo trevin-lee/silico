@@ -3835,6 +3835,23 @@ fn a_window_hidden_while_a_quit_saves_comes_back_when_its_closed_again_and_asks_
 }
 
 #[test]
+fn a_quit_whose_save_finished_while_the_window_was_hidden_closes_when_its_closed_again() {
+    let f = fixture();
+    let (mut h, path) = f.opened("a.silico", EXAMPLE);
+    pin_renamed(&mut h, "a.silico");
+    let (hold, check) = quit_with_save_all_held(&f, &mut h);
+    step_until(&mut h, "the save sent", |h| h.state().tabs()[0].saves == 1);
+    // Minimized, so no frame is drawn from here; the save let go, and done.
+    hold.release();
+    let _ = check.wait();
+    text_of(&f.sessions, &h);
+    assert_eq!(names_in(&path), ["Block", "PinQ", "Hole"]);
+    let told = hidden_tick(&mut h, false, true);
+    assert!(told.is_empty(), "{told:?}");
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
 fn a_window_closed_with_edits_only_in_a_tab_not_shown_asks_seen_or_hidden() {
     for hidden in [false, true] {
         let f = fixture();
@@ -17930,6 +17947,9 @@ fn the_quit_ends(h: &mut AppHarness, a: &Path, hold: Hold, check: Running<CheckA
     });
     assert!(h.state().tabs().is_empty());
     assert_eq!(names_in(a), ["Block", "PinQ", "Hole"]);
+    // eframe gives the close it was told back as the window's, which nothing refuses.
+    close_window(h);
+    assert!(!window_told(h, ViewportCommand::CancelClose));
     assert_eq!(never_waits::waits(), 0);
 }
 
