@@ -78,9 +78,9 @@ def decks():
     yield "inverted C3D8", turned_inside_out("C3D8")
     yield "inverted C3D4", turned_inside_out("C3D4")
     yield "inverted C3D10", turned_inside_out("C3D10")
-    yield "flat element", swap(cube(), "2, 0.0, 0.0, 10.0", "2, 0.0, 0.0, 0.0")
+    yield "flat element", swap(cube(), "2, 0, 0, 10", "2, 0, 0, 0")
     yield "node not defined", swap(cube(), "*ELEMENT, TYPE=C3D8, ELSET=EALL\n1, ", "*ELEMENT, TYPE=C3D8, ELSET=EALL\n1, 9")
-    yield "node at NaN", swap(cube(), "2, 0.0, 0.0, 10.0", "2, 0.0, 0.0, NaN")
+    yield "node at NaN", swap(cube(), "2, 0, 0, 10", "2, 0, 0, NaN")
     # Its material.
     yield "section names no material", cube(section=["*SOLID SECTION, ELSET=EALL, MATERIAL=OTHER"])
     yield "no section", cube(section=[])
