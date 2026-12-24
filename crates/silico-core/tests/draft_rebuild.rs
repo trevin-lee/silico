@@ -25,6 +25,7 @@ use silico_protocol::{DraftStatus, FaceOrientation, Failure, ImageFault, Refusal
 use super::drafts::{BOTTOM, TOP, block, draft, plane, side, sides};
 use super::fake_named::{engine, published};
 use super::fake_rebuild::built;
+use super::outcomes::failed;
 use super::pattern_docs::{checked, map, names, with};
 
 fn id(text: &str) -> FeatureId {
@@ -93,14 +94,6 @@ fn numbers(names: &[&str]) -> Vec<u32> {
         .iter()
         .map(|name| face_number(&model, "p0000001", name))
         .collect()
-}
-
-/// A feature's failure.
-fn failed(model: &Model, feature: &str) -> silico_core::Error {
-    match model.outcome(&id(feature)) {
-        Some(FeatureOutcome::Failed(error)) => error.clone(),
-        other => panic!("{feature}: {other:?}"),
-    }
 }
 
 /// A kernel refusal, the face described for it (its number and description) if any, and

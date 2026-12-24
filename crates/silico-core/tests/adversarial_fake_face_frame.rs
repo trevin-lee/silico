@@ -213,10 +213,12 @@ fn a_tilted_circles_box_is_the_box_of_a_tilted_circle() {
         let ke = dot(k, e);
         [0, 1, 2].map(|i| e[i] * c + kxe[i] * s + k[i] * ke * (1.0 - c))
     };
+    // Each axis made a unit, as the core makes a frame's.
+    let unit = |v: [f64; 3]| v.map(|x| x / libm::sqrt(dot(v, v)));
     let frame = FaceFrame {
         origin: [0.0; 3],
-        x: column([1.0, 0.0, 0.0]),
-        y: column([0.0, 1.0, 0.0]),
+        x: unit(column([1.0, 0.0, 0.0])),
+        y: unit(column([0.0, 1.0, 0.0])),
     };
     let normal = column([0.0, 0.0, 1.0]);
     assert_eq!(frame.check(), Ok(()));

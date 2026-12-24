@@ -14,8 +14,9 @@
 //! first sketch that waits), and its *Where the face is looked for* (only solids built from
 //! one of the name's makers can hold it, wait for it, or block it).
 
-use super::commands::engine;
-use super::model::WAIT;
+use super::fake_rebuild::engine;
+use super::model::{WAIT, published};
+use super::plane_docs::{cube, sketch_on, strs};
 use super::sweeps::{box_at, checked, checked_document, document, id, one_side, pad, rectangle};
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,31 +42,9 @@ fn face(name: &str, x: &str, reversed: bool) -> String {
     )
 }
 
-/// A 4 × 2 rectangle from (1, 1) on the face plane `plane` (its text), sketch `id`.
-fn on_face(id: &str, plane: &str) -> String {
-    rectangle(id, "xy", [1.0, 1.0], 4.0, 2.0)
-        .replace(r#""plane": "xy""#, &format!(r#""plane": {plane}"#))
-}
-
-fn cube() -> String {
-    box_at("b0000001", [0.0, 0.0, 0.0], 10.0, 10.0, 10.0)
-}
-
-fn publish(engine: &Recompute<FakeKernel>, document: Checked) -> Arc<Model> {
-    match engine.start(document).wait_timeout(WAIT) {
-        Ok(Ok(RunOutcome::Published(model))) => model,
-        Ok(other) => panic!("not published: {other:?}"),
-        Err(_) => panic!("the rebuild didn't finish in {WAIT:?}"),
-    }
-}
-
-fn strs(features: &[String]) -> Vec<&str> {
-    features.iter().map(String::as_str).collect()
-}
-
 /// The DOCUMENT of face_sketch.rs with its face plane's text `plane`.
 fn with_plane(plane: &str) -> String {
-    document(&[&cube(), &on_face("s0000001", plane)])
+    document(&[&cube(), &sketch_on("s0000001", plane)])
 }
 
 // ---- the reader and writer ----
@@ -236,7 +215,7 @@ fn a_face_named_of_an_earlier_sketch_is_refused_by_the_gate_naming_what_to_name_
     let features = [
         rectangle("s0000001", "xy", [0.0, 0.0], 4.0, 2.0),
         pad("p0000001", None, "s0000001", &one_side("3")),
-        on_face("s0000002", &face("s0000001.sketch.Face1", "+x", false)),
+        sketch_on("s0000002", &face("s0000001.sketch.Face1", "+x", false)),
     ];
     let invalid = checked(&strs(&features)).unwrap_err();
     assert_eq!(invalid.errors().len(), 1, "{:?}", invalid.errors());
@@ -270,7 +249,7 @@ fn a_face_of_a_suppressed_feature_named_through_a_fuse_is_refused_by_the_gate() 
         &cube(),
         &flagged,
         fuse,
-        &on_face("s0000001", &face("b0000002.box.Face6", "+x", false)),
+        &sketch_on("s0000001", &face("b0000002.box.Face6", "+x", false)),
     ])
     .unwrap_err();
     let e = invalid
@@ -293,7 +272,7 @@ fn chain(n: usize) -> Vec<String> {
         } else {
             format!("p{:07}.pad.Face(G s{:07}.sketch.Face1)", k - 1, k - 1)
         };
-        features.push(on_face(&format!("s{k:07}"), &face(&name, "+x", false)));
+        features.push(sketch_on(&format!("s{k:07}"), &face(&name, "+x", false)));
         let base = if k == 1 {
             "b0000001".to_owned()
         } else {
@@ -367,7 +346,7 @@ fn four_hundred_sketches_on_one_boxs_faces_resolve_in_one_round() {
     let mut features = vec![cube()];
     for k in 1..=400 {
         let face_number = (k % 6) + 1;
-        features.push(on_face(
+        features.push(sketch_on(
             &format!("s{k:07}"),
             &face(&format!("b0000001.box.Face{face_number}"), "+x", false),
         ));
@@ -401,11 +380,11 @@ fn a_new_body_padded_from_a_sketch_on_the_box_neither_holds_nor_blocks_a_later_s
     // round and is blocked in the second.
     let features = [
         cube(),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &face("b0000001.box.Face6", "+x", false)),
         pad("p0000001", None, "s0000001", &one_side("3")),
-        on_face("s0000002", &face("b0000001.box.Face7", "+x", false)),
+        sketch_on("s0000002", &face("b0000001.box.Face7", "+x", false)),
     ];
-    let model = publish(&engine(), checked_document(&strs(&features)));
+    let model = published(&engine(), checked_document(&strs(&features)));
     assert_eq!(
         model.outcome(&id("p0000001")),
         Some(&FeatureOutcome::Blocked { on: id("s0000001") })
@@ -427,10 +406,10 @@ fn a_sketch_on_a_face_of_a_box_consumed_by_a_fillet_before_it_is_looked_for_in_t
     let features = [
         cube(),
         fillet.to_owned(),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &face("b0000001.box.Face6", "+x", false)),
         pad("p0000001", Some("f0000001"), "s0000001", &one_side("1")),
     ];
-    let model = publish(&engine(), checked_document(&strs(&features)));
+    let model = published(&engine(), checked_document(&strs(&features)));
     let outcome = model.outcome(&id("s0000001"));
     let Some(FeatureOutcome::Broken { errors, .. }) = outcome else {
         panic!("{outcome:?}");
@@ -458,9 +437,9 @@ fn a_sketch_on_a_fuses_tool_face_is_looked_for_in_the_fuse() {
         cube(),
         box_at("b0000002", [20.0, 0.0, 0.0], 1.0, 1.0, 1.0),
         fuse.to_owned(),
-        on_face("s0000001", &face("b0000002.box.Face6", "+x", false)),
+        sketch_on("s0000001", &face("b0000002.box.Face6", "+x", false)),
     ];
-    let model = publish(&engine(), checked_document(&strs(&features)));
+    let model = published(&engine(), checked_document(&strs(&features)));
     let Some(FeatureOutcome::Broken { errors, .. }) = model.outcome(&id("s0000001")) else {
         panic!("{:?}", model.outcome(&id("s0000001")));
     };
@@ -494,9 +473,9 @@ fn a_chain_rebuilt_on_two_engines_and_twice_on_one_gives_the_same_outcomes() {
             .collect::<Vec<_>>()
     };
     let one = engine();
-    let first = outcomes(&publish(&one, checked_document(&strs(&features))));
-    let warm = outcomes(&publish(&one, checked_document(&strs(&features))));
-    let other = outcomes(&publish(&engine(), checked_document(&strs(&features))));
+    let first = outcomes(&published(&one, checked_document(&strs(&features))));
+    let warm = outcomes(&published(&one, checked_document(&strs(&features))));
+    let other = outcomes(&published(&engine(), checked_document(&strs(&features))));
     assert_eq!(first, warm);
     assert_eq!(first, other);
 }
@@ -525,7 +504,7 @@ fn a_rebuild_superseded_in_its_rounds_gives_way_and_the_next_publishes_whole() {
         );
     }
     // And the engine still rebuilds the long one whole.
-    let model = publish(&engine, checked_document(&strs(&chain(80))));
+    let model = published(&engine, checked_document(&strs(&chain(80))));
     assert_eq!(
         model.outcome(&id("p0000080")),
         Some(&FeatureOutcome::Blocked { on: id("s0000001") })
@@ -537,7 +516,7 @@ fn a_rebuild_superseded_in_its_rounds_gives_way_and_the_next_publishes_whole() {
 fn two_rounds() -> Vec<String> {
     vec![
         cube(),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &face("b0000001.box.Face6", "+x", false)),
         pad("p0000001", Some("b0000001"), "s0000001", &one_side("3")),
     ]
 }
@@ -572,7 +551,7 @@ fn a_fillets_broken_references_are_all_said_after_the_rounds() {
     let features = [
         cube(),
         fillet.to_owned(),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &face("b0000001.box.Face6", "+x", false)),
     ];
     let engine = engine();
     let run = engine.start(checked_document(&strs(&features)));
@@ -618,7 +597,7 @@ fn a_summary_that_failed_once_in_the_first_round_is_asked_no_more_that_rebuild()
         (matches!(op, Op::Summarize { .. }) && first.swap(false, Ordering::SeqCst))
             .then(|| Error::new(ErrorCode::WorkerCrashed, "the kernel worker crashed"))
     });
-    let model = publish(&engine, checked_document(&strs(&two_rounds())));
+    let model = published(&engine, checked_document(&strs(&two_rounds())));
     assert_eq!(
         started(engine.kernel(), |op| matches!(op, Op::Summarize { .. })),
         1
@@ -630,7 +609,7 @@ fn a_summary_that_failed_once_in_the_first_round_is_asked_no_more_that_rebuild()
     let unmeasured = model.unmeasured(&id("b0000001")).map(Error::code);
     assert_eq!(unmeasured, Some(ErrorCode::WorkerCrashed));
     // The next rebuild asks again, and measures it: measured, and no longer unmeasured.
-    let model = publish(&engine, checked_document(&strs(&two_rounds())));
+    let model = published(&engine, checked_document(&strs(&two_rounds())));
     assert_eq!(
         started(engine.kernel(), |op| matches!(op, Op::Summarize { .. })),
         2
@@ -649,7 +628,7 @@ fn a_describe_that_crashes_its_worker_is_asked_once_a_rebuild_not_once_a_round()
         matches!(op, Op::DescribeAll { .. })
             .then(|| Error::new(ErrorCode::WorkerCrashed, "the kernel worker crashed"))
     });
-    let model = publish(&engine, checked_document(&strs(&two_rounds())));
+    let model = published(&engine, checked_document(&strs(&two_rounds())));
     assert_eq!(
         started(engine.kernel(), |op| matches!(op, Op::DescribeAll { .. })),
         1
@@ -660,7 +639,7 @@ fn a_describe_that_crashes_its_worker_is_asked_once_a_rebuild_not_once_a_round()
     };
     assert_eq!(e.code(), ErrorCode::WorkerCrashed, "{e:?}");
     // A rebuild asks it again (a crash may not be the solid's), once.
-    publish(&engine, checked_document(&strs(&two_rounds())));
+    published(&engine, checked_document(&strs(&two_rounds())));
     assert_eq!(
         started(engine.kernel(), |op| matches!(op, Op::DescribeAll { .. })),
         2
@@ -864,7 +843,7 @@ fn a_face_sketch_blocked_by_the_documents_failure_up_its_chain_is_an_error_in_th
     // error with no problem of its own; the timeline marked s2 and s3 unknown, the faces'
     // features not among what they use.
     let features = chain(3);
-    let model = publish(&engine(), checked_document(&strs(&features)));
+    let model = published(&engine(), checked_document(&strs(&features)));
     assert!(matches!(
         model.outcome(&id("s0000001")),
         Some(FeatureOutcome::Broken { total: 1, .. })
@@ -889,15 +868,15 @@ fn a_new_body_padded_from_a_face_sketch_blocked_by_the_documents_failure_is_an_e
     // (its face refused). s2 and p2 are both blocked by the document's failure: errors.
     let features = [
         cube(),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &face("b0000001.box.Face6", "+x", false)),
         pad("p0000001", Some("b0000001"), "s0000001", &one_side("1")),
-        on_face(
+        sketch_on(
             "s0000002",
             &face("p0000001.pad.Face(G s0000001.sketch.Face1)", "+x", false),
         ),
         pad("p0000002", None, "s0000002", &one_side("1")),
     ];
-    let model = publish(&engine(), checked_document(&strs(&features)));
+    let model = published(&engine(), checked_document(&strs(&features)));
     for blocked in ["s0000002", "p0000002"] {
         assert_eq!(
             model.outcome(&id(blocked)),
@@ -920,7 +899,7 @@ fn after_a_fillet() -> Vec<String> {
     vec![
         cube(),
         fillet.to_owned(),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &face("b0000001.box.Face6", "+x", false)),
         pad("p0000001", None, "s0000001", &one_side("1")),
     ]
 }
@@ -931,7 +910,7 @@ fn a_face_sketch_blocked_by_what_consumes_its_faces_feature_failing_is_an_error(
     // edge isn't the box's), so the sketch, looked for only in the fillet, is blocked on the
     // fillet: by the document's failure, an error, though no feature it names failed. So is
     // the pad from it.
-    let model = publish(&engine(), checked_document(&strs(&after_a_fillet())));
+    let model = published(&engine(), checked_document(&strs(&after_a_fillet())));
     assert!(matches!(
         model.outcome(&id("b0000001")),
         Some(FeatureOutcome::Built { .. })
@@ -965,7 +944,7 @@ fn a_face_sketch_blocked_only_by_a_kernel_fault_stays_unknown() {
         .into_iter()
         .map(|f| f.replace("Edge40", "Edge1"))
         .collect::<Vec<_>>();
-    let model = publish(&engine, checked_document(&strs(&features)));
+    let model = published(&engine, checked_document(&strs(&features)));
     assert!(matches!(
         model.outcome(&id("f0000001")),
         Some(FeatureOutcome::Failed(e)) if e.code() == ErrorCode::WorkerCrashed
@@ -1004,10 +983,10 @@ fn a_face_sketch_blocked_through_a_fuse_whose_tool_failed_for_the_document_is_an
         box_at("b0000002", [20.0, 0.0, 0.0], 5.0, 5.0, 5.0),
         fillet.to_owned(),
         fuse.to_owned(),
-        on_face("s0000001", &face("b0000002.box.Face6", "+x", false)),
+        sketch_on("s0000001", &face("b0000002.box.Face6", "+x", false)),
         pad("p0000001", None, "s0000001", &one_side("1")),
     ];
-    let model = publish(&engine, checked_document(&strs(&features)));
+    let model = published(&engine, checked_document(&strs(&features)));
     for blocked in ["j0000001", "s0000001", "p0000001"] {
         assert_eq!(
             model.outcome(&id(blocked)),
@@ -1042,13 +1021,13 @@ fn a_face_sketch_blocked_through_two_solids_the_second_the_documents_is_an_error
         f1.to_owned(),
         box_at("b0000002", [20.0, 0.0, 0.0], 5.0, 5.0, 5.0),
         f2.to_owned(),
-        on_face(
+        sketch_on(
             "s0000001",
             &face("f0000001.fillet.Face(G b0000002.box.Edge1)", "+x", false),
         ),
         pad("p0000001", None, "s0000001", &one_side("1")),
     ];
-    let model = publish(&engine, checked_document(&strs(&features)));
+    let model = published(&engine, checked_document(&strs(&features)));
     assert!(matches!(
         model.outcome(&id("f0000001")),
         Some(FeatureOutcome::Failed(e)) if e.code() == ErrorCode::WorkerCrashed
@@ -1115,9 +1094,9 @@ fn a_broken_faces_candidates_are_the_same_bytes_however_long_another_branch_is_h
     let features = vec![
         cube(),
         box_at("b0000002", [20.0, 0.0, 0.0], 1.0, 1.0, 1.0),
-        on_face("s0000002", &face("b0000002.box.Face6", "+x", false)),
+        sketch_on("s0000002", &face("b0000002.box.Face6", "+x", false)),
         pad("p0000002", Some("b0000002"), "s0000002", &one_side("1")),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &face("b0000001.box.Face6", "+x", false)),
     ];
     let mut envelopes = Vec::new();
     for held in [0u64, 5, 40, 150] {
@@ -1221,9 +1200,9 @@ fn a_face_is_looked_for_past_a_suppressed_consumer_in_what_consumes_its_box_next
         cube(),
         suppressed.to_owned(),
         after.to_owned(),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &face("b0000001.box.Face6", "+x", false)),
     ];
-    let model = publish(
+    let model = published(
         &engine_with_a_planar_box(),
         checked_document(&strs(&features)),
     );
@@ -1242,10 +1221,10 @@ fn a_face_is_looked_for_in_its_box_when_what_consumes_the_box_comes_after_the_sk
     let fillet = r#"{"id": "f0000001", "type": "fillet", "v": 1, "name": "F", "base": "b0000001", "edges": ["b0000001.box.Edge1"], "radius": 1}"#;
     let features = [
         cube(),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &face("b0000001.box.Face6", "+x", false)),
         fillet.to_owned(),
     ];
-    let model = publish(
+    let model = published(
         &engine_with_a_planar_box(),
         checked_document(&strs(&features)),
     );
@@ -1286,7 +1265,7 @@ fn a_step_never_run_is_counted_once_so_done_stays_under_steps_while_a_pad_placed
         rectangle("s0000009", "xy", [0.0, 0.0], 4.0, 2.0),
         super::sweeps::pocket("q0000001", "b0000002", "s0000009", super::sweeps::TEN),
     ];
-    let first = publish(&engine, checked_document(&strs(&refused_pocket)));
+    let first = published(&engine, checked_document(&strs(&refused_pocket)));
     assert!(
         matches!(
             first.outcome(&id("q0000001")),
@@ -1300,7 +1279,7 @@ fn a_step_never_run_is_counted_once_so_done_stays_under_steps_while_a_pad_placed
         box_at("b0000003", [30.0, 0.0, 0.0], 1.0, 1.0, 1.0),
         r#"{"id": "c0000001", "type": "cut", "v": 1, "name": "Cut", "base": "q0000001", "tool": "b0000003"}"#
             .to_owned(),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &face("b0000001.box.Face6", "+x", false)),
         pad("p0000001", Some("b0000001"), "s0000001", &one_side("3")),
     ]);
     let fuse = |op: &Op| {
@@ -1457,7 +1436,7 @@ proptest! {
             &cube(),
             &rectangle("s0000009", "xy", [0.0, 0.0], 2.0, 2.0),
             &pad("p0000001", Some("b0000001"), "s0000009", &one_side("1")),
-            &on_face("s0000001", &face(&name, x, reversed)),
+            &sketch_on("s0000001", &face(&name, x, reversed)),
             &pad("p0000002", Some("p0000001"), "s0000001", &one_side("1")),
         ]);
         let document = read(text.as_bytes()).unwrap();
@@ -1476,7 +1455,7 @@ proptest! {
             }
             Ok(()) => {
                 let checked = Checked::new(document).unwrap();
-                let model = publish(&engine(), checked.clone());
+                let model = published(&engine(), checked.clone());
                 let outcome = model.outcome(&id("s0000001"));
                 match outcome {
                     Some(FeatureOutcome::Broken { errors, .. }) => {
@@ -1486,7 +1465,7 @@ proptest! {
                     other => prop_assert!(false, "{name:?}: {other:?}"),
                 }
                 prop_assert!(model.fault().is_none(), "{:?}", model.fault());
-                let other = publish(&engine(), checked);
+                let other = published(&engine(), checked);
                 prop_assert_eq!(
                     format!("{:?}", other.outcome(&id("s0000001"))),
                     format!("{:?}", model.outcome(&id("s0000001")))

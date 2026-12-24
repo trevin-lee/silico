@@ -9,13 +9,14 @@
 
 use gpui::{
     AnyElement, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px, rgb,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use silico_core::command::{Running, TimelineAnswer};
 use silico_core::document::FeatureId;
 use silico_core::timeline::{Entry, Health};
+use silico_ui::words::{health_words, kind_words};
 
-use crate::theme;
+use crate::theme::{self, rgba};
 
 /// What the pane holds: the newest listing, and a read running.
 #[derive(Default)]
@@ -96,13 +97,13 @@ impl Timeline {
             .px(px(8.0))
             .h(px(36.0))
             .w_full()
-            .bg(rgb(theme::BOTTOM_BAR_BG))
+            .bg(rgba(theme::BOTTOM_BAR_BG))
             .border_t_1()
-            .border_color(rgb(theme::PANEL_BORDER));
+            .border_color(rgba(theme::PANEL_BORDER));
         if let Some(problem) = &self.problem {
             list = list.child(
                 div()
-                    .text_color(rgb(theme::ERROR_TEXT))
+                    .text_color(rgba(theme::ERROR_TEXT))
                     .child(SharedString::from(problem.clone())),
             );
         }
@@ -132,12 +133,12 @@ fn item(k: usize, entry: &Entry) -> impl IntoElement {
         .py(px(2.0))
         .rounded(px(4.0))
         .border_1()
-        .border_color(rgb(theme::PANEL_BORDER))
+        .border_color(rgba(theme::PANEL_BORDER))
         .text_size(px(12.0))
-        .text_color(rgb(colour))
+        .text_color(rgba(colour))
         .child(SharedString::from(entry.name.clone()));
     if matches!(entry.health, Health::Error | Health::Warning) {
-        chip = chip.border_b_2().border_color(rgb(colour));
+        chip = chip.border_b_2().border_color(rgba(colour));
     }
     if entry.suppressed {
         chip = chip.line_through();
@@ -154,39 +155,6 @@ pub fn label(entry: &Entry) -> String {
         kind_words(entry.kind),
         health_words(entry.health)
     )
-}
-
-/// A feature's type in words: the egui app's `timeline::kind_words`.
-pub fn kind_words(kind: &str) -> &str {
-    match kind {
-        "sketch" => "Sketch",
-        "pad" => "Pad",
-        "pocket" => "Pocket",
-        "fillet" => "Fillet",
-        "chamfer" => "Chamfer",
-        "revolve" => "Revolve",
-        "groove" => "Groove",
-        "box" => "Box",
-        "cylinder" => "Cylinder",
-        "sphere" => "Sphere",
-        "cone" => "Cone",
-        "torus" => "Torus",
-        "fuse" => "Union",
-        "cut" => "Subtract",
-        "common" => "Intersect",
-        other => other,
-    }
-}
-
-/// A health in words: the egui app's `Step::words` for a settled feature.
-pub fn health_words(health: Health) -> &'static str {
-    match health {
-        Health::Healthy => "Healthy",
-        Health::Warning => "Warning",
-        Health::Error => "Error",
-        Health::Suppressed => "Suppressed",
-        Health::Unknown => "Not built",
-    }
 }
 
 #[cfg(test)]

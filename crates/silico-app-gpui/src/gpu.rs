@@ -53,10 +53,7 @@ impl std::fmt::Display for Fault {
 
 /// The colour the viewport's frame is cleared to under the bodies ([`theme::VIEWPORT_BG`]),
 /// as bytes.
-pub const BACKGROUND: [u8; 3] = {
-    let [_, r, g, b] = theme::VIEWPORT_BG.to_be_bytes();
-    [r, g, b]
-};
+pub const BACKGROUND: [u8; 3] = theme::rgb_of(theme::VIEWPORT_BG);
 
 /// What became of a frame [`Gpu::draw`] was given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
