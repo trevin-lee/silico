@@ -17,6 +17,7 @@ use silico_core::recompute::{FeatureOutcome, Model, RunOutcome};
 use silico_protocol::{FaceOffset, Failure, OffsetStatus, Refusal};
 
 use super::fake_named::{engine, published};
+use super::outcomes::failed;
 use super::pattern_docs::{checked, map, names, with};
 use super::shells::{TOP, block, shell, side};
 
@@ -61,14 +62,6 @@ fn face_number(model: &Model, feature: &str, name: &str) -> u32 {
         })
         .map(|(element, _)| element.index)
         .unwrap_or_else(|| panic!("no {name} in {feature}"))
-}
-
-/// A feature's failure.
-fn failed(model: &Model, feature: &str) -> silico_core::Error {
-    match model.outcome(&id(feature)) {
-        Some(FeatureOutcome::Failed(error)) => error.clone(),
-        other => panic!("{feature}: {other:?}"),
-    }
 }
 
 #[test]

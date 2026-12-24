@@ -5,16 +5,8 @@
 use silico_core::Error;
 use silico_core::command::{self, Formatted, Problems};
 use silico_core::document::Checked;
-use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::kernel::Kernel;
 use silico_core::recompute::{Model, Recompute};
-
-/// On the fake kernel, and the fake sketch solver: a core test never needs the sketch
-/// worker's binary (found by the council: two tests ran whatever build of it `target/` held,
-/// or failed without one).
-pub fn engine() -> Recompute<FakeKernel> {
-    Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
-}
 
 fn rebuilt<K: Kernel + 'static>(
     engine: &Recompute<K>,

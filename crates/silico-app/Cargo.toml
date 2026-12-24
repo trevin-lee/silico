@@ -42,6 +42,9 @@ sha2.workspace = true
 png.workspace = true
 tracing.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+muda.workspace = true
+
 [dev-dependencies]
 # Its wgpu renderer: a test draws the viewport through silico-render on lavapipe.
 egui_kittest = { workspace = true, features = ["wgpu"] }

@@ -3684,6 +3684,73 @@ fn quitting_with_two_changed_documents_and_save_all_saves_both_then_closes_the_w
     assert_eq!(never_waits::waits(), 0);
 }
 
+/// A tick of eframe's for a window that can't be seen, minimized or `covered` whole: the app's
+/// logic run alone, with no frame drawn, as eframe 0.36.2 runs it (`update_logic_only`), the
+/// window asked to close if `close`. What the app tells the window; eframe closes it unless
+/// that holds `CancelClose`.
+fn hidden_tick(h: &mut AppHarness, covered: bool, close: bool) -> Vec<ViewportCommand> {
+    use eframe::egui::{RawInput, ViewportEvent, ViewportId, ViewportInfo};
+    let window = ViewportInfo {
+        minimized: Some(!covered),
+        occluded: Some(covered),
+        events: Vec::from_iter(close.then_some(ViewportEvent::Close)),
+        ..Default::default()
+    };
+    let input = RawInput {
+        viewports: [(ViewportId::ROOT, window)].into_iter().collect(),
+        ..Default::default()
+    };
+    let ctx = h.ctx.clone();
+    let mut frame = eframe::Frame::_new_kittest();
+    let _marked = never_waits::marked();
+    let mut told = ctx.run_logic(&input, |ctx| {
+        eframe::App::logic(h.state_mut(), ctx, &mut frame);
+    });
+    told.viewport_commands
+        .remove(&ViewportId::ROOT)
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_hidden_window_told_to_close_with_an_edit_unsaved_comes_back_and_asks() {
+    for covered in [false, true] {
+        let f = fixture();
+        let (mut h, path) = f.opened("example.silico", EXAMPLE);
+        // Nothing unsaved: it closes, asking nothing.
+        assert!(hidden_tick(&mut h, covered, true).is_empty());
+        step_until(&mut h, "its features", |h| shows(h, "Timeline", "Pin"));
+        select(&mut h, "Pin");
+        type_name(&mut h, "Q");
+        step_until(&mut h, "unsaved", |h| anywhere(h, "example.silico *"));
+        // Hidden, not closed: left hidden, and nothing asked.
+        assert!(hidden_tick(&mut h, covered, false).is_empty());
+        step(&mut h);
+        let asked = "Save changes before quitting?";
+        assert!(!anywhere(&h, asked));
+        // Closed: refused, and the window brought back, which asks in its next frame.
+        let back = [
+            ViewportCommand::CancelClose,
+            ViewportCommand::Minimized(false),
+            ViewportCommand::Focus,
+        ];
+        assert_eq!(hidden_tick(&mut h, covered, true), back);
+        step(&mut h);
+        assert!(anywhere(&h, asked), "covered: {covered}");
+        // Hidden and closed again, still unanswered: refused as before, and one question.
+        assert_eq!(hidden_tick(&mut h, covered, true), back);
+        step(&mut h);
+        assert!(anywhere(&h, asked));
+        // Agreed to, the edit is saved, and the window closes.
+        h.get_by_role_and_label(Role::Button, "Save all")
+            .click_accesskit();
+        step_until(&mut h, "the window closing", |h| {
+            window_told(h, ViewportCommand::Close)
+        });
+        assert_eq!(names_in(&path), ["Block", "PinQ", "Hole"]);
+        assert_eq!(never_waits::waits(), 0);
+    }
+}
+
 #[test]
 fn a_quit_whose_save_is_a_conflict_keeps_that_document_and_the_window_open() {
     let f = fixture();
