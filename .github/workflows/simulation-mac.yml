@@ -1,0 +1,64 @@
+# Temporary: all docs/study/simulation-solver.md still wants from macOS, in one job, since a
+# runner is hard to come by. Deleted before its PR is ready.
+name: simulation macOS
+on:
+  push:
+    branches: [docs/simulation-solver]
+    paths: [.github/workflows/simulation-mac.yml]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 330
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.81.0
+          run-install: false
+      - name: CalculiX from conda-forge
+        run: |
+          mkdir "$RUNNER_TEMP/ccx" && cd "$RUNNER_TEMP/ccx"
+          pixi init . && pixi add calculix==2.24
+          echo "CCX=$PWD/.pixi/envs/default/bin/ccx" >>"$GITHUB_ENV"
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; df -h /
+      - name: Answers by hand
+        run: cd tests/simulation && python3 check.py "$CCX" 1
+        continue-on-error: true
+      - name: The recipe's toolchain, and its build
+        run: |
+          set -euxo pipefail
+          mkdir "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
+          pixi init . && pixi add 'clangxx==21.1.8' 'gfortran==15.3.0'
+          du -sh .pixi/envs/default
+          bash "$GITHUB_WORKSPACE/tests/simulation/spike-build.sh" "$PWD/.pixi/envs/default" "$RUNNER_TEMP/src"
+      - name: Its answers, and its repeatability
+        run: |
+          cd tests/simulation
+          python3 check.py "$RUNNER_TEMP/src/ccx-recipe" 1 || true
+          python3 measure.py repeat "$RUNNER_TEMP/src/ccx-recipe" "$(getconf _NPROCESSORS_ONLN)" "$RUNNER_TEMP/kept"
+        continue-on-error: true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: source-macos-15
+          path: ${{ runner.temp }}/kept
+      - name: Failures
+        run: |
+          hdiutil create -size 16m -fs HFS+ -volname small "$RUNNER_TEMP/small.dmg"
+          hdiutil attach "$RUNNER_TEMP/small.dmg" -mountpoint "$RUNNER_TEMP/small"
+          cd tests/simulation && SMALL_DISK="$RUNNER_TEMP/small" python3 edges.py "$CCX" 1
+        continue-on-error: true
+      - name: Speed
+        run: |
+          cd tests/simulation
+          all=$(getconf _NPROCESSORS_ONLN)
+          for of in "wall 22" "block 10" "wall 70" "block 23"; do
+            python3 measure.py speed "$CCX" $of SPOOLES 1 1500 || true
+            python3 measure.py speed "$CCX" $of SPOOLES "$all" 1500 || true
+            python3 measure.py speed "$CCX" $of "ITERATIVE CHOLESKY" 1 1500 || true
+          done
+        continue-on-error: true

@@ -120,7 +120,7 @@ def in_full():
     """A cantilever's results as `*NODE OUTPUT, DOUBLE` writes them: the same bits as the
     restart file's, and in better balance than six digits can show."""
     deck, _ = cantilever((20, 2, 2), 0.3)
-    deck = deck.replace("*STATIC", "*RESTART, WRITE\n*STATIC").replace("*NODE FILE", "*NODE OUTPUT, DOUBLE").replace("*EL FILE", "*EL OUTPUT, DOUBLE")
+    deck = deck.replace("*STATIC", "*RESTART, WRITE\n*STATIC").replace("*NODE FILE", "*NODE OUTPUT, DOUBLE").replace("*EL FILE", "*ELEMENT OUTPUT, DOUBLE")
 
     def read(run):
         found, ended = read_frd_doubles(run.path(".frd"))
@@ -128,7 +128,7 @@ def in_full():
         same = sum(held[4 * (n - 1) + 1 : 4 * n] == tuple(u) for n, u in found["DISP"].items())
         return [
             ("nodes whose displacement is the restart's", same, len(held) / 4, 0),
-            ("results, and an end", len(found) + ended, 5, 0),
+            ("results, and an end", len(found) + ended, 4, 0),
             *((f"loads held, and {what}", by, 0, 1e-9) for what, by in balance(deck, found).items()),
         ]
 

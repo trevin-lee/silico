@@ -22,19 +22,4 @@ jobs:
           mkdir "$RUNNER_TEMP/ccx" && cd "$RUNNER_TEMP/ccx"
           pixi init . && pixi add calculix==2.24
           echo "CCX=$PWD/.pixi/envs/default/bin/ccx" >>"$GITHUB_ENV"
-      - name: The doubles file itself
-        run: |
-          mkdir "$RUNNER_TEMP/raw" && cd tests/simulation
-          python3 - "$RUNNER_TEMP/raw" <<'P'
-          import sys
-          import cases
-          open(sys.argv[1] + "/job.inp", "w").write(cases.in_full()[0])
-          P
-          cd "$RUNNER_TEMP/raw" && OMP_NUM_THREADS=1 "$CCX" job | tail -5
-          ls -l && tail -c 200 job.frd | xxd && grep -a -n "^ -4\|100C\| 9999" job.frd | cut -c1-90
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: ${{ !cancelled() }}
-        with:
-          name: doubles
-          path: ${{ runner.temp }}/raw/job.frd
       - run: cd tests/simulation && python3 check.py "$CCX" 1

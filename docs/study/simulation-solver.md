@@ -40,7 +40,18 @@ The recipe (ARCHITECTURE.md, Determinism) is a pinned clang, `-O2 -ffp-contract=
 - **The build** needs no configure step: SPOOLES (317 files), the reference BLAS and LAPACK in place of OpenBLAS (685), ARPACK (32), and CalculiX (1,174), compiled side by side and linked with the recipe's `libm` shim into one binary. On the 4-CPU runner that was about 80 seconds, against OCCT's three minutes.
 - **What it needed.** SPOOLES's 1999 C has pointer conversions clang 21 refuses unless told not to, and without OpenMP one function ccx's Fortran calls (`omp_get_thread_num`) has to be supplied.
 
-TODO source results
+- **What came out** is one binary of 7.5 MB, which needs the platform's C library and nothing else but gfortran's quad-precision runtime. All 110 of section 3's values are the package's to the last digit printed. It's no slower on one thread: LE10's 54,145 nodes take 40.5 seconds, where the package took 45 on another runner.
+- **The import check finds two calls it doesn't allow,** `cabs` and `csqrt`, which Fortran's complex arithmetic makes. ccx makes them for rotating and cyclic models, not for a static or a plain modal study. The recipe's shim would have to give them.
+
+### PaStiX
+
+ccx can use PaStiX 6 in place of SPOOLES, and it's several times faster (section 5). conda-forge has the library, for Linux alone, and not a ccx built with it. We built one, with GCC (run 51655794070):
+
+- **Only conda-forge's newest build of PaStiX works.** The older ones were built with no way to order a matrix, so ccx linked with them stops with exit 1 at the first solve. Build 9 has Scotch's.
+- **Its answers are right:** all of section 3's static values, to the last digit printed.
+- **Its modal answers were not: every frequency came back as 0,** with exit 0 and "Job finished". ccx's own build file wants 64-bit integers with PaStiX, and conda-forge's ARPACK takes 32-bit ones, which we think is why. A build of ccx has to be checked with every kind of study it will run, not one.
+- **Out of memory is a crash,** a `SIGSEGV` with nothing said (500,000 nodes, a 14 GB limit).
+- **On macOS, and under the recipe, nobody has built it for us:** PaStiX, its sparse-matrix library, Scotch, hwloc, and a real BLAS, all from source.
 
 ### Which licence
 

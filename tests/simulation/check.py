@@ -25,6 +25,10 @@ def main():
             print(f"{name:28} {size:8} {nodes:7} {ran.ended()}: {ran.said.strip().splitlines()[-1:]}")
             wrong += 1
             continue
+        # A card ccx can't read is skipped with a warning and nothing else.
+        for line in sorted({line.strip() for line in ran.said.splitlines() if "*WARNING" in line}):
+            print(f"{name:28} {size:8} {nodes:7} {line}  WRONG", flush=True)
+            wrong += 1
         for what, value, answer, allowed in read(ran):
             # Of an answer of 0, the miss itself.
             error = (value - answer) / abs(answer or 1)
