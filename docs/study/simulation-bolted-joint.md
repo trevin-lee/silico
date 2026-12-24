@@ -58,13 +58,29 @@ Two steel collars as wide as the bolt's head, clamped by it with 20,000 N and pu
 - **It's right to 1%** in every closed joint of tetrahedra or first-order bricks, and exact past parting. The formula is itself a bar's, with nothing for how the load enters the head.
 - **Contact costs 2 to 5 times the tied joint** per step here, and up to 16 times for two plates whose edges can lift (265 s against 16). Every iteration is one linear solve.
 - **Contact's stiffness is a choice with a safe middle.** 50 E is within half a percent of the stiffest; 5 E is a percent soft; 50,000 E costs eight times as much and buys nothing.
-- **Avoid C3D20R in contact.** Its share drifts as the load grows.
+- **Avoid C3D20R in contact.** Its share drifts as the load grows, and tighter convergence doesn't stop it.
 
 **Plates wider than the bolt, loaded at their rims,** the shape of a real joint. The bolt barely feels the load while the plates are shut: a share of 0.003 tied. With contact it's −0.030, −0.010, 0.024 and 0.078 at rising loads, since the plates' edges lift and pry. There is no simple formula to hold that to, and docs/study/bolted-joints.md says why the share isn't one number.
 
 ## 4. An M10 from the joints study
 
-TODO m10
+docs/study/bolted-joints.md's joint B: an M10 through two 12 mm steel plates and two washers, tightened to 33,558 N, meshed whole. Every face can lift and slide, without friction. The bolt is a plain shank of the thread's root, tied to its head and nut. By formula it takes 0.11 to 0.18 of a load that comes in under the head and the nut.
+
+The bolt's share of the load, at 8,000, 16,000, 24,000 and 32,000 N (run 51668243017):
+
+| The load comes in | C3D10, 23,505 nodes | C3D8I, 6,211 nodes | C3D8I, 23,991 | C3D10, all tied |
+|---|---|---|---|---|
+| Under the head and nut | TODO under | | | |
+| On the washers, round the head and nut | 0.078, 0.115, 0.211, 0.405 | 0.087, 0.118, 0.231, 0.405 | 0.084 | 0.078 |
+| On the head's and nut's own outer faces | 0.272, 0.272, 0.272, 0.272 | 0.275, 0.271, 0.270, 0.269 | 0.282 | 0.214 |
+
+- **Where the load comes in decides the share, by more than three times,** though all three places are on or under the same two heads.
+- **docs/study/bolted-joints.md's check on the mesh doesn't hold as written.** It has the load on the washers' faces round the head, and expects 0.11 to 0.18. The first load there gives 0.08 to 0.09. That ring is outside the one the head presses on, so part of the load goes round the bolt through the plates.
+- **On the washers the share isn't a constant.** It grows five times while the plates still press on each other, since they part from the outside in, and a formula with one stiffness for the plates can't have that. On the heads it stays put.
+- **The bolt's force is good to 0.3%, and the share only to 10%.** At the first load every mesh and every contact stiffness puts the bolt at 34,174 to 34,261 N. The share is the last 700 N of that, so it magnifies whatever is left over: 0.077 to 0.088. **A result should be the bolt's force, not its share.**
+- **One of the runs settled a little wrong, we think.** C3D10 at a contact stiffness of 50 E stretched the bolt by 0.13902 mm at preload, less than at 500 E (0.13914), and a softer contact can only stretch it more. Its five faces also disagree on the force by 0.3 N, where the others agree to the last digit, and it needed an extra increment. ccx called it converged, and a test a thousand times tighter gave the same digits. It's 0.2% of the force.
+- **Friction of 0.2 between the plates** takes the share from 0.078 to 0.053: the plates carry more when they can't slide.
+- **Time:** 145 s for the five steps in C3D10 on four threads, 50 s in the coarse bricks, 277 s for two in the fine ones, and 8.5 s for two steps tied.
 
 ## 5. Does it converge, and how does it fail?
 
@@ -72,7 +88,7 @@ TODO m10
 - **A joint with 1 N of preload, then pulled off,** converged too, in 8 iterations.
 - **When it can't converge it stops, says so, and exits 201:** `*ERROR: too many cutbacks` or `*ERROR: increment size smaller than minimum`, and `best solution and residuals are in the frd file`. So the results file then exists, looks complete, and holds a state that isn't in balance. The exit code is what tells.
 - **The dangerous failures exit 0,** and are section 2's: a preload that never reached the bolt, a beam that isn't there, a coupling that doesn't join. All show in the same two checks: the bolt's force from its stress against the force asked for at step 1, and the balance.
-- **ccx's own test for convergence is loose,** 0.5% of the average force and 1% of the movement. TODO tight
+- **ccx's own test for convergence is loose,** 0.5% of the average force and 1% of the movement. It isn't what limits these answers, though: asked for a millionth of both (`*CONTROLS, PARAMETERS=FIELD`), it took the same number of iterations or up to three more, and every share came out the same to five digits, but one that moved by 1% (contact at 500 E). Once every contact point has settled open or shut, the next iteration is a linear solve, and exact.
 
 ## 6. Does it repeat?
 
