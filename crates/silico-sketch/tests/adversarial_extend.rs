@@ -9,7 +9,9 @@ use super::fixture::{arc, circle, document, fields, line, point};
 use std::path::Path;
 
 use silico_core::ErrorCode;
-use silico_core::document::{Document, ElementId, Form, Length, Operation, Sketch, read, validate};
+use silico_core::document::{
+    Coordinate, Document, ElementId, Form, Length, Operation, Sketch, read, validate,
+};
 use silico_core::extend::{By, End, extend, next_crossing};
 use silico_core::sketch::{SketchWorker, Translation};
 
@@ -23,12 +25,22 @@ fn id(text: &str) -> ElementId {
 }
 
 fn doc(points: &[String], lines: &[String], circles: &str, constraints: &str) -> Document {
+    doc_with_arcs(points, lines, circles, "", constraints)
+}
+
+fn doc_with_arcs(
+    points: &[String],
+    lines: &[String],
+    circles: &str,
+    arcs: &str,
+    constraints: &str,
+) -> Document {
     read(
         document(&fields(
             &points.join(", "),
             &lines.join(", "),
             circles,
-            "",
+            arcs,
             constraints,
         ))
         .as_bytes(),
@@ -107,51 +119,30 @@ fn still_works(worker: &mut SketchWorker) {
 
 #[test]
 fn extend_a_line_whose_end_its_constraints_hold_is_refused_and_the_worker_goes_on() {
-    // p1 held at (10, 0) by its x and y from the origin: the drag can't move it. Refused
-    // as the module says, naming `by`, the line and its end; the same worker then extends a
-    // free line to (15, 0).
-    let before = doc(
+    // p1 held at (10, 0) by its x and y from the origin: the drag can't move it, and a solve
+    // from (15, 0) brings it back. Refused as the module says, naming `by`, the line and its
+    // end; the same worker then extends a free line to (15, 0).
+    held(&pinned(), "a0000000", End::End, mm(5.0), "p0000001");
+}
+
+/// The line a0 from (0, 0) to p1, held at (10, 0) by its x and y from the origin.
+fn pinned() -> Document {
+    doc(
         &[point("p0000000", 0.0, 0.0), point("p0000001", 10.0, 0.0)],
         &[line("a0000000", "p0000000", "p0000001")],
         "",
         r#"{"id": "k0000000", "type": "distance_x", "a": "origin", "b": "p0000001", "value": 10, "driving": true}, {"id": "k0000001", "type": "distance_y", "a": "origin", "b": "p0000001", "value": 0, "driving": true}"#,
-    );
-    assert!(gate(&before, sketch_of(&before)).is_empty());
-    let mut worker = worker();
-    let got = extend(
-        sketch_of(&before),
-        &id("a0000000"),
-        End::End,
-        mm(5.0),
-        &mut worker,
-    );
-    // The worker first, so its state is checked whatever the edit said.
-    still_works(&mut worker);
-    // BREAKS: Ok, p1 at (10, 0) where it was, `modified` empty: the drag's frame is a
-    // Success that moved nothing, so the edit says it extended a line it left as it was.
-    // (FreeCAD's extend returns its drag's success here too; the module's notes promise the
-    // refusal.)
-    match got {
-        Ok(edited) => panic!(
-            "Ok: p1 at {:?}, modified {:?}",
-            at(&edited.sketch, "p0000001"),
-            edited.modified
-        ),
-        Err(e) => {
-            assert_eq!(e.code(), ErrorCode::InvalidResult, "{e}");
-            assert_eq!(e.parameter(), Some("by"), "{e}");
-            assert_eq!(e.elements(), ["a0000000", "p0000001"], "{e}");
-        }
-    }
+    )
 }
 
 /// `before`'s line `curve`, its `end` extended by `by`, refused as changing nothing: naming
-/// the line and `moving`, the end its constraints hold.
+/// the line and `moving`, the end that stays where it is.
 #[track_caller]
-fn held(before: &Document, curve: &str, end: End, by: f64, moving: &str) {
+fn held(before: &Document, curve: &str, end: End, by: By, moving: &str) {
     assert!(gate(before, sketch_of(before)).is_empty());
     let mut worker = worker();
-    let got = extend(sketch_of(before), &id(curve), end, mm(by), &mut worker);
+    let got = extend(sketch_of(before), &id(curve), end, by, &mut worker);
+    // The worker first, so its state is checked whatever the edit said.
     still_works(&mut worker);
     match got {
         Ok(edited) => panic!(
@@ -164,16 +155,23 @@ fn held(before: &Document, curve: &str, end: End, by: f64, moving: &str) {
             assert_eq!(e.code(), ErrorCode::InvalidResult, "{e}");
             assert_eq!(e.parameter(), Some("by"), "{e}");
             assert_eq!(e.elements(), [curve, moving], "{e}");
-            assert!(e.message().contains("changes nothing"), "{e}");
+            assert!(
+                e.message().ends_with(&format!(
+                    "changes nothing: its end {moving} stays where it is, and its constraints don't keep it at the target"
+                )),
+                "{e}"
+            );
         }
     }
 }
 
+// Three of the extend sweep's sketches, whole, as the sweep drew them: each a line's end its
+// constraints hold where it's drawn, which the drag's solve leaves a few units in its last place
+// away (2.2e-16 to 3.6e-15 mm, for increments of 5 to 23 mm). The first one's rectangle alone
+// comes back bit for bit.
+
 #[test]
-fn a_line_whose_end_its_constraints_hold_is_refused_where_the_drag_leaves_it_a_rounding_off() {
-    // Three of the extend sweep's sketches, each a line's end its constraints hold where it's
-    // drawn, which the drag's solve leaves a few units in its last place away (2.2e-16 to
-    // 3.6e-15 mm, for increments of 5 to 23 mm).
+fn a_corner_its_constraints_hold_is_refused_where_the_drag_leaves_it_a_rounding_off() {
     // extend_254_479 (the nightly sweep of 2026-12-24): n5 horizontal, 31.76 long, from p1 at
     // (-13.606, -6.552), so p2 is at (18.154, -6.552) and nowhere else; the upright n6 from it,
     // shortened there by 11.893.
@@ -206,9 +204,13 @@ fn a_line_whose_end_its_constraints_hold_is_refused_where_the_drag_leaves_it_a_r
         ),
         "n0000006",
         End::Start,
-        -11.893,
+        mm(-11.893),
         "p0000002",
     );
+}
+
+#[test]
+fn a_corner_that_only_slides_across_is_refused_where_the_drag_leaves_it_a_rounding_off() {
     // extend_37_442: n5 horizontal from p1 at (-13.92, -2.341), so p2 slides along y -2.341
     // alone; the upright n6 from it, shortened there by 5.191, straight up.
     held(
@@ -239,13 +241,17 @@ fn a_line_whose_end_its_constraints_hold_is_refused_where_the_drag_leaves_it_a_r
         ),
         "n0000006",
         End::Start,
-        -5.191,
+        mm(-5.191),
         "p0000002",
     );
+}
+
+#[test]
+fn an_end_that_only_turns_is_refused_where_the_drag_leaves_it_a_rounding_off() {
     // extend_137_246: n5 23.156 long from p1 at (-11.838, -1.059), so p2 turns on a circle
     // about it, and is drawn at the circle's nearest place to the target, straight out along
     // n5 by 23.178. Made, its end came back to within 1.3e-5 mm and its neighbours swung mm.
-    let turning = document(&fields(
+    let turning = doc_with_arcs(
         &[
             point("p0000001", -11.838, -1.059),
             point("p0000002", 11.318, -1.059),
@@ -262,8 +268,7 @@ fn a_line_whose_end_its_constraints_hold_is_refused_where_the_drag_leaves_it_a_r
             point("p0000032", -8.133, -1.059),
             point("p0000034", -11.838, 26.686),
             point("p0000035", -19.523, 33.839),
-        ]
-        .join(", "),
+        ],
         &[
             line("n0000005", "p0000001", "p0000002"),
             line("n0000006", "p0000002", "p0000003"),
@@ -273,27 +278,19 @@ fn a_line_whose_end_its_constraints_hold_is_refused_where_the_drag_leaves_it_a_r
             line("n0000022", "p0000020", "p0000021"),
             line("n0000026", "p0000024", "p0000025"),
             line("n0000036", "p0000034", "p0000035"),
-        ]
-        .join(", "),
+        ],
         &circle("c0000029", "p0000028", 6.341),
         &arc("a0000017", "p0000015", "p0000013", "p0000016"),
         r#"{"id": "k0000009", "type": "vertical", "line": "n0000006"}, {"id": "k0000010", "type": "length", "line": "n0000005", "value": 23.156, "driving": true}, {"id": "k0000011", "type": "distance_x", "a": "origin", "b": "p0000001", "value": -11.838, "driving": true}, {"id": "k0000012", "type": "distance_y", "a": "origin", "b": "p0000001", "value": -1.059, "driving": true}, {"id": "k0000018", "type": "tangent_at", "a": "n0000014", "b": "a0000017", "at": "p0000013", "direction": "same"}, {"id": "k0000019", "type": "radius", "curve": "a0000017", "value": 5.656, "driving": true}, {"id": "k0000023", "type": "perpendicular", "a": "n0000005", "b": "n0000022"}, {"id": "k0000027", "type": "horizontal", "line": "n0000026"}, {"id": "k0000030", "type": "tangent", "a": "n0000005", "b": "c0000029", "side": "left"}, {"id": "k0000031", "type": "radius", "curve": "c0000029", "value": 6.341, "driving": true}, {"id": "k0000033", "type": "on", "point": "p0000032", "curve": "n0000005"}"#,
-    ));
-    held(
-        &read(turning.as_bytes()).unwrap(),
-        "n0000005",
-        End::End,
-        23.178,
-        "p0000002",
     );
+    held(&turning, "n0000005", End::End, mm(23.178), "p0000002");
 }
 
 #[test]
 fn a_line_whose_end_its_constraints_hold_is_refused_500_m_out() {
     // The first sketch's rectangle 500 m out, p1 at (400000.123, 300000.457): p2 is at
     // (400031.883, 300000.457) and nowhere else. Numbers there are 5.8e-11 mm apart, which is
-    // how far the drag leaves p2 off, whatever the increment. A free end there moves by the
-    // least of them (a_free_line_far_out_...).
+    // how far the drag leaves p2 off, whatever the increment.
     for by in [-11.893, 5.191, 1e-6, 900.0] {
         held(
             &doc(
@@ -314,10 +311,94 @@ fn a_line_whose_end_its_constraints_hold_is_refused_500_m_out() {
             ),
             "n0000006",
             End::Start,
-            by,
+            mm(by),
             "p0000002",
         );
     }
+}
+
+/// The line a0 from `from` to p1, `to`, p1 on the circle c0 about the origin, diameter 20,
+/// its centre held; and the constraints `more`, each after a comma.
+fn on_a_held_circle(from: [f64; 2], to: [f64; 2], more: &str) -> Document {
+    doc(
+        &[
+            point("p0000000", from[0], from[1]),
+            point("p0000001", to[0], to[1]),
+            point("z0000000", 0.0, 0.0),
+        ],
+        &[line("a0000000", "p0000000", "p0000001")],
+        &circle("c0000000", "z0000000", 10.0),
+        &format!(
+            r#"{{"id": "k0000000", "type": "on", "point": "p0000001", "curve": "c0000000"}}, {{"id": "k0000001", "type": "distance_x", "a": "origin", "b": "z0000000", "value": 0, "driving": true}}, {{"id": "k0000002", "type": "distance_y", "a": "origin", "b": "z0000000", "value": 0, "driving": true}}, {{"id": "k0000003", "type": "diameter", "curve": "c0000000", "value": 20, "driving": true}}{more}"#
+        ),
+    )
+}
+
+#[test]
+fn a_line_whose_drag_stalls_where_it_starts_extends_to_the_circles_far_side() {
+    // Every constraint allows the circle's far side, but the drag's pull toward it has no
+    // slope along what the end may move along: through the centre it's square to the circle,
+    // and a line level at y = 3 from a held end has nowhere to slide. The far crossings by
+    // hand; an end drawn a solve's residue off the circle (PlaneGCS stops at 1e-10) comes back
+    // from the drag that much moved, one drawn on it bit for bit.
+    let level = r#", {"id": "k0000004", "type": "horizontal", "line": "a0000000"}, {"id": "k0000005", "type": "distance_x", "a": "origin", "b": "p0000000", "value": -20, "driving": true}, {"id": "k0000006", "type": "distance_y", "a": "origin", "b": "p0000000", "value": 3, "driving": true}"#;
+    let (diagonal, chord) = (libm::sqrt(50.0), libm::sqrt(91.0));
+    for (from, to, more, want) in [
+        ([-20.0, 0.0], [-10.0, 0.0], "", [10.0, 0.0]),
+        ([-12.0, -16.0], [-6.0, -8.0], "", [6.0, 8.0]),
+        ([-20.0, 0.0], [-9.999_999_999_99, 0.0], "", [10.0, 0.0]),
+        (
+            [-14.0, -14.0],
+            [-7.071_067_811_865, -7.071_067_811_865],
+            "",
+            [diagonal, diagonal],
+        ),
+        ([-20.0, 3.0], [-9.539_392_014_169, 3.0], level, [chord, 3.0]),
+    ] {
+        let before = on_a_held_circle(from, to, more);
+        assert!(gate(&before, sketch_of(&before)).is_empty(), "{to:?}");
+        let a = id("a0000000");
+        let next = next_crossing(sketch_of(&before), &a, End::End)
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.curve, id("c0000000"), "{to:?}");
+        let mut worker = worker();
+        let edited = extend(
+            sketch_of(&before),
+            &a,
+            End::End,
+            By::To(next.at),
+            &mut worker,
+        )
+        .unwrap_or_else(|e| panic!("{to:?}: {e}"));
+        assert_eq!(
+            at(&edited.sketch, "p0000001"),
+            next.at.map(|c| c.mm()),
+            "{to:?}"
+        );
+        assert!(edited.modified.contains(&id("p0000001")), "{to:?}");
+        let solved = Translation::new(&edited.sketch)
+            .unwrap()
+            .solve(&mut worker)
+            .unwrap()
+            .into_outcome()
+            .unwrap();
+        close(solved.point(&id("p0000001")).unwrap(), want);
+    }
+}
+
+#[test]
+fn a_line_whose_drag_stalls_short_of_a_place_its_constraints_refuse_changes_nothing() {
+    // Through the centre from (−20, 0) to (−10, 0), on by 15: (5, 0) is 5 mm inside the
+    // circle. The drag leaves the end where it is, and a solve from there puts it on the
+    // circle, at the far side, 20 mm on: not what was asked for.
+    held(
+        &on_a_held_circle([-20.0, 0.0], [-10.0, 0.0], ""),
+        "a0000000",
+        End::End,
+        mm(15.0),
+        "p0000001",
+    );
 }
 
 #[test]
@@ -534,13 +615,6 @@ fn a_free_line_far_out_extends_its_end_exactly_by_a_nanometre_or_by_500_m() {
         ([999_000.0, 0.0], [999_990.0, 0.0], 5.0, [999_995.0, 0.0]),
         // Vertical, on by a nanometre.
         ([3.0, 1.0], [3.0, 11.0], 1e-6, [3.0, 11.000001]),
-        // The same 500 m out, where numbers are 5.8e-11 mm apart.
-        (
-            [400_000.0, 300_000.0],
-            [400_000.0, 300_010.0],
-            1e-6,
-            [400_000.0, 300_010.000_001],
-        ),
         // A 3-4-5 line from (−600, −800), on by 500 m along it: (3 × 1e5, 4 × 1e5).
         (
             [-600.0, -800.0],
@@ -575,6 +649,61 @@ fn a_free_line_far_out_extends_its_end_exactly_by_a_nanometre_or_by_500_m() {
         );
         assert!(gate(&before, &edited.sketch).is_empty());
     }
+}
+
+#[test]
+fn a_free_line_500_m_out_extends_its_end_by_a_nanometre() {
+    // Numbers there are 5.8e-11 mm apart, how far the drag leaves a held end off
+    // (a_line_whose_end_its_constraints_hold_is_refused_500_m_out). A free one's least
+    // increment moves it far enough not to be taken for one: exactly there, by hand.
+    let before = doc(
+        &[
+            point("p0000000", 400_000.0, 300_000.0),
+            point("p0000001", 400_000.0, 300_010.0),
+        ],
+        &[line("a0000000", "p0000000", "p0000001")],
+        "",
+        "",
+    );
+    let edited = extend(
+        sketch_of(&before),
+        &id("a0000000"),
+        End::End,
+        mm(1e-6),
+        &mut worker(),
+    )
+    .unwrap();
+    assert_eq!(at(&edited.sketch, "p0000001"), [400_000.0, 300_010.000_001]);
+}
+
+#[test]
+fn a_point_a_hair_past_the_end_is_where_a_free_end_goes_and_a_held_one_doesnt() {
+    // 1e-8 mm on, within the gate's 1e-7 mm. The free line's end lands on it bit for bit, and
+    // its solve keeps it there; the held one's solve, from there, brings it back.
+    let to = || {
+        By::To([
+            Coordinate::new(10.000_000_01).unwrap(),
+            Coordinate::new(0.0).unwrap(),
+        ])
+    };
+    let mut worker = worker();
+    let edited = extend(
+        sketch_of(&free_line()),
+        &id("a0000000"),
+        End::End,
+        to(),
+        &mut worker,
+    )
+    .unwrap();
+    assert_eq!(at(&edited.sketch, "p0000001"), [10.000_000_01, 0.0]);
+    let solved = Translation::new(&edited.sketch)
+        .unwrap()
+        .solve(&mut worker)
+        .unwrap()
+        .into_outcome()
+        .unwrap();
+    assert_eq!(solved.point(&id("p0000001")), Some([10.000_000_01, 0.0]));
+    held(&pinned(), "a0000000", End::End, to(), "p0000001");
 }
 
 #[test]
