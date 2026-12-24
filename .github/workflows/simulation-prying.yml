@@ -1,4 +1,4 @@
-# Temporary, on a branch that's never merged: a bracket loaded on one side, a counterbored plate, and the 5 mm plates meshed finer (docs/study/simulation-bolted-joint.md).
+# Temporary, on a branch that's never merged: a bracket loaded on one side, a counterbored plate, and the 5 mm plates with their edges meshed finer (docs/study/simulation-bolted-joint.md).
 name: simulation prying
 on:
   push:
@@ -36,7 +36,7 @@ jobs:
           echo "CCX=$PWD/.pixi/envs/default/bin/ccx" >>"$GITHUB_ENV"
           if [ "$(uname)" = Darwin ]; then sysctl -n machdep.cpu.brand_string hw.ncpu; else lscpu | head -20; fi
       - run: |
-          cd tests/simulation && python3 bolted.py pry "$CCX" "$(getconf _NPROCESSORS_ONLN)"
+          cd tests/simulation && python3 bolted.py m10 "$CCX" "$(getconf _NPROCESSORS_ONLN)" '^pried, .*edges|^washers: C3D8I, edges'
       - if: ${{ !cancelled() }}
         run: |
-          cd tests/simulation && python3 bolted.py m10 "$CCX" "$(getconf _NPROCESSORS_ONLN)" '^pried, .*fine'
+          cd tests/simulation && python3 bolted.py pry "$CCX" "$(getconf _NPROCESSORS_ONLN)"

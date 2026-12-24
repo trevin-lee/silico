@@ -53,7 +53,7 @@ class Joint:
     """The joint's mesh, body by body: node numbers are shared inside a body alone, so the
     plates and the bolt meet only through ties or contact."""
 
-    def __init__(self, plate, grip, head, thick, around=4, layers=4, kind="C3D10", cut="wedges", shank=SHANK, hole=HOLE, nut=None, washer=None, bracket=None, counterbore=None):
+    def __init__(self, plate, grip, head, thick, around=4, layers=4, kind="C3D10", cut="wedges", shank=SHANK, hole=HOLE, nut=None, washer=None, bracket=None, counterbore=None, sharp=0):
         # Radii: the `plate`'s, the `head`'s, the `nut`'s at the other end (or as the head's),
         # the `shank`'s, and the `hole`'s. `washer`, if any, is (bore, outside, thickness), one
         # under each head and inside the `grip`; the plates share the rest of it evenly.
@@ -67,12 +67,15 @@ class Joint:
         # and to both sides, `far` to the front, with a row of nodes across them at x = `line`.
         # `counterbore` (radius, left, ring) lets the head down into the plate under it, which has
         # `left` of its thickness below the head and no washer there; a circle of nodes is at `ring`.
+        # `sharp` halves the ring of elements beside each edge that bears when a joint pries (the
+        # hole's, the head's and nut's, the washers') that many times: what presses there is a
+        # ring a few tenths of a millimetre wide.
         self.plate, self.grip, self.head, self.thick, self.kind = plate, grip, head, thick, kind
         self.radius, self.hole, self.nut, self.washer = shank, hole, nut or head, washer
         self.bore, seat, under = (washer[0], washer[1], washer[2]) if washer else (hole, head, 0)
         self.numbers, self.xyz, self.elements, self.bodies = {}, {}, [], []
         self.kinds, self.cuts, self.cut = [], {}, cut if kind == "C3D10" else "bricks"
-        self.around, self.layers = around, layers
+        self.around, self.layers, self.sharp = around, layers, sharp
         half, split = grip / 2, counterbore[1] if counterbore else grip / 2
         self.split, self.line = split, bracket and bracket[2]
         # Where the plates' outer faces are, and the washers.
@@ -89,9 +92,9 @@ class Joint:
             self.stack("bolt", core, whole[at : at + 2], "C3D15")
         self.stack("bolt", core, whole, skip=half if self.cut == "wedges" else None)
         for out, low in ((head, -thick), (self.nut, grip)):
-            collar = self.ring([shank, self.bore, *self.grade(self.bore, out, size)[1:]], around)
+            collar = self.ring([shank, self.bore, *self.edged(self.grade(self.bore, out, size), out)[1:]], around)
             self.stack("bolt", collar, rows(low, low + thick, heads))
-        radii = self.grade(hole, seat, size)
+        radii = self.edged(self.grade(hole, seat, size), hole, seat)
         if bracket:
             wall = self.ring(radii, around) + self.square(seat, *bracket, around, size)
         elif plate > seat:
@@ -111,7 +114,7 @@ class Joint:
             self.stack("upper", wall, rows(half, grip - under, layers))
         for body, out, low in (("washer", head, 0), ("nut washer", self.nut, grip - under)):
             if body.split()[0].replace("washer", "head") in self.ends:
-                disc = self.grade(self.bore, out, size) + self.grade(out, seat, size)[1:]
+                disc = self.edged(self.grade(self.bore, out, size), self.bore, out) + self.edged(self.grade(out, seat, size), seat)[1:]
                 self.stack(body, self.ring(disc, around), rows(low, low + under, 2))
         self.finish()
 
@@ -136,6 +139,16 @@ class Joint:
         """Radii from `low` to `high`, in steps growing with the arc they make."""
         n = max(1, round(math.log(high / low) / math.log(1 + size / SHANK)))
         return [low * (high / low) ** (i / n) for i in range(n + 1)]
+
+    def edged(self, radii, *edges):
+        """`radii` with the step beside each of `edges`, their first or last, halved toward it."""
+        more = []
+        for edge in edges:
+            step = radii[1] - radii[0] if edge == radii[0] else radii[-2] - radii[-1]
+            more += [edge + step / 2**i for i in range(1, self.sharp + 1)]
+        # One step between two such edges has one middle.
+        found = sorted([*radii, *more])
+        return [found[0], *(q for p, q in zip(found, found[1:]) if q - p > 1e-6)]
 
     def core(self, around):
         """The shank's section: a square inside a ring, each cell as four points."""
@@ -720,7 +733,7 @@ def m10(ccx, threads, only=""):
     to 40 mm from its middle."""
     preload, good = 33558.0, True
     made = lambda around, layers, plate=20.0, thick=12.0, **how: Joint(plate, 4 + 2 * thick, 7.665, 10.0, around, layers, shank=4.08, nut=7.3, washer=(5.25, 10.0, 2.0), **how)
-    coarse, fine, tets = made(6, 6, kind="C3D8I"), made(10, 10, kind="C3D8I"), made(4, 4)
+    coarse, fine, tets, edges = made(6, 6, kind="C3D8I"), made(10, 10, kind="C3D8I"), made(4, 4), made(6, 6, kind="C3D8I", sharp=3)
     how = dict(meets="SURFACE TO SURFACE", guided=True, stiff_heads=False, mu=0, threads=threads, tight=1e-6, look=True)
     tied = dict(meets="tied", guided=False)
     pulls = [8000.0, 16000.0, 24000.0, 32000.0, 36000.0]
@@ -730,17 +743,23 @@ def m10(ccx, threads, only=""):
         tied["between"] = (0.14, 0.17) if load_to == "under" else None
         for name, joint, services, more in (
             ("C3D8I, coarse", coarse, pulls, {}), ("C3D8I, fine", fine, pulls[:1], {}), ("C3D10", tets, pulls, {}),
-            ("C3D10, ccx's own test", tets, pulls, {"tight": None}),
+            ("C3D10, ccx's own test", tets, pulls, {"tight": None}), ("C3D8I, edges", edges, pulls, {}),
             ("C3D10, slope 5 E", tets, pulls[:1], {"slope": 5 * STEEL}), ("C3D10, slope 500 E", tets, pulls[:1], {"slope": 500 * STEEL}),
             ("C3D8I, coarse, tied", coarse, pulls[:1], tied), ("C3D10, tied", tets, pulls[:1], tied),
         ):
             good &= not re.search(only, f"{place}: {name}") or solve(ccx, f"M10, load on its {place}: {name}", joint, preload, services, **{**how, **more})
-    how.update(load_to=(20.0, 40.0), between=None)
+    how.update(load_to=(20.0, 40.0), between=None, timeout=3000)
     services = [round(preload * part, 1) for part in (0.5, 0.75, 1.0)]
-    for of, young in (("steel", None), ("aluminium", 70000.0)):
-        for kind, around, layers, more in (("C3D8I", 6, 6, ""), ("C3D10", 4, 4, ""), ("C3D8I", 10, 10, ", fine")):
-            name = f"pried, {of}: {kind}{more}"
-            good &= not re.search(only, name) or solve(ccx, f"M10, {name}", made(around, layers, 40.0, 5.0, kind=kind), preload, services, plates=young, **how)
+    # By the same other model, with rings of 0.1 to 0.2 mm at the hole's edge and the head's.
+    for of, young, shares in (("steel", None, (0.207, 0.372, 0.479)), ("aluminium", 70000.0, (0.579, 0.836, 0.983))):
+        foreseen = [preload + part * service for part, service in zip(shares, services)]
+        for mesh, kind, around, layers, sharp in (
+            ("C3D8I", "C3D8I", 6, 6, 0), ("C3D10", "C3D10", 4, 4, 0), ("C3D8I, edges", "C3D8I", 6, 6, 3),
+            ("C3D8I, edges, fine", "C3D8I", 8, 6, 4), ("C3D10, edges", "C3D10", 4, 4, 3),
+        ):
+            name = f"pried, {of}: {mesh}"
+            if re.search(only, name):
+                good &= solve(ccx, f"M10, {name}", made(around, layers, 40.0, 5.0, kind=kind, sharp=sharp), preload, services, plates=young, foreseen=foreseen if sharp else None, **how)
     return good
 
 
@@ -754,19 +773,20 @@ def pry(ccx, threads, only=""):
     bracket's by ECSS-E-HB-32-23A section 8.2 until one side opens, and then by statics."""
     preload, good = 33558.0, True
     base = dict(shank=4.08, nut=7.3, washer=(5.25, 10.0, 2.0))
-    how = dict(meets="SURFACE TO SURFACE", guided=True, stiff_heads=False, mu=0, threads=threads, look=True)
+    how = dict(meets="SURFACE TO SURFACE", guided=True, stiff_heads=False, mu=0, threads=threads, look=True, timeout=3000)
     parts = (0.1, 0.25, 0.5, 0.75, 1.0)
     services = [round(preload * part, 1) for part in parts]
-    for kind, around, layers in (("C3D8I", 6, 6), ("C3D10", 4, 4)):
-        for thick in (10.0, 5.0, 15.0):
-            for line in (40.0, 20.0):
-                name = f"bracket {thick:g} thick, load at {line:g}: {kind}"
-                joint = lambda: Joint(20.0, 4 + 2 * thick, 7.665, 10.0, around, layers, kind=kind, bracket=(20.0, line + 10, line), **base)
-                good &= not re.search(only, name) or solve(ccx, name, joint(), preload, services, load_to="across", **how)
-        name = f"counterbored: {kind}"
-        if re.search(only, name):
+    meshes = [("C3D8I, edges", "C3D8I", 6, 6, 3), ("C3D8I", "C3D8I", 6, 6, 0), ("C3D10", "C3D10", 4, 4, 0), ("C3D10, edges", "C3D10", 4, 4, 3), ("C3D8I, edges, fine", "C3D8I", 8, 6, 4)]
+    for mesh, kind, around, layers, sharp in meshes:
+        made = dict(around=around, layers=layers, kind=kind, sharp=sharp, **base)
+        for thick, line in ((10.0, 40.0), (10.0, 20.0), (5.0, 40.0), (5.0, 20.0), (15.0, 40.0), (15.0, 20.0)):
+            name = f"bracket {thick:g} thick, load at {line:g}: {mesh}"
+            if re.search(only, name) and (mesh == "C3D8I, edges" or (thick, line) == (10.0, 40.0)):
+                good &= solve(ccx, name, Joint(20.0, 4 + 2 * thick, 7.665, 10.0, bracket=(20.0, line + 10, line), **made), preload, services, load_to="across", **how)
+        name = f"counterbored: {mesh}"
+        if re.search(only, name) and mesh in ("C3D8I, edges", "C3D10"):
             by_model = [33478.0, 33402.0, 33486.0, 34007.0, 35274.0]
-            joint = Joint(40.0, 23.4, 7.665, 10.0, around, layers, kind=kind, counterbore=(9.0, 6.4, 20.0), **base)
+            joint = Joint(40.0, 23.4, 7.665, 10.0, counterbore=(9.0, 6.4, 20.0), **made)
             good &= solve(ccx, name, joint, preload, services, load_to=(20.0, 40.0), foreseen=by_model, **how)
     return good
 
