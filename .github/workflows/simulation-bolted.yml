@@ -1,4 +1,4 @@
-# Temporary: docs/study/simulation-solver.md's bolted joint. Deleted before its PR is ready.
+# Temporary, second try: docs/study/simulation-solver.md's bolted joint. Deleted before its PR is ready.
 name: simulation bolted
 on:
   push:
@@ -17,6 +17,9 @@ jobs:
     timeout-minutes: 180
     env:
       PYTHONDONTWRITEBYTECODE: "1"
+    defaults:
+      run:
+        shell: bash -eo pipefail {0}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
@@ -33,10 +36,13 @@ jobs:
           echo "CCX=$PWD/.pixi/envs/default/bin/ccx" >>"$GITHUB_ENV"
           if [ "$(uname)" = Darwin ]; then sysctl -n machdep.cpu.brand_string hw.ncpu; else lscpu | head -20; fi
       - if: matrix.part == 'check'
+        run: cd tests/simulation && python3 bolted.py beams "$CCX"
+      - if: matrix.part == 'check' && !cancelled()
         run: cd tests/simulation && python3 bolted.py check "$CCX" "$(getconf _NPROCESSORS_ONLN)" | tee "$RUNNER_TEMP/joint.jsonl"
       - if: matrix.part == 'repeat'
         run: cd tests/simulation && python3 bolted.py repeat "$CCX" "$(getconf _NPROCESSORS_ONLN)" "$RUNNER_TEMP/kept" | tee "$RUNNER_TEMP/joint.jsonl"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: joint-${{ matrix.part }}-${{ matrix.os }}
           path: |
