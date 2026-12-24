@@ -1,0 +1,141 @@
+diff --git a/OndselSolver/GEFullMat.cpp b/OndselSolver/GEFullMat.cpp
+index afe470b..46eeae8 100644
+--- a/OndselSolver/GEFullMat.cpp
++++ b/OndselSolver/GEFullMat.cpp
+@@ -9,6 +9,7 @@
+ #include <cassert>
+ 
+ #include "GEFullMat.h"
++#include "Ladder.h"
+ 
+ using namespace MbD;
+ 
+@@ -24,7 +25,8 @@ void GEFullMat::backSubstituteIntoDU()
+ 	for (ssize_t i = (ssize_t)n - 2; i >= 0; i--)	//Use ssize_t because of decrement
+ 	{
+ 		auto rowi = matrixA->at(i);
+-		double sum = answerX->at(n) * rowi->at(n);
++		size_t one = patched(INDEX) ? 1 : 0;
++		double sum = answerX->at(n - one) * rowi->at(n - one);
+ 		for (size_t j = i + 1; j < n - 1; j++)
+ 		{
+ 			sum += answerX->at(j) * rowi->at(j);
+diff --git a/OndselSolver/GESpMatFullPv.cpp b/OndselSolver/GESpMatFullPv.cpp
+index e225639..ce1147c 100644
+--- a/OndselSolver/GESpMatFullPv.cpp
++++ b/OndselSolver/GESpMatFullPv.cpp
+@@ -9,6 +9,7 @@
+ #include <cassert>
+ 
+ #include "GESpMatFullPv.h"
++#include "Ladder.h"
+ #include "SingularMatrixError.h"
+ 
+ using namespace MbD;
+@@ -115,8 +116,9 @@ void GESpMatFullPv::backSubstituteIntoDU()
+ //    assert(n < localLen);
+ 
+ 	answerX = std::make_shared<FullColumn<double>>(m);
+-	auto jn = colOrder->at(n);
+-	answerX->at(jn) = rightHandSideB->at(m) / matrixA->at(m)->at(jn);
++	size_t one = patched(INDEX) ? 1 : 0;
++	auto jn = colOrder->at(n - one);
++	answerX->at(jn) = rightHandSideB->at(m - one) / matrixA->at(m - one)->at(jn);
+ 	//auto rhsZeroElement = this->rhsZeroElement();
+ 	for (ssize_t i = (ssize_t)n - 2; i >= 0; i--)	//Use ssize_t because of decrement
+ 	{
+diff --git a/OndselSolver/Ladder.h b/OndselSolver/Ladder.h
+new file mode 100644
+index 0000000..b27bba6
+--- /dev/null
++++ b/OndselSolver/Ladder.h
+@@ -0,0 +1,16 @@
++// The spike's patches, each on by its bit in SPIKE_PATCHES, so one build compares them.
++#pragma once
++#include <cstdlib>
++
++namespace MbD {
++inline bool patched(int bit)
++{
++	static const int on = std::getenv("SPIKE_PATCHES") ? std::atoi(std::getenv("SPIKE_PATCHES")) : 0;
++	return on & bit;
++}
++constexpr int INDEX = 1;	// upstream's own fixes, 9e8a885 and a90709d
++constexpr int UNNAMED = 2;	// a singular matrix that names no row is a refusal, not a null read
++constexpr int RESTARTS = 4;	// a bound on starting again with fewer rows
++constexpr int CONVERGED = 8;	// the step against the one before it, and a tolerance that loosens
++constexpr int REDO = 16;	// dropped rows tried again where the last solve ended, as runAllIC does
++}
+diff --git a/OndselSolver/NewtonRaphson.cpp b/OndselSolver/NewtonRaphson.cpp
+index f73c55f..676a69d 100644
+--- a/OndselSolver/NewtonRaphson.cpp
++++ b/OndselSolver/NewtonRaphson.cpp
+@@ -12,6 +12,7 @@
+ #include <cstdint>
+ 
+ #include "NewtonRaphson.h"
++#include "Ladder.h"
+ #include "SystemSolver.h"
+ #include "MaximumIterationError.h"
+ 
+@@ -112,9 +113,9 @@ bool NewtonRaphson::isConvergedToNumericalLimit()
+ 	size_t nDivergenceMax = 3;
+ 	auto dxNormIterNo = dxNorms->at(iterNo);
+ 	if (iterNo > 0) {
+-		auto dxNormIterNoOld = dxNorms->at(iterNo);
++		auto dxNormIterNoOld = dxNorms->at(patched(CONVERGED) ? iterNo - 1 : iterNo);
+ 		auto farTooLargeError = dxNormIterNo > tooLargeTol;
+-		auto worthIterating = dxNormIterNo > (smallEnoughTol * pow(10.0, (iterNo / iterMax) * nDecade));
++		auto worthIterating = dxNormIterNo > (smallEnoughTol * pow(10.0, (patched(CONVERGED) ? double(iterNo) / iterMax : iterNo / iterMax) * nDecade));
+ 		bool stillConverging;
+ 		if (dxNormIterNo < (0.5 * dxNormIterNoOld)) {
+ 			stillConverging = true;
+diff --git a/OndselSolver/PosICNewtonRaphson.cpp b/OndselSolver/PosICNewtonRaphson.cpp
+index b581e82..3ecadc5 100644
+--- a/OndselSolver/PosICNewtonRaphson.cpp
++++ b/OndselSolver/PosICNewtonRaphson.cpp
+@@ -10,6 +10,7 @@
+ #include <exception>
+ 
+ #include "PosICNewtonRaphson.h"
++#include "Ladder.h"
+ #include "SingularMatrixError.h"
+ #include "SystemSolver.h"
+ #include "Part.h"
+@@ -22,6 +23,7 @@ using namespace MbD;
+ 
+ void PosICNewtonRaphson::run()
+ {
++	size_t starts = 0;
+ 	while (true) {
+ 		try {
+ 			//VectorNewtonRaphson::run();   //Inline to help debugging
+@@ -34,6 +36,8 @@ void PosICNewtonRaphson::run()
+ 		}
+ 		catch (const SingularMatrixError& ex) {
+ 			auto redundantEqnNos = ex.getRedundantEqnNos();
++			if (patched(UNNAMED) && !redundantEqnNos) throw SimulationStoppingError("singular, and no row to drop");
++			if (patched(RESTARTS) && ++starts > 20) throw SimulationStoppingError("still singular after 20 starts");
+ 			system->partsJointsMotionsLimitsDo([&](std::shared_ptr<Item> item) { item->removeRedundantConstraints(redundantEqnNos); });
+ 			system->partsJointsMotionsLimitsDo([&](std::shared_ptr<Item> item) { item->constraintsReport(); });
+ 			system->partsJointsMotionsLimitsDo([&](std::shared_ptr<Item> item) { item->setqsu(qsuOld); });
+diff --git a/OndselSolver/SystemSolver.cpp b/OndselSolver/SystemSolver.cpp
+index 4429359..44b8c00 100644
+--- a/OndselSolver/SystemSolver.cpp
++++ b/OndselSolver/SystemSolver.cpp
+@@ -11,6 +11,7 @@
+ #include <algorithm>
+ 
+ #include "SystemSolver.h"
++#include "Ladder.h"
+ #include "System.h"
+ #include "NewtonRaphson.h"
+ #include "PosICNewtonRaphson.h"
+@@ -171,6 +172,7 @@ void SystemSolver::runPreDrag()
+ 	initializeLocally();
+ 	initializeGlobally();
+ 	runPosIC();
++	for (int i = 0; patched(REDO) && i < 10 && needToRedoPosIC(); i++) runPosIC();
+ }
+ 
+ void MbD::SystemSolver::runDragStep(std::shared_ptr<std::vector<std::shared_ptr<Part>>> dragParts)

@@ -1,0 +1,13 @@
+[package]
+name = "solver-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+libm = { version = "=0.2.16", default-features = false }
+
+[profile.release]
+debug = false
+
+[workspace]

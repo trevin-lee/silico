@@ -1,0 +1,71 @@
+# Temporary: the comparison behind docs/roadmap/m8-assembly.md's decision 7, on this branch only.
+name: assembly solvers
+
+on:
+  push:
+    branches: [spike/assembly-solvers]
+    paths: ["spike/**", ".github/workflows/assembly-solvers.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: assembly-solvers
+  cancel-in-progress: true
+
+jobs:
+  solve:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, name: linux-x86_64, arch: "" }
+          - { os: macos-15, name: macos-arm64, arch: "-arm64" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.81.0
+          environments: default
+          locked: true
+          cache: false
+          post-cleanup: false
+      - run: rustup toolchain install
+      - name: OCCT's cache key
+        id: occt
+        run: |
+          recipe=$(git rev-parse HEAD:third_party/occt HEAD:pixi.toml HEAD:pixi.lock HEAD:rust-toolchain.toml | shasum -a 256 | cut -c1-16)
+          echo "key=occt-v1-$ImageOS${{ matrix.arch }}-$recipe" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/silico/occt
+          key: ${{ steps.occt.outputs.key }}
+      - name: The recipe
+        run: pixi run occt
+      - name: The core's solver
+        run: pixi run -- bash spike/compare.sh own "$PWD/results"
+      - name: OndselSolver
+        run: pixi run -- bash spike/compare.sh ondsel "$PWD/results"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            results
+            !results/*.[0-7]
+          retention-days: 14
+
+  compare:
+    needs: solve
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - name: Byte for byte across platforms
+        run: |
+          for f in cases.txt own as-is patched converge redo ground check unit placed; do
+            a=linux-x86_64/$f b=macos-arm64/$f
+            if cmp "$a" "$b"; then echo "SAME $f $(sha256sum <"$a")"; else echo "DIFFERENT $f: $(diff "$a" "$b" | grep -c '^<') lines"; fi
+          done

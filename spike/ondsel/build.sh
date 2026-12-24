@@ -17,7 +17,7 @@ compile='$SILICO_CXX -std=c++20 -O2 -w $SILICO_CXXFLAGS $EXTRA -I"$src" -c "$1" 
 jobs=$(getconf _NPROCESSORS_ONLN)
 start=$SECONDS
 find "$src" -name '*.cpp' | sort | xargs -P "$jobs" -n 1 bash -c "$compile" _
-bash -c "$compile" _ "$here/spike.cpp"
+bash -c "$compile" _ "$here/${SPIKE_MAIN:-spike.cpp}"
 bash -c "$compile" _ "$here/factorial.cpp"
 # shellcheck disable=SC2086
 $SILICO_CXX $SILICO_LDFLAGS $EXTRA "$objects"/*.o "$SILICO_LIBM_SHIM" -Wl,-rpath,"$prefix/lib" -L"$prefix/lib" -o "$out"

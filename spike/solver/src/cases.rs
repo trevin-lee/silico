@@ -1,0 +1,528 @@
+//! The cases both solvers get, each with what's right worked by hand, and the judge, which
+//! reads poses alone and shares nothing with the solver but vectors.
+
+use crate::math::*;
+use crate::solve::{Coordinate, Joint, Kind, Pull, System};
+
+/// How far an answer is from the one worked by hand, in mm (or, for a direction, its miss).
+pub type Check = Box<dyn Fn(&[Pose]) -> f64>;
+
+pub enum Want {
+    /// Every joint holds, and this check is within 1e-6.
+    Holds(Check),
+    /// No poses can hold it: an answer that says it holds is wrong.
+    Refused,
+}
+
+pub struct Case {
+    pub name: String,
+    pub what: String,
+    pub sys: System,
+    pub start: Vec<Pose>,
+    pub right: Want,
+    /// A pull, step by step, and what's right after each.
+    pub drag: Vec<(Pull, Check)>,
+}
+
+pub struct Build {
+    pub sys: System,
+    pub start: Vec<Pose>,
+}
+
+impl Build {
+    pub fn new() -> Build { Build { sys: System::default(), start: Vec::new() } }
+    pub fn ground(&mut self, name: &str) -> usize { self.body(name, Pose::ZERO, true) }
+    pub fn part(&mut self, name: &str, at: Pose) -> usize { self.body(name, at, false) }
+    pub fn body(&mut self, name: &str, at: Pose, fixed: bool) -> usize {
+        self.sys.bodies.push((name.to_string(), fixed));
+        self.start.push(at);
+        self.start.len() - 1
+    }
+    pub fn joint(&mut self, name: &str, kind: Kind, a: usize, ma: Pose, b: usize, mb: Pose, d: f64) -> usize {
+        self.sys.joints.push(Joint {
+            name: name.to_string(),
+            kind,
+            a,
+            b,
+            ma,
+            mb,
+            d,
+            travel: Coordinate::default(),
+            angle: Coordinate::default(),
+        });
+        self.sys.joints.len() - 1
+    }
+    fn case(self, name: &str, what: &str, right: Want) -> Case {
+        Case { name: name.into(), what: what.into(), sys: self.sys, start: self.start, right, drag: Vec::new() }
+    }
+}
+
+fn at(x: f64, y: f64, z: f64) -> Pose { Pose::at([x, y, z]) }
+fn turned(x: f64, y: f64, z: f64, q: Q) -> Pose { Pose { p: [x, y, z], q } }
+/// z along the world's x, x along its y.
+pub fn rail() -> Q { Q::from_matrix(&[[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]) }
+
+fn place(b: usize, p: V) -> Check { Box::new(move |x| norm(sub(x[b].p, p))) }
+/// A body at `p` and turned as `q`.
+fn whole(b: usize, p: V, q: Q) -> Check {
+    Box::new(move |x| {
+        let (m, w) = (x[b].q.matrix(), q.matrix());
+        (0..3).map(|c| norm(sub(column(&m, c), column(&w, c)))).fold(norm(sub(x[b].p, p)), f64::max)
+    })
+}
+fn any() -> Check { Box::new(|_| 0.0) }
+
+/// Where the circle about `b` of radius `rb` meets the one about (d, 0) of radius `rc`, above.
+fn meet(b: [f64; 2], rb: f64, d: f64, rc: f64) -> [f64; 2] {
+    let (ex, ey) = (d - b[0], -b[1]);
+    let l = (ex * ex + ey * ey).sqrt();
+    let x = (l * l + rb * rb - rc * rc) / (2.0 * l);
+    let h = (rb * rb - x * x).sqrt();
+    [b[0] + (x * ex - h * ey) / l, b[1] + (x * ey + h * ex) / l]
+}
+fn bearing(from: [f64; 2], to: [f64; 2]) -> Q { Q::exp([0.0, 0.0, libm::atan2(to[1] - from[1], to[0] - from[0])]) }
+
+/// Cranks of 40 and 80 and a coupler of 100 on pivots 100 apart, `s` times over, the crank at
+/// 60 degrees, each part then out of place by `out` mm times s, and 3 and 2 degrees.
+fn fourbar(s: f64, out: f64) -> Build {
+    use Kind::Revolute;
+    let b = [40.0 * s * libm::cos(60.0 * DEG), 40.0 * s * libm::sin(60.0 * DEG)];
+    let c = meet(b, 100.0 * s, 100.0 * s, 80.0 * s);
+    let off = |q: Q, k: f64| if out == 0.0 { q } else { q.times(about(0, 3.0 * k)).times(about(2, 2.0 * k)) };
+    let o = out * s;
+    let mut m = Build::new();
+    let g = m.ground("ground");
+    let crank = m.part("crank", turned(o, -o, o / 2.0, off(about(2, 60.0), 1.0)));
+    let coupler = m.part("coupler", turned(b[0] - o, b[1], o, off(bearing(b, c), -1.0)));
+    let rocker = m.part("rocker", turned(100.0 * s + o, o, -o, off(bearing([100.0 * s, 0.0], c), 1.0)));
+    m.joint("A", Revolute, g, Pose::ZERO, crank, Pose::ZERO, 0.0);
+    m.joint("B", Revolute, crank, at(40.0 * s, 0.0, 0.0), coupler, Pose::ZERO, 0.0);
+    m.joint("C", Revolute, coupler, at(100.0 * s, 0.0, 0.0), rocker, at(80.0 * s, 0.0, 0.0), 0.0);
+    m.joint("D", Revolute, rocker, Pose::ZERO, g, at(100.0 * s, 0.0, 0.0), 0.0);
+    m
+}
+
+/// The linkage closed as it was drawn: C above the line of the pivots, wherever the crank is.
+fn closed(s: f64) -> Check {
+    Box::new(move |x| {
+        let b = apply(&x[1].q.matrix(), [40.0 * s, 0.0, 0.0]);
+        let c = meet([b[0], b[1]], 100.0 * s, 100.0 * s, 80.0 * s);
+        let is = add(x[3].p, apply(&x[3].q.matrix(), [80.0 * s, 0.0, 0.0]));
+        norm(sub(is, [c[0], c[1], 0.0])) / s
+    })
+}
+
+/// A door on two hinges 100 mm apart, the upper one's place on the door `second`.
+fn door(second: V) -> Build {
+    let mut m = Build::new();
+    let f = m.ground("frame");
+    let d = m.part("door", turned(2.0, 1.0, -3.0, about(2, 25.0).times(about(1, 4.0))));
+    m.joint("lower", Kind::Revolute, f, Pose::ZERO, d, Pose::ZERO, 0.0);
+    m.joint("upper", Kind::Revolute, f, at(0.0, 0.0, 100.0), d, Pose::at(second), 0.0);
+    m
+}
+
+/// Links of `p` and `q` between pins 100 apart, the first starting `up` mm high at its middle.
+fn links(p: f64, q: f64, up: f64) -> Build {
+    use Kind::Revolute;
+    let a = libm::atan2(up, 50.0);
+    let mut m = Build::new();
+    let g = m.ground("ground");
+    let one = m.part("first", turned(0.0, 0.0, 0.0, Q::exp([0.0, 0.0, a])));
+    let two = m.part("second", turned(50.0, up, 0.0, Q::exp([0.0, 0.0, -a])));
+    m.joint("A", Revolute, g, Pose::ZERO, one, Pose::ZERO, 0.0);
+    m.joint("B", Revolute, one, at(p, 0.0, 0.0), two, Pose::ZERO, 0.0);
+    m.joint("C", Revolute, two, at(q, 0.0, 0.0), g, at(100.0, 0.0, 0.0), 0.0);
+    m
+}
+
+/// A slider-crank: a 40 mm crank, a 100 mm rod, a slider along x, the crank at `degrees`.
+pub fn slider_crank(degrees: f64) -> Build {
+    use Kind::{Revolute, Slider};
+    let (s, c) = (libm::sin(degrees * DEG), libm::cos(degrees * DEG));
+    let b = [40.0 * c, 40.0 * s];
+    let x = pin(degrees);
+    let mut m = Build::new();
+    let g = m.ground("frame");
+    let crank = m.part("crank", turned(0.0, 0.0, 0.0, about(2, degrees)));
+    let rod = m.part("rod", turned(b[0], b[1], 0.0, bearing(b, [x, 0.0])));
+    let slide = m.part("slider", at(x, 0.0, 0.0));
+    m.joint("A", Revolute, g, Pose::ZERO, crank, Pose::ZERO, 0.0);
+    m.joint("B", Revolute, crank, at(40.0, 0.0, 0.0), rod, Pose::ZERO, 0.0);
+    m.joint("C", Revolute, rod, at(100.0, 0.0, 0.0), slide, Pose::ZERO, 0.0);
+    m.joint("way", Slider, g, Pose { p: [0.0; 3], q: rail() }, slide, Pose { p: [0.0; 3], q: rail() }, 0.0);
+    m
+}
+/// Where its slider's pin stands: r cos θ + √(l² − r² sin² θ).
+pub fn pin(degrees: f64) -> f64 {
+    let (s, c) = (libm::sin(degrees * DEG), libm::cos(degrees * DEG));
+    40.0 * c + (100.0 * 100.0 - 1600.0 * s * s).sqrt()
+}
+
+/// A scissor lift: `stages` crossed pairs of 100 mm bars on a slide, at `degrees` from flat.
+/// Two bars a stage and the slide: 6 (2n + 1) unknowns, one freedom.
+pub fn scissor(stages: usize, degrees: f64) -> Build {
+    use Kind::{Revolute, Slider};
+    let (w, h) = (100.0 * libm::cos(degrees * DEG), 100.0 * libm::sin(degrees * DEG));
+    let mut m = Build::new();
+    let g = m.ground("base");
+    let slide = m.part("slide", at(w, 0.0, 0.0));
+    m.joint("way", Slider, g, Pose { p: [0.0; 3], q: rail() }, slide, Pose { p: [0.0; 3], q: rail() }, 0.0);
+    // Each bar's origin its middle, its x along it.
+    let mid = Pose::ZERO;
+    let (foot, head) = (at(-50.0, 0.0, 0.0), at(50.0, 0.0, 0.0));
+    let mut below = None;
+    for i in 0..stages {
+        let y = (i as f64 + 0.5) * h;
+        let a = m.part(&format!("a{i:03}"), turned(w / 2.0, y, 0.0, about(2, degrees)));
+        let b = m.part(&format!("b{i:03}"), turned(w / 2.0, y, 0.0, about(2, 180.0 - degrees)));
+        m.joint(&format!("mid{i:03}"), Revolute, a, mid, b, mid, 0.0);
+        match below {
+            None => {
+                m.joint("foot", Revolute, g, Pose::ZERO, a, foot, 0.0);
+                m.joint("ride", Revolute, slide, Pose::ZERO, b, foot, 0.0);
+            }
+            Some((pa, pb)) => {
+                m.joint(&format!("left{i:03}"), Revolute, pb, head, a, foot, 0.0);
+                m.joint(&format!("right{i:03}"), Revolute, pa, head, b, foot, 0.0);
+            }
+        }
+        below = Some((a, b));
+    }
+    m
+}
+/// Every bar's middle where `degrees` puts it.
+fn scissor_at(stages: usize, degrees: f64) -> Check {
+    let (w, h) = (100.0 * libm::cos(degrees * DEG), 100.0 * libm::sin(degrees * DEG));
+    Box::new(move |x| {
+        let mut worst = norm(sub(x[1].p, [w, 0.0, 0.0]));
+        for i in 0..stages {
+            for k in 0..2 {
+                worst = worst.max(norm(sub(x[2 + 2 * i + k].p, [w / 2.0, (i as f64 + 0.5) * h, 0.0])));
+            }
+        }
+        worst
+    })
+}
+
+/// Links of 10 mm end to end on hinges, the first on the ground, in a zigzag of 20 degrees.
+pub fn chain(n: usize) -> Build {
+    let mut m = Build::new();
+    let mut last = (m.ground("ground"), Pose::ZERO);
+    let mut p = [0.0; 3];
+    for i in 0..n {
+        let q = about(2, if i % 2 == 0 { 20.0 } else { -20.0 });
+        let b = m.part(&format!("link{i:03}"), Pose { p, q });
+        m.joint(&format!("pin{i:03}"), Kind::Revolute, last.0, last.1, b, Pose::ZERO, 0.0);
+        p = add(p, apply(&q.matrix(), [10.0, 0.0, 0.0]));
+        last = (b, at(10.0, 0.0, 0.0));
+    }
+    m
+}
+
+/// `m` with every free part out of place by up to `mm` along each axis and about `degrees`.
+pub fn jolted(mut m: Build, mm: f64, degrees: f64, seed: u64) -> Build {
+    let mut g = Rng(seed);
+    for (b, p) in m.start.iter_mut().enumerate() {
+        if !m.sys.bodies[b].1 {
+            *p = Pose { p: add(p.p, g.v(mm)), q: p.q.times(Q::exp(g.v(degrees * DEG))) };
+        }
+    }
+    m
+}
+
+pub fn by_hand() -> Vec<Case> {
+    use Kind::*;
+    use Want::*;
+    let mut out = Vec::new();
+    let one = |kind, start: Pose, d: f64| {
+        let mut m = Build::new();
+        let g = m.ground("ground");
+        let b = m.part("block", start);
+        m.joint("joint", kind, g, Pose::ZERO, b, Pose::ZERO, d);
+        m
+    };
+    let upright = |b: usize| -> Check {
+        Box::new(move |x| norm(x[b].p).max(norm(sub(column(&x[b].q.matrix(), 2), [0.0, 0.0, 1.0]))))
+    };
+
+    out.push(one(Revolute, turned(3.0, -2.0, 5.0, about(2, 30.0).times(about(0, 10.0))), 0.0)
+        .case("hinge", "a hinge, 6 mm and 10 degrees out: at the pin, upright", Holds(upright(1))));
+
+    let slider = |x: f64| {
+        let mut m = Build::new();
+        let g = m.ground("rail");
+        let b = m.part("block", turned(x, 4.0, 3.0, about(2, 20.0)));
+        let r = Pose { p: [0.0; 3], q: rail() };
+        m.joint("slide", Slider, g, r, b, r, 0.0);
+        m
+    };
+    out.push(slider(10.0).case("slider", "a slider, 5 mm off its rail: (10, 0, 0)", Holds(whole(1, [10.0, 0.0, 0.0], Q::ONE))));
+    let mut m = slider(10.0);
+    m.sys.joints[0].travel.max = Some(5.0);
+    out.push(m.case("slider-limit", "the same with a limit of 5 mm: (5, 0, 0)", Holds(whole(1, [5.0, 0.0, 0.0], Q::ONE))));
+
+    out.push(fourbar(1.0, 1.0).case("fourbar", "a four-bar linkage: closes", Holds(closed(1.0))));
+    out.push(door([0.0, 0.0, 100.0]).case("door", "A DOOR ON TWO MATCHING HINGES: upright on its frame", Holds(upright(1))));
+    out.push(links(70.0, 70.0, 20.0).case("elbow-up", "two 70 mm links over 100, bent up: (50, 48.989795)", Holds(place(2, [50.0, 2400f64.sqrt(), 0.0]))));
+    out.push(links(70.0, 70.0, -20.0).case("elbow-down", "the same bent down: (50, -48.989795)", Holds(place(2, [50.0, -(2400f64.sqrt()), 0.0]))));
+    out.push(links(70.0, 70.0, 0.0).case("elbow-flat", "the same lying straight: either elbow",
+        Holds(Box::new(|x| (x[2].p[0] - 50.0).abs().max(((x[2].p[1] * x[2].p[1] + x[2].p[2] * x[2].p[2]).sqrt() - 2400f64.sqrt()).abs())))));
+    // Two circles that only touch: an error e in length leaves √e of play, so to 1e-3.
+    out.push(links(60.0, 40.0, 20.0).case("just-reach", "links of 60 and 40 over 100: straight, just",
+        Holds(Box::new(|x| 1e-3 * norm(sub(x[2].p, [60.0, 0.0, 0.0]))))));
+    let mut m = Build::new();
+    let g = m.ground("ground");
+    let (a, b, c) = (m.part("crank", Pose::ZERO), m.part("coupler", at(40.0, 0.0, 0.0)), m.part("rocker", at(100.0, 0.0, 0.0)));
+    m.joint("A", Revolute, g, Pose::ZERO, a, Pose::ZERO, 0.0);
+    m.joint("B", Revolute, a, at(40.0, 0.0, 0.0), b, Pose::ZERO, 0.0);
+    m.joint("C", Revolute, b, at(100.0, 0.0, 0.0), c, at(40.0, 0.0, 0.0), 0.0);
+    m.joint("D", Revolute, c, Pose::ZERO, g, at(100.0, 0.0, 0.0), 0.0);
+    out.push(m.case("parallelogram", "a parallelogram folded flat: holds as it is", Holds(place(3, [100.0, 0.0, 0.0]))));
+    for d in [60.0, 100.0, 170.0, 180.0] {
+        out.push(one(Fixed, turned(1.0, 2.0, 3.0, about(2, d)), 0.0)
+            .case(&format!("fixed-{d}"), &format!("fixed, its part {d} degrees round: turned back"), Holds(whole(1, [0.0; 3], Q::ONE))));
+    }
+    let lean = |to: f64| -> Check { Box::new(move |x| (x[1].q.matrix()[2][2] - libm::cos(to * DEG)).abs()) };
+    out.push(one(Perpendicular, at(5.0, 0.0, 0.0), 0.0).case("square", "perpendicular, from parallel: square", Holds(lean(90.0))));
+    out.push(one(Angle, at(5.0, 0.0, 0.0), 30.0 * DEG).case("lean", "30 degrees, from parallel: 30", Holds(lean(30.0))));
+    let apart = |d: f64| -> Check { Box::new(move |x| (norm(x[1].p) - d).abs()) };
+    out.push(one(Distance, Pose::ZERO, 10.0).case("apart", "TWO POINTS AT ONE PLACE, asked to be 10 mm apart: 10", Holds(apart(10.0))));
+    out.push(one(Distance, at(7.0, -4.0, 11.0), 5.0).case("nearer", "two points 13.6 mm apart, asked to be 5: 5", Holds(apart(5.0))));
+    for s in [1e-3, 1e3, 1e4] {
+        out.push(fourbar(s, 1.0).case(&format!("fourbar-{s}"), &format!("the four-bar {s} times the size"), Holds(closed(s))));
+    }
+    for d in [0.0, 60.0, 90.0, 180.0] {
+        let mut m = jolted(slider_crank(d), 1.0, 2.0, 7);
+        m.sys.joints[0].angle.held = Some(d * DEG);
+        out.push(m.case(&format!("slider-crank-{d}"), &format!("a slider-crank held at {d}: the pin at {:.6}", pin(d)), Holds(place(3, [pin(d), 0.0, 0.0]))));
+    }
+    out.push(jolted(scissor(50, 40.0), 1.0, 1.0, 11).case("scissor-101", "a scissor lift of 101 parts, each out of place", Holds(any())));
+
+    out.push(door([0.5, 0.0, 100.0]).case("door-half", "the door's upper hinge 0.5 mm out: refused", Refused));
+    out.push(door([10.0, 0.0, 100.0]).case("door-ten", "the door's upper hinge 10 mm out: refused", Refused));
+    out.push(door([0.0, 0.0, 90.0]).case("door-short", "the door's hinges 90 mm apart, not 100: refused", Refused));
+    let twice = |kind| {
+        let mut m = Build::new();
+        let g = m.ground("ground");
+        let b = m.part("block", at(4.0, 1.0, 0.0));
+        m.joint("at0", Fixed, g, Pose::ZERO, b, Pose::ZERO, 0.0);
+        m.joint("at10", kind, g, at(10.0, 0.0, 0.0), b, Pose::ZERO, 0.0);
+        m
+    };
+    out.push(twice(Fixed).case("fixed-twice", "ONE PART FIXED AT TWO PLACES 10 mm apart: refused", Refused));
+    out.push(twice(Revolute).case("fixed-hinged", "one part fixed, and hinged 10 mm away: refused", Refused));
+    out.push(links(30.0, 40.0, 20.0).case("too-short", "links of 30 and 40 over 100: refused", Refused));
+    out.push(links(30.0, 40.0, 0.0).case("too-short-flat", "the same lying straight: refused", Refused));
+
+    // Drags.
+    let mut m = slider(0.0);
+    m.sys.joints[0].travel = Coordinate { held: None, min: Some(-5.0), max: Some(5.0) };
+    let mut c = m.case("drag-slider", "a slider limited to 5 mm either way, pulled to 20, then -20: 5, -5", Holds(any()));
+    for x in [20.0f64, -20.0] {
+        c.drag.push((Pull { body: 1, at: [0.0; 3], to: [x, 0.0, 0.0] }, place(1, [x.clamp(-5.0, 5.0), 0.0, 0.0])));
+    }
+    out.push(c);
+    let arm = |max: Option<f64>| {
+        let mut m = Build::new();
+        let g = m.ground("ground");
+        let b = m.part("arm", at(50.0, 0.0, 0.0));
+        let j = m.joint("pin", Revolute, g, Pose::ZERO, b, at(-50.0, 0.0, 0.0), 0.0);
+        m.sys.joints[j].angle.max = max;
+        m
+    };
+    let mut c = arm(Some(45.0 * DEG)).case("drag-hinge-limit", "a hinge limited to 45 degrees, dragged to 90: at 45", Holds(any()));
+    for i in 1..=18 {
+        let a = 5.0 * f64::from(i);
+        let on = |a: f64| [50.0 * libm::cos(a * DEG), 50.0 * libm::sin(a * DEG), 0.0];
+        c.drag.push((Pull { body: 1, at: [0.0; 3], to: on(a) }, place(1, on(a.min(45.0)))));
+    }
+    out.push(c);
+    let mut c = arm(None).case("drag-hinge-far", "a hinge pulled by a cursor 30 mm outside its reach: at its bearing", Holds(any()));
+    for i in 1..=36 {
+        let a = 10.0 * f64::from(i) * DEG;
+        let on = |r: f64| [r * libm::cos(a), r * libm::sin(a), 0.0];
+        c.drag.push((Pull { body: 1, at: [0.0; 3], to: on(80.0) }, place(1, on(50.0))));
+    }
+    out.push(c);
+    let mut c = fourbar(1.0, 0.0).case("drag-crank", "A FOUR-BAR'S CRANK dragged a whole turn in 72 steps, back to its start", Holds(any()));
+    for i in 1..=72 {
+        let a = (60.0 + 5.0 * f64::from(i)) * DEG;
+        let b = [40.0 * libm::cos(a), 40.0 * libm::sin(a), 0.0];
+        let shut = closed(1.0);
+        c.drag.push((
+            Pull { body: 1, at: [40.0, 0.0, 0.0], to: b },
+            Box::new(move |x| shut(x).max(norm(sub(apply(&x[1].q.matrix(), [40.0, 0.0, 0.0]), b)))),
+        ));
+    }
+    out.push(c);
+    // Two 70 mm links, the second's end on a slide: pulled out to 130, in to 40, and back.
+    let mut m = Build::new();
+    let g = m.ground("ground");
+    let a = libm::atan2(2400f64.sqrt(), 50.0);
+    let one_ = m.part("first", turned(0.0, 0.0, 0.0, Q::exp([0.0, 0.0, a])));
+    let two = m.part("second", turned(50.0, 2400f64.sqrt(), 0.0, Q::exp([0.0, 0.0, -a])));
+    let slide = m.part("slide", at(100.0, 0.0, 0.0));
+    let r = Pose { p: [0.0; 3], q: rail() };
+    m.joint("A", Revolute, g, Pose::ZERO, one_, Pose::ZERO, 0.0);
+    m.joint("B", Revolute, one_, at(70.0, 0.0, 0.0), two, Pose::ZERO, 0.0);
+    m.joint("C", Revolute, two, at(70.0, 0.0, 0.0), slide, Pose::ZERO, 0.0);
+    m.joint("way", Slider, g, r, slide, r, 0.0);
+    let mut c = m.case("drag-elbow", "two links, their end slid out to 130, in to 40, and back: the elbow stays up", Holds(any()));
+    let path: Vec<f64> = (1..=10).map(|i| 100.0 + 3.0 * f64::from(i)).chain((1..=30).map(|i| 130.0 - 3.0 * f64::from(i))).chain((1..=20).map(|i| 40.0 + 3.0 * f64::from(i))).collect();
+    for x in path {
+        c.drag.push((Pull { body: 3, at: [0.0; 3], to: [x, 0.0, 0.0] }, place(2, [x / 2.0, (4900.0 - x * x / 4.0).sqrt(), 0.0])));
+    }
+    out.push(c);
+    let mut c = scissor(50, 30.0).case("drag-scissor", "THE 101-PART LIFT raised from 30 to 60 degrees by its top, a degree a step", Holds(any()));
+    for i in 1..=30 {
+        let d = 30.0 + f64::from(i);
+        let top = [100.0 * libm::cos(d * DEG), 5000.0 * libm::sin(d * DEG), 0.0];
+        c.drag.push((Pull { body: 100, at: [50.0, 0.0, 0.0], to: top }, scissor_at(50, d)));
+    }
+    out.push(c);
+    for n in [20usize, 50, 100] {
+        let reach = 10.0 * n as f64 * libm::cos(20.0 * DEG);
+        let mut c = chain(n).case(&format!("drag-chain-{n}"), &format!("a chain of {n} links, its end drawn in and round: its end at the cursor"), Holds(any()));
+        for i in 1..=30 {
+            let t = f64::from(i) / 30.0;
+            let (r, a) = (reach * (1.0 - 0.4 * t), 60.0 * t * DEG);
+            let to = [r * libm::cos(a), r * libm::sin(a), 0.0];
+            c.drag.push((Pull { body: n, at: [10.0, 0.0, 0.0], to }, Box::new(move |x| norm(sub(add(x[n].p, apply(&x[n].q.matrix(), [10.0, 0.0, 0.0])), to)))));
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The spike's own numbers at random (SplitMix64).
+pub struct Rng(pub u64);
+impl Rng {
+    pub fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+    pub fn within(&mut self, a: f64, b: f64) -> f64 { a + (b - a) * ((self.next() >> 11) as f64 * f64::powi(2.0, -53)) }
+    pub fn below(&mut self, n: usize) -> usize { (self.next() % n as u64) as usize }
+    pub fn v(&mut self, r: f64) -> V { [self.within(-r, r), self.within(-r, r), self.within(-r, r)] }
+    /// A turn: any, or within `spread` of none.
+    pub fn q(&mut self, spread: Option<f64>) -> Q {
+        let (w, r) = match spread {
+            None => (self.within(-1.0, 1.0), 1.0),
+            Some(s) => (1.0, s),
+        };
+        let v = self.v(r);
+        if (w * w + dot(v, v)).sqrt() < 1e-3 { Q::ONE } else { Q([v[0], v[1], v[2], w]).unit() }
+    }
+}
+
+/// The spike's random assembly `seed`: even, one with a solution, its parts then moved, a
+/// little (0 of 4) or a lot (2 of 4); odd, joints anywhere. `nine`: made of the plan's nine
+/// joints, its planes offset, in place of the spike's eight.
+pub fn random(seed: u64, nine: bool) -> Case {
+    use Kind::*;
+    let mut g = Rng(seed.wrapping_mul(7919).wrapping_add(if nine { 1_000_003 } else { 1 }));
+    let solvable = seed % 2 == 0;
+    let (n, extra) = (1 + g.below(5), g.below(4));
+    let (off, turn) = if seed % 4 < 2 { (5.0, 0.05) } else { (40.0, 0.6) };
+    let mut m = Build::new();
+    m.ground("p0");
+    let mut truth = vec![Pose::ZERO];
+    for i in 1..=n {
+        let p = g.v(100.0);
+        let t = Pose { p, q: g.q(None) };
+        truth.push(t);
+        let by = g.v(off);
+        m.part(&format!("p{i}"), Pose { p: add(t.p, by), q: t.q.times(g.q(Some(turn))) });
+    }
+    let eight = [Fixed, Revolute, Cylindrical, Slider, Ball, Parallel, Planar, Distance];
+    let all = [Fixed, Revolute, Cylindrical, Slider, Ball, Parallel, Planar, Perpendicular, Angle];
+    for j in 0..n + extra {
+        let b = if j < n { j + 1 } else { 1 + g.below(n) };
+        let mut a = if j < n { g.below(j + 1) } else { g.below(n + 1) };
+        if a == b {
+            a = 0;
+        }
+        let kind = if nine { all[g.below(9)] } else { eight[g.below(8)] };
+        let d = match kind {
+            Distance => g.within(5.0, 50.0),
+            Angle => g.within(10.0, 170.0) * DEG,
+            Planar if nine => g.within(-20.0, 20.0),
+            _ => 0.0,
+        };
+        let p = g.v(100.0);
+        let w = Pose { p, q: g.q(None) };
+        // b's side, from a's, as the joint holds it.
+        let by = match kind {
+            Distance => at(d, 0.0, 0.0),
+            Planar => at(0.0, 0.0, d),
+            Perpendicular => turned(0.0, 0.0, 0.0, about(0, 90.0)),
+            Angle => turned(0.0, 0.0, 0.0, about(0, d / DEG)),
+            _ => Pose::ZERO,
+        };
+        let (mut ma, mut mb) = (truth[a].back().times(w), truth[b].back().times(w.times(by)));
+        if !solvable {
+            let p = g.v(30.0);
+            ma = Pose { p, q: g.q(None) };
+            let p = g.v(30.0);
+            mb = Pose { p, q: g.q(None) };
+        }
+        m.joint(&format!("j{j}"), kind, a, ma, b, mb, d);
+    }
+    let family = match (solvable, seed % 4 < 2, extra > 0) {
+        (true, true, false) => "solvable, near, no loop",
+        (true, true, true) => "solvable, near, with loops",
+        (true, false, false) => "solvable, far, no loop",
+        (true, false, true) => "solvable, far, with loops",
+        (false, _, false) => "joints anywhere, no loop",
+        (false, _, true) => "joints anywhere, with loops",
+    };
+    m.case(&format!("{}-{seed}", if nine { "nine" } else { "random" }), family, Want::Holds(any()))
+}
+
+/// How far each joint is from holding, from the poses alone: mm, and the size of a difference
+/// between directions. `strict` asks every joint to face the way it's drawn; otherwise only
+/// those whose x is held too, as OndselSolver's joints can't tell the other two ways apart.
+pub fn miss(sys: &System, poses: &[Pose], strict: bool) -> (f64, f64) {
+    let (mut length, mut angle) = (0.0f64, 0.0f64);
+    let bad = |x: f64| if x.is_finite() { x } else { f64::INFINITY };
+    for j in &sys.joints {
+        let (fa, fb) = (poses[j.a].times(j.ma), poses[j.b].times(j.mb));
+        let (ra, rb) = (fa.q.matrix(), fb.q.matrix());
+        let (za, zb) = (column(&ra, 2), column(&rb, 2));
+        let off = sub(fb.p, fa.p);
+        let across = norm(sub(off, mul(dot(off, za), za)));
+        let axes = if strict { norm(sub(za, zb)) } else { norm(cross(za, zb)) };
+        let whole = (0..3).map(|c| norm(sub(column(&ra, c), column(&rb, c)))).fold(0.0, f64::max);
+        let (l, a) = match j.kind {
+            Kind::Fixed => (norm(off), whole),
+            Kind::Revolute => (norm(off), axes),
+            Kind::Cylindrical => (across, axes),
+            Kind::Slider => (across, whole),
+            Kind::Ball => (norm(off), 0.0),
+            Kind::Parallel => (0.0, axes),
+            Kind::Perpendicular => (0.0, dot(za, zb).abs()),
+            Kind::Angle => (0.0, (dot(za, zb) - libm::cos(j.d)).abs()),
+            Kind::Planar => ((dot(off, za) - j.d).abs(), axes),
+            Kind::Distance => ((norm(off) - j.d).abs(), 0.0),
+        };
+        let travel = dot(off, za);
+        let past = |c: &Coordinate, x: f64| {
+            let h = c.held.map_or(0.0, |h| (x - h).abs());
+            h.max(c.min.map_or(0.0, |m| m - x)).max(c.max.map_or(0.0, |m| x - m)).max(0.0)
+        };
+        let xb = column(&rb, 0);
+        let round = libm::atan2(dot(xb, column(&ra, 1)), dot(xb, column(&ra, 0)));
+        let round_past = {
+            let c = &j.angle;
+            let h = c.held.map_or(0.0, |h| wrap(round - h).abs());
+            h.max(c.min.map_or(0.0, |m| m - round)).max(c.max.map_or(0.0, |m| round - m)).max(0.0)
+        };
+        length = length.max(bad(l)).max(past(&j.travel, travel));
+        angle = angle.max(bad(a)).max(round_past);
+    }
+    (length, angle)
+}
