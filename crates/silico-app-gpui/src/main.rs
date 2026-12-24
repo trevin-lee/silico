@@ -4,12 +4,15 @@
 //! `SILICO_VIEWPORT_SCALE=1` draws the viewport at one pixel a point whatever the screen, its
 //! layer scaling the frame to the window: how a 1x screen shows the frame, on a Retina one.
 //! Ctrl+Alt+Shift+L destroys the viewport's device, as a GPU reset would lose it: the spike's
-//! proof that the rest of the window goes on.
+//! proof that the rest of the window goes on. `SILICO_MISSING_CLOSES=1` has the window that says
+//! which workers are missing close itself after a second, as a person would close it: for the
+//! test that runs this where windows open (tests/binary.rs).
 
 use std::ffi::OsStr;
 use std::io::Write as _;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     App, AppContext as _, Bounds, Entity, KeyBinding, Pixels, QuitMode, Size, TaskExt as _,
@@ -125,6 +128,18 @@ fn cant_start(missing: Vec<String>) -> ExitCode {
         show(move |window, cx| {
             // macOS ends the process itself as the app quits, with a code of its own.
             cx.on_app_quit(|_| async { std::process::exit(2) }).detach();
+            if std::env::var_os("SILICO_MISSING_CLOSES").is_some_and(|v| v == "1") {
+                window
+                    .spawn(cx, async move |cx| {
+                        cx.background_executor().timer(Duration::from_secs(1)).await;
+                        let _ = writeln!(
+                            std::io::stderr().lock(),
+                            "silico-app-gpui: closing the window"
+                        );
+                        let _ = cx.update(|window, _| window.remove_window());
+                    })
+                    .detach();
+            }
             let missing = cx.new(|_| Missing::new(missing));
             cx.new(|cx| gpui_core::Root::new(missing, window, cx))
         });

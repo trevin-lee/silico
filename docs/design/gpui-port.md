@@ -380,7 +380,10 @@ frames as the block has faces, with no frame asked for by the test; and a move t
 over the viewport keeps (stopping its propagation) never turns the view, while a release there
 ends the drag all the same, as a release anywhere does in SolidWorks and Fusion.
 `tests/binary.rs` runs the executable alone, with no workers beside it: exit 2, naming each one
-missing, before any window. The viewport's rules that need no device are its unit tests, on a
+missing. On Linux it has no screen; on macOS it opens its window, so it runs only in the app's
+macOS lane on GitHub's runners, behind the Metal window's opt-in (`SILICO_METAL_WINDOW=1`),
+where the window closes itself (`SILICO_MISSING_CLOSES=1`) and the lane checks that it opened.
+The viewport's rules that need no device are its unit tests, on a
 device that never starts: a picking taken only from the frame that asked, and let go after eight
 paints with nothing on the GPU, none counted while it's busy; the picking square and its centre;
 the tints' order; the bodies a read drops; a read for a pane of no pixels; a view never

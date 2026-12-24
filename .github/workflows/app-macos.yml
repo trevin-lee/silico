@@ -94,6 +94,18 @@ jobs:
           done
           cargo test -p silico-app-gpui --test metal
 
+      # tests/binary.rs: the app with no workers beside it, which says so in a window, closes
+      # it, and ends with exit 2; left out of any run on macOS without SILICO_METAL_WINDOW=1,
+      # so what it says as it passes is looked for.
+      - name: The window that says which workers are missing
+        env:
+          SILICO_METAL_WINDOW: "1"
+        run: |
+          set -euo pipefail
+          cargo test -p silico-app-gpui --test binary -- --nocapture 2>&1 | tee "$RUNNER_TEMP/missing"
+          grep -qF 'ended with exit 2, a window: true' "$RUNNER_TEMP/missing" \
+            || { echo "the missing workers' window wasn't opened" >&2; exit 1; }
+
   # The mutants of the code only macOS runs (the window's view and its surface), which
   # Linux's mutants run can't reach, each run against tests/metal.rs. A mutant it misses
   # fails the job.
