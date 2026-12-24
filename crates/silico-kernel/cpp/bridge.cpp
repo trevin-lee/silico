@@ -1,4 +1,7 @@
 #include <BOPAlgo_PaveFiller.hxx>
+#include <BRepTopAdaptor_FClass2d.hxx>
+#include <BRepTools.hxx>
+#include <deque>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <Bnd_Box.hxx>
@@ -1993,6 +1996,120 @@ double probe_volume(const TopoDS_Shape &shape) {
   BRepGProp::VolumeProperties(shape, volume, 1e-9);
   return volume.Mass();
 }
+// One point of an operand's boundary: `side` 0 an argument's, 1 a tool's, `of` its place in
+// its list, `few` one of the few a face (its vertices, edge midpoints, and one inside each
+// face), else one of the rest (edges' quarter points and a grid over each face).
+struct ProbePoint {
+  gp_Pnt at;
+  int side;
+  int of;
+  bool few;
+};
+void probe_points(const TopoDS_Shape &shape, int side, int of, std::vector<ProbePoint> &points) {
+  NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> vertices, edges, faces;
+  TopExp::MapShapes(shape, TopAbs_VERTEX, vertices);
+  TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+  TopExp::MapShapes(shape, TopAbs_FACE, faces);
+  for (int i = 1; i <= vertices.Extent(); ++i) {
+    points.push_back({BRep_Tool::Pnt(TopoDS::Vertex(vertices(i))), side, of, true});
+  }
+  for (int i = 1; i <= edges.Extent(); ++i) {
+    const TopoDS_Edge &edge = TopoDS::Edge(edges(i));
+    if (BRep_Tool::Degenerated(edge)) {
+      continue;
+    }
+    const BRepAdaptor_Curve curve(edge);
+    const double a = curve.FirstParameter(), b = curve.LastParameter();
+    for (const double part : {0.5, 0.25, 0.75}) {
+      points.push_back({curve.Value(a + (b - a) * part), side, of, part == 0.5});
+    }
+  }
+  for (int i = 1; i <= faces.Extent(); ++i) {
+    const TopoDS_Face &face = TopoDS::Face(faces(i));
+    double u0 = 0, u1 = 0, v0 = 0, v1 = 0;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    const BRepAdaptor_Surface surface(face);
+    BRepTopAdaptor_FClass2d inside(face, 1e-9);
+    bool first = true;
+    for (const double pu : {0.5, 0.2, 0.8}) {
+      for (const double pv : {0.5, 0.2, 0.8}) {
+        const gp_Pnt2d uv(u0 + (u1 - u0) * pu, v0 + (v1 - v0) * pv);
+        if (inside.Perform(uv) == TopAbs_IN) {
+          points.push_back({surface.Value(uv.X(), uv.Y()), side, of, first});
+          first = false;
+        }
+      }
+    }
+  }
+}
+struct ProbeCount {
+  int asked = 0, left_out = 0, wrong = 0, unknown = 0;
+  double us = 0;
+  gp_Pnt first_wrong;
+};
+// Each point of an operand's boundary clearly outside or inside the other operands (by
+// `margin`) against where the result must have it: on its boundary, inside it, or outside.
+ProbeCount probe_places(BOPAlgo_Operation op, const std::vector<ProbePoint> &points, bool few,
+                        const std::vector<TopoDS_Shape> &arguments,
+                        const std::vector<TopoDS_Shape> &tools, const TopoDS_Shape &result,
+                        double margin, double slack) {
+  ProbeCount count;
+  const double from = probe_now();
+  std::deque<BRepClass3d_SolidClassifier> of[2];
+  for (const TopoDS_Shape &shape : arguments) {
+    of[0].emplace_back(shape);
+  }
+  for (const TopoDS_Shape &shape : tools) {
+    of[1].emplace_back(shape);
+  }
+  BRepClass3d_SolidClassifier whole(result);
+  for (const ProbePoint &point : points) {
+    if (few && !point.few) {
+      continue;
+    }
+    bool near = false, in = false;
+    for (int side = 0; side < 2 && !near; ++side) {
+      for (int i = 0; i < int(of[side].size()) && !near; ++i) {
+        if (side == point.side && i == point.of) {
+          continue;
+        }
+        of[side][i].Perform(point.at, margin);
+        const TopAbs_State state = of[side][i].State();
+        if (state == TopAbs_IN && side != point.side) {
+          in = true;
+        } else if (state != TopAbs_OUT) {
+          near = true; // On another's boundary, inside one of its own side's, or unknown.
+        }
+      }
+    }
+    if (near) {
+      ++count.left_out;
+      continue;
+    }
+    TopAbs_State want = TopAbs_ON;
+    if (op == BOPAlgo_FUSE) {
+      want = in ? TopAbs_IN : TopAbs_ON;
+    } else if (op == BOPAlgo_COMMON) {
+      want = in ? TopAbs_ON : TopAbs_OUT;
+    } else if (point.side == 0) {
+      want = in ? TopAbs_OUT : TopAbs_ON;
+    } else {
+      want = in ? TopAbs_ON : TopAbs_OUT;
+    }
+    whole.Perform(point.at, slack);
+    ++count.asked;
+    if (whole.State() == TopAbs_UNKNOWN) {
+      ++count.unknown;
+    } else if (whole.State() != want) {
+      if (count.wrong == 0) {
+        count.first_wrong = point.at;
+      }
+      ++count.wrong;
+    }
+  }
+  count.us = probe_now() - from;
+  return count;
+}
 void probe_check(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<TopoDS_Shape> &arguments,
                  const NCollection_List<TopoDS_Shape> &tools, double first) {
   std::ostringstream line;
@@ -2222,7 +2339,50 @@ void probe_check(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<Top
        << " vt " << of_tools << " operands_us " << operands_us << " fresh_v " << fresh_v
        << " fresh_us " << fresh_us << " shared_v " << shared_v << " shared_us " << shared_us
        << " args_out " << arguments_out << " tools_out " << tools_out << " boxes_us " << boxes_us
-       << " near_plane " << near_plane << " near_seam " << near_seam << ' ' << fresh_how << ' '
+       << " near_plane " << near_plane << " near_seam " << near_seam;
+  auto corners = [&](const char *name, const Bnd_Box &box) {
+    const gp_Pnt a = box.IsVoid() ? gp_Pnt() : box.CornerMin();
+    const gp_Pnt b = box.IsVoid() ? gp_Pnt() : box.CornerMax();
+    for (int k = 1; k <= 3; ++k) {
+      more << ' ' << name << "lo" << k << ' ' << a.Coord(k) << ' ' << name << "hi" << k << ' '
+           << b.Coord(k);
+    }
+  };
+  corners("r", result_box);
+  corners("a", arguments_box);
+  corners("t", tools_box);
+  std::vector<TopoDS_Shape> each_argument, each_tool;
+  for (const TopoDS_Shape &shape : arguments) {
+    each_argument.push_back(shape);
+  }
+  for (const TopoDS_Shape &shape : tools) {
+    each_tool.push_back(shape);
+  }
+  t = probe_now();
+  std::vector<ProbePoint> points;
+  for (int i = 0; i < int(each_argument.size()); ++i) {
+    probe_points(each_argument[i], 0, i, points);
+  }
+  for (int i = 0; i < int(each_tool.size()); ++i) {
+    probe_points(each_tool[i], 1, i, points);
+  }
+  const double sampled_us = probe_now() - t;
+  const double reach = fuzzy + 2e-7;
+  for (const bool few : {true, false}) {
+    ProbeCount count;
+    // The part with 400 holes would ask 400 tools of every point: too slow to be an answer.
+    if (each_tool.size() <= 60) {
+      count = probe_places(maker.Operation(), points, few, each_argument, each_tool, maker.Shape(),
+                           10 * reach, 3 * reach);
+    }
+    const char *name = few ? "few" : "more";
+    more << ' ' << name << "_asked " << count.asked << ' ' << name << "_left " << count.left_out
+         << ' ' << name << "_wrong " << count.wrong << ' ' << name << "_unknown " << count.unknown
+         << ' ' << name << "_us " << count.us + sampled_us << ' ' << name << "_x "
+         << count.first_wrong.X() << ' ' << name << "_y " << count.first_wrong.Y() << ' ' << name
+         << "_z " << count.first_wrong.Z();
+  }
+  more << ' ' << fresh_how << ' '
        << shared_how << "\n";
   line.str(text + more.str());
   const char *probe = std::getenv("SILICO_PROBE");
