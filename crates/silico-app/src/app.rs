@@ -4232,9 +4232,19 @@ impl<P: Clients + 'static> eframe::App for App<P> {
     /// Before each frame, and alone, with no frame drawn, while the window is minimized or
     /// covered whole. A close asked then (a taskbar's Close, say) would end the app with
     /// nothing asked, as eframe closes a window whose app doesn't refuse: refused here, and
-    /// the window brought back, whose next frame asks.
+    /// the window brought back, whose next frame asks. A window that's seen has its close
+    /// judged at its frame's end (`after_drawing`), after the edits made in that frame.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if ctx.input(|input| input.viewport().visible()) == Some(false) && self.refuse_close(ctx) {
+        let closed_hidden = ctx.input(|input| {
+            input.viewport().visible() == Some(false) && input.viewport().close_requested()
+        });
+        if !closed_hidden {
+            return;
+        }
+        // No frame since it was hidden has taken what has been answered: a save, perhaps,
+        // which leaves nothing to ask about.
+        self.poll(self.frame_time);
+        if self.refuse_close(ctx) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
