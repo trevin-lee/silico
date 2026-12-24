@@ -26,7 +26,8 @@ def main():
             wrong += 1
             continue
         for what, value, answer, allowed in read(ran):
-            error = (value - answer) / abs(answer)
+            # Of an answer of 0, the miss itself.
+            error = (value - answer) / abs(answer or 1)
             bad = not abs(error) <= allowed
             wrong += bad
             print(f"{name:28} {size:8} {nodes:7} {what:46} {value:13.6g} {answer:13.6g} {error:+10.2%} {ran.seconds:8.2f}{'  WRONG' if bad else ''}", flush=True)

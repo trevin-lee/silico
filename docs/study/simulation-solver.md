@@ -1,0 +1,206 @@
+# CalculiX as the simulation workspace's solver
+
+A study for the simulation workspace, ahead of its design. It answers six questions about CalculiX's solver, `ccx`, by measurement: where to get it, whether its results repeat, whether they're right, how it fails, what it costs, and how it should run under Silico's worker rules. It recommends; the design settles. The mesher, FreeCAD's module (docs/ports/fem.md), and the workspace's UX each have a study of their own.
+
+**What was measured.** CalculiX 2.24, on GitHub's hosted runners: `ubuntu-24.04` (x86-64, 4 CPUs, 16 GB) and `macos-15` (ARM, an Apple M1's 3 CPUs, 7 GB). Nothing was run on a developer's machine. Two builds: conda-forge's package, and one built from source under the deterministic recipe. Each run is cited by its ID, and section 8 lists them with the commits that held the temporary workflows, which are gone from this branch.
+
+**The decks and the scripts are kept**, in `tests/simulation/`: `check.py` compares ccx with the answers by hand, `edges.py` gives it 50 bad decks and circumstances, and `measure.py` measures repeatability, speed, and memory. Each takes the path of a `ccx` and needs only Python. They're evidence for this note and a start on the real tests; no gate runs them.
+
+## In brief
+
+TODO
+
+## 1. Getting ccx
+
+### conda-forge's package
+
+`calculix` 2.24 is on conda-forge for Linux x86-64 (build `pl5321h92dc11e_0`) and macOS ARM (`pl5321h2d49dd8_0`), as well as Windows. Adding it with pixi took under a second.
+
+| | Linux x86-64 | macOS ARM |
+|---|---|---|
+| The package | 2.6 MiB | 2.5 MiB |
+| With all it needs, on disk | 86 MB, 11 packages | 26 MB |
+| Direct solver | SPOOLES 2.2, linked in, multithreaded | the same |
+| Iterative solvers | ccx's own: conjugate gradients, with scaling or incomplete Cholesky | the same |
+| PaStiX, PARDISO, TAUCS | none: `SOLVER=PASTIX` ends with `*ERROR in linstatic: the PASTIX library is not linked` and exit 201 | the same |
+| Eigenvalues | ARPACK 3.9.1, a shared library | the same |
+| BLAS and LAPACK | OpenBLAS 0.3.34, a shared library | the same |
+| Threads | OpenMP and POSIX threads (`OMP_NUM_THREADS`, `CCX_NPROC_EQUATION_SOLVER`) | the same |
+
+- **It's patched, and the patches matter.** The recipe applies 17 (18 on macOS). Most make malformed input stop with a message where ccx would crash; they come from fuzzing its reader. SPOOLES carries its own, for data races in its threaded factorization that gave results wrong by as much as the results themselves, worst on ARM. A build of our own would have to carry both sets.
+- **The source moved under it.** `ccx_2.24.src.tar.bz2` was replaced in place on 18 December 2026, so its hash is no longer the recipe's, and the recipe can't rebuild from that address. The package is unaffected. A source build should pin the Git tag, `v2.24` of `Dhondtguido/CalculiX` (`57a4e718102da4af484911f9c3cd753849d454ab`), or keep the archive.
+- **OpenBLAS picks its code by the CPU it finds.** So the package's results may depend on the processor, not only on the platform. Section 2 says what was seen.
+
+### From source, under the recipe
+
+The recipe (ARCHITECTURE.md, Determinism) is a pinned clang, `-O2 -ffp-contract=off`, no platform math library, and one thread. CalculiX is 190 C files and 987 Fortran ones, about 339,000 lines, and the recipe has no Fortran compiler.
+
+- **gfortran 15.3.0 is on conda-forge for both platforms.** LLVM's flang isn't: 21.1.8, the recipe's clang's own version, is there for Linux x86-64 and not for macOS ARM. So the Fortran would be GCC's and the C clang's, with `-ffp-contract=off` for both, and gfortran's runtime linked in statically.
+- **The cost of the toolchain** is 1.7 GB on disk on Linux for clang and gfortran together.
+- **The build** needs no configure step: SPOOLES (317 files), the reference BLAS and LAPACK in place of OpenBLAS (685), ARPACK (32), and CalculiX (1,174), compiled side by side and linked with the recipe's `libm` shim into one binary. On the 4-CPU runner that was about 80 seconds, against OCCT's three minutes.
+- **What it needed.** SPOOLES's 1999 C has pointer conversions clang 21 refuses unless told not to, and without OpenMP one function ccx's Fortran calls (`omp_get_thread_num`) has to be supplied.
+
+TODO source results
+
+### Which licence
+
+This is a reading of the sources, not legal advice.
+
+- **The authors say two things.** The project's page (`http://www.calculix.de/`) gives the program under the GPL, "either version 2 of the License, or (at your option) any later version", and conda-forge labels it so. In the source, 1,142 files say "published by the Free Software Foundation(version 2)" and grant no later one; 13 mention a later version.
+- **Why it matters.** Silico is AGPL-3.0-or-later. Code under the GPL's version 2 alone can't be linked into it; code under version 2 or later can.
+- **A program of its own avoids the question.** Started as a separate program and spoken to through files, ccx is distributed beside Silico, not combined with it, and either reading allows that. Silico would ship ccx's source, or an offer of it, with the binary, and its licence's text.
+- **What it links.** SPOOLES is in the public domain and ARPACK is BSD, so conda-forge's build raises nothing more. PaStiX is LGPL-3.0, which can't be combined with version 2 alone, so shipping ccx with PaStiX does depend on the authors' "any later version". PARDISO is Intel's, and not free software.
+- **One file to leave out:** `cubtri.f`, which works out radiation view factors, is ACM's Algorithm 584, under ACM's non-commercial terms. A build of our own could drop it with the radiation routines that call it.
+- **Worth asking.** One line from the author settling "version 2 or later" would settle all of this. A draft is for the maintainer to send, if he wants it.
+
+## 2. Do the results repeat?
+
+Three static models and one modal, solved again and again. ccx's restart file holds its displacements and stresses as doubles, so these are compared in full, not as the six digits of its text results. "Different" counts distinct results over all the runs; the differences are the largest of any value, over the largest value in the model.
+
+Models: a cantilever (6,561 nodes), NAFEMS LE10 (54,145), and a thick cylinder (6,021 nodes, C3D20R).
+
+| conda-forge's build | Runs | Different results | Stress, run to run | Stress, from one thread's |
+|---|---|---|---|---|
+| **1 thread** | 5 each | **1**, on both platforms | identical | |
+| All threads (4 and 3) | 15 each | **15**: no two runs agree | up to 3 × 10⁻¹² | up to 1.3 × 10⁻¹¹ |
+| All threads, SPOOLES on 1 | 5 each | 1 | identical | up to 1.3 × 10⁻¹² |
+| 1 thread, SPOOLES on all | 10 each | 10 | up to 4 × 10⁻¹² | up to 1.1 × 10⁻¹¹ |
+| Iterative, scaling, 1 thread | 3 each | 1 | identical | up to 7 × 10⁻⁵ |
+| Iterative, Cholesky, 1 thread | 3 each | 1 | identical | up to 1.7 × 10⁻³ |
+| Modal (ARPACK), 1 thread | 5 | 1 | identical | |
+| Modal (ARPACK), all threads | 10 | 10 | | |
+
+- **One thread is repeatable to the bit; SPOOLES on more than one never is.** Its threads add into the same fronts in whatever order they finish. Threads in the rest of ccx repeat, but give another answer for each count.
+- **Linux x86-64 and macOS ARM don't agree to the bit in conda-forge's build**, even at one thread: 6 × 10⁻¹² of the greatest displacement and 1.3 × 10⁻¹¹ of the greatest stress in the cantilever, and 1.6 × 10⁻¹³ or less in the other two. ARM's compiler fuses multiplications and additions, and OpenBLAS has different code for each.
+- **Text hides most of it, and not all.** The results file rounds to six digits, and between platforms 239 of the cantilever's 33,953 lines still differ, and 8,776 of the cylinder's 27,185, whose stresses that ought to be 0 are printed as noise.
+- **The iterative solvers are repeatable and wrong in the fifth digit, or the third.** They stop at a tolerance fixed in the source (10⁻⁴). They aren't a substitute for the direct solver's answer.
+
+TODO source cross-platform
+
+TODO decision for invariant 5
+
+## 3. Are they right?
+
+Every answer is by hand, or a benchmark's published value. The numbers below are Linux's at one thread. All 110 values checked came out the same at every thread count, and on macOS, to the six digits ccx prints, but for one: a free plate's rigid motions, whose frequency should be 0 and is some 10⁻⁵ Hz.
+
+**C3D10, the second-order tetrahedron a mesher would give, coarse to fine:**
+
+| Case | Answer | Error, by mesh (nodes) |
+|---|---|---|
+| Patch test: a distorted block moved as a linear field | σ = 2000, τ = 400 | exact, but for the rounding below |
+| Bar, 100 × 10 × 10, 100 MPa | 0.047619 mm; σ = 100 MPa | exact, the same |
+| Cantilever, 1 kN, ν = 0: tip | 1.91619 mm, with shear | −0.16% (189), −0.02% (1,025), −0.01% (6,561), −0.00% (46,529) |
+| The same: stress at the root | 600 MPa | −1.9%, +0.5%, +1.8%, +2.7% |
+| The same: stress one depth from the root | 540 MPa | +1.4%, +0.5%, +0.12%, +0.03% |
+| Cantilever, ν = 0.3: tip | 1.91962 mm, with shear | −2.4%, −1.1%, −0.8%, −0.7% |
+| The same: stress at mid-length | 300 MPa | +2.6%, +0.8%, +0.2%, +0.05% |
+| The same: stress at the root | none: singular | 634, 613, 657, 748 MPa, and rising |
+| Thick cylinder (Lamé): bore's movement | 0.00907937 mm | −0.24% (225), −0.05% (765), −0.01% (2,805), −0.00% (10,725) |
+| The same: hoop stress at the bore | 166.667 MPa | −2.5%, −0.9%, −0.3%, −0.08% |
+| Cantilever's first frequency (Timoshenko) | 828.94 Hz | +1.5%, +0.7%, +0.5% |
+| NAFEMS LE10, thick plate: σyy at D | −5.38 MPa | +0.4% (315), +2.0% (1,105), +1.5% (7,425), +0.8% (54,145) |
+| NAFEMS FV52, free plate on its lower edges: mode 8 | 193.59 Hz | +0.03% (1,445), 0.00% (5,445) |
+| The same: mode 4 | 45.897 Hz | −3.9%, −5.2% |
+
+- **Where a beam is a beam, it converges to beam theory.** With ν = 0.3 the tip settles 0.7% stiffer than the formula, since a wall that holds the whole section also stops it from thinning, which the formula leaves out. With ν = 0 there's nothing to stop, and it settles on the formula to five digits.
+- **The stress at a clamped corner has no answer, and grows with every refinement:** 748 MPa on the finest mesh, where the formula says 600. It's elasticity's, not ccx's, and every solver shows it. (With ν = 0 the root reads 2.7% high and still climbs, far more slowly: the wall keeps shear from warping the section.) A workspace that reports the greatest stress has to say when it's at the edge of a support.
+- **FV52's supports are lines under a solid,** which have the same trouble: every mode that loads them drifts down as the mesh is refined, past the benchmark's reference. Mode 8, which doesn't, agrees to five digits. LE10 and the cylinder are the better golden cases.
+- **C3D20R, the 20-node brick, agrees as well** (the cylinder's hoop stress −1.7% to −0.08%, LE10 −1.6% to −0.4%), so what's left is the mesh's.
+- **C3D4, the first-order tetrahedron, is wrong in the way that looks right.** The same cantilever is 65% too stiff on a coarse mesh and 21% on a finer one, its stresses 74% and 31% low. Silico shouldn't offer it.
+- **ccx rounds the stresses it prints at the nodes.** It carries them from the integration points by constants kept to three to five decimals (`extrapolate.f`), whose rows add up to 0.99999 for a C3D10 and 0.99996 for a brick. So a stress that is exactly 100 MPa prints as 99.999, or 99.996. That's 10⁻⁵ for the elements Silico would use, and it's in the results file whatever its format. The stresses at the integration points have no such error, and the core could do its own averaging from them.
+
+## 4. How it fails
+
+`edges.py` gives ccx a 10 mm steel cube with one thing wrong at a time: 50 decks, then circumstances (no disk, no memory, killed). Exit codes and messages were the same at every thread count, and on macOS except where the table says.
+
+**ccx's exit code says when it stopped, not whether it succeeded.** 0 with "Job finished" came back for a body flying off to 10¹³ mm, for stresses that are all NaN, and for results cut short by a full disk.
+
+### It stops, and says why
+
+| What's wrong | How it ends |
+|---|---|
+| No material, no section, no stiffness, E ≤ 0, ν = 0.5, no density for a modal study | exit 201, `*ERROR reading …` on stdout |
+| A load or an element naming a node or set that isn't there; a load that isn't a number | exit 201, `*ERROR reading …`, with the card |
+| An element inside out (C3D4, C3D8) | exit 201, `*ERROR in e_c3d: nonpositive jacobian`, with the element |
+| A solver it wasn't built with | exit 201, `*ERROR in linstatic: the PASTIX library is not linked` |
+| No deck, an empty one, a name past 127 letters, a directory it can't write | exit 201, `*ERROR in …` |
+| Out of memory | exit 16 with `*ERROR in u_calloc`, or exit 255 with `ALLOCATE failure` on stderr, from SPOOLES |
+| NaN in a coordinate or in E | exit 255 and nothing on stdout: `matrix found to be singular`, in `spooles.out` |
+| Killed (`SIGTERM`, `SIGKILL`, `SIGINT`) | dies by that signal, gone in 4 to 26 ms, its files left behind |
+
+`ccx -v`, which only prints the version, also exits 201.
+
+### It says it finished, and it's wrong
+
+Each of these exits 0 and prints "Job finished", with no `*ERROR`, and no `*WARNING` unless the table gives one.
+
+| What's wrong | What comes back | What gives it away |
+|---|---|---|
+| Nothing holds the body, or a part of it, or it can turn | Movement of 10¹⁰ to 10¹³ mm, and stresses that look ordinary (97 to 540 MPa) | The balance, below; the movement |
+| The same, by an iterative solver | 7 to 10 s on eight nodes, 10¹⁷ mm and more | The same |
+| Nothing holds it, but the loads cancel; or it's held in z alone and pulled in z | The right stresses, and a movement with an arbitrary rigid motion in it | **Nothing** |
+| A second-order element folded: two corners swapped, or a midnode 4 mm out of place on a 10 mm edge | Movement five times what it should be, all in balance | **Nothing**: the Jacobian is checked at four points inside, and is positive there |
+| Two of a brick's corners in one place | The answer for that shape | Nothing |
+| A NaN or infinite load, or one past a double | A complete results file of NaN stresses, with movements of 0 | Values that aren't finite |
+| **A number of more than 20 characters** | Read as its first 20: `1.234567890123456e-05`, 21 characters, as 1.234567890123456 | Nothing in ccx's words; the balance |
+| A misspelled card | The card is skipped: no load, and zeros everywhere | `*WARNING in calinput. Card image cannot be interpreted` |
+| A misspelled option, or an unknown solver | The option is skipped, and the default solver used | `*WARNING reading *STATIC` |
+| `250,5` for 250.5 | Read as 250 | Nothing |
+| No `*END STEP`, no step, or a deck cut short | A results file with an end and no results | The missing results |
+| **The disk fills up** | A results file cut short, or empty; ccx doesn't check its writes. (On macOS, with no byte left, exit 201) | No end mark (`9999`) |
+
+### What can be told apart
+
+A balance is the strongest check there is on a solve, and it's cheap. `RF` gives each node's total force, loads and reactions together (the 2.24 manual, "Forces obtained by selecting RF"). So at a node nothing holds it must equal the load put there, and over the supports, less the loads put there, it must equal and oppose all the loads.
+
+| | Largest miss at a free node | Miss over the supports |
+|---|---|---|
+| Sound solves, 8 to 46,529 nodes | under 10⁻¹⁵ of the load | under 4 × 10⁻⁵, six-digit rounding added up |
+| A second body nothing holds | 1.5 × 10⁻³ | 1.0 × 10⁻³ |
+| One body nothing holds, or free to turn | 0.09 to 2.7 | 1.0 to 4.3 |
+| The 21-character load | 2.5 × 10⁴ | 10⁵ |
+
+(The last is against the load asked for. In the first, the free nodes' forces are printed as noise around 0, not as six digits of the load, which is why they do so much better.)
+
+**So a solve counts only if all of these hold,** and each is the core's to check:
+
+1. Before it starts, since ccx won't say: every separate body is held against all six motions (docs/ports/fem.md, question 13, has the rule); every element's Jacobian is positive at its corners and midnodes too, not only inside; every number is finite, and is written in 20 characters or fewer.
+2. ccx exited 0 **and** said "Job finished".
+3. Its output has no `*ERROR`, and no `*WARNING` that isn't on a short list of expected ones. 212 of the 215 places where its C code exits with 0 have just printed an `*ERROR`.
+4. The results file has its end mark, every result asked for, and every node once in each.
+5. Every value is finite.
+6. The forces balance, to 10⁻⁴ of the load from a text file, or closer from doubles.
+
+Anything else is an error, and ccx's own words are its evidence, never its message. Its messages are good enough to tell these apart: a bad deck (exit 201), a singular matrix (exit 255 and `spooles.out`), out of memory (exit 16, or 255 with `ALLOCATE failure`), killed (a signal). A deck Silico wrote should never give the first, so that one is a bug in Silico.
+
+## 5. Speed and memory
+
+TODO
+
+## 6. How it should run
+
+**Recommendation: a worker, `silico-simulation-worker`, started for each solve, which starts `ccx` as a program of its own in a private directory.** It's the STEP worker's arrangement (`silico-core/src/step_worker.rs`), with one more process under it.
+
+The other two ways:
+
+- **Linked into a worker, as PlaneGCS is.** ccx is a program, not a library: 1,200 places in it end the process, its state is global, and its results are files. A worker would have to be thrown away after each solve all the same, and it would have to be Silico's own code combined with GPL code whose version is in doubt (section 1). It gains nothing.
+- **Started by the core itself.** One process fewer, and killing it is direct. But when the app dies, nobody stops ccx: it was still running a second after its parent was killed. A worker sees its socket close, and can.
+
+How each of the rules is met:
+
+- **What crosses the socket.** Numbers, not text: the mesh's nodes and elements, the material, the supports and the loads, as typed values. The deck is written from them by code that can only write a deck, and no text of the user's or an agent's reaches it. That matters, since `*INCLUDE` reads any file, and a misspelled card is skipped with a warning. (docs/ports/fem.md, question 5, would have the core write the deck and send it whole. Either keeps users' text out; the core's writing it makes the deck testable with no worker, and easy to show.)
+- **The directory.** ccx writes fixed names into its working directory (`spooles.out` and others), so two solves can't share one. The worker makes a new one for each, readable by the user alone, runs a deck with a fixed short name, and removes it whatever happened. The core removes one a killed worker left.
+- **The environment.** Cleared, then `OMP_NUM_THREADS`, `CCX_NPROC_EQUATION_SOLVER`, `CCX_NPROC_STIFFNESS`, `CCX_NPROC_RESULTS`, and `OPENBLAS_NUM_THREADS`, each set to 1 (section 2). Unset, ccx takes what the machine has.
+- **Cancel, and killing.** ccx dies at once from a signal and holds nothing worth saving. But the core kills a worker by its own process ID (`worker.rs`), and ccx outlives a parent killed so. **The worker needs a process group of its own, and the core kills the group:** done that way, ccx was gone with it. The worker also kills ccx when its socket closes, which is what stops a solve when the app itself is killed.
+- **Progress.** Through a pipe, nothing useful: ccx's lines sit in its buffer, and all those after "Static analysis was selected" came at once when it ended. Given a terminal instead, each came as it happened, but the factorization is one silent stage, 62 of the 64 seconds of a 50,000-node cube. So a solve's progress is its stages (meshing, assembling, solving, reading) and the time elapsed, not a percentage, and the worker needs a pseudo-terminal to know even that.
+- **Time.** A direct solve ends; how long it takes follows from the mesh (section 5), so the core can refuse one that won't fit before starting it, and give the rest a limit from the same table. The iterative solvers may take up to 5,000,000 iterations, and don't end in reasonable time on a body nothing holds.
+- **Memory.** The same table. ccx says so when it's refused memory, but on Linux and macOS it's more often given it and then swapped, or killed (a `SIGKILL` nobody sent).
+- **What comes back.** The displacements, the stresses, and the forces, with how ccx ended and what it said. ccx can write them as doubles: `*NODE OUTPUT, DOUBLE` in place of `*NODE FILE`, a binary form of the same file, TODO checked. The worker decides nothing: section 4's checks are the core's.
+
+## 7. Recommendation
+
+TODO
+
+## 8. Runs, and what wasn't measured
+
+TODO

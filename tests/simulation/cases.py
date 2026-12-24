@@ -1,19 +1,26 @@
 """Cases with answers by hand: each a deck, and what reading its results should find.
 
 `cases()` gives (name, mesh's size, deck, read), `read(run)` a list of
-(what, value, answer, the largest relative error allowed).
+(what, value, answer, the largest relative error allowed, or of an answer of 0, the largest
+miss).
 """
 
 import math
 
-from fea import Deck, Mesh, num, read_dat, read_frd
+from fea import Deck, Mesh, balance, doubles, num, read_dat, read_frd, read_frd_doubles, read_rout
 
 STEEL = 210000.0
 STRESS = ["*EL FILE", "S"]
+# ccx carries stress from an element's integration points to its nodes by constants kept to
+# three to five decimals (`extrapolate.f`), whose rows add up to 0.99996 in a brick (2.549 -
+# 3 x 0.683 + 3 x 0.183 - 0.04904) and 0.99999 in a C3D10 (1.92705 - 3 x 0.30902), so an even
+# stress comes out that much low at the nodes though the solve is exact. A C3D20's constants
+# are for 27 points, and leave it a little further off.
+ROUNDED = 1.3 * 4.1e-5
 
 
 def static(deck, *cards):
-    return deck.add("*STEP", "*STATIC", *cards, "*NODE FILE", "U", *STRESS, "*END STEP").text()
+    return deck.add("*STEP", "*STATIC", *cards, "*NODE FILE", "U, RF", *STRESS, "*END STEP").text()
 
 
 def patch(kind):
@@ -43,7 +50,7 @@ def patch(kind):
         astray = max(
             abs(found["DISP"][n][axis] - 0.0005 * (sum(mesh.xyz[n]) + mesh.xyz[n][axis])) for n in inside for axis in range(3)
         )
-        return [("worst nodal stress", 2000 + off, 2000, 1e-5), ("worst inside displacement", 0.002 + astray, 0.002, 1e-5)]
+        return [("worst nodal stress", 2000 + off, 2000, ROUNDED), ("worst inside displacement", 0.002 + astray, 0.002, 1e-5)]
 
     return static(deck, "*BOUNDARY", *moves), read
 
@@ -65,7 +72,7 @@ def bar(cells, kind):
         return [
             ("end's displacement", along, 100 * 100 / STEEL, 1e-5),
             ("side's displacement", side, -0.3 * 100 * 10 / STEEL, 1e-5),
-            ("worst nodal stress", 100 + off, 100, 1e-5),
+            ("worst nodal stress", 100 + off, 100, ROUNDED),
         ]
 
     return static(deck, "*DLOAD", *pull), read
@@ -94,15 +101,38 @@ def cantilever(cells, poisson, kind="C3D10"):
     def read(run):
         found = read_frd(run.path(".frd"))[0]
         stress = lambda n: found["STRESS"][n][0]
-        loose = 0.2
+        missed = balance(text, found)
+        # First-order tetrahedra are here to show how wrong they are: too stiff by 65% at first.
+        loose = 0.8 if kind == "C3D4" else 0.2
         return [
             ("tip deflection", -found["DISP"][at_tip][2], tip, loose),
             ("stress at mid-length", stress(at_middle), bending(50), loose),
             ("stress one depth from the root", stress(at_depth), bending(10), loose),
             ("stress at the root" + (" (its peak: singular)" if poisson else ""), stress(at_wall), bending(0), 1.0 if poisson else loose),
+            *((f"loads held, and {what}", by, 0, 1e-4) for what, by in missed.items()),
         ]
 
-    return static(deck, "*CLOAD", *down), read
+    text = static(deck, "*CLOAD", *down)
+    return text, read
+
+
+def in_full():
+    """A cantilever's results as `*NODE OUTPUT, DOUBLE` writes them: the same bits as the
+    restart file's, and in better balance than six digits can show."""
+    deck, _ = cantilever((20, 2, 2), 0.3)
+    deck = deck.replace("*STATIC", "*RESTART, WRITE\n*STATIC").replace("*NODE FILE", "*NODE OUTPUT, DOUBLE").replace("*EL FILE", "*EL OUTPUT, DOUBLE")
+
+    def read(run):
+        found, ended = read_frd_doubles(run.path(".frd"))
+        held = doubles(read_rout(run.path(".rout"))[0])
+        same = sum(held[4 * (n - 1) + 1 : 4 * n] == tuple(u) for n, u in found["DISP"].items())
+        return [
+            ("nodes whose displacement is the restart's", same, len(held) / 4, 0),
+            ("results, and an end", len(found) + ended, 5, 0),
+            *((f"loads held, and {what}", by, 0, 1e-9) for what, by in balance(deck, found).items()),
+        ]
+
+    return deck, read
 
 
 def cylinder(cells, kind):
@@ -251,6 +281,7 @@ def cases():
     for poisson in (0.3, 0.0):
         for cells in ((10, 1, 1), (20, 2, 2), (40, 4, 4), (80, 8, 8)):
             yield (f"cantilever C3D10 nu={poisson}", "x".join(map(str, cells)), *cantilever(cells, poisson))
+    yield ("results as doubles", "20x2x2", *in_full())
     for cells in ((10, 2, 2), (40, 4, 4)):
         yield ("cantilever C3D4 nu=0.3", "x".join(map(str, cells)), *cantilever(cells, 0.3, "C3D4"))
     for kind in ("C3D10", "C3D20R"):

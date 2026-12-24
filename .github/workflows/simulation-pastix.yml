@@ -1,0 +1,51 @@
+# Temporary: docs/study/simulation-solver.md's PaStiX build. Deleted before its PR is ready.
+name: simulation pastix
+on:
+  push:
+    branches: [docs/simulation-solver]
+    paths: [.github/workflows/simulation-pastix.yml]
+permissions:
+  contents: read
+jobs:
+  pastix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.81.0
+          run-install: false
+      - name: Build against conda-forge's PaStiX
+        run: |
+          set -euxo pipefail
+          mkdir "$RUNNER_TEMP/pastix" && cd "$RUNNER_TEMP/pastix"
+          pixi init .
+          pixi add libpastix==6.4.0 'libscotch=*=int32_*' 'arpack=*=nompi_*' spooles 'gcc==15.3.0' 'gfortran==15.3.0' cmake ninja pkg-config
+          pixi list
+          env=$PWD/.pixi/envs/default
+          grep -n "INT64\|INTSIZE" "$env"/include/pastix/config.h "$env"/include/spm/config.h "$env"/include/*/config.h | sort -u || true
+          git clone -q --depth 1 --branch v2.24 https://github.com/Dhondtguido/CalculiX ccx
+          pixi run cmake -S ccx -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_Fortran_COMPILER=gfortran \
+            -DPASTIX=ON -DSPOOLES=OFF -DCALCULIX_INT64=ON -DCMAKE_PREFIX_PATH="$env" -DCMAKE_C_FLAGS="-w -fpermissive -I$env/include -I$env/include/pastix -I$env/include/spm" \
+            -DCMAKE_Fortran_FLAGS="-w -fallow-argument-mismatch"
+          pixi run cmake --build build
+          ldd build/CalculiX
+          echo "CCX=$PWD/build/CalculiX" >>"$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$env/lib" >>"$GITHUB_ENV"
+          # METIS's ordering: ccx asks for Scotch's unless told, and this PaStiX has none.
+          echo "PASTIX_ORDERING=1" >>"$GITHUB_ENV"
+      - name: Solves
+        run: |
+          sudo swapoff -a
+          cd tests/simulation
+          python3 check.py "$CCX" 1 || true
+          for of in "block 10" "wall 22" "wall 70" "block 23" "wall 157" "block 39"; do
+            python3 measure.py speed "$CCX" $of PASTIX 4 2400 14 || true
+            python3 measure.py speed "$CCX" $of PASTIX 1 2400 14 || true
+          done
+      - name: Repeatability
+        run: cd tests/simulation && python3 measure.py repeat "$CCX" 4 "$RUNNER_TEMP/kept"
+        continue-on-error: true
