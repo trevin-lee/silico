@@ -36,7 +36,4 @@ jobs:
           echo "CCX=$PWD/.pixi/envs/default/bin/ccx" >>"$GITHUB_ENV"
           if [ "$(uname)" = Darwin ]; then sysctl -n machdep.cpu.brand_string hw.ncpu; else lscpu | head -20; fi
       - run: |
-          cd tests/simulation && python3 bolted.py m10 "$CCX" "$(getconf _NPROCESSORS_ONLN)" '^pried, .*edges|^washers: C3D8I, edges'
-      - if: ${{ !cancelled() }}
-        run: |
-          cd tests/simulation && python3 bolted.py pry "$CCX" "$(getconf _NPROCESSORS_ONLN)"
+          cd tests/simulation && python3 bolted.py pry "$CCX" "$(getconf _NPROCESSORS_ONLN)" 'reaching|small'

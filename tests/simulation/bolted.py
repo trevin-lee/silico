@@ -63,8 +63,8 @@ class Joint:
         # tetrahedra some always touch it by an edge or a corner (`naive`). `wedges` puts one
         # layer of C3D15 over it; `equations` parts the tetrahedra itself and ties them by
         # *EQUATION as the card would.
-        # `bracket` (reach, far, line) makes both plates rectangles: `reach` to the back of the axis
-        # and to both sides, `far` to the front, with a row of nodes across them at x = `line`.
+        # `bracket` (reach, far, line, back) makes both plates rectangles: `reach` to both sides of
+        # the axis, `back` behind it, `far` in front, with a row of nodes across them at x = `line`.
         # `counterbore` (radius, left, ring) lets the head down into the plate under it, which has
         # `left` of its thickness below the head and no washer there; a circle of nodes is at `ring`.
         # `sharp` halves the ring of elements beside each edge that bears when a joint pries (the
@@ -173,8 +173,9 @@ class Joint:
             for p, q in zip(radii, radii[1:]) for k in range(4 * around)
         ]
 
-    def square(self, seat, reach, far, line, around, size):
-        """From the circle `seat` out to a square `reach` each way, then on in x to `far`."""
+    def square(self, seat, reach, far, line, back, around, size):
+        """From the circle `seat` out to a square `reach` each way, then on in x to `far`, and to
+        `back` behind."""
         turns = [(k / around - 1.5) * math.pi / 2 for k in range(4 * around)]
         n = max(2, len(self.grade(seat, reach, size)) - 1)
         rim = lambda t: (reach * math.cos(t) / max(abs(math.cos(t)), abs(math.sin(t))), reach * math.sin(t) / max(abs(math.cos(t)), abs(math.sin(t))))
@@ -187,7 +188,10 @@ class Joint:
         for a, b in zip(ends, ends[1:]):
             steps = max(2, round((b - a) / (reach / 4)))
             columns += [a + (b - a) * i / steps for i in range(1, steps + 1)]
-        return cells + [[(a, p), (b, p), (b, q), (a, q)] for a, b in zip(columns, columns[1:]) for p, q in zip(side, side[1:])]
+        steps = round((back - reach) / (reach / 4))
+        behind = [-back + (back - reach) * i / steps for i in range(steps + 1)] if steps else []
+        spans = [*zip(columns, columns[1:]), *zip(behind, behind[1:])]
+        return cells + [[(a, p), (b, p), (b, q), (a, q)] for a, b in spans for p, q in zip(side, side[1:])]
 
     def across(self, body, height, total):
         """`total` as an even line load across a face of `body` at x = `line`: the forces on its nodes."""
@@ -782,7 +786,16 @@ def pry(ccx, threads, only=""):
         for thick, line in ((10.0, 40.0), (10.0, 20.0), (5.0, 40.0), (5.0, 20.0), (15.0, 40.0), (15.0, 20.0)):
             name = f"bracket {thick:g} thick, load at {line:g}: {mesh}"
             if re.search(only, name) and (mesh == "C3D8I, edges" or (thick, line) == (10.0, 40.0)):
-                good &= solve(ccx, name, Joint(20.0, 4 + 2 * thick, 7.665, 10.0, bracket=(20.0, line + 10, line), **made), preload, services, load_to="across", **how)
+                good &= solve(ccx, name, Joint(20.0, 4 + 2 * thick, 7.665, 10.0, bracket=(20.0, line + 10, line, 20.0), **made), preload, services, load_to="across", **how)
+        # What could show the joints study's rule wrong: a heel at the far edge of a plate that
+        # reaches far behind the screw, and a screw that gains from a small load on thin plates.
+        name = f"bracket 10 thick, reaching 60 back, load at 40: {mesh}"
+        if re.search(only, name) and mesh in ("C3D8I, edges", "C3D8I, edges, fine"):
+            good &= solve(ccx, name, Joint(20.0, 24.0, 7.665, 10.0, bracket=(20.0, 50.0, 40.0, 60.0), **made), preload, services, load_to="across", **how)
+        for line, part in ((40.0, 0.03), (20.0, 0.045)):
+            name = f"bracket 5 thick, a small load at {line:g}: {mesh}"
+            if re.search(only, name) and mesh in ("C3D8I, edges", "C3D8I, edges, fine"):
+                good &= solve(ccx, name, Joint(20.0, 14.0, 7.665, 10.0, bracket=(20.0, line + 10, line, 20.0), **made), preload, [round(preload * part, 1)], load_to="across", **how)
         name = f"counterbored: {mesh}"
         if re.search(only, name) and mesh in ("C3D8I, edges", "C3D10"):
             by_model = [33478.0, 33402.0, 33486.0, 34007.0, 35274.0]
