@@ -30650,8 +30650,102 @@ fn a_conflicting_dimension_is_placed_reads_over_defined_naming_them_and_driven_c
 }
 
 #[test]
+fn a_dimension_typed_as_an_expression_that_over_defines_is_offered_with_make_it_driven_off_saying_why()
+ {
+    // Fable's SD7 ruling (docs/design/m7.0-parameters.md, section 7): the right side's
+    // second length typed `=30 mm` where the first holds 20 is placed, holding its
+    // expression, and offered; Make it driven is drawn off, its reason `set_field`'s
+    // refusal in place of its words. A click on it, or 1, sends nothing and leaves the
+    // prompt open; 2 (Leave) closes it, sending nothing; and, again, Esc (Cancel) undoes
+    // the add byte for byte.
+    use eframe::egui::Key;
+    use silico_core::sketch_states::SketchState;
+    let f = fixture();
+    counting(&f);
+    let (mut h, _) = f.opened("example.silico", EXAMPLE);
+    let (id, _, _) = fully_defined(&f, &mut h);
+    let session = h.state().tabs()[0].id;
+    let third = over_define(&f, &mut h, 60.0, "=30 mm", 9);
+    assert!(
+        text_of(&f.sessions, &h).contains("\"=30 mm\""),
+        "the expression held"
+    );
+    let reason = format!(
+        "constraints.{third} is driven by \"=30 mm\": write its value as a number before making it a reference"
+    );
+    step_until(&mut h, "the prompt", |h| prompt(h).is_some());
+    let driven_off = |h: &AppHarness| {
+        prompt(h)
+            .and_then(|p| p.query_by_role_and_label(Role::Button, "Make it driven"))
+            .is_some_and(|button| button.accesskit_node().is_disabled())
+    };
+    assert!(driven_off(&h));
+    assert!(
+        prompt(&h).unwrap().query_by_label(&reason).is_some(),
+        "{:?}",
+        everything(&h)
+    );
+    assert!(
+        prompt(&h)
+            .unwrap()
+            .query_by_label("Shows the measured value in parentheses, and constrains nothing.")
+            .is_none()
+    );
+    let sent = h.state().tabs()[0].sent.clone();
+    let revision = f.sessions.status(&session).session.unwrap().revision;
+    let text = text_of(&f.sessions, &h);
+    let unchanged = |h: &mut AppHarness| {
+        for _ in 0..10 {
+            step(h);
+        }
+        assert_eq!(h.state().tabs()[0].sent, sent);
+        assert_eq!(
+            f.sessions.status(&session).session.unwrap().revision,
+            revision
+        );
+        assert_eq!(text_of(&f.sessions, h), text);
+        assert!(prompt(h).is_some());
+        assert!(driven_off(h));
+    };
+    choose_in_prompt(&mut h, "Make it driven");
+    unchanged(&mut h);
+    h.key_press(Key::Num1);
+    unchanged(&mut h);
+    // 2: Leave, which sends nothing and closes the prompt.
+    h.key_press(Key::Num2);
+    step_until(&mut h, "the prompt closed", |h| prompt(h).is_none());
+    for _ in 0..10 {
+        step(&mut h);
+    }
+    assert_eq!(h.state().tabs()[0].sent, sent);
+    assert_eq!(text_of(&f.sessions, &h), text);
+    assert_eq!(
+        sketch_state(&h).map(|s| s.0),
+        Some(SketchState::OverDefined)
+    );
+    // Again, on a sketch over defined already: Esc, Cancel, undoes the add byte for byte.
+    read_with_constraints(&mut h, 9);
+    let before = text_of(&f.sessions, &h);
+    over_define(&f, &mut h, 65.0, "=35 mm", 10);
+    step_until(&mut h, "the prompt", |h| prompt(h).is_some());
+    assert!(driven_off(&h));
+    h.key_press(Key::Escape);
+    step(&mut h);
+    settled(&mut h);
+    assert_eq!(h.state().tabs()[0].sent.last(), Some(&Sent::Undo(None)));
+    assert_eq!(text_of(&f.sessions, &h), before);
+    step_until(&mut h, "the prompt closed", |h| prompt(h).is_none());
+    assert!(
+        sketch_of_text(&f, &h, &id)
+            .constraints
+            .iter()
+            .any(|c| c.id.as_str() == third)
+    );
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
 fn the_modify_boxs_text_typed_reaches_the_core_as_typed_and_its_refusal_is_said_in_the_box() {
-    use silico_core::sketch_tools::Message;
     let f = fixture();
     counting(&f);
     let (mut h, _) = f.opened("example.silico", EXAMPLE);
@@ -30667,8 +30761,8 @@ fn the_modify_boxs_text_typed_reaches_the_core_as_typed_and_its_refusal_is_said_
         step(h);
     };
     let id = rectangle_dimensioned(&f, &mut h);
-    typed(&mut h, "25mm");
-    assert_eq!(field(&h).as_deref(), Some("25mm"));
+    typed(&mut h, "9deg");
+    assert_eq!(field(&h).as_deref(), Some("9deg"));
     assert_eq!(
         sketch_mode(&h)
             .unwrap()
@@ -30676,16 +30770,23 @@ fn the_modify_boxs_text_typed_reaches_the_core_as_typed_and_its_refusal_is_said_
             .dimension_preview()
             .and_then(|p| p.modify.clone())
             .as_deref(),
-        Some("25mm")
+        Some("9deg")
     );
     h.key_press(eframe::egui::Key::Enter);
     step(&mut h);
     step(&mut h);
-    // The core read no number of it: said in the box, nothing added, the box still open.
-    let refused = Message::NotANumber.text();
+    // An angle at a length, which the core's reader refuses in section 4.3's words, quoted
+    // as typed: said in the box, nothing added, the box still open.
     step_until(&mut h, "the refusal said", |h| {
         h.query_by_role_and_label(Role::Dialog, "Modify dimension")
-            .is_some_and(|d| d.query_by_label(&refused).is_some())
+            .is_some_and(|d| {
+                d.query_all_by_label_contains("\"9deg\" is an angle, and constraints.")
+                    .filter_map(|n| {
+                        let n = n.accesskit_node();
+                        n.value().or_else(|| n.label())
+                    })
+                    .any(|said| said.ends_with(".value is a length"))
+            })
     });
     assert_eq!(sketch_of_text(&f, &h, id.as_str()).constraints.len(), 6);
     // Its field takes at most 256 characters: 300 typed after its four, 252 of them kept.

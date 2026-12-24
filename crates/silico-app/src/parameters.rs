@@ -800,6 +800,7 @@ mod tests {
                 .collect(),
             profile_problems: Vec::new(),
             profile_problems_total: 0,
+            expressions: Default::default(),
         }
     }
 

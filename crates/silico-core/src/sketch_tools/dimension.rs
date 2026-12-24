@@ -78,20 +78,22 @@
 //! viewport answers with the revision it made, or its refusal.
 
 use super::adds::Adds;
-use super::build::Builder;
+
 use super::geometry::{cross, distance, dot, length, scale, sub, unit};
 use super::infer::{View, pick_in};
 use super::{AddToken, Axes, Context, Message, NewIds, Outcome, Xy, geometry};
 use crate::command::Revision;
 use crate::command::sketch::SketchRead;
 use crate::document::json::{self, At, Node, Value};
-use crate::document::sketch_edit::{self, Geo};
+use crate::document::sketch_edit::{self, Geo, Members};
 use crate::document::{
-    Angle, ElementId, FeatureId, Form, Length, LineSide, Reference, SketchConstraint,
+    Angle, Decimal, DecimalError, ElementId, FeatureId, Form, Length, LineSide, Parameter,
+    ParameterValue, Reference, SketchConstraint, evaluate_parameters, well_formed_name,
 };
+use crate::expr::{Expression, Field, Unit};
 use crate::sketch_states::{ConstraintState, SketchState, SketchStates};
 use crate::{Error, ErrorCode};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How nearly two lines' directions as drawn (each its `to` less its `from`, an axis's a
 /// unit vector) must cross to nothing for the lines to be parallel, in square millimetres:
@@ -269,6 +271,10 @@ struct Modify {
     /// Whether the person has typed in it: then a newer read's value doesn't replace its
     /// text.
     touched: bool,
+    /// The ID its add gives the dimension, drawn when its text is first read and kept while
+    /// it's open (a refusal of its text names `constraints.<id>.value`), drawn again only if
+    /// a newer read holds it.
+    id: Option<ElementId>,
 }
 
 /// The last dimension placed: its add's token, its constraint, the revision the add made
@@ -617,7 +623,14 @@ impl SmartDimension {
             // can't offer (the moment's past), settles it.
             let offer = if context.revision == made {
                 placed.placement(context.sketch_id).and_then(|placement| {
-                    offer_of(context.sketch_id, context.sketch, states, made, &placement)
+                    offer_of(
+                        context.sketch_id,
+                        context.sketch,
+                        states,
+                        context.expressions,
+                        made,
+                        &placement,
+                    )
                 })
             } else {
                 None
@@ -684,9 +697,16 @@ impl SmartDimension {
                 Outcome::default()
             }
             DimensionEvent::Enter => match self.modify.take() {
-                Some(modify) => {
-                    let placed = typed(&modify.form, &modify.text)
-                        .and_then(|form| self.place(&view, ids, form, context.revision, states));
+                Some(mut modify) => {
+                    let placed = modify_id(&mut modify, &view, ids)
+                        .and_then(|id| {
+                            let (form, expression) =
+                                typed(context, &id, &modify.form, &modify.text)?;
+                            Ok((id, form, expression))
+                        })
+                        .and_then(|(id, form, expression)| {
+                            self.place(&view, id, form, expression, context.revision, states)
+                        });
                     placed.unwrap_or_else(|message| {
                         self.modify = Some(modify);
                         Outcome::said(message)
@@ -695,8 +715,10 @@ impl SmartDimension {
                 None => Outcome::default(),
             },
             DimensionEvent::Escape => match self.modify.take() {
-                Some(modify) => self
-                    .place(&view, ids, modify.form, context.revision, states)
+                Some(mut modify) => modify_id(&mut modify, &view, ids)
+                    .and_then(|id| {
+                        self.place(&view, id, modify.form, None, context.revision, states)
+                    })
                     .unwrap_or_else(Outcome::said),
                 None if self.picks.pop().is_some() => {
                     self.lock = None;
@@ -810,6 +832,7 @@ impl SmartDimension {
                     text: value_text(&offered.form).unwrap_or_default(),
                     form: offered.form,
                     touched: false,
+                    id: None,
                 });
                 Outcome::default()
             }
@@ -828,20 +851,20 @@ impl SmartDimension {
     fn place(
         &mut self,
         view: &View<'_>,
-        ids: &mut dyn NewIds,
+        id: ElementId,
         form: Form,
+        expression: Option<String>,
         read: Revision,
         states: &SketchStates,
     ) -> Result<Outcome, Message> {
-        let mut builder = Builder::new(ids, view, false);
-        builder.constraint(form).map_err(Message::NoId)?;
-        let members = builder.members;
-        let Some(constraint) = members.constraints.first() else {
-            return Err(Message::NoId(Error::bug(
-                "a dimension was built with no constraint",
-            )));
+        let members = Members {
+            constraints: vec![SketchConstraint {
+                id: id.clone(),
+                form,
+            }],
+            ..Members::default()
         };
-        let id = constraint.id.clone();
+        let constraint = &members.constraints[0];
         if let Err(refused) = sketch_edit::add(&view.sketch, &members) {
             let own = format!("constraints.{id}");
             let about = |e: &Error| {
@@ -865,7 +888,7 @@ impl SmartDimension {
         let token = self.adds.issue(&members);
         self.placed = Some(Placed {
             token,
-            constraint: id,
+            constraint: id.clone(),
             revision: None,
             read,
             kind: PlacementKind::add_on(states),
@@ -876,6 +899,7 @@ impl SmartDimension {
         self.picks.extend(kept);
         Ok(Outcome {
             add: Some(members),
+            expressions: expression.into_iter().map(|e| (id.clone(), e)).collect(),
             token: Some(token),
             ..Outcome::default()
         })
@@ -1401,21 +1425,23 @@ fn rounded(mm: f64) -> Result<Length, NotOffered> {
     Length::rounded(mm).ok_or(Some(Message::TooFar))
 }
 
-/// A dimension's value as a Modify box reads it ([`read_typed`]): a length in millimetres
-/// or an angle in degrees, as the dimension's form holds it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A value as a value box reads it ([`read_typed`]): a length in millimetres, an angle in
+/// degrees, or a `number` parameter's number, as its field holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypedValue {
     Length(Length),
     Angle(Angle),
+    Number(Decimal),
 }
 
 impl TypedValue {
     /// The value as the document writes it, as `set_field` of a dimension's `value` takes
     /// it: its number, unplaced.
-    pub fn node(self) -> Node {
+    pub fn node(&self) -> Node {
         let number = match self {
             TypedValue::Length(value) => value.to_string(),
             TypedValue::Angle(value) => value.to_string(),
+            TypedValue::Number(value) => value.plain().to_owned(),
         };
         Node {
             at: At::UNPLACED,
@@ -1424,55 +1450,364 @@ impl TypedValue {
     }
 }
 
-/// What a Modify box's `text` gives `dimension`, the dimension it's for: the one Smart
-/// Dimension measured, or a placed one, as the document holds it, being edited. Read as the
-/// document reads a value (SD9): one JSON number, whitespace about it allowed, at most the
-/// quantity's decimals (6 for millimetres, 9 for degrees), in range of what a document
-/// holds; anything else that's JSON (a string, `true`, `null`), or isn't, is
-/// [`Message::NotANumber`], as is any text for a form that isn't a dimension. A number
-/// refused is [`Message::ValueRefused`], repeated to its first [`SHOWN`] characters. The
-/// range the dimension itself allows (a length above 0, an angle within a turn) is the
-/// gate's, which the add or the `set_field` meets.
-pub fn read_typed(dimension: &Form, text: &str) -> Result<TypedValue, Message> {
-    let node = json::read(text.as_bytes()).map_err(|_| Message::NotANumber)?;
-    let Value::Number(number) = node.value else {
-        return Err(Message::NotANumber);
+/// The field a value box's text is typed into (docs/design/m7.0-parameters.md, section 7):
+/// the feature it's a field of (none for a parameter's value), its path as the commands'
+/// refusals name it (`constraints.kb000004.value`, `parameters.holes.value`), what it holds
+/// (a length, an angle, or a `number` parameter's number), the expression it holds now, if
+/// it holds one, and the document's parameters.
+#[derive(Debug, Clone, Copy)]
+pub struct TypedField<'a> {
+    pub feature: Option<&'a FeatureId>,
+    pub path: &'a str,
+    pub kind: Field,
+    pub expression: Option<&'a str>,
+    pub parameters: &'a [Parameter],
+}
+
+impl<'a> TypedField<'a> {
+    /// The `value` of the dimension of form `form` at `path` in the sketch `sketch`, holding
+    /// `expression` if it does; none for a form that isn't a driving dimension: a relation,
+    /// or a reference dimension, whose value is the solve's.
+    pub fn dimension(
+        sketch: &'a FeatureId,
+        path: &'a str,
+        form: &Form,
+        expression: Option<&'a str>,
+        parameters: &'a [Parameter],
+    ) -> Option<Self> {
+        // The forms that are dimensions are `Form::driving`'s; a reference dimension's value
+        // is the solve's, so it has no box, as a relation has none (Fable's ruling;
+        // docs/design/m7.0-parameters.md, section 7).
+        let kind = match (form.driving(), form) {
+            (Some(true), Form::Angle { .. }) => Field::Angle,
+            (Some(true), _) => Field::Length,
+            _ => return None,
+        };
+        Some(TypedField {
+            feature: Some(sketch),
+            path,
+            kind,
+            expression,
+            parameters,
+        })
+    }
+
+    /// `error`, at this field: its feature, and its path.
+    fn at(&self, error: Error) -> Error {
+        let error = error.with_parameter(self.path);
+        match self.feature {
+            Some(feature) => error.with_feature(feature.as_str()),
+            None => error,
+        }
+    }
+
+    /// Section 4.1's refusal of a string that's no expression, here.
+    fn string_refused(&self) -> Message {
+        Message::ValueRefused(crate::document::string_refused(
+            self.feature.map(FeatureId::as_str),
+            self.path,
+            At::UNPLACED,
+            self.kind,
+        ))
+    }
+}
+
+/// What a value box's text gives its field ([`read_typed`], section 7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Typed {
+    /// A number, sent as the field's number ([`TypedValue::node`]).
+    Value(TypedValue),
+    /// An expression, `=` and its canonical text, sent as the field's string.
+    Expression(String),
+    /// A name no parameter has: the box offers to make it (`add_parameter`, then the field
+    /// as `=name`). Nothing is sent unless the person takes the offer.
+    NewParameter(String),
+    /// A number typed where the field holds `expression`: refused by default, the box
+    /// showing the expression, `value` replacing it only if the person chooses. No command's
+    /// refusal: the box's words are the app's.
+    Held {
+        expression: String,
+        value: TypedValue,
+    },
+    /// A number typed where the field is `=name` alone and `name`'s own value is a number of
+    /// the field's kind: `set_parameter` of `name` to `value`, SolidWorks' global variables
+    /// being two-way. The box's choice, never a command's.
+    SetParameter { name: String, value: TypedValue },
+}
+
+impl Typed {
+    /// What `set_field` of the field takes, if this is sent as it stands: a value's number or
+    /// an expression's string; none for an offer or a held value, which the box answers.
+    pub fn node(&self) -> Option<Node> {
+        match self {
+            Typed::Value(value) => Some(value.node()),
+            Typed::Expression(text) => Some(Node {
+                at: At::UNPLACED,
+                value: Value::String(text.clone()),
+            }),
+            Typed::NewParameter(_) | Typed::Held { .. } | Typed::SetParameter { .. } => None,
+        }
+    }
+}
+
+/// What a value box's `text` gives `field` (SD9, widened by docs/design/m7.0-parameters.md,
+/// section 7). The text is text, never JSON; its outer spaces are trimmed.
+/// - `=…` is read as an expression of the field's kind, over the document's parameters, and
+///   sent as its canonical text; a name no parameter has, alone, is offered as a new one.
+/// - A bare name, not a reserved word in any case, is read as `=name`.
+/// - A plain number is read as the document reads one (SD9): one JSON number, at most the
+///   quantity's decimals (6 for millimetres, 9 for degrees), in range; refused, it's
+///   [`Message::ValueRefused`], repeated to its first [`SHOWN`] characters.
+/// - An optional `-`, a number, and one unit word of the field's kind (`6 mm`, `1 in`) is
+///   read as the plain number it evaluates to, rounded as the kind is written; one of
+///   another kind is refused in section 4.3's words, quoted as typed, with no suggestion.
+///   A text of that shape whose number passes a literal's bounds (section 2.1) is refused
+///   in section 4.1's words for the number, quoted the same way, before its unit word's
+///   kind is looked at: `"1e400 mm" writes 1e400, whose plain decimal is longer than the
+///   32 characters a number may be`.
+/// - Anything else (empty text, `true`, `Width=50`) gets section 4.1's string refusal, as
+///   the commands word it.
+///
+/// A number typed where the field holds an expression is answered as data
+/// ([`Typed::Held`], or [`Typed::SetParameter`] at a bare parameter whose value is a
+/// number). The range the field itself allows (a length above 0, an angle within a turn)
+/// is the gate's, which the add or the `set_field` meets.
+pub fn read_typed(field: &TypedField<'_>, text: &str) -> Result<Typed, Message> {
+    let text = text.trim();
+    if text.starts_with('=') {
+        return expression_typed(field, text);
+    }
+    if well_formed_name(text) && !crate::expr::is_reserved(text) {
+        return expression_typed(field, &format!("={text}"));
+    }
+    let value = if let Ok(node) = json::read(text.as_bytes())
+        && let Value::Number(number) = node.value
+    {
+        number_typed(field, &number)?
+    } else {
+        match Expression::parse(&format!("={text}")) {
+            Ok(literal) if literal.is_unit_literal() => unit_typed(field, text, &literal)?,
+            _ => {
+                return Err(past_bounds(field, text).unwrap_or_else(|| field.string_refused()));
+            }
+        }
     };
+    let Some(expression) = field.expression else {
+        return Ok(Typed::Value(value));
+    };
+    // At `=name`, `name` a number of the field's kind: the box may set it.
+    let bare = Expression::parse(expression)
+        .ok()
+        .and_then(|e| e.bare_name().map(str::to_owned));
+    let parameter = bare.and_then(|name| field.parameters.iter().find(|p| p.name == name));
+    let own = parameter.filter(|p| {
+        matches!(
+            (&p.value, field.kind),
+            (ParameterValue::Length(_), Field::Length)
+                | (ParameterValue::Angle(_), Field::Angle)
+                | (ParameterValue::Number(_), Field::Number)
+        )
+    });
+    Ok(match own {
+        Some(parameter) => Typed::SetParameter {
+            name: parameter.name.clone(),
+            value,
+        },
+        None => Typed::Held {
+            expression: expression.to_owned(),
+            value,
+        },
+    })
+}
+
+/// `text`, starting with `=`, read as [`read_typed`] reads an expression: refused as the
+/// gate refuses it at the field, if it doesn't read, reads a name no parameter has (but a
+/// name alone, which is offered), or isn't the field's kind over the parameters' values.
+fn expression_typed(field: &TypedField<'_>, text: &str) -> Result<Typed, Message> {
+    let refused = |error: Error| Message::ValueRefused(field.at(error));
+    let expression = Expression::parse(text).map_err(refused)?;
+    let values = evaluate_parameters(field.parameters);
+    let names: Vec<(&str, Option<crate::expr::Quantity>)> = field
+        .parameters
+        .iter()
+        .zip(values)
+        .map(|(p, value)| (p.name.as_str(), value))
+        .collect();
+    if let Some(name) = expression
+        .names()
+        .into_iter()
+        .find(|name| names.iter().all(|(n, _)| n != name))
+    {
+        // A name alone is offered as a new parameter only where `add_parameter` would take
+        // it: spelled as a name may be (section 2.5) and no parameter's but for case (section
+        // 4.2). Otherwise it's refused as the gate refuses it.
+        let twin = names.iter().any(|(n, _)| n.eq_ignore_ascii_case(name));
+        if expression.bare_name().is_some() && well_formed_name(name) && !twin {
+            return Ok(Typed::NewParameter(name.to_owned()));
+        }
+        let scope: Vec<(&str, crate::expr::Quantity)> = names
+            .iter()
+            .filter_map(|(n, value)| value.map(|value| (*n, value)))
+            .collect();
+        return Err(refused(expression.broken(name, scope.as_slice())));
+    }
+    // A parameter with no value of its own is the gate's to refuse, by its own name: the
+    // expression is sent as it reads.
+    if names
+        .iter()
+        .all(|(n, value)| value.is_some() || !expression.names().contains(n))
+    {
+        let scope: Vec<(&str, crate::expr::Quantity)> = names
+            .iter()
+            .filter_map(|(n, value)| value.map(|value| (*n, value)))
+            .collect();
+        expression
+            .evaluate_as(scope.as_slice(), field.kind, field.path)
+            .map_err(refused)?;
+    }
+    Ok(Typed::Expression(expression.canonical().to_owned()))
+}
+
+/// `text` (trimmed, as typed), an optional `-`, a number, and one unit word, of any kind
+/// (`1e400 mm`), whose number passes a literal's bounds (section 2.1): refused in section
+/// 4.1's words for the number, `text` quoted with no `=`, the number as written without its
+/// sign, before the unit word's kind is looked at (Fable's ruling). None for any other text.
+fn past_bounds(field: &TypedField<'_>, text: &str) -> Option<Message> {
+    let unsigned = text.strip_prefix('-').unwrap_or(text);
+    let end = crate::expr::number_end(unsigned.as_bytes(), 0);
+    let number = unsigned.get(..end)?;
+    let unit = unsigned.get(end..)?;
+    if !number.bytes().any(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // Its shape, the number put by one that reads: a unit literal, or no such text. A unit
+    // literal negated is one too (`is_unit_literal`), so the sign is left off.
+    if !Expression::parse(&format!("=1{unit}")).is_ok_and(|e| e.is_unit_literal()) {
+        return None;
+    }
+    let what = format!("\"{text}\"");
+    let message = match crate::expr::literal(number).err()? {
+        crate::expr::Bound::Digits => crate::expr::too_many_digits(&what, number),
+        crate::expr::Bound::Plain => crate::expr::too_long_plain(&what, number),
+    };
+    Some(Message::ValueRefused(
+        field.at(Error::new(ErrorCode::InvalidInput, message)),
+    ))
+}
+
+/// `number`, a JSON number's text, read as the field's kind holds it (SD9).
+fn number_typed(field: &TypedField<'_>, number: &str) -> Result<TypedValue, Message> {
     let shown = if number.chars().count() > SHOWN {
         format!("{}…", number.chars().take(SHOWN).collect::<String>())
     } else {
-        number.clone()
+        number.to_owned()
     };
-    let refused = |e: crate::document::NumberError, unit: &str| {
+    let refused = |e: &dyn std::fmt::Display, unit: &str| {
         Message::ValueRefused(
             Error::new(ErrorCode::InvalidInput, format!("{shown} {e}")).with_suggestion(format!(
                 "type a value in {unit}, as the document writes one"
             )),
         )
     };
-    match dimension {
-        Form::Angle { .. } => Angle::parse(&number)
+    match field.kind {
+        Field::Angle => Angle::parse(number)
             .map(TypedValue::Angle)
-            .map_err(|e| refused(e, "degrees, to 9 decimals")),
-        Form::Length { .. }
-        | Form::Distance { .. }
-        | Form::DistanceX { .. }
-        | Form::DistanceY { .. }
-        | Form::PointLineDistance { .. }
-        | Form::Radius { .. }
-        | Form::Diameter { .. } => Length::parse(&number)
+            .map_err(|e| refused(&e, "degrees, to 9 decimals")),
+        Field::Length => Length::parse(number)
             .map(TypedValue::Length)
-            .map_err(|e| refused(e, "millimetres, to 6 decimals")),
-        _ => Err(Message::NotANumber),
+            .map_err(|e| refused(&e, "millimetres, to 6 decimals")),
+        Field::Number => Decimal::parse(number).map(TypedValue::Number).map_err(|e| {
+            // The bounds are the expression language's (section 2.1), named once there.
+            let said = match e {
+                DecimalError::Digits => format!(
+                    "has more than the {} significant digits a number may have",
+                    crate::expr::SIGNIFICANT_DIGITS
+                ),
+                DecimalError::Plain => format!(
+                    "is longer than the {} characters a number may be written plainly",
+                    crate::expr::PLAIN_CHARACTERS
+                ),
+                DecimalError::NegativeZero => "is zero written with a minus sign".to_owned(),
+                DecimalError::Malformed => "isn't a number".to_owned(),
+            };
+            refused(&said, "a plain number")
+        }),
+        Field::Proportion | Field::Count => Err(field.string_refused()),
     }
 }
 
-/// `measured` with the value the Modify box's `text` gives it ([`read_typed`]).
-fn typed(measured: &Form, text: &str) -> Result<Form, Message> {
-    let typed = read_typed(measured, text)?;
+/// `text` (trimmed, as typed), a number and a unit word read as `literal`, as the plain
+/// number it evaluates to in the field's kind, rounded as the kind is written; or refused in
+/// section 4.3's words for another unit, quoted as typed, with no suggestion.
+fn unit_typed(
+    field: &TypedField<'_>,
+    text: &str,
+    literal: &Expression,
+) -> Result<TypedValue, Message> {
+    let none: [(&str, crate::expr::Quantity); 0] = [];
+    let refused = |message: String| {
+        Message::ValueRefused(field.at(Error::new(ErrorCode::InvalidInput, message)))
+    };
+    let value = literal
+        .evaluate(none.as_slice())
+        .map_err(|e| Message::ValueRefused(field.at(e)))?;
+    let (want, what) = match field.kind {
+        Field::Length => (Unit::LENGTH, "a length"),
+        Field::Angle => (Unit::ANGLE, "an angle"),
+        _ => (Unit::NONE, "a number with no unit"),
+    };
+    if value.unit != want {
+        return Err(refused(format!(
+            "\"{text}\" is {}, and {} is {what}",
+            value.unit.phrase(),
+            field.path
+        )));
+    }
+    let beyond = || {
+        refused(format!(
+            "\"{text}\" is {value}, beyond what {} can hold",
+            field.path
+        ))
+    };
+    match field.kind {
+        Field::Length => Length::rounded(value.value)
+            .map(TypedValue::Length)
+            .ok_or_else(beyond),
+        Field::Angle => Angle::rounded(value.value)
+            .map(TypedValue::Angle)
+            .ok_or_else(beyond),
+        // No unit word is a number's: refused above.
+        _ => Err(field.string_refused()),
+    }
+}
+
+/// `measured` with the value the Modify box's `text` gives it ([`read_typed`]), its
+/// dimension to be added as `id` in the sketch `context` reads: a number as its value, or an
+/// expression, carried by the add in its `value`'s place, with the value it has now (the
+/// gate works it out again). A name no parameter has is offered, and nothing is placed.
+fn typed(
+    context: &Context<'_>,
+    id: &ElementId,
+    measured: &Form,
+    text: &str,
+) -> Result<(Form, Option<String>), Message> {
+    let path = format!("constraints.{id}.value");
+    let Some(field) =
+        TypedField::dimension(context.sketch_id, &path, measured, None, context.parameters)
+    else {
+        return Err(Message::NotANumber);
+    };
+    let (value, expression) = match read_typed(&field, text)? {
+        Typed::Value(value) => (Some(value), None),
+        Typed::Expression(expression) => (None, Some(expression)),
+        Typed::NewParameter(name) => return Err(Message::NewParameter(name)),
+        // None: a dimension being placed holds no expression.
+        Typed::Held { value, .. } | Typed::SetParameter { value, .. } => (Some(value), None),
+    };
     let mut form = measured.clone();
-    match (&mut form, typed) {
-        (Form::Angle { value, .. }, TypedValue::Angle(typed)) => *value = typed,
+    match (&mut form, value) {
+        (_, None) => {}
+        (Form::Angle { value, .. }, Some(TypedValue::Angle(typed))) => *value = typed,
         (
             Form::Length { value, .. }
             | Form::Distance { value, .. }
@@ -1481,11 +1816,29 @@ fn typed(measured: &Form, text: &str) -> Result<Form, Message> {
             | Form::PointLineDistance { value, .. }
             | Form::Radius { value, .. }
             | Form::Diameter { value, .. },
-            TypedValue::Length(typed),
+            Some(TypedValue::Length(typed)),
         ) => *value = typed,
         _ => return Err(Message::NotANumber),
     }
-    Ok(form)
+    Ok((form, expression))
+}
+
+/// The ID `modify`'s add gives its dimension: the one it holds, or, if it holds none or a
+/// newer read (`view`) holds it, one drawn from `ids`, kept.
+fn modify_id(
+    modify: &mut Modify,
+    view: &View<'_>,
+    ids: &mut dyn NewIds,
+) -> Result<ElementId, Message> {
+    let taken = view.ids();
+    if let Some(id) = &modify.id
+        && !taken.contains(id)
+    {
+        return Ok(id.clone());
+    }
+    let id = ids.next(&|id| taken.contains(id)).map_err(Message::NoId)?;
+    modify.id = Some(id.clone());
+    Ok(id)
 }
 
 /// SolidWorks' choices for a dimension that over-defines (SD7; docs/ux/solidworks.md, §2).
@@ -1533,6 +1886,27 @@ pub struct Offer {
     pub state: ConstraintState,
     pub sketch_state: SketchState,
     placement: Placement,
+    /// Why Driven is off, where the read the offer is judged on holds an expression for the
+    /// dimension (docs/design/m7.0-parameters.md, section 7, Fable's SD7 ruling): the
+    /// refusal `set_field` would give its `driving` set to false ([`driven_refusal`]).
+    driven_refused: Option<Error>,
+}
+
+/// The refusal of a sketch's driving dimension, `member` (`constraints.ID`) of the sketch
+/// `sketch`, holding `expression` (its `"=…"`), made a reference (docs/design/
+/// m7.0-parameters.md, section 4.3): a reference's value is the solve's, so the expression
+/// would be dropped without a word, as FreeCAD drops it (expressions.md K3). Worded here
+/// once, for `set_field` of its `driving` to false and for SD7's offer, whose Driven it
+/// turns off ([`Offer::driven_refusal`]).
+pub fn driven_refusal(sketch: &str, member: &str, expression: &str) -> Error {
+    Error::new(
+        ErrorCode::InvalidInput,
+        format!(
+            "{member} is driven by \"{expression}\": write its value as a number before making it a reference"
+        ),
+    )
+    .with_feature(sketch)
+    .with_parameter(format!("{member}.driving"))
 }
 
 impl OfferRequest {
@@ -1552,10 +1926,12 @@ impl OfferRequest {
 }
 
 impl Offer {
-    /// What `choice` sends: none for leaving it.
+    /// What `choice` sends: none for leaving it, nor for Driven where it's off
+    /// ([`Offer::driven_refusal`]).
     pub fn request(&self, choice: OfferChoice) -> Option<OfferRequest> {
         let revision = self.placement.revision;
         match choice {
+            OfferChoice::Driven if self.driven_refused.is_some() => None,
             OfferChoice::Driven => Some(OfferRequest::driven(
                 revision,
                 self.placement.sketch.clone(),
@@ -1564,6 +1940,13 @@ impl Offer {
             OfferChoice::Leave => None,
             OfferChoice::Cancel => Some(OfferRequest::Undo { revision, to: None }),
         }
+    }
+
+    /// Why Driven is off: the dimension holds an expression in the read the offer was judged
+    /// on, so `set_field` would refuse its `driving` set to false, with this error. Leave and
+    /// Cancel are as for any dimension.
+    pub fn driven_refusal(&self) -> Option<&Error> {
+        self.driven_refused.as_ref()
     }
 }
 
@@ -1677,16 +2060,19 @@ pub fn offer(read: &SketchRead, revision: Revision, placement: &Placement) -> Op
         &read.sketch,
         &read.members,
         &read.states,
+        &read.expressions,
         revision,
         placement,
     )
 }
 
-/// [`offer`], from a read's parts: the sketch's ID, its members, and its states.
+/// [`offer`], from a read's parts: the sketch's ID, its members, its states, and the
+/// expressions its dimensions hold, by ID.
 fn offer_of(
     sketch: &FeatureId,
     members: &crate::document::Sketch,
     states: &SketchStates,
+    expressions: &BTreeMap<ElementId, String>,
     revision: Revision,
     placement: &Placement,
 ) -> Option<Offer> {
@@ -1732,5 +2118,12 @@ fn offer_of(
         state,
         sketch_state: states.state,
         placement: placement.clone(),
+        driven_refused: expressions.get(&placement.constraint).map(|expression| {
+            driven_refusal(
+                sketch.as_str(),
+                &format!("constraints.{}", placement.constraint),
+                expression,
+            )
+        }),
     })
 }

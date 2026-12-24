@@ -1,7 +1,7 @@
 //! A session's IDs and revisions, what its responses say of it and of the model read, the
 //! handle a command answers through ([`Running`]), and each command's result.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
@@ -18,7 +18,7 @@ use crate::Error;
 #[cfg(doc)]
 use crate::document;
 use crate::document::chain::Rewired;
-use crate::document::json::{self, Node, Plain};
+use crate::document::json::{self, Node, Plain, Value};
 use crate::document::sketch_edit::Members;
 use crate::document::write::{self, Layout, Out};
 use crate::document::{Angle, Coordinate, ElementId, Feature, FeatureId, Length, Plane, Sketch};
@@ -961,6 +961,42 @@ impl NewMembers {
             arcs: arcs?,
             constraints: constraints?,
         })
+    }
+
+    /// `members` as [`of`](Self::of) gives them, each constraint `expressions` names with
+    /// its `value` the expression's text in place of its number, as a `sketch_add` takes a
+    /// dimension driven by an expression (docs/design/m7.0-parameters.md, section 6.3): what
+    /// Smart Dimension's add sends ([`crate::sketch_tools::Outcome::expressions`]).
+    pub fn with_expressions(
+        members: &Members,
+        expressions: &BTreeMap<ElementId, String>,
+    ) -> Result<NewMembers, Error> {
+        let mut new = NewMembers::of(members)?;
+        if let Value::Array(items) = &mut new.constraints.value {
+            for item in items {
+                let Value::Object(fields) = &mut item.value else {
+                    continue;
+                };
+                let id = fields
+                    .iter()
+                    .find_map(|f| match (f.key.as_str(), &f.value.value) {
+                        ("id", Value::String(id)) => Some(id.clone()),
+                        _ => None,
+                    });
+                let Some(text) = id.and_then(|id| {
+                    expressions
+                        .iter()
+                        .find(|(e, _)| e.as_str() == id)
+                        .map(|(_, text)| text)
+                }) else {
+                    continue;
+                };
+                if let Some(value) = fields.iter_mut().find(|f| f.key == "value") {
+                    value.value.value = Value::String(text.clone());
+                }
+            }
+        }
+        Ok(new)
     }
 }
 

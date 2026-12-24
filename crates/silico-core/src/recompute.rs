@@ -14698,3 +14698,31 @@ mod checked_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod expression_key_tests {
+    use super::*;
+
+    /// A sketch whose line `na000001` has the driving length `value` (as written), `w` 40.
+    fn checked(value: &str) -> Checked {
+        let text = format!(
+            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": {}, "parameters": [{{"name": "w", "kind": "length", "value": 40}}], "features": [{{"id": "s0000001", "type": "sketch", "v": 1, "name": "S", "plane": "xy", "points": [{{"id": "pa000001", "x": 0, "y": 0, "construction": false}}, {{"id": "pa000002", "x": 20, "y": 0, "construction": false}}], "lines": [{{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}}], "circles": [], "arcs": [], "constraints": [{{"id": "kb000001", "type": "length", "line": "na000001", "value": {value}, "driving": true}}]}}]}}"#,
+            crate::document::NamingScheme::NUMBER,
+        );
+        let document = crate::document::read(text.as_bytes()).unwrap();
+        Checked::new(document).unwrap_or_else(|e| panic!("{:#?}", e.errors()))
+    }
+
+    #[test]
+    fn a_dimensions_solve_key_is_its_rounded_value_not_its_expressions_text() {
+        // Section 5.3: `=w / 2` at w 40 is 20 mm, the plain 20's key; `=w / 2 + 0 mm`, another
+        // text of the same value, shares it; 21 doesn't.
+        let key = |value: &str| Plan::sketches_of(&checked(value)).0;
+        let twenty = key("20");
+        assert_eq!(twenty.len(), 1);
+        assert_eq!(key(r#""=w / 2""#), twenty);
+        assert_eq!(key(r#""=w / 2 + 0 mm""#), twenty);
+        assert_ne!(key("21"), twenty);
+        assert_ne!(key(r#""=w / 2 + 1 mm""#), twenty);
+    }
+}

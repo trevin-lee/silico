@@ -22,6 +22,10 @@ struct Dim {
     ids: Counter,
     /// Each add's members, as made.
     made: Vec<Members>,
+    /// Each add's expressions, as made (`Outcome::expressions`).
+    expressions: Vec<BTreeMap<ElementId, String>>,
+    /// The document's parameters, as the context gives them.
+    parameters: Vec<crate::document::Parameter>,
     messages: Vec<Message>,
     left: bool,
     /// Which axes the pointer may take: both, as in a view square to the plane, unless a
@@ -43,6 +47,8 @@ impl Dim {
             },
             ids: Counter::after(100),
             made: Vec::new(),
+            expressions: Vec::new(),
+            parameters: Vec::new(),
             messages: Vec::new(),
             left: false,
             axes: Axes::BOTH,
@@ -60,6 +66,8 @@ impl Dim {
             construction: false,
             states: &self.states,
             axes: self.axes,
+            parameters: &self.parameters,
+            expressions: &NO_EXPRESSIONS,
         };
         let outcome = self.tool.handle(&context, &mut self.ids, event);
         if let Some(members) = &outcome.add {
@@ -70,6 +78,7 @@ impl Dim {
             assert!(members.points.is_empty() && members.lines.is_empty());
             assert_eq!(members.constraints.len(), 1, "{members:?}");
             self.made.push(members.clone());
+            self.expressions.push(outcome.expressions.clone());
             self.sketch = edited.sketch;
             self.states.dofs -= 1;
         }
@@ -575,6 +584,8 @@ fn smart_dimensions_hover_on_a_read_takes_the_axes_its_context_allows() {
         construction: false,
         states: &states,
         axes,
+        parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     d.tool.settle(&context(Axes { x: true, y: false }));
     assert_eq!(d.tool.preview().hover, Some(el("zz000001")));
@@ -1652,6 +1663,10 @@ fn smart_dimensions_messages_say_what_to_do() {
             "type a plain number, as a document writes one: no units, arithmetic, or expressions",
         ),
         (
+            Message::NewParameter("width".to_owned()),
+            "no parameter is named width: make it, then use it here",
+        ),
+        (
             Message::ValueRefused(Error::new(ErrorCode::InvalidInput, "1e400 is too large")),
             "1e400 is too large",
         ),
@@ -1720,17 +1735,42 @@ fn boxed() -> Dim {
 }
 
 #[test]
-fn the_box_takes_no_units_arithmetic_or_words_and_stays_open() {
+fn the_box_refuses_what_is_no_value_in_the_commands_words_and_stays_open() {
+    // Section 7 (docs/design/m7.0-parameters.md): text that's no number, no number and a
+    // unit word, no expression, and no name (a reserved word in any case is none) gets
+    // section 4.1's string refusal at the dimension's path, `constraints.<id>.value`, the ID
+    // the box drew for its add (the counter's first, t0000101), as `set_field` words it.
     for text in [
-        "", "abc", "10mm", "10 mm", "10/3", "3+4", "=10", "NaN", "nan", "Infinity", "-inf", "+5",
-        ".5", "5.", "05", "\"10\"", "true", "null", "[10]", "10,5", "1_000", "0x10", "1e", "10 10",
+        "", "  ", "10/3", "3+4", "-inf", "+5", "[10]", "10,5", "1_000", "\"10\"", "true", "TRUE",
+        "pi", "mm", "sin", "10 10", "Width=50", "10 mm mm",
     ] {
         let mut d = boxed();
         d.typed(text).enter();
-        assert_eq!(d.messages, vec![Message::NotANumber], "{text:?}");
+        let [Message::ValueRefused(error)] = d.messages.as_slice() else {
+            panic!("{text:?}: {:?}", d.messages);
+        };
+        assert_eq!(
+            (
+                error.code(),
+                error.feature(),
+                error.parameter(),
+                error.message(),
+                error.suggestion(),
+            ),
+            (
+                ErrorCode::InvalidInput,
+                Some("s0000001"),
+                Some("constraints.t0000101.value"),
+                "constraints.t0000101.value is a string, not a length in millimetres or an expression",
+                Some(
+                    "write a number, such as 10.5, or an expression starting with =, such as \"=width / 2\""
+                ),
+            ),
+            "{text:?}"
+        );
         assert_eq!(d.modify().as_deref(), Some(text), "{text:?}");
         assert!(d.made.is_empty(), "{text:?}");
-        // Still open: a number typed then is placed.
+        // Still open: a number typed then is placed, as the ID the refusal named.
         d.typed("12").enter();
         assert_eq!(
             d.placed(),
@@ -1741,6 +1781,172 @@ fn the_box_takes_no_units_arithmetic_or_words_and_stays_open() {
             },
             "{text:?}"
         );
+        assert_eq!(d.made[0].constraints[0].id, id("t0000101"), "{text:?}");
+    }
+}
+
+#[test]
+fn the_box_reads_a_number_and_a_unit_word_of_its_kind_as_the_plain_number() {
+    // `6 mm` is 6; `1 in` 25.4; `2.5 cm` 25; `-0.001 m` -1, refused then by the gate as a
+    // length at most 0; `0.5ft` 152.4; `1e1 mm` 10. Sent as numbers, never `"=6 mm"`.
+    for (text, want) in [
+        ("6 mm", "6"),
+        (" 1 in ", "25.4"),
+        ("2.5 cm", "25"),
+        ("0.5ft", "152.4"),
+        ("1e1 mm", "10"),
+        ("0.001 m", "1"),
+    ] {
+        let mut d = boxed();
+        d.typed(text).enter();
+        assert_eq!(d.messages, vec![], "{text:?}");
+        assert_eq!(
+            d.placed(),
+            Form::Length {
+                line: el("n0000001"),
+                value: mm(want),
+                driving: true
+            },
+            "{text:?}"
+        );
+        assert_eq!(d.expressions, vec![BTreeMap::new()], "{text:?}");
+    }
+    // An angle's unit at a length: section 4.3's words for another unit, quoted as typed,
+    // with no suggestion and no cause.
+    let mut d = boxed();
+    d.typed(" 90 deg ").enter();
+    let [Message::ValueRefused(error)] = d.messages.as_slice() else {
+        panic!("{:?}", d.messages);
+    };
+    assert_eq!(
+        (
+            error.feature(),
+            error.parameter(),
+            error.message(),
+            error.cause(),
+            error.suggestion()
+        ),
+        (
+            Some("s0000001"),
+            Some("constraints.t0000101.value"),
+            "\"90 deg\" is an angle, and constraints.t0000101.value is a length",
+            None,
+            None
+        )
+    );
+    assert!(d.made.is_empty());
+}
+
+#[test]
+fn the_box_sends_an_expression_or_a_bare_name_as_the_dimensions_text() {
+    // `w` 40 mm: `=w / 2` is placed as `=w / 2` (its canonical text), the form holding the
+    // measured 50 until the gate works it out; `w` alone is `=w`; `=( w-8 )/2` is written
+    // `=(w - 8) / 2`.
+    for (text, want) in [
+        ("=w / 2", "=w / 2"),
+        ("w", "=w"),
+        ("  w  ", "=w"),
+        ("=( w-8 )/2", "=(w - 8) / 2"),
+        ("=2 in", "=2 in"),
+    ] {
+        let mut d = boxed();
+        d.parameters = vec![length_parameter("w", "40")];
+        d.typed(text).enter();
+        assert_eq!(d.messages, vec![], "{text:?}");
+        assert_eq!(
+            d.placed(),
+            Form::Length {
+                line: el("n0000001"),
+                value: mm("50"),
+                driving: true
+            },
+            "{text:?}"
+        );
+        assert_eq!(
+            d.expressions,
+            vec![BTreeMap::from([(id("t0000101"), want.to_owned())])],
+            "{text:?}"
+        );
+        // What the add sends: the value its expression.
+        let new = crate::command::NewMembers::with_expressions(
+            d.made.last().unwrap(),
+            d.expressions.last().unwrap(),
+        )
+        .unwrap();
+        let json::Value::Array(items) = &new.constraints.value else {
+            panic!("{new:?}");
+        };
+        let json::Value::Object(fields) = &items[0].value else {
+            panic!("{new:?}");
+        };
+        let value = fields.iter().find(|f| f.key == "value").unwrap();
+        assert_eq!(
+            value.value.value,
+            json::Value::String(want.to_owned()),
+            "{text:?}"
+        );
+    }
+    // An expression of another kind, or one that reads no name a parameter has, or doesn't
+    // read: refused at the dimension's path, nothing placed.
+    for (text, says) in [
+        (
+            "=90",
+            "\"=90\" has no unit, and constraints.t0000101.value is a length",
+        ),
+        (
+            "=w * 1 deg",
+            "\"=w * 1 deg\" is a quantity in mm deg, and constraints.t0000101.value is a length",
+        ),
+        ("=w + v", "v"),
+    ] {
+        let mut d = boxed();
+        d.parameters = vec![length_parameter("w", "40")];
+        d.typed(text).enter();
+        let [Message::ValueRefused(error)] = d.messages.as_slice() else {
+            panic!("{text:?}: {:?}", d.messages);
+        };
+        assert_eq!(
+            (error.feature(), error.parameter()),
+            (Some("s0000001"), Some("constraints.t0000101.value")),
+            "{text:?}"
+        );
+        assert!(error.message().contains(says), "{text:?}: {error:?}");
+        assert!(d.made.is_empty(), "{text:?}");
+    }
+}
+
+#[test]
+fn a_name_no_parameter_has_is_offered_and_nothing_is_placed() {
+    // `width`, `=width`, and `null` (no reserved word) with no parameter of that name.
+    for (text, name) in [("width", "width"), ("=width", "width"), ("null", "null")] {
+        let mut d = boxed();
+        d.parameters = vec![length_parameter("w", "40")];
+        d.typed(text).enter();
+        assert_eq!(
+            d.messages,
+            vec![Message::NewParameter(name.to_owned())],
+            "{text:?}"
+        );
+        assert!(d.made.is_empty(), "{text:?}");
+        assert_eq!(d.modify().as_deref(), Some(text), "{text:?}");
+    }
+    // `null`, where a parameter has that name, reads as `=null`.
+    let mut d = boxed();
+    d.parameters = vec![length_parameter("null", "40")];
+    d.typed("null").enter();
+    assert_eq!(
+        d.expressions,
+        vec![BTreeMap::from([(id("t0000101"), "=null".to_owned())])]
+    );
+}
+
+/// A `length` parameter `name` of `value` mm.
+fn length_parameter(name: &str, value: &str) -> crate::document::Parameter {
+    crate::document::Parameter {
+        name: name.to_owned(),
+        kind: crate::document::ParameterKind::Length,
+        value: crate::document::ParameterValue::Length(mm(value)),
+        note: None,
     }
 }
 
@@ -1962,6 +2168,8 @@ fn a_dimension_placed_before_a_read_shows_it_keeps_its_id_taken() {
         construction: false,
         states: &under(),
         axes: Axes::BOTH,
+        parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let mut tool = SmartDimension::new();
     let mut ids = Lowest;
@@ -1993,6 +2201,8 @@ fn another_sketch_starts_the_tool_afresh() {
         construction: false,
         states: &under(),
         axes: Axes::BOTH,
+        parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     d.tool
         .handle(&context, &mut d.ids, DimensionEvent::Move([50.0, 50.0]));
@@ -2052,6 +2262,8 @@ fn a_problem_the_gate_finds_elsewhere_is_the_cores_to_answer() {
         construction: false,
         states: &under(),
         axes: Axes::BOTH,
+        parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let mut tool = SmartDimension::new();
     let mut ids = Counter::after(0);
@@ -3062,6 +3274,8 @@ fn another_sketch_forgets_the_placement() {
         construction: false,
         states: &under(),
         axes: Axes::BOTH,
+        parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     d.tool
         .handle(&context, &mut d.ids, DimensionEvent::Move([50.0, 50.0]));
@@ -3156,6 +3370,8 @@ fn settle_takes_a_read_with_no_event() {
         construction: false,
         states: &under(),
         axes: Axes::BOTH,
+        parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let out = d.tool.settle(&context);
     assert_eq!(out, Outcome::default());
@@ -3172,6 +3388,8 @@ fn settle_takes_a_read_with_no_event() {
         construction: false,
         states: &under(),
         axes: Axes::BOTH,
+        parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let out = d.tool.settle(&context);
     assert_eq!(out.message, Some(Message::DimensionChanged));
@@ -3403,6 +3621,8 @@ fn a_cancelled_press_leaves_the_offer_as_the_read_makes_it() {
         construction: false,
         states: &under(),
         axes: Axes::BOTH,
+        parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let mut tool = SmartDimension::new();
     let mut ids = Counter::after(0);
@@ -3509,6 +3729,8 @@ fn a_placement_not_yet_answered_holds_the_next() {
         construction: false,
         states: &under(),
         axes: Axes::BOTH,
+        parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let mut tool = SmartDimension::new();
     let mut ids = Counter::after(0);
@@ -3608,6 +3830,8 @@ fn an_add_with_an_edit_before_it_is_judged_through_the_tool_by_its_own_state() {
             construction: false,
             states: &under(),
             axes: Axes::BOTH,
+            parameters: &[],
+            expressions: &NO_EXPRESSIONS,
         };
         let mut tool = SmartDimension::new();
         let mut ids = Counter::after(0);
@@ -3631,6 +3855,8 @@ fn an_add_with_an_edit_before_it_is_judged_through_the_tool_by_its_own_state() {
             construction: false,
             states: &states,
             axes: Axes::BOTH,
+            parameters: &[],
+            expressions: &NO_EXPRESSIONS,
         };
         tool.settle(&context);
         let placement = tool.placement().unwrap();
@@ -3825,6 +4051,7 @@ fn read_with(
         regions: Vec::<Region>::new(),
         profile_problems: Vec::new(),
         profile_problems_total: 0,
+        expressions: BTreeMap::new(),
     }
 }
 
@@ -3841,6 +4068,8 @@ fn a_placement_is_known_once_its_add_is_answered_and_forgotten_if_refused() {
         construction: false,
         states: &under(),
         axes: Axes::BOTH,
+        parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let mut tool = SmartDimension::new();
     for at in [[20.0, 10.0], [20.0, 30.0]] {
@@ -4831,7 +5060,7 @@ fn dimensions() -> Vec<Form> {
             a: el("p0000001"),
             b: el("p0000002"),
             value: v,
-            driving: false,
+            driving: true,
         },
         Form::PointLineDistance {
             point: el("p0000001"),
@@ -4861,45 +5090,73 @@ fn dimensions() -> Vec<Form> {
 }
 
 /// The refusal's words, for a value refused.
-fn refusal(read: Result<TypedValue, Message>) -> String {
+fn refusal(read: Result<Typed, Message>) -> String {
     match read {
         Err(Message::ValueRefused(error)) => error.message().to_owned(),
         other => panic!("not refused as a value: {other:?}"),
     }
 }
 
+/// `form`'s value as a placed dimension `kb000004`'s, in the sketch `s0000001`, holding
+/// `expression`, over `parameters`.
+fn field<'a>(
+    sketch: &'a FeatureId,
+    form: &Form,
+    expression: Option<&'a str>,
+    parameters: &'a [crate::document::Parameter],
+) -> TypedField<'a> {
+    TypedField::dimension(
+        sketch,
+        "constraints.kb000004.value",
+        form,
+        expression,
+        parameters,
+    )
+    .unwrap()
+}
+
 #[test]
 fn an_edit_box_reads_each_dimensions_value_as_the_document_does() {
+    let sketch = sketch_id();
     for form in dimensions() {
         let angle = matches!(form, Form::Angle { .. });
+        let read_typed = |text: &str| read_typed(&field(&sketch, &form, None, &[]), text);
         // 12.5, read as the form's quantity, whatever its current value, and written for
         // `set_field` as the document writes it.
-        let read = read_typed(&form, "12.5").unwrap();
+        let read = read_typed("12.5").unwrap();
         let want = if angle {
             TypedValue::Angle(deg("12.5"))
         } else {
             TypedValue::Length(mm("12.5"))
         };
-        assert_eq!(read, want, "{form:?}");
+        assert_eq!(read, Typed::Value(want.clone()), "{form:?}");
         assert_eq!(
             read.node(),
-            json::Node {
+            Some(json::Node {
                 at: json::At::UNPLACED,
                 value: json::Value::Number("12.5".to_owned()),
-            },
+            }),
             "{form:?}"
         );
         // An exponent is read exactly and written out plainly: 1.05e1 is 10.5.
         assert_eq!(
-            read_typed(&form, " 1.05e1 ").unwrap().node().value,
+            read_typed(" 1.05e1 ").unwrap().node().unwrap().value,
             json::Value::Number("10.5".to_owned()),
             "{form:?}"
         );
-        // Words, JSON's other values, and units are no number.
-        for text in ["abc", "true", "\"5\"", "null", "12.5 mm", ""] {
+        // A unit word of the form's kind: 12.5 mm, or 12.5 deg, is 12.5.
+        let unit = if angle { "12.5 deg" } else { "12.5 mm" };
+        assert_eq!(read_typed(unit).unwrap(), Typed::Value(want), "{form:?}");
+        // JSON's other values, and text, get the string refusal in the form's kind's words.
+        let what = if angle {
+            "an angle in degrees"
+        } else {
+            "a length in millimetres"
+        };
+        for text in ["true", "\"5\"", "", "[1]"] {
             assert_eq!(
-                read_typed(&form, text),
-                Err(Message::NotANumber),
+                refusal(read_typed(text)),
+                format!("constraints.kb000004.value is a string, not {what} or an expression"),
                 "{form:?} {text:?}"
             );
         }
@@ -4907,18 +5164,17 @@ fn an_edit_box_reads_each_dimensions_value_as_the_document_does() {
         // (nanodegrees); seven decimals are an angle's to hold.
         if angle {
             assert_eq!(
-                read_typed(&form, "0.0000001").unwrap(),
-                TypedValue::Angle(Angle::from_ndeg(100))
+                read_typed("0.0000001").unwrap(),
+                Typed::Value(TypedValue::Angle(Angle::from_ndeg(100)))
             );
             assert!(
-                refusal(read_typed(&form, "0.0000000001"))
+                refusal(read_typed("0.0000000001"))
                     .contains("0.0000000001 has more than 9 decimals"),
                 "{form:?}"
             );
         } else {
             assert!(
-                refusal(read_typed(&form, "0.0000001"))
-                    .contains("0.0000001 has more than 6 decimals"),
+                refusal(read_typed("0.0000001")).contains("0.0000001 has more than 6 decimals"),
                 "{form:?}"
             );
         }
@@ -4926,20 +5182,20 @@ fn an_edit_box_reads_each_dimensions_value_as_the_document_does() {
         // 9223372036.854775807°. 1e10 is a length's to hold, too large for an angle; 1e13
         // too large for either.
         if angle {
-            assert!(refusal(read_typed(&form, "1e10")).contains("1e10 is too large"));
+            assert!(refusal(read_typed("1e10")).contains("1e10 is too large"));
         } else {
             assert_eq!(
-                read_typed(&form, "1e10").unwrap(),
-                TypedValue::Length(Length::from_nm(10_000_000_000_000_000))
+                read_typed("1e10").unwrap(),
+                Typed::Value(TypedValue::Length(Length::from_nm(10_000_000_000_000_000)))
             );
         }
         assert!(
-            refusal(read_typed(&form, "1e13")).contains("1e13 is too large"),
+            refusal(read_typed("1e13")).contains("1e13 is too large"),
             "{form:?}"
         );
         // A refused number of 24 characters is repeated to its first 20.
         assert!(
-            refusal(read_typed(&form, "0.0000000000000000000001"))
+            refusal(read_typed("0.0000000000000000000001"))
                 .starts_with("0.000000000000000000… has more than"),
             "{form:?}"
         );
@@ -4947,11 +5203,395 @@ fn an_edit_box_reads_each_dimensions_value_as_the_document_does() {
 }
 
 #[test]
-fn a_form_that_isnt_a_dimension_reads_no_number() {
+fn a_form_that_isnt_a_dimension_is_no_field() {
+    let sketch = sketch_id();
     let horizontal = Form::Horizontal {
         line: el("n0000001"),
     };
-    assert_eq!(read_typed(&horizontal, "12.5"), Err(Message::NotANumber));
+    assert!(
+        TypedField::dimension(
+            &sketch,
+            "constraints.kb000004.value",
+            &horizontal,
+            None,
+            &[]
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn a_reference_dimension_is_no_field_and_a_driving_one_is_its_kinds() {
+    // Fable's ruling (docs/design/m7.0-parameters.md, section 7): a reference dimension has
+    // no Modify box, as a relation has none. Each of the eight forms driving: the angle an
+    // angle field, the other seven a length field; each made a reference: none.
+    let sketch = sketch_id();
+    for form in dimensions() {
+        let angle = matches!(form, Form::Angle { .. });
+        let driving =
+            TypedField::dimension(&sketch, "constraints.kb000004.value", &form, None, &[])
+                .unwrap_or_else(|| panic!("{form:?}"));
+        assert_eq!(
+            driving.kind,
+            if angle {
+                crate::expr::Field::Angle
+            } else {
+                crate::expr::Field::Length
+            },
+            "{form:?}"
+        );
+        let mut reference = form.clone();
+        match &mut reference {
+            Form::Length { driving, .. }
+            | Form::Distance { driving, .. }
+            | Form::DistanceX { driving, .. }
+            | Form::DistanceY { driving, .. }
+            | Form::PointLineDistance { driving, .. }
+            | Form::Radius { driving, .. }
+            | Form::Diameter { driving, .. }
+            | Form::Angle { driving, .. } => *driving = false,
+            other => panic!("not a dimension: {other:?}"),
+        }
+        assert!(
+            TypedField::dimension(&sketch, "constraints.kb000004.value", &reference, None, &[])
+                .is_none(),
+            "{reference:?}"
+        );
+    }
+}
+
+#[test]
+fn a_number_past_a_literals_bounds_with_a_unit_word_is_refused_in_the_literals_words() {
+    // Fable's ruling (docs/design/m7.0-parameters.md, sections 4.1 and 7): an optional `-`,
+    // a number, and one unit word, of any kind, whose number passes a literal's bounds, is
+    // refused in section 4.1's words for the number, quoted as typed (trimmed) with no `=`,
+    // the number without its sign, before the unit word's kind is looked at.
+    let sketch = sketch_id();
+    let length = Form::Length {
+        line: el("n0000001"),
+        value: mm("10"),
+        driving: true,
+    };
+    let angle = Form::Angle {
+        a: el("n0000001"),
+        b: el("n0000002"),
+        reversed: false,
+        value: deg("45"),
+        driving: true,
+    };
+    const PATH: &str = "constraints.kb000004.value";
+    let plain = |t: &str, n: &str| {
+        format!(
+            "\"{t}\" writes {n}, whose plain decimal is longer than the 32 characters a number may be"
+        )
+    };
+    let refused = |form: &Form, text: &str| -> Error {
+        match read_typed(&field(&sketch, form, None, &[]), text) {
+            Err(Message::ValueRefused(error)) => error,
+            other => panic!("{text:?}: {other:?}"),
+        }
+    };
+    let literal_words = |error: &Error| {
+        (
+            error.code(),
+            error.feature().map(str::to_owned),
+            error.parameter().map(str::to_owned),
+            error.message().to_owned(),
+            error.cause().map(str::to_owned),
+            error.suggestion().map(str::to_owned),
+        )
+    };
+    let want = |message: String| {
+        (
+            ErrorCode::InvalidInput,
+            Some("s0000001".to_owned()),
+            Some(PATH.to_owned()),
+            message,
+            None,
+            None,
+        )
+    };
+    // 1e400's plain decimal is 401 characters; 1e32's 33; 1e-40's 0.000…1, 42.
+    for (text, quoted, number) in [
+        ("1e400 mm", "1e400 mm", "1e400"),
+        ("1e32 mm", "1e32 mm", "1e32"),
+        ("1e-40 mm", "1e-40 mm", "1e-40"),
+        ("-1e400 mm", "-1e400 mm", "1e400"),
+        (" 1e400 mm ", "1e400 mm", "1e400"),
+        ("1e400mm", "1e400mm", "1e400"),
+        // An angle's unit word at a length: the literal's words, not "is an angle".
+        ("1e400 deg", "1e400 deg", "1e400"),
+    ] {
+        assert_eq!(
+            literal_words(&refused(&length, text)),
+            want(plain(quoted, number)),
+            "{text:?}"
+        );
+    }
+    // 0.123456789012345678: 18 significant digits.
+    assert_eq!(
+        literal_words(&refused(&length, "0.123456789012345678 mm")),
+        want(
+            "\"0.123456789012345678 mm\" writes 0.123456789012345678, with more than the 17 significant digits a number may have"
+                .to_owned()
+        )
+    );
+    // At an angle dimension, the same words.
+    assert_eq!(
+        literal_words(&refused(&angle, "1e400 mm")),
+        want(plain("1e400 mm", "1e400"))
+    );
+    // 1e31 fits (32 characters): past what a length holds, as before.
+    assert_eq!(
+        refused(&length, "1e31 mm").message(),
+        format!("\"1e31 mm\" is 1e31 mm, beyond what {PATH} can hold")
+    );
+    // Not that shape: the string refusal, unchanged.
+    let string = format!("{PATH} is a string, not a length in millimetres or an expression");
+    for text in ["1e400 mm + 1", "1e400 furlongs", "1e400 MM", "1e400 mm mm"] {
+        assert_eq!(refused(&length, text).message(), string, "{text:?}");
+    }
+    // At the `number` parameter `holes`: the same words, `feature` null.
+    let holes = TypedField {
+        feature: None,
+        path: "parameters.holes.value",
+        kind: crate::expr::Field::Number,
+        expression: None,
+        parameters: &[],
+    };
+    let Err(Message::ValueRefused(error)) = read_typed(&holes, "1e400 mm") else {
+        panic!("not refused");
+    };
+    assert_eq!(
+        literal_words(&error),
+        (
+            ErrorCode::InvalidInput,
+            None,
+            Some("parameters.holes.value".to_owned()),
+            plain("1e400 mm", "1e400"),
+            None,
+            None
+        )
+    );
+    // A number alone: the document's words, unchanged.
+    assert!(
+        refused(&length, "1e400")
+            .message()
+            .contains("1e400 is too large"),
+        "1e400"
+    );
+}
+
+#[test]
+fn the_design_examples_of_the_modify_boxs_core() {
+    // docs/design/m7.0-parameters.md, sections 7 and 10, each as written there.
+    let sketch = sketch_id();
+    let length = Form::Length {
+        line: el("n0000001"),
+        value: mm("10"),
+        driving: true,
+    };
+    // `6 mm` sent as 6 and `1 in` as 25.4, numbers.
+    for (text, number) in [("6 mm", "6"), ("1 in", "25.4")] {
+        assert_eq!(
+            read_typed(&field(&sketch, &length, None, &[]), text)
+                .unwrap()
+                .node()
+                .unwrap()
+                .value,
+            json::Value::Number(number.to_owned()),
+            "{text:?}"
+        );
+    }
+    // `90 deg` at a length dimension, in section 4.3's words, quoted as typed.
+    let Err(Message::ValueRefused(error)) =
+        read_typed(&field(&sketch, &length, None, &[]), "90 deg")
+    else {
+        panic!("not refused");
+    };
+    assert_eq!(
+        (
+            error.code(),
+            error.feature(),
+            error.parameter(),
+            error.message(),
+            error.cause(),
+            error.suggestion()
+        ),
+        (
+            ErrorCode::InvalidInput,
+            Some("s0000001"),
+            Some("constraints.kb000004.value"),
+            "\"90 deg\" is an angle, and constraints.kb000004.value is a length",
+            None,
+            None
+        )
+    );
+    // `Width=50` at a length dimension: section 4.1's string refusal at its path.
+    let Err(Message::ValueRefused(error)) =
+        read_typed(&field(&sketch, &length, None, &[]), "Width=50")
+    else {
+        panic!("not refused");
+    };
+    assert_eq!(
+        (error.parameter(), error.message(), error.suggestion()),
+        (
+            Some("constraints.kb000004.value"),
+            "constraints.kb000004.value is a string, not a length in millimetres or an expression",
+            Some(
+                "write a number, such as 10.5, or an expression starting with =, such as \"=width / 2\""
+            ),
+        )
+    );
+    // At an angle dimension, kb000007, in the angle's words.
+    let angle = Form::Angle {
+        a: el("n0000001"),
+        b: el("n0000002"),
+        reversed: false,
+        value: deg("30"),
+        driving: true,
+    };
+    let at_angle =
+        TypedField::dimension(&sketch, "constraints.kb000007.value", &angle, None, &[]).unwrap();
+    let Err(Message::ValueRefused(error)) = read_typed(&at_angle, "Width=50") else {
+        panic!("not refused");
+    };
+    assert_eq!(
+        (error.parameter(), error.message(), error.suggestion()),
+        (
+            Some("constraints.kb000007.value"),
+            "constraints.kb000007.value is a string, not an angle in degrees or an expression",
+            Some(
+                "write a number, such as 45, or an expression starting with =, such as \"=360 deg / n\""
+            ),
+        )
+    );
+    // `6 mm` at the `number` parameter `holes`: `feature` null, cause and suggestion null.
+    let holes = TypedField {
+        feature: None,
+        path: "parameters.holes.value",
+        kind: crate::expr::Field::Number,
+        expression: None,
+        parameters: &[],
+    };
+    let Err(Message::ValueRefused(error)) = read_typed(&holes, "6 mm") else {
+        panic!("not refused");
+    };
+    assert_eq!(
+        (
+            error.code(),
+            error.feature(),
+            error.parameter(),
+            error.message(),
+            error.cause(),
+            error.suggestion()
+        ),
+        (
+            ErrorCode::InvalidInput,
+            None,
+            Some("parameters.holes.value"),
+            "\"6 mm\" is a length, and parameters.holes.value is a number with no unit",
+            None,
+            None
+        )
+    );
+    // A plain number there is its number.
+    assert_eq!(
+        read_typed(&holes, "4").unwrap().node().unwrap().value,
+        json::Value::Number("4".to_owned())
+    );
+}
+
+#[test]
+fn an_expression_typed_is_worked_out_unless_it_reads_a_parameter_with_no_value() {
+    // `w` 40; `bad` "=nowhere * 2", which has no value (it reads a name no parameter has).
+    let sketch = sketch_id();
+    let w = length_parameter("w", "40");
+    let bad = crate::document::Parameter {
+        name: "bad".to_owned(),
+        kind: crate::document::ParameterKind::Length,
+        value: crate::document::ParameterValue::Expression("=nowhere * 2".to_owned()),
+        note: None,
+    };
+    let length = Form::Length {
+        line: el("n0000001"),
+        value: mm("15"),
+        driving: true,
+    };
+    let with_bad = [w.clone(), bad];
+    let at = field(&sketch, &length, None, &with_bad);
+    // Reading `bad`, it's sent as it reads, for the gate to refuse by `bad`'s own name.
+    assert_eq!(
+        read_typed(&at, "=bad + w").unwrap(),
+        Typed::Expression("=bad + w".to_owned())
+    );
+    // Not reading it, it's worked out: an angle at a length is refused here, as it is with
+    // no `bad` at all.
+    let alone = [w];
+    let refusal = |parameters: &[crate::document::Parameter]| match read_typed(
+        &field(&sketch, &length, None, parameters),
+        "=w * 1 deg / 1 mm",
+    ) {
+        Err(Message::ValueRefused(error)) => error,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(refusal(&with_bad), refusal(&alone));
+}
+
+#[test]
+fn a_number_typed_where_an_expression_drives_the_dimension_is_answered_as_data() {
+    // `width` 40, `pitch` 10, `hole_y` "=(width - pitch) / 2" (15).
+    let sketch = sketch_id();
+    let parameters = vec![
+        length_parameter("width", "40"),
+        length_parameter("pitch", "10"),
+        crate::document::Parameter {
+            name: "hole_y".to_owned(),
+            kind: crate::document::ParameterKind::Length,
+            value: crate::document::ParameterValue::Expression("=(width - pitch) / 2".to_owned()),
+            note: None,
+        },
+    ];
+    let length = Form::Length {
+        line: el("n0000001"),
+        value: mm("15"),
+        driving: true,
+    };
+    // At `=hole_y`, whose own value is an expression: held, carrying `=hole_y`.
+    let at = field(&sketch, &length, Some("=hole_y"), &parameters);
+    for text in ["12", "12 mm"] {
+        assert_eq!(
+            read_typed(&at, text).unwrap(),
+            Typed::Held {
+                expression: "=hole_y".to_owned(),
+                value: TypedValue::Length(mm("12")),
+            },
+            "{text:?}"
+        );
+        assert_eq!(read_typed(&at, text).unwrap().node(), None);
+    }
+    // At `=width / 2`: held too.
+    let at = field(&sketch, &length, Some("=width / 2"), &parameters);
+    assert!(matches!(read_typed(&at, "12").unwrap(), Typed::Held { .. }));
+    // At `=width`, whose own value is a number: `set_parameter` of `width` is offered.
+    let at = field(&sketch, &length, Some("=width"), &parameters);
+    assert_eq!(
+        read_typed(&at, "45").unwrap(),
+        Typed::SetParameter {
+            name: "width".to_owned(),
+            value: TypedValue::Length(mm("45")),
+        }
+    );
+    // An expression typed there replaces it, as sent.
+    assert_eq!(
+        read_typed(&at, "=pitch * 2").unwrap(),
+        Typed::Expression("=pitch * 2".to_owned())
+    );
+    // `=hole_y` typed reads: 15 mm, a length.
+    assert_eq!(
+        read_typed(&field(&sketch, &length, None, &parameters), "hole_y").unwrap(),
+        Typed::Expression("=hole_y".to_owned())
+    );
 }
 
 // --- Any events at all -----------------------------------------------------------------
@@ -5050,5 +5690,119 @@ mod property {
                 prop_assert_eq!(members.constraints[0].form.driving(), Some(true));
             }
         }
+    }
+}
+
+/// `set_field`'s refusal of `constraints.<k>.driving` set to false where `k` holds
+/// `expression`, as section 4.3 words it: what Driven says where it's off.
+fn driven_refused(k: &str, expression: &str) -> Error {
+    Error::new(
+        ErrorCode::InvalidInput,
+        format!(
+            "constraints.{k} is driven by \"{expression}\": write its value as a number before making it a reference"
+        ),
+    )
+    .with_feature("s0000001")
+    .with_parameter(format!("constraints.{k}.driving"))
+}
+
+#[test]
+fn driven_is_off_where_the_read_the_offer_is_judged_on_holds_an_expression_for_the_dimension() {
+    // Fable's SD7 ruling (docs/design/m7.0-parameters.md, section 7). The edit's read, over
+    // defined with t0000101 in conflict, offers it whatever its expressions say; Driven is
+    // off, saying `set_field`'s refusal, only where that read holds an expression for
+    // t0000101 itself. Leave and Cancel are as for any dimension.
+    let three = Revision::OPENED.next().unwrap().next().unwrap();
+    let (sketch, edit) = edit_on(&states(SketchState::FullyDefined));
+    let mut read = edit_read(
+        &sketch,
+        &[("t0000101", ConstraintState::Conflicting)],
+        SketchState::OverDefined,
+        0,
+    );
+    let driven = OfferRequest::driven(three, sketch_id(), &id("t0000101"));
+    // An edit typed as a number in place of an expression: its read, after it, holds none.
+    // The read decides, not what the dimension held before: on.
+    let on = offer(&read, three, &edit).unwrap();
+    assert_eq!(on.driven_refusal(), None);
+    assert_eq!(on.request(OfferChoice::Driven), Some(driven.clone()));
+    // Another dimension's expression alone: on.
+    read.expressions = BTreeMap::from([(id("k0000009"), "=w".to_owned())]);
+    let on = offer(&read, three, &edit).unwrap();
+    assert_eq!(on.driven_refusal(), None);
+    assert_eq!(on.request(OfferChoice::Driven), Some(driven));
+    // Its own: off, saying why; nothing sent for it.
+    read.expressions = BTreeMap::from([(id("t0000101"), "=w".to_owned())]);
+    let off = offer(&read, three, &edit).unwrap();
+    assert_eq!(off.constraint, id("t0000101"));
+    assert_eq!(
+        off.driven_refusal(),
+        Some(&driven_refused("t0000101", "=w"))
+    );
+    assert_eq!(off.request(OfferChoice::Driven), None);
+    assert_eq!(off.request(OfferChoice::Leave), None);
+    assert_eq!(
+        off.request(OfferChoice::Cancel),
+        Some(OfferRequest::Undo {
+            revision: three,
+            to: None
+        })
+    );
+    // The refusal is the one the commands word: the same function's.
+    assert_eq!(
+        driven_refusal("s0000001", "constraints.t0000101", "=w"),
+        driven_refused("t0000101", "=w")
+    );
+}
+
+#[test]
+fn smart_dimensions_own_offer_has_driven_off_where_its_read_holds_the_dimensions_expression() {
+    // The add's read (revision 2), refused over defined with t0000101 in conflict, given to
+    // the tool as its context: the tool's open offer is the one `offer` gives the same read,
+    // Driven off where the context's expressions hold t0000101's, on where they don't.
+    let made = Revision::OPENED.next().unwrap();
+    for (expressions, refused) in [
+        (BTreeMap::new(), None),
+        (
+            BTreeMap::from([(id("t0000101"), "=w / 2".to_owned())]),
+            Some(driven_refused("t0000101", "=w / 2")),
+        ),
+    ] {
+        let mut d = Dim::new(corner());
+        d.click(20.0, 10.0).click(20.0, 30.0).typed("25").enter();
+        let added = d.tool.placement().unwrap();
+        assert_eq!(
+            (added.constraint.clone(), added.revision),
+            (id("t0000101"), made)
+        );
+        let mut read = read_of(
+            d.sketch.clone(),
+            "t0000101",
+            ConstraintState::Conflicting,
+            SketchState::OverDefined,
+        );
+        read.states.solve_problem = Some(Error::new(ErrorCode::OverConstrained, "refused"));
+        read.expressions = expressions;
+        let sketch_id = sketch_id();
+        let context = Context {
+            sketch_id: &sketch_id,
+            revision: made,
+            sketch: &read.members,
+            tolerance: TOLERANCE,
+            automatic_relations: true,
+            construction: false,
+            states: &read.states,
+            axes: Axes::BOTH,
+            parameters: &[],
+            expressions: &read.expressions,
+        };
+        d.tool.settle(&context);
+        let open = d.tool.open_offer().unwrap().clone();
+        assert_eq!(Some(open.clone()), offer(&read, made, &added));
+        assert_eq!(open.driven_refusal(), refused.as_ref());
+        assert_eq!(
+            open.request(OfferChoice::Driven).is_some(),
+            refused.is_none()
+        );
     }
 }
