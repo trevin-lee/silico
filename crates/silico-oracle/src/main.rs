@@ -104,7 +104,13 @@ fn main() -> ExitCode {
             })
             .collect();
         let (differ, shown, stale) = sketch_edit::without_known(verdicts, sketch_edit::KNOWN);
-        let varying = varying(&reruns, &differ);
+        let rerun: Vec<String> = [
+            varying_said(&varying(&reruns, &differ)),
+            settled_said(&reruns),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         sketch_differences.extend(differ.iter().map(ToString::to_string));
         excused.extend(shown);
         let (mut problems, mut notes, known) = without_known(source, &cases, &mut report)?;
@@ -118,11 +124,11 @@ fn main() -> ExitCode {
             known,
             notes,
             sketch_differences,
-            varying,
+            rerun,
         ))
     });
     match ran {
-        Ok((count, report, problems, known, notes, sketch_differences, varying)) => {
+        Ok((count, report, problems, known, notes, sketch_differences, rerun)) => {
             for d in &report.differences {
                 let _ = writeln!(out, "{d}");
             }
@@ -147,7 +153,7 @@ fn main() -> ExitCode {
                     report.refused.join(", ")
                 ),
             };
-            if let Some(said) = varying_said(&varying) {
+            for said in &rerun {
                 let _ = writeln!(out, "{said}");
             }
             if !problems.is_empty() {
@@ -172,13 +178,7 @@ fn main() -> ExitCode {
 fn varying(reruns: &[sketch_edit::rerun::Rerun], differ: &[sketch_edit::Verdict]) -> Vec<String> {
     reruns
         .iter()
-        .filter(|r| {
-            matches!(
-                r.reran,
-                sketch_edit::rerun::Reran::Varied { .. }
-                    | sketch_edit::rerun::Reran::Settled { .. }
-            )
-        })
+        .filter(|r| matches!(r.reran, sketch_edit::rerun::Reran::Varied { .. }))
         .map(|r| {
             let differs = differ.iter().any(|v| v.case == r.case);
             if differs {
@@ -197,6 +197,23 @@ fn varying_said(varying: &[String]) -> Option<String> {
             "FreeCAD's answer varied run to run on {}, which differ only where every run of it reproduces the difference, and never in the kind of outcome beside a refusal by the note's rule: {}",
             varying.len(),
             varying.join(", ")
+        )
+    })
+}
+
+/// The summary's line of the cases FreeCAD's nudged runs settle
+/// ([`sketch_edit::nudge::settled`]), by name, in the sweep's order, if any did.
+fn settled_said(reruns: &[sketch_edit::rerun::Rerun]) -> Option<String> {
+    let settled: Vec<&str> = reruns
+        .iter()
+        .filter(|r| matches!(r.reran, sketch_edit::rerun::Reran::Settled { .. }))
+        .map(|r| r.case.as_str())
+        .collect();
+    (!settled.is_empty()).then(|| {
+        format!(
+            "FreeCAD's nudged runs settle {} as a harness limit, what differs left uncompared: {}",
+            settled.len(),
+            settled.join(", ")
         )
     })
 }
@@ -407,12 +424,13 @@ mod tests {
     use silico_oracle::sketch_edit::Verdict;
     use silico_oracle::sketch_edit::rerun::{Reran, Rerun};
 
-    use super::{Case, Source, varying, varying_said, without_known};
+    use super::{Case, Source, settled_said, varying, varying_said, without_known};
 
     #[test]
     fn the_cases_freecad_varied_on_are_named_and_counted_each_still_differing_marked() {
-        // Four rerun cases: two varied, one of them among the cases still differing; one
-        // alike, though it differs; one not run again.
+        // Five rerun cases: two varied, one of them among the cases still differing; one
+        // alike, though it differs; one not run again; and one its nudged runs settle, on a
+        // line of its own, as every run of FreeCAD's may reproduce its difference.
         let rerun = |case: &str, reran: Reran| Rerun {
             case: case.to_owned(),
             runs: 3,
@@ -428,6 +446,13 @@ mod tests {
             rerun("edit_1_3", Reran::Alike),
             rerun("edit_1_4", varied()),
             rerun("edit_1_5", Reran::Unjudged("not run again".to_owned())),
+            rerun(
+                "edit_1_6",
+                Reran::Settled {
+                    why: "a harness limit".to_owned(),
+                    uncompared: vec!["a difference".to_owned()],
+                },
+            ),
         ];
         let differ = |case: &str| Verdict {
             case: case.to_owned(),
@@ -443,6 +468,13 @@ mod tests {
             )
         );
         assert_eq!(varying_said(&[]), None);
+        assert_eq!(
+            settled_said(&reruns).as_deref(),
+            Some(
+                "FreeCAD's nudged runs settle 1 as a harness limit, what differs left uncompared: edit_1_6"
+            )
+        );
+        assert_eq!(settled_said(&reruns[..4]), None);
     }
 
     /// generated_111_374 as the seed-111 sweep found it (FreeCAD's cut turned inside out,

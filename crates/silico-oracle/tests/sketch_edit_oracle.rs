@@ -4216,6 +4216,17 @@ fn freecad_refusing_an_extend_the_note_has_it_make_is_a_difference() {
             // differs.
             let line = !p.name.contains("arc");
             assert_eq!(v.refused && v.how.is_empty(), line, "{}: {v:?}", p.name);
+            // A nudged run that raises refuses as Silico does, and settles a line's; one that
+            // makes the edit, excused, isn't Silico's answer.
+            let made = fc.clone().unwrap();
+            assert_eq!(settled(p, &vec![made.clone(); 2]), None, "{}", p.name);
+            let why = settled(p, &[made.clone(), drag.clone(), made]);
+            assert_eq!(why.is_some(), line, "{}: {why:?}", p.name);
+            assert!(
+                why.is_none_or(|why| why.contains("1 of its 3 nudged runs give Silico's answer")),
+                "{}",
+                p.name
+            );
             assert!(
                 !refused.refused && refused.how.len() == 1,
                 "{}: {refused:?}",
@@ -5816,8 +5827,8 @@ fn a_merge_freecad_conflicts_on_only_from_its_own_start_is_excused_where_its_pla
         "{v:?}"
     );
     // FreeCAD's placed solve not run, conflicting too, failing, or one degree of freedom off
-    // Silico's (and no solve from Silico's answer to stand for it); its own solve -2 rather
-    // than a conflict: a difference each.
+    // Silico's, and no solve from Silico's answer to stand for it; its own solve -2 rather
+    // than a conflict, whatever that one gives: a difference each.
     let changes: Vec<(&str, Doctoring)> = vec![
         ("no placed solve", Box::new(|fc| fc.placed = None)),
         (
@@ -5849,12 +5860,17 @@ fn a_merge_freecad_conflicts_on_only_from_its_own_start_is_excused_where_its_pla
     ];
     for (what, change) in changes {
         let other = doctored(&theirs[0], |fc| {
-            fc.answered = None;
+            if what.contains("placed solve") {
+                fc.answered = None;
+            }
             change(fc);
         });
         let v = verdict(p, Some(&other));
         assert!(v.excused.is_empty() && !v.how.is_empty(), "{what}: {v:?}");
     }
+    // FreeCAD's rollback is excused, but isn't Silico's edit, so no such run settles a case.
+    let rolled_back = theirs[0].clone().unwrap();
+    assert_eq!(settled(p, &vec![rolled_back; 4]), None);
 }
 
 /// The sweeps' cases named, `edit_<seed>_<n>`, prepared, with FreeCAD's outcome of each.
@@ -5996,6 +6012,14 @@ fn a_merge_freecad_fails_once_it_has_collapsed_a_line_agrees_with_silicos_collap
     }
 }
 
+/// The one element Silico's refusal of `p` names.
+fn refused_for(p: &Prepared) -> &str {
+    match &p.silico {
+        SilicoSide::Refused(Refusal { elements, .. }) if elements.len() == 1 => &elements[0],
+        other => panic!("{}: {other:?}", p.name),
+    }
+}
+
 #[test]
 fn a_merge_that_makes_a_tangent_line_its_arcs_chord_is_excused_only_where_freecad_collapses_it() {
     // edit_255_49: the line n0000014, tangent_at (k0000019) to the arc a0000018, radius 5.434,
@@ -6047,6 +6071,34 @@ fn a_merge_that_makes_a_tangent_line_its_arcs_chord_is_excused_only_where_freeca
             "{}: {v:?}",
             p.name
         );
+        // FreeCAD's solve from the points apart finding the tangency redundant (-2), as
+        // Silico's does, and its solve from the kept point's place clean: both refuse the
+        // merge where that one collapses the line; where it fails, or leaves the line longer,
+        // it says nothing for Silico.
+        let tangent = format!("s_{}", refused_for(p));
+        let redundant = |code: i32, length: f64| {
+            doctored(&Some(clean(0.0)), |fc| {
+                let i = fc.constraints.iter().position(|c| c.name == tangent);
+                fc.after.code = -2;
+                fc.after.redundant = vec![i.unwrap() + 1];
+                let placed = fc.placed.as_mut().unwrap();
+                placed.solve.code = code;
+                let g = &mut placed.geometry[line];
+                let at = g.points["1"];
+                g.points.insert("2".to_owned(), [at[0], at[1] + length]);
+            })
+        };
+        let v = verdict(p, Some(&redundant(0, most * 0.999)));
+        agrees(&v);
+        assert!(v.refused, "{}: {v:?}", p.name);
+        for (code, length) in [(-1, 0.0), (0, most * 1.001)] {
+            let v = verdict(p, Some(&redundant(code, length)));
+            assert!(
+                !v.refused && v.excused.is_empty() && v.how.len() == 1,
+                "{}: {code}, {length}: {v:?}",
+                p.name
+            );
+        }
         // Silico naming another constraint: no tangency at a chord.
         let other = refused_otherwise(p, |r| r.elements = vec!["k0000009".to_owned()]);
         let v = verdict(&other, Some(&clean(0.0)));
@@ -6689,6 +6741,43 @@ fn a_sweep_reruns_at_most_its_cap_of_differing_cases_and_says_which_it_didnt() {
         ]
     );
     assert!(reruns[..2].iter().all(|r| r.reran == Reran::Alike));
+}
+
+#[test]
+fn a_case_every_rerun_reproduces_is_left_uncompared_where_a_nudged_run_gives_silicos_answer() {
+    // FreeCAD's split point at x 4.5 in the sweep's run and the runs alone, Silico's at 4:
+    // compared in full, its places differ. One of the two nudged runs has it at 4, so the
+    // case is settled, and each difference is said to be left uncompared.
+    let (_, p, fc, slid) = split_at(4.5);
+    let differs = verdict(&p, Some(&slid));
+    assert!(!differs.how.is_empty());
+    let run = |nudged: Vec<Theirs>| {
+        let (verdicts, reruns) = rerun_differing(
+            std::slice::from_ref(&p),
+            vec![Some(slid.clone())],
+            1,
+            |_| Ok(Some(slid.clone())),
+            |_| Ok(nudged.clone()),
+        )
+        .unwrap();
+        let [v] = <[Verdict; 1]>::try_from(verdicts).unwrap();
+        let [rerun] = <[_; 1]>::try_from(reruns).unwrap();
+        (v, rerun)
+    };
+    let (v, rerun) = run(vec![slid.clone(), fc.unwrap()]);
+    let Reran::Settled { why, uncompared } = &rerun.reran else {
+        panic!("{rerun:?}");
+    };
+    assert!(why.contains("1 of its 2 nudged runs give"), "{why}");
+    assert_eq!(*uncompared, differs.how);
+    assert_eq!((rerun.runs, rerun.nudged), (3, 2));
+    agrees(&v);
+    assert_eq!(v.excused.last(), Some(why));
+    assert_eq!(v.solved, 0);
+    // No nudged run giving it, the case differs as it did.
+    let (v, rerun) = run(vec![slid.clone(); 2]);
+    assert_eq!(rerun.reran, Reran::Alike);
+    assert_eq!(v, differs);
 }
 
 #[test]
@@ -8360,8 +8449,11 @@ fn a_merge_freecads_dogleg_fails_from_apart_is_the_notes_where_its_own_start_at_
     type Change = Box<dyn Fn(&mut FreecadEdited)>;
     let changes: [(&str, Change); 5] = [
         (
-            "placed fails",
-            Box::new(|fc| fc.placed.as_mut().unwrap().solve.code = -1),
+            "placed fails, and no solve from Silico's answer to stand for it",
+            Box::new(|fc| {
+                fc.placed.as_mut().unwrap().solve.code = -1;
+                fc.answered = None;
+            }),
         ),
         ("newly redundant", Box::new(|fc| fc.after.redundant.push(1))),
         (
@@ -8737,6 +8829,10 @@ fn the_drag(fc: &mut FreecadEdited) -> Vec<&mut Vec<FcGeometry>> {
     vec![&mut fc.edited]
 }
 
+fn the_solve(fc: &mut FreecadEdited) -> Vec<&mut Vec<FcGeometry>> {
+    vec![&mut fc.geometry]
+}
+
 /// A hand case's nudged run of FreeCAD's that agrees with Silico, for the tests of
 /// [`settled`] to change.
 fn agreeing_run(case: &str) -> (Prepared, Theirs) {
@@ -8788,16 +8884,47 @@ fn a_lines_extend_is_settled_where_its_places_are_as_near_freecads_runs_as_their
     );
     // Fewer than four are no quarter of anything.
     assert_eq!(settled(&p, &all(&[1.0, 2.5, 3.0])), None);
-    // At least half must solve: of eight, four, the quarter 1.5 mm; not three.
+    // The nearest a stray, some 96 mm from the rest, which are 1 or 2 mm from their quarter's
+    // farthest, 1 mm for the median: Silico's may be 4 mm from it, no more.
+    let stray = |by: f64| {
+        let rest = [100.0, 101.0, 102.0, 103.0, 104.0, 105.0, 106.0];
+        settled(&p, &all(&[&[by][..], &rest].concat()))
+    };
+    assert!(stray(3.9).is_some());
+    assert_eq!(stray(4.1), None);
+    // The rest at one place, the median run at its quarter's farthest: Silico's may still be
+    // the 1e-6 mm from the stray that one place's runs may be apart.
+    let close = |by: f64| settled(&p, &all(&[by, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0]));
+    assert!(close(0.9e-6).is_some());
+    assert_eq!(close(1.1e-6), None);
+    // The other line's start, at (0, 5) in Silico's answer and `by` mm off in y in every run,
+    // which the scatter would hide: one place of FreeCAD's, so Silico's must be there too.
+    // Where the runs put it apart, it's part of the scatter.
+    let one_place = |by: f64, last: f64| {
+        let mut runs: Vec<Theirs> = all(&scattered)
+            .iter()
+            .map(|run| shifted(&p, run, "p0000004", by, both_solves))
+            .collect();
+        let run = shifted(&p, &runs[7], "p0000004", last, both_solves);
+        runs[7] = run;
+        settled(&p, &runs)
+    };
+    assert!(one_place(0.9e-6, 0.0).is_some());
+    assert_eq!(one_place(1.1e-6, 0.0), None);
+    assert_eq!(one_place(0.5, 0.0), None);
+    assert_eq!(one_place(0.5, 0.9e-6), None);
+    assert!(one_place(0.5, 1.1e-6).is_some());
+    // At least half must solve: of sixteen, eight, as above; not seven, though alone those
+    // seven would do, their quarter one run, 1.5 mm from the nearest.
+    let failed = doctored(&Some(off(0.0)), |fc| fc.after.code = -1);
     let failing = |solved: usize| {
-        let mut runs = all(&scattered);
-        for run in &mut runs[solved..] {
-            *run = doctored(&Some(run.clone()), |fc| fc.after.code = -1);
-        }
+        let mut runs = all(&scattered[..solved]);
+        runs.resize(16, failed.clone());
         runs
     };
-    assert!(settled(&p, &failing(4)).is_some());
-    assert_eq!(settled(&p, &failing(3)), None);
+    assert!(settled(&p, &failing(8)).is_some());
+    assert_eq!(settled(&p, &failing(7)), None);
+    assert!(settled(&p, &all(&scattered[..7])).is_some());
     // An arc's extend is a write, not a drag, so its runs' scatter settles nothing.
     let (arc, run) = agreeing_run("extend_arc_end_by_30");
     let end = |by: f64| shifted(&arc, &run, "p0000003", by, both_solves);
@@ -8887,6 +9014,18 @@ fn an_extend_that_takes_an_arc_off_one_radius_is_settled_by_its_drag_alone() {
     // Eight alike: Silico's drag isn't theirs to the last bit, and nothing says how near is
     // near.
     assert_eq!(settled(&p, &vec![run.clone(); 8]), None);
+    // After the solve, the rest within twice the gap of the nearest run's: that corner, where
+    // neither side's solve moved it, taken 0.45 mm on by every run's solve is past 2 × 0.187
+    // mm; 0.3 mm isn't.
+    let solve_moves = |by: f64| {
+        let runs: Vec<Theirs> = runs
+            .iter()
+            .map(|run| shifted(&p, run, "p0000003", by, the_solve))
+            .collect();
+        settled(&p, &runs)
+    };
+    assert!(solve_moves(0.3).is_some());
+    assert_eq!(solve_moves(0.45), None);
     // The drag's radius of that arc, which the write hides, is FreeCAD's dragged end's
     // distance from its centre: 50 mm off, it isn't Silico's.
     let runs: Vec<Theirs> = runs
@@ -9014,4 +9153,17 @@ fn an_extend_freecads_drag_leaves_where_it_is_is_reported_where_silico_makes_it(
     };
     assert!(said(&left(0.9e-7)));
     assert!(!said(&left(1.1e-7)));
+    // Such a run is Silico's answer whole, so it settles the case where most runs move the
+    // end; but not where half of them hold it, as constraints that hold it do in every heap.
+    let moved = left(1.1e-7);
+    agrees(&verdict(&made, Some(&moved)));
+    let settles = |moved_in: usize, held_in: usize| {
+        let mut runs = vec![moved.clone(); moved_in];
+        runs.resize(moved_in + held_in, run.clone());
+        settled(&made, &runs)
+    };
+    let why = settles(3, 2).unwrap();
+    assert!(why.contains("3 of its 5 nudged runs give"), "{why}");
+    assert_eq!(settles(2, 2), None);
+    assert_eq!(settles(1, 2), None);
 }

@@ -3013,7 +3013,8 @@ fn redundant_as_named(p: &Prepared, theirs: Option<&Theirs>) -> bool {
     worse_as_named(&fc.after)
         && fc.placed.as_ref().is_none_or(|placed| {
             worse_as_named(&placed.solve)
-                || tangent_chord(p).is_some_and(|c| c.collapsed(&placed.geometry).is_some())
+                || (placed.solve.code == 0
+                    && tangent_chord(p).is_some_and(|c| c.collapsed(&placed.geometry).is_some()))
         })
 }
 

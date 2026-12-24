@@ -10,13 +10,17 @@
 //! drawn from moved by a unit in its last place or left (`oracle.py`, `nudged`). A difference is
 //! a harness limit, left uncompared, only where FreeCAD's own answers say it is ([`settled`]):
 //!
-//! - some run gives Silico's answer whole, compared in full; or,
+//! - some run that did what Silico did, made the edit or refused it, gives Silico's answer
+//!   whole, compared in full; or,
 //! - for a line's extend, whose drag stops where its steps grow small, anywhere along what the
 //!   constraints leave free, Silico's places are no farther from the nearest run's than 1 in
-//!   [`REACH`] of the other runs' are, FreeCAD takes Silico's answer as a solution, drawn there
-//!   and solved ([`super::answer_taken`]), and everything but the places agrees with that run,
-//!   compared in full; or,
+//!   [`REACH`] of the other runs' are, nor off one every run gives alike, FreeCAD takes
+//!   Silico's answer as a solution, drawn there and solved ([`super::answer_taken`]), and
+//!   everything but the places agrees with that run, compared in full; or,
 //! - the same, but for the scatter, for a line's extend named in [`STOPS_SHORT`].
+//!
+//! And nothing says so of an extend Silico makes whose end half the runs or more hold where it
+//! is ([`super::held_but_made`]): constraints that hold an end hold it in every heap.
 //!
 //! A case FreeCAD answers alike however it's nudged is compared as it was. The note has what
 //! the sweeps' cases gave, and which of them the heap settled alone
@@ -27,10 +31,11 @@ use std::collections::BTreeMap;
 use silico_core::document::ElementId;
 use silico_core::sketch::Measured;
 
+use super::rerun::did_as_silico;
 use super::{
     DRAG_SHORT, FcGeometry, FreecadEdit, FreecadEdited, FreecadGeometry, NOTE, Plan, Prepared,
     Sent, Shape, SilicoEdited, SilicoSide, Theirs, answer_taken, element_id, freecad,
-    geometry_where, sketch, verdict, written_end,
+    geometry_where, held_but_made, sketch, verdict, written_end,
 };
 
 /// How many nudged answers FreeCAD gives a case. An answer it gives 1 run in 20 is missed by
@@ -38,11 +43,27 @@ use super::{
 pub const NUDGES: u32 = 60;
 
 /// Silico's places are among FreeCAD's where they're no farther from the nearest run's than 1
-/// in this many of the other runs' are: so a run that strays alone gives no measure of its
-/// own. Of the extend sweeps' 34 cases (seeds 1 to 340) no nudged run gave Silico's answer
-/// whole, 33 were within 0.61 of that, and one, whose drag FreeCAD stops short every run, 58
-/// times past it.
+/// in this many of the other runs' are. Of the extend sweeps' 47 cases (seeds 1 to 340) no
+/// nudged run gave Silico's answer whole, 46 were within 0.76 of that, and one, whose drag
+/// FreeCAD stops short every run, 58 times past it.
 pub const REACH: usize = 4;
+
+/// How many times the median run's own such distance the nearest run's may be and still be
+/// taken: a run that strays, alone among the rest, is far from all of them, and is no measure
+/// where Silico's answer strays beside it. A guard, not a measure: over seeds 1 to 340 Silico's
+/// places were at most 2.35 times the median from the nearest run's, and a stray's own distance
+/// is some 1e7 times it. A case past it is looked at and excused by name, never by raising this.
+const STRAYS: f64 = 4.0;
+
+/// A place FreeCAD's runs put within this of each other, in mm, is one they all give, which
+/// Silico's must be within this of too, whatever the others scatter by; and the least distance
+/// [`STRAYS`] holds the nearest run's to.
+const ONE_PLACE: f64 = 1e-6;
+
+/// How many times the gap Silico's write leaves in an arc ([`split_arcs`]) its solve's places
+/// may be from the nearest run's: the two solves start that far apart, and one that ends
+/// farther took another branch. A guard as [`STRAYS`] is, the most seen 1.07.
+const GAPS: f64 = 2.0;
 
 /// Extends whose line FreeCAD's drag stops short of its target in every nudged run, where
 /// Silico's reaches it (decision (3)'s own target): `extend_9_170`'s 0.133 mm short in all 60, so
@@ -88,9 +109,19 @@ fn extended_answer(p: &Prepared) -> Option<Vec<FreecadGeometry>> {
 /// Why `p`'s differences from FreeCAD are a harness limit by FreeCAD's nudged `runs` of it, as
 /// the module's documentation has it; none where they aren't.
 pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
+    let held = runs
+        .iter()
+        .filter(|t| match (&p.silico, t) {
+            (SilicoSide::Edited(s), Theirs::Edited(fc)) => held_but_made(p, s, fc).is_some(),
+            _ => false,
+        })
+        .count();
+    if 2 * held >= runs.len() {
+        return None;
+    }
     let whole = runs
         .iter()
-        .filter(|t| verdict(p, Some(t)).how.is_empty())
+        .filter(|t| did_as_silico(p, t) && verdict(p, Some(t)).how.is_empty())
         .count();
     if whole > 0 {
         return Some(format!(
@@ -124,7 +155,6 @@ pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
             .is_some_and(|[x, y]| libm::hypot(x - target[0], y - target[1]) > DRAG_SHORT)
     };
     if STOPS_SHORT.contains(&p.name.as_str())
-        && !runs.is_empty()
         && solved.len() == runs.len()
         && solved.iter().all(short)
         && let Ok(solution) = &s.ours.outcome
@@ -142,35 +172,52 @@ pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
         return None;
     }
     let spread = Spread::of(s, &end, &solved)?;
-    let (nearest, off) = spread.nearest()?;
-    let reach = spread.reach(nearest)?;
-    if off > reach || !all_but_places(solved.get(nearest)?) {
+    let (nearest, off) = spread.compared.nearest()?;
+    let reaches = spread.compared.reaches()?;
+    let reach = *reaches.get(nearest)?;
+    let median = median(reaches)?;
+    if off > reach.min((STRAYS * median).max(ONE_PLACE))
+        || !spread.compared.gives_what_every_run_does()
+        || spread.moved.off(nearest)? > GAPS * spread.gap
+        || !all_but_places(solved.get(nearest)?)
+    {
         return None;
     }
     let start = if spread.split.is_empty() {
         String::new()
     } else {
         format!(
-            " (after the solve, only the points no solve moved are compared: Silico's solve starts from {}, whose two ends are at two distances from its centre, one written at the target, which FreeCAD's arc, of one radius, can't be)",
-            spread.split.join(", ")
+            " (after the solve, only the points no solve moved are compared: Silico's solve starts from {}, whose two ends are at two distances from its centre, one written at the target, which FreeCAD's arc, of one radius, can't be; the rest are within {GAPS} times the {:e} mm between those distances)",
+            spread.split.join(", "),
+            spread.gap
         )
     };
     Some(format!(
-        "harness limit: FreeCAD 1.1.3's places here turn on its heap and on its arithmetic's last bits ({NOTE}#se-an-answer-freecads-runs-give): Silico's are within {off:e} mm of one of its {} nudged runs', as near as the nearest 1 in {REACH} of the others' are ({reach:e} mm){start}; FreeCAD takes Silico's answer as a solution, and all but its places are compared in full with that run",
+        "harness limit: FreeCAD 1.1.3's places here turn on its heap and on its arithmetic's last bits ({NOTE}#se-an-answer-freecads-runs-give): Silico's are within {off:e} mm of one of its {} nudged runs', as near as the nearest 1 in {REACH} of the others' are ({reach:e} mm, and {median:e} mm for the median run){start}; FreeCAD takes Silico's answer as a solution, and all but its places are compared in full with that run",
         solved.len()
     ))
 }
 
 /// Where Silico and each of FreeCAD's runs put an extended sketch: every coordinate, circle's
-/// radius, and reference's value the comparison takes by place, before the solve and after it,
-/// in one order.
+/// radius, and reference's value the comparison takes by place, before the solve and after it.
 struct Spread {
-    ours: Vec<f64>,
-    runs: Vec<Vec<f64>>,
+    /// Those held to the runs' scatter.
+    compared: Places,
+    /// Where an arc is split, every one after the solve, held to [`GAPS`] times `gap`; none
+    /// otherwise.
+    moved: Places,
     /// The arcs ending at the written point whose two ends Silico's write leaves at two
     /// distances from their centres ([`split_arcs`]), so that FreeCAD's solve can't start where
-    /// Silico's does, and what either moves isn't compared.
+    /// Silico's does, and what either moves isn't held to the scatter.
     split: Vec<String>,
+    /// The most those arcs' two distances are apart.
+    gap: f64,
+}
+
+/// Silico's numbers and each run's, in one order.
+struct Places {
+    ours: Vec<f64>,
+    runs: Vec<Vec<f64>>,
 }
 
 impl Spread {
@@ -180,20 +227,17 @@ impl Spread {
         let solution = s.ours.outcome.as_ref().ok()?;
         let before = Shape::of(&s.edited.sketch);
         let split = split_arcs(&before, end);
-        let mut spread = Spread {
-            ours: Vec::new(),
-            runs: vec![Vec::new(); runs.len()],
-            split: split.keys().cloned().collect(),
-        };
+        let mut compared = Places::of(runs.len());
+        let mut moved = Places::of(runs.len());
         // Such an arc's radius as the drag left it, before the write: Silico's at its other
         // end, FreeCAD's at the end it was about to write.
-        for (arc, radius) in &split {
+        for (arc, [radius, _]) in &split {
             let g = i32::try_from(s.model.elements.iter().position(|e| e == arc)?).ok()?;
             let theirs: Vec<f64> = runs
                 .iter()
                 .map(|fc| Some(distance(fc.dragged_end?, place(&fc.edited, g, 3)?)))
                 .collect::<Option<_>>()?;
-            spread.push([*radius], theirs.into_iter().map(|r| [r]));
+            compared.push([*radius], theirs.into_iter().map(|r| [r]));
         }
         for (id, places) in &s.model.places {
             let was = *before.points.get(id)?;
@@ -211,35 +255,36 @@ impl Spread {
                 } else {
                     None
                 };
-                spread.push(
+                compared.push(
                     ended.unwrap_or(was),
                     theirs.iter().map(|(edited, _)| *edited),
                 );
+                let solved = theirs.iter().map(|(_, solved)| *solved);
                 let still =
                     ended.is_none() && near(was, at) && theirs.iter().all(|(a, b)| near(*a, *b));
                 if still || split.is_empty() {
-                    spread.push(at, theirs.iter().map(|(_, solved)| *solved));
+                    compared.push(at, solved.clone());
+                }
+                if !split.is_empty() {
+                    moved.push(at, solved);
                 }
             }
         }
         for circle in s.model.circles.keys() {
             let g = s.model.elements.iter().position(|e| e == circle)?;
             let was = *before.radii.get(circle)?;
-            let at = solution.radii.get(&ElementId::new(circle)?)?;
-            let radius = |geometry: &[FcGeometry]| geometry.get(g).and_then(|g| g.radius);
             let edited: Vec<f64> = runs
                 .iter()
-                .map(|fc| radius(&fc.edited))
+                .map(|fc| fc.edited.get(g).and_then(|g| g.radius))
                 .collect::<Option<_>>()?;
-            spread.push([was], edited.into_iter().map(|r| [r]));
-            if split.is_empty() {
-                let solved: Vec<f64> = runs
-                    .iter()
-                    .map(|fc| radius(&fc.geometry))
-                    .collect::<Option<_>>()?;
-                spread.push([at.mm()], solved.into_iter().map(|r| [r]));
-            }
+            compared.push([was], edited.into_iter().map(|r| [r]));
         }
+        // After the solve, a radius or a reference's value is a place either may move.
+        let after = if split.is_empty() {
+            &mut compared
+        } else {
+            &mut moved
+        };
         // A reference both sides have; one only a side has, `verdict` says.
         for (id, measured) in &solution.references {
             let name = format!("s_{}", id.as_str());
@@ -247,13 +292,37 @@ impl Spread {
                 .iter()
                 .map(|fc| Some(fc.constraints.iter().find(|c| c.name == name)?.value))
                 .collect();
-            if let Some(theirs) = theirs
-                && split.is_empty()
-            {
-                spread.push([value(*measured)], theirs.into_iter().map(|v| [v]));
+            if let Some(theirs) = theirs {
+                after.push([value(*measured)], theirs.into_iter().map(|v| [v]));
             }
         }
-        Some(spread)
+        for circle in s.model.circles.keys() {
+            let g = s.model.elements.iter().position(|e| e == circle)?;
+            let at = solution.radii.get(&ElementId::new(circle)?)?;
+            let solved: Vec<f64> = runs
+                .iter()
+                .map(|fc| fc.geometry.get(g).and_then(|g| g.radius))
+                .collect::<Option<_>>()?;
+            after.push([at.mm()], solved.into_iter().map(|r| [r]));
+        }
+        Some(Spread {
+            compared,
+            moved,
+            gap: split
+                .values()
+                .map(|[a, b]| (a - b).abs())
+                .fold(0.0, f64::max),
+            split: split.into_keys().collect(),
+        })
+    }
+}
+
+impl Places {
+    fn of(runs: usize) -> Places {
+        Places {
+            ours: Vec::new(),
+            runs: vec![Vec::new(); runs],
+        }
     }
 
     fn push<const N: usize>(&mut self, ours: [f64; N], theirs: impl Iterator<Item = [f64; N]>) {
@@ -263,7 +332,12 @@ impl Spread {
         }
     }
 
-    /// The run whose places are nearest Silico's, and how far they are, the farthest of them.
+    /// How far Silico's places are from run `run`'s, the farthest of them.
+    fn off(&self, run: usize) -> Option<f64> {
+        Some(apart(&self.ours, self.runs.get(run)?))
+    }
+
+    /// The run whose places are nearest Silico's, and how far they are.
     fn nearest(&self) -> Option<(usize, f64)> {
         self.runs
             .iter()
@@ -272,21 +346,44 @@ impl Spread {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
-    /// How far run `from`'s places are from the farthest of the 1 in [`REACH`] runs nearest it.
-    fn reach(&self, from: usize) -> Option<f64> {
-        let run = self.runs.get(from)?;
-        let mut others: Vec<f64> = self
-            .runs
+    /// How far each run's places are from the farthest of the 1 in [`REACH`] runs nearest it;
+    /// none for fewer runs than that.
+    fn reaches(&self) -> Option<Vec<f64>> {
+        let quarter = (self.runs.len() / REACH).checked_sub(1)?;
+        self.runs
             .iter()
             .enumerate()
-            .filter(|(i, _)| *i != from)
-            .map(|(_, other)| apart(run, other))
-            .collect();
-        others.sort_by(f64::total_cmp);
-        others
-            .get((self.runs.len() / REACH).checked_sub(1)?)
-            .copied()
+            .map(|(i, run)| {
+                let mut others: Vec<f64> = self
+                    .runs
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| *j != i)
+                    .map(|(_, other)| apart(run, other))
+                    .collect();
+                others.sort_by(f64::total_cmp);
+                others.get(quarter).copied()
+            })
+            .collect()
     }
+
+    /// Whether each number every run gives alike, to [`ONE_PLACE`], is Silico's too: one
+    /// FreeCAD never moves is no part of what its answers scatter over.
+    fn gives_what_every_run_does(&self) -> bool {
+        self.ours.iter().enumerate().all(|(i, ours)| {
+            let theirs = || self.runs.iter().filter_map(|run| run.get(i));
+            let (least, most) = theirs().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, m), v| {
+                (l.min(*v), m.max(*v))
+            });
+            most - least > ONE_PLACE || theirs().all(|v| (v - ours).abs() <= ONE_PLACE)
+        })
+    }
+}
+
+/// The middle of `values`, the greater of the two middle ones where they're even.
+fn median(mut values: Vec<f64>) -> Option<f64> {
+    values.sort_by(f64::total_cmp);
+    values.get(values.len() / 2).copied()
 }
 
 /// The most two sides' numbers differ by.
@@ -323,8 +420,8 @@ fn value(measured: Measured) -> f64 {
 }
 
 /// The arcs of `sketch`'s that end at point `end` and have their two ends at distances from
-/// their centres more than [`DRAG_SHORT`] apart, each with its other end's.
-pub(super) fn split_arcs(sketch: &Shape, end: &str) -> BTreeMap<String, f64> {
+/// their centres more than [`DRAG_SHORT`] apart, each with its other end's and `end`'s.
+pub(super) fn split_arcs(sketch: &Shape, end: &str) -> BTreeMap<String, [f64; 2]> {
     let mut split = BTreeMap::new();
     for (id, m) in &sketch.members {
         let radius = |pos: i32| {
@@ -340,7 +437,7 @@ pub(super) fn split_arcs(sketch: &Shape, end: &str) -> BTreeMap<String, f64> {
         if let (Some(a), Some(b)) = (radius(other), radius(3 - other))
             && (a - b).abs() > DRAG_SHORT
         {
-            split.insert(id.clone(), a);
+            split.insert(id.clone(), [a, b]);
         }
     }
     split

@@ -395,20 +395,14 @@ pub fn rejudge(p: &Prepared, runs: &[Option<Theirs>]) -> (Verdict, Reran) {
     (v, Reran::Varied { varied, uncompared })
 }
 
-/// Whether FreeCAD's `runs` of `p` that answered differ in whether they made the edit: made in
-/// one, refused in another (its merge rolled back by its Coincident command, or its edit
-/// raising). Only that: two runs that both made the edit, or both refused it, however (one
+/// Whether FreeCAD's `runs` of `p` that answered differ in whether they made the edit
+/// ([`made`]): made in one, refused in another. Only that: two runs that both made the edit, or both refused it, however (one
 /// rolled back, one raising), give one answer, whatever their solves' codes or a raise's words
 /// (each contradicting the note, if it does, is reported as every run gives it). A run that
 /// crashed or hung gave no answer (a deadline's kill, or the machine's, says nothing of
 /// FreeCAD's edit), so it's neither.
 fn outcome_varies(p: &Prepared, runs: &[Theirs]) -> bool {
-    let kind = |t: &Theirs| match t {
-        Theirs::Edited(fc) if merge_refusal(p, fc).is_none() => Some("made"),
-        Theirs::Edited(_) | Theirs::Failed(_) => Some("refused"),
-        Theirs::Lost(_) | Theirs::Harness(_) => None,
-    };
-    let mut kinds = runs.iter().filter_map(kind);
+    let mut kinds = runs.iter().filter_map(|t| made(p, t));
     let first = kinds.next();
     kinds.any(|k| Some(k) != first)
 }
@@ -460,9 +454,34 @@ fn take(left: &mut BTreeMap<String, usize>, key: &str) -> bool {
 /// Whether FreeCAD's run `t` made `p`'s edit as Silico did: both edited, neither refusing
 /// (a merge's Coincident command not rolling FreeCAD's back).
 fn made_as_silico(p: &Prepared, t: &Theirs) -> bool {
-    matches!(p.silico, SilicoSide::Edited(_))
-        && silico_refused(p).is_none()
-        && matches!(t, Theirs::Edited(fc) if merge_refusal(p, fc).is_none())
+    silico_made(p) == Some(true) && did_as_silico(p, t)
+}
+
+/// Whether FreeCAD's run `t` did with `p`'s edit what Silico did: made it where Silico made it,
+/// refused it where Silico refused. An answer that doesn't can be one the note excuses, but it
+/// isn't Silico's.
+pub(super) fn did_as_silico(p: &Prepared, t: &Theirs) -> bool {
+    silico_made(p).is_some_and(|silico| made(p, t) == Some(silico))
+}
+
+/// Whether Silico made `p`'s edit, or refused it; none for a result the gate refused, which is
+/// neither.
+fn silico_made(p: &Prepared) -> Option<bool> {
+    if silico_refused(p).is_some() {
+        Some(false)
+    } else {
+        matches!(p.silico, SilicoSide::Edited(_)).then_some(true)
+    }
+}
+
+/// Whether FreeCAD's run `t` made `p`'s edit, or refused it (its merge rolled back by its
+/// Coincident command, or its edit raising); none for a run that gave no answer.
+fn made(p: &Prepared, t: &Theirs) -> Option<bool> {
+    match t {
+        Theirs::Edited(fc) => Some(merge_refusal(p, fc).is_none()),
+        Theirs::Failed(_) => Some(false),
+        Theirs::Lost(_) | Theirs::Harness(_) => None,
+    }
 }
 
 /// `run` taken as `first` wherever it gives the same answer: each place and radius of a curve

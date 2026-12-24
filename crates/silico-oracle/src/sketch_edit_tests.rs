@@ -2306,10 +2306,16 @@ fn an_arc_is_split_where_the_written_point_is_its_end_and_off_its_other_ends_cir
             &[],
         )
     };
-    // Each end written, the other's distance is what's left of the drag's radius.
+    // Each end written, the other's distance is what's left of the drag's radius; then its own.
     let split = |y: f64, end: &str| nudge::split_arcs(&to(y), end);
-    assert_eq!(split(5.5, "p1"), BTreeMap::from([("a1".to_owned(), 5.5)]));
-    assert_eq!(split(5.5, "p2"), BTreeMap::from([("a1".to_owned(), 5.0)]));
+    assert_eq!(
+        split(5.5, "p1"),
+        BTreeMap::from([("a1".to_owned(), [5.5, 5.0])])
+    );
+    assert_eq!(
+        split(5.5, "p2"),
+        BTreeMap::from([("a1".to_owned(), [5.0, 5.5])])
+    );
     // Not its centre, nor a point of nothing; nor ends no farther apart than 1e-6 mm.
     assert_eq!(split(5.5, "p3"), BTreeMap::new());
     assert_eq!(split(5.5, "p4"), BTreeMap::new());
