@@ -941,30 +941,30 @@ fn a_curved_boolean_a_little_too_large_is_told_apart() {
 
 #[test]
 fn a_curved_boolean_freecad_builds_otherwise_is_reported_measured_precisely_or_not() {
-    // A box less a sphere that breaks one of its faces, FreeCAD's radius 1e-3 larger than
-    // Silico's: 2 pi r (r + 5) 1e-3 more taken out, 4e-5 of the volume left at 10 and 5e-5 at
-    // 11, the bounding box the box's on both sides. Compared again with both shapes measured
-    // precisely, the first still differs; FreeCAD killed as it builds the second again, that
-    // one's own difference stays, saying why it's no more than that.
+    // A 30 mm box with a hole through it, FreeCAD's radius 1e-3 larger than Silico's: 2 pi r 30
+    // times 1e-3 more taken out, 1.1e-4 of the volume left at 10 and 1.3e-4 at 11, the bounding
+    // box the box's on both sides. Compared again with both shapes measured precisely, the
+    // first still differs; FreeCAD killed as it builds the second again, that one's own
+    // difference stays, saying why it's no more than that.
     let temp = scratch("precise-otherwise");
     let dir = temp.path();
     let freecad = freecad_hooked(
         dir,
         r#"import json, os, signal
 import FreeCAD
-def _spheres(shape):
+def _holes(shape):
     for kind, values in shape.items():
-        if kind == "sphere":
+        if kind == "cylinder":
             yield values
         else:
             for value in values.values():
                 if isinstance(value, dict):
-                    yield from _spheres(value)
+                    yield from _holes(value)
 with open(os.environ["SILICO_ORACLE_CASES"], encoding="utf-8") as _f:
     _cases = json.load(_f)
-_killed = [bool(c.get("brep")) and any(s["radius"] == 11.0 for s in _spheres(c["shape"])) for c in _cases]
+_killed = [bool(c.get("brep")) and any(s["radius"] == 11.0 for s in _holes(c["shape"])) for c in _cases]
 for _c in _cases:
-    for _s in _spheres(_c["shape"]):
+    for _s in _holes(_c["shape"]):
         _s["radius"] += 1e-3
 os.environ["SILICO_ORACLE_CASES"] += ".larger"
 with open(os.environ["SILICO_ORACLE_CASES"], "w", encoding="utf-8") as _f:
@@ -981,8 +981,11 @@ FreeCAD.newDocument = _hooked
 "#,
     );
     let cut = |radius| Shape::Cut {
-        base: Box::new(moved(block(30.0, 30.0, 30.0), [-5.0, -15.0, -15.0])),
-        tool: Box::new(Shape::Sphere { radius }),
+        base: Box::new(moved(block(30.0, 30.0, 30.0), [-15.0, -15.0, 5.0])),
+        tool: Box::new(Shape::Cylinder {
+            radius,
+            height: 40.0,
+        }),
     };
     let cases = dir.join("cases");
     std::fs::create_dir_all(&cases).unwrap();
