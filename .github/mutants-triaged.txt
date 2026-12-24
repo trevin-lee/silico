@@ -1077,7 +1077,7 @@ crates/silico-protocol/src/history.rs | Topology::validate | replace < with <= |
 # `placed_at`'s `apart > length / 2` as `>=`, and `apart < -length / 2` as `<=`: they differ
 # only where `apart` is exactly half the length either way, L/2 or -L/2. There the mutant
 # takes the length off, or adds it, giving exactly -L/2, or L/2: the same distance the other
-# way, and the tolerance is the same both ways. (L/2 is exact but for a subnormal L, where
+# way, and the tolerance is the same both ways. (L/2 is exact but for an L below 2^-1021, where
 # `apart` is within the tolerance before and after; and at L = 0 nothing is added.)
 # `face_curve`'s `end_angle > start_angle` as `>=`: they differ only for an arc whose angles
 # are equal. Its two callers, `make_faces` and `sweep_along`, check their curves first
@@ -1099,9 +1099,10 @@ crates/silico-kernel/src/lib.rs | history_of | replace match guard std::ptr::eq(
 # its sections' own steps, not their counts or measures. A point is made only as a loft's
 # section (the fake's loft), and `read` refuses one that isn't (`stray`), or that another
 # step takes too: the steps are one tree, each step's just before it, and a loft's sections
-# reach up to the loft. While `read` checks the steps, a point's vertices could reach only
-# `thick_solid_refusal` and `draft_refusal`, which refuse it as no solid either way, and
-# every refusal of `read` is the same error.
+# reach up to the loft. While `read` checks the steps, before it refuses such a point, its checks
+# of a step's input read a count of edges (`Dress`), or of solids and faces
+# (`thick_solid_refusal`, `draft_refusal`), never of vertices, and every refusal of `read` is
+# the same error.
 # `Measured::swept`'s second `c >> k & 1 == 1` as `!=`, the helix's, beside the revolution's
 # (#84): c runs over all eight corners of the box and the mutant takes corner 7 - c, so the
 # greatest of the same eight distances, none below 0, is the same.

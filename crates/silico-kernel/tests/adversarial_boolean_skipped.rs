@@ -224,6 +224,7 @@ fn a_copy_of_a_rod_resting_on_a_pointed_cones_tip_is_named_as_the_copy_it_is() {
                 assert_eq!(said.matches(&words).count(), 1, "{words}: {said}");
             }
             let s = summarize(&built.shape).unwrap();
+            assert!(s.valid, "{name}, {input}: {s:?}");
             assert!(close(s.volume, volume), "{name}, {input}: {}", s.volume);
         }
     }
@@ -231,8 +232,9 @@ fn a_copy_of_a_rod_resting_on_a_pointed_cones_tip_is_named_as_the_copy_it_is() {
 
 #[test]
 fn copies_that_meet_the_base_cleanly_log_no_warning() {
-    // Two 2 × 2 holes through a 10 cube, and two such posts standing 5 out of it above and below, fused:
-    // 1000 − 2·40 and 1000 + 2·40, with nothing for OCCT to warn of, so nothing is logged.
+    // Two 2 × 2 holes through a 10 cube, and two such posts fused, standing 5 out of it above
+    // and below: 1000 − 2·40 and 1000 + 2·40, with nothing for OCCT to warn of, so nothing is
+    // logged.
     let cube = block(10.0, 10.0, 10.0, [0.0; 3]);
     let post = block(2.0, 2.0, 20.0, [1.0, 1.0, -5.0]);
     let beside = [Placement::Translation {
@@ -243,6 +245,7 @@ fn copies_that_meet_the_base_cleanly_log_no_warning() {
         let built = built.unwrap_or_else(|e| panic!("{op:?}: {e}"));
         assert_eq!(said, "", "{op:?}");
         let s = summarize(&built.shape).unwrap();
+        assert!(s.valid, "{op:?}: {s:?}");
         assert!(close(s.volume, volume), "{op:?}: {}", s.volume);
     }
 }
