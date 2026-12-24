@@ -10,11 +10,13 @@ A bolted joint is one thing: it says which holes a screw goes through and which 
 2. **A screw never changes length by itself.** The joint fails and names the length that fits.
 3. **Screws aren't bodies.** They're seen, weighed, counted, and exported on request, apart from the part's bodies.
 
+**His agreement is needed for one more thing:** a clause each in ARCHITECTURE.md's invariants 6 and 7, since a joint stands beside the timeline and isn't a step of it (section 1.1).
+
 It stands on docs/design/quantities-and-materials.md (#794, *the materials design*) for forces, stresses, and a body's material. *M7.0* is docs/design/m7.0-parameters.md; *D6* and its like are docs/design/m2.1-document-format.md's; *the tool ruling* is Fable's of 2026-12-24 on the MCP tool list; [ecss], [5020b], and [wileman] are the study's sources.
 
 ## 1. In the document (FORMAT)
 
-A 60 × 40 × 10 cover on a 60 × 40 × 20 base, both aluminium, two M8 screws tapped into the base. This document is the design's running example and its done test:
+A 60 × 40 × 10 cover on a 60 × 40 × 20 base, both aluminium, two M8 screws tapped into the base. This document is the design's running example and its done test, laid out here to be read, not in canonical form:
 
 ```json
 {
@@ -45,7 +47,7 @@ A 60 × 40 × 10 cover on a 60 × 40 × 20 base, both aluminium, two M8 screws t
       "preload": {"type": "torque", "torque": 21, "turned": "head", "thread_friction": 0.12, "head_friction": 0.12, "scatter": 0.25, "face_friction": 0.15, "roughness_rz": "under_10"},
       "loads": [{"name": "lifting", "axial": 2000, "shear": 300, "entry": 0.5}],
       "temperatures": {"assembly": 20, "least": -20, "most": 80},
-      "fingerprint": {"screws": 2, "grip": [11.6, 11.6], "thread": [13.4, 13.4]}
+      "fingerprint": {"screws": 2, "grip": [11.6, 11.6], "engagement": [13.4, 13.4]}
     }
   ]
 }
@@ -62,7 +64,7 @@ Through two plates, the end is a nut instead:
 - It comes after `features`, in ID order, and is left out when empty, so every document written today keeps its bytes.
 - **"A document holds `features` or `instances`, never both; `joints` may stand beside either."** docs/roadmap/m8-assembly.md (#787) has `joints` in an assembly; a joint is the same object in both. A part takes only `bolted` there, since a part's bodies don't move.
 - `id` is 8 characters, unlike any feature's, material's, or other joint's. `v` is the type's own. `suppressed` and `note` are as a feature's.
-- **Two invariants of ARCHITECTURE.md gain a clause, the maintainer's to agree:** 6, that the file stores the timeline *and the joints that stand beside it*; 7, that *a joint is not a feature: it reads finished bodies and makes none*.
+- **Two invariants of ARCHITECTURE.md gain a clause, and need Trevin's agreement before anything is built on them:** 6, that the file stores the timeline *and the joints that stand beside it*; 7, that *a joint is not a feature: it reads finished bodies and makes none*. The assembly plan asks for a sentence in each too, so they're worded once, together.
 
 **1.2 A joint's keys:**
 
@@ -73,7 +75,7 @@ Through two plates, the end is a nut instead:
 | `head_washer` | optional | below |
 | `end` | required | `tapped`, with `least_engagement`; or `nut`, with the nut, `least_protrusion`, and an optional `washer`. The least lengths are what the design asks for: thread in the plate, or past the nut |
 | `preload` | optional | whole or not at all (section 4). Without it the joint is judged on fit alone |
-| `loads` | optional | at most 100, each on **one screw**: `name` (unlike the others'), `axial` (N, 0 or more, along the screw, pulling the plates apart), `shear` (N, 0 or more, across it), `entry` (0 to 1: how far into the plates the axial load comes in, the study's n) |
+| `loads` | optional | 1 to 100, each a case of its own, never summed, each on **one screw**: `name` (unlike the others'), `axial` (N, 0 or more, along the screw, pulling the plates apart), `shear` (N, 0 or more, across it), `entry` (0 to 1: how far into the plates the axial load comes in, the study's n) |
 | `temperatures` | optional | `assembly`, `least`, `most`, °C, `least` not over `most` |
 
 - **A load is one screw's, and the core splits nothing.** An even split is right only for a load through the middle of the group: the study's four M10s carry 2,573.9 N at worst where an even split says 1,000. A cover's load gets there by an expression, `"=p * pi * (bore / 2) ^ 2 / bolts"`. The read gives each load times the screws beside it, to check against.
@@ -96,9 +98,21 @@ Through two plates, the end is a nut instead:
 
 **1.5 Expressions.** `least_engagement`, `least_protrusion`, `torque` or `force`, and a load's `axial` and `shear` take one. Everything else is a number: a row's facts, the frictions, `scatter`, `entry`, the temperatures, and `thread` and `length`, which name a row. An expression in one of those would move the size and leave the head and the strengths of the old one.
 
-**1.6 What the gate checks** is the text, and what kind of thing each ID names: types and ranges, each object's own rules (`thread_length` not over `length`, a `preload`'s keys for its `type`), each entry's feature there and a `hole`, `linear_pattern`, `polar_pattern`, or `mirror`, the caps. **It has no rule between two of a joint's own keys, nor between a joint and anything else.** An edit sets one field, so such a rule would lock both. What doesn't fit is the joint's error at the rebuild, and a change of size is a run of edits, each taken.
+**1.6 What the gate checks** is the text, and what kind of thing each ID names: types and ranges, each object's own rules (`thread_length` not over `length`, a `preload`'s keys for its `type`), each entry's feature there and a `hole`, `linear_pattern`, `polar_pattern`, or `mirror`, the caps. **It has no rule between two of a joint's own keys, nor between a joint and anything else.** An edit sets one field, so such a rule would lock both. What doesn't fit is the joint's error at the rebuild (section 3), and a change of size is a run of edits, each taken.
 
-Ranges: lengths and diameters above 0 and at most a kilometre, `pitch` under `diameter` ÷ 1.226869 so a root is left, frictions above 0 and at most 1, `scatter` 0 up to but not 1, `torque` and `force` above 0, strengths and moduli as a material's, a load at most 10⁹ N. At most 1,000 joints.
+Ranges: lengths and diameters above 0 and at most a kilometre, `pitch` under `diameter` ÷ 1.226869 so a root is left, frictions above 0 and at most 1, `scatter` 0 up to but not 1, `torque` and `force` above 0, strengths and moduli as a material's, a load at most 10⁹ N. At most 1,000 joints. The gate's own refusals, each `invalid_input` on the joint, paths from its top:
+
+| Refusal | Parameter | Message, and suggestion |
+|---|---|---|
+| An ID used before | `id` | as two features' today, naming both |
+| Another type, in a part | `type` | `a part's joints are bolted, and this one is "revolute"`; `an assembly holds the joints that move` |
+| An entry with no kind in it, or two | `holes.0` | `holes.0 has feature and walls, and an entry has one` |
+| An entry that names another kind of thing | `holes.0.feature` | `s0000001 is a sketch, and an entry is a hole, or a pattern or mirror of one`; for an ID nothing has, `reference_broken`, as a `base`'s |
+| Two loads of one name | `loads.1.name` | `loads.0 is "lifting" already` |
+| Thread longer than the screw | `screw.thread_length` | `the thread is 30 long, and the screw 25`; `set screw whole, by its row: {"standard": "ISO 4762", "class": "8.8", "thread": {"diameter": 8, "pitch": 1.25}, "length": 25}` |
+| A pitch that leaves no root | `screw.thread.pitch` | `a pitch of 7 leaves nothing of an 8 mm screw` |
+| A friction, a scatter, or a roughness left out | `preload` | `preload has no scatter`; `0.25 is usual lubricated, 0.35 as received` |
+| More than its cap | `holes`, `loads` | `the joint has 11 entries, more than the 10 it may have` |
 
 ## 2. Reading the holes
 
@@ -109,14 +123,14 @@ Ranges: lengths and diameters above 0 and at most a kilometre, `pitch` under `di
 
 **2.2 Screws.** Each wall is a face of a finished body with an axis and two ends. The walls of the first entry are the screws, one each, and every other entry must have one wall for each:
 
-- **Parallel** when `angle` reads 0 between the two axes, at its nanodegree, and apart by `center_distance`: the reads an agent has, so it can measure what the joint judges.
-- **A straight screw must pass.** Two clearance holes H₁ and H₂ across let a screw d through while their axes are within (H₁ − d)/2 + (H₂ − d)/2; more than two, while one place is inside them all. A tapped hole holds the screw on its own axis, so its term is 0. In the example that's 0.5 mm.
-- **A hole with no partner is refused,** naming it, how far the nearest is, and what the clearances allow; its `candidates` are the walls that did pair, which are the names to write. So are two holes of one plate that take one screw, and a hole already in another joint.
+- **Parallel** by the test `center_distance` uses for two cylinders, 0 between their axes at the nanodegree, and apart by what it reads, to the nanometre. So an agent can measure what the joint judges, and `elements` gives each axis. (`angle` takes no hole's wall today.)
+- **A straight screw must pass.** Two clearance holes H₁ and H₂ across let a screw d through while their axes are within (H₁ − d)/2 + (H₂ − d)/2; more than two, while one place is inside them all. A tapped hole holds the screw on its own axis, so its term is 0, and so is that of a hole too small, which is an error of its own. In the example that's 0.5 mm.
+- **A hole with no partner is refused,** naming it, how far the nearest is, and what the clearances allow; its `candidates` are the walls that did pair, which are the names to write: up to a hundred here, where a broken name's stop at five. So are two holes of one plate that take one screw, and a hole already in another joint.
 - At most 1,000 screws.
 
 **2.3 Plates.** Along each screw, from the head:
 
-- **A plate's start and end are its body's faces there, not its wall's ends.** From each end of the wall, the hole's own faces about the axis (a chamfer's cone, a counterbore's floor and wall) are followed outward, while each goes on along the axis, to the face they open in. Else a deburring chamfer where two plates meet reads as a gap.
+- **A plate's start and end are its body's faces there, not its wall's ends.** From each end of the wall, the hole's own faces about the axis (a chamfer's cone, a counterbore's floor and wall) are followed outward, while each goes on along the axis, to the face they open in. Else a deburring chamfer where two plates meet reads as a gap. Which faces share an edge is in the body's last step's `History::topology`, which the model keeps; an import's step returns it too.
 - **Positions are rounded once,** to the nanometre, from the head's seat; every length after that is a sum of integers. So the thicknesses add up to the grip, and "exactly enough thread" passes: in floats, 50 − (1.6 + 21.3) falls short of 27.1.
 - **Plates 0 or 1 nm apart meet;** 2 nm or more, a gap or an overlap, is refused with its size.
 - **A wall belongs to the finished body it's a face of.** Two neighbouring entries on one body are refused, since nothing is clamped between them; so is a wall in two faces, since a plate is one layer.
@@ -127,6 +141,7 @@ Ranges: lengths and diameters above 0 and at most a kilometre, `pitch` under `di
 - The seat's inner edge is one whole circle about the axis, and what bears (the washer's `outer_diameter`, else the head's or nut's `bearing_diameter`) lies inside the seat's every other edge.
 - In a counterbore, the washer or the head is no wider than the counterbore.
 - A washer's hole passes the screw. A bearing diameter is more than the seat's inner edge, and than its washer's hole.
+- How far the seat's other edges are is worked out for lines and circles; for any other curve the kernel measures it, once a rebuild (section 5).
 
 ## 3. Fit, and what's said when it fails
 
@@ -135,7 +150,9 @@ Every row is an error of the joint: `feature` is its ID, `elements` the walls or
 | Fault | Parameter | Message, and suggestion |
 |---|---|---|
 | A wall that's gone | `holes.1.walls.0` | `reference_broken`, worded as a fillet's edge, with candidates |
-| A hole that didn't build | | blocked on that hole, as M2.4 blocks |
+| A feature that didn't build, in the chain of a body its holes are in | | blocked on the first of them, as M2.4 blocks. Not only the holes: a pocket under the head that fails leaves the body as it was before it, and the joint would read clean on that |
+| A hole that's suppressed while the joint isn't, as a merge can leave it | `holes.1` | `h0000002 is suppressed, so there is no hole here to join`; `suppress k0000001 too, or unsuppress h0000002` |
+| The kernel failing, or stopped, while it measures | | the worker's own code and words, as a feature's; what it would have measured is null |
 | A pattern with no hole in it | `holes.0` | `r0000001 copies no hole`; `list a hole, or a pattern whose copies names one; name a whole-solid copy's walls one by one` |
 | No partner | `holes.0` | `h0000001's hole at (75, 20) has none in h0000002 within the 0.5 mm a straight M8 allows: the nearest is 30 mm off`; `leave it out by listing the walls that pair, or drill the other plate` |
 | Nearly a partner | `holes.1` | `… 0.8 mm off, and a straight M8 allows 0.5`; `move one, or widen h0000001's holes to 9.6` |
@@ -148,21 +165,22 @@ Every row is an error of the joint: `feature` is its ID, `elements` the walls or
 | A last wall no hole made, not between D1 and D2 | `holes.1` | `the wall is 7.5 across, and an M8 × 1.25 thread is cut in a bore from 6.646835 up to 7.188101` |
 | The nut's thread; its washer or the head's too small | `end.thread`; `end.washer.inner_diameter`, `head_washer.inner_diameter` | `the washer is 8.4 inside, and the screw 10` |
 | No seat; no room on it | `holes.0`; the key compared | `the head has no flat face to sit on: h0000001 opens in a cylinder`; `the washer is 16 across, and the seat 14 at its narrowest` |
-| Too short | `screw.length` | `an M8 × 25 has 8.4 mm of thread in h0000002, and the joint asks for 12`; `an M8 × 30 has 13.4` |
+| Too short | `screw.length` | `an M8 × 25 has 8.4 mm of thread in h0000002, and the joint asks for 12`; `an M8 × 30 has 13.4: set screw to {…}`, its row's keys written out, as for the gate's row above. So the next three |
+| The thread in the plate shorter than asked | `end.least_engagement` | `h0000002 is tapped for 10 mm, and the joint asks for 12, so no screw will do`; `tap it deeper, or ask for less` |
 | Too short for a nut | `screw.length` | `an M10 × 40 ends 2.4 mm short of the nut's far face`; `an M10 × 50 ends 7.6 past it` |
-| Too long for a blind hole | `screw.length` | `an M8 × 30 goes 18.4 mm into h0000002, whose wall ends at 16`; `an M8 × 25 goes 13.4` |
-| The shank meets the thread | `screw.thread_length` | `14 mm of the screw has no thread, and the plates are 11.6 thick, so it can't tighten` |
+| Too long for a blind hole | `screw.length` | `an M8 × 30 goes 18.4 mm into h0000002, whose wall ends at 16`; `an M8 × 25 goes 13.4`, or, where no standard length is both, `no standard length is from 23.6 to 24.1: drill deeper` |
+| The shank meets the thread | `screw.thread_length` | `14 mm of the screw has no thread, and its grip is 11.6, so it can't tighten` |
 | No one length for every screw | `screw.length` | `the screws need from 23.6 to 43.6 mm`; `make a joint for each length` |
 | `turned` the nut, with no nut | `preload.turned` | `the joint ends in a tapped hole, so there is no nut to turn` |
 | The fingerprint isn't what's built | | `drift`, as a feature's |
 
 The thread that counts is what lies in both the screw's threaded length and the hole's wall.
 
-**A change of size is told, not done.** Setting `screw` to an M10 on the example leaves the joint failing three times: `holes.0`, `holes.1`, and `head_washer.inner_diameter`, each naming the size that fits. **This is for the maintainer to see:** question 1 above was put to him with "a change of size that carries to the holes", and this carries it as words, not as a rewrite. One edit can't be right for more than the holes: the washer, the engagement, and above all the torque change too, and 21 N·m left on an M10 gives it 0.38 of its proof load without a word. A rewrite can be added without touching a file.
+**A change of size is told, not done.** Setting `screw` to an M10 on the example leaves the joint failing three times: `holes.0`, `holes.1`, and `head_washer.inner_diameter`, each naming the size that fits. **Trevin was told at first that a change of size would resize the holes,** and has been told since that it's carried as words, not as a rewrite. A rewrite of the holes alone wouldn't be right: the washer, the engagement, and above all the torque change with the size, and 21 N·m left on an M10 gives it 0.38 of its proof load without a word. A rewrite can be added without touching a file.
 
 **The joint alone fails.** Nothing reads a joint, so nothing is blocked by its error: bodies rebuild, export, and measure, and an edit or a commit that leaves it failing is taken. `check` reports it and exits as for any error.
 
-**A warning,** `joint_past_limit`, one a joint, where a check's ratio is under 1 (section 4). It never fails anything. `parameter` is `loads.0`, or `preload` for a check with no load; `elements` are the walls of the screws concerned:
+**A warning,** `joint_past_limit`, one a joint, where a check's ratio, as shown, is under 1, or where nothing is left of the preload, loads or none (section 4). It never fails anything. `parameter` is `loads.0`, or `preload` for a check with no load; `elements` are the walls of the screws concerned:
 
 ```json
 {"code": "joint_past_limit", "message": "k0000001 \"Cover screws\": tightening is past its limit, 665.928 MPa against 640, a ratio of 0.961065, at 2 of 2 screws", "feature": "k0000001", "elements": ["h0000001.hole.Face(G wall s0000001.sketch.Vertex.e0000001)", "h0000001.hole.Face(G wall s0000001.sketch.Vertex.e0000002)"], "elements_total": 2, "parameter": "preload", "cause": "screw_proof is past its limit too, 0.972798 under \"lifting\"", "suggestion": "lower the torque, narrow its scatter, or take a stronger class or a larger screw", "candidates": [], "ranking": [], "advice": null}
@@ -184,22 +202,22 @@ Arithmetic in the core, on the study's section 2, whose row numbers these are. I
 - **Every one is given; nothing is assumed.** A missing friction or scatter is refused, and the suggestion gives the usual values: 0.12, the middle of [ecss]'s class B, and a scatter of 0.25 lubricated or 0.35 as received.
 - **`scatter`** is a proportion each way. Of [5020b]'s 30 measured preloads, 8 are outside ±25% and 3 outside ±35%. So the read gives a range, never one force.
 - **`roughness_rz`** is `under_10`, `10_to_40`, or `40_to_160`, µm: the bands of [ecss]'s Table 6-3, for settling. Rz, not Ra.
-- **The mean friction diameter** is halfway from what's turned's `bearing_diameter` to its seat's inner edge.
+- **The friction ring** runs from the hole of what the turned part sits on, its washer's or else the seat's inner edge, to its `bearing_diameter`; its mean diameter is halfway. In the example that's 8.4 to 12.33.
 
 **4.2 From it, in order:**
 
 1. **The nominal** (row 9), and the least and most, each by `scatter` (row 10; the wrench's own tolerance is left out, and said).
-2. **The screw's give** δb and **the plates'** δc (rows 2 and 3: VDI's cone as [ecss] has it, layer by layer), and the share φ (row 6).
-3. **Settling,** counted (row 11): 3 µm in the thread, and the table's for each face under a head or nut and each joint of plates and washers, by the shear column for a load with `shear`, and with no loads. Off the least only.
-4. **Heat** (row 12): from `assembly` to `least` and to `most`, or none, whichever is worse for each check.
-5. **What's left** in the plates: least, less settling, less cooling. **The screw's most:** the larger of most + heat + n·φ·`axial`, and `axial` alone.
+2. **The screw's give** δb and **the plates'** δc (rows 2 and 3: VDI's cone as [ecss] has it, layer by layer, a sleeve where it would pass the width), and the share φ (row 6). The cone starts at the head's `bearing_diameter`; with a nut, at the lesser of the head's and the nut's, at both ends.
+3. **Settling,** counted (row 11): 3 µm in the thread, and the table's for each face under a head or nut and each joint of plates and washers. One figure for the joint: the table's shear column if any load has `shear` or there are no loads, else its axial one. Off the least only.
+4. **Heat** (row 12), signed: what the preload gains at `least` (cold) and at `most` (hot). A steel screw in aluminium gains hot and loses cold; a stainless screw in steel the other way.
+5. **What's left** in the plates: the least, less settling, plus the lowest of cold, hot, and 0; never under 0. **The screw's most:** the most, plus the highest of cold, hot, and 0, plus n·φ·`axial`; or `axial` alone where that's more, the plates having parted.
 
-**4.3 The width** the cone may reach is the model's, never typed: twice the lesser of
+**4.3 The width** the cone may reach is the model's, never typed: twice the least, over the clamped plates (not the tapped one), of
 
-- the way to the plate's edge: from each of the hole's own faces between the plate's two ends, its least radius plus its least `distance` to any face not the hole's nor one it opens in, the least over the clamped plates;
-- half the way to the nearest other screw's axis, of this joint or another.
+- the way to the plate's edge: from each of the hole's own faces between the plate's two ends, its least radius plus its least `distance` to any face not the hole's nor one it opens in;
+- half the way to the nearest other screw, of this joint or another, through the same plate on a parallel axis ([ecss] 7.6.2.8). Any other hole there is a face, and the first rule has it.
 
-Too narrow a width isn't safe everywhere: it raises the screw's share, which is safe, and lowers what settling and cooling take, which isn't for separation and slip ([ecss] 7.6.2.8 says as much of neighbours). **Past 8/3 of the bearing diameter** the read says `width_past_checked`: that's the one measured joint we have ([wileman], 100 mm on 37.5, its bearing assumed), where the cone gives 5.32 × 10⁶ N/mm and the tests 5.11 and 5.54. The solver study's meshed joint, at 3.53, may raise it.
+On a tie the face is named. Too narrow a width isn't safe everywhere: it raises the screw's share, which is safe, and lowers what settling and heat take, which isn't for separation and slip. **Past 8/3 of the bearing diameter** the read says `width_past_checked`: that's the one measured joint we have ([wileman], 100 mm on 37.5, its bearing assumed), where the cone gives 5.32 × 10⁶ N/mm and the tests 5.11 and 5.54. The solver study's meshed joint, at 3.53, may raise it.
 
 **4.4 The checks.** Each gives `check`, `load`, `value`, `limit`, `ratio`, and `from`:
 
@@ -210,47 +228,67 @@ Too narrow a width isn't safe everywhere: it raises the screw's share, which is 
 | `nut_proof` | the screw's most | the nut's `proof_load` | N |
 | `separation` | `axial` | what's left | N |
 | `slip` | `shear` | `face_friction` × (what's left − `axial`), never under 0 | N |
-| `head_pressure`, `nut_pressure` | the screw's most over the bearing ring | the plate's `yield_strength` | MPa |
+| `head_pressure`, `nut_pressure` | the screw's most, over the ring from the seat's inner edge to what bears: the washer's `outer_diameter`, else the head's or nut's `bearing_diameter` | the plate's `yield_strength` | MPa |
 | `stripping` | the screw's breaking load, `tensile_strength` × As | the thread's stripping load (row 16) | N |
 
-- **`ratio` is limit over value,** least first; under 1 is past the limit. There's no factor, and no word like *safe*: a factor belongs on the load, and standards use a different one for each failure. A capacity of nothing gives 0. A value of nothing gives null, listed last.
+- **`ratio` is limit over value,** worked from both unrounded and then rounded, least first; under 1 is past the limit. There's no factor, and no word like *safe*: a factor belongs on the load, and standards use a different one for each failure. A capacity of nothing gives 0. A value of nothing gives null, listed last.
 - **Separation and slip** take all of the load off the plates (rows 8 and 13), since a stiffness chosen to be safe for the screw isn't for the plates.
-- **`stripping`** says whether the screw breaks before its thread, so it needs no load and no `preload`. It's worked only from both shear strengths; a ratio of 0.7 to the tensile overstates 6061 and 7075 by 9 and 16%.
-- **`not_judged`** is in every answer: `prying`, `bending`, `shear_past_slip`, and `fatigue` always; `temperature` when none is given; `washer_pressure` where there's a washer (no standard we found guarantees one a yield strength, and a hardness isn't one); `nut_corners` in a counterbore; `washers_overlap` where two do.
+- **`stripping`** says whether the screw breaks before its thread, so it needs no load and no `preload`. The thread counted is what's engaged less two pitches, never under 0. It's worked only from both shear strengths; a ratio of 0.7 to the tensile overstates 6061 and 7075 by 9 and 16%.
+- **`not_judged`** is in every answer: `prying`, `bending`, `shear_past_slip`, and `fatigue` always; `temperature` when none is given; `washer_pressure` where there's a washer (no standard we found guarantees one a yield strength, and a hardness isn't one); `nut_corners` in a counterbore; `washers_overlap` where two do; `thread_tolerance` at a tapped end.
+- **Where a number isn't on the safe side,** the read's schema and docs/mcp.md say so:
+  - *Stripping* takes the thread at its nominal size. At the loose end of an ordinary fit (6g in 6H, by ISO 965 from memory, to be read before it's written) an M8 in aluminium holds about a quarter less, and [ecss] 7.10.11 works from the limits.
+  - *Settling* is a table's. [ecss] 6.4.2 says an aluminium thread can double it: at 20 µm the example keeps 5,966.98 N, not 8,380.24.
+  - *Pressure* takes the washer's whole face, and a washer bends.
+  - *Tightening* grows both stresses with the preload, and isn't a bound: the same torque and top preload can come of a slippery head and a drier thread, 0.960 of yield on joint B where this gives 0.938.
 - **What a missing number costs.** The fit, the preload, and tightening need no material. With a modulus missing, settling is 5% of the nominal, and says so: too little on every joint we worked. Then `screw_proof`, `nut_proof`, and the pressures, which need the share, are null, naming the body and the key.
 
 **4.5 Numbers.** On `libm` 0.2.16, as M7's expressions; no `powi`, no `mul_add`; sums from head to nut; each input one division from its integer. Results have 6 significant digits, and every comparison is made on the number as shown, so a ratio never reads 1 beside a warning. No strength number is ever stored.
 
-**4.6 Expected values,** worked by hand in the study's section 3 and again by a script of ours; joints A and D there are published and are tests of the arithmetic too.
+**4.6 Expected values,** worked by hand in the study's section 3, by a script of ours, and by this design's reviewer from the formulas alone; all agree.
 
 | | C: the example, M8 tapped | B: M10 × 40, 10.9, nut, two 12 mm steel plates 40 wide, 55 N·m |
 |---|---|---|
 | δb, δc, mm/N | 3.31543 × 10⁻⁶, 8.28330 × 10⁻⁷ | 3.49013 × 10⁻⁶, 6.06145 × 10⁻⁷ |
 | φ | 0.199898 | 0.147975 |
 | Nominal; least; most, N | 15,923; 11,942.2; 19,903.7 | 33,558; 25,168.5; 41,947.5 |
-| Settling; warming; cooling, N | 2,413.27; 1,723.07; 1,148.71 | 3,661.86; none |
+| Settling; cold; hot, N | 2,413.27; −1,148.71; +1,723.07 | 3,661.86; none |
 | What's left; the screw's most, N | 8,380.24; 21,826.7 | 21,506.6; 42,539.4 |
 | `tightening` | 640 / 665.928 = **0.961065** | 940 / 881.6 = 1.06624 |
 | `screw_proof` | 21,233 / 21,826.7 = **0.972798** | 48,131.4 / 42,539.4 = 1.13145 |
 | `nut_proof` | | 60,300 / 42,539.4 = 1.41751 |
-| `stripping` | 45,120 / 29,286.8 = 1.54062 | |
+| `stripping` | 45,119.9 / 29,286.8 = 1.54062 | |
 | `head_pressure` | 250 / 158.803 = 1.57427 | 355 / 194.132 = 1.82865, and `nut_pressure` the same |
 | `slip` | 957.036 / 300 = 3.19012 | 2,701.33 / 2,000 = 1.35066 |
 | `separation` | 8,380.24 / 2,000 = 4.19012 | 21,506.6 / 8,000 = 2.68833 |
 
-- C with no `temperatures`: 9,528.96 left, 20,103.6 at most, `screw_proof` 1.05618, `separation` 4.76448, `slip` 3.76448. The usual torque and a warm day are together too much for this screw, and no single number says so.
+- C with no `temperatures`: 9,528.96 N left, 20,103.6 at most, `screw_proof` 1.05618, `separation` 4.76448, `slip` 3.76448. The usual torque and a warm day are together too much for this screw, and no single number says so.
 - C by `force` 15,923 and no `thread_friction`: `tightening` 640 / 543.691 = 1.17714.
 - C with no `temperatures` and the plates' modulus gone: 11,146.1 left. With `temperatures` given, nothing can be said of what's left, so separation and slip are null.
 - B turned at the nut: a nominal of 34,012.5.
 
+B and C take one road through the arithmetic. The others, each from one of them with what's said changed (the first three, and the fourth's first figures, by both scripts; every δc by integrating along the cone too):
+
+| | Expected |
+|---|---|
+| C, its plate 20 wide: a sleeve in the plate | δc 9.50331 × 10⁻⁷, φ 0.222781, 8,482.12 left |
+| B, its plates 24 wide | δc 6.81405 × 10⁻⁷, φ 0.163346 |
+| B, `thread_length` 32: a plain shank of 8 | δb 3.24667 × 10⁻⁶, φ 0.157325, settling 3,893.26 |
+| C, no `shear`, at `under_10`, `10_to_40`, `40_to_160` | settling 2,051.28, 2,413.27, 3,137.25; left 8,742.23, 8,380.24, 7,656.26 |
+| C, with its `shear`, at the last two | settling 3,016.58, 3,981.89; left 7,776.93, 6,811.62 |
+| B, the screw 193,000 and 16.5 × 10⁻⁶, the nut 200,000, warmed 60 K and cooled 40 K | δb 3.78831 × 10⁻⁶, φ 0.137934, cold +1,274.33, hot −1,911.50, 19,843.6 left, 43,773.6 most |
+| B, the screw 193,000, the nut 200,000, the washers 205,000, the second plate 70,000 | δc 1.03277 × 10⁻⁶, φ 0.214219, settling 3,111.34 |
+| C by `force` 3,000 with `axial` 5,000, no `temperatures` | nothing left; the screw's most 5,000; `separation` and `slip` 0 |
+| An M8 in the example's base, 8.4 engaged; 2.5 engaged | strips at 24,422.7 N, 0.833915 of the screw's; at 0 |
+
 ## 5. Rebuild, fingerprint, and names
 
-- **When.** After the timeline is built and before the model is published, each unsuppressed joint in ID order, from the finished bodies' element maps and `describe`. A joint is never a step, never in a step's key, and never asks for a rebuild. `timeline` doesn't list it.
-- **The width** is measured only for a joint with a `preload`, keyed by its bodies' keys and every unsuppressed joint's `holes`, and kept in the model and the rebuild cache. Everything else is worked out again each time. So `check` and the read ask no worker.
-- **The fingerprint** is `{"screws", "grip", "thread"}`, the last two each least and greatest over the screws; `thread` is what's engaged, or what's past the nut. It catches the quiet case: a plate grows, the screw still holds enough, and only the diff shows it holds less. No strength is in it, so a corrected formula drifts nothing.
-- **Its reach** is every feature in the chains of the bodies its walls end in. An edit there rewrites it as it does a feature's, and a change it doesn't reach is `drift`. `fingerprint_missing` applies.
-- **Merges.** One branch thickens the cover, another sets the torque: git merges them, and `check` fails on the joint, `drift` or too short. `fmt` writes the first; the second waits for a longer screw.
-- **No naming scheme.** A joint stores walls by the names they have. A screw is named, in reads and errors, by data: `{"joint": "k0000001", "screw": "<its head-side wall's name>", "item": "screw"}`, `item` one of `screw`, `head_washer`, `nut_washer`, `nut`. Its faces have no names until a document stores one.
+- **When.** After the timeline is built and before the model is published, in two passes over the unsuppressed joints in ID order: every screw's axis first, from the finished bodies' element maps, descriptions, and topology; then each joint's plates, seats, widths, and checks, since a width needs its neighbours' axes. A joint is never a step, never in a step's key, and never asks for a rebuild. `timeline` doesn't list it. It runs at the rebuild's generation, across the pool, and is dropped with it.
+- **What the kernel measures** is two distances: the way from a hole's own faces to the plate's edge (only for a joint with a `preload`), and a seat's room where an edge isn't a line or a circle. Asked one by one, a plate of 100 screws is some 10,000 requests, each reading the whole body, so BJ.2 adds one request that gives a list of faces their least distances to the rest of their body.
+- **What's kept** is each wall's own measure, by the body's key and the wall, in the model and in the rebuild cache. Half the way to a neighbour, and which plates are clamped, are worked out each time, since another joint's edit moves them. The rest is arithmetic. So `check` and the read ask no worker.
+- **The fingerprint** is `screws`, `grip`, and `engagement`, or `protrusion` past a nut, the last two each least and greatest over the screws. It catches the quiet case: a plate grows, the screw still holds enough, and only the diff shows it holds less. No strength is in it, so a corrected formula drifts nothing.
+- **Its reach.** An edit reaches a joint when it changes the joint's `holes`, `screw`, `head_washer`, or `end`, or when it adds, changes, removes, suppresses, or re-links a feature in the chains of the bodies its walls are in, as they were before the edit or are after it. Before, too: a spotface under the head taken out leaves nothing behind that changed. `preload`, `loads`, `temperatures`, and a hole's `thread` reach nothing, as a `material` doesn't. What it reaches is written again; a change it doesn't reach is `drift`. `fingerprint_missing` applies.
+- **Merges,** tried with git on canonical text. One branch adds the joint and another thickens the cover: it merges clean, and the joint, which that branch never saw, is `drift` or too short, and `check` says which. `fmt` writes the first; the second wants a longer screw. Two conflicts to expect: a first joint and a feature appended at the end of the timeline touch the same lines, and so do a `preload` changed on one branch and a `fingerprint` rewritten on the other, when no `loads` or `temperatures` is written between them. Keeping both settles the first, `fmt` the second.
+- **No naming scheme.** A joint stores walls by the names they have. A screw is named, in reads and errors, by data: `{"joint": "k0000001", "screw": "<its head-side wall's name>", "item": "screw"}`, `item` one of `screw`, `head_washer`, `nut_washer`, `nut`. Its faces have no names until a document stores one. A joint's `walls` are names a document stores, so whatever reads or rewrites those covers them.
 
 ## 6. Commands and tools
 
@@ -258,26 +296,27 @@ Too narrow a width isn't safe everywhere: it raises the screw's share, which is 
 
 - **`set_field`** takes a joint's ID as its `feature`. Two things are widened for it, for every feature too: a member an object may leave out (`preload.thread_friction`, `end.washer`, `screw.standard`) is added by its path and removed by null, wherever it sits; and `preload.type` or `end.type` alone is refused as `extent.type` is.
 - **A longer screw is one edit.** `set_field` on `screw`, `head_washer`, `end`, or `end.washer` reads hardware as the adder does: by its row's keys alone it's filled whole, and `after` shows it. `{"standard": "ISO 4762", "class": "8.8", "thread": {"diameter": 8, "pitch": 1.25}, "length": 30}` is all it takes. It fills rows only, so an `end` given whole gives its least length. `screw.length` alone, refused under its `thread_length`, suggests this.
+- **What reads a document's names and expressions covers a joint's:** the sketch edits, which list the features whose stored names they touch (`sketch_split` and its like), and `parameters`' `readers`, `rename_parameter`, and `remove_parameter`. Else a parameter a joint reads couldn't be renamed.
 - **`remove_feature`** takes a joint out and answers with it, as `add_bolted_joint` takes it back. A joint is a child of every feature its `holes` names and of each wall's maker, so removing one of those is refused, naming the joint.
-- **`suppress_feature`** on a hole takes its joints with it. `move_feature` refuses a joint.
-- **Undo** steps: *Add joint Cover screws*, *Set Cover screws' screw*. `outline`, `text`, and `diff` have joints after the features:
+- **`suppress_feature`** on a hole takes its joints with it. Unsuppressing a joint unsuppresses the holes it needs, as a feature's inputs are; unsuppressing a hole leaves the joint suppressed. `move_feature` refuses a joint.
+- **Undo** steps: *Add joint Cover screws*, *Set Cover screws' screw*. A state is rebuilt today from its head, its features, and a fixed ending (`write::assemble`); the joints join it, or an undo would lose them. `outline`, `text`, and `diff` have joints after the features:
 
   ```
   joints
-    k0000001 "Cover screws" bolted holes h0000001, h0000002, screw ISO 4762 M8 × 25 8.8, … | screws 2, grip 11.6, thread 13.4
+    k0000001 "Cover screws" bolted holes h0000001, h0000002, screw ISO 4762 M8 × 25 8.8, … | screws 2, grip 11.6, engagement 13.4
   ```
 
 **6.2 `add_bolted_joint`** takes `session`, `revision`, `joint`, and `drilling`.
 
-- **`joint`** is as the document writes it, less its fingerprint, so what `remove_feature` gave goes straight back. A key left out or null is left out, but for `id`, `end.least_engagement`, and `end.least_protrusion`, which are filled.
-- **A row's keys fill the row.** A screw by `standard`, `class`, `thread`, and `length`; a nut by `standard` and `class`; a washer by `standard` and `class`; the nut's and washers' sizes by the screw's thread. A row is copied whole, never merged: any other key, and every key is wanted. No such row is refused, with the nearest as candidates.
-- **The least lengths filled:** in a tapped hole, what makes the screw break before the thread, where both shear strengths are known (`screw_breaks_first`), else 1.5 diameters, said to be a rule of thumb (`one_and_a_half_diameters`); past a nut, two pitches (`two_pitches`), [5020b]'s for locking nuts. Rounded up to 0.1 mm, and given unrounded beside it. For the example's M8 that's 9.6 by the first rule (9.575) and 12 by the second.
+- **`joint`** is as the document writes it, less its fingerprint, so what `remove_feature` gave goes straight back, with its `type`, `v`, and `suppressed`. A key left out is left out, but for `id`, `end.least_engagement`, and `end.least_protrusion`, which are filled.
+- **A row's keys fill the row.** A screw by `standard`, `class`, `thread`, and `length`; a nut by `standard` and `class`; a washer by `standard` and `class`; the nut's and washers' sizes by the screw's thread. A row is copied whole, never merged: with any other key no row is read, and what 1.3 requires must be there. No such row is refused, with the nearest as candidates.
+- **The least lengths filled:** in a tapped hole 1.5 diameters, said to be a rule of thumb (`one_and_a_half_diameters`), 12 for the example's M8; past a nut two pitches (`two_pitches`), [5020b]'s for locking nuts. Rounded up to 0.1 mm, and given unrounded beside it. `stripping` says whether that's enough, where the shear strengths are known: an M8 12.9 in the example's aluminium wants more.
 - **It never refuses a joint for its fit:** once the gate takes it, it's added, failing if it fails.
 - **M8's `add_joint` refuses `bolted`** and names this tool, so one tool adds the type in both documents.
 
 **6.3 Drilling.** An entry may be `{"drill": "<a body's last feature>", "reversed": true}` instead, and then `drilling` is required: `sketch`, a sketch that's there, whose points are the holes; `fit`, `fine`, `medium`, or `coarse`; and `tapped_extent`, the tapped hole's `extent` less `reversed`, when the end is tapped and its plate drilled.
 
-- It writes one `hole` a plate, ISO 273's size at that fit, and ISO 2306's drill with its `thread` in the last where it's tapped, then the joint: one edit, one undo step, refused whole.
+- It writes one `hole` a plate, ISO 273's size at that fit, and ISO 2306's drill with its `thread` in the last where it's tapped, then the joint: one edit, one undo step, refused whole. A thread with no row in either is refused at `drilling.fit`: drill it, and list the holes.
 - **`reversed` is a hole's own,** and required. The recipe is in the tool's description: sketch on the last plate's face the others sit on; `false` for that plate, `true` for each above. The command reads the text alone, and the model may be behind, so it doesn't guess. A wrong one is loud: a hole that changes nothing fails.
 - The reply lists the holes, and each number filled with its row or its rule:
 
@@ -285,11 +324,12 @@ Too narrow a width isn't safe everywhere: it raises the screw's share, which is 
   {"joint": "k0000001", "holes": ["h0000001", "h0000002"], "filled": [{"field": "end.least_engagement", "value": 12, "rule": "one_and_a_half_diameters", "unrounded": 12}, {"field": "screw", "row": "ISO 4762 M8 × 25, 8.8"}]}
   ```
 
-**6.4 `bolted_joint`** reads it, from the current model or the published. Every screw is listed; one is given in full, the named one or the nearest a limit. For the example, with its second screw and its other checks cut short:
+**6.4 `bolted_joint`** reads it, from the current model or the published. The first hundred screws are listed, in `elements`' order, and one is given in full, whichever is named, or the nearest a limit. For the example, with its second screw and its other checks cut short:
 
 ```json
 {
   "joint": "k0000001", "name": "Cover screws",
+  "screws_total": 2,
   "screws": [
     {"name": "h0000001.hole.Face(G wall s0000001.sketch.Vertex.e0000001)", "seat": [15, 20, 30], "direction": [0, 0, -1], "grip": 11.6, "engagement": 13.4, "protrusion": null, "least": {"check": "tightening", "load": null, "ratio": 0.961065}}
   ],
@@ -297,24 +337,24 @@ Too narrow a width isn't safe everywhere: it raises the screw's share, which is 
   "screw": {
     "name": "h0000001.hole.Face(G wall s0000001.sketch.Vertex.e0000001)",
     "plates": [
-      {"entry": 0, "wall": "h0000001.hole.Face(G wall s0000001.sketch.Vertex.e0000001)", "body": "h0000001", "material": "a6082t05", "start": 1.6, "end": 11.6, "thickness": 10, "diameter": 9, "fit": "medium", "width": 30, "width_from": "b0000001.box.Face1"},
-      {"entry": 1, "wall": "h0000002.hole.Face(G wall s0000001.sketch.Vertex.e0000001)", "body": "h0000002", "material": "a6082t05", "start": 11.6, "end": 27.6, "thickness": 16, "diameter": 6.8, "fit": "tap_drill", "width": null, "width_from": null}
+      {"wall": "h0000001.hole.Face(G wall s0000001.sketch.Vertex.e0000001)", "body": "h0000001", "material": "a6082t05", "start": 1.6, "end": 11.6, "thickness": 10, "diameter": 9, "fit": "medium", "width": 30, "width_from": "b0000001.box.Face1"},
+      {"wall": "h0000002.hole.Face(G wall s0000001.sketch.Vertex.e0000001)", "body": "h0000002", "material": "a6082t05", "start": 11.6, "end": 27.6, "thickness": 16, "diameter": 6.8, "fit": "tap_drill", "width": null, "width_from": null}
     ],
     "width": 30, "width_past_checked": false,
     "screw_stiffness": 301620, "plates_stiffness": 1207250, "load_share": 0.199898,
-    "preload": {"nominal": 15923, "least": 11942.2, "most": 19903.7, "settling": 2413.27, "warming": 1723.07, "cooling": 1148.71, "left": 8380.24},
+    "preload": {"nominal": 15923, "least": 11942.2, "most": 19903.7, "settling": 2413.27, "cold": -1148.71, "hot": 1723.07, "left": 8380.24},
     "loads": [{"name": "lifting", "axial": 2000, "shear": 300, "axial_in_all": 4000, "shear_in_all": 600, "screw_most": 21826.7}],
     "checks": [
       {"check": "tightening", "load": null, "value": 665.928, "limit": 640, "ratio": 0.961065, "from": "joint"},
       {"check": "screw_proof", "load": "lifting", "value": 21826.7, "limit": 21233, "ratio": 0.972798, "from": "joint"}
     ]
   },
-  "not_judged": ["bending", "fatigue", "prying", "shear_past_slip", "washer_pressure"],
+  "not_judged": ["bending", "fatigue", "prying", "shear_past_slip", "thread_tolerance", "washer_pressure"],
   "problems": []
 }
 ```
 
-- `fit` is which of the present thread's rows the hole's diameter is exactly, or null: a label for a reader, read by no check.
+- `plates` are in `holes`' order. `fit` is which of the present thread's rows the hole's diameter is exactly, or null: a label for a reader, read by no check.
 - `from` is `joint` for its own `loads`; a study's, later.
 - **`joint: null`** gives every joint in brief, and `hardware`: each distinct item with its designation, count, and mass, two items under one designation with different numbers in two lines. So there's no `bill_of_materials`.
 - A joint that doesn't fit is answered too, null where it has no number, its errors in `problems`.
@@ -325,14 +365,16 @@ Too narrow a width isn't safe everywhere: it raises the screw's share, which is 
 
 | | Bytes | |
 |---|---|---|
-| `add_bolted_joint` | 4,049 | of 4,096; its description 906 characters of 1,024 |
-| `bolted_joint` | 1,956 | its description 711 |
+| `add_bolted_joint` | 3,975 | of 4,096; its description 906 characters of 1,024 |
+| `bolted_joint` | 1,983 | its description 738 characters |
 | `hardware` on `render`, `meshes`, `export` | 351 | 117 each |
 | `thread` on `add_feature`'s hole | 443 | |
-| **In all** | **6,799** | of 8,000 |
+| Words in `set_field`, `remove_feature`, and `library` | 150 | not drafted |
+| **In all** | **6,902** | of 8,000 |
 
-- **`add_bolted_joint` fits only because it's loose** where a first call can be: the hardware by its row's keys is in the schema's words, and the every-number forms, a load's keys, and the temperatures' are typed only in `schema`. The gate checks them all. That bends the tool ruling's "each input schema complete", for specials, so it's marked for veto.
-- **If it grows,** cut in this order: `temperatures` and `note`, which `set_field` can set after; then `loads`; then the drilling, to a tool of its own, which would want more than the 1,201 bytes left. The entries, the row's keys, `end`, and `revision` stay. **It will grow once:** an assembly's `instance` and `locate` are some 330 bytes, so the first two cuts are made then, or the tool is named past 4,096.
+- **`add_bolted_joint` fits only because it's loose.** Its `joint` lists the keys a first call wants and takes the rest as the document has them; hardware by its row's keys, and a load's keys, are said in words; the every-number forms, `temperatures`, and `note` are only in `schema`. The gate checks them all. That bends the tool ruling's "each input schema complete", so it's marked for veto.
+- **It leaves out the two sentences the other edits repeat,** on transactions and on reading `current`, which would make its description 1,258 characters: the server's instructions say both.
+- **If it grows,** cut in this order: `loads`, which `set_field` can set after; then the drilling, to a tool of its own, which would want more than what's left. The entries, the row's keys, `end`, and `revision` stay. An assembly's `instance` is some 130 bytes more, so the first cut is made then.
 - **`render`, `meshes`, and `add_feature`** are held at their own bytes by the ruling, so each asks for its by name.
 - **In the server's `instructions`:** "Join plates with screws by add_bolted_joint, which can drill them; bolted_joint says whether the screws fit and what they hold. A thicker plate can leave a screw too short: read it again." (187 characters.)
 - **Not before** M7.5's tools and the first trim have merged: today's list has 130 bytes left.
@@ -349,22 +391,23 @@ Too narrow a width isn't safe everywhere: it raises the screw's share, which is 
 **7.2 Holes in two files.** An edit across two parts' files can't be saved as one: no file system writes two files at once, and a rollback of one would leave the other drilled.
 
 - **Now: join only.** An assembly's joint names holes its parts already have. Each part's file holds its own holes, as it must to be printed or milled alone.
-- **After M8, a command across open sessions,** its own design: every edit checked against its own document before any is applied; each session already in a transaction, and none committed by the command; the reply naming every feature written in every file. The unit that lands together is the git commit.
+- **After M8, a command across open sessions,** its own design: every edit checked against its own document before any is applied; each session already in a transaction, and none committed by the command; the reply naming every feature written in every file. It works on files already open, so it needs no rule of its own for naming one; every document names files by one rule (Fable, 2026-12-24, the import plan's I4). The unit that lands together is the git commit.
 - **Never** an atomic save of several files, nor an assembly that cuts its parts.
 
 ## 8. The hardware shown
 
-- **`render`, `meshes`, and `export` gain a required `hardware`,** true or false, and `meshes`, `mass_properties`, and `export` a `hardware` list beside the bodies, never among them, each item by section 5's data. A 3MF with `hardware: true` is refused in words. STEP gives each item as a product of its own where it stands, named by its designation.
+- **`render`, `meshes`, and `export` gain a required `hardware`,** true or false, and `meshes`, `mass_properties`, and `export` a `hardware` list beside the bodies, never among them, each item by section 5's data; `meshes` gives each distinct item's mesh once, with its places. `silico export` gains `--hardware`. A 3MF with `hardware: true` is refused in words. STEP gives each item as a product of its own where it stands, named by its designation.
 - **The shapes** are built by the kernel from the file's numbers: a cylinder d across and a head, a ring, a hexagon with a hole. No thread, no socket.
-- **The mass** is worked from the numbers, not the shape: shank at d, thread at its pitch diameter d2, head as drawn; a nut's hexagon less d2. The read says the socket and the thread's form aren't counted. By hand, at 7,850 kg/m³: the example's M8 × 25 is 16.2995 g and its washer 1.8293; B's M10 × 40 35.8735, its nut 10.4001, its washers 3.5728 each.
+- **The mass** is worked from the numbers, not the shape: shank at d, thread at its pitch diameter d2, head as drawn; a nut's hexagon less d2. The read says the socket and the thread's form aren't counted. By hand, at 7,850 kg/m³: the example's M8 × 25 is 16.2995 g and its washer 1.8293; B's M10 × 40, with a head 16 across and 10 high, 35.8735, its nut 10.4001, its washers 3.5728 each.
 - **`interference`** (the read docs/ports/bodies.md plans, #788) lists a screw against its own tapped plate and marks it as thread. The M8 in the example shares π(4² − 3.4²)·13.4 = 186.912197 mm³ with the base.
 
 ## 9. In an assembly, and in a simulation
 
-**In an assembly,** after M8, the same object:
+**In an assembly,** after M8, the same object. The plan's solvers know joints between two bodies: given four screws hole by hole, they'd have 16 equations for 6 freedoms, and drop a mismatch in silence or fail (#787, #795). So:
 
-- Each entry gains `instance`, the chain of IDs that finds the part. Entries all in one instance are refused, pointing to the part's own file. A part's own joints come with each of its instances.
-- **It holds its parts as `fixed` does, and nothing more.** Which holes place the parts is stored, since position can't say it before they're placed: `locate`, required there and refused in a part: `{"screw": [<a wall a plate>], "turn": {"type": "screw", "walls": [<a wall a plate>]}}`, or `"turn": {"type": "axes", "axes": ["+x", "-y"]}` for a single screw. A frame's z is the screw's axis, its origin where that crosses the faces that meet, its x toward the turn.
+- Each entry gains `instance`, the chain of IDs that finds the part, so a joint never names a file. Entries all in one instance are refused, pointing to the part's own file. A part's own joints come with each of its instances.
+- **The core turns the whole joint into one rigid hold before a solver sees it,** as `fixed` is, whatever its screws or plates. Then, with the parts placed, it checks every hole of the pattern itself, by section 2, and names each that doesn't line up.
+- Which holes place the parts is stored, since position can't say it before they're placed: `locate`, required there and refused in a part: `{"screw": [<a wall a plate>], "turn": {"type": "screw", "walls": [<a wall a plate>]}}`, or `"turn": {"type": "axes", "axes": ["+x", "-y"]}` for a single screw. A frame's z is the screw's axis, its origin where that crosses the faces that meet, its x toward the turn.
 - A joint that doesn't fit still holds. One whose `locate` is gone is left out of the solve, and says so.
 
 **In a simulation,** the levels of the study's section 5, each shipped once it gives a known answer:
@@ -384,23 +427,33 @@ FreeCAD has no bolted joint, so there's no oracle but the published joints and h
 
 | What | Expected | From |
 |---|---|---|
-| Joints A and D | the study's section 3: δb 3.0689 × 10⁻⁶, φ 0.2689, preload 15,294 N, and the rest | [ecss] 7.14; Shigley's Example 8-5 |
-| Joints B and C, each part | section 4.6 | by hand, twice |
-| Shigley's and [wileman]'s stiffness beside VDI's, on A to D | within 10% where each applies | the study, 2 |
+| Joint A, what this arithmetic shares with it: δb, tan φ, δc, φ, the heat, the thread's areas, the forces that strip it | the study's section 3: 3.0689 × 10⁻⁶, 0.4516, 1.1289 × 10⁻⁶, 0.2689, +179.6 and −105.3 N, 49.48 mm², 16.8 and 14.1 kN. Not its tightening stress (its section has yielded whole) nor its margins (they carry factors) | [ecss] 7.14, 9.5.1 |
+| Joints B and C whole, and each row of 4.6's second table | section 4.6 | by hand, by two scripts |
+| Shigley's stiffness of the plates beside this one, on A, B, and C; [wileman]'s on A | 1.073, 1.076, and 1.081 times; 0.929 | their formulas, in the test |
+| Two screws 20 apart in a plate 60 wide; two joints whose axes cross in a bracket, and two in line in separate stacks | width 20; the plates' edges alone | section 4.3 |
+| M5 × 0.8, 8.8, and its nut, by `force` 6,169.41 (75% of proof), two 2 mm plates 20 wide with 5.5 holes, washers 1 thick on 5.3, bearing 6.9, `40_to_160` | nothing left, where the sum gives −525.26 N; `joint_past_limit`, with no loads too | section 4.2 |
+| A ratio that shows as 1; one that shows as 0.999999 | no warning; one | section 3 |
+| Each strength, modulus, and expansion left out in turn | null for what reads it, naming the key; every other number unmoved | section 4.4 |
 | The example built and read | 2 screws, grip 11.6, engaged 13.4, the volumes of 7.1, C's checks | by hand |
+| The base 10 thick, its hole tapped through | 10 engaged of 12; no longer screw named | section 3 |
 | The cover from 10 to 15 | too short, 8.4 of 12, an M8 × 30 named; that edit fits, 13.4 | by hand |
 | B's plates from 12 to 15 | 2.4 short, a 50 named | by hand |
 | Eight holes over four | refused, the four pairs its candidates; those four listed, 4 screws | section 2 |
-| Axes 0.499999, 0.5, and 0.500001 mm off, ⌀9 over a tapped M8 | taken, taken, refused | section 2.2 |
+| Axes 0.499999, 0.5, and 0.500001 mm off, ⌀9 over a tapped M8; the same turned 30° in the plane | taken, taken, refused | section 2.2 |
+| Three ⌀9 plates, their axes the corners of a triangle 0.9 a side, M8 | refused, though each pair allows 1: the corners are 0.519615 from its middle | 0.9/√3 |
 | A deburred rim where plates meet; a counterbore facing one; a round plate on its hole's own axis; a slot | grip unchanged for two; the round plate's edge is not its hole's; the slot refused | section 2.3 |
 | Plates 0, 1, and 2 nm apart | taken, taken, refused with 0.000002 mm | section 2.3 |
 | `least_engagement` 27.1, grip 1.6 + 21.3, a 50 mm screw | fits | exactly 27.1, where floats give 27.099999999999998 |
 | A pocket cut last, under a head | no seat, on the joint alone; every body still built | section 1.1 |
 | Setting `screw` to an M10 | three errors, each suggestion applied in turn until it fits | section 3 |
-| A torque changed, on a kernel that counts calls | no call | section 5 |
+| On a kernel that counts calls: a torque changed; a screw added to another joint in the plate, 20 from one here | no call; the width 20 | section 5 |
+| A spotface under the head taken out; suppressed; the cover thickened; the base's material changed; a fingerprint edited by hand | the joint's written again in the first three; untouched; `drift` | section 5 |
+| A pocket under the head that fails to build | the joint blocked on it, its fingerprint not written | section 3 |
+| An import's holes, listed by `walls` | paired and stacked as a hole's | section 2.3 |
 | A hole suppressed; removed; its sketch removed | the joint suppressed with it; refused, naming the joint; refused, naming the holes | section 6.1 |
-| Every document in `tests/golden/`; `remove_feature`'s reply given back | byte for byte | sections 1, 6 |
-| A hundred screws in a plate | the width's measure timed in its pull request; asked in one request if it takes longer than the rebuild | section 5 |
+| Every document in `tests/golden/`; `remove_feature`'s reply given back, from a library screw, a special, and a suppressed joint; undo and redo across a joint; a parameter a load reads, renamed | byte for byte, but for the name | sections 1, 6 |
+| Section 5's merges, by git | clean, then `drift`; the two conflicts | section 5 |
+| A hundred screws in a plate | the measure's time in its pull request, beside the rebuild's | section 5 |
 | Generated joints, each result's bits | the same on macOS ARM and Linux x86 | invariant 5 |
 | Each refusal of sections 1.6 and 3 | its words and path | those sections |
 | **Done:** an agent, given only `silico serve` | models two plates, drills and joins them, thickens the cover, reads which screw fits, sets it, and exports the plates | recorded, as the bracket is |
@@ -411,10 +464,10 @@ Listed, and **not made** here. Each lands with its step, approved there.
 
 1. `document-schema.json`: `joints`, the bolted joint and its objects, a hole's `thread`; later a hole's `start`.
 2. `warning-codes.txt`: `joint_past_limit`, appended (`library_differs` is the materials design's).
-3. `commands/`: `add_bolted_joint` and `bolted_joint`, new; `add_feature` (`thread`); `render`, `meshes`, `export`, and `mass_properties` (`hardware`); `set_field`, `remove_feature`, `suppress_feature`, `move_feature`, `outline`, `diff`, `check`, and `version` (its limits: `joints` 1,000, a joint's screws 1,000).
+3. `commands/`: `add_bolted_joint` and `bolted_joint`, new; `add_feature` (`thread`); `render`, `meshes`, `export`, and `mass_properties` (`hardware`); the sketch edits and the parameters' commands, where they list who names or reads what; `set_field`, `remove_feature`, `suppress_feature`, `move_feature`, `outline`, `diff`, `check`, and `version` (its limits: `joints` 1,000, a joint's screws 1,000).
 4. `tools.json`: the two tools and the widened four.
-5. `tests/golden/bolted-joint.silico`, new, section 1's document; and `tests/determinism/joint-reference.json`, new.
-6. **ARCHITECTURE.md:** invariants 6 and 7's clauses, and a sentence in *Document model*.
+5. `tests/golden/`: a joint judged on fit alone, then section 1's document whole, in canonical form; and `tests/determinism/joint-reference.json`, new.
+6. **ARCHITECTURE.md:** invariants 6 and 7's clauses, **which need Trevin's agreement**; invariant 5's list of references gains `joint-reference.json`, as CLAUDE.md's protected list does; a sentence in *Document model*, and one in *Cache*, for a measure that's no kernel step's.
 
 ## 12. Steps
 
@@ -422,19 +475,17 @@ Each is one pull request, on two bodies in one part.
 
 | Step | What | Waits for | Done when |
 |---|---|---|---|
-| **BJ.1** The arithmetic | Section 4 as a module of the core with no document in it, and its reference | nothing | A to D |
-| **BJ.2** The stack | From walls to screws, plates, seats, and widths, on the real kernel, with no format | nothing | Section 10's rows on holes; section 7.1's volumes |
+| **BJ.1** The arithmetic | Section 4 as a module of the core with no document in it, and its reference | nothing | Section 4.6; joint A |
+| **BJ.2** The stack | From walls to screws, plates, seats, and widths, on the real kernel, with no format; the request that gives a list of faces their distances | nothing | Section 10's rows on holes, an import's among them; section 7.1's volumes |
 | **BJ.3** A tapped hole | `thread` on `hole` | nothing | A golden hole; every other unchanged |
-| **BJ.4** The tables | Screws, nuts, washers, and classes in `library` | QM.4 | Every value's two sources in its test |
-| **BJ.5** The joint in the document | `joints`, fit only; `add_bolted_joint` joining holes that are there; the edits; the invariants' clauses agreed | BJ.3, BJ.4, QM.1 | The golden document; an edit of each kind; undo |
-| **BJ.6** The joint rebuilt | Fit, its errors, the fingerprint, and `bolted_joint` without checks | BJ.2, BJ.5 | An agent joins two plates, thickens one, and is told the length that fits |
-| **BJ.7** Strength | `preload`, `loads`, `temperatures`, the checks, `joint_past_limit` | BJ.1, BJ.6, QM.2, QM.5 | Section 4.6 through the command |
+| **BJ.4** The tables | Screws, nuts, washers, and classes in `library`; `Force`, a number alone, for a nut's `proof_load` | QM.4 | Every value's two sources in its test |
+| **BJ.5** The joint in the document | `joints`, fit only: read, written, gated, edited, undone, merged | Trevin's word on invariants 6 and 7; BJ.3, BJ.4, QM.1 | The fit-only golden; an edit of each kind; undo |
+| **BJ.6** The joint rebuilt | Fit, its errors, the fingerprint; `add_bolted_joint` joining holes that are there, with no `drilling` yet, and `bolted_joint` without checks | BJ.2, BJ.5; M7.5 and the tool list's first trim | An agent joins two plates, thickens one, and is told the length that fits |
+| **BJ.7** Strength | `preload`, `loads`, `temperatures`, the checks, `joint_past_limit`; the golden whole | BJ.1, BJ.6, QM.2; QM.5, whose first field with a force is here | Section 4.6 through the command |
 | **BJ.8** Drilling | `drilling`, and the done test | BJ.6 | Section 10's last row |
 | **BJ.9** The hardware | Shapes, `hardware`, masses, STEP | BJ.6, QM.3 | Section 8's masses; the STEP read back by FreeCAD |
 
-QM.1 to QM.5 are the materials design's. BJ.1 to BJ.3 may start now. After BJ.9, each its own: a hole's `start`; hex and countersunk screws, M3 to M24, inch; the app, once its prototype is approved; assemblies, after M8; the simulation's levels.
-
-Between BJ.5 and BJ.6 a document could hold a joint that nothing judges, so BJ.5 merges only once BJ.6 is ready to follow.
+QM.1 to QM.5 are the materials design's. BJ.1 to BJ.3 may start now. Between BJ.5 and BJ.6 a document could hold a joint that nothing judges, so BJ.5 merges only once BJ.6 is ready to follow. After BJ.9, each its own: a hole's `start`; hex and countersunk screws, M3 to M24, inch; the threads marked in `interference`, once that read is built; the app, once its prototype is approved; assemblies, after M8; the simulation's levels.
 
 ## 13. Decided, and how to undo it
 
@@ -442,9 +493,11 @@ Between BJ.5 and BJ.6 a document could hold a joint that nothing judges, so BJ.5
 
 | | If he says otherwise |
 |---|---|
-| **1. A joint joins holes; one command drills and joins** | Owning them: the command already writes the holes, so they'd be marked as the joint's and edited through it. A joint and its holes convert one way or the other by `fmt` before the first release |
-| **2. A screw never changes length by itself** | A `length` that may be `"shortest"` is an addition; no file changes |
+| **1. A joint joins holes; one command drills and joins** | Owning them: the command already writes the holes, so they'd be marked as the joint's and edited through it. Before the first release `fmt` can convert a joint whose entries name a `hole`; one that names walls, or a pattern, has no hole of its own to own, and stays as it is |
+| **2. A screw never changes length by itself** | A command that rewrites `screw` to the shortest that fits and lists what it changed, as `rewired` does; no file changes. A `length` that says "shortest" would make a rebuild read the tables, which nothing here does |
 | **3. Screws aren't bodies** | `hardware` could default to in, in the app, any day. As bodies they'd need names and a rule for what one feature makes (D2), a format change |
+
+After the first release, D5 asks for a new format version for any key or word an older Silico would refuse, additions among them. So *an addition* below is free until then, and a version after.
 
 **By Fable on 2026-12-24,** in six sets on the study's options and this draft, the maintainer's veto open on each. The rulings are in the decisions log whole (sets C to H).
 
@@ -456,7 +509,8 @@ Between BJ.5 and BJ.6 a document could hold a joint that nothing judges, so BJ.5
 | **1.4:** `thread` on a hole | `fmt`, before release |
 | **1.5:** no expression in `thread` or `length` | widened any day |
 | **1.6:** no fit in the gate | a rule can leave the gate any day; one can't enter it without refusing files |
-| **2:** entries; no unpaired hole; no skip list; 1 nm; the walk to the plate's face | loosened any day |
+| **2:** the entries' two forms | `fmt`, before release |
+| **2:** no unpaired hole; no skip list; 1 nm; the walk to the plate's face | a refusal is loosened any day; a change to the walk moves stored grips, and `fmt` writes them again |
 | **3:** a size told, not rewritten; no error code; one warning | a rewrite is an addition; a code can't be taken back |
 | **4.1:** every number given; `turned`; the roughness words | optional later is free; `fmt` for the words |
 | **4.2, 4.3:** VDI's cone; the count for settling; the width and its 8/3 | free: nothing is stored. After `joint-reference.json`, the maintainer approves |
@@ -466,8 +520,15 @@ Between BJ.5 and BJ.6 a document could hold a joint that nothing judges, so BJ.5
 | **7:** the sketch where plates meet; `start` later; no edit of two files | `start` before it ships |
 | **9:** `locate`; the levels | before M8's joints ship |
 
-**Two narrowings are this note's own:** a washer has no `yield_strength` (set F listed one), since nothing would read it and no source gives one; and `not_judged` has `washer_pressure` in its place. Either can be added without a version.
+**This note's own, where writing or review found a ruling short,** each free to turn round before the first release:
+
+- A washer has no `yield_strength` (set F listed one): nothing would read it and no source gives one. `not_judged` has `washer_pressure`. A washer's row wants its `class` too, since ISO 7089 has two.
+- `least_engagement` is filled by the rule of thumb alone. Set D filled it from the shear strengths where both are known; at the thread's nominal size that's a quarter short.
+- The neighbour that narrows a width is one through the same plate on a parallel axis (set H said the nearest): two joints whose axes cross in a bracket would otherwise leave each other nothing.
+- The fingerprint says `engagement` or `protrusion`, not set D's `thread`, which is an object everywhere else.
+- The read lists the first hundred screws, not every one (set F): a thousand are four times what a client shows.
+- `add_bolted_joint` and `bolted_joint` arrive with the rebuild (BJ.6), not before it.
 
 **Hardest to undo:** `joints` in a part, `end` and `preload`, the hardware's key names, a hole's `thread`, the entries, and `turned`. **Fable is least sure of** a size told and not rewritten; the walk to a plate's face, not yet tried on the kernel; the nanodegree test once an assembly's poses are solved; `width_past_checked`, true of most lone screws in wide plates; and `stripping` as the screw's breaking load against the thread's.
 
-**Left open:** a group's load split by statics; prying; a thread shorter than its hole; a dowel or a shoulder screw; bolts to ground; the 1,000 in both caps, taken from patterns; and what `interference` marks beyond a thread.
+**Left open:** a group's load split by statics; prying; a thread's tolerance, for `stripping`; a measured settling, typed; a thread shorter than its hole; a dowel or a shoulder screw; bolts to ground; the 1,000 in both caps, taken from patterns; and what `interference` marks beyond a thread.
