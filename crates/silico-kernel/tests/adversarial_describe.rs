@@ -5,7 +5,8 @@
 //! a closed form or FreeCAD's (named where it's used).
 
 use super::close;
-use super::geometry::{cross, dot, norm};
+use super::corners::{gap, middle_off};
+use super::geometry::{cross, dot, norm, sub};
 use super::numbers;
 
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -16,6 +17,7 @@ use numbers::relative_error;
 use proptest::prelude::*;
 use silico_core::ErrorCode;
 use silico_core::kernel::KernelWorker;
+use silico_kernel::test_ops::max_tolerance;
 use silico_kernel::{
     Axis, BooleanOp, ChamferSize, Primitive, Profile, Shape, boolean, chamfer, describe_whole,
     extrude, from_brep, from_text_brep, make, revolve, summarize, translate,
@@ -833,67 +835,546 @@ fn build(part: &Part) -> Option<Shape> {
     }
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig {
+/// How a solid's corners were left, of one whose every measure held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ends {
+    /// Every edge ends at its corners, to rounding.
+    Meet,
+    /// An edge ends off a corner, within the solid's tolerance of it.
+    Open,
+}
+
+/// The property, for `a` alone or one boolean of `a` and `b`, or nothing for one that isn't
+/// built, isn't valid, or holds nothing: every face is flat, so Σ A·n = 0 and ⅓ Σ A·(n · c)
+/// is the volume OCCT measures (a normal facing in breaks both); and every edge is straight,
+/// as long as its corners are apart, its middle halfway between them.
+///
+/// OCCT's booleans, run with FreeCAD's fuzzy value, can end an edge off its corner, by up to
+/// the corner's tolerance, as FreeCAD 1.1.3's do ([`found`]). Then the edge is held to that
+/// tolerance, and Σ A·n to what the open corners can put the faces' areas off: an end `g`
+/// off its corner leaves the boundary of each of the edge's two faces open by `g`, and its
+/// area off by at most `g · D`, for a solid `D` across ([`super::corners`]).
+fn flat_solid_is_closed(
+    a: &Part,
+    b: &Part,
+    op: Option<BooleanOp>,
+) -> Result<Option<Ends>, TestCaseError> {
+    let Some(sa) = build(a) else { return Ok(None) };
+    let shape = match op {
+        None => sa,
+        Some(op) => {
+            let Some(sb) = build(b) else { return Ok(None) };
+            match boolean(op, &sa, &sb) {
+                Ok(built) => built.shape,
+                Err(_) => return Ok(None),
+            }
+        }
+    };
+    let summary = summarize(&shape).unwrap();
+    if !summary.valid || summary.volume <= 1e-9 {
+        return Ok(None);
+    }
+    let d = describe_whole(&shape).unwrap();
+    prop_assert_eq!(
+        &describe_whole(&shape).unwrap(),
+        &d,
+        "describe twice, differently"
+    );
+    let tolerance = max_tolerance(&shape).unwrap();
+    let (mut ends, mut open) = (Ends::Meet, 0.0);
+    for (i, e) in d.edges.iter().enumerate() {
+        prop_assert!(e.curve.is_straight(), "Edge{} isn't straight: {e:?}", i + 1);
+        let span = norm(sub(e.end, e.start));
+        let middle = middle_off(e);
+        if relative_error(e.length, span) < 1e-9 && middle <= 1e-9 * (1.0 + span) {
+            continue;
+        }
+        // Each end within the solid's largest tolerance of its corner: the middle is off by
+        // the two ends' mean, the length by at most both.
+        prop_assert!(
+            op.is_some() && middle <= tolerance && (e.length - span).abs() <= 2.0 * tolerance,
+            "Edge{}, the tolerance {tolerance}: {e:?}",
+            i + 1
+        );
+        ends = Ends::Open;
+        open += gap(e);
+    }
+    let [low, high] = summary.bounds.unwrap();
+    let corners = 2.0 * open * norm(sub(high, low));
+    // A face thinner than its open corner is wide can measure below nothing, by no more than
+    // the open corners cost it, and the core refuses its solid's description, as designed
+    // (docs/design/m4.4-describe.md); nothing else of the description is wrong.
+    let mut mended = d.clone();
+    for f in &mut mended.faces {
+        if f.area < 0.0 && f.area >= -corners {
+            f.area = 0.0;
+        }
+    }
+    prop_assert_eq!(mended.validate(1), Ok(()));
+    let (closure, volume, scale) = flat_sums(&d);
+    let allowed = 1e-8 + corners / summary.area;
+    prop_assert!(
+        closure < allowed,
+        "Σ A·n is {closure:e} of the area, {allowed:e} allowed: {d:?}"
+    );
+    // To 1e-8 of the terms' size (⅓ Σ A |n · c|), not of the volume: a sliver far from
+    // the origin is a difference of terms each ~1e9 times it (#121's review: 0.001 ×
+    // 0.5 × 0.001 at (5, −8, 5), 5.157e-9, off by 3.4e-16). And OCCT sums its faces about a
+    // point p inside the solid, not the origin, which is ⅓ p · Σ A·n apart: nothing where
+    // the solid is closed.
+    let farthest = (0..3).map(|k| low[k].abs().max(high[k].abs()));
+    let farthest = farthest.map(|x| x * x).sum::<f64>().sqrt();
+    prop_assert!(
+        (volume - summary.volume).abs() <= 1e-8 * scale + farthest * closure * summary.area / 3.0,
+        "⅓ Σ A (n · c) = {volume}, volume {}, terms {scale}",
+        summary.volume
+    );
+    Ok(Some(ends))
+}
+
+#[test]
+fn every_flat_solid_is_closed_and_measures_its_volume_by_its_faces() {
+    // Boxes, chamfered boxes, and prisms of convex polygons on any plane, straight or
+    // leaning, alone or cut, fused, or in common.
+    //
+    // BROKE, two ways, both mended since: a chamfer face's plane is left-handed, and
+    // describe said it faces in (minimized: every_chamfer_face_of_a_box_faces_out_of_it; a
+    // box less a 1 × 1 × 10.15 box with Edge3 chamfered 0.05 gave Σ A·n of 2.4e-3 of the
+    // area); and some cuts leave an INTERNAL edge where one solid's edge lies in the other's
+    // face, and describe refused the solid, "an edge without both its vertices"
+    // (a_cut_that_leaves_an_internal_edge_is_described_with_that_edge_and_its_ends).
+    let (held, open) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+    let config = ProptestConfig {
         cases: 1000,
         failure_persistence: None,
         // Fixed, so a red run is red every time (as adversarial_fillet's).
         rng_seed: proptest::test_runner::RngSeed::Fixed(0xde5c_01be),
         ..ProptestConfig::default()
-    })]
-
-    #[test]
-    fn every_flat_solid_is_closed_and_measures_its_volume_by_its_faces(
+    };
+    proptest!(config, |(
         a in part(),
         b in part(),
-        op in prop_oneof![Just(None), Just(Some(BooleanOp::Cut)), Just(Some(BooleanOp::Fuse)), Just(Some(BooleanOp::Common))],
-    ) {
-        // Boxes, chamfered boxes, and prisms of convex polygons on any plane, straight or
-        // leaning, alone or cut, fused, or in common: every face flat, so Σ A·n = 0 and
-        // ⅓ Σ A·(n · c) is the volume OCCT measures. A normal facing in breaks both.
-        //
-        // BREAKS, two ways: a chamfer face's plane is left-handed, and describe says it
-        // faces in (minimized: every_chamfer_face_of_a_box_faces_out_of_it; a box less a
-        // 1 × 1 × 10.15 box with Edge3 chamfered 0.05 gives Σ A·n of 2.4e-3 of the area);
-        // and some cuts leave an INTERNAL edge where one solid's edge lies in the other's
-        // face, and describe refuses the solid, "an edge without both its vertices"
-        // (a_cut_that_leaves_an_internal_edge_is_described_with_that_edge_and_its_ends).
-        // Without chamfers and with those refusals skipped, the 1000 cases hold.
-        let Some(sa) = build(&a) else { return Ok(()) };
-        let shape = match op {
-            None => sa,
-            Some(op) => {
-                let Some(sb) = build(&b) else { return Ok(()) };
-                match boolean(op, &sa, &sb) {
-                    Ok(built) => built.shape,
-                    Err(_) => return Ok(()),
-                }
-            }
-        };
-        let summary = summarize(&shape).unwrap();
-        if !summary.valid || summary.volume <= 1e-9 {
-            return Ok(());
+        op in prop_oneof![
+            Just(None),
+            Just(Some(BooleanOp::Cut)),
+            Just(Some(BooleanOp::Fuse)),
+            Just(Some(BooleanOp::Common)),
+        ],
+    )| {
+        match flat_solid_is_closed(&a, &b, op)? {
+            Some(Ends::Meet) => held.set(held.get() + 1),
+            Some(Ends::Open) => open.set(open.get() + 1),
+            None => {}
         }
-        let d = describe_whole(&shape).unwrap();
-        prop_assert_eq!(d.validate(1), Ok(()));
-        prop_assert_eq!(&describe_whole(&shape).unwrap(), &d, "describe twice, differently");
-        let (closure, volume, scale) = flat_sums(&d);
-        prop_assert!(closure < 1e-8, "Σ A·n is {closure:e} of the area: {d:?}");
-        // To 1e-8 of the terms' size (⅓ Σ A |n · c|), not of the volume: a sliver far from
-        // the origin is a difference of terms each ~1e9 times it (#121's review: 0.001 ×
-        // 0.5 × 0.001 at (5, −8, 5), 5.157e-9, off by 3.4e-16).
-        prop_assert!(
-            (volume - summary.volume).abs() <= 1e-8 * scale,
-            "⅓ Σ A (n · c) = {volume}, volume {}, terms {scale}", summary.volume
-        );
-        for (i, e) in d.edges.iter().enumerate() {
-            prop_assert!(e.curve.is_straight(), "Edge{} isn't straight: {e:?}", i + 1);
-            let span = norm([0, 1, 2].map(|k| e.end[k] - e.start[k]));
-            prop_assert!(relative_error(e.length, span) < 1e-9, "Edge{}: {e:?}", i + 1);
-            let mid = [0, 1, 2].map(|k| (e.start[k] + e.end[k]) / 2.0);
-            prop_assert!(norm([0, 1, 2].map(|k| e.middle[k] - mid[k])) <= 1e-9 * (1.0 + span));
+    });
+    // One solid in about 5,000 has an open corner (24 of some 123,000, over 150 random seeds),
+    // so more than 5 of a round's is one seed in tens of millions; and the property held 793
+    // or more of each round's 1,000 cases, the rest not built or empty.
+    assert!(open.get() <= 5, "{} solids with an open corner", open.get());
+    assert!(held.get() >= 700, "only {} solids held", held.get());
+}
+
+/// The cuts the random solids turned up (#557), each `a` less `b`, shrunk, by the seed that
+/// first met it, with its volume by hand (`a` clipped by `b`'s planes) and as FreeCAD 1.1.3's
+/// `-1.0` cut has it: OCCT's doing under FreeCAD's fuzzy value, and so FreeCAD's too, whose
+/// cut of each has the same faces, edges, and corners, to 1e-15, and the same edges off them. Where two sides cross at a small angle, or a side's a hair from a corner, one
+/// corner takes in what comes near it (booleans.md, "Known wrong results"). With no fuzzy
+/// value FreeCAD's cut of each is right, but for 15674171670305310883's, whose chamfered box
+/// brings a tolerance of 1e-4 with it.
+fn found() -> [(u64, Part, Part, f64, f64); 21] {
+    let prism = |origin, normal, radius, corners, turn, length, lean| Part::Prism {
+        origin,
+        normal,
+        radius,
+        corners,
+        turn,
+        length,
+        lean,
+    };
+    let chamfered = |at, size, edge, fraction| Part::Chamfered(at, size, vec![edge], fraction);
+    [
+        (
+            15180062001437937686,
+            prism(
+                [0.0, 0.0, 1.0150873316666198],
+                (PI, 0.0),
+                6.9364254413558095,
+                4,
+                0.7107686206962165,
+                1.8930255115485377,
+                Some((1.078848257727882e-5, 0.0)),
+            ),
+            prism(
+                [0.0, 5.0, 0.0],
+                (0.0, 0.0),
+                6.019056161867015,
+                3,
+                0.5125224378447487,
+                0.5,
+                None,
+            ),
+            170.754163095,
+            170.75415393997588,
+        ),
+        (
+            6950285038709026906,
+            prism(
+                [0.0, 0.0, 0.0],
+                (0.0, 0.0),
+                1.0,
+                6,
+                0.05102485069846672,
+                0.5,
+                Some((0.08676015366886049, 2.78463895663187)),
+            ),
+            Part::Box(
+                [-5.705508411844565, 0.0, 0.0],
+                [12.025963538116924, 10.0, 0.001],
+            ),
+            1.29773913824,
+            1.2977393769722312,
+        ),
+        (
+            2809933156685940365,
+            Part::Box([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
+            prism(
+                [0.0, -1.4433099880243982, 0.0],
+                (0.0, 0.0),
+                1.5337716479399381,
+                4,
+                0.24924896789104758,
+                6.442288644375368,
+                Some((0.028206222910503075, 0.0)),
+            ),
+            1000.0,
+            1000.0,
+        ),
+        (
+            7188355497554035100,
+            prism(
+                [0.0, 0.0, 0.0],
+                (FRAC_PI_2, 1.563683723314438),
+                1.0,
+                3,
+                0.0,
+                0.5,
+                None,
+            ),
+            Part::Box([0.0, 0.0, 0.0], [0.001, 10.0, 0.5]),
+            0.649269048293,
+            0.6492690517464415,
+        ),
+        (
+            3144421563177351335,
+            chamfered(
+                [0.0, 2.9489087357319193, 3.5386887656229637],
+                [1.0, 1.0, 1.0],
+                1,
+                0.05,
+            ),
+            chamfered(
+                [0.0, -2.0176132631773003, 4.538059305438643],
+                [11.30505994144946, 4.966511054357286, 1.0],
+                1,
+                0.05,
+            ),
+            0.99875,
+            0.9987500000000001,
+        ),
+        (
+            3017545104478968249,
+            prism(
+                [0.0, 5.0, 5.0],
+                (1.4798476209980302, 0.0),
+                4.815555726090296,
+                3,
+                7.403184609707276e-5,
+                9.617246627260412,
+                Some((0.10042822685098683, 0.42622270882135427)),
+            ),
+            prism(
+                [7.2855473509967705, 5.0, -0.35461982655522484],
+                (0.8388038560175244, FRAC_PI_2),
+                7.628278884642106,
+                7,
+                0.0,
+                7.320182299033876,
+                Some((0.34193527105638005, 0.0)),
+            ),
+            155.704013386,
+            155.70400959076517,
+        ),
+        (
+            2344755323117319060,
+            Part::Box([0.0, 0.0, 0.0], [6.80520619904638, 8.56842359998027, 0.001]),
+            prism(
+                [0.0, 0.0, 0.0],
+                (0.0, 0.0),
+                6.357853689290589,
+                4,
+                0.9651468407232524,
+                0.5,
+                Some((0.0340718654974236, PI)),
+            ),
+            0.0380988155039,
+            0.03809881616101994,
+        ),
+        (
+            1916474990586115958,
+            prism(
+                [0.0, 0.0, 0.0],
+                (0.0, 0.0),
+                7.478741693256408,
+                8,
+                0.27076350043801645,
+                0.5,
+                Some((0.0004951184246447931, 0.0)),
+            ),
+            Part::Box([0.0, 0.0, 0.0], [10.0, 10.001487227730363, 0.001]),
+            79.0596456037,
+            79.05964573897565,
+        ),
+        (
+            15500142683976736971,
+            prism(
+                [5.0, 0.0, 5.0],
+                (0.0, 0.0),
+                4.800588837144608,
+                3,
+                0.8762477680469248,
+                0.5,
+                Some((0.05090229383858643, PI)),
+            ),
+            Part::Box([0.0, 0.0, 5.0], [6.204190114326679, 10.0, 0.001]),
+            14.9573613701,
+            14.9573613700537,
+        ),
+        (
+            17663671941991075120,
+            Part::Box([0.0, 0.0, 0.0], [10.0, 10.0, 0.001]),
+            prism(
+                [5.0, 0.0, 0.0],
+                (FRAC_PI_2, 1.585726996508415),
+                1.0,
+                3,
+                0.0,
+                0.5,
+                None,
+            ),
+            0.0994248521752,
+            0.09942485217501609,
+        ),
+        (
+            3685741433609981793,
+            Part::Box([5.0, -4.280128797562961, 5.0], [10.0, 0.5, 0.001]),
+            prism(
+                [0.0, -4.155375684324004, 5.0],
+                (0.01975488751861813, FRAC_PI_2),
+                5.835040107200141,
+                5,
+                0.9999098429936433,
+                0.5,
+                None,
+            ),
+            0.0047117867973,
+            0.0046716806965923655,
+        ),
+        (
+            15068936215194252466,
+            Part::Box(
+                [-9.366525145979628, 0.0, -9.1059423564985],
+                [10.0, 10.732304516115962, 10.0],
+            ),
+            prism(
+                [0.0, 0.0, 0.0],
+                (2.825651793749253, 2.0824893510129447),
+                6.1625747564485405,
+                6,
+                0.06463860381469258,
+                11.39005885044131,
+                Some((0.019583235018496164, FRAC_PI_2)),
+            ),
+            644.166004972,
+            644.1660161532706,
+        ),
+        (
+            18205176440606616310,
+            prism(
+                [0.0, 0.0, 5.0],
+                (3.13632471766402, 0.0),
+                1.0,
+                3,
+                0.0,
+                0.5,
+                None,
+            ),
+            Part::Box([0.0, 0.0, 5.0], [10.0, 10.0, 0.001]),
+            0.649205661709,
+            0.6492056617084931,
+        ),
+        (
+            17038594230360244383,
+            Part::Box(
+                [0.0, 0.0, 5.0],
+                [14.071445331480886, 14.108091843848912, 0.001],
+            ),
+            prism(
+                [0.0, 0.0, 5.0],
+                (0.0, 0.0),
+                1.0,
+                5,
+                0.6753180631367793,
+                0.5,
+                Some((0.07468493631888934, PI)),
+            ),
+            0.197937526769,
+            0.19793752678418325,
+        ),
+        (
+            15999474167675447242,
+            Part::Box([0.0, 0.0, 5.0], [10.0, 10.0, 0.001]),
+            prism(
+                [5.0, -4.78909816032527, 0.0],
+                (0.0, 0.0),
+                5.578936981665735,
+                6,
+                0.5047600585496965,
+                10.070648059425825,
+                None,
+            ),
+            0.0997623804367,
+            0.09976238043654788,
+        ),
+        (
+            14278359496607903683,
+            prism(
+                [0.0, 0.0, 0.0],
+                (0.0, 0.0),
+                1.0,
+                6,
+                0.0,
+                0.5,
+                Some((0.012808539678633076, 0.0)),
+            ),
+            Part::Box([0.0, 0.0, 0.0], [10.0, 10.0, 0.001]),
+            1.29838858108,
+            1.2983887403814753,
+        ),
+        (
+            6204778273583774866,
+            Part::Box(
+                [-5.341866569866963, 5.0, 5.0],
+                [9.3971658657727, 0.001, 1.9319273910565495],
+            ),
+            prism(
+                [8.557596978565094, 0.0, 5.0],
+                (FRAC_PI_2, FRAC_PI_2),
+                5.619603187258737,
+                5,
+                0.9696638882270645,
+                5.651689215673999,
+                None,
+            ),
+            0.018116177746,
+            0.015862078796242376,
+        ),
+        (
+            15674171670305310883,
+            chamfered(
+                [0.0, 0.0, 1.6985670339114936],
+                [9.390169552589024, 8.085320024526178, 5.985755188716091],
+                2,
+                0.4484358042319114,
+            ),
+            Part::Box([0.0, 0.0, 5.0], [10.0, 10.0, 10.0]),
+            250.653129932,
+            250.6543355897129,
+        ),
+        (
+            14575597990495660683,
+            Part::Box([5.0, 0.0, 0.0], [0.001, 10.0, 10.0]),
+            prism(
+                [5.0, 0.0, 5.0],
+                (1.580133963574149, 0.0),
+                1.0,
+                3,
+                0.0,
+                0.5,
+                None,
+            ),
+            0.0996093270154,
+            0.09928377111784038,
+        ),
+        (
+            7320541716841355028,
+            chamfered(
+                [-0.14337022962941218, 1.529792990888643, 4.487931833914644],
+                [3.436558662915579, 8.830377007130773, 4.492466099032851],
+                9,
+                0.3304676072543815,
+            ),
+            prism(
+                [5.0, 6.312455248950884, 5.0],
+                (2.972062088718983, PI),
+                5.5804862442654635,
+                4,
+                0.18413870499693533,
+                0.5,
+                None,
+            ),
+            126.457036377,
+            126.45710861314352,
+        ),
+        (
+            15147340968893784198,
+            prism(
+                [0.0, 5.0, 5.0],
+                (FRAC_PI_2, 0.0),
+                4.983667811424871,
+                3,
+                0.6364908110098032,
+                7.855508128496878,
+                None,
+            ),
+            chamfered(
+                [2.608331686735267, 2.037836402665308, 4.159973114716784],
+                [1.0, 1.0, 5.169811022737404],
+                1,
+                0.05,
+            ),
+            250.153444674,
+            250.15344467386004,
+        ),
+    ]
+}
+
+#[test]
+fn every_cut_occt_leaves_a_corner_of_open_is_off_by_no_more_than_it_costs() {
+    let mut wrong = Vec::new();
+    for (seed, a, b, by_hand, freecads) in found() {
+        // Open: else OCCT closes its corners now, and the property's bounds can go back to
+        // rounding's.
+        let held = flat_solid_is_closed(&a, &b, Some(BooleanOp::Cut));
+        if !matches!(held, Ok(Some(Ends::Open))) {
+            wrong.push(format!("{seed}: {held:?}"));
+        }
+        let cut = boolean(BooleanOp::Cut, &build(&a).unwrap(), &build(&b).unwrap());
+        let cut = cut.unwrap().shape;
+        let summary = summarize(&cut).unwrap();
+        // As OCCT leaves it, open corners and all, and off by no more than they cost: each
+        // face's area, off by at most that, over the solid's height across it.
+        let [low, high] = summary.bounds.unwrap();
+        let across = norm(sub(high, low));
+        let open: f64 = describe_whole(&cut).unwrap().edges.iter().map(gap).sum();
+        let cost = 2.0 * open * across * across / 3.0;
+        let volume = summary.volume;
+        if relative_error(volume, freecads) > 1e-11 || (volume - by_hand).abs() > cost + 1e-9 {
+            wrong.push(format!(
+                "{seed}: volume {volume}, FreeCAD's {freecads}, by hand {by_hand}, {cost:e} allowed"
+            ));
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]

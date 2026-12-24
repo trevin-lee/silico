@@ -14,6 +14,8 @@ mod cached;
 mod chamfer_sizes;
 #[path = "common/close.rs"]
 mod close;
+#[path = "common/corners.rs"]
+mod corners;
 #[path = "common/cube_elements.rs"]
 mod cube_elements;
 #[path = "common/drafting.rs"]
