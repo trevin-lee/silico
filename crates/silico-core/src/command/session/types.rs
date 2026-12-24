@@ -801,7 +801,8 @@ pub enum FoundOutside {
     Changed,
     /// Nothing at its path.
     Gone,
-    /// Not a regular file this user may read, or past what Silico reads of a document.
+    /// Not a regular file this user may read, past what Silico reads of a document, or at a
+    /// path that leads out of the workspace now.
     Unreadable,
 }
 

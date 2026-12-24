@@ -1111,7 +1111,8 @@ impl<C: Kernel + 'static> Session<C> {
         // compare as `status.transaction.changed`'s ([`Snapshot::differs`]).
         let unchanged = !begun.differs(&text, &gated);
         // A commit that writes nothing, saying how it found the file and what it couldn't
-        // fix: a transaction's ends it; an edit's holds nothing to end.
+        // fix. It's a transaction's, which it ends: an edit that changes nothing commits
+        // nothing.
         let wrote_nothing = |path: String,
                              outside: Option<FoundOutside>,
                              problems: Problems|
@@ -1135,7 +1136,7 @@ impl<C: Kernel + 'static> Session<C> {
         }
         let writes_nothing = unchanged && to.is_none();
         // The same over a file this session's own save left part written, which the read
-        // before the command takes as held, so it's read again.
+        // before the command takes as held: so a commit of nothing always reads it again.
         if writes_nothing && let Some(found) = self.reread_outside() {
             return wrote_nothing(path, Some(found), gated.problems());
         }
@@ -1524,7 +1525,7 @@ impl<C: Kernel + 'static> Session<C> {
     }
 
     /// Before a queued command (decision 2), as `rereads` says: the session's file read
-    /// again through [`file::opened_and_read`] (one read, bounded as open's is) and
+    /// again through [`file::opened_and_read_io`] (one read, bounded as open's is) and
     /// compared, byte for byte, with what the session last read or wrote: bytes, not times,
     /// so a change that keeps the file's size and its modification time is found too. The
     /// file read is claimed with `claim`, as `open` claims it, so a file another session
@@ -1593,7 +1594,7 @@ impl<C: Kernel + 'static> Session<C> {
         let Some(found_at) = leads_to(self.workspace.as_ref(), &resolved) else {
             return Err(Problems::from(Workspace::outside_now(Path::new(&path))));
         };
-        let read = file::opened_and_read(&resolved);
+        let read = file::opened_and_read_io(&resolved);
         Ok(Some(Reread {
             _span: span,
             path,
@@ -1625,6 +1626,7 @@ impl<C: Kernel + 'static> Session<C> {
             transaction,
             read,
         } = reread;
+        let read = read.map_err(file::unreadable);
         let claimed = |opened| {
             claim(Claim {
                 opened,
@@ -2096,19 +2098,20 @@ pub(super) struct Reread {
     pub(super) held: Arc<Vec<u8>>,
     part_written: bool,
     transaction: bool,
-    pub(super) read: Result<(std::fs::File, Vec<u8>), Error>,
+    pub(super) read: std::io::Result<(std::fs::File, Vec<u8>)>,
 }
 
 impl Reread {
     /// How the file was read, if not as the session last read or wrote it (`held`): every
     /// command's rule of what a file changed outside is. The disk watch finds the same of
-    /// its own read, for `status`'s `disk`.
+    /// its own read, for `status`'s `disk`. One open decides: a file removed and made again
+    /// around it is gone or there, never misread.
     fn found(&self) -> Option<FoundOutside> {
         match &self.read {
             Ok((_, now)) if *now == *self.held => None,
             Ok((_, now)) if now.len() > MAX_INPUT_LEN => Some(FoundOutside::Unreadable),
             Ok(_) => Some(FoundOutside::Changed),
-            Err(_) if matches!(self.resolved.try_exists(), Ok(false)) => Some(FoundOutside::Gone),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(FoundOutside::Gone),
             Err(_) => Some(FoundOutside::Unreadable),
         }
     }
