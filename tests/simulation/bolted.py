@@ -792,10 +792,10 @@ def pry(ccx, threads, only=""):
         name = f"bracket 10 thick, reaching 60 back, load at 40: {mesh}"
         if re.search(only, name) and mesh in ("C3D8I, edges", "C3D8I, edges, fine"):
             good &= solve(ccx, name, Joint(20.0, 24.0, 7.665, 10.0, bracket=(20.0, 50.0, 40.0, 60.0), **made), preload, services, load_to="across", **how)
-        for line, part in ((40.0, 0.03), (20.0, 0.045)):
-            name = f"bracket 5 thick, a small load at {line:g}: {mesh}"
+        for line, small in ((40.0, (0.014, 0.03)), (20.0, (0.025, 0.045))):
+            name = f"bracket 5 thick, small loads at {line:g}: {mesh}"
             if re.search(only, name) and mesh in ("C3D8I, edges", "C3D8I, edges, fine"):
-                good &= solve(ccx, name, Joint(20.0, 14.0, 7.665, 10.0, bracket=(20.0, line + 10, line, 20.0), **made), preload, [round(preload * part, 1)], load_to="across", **how)
+                good &= solve(ccx, name, Joint(20.0, 14.0, 7.665, 10.0, bracket=(20.0, line + 10, line, 20.0), **made), preload, [round(preload * part, 1) for part in small], load_to="across", **how)
         name = f"counterbored: {mesh}"
         if re.search(only, name) and mesh in ("C3D8I, edges", "C3D10"):
             by_model = [33478.0, 33402.0, 33486.0, 34007.0, 35274.0]
