@@ -3915,8 +3915,9 @@ fn a_quits_save_all_saves_every_part_and_ends_the_app_while_the_window_is_hidden
     });
     h.get_by_role_and_label(Role::Button, "Save all")
         .click_accesskit();
-    step(&mut h);
-    assert!(!anywhere(&h, "Save changes before quitting?"));
+    step_until(&mut h, "the question answered", |h| {
+        !anywhere(h, "Save changes before quitting?")
+    });
     assert_eq!(names_in(&a), ["Block", "Pin", "Hole"]);
     // Minimized, so no frame is drawn from here; and the edit let go.
     hold.release();
