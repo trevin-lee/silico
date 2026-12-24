@@ -267,7 +267,7 @@ pub fn off(tab: &Tab, entry: &Entry, item: Item, place: Place) -> Option<String>
             let Some(kind) = crate::dialog::Kind::of(entry.kind) else {
                 return Some(format!(
                     "{} has no dialog yet",
-                    crate::timeline::kind_words(entry.kind)
+                    silico_ui::words::kind_words(entry.kind)
                 ));
             };
             if tab.can_open(kind) {
@@ -610,7 +610,7 @@ pub fn suppressed_words(done: &Suppressed, name: impl Fn(&FeatureId) -> String) 
     };
     Some(format!(
         "{word} {feature}, and {}, {with}",
-        crate::words::listed(&others, "and")
+        silico_ui::words::listed(&others, "and")
     ))
 }
 
