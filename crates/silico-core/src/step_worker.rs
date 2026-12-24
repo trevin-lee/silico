@@ -14,7 +14,7 @@ use silico_protocol::{Blob, ExportStep, Generation, StepFile, StepRead};
 
 use crate::Error;
 use crate::kernel::KernelRequest;
-use crate::worker::{Executable, Worker, WorkerKind, lock};
+use crate::worker::{Advice, Executable, Worker, WorkerKind, lock};
 
 /// The environment variable naming the STEP worker executable, for when it isn't next to the
 /// running one.
@@ -144,7 +144,39 @@ impl StepReader for StepWorkers {
         started: &dyn Fn(StepStop),
     ) -> Result<(StepRead, String), Error> {
         self.run(KernelRequest::read_step(file)?, started)
+            .map_err(of_the_file)
     }
+}
+
+/// `error`, of a read, with the worker's advice said of the file, which is all a request to
+/// read one holds: the kernel's own words are to change an operation's values, or simplify it.
+fn of_the_file(error: Error) -> Error {
+    let suggestion = match error.advice() {
+        Some(Advice::ChangeTheValues { .. }) => {
+            "export the file again, or only the parts you need: reading this one crashed OCCT, \
+             and would again"
+        }
+        Some(Advice::SimplifyOrWait) => {
+            "export only the parts you need, or fewer of them at a time: this file takes too \
+             long to read"
+        }
+        // Killed, most likely for its memory.
+        Some(Advice::TryAgain {
+            once_more: true, ..
+        }) => {
+            "read the file once more: the STEP worker was killed, most likely by the system for \
+             running out of memory; if it's killed again, export only the parts you need, or \
+             fewer of them at a time"
+        }
+        Some(
+            Advice::TryAgain {
+                once_more: false, ..
+            }
+            | Advice::Other(_),
+        )
+        | None => return error,
+    };
+    error.reworded(suggestion)
 }
 
 /// One STEP worker, for tests and tools: started at once and kept for its requests.
@@ -173,7 +205,9 @@ impl StepWorker {
 
     /// [`KernelRequest::read_step`], run on this worker.
     pub fn read_step(&mut self, file: Blob) -> Result<StepRead, Error> {
-        KernelRequest::read_step(file)?.run_on(&mut self.worker, Generation(0))
+        KernelRequest::read_step(file)?
+            .run_on(&mut self.worker, Generation(0))
+            .map_err(of_the_file)
     }
 }
 
@@ -186,4 +220,71 @@ pub fn worker_path() -> Result<PathBuf, Error> {
         "STEP worker",
         "cargo build -p silico-kernel --bin silico-step-worker",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt as _;
+    use std::process::ExitStatus;
+
+    use super::*;
+    use crate::ErrorCode;
+    use crate::worker::{Reached, crash_advice, timeout_advice};
+
+    #[test]
+    fn a_reads_crash_or_timeout_advises_about_the_file() {
+        let of = |advice: Advice| {
+            let error = Error::new(ErrorCode::WorkerCrashed, "it ended").with_advice(advice);
+            let plain = error.suggestion().unwrap().to_owned();
+            let said = of_the_file(error);
+            // The words change, and what they say as data doesn't.
+            (
+                said.advice().and_then(Advice::word),
+                said.suggestion().unwrap().to_owned(),
+                plain,
+            )
+        };
+        let ended = |signal: i32, reached: Reached| {
+            crash_advice(
+                WorkerKind::Step,
+                Some(ExitStatus::from_raw(signal)),
+                reached,
+            )
+        };
+        let (word, said, _) = of(ended(libc::SIGSEGV, Reached::Request));
+        assert_eq!(word, Some("change_the_values"));
+        assert_eq!(
+            said,
+            "export the file again, or only the parts you need: reading this one crashed OCCT, \
+             and would again"
+        );
+        let (word, said, _) = of(timeout_advice(WorkerKind::Step, true));
+        assert_eq!(word, Some("simplify_or_wait"));
+        assert_eq!(
+            said,
+            "export only the parts you need, or fewer of them at a time: this file takes too \
+             long to read"
+        );
+        let (word, said, _) = of(ended(libc::SIGKILL, Reached::Request));
+        assert_eq!(word, Some("try_once_more"));
+        assert_eq!(
+            said,
+            "read the file once more: the STEP worker was killed, most likely by the system for \
+             running out of memory; if it's killed again, export only the parts you need, or \
+             fewer of them at a time"
+        );
+        // Nothing of the file's: from outside, before the file reached it, and its install's.
+        for advice in [
+            ended(libc::SIGTERM, Reached::Request),
+            ended(libc::SIGSEGV, Reached::Started),
+            ended(libc::SIGSEGV, Reached::NotStarted),
+            ended(1 << 8, Reached::Request),
+            timeout_advice(WorkerKind::Step, false),
+        ] {
+            let (_, said, plain) = of(advice);
+            assert_eq!(said, plain);
+        }
+        let none = of_the_file(Error::new(ErrorCode::InvalidInput, "it isn't STEP"));
+        assert_eq!(none.suggestion(), None);
+    }
 }

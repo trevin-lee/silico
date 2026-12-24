@@ -84,12 +84,16 @@ const STATED: &[Stated] = &[
 /// volume below 0, and Silico leaves out and counts.
 const TRIANGLES: &str = "nist_ftc_08_asme1_ap242-e1-tg.stp";
 
-/// Every way Silico's reading of `files` differs from FreeCAD's, or from what a file states,
-/// each file read by a STEP worker of its own; and a line saying how many were read.
+/// How many of the corpus's files state a volume, by hand: 13 that are met and 2 that aren't.
+const HOLD_A_VOLUME: usize = 15;
+
+/// Every way Silico's reading of `files`, the whole corpus, differs from FreeCAD's, or from
+/// what a file states, each file read by a STEP worker of its own; and a line saying how many
+/// were read.
 pub fn differences(files: &[FileRead]) -> (Vec<String>, String) {
     let workers = StepWorkers::new();
     let mut found = Vec::new();
-    let mut stated = 0;
+    let (mut were_read, mut stated) = (0, 0);
     for file in files {
         let read = std::fs::read(&file.path)
             .map_err(|e| format!("can't read it: {e}"))
@@ -100,6 +104,7 @@ pub fn differences(files: &[FileRead]) -> (Vec<String>, String) {
             });
         let differs = match read {
             Ok((read, _)) => {
+                were_read += 1;
                 stated += usize::from(STATED.iter().any(|s| s.file == file.name));
                 compared(&file.name, &read, &file.solids)
             }
@@ -107,8 +112,15 @@ pub fn differences(files: &[FileRead]) -> (Vec<String>, String) {
         };
         found.extend(differs.iter().map(|how| format!("{}: {how}", file.name)));
     }
+    // A corpus whose names changed would hold nothing to what it states.
+    if stated != HOLD_A_VOLUME {
+        found.push(format!(
+            "{stated} files were held to the volume they state, not {HOLD_A_VOLUME}"
+        ));
+    }
     let said = format!(
-        "{} files read by Silico's STEP worker, {stated} of them held to the volume they state",
+        "{were_read} of {} files read by Silico's STEP worker, {stated} of them held to the \
+         volume they state",
         files.len()
     );
     (found, said)
@@ -118,8 +130,11 @@ pub fn differences(files: &[FileRead]) -> (Vec<String>, String) {
 fn compared(file: &str, read: &StepRead, freecad: &[Solid]) -> Vec<String> {
     let mut found = Vec::new();
     let mut solids = Vec::new();
-    for (n, solid) in read.solids.iter().enumerate() {
-        match &solid.came {
+    for (n, (solid, shape)) in read.placed().enumerate() {
+        match &shape.came {
+            StepCame::Solid(_) if solid.far.is_some() => {
+                found.push(format!("solid {} is too far", n + 1));
+            }
             StepCame::Solid(sound) => solids.push(Solid {
                 volume: sound.summary.volume,
                 faces: sound.summary.faces,
@@ -174,19 +189,30 @@ fn within(a: f64, b: f64, proportion: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use silico_protocol::{SolidFault, StepLoose, StepSolid};
+    use silico_protocol::{
+        Blob, Description, LooseShapes, ReadSolid, ShapeData, ShapeSummary, SolidFault, StepPlace,
+        StepShape, StepSolid, Topology,
+    };
 
-    fn read(solids: Vec<StepCame>, triangulated: u32) -> StepRead {
+    fn read(shapes: Vec<StepCame>, triangulated: u32) -> StepRead {
         StepRead {
-            solids: solids
+            solids: (0..)
+                .zip(&shapes)
+                .map(|(shape, _)| StepSolid {
+                    shape,
+                    place: StepPlace::HERE,
+                    far: None,
+                })
+                .collect(),
+            shapes: shapes
                 .into_iter()
-                .map(|came| StepSolid {
-                    entity: 1,
+                .map(|came| StepShape {
+                    entity: Some(1),
                     product: String::new(),
                     came,
                 })
                 .collect(),
-            loose: StepLoose::default(),
+            loose: LooseShapes::default(),
             unplaced: 0,
             triangulated,
             other_files: 0,
@@ -200,6 +226,55 @@ mod tests {
         vertices: 8,
     };
 
+    /// `solid` as it's read: only its measures are looked at.
+    fn sound(solid: Solid) -> StepCame {
+        StepCame::Solid(Box::new(ReadSolid {
+            shape: ShapeData::checked(Blob::inline(vec![]), true),
+            summary: ShapeSummary {
+                volume: solid.volume,
+                area: 0.0,
+                center: [0.0; 3],
+                faces: solid.faces,
+                edges: solid.edges,
+                vertices: solid.vertices,
+                bounds: None,
+                valid: true,
+            },
+            description: Description {
+                faces: vec![],
+                edges: vec![],
+                vertices: vec![],
+            },
+            topology: Topology::default(),
+        }))
+    }
+
+    #[test]
+    fn a_solid_alike_is_no_difference_and_any_other_is_one() {
+        let of = |solids: &[Solid], freecad: &[Solid]| {
+            compared(
+                "part.stp",
+                &read(solids.iter().copied().map(sound).collect(), 0),
+                freecad,
+            )
+            .len()
+        };
+        assert_eq!(of(&[BOX], &[BOX]), 0);
+        assert_eq!(of(&[BOX, BOX], &[BOX]), 1);
+        assert_eq!(of(&[BOX], &[BOX, BOX]), 1);
+        for other in [
+            Solid { faces: 7, ..BOX },
+            Solid { edges: 13, ..BOX },
+            Solid { vertices: 9, ..BOX },
+            Solid {
+                volume: 6000.01,
+                ..BOX
+            },
+        ] {
+            assert_eq!(of(&[other], &[BOX]), 1, "{other:?}");
+        }
+    }
+
     #[test]
     fn a_solid_that_failed_or_never_came_is_a_difference() {
         let open = read(vec![StepCame::Faulty(SolidFault::Open)], 0);
@@ -211,12 +286,61 @@ mod tests {
             ]
         );
         assert_eq!(compared("part.stp", &read(vec![], 0), &[]), [""; 0]);
+        let mut far = read(vec![sound(BOX)], 0);
+        far.solids[0].far = Some(2e6);
+        assert_eq!(compared("part.stp", &far, &[]), ["solid 1 is too far"]);
+    }
+
+    #[test]
+    fn a_file_is_held_to_the_volume_it_states() {
+        // 14,642,797.5186875 mm³, and 20.256115383153 in³ = 331,938.26… mm³, as their files say.
+        let of = |file: &str, volume: f64| {
+            let solid = Solid { volume, ..BOX };
+            compared(file, &read(vec![sound(solid)], 0), &[solid])
+        };
+        let (metric, inch) = ("nist_ctc_01_asme1_ap203.stp", "nist_ctc_03_asme1_ap203.stp");
+        let stated = 14_642_797.518_687_5;
+        assert_eq!(of(metric, stated), [""; 0]);
+        assert_eq!(of(metric, stated * (1.0 + 3e-6)), [""; 0]);
+        assert_eq!(
+            of(metric, stated * (1.0 + 5e-6)),
+            [format!(
+                "it states {stated} mm³, and Silico read [{}]",
+                stated * (1.0 + 5e-6)
+            )]
+        );
+        assert_eq!(of(inch, 20.256_115_383_153 * 16_387.064), [""; 0]);
+        assert_eq!(of(inch, 20.256_115_383_153).len(), 1);
+        // One that isn't met is held to where it was found, 2.10605e-5 short, and no nearer.
+        let off = "nist_ctc_02_asme1_rc.stp";
+        assert_eq!(of(off, 47_101_527.474_98 * (1.0 - 2.106_05e-5)), [""; 0]);
+        assert_eq!(of(off, 47_101_527.474_98).len(), 1);
+    }
+
+    #[test]
+    fn as_many_files_state_a_volume_as_were_counted() {
+        assert_eq!(STATED.len(), HOLD_A_VOLUME);
+        assert_eq!(STATED.iter().filter(|s| s.off.is_none()).count(), 13);
+        // None of them held to it is a difference.
+        let (found, said) = differences(&[]);
+        assert_eq!(
+            found,
+            ["0 files were held to the volume they state, not 15"]
+        );
+        assert_eq!(
+            said,
+            "0 of 0 files read by Silico's STEP worker, 0 of them held to the volume they state"
+        );
     }
 
     #[test]
     fn the_triangles_are_left_out_and_counted() {
         assert_eq!(compared(TRIANGLES, &read(vec![], 1), &[BOX]), [""; 0]);
         assert_eq!(compared(TRIANGLES, &read(vec![], 0), &[BOX]).len(), 1);
+        assert_eq!(
+            compared(TRIANGLES, &read(vec![sound(BOX)], 1), &[BOX]).len(),
+            1
+        );
     }
 
     #[test]

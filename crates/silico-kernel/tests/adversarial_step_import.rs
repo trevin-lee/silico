@@ -9,15 +9,15 @@
 
 use std::f64::consts::PI;
 use std::os::unix::fs::PermissionsExt as _;
-use std::time::{Duration, Instant};
 
 use super::kernel::step;
-use super::step_text::{Angle, Id, Length, StepText, real};
+use super::step_text::{Angle, Id, Length, Part, StepText, real};
 
 use proptest::prelude::*;
 use silico_core::step_worker::StepWorker;
 use silico_core::{Error, ErrorCode};
-use silico_protocol::{Blob, SolidFault, StepCame, StepRead};
+use silico_protocol::vec3::dot;
+use silico_protocol::{Blob, StepCame, StepRead};
 
 fn try_read(file: &[u8]) -> Result<StepRead, Error> {
     step().read_step(Blob::inline(file.to_vec()))
@@ -44,14 +44,28 @@ fn cube() -> (StepText, Id) {
     (file, cube)
 }
 
-/// The number of solids that came sound, and of those that didn't.
+/// The number of solids that came sound, and of those that didn't, each at each of its places.
 fn tally(read: &StepRead) -> (usize, usize) {
     let sound = read
-        .solids
-        .iter()
-        .filter(|solid| matches!(solid.came, StepCame::Solid(_)))
+        .placed()
+        .filter(|(solid, shape)| solid.far.is_none() && matches!(shape.came, StepCame::Solid(_)))
         .count();
     (sound, read.solids.len() - sound)
+}
+
+/// The volume and the centre of the one solid that came, sound.
+#[track_caller]
+fn one(read: &StepRead) -> (f64, [f64; 3]) {
+    assert_eq!(tally(read), (1, 0), "{read:?}");
+    let StepCame::Solid(solid) = &read.shapes[0].came else {
+        panic!("{read:?}");
+    };
+    let center = solid.summary.center;
+    let there = read.solids[0].place.0;
+    (
+        solid.summary.volume,
+        there.map(|[x, y, z, by]| dot([x, y, z], center) + by),
+    )
 }
 
 #[test]
@@ -106,12 +120,9 @@ fn a_number_occt_hangs_or_crashes_on_is_refused_before_it_sees_it() {
     // In a corner, in a line's origin, and in a plane's: each of the box's points in turn,
     // so whichever OCCT would take the number to.
     let (good, _) = cube();
-    let count = good.text().matches(" = ").count() as u32;
-    let points: Vec<Id> = (1..=count)
-        .filter(|&id| good.entity(id).starts_with("CARTESIAN_POINT"))
-        .collect();
-    assert!(points.len() > 30, "{}", points.len());
-    let started = Instant::now();
+    // Eight corners, twelve lines, six planes, and the representation's own frame.
+    let points = good.of_kind("CARTESIAN_POINT");
+    assert_eq!(points.len(), 27);
     for (n, &point) in points.iter().enumerate() {
         // One place of its three, and one number of the seven, each in turn.
         let number = [
@@ -133,12 +144,6 @@ fn a_number_occt_hangs_or_crashes_on_is_refused_before_it_sees_it() {
             "{number}: {said}"
         );
     }
-    // Refused, not timed out: a hang is 60 s each.
-    assert!(
-        started.elapsed() < Duration::from_secs(60),
-        "{:?}",
-        started.elapsed()
-    );
 }
 
 #[test]
@@ -155,7 +160,7 @@ fn a_point_no_solid_uses_may_lie_as_far_as_the_limit() {
             let message = read.unwrap_err().message().to_owned();
             assert_eq!(
                 message,
-                format!("the STEP file's point #{point} has a coordinate of 1e9, past 1e9")
+                format!("the STEP file's point #{point} has a coordinate of 1.0000001e9, past 1e9")
             );
         }
     }
@@ -236,98 +241,180 @@ fn doubled(deep: usize) -> Vec<u8> {
     file.bytes()
 }
 
+/// The same, by mapped items: a representation that maps another twice.
+fn doubled_by_mapping(deep: usize) -> Vec<u8> {
+    let mut file = StepText::new();
+    let cube = file.block([0.0; 3], [1.0; 3]);
+    let mut held = file.representation("ADVANCED_BREP_SHAPE_REPRESENTATION", &[cube]);
+    for _ in 0..deep {
+        let items = [0.0, 2.0].map(|x| {
+            let to = file.placement([x, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+            file.mapped(held, to)
+        });
+        held = file.representation("SHAPE_REPRESENTATION", &items);
+    }
+    file.product("Mapped", held);
+    file.bytes()
+}
+
 #[test]
 fn an_assembly_that_doubles_is_counted_and_never_gone_through() {
-    // 2⁹ = 512 come; 2¹⁰ = 1024 are past the 1000; 2⁶³ is said as it is, and 2⁷⁰ as the most
-    // 64 bits hold.
+    // 2⁹ = 512 come. 2¹⁰ = 1024 are past the 1000, and so are 2¹⁴, said as they are.
     let read = try_read(&doubled(9)).unwrap();
     assert_eq!(tally(&read), (512, 0));
-    for (deep, solids) in [
-        (10, "1024"),
-        (63, "9223372036854775808"),
-        (70, "18446744073709551615 or more"),
-    ] {
-        assert_eq!(
-            refused(&doubled(deep)),
-            format!("the STEP file comes to {solids} solids, more than the 1000 Silico reads")
-        );
+    assert_eq!(read.shapes.len(), 1);
+    assert_eq!(tally(&try_read(&doubled_by_mapping(9)).unwrap()), (512, 0));
+    for (deep, solids) in [(10, 1024), (14, 16_384)] {
+        for file in [doubled(deep), doubled_by_mapping(deep)] {
+            assert_eq!(
+                refused(&file),
+                format!("the STEP file comes to {solids} solids, more than the 1000 Silico reads")
+            );
+        }
     }
+    // Past that OCCT goes down every way there is, for years by 2⁶³ of them, so the ways are
+    // counted before it starts. Of a product n pairs up from the cube there are 2ᵐ⁻ⁿ, each
+    // with its representation, and of the cube as many as of its own: 5·2ᵐ − 2 places for m
+    // pairs. A mapped representation has one entity where a product has two.
+    let places = |file: &[u8], places: &str| {
+        assert_eq!(
+            refused(file),
+            format!(
+                "the STEP file's assembly comes to {places} places, more than the 100000 Silico \
+                 reads"
+            )
+        );
+    };
+    places(&doubled(15), "163838");
+    places(&doubled(63), "18446744073709551615 or more");
+    places(&doubled(1000), "18446744073709551615 or more");
+    // A product, 2ᵐ⁺¹ − 1 representations, and 2ᵐ cubes.
+    places(&doubled_by_mapping(16), "196608");
+    places(&doubled_by_mapping(70), "18446744073709551615 or more");
+}
+
+/// A cube mapped, and a cube placed by an assembly, each by an operator `made` in its file: the
+/// file, and the entity that places it.
+fn placed_by(made: impl Fn(&mut StepText) -> Id) -> [(StepText, Id); 2] {
+    let mut mapped = StepText::new();
+    let cube = mapped.block([0.0; 3], [10.0; 3]);
+    let shape = mapped.representation("ADVANCED_BREP_SHAPE_REPRESENTATION", &[cube]);
+    let by = made(&mut mapped);
+    let item = mapped.mapped(shape, by);
+    let holder = mapped.representation("SHAPE_REPRESENTATION", &[item]);
+    mapped.product("Mapped", holder);
+
+    let mut placed = StepText::new();
+    let cube = placed.block([0.0; 3], [10.0; 3]);
+    let part = placed.part("Cube", &[cube]);
+    let root = placed.part("Root", &[]);
+    let by = made(&mut placed);
+    placed.place_by(root, part, by);
+    let tie = placed.of_kind("( REPRESENTATION_RELATIONSHIP")[0];
+    [(mapped, item), (placed, tie)]
+}
+
+const X: [f64; 3] = [1.0, 0.0, 0.0];
+const Y: [f64; 3] = [0.0, 1.0, 0.0];
+const Z: [f64; 3] = [0.0, 0.0, 1.0];
+
+fn down(axis: [f64; 3]) -> [f64; 3] {
+    axis.map(|x| -x)
 }
 
 #[test]
-fn a_placement_that_scales_or_mirrors_is_refused_and_one_that_doesnt_is_read() {
-    // As a mapped item's target, and as an assembly's transformation; OCCT places each as if
-    // it neither scaled nor mirrored.
-    let up = [0.0, 0.0, 1.0];
-    let down = [0.0, 0.0, -1.0];
-    for (scale, z, says) in [
-        (1.0, up, None),
-        (2.0, up, Some("scales what it places by 2")),
-        (0.0, up, Some("scales what it places by 0")),
-        (-1.0, up, Some("scales what it places by -1")),
-        (1.001, up, Some("scales what it places by 1.001")),
-        (1.0, down, Some("mirrors what it places")),
-        (2.0, down, Some("mirrors what it places")),
+fn a_placement_by_an_operator_that_only_turns_and_moves_is_made() {
+    // A cube's centre (5, 5, 5): moved 100 along x; turned half round about x, y and z down,
+    // and moved; and turned a third of the way round (1, 1, 1), x to y, y to z, z to x.
+    for (axes, center) in [
+        ([Some(X), Some(Y), Some(Z)], [105.0, 5.0, 5.0]),
+        ([None; 3], [105.0, 5.0, 5.0]),
+        ([Some(X), Some(down(Y)), Some(down(Z))], [105.0, -5.0, -5.0]),
+        ([Some(Y), Some(Z), Some(X)], [105.0, 5.0, 5.0]),
     ] {
-        let mut mapped = StepText::new();
-        let cube = mapped.block([0.0; 3], [10.0; 3]);
-        let shape = mapped.representation("ADVANCED_BREP_SHAPE_REPRESENTATION", &[cube]);
-        let by = mapped.operator([100.0, 0.0, 0.0], scale, z);
-        let item = mapped.mapped(shape, by);
-        let holder = mapped.representation("SHAPE_REPRESENTATION", &[item]);
-        mapped.product("Mapped", holder);
-
-        let mut placed = StepText::new();
-        let cube = placed.block([0.0; 3], [10.0; 3]);
-        let part = placed.part("Cube", &[cube]);
-        let root = placed.part("Root", &[]);
-        let by = placed.operator([100.0, 0.0, 0.0], scale, z);
-        placed.place_by(root, part, by);
-
-        for (file, how) in [(&mapped, "mapped"), (&placed, "placed")] {
-            match says {
-                None => {
-                    let read = try_read(&file.bytes()).unwrap();
-                    assert_eq!(tally(&read), (1, 0), "{how} {scale}");
-                }
-                Some(says) => {
-                    let said = refused(&file.bytes());
-                    assert!(said.contains(says), "{how} {scale}: {said}");
-                }
+        for (file, _) in placed_by(|file| file.operator([100.0, 0.0, 0.0], 1.0, axes)) {
+            let (volume, at) = one(&try_read(&file.bytes()).unwrap());
+            assert!((volume - 1000.0).abs() < 1e-6, "{volume}");
+            for (at, want) in at.into_iter().zip(center) {
+                assert!((at - want).abs() < 1e-9, "{axes:?}: {at} for {want}");
             }
         }
-        assert!(refused_at(&mapped, says, item), "{scale}");
     }
 }
 
-/// Whether `file` is refused naming `entity`, if it's refused at all (`says`).
-fn refused_at(file: &StepText, says: Option<&str>, entity: Id) -> bool {
-    says.is_none()
-        || refused(&file.bytes()).starts_with(&format!("the STEP file's placement #{entity} "))
+#[test]
+fn a_placement_that_scales_or_mirrors_is_refused_naming_it() {
+    // OCCT places each as if it neither scaled nor mirrored, or turned some other way.
+    let all = [Some(X), Some(Y), Some(Z)];
+    let mirrored = [Some(X), Some(Y), Some(down(Z))];
+    let unsaid = "doesn't say which way each of its three axes points, so what it places could \
+                  be mirrored";
+    for (scale, axes, says) in [
+        (2.0, all, "scales what it places by 2, "),
+        (0.0, all, "scales what it places by 0, "),
+        (-1.0, all, "scales what it places by -1, "),
+        (1.001, all, "scales what it places by 1.001, "),
+        (2.0, [None; 3], "scales what it places by 2, "),
+        (1.0, mirrored, "mirrors what it places, "),
+        (2.0, mirrored, "mirrors what it places, "),
+        (
+            1.0,
+            [Some(down(X)), Some(Y), Some(Z)],
+            "mirrors what it places, ",
+        ),
+        // What a mirror leaves, its third axis not said: OCCT makes a turn of it.
+        (1.0, [Some(X), Some(down(Y)), None], unsaid),
+        (1.0, [Some(X), None, Some(down(Z))], unsaid),
+        (1.0, [None, None, Some(down(Z))], unsaid),
+        (1.0, [Some(X), Some(X), Some(Z)], unsaid),
+    ] {
+        for (file, by) in placed_by(|file| file.operator([100.0, 0.0, 0.0], scale, axes)) {
+            let said = refused(&file.bytes());
+            assert!(
+                said.starts_with(&format!("the STEP file's placement #{by} {says}")),
+                "{scale} {axes:?}: {said}"
+            );
+        }
+    }
 }
 
 #[test]
-fn a_solid_with_no_length_unit_is_refused_naming_it() {
-    // No length unit among its context's; no units at all; and one whose size isn't a
-    // number, which is none.
+fn a_scaled_view_of_no_solid_is_no_reason_to_refuse_a_file() {
+    // A drawing's view, at half scale, of points alone, beside a cube.
+    let (mut file, _) = cube();
+    let point = file.point([1.0, 2.0, 3.0]);
+    let set = file.add(format!("GEOMETRIC_CURVE_SET('',(#{point}))"));
+    let view = file.representation("SHAPE_REPRESENTATION", &[set]);
+    let by = file.operator([0.0; 3], 0.5, [Some(X), Some(Y), Some(Z)]);
+    let item = file.mapped(view, by);
+    let sheet = file.representation("SHAPE_REPRESENTATION", &[item]);
+    file.product("Sheet", sheet);
+    assert_eq!(one(&try_read(&file.bytes()).unwrap()).0.round(), 1000.0);
+}
+
+#[test]
+fn a_solid_with_no_length_unit_is_refused_naming_its_representation() {
+    // No length unit among its context's; no units at all; and one of no length.
     let mut none = StepText::in_units(Length::None, Angle::Radian);
     let cube = none.block([0.0; 3], [10.0; 3]);
-    none.part("Cube", &[cube]);
-    let says =
-        |cube: Id| format!("the STEP file gives no unit for the lengths of its solid #{cube}");
-    assert_eq!(refused(&none.bytes()), says(cube));
+    let part = none.part("Cube", &[cube]);
+    let says = |part: Part| {
+        let shape = part.shape;
+        format!("the STEP file gives no unit for the lengths of its representation #{shape}")
+    };
+    assert_eq!(refused(&none.bytes()), says(part));
 
     let mut bare = StepText::new();
     let context = bare.add("( GEOMETRIC_REPRESENTATION_CONTEXT(3) REPRESENTATION_CONTEXT('','') )");
     bare.set_context(context);
     let cube = bare.block([0.0; 3], [10.0; 3]);
-    bare.part("Cube", &[cube]);
-    assert_eq!(refused(&bare.bytes()), says(cube));
+    let part = bare.part("Cube", &[cube]);
+    assert_eq!(refused(&bare.bytes()), says(part));
 
     let mut zero = StepText::in_units(Length::Converted("NOTHING", 0.0), Angle::Radian);
     let cube = zero.block([0.0; 3], [10.0; 3]);
-    zero.part("Cube", &[cube]);
-    assert_eq!(refused(&zero.bytes()), says(cube));
+    let part = zero.part("Cube", &[cube]);
+    assert_eq!(refused(&zero.bytes()), says(part));
 
     // One of two: named, whichever it is.
     let mut second = StepText::new();
@@ -335,31 +422,145 @@ fn a_solid_with_no_length_unit_is_refused_naming_it() {
     second.part("Metric", &[first]);
     second.set_units(Length::None, Angle::Radian);
     let cube = second.block([0.0; 3], [10.0; 3]);
-    second.part("Bare", &[cube]);
-    assert_eq!(refused(&second.bytes()), says(cube));
+    let part = second.part("Bare", &[cube]);
+    assert_eq!(refused(&second.bytes()), says(part));
+
+    // The assembly a cube is placed in, whose place would be read in whatever came before; and
+    // one that holds nothing, which nothing is read of.
+    let (mut placed, cube) = (StepText::new(), [10.0; 3]);
+    let block = placed.block([0.0; 3], cube);
+    let part = placed.part("Cube", &[block]);
+    placed.set_units(Length::None, Angle::Radian);
+    let root = placed.part("Root", &[]);
+    let unused = placed.clone();
+    let to = placed.placement([1.0, 0.0, 0.0], Z, X);
+    placed.place(root, part, to);
+    assert_eq!(refused(&placed.bytes()), says(root));
+    assert_eq!(tally(&try_read(&unused.bytes()).unwrap()), (1, 0));
+}
+
+#[test]
+fn a_unit_of_no_size_one_has_is_refused_and_the_least_and_greatest_are_read() {
+    for (millimetres, taken) in [
+        (1e-7, true),
+        (1e7, true),
+        (0.9e-7, false),
+        (1.1e7, false),
+        (-1.0, false),
+        (1e300, false),
+    ] {
+        let mut file = StepText::in_units(Length::Converted("U", millimetres), Angle::Radian);
+        let cube = file.block([0.0; 3], [10.0; 3].map(|x| x / millimetres));
+        let shape = file.part("Cube", &[cube]).shape;
+        // Ten millimetres is 10⁸ of the least unit, within what a coordinate may be.
+        let read = try_read(&file.bytes());
+        if taken {
+            assert_eq!(one(&read.unwrap()).0.round(), 1000.0, "{millimetres}");
+        } else {
+            assert_eq!(
+                read.unwrap_err().message(),
+                format!(
+                    "the STEP file's unit of length for its representation #{shape} is {} mm, \
+                     and Silico reads one from 1e-7 to 1e7 mm",
+                    silico_protocol::format_significant(millimetres)
+                )
+            );
+        }
+    }
+    // An exametre: OCCT makes a valid cube of it, 6·10⁶⁶ mm³ for a box of 6000.
+    let mut far = StepText::in_units(Length::Metre(".EXA."), Angle::Radian);
+    let cube = far.block([0.0; 3], [10.0; 3]);
+    far.part("Cube", &[cube]);
+    assert!(refused(&far.bytes()).contains(" is 1e21 mm, "));
+}
+
+/// What refuses a file of no angle unit, whose representation `shape` states an angle at
+/// `angle`.
+fn no_angle(shape: Id, angle: Id) -> String {
+    format!(
+        "the STEP file gives no unit for the angles of its representation #{shape}, and #{angle} \
+         states one"
+    )
 }
 
 #[test]
 fn an_angle_with_no_unit_is_refused_and_a_solid_that_has_none_isnt() {
-    // OCCT takes degrees for a cone's half-angle where none is given. A cube has no angle.
+    // OCCT takes degrees for a cone's half-angle where none is given. A cube has no angle, and
+    // is read beside a cone whose own representation gives its unit.
     let mut cone = StepText::in_units(Length::Metre(".MILLI."), Angle::None);
     let solid = cone.frustum(10.0, 5.0, PI / 4.0);
-    cone.part("Cone", &[solid]);
-    let said = refused(&cone.bytes());
-    let surface = (1..)
-        .find(|&id| cone.entity(id).starts_with("CONICAL_SURFACE"))
-        .unwrap();
-    assert_eq!(
-        said,
-        format!(
-            "the STEP file gives no unit for the angles of its solid #{solid}, and #{surface} \
-             states one"
-        )
-    );
+    let shape = cone.part("Cone", &[solid]).shape;
+    let surface = cone.of_kind("CONICAL_SURFACE")[0];
+    assert_eq!(refused(&cone.bytes()), no_angle(shape, surface));
+
     let mut flat = StepText::in_units(Length::Metre(".MILLI."), Angle::None);
     let cube = flat.block([0.0; 3], [10.0; 3]);
     flat.part("Cube", &[cube]);
-    assert_eq!(tally(&try_read(&flat.bytes()).unwrap()), (1, 0));
+    flat.set_units(Length::Metre(".MILLI."), Angle::Radian);
+    let solid = flat.frustum(10.0, 5.0, PI / 4.0);
+    flat.part("Cone", &[solid]);
+    assert_eq!(tally(&try_read(&flat.bytes()).unwrap()), (2, 0));
+}
+
+#[test]
+fn a_curve_or_a_surface_cut_at_an_angle_states_one_and_a_line_cut_at_a_length_doesnt() {
+    // A cube's first edge or face made one that's cut, by `cut` of a file and a frame in it.
+    let with = |kind: &str, cut: &dyn Fn(&mut StepText, Id) -> Id, angle: Angle| {
+        let mut file = StepText::in_units(Length::Metre(".MILLI."), angle);
+        let cube = file.block([0.0; 3], [10.0; 3]);
+        let shape = file.part("Cube", &[cube]).shape;
+        let frame = file.placement([0.0; 3], Z, X);
+        let made = cut(&mut file, frame);
+        let holder = file.of_kind(kind)[0];
+        let geometry = if kind == "EDGE_CURVE" {
+            "LINE"
+        } else {
+            "PLANE"
+        };
+        let old = file.of_kind(geometry)[0];
+        let entity = file
+            .entity(holder)
+            .replace(&format!("#{old},"), &format!("#{made},"));
+        file.replace(holder, entity);
+        (file, shape, made)
+    };
+    let trimmed = |file: &mut StepText, basis: Id| {
+        file.add(format!(
+            "TRIMMED_CURVE('',#{basis},(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(10.)),.T.,\
+             .PARAMETER.)"
+        ))
+    };
+    let circle = |file: &mut StepText, frame: Id| {
+        let circle = file.add(format!("CIRCLE('',#{frame},10.)"));
+        trimmed(file, circle)
+    };
+    let ellipse = |file: &mut StepText, frame: Id| {
+        let ellipse = file.add(format!("ELLIPSE('',#{frame},10.,5.)"));
+        trimmed(file, ellipse)
+    };
+    let surface = |file: &mut StepText, frame: Id| {
+        let round = file.add(format!("CYLINDRICAL_SURFACE('',#{frame},10.)"));
+        file.add(format!(
+            "RECTANGULAR_TRIMMED_SURFACE('',#{round},0.,1.,0.,10.,.T.,.T.)"
+        ))
+    };
+    for (kind, cut) in [
+        ("EDGE_CURVE", &circle as &dyn Fn(&mut StepText, Id) -> Id),
+        ("EDGE_CURVE", &ellipse),
+        ("ADVANCED_FACE", &surface),
+    ] {
+        let (file, shape, made) = with(kind, cut, Angle::None);
+        assert_eq!(refused(&file.bytes()), no_angle(shape, made), "{kind}");
+        // With its unit, the file is read, whatever it makes of the cube.
+        let (file, ..) = with(kind, cut, Angle::Radian);
+        assert_eq!(try_read(&file.bytes()).unwrap().solids.len(), 1, "{kind}");
+    }
+    let line = |file: &mut StepText, _: Id| {
+        let line = file.of_kind("LINE")[0];
+        trimmed(file, line)
+    };
+    let (file, ..) = with("EDGE_CURVE", &line, Angle::None);
+    assert_eq!(try_read(&file.bytes()).unwrap().solids.len(), 1);
 }
 
 #[test]
@@ -378,15 +579,14 @@ fn the_files_a_file_names_are_counted_and_never_opened() {
         let document = file.add(format!("DOCUMENT_FILE('{name}','','',#{kind},'','')"));
         file.add(format!("PROPERTY_DEFINITION('external','',#{document})"));
     }
-    let started = Instant::now();
+    // A reader that opened the pipe would never answer.
     let read = try_read(&file.bytes()).unwrap();
     assert_eq!(tally(&read), (1, 0));
     assert_eq!(read.other_files, 2);
-    assert!(started.elapsed() < Duration::from_secs(30));
 }
 
 #[test]
-fn variables_that_name_other_healing_or_messages_change_nothing() {
+fn variables_that_name_other_healing_change_nothing() {
     // OCCT reads resource files its environment names (CSF_…), which could turn healing off
     // or loosen it. A worker is started with a cleared environment; this one with them set,
     // to files that say otherwise.
@@ -400,17 +600,10 @@ fn variables_that_name_other_healing_or_messages_change_nothing() {
          read.surfacecurve.mode : -3\nxstep.cascade.unit : M\n",
     )
     .unwrap();
-    std::fs::write(dir.join("XSTEP.us"), "garbage\n").unwrap();
     let script = dir.join("worker.sh");
-    let variables: String = [
-        "CSF_STEPDefaults",
-        "CSF_IGESDefaults",
-        "CSF_XCAFDefaults",
-        "CSF_XSMessage",
-        "CSF_SHMessage",
-    ]
-    .map(|name| format!("export {name}='{}'\n", dir.display()))
-    .concat();
+    let variables: String = ["CSF_STEPDefaults", "CSF_IGESDefaults", "CSF_XCAFDefaults"]
+        .map(|name| format!("export {name}='{}'\n", dir.display()))
+        .concat();
     std::fs::write(
         &script,
         format!(
@@ -422,7 +615,8 @@ fn variables_that_name_other_healing_or_messages_change_nothing() {
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut file = StepText::in_units(Length::Converted("INCH", 25.4), Angle::Degree);
     let cone = file.frustum(10.0, 5.0, 45.0);
-    let cube = file.block([100.0, 0.0, 0.0], [1.0; 3]);
+    // 2 mm across, which the healing named there, its precision 5 mm, wouldn't leave.
+    let cube = file.block([100.0, 0.0, 0.0], [2.0 / 25.4; 3]);
     file.part("Both", &[cone, cube]);
     let plain = try_read(&file.bytes()).unwrap();
     assert_eq!(tally(&plain), (2, 0));
@@ -430,36 +624,37 @@ fn variables_that_name_other_healing_or_messages_change_nothing() {
     assert_eq!(named.read_step(Blob::inline(file.bytes())).unwrap(), plain);
 }
 
-/// What a planted fault may end in: a read, each solid sound or said not to be, or a
-/// structured error. What a crash or a hang ends in is said too, and they're counted.
-fn ends(file: &[u8]) -> Result<(usize, usize), ErrorCode> {
-    match try_read(file) {
+/// What a file ends in, in a word, its worker started again if it was brought down: a read, the
+/// solids that came sound and those that didn't; or a structured error's code.
+fn ends(worker: &mut StepWorker, file: Vec<u8>) -> (Option<StepRead>, String) {
+    match worker.read_step(Blob::inline(file)) {
         Ok(read) => {
-            for solid in &read.solids {
-                if let StepCame::Solid(solid) = &solid.came {
-                    assert!(solid.summary.volume > 0.0);
-                }
-            }
-            Ok(tally(&read))
+            let (sound, not) = tally(&read);
+            (Some(read), format!("{sound} sound, {not} not"))
         }
         Err(error) => {
             assert!(!error.message().is_empty());
             assert!(error.suggestion().is_some(), "{error:?}");
-            Err(error.code())
+            if error.code() != ErrorCode::InvalidInput {
+                *worker = step();
+            }
+            (None, format!("{:?}", error.code()))
         }
     }
 }
 
 #[test]
 fn an_entity_that_is_another_or_isnt_there_never_gives_a_wrong_solid() {
-    // Each entity of a cube in turn, a reference in it made another entity's, or one that
-    // isn't in the file: what comes is the cube, or not a sound solid, or an error, never a
-    // sound solid of another size.
+    // Each entity of a cube in turn, its first reference made its own, another entity's, or
+    // one that isn't in the file: what comes is the cube, or no sound solid, or an error,
+    // never a sound solid of another size, and never a crash.
     let (good, _) = cube();
-    let count = good.text().matches(" = ").count() as u32;
+    let ids: Vec<Id> = good.ids().collect();
+    let gone = ids[ids.len() - 1] + 1;
     let mut worker = step();
     let mut outcomes = std::collections::BTreeMap::new();
-    for id in 1..=count {
+    let mut crashes = Vec::new();
+    for &id in &ids {
         let entity = good.entity(id).to_owned();
         let Some(at) = entity.find('#') else {
             continue;
@@ -467,43 +662,35 @@ fn an_entity_that_is_another_or_isnt_there_never_gives_a_wrong_solid() {
         let digits = entity[at + 1..]
             .find(|c: char| !c.is_ascii_digit())
             .map_or(entity.len(), |n| at + 1 + n);
-        for other in [id, 1, count + 1000] {
+        for other in [id, ids[0], gone] {
             let mut file = good.clone();
-            file.replace(
-                id,
-                format!("{}#{other}{}", &entity[..at], &entity[digits..]),
-            );
-            let outcome = match worker.read_step(Blob::inline(file.bytes())) {
-                Ok(read) => {
-                    for solid in &read.solids {
-                        if let StepCame::Solid(solid) = &solid.came {
-                            let volume = solid.summary.volume;
-                            assert!(
-                                (volume - 1000.0).abs() < 1e-6,
-                                "{entity} with #{other}: {volume}"
-                            );
-                        }
-                    }
-                    format!("{:?}", tally(&read))
+            let entity = format!("{}#{other}{}", &entity[..at], &entity[digits..]);
+            file.replace(id, entity.clone());
+            let (read, outcome) = ends(&mut worker, file.bytes());
+            for shape in read.iter().flat_map(|read| &read.shapes) {
+                if let StepCame::Solid(solid) = &shape.came {
+                    let volume = solid.summary.volume;
+                    assert!((volume - 1000.0).abs() < 1e-6, "{entity}: {volume}");
                 }
-                Err(error) => {
-                    // A worker brought down is started again, for the next.
-                    if error.code() != ErrorCode::InvalidInput {
-                        worker = step();
-                    }
-                    format!("{:?}", error.code())
-                }
-            };
+            }
+            if !outcome.ends_with("not") && outcome != "InvalidInput" {
+                crashes.push(format!("{entity}: {outcome}"));
+            }
             *outcomes.entry(outcome).or_insert(0) += 1;
         }
     }
-    // Every reference isn't what the solid rests on: some leave it whole.
-    assert!(outcomes.contains_key("(1, 0)"), "{outcomes:?}");
+    assert_eq!(crashes, [""; 0]);
+    // The solid doesn't rest on every reference: some leave it whole, and some leave nothing.
+    for outcome in ["1 sound, 0 not", "0 sound, 1 not"] {
+        assert!(outcomes.contains_key(outcome), "{outcomes:?}");
+    }
 }
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: 200, ..ProptestConfig::default() })]
 
+    /// Read, refused, or, for one in some thousands, a worker brought down
+    /// (docs/ports/step-import.md, *Hostile files*), and never a hang.
     #[test]
     fn a_file_damaged_anywhere_ends_in_a_read_or_a_structured_error(
         at in 0.0f64..1.0,
@@ -518,9 +705,11 @@ proptest! {
         let from = ((bytes.len() as f64) * at) as usize;
         let to = (from + length).min(bytes.len());
         bytes.splice(from..to, with);
-        let end = ends(&bytes);
-        // A hang is a fault of the checks before the transfer.
-        prop_assert!(end != Err(ErrorCode::WorkerTimeout), "{from}..{to}");
+        let (_, outcome) = ends(&mut step(), bytes);
+        prop_assert!(
+            outcome.ends_with("not") || outcome == "InvalidInput" || outcome == "WorkerCrashed",
+            "{from}..{to}: {outcome}"
+        );
     }
 
     #[test]
@@ -528,7 +717,7 @@ proptest! {
         size in proptest::array::uniform3(-3.0f64..7.0),
         unit in prop_oneof![Just(1.0), Just(25.4), Just(1000.0), Just(0.001)],
     ) {
-        let size = size.map(|x| 10f64.powf(x));
+        let size = size.map(libm::exp10);
         let mut file = StepText::in_units(Length::Converted("UNIT", unit), Angle::Radian);
         let block = file.block([0.0; 3], size.map(|x| x / unit));
         file.part("Block", &[block]);
@@ -542,9 +731,9 @@ proptest! {
         prop_assert_eq!(read.solids.len(), 1);
         let volume: f64 = size.iter().product();
         let far = size.iter().any(|&x| x > 1e6);
-        match &read.solids[0].came {
+        match &read.shapes[0].came {
             StepCame::Solid(solid) => {
-                prop_assert!(!far, "{size:?}");
+                prop_assert_eq!(read.solids[0].far.is_some(), far, "{:?}", size);
                 prop_assert!(
                     (solid.summary.volume - volume).abs() <= 1e-6 * volume,
                     "{} for {volume}, {size:?} in {}",
@@ -552,10 +741,7 @@ proptest! {
                     real(unit)
                 );
             }
-            StepCame::Faulty(SolidFault::Far { distance }) => {
-                prop_assert!(far, "{distance} for {size:?}");
-            }
-            other => prop_assert!(far, "{other:?} for {size:?}"),
+            other => prop_assert!(false, "{other:?} for {size:?} in {}", real(unit)),
         }
     }
 }

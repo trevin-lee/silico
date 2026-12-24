@@ -14,13 +14,13 @@ use super::step_text::{Angle, Length, StepText, box_of};
 use silico_core::ErrorCode;
 use silico_core::step_worker::{StepReader, StepWorkers};
 use silico_kernel::{BooleanOp, Primitive, Shape, boolean, make, make_box, translate};
+use silico_protocol::vec3::dot;
 use silico_protocol::{
-    Blob, EdgeCurve, ExportStep, ReadSolid, SolidFault, StepCame, StepLoose, StepPart, StepRead,
-    StepSolid, Surface, step_encoded,
+    Blob, EdgeCurve, ExportStep, LooseShapes, ReadSolid, ShapeCounts, StepCame, StepPart,
+    StepPlace, StepRead, StepShape, StepSolid, Surface, step_encoded,
 };
 
-const NOTHING: StepLoose = StepLoose {
-    solids: 0,
+const NOTHING: LooseShapes = LooseShapes {
     shells: 0,
     faces: 0,
     wires: 0,
@@ -32,13 +32,36 @@ fn read(file: Vec<u8>) -> StepRead {
     step().read_step(Blob::inline(file)).unwrap()
 }
 
-/// The solid that came, sound.
+/// The solid that came of a shape, sound.
 #[track_caller]
-fn sound(solid: &StepSolid) -> &ReadSolid {
-    match &solid.came {
+fn sound(shape: &StepShape) -> &ReadSolid {
+    match &shape.came {
         StepCame::Solid(read) => read,
-        other => panic!("solid #{} came as {other:?}", solid.entity),
+        other => panic!("solid #{:?} came as {other:?}", shape.entity),
     }
+}
+
+/// `point` of a shape's own frame, where `place` puts it.
+fn there(place: StepPlace, point: [f64; 3]) -> [f64; 3] {
+    place.0.map(|[x, y, z, by]| dot([x, y, z], point) + by)
+}
+
+/// Each solid of `read`, in order: its entity, its product, its volume, and where its centre
+/// is. Every one sound.
+#[track_caller]
+fn solids(read: &StepRead) -> Vec<(u32, &str, f64, [f64; 3])> {
+    read.placed()
+        .map(|(StepSolid { place, far, .. }, shape)| {
+            let summary = &sound(shape).summary;
+            assert_eq!(*far, None);
+            (
+                shape.entity.unwrap(),
+                shape.product.as_str(),
+                summary.volume,
+                there(*place, summary.center),
+            )
+        })
+        .collect()
 }
 
 #[track_caller]
@@ -82,16 +105,23 @@ fn a_box_is_one_solid_with_its_product_and_its_elements_described() {
     let block = file.block([0.0; 3], [10.0, 20.0, 30.0]);
     file.part("Base plate", &[block]);
     let read = read(file.bytes());
-    assert_eq!(read.solids.len(), 1);
-    assert_eq!(read.loose, NOTHING);
+    assert_eq!((read.shapes.len(), read.loose), (1, NOTHING));
+    assert_eq!(
+        read.solids,
+        [StepSolid {
+            shape: 0,
+            place: StepPlace::HERE,
+            far: None
+        }]
+    );
     assert_eq!(
         (read.unplaced, read.triangulated, read.other_files),
         (0, 0, 0)
     );
-    let solid = &read.solids[0];
-    assert_eq!(solid.entity, block);
-    assert_eq!(solid.product, "Base plate");
-    let solid = sound(solid);
+    let shape = &read.shapes[0];
+    assert_eq!(shape.entity, Some(block));
+    assert_eq!(shape.product, "Base plate");
+    let solid = sound(shape);
     close(solid.summary.volume, 6000.0);
     close(solid.summary.area, 2200.0);
     close_point(solid.summary.center, [5.0, 10.0, 15.0]);
@@ -169,7 +199,7 @@ fn a_box_is_the_same_in_every_unit_its_lengths_are_written_in() {
         file.part("Block", &[block]);
         let read = read(file.bytes());
         assert_eq!(read.solids.len(), 1, "{length:?}");
-        let solid = sound(&read.solids[0]);
+        let solid = sound(&read.shapes[0]);
         close(solid.summary.volume, 6000.0);
         close_point(solid.summary.center, [105.0, 210.0, 315.0]);
     }
@@ -184,22 +214,13 @@ fn parts_in_two_units_each_come_in_their_own() {
     let inch = file.block([0.0; 3], [1.0; 3]);
     file.part("Imperial", &[inch]);
     let read = read(file.bytes());
-    let volumes: Vec<(u32, &str, f64)> = read
-        .solids
-        .iter()
-        .map(|solid| {
-            (
-                solid.entity,
-                solid.product.as_str(),
-                sound(solid).summary.volume,
-            )
-        })
-        .collect();
-    assert_eq!(volumes.len(), 2);
-    assert_eq!((volumes[0].0, volumes[0].1), (metric, "Metric"));
-    close(volumes[0].2, 1000.0);
-    assert_eq!((volumes[1].0, volumes[1].1), (inch, "Imperial"));
-    close(volumes[1].2, 25.4 * 25.4 * 25.4);
+    let [first, second] = solids(&read)[..] else {
+        panic!("{read:?}");
+    };
+    assert_eq!((first.0, first.1), (metric, "Metric"));
+    close(first.2, 1000.0);
+    assert_eq!((second.0, second.1), (inch, "Imperial"));
+    close(second.2, 25.4 * 25.4 * 25.4);
 }
 
 #[test]
@@ -207,18 +228,18 @@ fn several_solids_of_one_product_come_in_the_files_order() {
     let mut file = StepText::new();
     // Not in order of size, so an order by anything but the file's would show.
     let sizes = [20.0, 10.0, 30.0];
-    let solids: Vec<u32> = sizes
+    let stated: Vec<u32> = sizes
         .iter()
         .zip([0.0, 100.0, 200.0])
         .map(|(&size, x)| file.block([x, 0.0, 0.0], [size; 3]))
         .collect();
-    file.part("Cubes", &solids);
+    file.part("Cubes", &stated);
     let read = read(file.bytes());
-    assert_eq!(read.solids.len(), 3);
-    for ((solid, entity), size) in read.solids.iter().zip(solids).zip(sizes) {
-        assert_eq!(solid.entity, entity);
-        assert_eq!(solid.product, "Cubes");
-        close(sound(solid).summary.volume, size * size * size);
+    let came = solids(&read);
+    assert_eq!(came.len(), 3);
+    for (((entity, product, volume, _), stated), size) in came.into_iter().zip(stated).zip(sizes) {
+        assert_eq!((entity, product), (stated, "Cubes"));
+        close(volume, size * size * size);
     }
 }
 
@@ -236,18 +257,43 @@ fn an_assembly_puts_its_part_at_each_place_each_a_solid_of_its_own() {
     let turned = file.placement([0.0, 500.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
     file.place(root, part, turned);
     let read = read(file.bytes());
-    assert_eq!(read.solids.len(), 2);
     assert_eq!((read.loose, read.unplaced), (NOTHING, 0));
-    for (solid, center) in read
-        .solids
-        .iter()
+    // One shape, in its part's own frame, and two places.
+    assert_eq!(read.shapes.len(), 1);
+    close_point(sound(&read.shapes[0]).summary.center, [5.0, 10.0, 15.0]);
+    let came = solids(&read);
+    assert_eq!(came.len(), 2);
+    for ((entity, product, volume, center), want) in came
+        .into_iter()
         .zip([[105.0, 10.0, 15.0], [-10.0, 505.0, 15.0]])
     {
-        assert_eq!(solid.entity, block);
-        assert_eq!(solid.product, "Block");
-        close(sound(solid).summary.volume, 6000.0);
-        close_point(sound(solid).summary.center, center);
+        assert_eq!((entity, product), (block, "Block"));
+        close(volume, 6000.0);
+        close_point(center, want);
     }
+}
+
+#[test]
+fn a_part_turned_in_an_assembly_thats_turned_in_another_is_where_both_put_it() {
+    // The block's centre (5, 10, 15), turned a quarter about z and moved 500 along y, is at
+    // (−10, 505, 15); that turned a quarter about x, y to z and z to −y, and moved 1000 along
+    // x, at (990, −15, 505). The other way round it would be elsewhere.
+    let mut file = StepText::new();
+    let block = file.block([0.0; 3], [10.0, 20.0, 30.0]);
+    let part = file.part("Block", &[block]);
+    let inner = file.part("Inner", &[]);
+    let root = file.part("Root", &[]);
+    let to = file.placement([0.0, 500.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
+    file.place(inner, part, to);
+    let to = file.placement([1000.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]);
+    file.place(root, inner, to);
+    let read = read(file.bytes());
+    let [(entity, _, volume, center)] = solids(&read)[..] else {
+        panic!("{read:?}");
+    };
+    assert_eq!(entity, block);
+    close(volume, 6000.0);
+    close_point(center, [990.0, -15.0, 505.0]);
 }
 
 #[test]
@@ -268,12 +314,12 @@ fn an_assembly_of_assemblies_counts_a_part_at_each_way_down_to_it() {
         file.place(root, pair, to);
     }
     let read = read(file.bytes());
-    let mut centers: Vec<[f64; 3]> = read
-        .solids
-        .iter()
-        .map(|solid| {
-            assert_eq!(solid.product, "Cube");
-            sound(solid).summary.center
+    assert_eq!(read.shapes.len(), 1);
+    let mut centers: Vec<[f64; 3]> = solids(&read)
+        .into_iter()
+        .map(|(_, product, _, center)| {
+            assert_eq!(product, "Cube");
+            center
         })
         .collect();
     assert_eq!(centers.len(), 4);
@@ -297,12 +343,92 @@ fn a_mapped_items_solids_are_placed_and_named_by_the_part_that_maps_them() {
     let mapping = file.representation("SHAPE_REPRESENTATION", &[item]);
     file.product("Mapped", mapping);
     let read = read(file.bytes());
-    assert_eq!(read.solids.len(), 1, "{read:?}");
-    assert_eq!(read.solids[0].entity, block);
-    assert_eq!(read.solids[0].product, "Mapped");
-    let solid = sound(&read.solids[0]);
-    close(solid.summary.volume, 6000.0);
-    close_point(solid.summary.center, [105.0, 10.0, 15.0]);
+    let [(entity, product, volume, center)] = solids(&read)[..] else {
+        panic!("{read:?}");
+    };
+    assert_eq!((entity, product), (block, "Mapped"));
+    close(volume, 6000.0);
+    close_point(center, [105.0, 10.0, 15.0]);
+}
+
+#[test]
+fn a_products_name_is_found_through_what_ties_its_shape_to_the_solid() {
+    // Its shape is a plain representation, tied to another that holds the solid, as many
+    // systems write one, either way round.
+    for solid_first in [true, false] {
+        let mut file = StepText::new();
+        let block = file.block([0.0; 3], [10.0; 3]);
+        let holds = file.representation("ADVANCED_BREP_SHAPE_REPRESENTATION", &[block]);
+        let plain = file.representation("SHAPE_REPRESENTATION", &[]);
+        file.product("Tied", plain);
+        let (one, other) = if solid_first {
+            (holds, plain)
+        } else {
+            (plain, holds)
+        };
+        file.tie("SHAPE_REPRESENTATION_RELATIONSHIP", one, other);
+        let read = read(file.bytes());
+        let [(entity, product, volume, _)] = solids(&read)[..] else {
+            panic!("{read:?}");
+        };
+        assert_eq!((entity, product), (block, "Tied"));
+        close(volume, 1000.0);
+    }
+}
+
+#[test]
+fn a_product_with_no_name_is_called_by_its_id_and_bytes_that_arent_text_are_replaced() {
+    for (id, name, called) in [
+        ("P-100", "Bracket", "Bracket"),
+        ("P-100", "", "P-100"),
+        ("P-100", "  ", "P-100"),
+        ("", "", ""),
+    ] {
+        let mut file = StepText::new();
+        let block = file.block([0.0; 3], [10.0; 3]);
+        let shape = file.representation("ADVANCED_BREP_SHAPE_REPRESENTATION", &[block]);
+        file.product_called(id, name, shape);
+        let read = read(file.bytes());
+        assert_eq!(read.shapes[0].product, called, "{id:?} {name:?}");
+    }
+    // `Klötzchen` in UTF-8, in STEP's own encoding, and in Latin-1, which isn't text here.
+    let named = |name: &[u8]| {
+        let mut file = StepText::new();
+        let block = file.block([0.0; 3], [10.0; 3]);
+        file.part("NAME-HERE", &[block]);
+        let bytes = file.bytes();
+        let mark = b"'NAME-HERE'";
+        let at = bytes
+            .windows(mark.len())
+            .position(|window| window == mark)
+            .unwrap();
+        let bytes = [&bytes[..=at], name, &bytes[at + mark.len() - 1..]].concat();
+        read(bytes).shapes[0].product.clone()
+    };
+    assert_eq!(named("Klötzchen".as_bytes()), "Klötzchen");
+    assert_eq!(named(br"Kl\X2\00F6\X0\tzchen"), "Klötzchen");
+    assert_eq!(named(b"Kl\xf6tzchen"), "Kl\u{fffd}tzchen");
+}
+
+#[test]
+fn a_drawing_tied_to_a_parts_shape_doesnt_bring_its_solid_twice() {
+    // AP242's draughting model of a part, which OCCT reads with the part's own shape.
+    let mut file = StepText::new();
+    let block = file.block([0.0; 3], [10.0, 20.0, 30.0]);
+    let part = file.part("Block", &[block]);
+    let drawing = file.representation("DRAUGHTING_MODEL", &[block]);
+    file.tie(
+        "MECHANICAL_DESIGN_AND_DRAUGHTING_RELATIONSHIP",
+        drawing,
+        part.shape,
+    );
+    let read = read(file.bytes());
+    let [(entity, _, volume, _)] = solids(&read)[..] else {
+        panic!("{read:?}");
+    };
+    assert_eq!(entity, block);
+    close(volume, 6000.0);
+    assert_eq!(read.unplaced, 0);
 }
 
 #[test]
@@ -313,7 +439,7 @@ fn a_cones_angle_is_read_in_the_files_unit() {
         let cone = file.frustum(10.0, 5.0, half);
         file.part("Cone", &[cone]);
         let read = read(file.bytes());
-        let solid = sound(&read.solids[0]);
+        let solid = sound(&read.shapes[0]);
         close(solid.summary.volume, 875.0 * PI / 3.0);
         let halves: Vec<f64> = solid
             .description
@@ -353,12 +479,12 @@ fn what_silico_exports_reads_back_the_same_size() {
     ] {
         let read = read(exported(&[(shape, "Klötzchen")]));
         assert_eq!(read.solids.len(), 1);
-        assert_eq!(read.solids[0].product, "Klötzchen");
-        close(sound(&read.solids[0]).summary.volume, volume);
+        assert_eq!(read.shapes[0].product, "Klötzchen");
+        close(sound(&read.shapes[0]).summary.volume, volume);
     }
     // Two parts are an assembly of two products, in their order.
     let both = read(exported(&[(&pin, "Pin"), (&plate, "Plate")]));
-    let names: Vec<&str> = both.solids.iter().map(|s| s.product.as_str()).collect();
+    let names: Vec<&str> = solids(&both).iter().map(|solid| solid.1).collect();
     assert_eq!(names, ["Pin", "Plate"]);
 }
 
@@ -377,13 +503,13 @@ fn cubes(change: impl FnOnce(&mut StepText, Vec<u32>) -> u32) -> (Vec<u8>, [u32;
 /// The first and the third of three cubes, sound, and the second as it came.
 #[track_caller]
 fn between(read: &StepRead, stated: [u32; 3]) -> &StepCame {
-    assert_eq!(read.solids.len(), 3, "{read:?}");
-    let entities: Vec<u32> = read.solids.iter().map(|solid| solid.entity).collect();
-    assert_eq!(entities, stated);
-    close(sound(&read.solids[0]).summary.volume, 1000.0);
-    close(sound(&read.solids[2]).summary.volume, 27000.0);
+    let came: Vec<&StepShape> = read.placed().map(|(_, shape)| shape).collect();
+    let entities: Vec<Option<u32>> = came.iter().map(|shape| shape.entity).collect();
+    assert_eq!(entities, stated.map(Some), "{read:?}");
+    close(sound(came[0]).summary.volume, 1000.0);
+    close(sound(came[2]).summary.volume, 27000.0);
     assert_eq!((read.loose, read.unplaced), (NOTHING, 0));
-    &read.solids[1].came
+    &came[1].came
 }
 
 #[test]
@@ -394,7 +520,15 @@ fn a_solid_with_a_face_missing_fails_alone_and_the_next_keeps_its_number() {
     });
     let read = read(file);
     let came = between(&read, stated);
-    assert_eq!(came, &StepCame::Faulty(SolidFault::Open));
+    // Healing makes no solid of an open shell.
+    let one_shell = ShapeCounts {
+        solids: 0,
+        loose: LooseShapes {
+            shells: 1,
+            ..NOTHING
+        },
+    };
+    assert_eq!(came, &StepCame::Otherwise(one_shell));
 }
 
 #[test]
@@ -406,7 +540,7 @@ fn a_solid_of_nothing_fails_alone_and_the_next_keeps_its_number() {
     });
     let read = read(file);
     let came = between(&read, stated);
-    assert_eq!(came, &StepCame::Otherwise(NOTHING));
+    assert_eq!(came, &StepCame::Otherwise(ShapeCounts::default()));
 }
 
 #[test]
@@ -423,17 +557,24 @@ fn a_solid_that_fails_fails_at_every_place_its_assembly_puts_it() {
         file.place(root, part, to);
     }
     let read = read(file.bytes());
-    let came: Vec<(u32, bool)> = read
-        .solids
-        .iter()
-        .map(|solid| (solid.entity, matches!(solid.came, StepCame::Solid(_))))
+    let came: Vec<(Option<u32>, bool)> = read
+        .placed()
+        .map(|(_, shape)| (shape.entity, matches!(shape.came, StepCame::Solid(_))))
         .collect();
+    let (bad, good) = (Some(bad), Some(good));
     assert_eq!(
         came,
         [(bad, false), (good, true), (bad, false), (good, true)]
     );
-    close_point(sound(&read.solids[1]).summary.center, [5.0; 3]);
-    close_point(sound(&read.solids[3]).summary.center, [105.0, 5.0, 5.0]);
+    // Where each would stand is known, though it came as nothing.
+    for (n, center) in [
+        (0, [5.0; 3]),
+        (1, [5.0; 3]),
+        (2, [105.0, 5.0, 5.0]),
+        (3, [105.0, 5.0, 5.0]),
+    ] {
+        close_point(there(read.solids[n].place, [5.0; 3]), center);
+    }
     assert_eq!((read.loose, read.unplaced), (NOTHING, 0));
 }
 
@@ -446,40 +587,131 @@ fn a_solid_past_a_kilometre_fails_alone() {
     let edge = file.block([0.0, 999.0, 0.0], [1.0; 3]);
     file.part("Far", &[near, far, edge]);
     let read = read(file.bytes());
-    close(sound(&read.solids[0]).summary.volume, 1e9);
-    match &read.solids[1].came {
-        StepCame::Faulty(SolidFault::Far { distance }) => close(*distance, 1_000_010.0),
-        other => panic!("{other:?}"),
+    let far: Vec<Option<f64>> = read.solids.iter().map(|solid| solid.far).collect();
+    let [None, Some(far), None] = far[..] else {
+        panic!("{far:?}");
+    };
+    close(far, 1_000_010.0);
+    // Its shape is sound all the same: it's where it stands that isn't.
+    for (shape, volume) in read.shapes.iter().zip([1e9, 1e3, 1e9]) {
+        close(sound(shape).summary.volume, volume);
     }
-    // One that reaches a kilometre and no more is sound, if OCCT's bounds are tight.
-    close(sound(&read.solids[2]).summary.volume, 1e9);
+}
+
+#[test]
+fn a_part_is_too_far_where_its_assembly_puts_it_and_nowhere_else() {
+    // A cone's frustum, its foot a circle of radius 10 about the origin, placed near; past a
+    // kilometre; and turned 45° about z with its foot a hair inside one, where the corners of
+    // its box, 10·√2 out, would be past.
+    let mut file = StepText::new();
+    let cone = file.frustum(10.0, 5.0, PI / 4.0);
+    let cone = file.part("Cone", &[cone]);
+    let root = file.part("Root", &[]);
+    let (up, turned) = ([0.0, 0.0, 1.0], [1.0, 1.0, 0.0]);
+    for (x, along) in [
+        (0.0, [1.0, 0.0, 0.0]),
+        (1e6, [1.0, 0.0, 0.0]),
+        (1e6 - 10.001, turned),
+        (-(1e6 - 9.0), turned),
+    ] {
+        let to = file.placement([x, 0.0, 0.0], up, along);
+        file.place(root, cone, to);
+    }
+    let read = read(file.bytes());
+    assert_eq!(read.shapes.len(), 1);
+    let far: Vec<Option<f64>> = read.solids.iter().map(|solid| solid.far).collect();
+    let [None, Some(past), None, Some(below)] = far[..] else {
+        panic!("{far:?}");
+    };
+    close(past, 1_000_010.0);
+    close(below, 1_000_001.0);
 }
 
 #[test]
 fn what_isnt_a_solid_is_counted_and_left_out() {
-    // A box's six faces in a surface model, beside a cube; and a part of two lines and a
-    // point, no solid.
+    // Beside a cube: a box's five faces in a surface model, and a set of two lines and three
+    // points. Each kind has a count of its own, so none is taken for another.
     let mut file = StepText::new();
     let cube = file.block([0.0; 3], [10.0; 3]);
+    file.part("Cube", &[cube]);
     let (corners, faces) = box_of([100.0, 0.0, 0.0], [20.0; 3]);
     let mut faces = file.faces(&corners, &faces);
     faces.pop();
     let faces: Vec<String> = faces.iter().map(|face| format!("#{face}")).collect();
     let shell = file.add(format!("OPEN_SHELL('',({}))", faces.join(",")));
     let surfaces = file.add(format!("SHELL_BASED_SURFACE_MODEL('',(#{shell}))"));
-    file.part("Cube and shell", &[cube]);
     let shape = file.representation("MANIFOLD_SURFACE_SHAPE_REPRESENTATION", &[surfaces]);
     file.product("Shell", shape);
+    let mut set = Vec::new();
+    for y in [0.0, 10.0] {
+        let (from, to) = ([200.0, y, 0.0], [210.0, y, 0.0]);
+        let line = file.line(from, to);
+        let (from, to) = (file.point(from), file.point(to));
+        set.push(file.add(format!(
+            "TRIMMED_CURVE('',#{line},(#{from}),(#{to}),.T.,.CARTESIAN.)"
+        )));
+    }
+    for x in [300.0, 310.0, 320.0] {
+        set.push(file.point([x, 0.0, 0.0]));
+    }
+    let set: Vec<String> = set.iter().map(|one| format!("#{one}")).collect();
+    let set = file.add(format!("GEOMETRIC_CURVE_SET('',({}))", set.join(",")));
+    let shape = file.representation(
+        "GEOMETRICALLY_BOUNDED_WIREFRAME_SHAPE_REPRESENTATION",
+        &[set],
+    );
+    file.product("Wires", shape);
     let read = read(file.bytes());
-    assert_eq!(read.solids.len(), 1);
-    close(sound(&read.solids[0]).summary.volume, 1000.0);
+    let [(entity, _, volume, _)] = solids(&read)[..] else {
+        panic!("{read:?}");
+    };
+    assert_eq!(entity, cube);
+    close(volume, 1000.0);
     assert_eq!(
         read.loose,
-        StepLoose {
+        LooseShapes {
             shells: 1,
+            edges: 2,
+            vertices: 3,
             ..NOTHING
         }
     );
+}
+
+/// A 10 mm cube's corners, and its faces as twelve triangles.
+fn cube_in_triangles() -> (Vec<[f64; 3]>, Vec<[usize; 3]>) {
+    let (corners, faces) = box_of([0.0; 3], [10.0; 3]);
+    let triangles = faces
+        .iter()
+        .flat_map(|face| [[face[0], face[1], face[2]], [face[0], face[2], face[3]]])
+        .collect();
+    (corners, triangles)
+}
+
+#[test]
+fn a_solid_of_triangles_is_counted_and_never_a_solid() {
+    let (corners, triangles) = cube_in_triangles();
+    // Alone, and beside the B-rep it's a mesh of, which comes in as itself.
+    let mut alone = StepText::new();
+    let mesh = alone.triangles(&corners, &triangles, None);
+    let shape = alone.representation("TESSELLATED_SHAPE_REPRESENTATION", &[mesh]);
+    alone.product("Mesh", shape);
+    let came = read(alone.bytes());
+    assert_eq!((came.solids, came.triangulated), (vec![], 1));
+
+    let mut both = StepText::new();
+    let block = both.block([0.0; 3], [10.0; 3]);
+    let part = both.part("Block", &[block]);
+    let mesh = both.triangles(&corners, &triangles, Some(block));
+    let shape = both.representation("TESSELLATED_SHAPE_REPRESENTATION", &[mesh]);
+    both.tie("SHAPE_REPRESENTATION_RELATIONSHIP", part.shape, shape);
+    let came = read(both.bytes());
+    let [(entity, _, volume, _)] = solids(&came)[..] else {
+        panic!("{came:?}");
+    };
+    assert_eq!(entity, block);
+    close(volume, 1000.0);
+    assert_eq!((came.triangulated, came.unplaced), (1, 0));
 }
 
 #[test]
@@ -497,9 +729,26 @@ fn a_solid_the_file_never_places_is_counted() {
     file.place(root, placed_part, to);
     file.use_unplaced(root, used);
     let read = read(file.bytes());
-    let entities: Vec<u32> = read.solids.iter().map(|solid| solid.entity).collect();
+    let entities: Vec<u32> = solids(&read).iter().map(|solid| solid.0).collect();
     assert_eq!(entities, [placed], "{read:?}");
     assert_eq!(read.unplaced, 2);
+}
+
+#[test]
+fn a_part_placed_once_and_used_once_more_without_a_place_comes_once_and_is_counted() {
+    let mut file = StepText::new();
+    let cube = file.block([0.0; 3], [10.0; 3]);
+    let part = file.part("Cube", &[cube]);
+    let root = file.part("Root", &[]);
+    let to = file.placement([100.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    file.place(root, part, to);
+    file.use_unplaced(root, part);
+    let read = read(file.bytes());
+    let [(_, _, _, center)] = solids(&read)[..] else {
+        panic!("{read:?}");
+    };
+    close_point(center, [105.0, 5.0, 5.0]);
+    assert_eq!(read.unplaced, 1);
 }
 
 #[test]
@@ -513,10 +762,10 @@ fn a_file_with_no_solid_reads_and_says_what_it_holds() {
     );
     file.product("Point", shape);
     let read = read(file.bytes());
-    assert_eq!(read.solids, []);
+    assert_eq!((&read.shapes[..], &read.solids[..]), (&[][..], &[][..]));
     assert_eq!(
         read.loose,
-        StepLoose {
+        LooseShapes {
             vertices: 1,
             ..NOTHING
         }
@@ -552,5 +801,12 @@ fn a_read_stopped_as_it_starts_is_an_error_and_never_a_read() {
     let stopped = StepWorkers::new()
         .read_step(Blob::inline(file.bytes()), &|stop| stop.stop())
         .unwrap_err();
-    assert_eq!(stopped.code(), ErrorCode::WorkerCrashed, "{stopped:?}");
+    // Killed before the file was sent, or while it was read.
+    assert!(
+        matches!(
+            stopped.code(),
+            ErrorCode::WorkerCrashed | ErrorCode::WorkerUnavailable
+        ),
+        "{stopped:?}"
+    );
 }

@@ -13,8 +13,8 @@ use silico_core::kernel::Op;
 use silico_core::step_worker::StepReader;
 use silico_core::{Error, ErrorCode};
 use silico_protocol::{
-    Blob, Failure, MAX_STEP_FILE, Refusal, Reply, SolidFault, StepCame, StepFault, StepLoose,
-    StepRead, StepSolid,
+    Blob, Failure, LooseShapes, MAX_STEP_FILE, Refusal, Reply, ShapeCounts, SolidFault, StepCame,
+    StepFault, StepPlace, StepRead, StepShape, StepSolid,
 };
 
 /// Three solids in two products: a 10 × 20 × 30 box, a ⌀10 × 40 pin, and a 5 cube.
@@ -44,16 +44,16 @@ fn sound() -> StepRead {
 fn a_files_solids_come_in_its_order_each_with_its_product_and_measures() {
     let read = sound();
     let solids: Vec<_> = read
-        .solids
-        .iter()
-        .map(|solid| {
-            let StepCame::Solid(sound) = &solid.came else {
-                panic!("{solid:?}");
+        .placed()
+        .map(|(solid, shape)| {
+            let StepCame::Solid(sound) = &shape.came else {
+                panic!("{shape:?}");
             };
+            assert_eq!((solid.place, solid.far), (StepPlace::HERE, None));
             let s = &sound.summary;
             (
-                solid.entity,
-                solid.product.as_str(),
+                shape.entity,
+                shape.product.as_str(),
                 s.volume,
                 [s.faces, s.edges, s.vertices],
             )
@@ -63,15 +63,15 @@ fn a_files_solids_come_in_its_order_each_with_its_product_and_measures() {
     assert_eq!(
         [solids[0], solids[2]],
         [
-            (2, "plate", 6000.0, [6, 12, 8]),
-            (4, "pin", 125.0, [6, 12, 8])
+            (Some(2), "plate", 6000.0, [6, 12, 8]),
+            (Some(4), "pin", 125.0, [6, 12, 8])
         ]
     );
     let (entity, product, volume, counts) = solids[1];
-    assert_eq!((entity, product, counts), (3, "pin", [3, 3, 2]));
+    assert_eq!((entity, product, counts), (Some(3), "pin", [3, 3, 2]));
     assert!((volume - 1000.0 * std::f64::consts::PI).abs() < 1e-9 * volume);
     assert_eq!(solids.len(), 3);
-    assert_eq!(read.loose, StepLoose::default());
+    assert_eq!(read.loose, LooseShapes::default());
     assert_eq!(
         (read.unplaced, read.triangulated, read.other_files),
         (0, 0, 0)
@@ -150,10 +150,13 @@ fn a_workers_refusal_names_the_files_entity() {
 #[test]
 fn a_solid_that_failed_keeps_its_place() {
     let mut reply = sound();
-    reply.solids[0].came = StepCame::Faulty(SolidFault::Open);
-    reply.solids[1].came = StepCame::Otherwise(StepLoose {
-        shells: 2,
-        ..StepLoose::default()
+    reply.shapes[0].came = StepCame::Faulty(SolidFault::Open);
+    reply.shapes[1].came = StepCame::Otherwise(ShapeCounts {
+        loose: LooseShapes {
+            shells: 2,
+            ..LooseShapes::default()
+        },
+        ..ShapeCounts::default()
     });
     assert_eq!(
         read(&answering(reply.clone()), FILE.as_bytes()).unwrap(),
@@ -180,8 +183,8 @@ fn refused_reply(reply: StepRead) -> String {
 /// `change` made to the first solid's reading.
 fn with_first(change: impl Fn(&mut silico_protocol::ReadSolid)) -> StepRead {
     let mut read = sound();
-    let StepCame::Solid(solid) = &mut read.solids[0].came else {
-        panic!("{:?}", read.solids[0]);
+    let StepCame::Solid(solid) = &mut read.shapes[0].came else {
+        panic!("{:?}", read.shapes[0]);
     };
     change(solid);
     read
@@ -192,35 +195,38 @@ fn a_reply_that_contradicts_itself_is_the_workers_fault() {
     let cases = [
         (
             with_first(|s| s.summary.volume = f64::NAN),
-            "solid 1: it has a volume of NaN mm³, which isn't above 0",
+            "shape 0: it has a volume of NaN mm³, which isn't above 0",
         ),
         (
             with_first(|s| s.summary.valid = false),
-            "solid 1: it isn't said to be valid",
+            "shape 0: it isn't said to be valid",
         ),
         (
             with_first(|s| {
                 s.description.faces.pop();
             }),
-            "solid 1: it describes 5 faces, and its summary counts 6",
+            "shape 0: it describes 5 faces, and its summary counts 6",
         ),
         (
-            StepRead {
-                loose: StepLoose {
-                    solids: 1,
-                    ..StepLoose::default()
-                },
-                ..sound()
+            {
+                let mut read = sound();
+                read.solids[2].shape = 3;
+                read
             },
-            "it counts 1 solids as loose",
+            "solid 3: it's shape 3 of 3",
         ),
         (
             StepRead {
+                shapes: vec![StepShape {
+                    entity: Some(1),
+                    product: String::new(),
+                    came: StepCame::Faulty(SolidFault::Invalid),
+                }],
                 solids: vec![
                     StepSolid {
-                        entity: 1,
-                        product: String::new(),
-                        came: StepCame::Faulty(SolidFault::Invalid),
+                        shape: 0,
+                        place: StepPlace::HERE,
+                        far: None,
                     };
                     1001
                 ],

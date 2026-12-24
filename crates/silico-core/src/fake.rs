@@ -1192,7 +1192,7 @@ fn step_file(export: &silico_protocol::ExportStep) -> Result<Reply, Error> {
 
 /// The solids of a file of the fake's own: `FAKE STEP`, then a line for each, its product's
 /// name, a tab, and a primitive's (`base\tbox 10 20 30`, as a symbolic shape writes one), its
-/// entity the line's number. Anything else isn't STEP. Enough for a test of what's done with
+/// entity the line's number, each placed once, where it's made. Anything else isn't STEP. Enough for a test of what's done with
 /// a read: a solid that fails is a test's rule's to give, and a real file a real worker's.
 fn step_read(file: &[u8]) -> Result<Reply, Error> {
     let solids = std::str::from_utf8(file).ok().and_then(|text| {
@@ -1216,7 +1216,7 @@ fn step_read(file: &[u8]) -> Result<Reply, Error> {
             }),
         ));
     };
-    let solids = solids
+    let shapes = solids
         .into_iter()
         .map(|(entity, product, primitive)| {
             let made = Symbolic::primitive(primitive);
@@ -1229,8 +1229,8 @@ fn step_read(file: &[u8]) -> Result<Reply, Error> {
                     ));
                 }
             };
-            Ok(silico_protocol::StepSolid {
-                entity,
+            Ok(silico_protocol::StepShape {
+                entity: Some(entity),
                 product: product.to_owned(),
                 came: silico_protocol::StepCame::Solid(Box::new(silico_protocol::ReadSolid {
                     shape: made.shape(),
@@ -1241,9 +1241,18 @@ fn step_read(file: &[u8]) -> Result<Reply, Error> {
             })
         })
         .collect::<Result<Vec<_>, Error>>()?;
+    let solids = (0..)
+        .zip(&shapes)
+        .map(|(shape, _)| silico_protocol::StepSolid {
+            shape,
+            place: silico_protocol::StepPlace::HERE,
+            far: None,
+        })
+        .collect();
     Ok(Reply::StepRead(Box::new(silico_protocol::StepRead {
+        shapes,
         solids,
-        loose: silico_protocol::StepLoose::default(),
+        loose: silico_protocol::LooseShapes::default(),
         unplaced: 0,
         triangulated: 0,
         other_files: 0,

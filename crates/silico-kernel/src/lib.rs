@@ -2647,6 +2647,12 @@ fn element_counts(counts: &ffi::Counts) -> ElementCounts {
     }
 }
 
+/// The largest tolerance of `shape`'s faces, edges, and vertices, in mm: OCCT's least at
+/// least.
+pub fn max_tolerance(shape: &Shape) -> Result<f64, KernelError> {
+    Ok(ffi::max_tolerance(shape.get()?)?)
+}
+
 /// How `shape`'s elements bound each other, as an operation's history gives of its result.
 pub fn topology_of(shape: &Shape) -> Result<Topology, KernelError> {
     let shape = shape.get()?;

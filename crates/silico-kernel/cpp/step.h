@@ -11,7 +11,6 @@
 
 #include <TopoDS_Shape.hxx>
 
-#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -101,6 +100,7 @@ struct StepUnits;
 struct StepOperator;
 struct StepCounts;
 struct StepProduct;
+struct StepPlaced;
 
 // A STEP file being read, by step_read.h's recipe: parsed; asked for what the caller refuses
 // it by before anything is transferred; transferred; then asked what came. Three things are
@@ -135,7 +135,7 @@ public:
 
   uint32_t solids() const;
   uint32_t shape_of(uint32_t solid) const;
-  std::array<double, 12> place(uint32_t solid) const;
+  StepPlaced place(uint32_t solid) const;
   std::unique_ptr<std::string> brep_there(uint32_t solid) const;
 
   uint64_t unplaced() const;

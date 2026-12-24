@@ -16,9 +16,9 @@ use silico_protocol::{
     TraceId, write_message,
 };
 use silico_protocol::{
-    BrepDefect, Camera, EDGE_BIT, Projection, ReadSolid, RenderBody, RenderScene, SolidFault,
-    StepCame, StepCount, StepFault, StepFile, StepLoose, StepPart, StepRead, StepSolid,
-    StepUnwritten,
+    BrepDefect, Camera, EDGE_BIT, LooseShapes, Projection, ReadSolid, RenderBody, RenderScene,
+    ShapeCounts, SolidFault, StepCame, StepCount, StepFault, StepFile, StepPart, StepPlace,
+    StepRead, StepShape, StepSolid, StepUnwritten,
 };
 use silico_protocol::{CopiesOp, Placement};
 use silico_protocol::{Curve, Distance, FaceFrame, FaceRegions, Region, SketchPlane};
@@ -1083,12 +1083,12 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
                 written: 12,
             },
         }))),
-        // A solid sound (as far as a frame goes), one that isn't, and one that came as
-        // something else, each at the edges of its values.
+        // A shape sound (as far as a frame goes), one that isn't, and one that came as
+        // something else, the first placed twice, each at the edges of its values.
         Ok(Reply::StepRead(Box::new(StepRead {
-            solids: vec![
-                StepSolid {
-                    entity: 214,
+            shapes: vec![
+                StepShape {
+                    entity: Some(214),
                     product: "Kl\u{f6}tzchen".to_owned(),
                     came: StepCame::Solid(Box::new(ReadSolid {
                         shape: ShapeData::checked(Blob::inline(vec![9, 4]), true),
@@ -1113,25 +1113,47 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
                         },
                     })),
                 },
-                StepSolid {
-                    entity: 0,
+                StepShape {
+                    entity: None,
                     product: String::new(),
-                    came: StepCame::Faulty(SolidFault::Refused(Box::new(Refusal::BrepDefect {
-                        defect: BrepDefect::FaceWithoutSurface,
+                    came: StepCame::Faulty(SolidFault::Refused(Box::new(Failure {
+                        refusal: Refusal::BrepDefect {
+                            defect: BrepDefect::FaceWithoutSurface,
+                        },
+                        cause: Some("StdFail_NotDone".to_owned()),
                     }))),
                 },
-                StepSolid {
-                    entity: u32::MAX,
+                StepShape {
+                    entity: Some(u32::MAX),
                     product: "\u{fffd}".to_owned(),
-                    came: StepCame::Otherwise(StepLoose {
-                        shells: u64::MAX,
-                        ..StepLoose::default()
+                    came: StepCame::Otherwise(ShapeCounts {
+                        solids: 0,
+                        loose: LooseShapes {
+                            shells: u64::MAX,
+                            ..LooseShapes::default()
+                        },
                     }),
                 },
             ],
-            loose: StepLoose {
+            solids: vec![
+                StepSolid {
+                    shape: 0,
+                    place: StepPlace::HERE,
+                    far: None,
+                },
+                StepSolid {
+                    shape: 0,
+                    place: StepPlace([
+                        [0.0, -1.0, 0.0, 1e6],
+                        [1.0, -0.0, 0.0, f64::MIN_POSITIVE],
+                        [0.0, 0.0, 1.0, 0.1],
+                    ]),
+                    far: Some(1_000_010.0),
+                },
+            ],
+            loose: LooseShapes {
                 edges: 14,
-                ..StepLoose::default()
+                ..LooseShapes::default()
             },
             unplaced: 1,
             triangulated: 2,

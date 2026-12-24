@@ -8,7 +8,6 @@
 #include <Standard_OutOfRange.hxx>
 #include <gp_Trsf.hxx>
 
-#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -158,15 +157,15 @@ uint32_t StepReading::solids() const { return static_cast<uint32_t>(placed_.size
 
 uint32_t StepReading::shape_of(uint32_t solid) const { return shape_of_.at(solid); }
 
-std::array<double, 12> StepReading::place(uint32_t solid) const {
+StepPlaced StepReading::place(uint32_t solid) const {
   const gp_Trsf by = placed_.at(solid).at.Transformation();
-  std::array<double, 12> rows{};
+  StepPlaced out{};
   for (int row = 1; row <= 3; ++row) {
     for (int column = 1; column <= 4; ++column) {
-      rows[static_cast<size_t>(4 * (row - 1) + column - 1)] = by.Value(row, column);
+      out.rows[static_cast<size_t>(4 * (row - 1) + column - 1)] = by.Value(row, column);
     }
   }
-  return rows;
+  return out;
 }
 
 std::unique_ptr<std::string> StepReading::brep_there(uint32_t solid) const {

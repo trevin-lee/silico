@@ -397,6 +397,13 @@ impl StepFault {
 }
 
 impl StepPlace {
+    /// A shape's own frame: no turn, and no move.
+    pub const HERE: StepPlace = StepPlace([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+
     /// Whether it turns and moves, and does nothing else: each number finite, its turn's
     /// columns each a unit long and square to each other, and right-handed.
     pub fn is_rigid(&self) -> bool {
@@ -466,12 +473,13 @@ impl StepRead {
             }
             let fault = match self.shapes.get(shape) {
                 None => Some(format!("it's shape {shape} of {}", self.shapes.len())),
-                Some(_) if shape > placed => {
-                    Some(format!("it's shape {shape}, and shape {placed} isn't placed"))
-                }
-                _ if !solid.place.is_rigid() => {
-                    Some(format!("its place isn't a turn and a move: {:?}", solid.place.0))
-                }
+                Some(_) if shape > placed => Some(format!(
+                    "it's shape {shape}, and shape {placed} isn't placed"
+                )),
+                _ if !solid.place.is_rigid() => Some(format!(
+                    "its place isn't a turn and a move: {:?}",
+                    solid.place.0
+                )),
                 Some(shape) => solid.far.and_then(|far| match shape.came {
                     // A distance that isn't a number is past it too.
                     StepCame::Solid(_) if far > MAX_LENGTH || far.is_nan() => None,
@@ -902,7 +910,10 @@ mod tests {
         assert_eq!(moved([0.0; 3]).reach(box_), 30.0);
         assert_eq!(moved([0.0, -1000.0, 0.0]).reach(box_), 1000.0);
         assert_eq!(moved([0.0, 1000.0, 0.0]).reach(box_), 1020.0);
-        assert_eq!(moved([-1000.0, 0.0, 0.0]).reach([[-5.0; 3], [5.0; 3]]), 1005.0);
+        assert_eq!(
+            moved([-1000.0, 0.0, 0.0]).reach([[-5.0; 3], [5.0; 3]]),
+            1005.0
+        );
         // Turned 60° about z, its corner (10, 20) is at y = 10·√3⁄2 + 20·½ and (0, 20) at
         // x = −20·√3⁄2, each then moved.
         let h = 3f64.sqrt() / 2.0;
@@ -1058,7 +1069,10 @@ mod tests {
         };
         for (solids, wrong) in [
             (vec![at(0), at(1), at(2)], "solid 3: it's shape 2 of 2"),
-            (vec![at(1), at(0)], "solid 1: it's shape 1, and shape 0 isn't placed"),
+            (
+                vec![at(1), at(0)],
+                "solid 1: it's shape 1, and shape 0 isn't placed",
+            ),
             (vec![at(0), at(0)], "shape 1 is placed nowhere"),
             (vec![], "shape 0 is placed nowhere"),
             (

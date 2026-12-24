@@ -36,7 +36,7 @@ mod ffi {
         Vertex = 3,
     }
 
-    /// A file's entity that holds another (step.h has what an entity is).
+    /// A file's entity that holds another (step.h says what the reader's numbers are).
     struct StepHold {
         holder: u32,
         held: u32,
@@ -48,22 +48,26 @@ mod ffi {
         value: f64,
     }
 
-    /// The first solid with no length unit, and the first with no angle unit in a file that
-    /// states an angle, at `angle_stated`; each 0 if there's none.
-    struct StepNoUnit {
-        length: u32,
-        angle: u32,
-        angle_stated: u32,
+    /// A representation's units, a length's in millimetres and an angle's in radians, each 0 if
+    /// it has none; and whether it says where a part goes.
+    struct StepUnits {
+        representation: u32,
+        length: f64,
+        angle: f64,
+        places: bool,
     }
 
-    /// A placement that scales or mirrors, if `entity` isn't 0.
-    struct StepRescaled {
+    /// A placement by an operator: its scale, which of its three axes it gives, those axes one
+    /// after another, and how many solids came of what it places.
+    struct StepOperator {
         entity: u32,
         scale: f64,
-        mirrors: bool,
+        given: [bool; 3],
+        axes: [f64; 9],
+        solids: u64,
     }
 
-    /// Shapes counted, as `silico_protocol::StepLoose` is.
+    /// Shapes counted, as `silico_protocol::ShapeCounts` is.
     struct StepCounts {
         solids: u64,
         shells: u64,
@@ -71,6 +75,17 @@ mod ffi {
         wires: u64,
         edges: u64,
         vertices: u64,
+    }
+
+    /// What a file calls a product, each empty if it doesn't say.
+    struct StepProduct {
+        name: String,
+        id: String,
+    }
+
+    /// A place, as the three rows of four of `silico_protocol::StepPlace`.
+    struct StepPlaced {
+        rows: [f64; 12],
     }
 
     unsafe extern "C++" {
@@ -97,21 +112,26 @@ mod ffi {
         type StepReading<'a>;
         fn step_reading<'a>(file: &'a [u8]) -> Result<UniquePtr<StepReading<'a>>>;
         fn parsed(self: &StepReading) -> bool;
-        fn label(self: &StepReading, entity: u32) -> Result<u32>;
+        fn number(self: &StepReading, entity: u32) -> Result<u32>;
         fn far_point(self: &StepReading, limit: f64) -> Result<StepFar>;
+        fn stated(self: &StepReading) -> Result<Vec<u32>>;
         fn holds(self: &StepReading) -> Result<Vec<StepHold>>;
-        fn no_unit(self: &StepReading) -> Result<StepNoUnit>;
+        fn units(self: &StepReading) -> Result<Vec<StepUnits>>;
+        fn angle_in(self: Pin<&mut StepReading>, representation: u32) -> Result<u32>;
         fn transfer(self: Pin<&mut StepReading>, most: u64) -> Result<bool>;
         fn counts(self: &StepReading) -> Result<StepCounts>;
-        fn rescaled(self: &StepReading) -> Result<StepRescaled>;
+        fn operators(self: &StepReading) -> Result<Vec<StepOperator>>;
+        fn shapes(self: &StepReading) -> u32;
+        fn entity(self: &StepReading, shape: u32) -> Result<u32>;
+        fn came(self: &StepReading, shape: u32) -> Result<bool>;
+        fn came_as(self: &StepReading, shape: u32) -> Result<StepCounts>;
+        fn product(self: &StepReading, shape: u32) -> Result<StepProduct>;
+        fn closed(self: &StepReading, shape: u32) -> Result<bool>;
+        fn brep(self: &StepReading, shape: u32) -> Result<UniquePtr<CxxString>>;
         fn solids(self: &StepReading) -> u32;
-        fn entity(self: &StepReading, solid: u32) -> Result<u32>;
-        fn came(self: &StepReading, solid: u32) -> Result<bool>;
-        fn came_as(self: &StepReading, entity: u32) -> Result<StepCounts>;
-        fn product(self: &StepReading, entity: u32) -> Result<String>;
-        fn brep(self: &StepReading, solid: u32) -> Result<UniquePtr<CxxString>>;
-        fn closed(self: &StepReading, solid: u32) -> Result<bool>;
-        fn tolerance(self: &StepReading, solid: u32) -> Result<f64>;
+        fn shape_of(self: &StepReading, solid: u32) -> Result<u32>;
+        fn place(self: &StepReading, solid: u32) -> Result<StepPlaced>;
+        fn brep_there(self: &StepReading, solid: u32) -> Result<UniquePtr<CxxString>>;
         fn unplaced(self: &StepReading) -> Result<u64>;
         fn triangulated(self: &StepReading) -> Result<u32>;
         fn other_files(self: &StepReading) -> Result<u32>;

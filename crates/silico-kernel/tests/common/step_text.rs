@@ -6,8 +6,14 @@
 
 use std::collections::BTreeMap;
 
-/// An entity's number (`#12`).
+/// An entity's number (`#107`): never its place in the file, so a reader that gave the one for
+/// the other would be caught.
 pub type Id = u32;
+
+/// The number of the file's `n`th entity, from 0: 100, 107, 114, …
+fn nth(n: usize) -> Id {
+    100 + 7 * u32::try_from(n).unwrap()
+}
 
 /// A STEP file's text as it's written.
 #[derive(Debug, Clone, Default)]
@@ -180,17 +186,36 @@ impl StepText {
     /// Adds `entity` (`PLANE('',#3)`), and gives its number.
     pub fn add(&mut self, entity: impl Into<String>) -> Id {
         self.entities.push(entity.into());
-        u32::try_from(self.entities.len()).unwrap()
+        nth(self.entities.len() - 1)
+    }
+
+    /// Every entity's number, in the file's order.
+    pub fn ids(&self) -> impl Iterator<Item = Id> + use<> {
+        (0..self.entities.len()).map(nth)
+    }
+
+    /// The entities written as `kind` is (`CARTESIAN_POINT`), in the file's order.
+    pub fn of_kind(&self, kind: &str) -> Vec<Id> {
+        self.ids()
+            .filter(|&id| self.entity(id).starts_with(kind))
+            .collect()
+    }
+
+    fn at(&self, id: Id) -> usize {
+        self.ids()
+            .position(|one| one == id)
+            .expect("an entity of the file")
     }
 
     /// Entity `id` written as `entity` instead.
     pub fn replace(&mut self, id: Id, entity: impl Into<String>) {
-        self.entities[id as usize - 1] = entity.into();
+        let at = self.at(id);
+        self.entities[at] = entity.into();
     }
 
     /// Entity `id` as it's written.
     pub fn entity(&self, id: Id) -> &str {
-        &self.entities[id as usize - 1]
+        &self.entities[self.at(id)]
     }
 
     /// The file.
@@ -200,8 +225,8 @@ impl StepText {
                         FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\n\
                         ENDSEC;\nDATA;\n"
             .to_owned();
-        for (entity, n) in self.entities.iter().zip(1..) {
-            text.push_str(&format!("#{n} = {entity};\n"));
+        for (entity, id) in self.entities.iter().zip(self.ids()) {
+            text.push_str(&format!("#{id} = {entity};\n"));
         }
         text.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
         text
@@ -232,7 +257,8 @@ impl StepText {
         self.add(format!("VERTEX_POINT('',#{at})"))
     }
 
-    fn line(&mut self, from: [f64; 3], to: [f64; 3]) -> Id {
+    /// The line through two points, from the first toward the second.
+    pub fn line(&mut self, from: [f64; 3], to: [f64; 3]) -> Id {
         let (origin, along) = (self.point(from), self.direction(unit(sub(to, from))));
         let along = self.add(format!("VECTOR('',#{along},1.)"));
         self.add(format!("LINE('',#{origin},#{along})"))
@@ -375,9 +401,14 @@ impl StepText {
 
     /// The definition of a product named `name` whose shape is the representation `shape`.
     pub fn product(&mut self, name: &str, shape: Id) -> Id {
+        self.product_called(&format!("{name} id"), name, shape)
+    }
+
+    /// The same, its id `id`.
+    pub fn product_called(&mut self, id: &str, name: &str, shape: Id) -> Id {
         let application = self.add("APPLICATION_CONTEXT('mechanical design')");
         let context = self.add(format!("PRODUCT_CONTEXT('',#{application},'mechanical')"));
-        let product = self.add(format!("PRODUCT('{name}','{name}','',(#{context}))"));
+        let product = self.add(format!("PRODUCT('{id}','{name}','',(#{context}))"));
         let formation = self.add(format!("PRODUCT_DEFINITION_FORMATION('','',#{product})"));
         let context = self.add(format!(
             "PRODUCT_DEFINITION_CONTEXT('part definition',#{application},'design')"
@@ -423,18 +454,46 @@ impl StepText {
         ))
     }
 
-    /// A transformation operator that scales by `scale`, its third axis `z`.
-    pub fn operator(&mut self, at: [f64; 3], scale: f64, z: [f64; 3]) -> Id {
-        let (x, y, z) = (
-            self.direction([1.0, 0.0, 0.0]),
-            self.direction([0.0, 1.0, 0.0]),
-            self.direction(z),
-        );
+    /// A transformation operator that scales by `scale`, with the `axes` it gives.
+    pub fn operator(&mut self, at: [f64; 3], scale: f64, axes: [Option<[f64; 3]>; 3]) -> Id {
+        let [x, y, z] = axes.map(|axis| match axis {
+            Some(axis) => format!("#{}", self.direction(axis)),
+            None => "$".to_owned(),
+        });
         let at = self.point(at);
         self.add(format!(
-            "CARTESIAN_TRANSFORMATION_OPERATOR_3D('','','',#{x},#{y},#{at},{},#{z})",
+            "CARTESIAN_TRANSFORMATION_OPERATOR_3D('','','',{x},{y},#{at},{},{z})",
             real(scale)
         ))
+    }
+
+    /// The solid of `corners` and `faces` (as [`StepText::faces`] has them, each a triangle)
+    /// as triangles, tied to the solid `of` if there's one.
+    pub fn triangles(&mut self, corners: &[[f64; 3]], faces: &[[usize; 3]], of: Option<Id>) -> Id {
+        let points: Vec<String> = corners
+            .iter()
+            .map(|at| format!("({},{},{})", real(at[0]), real(at[1]), real(at[2])))
+            .collect();
+        let n = corners.len();
+        let points = self.add(format!("COORDINATES_LIST('',{n},({}))", points.join(",")));
+        let index: Vec<String> = (1..=n).map(|n| n.to_string()).collect();
+        let triangles: Vec<String> = faces
+            .iter()
+            .map(|corner| format!("({},{},{})", corner[0] + 1, corner[1] + 1, corner[2] + 1))
+            .collect();
+        let face = self.add(format!(
+            "TRIANGULATED_FACE('',#{points},{n},((0.,0.,1.)),$,({}),({}))",
+            index.join(","),
+            triangles.join(",")
+        ));
+        let of = of.map_or("$".to_owned(), |solid| format!("#{solid}"));
+        self.add(format!("TESSELLATED_SOLID('',(#{face}),{of})"))
+    }
+
+    /// A representation of `held` said to be the same shape as `rep`'s, by the relationship
+    /// `kind` (`SHAPE_REPRESENTATION_RELATIONSHIP`).
+    pub fn tie(&mut self, kind: &str, rep: Id, held: Id) -> Id {
+        self.add(format!("{kind}('','',#{rep},#{held})"))
     }
 
     /// The shapes of the representation `shape` placed as an item at `target` (a frame, or an
@@ -444,6 +503,22 @@ impl StepText {
         let map = self.add(format!("REPRESENTATION_MAP(#{origin},#{shape})"));
         self.add(format!("MAPPED_ITEM('',#{map},#{target})"))
     }
+}
+
+#[test]
+fn an_entitys_number_is_never_its_place() {
+    let mut file = StepText::new();
+    for (id, place) in file.ids().zip(1..) {
+        assert_ne!(id, place);
+    }
+    let point = file.point([1.0, 2.0, 3.0]);
+    assert_eq!(file.entity(point), "CARTESIAN_POINT('',(1.0,2.0,3.0))");
+    file.replace(point, "PLANE('',$)");
+    assert_eq!(file.of_kind("PLANE"), [point]);
+    assert!(
+        file.text()
+            .contains(&format!("\n#{point} = PLANE('',$);\n"))
+    );
 }
 
 #[test]
