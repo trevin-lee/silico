@@ -363,14 +363,18 @@ fn judge(files: &[String]) {
                 let (m, most) = median(a[i].steps.iter().map(|s| s.ms).collect());
                 let _ = write!(line, ", {bad} of {} steps not right, farthest {off:.3e} mm, a step {m:.3} ms, worst {most:.3}", cases[i].drag.len());
                 let mut last = a[i].first.poses.as_ref();
-                let mut turned = 0.0f64;
+                let (mut turned, mut over) = (0.0f64, [0; 3]);
                 for s in &a[i].steps {
                     if let (Some(p), Some(q)) = (last, &s.poses) {
-                        turned = p.iter().zip(q).map(|(p, q)| turn(p, q)).fold(turned, f64::max);
+                        let most = p.iter().zip(q).map(|(p, q)| turn(p, q)).fold(0.0, f64::max);
+                        turned = turned.max(most);
+                        for (n, limit) in over.iter_mut().zip([10.0, 20.0, 45.0]) {
+                            *n += usize::from(most > limit);
+                        }
                     }
                     last = s.poses.as_ref().or(last);
                 }
-                let _ = write!(line, ", a part turned {turned:.1} deg at most in one");
+                let _ = write!(line, ", a part turned {turned:.1} deg at most in one, over 10, 20, and 45 in {over:?}");
             } else if off.is_finite() {
                 let _ = write!(line, ", off by {off:.3e}");
             }

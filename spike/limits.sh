@@ -62,6 +62,18 @@ rung limits-light 759 383
 rung limits-light-2 759 383
 cmp "$out/limits-light" "$out/limits-light-2" && echo "limits-light: two runs compared"
 
+# Its drags too, one case at a time, to be judged beside the prototype's from this same run.
+drags=$(grep -h -o "^case drag-[^ ]*" "$out/cases.txt" | cut -d' ' -f2)
+rm -f "$out/drags-light" "$out/drags-light.times"
+for c in $drags; do
+    SPIKE_ONLY=$c SPIKE_PATCHES=759 SPIKE_HELP=383 "$work/cases" "$out/cases.txt" "$work/one" 0 1
+    cat "$work/one.0" >>"$out/drags-light"
+    cat "$work/one.times.0" >>"$out/drags-light.times"
+done
+SPIKE_PATCHES=759 SPIKE_HELP=383 "$work/cases" "$out/fresh.txt" "$work/one" 0 1
+mv "$work/one.0" "$out/fresh-light"
+mv "$work/one.times.0" "$out/fresh-light.times"
+
 echo "SIDE BY SIDE, each alone on the machine: ms, the solve and then each step"
 beside() { # the case, the set's file, its variable, rounds
     for round in $(seq 1 "$4"); do
@@ -79,11 +91,11 @@ cut -c1-400 "$out/beside"
 
 echo "JUDGED"
 SPIKE_LIMITS=1 "$own" judge own="$out/limits-origin" as-was="$out/limits-as-was" light="$out/limits-light" as-is="$out/limits-as-is" | tee "$out/limits-judged"
-names=()
+names=(light="$out/drags-light")
 for stay in 1e-3 1e-2 1e-1 1; do names+=("stay-$stay=$out/origin-$stay"); done
 "$own" judge own="$out/origin" "${names[@]}" >"$out/judged"
-names=()
+names=(light="$out/fresh-light")
 for stay in 1e-3 1e-2 1e-1 1; do names+=("stay-$stay=$out/fresh-origin-$stay"); done
 SPIKE_FRESH=1 "$own" judge own="$out/fresh-origin" "${names[@]}" >"$out/fresh-judged"
-grep -h -A5 "^drag-chain\|^fresh-chain\|^fresh-balls" "$out/judged" "$out/fresh-judged"
+grep -h -A6 "^drag-\|^fresh-" "$out/judged" "$out/fresh-judged"
 (cd "$out" && shasum -a 256 ./*)
