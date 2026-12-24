@@ -1,4 +1,4 @@
-# Temporary: docs/study/simulation-solver.md's last look at its scripts. Deleted before its PR is ready.
+# Temporary, third try: docs/study/simulation-solver.md's stresses in full, and a support at an angle. Deleted before its PR is ready.
 name: simulation verify
 on:
   push:
