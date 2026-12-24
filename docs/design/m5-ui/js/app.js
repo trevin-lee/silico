@@ -893,7 +893,7 @@
     const q = (M.q || '').toLowerCase();
     const groups = {};
     for (const [id, c] of Object.entries(CMD)) { if (!c.keys || !c.keys.length) continue; (groups[c.group] = groups[c.group] || []).push(c); }
-    const order = ['File', 'Edit', 'Rebuild', 'View', 'Selection', 'Dialogs', 'Sketch', 'Help'];
+    const order = ['File', 'Edit', 'Rebuild', 'View', 'Selection', 'Dialogs', 'Sketch', 'Simulation', 'Help'];
     const notes = { Sketch: 'while a sketch is open', Selection: 'outside sketches', View: 'Fusion’s mouse' };
     const hl = (t) => q ? esc(t).replace(new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig'), '<mark>$1</mark>') : esc(t);
     const cols = order.map((g) => {

@@ -133,7 +133,7 @@
     const pushes = st.loads.filter((l) => l.kind !== 'gravity' ? l.size !== 0 && l.faces.length : true); const sum = totalLoad(d, st, g);
     if (!pushes.length) add('loads', 'stop', 'Nothing pushes on Body1', 'With no load there is nothing to work out', { label: 'Add a force…', act: 'dlg', v: 'force' });
     else if (st.loads.some((l) => l.kind === 'gravity') && !(m && m.rho > 0)) add('loads', 'stop', 'Gravity needs a density', m ? `${m.name} has none` : 'Body1 has no material', { label: 'Choose…', act: 'dlg', v: 'material' });
-    else if (sum.length() < 1e-6 && !lost.length) add('loads', 'warn', 'The loads cancel out', 'They sum to 0 N, so the fixtures carry nothing', { label: 'Edit…', act: 'edit', v: pushes[0].id });
+    else if (sum.length() < 1e-6 && !lost.length) add('loads', 'warn', 'The loads cancel out', 'They sum to 0 N. The part can still bend between them, and still pull on what holds it', { label: 'Edit…', act: 'edit', v: pushes[0].id });
     else if (!lost.some((l) => l.w !== 'fixture')) add('loads', 'ok', pushes.length === 1 ? pushes[0].name : pushes.length + ' loads', `${N(sum.length())} in all, ${wayOf(sum)}`, null);
     if (!g.hasFillet && geoNow(d)) add('sharp', 'warn', 'The inside corner is sharp', 'The stress there keeps rising as the mesh gets finer, so its number means little', { label: 'Show', act: 'sharp' });
     const have = meshed(d, st), f = failOf(d, st); const n = F.counts(g.volume, sizeOf(st));
@@ -185,7 +185,7 @@
   function openDialog(type, id) {
     const d = doc(); if (!d) return; if (S.dialog) A.cancelDialog();
     const st = active(d); if (type !== 'study' && type !== 'material' && !st) { A.toast('Make a study first.'); return; }
-    const D = { sim: true, type, id: id || null, meshWas: V.mesh, openSnap: A.snap(d), openRev: d.rev, text: {}, bad: {}, isNew: !id };
+    const D = { sim: true, type, id: id || null, meshWas: V.mesh, openSnap: A.snap(d), openRev: d.rev, undos: d.undo.length, text: {}, bad: {}, isNew: !id };
     const picked = S.sel.filter((s) => s.kind === 'face').map((s) => { const f = (body(d) || { faces: [] }).faces.find((x) => x.id === s.id); return f && f.stable; }).filter(Boolean);
     if (type === 'study') { ensure(d); D.name = nextName(studies(d), 'Static'); D.copy = ''; }
     if (type === 'material') { ensure(d); D.mat = d.p.sim.mat ? { ...d.p.sim.mat } : null; }
@@ -214,6 +214,9 @@
     const list = faces.map((s) => faceOf(g, s)).filter(Boolean).map((f) => ({ kind: 'face', id: f.id }));
     if (ours()) S.sel = []; VP.setHighlight({ sel: list, hover: S.hover, maker: null });
   }
+  // The document without its studies: when that's changed, the features rebuild.
+  const part = (s) => { const o = JSON.parse(s); delete o.p.sim; return JSON.stringify(o); };
+  const settle = (d, before) => { if (part(before) !== part(A.snap(d))) A.startRebuild(d); else d.modelRev = d.rev; };
   function okDialog() {
     const D = S.dialog, d = doc(); if (Object.values(D.bad).some(Boolean) || blocked(d, D)) return;
     let label = '';
@@ -222,20 +225,20 @@
       st.id = newId(s, 'st'); st.name = (D.name || '').trim() || nextName(s.studies, 'Static'); st.kind = 'static'; s.studies.push(st); s.active = st.id; label = 'New study ' + st.name; S.expanded['sim-st-' + st.id] = true;
     } else if (D.type === 'material') { d.p.sim.mat = D.mat; label = "Body1's material: " + D.mat.name; } else if (D.type === 'mesh') label = 'Mesh size';
     else { const x = find(d, D.id).x; if (D.name.trim()) x.name = D.name.trim(); label = (D.isNew ? 'Add ' : 'Edit ') + x.name; }
-    S.dialog = null; if (A.snap(d) !== D.openSnap) { d.undo.push({ s: D.openSnap, rev: D.openRev, label, sim: true }); d.redo = []; d.rev++; d.modelRev = d.rev; }
+    S.dialog = null; d.undo.length = Math.min(d.undo.length, D.undos); if (A.snap(d) !== D.openSnap) { d.undo.push({ s: D.openSnap, rev: D.openRev, label, sim: true }); d.redo = []; d.rev++; d.modelRev = d.rev; }
     VP.setHighlight({ sel: [], hover: null }); A.render(); A.toast(`${label}. ${A.KEYNAME.Mod}Z undoes it as one step.`, 'check');
   }
-  function cancelDialog() { const D = S.dialog, d = doc(); S.dialog = null; if (D.type === 'mesh') V.mesh = D.meshWas; if (A.snap(d) !== D.openSnap) { A.restore(d, D.openSnap); d.rev++; d.modelRev = d.rev; } VP.setHighlight({ sel: [], hover: null }); A.render(); }
+  function cancelDialog() { const D = S.dialog, d = doc(); S.dialog = null; if (D.type === 'mesh') V.mesh = D.meshWas; d.undo.length = Math.min(d.undo.length, D.undos); const was = A.snap(d); if (was !== D.openSnap) { A.restore(d, D.openSnap); d.rev++; settle(d, was); } VP.setHighlight({ sel: [], hover: null }); A.render(); }
   // Why OK is off, or null.
   function blocked(d, D) {
     if (D.type === 'material') return D.mat ? null : 'Pick a material.';
-    if (['fixture', 'force', 'pressure'].includes(D.type)) { const x = find(d, D.id); if (!x || !x.x.faces.length) return 'Click a face in the canvas to fill the Faces box.'; if (x.x.faces.some((s) => !faceOf(body(d), s))) return 'Take out the missing face, or bring it back.'; }
+    if (['fixture', 'force', 'pressure'].includes(D.type)) { const x = find(d, D.id); if (!x || !x.x.faces.length) return 'Click a face in the canvas to fill the Faces box.'; if (x.x.faces.some((s) => !faceOf(body(d), s))) return 'Take out the missing face, or bring it back.'; const round = x.x.kind === 'slider' && x.x.faces.map((s) => faceOf(body(d), s)).find((f) => f.kind !== 'plane'); if (round) return `A slider needs a flat face. Take ${round.id} out, or choose Fixed.`; }
     return null;
   }
   const ok0 = A.okDialog, cancel0 = A.cancelDialog; A.okDialog = () => (ours() ? okDialog() : ok0()); A.cancelDialog = () => (ours() ? cancelDialog() : cancel0());
   // Undoing a study's edit rebuilds no feature.
   const undo0 = A.undo, redo0 = A.redo;
-  const step = (from, to, word) => { const d = doc(); const u = d[from].pop(); d[to].push({ s: A.snap(d), rev: d.rev, label: u.label, sim: true }); A.restore(d, u.s); d.rev++; d.modelRev = d.rev; if (S.selRow && S.selRow.startsWith('sim-')) S.selRow = S.selFeature = null; A.render(); A.toast(word + ': ' + u.label); };
+  const step = (from, to, word) => { const d = doc(), was = A.snap(d); const u = d[from].pop(); d[to].push({ s: was, rev: d.rev, label: u.label, sim: true }); A.restore(d, u.s); d.rev++; settle(d, was); if (S.selRow && S.selRow.startsWith('sim-')) S.selRow = S.selFeature = null; A.render(); A.toast(word + ': ' + u.label); };
   A.undo = () => { const d = doc(); const u = d && d.undo[d.undo.length - 1]; if (ours()) cancelDialog(); else if (!S.dialog && u && u.sim) step('undo', 'redo', 'Undid'); else undo0(); };
   A.redo = () => { const d = doc(); const u = d && d.redo[d.redo.length - 1]; if (!S.dialog && u && u.sim) step('redo', 'undo', 'Redid'); else redo0(); };
 
@@ -253,7 +256,7 @@
       D.bad.size = r.err || null; if (!r.err) { if (D.type === 'mesh') { const st = active(d); st.mesh = { auto: false, size: r.v }; } else it.x.size = r.v; }
     } else if (key.startsWith('m-')) {
       const k = key.slice(2); D.text[k] = value; const m = D.mat; const LIM = { E: ['The elastic modulus', 'MPa'], nu: ["Poisson's ratio", ''], rho: ['The density', 'kg/m³'], sy: ['The yield strength', 'MPa'] }[k];
-      if (!value.trim()) { m[k] = null; D.bad[k] = null; } else { const r = num(value, LIM[0], LIM[1], { min: k === 'nu' ? null : 0, like: k === 'nu' ? '0.33' : '275' }); D.bad[k] = r.err || (k === 'nu' && !(r.v >= 0 && r.v < 0.5) ? "Poisson's ratio must be 0 or more, and less than 0.5." : null); if (!r.err) m[k] = r.v; }
+      if (!value.trim()) { m[k] = null; D.bad[k] = null; } else { const r = num(value, LIM[0], LIM[1], { min: k === 'nu' ? null : 0, like: { E: '68900', nu: '0.33', rho: '2700', sy: '275' }[k] }); D.bad[k] = r.err || (k === 'nu' && !(r.v >= 0 && r.v < 0.5) ? "Poisson's ratio must be 0 or more, and less than 0.5." : null); if (!r.err) m[k] = r.v; }
     }
     A.render();
   }
@@ -273,7 +276,8 @@
   function tick() {
     clearTimeout(timer); phaseT0 = performance.now();
     const go = () => {
-      if (!job) return; const [id, , ms] = PH[job.at]; const el = performance.now() - phaseT0; job.t = Math.min(1, el / (ms * job.slow));
+      if (!job) return; if (!S.docs.includes(job.d) || !studies(job.d).some((q) => q.id === job.sid)) { job = null; A.render(); return; } const [id, , ms] = PH[job.at]; // its study is gone, and the run with it
+      const el = performance.now() - phaseT0; job.t = Math.min(1, el / (ms * job.slow));
       if (job.fail === 'mesh' && id === 'mesh' && job.t > 0.65) { failed('mesh'); return; } if (job.fail === 'solver' && id === 'solve' && job.t > 0.3) { failed('solver'); return; }
       if (job.t >= 1) { job.took[id] = el / 1000; if (id === 'mesh') MESHED.add(job.mk); job.at++; job.t = 0; if (job.at >= PH.length) { finish(); return; } phaseT0 = performance.now(); }
       progress(); timer = setTimeout(go, 60);
@@ -283,26 +287,26 @@
   function progress() { if (!job) return; if (doc() === job.d && on() && !S.dialog && !S.sel.length && !S.selRow) A.renderRight(); A.renderStatus(); }
   function begin(d, st) {
     const h = sizeOf(st), g = body(d);
-    return { d, sid: st.id, name: st.name, t: 0, t0: performance.now(), took: {}, h, n: F.counts(g.volume, h), key: runKey(d, st), mk: meshKey(d, st), inputs: { geo: { ...geoNow(d) }, mat: { ...d.p.sim.mat }, st: JSON.parse(JSON.stringify(st)) }, volume: g.volume, sum: totalLoad(d, st, g), parts: st.loads.map((l) => ({ name: l.name, v: loadParts(d, l, g).sum })) };
+    return { d, sid: st.id, name: st.name, t: 0, t0: performance.now(), took: {}, h, n: F.counts(g.volume, h), key: runKey(d, st), mk: meshKey(d, st), inputs: { geo: { ...geoNow(d) }, mat: { ...d.p.sim.mat }, st: JSON.parse(JSON.stringify(st)) }, volume: g.volume, sum: totalLoad(d, st, g), gross: st.loads.reduce((a, l) => { const q = loadParts(d, l, g); return a + (l.kind === 'gravity' ? q.weight : q.parts.reduce((b, x) => b + x.size, 0)); }, 0), parts: st.loads.map((l) => ({ name: l.name, v: loadParts(d, l, g).sum })) };
   }
   // The prototype's states that open on results have them at once.
   function runNow(d) { const j = begin(d, active(d)); j.t0 -= 3150; MESHED.add(j.mk); keep(j); }
   function keep(j) {
-    const s = F.sample(j.inputs.geo, j.inputs.mat.E, j.h); const f = j.sum.length() || 1e-9, Fz = j.sum.z > 1e-6 ? -f : f;
+    const s = F.sample(j.inputs.geo, j.inputs.mat.E, j.h); const asDrawn = drawnCase(j), f = asDrawn && j.sum.length() > 1e-6 ? j.sum.length() : j.gross, Fz = j.sum.z > 1e-6 ? -f : f;
     const run = { key: j.key, inputs: j.inputs, h: j.h, n: j.n, seconds: (performance.now() - j.t0) / 1000, force: Fz, s, max: s.top.s * f, min: s.low.s * f, far: s.far.u * f, sy: j.inputs.mat.sy, parts: j.parts, sum: j.sum, geom: null };
-    run.factor = run.sy ? run.sy / run.max : null; run.where = where(run); run.asDrawn = drawnCase(j);
+    run.factor = run.sy ? run.sy / run.max : null; run.where = where(run); run.asDrawn = asDrawn;
     const k = j.d.uid + '/' + j.sid; const L = (RUNS.get(k) || []).filter((r) => r.key !== run.key); L.push(run); RUNS.set(k, L.slice(-6)); return run;
   }
   function finish() {
     const j = job; job = null; const run = keep(j);
-    const here = doc() === j.d && on(); const free = here && !S.dialog && !S.menu && !S.modal;
+    const here = doc() === j.d && on(); const mine2 = here && (active(j.d) || {}).id === j.sid, free = mine2 && !S.dialog && !S.menu && !S.modal && !S.sel.length && !S.selRow;
     if (free) { V.tab = 'results'; S.sel = []; S.selRow = S.selFeature = null; V.show = V.show || 'stress'; V.probes = []; }
-    A.render(); A.toast(`${j.name} is done in ${fmt(run.seconds, 1)} s.${here ? '' : ' Its results are in the Simulation workspace.'}`, 'check');
+    A.render(); A.toast(`${j.name} is done in ${fmt(run.seconds, 1)} s.${free ? '' : !here ? ' Its results are in the Simulation workspace.' : mine2 ? ' Its results are in the Results tab.' : ' Click its row in the browser to open it.'}`, 'check');
   }
   // Whether the study is the one case the sample numbers were worked for: held by its back, pushed straight up or down on its base.
   function drawnCase(j) { const g = bodyOf(j.inputs.geo), st = j.inputs.st, is = (s, id) => { const f = faceOf(g, s); return !!f && f.id === id; }; return st.fixtures.every((x) => x.kind === 'fixed' && x.faces.every((s) => is(s, 'Face8'))) && st.loads.every((l) => l.kind === 'gravity' || l.faces.every((s) => is(s, 'Face5'))) && Math.hypot(j.sum.x, j.sum.y) < 1e-6 * f1(j.sum); }
   const f1 = (v) => v.length() || 1;
-  function where(run) { const p = run.s.top.p, r = run.inputs.geo.r, geo = run.inputs.geo; if (!(r > 0) && Math.abs(p.x - geo.tu) < 0.6 && Math.abs(p.z - geo.tb) < 0.6) return { words: 'at a sharp corner', doubt: 'corner' }; if (p.x < 0.6) return { words: "at a fixture", doubt: 'fixture' }; return { words: run.s.top.face === 'Face9' ? 'at Inside corner' : 'on ' + run.s.top.face, doubt: null }; }
+  function where(run) { const p = run.s.top.p, r = run.inputs.geo.r, geo = run.inputs.geo; if (!(r > 0) && Math.abs(p.x - geo.tu) < 0.6 && Math.abs(p.z - geo.tb) < 0.6) return { words: 'at a sharp corner', doubt: 'corner' }; const g = bodyOf(geo), held = run.inputs.st.fixtures.some((x) => x.faces.some((s) => { const f = faceOf(g, s); return f && new T.Box3().setFromBufferAttribute(f.geom.attributes.position).distanceToPoint(p) < 0.6; })); if (held) return { words: 'at a fixture', doubt: 'fixture' }; return { words: run.s.top.face === 'Face9' ? 'at Inside corner' : 'on ' + run.s.top.face, doubt: null }; }
   function failed(kind) { const j = job; job = null; const k = j.d.uid + '/' + j.sid; FAILS.set(k, { kind, key: j.key, h: j.h, n: j.n, seconds: (performance.now() - j.t0) / 1000 }); V.tab = 'setup'; A.render(); A.toast(`${j.name} stopped: ${kind === 'mesh' ? "the mesh couldn't be made" : 'the solver ran out of memory'}.`, 'error', 'err'); }
   function cancelQuiet() { clearTimeout(timer); job = null; }
   function cancelRun() { if (!job) return; const n = job.name, [, w] = PH[job.at]; clearTimeout(timer); job = null; A.render(); A.toast(`${n} cancelled during "${w}". Nothing in the document changed.`); }
@@ -311,14 +315,14 @@
   // ───────── Numbers in words ─────────
   const sig = (v) => { const a = Math.abs(v); return a === 0 ? '0' : a >= 1000 ? fmt(v, 0) : a >= 100 ? fmt(v, 0) : a >= 10 ? fmt(v, 1) : a >= 1 ? fmt(v, 2) : fmt(v, 3); };
   const MPa = (v) => sig(v) + ' MPa';
-  const factorWords = (f) => (f == null ? '–' : f >= 10 ? fmt(Math.floor(f), 0) : f >= 2 ? (Math.floor(f * 10 + 1e-9) / 10).toFixed(1) : (Math.floor(f * 100 + 1e-9) / 100).toFixed(2)); // rounded down, so it's never overstated
+  const factorWords = (f) => (f == null ? '–' : f >= 1000 ? 'above 1,000' : f >= 10 ? fmt(Math.floor(f), 0) : f >= 2 ? (Math.floor(f * 10 + 1e-9) / 10).toFixed(1) : (Math.floor(f * 100 + 1e-9) / 100).toFixed(2)); // rounded down, so it's never overstated
   const RES = {
     stress: { name: 'Stress', long: 'von Mises stress', unit: 'MPa', icon: 'simStress', key: (r) => MPa(r.max), end: 'highest' },
     move: { name: 'Displacement', long: 'Displacement', unit: 'mm', icon: 'simMove', key: (r) => sig(r.far) + ' mm', end: 'largest' },
     factor: { name: 'Safety factor', long: 'Safety factor', unit: '', icon: 'simFactor', key: (r) => (r.factor ? factorWords(r.factor) : 'no yield strength'), end: 'smallest' },
   };
   // The browser's rows give a glance, not a reading: whole MPa, hundredths of a millimetre.
-  const glance = (r, k) => (k === 'stress' ? (r.max >= 10 ? fmt(r.max, 0) + ' MPa' : MPa(r.max)) : k === 'move' ? (r.far >= 0.1 ? fmt(r.far, 2) + ' mm' : sig(r.far) + ' mm') : r.factor ? factorWords(r.factor) : 'none');
+  const glance = (r, k) => (k === 'stress' ? (r.max >= 10 ? fmt(r.max, 0) + ' MPa' : MPa(r.max)) : k === 'move' ? (r.far >= 0.005 ? fmt(r.far, 2) + ' mm' : '< 0.01 mm') : r.factor ? factorWords(r.factor) : 'none');
   const TOP = 10; // a factor of 10 and more is one end of its scale
   function shown(d, st) { const r = lastRun(d, st); return r && V.show === 'factor' && !r.factor ? 'stress' : V.show; }
   function span(run, what) {
@@ -328,14 +332,15 @@
   }
   const autoScale = (run) => (0.1 * Math.max(run.inputs.geo.W, run.inputs.geo.H, run.inputs.geo.D)) / (run.far || 1);
   const scaleOf = (run) => (V.scale === 'auto' ? autoScale(run) : V.scale);
-  const scaleWords = (run) => { const s = scaleOf(run); return s === 0 ? 'Shape shown unmoved' : Math.abs(s - 1) < 1e-9 ? 'Movement shown at its true size' : `Movement shown ${s >= 10 ? fmt(s, 0) : fmt(s, 1)} times larger`; };
+  const times = (s) => (s >= 100 ? fmt(Number(s.toPrecision(2)), 0) : s >= 10 ? fmt(s, 0) : fmt(s, 1));
+  const scaleWords = (run) => { const s = scaleOf(run); return s === 0 ? 'Shape shown unmoved' : Math.abs(s - 1) < 1e-9 ? 'Movement shown at its true size' : s < 1 ? `Movement shown at ${fmt(s, 2)} of its true size` : `Movement shown ${times(s)} times larger`; };
 
   // ───────── The canvas: the coloured skin, its edges, the mesh, and what's at fault ─────────
   const G = new T.Group(); VP.addGroup(G); let drawn = { k: null }, mine = false;
   const surfVS = `attribute float aS; varying float vS; varying vec3 vN; varying vec3 vP;
     void main(){ vS = aS; vN = normalize(normalMatrix*normal); vec4 mv = modelViewMatrix*vec4(position,1.0); vP = mv.xyz; gl_Position = projectionMatrix*mv; }`;
   // The value is carried to each pixel and coloured there, so a colour is always one the scale has.
-  // The light is held to a fifth, and its shade never leaves the scale's order.
+  // The light is held to a twelfth: a face turned away reads at most a tenth of the scale low.
   const surfFS = `uniform vec3 uRamp[9]; uniform float uLo, uHi, uBands, uHatch, uOld, uK, uPx; uniform int uMode; varying float vS; varying vec3 vN; varying vec3 vP;
     vec3 ramp(float t){ float x = clamp(t,0.,1.)*8.; vec3 c = uRamp[0]; for(int i=0;i<8;i++){ c = mix(c, uRamp[i+1], clamp(x-float(i),0.,1.)); } return c; }
     void main(){
@@ -346,14 +351,14 @@
       vec3 c = ramp(t);
       vec3 n = normalize(vN); vec3 e = isOrthographic ? vec3(0.,0.,1.) : normalize(-vP); if (dot(n,e) < 0.) n = -n;
       float s = clamp(0.2 + clamp(dot(normalize(vec3(1.,2.,3.)),n),0.,1.) + 0.5*clamp(dot(normalize(vec3(-1.,-3.,-5.)),n),0.,1.), 0., 1.);
-      c *= mix(0.80, 1.0, s);
+      c *= mix(0.92, 1.0, s);
       if (hatch) { float d = mod(gl_FragCoord.x + gl_FragCoord.y, 8.*uPx); if (d < 2.6*uPx) c = vec3(0.05); }
       if (uOld > 0.) { float g = dot(c, vec3(.2126,.7152,.0722)); c = mix(c, vec3(g), 0.62*uOld)*(1.-0.30*uOld); }
       gl_FragColor = vec4(c, 1.);
     }`;
-  const greyFS = `uniform vec3 uColor; uniform float uA; varying float vS; varying vec3 vN; varying vec3 vP;
+  const greyFS = `uniform vec3 uColor; uniform float uA, uH; varying float vS; varying vec3 vN; varying vec3 vP;
     void main(){ vec3 n = normalize(vN); vec3 e = isOrthographic ? vec3(0.,0.,1.) : normalize(-vP); if (dot(n,e) < 0.) n = -n;
-      float s = clamp(0.2 + clamp(dot(normalize(vec3(1.,2.,3.)),n),0.,1.) + 0.5*clamp(dot(normalize(vec3(-1.,-3.,-5.)),n),0.,1.), 0., 1.); gl_FragColor = vec4(uColor*s, uA); }`;
+      float s = clamp(0.2 + clamp(dot(normalize(vec3(1.,2.,3.)),n),0.,1.) + 0.5*clamp(dot(normalize(vec3(-1.,-3.,-5.)),n),0.,1.), 0., 1.); vec3 c = uColor*s; if (uH > 0. && mod(gl_FragCoord.x + gl_FragCoord.y, 8.*uH) < 2.6*uH) c = vec3(0.05); gl_FragColor = vec4(c, uA); }`;
   function drawResults(run) {
     const s = run.s; const g = new T.BufferGeometry(); const P = new Float32Array(s.pos); g.setAttribute('position', new T.BufferAttribute(P, 3)); g.setAttribute('normal', new T.BufferAttribute(s.nor, 3)); g.setAttribute('aS', new T.BufferAttribute(new Float32Array(s.stress.length), 1));
     const m = new T.ShaderMaterial({ vertexShader: surfVS, fragmentShader: surfFS, side: T.DoubleSide, transparent: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, uniforms: { uRamp: { value: F.RAMP.map((c) => new T.Color(c)) }, uLo: { value: 0 }, uHi: { value: 1 }, uBands: { value: 0 }, uHatch: { value: 0 }, uOld: { value: 0 }, uK: { value: 0 }, uMode: { value: 0 }, uPx: { value: Math.min(devicePixelRatio || 1, 2) } } });
@@ -380,11 +385,12 @@
   function drawMesh(geo, h) {
     const sk = F.skin(geo, h); const pos = [], nor = []; for (const f of sk.faces) for (const t of f.tris) { const [a, b, c] = t.map((i) => f.map(...f.pts[i])); const n = b.clone().sub(a).cross(c.clone().sub(a)).normalize(); for (const p of [a, b, c]) { pos.push(p.x, p.y, p.z); nor.push(n.x, n.y, n.z); } }
     const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3)); g.setAttribute('aS', new T.Float32BufferAttribute(new Float32Array(pos.length / 3), 1));
-    G.add(new T.Mesh(g, new T.ShaderMaterial({ vertexShader: surfVS, fragmentShader: greyFS, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, uniforms: { uColor: { value: new T.Color('#b9c0ca') }, uA: { value: 1 } } })), new T.LineSegments(wires(sk.faces), new T.LineBasicMaterial({ color: '#3a4048' })));
+    G.add(new T.Mesh(g, new T.ShaderMaterial({ vertexShader: surfVS, fragmentShader: greyFS, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, uniforms: { uColor: { value: new T.Color('#b9c0ca') }, uA: { value: 1 }, uH: { value: 0 } } })), new T.LineSegments(wires(sk.faces), new T.LineBasicMaterial({ color: '#3a4048' })));
     for (const e of Geo.buildBracket(geo).edges) { const l = VP.lineMesh(e.pts, '#101010', 1.4, 1); l.renderOrder = 2; G.add(l); }
     drawn = { kind: 'mesh' };
   }
-  function tint(faces, colour, a) { for (const f of faces) { const g = f.geom.clone(); g.setAttribute('aS', new T.Float32BufferAttribute(new Float32Array(g.attributes.position.count), 1)); const m = new T.Mesh(g, new T.ShaderMaterial({ vertexShader: surfVS, fragmentShader: greyFS, side: T.DoubleSide, transparent: true, uniforms: { uColor: { value: new T.Color(colour) }, uA: { value: a } }, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -1 })); m.renderOrder = 2; G.add(m); } }
+  const tooTight = (g) => g.faces.filter((x) => x.kind === 'cylinder' && x.radius === F.HOLE);
+  function tint(faces, colour, a) { for (const f of faces) { const g = f.geom.clone(); g.setAttribute('aS', new T.Float32BufferAttribute(new Float32Array(g.attributes.position.count), 1)); const m = new T.Mesh(g, new T.ShaderMaterial({ vertexShader: surfVS, fragmentShader: greyFS, side: T.DoubleSide, transparent: true, uniforms: { uColor: { value: new T.Color(colour) }, uA: { value: a }, uH: { value: Math.min(devicePixelRatio || 1, 2) } }, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -1 })); m.renderOrder = 2; G.add(m); } drawn = { kind: 'fault', faces }; }
   // A free motion, shown moving: the body's outline slides or turns along it and comes back.
   function drawGhost(d, mo) { const g = body(d); const c = centre(g); const w = new T.Group(); w.position.copy(c); for (const e of g.edges) { const l = VP.lineMesh(e.pts.map((p) => p.clone().sub(c)), '#ffffff', 1.5, 0.85); l.renderOrder = 5; l.material.depthTest = false; w.add(l); } G.add(w); drawn = { kind: 'ghost', w, c, mo }; swing(); }
   function swing() { const { w, c, mo } = drawn; const k = still ? 1 : Math.sin((performance.now() - (V.free ? V.free.t0 : 0)) / 520); w.position.copy(c); w.rotation.set(0, 0, 0); if (mo.kind === 't') w.position.setComponent(mo.axis, c.getComponent(mo.axis) + 7 * k); else w.rotation[['x', 'y', 'z'][mo.axis]] = 0.16 * k; }
@@ -400,17 +406,26 @@
     const f = md === 'setup' && st ? failOf(d, st) : null; const free = R && R.free ? R.free : [];
     if (md === 'setup' && f) k += 'fail' + f.kind; else if (md === 'setup' && g && st.fixtures.length && free.length && !ours()) { if (!V.free || !free.some((m) => m.label === V.free.label)) V.free = { ...free[0], t0: performance.now() }; k += 'free' + V.free.label + geoKey(d); } else if (md === 'setup') V.free = null;
     if (drawn.key !== k) {
-      G.clear(); drawn = { kind: null }; if (md === 'results') drawResults(lastRun(d, st)); else if (md === 'mesh') drawMesh(geoNow(d), Math.max(1, sizeOf(st))); else if (f && f.kind === 'mesh') tint(g.faces.filter((x) => x.kind === 'cylinder' && x.radius === F.HOLE), '#ff3865', 1); else if (V.free && k.includes('free')) drawGhost(d, V.free);
+      G.clear(); drawn = { kind: null }; if (md === 'results') drawResults(lastRun(d, st)); else if (md === 'mesh') { MESHED.add(meshKey(d, st)); drawMesh(geoNow(d), Math.max(1, sizeOf(st))); } else if (f && f.kind === 'mesh') tint(tooTight(g), '#ff3865', 1); else if (V.free && k.includes('free')) drawGhost(d, V.free);
       drawn.key = k;
     }
-    if (md === 'results') { pose(); paint(d, st); }
-    const hide = md === 'results' || md === 'mesh'; if (hide !== mine || hide) { VP.setBodyVisible(S.vis.body && !hide); mine = hide; } VP.setAxesUnder(hide); G.visible = S.vis.body; if (d && on()) showFaces(d); VP.request(); loop();
+    if (md === 'results') { pose(); paint(d, st); } const came = md === 'results' && lastMode !== 'results'; lastMode = md;
+    const hide = md === 'results' || md === 'mesh'; if (hide !== mine || hide) { VP.setBodyVisible(S.vis.body && !hide); mine = hide; } VP.setAxesUnder(hide); G.visible = S.vis.body; if (d && on()) showFaces(d); VP.request(); loop(); if (came) clearOfLegend();
   }
   const geoKey = (d) => JSON.stringify(geoNow(d));
-  let looping = false;
+  let looping = false, lastMode = 'off';
   function loop() {
     const run = () => (drawn.kind === 'ghost' && !still) || (V.playing && drawn.kind === 'results'); if (looping || !run()) return; looping = true;
     const go = () => { if (!run()) { looping = false; return; } if (drawn.kind === 'ghost') swing(); else { V.phase = Math.sin((performance.now() - V.playT0) / 620); pose(); } VP.request(); requestAnimationFrame(go); }; requestAnimationFrame(go);
+  }
+  // A fit leaves the legend's side of the canvas free, and opening the results fits again only where the legend would lie on the part.
+  const fit0 = VP.fitBox, turn0 = VP.animateTo; const legendW = () => (on() && doc() && ['results', 'mesh'].includes(mode(doc())) ? (VP.size().w < 700 ? 148 : 212) + 20 : 0);
+  VP.fitBox = (box, view) => {
+    const L = legendW(); if (!L) { fit0(box, view); return; } const size0 = VP.size, S0 = size0(); let to = null; VP.size = () => ({ w: S0.w - L, h: S0.h }); VP.animateTo = (t) => { to = t; }; fit0(box, view); VP.size = size0; VP.animateTo = turn0;
+    const right = V3(Math.cos(to.az), Math.sin(to.az), 0); to.target = to.target.clone().addScaledVector(right, (L / 2) * to.height / S0.h); turn0(to);
+  };
+  function clearOfLegend() {
+    const w = VP.size().w, L = legendW(); if (!L) return; if (VP.debug().anim) { setTimeout(clearOfLegend, 120); return; } const b = VP.modelBox(); let far = 0; for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) far = Math.max(far, VP.project(V3(x, y, z)).x); if (far > w - L + 4) VP.fit();
   }
   const box0 = VP.modelBox; VP.modelBox = () => (mine && doc() && S.vis.body ? new T.Box3(V3(0, 0, 0), V3(...((bodyOf((drawn.run && drawn.run.inputs.geo) || geoNow(doc())) || { bbox: [60, 40, 50] }).bbox))) : box0());
 
@@ -427,10 +442,12 @@
     } else { const nn = f.geom.attributes.normal; for (let i = 0; i < p.count; i += Math.max(1, Math.floor(p.count / 5))) out.push({ p: V3(p.getX(i), p.getY(i), p.getZ(i)), n: V3(nn.getX(i), nn.getY(i), nn.getZ(i)).multiplyScalar(f.radius === F.HOLE ? -1 : 1) }); }
     return out;
   }
-  const seeMemo = new Map();
-  function sees(g, p, n) { const dir = VP.camBasis().dir; if (n.dot(dir) < 0.03) return false; const rc = new T.Raycaster(p.clone().addScaledVector(n, 0.05), dir.clone(), 0.02, 500); if (!g.pickers) g.pickers = g.faces.map((f) => new T.Mesh(f.geom, new T.MeshBasicMaterial({ side: T.DoubleSide }))); return !rc.intersectObjects(g.pickers, false).length; }
+  const clear = (g, from, dir) => { if (!g.pickers) g.pickers = g.faces.map((f) => new T.Mesh(f.geom, new T.MeshBasicMaterial({ side: T.DoubleSide }))); return !new T.Raycaster(from, dir.clone(), 0.02, 500).intersectObjects(g.pickers, false).length; };
+  // Whether a face's symbol at a point is in view: a face seen edge-on is, unless something stands before it.
+  function sees(g, p, n) { const dir = VP.camBasis().dir, k = n.dot(dir); return k > -0.03 && clear(g, p.clone().addScaledVector(n, k < 0.03 ? 0.4 : 0.05), dir); }
+  const behind = (g, p) => { const { dir, up, right } = VP.camBasis(), at = p.clone().addScaledVector(dir, 0.4); return [[up, 0], [up, 0.3], [up, -0.3], [right, 0.3], [right, -0.3]].every(([v, k]) => !clear(g, at.clone().addScaledVector(v, k), dir)); }; // a point on the outline is in view
   function arrow(tip, way, len, o) {
-    const a = VP.project(tip), b = VP.project(tip.clone().addScaledVector(way, -10)); const px = Math.hypot(a.x - b.x, a.y - b.y); const full = 10 * VP.pxPerUnit(), dim = o.back ? 0.3 : 1; if (px < full * 0.12) return `<circle cx="${a.x}" cy="${a.y}" r="4" fill="#fff" stroke="#0d0d0d" stroke-width="1.5" opacity="${dim}"/>`;
+    const a = VP.project(tip), b = VP.project(tip.clone().addScaledVector(way, -10)); const px = Math.hypot(a.x - b.x, a.y - b.y); const full = 10 * VP.pxPerUnit(), dim = o.back ? 0.3 : 1; if (px < full * 0.12) return `<g opacity="${dim}"><circle cx="${a.x}" cy="${a.y}" r="6" fill="#0d0d0d" stroke="#fff" stroke-width="1.6"/>${way.dot(VP.camBasis().dir) > 0 ? `<circle cx="${a.x}" cy="${a.y}" r="2.2" fill="#fff"/>` : `<path d="M${a.x - 3} ${a.y - 3}l6 6m0-6l-6 6" stroke="#fff" stroke-width="1.6"/>`}</g>`; // end-on: a dot comes toward you, a cross goes away
     const L = len * Math.max(0.35, px / full), ux = (a.x - b.x) / px, uy = (a.y - b.y) / px; const x1 = a.x - ux * L, y1 = a.y - uy * L, hx = a.x - ux * 9, hy = a.y - uy * 9; const head = `M${a.x} ${a.y}L${hx - uy * 4.6} ${hy + ux * 4.6}L${hx + uy * 4.6} ${hy - ux * 4.6}Z`;
     return `<g opacity="${dim}"><path d="M${x1} ${y1}L${hx} ${hy}${head}" ${HALO}/><path d="M${x1} ${y1}L${hx} ${hy}" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><path d="${head}" fill="#fff"/></g>`;
   }
@@ -451,9 +468,12 @@
   // A label with, given the point it's about, a line to it.
   function tag(x, y, text, o = {}) {
     const lines = [].concat(text), { w, h } = boxOf(lines), { X, Y } = o.free ? { X: Math.max(6, Math.min(VP.size().w - w - 6, x)), Y: y } : place(x, y, w, h); if (o.id) tags.push({ id: o.id, x: X, y: Y, w, h });
-    return (o.at ? leader(o.at, X, Y, w, h) : '') + `<rect x="${X}" y="${Y}" width="${w}" height="${h}" rx="4" fill="#212121" stroke="${o.stroke || '#525151'}"/>` + lines.map((t, i) => `<text x="${X + 7}" y="${Y + 14.5 + i * 15}" fill="${i ? o.sub || '#bfbfbf' : '#fff'}" font-size="${i ? 10.5 : 11.5}" font-family="Inter Silico, Inter">${esc(t)}</text>`).join('');
+    return (o.at ? leader(o.at, X, Y, w, h, o.back) : '') + `<rect x="${X}" y="${Y}" width="${w}" height="${h}" rx="4" fill="#212121" stroke="${o.stroke || '#525151'}"/>` + lines.map((t, i) => `<text x="${X + 7}" y="${Y + 14.5 + i * 15}" fill="${i ? (t === BEHIND ? '#bfbfbf' : o.sub || '#bfbfbf') : '#fff'}" font-size="${i ? 10.5 : 11.5}" font-family="Inter Silico, Inter">${esc(t)}</text>`).join('');
   }
-  function leader(p, tx, ty, w, h) { const x = Math.max(tx, Math.min(tx + w, p.x)), y = p.y < ty ? ty : p.y > ty + h ? ty + h : ty + h / 2; return `<path d="M${p.x} ${p.y}L${x} ${y}" stroke="#0d0d0d" stroke-width="3.5"/><path d="M${p.x} ${p.y}L${x} ${y}" stroke="#fff" stroke-width="1.2"/>`; }
+  const BEHIND = 'Behind the part';
+  // The spot a label is about: hollow, on a dashed line, when the part stands before it.
+  const spot = (q, r, back) => (back ? `<circle cx="${q.x}" cy="${q.y}" r="${r}" fill="none" stroke="#0d0d0d" stroke-width="4"/><circle cx="${q.x}" cy="${q.y}" r="${r}" fill="none" stroke="#fff" stroke-width="1.5"/>` : `<circle cx="${q.x}" cy="${q.y}" r="${r}" fill="#fff" stroke="#0d0d0d" stroke-width="1.5"/>`);
+  function leader(p, tx, ty, w, h, back) { const x = Math.max(tx, Math.min(tx + w, p.x)), y = p.y < ty ? ty : p.y > ty + h ? ty + h : ty + h / 2; return `<path d="M${p.x} ${p.y}L${x} ${y}" stroke="#0d0d0d" stroke-width="3.5"/><path d="M${p.x} ${p.y}L${x} ${y}" stroke="#fff" stroke-width="1.2" ${back ? 'stroke-dasharray="3 3"' : ''}/>`; }
   function overlay() {
     const d = doc(); tags = []; placed = []; if (!d || !on() || !S.vis.body) return ''; const st = active(d); if (!st) return ''; const md = mode(d); if (md === 'off') return ''; const run = md === 'results' ? lastRun(d, st) : null; const src = run ? run.inputs.st : st; const g = run ? bodyOf(run.inputs.geo) : body(d); if (!g) return ''; let s = '';
     const k = run ? drawn.k || 0 : 0; const at = (p) => (run ? p.clone().addScaledVector(run.s.field.move(p), k) : p); const hot = ours() ? S.dialog.id : S.selRow && S.selRow.startsWith('sim-it-') ? S.selRow.slice(7) : null;
@@ -472,12 +492,13 @@
       }
       s += names.map((f) => f()).join('');
     }
+    if (drawn.kind === 'fault') drawn.faces.forEach((f, i) => { const b = new T.Box3().setFromBufferAttribute(f.geom.attributes.position), m = b.getCenter(V3(0, 0, 0)); m.addScaledVector(V3(...f.axis), (f.axis[2] ? b.max.z - b.min.z : b.max.x - b.min.x) / 2); const q = VP.project(m), up = f.axis[2]; s += tag(i % 2 ? q.x + 22 : q.x - 22 - boxOf(f.id).w, q.y + (up ? 14 : -40), f.id, { stroke: '#ff3865', at: q }) + spot(q, 3, behind(g, m)); });
     if (V.free && drawn.kind === 'ghost') { let tip; const c = centre(g), ax = V3(...Object.values(AXES)[V.free.axis]); if (V.free.kind === 't') { const half = g.bbox[V.free.axis] / 2 + 14; const e = [c.clone().addScaledVector(ax, half), c.clone().addScaledVector(ax, -half)], q = e.map((p) => VP.project(p)); tip = q[0]; const l = `M${q[0].x} ${q[0].y}L${q[1].x} ${q[1].y}`; s += `<path d="${l}" ${HALO}/><path d="${l}" stroke="#fff" stroke-width="2" stroke-dasharray="1 5" stroke-linecap="round"/>` + arrow(e[0], ax, 16, {}) + arrow(e[1], ax.clone().negate(), 16, {}); } else { const [u, v] = V.free.axis === 0 ? [V3(0, 1, 0), V3(0, 0, 1)] : V.free.axis === 1 ? [V3(0, 0, 1), V3(1, 0, 0)] : [V3(1, 0, 0), V3(0, 1, 0)]; const pt = (t) => VP.project(c.clone().addScaledVector(u, 22 * Math.cos(t)).addScaledVector(v, 22 * Math.sin(t))); let path = ''; for (let i = 0; i <= 24; i++) { const q = pt(-0.7 + i * 0.09); path += (i ? 'L' : 'M') + q.x.toFixed(1) + ' ' + q.y.toFixed(1); } const e = -0.7 + 24 * 0.09; const tipP = c.clone().addScaledVector(u, 22 * Math.cos(e + 0.12)).addScaledVector(v, 22 * Math.sin(e + 0.12)); const w = u.clone().multiplyScalar(-Math.sin(e)).addScaledVector(v, Math.cos(e)); s += `<path d="${path}" ${HALO}/><path d="${path}" stroke="#fff" stroke-width="2" fill="none"/>` + arrow(tipP, w, 12, {}); tip = VP.project(tipP); } s += tag(tip.x + 14, tip.y - 46, [V.free.label, 'Nothing stops this motion'], { stroke: '#ff3865', at: tip }); }
     if (run) {
-      const what = shown(d, st); const f = Math.abs(run.force); const label = (p, text, dx, dy, o) => { const q = VP.project(at(p)), { w } = boxOf(text); return tag(q.x + dx - (dx < 0 ? w : 0), q.y + dy, text, { ...o, at: q }) + `<circle cx="${q.x}" cy="${q.y}" r="4" fill="#fff" stroke="#0d0d0d" stroke-width="1.5"/>`; };
+      const what = shown(d, st); const f = Math.abs(run.force); const label = (p, text, dx, dy, o) => { const q = VP.project(at(p)), back = behind(g, p), words = back ? [].concat(text, BEHIND) : text, { w } = boxOf(words); return tag(q.x + dx - (dx < 0 ? w : 0), q.y + dy, words, { ...o, at: q, back }) + spot(q, 4, back); };
       if (V.high) { const [p, text] = what === 'move' ? [run.s.far.p, `Largest ${RES.move.key(run)}`] : what === 'factor' ? [run.s.top.p, `Smallest factor ${factorWords(run.factor)}`] : [run.s.top.p, `Highest ${MPa(run.max)}`]; const doubt = what !== 'move' && run.where.doubt; s += label(p, doubt ? [text, doubt === 'corner' ? 'On a sharp inner corner: may keep' : "At the fixture's edge: may keep", 'rising with a finer mesh'] : text, -44, -96, { stroke: doubt ? '#ff7a0c' : '#827f7f', sub: '#ffd28a' }); }
       if (V.low && what !== 'move') s += label(run.s.low.p, what === 'factor' ? 'Factor above 10' : `Lowest ${MPa(run.min)}`, -40, -30, {});
-      V.probes.forEach((p, i) => { const v = valueAt(run, what, p.p); const q = VP.project(at(p.p)); s += tag(q.x + 14, q.y - 34, `${i + 1} · ${v}`, { at: q }) + `<circle cx="${q.x}" cy="${q.y}" r="3.5" fill="#fff" stroke="#0d0d0d" stroke-width="1.5"/>`; });
+      V.probes.forEach((p, i) => { const v = valueAt(run, what, p.p); const q = VP.project(at(p.p)), back = behind(g, p.p), word = `${i + 1} · ${v}`; s += tag(q.x + 14, q.y - 34, back ? [word, BEHIND] : word, { at: q, back }) + spot(q, 3.5, back); });
       if (V.hover) s += tag(V.hover.x + 14, V.hover.y + 12, valueAt(run, what, V.hover.p), { stroke: '#4676ff', free: true });
     }
     return s;
@@ -488,5 +509,5 @@
     if (drawn.kind !== 'results') return null; const hit = VP.ray(e.clientX, e.clientY).intersectObject(drawn.skin, false)[0]; if (!hit) return null; const { a, b, c } = hit.face; const s = drawn.run.s.pos; const P = (i, o) => V3(o[3 * i], o[3 * i + 1], o[3 * i + 2]); const w = T.Triangle.getBarycoord(hit.point, P(a, drawn.P), P(b, drawn.P), P(c, drawn.P), V3(0, 0, 0)); return V3(0, 0, 0).addScaledVector(P(a, s), w.x).addScaledVector(P(b, s), w.y).addScaledVector(P(c, s), w.z);
   }
 
-  window.SIMX = { massCentre, A, S, F, V, RES, TITLES, DICON, MATERIALS, matById, AUTO, TOP, PH, RUNS, FAILS, MESHED, TOO_BIG, meshed, on, ours, active, studies, sim, body, faceOf, lostWhy, loadParts, loadWords, wayOf, totalLoad, N, check, stops, warns, sizeOf, meshKey, runKey, lastRun, isStale, changes, change, ensure, newId, nextName, find, openDialog, okDialog, cancelDialog, blocked, input, run, runNow, cancelRun, cancelQuiet, failOf, sig, MPa, factorWords, glance, shown, span, autoScale, scaleOf, scaleWords, sync, overlay, probeAt, valueAt, mode, geoNow, job: () => job, tags: () => tags, checked: () => { const d = doc(), st = active(d); return st ? check(d, st) : null; }, centre, esc, fmt, $, doc };
+  window.SIMX = { massCentre, A, S, F, V, RES, TITLES, DICON, MATERIALS, matById, AUTO, TOP, PH, RUNS, FAILS, MESHED, TOO_BIG, meshed, on, ours, active, studies, sim, body, faceOf, lostWhy, loadParts, loadWords, wayOf, totalLoad, N, check, stops, warns, sizeOf, meshKey, runKey, lastRun, isStale, changes, change, ensure, newId, nextName, find, openDialog, okDialog, cancelDialog, blocked, input, run, runNow, cancelRun, cancelQuiet, failOf, sig, MPa, factorWords, glance, shown, span, times, tooTight, autoScale, scaleOf, scaleWords, sync, overlay, probeAt, valueAt, mode, geoNow, job: () => job, tags: () => tags, checked: () => { const d = doc(), st = active(d); return st ? check(d, st) : null; }, centre, esc, fmt, $, doc };
 })();
