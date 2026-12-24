@@ -34,7 +34,8 @@ def features(off, W, D, T):
     k = r.Shape.copy(); b = Part.Face(Part.makePolygon([p - V(0, 0, T / 2) for p in q + q[:1]])).extrude(V(0, 0, T))
     for name, f in (('auto', -1.0), ('none', 0.0)):
         g = k.fuse([b], f)
-        out += (name, g.Volume, len(g.Solids), g.isValid())
+        c, x = k.common([b], f), k.cut([b], f)
+        out += (name, g.Volume, len(g.Solids), g.isValid(), 'common', c.Volume, 'cut', x.Volume)
     FreeCAD.closeDocument('k')
     return out
 for W, D, T in ((12, 12, 20), (30, 30, 60), (12, 4, 16)):

@@ -1,3 +1,7 @@
+#include <BOPAlgo_PaveFiller.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepBndLib.hxx>
+#include <Bnd_Box.hxx>
 #include <GeomAPI_ProjectPointOnCurve.hxx>
 #include <Geom_Curve.hxx>
 #include <TopTools_ShapeMapHasher.hxx>
@@ -2086,6 +2090,141 @@ void probe_check(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<Top
        << " look_us " << looked << " seams " << seams.size() << " pairs " << pairs << " nearest "
        << nearest << " v " << v1 << " v0 " << v2 << " area " << area << " solids " << solids
        << " solids0 " << solids2 << ' ' << valid << ' ' << said << "\n";
+  // The result against its operands: the companion boolean (its own intersection, then the
+  // first's shared), each operand's volume, the tight boxes, and how near a plane of one side
+  // comes to a plane or a seam of the other without being on it.
+  auto companion = [&](bool shared, double &took, double &gave, std::string &how) {
+    std::unique_ptr<BRepAlgoAPI_BooleanOperation> other;
+    const bool cut = maker.Operation() == BOPAlgo_COMMON;
+    if (shared) {
+      if (cut) {
+        other = std::make_unique<BRepAlgoAPI_Cut>(*maker.DSFiller());
+      } else {
+        other = std::make_unique<BRepAlgoAPI_Common>(*maker.DSFiller());
+      }
+    } else if (cut) {
+      other = std::make_unique<BRepAlgoAPI_Cut>();
+    } else {
+      other = std::make_unique<BRepAlgoAPI_Common>();
+    }
+    const double from = probe_now();
+    other->SetArguments(arguments);
+    other->SetTools(tools);
+    other->SetFuzzyValue(fuzzy);
+    other->SetNonDestructive(true);
+    other->SetRunParallel(false);
+    other->Build();
+    took = probe_now() - from;
+    if (other->HasErrors() || !other->IsDone()) {
+      how = "failed";
+      return;
+    }
+    const double then = probe_now();
+    gave = probe_volume(other->Shape());
+    took += probe_now() - then;
+    how = "ok";
+  };
+  double fresh_us = 0, fresh_v = 0, shared_us = 0, shared_v = 0;
+  std::string fresh_how, shared_how;
+  companion(false, fresh_us, fresh_v, fresh_how);
+  try {
+    companion(true, shared_us, shared_v, shared_how);
+  } catch (const Standard_Failure &) {
+    shared_how = "threw";
+  }
+  t = probe_now();
+  double of_arguments = 0, of_tools = 0;
+  for (const TopoDS_Shape &shape : arguments) {
+    of_arguments += probe_volume(shape);
+  }
+  for (const TopoDS_Shape &shape : tools) {
+    of_tools += probe_volume(shape);
+  }
+  const double operands_us = probe_now() - t;
+  t = probe_now();
+  auto box_of = [](const TopoDS_Shape &shape) {
+    Bnd_Box box;
+    BRepBndLib::AddOptimal(shape, box, false, false);
+    return box;
+  };
+  // How far a box sticks out of another, on the worst side.
+  auto out_by = [](const Bnd_Box &inner, const Bnd_Box &outer) {
+    if (inner.IsVoid()) {
+      return 0.0;
+    }
+    if (outer.IsVoid()) {
+      return 1e100;
+    }
+    const gp_Pnt a = inner.CornerMin(), b = inner.CornerMax(), c = outer.CornerMin(),
+                 d = outer.CornerMax();
+    double most = -1e100;
+    for (int k = 1; k <= 3; ++k) {
+      most = std::max({most, c.Coord(k) - a.Coord(k), b.Coord(k) - d.Coord(k)});
+    }
+    return most;
+  };
+  const Bnd_Box result_box = box_of(maker.Shape());
+  Bnd_Box arguments_box, tools_box;
+  for (const TopoDS_Shape &shape : arguments) {
+    arguments_box.Add(box_of(shape));
+  }
+  for (const TopoDS_Shape &shape : tools) {
+    tools_box.Add(box_of(shape));
+  }
+  const double boxes_us = probe_now() - t;
+  const double arguments_out = out_by(arguments_box, result_box);
+  const double tools_out = out_by(tools_box, result_box);
+  auto planes_of = [](const NCollection_List<TopoDS_Shape> &list) {
+    std::vector<gp_Pln> planes;
+    for (const TopoDS_Shape &shape : list) {
+      for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) {
+        BRepAdaptor_Surface surface(TopoDS::Face(f.Current()));
+        if (surface.GetType() == GeomAbs_Plane) {
+          planes.push_back(surface.Plane());
+        }
+      }
+    }
+    return planes;
+  };
+  const std::vector<gp_Pln> mine = planes_of(arguments), theirs = planes_of(tools);
+  double near_plane = 1e100, near_seam = 1e100;
+  for (const gp_Pln &one : mine) {
+    for (const gp_Pln &two : theirs) {
+      if (one.Axis().Direction().IsParallel(two.Axis().Direction(), 1e-5)) {
+        const double d = two.Distance(one.Location());
+        if (d > 1e-9) {
+          near_plane = std::min(near_plane, d);
+        }
+      }
+    }
+  }
+  for (const std::vector<gp_Pln> *planes : {&mine, &theirs}) {
+    for (const gp_Pln &plane : *planes) {
+      for (const TopoDS_Edge &seam : seams) {
+        double a = 0, b = 0;
+        Handle(Geom_Curve) curve = BRep_Tool::Curve(seam, a, b);
+        if (curve.IsNull()) {
+          continue;
+        }
+        const double d = std::max({plane.Distance(curve->Value(a)), plane.Distance(curve->Value(b)),
+                                   plane.Distance(curve->Value((a + b) / 2))});
+        if (d > 1e-9) {
+          near_seam = std::min(near_seam, d);
+        }
+      }
+    }
+  }
+  std::string text = line.str();
+  text.pop_back();
+  std::ostringstream more;
+  more.precision(17);
+  more << " | nargs " << arguments.Extent() << " ntools " << tools.Extent() << " va " << of_arguments
+       << " vt " << of_tools << " operands_us " << operands_us << " fresh_v " << fresh_v
+       << " fresh_us " << fresh_us << " shared_v " << shared_v << " shared_us " << shared_us
+       << " args_out " << arguments_out << " tools_out " << tools_out << " boxes_us " << boxes_us
+       << " near_plane " << near_plane << " near_seam " << near_seam << ' ' << fresh_how << ' '
+       << shared_how << "\n";
+  line.str(text + more.str());
   const char *probe = std::getenv("SILICO_PROBE");
   const char *to = std::strstr(probe, "check=");
   std::ofstream(to != nullptr ? to + 6 : "/dev/shm/silico-probe.log", std::ios::app) << line.str();
