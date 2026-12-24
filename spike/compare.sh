@@ -43,6 +43,8 @@ if [[ $what != own ]]; then
     solver 4be80ee ladder-latest.patch "$work/cases-latest"
     judged=()
     rung() { # name, the solver's patches (Ladder.h), the caller's help (cases.cpp), the binary
+        # SPIKE_RUNGS, if it's set, names the rungs to run.
+        [[ -z ${SPIKE_RUNGS:-} || " $SPIKE_RUNGS " == *" $1 "* ]] || return 0
         local start=$SECONDS
         rm -f "$out/$1".*
         seq 0 $((jobs - 1)) | SPIKE_PATCHES=$2 SPIKE_HELP=$3 xargs -P "$jobs" -I{} "${4:-$work/cases}" "$out/cases.txt" "$out/$1" {} "$jobs"
@@ -61,7 +63,7 @@ if [[ $what != own ]]; then
     rung answered 119 31
     rung nudged 119 63
     rung flat 247 63
-    cmp "$out/nudged" "$out/flat" && echo "the flat rows give the maps' bytes"
+    if [[ -e $out/nudged ]] && cmp "$out/nudged" "$out/flat"; then echo "the flat rows give the maps' bytes"; fi
     rung faced 247 127
     rung again 247 255
     # What the review asked for: starts given up once they stall, and a drag weighed further
@@ -73,7 +75,7 @@ if [[ $what != own ]]; then
     # process's start.
     rung groundonly 7 1
     rung warm 759 895
-    cmp "$out/light" "$out/warm" && echo "a warm start changes no byte"
+    if [[ -e $out/warm ]] && cmp "$out/light" "$out/warm"; then echo "a warm start changes no byte"; fi
     rung new-as-is 0 0 "$work/cases-latest"
     rung new-again 503 255 "$work/cases-latest"
     rung new-light 1015 383 "$work/cases-latest"

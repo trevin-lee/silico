@@ -44,10 +44,14 @@ jobs:
           key: ${{ steps.occt.outputs.key }}
       - name: The recipe
         run: pixi run occt
-      - name: The core's solver
-        run: pixi run -- bash spike/compare.sh own "$PWD/results"
-      - name: OndselSolver
-        run: pixi run -- bash spike/compare.sh ondsel "$PWD/results"
+      - name: OndselSolver's own tests, with and without the patches
+        if: runner.os == 'Linux'
+        run: pixi run -- bash spike/ondsel/own-tests.sh "$PWD/own-tests"
+      # Every platform's bytes for the helps the last run hadn't: the flat rows, the last rung,
+      # and the latest version's.
+      - name: Both solvers, the later helps
+        if: ${{ !cancelled() }}
+        run: SPIKE_RUNGS="nudged flat light new-light" pixi run -- bash spike/compare.sh all "$PWD/results"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -65,7 +69,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
       - name: Byte for byte across platforms
         run: |
-          for f in cases.txt own as-is patched redo ground unit check placed; do
+          for f in cases.txt fresh.txt own fresh-own nudged flat light new-light fresh-as-is fresh-again fresh-light; do
             a=linux-x86_64/$f b=macos-arm64/$f
             if cmp "$a" "$b"; then echo "SAME $f $(sha256sum <"$a")"; else echo "DIFFERENT $f: $(diff "$a" "$b" | grep -c '^<') lines"; fi
           done
