@@ -65,7 +65,7 @@ Through two plates, the end is a nut instead:
 - **"A document holds `features` or `instances`, never both; `joints` may stand beside either."** docs/roadmap/m8-assembly.md (#787) has `joints` in an assembly; a joint is the same object in both. A part takes only `bolted` there, since a part's bodies don't move.
 - `id` is 8 characters, unlike any feature's, material's, or other joint's. `v` is the type's own. `suppressed` and `note` are as a feature's.
 - **Two of ARCHITECTURE.md's invariants change, and need Trevin's agreement before anything is built on them.** One wording serves this design, the assembly plan, and the simulation design:
-  - 6: "The file stores the feature timeline (in an assembly, its instances instead), its parameters and materials, and what stands beside the timeline: joints and studies. It never stores B-rep, a mesh, or a study's results: those are rebuildable caches and are never committed. No LFS."
+  - 6: "The file stores the feature timeline (in an assembly, its instances instead), any parameters and materials, and what stands beside the timeline: joints and studies. It never stores B-rep, a mesh, or a study's results: those are rebuildable caches and are never committed. No LFS."
   - 7, at its end: "An instance, a joint, or a study isn't a feature: it reads finished bodies, makes and changes none, and no feature reads it."
 
   Both hold here. Drilling and joining in one command (section 6.3) writes ordinary holes and then a joint that names them: the joint reads the holes, and no hole reads the joint.
