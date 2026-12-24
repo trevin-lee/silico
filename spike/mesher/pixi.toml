@@ -1,0 +1,23 @@
+# Temporary (docs/study/simulation-mesher.md's spike): the meshers as conda-forge builds them,
+# on the OCCT release Silico pins, and the Python that drives both builds.
+[workspace]
+name = "silico-mesher-spike"
+channels = ["conda-forge"]
+platforms = ["osx-arm64", "linux-64"]
+
+[dependencies]
+python = "3.12.*"
+numpy = ">=2,<3"
+gmsh = "==4.15.2"
+python-gmsh = "==4.15.2"
+netgen = "==6.2.2602"
+occt = "==7.9.3"
+pybind11 = "==3.0.1"
+zlib = "*"
+
+[system-requirements]
+macos = "15.0"
+
+# The recipe's C++ library, so a process loads one.
+[target.osx-arm64.dependencies]
+libcxx = "21.1.8.*"

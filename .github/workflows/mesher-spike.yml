@@ -1,0 +1,125 @@
+# Temporary (docs/study/simulation-mesher.md's spike), deleted before its pull request is
+# ready: Gmsh and Netgen measured on GitHub's hosted runners, on Silico's own shapes.
+name: mesher spike
+
+on:
+  push:
+    branches: [docs/simulation-mesher]
+    paths:
+      - spike/**
+      - .github/workflows/mesher-spike.yml
+
+concurrency:
+  group: mesher-spike
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  shapes:
+    name: Silico's shapes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Shapes already made
+        id: made
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/spike-shapes
+          key: spike-shapes-${{ hashFiles('crates/silico-kernel/tests/spike_dump.rs', 'spike/mesher/shapes.sh') }}
+      - if: ${{ steps.made.outputs.cache-hit != 'true' }}
+        uses: ./.github/actions/prepare
+        with:
+          environments: default
+          rust-key: gate
+      - if: ${{ steps.made.outputs.cache-hit != 'true' }}
+        name: The documents rebuilt, and NIST's parts read
+        run: |
+          set -euo pipefail
+          cd "$SILICO_GATE_TREE"
+          bash spike/mesher/shapes.sh ~/spike-shapes
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: shapes
+          path: ~/spike-shapes
+          retention-days: 14
+
+  bench:
+    name: ${{ matrix.name }} (${{ matrix.os }})
+    needs: shapes
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, name: smoke, run: smoke }
+          - { os: macos-15, name: smoke, run: smoke }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - if: ${{ runner.os == 'Linux' }}
+        run: bash .github/free-disk.sh
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.81.0
+          environments: default
+          locked: true
+          cache: ${{ runner.os == 'macOS' }}
+          cache-key: pixi-macos-
+          cache-write: false
+          post-cleanup: false
+      - name: The toolchain, and OCCT's cache key
+        id: occt
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          sha() { sha256sum 2>/dev/null || shasum -a 256; }
+          recipe=$(git rev-parse HEAD:third_party/occt HEAD:pixi.toml HEAD:pixi.lock HEAD:rust-toolchain.toml | sha | cut -c1-16)
+          [ "$RUNNER_OS" = macOS ] && image="$ImageOS-$(uname -m)" || image=$ImageOS
+          echo "key=occt-v1-$image-$recipe" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/silico/occt
+          key: ${{ steps.occt.outputs.key }}
+      - run: pixi run occt
+      - name: The meshers as conda-forge builds them
+        run: |
+          set -euo pipefail
+          pixi install --manifest-path spike/mesher/pixi.toml
+          pixi list --manifest-path spike/mesher/pixi.toml | tee "$RUNNER_TEMP/stock.txt"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tools
+        with:
+          path: ~/spike-tools
+          key: spike-tools-${{ matrix.os }}-${{ steps.occt.outputs.key }}-${{ hashFiles('spike/mesher/build.sh', 'spike/mesher/*.patch', 'spike/mesher/silico_rand.c', 'spike/mesher/pixi.toml') }}
+      - name: The meshers by Silico's recipe
+        run: |
+          set -euo pipefail
+          pixi run bash spike/mesher/build.sh "$HOME/spike-tools" "$PWD/spike/mesher/.pixi/envs/default"
+      - if: ${{ steps.tools.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/spike-tools
+          key: spike-tools-${{ matrix.os }}-${{ steps.occt.outputs.key }}-${{ hashFiles('spike/mesher/build.sh', 'spike/mesher/*.patch', 'spike/mesher/silico_rand.c', 'spike/mesher/pixi.toml') }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: shapes
+          path: shapes
+      - name: ${{ matrix.run }}
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          cp "$RUNNER_TEMP/stock.txt" results/
+          spike/mesher/.pixi/envs/default/bin/python spike/mesher/run.py shapes "$HOME/spike-tools" results ${{ matrix.run }} 2>&1 | tee results/summary.md
+      - if: always()
+        run: rm -rf results/forms results/scratch
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.name }}-${{ matrix.os }}
+          path: |
+            results
+            ~/spike-tools/*.log
+          retention-days: 14

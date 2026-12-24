@@ -122,3 +122,7 @@ path = "tests/cxx_env.rs"
 [[test]]
 name = "pool_slot_spawn_fails"
 path = "tests/pool_slot_spawn_fails.rs"
+
+[[test]]
+name = "spike_dump"
+path = "tests/spike_dump.rs"

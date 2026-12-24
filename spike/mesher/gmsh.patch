@@ -1,0 +1,82 @@
+diff -ru a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt	2026-12-24 10:28:33
++++ b/CMakeLists.txt	2026-12-24 10:28:38
+@@ -1326,7 +1326,7 @@
+     if(OCC_VERSION AND OCC_VERSION VERSION_GREATER_EQUAL "7.8.0")
+       set(OCC_LIBS_REQUIRED
+           # subset of DataExchange
+-          TKDESTEP TKDEIGES TKXSBase
++          TKDESTEP TKXSBase
+           # ModelingAlgorithms
+           TKOffset TKFeat TKFillet TKBool TKMesh TKHLR TKBO TKPrim TKShHealing
+           TKTopAlgo TKGeomAlgo
+diff -ru a/src/geo/GModelIO_OCC.cpp b/src/geo/GModelIO_OCC.cpp
+--- a/src/geo/GModelIO_OCC.cpp	2026-12-24 10:28:35
++++ b/src/geo/GModelIO_OCC.cpp	2026-12-24 10:28:38
+@@ -80,8 +80,6 @@
+ #include <Geom_Plane.hxx>
+ #include <Geom_Surface.hxx>
+ #include <Geom_TrimmedCurve.hxx>
+-#include <IGESControl_Reader.hxx>
+-#include <IGESControl_Writer.hxx>
+ #include <Interface_Static.hxx>
+ #include <Poly_PolygonOnTriangulation.hxx>
+ #include <Poly_Triangle.hxx>
+@@ -147,7 +145,6 @@
+ #endif
+ 
+ #if defined(HAVE_OCC_CAF)
+-#include <IGESCAFControl_Reader.hxx>
+ #include <Quantity_Color.hxx>
+ #include <STEPCAFControl_Reader.hxx>
+ #include <TDF_ChildIterator.hxx>
+@@ -4850,28 +4847,6 @@
+       reader.TransferRoots();
+       result = reader.OneShape();
+     }
+-    else if(format == "iges" || split[2] == ".iges" || split[2] == ".igs" ||
+-            split[2] == ".IGES" || split[2] == ".IGS") {
+-      setTargetUnit(CTX::instance()->geom.occTargetUnit);
+-#if defined(HAVE_OCC_CAF)
+-      IGESCAFControl_Reader reader;
+-      if(reader.ReadFile(fileName.c_str()) != IFSelect_RetDone) {
+-        Msg::Error("Could not read file '%s'", fileName.c_str());
+-        return false;
+-      }
+-      if(CTX::instance()->geom.occImportLabels)
+-        readAttributes(_attributes, reader, "IGES-XCAF");
+-#else
+-      IGESControl_Reader reader;
+-      if(reader.ReadFile(fileName.c_str()) != IFSelect_RetDone) {
+-        Msg::Error("Could not read file '%s'", fileName.c_str());
+-        return false;
+-      }
+-#endif
+-      reader.NbRootsForTransfer();
+-      reader.TransferRoots();
+-      result = reader.OneShape();
+-    }
+     else {
+       Msg::Error("Unknown file type '%s'", fileName.c_str());
+       return false;
+@@ -5162,20 +5137,6 @@
+       }
+       else {
+         Msg::Error("Could not create STEP data");
+-        return false;
+-      }
+-    }
+-    else if(format == "iges" || split[2] == ".iges" || split[2] == ".igs" ||
+-            split[2] == ".IGES" || split[2] == ".IGS") {
+-      IGESControl_Writer writer;
+-      if(writer.AddShape(c)) {
+-        if(writer.Write(fileName.c_str()) != true) {
+-          Msg::Error("Could not create file '%s'", fileName.c_str());
+-          return false;
+-        }
+-      }
+-      else {
+-        Msg::Error("Could not create IGES data");
+         return false;
+       }
+     }
