@@ -15,7 +15,7 @@ gmsh.option.setNumber("General.Terminal", 0)
 gmsh.logger.start()
 n = gmsh.option.setNumber
 n("General.NumThreads", job.get("threads", 1))
-n("Mesh.ElementOrder", 2)
+n("Mesh.ElementOrder", 1)
 n("Mesh.SecondOrderLinear", 0)
 n("Mesh.Algorithm3D", job.get("algo3d", 1))
 if "algo2d" in job:
@@ -32,6 +32,8 @@ for key, value in job.get("options", {}).items():
     n(key, value)
 
 result = {"version": gmsh.option.getString("General.Version")}
+if job.get("about"):
+    result["about"] = gmsh.option.getString("General.BuildOptions")
 marks = {}
 def done(name, since):
     now = time.perf_counter()
@@ -84,6 +86,8 @@ try:
         f.setNumbers(least, "FieldsList", fields)
         f.setAsBackgroundMesh(least)
     for d, name in ((1, "edges"), (2, "surface"), (3, "volume")):
+        if d == 3:  # the curved middles, and their optimizer, once, after the whole mesh
+            n("Mesh.ElementOrder", 2)
         gmsh.model.mesh.generate(d)
         t = done(name, t)
 except Exception as e:

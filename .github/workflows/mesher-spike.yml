@@ -18,9 +18,6 @@ permissions:
   contents: read
   actions: read
 
-env:
-  EXPERIMENTS: smoke handover names joint sizing failures determinism quality speed
-
 jobs:
   bench:
     name: ${{ matrix.os }}
@@ -63,6 +60,7 @@ jobs:
           recipe=$(git rev-parse HEAD:third_party/occt HEAD:pixi.toml HEAD:pixi.lock HEAD:rust-toolchain.toml | shasum -a 256 | cut -c1-16)
           echo "key=occt-v1-$ImageOS-$(uname -m)-$recipe" >>"$GITHUB_OUTPUT"
       - if: ${{ runner.os == 'macOS' }}
+        id: built
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/silico/occt
@@ -70,6 +68,11 @@ jobs:
 
       - name: OCCT
         run: cd "$TREE" && pixi run occt
+      - if: ${{ runner.os == 'macOS' && steps.built.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/silico/occt
+          key: ${{ steps.occt.outputs.key }}
 
       - if: ${{ runner.os == 'Linux' }}
         name: Shapes already made
@@ -127,15 +130,50 @@ jobs:
             [ "$attempt" = 60 ] && exit 1
             sleep 120
           done
-      - name: The experiments
-        timeout-minutes: 290
+      - name: The shape, its names, and a joint
+        if: ${{ !cancelled() }}
+        timeout-minutes: 60
         run: |
           set -euo pipefail
           results=$GITHUB_WORKSPACE/results
           mkdir -p "$results"
           cp "$RUNNER_TEMP/stock.txt" "$results/"
           cd "$TREE"
-          spike/mesher/.pixi/envs/default/bin/python -u spike/mesher/run.py "$HOME/spike-shapes" "$HOME/spike-tools" "$results" $EXPERIMENTS 2>&1 | tee "$results/summary.md"
+          spike/mesher/.pixi/envs/default/bin/python -u spike/mesher/run.py "$HOME/spike-shapes" "$HOME/spike-tools" "$results" smoke handover names joint 2>&1 | tee -a "$results/summary.md"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: early-1-${{ matrix.os }}
+          path: |
+            results/*.md
+            results/*.jsonl
+            results/*.txt
+          retention-days: 7
+      - name: Sizes, failures, and speed
+        if: ${{ !cancelled() }}
+        timeout-minutes: 150
+        run: |
+          set -euo pipefail
+          results=$GITHUB_WORKSPACE/results
+          cd "$TREE"
+          spike/mesher/.pixi/envs/default/bin/python -u spike/mesher/run.py "$HOME/spike-shapes" "$HOME/spike-tools" "$results" sizing failures speed 2>&1 | tee -a "$results/summary.md"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: early-2-${{ matrix.os }}
+          path: |
+            results/*.md
+            results/*.jsonl
+            results/*.txt
+          retention-days: 7
+      - name: The same bytes, and quality
+        if: ${{ !cancelled() }}
+        timeout-minutes: 230
+        run: |
+          set -euo pipefail
+          results=$GITHUB_WORKSPACE/results
+          cd "$TREE"
+          spike/mesher/.pixi/envs/default/bin/python -u spike/mesher/run.py "$HOME/spike-shapes" "$HOME/spike-tools" "$results" determinism quality 2>&1 | tee -a "$results/summary.md"
       - if: always()
         run: rm -rf "$GITHUB_WORKSPACE/results/forms" "$GITHUB_WORKSPACE/results/scratch"
       - if: always()

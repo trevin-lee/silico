@@ -541,7 +541,42 @@ static void check(const TopoDS_Shape &shape, Mesh m, bool swap) {
   for (double l : lengths) mean += l;
   mean /= double(std::max<size_t>(1, lengths.size()));
 
-  printf("{\"indices\": true, \"nodes\": %lld, \"tets\": %zu, \"tris\": %zu, \"faces\": %d, ", (long long)nn, m.tets.size(), m.tris.size(), nf);
+  // What straightening alone would mend: the middles of each tetrahedron whose Jacobian isn't
+  // positive at every node put halfway between their corners, again until none is left.
+  auto least = [&](const std::array<int32_t, 10> &t) {
+    V3 x[10];
+    for (int k = 0; k < 10; k++) x[k] = m.nodes[size_t(t[size_t(k)])];
+    double lo = 1e300;
+    for (auto &l : at_nodes) lo = std::min(lo, det_at(x, l[0], l[1], l[2], l[3]));
+    return lo;
+  };
+  static const int tips[6][2] = {{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 3}, {2, 3}};
+  vector<char> halfway(size_t(nn), 0);
+  int64_t mended = 0, still_bad = 0;
+  int rounds = 0;
+  double mend_moved = 0;
+  for (bool again = bad_nodes > 0; again; rounds++) {
+    again = false;
+    for (auto &t : m.tets) {
+      if (least(t) > 0) continue;
+      for (size_t k = 0; k < 6; k++) {
+        size_t n = size_t(t[4 + k]);
+        if (halfway[n]) continue;
+        const V3 &a = m.nodes[size_t(t[size_t(tips[k][0])])], &b = m.nodes[size_t(t[size_t(tips[k][1])])];
+        V3 half = {(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2};
+        mend_moved = std::max(mend_moved, norm(sub(half, m.nodes[n])));
+        m.nodes[n] = half;
+        halfway[n] = 1;
+        mended++;
+        again = true;
+      }
+    }
+  }
+  if (bad_nodes > 0) for (auto &t : m.tets) still_bad += least(t) <= 0;
+
+  printf("{\"indices\": true, \"mended\": %lld, \"still_bad\": %lld, \"mend_rounds\": %d, ", (long long)mended, (long long)still_bad, rounds);
+  json_num("mend_moved", mend_moved);
+  printf("\"nodes\": %lld, \"tets\": %zu, \"tris\": %zu, \"faces\": %d, ", (long long)nn, m.tets.size(), m.tris.size(), nf);
   printf("\"torn\": %lld, \"crowded\": %lld, \"unlisted\": %lld, \"stray\": %lld, \"repeated\": %lld, \"mid_mismatch\": %lld, \"pieces\": %lld, \"orphans\": %lld, ",
          (long long)torn, (long long)crowded, (long long)unlisted, (long long)stray, (long long)repeated, (long long)mid_mismatch, (long long)pieces, (long long)orphans);
   json_num("volume", volume);

@@ -202,12 +202,13 @@ def table(rows, columns):
 def flat(row):
     c, m = row.get("check") or {}, row.get("made") or {}
     s = m.get("seconds") or {}
-    return {**{k: v for k, v in row.items() if not isinstance(v, dict)}, **c, "s": s.get("total"), "why": (m.get("error") or row.get("check_error") or row.get("stderr") or "")[-90:].replace("\n", " ").replace("|", "/"), "good": good(row)}
+    return {**{k: v for k, v in row.items() if not isinstance(v, dict)}, **c, "s": s.get("total"), "left": f"{m.get('nodes')}/{m.get('tets')}", "why": (m.get("error") or row.get("check_error") or row.get("stderr") or "")[-90:].replace("\n", " ").replace("|", "/"), "good": good(row)}
 
 
 G = dict(mesher="gmsh", build="recipe", via="pointer")
 N = dict(mesher="netgen", build="recipe", via="binary")
 STUDY = ["box", "cylinder", "bracket", "enclosure", "plate15"]
+PARTS = ["nist_ctc_01_asme1_ap203", "nist_ctc_05_asme1_rd", "nist_ftc_06_asme1_rd"]  # NIST's smaller ones
 
 
 def smoke():
@@ -215,13 +216,17 @@ def smoke():
     for shape in ("box", "bracket", "torus"):
         h = default_size(shape)
         for build in ("recipe", "stock"):
-            rows += [dict(mesher="gmsh", build=build, via="text", shape=shape, job=dict(max=h)),
+            rows += [dict(mesher="gmsh", build=build, via="text", shape=shape, job=dict(max=h, about=True)),
                      dict(mesher="netgen", build=build, via="binary", shape=shape, job=dict(max=h))]
         rows += [dict(G, shape=shape, job=dict(max=h)), dict(G, shape=shape, job=dict(max=h, ho=1))]
     rows = everything("smoke", rows)
     table([flat(r) for r in rows], ["mesher", "build", "via", "shape", "outcome", "good", "nodes", "s", "rss_mb", "volume_error", "min_jacobian_ratio", "min_dihedral", "mid_gap", "why"])
+    for top, _, names in sorted(os.walk(TOOLS)):
+        for name in sorted(names):
+            if os.path.getsize(f"{top}/{name}") > 100_000 and not os.path.islink(f"{top}/{name}"):
+                print(f"{os.path.relpath(f'{top}/{name}', TOOLS)}: {os.path.getsize(f'{top}/{name}') / 1e6:.1f} MB")
     for r in rows:
-        print(r["mesher"], r["build"], r["via"], (r["made"] or {}).get("occt"), (r["made"] or {}).get("entities"), r["outcome"], r.get("stderr"))
+        print(r["mesher"], r["build"], r["via"], (r["made"] or {}).get("occt"), (r["made"] or {}).get("entities"), r["outcome"], r.get("stderr"), (r["made"] or {}).get("about"))
 
 
 def handover():
@@ -252,7 +257,7 @@ def handover():
               f"of {len(n)}; most a vertex moved {max(r[via]['vertex_moved'] for r in n):.3g}")
         bad = [(r["shape"], r[via]["faces"], r[via]["same_number"], r[via]["found"]) for r in n if not (r[via]["same_number"] == r[via]["faces"][0] == r[via]["faces"][1])]
         print("  not: ", bad[:40])
-    shapes = STUDY + ["torus", "cone_apex", "sphere"] + keys(["nist"])
+    shapes = STUDY + ["torus", "cone_apex", "sphere"] + PARTS
     ways = [("gmsh", b, v) for b in ("recipe", "stock") for v in ("text", "step")] + [("gmsh", "recipe", "pointer")] + [
         ("netgen", b, v) for b in ("recipe", "stock") for v in ("text", "step", "binary")]
     rows = everything("handover_mesh", [dict(mesher=m, build=b, via=v, shape=s, job=dict(max=default_size(s))) for s in shapes for m, b, v in ways])
@@ -275,14 +280,16 @@ def handover():
     print("faces 1 and 2 swapped:", caught)
 
 
-VARIANTS = {
-    "gmsh": dict(G, job={}),
-    "gmsh ho1": dict(G, job=dict(ho=1)),
-    "gmsh ho2": dict(G, job=dict(ho=2)),
-    "gmsh curv+ho2": dict(G, job=dict(ho=2, curvature=12)),
-    "gmsh hxt": dict(G, job=dict(algo3d=10)),
-    "gmsh ngopt": dict(G, job=dict(netgen=1)),
-    "netgen": dict(N, job={}),
+VARIANTS = {  # `floor`: the least size, a fraction of the size asked for; `nist`: NIST's parts too
+    "gmsh": dict(G, nist=True, job={}),
+    "gmsh curv": dict(G, nist=True, job=dict(curvature=12)),
+    "gmsh curv floor": dict(G, nist=True, floor=5, job=dict(curvature=12)),
+    "gmsh curv floor ho2": dict(G, nist=True, floor=5, job=dict(curvature=12, ho=2)),
+    "gmsh curv floor hxt": dict(G, nist=True, floor=5, job=dict(curvature=12, algo3d=10)),
+    "gmsh curv floor ngopt": dict(G, nist=True, floor=5, job=dict(curvature=12, netgen=1)),
+    "netgen": dict(N, nist=True, job={}),
+    "netgen floor": dict(N, nist=True, floor=5, job={}),
+    "netgen floor 20": dict(N, nist=True, floor=20, job={}),
     "netgen fine": dict(N, job=dict(fineness="Fine")),
     "gmsh stock": dict(G, build="stock", via="text", job={}),
     "netgen stock": dict(N, build="stock", job={}),
@@ -290,17 +297,27 @@ VARIANTS = {
 
 
 def quality():
-    shapes = keys()
-    rows = everything("quality", [dict(base, variant=v, shape=s, timeout=300, job=dict(base["job"], max=default_size(s))) for v, base in VARIANTS.items() for s in shapes])
+    silico, nist = keys(["made", "silico"]), keys(["nist"])
+    specs = []
+    for v, base in VARIANTS.items():
+        base = dict(base)
+        floor, shapes = base.pop("floor", None), silico + (nist if base.pop("nist", False) else [])
+        for s in shapes:
+            h = default_size(s)
+            specs.append(dict(base, variant=v, shape=s, h=h, timeout=300, job=dict(base["job"], max=h, **({"min": h / floor} if floor else {}))))
+    rows = everything("quality", specs)
     summary = []
     for v in VARIANTS:
         for groups, label in ((("made", "silico"), "Silico"), (("nist",), "NIST")):
             chosen = set(keys(groups))
             mine = [r for r in rows if r["variant"] == v and r["shape"] in chosen]
+            if not mine:
+                continue
             c = [r["check"] for r in mine if r.get("check") and r["check"]["indices"]]
             q = lambda k, f: f([x[k] for x in c if x.get(k) is not None], default=None)
             summary.append({"variant": v, "set": label, "shapes": len(mine), "meshed": sum(r["outcome"] == "meshed" for r in mine), "good": sum(map(good, mine)),
                             "inverted": sum(x["bad_nodes"] > 0 for x in c), "inv. at C3D10": sum(x["bad_gauss"] > 0 for x in c), "past40": sum(x["past40"] > 0 for x in c),
+                            "mended": sum(x["bad_nodes"] > 0 and not x["still_bad"] for x in c), "most mids straightened": max((x["mended"] for x in c), default=None), "most moved": q("mend_moved", max),
                             "dihedral min": q("min_dihedral", min), "med p1 dihedral": float(np.median([x["p1_dihedral"] for x in c])) if c else None,
                             "med min dihedral": float(np.median([x["min_dihedral"] for x in c])) if c else None,
                             "med min J": float(np.median([x["min_jacobian_ratio"] for x in c])) if c else None,
@@ -310,17 +327,17 @@ def quality():
     for v in VARIANTS:
         wrong = [r for r in rows if r["variant"] == v and not good(r)]
         print(f"-- {v}: {len(wrong)} not good")
-        table([flat(r) for r in wrong], ["shape", "outcome", "wall", "nodes", "bad_nodes", "bad_gauss", "bad_straight", "unlisted", "torn", "orphans", "empty_faces", "empties", "sampled", "agreed", "volume_error", "why"])
+        table([flat(r) for r in wrong], ["shape", "outcome", "wall", "nodes", "bad_nodes", "bad_gauss", "bad_straight", "mended", "still_bad", "mend_moved", "unlisted", "torn", "orphans", "empty_faces", "empties", "sampled", "agreed", "volume_error", "why"])
     print("-- the study's shapes")
     table([flat(r) for r in rows if r["shape"] in STUDY], ["variant", "shape", "nodes", "tets", "min_jacobian_ratio", "p1_jacobian_ratio", "min_gauss_ratio", "min_dihedral", "p1_dihedral", "max_dihedral", "mean_shape", "volume_error", "straight_volume_error", "corner_gap", "mid_gap", "mid_sag_if_straight", "s", "rss_mb"])
     print("-- NIST")
-    table([flat(r) for r in rows if r["shape"].startswith("nist") and r["variant"] in ("gmsh", "gmsh ho2", "netgen")], ["variant", "shape", "faces", "outcome", "good", "nodes", "bad_nodes", "min_jacobian_ratio", "min_dihedral", "p1_dihedral", "volume_error", "mid_gap", "s", "rss_mb", "why"])
+    table([flat(r) for r in rows if r["shape"].startswith("nist") and r["variant"] in ("gmsh", "gmsh curv floor ho2", "netgen", "netgen floor")], ["variant", "shape", "faces", "outcome", "good", "nodes", "bad_nodes", "min_jacobian_ratio", "min_dihedral", "p1_dihedral", "volume_error", "mid_gap", "s", "rss_mb", "why"])
 
 
 def determinism():
-    shapes = STUDY + ["torus"] + keys(["nist"])[:3]
+    shapes = STUDY + ["torus"] + PARTS[::2]
     ways = {
-        "gmsh recipe": dict(G, job={}), "gmsh recipe ho2": dict(G, job=dict(ho=2, curvature=12)), "gmsh recipe hxt": dict(G, job=dict(algo3d=10)),
+        "gmsh recipe": dict(G, job={}), "gmsh recipe curv": dict(G, job=dict(curvature=12)), "gmsh recipe ho1": dict(G, job=dict(ho=1)), "gmsh recipe curv ho2": dict(G, job=dict(ho=2, curvature=12)), "gmsh recipe ngopt": dict(G, job=dict(netgen=1)), "gmsh recipe hxt": dict(G, job=dict(algo3d=10)),
         "gmsh recipe libc rand": dict(G, job={}, env={"SPIKE_RAND": "libc"}),
         "gmsh stock": dict(G, build="stock", via="text", job={}), "gmsh stock hxt": dict(G, build="stock", via="text", job=dict(algo3d=10)),
         "netgen recipe": dict(N, job={}), "netgen stock": dict(N, build="stock", job={}),
@@ -407,7 +424,7 @@ def failures():
             for k in (1, 0.25):
                 specs.append(dict(base, what=f"hard {k:g}h", shape=s, timeout=120, job=dict(max=h * k)))
     rows = everything("failures", specs)
-    table([flat(r) for r in rows], ["mesher", "build", "what", "shape", "outcome", "exit", "good", "wall", "rss_mb", "nodes", "tets", "volume_error", "min_dihedral", "bad_nodes", "empty_faces", "why"])
+    table([flat(r) for r in rows], ["mesher", "build", "what", "shape", "outcome", "exit", "good", "wall", "rss_mb", "left", "volume_error", "min_dihedral", "bad_nodes", "empty_faces", "why"])
     if not MAC:
         rows = everything("failures_memory", [dict(base, what=f"{m} GiB", shape="bracket", mem=m, timeout=240, job=dict(max=default_size("bracket") / 24)) for base in (G, N) for m in (1, 2, 4)], workers=1, check=False)
         table([flat(r) for r in rows], ["mesher", "what", "outcome", "exit", "wall", "rss_mb", "why"])
