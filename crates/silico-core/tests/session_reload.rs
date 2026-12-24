@@ -738,29 +738,110 @@ fn a_commit_that_writes_nothing_over_a_gone_file_ends() {
 }
 
 #[test]
-fn a_commit_that_writes_nothing_over_a_file_it_cant_read_ends_and_says_so() {
-    let cases: [(&str, fn(&Path)); 2] = [
-        ("a directory", |path| {
-            std::fs::remove_file(path).unwrap();
-            std::fs::create_dir(path).unwrap();
-        }),
-        // MAX_INPUT_LEN, 4 × 16 MiB, and one more byte: `status`'s `disk` calls it
-        // unreadable too.
-        ("a file too long", |path| {
-            let file = std::fs::File::options().write(true).open(path).unwrap();
-            file.set_len(4 * 16 * 1024 * 1024 + 1).unwrap();
-        }),
+fn what_a_commit_that_writes_nothing_says_of_the_file_is_what_status_finds_of_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    // Each way another program may leave the file: the commit ends, says it, and leaves it
+    // as it is; and `status`'s `disk`, which compares the file for itself, says the same.
+    fn replaced(path: &Path, text: &str) {
+        let beside = path.with_extension("new");
+        std::fs::write(&beside, text).unwrap();
+        std::fs::rename(&beside, path).unwrap();
+    }
+    fn grown(path: &Path, len: u64) {
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_len(len).unwrap();
+    }
+    // MAX_INPUT_LEN, 4 × 16 MiB: the most Silico reads of a document.
+    const MOST: u64 = 4 * 16 * 1024 * 1024;
+    let cases: [(&str, fn(&Path), Option<FoundOutside>); 11] = [
+        ("left alone", |_| {}, None),
+        (
+            "replaced by its own bytes",
+            |path| replaced(path, BLOCK),
+            None,
+        ),
+        (
+            "a link to its own bytes",
+            |path| {
+                let moved = path.with_extension("moved");
+                std::fs::rename(path, &moved).unwrap();
+                std::os::unix::fs::symlink(&moved, path).unwrap();
+            },
+            None,
+        ),
+        (
+            "other bytes, the same size",
+            |path| std::fs::write(path, longer()).unwrap(),
+            Some(FoundOutside::Changed),
+        ),
+        (
+            "emptied",
+            |path| std::fs::write(path, "").unwrap(),
+            Some(FoundOutside::Changed),
+        ),
+        (
+            "not text",
+            |path| std::fs::write(path, [0xff, 0x00]).unwrap(),
+            Some(FoundOutside::Changed),
+        ),
+        (
+            "as long as Silico reads",
+            |path| grown(path, MOST),
+            Some(FoundOutside::Changed),
+        ),
+        (
+            "a byte longer",
+            |path| grown(path, MOST + 1),
+            Some(FoundOutside::Unreadable),
+        ),
+        (
+            "a directory",
+            |path| {
+                std::fs::remove_file(path).unwrap();
+                std::fs::create_dir(path).unwrap();
+            },
+            Some(FoundOutside::Unreadable),
+        ),
+        (
+            "not this user's to read",
+            |path| {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+            },
+            Some(FoundOutside::Unreadable),
+        ),
+        (
+            "a link to nothing",
+            |path| {
+                std::fs::remove_file(path).unwrap();
+                std::os::unix::fs::symlink(path.with_extension("none"), path).unwrap();
+            },
+            Some(FoundOutside::Gone),
+        ),
     ];
-    for (what, leave) in cases {
+    for (what, leave, found) in cases {
         let f = opened(BLOCK);
         answer(f.sessions.begin(&f.id)).result.unwrap();
         leave(&f.path);
         let commit = answer(f.sessions.commit(&f.id));
         let committed = commit.result.unwrap();
-        assert!(!committed.written, "{what}");
-        assert_eq!(committed.outside, Some(FoundOutside::Unreadable), "{what}");
+        assert_eq!(
+            (committed.written, committed.outside),
+            (false, found),
+            "{what}"
+        );
         assert!(!commit.session.unwrap().transaction, "{what}");
-        assert_eq!(f.boxes(), 0, "{what}");
+        // A rebuild waited for only where the file is as held (BLOCK's one box).
+        assert_eq!(f.boxes(), usize::from(found.is_none()), "{what}");
+        let deadline = std::time::Instant::now() + HANG;
+        let disk = loop {
+            if let Some(disk) = f.sessions.disk(&f.id).unwrap() {
+                break disk;
+            }
+            assert!(std::time::Instant::now() < deadline, "{what}: not compared");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        let said = found.map_or("unchanged", FoundOutside::word);
+        assert_eq!(disk.word(), said, "{what}");
     }
 }
 

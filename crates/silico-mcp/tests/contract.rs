@@ -425,8 +425,9 @@ fn every_example_holds_to_its_tools_schemas() {
     // hole's `hole_sizes`, its request and its result; and M6.12's warning,
     // `holes_changed_nothing`; and Planes 2's 5, plane's: its request, its two results (a
     // plane placed and one not), and its two refusals; and M6.16's 5, draft's: its request,
-    // its two results (a tangent chain, and a face unchanged), and its two refusals.
-    assert_eq!(seen, 217);
+    // its two results (a tangent chain, and a face unchanged), and its two refusals; and
+    // #517's, commit's result where it writes nothing and finds the file changed.
+    assert_eq!(seen, 218);
 }
 
 #[test]
