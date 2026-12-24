@@ -71,7 +71,7 @@ pub(crate) use quantity::number_exponent;
 pub use quantity::{
     ANGLE_DECIMALS, Angle, LENGTH_DECIMALS, Length, NumberError, PROPORTION_DECIMALS, Proportion,
 };
-pub(crate) use reach::changed as changed_features;
+pub(crate) use reach::written_features;
 pub use reach::{Before, QuotedIds, net_reach, net_reach_but, with_users};
 pub(crate) use readers::{Holder, readings, readings_of};
 pub use readers::{READERS_LISTED, Reader, Readers};

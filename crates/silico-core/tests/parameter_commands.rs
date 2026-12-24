@@ -710,6 +710,24 @@ fn every_types_readers_come_in_the_order_its_text_writes_its_fields() {
         r#"{{{}, "plane": "xy", "points": [], "lines": [], "circles": [], "arcs": [], "constraints": [{{"id": "k0000001", "type": "distance_x", "a": "origin", "b": "pa000001", "value": {}, "driving": true}}, {{"id": "k0000002", "type": "distance_y", "a": "origin", "b": "pa000001", "value": {}, "driving": true}}]}}"#,
         head("s0000001", "sketch"), e(), e()
     ));
+    features.push(format!(
+        r#"{{{}, "base": "c0000001", "sketch": "s0000009", "diameter": {}, "head": {{"type": "countersink", "diameter": {}, "angle": {}}}, "extent": {{"type": "through_all", "reversed": false}}}}"#,
+        head("h0000002", "hole"), e(), e(), e()
+    ));
+    features.push(format!(
+        r#"{{{}, "base": "c0000001", "copies": {{"type": "solid"}}, "axis": "z", "reversed": false, "distribution": {{"type": "extent", "angle": {}}}, "count": {}, "skip": []}}"#,
+        head("t0000001", "polar_pattern"), e(), e()
+    ));
+    for (id, extent, [first, second]) in [
+        ("x0000001", "pitch_height", ["pitch", "height"]),
+        ("x0000002", "pitch_turns", ["pitch", "turns"]),
+        ("x0000003", "height_turns", ["height", "turns"]),
+    ] {
+        features.push(format!(
+            r#"{{{}, "sketch": "s0000009", "axis": "y_axis", "extent": {{"type": "{extent}", "{first}": {}, "{second}": {}, "reversed": false}}, "hand": "right"}}"#,
+            head(id, "helix"), e(), e()
+        ));
+    }
     let f = opened(&text(&[&length("w", "1")], &features.join(", ")));
     let written = f.text();
     let w = f.parameter("w");
@@ -746,6 +764,17 @@ fn every_types_readers_come_in_the_order_its_text_writes_its_fields() {
             "extent.drill_point.angle",
             "constraints.k0000001.value",
             "constraints.k0000002.value",
+            "diameter",
+            "head.diameter",
+            "head.angle",
+            "distribution.angle",
+            "count",
+            "extent.pitch",
+            "extent.height",
+            "extent.pitch",
+            "extent.turns",
+            "extent.height",
+            "extent.turns",
         ]
     );
 }
@@ -796,6 +825,14 @@ fn a_published_read_gives_its_own_models_parameters_until_the_edit_is_rebuilt() 
     // The current model is the edit's: 50, and (50 − 16) / 2 = 17.
     assert_eq!(f.parameter("width")["value"], 50);
     assert_eq!(f.parameter("hole_y")["value"], 17);
+    // Rebuilt, the edit's model is the one published.
+    answer(
+        f.sessions
+            .check(&f.id, CheckModel::Current { fresh: false }),
+    );
+    let published = f.ok("parameters", r#"{"session": "s1", "model": "published"}"#);
+    assert!(published.contains(r#""value": 50"#), "{published}");
+    assert!(published.contains(r#""value": 17"#), "{published}");
 }
 
 // `add_parameter`.

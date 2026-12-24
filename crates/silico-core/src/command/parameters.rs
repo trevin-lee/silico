@@ -91,7 +91,7 @@ pub fn read(document: &Document) -> ParametersRead {
                 if listed {
                     readers.push(&reading.reader);
                 } else {
-                    readers.total += 1;
+                    readers.count();
                 }
             }
         }

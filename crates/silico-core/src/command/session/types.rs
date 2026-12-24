@@ -869,10 +869,9 @@ pub struct ParameterPlaced {
 /// What `set_parameter` did (docs/design/m7.0-parameters.md, section 6.2): the parameter and
 /// the field, as the request named them; the field's value before and after, as the document
 /// writes it (`null` for no note); the first of the places that read the parameter directly,
-/// and how many do; whether the
-/// document changed (not if the field was given the value it has: then there's no new revision
-/// and nothing is written); and, outside a transaction, the commit's result, none inside one or
-/// if nothing changed.
+/// and how many do; whether the document changed (not if the field was given the value it has:
+/// then there's no new revision and nothing is written); and, outside a transaction, the
+/// commit's result, none inside one or if nothing changed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParameterSet {
     pub parameter: String,
@@ -886,10 +885,9 @@ pub struct ParameterSet {
 
 /// What `rename_parameter` did (docs/design/m7.0-parameters.md, section 6.2): the parameter's
 /// name before and after, as the request gave them; the first of the places whose expressions it
-/// rewrote, and how many it did;
-/// whether the document changed (not for the name it has: then nothing is rewritten, there's no
-/// new revision, and nothing is written); and, outside a transaction, the commit's result, none
-/// inside one or if nothing changed.
+/// rewrote, and how many it did; whether the document changed (not for the name it has: then
+/// nothing is rewritten, there's no new revision, and nothing is written); and, outside a
+/// transaction, the commit's result, none inside one or if nothing changed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParameterRenamed {
     pub parameter: String,

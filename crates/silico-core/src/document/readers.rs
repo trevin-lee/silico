@@ -30,9 +30,14 @@ pub struct Readers {
 }
 
 impl Readers {
+    /// One more, counted and not listed.
+    pub(crate) fn count(&mut self) {
+        self.total += 1;
+    }
+
     /// One more, after the rest: listed while fewer than [`READERS_LISTED`] are.
     pub(crate) fn push(&mut self, reader: &Reader) {
-        self.total += 1;
+        self.count();
         if self.listed.len() < READERS_LISTED {
             self.listed.push(reader.clone());
         }

@@ -941,6 +941,21 @@ fn a_parameters_edit_reaches_its_readers_alone_and_one_read_by_none_reaches_noth
         reached(&before, &three(r#""=zz""#, "5", "1", r#""=w""#)),
         [id("a0000001")]
     );
+    // Though the value was 0, which a field with no value holds too.
+    let at = |x: &str| {
+        let moved = format!(
+            r#"{{"id": "a0000001", "type": "box", "v": 1, "name": "Box", "position": [{x}, 0, 0], "length": 1, "width": 1, "height": 1}}"#
+        );
+        read(
+            text(
+                &[r#"{"name": "x", "kind": "length", "value": 0}"#],
+                &[moved],
+            )
+            .as_bytes(),
+        )
+        .unwrap()
+    };
+    assert_eq!(reached(&at(r#""=x""#), &at(r#""=zz""#)), [id("a0000001")]);
     // With a value on neither side, its text decides.
     let broken = three("10", "5", "1", r#""=zz""#);
     assert!(reached(&broken, &three("10", "5", "1", r#""=zz""#)).is_empty());
