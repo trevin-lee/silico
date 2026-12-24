@@ -53,7 +53,7 @@ crates/silico-surface/src/macos.rs | MetalView::scale | replace MetalView::scale
 crates/silico-surface/src/macos.rs | MetalView::scale | replace MetalView::scale -> f64 with 1.0 | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
 crates/silico-surface/src/macos.rs | MetalView::scale | replace MetalView::scale -> f64 with -1.0 | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
 # The quits macOS asks for, caught and answered (silico-surface's, built for macOS alone).
-crates/silico-surface/src/quit.rs | QuitRequests::catch | delete ! | #PRNUM metal::the_viewport_draws_into_the_windows_view_on_metal
-crates/silico-surface/src/quit.rs | QuitRequests::ask | replace QuitRequests::ask with () | #PRNUM metal::the_viewport_draws_into_the_windows_view_on_metal
-crates/silico-surface/src/quit.rs | should_terminate | replace should_terminate -> usize with 0 | #PRNUM metal::the_viewport_draws_into_the_windows_view_on_metal
-crates/silico-surface/src/quit.rs | should_terminate | replace should_terminate -> usize with 1 | #PRNUM metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/quit.rs | QuitRequests::catch | delete ! | #791 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/quit.rs | QuitRequests::ask | replace QuitRequests::ask with () | #791 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/quit.rs | should_terminate | replace should_terminate -> usize with 0 | #791 metal::the_viewport_draws_into_the_windows_view_on_metal
+crates/silico-surface/src/quit.rs | should_terminate | replace should_terminate -> usize with 1 | #791 metal::the_viewport_draws_into_the_windows_view_on_metal
