@@ -475,3 +475,85 @@ fn a_split_at_a_held_contact_then_joined_there_solves_as_the_sketch_before_it() 
         assert_eq!(saved[list], whole[list], "{list}");
     }
 }
+
+#[test]
+fn a_trim_back_to_a_contact_beside_a_point_no_curve_ends_at_is_refused_naming_its_on() {
+    // The same half circle, but ps000001 is no curve's end, only a point held on it and at the
+    // line's middle. A trim shares a cutter's end and nothing else (docs/ports/sketch-edit.md,
+    // section 4), so the piece would end at a point of its own beside ps000001, tangent on the
+    // line there. Then the line touches the arc's circle at that end, and ps000001, on the
+    // line, can be on the circle nowhere else: its `on` repeats, wholly, as it didn't before.
+    let file = tangent_arc_and_a_lines_middle_at_the_contact([20.0, 0.0], false);
+    let f = opened(&file);
+    let before = f.saved_sketch();
+    for pick in [[24.0, 2.0], [16.0, 2.0]] {
+        let done = f.call(
+            "sketch_trim",
+            &json!({"session": "s1", "revision": 1, "sketch": "s0000001", "curve": "na000001", "pick": pick, "ids": null}).to_string(),
+        );
+        assert_eq!(done["ok"], false, "{pick:?}: {done}");
+        assert_eq!(
+            done["errors"][0]["code"], "over_constrained",
+            "{pick:?}: {done}"
+        );
+        assert_eq!(
+            done["errors"][0]["elements"],
+            json!(["kh000001"]),
+            "{pick:?}: {done}"
+        );
+        assert_eq!(f.saved_sketch(), before, "{pick:?}");
+    }
+}
+
+#[test]
+fn a_cut_tangent_to_two_curves_at_once_repeats_a_tangency_and_is_refused_naming_it() {
+    // The line touching the circle above it and one below it at one point, where the arc's end
+    // is tangent on both (core's a_cut_at_a_point_held_on_two_tangent_curves_…). Cut there, the
+    // piece is tangent on both too, and then any one of the four tangencies follows from the
+    // other three: the piece runs as the arc does, by the one circle, so the arc is tangent to
+    // the other where the piece is. Before, the line was tangent somewhere along it. So the
+    // solve finds one wholly repeated that it didn't before (which is the solver's pick), and
+    // the edit is refused naming it, the file as it was.
+    let file = tangent_line_and_an_arc_from_the_contact([20.0, 0.0])
+        .replace(
+            r#"{"id": "pm000001""#,
+            r#"{"id": "pd000001", "x": 20, "y": -5, "construction": false}, {"id": "pm000001""#,
+        )
+        .replace(
+            r#""circles": ["#,
+            r#""circles": [{"id": "cb000001", "center": "pd000001", "radius": 5, "construction": false}, "#,
+        )
+        .replace(
+            r#""constraints": ["#,
+            r#""constraints": [{"id": "kn000001", "type": "tangent_on", "a": "ma000001", "at": "ps000001", "b": "cb000001", "direction": "same"}, {"id": "kv000001", "type": "tangent", "a": "cb000001", "b": "na000001", "side": "right"}, "#,
+        );
+    let f = opened(&file);
+    assert_eq!(f.problems(), json!([]));
+    let before = f.saved_sketch();
+    for (edit, place) in [
+        ("sketch_split", json!({"at": [[20.0, 0.0]]})),
+        ("sketch_trim", json!({"pick": [30.0, 0.0]})),
+        ("sketch_trim", json!({"pick": [10.0, 0.0]})),
+    ] {
+        let mut request = json!({"session": "s1", "revision": 1, "sketch": "s0000001", "curve": "na000001", "ids": null});
+        for (key, value) in place.as_object().unwrap() {
+            request[key] = value.clone();
+        }
+        let done = f.call(edit, &request.to_string());
+        assert_eq!(done["ok"], false, "{edit} {place}: {done}");
+        assert_eq!(
+            done["errors"][0]["code"], "over_constrained",
+            "{edit} {place}: {done}"
+        );
+        let named = done["errors"][0]["elements"].as_array().unwrap();
+        let tangencies = ["kt000001", "kv000001", "km000001", "kn000001"];
+        assert!(
+            !named.is_empty()
+                && named
+                    .iter()
+                    .all(|k| tangencies.contains(&k.as_str().unwrap())),
+            "{edit} {place}: {done}"
+        );
+        assert_eq!(f.saved_sketch(), before, "{edit} {place}");
+    }
+}
