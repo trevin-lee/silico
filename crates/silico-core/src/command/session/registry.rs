@@ -648,7 +648,7 @@ fn made<P: Clients + 'static>(
     // there, so the holder is about to write there, or has lost its file from there.
     reserve(registry, id, &resolved).map_err(|taken| {
         let standing = if taken.writing {
-            Standing::OnlyClaimsIt
+            Standing::OnlyClaims
         } else {
             Standing::LostIt
         };
@@ -667,7 +667,7 @@ fn made<P: Clients + 'static>(
         kept: false,
     };
     claim(registry, made, &resolved, &resolved, id)
-        .map_err(|e| e.opening(path, |_, _| Standing::OnlyClaimsIt))?;
+        .map_err(|e| e.opening(path, |_, _| Standing::OnlyClaims))?;
     Ok((resolved, text, unmade))
 }
 
@@ -747,7 +747,7 @@ pub(super) enum Standing {
     LostIt,
     /// It claims the file or its path, but works on another file, or none, or is about to
     /// write one there (a Save As): a session to close, not to go on in.
-    OnlyClaimsIt,
+    OnlyClaims,
 }
 
 /// The refusal of an `open` of the file at `given`, as `open` was given it, which session
@@ -776,7 +776,7 @@ pub(super) fn already_open(given: &Path, holder: SessionId, standing: Standing) 
         Standing::LostIt => held.with_cause(gone).with_suggestion(format!(
             "read that text first if it's wanted, with text at the revision status gives, since closing {holder} drops it; then close {holder}, which this client opened, and open again"
         )),
-        Standing::OnlyClaimsIt => held.with_suggestion(format!(
+        Standing::OnlyClaims => held.with_suggestion(format!(
             "close session {holder}, which this client opened, then open again: {holder} claims it, but may hold another file, or none"
         )),
     })
@@ -833,7 +833,7 @@ pub(super) fn standing<P: Clients + 'static>(
     let Some(leads) =
         its_path(registry, holder).and_then(|path| leads_to(registry.workspace.as_ref(), &path))
     else {
-        return Standing::OnlyClaimsIt;
+        return Standing::OnlyClaims;
     };
     let there = file_at(&leads);
     // At `asked`, whatever file is there now, or none: the session's own save may have renamed
@@ -848,7 +848,7 @@ pub(super) fn standing<P: Clients + 'static>(
             gone: there.is_none(),
         }
     } else {
-        Standing::OnlyClaimsIt
+        Standing::OnlyClaims
     }
 }
 

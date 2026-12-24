@@ -2496,7 +2496,7 @@ fn a_sessions_own_save_while_an_open_reads_its_file_leaves_it_working_on_it() {
     let standing = |asked: &Path| registry::standing(&f.sessions.registry, f.id, asked, &found);
     assert_eq!(standing(&path), Standing::WorksOnIt { gone: false });
     let moved = path.with_file_name("moved.silico");
-    assert_eq!(standing(&moved), Standing::OnlyClaimsIt);
+    assert_eq!(standing(&moved), Standing::OnlyClaims);
     // So too where s1's path has become a link to the one asked for, the file moved there: a
     // save goes through the link.
     std::fs::rename(&path, &moved).unwrap();
@@ -2517,7 +2517,7 @@ fn a_session_whose_file_is_gone_since_an_open_read_it_is_that_opens_candidate() 
     let moved = path.with_file_name("moved.silico");
     std::fs::rename(&path, &moved).unwrap();
     // Moved, not gone: `moved` opens once the session's closed.
-    assert_eq!(standing(&moved), Standing::OnlyClaimsIt);
+    assert_eq!(standing(&moved), Standing::OnlyClaims);
     std::os::unix::fs::symlink(&moved, &path).unwrap();
     std::fs::remove_file(&moved).unwrap();
     assert_eq!(standing(&moved), Standing::WorksOnIt { gone: true });
@@ -2534,7 +2534,7 @@ fn a_session_whose_file_is_gone_since_an_open_read_it_is_that_opens_candidate() 
     );
     assert_eq!(error.candidates(), ["s1"]);
     std::fs::write(&path, BOX).unwrap();
-    assert_eq!(standing(&moved), Standing::OnlyClaimsIt);
+    assert_eq!(standing(&moved), Standing::OnlyClaims);
     assert_eq!(standing(&path), Standing::WorksOnIt { gone: false });
 }
 
