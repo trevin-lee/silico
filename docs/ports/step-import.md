@@ -194,14 +194,14 @@ Each read in a process of its own, 6 GB at most, stopped at 20 s.
 |---|---|
 | Empty, header alone, cut short at 25 to 99 %, random bytes, 200,000 open brackets, a 20 MB string | Refused at once, in under 100 MB |
 | A shell that holds itself, axes that refer to themselves, a missing or repeated face, an assembly that holds itself or runs in a ring | Read, with warnings, or no solid. None loops |
-| A coordinate of `NAN`, `INF`, or `1.E999` | HANGS |
+| A coordinate of `NAN`, `INF`, or `1.E999` | **It never ends.** The file parses, and the transfer then loops, with healing on or off: three stacks, one from each taken 5 s in, are all in `BRep_Tool::CurveOnPlane`, trimming a line by a parameter that isn't finite. So a check of every real between the two stops it |
 | A coordinate of `1.E15` | **"Valid", 6000 mm³, with a vertex tolerance of 1e15 mm** |
 | `.EXA.` for the unit's prefix | "Valid", 6e66 mm³ |
 | An assembly that holds a box twice, that one twice, and so on, *n* deep, in 33 kB | n = 16: 65,536 solids in 0.8 s; 20: 1,048,576 in 9.4 s; 24: not done in 30 s. OCCT's **writer** ran past 600 s on 24 |
 | External references, through the assembly-aware reader | It opened a file above the document's directory, one at an absolute path, `/dev/zero`, and `/etc/passwd` (refused as no STEP), and waited forever on a named pipe |
 | The same, through the plain reader | None opened |
 
-And 2,100 files damaged at random (bytes, numbers, references, and types, on 7 real files): 1,069 still gave valid solids, 931 gave none or weren't read, 98 gave an invalid or open one, and two made a surface that OCCT threw on when asked its area. CRASHES None was still running at 20 s; the slowest took 12.3 s.
+And 2,100 files damaged at random (bytes, numbers, references, and types, on 7 real files): 1,069 still gave valid solids, 931 gave none or weren't read, 98 gave an invalid or open one, and two made a surface that OCCT threw on when asked its area. Two more, both of AS1 with one number turned into 1.E300 or 12.99…E642, **crashed OCCT**: a segmentation fault under `BRep_Tool::CurveOnPlane` (`ProjLib_ProjectOnPlane::Load`, `AppParCurves_MultiCurve::Degree`), while the transfer healed one and finished the other. The probe had OCCT's signal handler on, which turned the fault into an exception that OCCT swallowed, so each file read "cleanly" and crashed again when its solids were checked. Silico's workers don't install that handler, so there the first fault ends the worker. 1.E300 is finite, so a check that every real is finite passes it; one on how large a coordinate may be wouldn't. None was still running at 20 s; the slowest took 12.3 s.
 
 **"Valid" isn't enough.** `BRepCheck_Analyzer` passes a solid whose vertex has a tolerance of 1e15 mm, and one 3e22 mm long. Silico's own limits (a kilometre; a largest tolerance) have to be checked too. And half the damaged files still make a valid solid, so what protects a document from a damaged file is the hash, not the reader.
 
@@ -216,12 +216,12 @@ And 2,100 files damaged at random (bytes, numbers, references, and types, on 7 r
   "v": 1,
   "name": "Motor",
   "file": "parts/motor.step",
-  "sha256": "8fa78429e6d8d9b0d7681d223b6aa9ec98c3772185c55b1a0e3679b21c181911",
+  "sha256": "a3058f47323c7e0e24249eeaa19939867e66b243058805f67cd1b93c41f6c806",
   "solid": 1
 }
 ```
 
-- **`file`** is a path from the document's directory, its parts separated by `/`, none of them empty, `.`, or `..`. The walk is `file::Workspace`'s, rooted at the document's directory, so no link leads out of it, and each part matches its directory entry byte for byte, so a file found on a Mac's case-insensitive disk isn't missing on Linux. docs/roadmap/m8-assembly.md refers to part files by path too: one function walks both.
+- **`file`** is a path from the document's directory, its parts separated by `/`, none of them empty, `.`, or `..`. The walk is `file::Workspace`'s, rooted at the document's directory, so no link leads out of it, and each part matches its directory entry byte for byte, so a file found on a Mac's case-insensitive disk isn't missing on Linux. Only a regular file is opened, which the handle says, so a named pipe can't hold Silico up as it held OCCT. An assembly will refer to part files by path too: one function walks both, with how far a path may lead its parameter, since a part may lie above its assembly's directory (docs/roadmap/m8-assembly.md, not merged).
 - **`sha256`** is of the file's bytes as they are. The bytes hashed are the bytes sent to the worker.
 - **`solid`** is which of the file's solids this is, from 1, in the order the reader gives them. An `import` makes one solid (D2) and consumes nothing.
 - **The step's key** holds the hash, the solid, and the STEP worker's identity; nothing of the path. One read of a file serves every feature that imports from it.
@@ -230,7 +230,7 @@ And 2,100 files damaged at random (bytes, numbers, references, and types, on 7 r
 |---|---|
 | **A path and a hash** | Taken. The model is a function of the document and of bytes the document names |
 | A path alone | The model would change when the file does, with nothing in the document to show it. FreeCAD's `Part::ImportStep` holds only a path, and neither notices the change nor says so |
-| The hash alone, in a store beside the document | Exact, but nobody can tell what `parts/8fa78429….step` is |
+| The hash alone, in a store beside the document | Exact, but nobody can tell what `parts/a3058f47….step` is |
 | Inside the document | A B-rep in the document, which invariant 6 forbids, and no diff worth reading |
 
 ### When the file changes, or goes
@@ -242,7 +242,7 @@ The rebuild reads and hashes the file, off the UI thread, even when the cache ho
 
 ### Names
 
-An imported element has no history, so its name is its number, tied to the file it's a number in: `m0000001.import.Face(8fa78429 12)`, the first digits of the hash and the element's place in the whole read. (The exact spelling is the design step's.)
+An imported element has no history, so its name is its number, tied to the file it's a number in: `m0000001.import.Face(a3058f47 12)`, the first digits of the hash and the element's place in the whole read. (The exact spelling is the design step's.)
 
 - **Why the file is in the name.** One branch replaces the file and rewrites its references. Another adds a fillet on the old file's `Edge7`. Git merges the two cleanly, and `m0000001.import.Edge7` is now a different edge. With the file in the name, the fillet's reference breaks, with candidates.
 - **Why the number counts the whole read:** `solid` changed from 1 to 2 must not find another solid's face 12.
@@ -253,12 +253,12 @@ An imported element has no history, so its name is its number, tied to the file 
 
 ### Replacing the file
 
-`replace_import` takes the feature and a file (the same path with new bytes, or another), and in one undo step:
+`replace_import` takes a file (the same path with new bytes, or another) and every import that reads the old one, or those listed, and in one undo step, all of them or none:
 
-1. reads both, the old from the cache or from a file given as `from`; with neither, it says so and matches nothing;
+1. reads both, the old from the cache or from a file given as `from`; with neither, it says so and matches nothing. Which of the new file's solids each import becomes: the only one, where both files hold one; or the only one alike both ways, by volume, area, and centroid within 1 µm and by counts; or the one the request gives. Renumbering a file puts its solids in another order (*Numbers follow the file's order*), so `solid` alone doesn't say. An import with none refuses the whole call, listing the new file's solids by number, product name, and measures, and the pairs already found; names are shown, never matched on;
 2. matches elements by two rules in turn: **the same element** (kind, type of surface or curve, area or length, and centroid within 1 µm); then, for faces, **the only face on the same surface in both files**. One candidate, both ways, or none. An edge or a vertex that the first rule doesn't find may be found as the only one between faces already matched;
 3. rewrites each stored name that matched, however deep in another name, and leaves the rest as they are, to fail as `reference_broken` with candidates;
-4. lists every name rewritten, by which rule, and every one that wasn't.
+4. lists every name rewritten, by which rule, every one that wasn't, and every import of the old file it left alone, which fails if the file changed in place.
 
 The tolerance is fixed and in the reply. SolidWorks does this as *Match faces and edges*, in *Edit Feature* on an imported body. Its 3D Interconnect can't update a STEP file at all.
 
@@ -268,18 +268,19 @@ The tolerance is fixed and in the reply. SolidWorks does this as *Match faces an
 
 - **Bytes, never a path.** The plain `STEPControl_Reader` reads a stream and opens nothing else. The worker needs no file access at all, which leaves room to take it away from it (*For the maintainer*).
 - **Healing on,** every parameter set in code, nothing taken from an environment variable or a resource file, `read.step.tessellated` off so that triangles don't pose as a solid, and the code page fixed.
-- **Checked between reading and transferring,** on OCCT's own entities: every real finite, how many solids the assembly's occurrences come to, and no placement that scales or mirrors. The worker answers in data, and the core words the refusal.
-- **Checked after:** each solid closed, valid by `BRepCheck_Analyzer`, of volume above 0, within a kilometre, its largest tolerance at most 1 mm (healing's own bound). These run in this worker, not the kernel's: both files that crashed OCCT did so while a solid was being checked, after a clean read.
+- **Checked between reading and transferring,** on OCCT's own entities: every real finite and no coordinate past a kilometre in the file's units, how many solids the assembly's occurrences come to, and no placement that scales or mirrors. The worker answers in data, and the core words the refusal.
+- **Checked after:** each solid closed, valid by `BRepCheck_Analyzer`, of volume above 0, within a kilometre, its largest tolerance at most 1 mm (healing's own bound). These run in this worker, not the kernel's: both files that crashed OCCT crashed in the check too.
+- **OCCT's signal handler stays off,** as in every worker, so a fault ends the process and isn't swallowed (*Hostile files*).
 - **A crash or a hang** is `worker_crashed` or `worker_timeout` on the import, kept for the session, and changes nothing in the document.
 - **Caps** on the file's size, its solids, and a solid's faces are measured by the worker's step and given by `version`.
 
 ### What comes in, and what's left out
 
 - **A solid.** A file with none is refused, saying what it holds ("2 shells and 14 curves, and no solid"). A "solid" whose shell isn't closed fails its own feature.
-- **Several solids:** a feature for each, added in one step, named from the file's products. An assembly's placements are applied; its tree isn't kept.
+- **Several solids:** a feature for each, added in one undo step, named from the file's products. An assembly's placements are applied; its tree isn't kept.
 - **An invalid solid is refused,** `invalid_result`, as every feature's is. A boolean doesn't check its inputs (docs/ports/booleans.md, FreeCAD's `3f5a2ae6b8`), so nothing after the import would stop one.
 - **Everything else** (loose shells, faces, curves, and points; triangles; colours, layers, dimensions, and tolerances) is left out, and the reply counts it.
-- **Units** are the file's, converted to millimetres. A file that names none is refused; OCCT would take it as millimetres.
+- **Units** are the file's, converted to millimetres. A file whose solids have no length unit is refused, naming the entity. That's judged by the file's unit entities, never a unit's name: `nist_ctc_05_asme1_ap242-e1.stp` reports an empty name and reads right, in inches.
 
 ### Where Silico differs on purpose
 
@@ -313,11 +314,11 @@ Fable, 2026-12-24, on the maintainer's behalf; his veto is open on each. Logged 
 1. **A relative path and the whole SHA-256** (*In the document*). FORMAT.
 2. **A missing or changed file is an error at every rebuild,** cached or not. Its code when the bytes differ, `io_failed` or `reference_broken` with the found hash as its candidate, is the design step's.
 3. **Names carry the file's first digits and the number in the whole read.** FORMAT, and the next naming scheme. ARCHITECTURE.md says of names "No opaque hashes"; the digits are the start of a hash the feature states in full, but the maintainer should see it. The human-readable alternative is a count of the reads (`…Face(r3 12)`), which two branches can both raise to the same number.
-4. **`replace_import`** by the two rules above, 1 µm, listed, one undo step. A rebuild never matches.
+4. **`replace_import`** by the two rules above, 1 µm, listed. A rebuild never matches. One call takes every import of a file, all or none, in one undo step; a solid is paired with the one alike or as the request says, never with the best match (Fable's follow-up of the same day).
 5. **An invalid solid is refused.** Accepting one by an explicit field is a later, additive way back, once a census of vendors' files says it's needed: NIST's are clean test files.
 6. **Healing on,** its parameters Silico's.
 7. **One feature a solid,** `solid` counted from 1 in the read's order. FORMAT.
-8. **What isn't a solid is left out and counted;** a file with no solid is refused.
+8. **What isn't a solid is left out and counted;** a file with no solid is refused. **So is one with no length unit:** none of the 44 real files lacks one, and millimetres would be a guess. A `unit` field that says it is a later, additive way back.
 9. **`silico-step-worker` reads,** as *The worker* has it.
 10. **The import's fingerprint pins the reader's numbering** by a digest (*Names*). FORMAT. Fable's lean, to be settled before the naming scheme freezes.
 
@@ -333,12 +334,13 @@ If macOS had read a file otherwise than Linux: numbers couldn't be names and the
 
 All on 2026-12-24, on GitHub's hosted runners, from two temporary branches since deleted; the probe's source is in this note's pull request.
 
-- **The reads:** `ubuntu-24.04` (x86-64) and `macos-15` (ARM), Silico's OCCT 7.9.3 by its recipe: 75 files, each read 6 times by the plain reader, 3 by the assembly-aware one, and once with healing off, each in a new process with its heap moved; 43 files renumbered and shuffled; 58 hostile reads; 2,100 damaged ones on Linux (300 on each of 7 files) and MACMUT on macOS.
+- **The reads:** `ubuntu-24.04` (x86-64) and `macos-15` (ARM), Silico's OCCT 7.9.3 by its recipe: 75 files, each read 6 times by the plain reader, 3 by the assembly-aware one, and once with healing off, each in a new process with its heap moved; 43 files renumbered and shuffled; 58 hostile reads, and stacks by gdb of the three that hung and the two that crashed; 2,100 damaged ones on Linux (300 on each of 7 files) and MACMUT on macOS.
 - **FreeCAD 1.1.3** (OCCT 7.9.3) headless on the same Linux runner: `Part.read` and `Import.insert` of every file but the deepest assemblies, and `Part::ImportStep` through its file's change and loss.
 - **Files:** NIST's 33 (`NIST-PMI-STEP-Files.zip`, the archive tests/corpus pins), 11 from FreeCAD's tree at `1.1.3`, and 31 made by the probe.
 
 ## Not verified
 
+- **A file with no plane-angle unit:** what OCCT takes, and so what a cone's half-angle becomes. The worker's step says, and refuses it as one with no length unit if anything transferred reads an angle.
 - **Vendors' files.** Every real file here is NIST's or FreeCAD's. How many from vendors' libraries are valid after healing, whole, and of one solid isn't known, and it decides how often rule 5 refuses.
 - **Address-keyed maps in healing** (*The same bytes every time*) were exercised, not ruled out.
 - **The assembly-aware reader's names** for each solid: that a product's name reaches the solid it's for, by the plain reader and `STEPConstruct`'s product links, is the commands' step to show.
