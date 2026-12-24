@@ -952,6 +952,48 @@ fn only_the_tangency_with_the_curve_the_point_is_held_on_becomes_an_ends() {
 }
 
 #[test]
+fn a_cut_at_a_point_held_on_two_tangent_curves_is_tangent_to_each_there() {
+    // Line a touches y, about (0, 5), on its left, and c, about (0, −5), on its right, both at
+    // s, which m holds on each. There y runs along +x and c along −x. Split, a leaves s back
+    // along −x: opposite y, same as c. Trimmed before s, along +x: same as y, opposite c.
+    let mut before = touching(Kind::Line, Kind::Circle, true, Some(&held_by_m()), false);
+    let on_c = tangent_on("k0000003", "m0000000", "s0000000", "c0000000", "same");
+    insert(&mut before, 3, &on_c);
+    let below = tangent("k0000002", "a0000000", "c0000000", "right");
+    insert(&mut before, 3, &below);
+    let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+        panic!("not a sketch");
+    };
+    let mut centre = sketch.points[0].clone();
+    centre.id = id("r0000000");
+    centre.y = Coordinate::new(-5.0).unwrap();
+    sketch.points.push(centre);
+    let mut c = sketch.circles[0].clone();
+    c.id = id("c0000000");
+    c.center = id("r0000000");
+    sketch.circles.push(c);
+    gated(&before, sketch_of(&before));
+    let split = split_at(&before, &[[0.0, 0.0]], &["w0000000", "w0000001"]).unwrap();
+    let trim = trim_at(&before, [-5.0, 0.0], &[]).unwrap();
+    for (done, to_y, to_c) in [
+        (split.edited, Direction::Opposite, Direction::Same),
+        (trim.edited, Direction::Same, Direction::Opposite),
+    ] {
+        gated(&before, &done.sketch);
+        for (k, curve, direction) in [
+            ("k0000000", "y0000000", to_y),
+            ("k0000002", "c0000000", to_c),
+        ] {
+            assert_eq!(
+                form(&done.sketch, k),
+                &tangent_there("a0000000", "s0000000", curve, direction),
+                "{k}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_circle_split_at_two_held_points_is_tangent_at_the_one_its_tangent_is_held_at() {
     // Split at j3, (0, −20), held on circle a alone, and at s, which m holds on line y too. a
     // runs up to s and leaves it back along +x, as y runs: same, at s, not at j3.

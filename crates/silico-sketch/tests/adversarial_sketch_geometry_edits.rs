@@ -302,11 +302,20 @@ fn tangent_line_and_an_arc_from_the_contact(s: [f64; 2]) -> String {
 /// The half circle `na000001` about (20, 5), radius 5, counter-clockwise from (15, 5) under to
 /// (25, 5), edge tangent (`kt000001`) to the line `nb000001` from (10, 0) to (30, 0); ps000001
 /// at `s`, the contact as drawn, held on the arc (`kh000001`) and at the line's middle
-/// (`km000001`).
-fn tangent_arc_and_a_lines_middle_at_the_contact(s: [f64; 2]) -> String {
+/// (`km000001`), and, `an_arc_starts_there`, starting the arc `ma000001` about (20, -3), a
+/// quarter turn to (17, -3), so a trim back to ps000001 ends at it, a curve's end.
+fn tangent_arc_and_a_lines_middle_at_the_contact(s: [f64; 2], an_arc_starts_there: bool) -> String {
     let [x, y] = s;
+    let (points, arc) = if an_arc_starts_there {
+        (
+            r#"{"id": "pm000001", "x": 20, "y": -3, "construction": false}, {"id": "pm000002", "x": 17, "y": -3, "construction": false}, "#,
+            r#"{"id": "ma000001", "center": "pm000001", "start": "ps000001", "end": "pm000002", "construction": false}, "#,
+        )
+    } else {
+        ("", "")
+    };
     let sketch = format!(
-        r#"{{"id": "s0000001", "type": "sketch", "v": 1, "name": "Middle", "plane": "xy", "points": [{{"id": "pa000001", "x": 15, "y": 5, "construction": false}}, {{"id": "pa000002", "x": 25, "y": 5, "construction": false}}, {{"id": "pb000001", "x": 10, "y": 0, "construction": false}}, {{"id": "pb000002", "x": 30, "y": 0, "construction": false}}, {{"id": "pc000001", "x": 20, "y": 5, "construction": false}}, {{"id": "ps000001", "x": {x:?}, "y": {y:?}, "construction": false}}], "lines": [{{"id": "nb000001", "from": "pb000001", "to": "pb000002", "construction": false}}], "circles": [], "arcs": [{{"id": "na000001", "center": "pc000001", "start": "pa000001", "end": "pa000002", "construction": false}}], "constraints": [{{"id": "km000001", "type": "midpoint", "point": "ps000001", "line": "nb000001"}}, {{"id": "kh000001", "type": "on", "point": "ps000001", "curve": "na000001"}}, {{"id": "kt000001", "type": "tangent", "a": "na000001", "b": "nb000001", "side": "left"}}]}}"#
+        r#"{{"id": "s0000001", "type": "sketch", "v": 1, "name": "Middle", "plane": "xy", "points": [{{"id": "pa000001", "x": 15, "y": 5, "construction": false}}, {{"id": "pa000002", "x": 25, "y": 5, "construction": false}}, {{"id": "pb000001", "x": 10, "y": 0, "construction": false}}, {{"id": "pb000002", "x": 30, "y": 0, "construction": false}}, {{"id": "pc000001", "x": 20, "y": 5, "construction": false}}, {points}{{"id": "ps000001", "x": {x:?}, "y": {y:?}, "construction": false}}], "lines": [{{"id": "nb000001", "from": "pb000001", "to": "pb000002", "construction": false}}], "circles": [], "arcs": [{arc}{{"id": "na000001", "center": "pc000001", "start": "pa000001", "end": "pa000002", "construction": false}}], "constraints": [{{"id": "km000001", "type": "midpoint", "point": "ps000001", "line": "nb000001"}}, {{"id": "kh000001", "type": "on", "point": "ps000001", "curve": "na000001"}}, {{"id": "kt000001", "type": "tangent", "a": "na000001", "b": "nb000001", "side": "left"}}]}}"#
     );
     document(&[&sketch])
 }
@@ -322,10 +331,9 @@ fn a_curve_cut_at_a_point_held_on_its_tangent_is_tangent_there_and_solves_no_wor
     // solves to. By hand: the tangent curve runs along +x at the contact, and a piece that ends
     // there leaves it back along -x (opposite), one that starts there along +x (same). As
     // drawn, and with the point 1e-9 mm along and 1e-10 mm off, a solve's rounding.
-    let documents: [fn([f64; 2]) -> String; 2] = [
-        tangent_line_and_an_arc_from_the_contact,
-        tangent_arc_and_a_lines_middle_at_the_contact,
-    ];
+    let documents: [fn([f64; 2]) -> String; 2] = [tangent_line_and_an_arc_from_the_contact, |s| {
+        tangent_arc_and_a_lines_middle_at_the_contact(s, true)
+    }];
     for (held, drawn) in documents.into_iter().enumerate() {
         // On the curve either side: on the line, or 53.13° either side of straight down.
         let sides = [[[10.0, 0.0], [30.0, 0.0]], [[16.0, 2.0], [24.0, 2.0]]][held];
@@ -436,7 +444,10 @@ fn a_split_at_a_held_contact_then_joined_there_solves_as_the_sketch_before_it() 
     // joined there again: the arc is whole, edge tangent to the line on its left as it was,
     // and the point is gone with what held it (docs/ports/sketch-edit.md, section 3, *Join*).
     // Drawn exactly as it solves, so nothing moves.
-    let f = opened(&tangent_arc_and_a_lines_middle_at_the_contact([20.0, 0.0]));
+    let f = opened(&tangent_arc_and_a_lines_middle_at_the_contact(
+        [20.0, 0.0],
+        false,
+    ));
     let before = f.saved_sketch();
     let split = f.ran(
         "sketch_split",

@@ -98,19 +98,20 @@ pub fn with_ids<T>(edit: impl Fn(&[ElementId]) -> Result<T, Error>) -> Result<T,
 }
 
 /// Fails unless each edge `tangent` of `before` that a split or a trim made a `tangent_on` in
-/// `after` is one at a point `before` holds on the very curve it's tangent on, by a
-/// `tangent_on` or a `midpoint`; or, `at_new_ends`, at a point the edit made (a trim's, where
-/// its cutter cuts, which the trim's own property holds to that cutter). Elsewhere the two
-/// curves needn't touch, and the cut would drag them together.
+/// `after` is one of the same two curves, at a point `before` holds on the one it's tangent
+/// on, by a `tangent_on` or a `midpoint`; or, `at_new_ends`, at a point the edit made (a
+/// trim's, where its cutter cuts, which the trim's own property holds to that cutter).
+/// Elsewhere the two curves needn't touch, and the cut would drag them together.
 #[track_caller]
 pub fn tangent_there_only_where_held(before: &Sketch, after: &Sketch, at_new_ends: bool) {
     for was in &before.constraints {
         let now = after.constraints.iter().find(|c| c.id == was.id);
-        let (Form::Tangent { .. }, Some(Form::TangentOn { at, b, .. })) =
+        let (Form::Tangent { a: x, b: y, .. }, Some(Form::TangentOn { at, b, .. })) =
             (&was.form, now.map(|c| &c.form))
         else {
             continue;
         };
+        assert!(b == x || b == y, "{was:?} became {now:?}, another curve's");
         let made = at_new_ends && !before.points.iter().any(|p| Some(&p.id) == at.element());
         let held = before.constraints.iter().any(|c| match &c.form {
             Form::TangentOn {
