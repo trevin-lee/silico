@@ -241,7 +241,18 @@ How each of the rules is met:
 
 ## 7. Recommendation
 
-TODO
+**Use CalculiX 2.24, built from source, with SPOOLES, on one thread, as a program of its own under a worker started for each solve.** Linear static and modal studies, in C3D10.
+
+- **From source, not from conda-forge.** The package gives the same answers, and is the way to start. But its results depend on the processor through OpenBLAS, it holds Silico to conda-forge's timing for a program whose source has already been replaced in place once, and it can't be put under the recipe. The build costs 80 seconds and a pinned gfortran.
+- **SPOOLES, not PaStiX or an iterative solver.** It's the one that is right for every study tried and repeats to the bit. PaStiX is 2 to 6 times faster at 100,000 nodes, and is worth a second look when a user's studies are too slow, once somebody has built it from source on both platforms and its modal results are right. The iterative solvers' stresses are off by up to 2.5 × 10⁻³.
+- **One thread.** On four, SPOOLES is 1.5 times as fast for twice the memory, and never gives the same bits twice.
+- **C3D10 only.** Not C3D4, which is 21 to 65% too stiff and looks fine.
+- **The core judges every solve,** by section 4's six checks. ccx's exit code isn't enough: it's 0 for a body flying off, for NaN, and for a full disk.
+- **The core estimates the cost before it starts,** from the matrix and not the node count, and refuses what won't fit.
+
+TODO decision in section 7
+
+**What it would cost to be wrong about ccx:** little that lasts. Everything Silico-specific is the deck's writer, the reader, and the checks, and the document would say nothing of the solver.
 
 ## 8. Runs, and what wasn't measured
 
@@ -259,4 +270,12 @@ Every run was on GitHub's hosted runners, from a temporary workflow on this bran
 
 TODO the last two runs
 
-TODO not measured
+**Not measured, and worth knowing before the design relies on it:**
+
+- **`RF` at a node held in a local system** (`*TRANSFORM`), as a slider at an angle needs. By the source it's right.
+- **A modal study of a preloaded part,** and whether a mode can be missed. ccx has no check for one.
+- **Windows.** The package is there; nothing here ran it.
+- **Two processors of one platform against each other,** on purpose. The runs landed on whatever GitHub gave (an EPYC 7763 and a Xeon 6975P-C among them).
+- **More than 16 GB,** or a mesh of a real part: every mesh here is a mapped one, more regular than a mesher's.
+- **The estimate of cost from the matrix's fill,** which section 5 calls for. Nobody has written it.
+- **Heat, plasticity, large movement, and shells.** Out of the first version's scope.
