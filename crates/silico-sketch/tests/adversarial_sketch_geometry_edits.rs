@@ -288,25 +288,25 @@ fn a_merge_in_a_sketch_already_redundant_elsewhere_is_no_worse_and_is_made() {
 
 /// Line `na000001` from (0, 0) to (40, 0) and circle `ca000001` about (20, 5), radius 5, edge
 /// tangent (`kt000001`, the circle on the line's left); ps000001 at `s`, the contact as drawn,
-/// held on the line (`ko000001`), and starting the arc `ma000001` about (20, -3), a quarter
+/// held on the line (`kh000001`), and starting the arc `ma000001` about (20, -3), a quarter
 /// turn to (17, -3), tangent on the circle there (`km000001`): it leaves (20, 0) along -x, the
 /// circle's own direction there +x.
 fn tangent_line_and_an_arc_from_the_contact(s: [f64; 2]) -> String {
     let [x, y] = s;
     let sketch = format!(
-        r#"{{"id": "s0000001", "type": "sketch", "v": 1, "name": "Contact", "plane": "xy", "points": [{{"id": "pa000001", "x": 0, "y": 0, "construction": false}}, {{"id": "pa000002", "x": 40, "y": 0, "construction": false}}, {{"id": "pc000001", "x": 20, "y": 5, "construction": false}}, {{"id": "pm000001", "x": 20, "y": -3, "construction": false}}, {{"id": "pm000002", "x": 17, "y": -3, "construction": false}}, {{"id": "ps000001", "x": {x:?}, "y": {y:?}, "construction": false}}], "lines": [{{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}}], "circles": [{{"id": "ca000001", "center": "pc000001", "radius": 5, "construction": false}}], "arcs": [{{"id": "ma000001", "center": "pm000001", "start": "ps000001", "end": "pm000002", "construction": false}}], "constraints": [{{"id": "km000001", "type": "tangent_on", "a": "ma000001", "at": "ps000001", "b": "ca000001", "direction": "opposite"}}, {{"id": "ko000001", "type": "on", "point": "ps000001", "curve": "na000001"}}, {{"id": "kt000001", "type": "tangent", "a": "ca000001", "b": "na000001", "side": "left"}}]}}"#
+        r#"{{"id": "s0000001", "type": "sketch", "v": 1, "name": "Contact", "plane": "xy", "points": [{{"id": "pa000001", "x": 0, "y": 0, "construction": false}}, {{"id": "pa000002", "x": 40, "y": 0, "construction": false}}, {{"id": "pc000001", "x": 20, "y": 5, "construction": false}}, {{"id": "pm000001", "x": 20, "y": -3, "construction": false}}, {{"id": "pm000002", "x": 17, "y": -3, "construction": false}}, {{"id": "ps000001", "x": {x:?}, "y": {y:?}, "construction": false}}], "lines": [{{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}}], "circles": [{{"id": "ca000001", "center": "pc000001", "radius": 5, "construction": false}}], "arcs": [{{"id": "ma000001", "center": "pm000001", "start": "ps000001", "end": "pm000002", "construction": false}}], "constraints": [{{"id": "km000001", "type": "tangent_on", "a": "ma000001", "at": "ps000001", "b": "ca000001", "direction": "opposite"}}, {{"id": "kh000001", "type": "on", "point": "ps000001", "curve": "na000001"}}, {{"id": "kt000001", "type": "tangent", "a": "ca000001", "b": "na000001", "side": "left"}}]}}"#
     );
     document(&[&sketch])
 }
 
 /// The half circle `na000001` about (20, 5), radius 5, counter-clockwise from (15, 5) under to
 /// (25, 5), edge tangent (`kt000001`) to the line `nb000001` from (10, 0) to (30, 0); ps000001
-/// at `s`, the contact as drawn, held on the arc (`ko000001`) and at the line's middle
+/// at `s`, the contact as drawn, held on the arc (`kh000001`) and at the line's middle
 /// (`km000001`).
 fn tangent_arc_and_a_lines_middle_at_the_contact(s: [f64; 2]) -> String {
     let [x, y] = s;
     let sketch = format!(
-        r#"{{"id": "s0000001", "type": "sketch", "v": 1, "name": "Middle", "plane": "xy", "points": [{{"id": "pa000001", "x": 15, "y": 5, "construction": false}}, {{"id": "pa000002", "x": 25, "y": 5, "construction": false}}, {{"id": "pb000001", "x": 10, "y": 0, "construction": false}}, {{"id": "pb000002", "x": 30, "y": 0, "construction": false}}, {{"id": "pc000001", "x": 20, "y": 5, "construction": false}}, {{"id": "ps000001", "x": {x:?}, "y": {y:?}, "construction": false}}], "lines": [{{"id": "nb000001", "from": "pb000001", "to": "pb000002", "construction": false}}], "circles": [], "arcs": [{{"id": "na000001", "center": "pc000001", "start": "pa000001", "end": "pa000002", "construction": false}}], "constraints": [{{"id": "km000001", "type": "midpoint", "point": "ps000001", "line": "nb000001"}}, {{"id": "ko000001", "type": "on", "point": "ps000001", "curve": "na000001"}}, {{"id": "kt000001", "type": "tangent", "a": "na000001", "b": "nb000001", "side": "left"}}]}}"#
+        r#"{{"id": "s0000001", "type": "sketch", "v": 1, "name": "Middle", "plane": "xy", "points": [{{"id": "pa000001", "x": 15, "y": 5, "construction": false}}, {{"id": "pa000002", "x": 25, "y": 5, "construction": false}}, {{"id": "pb000001", "x": 10, "y": 0, "construction": false}}, {{"id": "pb000002", "x": 30, "y": 0, "construction": false}}, {{"id": "pc000001", "x": 20, "y": 5, "construction": false}}, {{"id": "ps000001", "x": {x:?}, "y": {y:?}, "construction": false}}], "lines": [{{"id": "nb000001", "from": "pb000001", "to": "pb000002", "construction": false}}], "circles": [], "arcs": [{{"id": "na000001", "center": "pc000001", "start": "pa000001", "end": "pa000002", "construction": false}}], "constraints": [{{"id": "km000001", "type": "midpoint", "point": "ps000001", "line": "nb000001"}}, {{"id": "kh000001", "type": "on", "point": "ps000001", "curve": "na000001"}}, {{"id": "kt000001", "type": "tangent", "a": "na000001", "b": "nb000001", "side": "left"}}]}}"#
     );
     document(&[&sketch])
 }
@@ -376,7 +376,7 @@ fn an_on_left_beside_the_tangent_on_a_cut_would_make_is_wholly_redundant() {
     // (docs/ports/sketch-edit.md, section 3): the line up to the contact, tangent on the circle
     // there, with the `on` that held its end left in. The tangent_on puts the end on the
     // circle, so the `on` says nothing more: wholly redundant, not in part.
-    let sketch = r#"{"id": "s0000001", "type": "sketch", "v": 1, "name": "Contact", "plane": "xy", "points": [{"id": "pa000001", "x": 0, "y": 0, "construction": false}, {"id": "pc000001", "x": 20, "y": 5, "construction": false}, {"id": "ps000001", "x": 20, "y": 0, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "ps000001", "construction": false}], "circles": [{"id": "ca000001", "center": "pc000001", "radius": 5, "construction": false}], "arcs": [], "constraints": [{"id": "ko000001", "type": "on", "point": "ps000001", "curve": "ca000001"}, {"id": "kt000001", "type": "tangent_on", "a": "na000001", "at": "ps000001", "b": "ca000001", "direction": "opposite"}]}"#;
+    let sketch = r#"{"id": "s0000001", "type": "sketch", "v": 1, "name": "Contact", "plane": "xy", "points": [{"id": "pa000001", "x": 0, "y": 0, "construction": false}, {"id": "pc000001", "x": 20, "y": 5, "construction": false}, {"id": "ps000001", "x": 20, "y": 0, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "ps000001", "construction": false}], "circles": [{"id": "ca000001", "center": "pc000001", "radius": 5, "construction": false}], "arcs": [], "constraints": [{"id": "kh000001", "type": "on", "point": "ps000001", "curve": "ca000001"}, {"id": "kt000001", "type": "tangent_on", "a": "na000001", "at": "ps000001", "b": "ca000001", "direction": "opposite"}]}"#;
     let f = opened(&document(&[sketch]));
     let (problems, redundant) = f.redundant();
     assert_eq!(problems, json!([]));
