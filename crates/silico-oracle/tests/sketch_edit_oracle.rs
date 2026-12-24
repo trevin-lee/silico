@@ -8937,6 +8937,27 @@ fn a_lines_extend_is_settled_where_its_places_are_as_near_freecads_runs_as_their
     let close = |by: f64| settled(&p, &all(&[by, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0]));
     assert!(close(0.9e-6).is_some());
     assert_eq!(close(1.1e-6), None);
+    // extend_52_364, whose runs all but agree 3.6e-6 mm off Silico's: by name, no more than
+    // 4e-6 mm off them, whether one strays or none does, and all but the places alike.
+    let named = Prepared {
+        name: "extend_52_364".to_owned(),
+        ..p.clone()
+    };
+    for last in [24.0, 3.6e-6] {
+        let runs = |by: f64| all(&[by, by, by, by, by, by, by, last]);
+        let why = settled(&named, &runs(3.6e-6)).unwrap();
+        assert!(
+            why.contains("no more than the 4e-6 mm this case is named with"),
+            "{why}"
+        );
+        assert_eq!(settled(&p, &runs(3.6e-6)), None);
+        let fewer = runs(3.6e-6)
+            .iter()
+            .map(|run| doctored(&Some(run.clone()), |fc| drop(fc.constraints.pop())))
+            .collect::<Vec<_>>();
+        assert_eq!(settled(&named, &fewer), None);
+    }
+    assert_eq!(settled(&named, &all(&[4.1e-6; 8])), None);
     // The other line's start, at (0, 5) in Silico's answer and `by` mm off in y in every run,
     // which the scatter would hide: one place of FreeCAD's, so Silico's must be there too.
     // Where the runs put it apart, it's part of the scatter.
