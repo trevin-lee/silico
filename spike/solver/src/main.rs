@@ -341,6 +341,10 @@ fn judge(files: &[String]) {
             } else if off.is_finite() {
                 let _ = write!(line, ", off by {off:.3e}");
             }
+            if let (Wrong, Some(p)) = (v, &a[i].first.poses) {
+                let (l, t) = miss(&cases[i].sys, p, false);
+                let _ = write!(line, ", its worst joint {l:.3e} mm and {t:.3e} of a sine out");
+            }
             let _ = write!(line, ", solve {:.3} ms", a[i].first.ms);
             if a[i].count > 0 {
                 let _ = write!(line, ", {} steps, {} nudges", a[i].count, a[i].nudges);
@@ -415,6 +419,18 @@ fn judge(files: &[String]) {
     for (k, (name, _)) in read.iter().enumerate() {
         let list = |v: Verdict| (hand..cases.len()).filter(|i| verdicts[k][*i].0 == v).map(|i| cases[i].name.as_str()).take(14).collect::<Vec<_>>().join(" ");
         println!("{name}: wrong {}; hung {}; crashed {}", list(Wrong), list(Hung), list(Crashed));
+    }
+    // How far off the wrong answers are, so none is called wrong for being just past the line.
+    for (k, (name, a)) in read.iter().enumerate() {
+        let mut out: Vec<f64> = (hand..cases.len())
+            .filter(|i| verdicts[k][*i].0 == Wrong)
+            .filter_map(|i| a[i].first.poses.as_ref().map(|p| miss(&cases[i].sys, p, false)))
+            .map(|(l, t)| l.max(t))
+            .collect();
+        out.sort_by(f64::total_cmp);
+        if let (Some(least), Some(tenth), Some(half)) = (out.first(), out.get(out.len() / 10), out.get(out.len() / 2)) {
+            println!("{name}: {} wrong, their worst joints out by {least:.3e} mm or of a sine at least, a tenth under {tenth:.3e}, half under {half:.3e}", out.len());
+        }
     }
     let most = read[0].1.iter().map(|a| a.count).max().unwrap_or(0);
     println!("{}: the most steps any case took, {most} (bound {})", read[0].0, solve::MOST_STEPS * (1 + solve::MOST_NUDGES));
