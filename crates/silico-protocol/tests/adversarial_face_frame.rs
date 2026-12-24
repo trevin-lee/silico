@@ -37,15 +37,30 @@ fn rotated(k: [f64; 3], angle: f64, e: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|i| e[i] * c + kxe[i] * s + k[i] * ke * (1.0 - c))
 }
 
-/// The rotation's frame: its first two columns x and y, from `origin`. Its third column,
-/// R z, is its normal.
+/// The rotation's frame: its first two columns x and y, from `origin`, each made a unit, as
+/// the core makes a frame's axes (`FaceFrame::from_normal`). Its third column, R z, is its
+/// normal.
+///
+/// The formula's own column isn't always a unit to the check's 4ε. [`unit`]'s k is a unit
+/// only to its rounding, 1 + δ long with |δ| up to about 1.1ε, and the column k(k·e)(1 − cos)
+/// takes that twice, so near a half turn about an axis near e it's off by 2δ(k·e)²(1 − cos),
+/// up to 4δ, besides its own rounding: up to 5.5ε in 90 million turns, about one turn in a
+/// million past 4ε
+/// ([`a_turns_own_column_can_be_too_short_for_a_frame_and_made_a_unit_is_sound`]).
 fn rotation(k: [f64; 3], angle: f64, origin: [f64; 3]) -> FaceFrame {
     FaceFrame {
         origin,
-        x: rotated(k, angle, [1.0, 0.0, 0.0]),
-        y: rotated(k, angle, [0.0, 1.0, 0.0]),
+        x: unit(rotated(k, angle, [1.0, 0.0, 0.0])),
+        y: unit(rotated(k, angle, [0.0, 1.0, 0.0])),
     }
 }
+
+/// The turn an exploration found (proptest's shrunk input at seed 16380312540621225877,
+/// #769): 155.6° about an axis 16.6° off x.
+const SHORT_TURN: ([f64; 3], f64) = (
+    [0.9582424326648532, 0.15644747737342338, 0.2393650497964061],
+    2.7159332159008875,
+);
 
 fn refused(frame: FaceFrame, says: &str) {
     let err = frame.check().unwrap_err();
@@ -634,6 +649,49 @@ fn a_frames_origin_past_max_length_on_its_axis_is_n_n_dot_p_to_rounding() {
     assert!((dot(n, frame.origin) - offset).abs() <= 8.0 * f64::EPSILON * size);
 }
 
+/// The property of one rotation: its frame passes the check, and its normal is the
+/// rotation's third column, to 64ε (1.4e-14), past the 56ε that rounding could put between
+/// them at worst. [`unit`]'s k is 1 + δ long, |δ| ≤ 1.75ε (three squares and two sums, a
+/// root, a division), which moves a column by at most |δ|(sin a + 2(1 − cos a)) ≤ 7.5ε; its
+/// own sines, products, and sums, by at most 8.6ε more: 16.1ε a column. The normal carries
+/// both its columns', each made a unit (1.75ε), and its own cross product's and unit's:
+/// 39.5ε, and the third column 16.1ε. In 90 million turns the most was 6.6ε, and 1,529 were
+/// past the 1e-15 this was held to. A reversed normal, or another column, is off by 0.8 or
+/// more.
+fn rotations_frame_is_sound(k: [f64; 3], a: f64, o: [f64; 3]) -> Result<(), TestCaseError> {
+    let frame = rotation(k, a, o);
+    prop_assert_eq!(frame.check(), Ok(()), "{:?}", frame);
+    let n = SketchPlane::Face(frame).normal();
+    let third = rotated(k, a, [0.0, 0.0, 1.0]);
+    prop_assert!(
+        off(n, third) <= 64.0 * f64::EPSILON,
+        "{:?} vs {:?}",
+        n,
+        third
+    );
+    Ok(())
+}
+
+#[test]
+fn a_turns_own_column_can_be_too_short_for_a_frame_and_made_a_unit_is_sound() {
+    // The turn's x column as the formula gives it: 4.15ε short of a unit, by exact decimal
+    // arithmetic on its digits (its length 0.99999999999999907759), so past the 4ε a unit
+    // may be off by, and refused. The check is right: the core makes every axis it sends a
+    // unit, within an ulp, however it was turned. So made a unit, it's sound.
+    let (k, a) = SHORT_TURN;
+    let column = rotated(k, a, [1.0, 0.0, 0.0]);
+    assert_eq!(
+        column,
+        [0.8437538602905028, 0.38529080448933856, 0.373671539217039]
+    );
+    let raw = FaceFrame {
+        x: column,
+        ..rotation(k, a, [0.0; 3])
+    };
+    refused(raw, "the face frame's x axis must be a unit vector");
+    rotations_frame_is_sound(k, a, [0.0; 3]).unwrap();
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(4000))]
 
@@ -643,11 +701,7 @@ proptest! {
     fn every_rotation_is_a_sound_frame_whose_normal_is_its_third_column(
         k in axis(), a in angle(), o in point()
     ) {
-        let frame = rotation(k, a, o);
-        prop_assert_eq!(frame.check(), Ok(()), "{:?}", frame);
-        let n = SketchPlane::Face(frame).normal();
-        let third = rotated(k, a, [0.0, 0.0, 1.0]);
-        prop_assert!(off(n, third) <= 1e-15, "{:?} vs {:?}", n, third);
+        rotations_frame_is_sound(k, a, o)?;
     }
 
     /// A frame as the core will make it (`FaceFrame::from_normal`), from any unit normal n,
