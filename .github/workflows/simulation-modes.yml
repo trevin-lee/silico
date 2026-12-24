@@ -1,0 +1,38 @@
+# Temporary, on a branch that is never merged: the frequencies of parts nothing holds (docs/study/simulation-solver.md).
+name: simulation modes
+on:
+  push:
+    branches: [spike/simulation-prying]
+    paths: [.github/workflows/simulation-modes.yml]
+permissions:
+  contents: read
+jobs:
+  modes:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, part: check}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    defaults:
+      run:
+        shell: bash -eo pipefail {0}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.81.0
+          run-install: false
+      - name: CalculiX from conda-forge
+        run: |
+          set -euxo pipefail
+          mkdir "$RUNNER_TEMP/ccx" && cd "$RUNNER_TEMP/ccx"
+          pixi init .
+          pixi add calculix==2.24
+          pixi list
+          echo "CCX=$PWD/.pixi/envs/default/bin/ccx" >>"$GITHUB_ENV"
+          if [ "$(uname)" = Darwin ]; then sysctl -n machdep.cpu.brand_string hw.ncpu; else lscpu | head -20; fi
+      - run: cd tests/simulation && python3 modes.py "$CCX"
