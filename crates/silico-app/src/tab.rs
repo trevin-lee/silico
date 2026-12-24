@@ -2585,15 +2585,15 @@ impl Tab {
     /// the open sketch's geometry, and `inset`, the bands its bar and palette cover, in the
     /// canvas's pixels; nothing outside sketch mode.
     pub fn frame_view(&mut self, inset: silico_ui::navigate::Inset) {
-        let framing = self
-            .sketch
-            .as_ref()
-            .map_or_else(silico_ui::navigate::Framing::default, |mode| {
-                silico_ui::navigate::Framing {
-                    sketch_box: mode.model_box(),
-                    inset,
-                }
-            });
+        let framing =
+            self.sketch
+                .as_ref()
+                .map_or_else(silico_ui::navigate::Framing::default, |mode| {
+                    silico_ui::navigate::Framing {
+                        sketch_box: mode.model_box(),
+                        inset,
+                    }
+                });
         self.view.frame_with(framing);
     }
 

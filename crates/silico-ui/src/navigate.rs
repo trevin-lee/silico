@@ -1,8 +1,8 @@
 //! The viewport's camera controls, which both apps share (docs/design/m5.0-app.md, section 8,
 //! *Navigation*; docs/ux/fusion.md, *Navigation defaults* and *ViewCube and Navigation Bar*;
-//! docs/design/gpui-port.md, section 3, *Input*): orbit about
-//! the target, pan, zoom toward the cursor, fit, the named views, and the projection. The
-//! camera is the app's own (decision 29), held in `f64` as the core's [`Camera`], and never
+//! docs/design/gpui-port.md, section 3, *Input*): orbit about the target, pan, zoom toward
+//! the cursor, fit, the named views, and the projection. The camera is the app's own
+//! (decision 29), held in `f64` as the core's [`Camera`], and never
 //! reaches a document (section 11). Each control gives the camera it makes, or none when
 //! that camera makes no frame ([`Camera::frame`]: non-finite, or past the least or the most
 //! a camera may be; its angle's range at a size is the frame's own check, and the app's

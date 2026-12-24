@@ -3,9 +3,8 @@
 //! the egui app's `theme` turns into egui's colours and the GPUI app's into GPUI's, and which
 //! `silico-render`'s frames take as they are ([`rgb_of`] for those it takes without alpha).
 //! Rerun's greys, the surfaces, text, selection, and state colours the GPUI app draws so far,
-//! the axes, the sketch states' colours, the viewport's, and how long its view transitions take.
-//! The egui app's other tokens move
-//! here as the panes that use them are ported.
+//! the axes, the sketch states' colours, the viewport's, and how long its view transitions
+//! take. The egui app's other tokens move here as the panes that use them are ported.
 //!
 //! The values are Rerun's design tokens, from `re_ui` 0.38.1 (`data/dark_theme.ron`,
 //! `data/color_table.ron`, and `src/design_tokens.rs`), but for the few the prototype proposes

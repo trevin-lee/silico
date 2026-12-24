@@ -4377,9 +4377,9 @@ mod tests {
 
     #[test]
     fn sketch_modes_bands_are_the_drawn_panels_and_as_far_again_in_pixels_rounded_up() {
-        use silico_ui::navigate::Inset;
         use crate::sketch::Panels;
         use eframe::egui::{Rect, pos2};
+        use silico_ui::navigate::Inset;
         // A canvas from (200, 100) to (1000, 700) points; the bar 10 below its top and 32
         // tall, the palette 12 in from its right and 212 wide.
         let canvas = Rect::from_min_max(pos2(200.0, 100.0), pos2(1000.0, 700.0));
