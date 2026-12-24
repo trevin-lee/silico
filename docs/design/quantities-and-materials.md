@@ -158,7 +158,7 @@ A `bodies` list keyed by feature was the other way. It's a second list to keep i
 
 ## 4. The library
 
-A table in the core, as `hole_sizes` is: data that a command copies from and that **no rebuild, check, or read of a result ever reads.**
+A table in the core, as `hole_sizes` is: data that a command copies from. **No rebuild and no result ever reads it;** only the warning of 4.4 compares a document with it.
 
 **4.1 A row** has its `name`, which is unique and never changed or used again (`EN AW-6082-T6, extrusion, over 5 to 15 mm`); the `standard`, `form`, and thickness it holds for (`over` and `to`, mm); and a `material`, as `add_material` takes one, with a short name (`EN AW-6082-T6`), its values, and a `source` naming both readings. A row found wrong is retired and another added, since files hold its name.
 
