@@ -2374,6 +2374,25 @@ fn a_save_this_session_left_part_written_refuses_the_next_saying_where_the_text_
     assert_ne!(f.file(), STORED);
 }
 
+#[test]
+fn a_file_made_again_after_a_read_found_it_gone_is_said_to_be_gone() {
+    // The one open decides, whatever is at the path by the time it's judged: so the advice
+    // is to put the file back, never that it isn't one this user may read.
+    let f = opened(STORED);
+    let session = f.session();
+    std::fs::remove_file(&f.path).unwrap();
+    let reread = session
+        .reread(Rereads::OutsideTransaction)
+        .unwrap()
+        .unwrap();
+    std::fs::write(&f.path, STORED).unwrap();
+    let refused = session.reload_from(reread, &|_| Ok(())).err().unwrap();
+    assert_eq!(
+        refused.errors()[0].suggestion(),
+        Some(put_back(f.path.to_str().unwrap()).as_str())
+    );
+}
+
 /// What's done to a session's file outside it, given its path.
 type Meddling = fn(&Path);
 
