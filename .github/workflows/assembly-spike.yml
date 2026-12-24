@@ -1,0 +1,108 @@
+# Temporary: docs/ports/assembly.md's solver spike, on this branch only. Deleted before its
+# pull request is ready.
+name: assembly spike
+
+on:
+  push:
+    branches: [docs/assembly-port]
+    paths: ["spike/**", ".github/workflows/assembly-spike.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: assembly-spike
+  cancel-in-progress: true
+
+jobs:
+  solve:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, name: linux-x86_64, arch: "" }
+          - { os: macos-15, name: macos-arm64, arch: "-arm64" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.81.0
+          environments: default
+          locked: true
+          cache: false
+          post-cleanup: false
+      - run: rustup toolchain install
+      - name: OCCT's cache key
+        id: occt
+        run: |
+          recipe=$(git rev-parse HEAD:third_party/occt HEAD:pixi.toml HEAD:pixi.lock HEAD:rust-toolchain.toml | shasum -a 256 | cut -c1-16)
+          echo "key=occt-v1-$ImageOS${{ matrix.arch }}-$recipe" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/silico/occt
+          key: ${{ steps.occt.outputs.key }}
+      - name: The recipe
+        run: pixi run occt
+      - name: OndselSolver at FreeCAD 1.1.3's commit, and at its latest
+        run: |
+          set -euo pipefail
+          git clone --quiet https://github.com/FreeCAD/OndselSolver.git "$RUNNER_TEMP/pin"
+          cp -R "$RUNNER_TEMP/pin" "$RUNNER_TEMP/latest"
+          git -C "$RUNNER_TEMP/pin" checkout --quiet 30e9b64e8bf881d438d4b88834f9ba3674865418
+          git -C "$RUNNER_TEMP/latest" log -1 --format='latest %H %cs'
+      - name: Build
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin" results
+          pixi run bash spike/ondsel/build.sh "$RUNNER_TEMP/pin" "$RUNNER_TEMP/bin/spike" -DNDEBUG
+          pixi run bash spike/ondsel/build.sh "$RUNNER_TEMP/pin" "$RUNNER_TEMP/bin/spike-asserts"
+          pixi run bash spike/ondsel/build.sh "$RUNNER_TEMP/latest" "$RUNNER_TEMP/bin/spike-latest" -DNDEBUG
+      - name: No platform math
+        run: pixi run bash third_party/occt/scripts/check-math-imports.sh "$RUNNER_TEMP/bin/spike"
+      - name: Cases
+        run: python3 spike/ondsel/run.py "$RUNNER_TEMP/bin/spike" results/${{ matrix.name }}.txt 1000
+      - name: Cases, the latest solver
+        run: python3 spike/ondsel/run.py "$RUNNER_TEMP/bin/spike-latest" results/${{ matrix.name }}-latest.txt 1000
+      - name: Closed forms
+        run: python3 spike/ondsel/check.py results/${{ matrix.name }}.txt; python3 spike/ondsel/check.py results/${{ matrix.name }}-latest.txt
+      - name: Timing
+        run: |
+          "$RUNNER_TEMP/bin/spike" bench | tee results/${{ matrix.name }}.bench
+          "$RUNNER_TEMP/bin/spike-latest" bench | tee results/${{ matrix.name }}-latest.bench
+      - name: FreeCAD's recorded drags
+        run: |
+          for i in 1 2; do "$RUNNER_TEMP/bin/spike-asserts" asmt "$RUNNER_TEMP/pin/testapp" >results/${{ matrix.name }}-backhoe-$i.txt || echo "exit $?"; done
+          cmp results/${{ matrix.name }}-backhoe-1.txt results/${{ matrix.name }}-backhoe-2.txt && echo "the same twice"
+          rm results/${{ matrix.name }}-backhoe-2.txt
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.name }}
+          path: results
+          retention-days: 14
+      - name: Sanitizers
+        if: ${{ !cancelled() && matrix.name == 'linux-x86_64' }}
+        continue-on-error: true
+        run: |
+          pixi run bash spike/ondsel/build.sh "$RUNNER_TEMP/pin" "$RUNNER_TEMP/bin/spike-san" -DNDEBUG -fsanitize=address,undefined -fno-omit-frame-pointer
+          export ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1
+          for c in $("$RUNNER_TEMP/bin/spike-san" list) ; do
+            "$RUNNER_TEMP/bin/spike-san" "$c" >/dev/null 2>"$RUNNER_TEMP/err" || true
+            [ -s "$RUNNER_TEMP/err" ] && { echo "== $c"; grep -E "ERROR|runtime error|SUMMARY|leaked" "$RUNNER_TEMP/err" | sort | uniq -c | head -8; }
+          done; true
+
+  compare:
+    needs: solve
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - name: Byte for byte across platforms
+        run: |
+          for f in .txt -latest.txt -backhoe-1.txt; do
+            a=linux-x86_64/linux-x86_64$f b=macos-arm64/macos-arm64$f
+            sha256sum "$a" "$b"
+            if cmp "$a" "$b"; then echo "SAME $f"; else echo "DIFFERENT $f"; diff "$a" "$b" | head -60; fi
+          done
