@@ -7,7 +7,8 @@
 //! nextest), but only where `SILICO_METAL_WINDOW=1` (the app's macOS lane,
 //! .github/workflows/app-macos.yml): elsewhere it lists none, and opens no window.
 //! It checks the quits macOS asks for too (section 5): in this process, and, as an app ends once,
-//! in others of itself, each with a window of its own.
+//! in others of itself, each with a window of its own, one of them the control, where nothing
+//! catches them.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -108,12 +109,16 @@ mod window {
         let path = dir.path().join("block.silico");
         std::fs::write(&path, BLOCK).unwrap();
         let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
-        let quits = silico_surface::QuitRequests::catch().unwrap();
+        // The control's process leaves GPUI's delegate as GPUI has it.
+        let caught = std::env::var(ELSEWHERE).as_deref() != Ok(UNCAUGHT);
+        let quits = caught.then(|| silico_surface::QuitRequests::catch().unwrap());
         // GPUI's delegate answers them now, so they're caught once.
-        assert_eq!(
-            silico_surface::QuitRequests::catch().err(),
-            Some(silico_surface::QuitError::Answered)
-        );
+        if caught {
+            assert_eq!(
+                silico_surface::QuitRequests::catch().err(),
+                Some(silico_surface::QuitError::Answered)
+            );
+        }
         gpui_platform::application().run(move |cx| {
             gpui_core::init(cx);
             cx.text_system()
@@ -154,7 +159,9 @@ mod window {
                 let shell = cx.new(|cx| Shell::new(sessions, start, cx));
                 let may_end: Rc<dyn Fn() -> bool> = Rc::new(actions::may_end(&shell, window, cx));
                 *keep.borrow_mut() = Some((shell.clone(), Rc::clone(&may_end)));
-                quits.ask(move || may_end());
+                if let Some(quits) = quits {
+                    quits.ask(move || may_end());
+                }
                 cx.new(|cx| gpui_core::Root::new(shell, window, cx))
             });
             cx.spawn(async move |cx| {
@@ -167,10 +174,12 @@ mod window {
                                 refused_then_agreed(cx, &shell, handle.into(), &held, &ending).await
                             }
                             Ok(BUSY) => ends_once_free(cx, &shell, &*may_end, &ending).await,
+                            Ok(UNCAUGHT) => ends_unasked(cx, &shell, &held, &ending).await,
                             _ => match checks(cx, &shell, handle)
                                 .await
                                 .and_then(|()| elsewhere(AGREED))
                                 .and_then(|()| elsewhere(BUSY))
+                                .and_then(|()| elsewhere(UNCAUGHT))
                             {
                                 Ok(()) => ends_at_once(cx, &shell, &ending).await,
                                 failed => failed,
@@ -397,6 +406,8 @@ mod window {
     const AGREED: &str = "agreed";
     /// [`ends_once_free`]'s.
     const BUSY: &str = "busy";
+    /// [`ends_unasked`]'s.
+    const UNCAUGHT: &str = "uncaught";
 
     /// This test run again as the process that checks `which`: it must end itself, passed.
     fn elsewhere(which: &str) -> Result<(), String> {
@@ -507,6 +518,27 @@ mod window {
         cx.background_executor().timer(PATIENCE).await;
         Err(format!(
             "waited {PATIENCE:?} till a quit asked for while the app was busy ended it"
+        ))
+    }
+
+    /// The control: the first quit of [`refused_then_agreed`]'s, the block edited, where
+    /// nothing was added to GPUI's delegate. It ends the app with nobody asked, so what asks
+    /// elsewhere is what [`silico_surface::QuitRequests::catch`] adds.
+    async fn ends_unasked<P: Clients + 'static>(
+        cx: &mut AsyncApp,
+        shell: &Entity<Shell<P>>,
+        sessions: &Sessions<P>,
+        ending: &Cell<bool>,
+    ) -> Result<(), String> {
+        until(cx, shell, "the block is open", |s| s.session().is_some()).await?;
+        let session = cx.update(|cx| shell.read(cx).session().copied()).unwrap();
+        edit(sessions, &session, 41);
+        ending.set(true);
+        cx.update(|cx| cx.quit());
+        cx.background_executor().timer(PATIENCE).await;
+        let asking = cx.update(|cx| shell.read(cx).is_asking());
+        Err(format!(
+            "waited {PATIENCE:?} till a quit nothing caught ended the app (asked: {asking})"
         ))
     }
 
