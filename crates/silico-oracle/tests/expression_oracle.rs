@@ -28,7 +28,6 @@ fn every_row() -> Vec<Row> {
 fn every_expression_row_is_as_it_says_in_silico_and_in_freecad_by_the_oracle() {
     let rows = every_row();
     let found = expressions::run(&rows).unwrap();
-    println!("{found}");
     assert!(
         found.differences.is_empty(),
         "{} rows:\n{}",
