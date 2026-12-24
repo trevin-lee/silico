@@ -611,6 +611,9 @@ pub enum FreecadEdit {
         position: i32,
         target: Option<[f64; 2]>,
         places: Vec<[i32; 2]>,
+        /// Set only as a sweep's nudged runs ([`nudge`]) ask it: each geometry where Silico's
+        /// solve left it, as a merge's `answer` is.
+        answer: Option<Vec<FreecadGeometry>>,
     },
 }
 
@@ -875,6 +878,7 @@ pub fn plan(sketch: &Sketch, model: &FreecadSketch, edit: &Edit) -> Plan {
                     },
                     target: written.map(|(_, at)| at),
                     places,
+                    answer: None,
                 }
             }
             None => return Plan::Refuses(format!("FreeCAD has no geometry {curve}")),
@@ -1029,7 +1033,8 @@ pub struct FreecadEdited {
     #[serde(default)]
     pub placed: Option<PlacedSolve>,
     /// For points merged from apart that Silico merges, the solve of the sketch drawn at
-    /// Silico's answer, then merged: whether FreeCAD's own solve takes that answer as one.
+    /// Silico's answer, then merged, and for a nudged extend, of the sketch drawn there:
+    /// whether FreeCAD's own solve takes that answer as one ([`answer_taken`]).
     #[serde(default)]
     pub answered: Option<PlacedSolve>,
     /// For an extend, where FreeCAD's own edit left the curve's moving end, before the harness
@@ -1683,7 +1688,7 @@ fn judged(p: &Prepared, theirs: Option<&Theirs>, details: Details) -> Verdict {
                     // places checked; and, its places not, constraints found redundant (-2) and
                     // nothing else new, or conflicting (-3) and nothing newly malformed.
                     // Or a failure once FreeCAD's coincidence, solved as it's added, had
-                    // taken a line to nothing ([`failed_once_collapsed`]).
+                    // taken the line Silico names to nothing ([`failed_once_collapsed`]).
                     Some(Pinned::SolvesOrRollsBack) => {
                         rolled_back(p, theirs)
                             || (matches!(theirs, Some(Theirs::Edited(fc)) if measured_rollback(fc))
@@ -3012,12 +3017,14 @@ struct TangentChord {
 }
 
 impl TangentChord {
-    /// How long the line is in `geometry`, FreeCAD's in the model's order, where that's
-    /// nothing within its solver's convergence: its far end, on the arc's circle, off the line's
-    /// tangent there by at most the comparison's tolerance (its length squared over the circle's
-    /// diameter). PlaneGCS takes a residual of 1e-10 as solved, so its solve ends with the line up
-    /// to 3.6e-5 mm long (`edit_265_143`, its arc's radius 6.956, 60 runs), not at nothing. None
-    /// for a line longer than that.
+    /// How long the line is in `geometry`, FreeCAD's in the model's order, where the chord it
+    /// is keeps its tangency within the comparison's tolerance for a point's place: its far
+    /// end, on the arc's circle, off the line's tangent there by at most 1e-8 mm. That is its
+    /// length squared over the circle's diameter, never its length: a tangency holds a chord's
+    /// far end only to the second order, so FreeCAD's solve, which takes a residual of 1e-10 as
+    /// solved, ends with the line up to 3.6e-5 mm long and that end 9.3e-11 mm off
+    /// (`edit_265_143`, its arc's radius 6.956; `edit_255_49`'s 1.0e-10; 60 runs each). None for
+    /// a line longer than that.
     fn collapsed(&self, geometry: &[FcGeometry]) -> Option<f64> {
         let length = curve_length(geometry.get(self.line_at)?)?;
         let radius = geometry.get(self.arc_at)?.radius?;
@@ -3107,29 +3114,20 @@ fn started_otherwise(p: &Prepared, theirs: Option<&Theirs>) -> Option<(String, &
     merged_apart(p)?;
     let new = |after: &[usize], before: &[usize]| after.iter().any(|i| !before.contains(i));
     let b = &fc.before;
-    let clean = |solve: &PlacedSolve| {
-        let d = &solve.solve;
-        b.code == 0
-            && d.code == 0
-            && !new(&d.redundant, &b.redundant)
-            && !new(&d.conflicting, &b.conflicting)
-            && !new(&d.malformed, &b.malformed)
-            && d.dof == s.ours.dofs
-    };
-    let (as_well, anchor) = if fc.placed.as_ref().is_some_and(clean) {
+    let (as_well, anchor) = if fc
+        .placed
+        .as_ref()
+        .is_some_and(|placed| clean_as_silicos(s, fc, placed))
+    {
         (
             "its solve of the same merge from the kept point's place is clean too (#se-so-does-any-refusal-of-the)",
             "se-so-does-any-refusal-of-the",
         )
-    } else if let (
-        Some(answered),
-        FreecadEdit::Merge {
-            answer: Some(answer),
-            ..
-        },
-    ) = (&fc.answered, &job.edit)
-        && clean(answered)
-        && left_where_drawn(answer, &answered.geometry)
+    } else if let FreecadEdit::Merge {
+        answer: Some(answer),
+        ..
+    } = &job.edit
+        && answer_taken(s, fc, answer)
     {
         (
             "its solve of the same merge from Silico's answer is clean and leaves every place there (#se-a-merge-freecads-start-hides)",
@@ -3160,6 +3158,27 @@ fn started_otherwise(p: &Prepared, theirs: Option<&Theirs>) -> Option<(String, &
         ),
         anchor,
     ))
+}
+
+/// Whether FreeCAD's `solve` is clean, nothing redundant, conflicting, or malformed that the
+/// case's own solve didn't find, at Silico's degrees of freedom.
+fn clean_as_silicos(s: &SilicoEdited, fc: &FreecadEdited, solve: &PlacedSolve) -> bool {
+    let new = |after: &[usize], before: &[usize]| after.iter().any(|i| !before.contains(i));
+    let (b, d) = (&fc.before, &solve.solve);
+    b.code == 0
+        && d.code == 0
+        && !new(&d.redundant, &b.redundant)
+        && !new(&d.conflicting, &b.conflicting)
+        && !new(&d.malformed, &b.malformed)
+        && d.dof == s.ours.dofs
+}
+
+/// Whether FreeCAD's own solve takes Silico's answer as one: the sketch drawn at it, as
+/// `answer` has it, solves clean and stays where it was drawn.
+fn answer_taken(s: &SilicoEdited, fc: &FreecadEdited, answer: &[FreecadGeometry]) -> bool {
+    fc.answered.as_ref().is_some_and(|answered| {
+        clean_as_silicos(s, fc, answered) && left_where_drawn(answer, &answered.geometry)
+    })
 }
 
 /// Whether each of `geometry`, FreeCAD's after a solve, is where `drawn` drew it, in order:
@@ -3207,23 +3226,25 @@ pub fn rolled_back(p: &Prepared, theirs: Option<&Theirs>) -> bool {
 }
 
 /// Whether FreeCAD's merge of `p` fails its solve (-1), nothing newly redundant, conflicting, or
-/// malformed, once the solve its coincidence is added with had taken a line of the sketch to
-/// 1e-7 mm or less (`edit_226_134` 6.9e-12 mm, `edit_322_208` 2.2e-9 mm), the line collapsed as
-/// Silico's refusal says of its own solve (#se-a-line-the-solve-shortens-to): a worse solve its
+/// malformed, once the solve its coincidence is added with had taken to 1e-7 mm or less a line
+/// that Silico's refusal says its own solve does (`edit_322_208`'s n0000005, 2.2e-9 mm in
+/// FreeCAD's and 2.3e-10 in Silico's; #se-a-line-the-solve-shortens-to): a worse solve its
 /// Coincident command rolls back ([`rolled_back_worse`]), its places the collapse's, not the
 /// case's.
 fn failed_once_collapsed(p: &Prepared, theirs: Option<&Theirs>) -> bool {
-    let Some(Theirs::Edited(fc)) = theirs else {
+    let (Some(Theirs::Edited(fc)), SilicoSide::Edited(s)) = (theirs, &p.silico) else {
+        return false;
+    };
+    let Err(refused) = &s.ours.outcome else {
         return false;
     };
     let new = |after: &[usize], before: &[usize]| after.iter().any(|i| !before.contains(i));
     let (b, a) = (&fc.before, &fc.after);
-    let collapsed = fc
-        .geometry
-        .iter()
-        .filter(|g| g.kind == "line")
-        .filter_map(curve_length)
-        .any(|l| l <= LENGTH_TOLERANCE);
+    let collapsed = p.model.elements.iter().zip(&fc.geometry).any(|(id, g)| {
+        g.kind == "line"
+            && refused.elements().contains(id)
+            && curve_length(g).is_some_and(|l| l <= LENGTH_TOLERANCE)
+    });
     a.code == -1
         && !new(&a.redundant, &b.redundant)
         && !new(&a.conflicting, &b.conflicting)

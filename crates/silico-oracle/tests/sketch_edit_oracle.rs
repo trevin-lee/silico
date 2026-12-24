@@ -5944,36 +5944,41 @@ fn a_merge_neither_of_freecads_starts_solves_is_excused_only_where_it_takes_sili
 
 #[test]
 fn a_merge_freecad_fails_once_it_has_collapsed_a_line_agrees_with_silicos_collapse() {
-    // edit_226_134 and edit_322_208: merges from apart whose solve takes a line to nothing,
-    // which Silico refuses (#se-a-line-the-solve-shortens-to). FreeCAD's coincidence, solved as
-    // it's added, does too, and its next solve then fails (-1) in most runs and is clean in
-    // others: either way the two agree.
-    let (prepared, theirs) = swept_all(&[(226, 134), (322, 208)]);
+    // edit_322_208 and edit_226_134: merges from apart whose solve takes lines n0000005 and
+    // n0000007 to nothing, which Silico refuses (#se-a-line-the-solve-shortens-to). FreeCAD's
+    // coincidence, solved as it's added, does too in edit_322_208, and its next solve then
+    // fails (-1) in most runs and is clean in others: either way the two agree. In
+    // edit_226_134 it takes other lines to nothing, which this doesn't read as agreement.
+    let (prepared, theirs) = swept_all(&[(322, 208), (226, 134)]);
+    agrees(&verdict(&prepared[0], theirs[0].as_ref()));
     for (p, fc) in prepared.iter().zip(&theirs) {
         assert_eq!(rule(p), Some(Rule::MergeSolveUnbuildable), "{:?}", p.silico);
-        agrees(&verdict(p, fc.as_ref()));
-        // The failure, whatever this run gave: the first line `length` long, every line but
-        // it longer than 1e-7 mm.
-        let failed = |length: f64| {
+        assert_eq!(p.model.elements[..2], ["n0000005", "n0000006"]);
+        // The failure, whatever this run gave: `line` `length` long, every line but it longer
+        // than 1e-7 mm.
+        let failed = |line: usize, length: f64| {
             doctored(fc, move |fc| {
                 fc.after = fc.before.clone();
                 fc.after.code = -1;
                 for (i, g) in fc.geometry.iter_mut().enumerate() {
                     if g.kind == "line" {
                         let start = [i as f64, 0.0];
-                        let long = if i == 0 { length } else { 5.0 };
+                        let long = if i == line { length } else { 5.0 };
                         g.points.insert("1".to_owned(), start);
                         g.points.insert("2".to_owned(), [start[0], long]);
                     }
                 }
             })
         };
-        let v = verdict(p, Some(&failed(1e-7)));
+        let v = verdict(p, Some(&failed(0, 1e-7)));
         agrees(&v);
         assert!(v.refused, "{}: {v:?}", p.name);
+        // Not the line Silico names.
+        let v = verdict(p, Some(&failed(1, 1e-7)));
+        assert!(!v.refused && v.how.len() == 1, "{}: {v:?}", p.name);
         // A line longer than the floor isn't collapsed; nor is a failure with a constraint in
         // conflict beside it, or a merge that dropped a constraint of the case's, this one.
-        let v = verdict(p, Some(&failed(1.1e-7)));
+        let v = verdict(p, Some(&failed(0, 1.1e-7)));
         assert!(!v.refused && v.how.len() == 1, "{}: {v:?}", p.name);
         let changes: [fn(&mut FreecadEdited); 4] = [
             |fc| fc.after.conflicting.push(1),
@@ -5984,7 +5989,7 @@ fn a_merge_freecad_fails_once_it_has_collapsed_a_line_agrees_with_silicos_collap
             },
         ];
         for change in changes {
-            let v = verdict(p, Some(&doctored(&Some(failed(1e-7)), change)));
+            let v = verdict(p, Some(&doctored(&Some(failed(0, 1e-7)), change)));
             assert!(!v.refused && v.how.len() == 1, "{}: {v:?}", p.name);
         }
     }

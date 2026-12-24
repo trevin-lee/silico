@@ -1,29 +1,36 @@
 //! A sweep's case that still differs after its reruns ([`super::rerun`]), against more of
-//! FreeCAD's answers to it (#540). FreeCAD 1.1.3 solves a sketch's unknowns in the order of
-//! their memory addresses, and takes a case drawn a unit in its last place off Silico's, as its
-//! geometry's angles and lengths come back rounded (docs/ports/sketcher.md, "Determinism"). A
-//! sketch its constraints leave free has many answers, and where a drag passes through a line
-//! of no length, or stops short of its target, which of them a solver gives turns on both. Runs
+//! FreeCAD's answers to it (#540). A sketch its constraints leave free has many answers, and
+//! where a drag passes through a line of no length, or stops short of its target, which of them
+//! a solver gives turns on its unknowns' order, which FreeCAD 1.1.3 takes from their memory
+//! addresses (docs/ports/sketcher.md, "Determinism"), and on its arithmetic's last bits. The two
+//! sides differ in both by no fault of either: a different compiler's build of PlaneGCS, and a
+//! merged end that is one point in Silico's equations and two held together in FreeCAD's. Runs
 //! alone in a FreeCAD of their own mostly repeat one heap, so they show little of it. So FreeCAD
-//! is asked the case [`NUDGES`] times more, each time nudged by neither more nor less than what
-//! the two sides differ by anyway: its heap shuffled, and each number it's drawn from moved by a
-//! unit in its last place or left (`oracle.py`, `nudged`). A difference is a harness limit, left
-//! uncompared, only where FreeCAD's own answers say it is ([`settled`]):
+//! is asked the case [`NUDGES`] times more, each time with its heap shuffled and each number it's
+//! drawn from moved by a unit in its last place or left (`oracle.py`, `nudged`). A difference is
+//! a harness limit, left uncompared, only where FreeCAD's own answers say it is ([`settled`]):
 //!
 //! - some run gives Silico's answer whole, compared in full; or,
 //! - for a line's extend, whose drag stops where its steps grow small, anywhere along what the
 //!   constraints leave free, Silico's places are no farther from the nearest run's than 1 in
-//!   [`REACH`] of the other runs' are, and everything but its places agrees with that run,
-//!   compared in full.
+//!   [`REACH`] of the other runs' are, FreeCAD takes Silico's answer as a solution, drawn there
+//!   and solved ([`super::answer_taken`]), and everything but the places agrees with that run,
+//!   compared in full; or,
+//! - the same, but for the scatter, for a line's extend named in [`STOPS_SHORT`].
 //!
-//! A case FreeCAD answers alike however it's nudged is compared as it was.
+//! A case FreeCAD answers alike however it's nudged is compared as it was. The note has what
+//! the sweeps' cases gave, and which of them the heap settled alone
+//! (docs/ports/sketch-edit.md#se-an-answer-freecads-runs-give).
+
+use std::collections::BTreeMap;
 
 use silico_core::document::ElementId;
 use silico_core::sketch::Measured;
 
 use super::{
-    FcGeometry, FreecadEdited, NOTE, Plan, Prepared, Sent, Shape, SilicoEdited, SilicoSide, Theirs,
-    freecad, sketch, verdict, written_end,
+    DRAG_SHORT, FcGeometry, FreecadEdit, FreecadEdited, FreecadGeometry, NOTE, Plan, Prepared,
+    Sent, Shape, SilicoEdited, SilicoSide, Theirs, answer_taken, element_id, freecad,
+    geometry_where, sketch, verdict, written_end,
 };
 
 /// How many nudged answers FreeCAD gives a case. An answer it gives 1 run in 20 is missed by
@@ -37,19 +44,45 @@ pub const NUDGES: u32 = 60;
 /// times past it.
 pub const REACH: usize = 4;
 
-/// FreeCAD's [`NUDGES`] nudged answers to `p`, in one FreeCAD; none for a case whose plan
-/// refuses.
+/// Extends whose line FreeCAD's drag stops short of its target in every nudged run, where
+/// Silico's reaches it (decision (3)'s own target): `extend_9_170`'s 0.133 mm short in all 60, so
+/// FreeCAD's solve starts from another drag's frame, and what the constraints leave free ends
+/// 5.7 mm away. Only a case by name: a drag that stops short of what the constraints allow is a
+/// fault to look into wherever else it shows, Silico's most of all.
+const STOPS_SHORT: &[&str] = &["extend_9_170"];
+
+/// FreeCAD's [`NUDGES`] nudged answers to `p`, in one FreeCAD, an extend's each with its solve of
+/// Silico's answer besides; none for a case whose plan refuses.
 pub fn freecad_nudged(p: &Prepared) -> Result<Vec<Theirs>, String> {
     let Plan::Run { job, .. } = &p.plan else {
         return Ok(Vec::new());
     };
+    let mut job = job.clone();
+    if let FreecadEdit::Extend { answer, .. } = &mut job.edit {
+        *answer = extended_answer(p);
+    }
     let jobs: Vec<Sent> = (0..NUDGES)
         .map(|n| Sent {
-            sketch_edit: job,
+            sketch_edit: &job,
             nudge: Some(n),
         })
         .collect();
     freecad::run_as(&jobs, Theirs::Lost)
+}
+
+/// An extend's FreeCAD geometry where Silico's solve left it; none where Silico's didn't solve,
+/// or FreeCAD can't draw it.
+fn extended_answer(p: &Prepared) -> Option<Vec<FreecadGeometry>> {
+    let SilicoSide::Edited(s) = &p.silico else {
+        return None;
+    };
+    let solution = s.ours.outcome.as_ref().ok()?;
+    geometry_where(
+        &p.model,
+        &Shape::of(&p.sketch),
+        |id| solution.point(&element_id(id).ok()?),
+        |id| solution.radius(&element_id(id).ok()?),
+    )
 }
 
 /// Why `p`'s differences from FreeCAD are a harness limit by FreeCAD's nudged `runs` of it, as
@@ -61,7 +94,7 @@ pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
         .count();
     if whole > 0 {
         return Some(format!(
-            "harness limit: FreeCAD 1.1.3's answer here turns on its heap and on the last place of the numbers it's drawn from ({NOTE}#se-an-answer-freecads-runs-give): {whole} of its {} nudged runs give Silico's answer, compared in full",
+            "harness limit: FreeCAD 1.1.3's answer here turns on its heap and on its arithmetic's last bits ({NOTE}#se-an-answer-freecads-runs-give): {whole} of its {} nudged runs give Silico's answer, compared in full",
             runs.len()
         ));
     }
@@ -69,7 +102,16 @@ pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
         return None;
     };
     // A line's extend alone: an arc's is a write, not a drag.
-    written_end(&p.edit, &Shape::of(&p.sketch))?;
+    let (end, target) = written_end(&p.edit, &Shape::of(&p.sketch))?;
+    let answer = extended_answer(p)?;
+    // FreeCAD's solve takes Silico's answer, and everything but its places is `run`'s.
+    let all_but_places = |run: &FreecadEdited| {
+        answer_taken(s, run, &answer)
+            && placed_as_silicos(s, run).is_some_and(|placed| {
+                let placed = Theirs::Edited(Box::new(placed));
+                verdict(p, Some(&placed)).how.is_empty()
+            })
+    };
     let solved: Vec<&FreecadEdited> = runs
         .iter()
         .filter_map(|t| match t {
@@ -77,24 +119,44 @@ pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
             _ => None,
         })
         .collect();
-    let spread = Spread::of(s, &solved)?;
+    let short = |fc: &&FreecadEdited| {
+        fc.dragged_end
+            .is_some_and(|[x, y]| libm::hypot(x - target[0], y - target[1]) > DRAG_SHORT)
+    };
+    if STOPS_SHORT.contains(&p.name.as_str())
+        && !runs.is_empty()
+        && solved.len() == runs.len()
+        && solved.iter().all(short)
+        && let Ok(solution) = &s.ours.outcome
+        && let Some(at) = solution.point(&element_id(&end).ok()?)
+        && near(at, target)
+        && solved.iter().all(|run| all_but_places(run))
+    {
+        return Some(format!(
+            "harness limit: FreeCAD 1.1.3's drag stops short of the extend's target in each of its {} nudged runs, where Silico's reaches it ({NOTE}#se-an-answer-freecads-runs-give), so their solves start apart; FreeCAD takes Silico's answer as a solution, and all but its places are compared in full with every run",
+            runs.len()
+        ));
+    }
+    // Half of the runs at least, so that what they scatter over is FreeCAD's usual answer.
+    if 2 * solved.len() < runs.len() {
+        return None;
+    }
+    let spread = Spread::of(s, &end, &solved)?;
     let (nearest, off) = spread.nearest()?;
     let reach = spread.reach(nearest)?;
-    if off > reach {
+    if off > reach || !all_but_places(solved.get(nearest)?) {
         return None;
     }
-    // Everything but its places, against the nearest run.
-    let placed = Theirs::Edited(Box::new(placed_as_silicos(s, solved.get(nearest)?)?));
-    if !verdict(p, Some(&placed)).how.is_empty() {
-        return None;
-    }
-    let start = if spread.arc_off {
-        " (after the solve, only the points no solve moved are compared: Silico's solve starts from an arc whose two ends are at two distances from its centre, its end written at the target, which FreeCAD's arc, of one radius, can't be)"
+    let start = if spread.split.is_empty() {
+        String::new()
     } else {
-        ""
+        format!(
+            " (after the solve, only the points no solve moved are compared: Silico's solve starts from {}, whose two ends are at two distances from its centre, one written at the target, which FreeCAD's arc, of one radius, can't be)",
+            spread.split.join(", ")
+        )
     };
     Some(format!(
-        "harness limit: FreeCAD 1.1.3's places here turn on its heap and on the last place of the numbers it's drawn from ({NOTE}#se-an-answer-freecads-runs-give): Silico's are within {off:e} mm of one of its {} nudged runs', as near as the nearest 1 in {REACH} of the others' are ({reach:e} mm){start}; all but its places are compared in full with that run",
+        "harness limit: FreeCAD 1.1.3's places here turn on its heap and on its arithmetic's last bits ({NOTE}#se-an-answer-freecads-runs-give): Silico's are within {off:e} mm of one of its {} nudged runs', as near as the nearest 1 in {REACH} of the others' are ({reach:e} mm){start}; FreeCAD takes Silico's answer as a solution, and all but its places are compared in full with that run",
         solved.len()
     ))
 }
@@ -105,25 +167,34 @@ pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
 struct Spread {
     ours: Vec<f64>,
     runs: Vec<Vec<f64>>,
-    /// Silico's written end leaves an arc's two ends at two distances from its centre, so
-    /// FreeCAD's solve can't start where Silico's does, and what either moves isn't compared.
-    arc_off: bool,
+    /// The arcs ending at the written point whose two ends Silico's write leaves at two
+    /// distances from their centres ([`split_arcs`]), so that FreeCAD's solve can't start where
+    /// Silico's does, and what either moves isn't compared.
+    split: Vec<String>,
 }
 
 impl Spread {
-    /// None where a side lacks a place the other has, or fewer than two of FreeCAD's runs
-    /// solved, which leaves nothing to measure Silico's distance by.
-    fn of(s: &SilicoEdited, runs: &[&FreecadEdited]) -> Option<Spread> {
-        if runs.len() < 2 {
-            return None;
-        }
+    /// The extend's, whose line's end `end` was written; none where a side lacks a place the
+    /// other has.
+    fn of(s: &SilicoEdited, end: &str, runs: &[&FreecadEdited]) -> Option<Spread> {
         let solution = s.ours.outcome.as_ref().ok()?;
         let before = Shape::of(&s.edited.sketch);
+        let split = split_arcs(&before, end);
         let mut spread = Spread {
             ours: Vec::new(),
             runs: vec![Vec::new(); runs.len()],
-            arc_off: arcs_off(&before),
+            split: split.keys().cloned().collect(),
         };
+        // Such an arc's radius as the drag left it, before the write: Silico's at its other
+        // end, FreeCAD's at the end it was about to write.
+        for (arc, radius) in &split {
+            let g = i32::try_from(s.model.elements.iter().position(|e| e == arc)?).ok()?;
+            let theirs: Vec<f64> = runs
+                .iter()
+                .map(|fc| Some(distance(fc.dragged_end?, place(&fc.edited, g, 3)?)))
+                .collect::<Option<_>>()?;
+            spread.push([*radius], theirs.into_iter().map(|r| [r]));
+        }
         for (id, places) in &s.model.places {
             let was = *before.points.get(id)?;
             let at = solution.points.get(&ElementId::new(id)?)?;
@@ -134,14 +205,19 @@ impl Spread {
                     .map(|fc| Some((place(&fc.edited, g, pos)?, place(&fc.geometry, g, pos)?)))
                     .collect::<Option<_>>()?;
                 // An arc's end as FreeCAD's arc has it: at the radius of its start.
-                let ended = on_radius(s, &before, g, pos);
+                let element = s.model.elements.get(usize::try_from(g).ok()?)?;
+                let ended = if split.contains_key(element) && pos == 2 {
+                    Some(on_radius(&before, element)?)
+                } else {
+                    None
+                };
                 spread.push(
                     ended.unwrap_or(was),
                     theirs.iter().map(|(edited, _)| *edited),
                 );
                 let still =
                     ended.is_none() && near(was, at) && theirs.iter().all(|(a, b)| near(*a, *b));
-                if still || !spread.arc_off {
+                if still || split.is_empty() {
                     spread.push(at, theirs.iter().map(|(_, solved)| *solved));
                 }
             }
@@ -156,12 +232,25 @@ impl Spread {
                 .map(|fc| radius(&fc.edited))
                 .collect::<Option<_>>()?;
             spread.push([was], edited.into_iter().map(|r| [r]));
-            if !spread.arc_off {
+            if split.is_empty() {
                 let solved: Vec<f64> = runs
                     .iter()
                     .map(|fc| radius(&fc.geometry))
                     .collect::<Option<_>>()?;
                 spread.push([at.mm()], solved.into_iter().map(|r| [r]));
+            }
+        }
+        // A reference both sides have; one only a side has, `verdict` says.
+        for (id, measured) in &solution.references {
+            let name = format!("s_{}", id.as_str());
+            let theirs: Option<Vec<f64>> = runs
+                .iter()
+                .map(|fc| Some(fc.constraints.iter().find(|c| c.name == name)?.value))
+                .collect();
+            if let Some(theirs) = theirs
+                && split.is_empty()
+            {
+                spread.push([value(*measured)], theirs.into_iter().map(|v| [v]));
             }
         }
         Some(spread)
@@ -220,36 +309,53 @@ fn place(geometry: &[FcGeometry], g: i32, pos: i32) -> Option<[f64; 2]> {
         .copied()
 }
 
-/// Whether some arc of `sketch`'s has its two ends at two distances from its centre.
-fn arcs_off(sketch: &Shape) -> bool {
-    sketch.members.values().any(|m| {
-        let at = |pos: i32| m.at.get(&pos).and_then(|p| sketch.points.get(p)).copied();
-        match (m.kind, at(1), at(2), at(3)) {
-            ("arc", Some(a), Some(b), Some(c)) => {
-                let radius = |p: [f64; 2]| libm::hypot(p[0] - c[0], p[1] - c[1]);
-                (radius(a) - radius(b)).abs() > sketch::TOLERANCE
-            }
-            _ => false,
-        }
-    })
+fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    libm::hypot(a[0] - b[0], a[1] - b[1])
 }
 
-/// Where FreeCAD's arc, geometry `g`, has its end (position 2) for `sketch`'s points: from its
-/// centre toward that point, at its start's distance. None for any other place.
-fn on_radius(s: &SilicoEdited, sketch: &Shape, g: i32, pos: i32) -> Option<[f64; 2]> {
-    let element = s.model.elements.get(usize::try_from(g).ok()?)?;
-    let member = sketch.members.get(element)?;
-    if member.kind != "arc" || pos != 2 {
-        return None;
+/// A reference's value as FreeCAD gives it: an angle in radians.
+fn value(measured: Measured) -> f64 {
+    match measured {
+        Measured::Length(v) => v,
+        Measured::FromLine { distance, .. } => distance,
+        Measured::Angle(degrees) => degrees.to_radians(),
     }
+}
+
+/// The arcs of `sketch`'s that end at point `end` and have their two ends at distances from
+/// their centres more than [`DRAG_SHORT`] apart, each with its other end's.
+fn split_arcs(sketch: &Shape, end: &str) -> BTreeMap<String, f64> {
+    let mut split = BTreeMap::new();
+    for (id, m) in &sketch.members {
+        let radius = |pos: i32| {
+            let at = |pos: i32| m.at.get(&pos).and_then(|p| sketch.points.get(p)).copied();
+            Some(distance(at(pos)?, at(3)?))
+        };
+        let is_end = |pos: i32| m.at.get(&pos).is_some_and(|p| p == end);
+        let other = match (m.kind, is_end(1), is_end(2)) {
+            ("arc", true, false) => 2,
+            ("arc", false, true) => 1,
+            _ => continue,
+        };
+        if let (Some(a), Some(b)) = (radius(other), radius(3 - other))
+            && (a - b).abs() > DRAG_SHORT
+        {
+            split.insert(id.clone(), a);
+        }
+    }
+    split
+}
+
+/// Where FreeCAD's arc has its end for `sketch`'s points of `arc`: from its centre toward that
+/// point, at its start's distance.
+fn on_radius(sketch: &Shape, arc: &str) -> Option<[f64; 2]> {
+    let member = sketch.members.get(arc)?;
     let at = |pos: i32| sketch.points.get(member.at.get(&pos)?).copied();
     let (start, end, centre) = (at(1)?, at(2)?, at(3)?);
-    let radius = libm::hypot(start[0] - centre[0], start[1] - centre[1]);
-    let toward = [end[0] - centre[0], end[1] - centre[1]];
-    let far = libm::hypot(toward[0], toward[1]);
+    let share = distance(start, centre) / distance(end, centre);
     Some([
-        centre[0] + toward[0] * radius / far,
-        centre[1] + toward[1] * radius / far,
+        centre[0] + (end[0] - centre[0]) * share,
+        centre[1] + (end[1] - centre[1]) * share,
     ])
 }
 
@@ -280,11 +386,7 @@ fn placed_as_silicos(s: &SilicoEdited, run: &FreecadEdited) -> Option<FreecadEdi
     for c in &mut out.constraints {
         let id = c.name.strip_prefix("s_").and_then(ElementId::new);
         if let Some(measured) = id.and_then(|id| solution.references.get(&id)) {
-            c.value = match *measured {
-                Measured::Length(v) => v,
-                Measured::FromLine { distance, .. } => distance,
-                Measured::Angle(degrees) => degrees.to_radians(),
-            };
+            c.value = value(*measured);
         }
     }
     Some(out)

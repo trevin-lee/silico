@@ -1514,15 +1514,17 @@ def reference_value(s, c):
 
 
 def placed_solve(doc, job, name, geometry):
-    """For points merged from apart, the merge of the sketch drawn as `geometry` has it, solved:
-    FreeCAD's solve from Silico's start, the merged points where Silico's merge places them
-    (sketch-edit.md#se-the-first-point-the-request-names), or from Silico's answer, where its
-    solve left them; and the geometry it leaves. None where FreeCAD refuses that merge."""
+    """The sketch drawn as `geometry` has it and solved, for points merged from apart once they're
+    merged there: FreeCAD's solve from Silico's start, the merged points where Silico's merge
+    places them (sketch-edit.md#se-the-first-point-the-request-names), or from Silico's answer,
+    where its solve left them; and the geometry it leaves. None where FreeCAD refuses that
+    merge. An extend changes no constraint, so its answer is drawn and solved alone."""
     p = built(doc, name, geometry, job)
-    try:
-        edit_merge(p, job["edit"], [])
-    except EditRefused:
-        return None
+    if job["edit"]["kind"] == "merge":
+        try:
+            edit_merge(p, job["edit"], [])
+        except EditRefused:
+            return None
     return {"solve": solve_state(p), "geometry": geometry_now(p)}
 
 
