@@ -210,17 +210,27 @@ def outlives_its_parent(ccx, threads, group):
     return {"ccx still running a second later": alive}
 
 
-def said_when(ccx, threads):
-    """When each line of its output reaches a pipe, in seconds, and when the files grow."""
+def said_when(ccx, threads, terminal):
+    """When each line of its output reaches a pipe, or a `terminal`, in seconds."""
     directory = tempfile.mkdtemp(prefix="ccx-")
     with open(os.path.join(directory, "job.inp"), "w") as f:
         f.write(long_deck())
     start = time.monotonic()
-    child = subprocess.Popen([ccx, "-i", "job"], cwd=directory, env=environment(threads), stdout=subprocess.PIPE)
-    lines = []
-    for line in child.stdout:
-        if line.strip():
-            lines.append((round(time.monotonic() - start, 2), line.decode(errors="replace").strip()[:90]))
+    ours, its = os.openpty() if terminal else os.pipe()
+    child = subprocess.Popen([ccx, "-i", "job"], cwd=directory, env=environment(threads), stdin=subprocess.DEVNULL, stdout=its)
+    os.close(its)
+    lines, rest = [], b""
+    while True:
+        try:
+            got = os.read(ours, 65536)
+        except OSError:
+            # A terminal whose other end closed, on Linux.
+            got = b""
+        if not got:
+            break
+        *whole, rest = (rest + got).split(b"\n")
+        lines += [(round(time.monotonic() - start, 2), line.decode(errors="replace").strip()[:90]) for line in whole if line.strip()]
+    os.close(ours)
     child.wait()
     return {"took": round(time.monotonic() - start, 2), "lines": lines}
 
@@ -276,7 +286,8 @@ def main():
         show(f"{sent.name} midway", killed_midway(ccx, threads, sent, 3))
     show("its parent killed", outlives_its_parent(ccx, threads, False))
     show("its parent's group killed", outlives_its_parent(ccx, threads, True))
-    show("what it says, and when", said_when(ccx, threads))
+    show("what it says to a pipe, and when", said_when(ccx, threads, False))
+    show("what it says to a terminal, and when", said_when(ccx, threads, True))
     small = os.environ.get("SMALL_DISK")
     if small:
         for name, row in full_disk(ccx, threads, small).items():

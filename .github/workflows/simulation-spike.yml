@@ -1,4 +1,4 @@
-# Temporary, its second pass: docs/study/simulation-solver.md's measurements. Deleted before its PR is ready.
+# Temporary, its second pass once more: docs/study/simulation-solver.md's measurements. Deleted before its PR is ready.
 name: simulation spike
 on:
   push:
