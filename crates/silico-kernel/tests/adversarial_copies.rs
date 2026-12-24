@@ -895,24 +895,57 @@ fn random_placements_build_a_valid_result_within_the_volumes_they_could_have() {
         rng_seed: proptest::test_runner::RngSeed::Fixed(0x00c0_b1e5),
         ..ProptestConfig::default()
     };
-    proptest!(config, |(
-        placements in proptest::collection::vec(placement(), 1..5),
-        cut in any::<bool>(),
-    )| {
+    proptest!(config, |((placements, cut) in cases())| {
         prop_assume!(silico_protocol::check_copies(&placements, false).is_ok());
         let volume = copies_are_sound(&mut worker.borrow_mut(), &inputs, &placements, cut)?;
         if matches!(volume, Volume::Unheld) {
             unheld.set(unheld.get() + 1);
         }
     });
-    // The volume is held on all but a few: a wider `merged_unmet` would empty the property.
-    // This seed's cases leave 151 of 1,000 unheld, most of them a hair (1.01e-7) apart, the
-    // generator's own edge value and the fifth counterexample's gap (random seeds, one in
-    // seven: 86,334 of 600,000).
+    // The volume is held on all but a few. How many is the seed's: one case in seven is
+    // within OCCT's reach (`one_random_case_in_seven_is_within_occts_reach`, which holds that
+    // rate sharply), so of 1,000 cases 143.9 are on average, give or take 11.1 (√(n p (1 −
+    // p))), and more than 200 at about one seed in two million. The gate's seed leaves 151.
     assert!(
-        unheld.get() <= 160,
+        unheld.get() <= 200,
         "{} cases' volume not held",
         unheld.get()
+    );
+}
+
+/// The random placements' cases: one to four copies, fused or cut.
+fn cases() -> impl Strategy<Value = (Vec<Placement>, bool)> {
+    (proptest::collection::vec(placement(), 1..5), any::<bool>())
+}
+
+#[test]
+fn one_random_case_in_seven_is_within_occts_reach() {
+    use proptest::strategy::ValueTree;
+    // Where `merged_unmet` says OCCT's reach takes in what doesn't meet, the property above
+    // holds no volume, so a wider rule would quietly empty it. Its rate, no kernel asked, most
+    // of them a hair (1.01e-7) apart, the generator's own edge value and the fifth
+    // counterexample's gap: 86,334 of 600,000 in random seeds and 14,420 of this one's first
+    // 100,000, so of 20,000 about 2,878, give or take 49.6 (√(n p (1 − p))). Five of those
+    // either way: a rate a tenth higher or lower fails.
+    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig {
+        failure_persistence: None,
+        rng_seed: proptest::test_runner::RngSeed::Fixed(0x00c0_b1e5),
+        ..ProptestConfig::default()
+    });
+    let (mut drawn, mut reached) = (0_u32, 0_u32);
+    while drawn < 20_000 {
+        let (placements, cut) = cases().new_tree(&mut runner).unwrap().current();
+        if silico_protocol::check_copies(&placements, false).is_err() {
+            continue;
+        }
+        drawn += 1;
+        let footprints = footprints_of(&placements);
+        let fuzzy = fuzzy_value(&footprints, height(cut));
+        reached += u32::from(merged_unmet(&footprints, fuzzy).is_some());
+    }
+    assert!(
+        (2_630..=3_126).contains(&reached),
+        "{reached} of {drawn} within OCCT's reach"
     );
 }
 
