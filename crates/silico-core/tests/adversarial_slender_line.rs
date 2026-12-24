@@ -7,8 +7,9 @@
 //! than its length along it. Sketches are solved as stored, by the fake sketch solver.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use super::fake_rebuild::{built, engine, failed, published};
+use super::fake_rebuild::{built, engine, published};
 use super::fixture;
+use super::outcomes::failed;
 use super::sweeps;
 
 use silico_core::ErrorCode;

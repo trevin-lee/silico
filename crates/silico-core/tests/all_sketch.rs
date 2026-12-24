@@ -13,12 +13,16 @@ mod commands;
 mod cpu_work;
 #[path = "common/example.rs"]
 mod example;
+#[path = "common/fake_rebuild.rs"]
+mod fake_rebuild;
 #[path = "common/sketch.rs"]
 mod fixture;
 #[path = "common/lateness.rs"]
 mod lateness;
 #[path = "common/model.rs"]
 mod model;
+#[path = "common/outcomes.rs"]
+mod outcomes;
 #[path = "common/share.rs"]
 mod share;
 #[path = "common/stand_in.rs"]
