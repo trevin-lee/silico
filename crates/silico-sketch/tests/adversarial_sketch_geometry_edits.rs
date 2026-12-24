@@ -430,7 +430,7 @@ fn a_cut_keeps_the_side_the_file_gives_where_the_drawing_shows_the_other() {
             .unwrap();
         let along = [to[0] - from[0], to[1] - from[1]];
         let out = [centre[0] - from[0], centre[1] - from[1]];
-        let left = (along[0] * out[1] - along[1] * out[0]) / along[0].hypot(along[1]);
+        let left = (along[0] * out[1] - along[1] * out[0]) / libm::hypot(along[0], along[1]);
         assert!(
             (left + radius).abs() < 1e-6,
             "{edit}: {left} of {radius}: {saved}"
