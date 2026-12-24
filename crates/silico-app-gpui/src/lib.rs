@@ -29,8 +29,8 @@ use std::sync::Arc;
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{
-    AnyElement, AppContext as _, Bounds, ClickEvent, Context, DispatchPhase, FontWeight,
-    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    AnyElement, AnyWindowHandle, AppContext as _, Bounds, ClickEvent, Context, DispatchPhase,
+    FontWeight, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement as _, Pixels, Point, Render, Role, ScrollEvent, SharedString,
     StatefulInteractiveElement as _, Styled as _, Task, Window, anchored, canvas, deferred, div,
     px,
@@ -40,8 +40,9 @@ use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
 use silico_render::navigate;
 use silico_ui::pane_widths::{Kept, KeptLayout};
+use silico_ui::wake::IDLE_FRAME;
 
-use crate::documents::{Answer, Documents, Panel, Suggested};
+use crate::documents::{Answer, Asking, Document, Documents, Panel, Suggested};
 use crate::theme::rgba;
 
 pub use gpu::Adapter;
@@ -103,10 +104,15 @@ pub struct Shell<P: Clients + 'static> {
     shown: Option<SessionId>,
     /// The view each of the others was left at.
     views: BTreeMap<SessionId, KeptView>,
+    /// The window it's drawn in, once it has been; what the person was last asked, for which it
+    /// was brought forward; and whether it's been closed.
+    window: Option<AnyWindowHandle>,
+    asked: Option<Asking>,
+    closed: bool,
     /// The side panes as they're laid out, whether the person has changed them, and where
     /// they're kept between runs.
     kept: Kept,
-    laid_out: bool,
+    panes_changed: bool,
     layout: KeptLayout,
     /// Asks for a frame, from any thread.
     wake: UnboundedSender<()>,
@@ -133,8 +139,10 @@ pub struct Shell<P: Clients + 'static> {
     native: Option<Native>,
     /// Why the window's view couldn't be made, if it couldn't.
     native_problem: Option<String>,
-    /// The task that turns the core's wakes (and the device's start) into redraws.
-    _wakes: Task<()>,
+    /// The tasks that keep the shell up with the core: at each of its wakes (and the device's
+    /// start), drawn too; and at each idle interval, for the comparison with the disk that's
+    /// started then.
+    _tending: [Task<()>; 2],
 }
 
 impl<P: Clients + 'static> Shell<P> {
@@ -149,7 +157,19 @@ impl<P: Clients + 'static> Shell<P> {
         });
         let wakes = cx.spawn(async move |this, cx| {
             while woken.next().await.is_some() {
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                let tended = this.update(cx, |this, cx| {
+                    this.tend(cx);
+                    cx.notify();
+                });
+                if tended.is_err() {
+                    break;
+                }
+            }
+        });
+        let idle = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(IDLE_FRAME).await;
+                if this.update(cx, |this, cx| this.tend(cx)).is_err() {
                     break;
                 }
             }
@@ -167,8 +187,11 @@ impl<P: Clients + 'static> Shell<P> {
             documents,
             shown: None,
             views: BTreeMap::new(),
+            window: None,
+            asked: None,
+            closed: false,
             kept: Kept::default(),
-            laid_out: false,
+            panes_changed: false,
             layout: KeptLayout::unkept(),
             wake,
             timeline: Timeline::default(),
@@ -185,7 +208,7 @@ impl<P: Clients + 'static> Shell<P> {
             #[cfg(target_os = "macos")]
             native: None,
             native_problem: None,
-            _wakes: wakes,
+            _tending: [wakes, idle],
         }
     }
 
@@ -269,6 +292,7 @@ impl<P: Clients + 'static> Shell<P> {
         let open = self.documents.list();
         self.views.retain(|id, _| open.iter().any(|d| d.id() == id));
         self.shown = shown;
+        self.timeline.stop();
         self.timeline = Timeline::default();
         self.asked_revision = None;
         self.drag = None;
@@ -280,6 +304,7 @@ impl<P: Clients + 'static> Shell<P> {
     pub(crate) fn command(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Documents<P>)) {
         if self.documents.asking().is_none() {
             f(&mut self.documents);
+            self.tend(cx);
             cx.notify();
         }
     }
@@ -287,14 +312,21 @@ impl<P: Clients + 'static> Shell<P> {
     /// The person's answer to what's asked.
     pub(crate) fn answer(&mut self, answer: Answer, cx: &mut Context<Self>) {
         self.documents.answer(answer);
+        self.tend(cx);
         cx.notify();
     }
 
     /// The window asked to close: whether it may now, every document closed. If not, they're
     /// closed first, asking if any has unsaved edits, and the window with the last.
     pub fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
-        self.command(cx, Documents::ask_quit);
-        self.documents.quit()
+        if self.documents.asking().is_none() {
+            self.documents.ask_quit();
+        }
+        // The window closes itself, then: nothing here closes it again.
+        self.closed |= self.documents.quit();
+        self.tend(cx);
+        cx.notify();
+        self.closed
     }
 
     /// The side panes laid out as `layout` keeps them, once it's read, and what the person
@@ -317,7 +349,7 @@ impl<P: Clients + 'static> Shell<P> {
     /// The panes as they're laid out now kept: the person's, whatever the file is then read to
     /// hold.
     pub(crate) fn keep(&mut self, cx: &mut Context<Self>) {
-        self.laid_out = true;
+        self.panes_changed = true;
         self.layout.save(self.kept);
         cx.notify();
     }
@@ -364,10 +396,46 @@ impl<P: Clients + 'static> Shell<P> {
             let picked = picked.await;
             let _ = this.update(cx, |this, cx| {
                 this.documents.picked(picked);
+                this.tend(cx);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// The documents, the panes, and the window kept up with the core's answers, whether or
+    /// not the window is drawn (one hidden or minimized isn't): commands' answers taken; the
+    /// file dialog the documents ask for opened; the window brought forward to ask what they
+    /// ask; and closed once a quit has nothing left to save.
+    fn tend(&mut self, cx: &mut Context<Self>) {
+        self.poll();
+        if let Some((panel, suggested)) = self.documents.take_panel() {
+            self.ask_file(&panel, suggested, cx);
+        }
+        let asked = self.documents.asking().cloned();
+        if asked != self.asked {
+            if asked.is_some() {
+                self.in_window(cx, |window| {
+                    if !window.is_window_active() {
+                        window.activate_window();
+                    }
+                });
+            }
+            self.asked = asked;
+        }
+        if self.documents.quit() && !self.closed {
+            self.closed = true;
+            self.in_window(cx, Window::remove_window);
+        }
+    }
+
+    /// `f` done to the shell's window, once what's running now has.
+    fn in_window(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut Window) + 'static) {
+        if let Some(handle) = self.window {
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, _| f(window));
+            });
+        }
     }
 
     /// Commands' answers taken, never waiting: the documents', and the timeline of the one
@@ -375,7 +443,7 @@ impl<P: Clients + 'static> Shell<P> {
     /// meshes read again when its revision moves past the one they were last asked for.
     fn poll(&mut self) {
         if let Some(kept) = self.layout.poll()
-            && !self.laid_out
+            && !self.panes_changed
         {
             self.kept = kept;
         }
@@ -387,13 +455,18 @@ impl<P: Clients + 'static> Shell<P> {
         if self.timeline.poll() {
             self.viewport.sketches_changed();
         }
-        let Some(session) = &self.shown else {
+        let Some(session) = self.shown.filter(|_| !self.closing()) else {
+            // Nothing it reads keeps its close waiting; read again if it stays open.
+            if self.asked_revision.take().is_some() {
+                self.timeline.stop();
+                self.viewport.stop();
+            }
             return;
         };
         if self.timeline.busy() {
             return;
         }
-        let revision = match self.sessions.status(session).result {
+        let revision = match self.sessions.status(&session).result {
             Ok(status) => Some(status.rebuild.revision),
             Err(_) => None,
         };
@@ -401,10 +474,15 @@ impl<P: Clients + 'static> Shell<P> {
             self.asked_revision = revision;
             self.timeline.reading(
                 self.sessions
-                    .timeline(session, silico_core::command::ModelChoice::Current),
+                    .timeline(&session, silico_core::command::ModelChoice::Current),
             );
             self.viewport.model_changed();
         }
+    }
+
+    /// Whether the document shown is closing.
+    fn closing(&self) -> bool {
+        self.documents.shown().is_some_and(Document::closing)
     }
 
     /// The window's view of the viewport made and shown, once, where the viewport draws on
@@ -577,9 +655,10 @@ impl<P: Clients + 'static> Shell<P> {
                 .show_with(|instance| native.view.surface(instance).map_err(|e| e.to_string()));
         }
         let sketches = self.timeline.sketches();
-        let again =
-            self.viewport
-                .paint(&self.sessions, self.shown.as_ref(), size, &sketches, scale);
+        let read = self.shown.filter(|_| !self.closing());
+        let again = self
+            .viewport
+            .paint(&self.sessions, read.as_ref(), size, &sketches, scale);
         if again {
             window.request_animation_frame();
         }
@@ -724,15 +803,10 @@ impl<P: Clients + 'static> Shell<P> {
 
 impl<P: Clients + 'static> Render for Shell<P> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.poll();
+        self.window = Some(window.window_handle());
+        self.tend(cx);
         #[cfg(target_os = "macos")]
         self.native(window, cx);
-        if let Some((panel, suggested)) = self.documents.take_panel() {
-            self.ask_file(&panel, suggested, cx);
-        }
-        if self.documents.quit() {
-            window.defer(cx, |window, _| window.remove_window());
-        }
         let shell = cx.entity();
         let native = self.native_problem.clone();
         let fault = self.viewport.fault().or(native);

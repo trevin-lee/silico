@@ -18,10 +18,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use silico_ui::wake::Wake;
 
 pub use crate::app_data::Read;
 use crate::app_data::{read_capped, write};
-use crate::wake::Wake;
 
 /// How many documents the list keeps.
 pub const KEPT: usize = 10;
@@ -67,7 +67,6 @@ impl Recent {
     }
 }
 
-/// The name of the file at `path`, as a tab names it: `path` itself if it names none.
 pub use silico_ui::files::name_of;
 
 /// What the window asks the list's thread.
@@ -251,7 +250,8 @@ impl Recents {
 
     /// The thread asks `ctx` for a frame whenever it tells something.
     pub(crate) fn waking(&self, ctx: &eframe::egui::Context) {
-        self.wake.set(ctx);
+        let ctx = ctx.clone();
+        self.wake.set(move || ctx.request_repaint());
     }
 }
 

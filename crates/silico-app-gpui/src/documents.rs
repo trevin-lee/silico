@@ -7,7 +7,7 @@
 //! [`Documents::take_panel`] asks for, and gives back its answer.
 
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use silico_core::command::{
@@ -17,7 +17,10 @@ use silico_core::command::{
 use silico_core::disk::Disk;
 use silico_core::kernel::Clients;
 use silico_ui::files::{EXTENSION, document_path, folder_of, name_of};
-use silico_ui::words::{nothing_to_save_words, saved_words};
+use silico_ui::words::{
+    DIALOG_OPEN, not_utf8_words, nothing_to_save_words, quit_stopped_words, said, saved_words,
+    untitled_name,
+};
 
 /// What the person is asked before edits are dropped or a file replaced.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +67,26 @@ pub struct Suggested {
     pub name: String,
 }
 
+/// The file dialog asked for: still to be opened by the shell, or open.
+enum Dialog {
+    Wanted(Panel),
+    Open(Panel),
+}
+
+impl Dialog {
+    fn panel(&mut self) -> &mut Panel {
+        match self {
+            Dialog::Wanted(panel) | Dialog::Open(panel) => panel,
+        }
+    }
+}
+
+/// Whether the platform's save dialog has asked before replacing the file it gives back. Not
+/// known on macOS: GPUI cuts a third dotted part off the name once the dialog has answered
+/// (`part.silico.s` is given back as `part.silico`), so the file it asked about, if it asked,
+/// may be another; so a file found there is asked about again.
+const DIALOG_ASKED: bool = !cfg!(target_os = "macos");
+
 /// What a document is asked to do, once what was asked of it before has answered; then to
 /// close, if `close`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +102,8 @@ enum Ask {
     Revert {
         close: bool,
     },
+    /// The transaction begun for a save that was refused rolled back, if it still holds nothing.
+    Unbegin,
     Close,
 }
 
@@ -100,6 +125,14 @@ enum Work {
         close: bool,
     },
     Close(Running<Closed>),
+}
+
+/// Why a document did nothing of what it was asked.
+enum Idle {
+    /// Its file is as it is: what to say.
+    Saved(String),
+    /// It was to close, and has edits nobody was asked about.
+    Edited,
 }
 
 /// A document open in the window.
@@ -183,6 +216,31 @@ impl Document {
             })
     }
 
+    /// Whether the window closing now would lose something of it: a save asked for or running,
+    /// or edits the person hasn't said to drop.
+    fn holds(&self) -> bool {
+        let saving = matches!(self.work, Some(Work::Save { .. } | Work::SaveAs { .. }))
+            || self
+                .asks
+                .iter()
+                .any(|ask| matches!(ask, Ask::Save { .. } | Ask::SaveAs { .. }));
+        let dropping = matches!(self.work, Some(Work::Revert { close: true, .. }))
+            || self.asks.contains(&Ask::Revert { close: true });
+        saving || (self.changed && !dropping)
+    }
+
+    /// Whether the Save As asked for or running closes it, if there is one: its file is named
+    /// already.
+    fn naming(&mut self) -> Option<&mut bool> {
+        if let Some(Work::SaveAs { close, .. }) = &mut self.work {
+            return Some(close);
+        }
+        self.asks.iter_mut().find_map(|ask| match ask {
+            Ask::SaveAs { close, .. } => Some(close),
+            _ => None,
+        })
+    }
+
     /// Whether Save does anything: edits to save, or an untitled part, whose first save writes
     /// it whether it has any.
     pub fn can_save(&self) -> bool {
@@ -203,9 +261,9 @@ impl Document {
         }
     }
 
-    /// The next thing asked of it sent, if nothing it was asked before is still to answer.
-    /// What there's to say, if there's nothing to do.
-    fn advance<P: Clients + 'static>(&mut self, sessions: &Sessions<P>) -> Option<String> {
+    /// The next thing asked of it sent, if nothing it was asked before is still to answer; or
+    /// why there's nothing to send. Then what's asked after is still to be sent.
+    fn advance<P: Clients + 'static>(&mut self, sessions: &Sessions<P>) -> Option<Idle> {
         while self.work.is_none() && !self.closed {
             let ask = self.asks.pop_front()?;
             self.look(sessions);
@@ -217,7 +275,7 @@ impl Document {
                 Ask::Save { close: false } => {
                     // The file is as the document is, said where it's known to be so.
                     if self.matches_file {
-                        return Some(nothing_to_save_words(self.name()));
+                        return Some(Idle::Saved(nothing_to_save_words(self.name())));
                     }
                     None
                 }
@@ -235,6 +293,10 @@ impl Document {
                         close,
                     })
                 }
+                Ask::Close if self.changed => {
+                    self.asks.clear();
+                    return Some(Idle::Edited);
+                }
                 // `close` is refused inside a transaction: one that changed nothing is rolled
                 // back first.
                 Ask::Revert { close: true } | Ask::Close if self.transaction => {
@@ -247,7 +309,11 @@ impl Document {
                     running: sessions.rollback(&self.id),
                     close: false,
                 }),
-                Ask::Revert { close: false } => None,
+                Ask::Unbegin if self.transaction && !self.changed => Some(Work::Revert {
+                    running: sessions.rollback(&self.id),
+                    close: false,
+                }),
+                Ask::Revert { close: false } | Ask::Unbegin => None,
                 Ask::Save { close: true } | Ask::Revert { close: true } | Ask::Close => {
                     Some(Work::Close(sessions.close(&self.id)))
                 }
@@ -316,7 +382,7 @@ impl Document {
                         if began.is_some() {
                             // The transaction begun for it holds nothing: rolled back, before
                             // anything else is asked.
-                            self.asks.push_front(Ask::Revert { close: false });
+                            self.asks.push_front(Ask::Unbegin);
                         }
                         let advice = problems.errors().first().and_then(|e| e.suggestion());
                         if advice == Some(silico_core::file::REPLACE_ADVICE) {
@@ -411,15 +477,14 @@ pub struct Documents<P: Clients + 'static> {
     shown: Option<SessionId>,
     /// How many opens have been asked for, and how many untitled parts.
     opens: u64,
-    untitled: u32,
+    untitled: u64,
     /// What the person is asked, the first first.
     asking: VecDeque<Asking>,
-    /// The file dialog wanted or open, and whether it's been taken to be opened.
-    panel: Option<(Panel, bool)>,
+    dialog: Option<Dialog>,
     /// The folder a dialog last picked in.
     folder: Option<PathBuf>,
-    /// Whether every document is closing, for the window to close, and the changed untitled
-    /// parts still to be asked a file for.
+    /// Whether the window is to close, once what the documents hold is saved or dropped, and
+    /// the changed untitled parts still to be asked a file for.
     quitting: bool,
     quit_saves: VecDeque<SessionId>,
     problem: Option<String>,
@@ -437,7 +502,7 @@ impl<P: Clients + 'static> Documents<P> {
             opens: 0,
             untitled: 0,
             asking: VecDeque::new(),
-            panel: None,
+            dialog: None,
             folder: None,
             quitting: false,
             quit_saves: VecDeque::new(),
@@ -446,7 +511,7 @@ impl<P: Clients + 'static> Documents<P> {
         }
     }
 
-    /// The documents open, in the order they opened.
+    /// The documents open, in the order they were asked for.
     pub fn list(&self) -> &[Document] {
         &self.open
     }
@@ -476,12 +541,21 @@ impl<P: Clients + 'static> Documents<P> {
         self.note.as_deref()
     }
 
-    /// Whether a quit has closed every document: the window may close.
+    /// Whether a quit has nothing left to ask or save: the window may close, whatever is still
+    /// opening, rebuilding, or closing.
     pub fn quit(&self) -> bool {
-        self.quitting && self.open.is_empty() && self.opening.is_empty()
+        self.quitting
+            && self.asking.is_empty()
+            && self.quit_saves.is_empty()
+            && !matches!(
+                self.dialog,
+                Some(Dialog::Wanted(Panel::SaveAs { .. }) | Dialog::Open(Panel::SaveAs { .. }))
+            )
+            && !self.open.iter().any(Document::holds)
     }
 
-    fn find(&mut self, id: &SessionId) -> Option<&mut Document> {
+    /// `id`'s document, unless it's to close.
+    fn find_open(&mut self, id: &SessionId) -> Option<&mut Document> {
         self.open.iter_mut().find(|d| d.id == *id && !d.closing())
     }
 
@@ -495,6 +569,14 @@ impl<P: Clients + 'static> Documents<P> {
     fn hush(&mut self) {
         self.problem = None;
         self.note = None;
+    }
+
+    /// What each document holds, as `status` says it now: an edit made since the last poll is
+    /// asked about too.
+    fn look(&mut self) {
+        for document in &mut self.open {
+            document.look(&self.sessions);
+        }
     }
 
     /// Shows the document of session `id`, if it's open.
@@ -514,20 +596,15 @@ impl<P: Clients + 'static> Documents<P> {
         self.opened_next(String::new(), running);
     }
 
-    /// A new, untitled part, with no file till its first save: "Untitled", then
-    /// "Untitled 2", and so on.
+    /// A new, untitled part, with no file till its first save.
     pub fn new_part(&mut self) {
         if self.quitting {
             return;
         }
         self.hush();
         self.untitled += 1;
-        let name = match self.untitled {
-            1 => "Untitled".to_owned(),
-            n => format!("Untitled {n}"),
-        };
         let running = self.sessions.open_untitled();
-        self.opened_next(name, running);
+        self.opened_next(untitled_name(self.untitled), running);
     }
 
     fn opened_next(&mut self, untitled: String, running: Running<Opened>) {
@@ -541,9 +618,9 @@ impl<P: Clients + 'static> Documents<P> {
 
     /// Asks for the file dialog that picks a document to open.
     pub fn ask_open(&mut self) {
-        if !self.quitting && self.panel.is_none() {
+        if !self.quitting && self.dialog.is_none() {
             self.hush();
-            self.panel = Some((Panel::Open, false));
+            self.dialog = Some(Dialog::Wanted(Panel::Open));
         }
     }
 
@@ -557,13 +634,16 @@ impl<P: Clients + 'static> Documents<P> {
     }
 
     fn save_of(&mut self, id: SessionId, close: bool) {
-        let Some(document) = self.find(&id) else {
+        let Some(document) = self.find_open(&id) else {
             return;
         };
-        if document.path.is_none() {
-            self.ask_save_as(id, close);
-        } else {
+        if document.path.is_some() {
             document.asks.push_back(Ask::Save { close });
+        } else if let Some(closes) = document.naming() {
+            // Its first save is under way: that one closes it.
+            *closes |= close;
+        } else {
+            self.ask_save_as(id, close);
         }
     }
 
@@ -578,21 +658,19 @@ impl<P: Clients + 'static> Documents<P> {
     /// The dialog that names a file for `id`'s document, unless another is open: its own, if
     /// it's that, then closes it too, if `close`.
     fn ask_save_as(&mut self, id: SessionId, close: bool) {
-        if self.find(&id).is_none() {
+        if self.find_open(&id).is_none() {
             return;
         }
-        match &mut self.panel {
-            None => self.panel = Some((Panel::SaveAs { session: id, close }, false)),
-            Some((
-                Panel::SaveAs {
-                    session,
-                    close: closes,
-                },
-                _,
-            )) if *session == id => {
-                *closes |= close;
-            }
-            Some(_) => self.note = Some("A file dialog is already open".to_owned()),
+        let Some(dialog) = &mut self.dialog else {
+            self.dialog = Some(Dialog::Wanted(Panel::SaveAs { session: id, close }));
+            return;
+        };
+        match dialog.panel() {
+            Panel::SaveAs {
+                session,
+                close: closes,
+            } if *session == id => *closes |= close,
+            _ => self.note = Some(DIALOG_OPEN.to_owned()),
         }
     }
 
@@ -609,7 +687,8 @@ impl<P: Clients + 'static> Documents<P> {
         let Some(id) = self.shown else {
             return;
         };
-        let Some(document) = self.find(&id) else {
+        self.look();
+        let Some(document) = self.find_open(&id) else {
             return;
         };
         if document.changed {
@@ -620,12 +699,12 @@ impl<P: Clients + 'static> Documents<P> {
         self.hush();
     }
 
-    /// Closes every document for the window to close ([`quit`](Self::quit)), asking first if
-    /// any holds edits.
+    /// Closes the window ([`quit`](Self::quit)), asking first if any document holds edits.
     pub fn ask_quit(&mut self) {
         if self.quitting {
             return;
         }
+        self.look();
         if self.unsaved().is_empty() {
             self.close_all(false);
         } else {
@@ -653,6 +732,7 @@ impl<P: Clients + 'static> Documents<P> {
     /// Every document closed, the changed ones saved first if `save`, else their edits
     /// dropped.
     fn close_all(&mut self, save: bool) {
+        self.hush();
         self.quitting = true;
         self.quit_saves.clear();
         for document in self.open.iter_mut().filter(|d| !d.closing()) {
@@ -665,6 +745,9 @@ impl<P: Clients + 'static> Documents<P> {
                 (true, false) => Ask::Revert { close: true },
                 (false, _) => Ask::Close,
             });
+        }
+        if self.open.iter().any(Document::holds) {
+            self.note = Some("The window closes once the documents are saved".to_owned());
         }
     }
 
@@ -687,7 +770,7 @@ impl<P: Clients + 'static> Documents<P> {
                 },
                 Answer::Go,
             ) => {
-                if let Some(document) = self.find(&session) {
+                if let Some(document) = self.find_open(&session) {
                     document.asks.push_back(Ask::SaveAs {
                         path,
                         replace: true,
@@ -695,17 +778,19 @@ impl<P: Clients + 'static> Documents<P> {
                     });
                 }
             }
-            (_, Answer::Cancel) | (Asking::Revert(_), Answer::Save) => {}
+            (Asking::Close(id), Answer::Cancel) => self.not_closed(&id),
             (Asking::Close(id), Answer::Save) => self.save_of(id, true),
             (Asking::Close(id), Answer::Go) => {
-                if let Some(document) = self.find(&id) {
+                if let Some(document) = self.find_open(&id) {
                     document.asks.push_back(Ask::Revert { close: true });
                 }
             }
+            (Asking::Quit, Answer::Cancel) => {}
             (Asking::Quit, Answer::Save) => self.close_all(true),
             (Asking::Quit, Answer::Go) => self.close_all(false),
+            (Asking::Revert(_), Answer::Cancel | Answer::Save) => {}
             (Asking::Revert(id), Answer::Go) => {
-                if let Some(document) = self.find(&id) {
+                if let Some(document) = self.find_open(&id) {
                     document.asks.push_back(Ask::Revert { close: false });
                 }
             }
@@ -715,9 +800,11 @@ impl<P: Clients + 'static> Documents<P> {
     /// The file dialog to open now, taken once: what its answer is given back for, and what it
     /// starts with.
     pub fn take_panel(&mut self) -> Option<(Panel, Suggested)> {
-        let (panel, taken) = self.panel.as_mut().filter(|(_, taken)| !taken)?;
-        *taken = true;
+        let Some(Dialog::Wanted(panel)) = &self.dialog else {
+            return None;
+        };
         let panel = panel.clone();
+        self.dialog = Some(Dialog::Open(panel.clone()));
         let of = match &panel {
             Panel::Open => self.shown(),
             Panel::SaveAs { session, .. } => self.open.iter().find(|d| d.id == *session),
@@ -737,9 +824,10 @@ impl<P: Clients + 'static> Documents<P> {
     /// The file dialog's answer: the path picked, none if it was cancelled, or why it didn't
     /// open.
     pub fn picked(&mut self, answer: Result<Option<PathBuf>, String>) {
-        let Some((panel, _)) = self.panel.take() else {
+        let Some(mut dialog) = self.dialog.take() else {
             return;
         };
+        let panel = dialog.panel().clone();
         let refused = match answer {
             Ok(Some(path)) => match path.into_os_string().into_string() {
                 Ok(path) => {
@@ -748,12 +836,11 @@ impl<P: Clients + 'static> Documents<P> {
                         Panel::Open => self.open(path),
                         Panel::SaveAs { session, close } => {
                             let (path, added) = document_path(path);
-                            if let Some(document) = self.find(&session) {
+                            if let Some(document) = self.find_open(&session) {
                                 document.asks.push_back(Ask::SaveAs {
                                     path,
-                                    // The dialog asked about a file it named, never about
-                                    // one named by the extension added.
-                                    replace: !added,
+                                    // Never about a file named by the extension added.
+                                    replace: DIALOG_ASKED && !added,
                                     close,
                                 });
                             }
@@ -761,10 +848,7 @@ impl<P: Clients + 'static> Documents<P> {
                     }
                     return;
                 }
-                Err(path) => Some(format!(
-                    "{} isn't UTF-8, so it can't be named exactly: rename it, or pick another",
-                    Path::new(&path).display()
-                )),
+                Err(path) => Some(not_utf8_words(&path)),
             },
             Ok(None) => None,
             Err(why) => Some(format!("The file dialog didn't open: {why}")),
@@ -781,19 +865,29 @@ impl<P: Clients + 'static> Documents<P> {
         }
     }
 
-    /// `id`'s document, which was to close, stays open: a quit under way stops.
+    /// `id`'s document, which was to close, stays open: a quit under way stops, and what's
+    /// still asked for it (a file dialog, a file to replace) saves its document and leaves it
+    /// open.
     fn not_closed(&mut self, id: &SessionId) {
-        if self.quitting {
-            self.quitting = false;
-            self.quit_saves.clear();
-            self.note = Some(format!("Quit stopped: {} wasn't closed", self.name(id)));
+        if !self.quitting {
+            return;
         }
+        self.quitting = false;
+        self.quit_saves.clear();
+        if let Some(Panel::SaveAs { close, .. }) = self.dialog.as_mut().map(Dialog::panel) {
+            *close = false;
+        }
+        for asking in &mut self.asking {
+            if let Asking::Replace { close, .. } = asking {
+                *close = false;
+            }
+        }
+        self.note = Some(quit_stopped_words(self.name(id)));
     }
 
     /// Every command's answer taken, if it has come, and the next thing asked of each document
-    /// sent. Whether the document shown is another than before.
-    pub fn poll(&mut self) -> bool {
-        let before = self.shown;
+    /// sent.
+    pub fn poll(&mut self) {
         for Opening {
             number,
             untitled,
@@ -831,17 +925,26 @@ impl<P: Clients + 'static> Documents<P> {
                     });
                 }
             }
-            if let Some(note) = document.advance(&self.sessions) {
-                self.note = Some(note);
-            }
-            if document.work.is_none() {
-                document.look(&self.sessions);
-            }
         }
         for id in refused {
             self.not_closed(&id);
         }
         self.next_quit_save();
+        let mut edited = Vec::new();
+        for document in &mut self.open {
+            while let Some(idle) = document.advance(&self.sessions) {
+                match idle {
+                    Idle::Saved(note) => self.note = Some(note),
+                    Idle::Edited => edited.push(document.id),
+                }
+            }
+            if document.work.is_none() {
+                document.look(&self.sessions);
+            }
+        }
+        for id in edited {
+            self.ask(Asking::Close(id));
+        }
         self.open.retain(|d| !d.closed);
         // What was asked of a document that has closed goes with it.
         let open = &self.open;
@@ -853,7 +956,6 @@ impl<P: Clients + 'static> Documents<P> {
         if self.shown().is_none() {
             self.shown = self.open.last().map(|d| d.id);
         }
-        self.shown != before
     }
 
     /// An open's answer: its document listed in the order asked, and shown unless one asked for
@@ -867,14 +969,10 @@ impl<P: Clients + 'static> Documents<P> {
             }
         };
         let id = opened.session;
-        let mut document = Document::new(opened, untitled, number);
-        if self.quitting {
-            // Asked for before the quit: closed at once.
-            document.asks.push_back(Ask::Close);
-        }
         let at = self.open.partition_point(|d| d.number < number);
         let newest = at == self.open.len();
-        self.open.insert(at, document);
+        self.open
+            .insert(at, Document::new(opened, untitled, number));
         if newest {
             self.shown = Some(id);
         }
@@ -882,7 +980,7 @@ impl<P: Clients + 'static> Documents<P> {
 
     /// The next of a quit's untitled parts asked for a file, once nothing else is asked.
     fn next_quit_save(&mut self) {
-        while self.quitting && self.asking.is_empty() && self.panel.is_none() {
+        while self.quitting && self.asking.is_empty() && self.dialog.is_none() {
             let Some(id) = self.quit_saves.pop_front() else {
                 return;
             };
@@ -891,21 +989,13 @@ impl<P: Clients + 'static> Documents<P> {
     }
 }
 
-/// The first problem's words.
-fn said(problems: &Problems) -> String {
-    problems.errors().first().map_or_else(
-        || "The core refused it without saying why.".to_owned(),
-        |e| e.message().to_owned(),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
     use std::time::{Duration, Instant};
 
-    use crate::testing::{BLOCK, edit, sessions};
+    use crate::testing::{BLOCK, edit, replace, sessions};
 
     /// A directory holding the block in each file of `files`, and sessions on the fake kernel.
     fn blocks(files: &[&str]) -> (tempfile::TempDir, Arc<Sessions<impl Clients + 'static>>) {
@@ -998,7 +1088,10 @@ mod tests {
         let mut documents = Documents::new(sessions);
         documents.open(&missing);
         until(&mut documents, "it's refused", |d| d.problem().is_some());
-        assert_eq!(documents.problem(), Some(refused.errors()[0].message()));
+        // With what it suggests.
+        let error = &refused.errors()[0];
+        let words = format!("{} ({})", error.message(), error.suggestion().unwrap());
+        assert_eq!(documents.problem(), Some(words.as_str()));
         assert!(documents.list().is_empty());
         documents.open(dir.path().join("a.silico"));
         assert_eq!(documents.problem(), None);
@@ -1134,12 +1227,17 @@ mod tests {
         assert_eq!(shown.name(), "taken.silico");
         assert!(!shown.can_save());
         assert!(!holds(&dir, "taken.silico", 40));
-        // Named as it is, its dialog has asked already.
+        // Named as it is, its dialog has asked already, but on macOS, where it may have asked
+        // about another.
         std::fs::write(dir.path().join("other.silico"), BLOCK).unwrap();
         documents.save_as();
         let (_, suggested) = documents.take_panel().unwrap();
         assert_eq!(suggested.name, "taken.silico");
         documents.picked(Ok(Some(dir.path().join("other.silico"))));
+        if cfg!(target_os = "macos") {
+            until(&mut documents, "it's asked here", |d| d.asking().is_some());
+            documents.answer(Answer::Go);
+        }
         until(&mut documents, "it's saved as the other", |d| {
             d.shown().unwrap().name() == "other.silico"
         });
@@ -1239,5 +1337,277 @@ mod tests {
         documents.ask_quit();
         assert!(documents.quit());
         assert_eq!(documents.asking(), None);
+    }
+
+    /// `documents`, with a new part shown and edited, `length` mm long.
+    fn part<P: Clients + 'static>(documents: &mut Documents<P>, length: u32) -> SessionId {
+        documents.new_part();
+        until(documents, "the part is made", |d| !d.opening());
+        edited(documents, length)
+    }
+
+    #[test]
+    fn a_quit_waits_for_nothing_opening_or_closing_and_asks_nothing_of_the_unedited() {
+        let (dir, sessions) = blocks(&["a.silico", "b.silico"]);
+        let mut documents = Documents::new(sessions);
+        documents.open(dir.path().join("a.silico"));
+        until(&mut documents, "it's open", |d| d.shown().is_some());
+        documents.open(dir.path().join("b.silico"));
+        documents.close();
+        documents.ask_quit();
+        assert_eq!(documents.asking(), None);
+        assert_eq!(documents.note(), None);
+        // Neither the open under way nor the close is answered yet.
+        assert!(documents.quit());
+        assert!(documents.opening());
+        assert_eq!(names(&documents), ["a.silico"]);
+    }
+
+    #[test]
+    fn a_quit_whose_save_is_refused_stops_and_the_window_still_works() {
+        let (dir, sessions) = blocks(&["a.silico"]);
+        let mut documents = Documents::new(sessions);
+        documents.open(dir.path().join("a.silico"));
+        until(&mut documents, "it's open", |d| d.shown().is_some());
+        let first = edited(&mut documents, 41);
+        let untitled = part(&mut documents, 42);
+        // Written by another program since: a save of it is refused.
+        let theirs = BLOCK.replace("\"length\": 40", "\"length\": 50");
+        std::fs::write(dir.path().join("a.silico"), theirs).unwrap();
+        documents.ask_quit();
+        documents.answer(Answer::Save);
+        assert!(!documents.quit());
+        assert_eq!(
+            documents.note(),
+            Some("The window closes once the documents are saved")
+        );
+        until(&mut documents, "the save is refused", |d| {
+            d.problem().is_some()
+        });
+        assert_eq!(
+            documents.note(),
+            Some("Quit stopped: a.silico wasn't closed")
+        );
+        assert!(!documents.quit());
+        assert_eq!(names(&documents), ["a.silico", "Untitled"]);
+        assert!(documents.list().iter().all(|d| !d.closing()));
+        assert!(holds(&dir, "a.silico", 50));
+        // The untitled part's dialog, asked for by the quit, now saves it and leaves it open.
+        let (panel, _) = documents.take_panel().unwrap();
+        assert!(matches!(panel, Panel::SaveAs { session, .. } if session == untitled));
+        documents.picked(Ok(Some(dir.path().join("part"))));
+        until(&mut documents, "the part is saved", |d| {
+            names(d) == ["a.silico", "part.silico"] && d.unsaved() == ["a.silico"]
+        });
+        assert!(documents.list().iter().all(|d| !d.closing()));
+        // And the window works: a part is made, and the first closed, its edits dropped.
+        documents.new_part();
+        until(&mut documents, "another is made", |d| d.list().len() == 3);
+        documents.show(&first);
+        documents.close();
+        documents.answer(Answer::Go);
+        until(&mut documents, "the first is closed", |d| {
+            names(d) == ["part.silico", "Untitled 2"]
+        });
+    }
+
+    #[test]
+    fn a_quit_stops_where_a_file_isnt_to_be_replaced() {
+        let (dir, sessions) = blocks(&["taken.silico"]);
+        let mut documents = Documents::new(sessions);
+        let session = part(&mut documents, 42);
+        documents.ask_quit();
+        documents.answer(Answer::Save);
+        documents.poll();
+        documents.take_panel().unwrap();
+        documents.picked(Ok(Some(dir.path().join("taken"))));
+        until(&mut documents, "the file's found", |d| d.asking().is_some());
+        assert!(matches!(
+            documents.asking(),
+            Some(Asking::Replace { close: true, .. })
+        ));
+        assert!(!documents.quit());
+        documents.answer(Answer::Cancel);
+        documents.poll();
+        assert_eq!(
+            documents.note(),
+            Some("Quit stopped: Untitled wasn't closed")
+        );
+        assert!(!documents.quit());
+        assert_eq!(documents.unsaved(), ["Untitled"]);
+        assert_eq!(documents.shown().map(Document::id), Some(&session));
+        assert!(holds(&dir, "taken.silico", 40));
+        // Replaced this time, and the window closed with it.
+        documents.ask_quit();
+        documents.answer(Answer::Save);
+        documents.poll();
+        documents.take_panel().unwrap();
+        documents.picked(Ok(Some(dir.path().join("taken"))));
+        until(&mut documents, "it's asked again", |d| d.asking().is_some());
+        documents.answer(Answer::Go);
+        until(&mut documents, "the quit is done", Documents::quit);
+        assert!(holds(&dir, "taken.silico", 42));
+    }
+
+    #[test]
+    fn a_quit_waits_for_a_first_save_under_way_and_asks_no_second_file() {
+        let (dir, sessions) = blocks(&[]);
+        let mut documents = Documents::new(sessions);
+        part(&mut documents, 42);
+        documents.save();
+        documents.take_panel().unwrap();
+        documents.picked(Ok(Some(dir.path().join("part"))));
+        // Its save is asked for; nothing has answered.
+        documents.ask_quit();
+        documents.answer(Answer::Save);
+        assert!(!documents.quit());
+        until(&mut documents, "the quit is done", Documents::quit);
+        assert_eq!(documents.take_panel(), None);
+        assert!(holds(&dir, "part.silico", 42));
+    }
+
+    #[test]
+    fn a_close_asks_of_an_edit_made_since_the_last_poll() {
+        let (dir, sessions) = blocks(&["a.silico"]);
+        let mut documents = Documents::new(Arc::clone(&sessions));
+        documents.open(dir.path().join("a.silico"));
+        until(&mut documents, "it's open", |d| d.shown().is_some());
+        let id = *documents.shown().unwrap().id();
+        edit(&sessions, &id, 41);
+        documents.close();
+        assert_eq!(documents.asking(), Some(&Asking::Close(id)));
+        documents.answer(Answer::Cancel);
+        // Edited after it was asked to close, before it does: asked, not dropped.
+        sessions.rollback(&id).wait().result.unwrap();
+        documents.poll();
+        documents.close();
+        assert_eq!(documents.asking(), None);
+        edit(&sessions, &id, 42);
+        documents.poll();
+        assert_eq!(documents.asking(), Some(&Asking::Close(id)));
+        assert!(!documents.shown().unwrap().closing());
+        documents.answer(Answer::Save);
+        until(&mut documents, "it's closed", |d| d.list().is_empty());
+        assert!(holds(&dir, "a.silico", 42));
+    }
+
+    #[test]
+    fn a_quit_asks_of_an_edit_made_since_the_last_poll() {
+        let (dir, sessions) = blocks(&["a.silico"]);
+        let mut documents = Documents::new(Arc::clone(&sessions));
+        documents.open(dir.path().join("a.silico"));
+        until(&mut documents, "it's open", |d| d.shown().is_some());
+        let id = *documents.shown().unwrap().id();
+        edit(&sessions, &id, 41);
+        documents.ask_quit();
+        assert_eq!(documents.asking(), Some(&Asking::Quit));
+        documents.answer(Answer::Cancel);
+        sessions.rollback(&id).wait().result.unwrap();
+        documents.ask_quit();
+        edit(&sessions, &id, 42);
+        documents.poll();
+        // The quit waits on what's asked of it, and stops if it isn't to close.
+        assert_eq!(documents.asking(), Some(&Asking::Close(id)));
+        assert!(!documents.quit());
+        documents.answer(Answer::Cancel);
+        assert!(!documents.quit());
+        assert_eq!(
+            documents.note(),
+            Some("Quit stopped: a.silico wasn't closed")
+        );
+        assert_eq!(documents.unsaved(), ["a.silico"]);
+    }
+
+    #[test]
+    fn a_transaction_with_no_edits_is_closed_with_nothing_asked() {
+        let (dir, sessions) = blocks(&["a.silico"]);
+        let mut documents = Documents::new(Arc::clone(&sessions));
+        documents.open(dir.path().join("a.silico"));
+        until(&mut documents, "it's open", |d| d.shown().is_some());
+        let id = *documents.shown().unwrap().id();
+        sessions.begin(&id).wait().result.unwrap();
+        documents.close();
+        assert_eq!(documents.asking(), None);
+        until(&mut documents, "it's closed", |d| d.list().is_empty());
+        assert_eq!(documents.problem(), None);
+        assert!(sessions.status(&id).result.is_err());
+    }
+
+    #[test]
+    fn a_save_as_to_its_own_file_saves_it() {
+        let (dir, sessions) = blocks(&["a.silico"]);
+        let mut documents = Documents::new(sessions);
+        documents.open(dir.path().join("a.silico"));
+        until(&mut documents, "it's open", |d| d.shown().is_some());
+        edited(&mut documents, 41);
+        documents.save_as();
+        documents.take_panel().unwrap();
+        documents.picked(Ok(Some(dir.path().join("a.silico"))));
+        until(&mut documents, "it's saved", |d| d.note().is_some());
+        let note = documents.note().unwrap();
+        assert!(note.starts_with("Saved a.silico (revision "), "{note}");
+        assert_eq!(documents.asking(), None);
+        assert!(holds(&dir, "a.silico", 41));
+    }
+
+    #[test]
+    fn a_refused_save_as_leaves_no_transaction_but_one_edited_since() {
+        let (dir, sessions) = blocks(&["a.silico"]);
+        let mut documents = Documents::new(Arc::clone(&sessions));
+        documents.open(dir.path().join("a.silico"));
+        until(&mut documents, "it's open", |d| d.shown().is_some());
+        let id = *documents.shown().unwrap().id();
+        let open = || {
+            let status = sessions.status(&id).result.unwrap();
+            status.transaction.is_some()
+        };
+        let nowhere = dir.path().join("nowhere").join("b.silico");
+        documents.save_as();
+        documents.take_panel().unwrap();
+        documents.picked(Ok(Some(nowhere.clone())));
+        until(&mut documents, "it's refused", |d| d.problem().is_some());
+        until(&mut documents, "its transaction is gone", |_| !open());
+        assert_eq!(documents.shown().unwrap().name(), "a.silico");
+        // Edited, in the transaction begun for it, before its refusal is taken.
+        documents.save_as();
+        documents.take_panel().unwrap();
+        documents.picked(Ok(Some(nowhere)));
+        documents.poll();
+        replace(&sessions, &id, 41).wait().result.unwrap();
+        until(&mut documents, "it's refused again", |d| {
+            d.problem().is_some()
+        });
+        // Whatever it was then asked has been sent: a command after it has answered.
+        documents.poll();
+        sessions.text(&id, None).wait().result.unwrap();
+        documents.poll();
+        assert_eq!(documents.unsaved(), ["a.silico"]);
+    }
+
+    #[test]
+    fn an_open_answered_late_is_listed_in_its_place_and_doesnt_take_the_window() {
+        let (dir, sessions) = blocks(&["a.silico", "b.silico"]);
+        let open = |name: &str| sessions.open(dir.path().join(name), false).wait().result;
+        let mut documents = Documents::new(Arc::clone(&sessions));
+        documents.opened(2, String::new(), open("b.silico"));
+        documents.opened(1, String::new(), open("a.silico"));
+        assert_eq!(names(&documents), ["a.silico", "b.silico"]);
+        assert_eq!(documents.shown().unwrap().name(), "b.silico");
+        documents.opened(3, untitled_name(1), sessions.open_untitled().wait().result);
+        assert_eq!(names(&documents), ["a.silico", "b.silico", "Untitled"]);
+        assert_eq!(documents.shown().unwrap().name(), "Untitled");
+    }
+
+    #[test]
+    fn a_second_file_dialog_is_refused_while_one_is_open() {
+        let (dir, sessions) = blocks(&["a.silico"]);
+        let mut documents = Documents::new(sessions);
+        documents.open(dir.path().join("a.silico"));
+        until(&mut documents, "it's open", |d| d.shown().is_some());
+        documents.ask_open();
+        documents.save_as();
+        assert_eq!(documents.note(), Some("A file dialog is already open"));
+        assert!(matches!(documents.take_panel(), Some((Panel::Open, _))));
+        assert_eq!(documents.take_panel(), None);
     }
 }

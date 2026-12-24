@@ -11,5 +11,5 @@ pub mod files;
 pub mod pane_widths;
 pub mod theme;
 pub mod timeline;
-mod wake;
+pub mod wake;
 pub mod words;

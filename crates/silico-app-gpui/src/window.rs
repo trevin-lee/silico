@@ -19,52 +19,22 @@ use silico_core::kernel::Clients;
 use silico_ui::pane_widths::{
     BROWSER_MIN_W, BROWSER_STRIP_W, PROPERTIES_MIN_W, PROPERTIES_W, Widths,
 };
+use silico_ui::words::{
+    Question, close_question, quit_question, replace_question, revert_question,
+};
 
 use crate::documents::{Answer, Asking, Documents};
 use crate::split::{Pane, Split};
 use crate::theme::{self, rgba};
 use crate::{MONO_FONT, Shell};
 
-/// The question asked, in words: its title, what follows from it, and its buttons past Cancel,
-/// each its ID, its words, its answer, and whether it drops something.
-struct Question {
-    title: String,
-    description: String,
-    buttons: Vec<(&'static str, &'static str, Answer, bool)>,
-}
-
-/// What `documents` asks the person, in the egui app's words.
+/// What `documents` asks the person, in words.
 fn question<P: Clients + 'static>(documents: &Documents<P>) -> Option<Question> {
     Some(match documents.asking()? {
-        Asking::Close(id) => Question {
-            title: format!("Save changes to {} before closing?", documents.name(id)),
-            description: "It has unsaved edits. Closing without saving drops them.".to_owned(),
-            buttons: vec![
-                ("asking-go", "Don't save", Answer::Go, true),
-                ("asking-save", "Save", Answer::Save, false),
-            ],
-        },
-        Asking::Quit => Question {
-            title: "Save changes before quitting?".to_owned(),
-            description: format!(
-                "Unsaved: {}. Quitting without saving drops their edits.",
-                documents.unsaved().join(", ")
-            ),
-            buttons: vec![
-                ("asking-go", "Don't save", Answer::Go, true),
-                ("asking-save", "Save all", Answer::Save, false),
-            ],
-        },
-        Asking::Revert(id) => Question {
-            title: format!("Revert {} to saved?", documents.name(id)),
-            description: "It has unsaved edits. Reverting to the saved file drops them.".to_owned(),
-            buttons: vec![("asking-go", "Revert, discard my edits", Answer::Go, true)],
-        },
-        Asking::Replace { path, .. } => Question {
-            title: "Replace the file?".to_owned(),
-            description: format!("{path} already exists. Replace it?"),
-            buttons: vec![("asking-go", "Replace", Answer::Go, true)],
-        },
+        Asking::Close(id) => close_question(documents.name(id)),
+        Asking::Quit => quit_question(&documents.unsaved()),
+        Asking::Revert(id) => revert_question(documents.name(id)),
+        Asking::Replace { path, .. } => replace_question(path),
     })
 }
 
@@ -263,7 +233,7 @@ impl<P: Clients + 'static> Shell<P> {
         let mut dialog = dialog
             .open(true)
             .title(question.title)
-            .description(question.description)
+            .description(question.body)
             .on_dismiss(move |_, _, cx: &mut App| {
                 let _ = dismiss.update(cx, |this, cx| this.answer(Answer::Cancel, cx));
             })
@@ -275,15 +245,14 @@ impl<P: Clients + 'static> Shell<P> {
                         this.answer(Answer::Cancel, cx);
                     })),
             );
-        for (id, label, gives, drops) in question.buttons {
-            let button = Button::new(id)
+        let button = |id: &'static str, label: &'static str, gives: Answer| {
+            Button::new(id)
                 .label(label)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.answer(gives, cx)));
-            dialog = dialog.action(if drops {
-                button.destructive()
-            } else {
-                button.primary()
-            });
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.answer(gives, cx)))
+        };
+        dialog = dialog.action(button("asking-go", question.go, Answer::Go).destructive());
+        if let Some(save) = question.save {
+            dialog = dialog.action(button("asking-save", save, Answer::Save).primary());
         }
         dialog
     }

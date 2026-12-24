@@ -24,6 +24,8 @@ use silico_core::sketch_tools::{AddToken, OfferChoice, OfferRequest, RelateEdit,
 use silico_core::timeline::{Entry, Health};
 use silico_ui::words::{nothing_to_save_words, saved_words};
 
+pub use silico_ui::words::said;
+
 use crate::changes::{self, Changes};
 use crate::dialog::{Dialog, Kind, Standing, feature_node, quoted};
 use crate::sketch::dimension::{Ask, ModifyAction};
@@ -1952,17 +1954,6 @@ fn in_timeline_order(features: &mut [FeatureId], entries: &[Entry]) {
             .position(|entry| entry.id == *feature)
             .unwrap_or(usize::MAX)
     });
-}
-
-/// What a refusal says to the person: its first error's message and suggestion.
-pub fn said(problems: &Problems) -> String {
-    problems.errors().first().map_or_else(
-        || "refused".to_owned(),
-        |error| match error.suggestion() {
-            Some(suggestion) => format!("{} ({suggestion})", error.message()),
-            None => error.message().to_owned(),
-        },
-    )
 }
 
 impl Tab {

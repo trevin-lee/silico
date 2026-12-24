@@ -73,7 +73,7 @@ workspace's `rust-version`). What the move brought:
 ```
 ┌─ silico-app-gpui (one process) ───────────────────────────────────────────┐
 │ GPUI window (Metal on macOS, its own renderer)                            │
-│   Shell (root view) ─ viewport pane ─ status line ─ timeline pane         │
+│   Shell (root view) ─ documents ─ browser, viewport, properties, timeline   │
 │     │                    │ input element over the view (GPUI's events)   │
 │     │                    │ NativeView: NSView + CAMetalLayer (beneath)    │
 │     │                    ▲                                                │
@@ -87,10 +87,14 @@ workspace's `rust-version`). What the move brought:
 
 - **The shell** is the window's root view (`silico_app_gpui::Shell`), inside gpui-core's
   `Root`. It holds the open documents (`documents`), the panes' states, and the commands
-  running (`Running`), and takes each answer with `try_take` as it renders, never waiting.
+  running (`Running`), and takes each answer with `try_take`, never waiting.
 - **Waking.** The core's waker (`Sessions::on_change`, called off the UI thread with no lock
   held) sends on an unbounded channel; a task on GPUI's foreground (`cx.spawn`) takes each
-  message and notifies the shell, which renders and takes what's come. The viewport's device,
+  message, has the shell take what's come (`Shell::tend`), and notifies it to render. The taking
+  isn't the render's alone, since a window that's hidden or minimized isn't rendered: a save there
+  is still followed by its close, a question brings the window forward, and a quit closes it. A
+  timer has it look at each idle interval too (`silico_ui::wake::IDLE_FRAME`), whose `status`
+  starts the next comparison with the file on disk. The viewport's device,
   started on a thread of its own, wakes it the same way. The viewport draws a frame only when
   something it shows has changed (the model's meshes, the shown sketches, the camera, the
   selection or the hover, the pane's size or scale), a pick is asked, or a picking is awaited
@@ -263,10 +267,16 @@ no fork.
 - **The documents** (`silico_app_gpui::documents`, step 2, with nothing of GPUI's in it). New,
   Open, Save, Save As, Revert, and Close, each a session of the core's, its commands taken in
   turn and never waited for; what's asked before edits are dropped or a file replaced, in the
-  egui app's words; and a quit, which closes every document before the window, and stops if one
+  egui app's words (`silico_ui::words`); and a quit, which saves or drops what each document holds
+  before the window closes, waits for nothing else (a document opening, or one with no edits
+  closing), and stops if one
   stays open. The shell opens the platform's own file dialogs for it (`prompt_for_paths`,
   `prompt_for_new_path`; GPUI's take no filter by extension, so a file that's no document is
   picked and refused by the core). Each document keeps its view while another is shown.
+  On macOS a Save As asks about a file that's there even where the dialog may have: GPUI cuts a
+  third dotted part off the name the dialog gave back (`part.silico.s` is `part.silico`), so the
+  dialog may have asked about another. A document closing has the shell's reads of it cancelled,
+  so its close waits on no rebuild they wait for.
 - **The missing workers** (`silico_app_gpui::missing`): each said in a window of its own, as
   the egui app does, and the process ends with exit 2.
 
@@ -336,7 +346,8 @@ GPUI's test platform (`TestAppContext`, `VisualTestContext`, with `gpui/test-sup
   with lavapipe's variables as the egui tests are (`on_lavapipe`).
 
 The spike's test (`crates/silico-app-gpui/tests/spike.rs`) opens `tests/golden/plate-with-boss.silico`
-(copied, read only) on the real kernel in the Top view, in an 800 × 600 window, and checks:
+(copied, read only) on the real kernel in the Top view, in a 1344 × 634 window, its canvas 800 × 540,
+and checks:
 
 - the timeline lists its seven features in order with their health, each drawn left to right,
   and the accessibility tree reads the same labels in the same order;
@@ -378,7 +389,12 @@ with one block removed); a block's faces made one a frame when the upload budget
 (`Gpu::set_upload_budget`), the viewport asking for each frame till they're all made, as many
 frames as the block has faces, with no frame asked for by the test; and a move that an element
 over the viewport keeps (stopping its propagation) never turns the view, while a release there
-ends the drag all the same, as a release anywhere does in SolidWorks and Fusion.
+ends the drag all the same, as a release anywhere does in SolidWorks and Fusion. And the shell's
+own: the panes laid out as they were left, dragged, collapsed, squeezed, and kept; a document made,
+edited, saved, opened, switched, and closed by the keys, the buttons, and the dialogs; each
+question in its words, each of its buttons doing what it says, the window brought forward to ask
+it; the window closed once it's answered; and a document closed while its rebuild is held on the
+kernel.
 `tests/binary.rs` runs the executable alone, with no workers beside it: exit 2, naming each one
 missing. On Linux it has no screen; on macOS it opens its window, so it runs only in the app's
 macOS lane on GitHub's runners, behind the Metal window's opt-in (`SILICO_METAL_WINDOW=1`),
@@ -461,6 +477,9 @@ gpui-core has `SplitView` and `Pane` (two or three panes in a row), `Collapsible
   a row or a column, any pane filling, a fixed one, a strip in a collapsed one's place), its
   builders shaped as `SplitView`'s and `Pane`'s and nothing of Silico's in it. *Provisional*:
   Trevin may move it to gpui-essentials, which changes none of its callers.
+  It leaves out what `SplitView` has and Silico doesn't use yet: a handle that takes the focus and
+  is moved by the arrow keys, a double press that puts a pane back at its first size, and a
+  pane's most (`max`). The keys come back before step 10, for a person without a mouse.
 - **A tree view** for the browser. The nearest are `Collapsible`, `Accordion`, and
   `RovingFocus`. To be built in Silico the same way (step 5), on GPUI's `uniform_list` (virtual,
   for a long browser) with `RovingFocus` for the keys, and provisional too.
@@ -502,8 +521,14 @@ app keeps working throughout.
 
 ## 9. What Silico needs from GPUI and gpui-essentials
 
-None blocks the spike. Each is written up for Trevin, never pushed from here:
+None blocked the spike; the first blocks step 4. Each is written up for Trevin, never pushed from
+here:
 
+- **A quit macOS asks for.** GPUI's app delegate has no `applicationShouldTerminate:`, so the Dock's
+  Quit, a logout, or a restart ends the app with nothing asked, its unsaved edits lost; Silico's
+  own Quit (its menu and Cmd+Q) and the window's close button do ask. No edit can be made in the
+  window till step 4, so it's fixed before then: in GPUI, or in `silico-surface`, whose AppKit
+  calls would add the method and answer it `NSTerminateCancel` while anything is unsaved.
 - **Native views on Linux** (and Windows), for a viewport there: an X11 or Wayland subsurface
   GPUI places as it places an `NSView`, which the viewport's wgpu device draws into.
 - **A vertical `SplitView`** and **a tree view** in gpui-core: Silico builds its own meanwhile

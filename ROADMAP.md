@@ -16,7 +16,7 @@ Every milestone ends with `/adversarial-review --milestone`, and the council mus
 | M5 | This file | Detailed when M4 ends |
 | M6 – Modeling features | [docs/roadmap/m6-features.md](docs/roadmap/m6-features.md) | Detailed, under way |
 | M7 – Parameters and expressions | [docs/roadmap/m7-parameters.md](docs/roadmap/m7-parameters.md) | Planned, its decisions taken (Fable, 2026-12-14); M7.1, the language alone, and M7.2, parameters in the document, are built ahead of M6's milestone review (Fable, 2026-12-17), and M7.3, expressions in feature fields, after them (2026-12-19); M7.4 onward waits on it |
-| The GPUI port | [docs/design/gpui-port.md](docs/design/gpui-port.md) | Decided (Trevin, 2026-12-20); phase 0, the spike and the design, under way; then the egui app's panes moved one PR each, and the egui app removed at parity |
+| The GPUI port | [docs/design/gpui-port.md](docs/design/gpui-port.md) | Decided (Trevin, 2026-12-20); phase 0, the spike and the design, built, and the port's steps 1 and 2 (the shared logic, the shell); the egui app's panes move one PR each, and the egui app removed at parity |
 | FreeCAD file import | [docs/roadmap/freecad-import.md](docs/roadmap/freecad-import.md) | Outline, detailed when its prerequisites exist |
 
 **How to work through a plan:**
@@ -69,7 +69,7 @@ Named parameters at the top of the document, and any feature's value or sketch's
 The plan, its decisions taken: [docs/roadmap/m7-parameters.md](docs/roadmap/m7-parameters.md).
 
 ### The GPUI port
-The app moves from egui to GPUI, as gpui-essentials pins it (Zed's gpui 0.3.0) with its components (Trevin, 2026-12-20). Phase 0 is a spike (`silico-app-gpui`): a window with the viewport, drawn by silico-render on a wgpu device of its own straight into a native view GPUI shows beneath its content, picking by name, orbited, panned, zoomed, and hovered through GPUI's events, with overlays over it; the timeline from `timeline`; and a test driving it headless on Linux. Then the egui app's panes move over one PR each, in the design's order, the egui app shipping until the GPUI app reaches parity, then removed.
+The app moves from egui to GPUI, as gpui-essentials pins it (Zed's gpui 0.3.0) with its components (Trevin, 2026-12-20). Phase 0, built, is a spike (`silico-app-gpui`): a window with the viewport, drawn by silico-render on a wgpu device of its own straight into a native view GPUI shows beneath its content, picking by name, orbited, panned, zoomed, and hovered through GPUI's events, with overlays over it; the timeline from `timeline`; and a test driving it headless on Linux. The shared logic (`silico-ui`) and the shell are built after it, and then the egui app's panes move over one PR each, in the design's order, the egui app shipping until the GPUI app reaches parity, then removed.
 
 **Done when** the GPUI app does everything the egui app does, `slice.rs` among its tests, and the egui app is gone.
 

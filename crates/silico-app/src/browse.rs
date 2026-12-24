@@ -21,6 +21,7 @@ use std::task::{Context, Poll, Wake, Waker};
 
 use eframe::egui;
 pub use silico_ui::files::{EXTENSION, document_path, file_name_of, folder_of};
+use silico_ui::words::DIALOG_OPEN;
 use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 
 /// Which dialog: one picking a file that is there (Open), or one naming a file to write
@@ -207,9 +208,6 @@ impl<T> Browsing<T> {
     }
 }
 
-/// What a Browse… button that's off says when hovered.
-pub const ALREADY_OPEN: &str = "A file dialog is already open";
-
 /// The Browse… button beside a path field (`.btn-secondary`): off unless `on` (off while
 /// a dialog is open).
 pub(crate) fn button(on: bool) -> crate::modal::Button<'static> {
@@ -221,7 +219,7 @@ pub(crate) fn clicked(response: egui::Response) -> bool {
     let response = if response.enabled() {
         response
     } else {
-        response.on_disabled_hover_text(ALREADY_OPEN)
+        response.on_disabled_hover_text(DIALOG_OPEN)
     };
     response.clicked()
 }

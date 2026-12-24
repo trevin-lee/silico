@@ -1,5 +1,9 @@
 //! Words the apps' messages and labels share.
 
+use std::ffi::OsStr;
+use std::path::Path;
+
+use silico_core::command::Problems;
 use silico_core::timeline::Health;
 
 /// `names` as a list in words, joined by `conjunction` ("and" or "or"): "A", "A and B",
@@ -111,6 +115,101 @@ pub fn saved_words(name: &str, revision: Option<u64>) -> String {
     }
 }
 
+/// What a refusal says to the person: its first error's message and suggestion.
+pub fn said(problems: &Problems) -> String {
+    problems.errors().first().map_or_else(
+        || "refused".to_owned(),
+        |error| match error.suggestion() {
+            Some(suggestion) => format!("{} ({suggestion})", error.message()),
+            None => error.message().to_owned(),
+        },
+    )
+}
+
+/// The name the run's `number`th untitled part goes by: "Untitled", then "Untitled 2", and
+/// so on.
+pub fn untitled_name(number: u64) -> String {
+    match number {
+        1 => "Untitled".to_owned(),
+        n => format!("Untitled {n}"),
+    }
+}
+
+/// What a quit that stopped says: `name`, which was to close, didn't.
+pub fn quit_stopped_words(name: &str) -> String {
+    format!("Quit stopped: {name} wasn't closed")
+}
+
+/// What's said of a path that can't be used because it isn't UTF-8 (an Open's pick, a drop).
+pub fn not_utf8_words(path: &OsStr) -> String {
+    format!(
+        "{} can't be used: its path isn't UTF-8",
+        Path::new(path).display()
+    )
+}
+
+/// What's said of a second file dialog, asked for while one is open.
+pub const DIALOG_OPEN: &str = "A file dialog is already open";
+
+/// What the window that says which workers are missing says over them, and under them.
+pub const CANT_START: &str = "Silico can't start: its install is missing workers";
+pub const INSTALL_AGAIN: &str = "Install Silico again, or build its workers beside it.";
+
+/// A question asked before edits are dropped or a file replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    pub title: String,
+    /// What follows from it.
+    pub body: String,
+    /// The button that drops the edits, or replaces the file.
+    pub go: &'static str,
+    /// The button that saves first, if it has one.
+    pub save: Option<&'static str>,
+}
+
+/// Close's, of the document `name`, which has unsaved edits.
+pub fn close_question(name: &str) -> Question {
+    Question {
+        title: format!("Save changes to {name} before closing?"),
+        body: "It has unsaved edits. Closing without saving drops them.".to_owned(),
+        go: "Don't save",
+        save: Some("Save"),
+    }
+}
+
+/// Quit's, of the documents `names`, which have unsaved edits.
+pub fn quit_question(names: &[&str]) -> Question {
+    Question {
+        title: "Save changes before quitting?".to_owned(),
+        body: format!(
+            "Unsaved: {}. Quitting without saving drops their edits.",
+            names.join(", ")
+        ),
+        go: "Don't save",
+        save: Some("Save all"),
+    }
+}
+
+/// Revert to saved's, of the document `name`, its button in Reload's words.
+pub fn revert_question(name: &str) -> Question {
+    Question {
+        title: format!("Revert {name} to saved?"),
+        body: "It has unsaved edits. Reverting to the saved file drops them.".to_owned(),
+        go: "Revert, discard my edits",
+        save: None,
+    }
+}
+
+/// Save As's, of the file it found at `path`.
+pub fn replace_question(path: &str) -> Question {
+    Question {
+        title: "Replace the file?".to_owned(),
+        body: format!("{path} already exists. Replace it?"),
+        go: "Replace",
+        save: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,6 +297,75 @@ mod tests {
         assert_eq!(
             nothing_to_save_words("bracket.silico"),
             "Nothing to save: bracket.silico matches the file."
+        );
+    }
+
+    #[test]
+    fn a_refusal_is_said_with_its_suggestion() {
+        use silico_core::{Error, ErrorCode};
+        let bare = Error::new(ErrorCode::WorkerCrashed, "the worker crashed");
+        assert_eq!(said(&Problems::from(bare.clone())), "the worker crashed");
+        assert_eq!(
+            said(&Problems::from(bare.with_suggestion("try again"))),
+            "the worker crashed (try again)"
+        );
+    }
+
+    #[test]
+    fn an_untitled_part_is_numbered_from_the_second() {
+        assert_eq!(untitled_name(1), "Untitled");
+        assert_eq!(untitled_name(2), "Untitled 2");
+        assert_eq!(untitled_name(10), "Untitled 10");
+    }
+
+    #[test]
+    fn each_question_says_what_it_would_drop() {
+        // The prototype's modals.
+        let words = |q: Question| (q.title, q.body, q.go, q.save);
+        assert_eq!(
+            words(close_question("a.silico")),
+            (
+                "Save changes to a.silico before closing?".to_owned(),
+                "It has unsaved edits. Closing without saving drops them.".to_owned(),
+                "Don't save",
+                Some("Save")
+            )
+        );
+        assert_eq!(
+            words(quit_question(&["a.silico", "Untitled"])),
+            (
+                "Save changes before quitting?".to_owned(),
+                "Unsaved: a.silico, Untitled. Quitting without saving drops their edits."
+                    .to_owned(),
+                "Don't save",
+                Some("Save all")
+            )
+        );
+        assert_eq!(
+            words(revert_question("a.silico")),
+            (
+                "Revert a.silico to saved?".to_owned(),
+                "It has unsaved edits. Reverting to the saved file drops them.".to_owned(),
+                "Revert, discard my edits",
+                None
+            )
+        );
+        assert_eq!(
+            words(replace_question("/work/a.silico")),
+            (
+                "Replace the file?".to_owned(),
+                "/work/a.silico already exists. Replace it?".to_owned(),
+                "Replace",
+                None
+            )
+        );
+        assert_eq!(
+            quit_stopped_words("a.silico"),
+            "Quit stopped: a.silico wasn't closed"
+        );
+        assert_eq!(
+            not_utf8_words(OsStr::new("/work/a.silico")),
+            "/work/a.silico can't be used: its path isn't UTF-8"
         );
     }
 }

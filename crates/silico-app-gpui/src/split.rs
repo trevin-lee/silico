@@ -8,6 +8,8 @@
 //! past that is here, its builders named and shaped as `SplitView`'s and `Pane`'s, so it can
 //! move into gpui-essentials without changing who calls it, if Trevin wants it there. It
 //! knows nothing of Silico: no pane, theme, or file of the app's.
+//! It leaves out `SplitView`'s handle that takes the focus and the arrow keys, its double press
+//! that puts a pane back at its first size, and a pane's `max`.
 //!
 //! The host holds the sizes: it passes them in on every draw ([`Split::sizes`]) and is told
 //! the new ones once a drag ends ([`Split::on_resize`]). While a drag runs, only the dragged
@@ -621,5 +623,42 @@ mod tests {
         assert_eq!(dragged_to(900.0, 200.0, 500.7), 500.0);
         // Where the two cross, its least.
         assert_eq!(dragged_to(300.0, 200.0, 100.0), 200.0);
+    }
+
+    #[test]
+    fn a_squeezed_splits_drag_keeps_the_filling_panes_least_and_the_others_kept_size() {
+        // 1000 long, the filling pane's least 340: 660 for 300 and 432, 72 over. They're 100
+        // and 200 above their leasts, so 24 and 48 less: 276 and 384.
+        let frame = Frame {
+            wanted: vec![300.0, 432.0],
+            mins: vec![200.0, 232.0],
+            shown: vec![true, true],
+            after: vec![false, true],
+            fixed: 0.0,
+            fill_min: 340.0,
+            total: 1000.0,
+            on_resize: None,
+        };
+        let shown = frame.laid(&frame.wanted);
+        assert_eq!(shown, [276.0, 384.0]);
+        let drag = |pane: usize| Drag {
+            pane,
+            from: 500.0,
+            start: shown[pane],
+            sizes: shown.clone(),
+            moved: false,
+        };
+        // The first, 76 left: at its least, 200. The other is kept as it was, not as shown.
+        let mut first = drag(0);
+        assert!(frame.dragged(&mut first, 424.0));
+        assert_eq!(frame.told(&first), [px(200.0), px(432.0)]);
+        // Right, the filling pane at its least already: nowhere to go.
+        let mut first = drag(0);
+        assert!(!frame.dragged(&mut first, 600.0));
+        assert!(!first.moved);
+        // The one after the filling pane, 100 right: 100 less.
+        let mut second = drag(1);
+        assert!(frame.dragged(&mut second, 600.0));
+        assert_eq!(frame.told(&second), [px(300.0), px(284.0)]);
     }
 }

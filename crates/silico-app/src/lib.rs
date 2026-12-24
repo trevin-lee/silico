@@ -54,7 +54,6 @@ pub mod toolbar;
 pub mod transition;
 pub mod triad;
 pub mod viewport;
-mod wake;
 pub mod whats_wrong;
 
 pub use app::App;

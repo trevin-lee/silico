@@ -18,14 +18,15 @@ use gpui::{
 use silico_app_gpui::gpu::{Element, frame_size};
 use silico_app_gpui::missing::Missing;
 use silico_app_gpui::{Adapter, Shell, Start, actions};
-use silico_core::command::Sessions;
+use silico_core::command::{SessionId, Sessions};
 use silico_core::document::FeatureId;
+use silico_core::fake::FakeKernel;
 use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
 use silico_ui::pane_widths::{KeptLayout, Widths};
 
 mod common;
-use common::fake::{BLOCK, sessions};
+use common::fake::{BLOCK, edit, sessions, sessions_on};
 use common::{close, on_lavapipe, test_app};
 
 /// How long any one wait here may take.
@@ -169,8 +170,9 @@ fn a_document_that_cant_be_opened_is_the_shells_problem_in_the_cores_words() {
             let missing = dir.path().join("missing.silico");
             // What the core says of it, asked apart.
             let said = sessions.open(&missing, false).wait().result.err().unwrap();
-            let said = said.errors()[0].message().to_owned();
-            assert!(!said.is_empty());
+            // Its message, and what it suggests.
+            let said = &said.errors()[0];
+            let said = format!("{} ({})", said.message(), said.suggestion().unwrap());
             let mut cx = test_app();
             let (vcx, shell) = window(
                 &mut cx,
@@ -537,6 +539,15 @@ fn says(vcx: &mut VisualTestContext, words: &str) -> bool {
     tree.is_some_and(|tree| tree.contains(words))
 }
 
+/// Waited till `file` holds `text`.
+fn kept_as(file: &std::path::Path, text: &str) {
+    let started = Instant::now();
+    while std::fs::read_to_string(file).unwrap() != text {
+        assert!(started.elapsed() < PATIENCE, "never kept: {text}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// The layout kept in `file`, read.
 fn kept_in(file: &std::path::Path) -> KeptLayout {
     KeptLayout::at(file.to_path_buf())
@@ -602,15 +613,45 @@ fn the_panes_are_laid_out_as_they_were_left_and_what_the_person_changes_is_kept(
             press(vcx, &shell, "browser-collapse");
 
             // The next window opens so.
-            let started = Instant::now();
-            let wanted = "silico pane-widths 1\nbrowser 300\nproperties 320\nbrowser collapsed\n";
-            while std::fs::read_to_string(&file).unwrap() != wanted {
-                assert!(started.elapsed() < PATIENCE, "the widths were never kept");
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            kept_as(
+                &file,
+                "silico pane-widths 1\nbrowser 300\nproperties 320\nbrowser collapsed\n",
+            );
+            // Dragged past the browser's least, 200, it stops there; let go outside the window,
+            // the drag ends all the same.
+            press(vcx, &shell, "browser-show");
+            drag(vcx, 299.5, 60.0);
+            assert_eq!(drawn(vcx, "viewport"), Some([200.0, 30.0, 824.0, 540.0]));
+            drag(vcx, 199.5, -50.0);
+            vcx.simulate_mouse_move(point(px(400.0), px(300.0)), None, Modifiers::none());
+            step(vcx, &shell);
+            assert_eq!(drawn(vcx, "viewport"), Some([200.0, 30.0, 824.0, 540.0]));
+            // The window at its least, 772: the panes at theirs, 200 and 232, the canvas 340.
+            vcx.simulate_resize(size(px(772.0), px(634.0)));
+            step(vcx, &shell);
+            step(vcx, &shell);
+            assert_eq!(drawn(vcx, "viewport"), Some([200.0, 30.0, 340.0, 540.0]));
+            vcx.simulate_resize(size(px(1344.0), px(634.0)));
+            step(vcx, &shell);
+            let widths = Widths {
+                browser: 200.0,
+                properties: 320.0,
+            };
+            assert_eq!(read(vcx, &shell, |s, _| s.kept().widths), widths);
+            kept_as(&file, "silico pane-widths 1\nbrowser 200\nproperties 320\n");
             // A file read after the person has laid the panes out changes nothing.
             std::fs::write(&file, "silico pane-widths 1\nbrowser 260\nproperties 300\n").unwrap();
-            vcx.update(|_, cx| shell.update(cx, |s, cx| s.keep_layout(kept_in(&file), cx)));
+            let (answered, answer) = std::sync::mpsc::channel();
+            let late = KeptLayout::reading(
+                file.clone(),
+                Box::new(move |file| {
+                    let read = std::fs::read(file).ok();
+                    answered.send(()).unwrap();
+                    read
+                }),
+            );
+            vcx.update(|_, cx| shell.update(cx, |s, cx| s.keep_layout(late, cx)));
+            answer.recv_timeout(PATIENCE).unwrap();
             for _ in 0..20 {
                 std::thread::sleep(Duration::from_millis(10));
                 step(vcx, &shell);
@@ -648,10 +689,7 @@ fn a_document_is_made_edited_saved_and_closed_by_the_keys_and_the_dialogs() {
             step(vcx, &shell);
             assert!(drawn(vcx, "document-s1").is_some());
             let id = read(vcx, &shell, |s, _| s.session().copied()).unwrap();
-            sessions.begin(&id).wait().result.unwrap();
-            let revision = sessions.status(&id).session.unwrap().revision;
-            let edited = sessions.replace_text(&id, revision, BLOCK.to_owned());
-            edited.wait().result.unwrap();
+            edit(&sessions, &id, 41);
             until(vcx, &shell, "the block is listed", |s, _| {
                 s.timeline().entries().len() == 1
             });
@@ -703,6 +741,12 @@ fn a_document_is_made_edited_saved_and_closed_by_the_keys_and_the_dialogs() {
             until(vcx, &shell, "the block is read again", |s, _| {
                 s.viewport().bodies() == 1 && s.timeline().entries().len() == 1
             });
+            // Of the others' bodies the device holds none.
+            until(vcx, &shell, "the block alone is held", |s, _| {
+                s.viewport()
+                    .gpu()
+                    .is_some_and(|gpu| (1..=16).filter(|&b| gpu.holds(b)).count() == 1)
+            });
             assert_ne!(
                 read(vcx, &shell, |s, _| s.viewport().camera().cloned()),
                 moved
@@ -743,11 +787,7 @@ fn the_window_closes_once_the_person_has_answered_for_its_unsaved_edits() {
             vcx.simulate_accessibility_activation();
             until(vcx, &shell, "it's open", |s, _| s.session().is_some());
             let id = read(vcx, &shell, |s, _| s.session().copied()).unwrap();
-            sessions.begin(&id).wait().result.unwrap();
-            let revision = sessions.status(&id).session.unwrap().revision;
-            let longer = BLOCK.replace("\"length\": 40", "\"length\": 41");
-            let edited = sessions.replace_text(&id, revision, longer);
-            edited.wait().result.unwrap();
+            edit(&sessions, &id, 41);
             step(vcx, &shell);
 
             // Each question in its words, and Escape or Cancel leaving all as it was.
@@ -830,4 +870,149 @@ fn command(vcx: &mut VisualTestContext, key: &str) {
         "ctrl"
     };
     vcx.simulate_keystrokes(&format!("{held}-{key}"));
+}
+
+/// The shell's window on the block in `dir`'s `block.silico`, open and edited to be 41 long.
+fn edited_block<'a, P: Clients + 'static>(
+    cx: &'a mut TestAppContext,
+    dir: &std::path::Path,
+    sessions: &Arc<Sessions<P>>,
+) -> (&'a mut VisualTestContext, Entity<Shell<P>>, SessionId) {
+    let path = dir.join("block.silico");
+    std::fs::write(&path, BLOCK).unwrap();
+    let start = Start {
+        path: Some(path),
+        ..untitled()
+    };
+    let (vcx, shell) = window(cx, sessions, start);
+    vcx.simulate_accessibility_activation();
+    until(vcx, &shell, "it's open", |s, _| s.session().is_some());
+    let id = read(vcx, &shell, |s, _| s.session().copied()).unwrap();
+    edit(sessions, &id, 41);
+    step(vcx, &shell);
+    (vcx, shell, id)
+}
+
+/// Frames drawn till what's drawn says `words`.
+fn until_says<P: Clients + 'static>(
+    vcx: &mut VisualTestContext,
+    shell: &Entity<Shell<P>>,
+    words: &str,
+) {
+    let started = Instant::now();
+    while !says(vcx, words) {
+        assert!(started.elapsed() < PATIENCE, "never said: {words}");
+        std::thread::sleep(Duration::from_millis(10));
+        step(vcx, shell);
+    }
+}
+
+#[test]
+fn each_questions_buttons_do_what_they_say_and_shift_s_asks_for_a_file() {
+    on_lavapipe(
+        "each_questions_buttons_do_what_they_say_and_shift_s_asks_for_a_file",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell, id) = edited_block(&mut cx, dir.path(), &sessions);
+            let length = |name: &str| {
+                let text = std::fs::read_to_string(dir.path().join(name)).unwrap();
+                [40, 41, 42]
+                    .into_iter()
+                    .find(|n| text.contains(&format!("\"length\": {n}")))
+            };
+            // Reverted: the edits gone, and nothing to save or revert.
+            press(vcx, &shell, "file-revert");
+            press(vcx, &shell, "asking-go");
+            until(vcx, &shell, "it's reverted", |_, _| {
+                sessions.status(&id).result.unwrap().transaction.is_none()
+            });
+            step(vcx, &shell);
+            assert!(!says(vcx, "block.silico*"));
+            press(vcx, &shell, "file-revert");
+            assert!(!says(vcx, "Revert block.silico to saved?"));
+
+            // Saved as a file that's there: asked about, and replaced.
+            edit(&sessions, &id, 42);
+            step(vcx, &shell);
+            std::fs::write(dir.path().join("taken.silico"), BLOCK).unwrap();
+            command(vcx, "shift-s");
+            assert!(vcx.did_prompt_for_new_path());
+            let taken = dir.path().join("taken");
+            vcx.simulate_new_path_selection(|_| Some(taken));
+            until_says(vcx, &shell, "Replace the file?");
+            assert_eq!(length("taken.silico"), Some(40));
+            press(vcx, &shell, "asking-go");
+            until_says(vcx, &shell, "Saved taken.silico (revision ");
+            assert_eq!(length("taken.silico"), Some(42));
+
+            // Closed without saving.
+            edit(&sessions, &id, 41);
+            step(vcx, &shell);
+            command(vcx, "w");
+            step(vcx, &shell);
+            press(vcx, &shell, "asking-go");
+            until(vcx, &shell, "it's closed", |s, _| s.session().is_none());
+            assert_eq!(length("taken.silico"), Some(42));
+            assert!(sessions.status(&id).result.is_err());
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn what_a_command_asks_brings_the_window_forward() {
+    on_lavapipe("what_a_command_asks_brings_the_window_forward", || {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+        let mut cx = test_app();
+        let (vcx, shell, _) = edited_block(&mut cx, dir.path(), &sessions);
+        let active =
+            |vcx: &mut VisualTestContext| read(vcx, &shell, |_, window| window.is_window_active());
+        vcx.deactivate_window();
+        step(vcx, &shell);
+        assert!(!active(vcx));
+        // Quit from the menu bar, with another window in front.
+        command(vcx, "q");
+        step(vcx, &shell);
+        assert!(says(vcx, "Save changes before quitting?"));
+        assert!(active(vcx));
+        // Asked already, it stays where it's then put.
+        vcx.deactivate_window();
+        step(vcx, &shell);
+        assert!(!active(vcx));
+        close(cx, shell);
+    });
+}
+
+#[test]
+fn a_document_closes_while_its_rebuild_is_still_running() {
+    on_lavapipe(
+        "a_document_closes_while_its_rebuild_is_still_running",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("block.silico");
+            std::fs::write(&path, BLOCK).unwrap();
+            let kernel = Arc::new(FakeKernel::new(1).unwrap());
+            let held = kernel.hold(|_| true);
+            let sessions = sessions_on(dir.path(), kernel);
+            let mut cx = test_app();
+            let start = Start {
+                path: Some(path),
+                ..untitled()
+            };
+            let (vcx, shell) = window(&mut cx, &sessions, start);
+            until(vcx, &shell, "its timeline is being read", |s, _| {
+                s.session().is_some() && s.timeline().busy()
+            });
+            let id = read(vcx, &shell, |s, _| s.session().copied()).unwrap();
+            // Its panes wait on the rebuild, which waits on the kernel: the close on neither.
+            command(vcx, "w");
+            until(vcx, &shell, "it's closed", |s, _| s.session().is_none());
+            assert!(sessions.status(&id).result.is_err());
+            drop(held);
+            close(cx, shell);
+        },
+    );
 }

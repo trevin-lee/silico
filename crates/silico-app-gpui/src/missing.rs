@@ -7,6 +7,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_core::{Button, ButtonVariants as _};
+use silico_ui::words::{CANT_START, INSTALL_AGAIN};
 
 use crate::UI_FONT;
 use crate::theme::{self, rgba};
@@ -43,7 +44,7 @@ impl Render for Missing {
                 div()
                     .text_size(px(16.0))
                     .text_color(rgba(theme::TEXT_STRONG))
-                    .child("Silico can't start: its install is missing workers"),
+                    .child(CANT_START),
             )
             .children(self.lines.iter().enumerate().map(|(k, line)| {
                 div()
@@ -53,7 +54,7 @@ impl Render for Missing {
                     .text_color(rgba(theme::ERROR_TEXT))
                     .child(line.clone())
             }))
-            .child("Install Silico again, or build its workers beside it.")
+            .child(INSTALL_AGAIN)
             .child(
                 Button::new("missing-quit")
                     .outline()

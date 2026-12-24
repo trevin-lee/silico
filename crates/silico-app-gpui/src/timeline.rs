@@ -33,6 +33,14 @@ impl Timeline {
         self.reading = Some(running);
     }
 
+    /// The read running, if one is, cancelled and let go of: a session's close waits for every
+    /// command asked before it.
+    pub fn stop(&mut self) {
+        if let Some(running) = self.reading.take() {
+            running.cancel();
+        }
+    }
+
     /// Whether a read is running.
     pub fn busy(&self) -> bool {
         self.reading.is_some()
@@ -233,5 +241,18 @@ mod tests {
         assert!(!timeline.busy());
         assert_eq!(timeline.entries().len(), 1);
         assert_eq!(timeline.entries()[0].name, "Block");
+    }
+
+    #[test]
+    fn a_read_stopped_is_let_go_and_the_listing_kept() {
+        let (_dir, sessions, session) = opened(&Arc::new(AtomicBool::new(false)));
+        let mut timeline = Timeline {
+            entries: vec![entry("Plate", "pad", Health::Healthy)],
+            ..Timeline::default()
+        };
+        timeline.reading(sessions.timeline(&session, ModelChoice::Current));
+        timeline.stop();
+        assert!(!timeline.busy() && !timeline.poll());
+        assert_eq!(timeline.entries().len(), 1);
     }
 }

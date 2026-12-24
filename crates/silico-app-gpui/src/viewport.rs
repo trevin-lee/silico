@@ -304,11 +304,25 @@ impl Viewport {
         self.retry_at = None;
     }
 
+    /// The reads running cancelled and let go of (a session's close waits for every command
+    /// asked before it), and asked again once a paint is given a session.
+    pub fn stop(&mut self) {
+        if let Some(running) = self.reading.take() {
+            running.cancel();
+        }
+        for (_, running) in self.sketches.drain(..) {
+            running.cancel();
+            self.sketches_stale = true;
+        }
+        self.model_changed();
+    }
+
     /// Another document's model shown from the next paint on, from the view `kept` of it when
     /// it was last shown, or as it's first read: nothing of the one shown before is left but,
     /// till that read, the camera the empty pane is drawn with. The view of the one before,
     /// for when it's shown again; none if it was never read.
     pub fn switch(&mut self, kept: Option<KeptView>) -> Option<KeptView> {
+        self.stop();
         let before = self.home.take().zip(self.camera.clone());
         let before = before.map(|(home, camera)| KeptView {
             camera,
@@ -328,10 +342,8 @@ impl Viewport {
         }
         self.bodies.clear();
         self.waiting.clear();
-        self.sketches.clear();
         self.lines.clear();
         self.sketches_stale = false;
-        self.reading = None;
         self.retry_delay = RETRY_FIRST;
         self.click = None;
         self.asked = None;
@@ -339,7 +351,6 @@ impl Viewport {
         self.hovered = None;
         self.read_problem = None;
         self.dirty = true;
-        self.model_changed();
         before
     }
 
@@ -1680,5 +1691,51 @@ mod tests {
         let (_starting, viewport) = starting();
         assert!(!viewport.ready());
         assert!(!viewport.showing());
+    }
+
+    #[test]
+    fn a_switch_lets_go_of_the_reads_the_click_and_the_hover_under_way() {
+        let (_dir, sessions, session) = opened(&Arc::new(AtomicBool::new(false)));
+        let (_starting, mut viewport) = awaiting(1, pick_rect([3, 3]));
+        viewport.click = Some([3, 3]);
+        viewport.hovered = Some(Selected {
+            body: 1,
+            element: Element::Face(1),
+            name: "F".to_owned(),
+        });
+        let meshes = |viewport: &mut Viewport| {
+            let id = FeatureId::new("s0000001").unwrap();
+            // Asked, whatever has answered: put back as it was asked.
+            viewport.reading = Some(sessions.meshes(
+                &session,
+                ModelChoice::Current,
+                Meshes {
+                    view: Some(NamedView::Top),
+                    camera: None,
+                    width: 200,
+                    height: 100,
+                    features: None,
+                    held: Vec::new(),
+                },
+            ));
+            let sketch = sessions.sketch(&session, ModelChoice::Current, id.clone());
+            viewport.sketches = vec![(id, sketch)];
+        };
+        meshes(&mut viewport);
+        viewport.switch(None);
+        assert!(viewport.reading.is_none() && viewport.sketches.is_empty());
+        assert!(viewport.click.is_none() && viewport.asked.is_none());
+        assert!(viewport.hovered().is_none() && !viewport.sketches_stale);
+        assert_eq!(viewport.bodies(), 0);
+        // Stopped alone, its reads are let go of and are to be asked again, and it keeps what
+        // it shows.
+        let (_starting, mut viewport) = awaiting(1, pick_rect([3, 3]));
+        meshes(&mut viewport);
+        viewport.stale = false;
+        viewport.sketches_stale = false;
+        viewport.stop();
+        assert!(viewport.reading.is_none() && viewport.sketches.is_empty());
+        assert!(viewport.stale && viewport.sketches_stale);
+        assert_eq!(viewport.bodies(), 1);
     }
 }

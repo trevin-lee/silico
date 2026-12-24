@@ -237,7 +237,7 @@ pub(crate) mod tests {
 
     /// `name` in `folder`, written as a write that never finished left it, modified two
     /// hours ago.
-    pub fn left_two_hours_ago(folder: &Path, name: &str) {
+    pub(crate) fn left_two_hours_ago(folder: &Path, name: &str) {
         written_at(
             folder,
             name,
