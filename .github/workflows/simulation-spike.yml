@@ -37,8 +37,8 @@ jobs:
           ls -l "$bin"
           du -sh .pixi/envs/default
           if [ "$(uname)" = Darwin ]; then otool -L "$bin"; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; nm -u "$bin" | tr '\n' ' '
-          else ldd "$bin"; lscpu | head -20; free -g; nm -D --undefined-only "$bin" | awk '{print $NF}' | tr '\n' ' '; readelf -d "$bin" | head -20; fi
-          "$bin" -v
+          else ldd "$bin"; lscpu | head -20; free -g; nm -D --undefined-only "$bin" | awk '{print $NF}' | grep -E "GLIBC|GOMP|_gfortran" | fold -w 200; fi
+          status=0; "$bin" -v || status=$?; echo "ccx -v exits $status"
           strings "$bin" | grep -iE "pastix|pardiso|spooles|taucs|not linked|arpack" | sort -u | head -40 || true
       - name: Answers by hand, one thread
         run: cd tests/simulation && python3 check.py "$CCX" 1
@@ -72,8 +72,46 @@ jobs:
           path: |
             ${{ runner.temp }}/kept
             ${{ runner.temp }}/edges-*.jsonl
+  source:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.81.0
+          run-install: false
+      - name: The toolchain
+        run: |
+          set -euxo pipefail
+          mkdir "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
+          pixi init .
+          pixi add 'clangxx==21.1.8' 'gfortran==15.3.0'
+          pixi list
+          du -sh .pixi/envs/default
+      - name: Build
+        run: bash tests/simulation/spike-build.sh "$RUNNER_TEMP/tools/.pixi/envs/default" "$RUNNER_TEMP/src"
+      - name: Answers by hand
+        run: cd tests/simulation && python3 check.py "$RUNNER_TEMP/src/ccx-recipe" 1
+        continue-on-error: true
+      - name: Repeatability
+        run: cd tests/simulation && python3 measure.py repeat "$RUNNER_TEMP/src/ccx-recipe" "$(getconf _NPROCESSORS_ONLN)" "$RUNNER_TEMP/kept"
+        continue-on-error: true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: source-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/kept
+            ${{ runner.temp }}/src/ccx-recipe
   compare:
-    needs: packaged
+    needs: [packaged, source]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -82,4 +120,11 @@ jobs:
           path: ${{ runner.temp }}/all
       - run: |
           cd tests/simulation
-          python3 measure.py compare "$RUNNER_TEMP/all/packaged-ubuntu-24.04/kept" "$RUNNER_TEMP/all/packaged-macos-15/kept"
+          for build in packaged source; do
+            echo "== $build: Linux x86 against macOS ARM"
+            python3 measure.py compare "$RUNNER_TEMP/all/$build-ubuntu-24.04/kept" "$RUNNER_TEMP/all/$build-macos-15/kept" || true
+          done
+          for os in ubuntu-24.04 macos-15; do
+            echo "== $os: packaged against source"
+            python3 measure.py compare "$RUNNER_TEMP/all/packaged-$os/kept" "$RUNNER_TEMP/all/source-$os/kept" || true
+          done

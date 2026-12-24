@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Temporary: CalculiX, SPOOLES, ARPACK, and the reference BLAS and LAPACK from source under
+# the flags of Silico's recipe (third_party/occt/build.sh), one binary with nothing of the
+# platform's but its C library. Usage: spike-build.sh TOOLS WORK, TOOLS a pixi environment
+# with clang 21.1.8 and gfortran 15.3.0.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+tools=$1 work=$2
+mkdir -p "$work" && cd "$work"
+export PATH=$tools/bin:$PATH
+jobs=$(getconf _NPROCESSORS_ONLN)
+
+list=$root/third_party/occt/scripts/inexact-math.txt
+no_builtins=$(awk '!/^#/ && NF {printf "-fno-builtin-%s -fno-builtin-%sf -fno-builtin-%sl ", $1, $1, $1}' "$list")
+cflags="-O2 -ffp-contract=off -fmath-errno $no_builtins"
+fflags="-O2 -ffp-contract=off -std=legacy -fallow-argument-mismatch -w"
+if [ "$(uname)" = Darwin ]; then
+  triple=aarch64-apple-darwin
+  sysroot="-isysroot $(xcrun --show-sdk-path)"
+  export SDKROOT=$(xcrun --show-sdk-path)
+else
+  triple=x86_64-unknown-linux-gnu
+  sysroot="--sysroot=$tools/x86_64-conda-linux-gnu/sysroot"
+fi
+clang --version | head -1
+gfortran --version | head -1
+
+fetch() { curl -fsSL --retry 5 -o "$1" "$2" && echo "$3  $1" | shasum -a 256 -c -; }
+fetch spooles.tgz http://www.netlib.org/linalg/spooles/spooles.2.2.tgz a84559a0e987a1e423055ef4fdf3035d55b65bbe4bf915efaa1a35bef7f8c5dd
+curl -fsSL --retry 5 -o lapack.tgz https://github.com/Reference-LAPACK/lapack/archive/refs/tags/v3.12.1.tar.gz
+curl -fsSL --retry 5 -o arpack.tgz https://github.com/opencollab/arpack-ng/archive/refs/tags/3.9.1.tar.gz
+shasum -a 256 lapack.tgz arpack.tgz
+mkdir -p spooles lapack arpack obj/{spooles,lapack,arpack,ccx}
+tar -xzf spooles.tgz -C spooles
+tar -xzf lapack.tgz -C lapack --strip-components=1
+tar -xzf arpack.tgz -C arpack --strip-components=1
+git clone -q --depth 1 --branch v2.24 https://github.com/Dhondtguido/CalculiX ccx
+git -C ccx rev-parse HEAD
+
+SECONDS=0
+took() { echo "== $1: ${SECONDS} s on $jobs CPUs"; SECONDS=0; }
+
+# The shim, as third_party/occt/build.sh builds it.
+(cd "$root" && CARGO_TARGET_DIR=$work/shim cargo rustc --quiet --manifest-path third_party/occt/libm-shim/Cargo.toml \
+  --release --target "$triple" --crate-type staticlib -- --emit=obj)
+shim=$(find "$work/shim/$triple/release" -type f -name 'silico_libm_shim-*.o')
+took "the libm shim"
+
+# Each file's object, side by side; a file that doesn't compile fails the build.
+each() { xargs -P "$jobs" -I{} bash -c "$1" _ {}; }
+
+find spooles -path '*/src/*.c' ! -path '*/MPI/*' ! -path '*/MT/*' >spooles.list
+export cflags fflags sysroot
+each 'clang $cflags $sysroot -std=gnu89 -w -c "$1" -o obj/spooles/$(echo "$1" | tr / _).o' <spooles.list
+took "SPOOLES ($(wc -l <spooles.list) files)"
+
+(cd obj/lapack && gfortran $fflags -c ../../lapack/SRC/la_constants.f90 ../../lapack/SRC/la_xisnan.F90)
+ls lapack/BLAS/SRC/*.f lapack/BLAS/SRC/*.f90 lapack/SRC/[di]*.f lapack/SRC/[di]*.f90 lapack/SRC/{lsame,xerbla}.f \
+  lapack/INSTALL/{dlamch,droundup_lwork}.f lapack/INSTALL/second_NONE.f | grep -vE '/(la_constants|la_xisnan)' | sort -u >lapack.list
+each 'gfortran $fflags -Iobj/lapack -c "$1" -o obj/lapack/$(echo "$1" | tr / _).o' <lapack.list
+took "BLAS and LAPACK ($(wc -l <lapack.list) files)"
+
+ls arpack/SRC/*.f arpack/UTIL/*.f | grep -vE '/[csz]' >arpack.list
+ls arpack/UTIL/second*.f* >>arpack.list || true
+sort -u arpack.list -o arpack.list
+each 'gfortran $fflags -Iarpack/SRC -Iarpack -c "$1" -o obj/arpack/$(echo "$1" | tr / _).o' <arpack.list
+took "ARPACK ($(wc -l <arpack.list) files)"
+
+ls ccx/src/*.c ccx/src/*.f | grep -vE '/(gauss|xlocal)\.f$' >ccx.list
+export defines='-DARCH=Linux -DSPOOLES -DARPACK -DMATRIXSTORAGE -DNETWORKOUT -Ispooles'
+grep '\.c$' ccx.list | each 'clang $cflags $sysroot -std=gnu11 -w -Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=incompatible-function-pointer-types $defines -c "$1" -o obj/ccx/$(basename "$1").o'
+grep '\.f$' ccx.list | each 'gfortran $fflags -cpp -Iccx/src -c "$1" -o obj/ccx/$(basename "$1").o'
+took "CalculiX ($(wc -l <ccx.list) files)"
+
+for lib in spooles lapack arpack ccx; do
+  rm -f lib$lib.a
+  find obj/$lib -name '*.o' ! -name 'CalculiX.c.o' ! -name '*xerbla*' | sort | xargs ar -crs lib$lib.a
+done
+xerbla=$(find obj/lapack -name '*BLAS_SRC_xerbla.f.o')
+if [ "$(uname)" = Darwin ]; then
+  gfortran -static-libgfortran -static-libgcc -o ccx-recipe obj/ccx/CalculiX.c.o libccx.a libspooles.a libarpack.a liblapack.a "$xerbla" "$shim"
+  strip -x ccx-recipe
+  otool -L ccx-recipe
+else
+  gfortran -static-libgfortran -static-libgcc -o ccx-recipe obj/ccx/CalculiX.c.o libccx.a libspooles.a libarpack.a liblapack.a "$xerbla" "$shim" -lpthread -lm
+  strip ccx-recipe
+  ldd ccx-recipe
+fi
+took "the link"
+ls -l ccx-recipe
+bash "$root/third_party/occt/scripts/check-math-imports.sh" "$work/ccx-recipe" || echo "IMPORTS platform math"
+"$work/ccx-recipe" -v || true
