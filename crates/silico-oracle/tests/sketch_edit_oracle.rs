@@ -4130,7 +4130,7 @@ fn a_failed_solve_at_a_shared_arc_end_is_excused_only_where_freecad_varies() {
 fn freecad_refusing_an_extend_the_note_has_it_make_is_a_difference() {
     // Every extend of the case file Silico refuses: FreeCAD 1.1.3 makes each, reporting
     // success (#se-extend-unchecked, #se-an-increment-of-0-since-it to
-    // #se-each-result-is-checked-by-the), but for a kind 1.1 refuses
+    // #se-a-line-s-end-that-stays), but for a kind 1.1 refuses
     // (#se-other-kinds-and-the-mid-position) and an arc turned to no sweep, which OCCT raises
     // (#se-extend-unchecked), so its refusal of one isn't the note's; those two agree only with its
     // raising.

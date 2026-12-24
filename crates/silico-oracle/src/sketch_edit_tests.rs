@@ -1406,7 +1406,7 @@ fn an_extend_refused_for_what_it_reaches_is_excused_by_freecads_degenerate_curve
             Rule::ExtendTurnTooSmall,
             "#se-each-result-is-checked-by-the)",
         ),
-        (Rule::ExtendHeld, "#se-each-result-is-checked-by-the)"),
+        (Rule::ExtendHeld, "#se-a-line-s-end-that-stays)"),
     ] {
         let why = excused(&p, &rule, &untouched).unwrap_or_default();
         assert!(why.contains(&format!("{NOTE}{anchor}")), "{rule:?}: {why}");

@@ -1956,7 +1956,8 @@ pub enum Rule {
     ExtendZero,
     /// An arc's turn too small to move its end (#se-each-result-is-checked-by-the).
     ExtendTurnTooSmall,
-    /// A line's end its constraints hold where it is (#se-each-result-is-checked-by-the).
+    /// A line's end that stays where it is, its solve not keeping it at the target
+    /// (#se-a-line-s-end-that-stays).
     ExtendHeld,
     /// A drag frame that isn't a success (#se-a-frame-that-isn-t-a).
     ExtendFrame,
@@ -2027,9 +2028,10 @@ impl Rule {
             ],
             Rule::ExtendKind => vec!["se-refuse-anything-but-a-line-or"],
             Rule::ExtendZero => vec!["se-an-increment-of-0-since-it"],
-            Rule::ExtendTurnTooSmall | Rule::ExtendHeld | Rule::ExtendGated => {
+            Rule::ExtendTurnTooSmall | Rule::ExtendGated => {
                 vec!["se-each-result-is-checked-by-the"]
             }
+            Rule::ExtendHeld => vec!["se-a-line-s-end-that-stays"],
             Rule::ExtendFrame => vec!["se-a-frame-that-isn-t-a"],
             Rule::ExtendShortOrFlipped => vec![
                 "se-refuse-a-result-of-size-1e",
@@ -2055,7 +2057,7 @@ impl Rule {
     /// #se-any-result-whose-solve-is-worse). Every extend Silico refuses but a kind FreeCAD 1.1
     /// refuses too (#se-other-kinds-and-the-mid-position), and an arc turned to no sweep, which
     /// OCCT refuses (#se-extend-unchecked), FreeCAD makes, reporting success (#se-extend-unchecked,
-    /// #se-an-increment-of-0-since-it to #se-each-result-is-checked-by-the).
+    /// #se-an-increment-of-0-since-it to #se-a-line-s-end-that-stays).
     pub fn pinned(&self) -> Option<Pinned> {
         match self {
             Rule::SplitNotCurve => Some(Pinned::Crashes),
@@ -2498,8 +2500,8 @@ fn extend_rule(
         if r.message.contains("the drag") {
             return Some(Rule::ExtendFrame);
         }
-        // A line its constraints hold where it is: the result, naming the line and its
-        // moving end and nothing else, whatever its words.
+        // A line whose end stays where it is (#se-a-line-s-end-that-stays): the result, naming
+        // the line and its moving end and nothing else, whatever its words.
         return (r.elements.len() == 2).then_some(Rule::ExtendHeld);
     }
     if r.message.contains("long or flipped") {
@@ -2708,10 +2710,10 @@ fn excused(p: &Prepared, rule: &Rule, fc: &FreecadEdited) -> Option<String> {
             still.then(|| {
                 format!(
                     "an extend that moves nothing: Silico refuses it ({NOTE}#{}), FreeCAD reports success with nothing moved",
-                    if *rule == Rule::ExtendZero {
-                        "se-an-increment-of-0-since-it"
-                    } else {
-                        "se-each-result-is-checked-by-the"
+                    match rule {
+                        Rule::ExtendZero => "se-an-increment-of-0-since-it",
+                        Rule::ExtendHeld => "se-a-line-s-end-that-stays",
+                        _ => "se-each-result-is-checked-by-the",
                     }
                 )
             })
