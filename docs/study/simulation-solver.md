@@ -4,15 +4,15 @@ A study for the simulation workspace, ahead of its design. It answers six questi
 
 **What was measured.** CalculiX 2.24, on GitHub's hosted runners: `ubuntu-24.04` (x86-64, 4 CPUs, 16 GB) and `macos-15` (ARM, an Apple M1's 3 CPUs, 7 GB). Nothing was run on a developer's machine. Two builds: conda-forge's package, and one built from source under the deterministic recipe. Each run is cited by its ID, and section 8 lists them with the commits that held the temporary workflows, which are gone from this branch.
 
-**The decks and the scripts are kept**, in `tests/simulation/`: `check.py` compares ccx with the answers by hand, `edges.py` gives it 50 bad decks and circumstances, and `measure.py` measures repeatability, speed, and memory. Each takes the path of a `ccx` and needs only Python. `build-ccx.sh` is the build from source. They're evidence for this note and a start on the real tests; no gate runs them.
+**The decks and the scripts are kept**, in `tests/simulation/`: `check.py` compares ccx with the answers by hand, `edges.py` gives it 50 bad decks and circumstances, `measure.py` measures repeatability, speed, and memory, and `modes.py` finds the frequencies of parts nothing holds. Each takes the path of a `ccx` and needs only Python. `build-ccx.sh` is the build from source. They're evidence for this note and a start on the real tests; no gate runs them.
 
 ## In brief
 
 - **Use it.** CalculiX gives the right answers for the workspace's first studies: every hand calculation and benchmark tried is met, or missed by an amount that shrinks as the mesh is refined (section 3).
 - **Build it from source.** Under the deterministic recipe it's one 7.5 MB program, built in 80 seconds with gfortran added to the toolchain, and gives the conda-forge package's answers to every printed digit (section 1).
-- **Run it on one thread, with its own direct solver, SPOOLES.** That repeats to the bit. On four threads the package never does (section 2). TODO macOS
+- **Run it on one thread, with its own direct solver, SPOOLES.** Built from source, that gives the same bytes on Linux x86-64 and macOS ARM, every double of every model tried, so a study's results can keep invariant 5 (section 2). On four threads the package doesn't agree even with itself.
 - **Run it as a program of its own,** started for each solve by a worker of Silico's, in a private directory. That also keeps clear of a doubt over its licence's version (sections 1 and 6).
-- **Never take its word that it succeeded.** It exits 0 for a body flying off, for stresses that aren't numbers, and for a results file cut short by a full disk. Six checks catch what can be caught, and a balance of the forces is the best of them (section 4).
+- **Never take its word that it succeeded.** It exits 0 for a body flying off, for stresses that aren't numbers, and for a results file cut short by a full disk. Seven checks catch what can be caught, and a balance of the forces is the best of them (section 4).
 - **It's quick enough for a bracket and not for an engine block.** 10,000 nodes take a second or two, 100,000 take half a minute as a thin wall and five minutes as a solid block, and 500,000 nodes of solid don't fit in 16 GB (section 5).
 
 ## 1. Getting ccx
@@ -41,12 +41,12 @@ A study for the simulation workspace, ahead of its design. It answers six questi
 The recipe (ARCHITECTURE.md, Determinism) is a pinned clang, `-O2 -ffp-contract=off`, no platform math library, and one thread. CalculiX is 190 C files and 987 Fortran ones, about 339,000 lines, and the recipe has no Fortran compiler.
 
 - **gfortran 15.3.0 is on conda-forge for both platforms.** LLVM's flang isn't: 21.1.8, the recipe's clang's own version, is there for Linux x86-64 and not for macOS ARM. So the Fortran would be GCC's and the C clang's, with `-ffp-contract=off` for both, and gfortran's runtime linked in statically.
-- **The cost of the toolchain** is 1.7 GB on disk on Linux for clang and gfortran together.
-- **The build** needs no configure step: SPOOLES (317 files), the reference BLAS and LAPACK in place of OpenBLAS (685), ARPACK (32), and CalculiX (1,174), compiled side by side and linked with the recipe's `libm` shim into one binary. On the 4-CPU runner that was about 80 seconds, against OCCT's three minutes.
+- **The cost of the toolchain** is 1.7 GB on disk on Linux for clang and gfortran together, and 0.9 GB on macOS.
+- **The build** needs no configure step: SPOOLES (317 files), the reference BLAS and LAPACK in place of OpenBLAS (685), ARPACK (32), and CalculiX (1,174), compiled side by side and linked with the recipe's `libm` shim into one binary. That was about 80 seconds on Linux's 4 CPUs and 130 on macOS's 3, against OCCT's three minutes.
 - **It carried none of conda-forge's patches,** and only the package was put through section 4's failures. The ones to SPOOLES are for threads it was built without; the ones to ccx's reader matter less where only Silico writes the decks, but a build to ship should have them.
 - **What it needed.** SPOOLES's 1999 C has pointer conversions clang 21 refuses unless told not to, and without OpenMP one function ccx's Fortran calls (`omp_get_thread_num`) has to be supplied.
-- **What came out** is one binary of 7.5 MB, which needs the platform's C library and nothing else but gfortran's quad-precision runtime. All 110 of section 3's values are the package's to the last digit printed. It's no slower on one thread: LE10's 54,145 nodes take 40.5 seconds, where the package took 45 on another runner.
-- **The import check finds two calls it doesn't allow,** `cabs` and `csqrt`, which Fortran's complex arithmetic makes. ccx makes them for rotating and cyclic models, not for a static or a plain modal study. The recipe's shim would have to give them.
+- **What came out** is one binary, 7.5 MB on Linux and 6.3 on macOS, which needs the platform's C library and nothing else but gfortran's quad-precision runtime. Its values for section 3's cases are the package's to the last digit printed, on both platforms. It's no slower on one thread: LE10's 54,145 nodes take 40.5 seconds, where the package took 45 on another runner.
+- **The import check finds calls it doesn't allow,** `cabs` and `csqrt`, and `cexp` on macOS, which Fortran's complex arithmetic makes. ccx makes them for rotating and cyclic models, not for a static or a plain modal study. The recipe's shim would have to give them.
 
 ### PaStiX
 
@@ -91,20 +91,24 @@ Models: a cantilever (6,561 nodes), NAFEMS LE10 (54,145), and a thick cylinder (
 - **Text hides most of it, and not all.** The results file rounds to six digits, and between platforms 239 of the cantilever's 33,953 lines still differ, and 8,776 of the cylinder's 27,185, whose stresses that ought to be 0 are printed as noise.
 - **The iterative solvers are repeatable and wrong in the fifth digit, or the third.** They stop at a tolerance fixed in the source (10⁻⁴). They aren't a substitute for the direct solver's answer.
 
-**The build from source, under the recipe, on Linux** (run 51648042036), the same models:
+**The build from source, under the recipe,** the same models (runs 51648042036 on Linux and 51666150753 on macOS):
 
-| Our build | Runs | Different results | From one thread's |
-|---|---|---|---|
-| **1 thread** | 5 each | **1** | |
-| 4 threads | 15 each | **1** | up to 1.4 × 10⁻¹² |
-| Iterative, and modal, 1 and 4 threads | 3 to 10 each | 1 | |
+| Our build | Runs, on each platform | Different results | From one thread's | Linux against macOS |
+|---|---|---|---|---|
+| **1 thread** | 5 each | **1** | | **identical, every byte** |
+| Every thread (4 on Linux, 3 on macOS) | 15 each | 1 | up to 1.4 × 10⁻¹² | not the same count |
+| Iterative, both kinds, 1 thread | 3 each | 1 | | **identical, every byte** |
+| Modal, 1 thread | 5 | 1 | | **identical, every byte** |
 
+- **On one thread, Linux x86-64 and macOS ARM give the same bytes.** That's every displacement and stress of the three static models as doubles (up to 54,145 nodes, 8.8 MB of them), by the direct solver and by both iterative ones; the modal model's eigenvalues, shapes, and matrices (12.5 MB); and every line of text the two runs both wrote.
 - **It repeats at any thread count,** because its SPOOLES has no threads of its own, which is where the package's differences came from. Each count still has its own answer, so the count has to be fixed: one.
 - **It isn't the package's to the bit:** up to 1.7 × 10⁻¹¹ of the greatest stress away (LE10), from another BLAS and another compiler. The direct solver's differences in this section are all of that size, and nothing an engineer would see.
 
-TODO source cross-platform
+**So invariant 5 can hold for a study, and we recommend that it does,** for linear static and modal ones: the recipe's build, one thread, on the platforms Silico checks. The render worker's way out, a rule that nothing it returns reaches a result, isn't needed. What it takes:
 
-TODO decision for invariant 5
+- **A reference, as the other solvers have.** Four models agreeing is strong evidence and not proof: OCCT's stress test has hundreds, for good reason. A few dozen generated studies, their doubles' digests in a file, checked on both platforms' CI.
+- **Both compilers pinned,** clang and gfortran, and the three complex functions given by the shim or left out with the code that calls them.
+- **Contact kept outside it until tried on this build.** With the package it turns a last-bit difference into the fifth digit (measured in the bolted joint's study, docs/study/simulation-bolted-joint.md, which follows this one), so there a difference of any size would show.
 
 ## 3. Are they right?
 
@@ -133,6 +137,8 @@ Every answer is by hand, or a benchmark's published value. The numbers below are
 - **The stress at a clamped corner has no answer, and grows with every refinement:** 748 MPa on the finest mesh, where the formula says 600. It's elasticity's, not ccx's, and every solver shows it. (With ν = 0 the root reads 2.7% high and still climbs, far more slowly: the wall keeps shear from warping the section.) A workspace that reports the greatest stress has to say when it's at the edge of a support.
 - **FV52's supports are lines under a solid,** which have the same trouble: every mode that loads them drifts down as the mesh is refined, past the benchmark's reference. Mode 8, which doesn't, agrees to five digits. LE10 and the cylinder are the better golden cases.
 - **Supports at an angle work, and so do their reactions.** A block pushed down a 30° slope against a stop, each support in a system turned with the slope (`*TRANSFORM`), pushes back with 866.025 and 500.000 N, as statics says. `RF` is in the global system in the results file, and in the node's own in the printed one. A load on a turned node has to be given in the node's own system too.
+- **A part nothing holds has the right frequencies, however small it is.** A free 100 × 10 × 10 mm bar gives six frequencies of nothing, under 0.02 Hz, then 5,138.2 Hz twice on the finest mesh, where Timoshenko's beam has 5,134.9, and 13,385 where it has 13,356.8. ccx looks for modes near an eigenvalue of 1 whatever the part (`sigma`, `arpack.c`), which ought to be lost in rounding for a small stiff one, whose own are 10⁹ and up. It wasn't: a free cube of 0.1 mm, and the bar with its density divided by 10¹², gave the same frequencies as in every other scale, but for differences of up to 2 × 10⁻⁴ between modes that nearly coincide (runs 51682038370 and 51687486952).
+- **A soft and heavy enough part has the wrong ones, with nothing said.** ccx gives the modes *nearest* an eigenvalue of 1, which is 0.16 Hz, and not the lowest. The same bar with its density multiplied by 10¹² has its first modes at 0.005 Hz; ccx skipped them, and gave 14 much higher ones, exit 0. At 10¹⁰, asked for 8, it left out three of the six rigid motions. So Silico shouldn't scale a density to help ccx, and has to check the greatest eigenvalue it gets (section 4).
 - **C3D20R, the 20-node brick, agrees as well** (the cylinder's hoop stress −1.7% to −0.08%, LE10 −1.6% to −0.4%), so what's left is the mesh's.
 - **C3D4, the first-order tetrahedron, is wrong in the way that looks right.** The same cantilever is 65% too stiff on a coarse mesh and 21% on a finer one, its stresses 74% and 31% low. Silico shouldn't offer it.
 - **ccx rounds the stresses it prints at the nodes.** It carries them from the integration points by constants kept to three to five decimals (`extrapolate.f`), whose rows add up to 0.99999 for a C3D10 and 0.99996 for a brick. So a stress that is exactly 100 MPa prints as 99.999, or 99.996. That's 10⁻⁵ for the elements Silico would use, and it's in the results file whatever its format. The stresses at the integration points have no such error (the patch test's are 2000 and 400 to all seven digits, in all five kinds of element), and the core could do its own averaging from them.
@@ -198,6 +204,7 @@ A balance is the strongest check there is on a solve, and it's cheap. `RF` gives
 4. The results file has its end mark, every result asked for, and every node once in each.
 5. Every value is finite.
 6. The forces balance, to 10⁻⁴ of the load from a text file, or closer from doubles.
+7. In a modal study, the greatest eigenvalue found is over 10 (0.5 Hz), or a lower mode may have been passed over. In principle 2 is enough, since a rigid motion's 0 is 1 away from the 1 that ccx looks near. In practice one case lost a rigid motion at 2.04, and none did at 2.64 or more. A part nothing holds should also begin with six rigid motions.
 
 Anything else is an error, and ccx's own words are its evidence, never its message. Its messages are good enough to tell these apart: a bad deck (exit 201), a singular matrix (exit 255 and `spooles.out`), out of memory (exit 16, or 255 with `ALLOCATE failure`), killed (a signal). A deck Silico wrote should never give the first, so that one is a bug in Silico.
 
@@ -214,14 +221,22 @@ Two shapes in C3D10, clamped at one end and pulled at the other. **The block** i
 | Wall, 496,125 | 314 s, 10.8 GB | out of memory, 188 s | out of memory, 150 s | out of memory, 140 s | not done in 2,400 s | not done in 2,400 s |
 | Block, 493,039 | not tried | out of memory, 280 s | out of memory, 166 s | out of memory, 149 s | 138 s, 2.0 GB | 168 s, 2.0 GB |
 
+And on macOS, an M1's 3 CPUs and 7 GB (the package, run 51666150753):
+
+| Nodes | SPOOLES, 1 thread | SPOOLES, 3 | Conjugate gradients, Cholesky |
+|---|---|---|---|
+| Wall, 10,125 | 1.2 s, 0.24 GB | 0.8 s, 0.27 GB | 2.9 s, 0.08 GB |
+| Block, 9,261 | 2.0 s, 0.33 GB | 1.2 s, 0.37 GB | 1.2 s, 0.09 GB |
+| Wall, 99,405 | **24 s, 2.5 GB** | 16 s, 2.6 GB | 158 s, 0.5 GB |
+| Block, 103,823 | **242 s, 5.4 GB** | 161 s, 5.1 GB | 28 s, 0.6 GB |
+
 - **The shape decides, more than the count.** The same 100,000 nodes take SPOOLES ten times as long in a cube as in a wall. So a limit in nodes would be wrong both ways; the matrix's fill, or a table by shape, is what tells.
 - **SPOOLES's threads buy little and cost memory:** 1.5 times as fast on four, at nearly twice the memory. The 500,000-node wall solves on one thread and doesn't fit on four.
 - **PaStiX on one thread is quicker than SPOOLES on four** from about 50,000 nodes: LE10's 54,145 nodes took it 14 s, against 41 to 45 for SPOOLES on one thread and 32 on four (section 2's runs).
 - **The iterative solvers are the only ones that take a 500,000-node solid in 16 GB,** and they do it in two or three minutes. But they need the body to be stout (179 iterations for the cube, 2,514 for the wall at the same count, and no end in 40 minutes for the bigger wall), and their stresses are off by up to 2.5 × 10⁻³ of the peak.
 - **Threads hardly help the iterative solvers,** so those columns are at one thread, but for the last two rows, at four.
+- **On macOS SPOOLES is a little quicker and the iterative solver a little slower,** and the shape of the table is the same.
 - **The files:** at 500,000 nodes the deck is 51 to 57 MB and the results 145 to 152 MB of text.
-
-macOS TODO
 
 **What a user would meet:** a first study at 10,000 to 50,000 nodes is seconds to a minute; 100,000 is half a minute to five; 500,000 on one machine isn't for a direct solver.
 
@@ -251,12 +266,11 @@ How each of the rules is met:
 
 - **From source, not from conda-forge.** The package gives the same answers, and is the way to start. But its results may depend on the processor through OpenBLAS, it holds Silico to conda-forge's timing for a program whose source has already been replaced in place once, and it can't be put under the recipe. The build costs 80 seconds and a pinned gfortran.
 - **SPOOLES, not PaStiX or an iterative solver.** It's the one that is right for every study tried and repeats to the bit. PaStiX is 2 to 6 times faster at 100,000 nodes, and is worth a second look when a user's studies are too slow, once somebody has built it from source on both platforms and its modal results are right. The iterative solvers' stresses are off by up to 2.5 × 10⁻³.
-- **One thread.** On four, SPOOLES is 1.5 times as fast for twice the memory, and never gives the same bits twice.
+- **One thread.** On four, the package's SPOOLES is 1.5 times as fast for twice the memory, and never gives the same bits twice.
+- **Inside the recipe, and invariant 5 with it,** for static and modal studies, held by a reference file (section 2). Contact outside it until it's tried.
 - **C3D10 only.** Not C3D4, which is 21 to 65% too stiff and looks fine.
-- **The core judges every solve,** by section 4's six checks. ccx's exit code isn't enough: it's 0 for a body flying off, for NaN, and for a full disk.
+- **The core judges every solve,** by section 4's seven checks. ccx's exit code isn't enough: it's 0 for a body flying off, for NaN, and for a full disk.
 - **The core estimates the cost before it starts,** from the matrix and not the node count, and refuses what won't fit.
-
-TODO decision in section 7
 
 **What it would cost to be wrong about ccx:** little that lasts. Everything Silico-specific is the deck's writer, the reader, and the checks, and the document would say nothing of the solver.
 
@@ -275,12 +289,14 @@ Every run was on GitHub's hosted runners, from a temporary workflow on this bran
 | 51660875699 | 9f474824 | Results as doubles, against the restart file |
 | 51666150508 | d244a80e | Which sound decks give a warning: none |
 | 51674156077 | 550b108f | Reactions on a slope, stresses at integration points and as doubles, and every case of section 3 again |
-
-TODO the macOS run
+| 51666150753 | d244a80e | macOS: the package's answers, failures, and speed, and the build from source with its answers and repeatability, whose results were then compared with 51648042036's |
+| 51682038370, 51687486952 | fc1a4723, e023405d | The frequencies of parts nothing holds, their density scaled (on a branch of their own) |
 
 **Not measured, and worth knowing before the design relies on it:**
 
-- **A modal study of a preloaded part,** and whether a mode can be missed. ccx has no check for one.
+- **A modal study of a preloaded part.**
+- **Whether a mode can be missed among several that nearly coincide.** ccx has no check for one, and section 4's seventh doesn't look for it.
+- **More than four models on both platforms from the build from source,** or that build's failures. Section 4 is the package's.
 - **Windows.** The package is there; nothing here ran it.
 - **Two processors of one platform against each other,** on purpose. The runs landed on whatever GitHub gave (an EPYC 7763 and a Xeon 6975P-C among them).
 - **More than 16 GB,** or a mesh of a real part: every mesh here is a mapped one, more regular than a mesher's.
