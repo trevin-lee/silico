@@ -686,7 +686,8 @@ impl<P: Clients + 'static> Sessions<P> {
     /// in canonical form first, refusing if anything is there. Refused if the file is open
     /// in another session of this process (by any path to it), that session the refusal's
     /// one candidate where going on in it is working on this file (#524: not where its own
-    /// path no longer leads here, nor while it saves as another file, nor with `create`),
+    /// path no longer leads here, or leads here at another session's path, nor during its
+    /// Save As, nor with `create`),
     /// if [`MAX_SESSIONS`] are open or opening, or if `path` isn't UTF-8 (a response
     /// couldn't name it exactly). The session's ID is taken when the open is asked for,
     /// since its thread is named by it: an open refused on that thread (no such file, open

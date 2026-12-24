@@ -377,6 +377,43 @@ fn a_file_moved_onto_another_sessions_path_has_no_candidate_until_the_session_it
 }
 
 #[test]
+fn an_open_while_its_sessions_path_is_saved_over_gives_the_session_every_time() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    // #524: new files renamed over s1's path without pause as it's opened again, so the file
+    // an open found is often no longer what's there: s1 is the candidate each time, by the
+    // path the open asked for.
+    let f = fixture();
+    f.file("part.silico", BOX);
+    f.session_of("part.silico");
+    let (new, part) = (f.work.join("new"), f.work.join("part.silico"));
+    let (text, done) = (longer(), AtomicBool::new(false));
+    let refused: Vec<_> = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // Bounded, so a panic in the opens can't leave the scope waiting for ever.
+            for _ in 0..1_000_000 {
+                if done.load(Ordering::Relaxed) {
+                    break;
+                }
+                std::fs::write(&new, &text).unwrap();
+                std::fs::rename(&new, &part).unwrap();
+            }
+        });
+        let refused = (0..200)
+            .map(|_| answer(f.sessions.open("part.silico", false)))
+            .collect();
+        done.store(true, Ordering::Relaxed);
+        refused
+    });
+    for (n, refused) in refused.iter().enumerate() {
+        assert_eq!(
+            field_and_candidates(refused),
+            (Some("path"), vec!["s1"]),
+            "open {n}"
+        );
+    }
+}
+
+#[test]
 fn a_session_whose_path_links_to_another_sessions_path_is_no_candidate() {
     // #524: as above, and a link to the moved file left at s1's path. That path leads to
     // s1's own file, but at s2's path, so each session is refused the file as the other's:

@@ -686,14 +686,8 @@ pub(super) fn claim<P: Clients + 'static>(
 ) -> Result<(), Unclaimed> {
     let file = FileId::of(&opened).map_err(Unclaimed::Unreadable)?;
     let mut book = lock(&registry.book);
-    let holder = book
-        .files
-        .get(&file)
-        .map(|(holder, _)| *holder)
-        .into_iter()
-        .chain(book.paths.get(resolved).copied())
-        .chain(book.paths.get(found_at).copied())
-        .find(|holder| *holder != id);
+    let holder =
+        held_in(&book, Some(file), resolved, id).or_else(|| held_in(&book, None, found_at, id));
     match holder {
         Some(holder) => Err(Unclaimed::Held(holder, opened)),
         None => {
@@ -771,12 +765,12 @@ impl Unclaimed {
 }
 
 /// Whether going on in session `holder`, which claims the file `open` found at `asked`
-/// (`found`) or its path, is working on that file (#524). A change made outside a session
-/// leaves its claim behind: its file moved, or another put at its path. So the session claims
-/// one file at one path, and that path is `asked`, whatever's there now (a save since, its
-/// own say), or leads now, inside the workspace, to `found`, where no other session's claim
-/// would refuse its next command. A Save As claims its target before it writes there: a
-/// second path or, an untitled session's first, a path with no file claimed yet.
+/// (`found`) or its path, is working on that file (#524). It isn't always: a change made
+/// outside a session leaves its claim behind (its file moved, or another put at its path),
+/// and a Save As claims its target before it writes there. True where the session claims one
+/// file at one path (a Save As claims a second path or, an untitled session's first, a path
+/// with no file yet), and that path leads now, inside the workspace, to `asked` or to
+/// `found`, where no other session's claim would refuse its next command ([`claim`]).
 pub(super) fn works_on<P: Clients + 'static>(
     registry: &Registry<P>,
     holder: SessionId,
@@ -791,15 +785,14 @@ pub(super) fn works_on<P: Clients + 'static>(
             _ => return false,
         }
     };
-    if path == asked {
-        return true;
-    }
     // Looked up with the book let go: it reads the disk.
     let Some(leads) = leads_to(registry.workspace.as_ref(), &path) else {
         return false;
     };
     file_at(&leads).is_some_and(|there| {
-        FileId::of(found).is_ok_and(|file| file == there)
+        // At `asked`, whatever file is there now: the session's own save may have renamed a
+        // new one there since `open` read `found`.
+        (leads == asked || FileId::of(found).is_ok_and(|file| file == there))
             && held_in(&lock(&registry.book), Some(there), &leads, holder).is_none()
     })
 }

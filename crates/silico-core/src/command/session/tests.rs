@@ -2471,7 +2471,7 @@ fn a_save_as_claims_its_path_before_it_writes_so_no_session_opens_it_meanwhile()
 }
 
 #[test]
-fn a_session_that_saves_as_another_open_reads_its_file_still_works_on_it() {
+fn a_sessions_own_save_while_an_open_reads_its_file_leaves_it_working_on_it() {
     // #524: an `open` of s1's path has its file open when s1's own save puts a new one there
     // by a rename, so what it found is no longer what's at the path: s1's document all the
     // same, by its path. Asked for by another name, that old file is no session's.
@@ -2486,7 +2486,13 @@ fn a_session_that_saves_as_another_open_reads_its_file_still_works_on_it() {
     assert_ne!(found_id, now_id);
     let works_on = |asked: &Path| registry::works_on(&f.sessions.registry, f.id, asked, &found);
     assert!(works_on(&path));
-    assert!(!works_on(&path.with_file_name("old.silico")));
+    let moved = path.with_file_name("moved.silico");
+    assert!(!works_on(&moved));
+    // So too where s1's path has become a link to the one asked for, the file moved there: a
+    // save goes through the link.
+    std::fs::rename(&path, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &path).unwrap();
+    assert!(works_on(&moved));
 }
 
 #[test]
