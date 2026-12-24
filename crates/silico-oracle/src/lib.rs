@@ -191,13 +191,18 @@ pub fn run(cases: &[Case]) -> Result<Report, String> {
             });
         }
     }
-    // The booleans of curved shapes both sides built and measure apart: whether the shapes
-    // are, both measured precisely.
+    // The booleans of curved shapes that differ by what FreeCAD's way measures alone: whether
+    // the shapes do, both measured precisely.
+    let measured = |how: &String| {
+        ["volume", "area", "center"]
+            .iter()
+            .any(|m| how.starts_with(m))
+    };
     let again: Vec<(usize, &Shape)> = report
         .differences
         .iter()
         .enumerate()
-        .filter(|(_, d)| matches!((&d.ours, &d.theirs), (Outcome::Built(_), Outcome::Built(_))))
+        .filter(|(_, d)| d.how.iter().all(measured))
         .filter_map(|(i, d)| Some((i, &cases.iter().find(|c| c.name == d.case)?.shape)))
         .filter(|(_, shape)| Tolerance::of(shape) == Tolerance::CURVED_BOOLEAN)
         .collect();
@@ -208,7 +213,10 @@ pub fn run(cases: &[Case]) -> Result<Report, String> {
         };
         match pair {
             Ok((ours, theirs)) => {
-                difference.how = differences(&ours, &theirs, Tolerance::CURVED_BOOLEAN);
+                difference.how = differences(&ours, &theirs, Tolerance::CURVED_BOOLEAN)
+                    .into_iter()
+                    .map(|how| format!("{how} (both measured precisely)"))
+                    .collect();
             }
             Err(why) => difference
                 .how

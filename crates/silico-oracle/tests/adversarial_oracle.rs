@@ -940,6 +940,81 @@ fn a_curved_boolean_a_little_too_large_is_told_apart() {
 }
 
 #[test]
+fn a_curved_boolean_freecad_builds_otherwise_is_reported_measured_precisely_or_not() {
+    // A sphere in common with a box that cuts a cap off it, FreeCAD's radius 2e-4 larger than
+    // Silico's: 6e-5 apart in volume at 10, 5e-5 at 11. Compared again with both shapes
+    // measured precisely, the first still differs; FreeCAD killed as it builds the second
+    // again, that one's own difference stays, saying why it's no more than that.
+    let temp = scratch("precise-otherwise");
+    let dir = temp.path();
+    let freecad = freecad_hooked(
+        dir,
+        r#"import json, os, signal
+import FreeCAD
+def _spheres(shape):
+    for kind, values in shape.items():
+        if kind == "sphere":
+            yield values
+        else:
+            for value in values.values():
+                if isinstance(value, dict):
+                    yield from _spheres(value)
+with open(os.environ["SILICO_ORACLE_CASES"], encoding="utf-8") as _f:
+    _cases = json.load(_f)
+_killed = [bool(c.get("brep")) and any(s["radius"] == 11.0 for s in _spheres(c["shape"])) for c in _cases]
+for _c in _cases:
+    for _s in _spheres(_c["shape"]):
+        _s["radius"] += 2e-4
+os.environ["SILICO_ORACLE_CASES"] += ".larger"
+with open(os.environ["SILICO_ORACLE_CASES"], "w", encoding="utf-8") as _f:
+    json.dump(_cases, _f)
+_seen = [int(os.environ["SILICO_ORACLE_FIRST"])]
+_new = FreeCAD.newDocument
+def _hooked(*a, **k):
+    i = _seen[0]
+    _seen[0] += 1
+    if _killed[i]:
+        os.kill(os.getpid(), signal.SIGKILL)
+    return _new(*a, **k)
+FreeCAD.newDocument = _hooked
+"#,
+    );
+    let common = |radius| Shape::Common {
+        base: Box::new(Shape::Sphere { radius }),
+        tool: Box::new(moved(block(30.0, 30.0, 30.0), [-5.0, -15.0, -15.0])),
+    };
+    let cases = dir.join("cases");
+    std::fs::create_dir_all(&cases).unwrap();
+    write_cases(
+        &cases,
+        &[case("larger", common(10.0)), case("killed", common(11.0))],
+    );
+    let ran = cli(
+        dir,
+        &["run", cases.to_str().unwrap()],
+        &[("SILICO_FREECADCMD", &freecad)],
+        Duration::from_secs(120),
+    );
+    let lines: Vec<&str> = ran.stdout.lines().collect();
+    assert_eq!(lines.len(), 3, "{}{}", ran.stdout, ran.stderr);
+    assert!(
+        lines[0].starts_with("larger: volume: Silico ")
+            && lines[0].contains(" (both measured precisely)"),
+        "{}",
+        lines[0]
+    );
+    assert!(
+        lines[1].starts_with("killed: volume: Silico ")
+            && lines[1].contains("; not measured precisely: FreeCAD's: ")
+            && !lines[1].contains("(both measured precisely)"),
+        "{}",
+        lines[1]
+    );
+    assert_eq!(lines[2], "2 of 2 cases differ from FreeCAD");
+    assert_eq!(ran.status.and_then(|s| s.code()), Some(1));
+}
+
+#[test]
 fn a_line_past_a_megabyte_is_cut_and_its_rest_dropped() {
     // The rest of a line too long to keep never arrives as a line of its own, so a marker
     // inside it isn't taken for an outcome.
@@ -1550,9 +1625,8 @@ fn generated_extrude_directions_are_within_45_degrees_of_the_normal() {
 /// A FreeCAD stand-in that runs the real one and kills it (SIGKILL, as a segfault would end
 /// it) as it starts any case that's a sphere of radius 13.
 fn freecad_killed_on_sphere_13(dir: &Path) -> PathBuf {
-    let hook = dir.join("hook.py");
-    std::fs::write(
-        &hook,
+    freecad_hooked(
+        dir,
         r#"import json, os, signal
 import FreeCAD
 _cases = json.load(open(os.environ["SILICO_ORACLE_CASES"], encoding="utf-8"))[int(os.environ["SILICO_ORACLE_FIRST"]):]
@@ -1565,11 +1639,18 @@ def _hooked(*a, **k):
         os.kill(os.getpid(), signal.SIGKILL)
     return _new(*a, **k)
 FreeCAD.newDocument = _hooked
-_path = os.environ["BREAK_IT_ORACLE_SCRIPT"]
-exec(compile(open(_path, encoding="utf-8").read(), _path, "exec"))
 "#,
     )
-    .unwrap();
+}
+
+/// A FreeCAD stand-in that runs the real one, `hook` first and then the harness's script.
+fn freecad_hooked(dir: &Path, hook: &str) -> PathBuf {
+    let run = r#"_path = os.environ["BREAK_IT_ORACLE_SCRIPT"]
+exec(compile(open(_path, encoding="utf-8").read(), _path, "exec"))
+"#;
+    let path = dir.join("hook.py");
+    std::fs::write(&path, format!("{hook}{run}")).unwrap();
+    let hook = path;
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
     let path = dir.join("freecadcmd");

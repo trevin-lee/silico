@@ -239,8 +239,8 @@ fn freecads_measures_are_compared_not_silicos_precise_ones() {
 #[test]
 fn a_curved_boolean_only_freecads_way_measures_apart_is_no_difference() {
     // A cone common a sphere and a torus common a torus (#538): FreeCAD's way measures the two
-    // sides' shapes 1.3e-5 and 1.0e-4 apart, and both of them 4e-4 and 1.2e-2 too large. By
-    // hand, slice by slice, their volumes are 641.4226563 (the two disks' intersection at each
+    // sides' shapes 1.3e-5 and 1.0e-4 apart, and both of them 4e-4 and 1.2e-2 too large; the
+    // first is too near the 1e-5 allowed to count on past it everywhere. By hand, slice by slice, their volumes are 641.4226563 (the two disks' intersection at each
     // height, Simpson's rule) and 375.8197210 (the annuli's, adaptive Gauss-Kronrod).
     for (seed, index, by_hand) in [(243, 21, 641.422_656_3), (105, 120, 375.819_721_0)] {
         let case = generate::cases(seed, index + 1).remove(index);
@@ -250,7 +250,10 @@ fn a_curved_boolean_only_freecads_way_measures_apart_is_no_difference() {
         let cases = [case];
         let (ours, theirs) = outcomes(&cases).unwrap().remove(0);
         let how = differences(&ours, &theirs, tolerance);
-        assert!(!how.is_empty(), "{seed}: measured alike FreeCAD's way");
+        assert!(
+            seed != 105 || how.iter().any(|h| h.starts_with("volume")),
+            "{how:?}"
+        );
         let found = run(&cases).unwrap().differences;
         assert!(found.is_empty(), "{}", report(&found));
         let shape = &cases[0].shape;
@@ -267,8 +270,8 @@ fn a_curved_boolean_only_freecads_way_measures_apart_is_no_difference() {
 
 #[test]
 fn shapes_that_differ_differ_measured_precisely_and_a_side_that_refuses_says_so() {
-    // A cylinder of radius 10 less a ball at its side of radius 3.03, and of 3: the ball's
-    // half is 1.7 mm³ larger, 2.8e-4 of the whole.
+    // A cylinder of radius 10 less a ball at its side of radius 3.03, and of 3: 2.5e-4 of the
+    // whole apart in volume.
     let bitten = |radius| Shape::Cut {
         base: Box::new(Shape::Cylinder {
             radius: 10.0,
