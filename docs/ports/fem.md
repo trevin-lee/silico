@@ -39,7 +39,7 @@ An `Analysis` object is a group. Its members make up the problem, and nothing el
 
 - **Suppressed members are left out** (`membertools.py:62-65`), and exactly one mesh must be left: none, or two, is an error (`:133-152`; `563ad9e0a6`, 2018-02-20).
 - **Two run paths share one deck writer.** The toolbar's *Solver CalculiX* makes the older `SolverCcxTools` unless the preference `ResultAsPipeline` is on, which it isn't by default (`femcommands/commands.py:1075-1081`). So the path a user gets is `femtaskpanels/task_solver_ccxtools.py` over `femtools/ccxtools.py`. The newer one is `femsolver/calculix/calculixtools.py` over `femtools/objecttools.py`. They run ccx differently and read its results differently (4, 5). A third, `femsolver/calculix/solver.py` and `tasks.py`, still exists at 1.1.3; main has removed it (`617db3a2d4`, 2026-02-24).
-- **References are links to a shape's sub-elements by index** (`Face6`), one list for each constraint, all of one kind for a force (`Gui/TaskFemConstraintForce.cpp:180-187`).
+- **References are links to a shape's sub-elements** (`Face6`), one list for each constraint, all of one kind for a force (`Gui/TaskFemConstraintForce.cpp:180-187`).
 
 ### Defaults worth knowing
 
@@ -334,7 +334,9 @@ The force's path uses an older rule when the mesh has no boundary triangles, `ge
 
 Gmsh's `MeshSizeFromCurvature` is 12 elements a turn in FreeCAD (`femobjects/mesh_gmsh.py:209-217`), so the first row is an ordinary case. The ratio is checked to 1%, so it passes **silently**, and the second only prints; the deck is written either way (`:1086-1092`, `:1102-1117`).
 
-**The direction.** One vector for the whole constraint. With no `Direction` reference it's the normal at the middle of **the first face's parameters only**, "One face is enough..." (`App/FemConstraint.cpp:164-207`, `App/FemConstraintForce.cpp:131-141`). So a force on a cylinder is a uniform load along one normal of it, and on two faces it follows the first. A `Direction` may be a straight edge, a planar face, or a datum line or plane (`Gui/TaskFemConstraintForce.cpp:263-313`), and `Reversed` turns it round (`FemConstraintForce.cpp:106-130`).
+**The direction.** One vector for the whole constraint. With no `Direction` reference it's the normal at the middle of **the first face's parameters only**, "One face is enough..." (`App/FemConstraint.cpp:164-207`, `App/FemConstraintForce.cpp:131-141`). So a force on a cylinder is a uniform load along one normal of it, and on two faces it follows the first. A `Direction` may be a straight edge, a planar face, or a datum line or plane (`Gui/TaskFemConstraintForce.cpp:263-313`), and `Reversed` turns it round (`FemConstraintForce.cpp:106-130`). The face's normal is the outward one, so by default a force *pulls*, where a pressure pushes.
+
+**1.1.3 also gets a referenced direction wrong when the reference moves.** It reads the edge or face from the object's own shape, without the placement of what holds it (`FemConstraint.cpp:525-569`), and only when the link itself is set, so a body turned or edited afterwards leaves the old vector in the deck. Main fixed both (`d23a4a1240`, 2026-04-19, not in 1.1.3). Silico works a direction out at each run, from the reference as the rebuild finds it.
 
 **Edges and vertices.** An edge's nodes get L/6, 2L/3, L/6 of each quadratic segment, by chord lengths (`meshtools.py:981-1027`). A vertex's gets the force divided among the references. A vertex that isn't found prints a line and **its share is dropped** (`:754-785`; it used to crash, `1b2a9a9680`, 2020-01-07). Neither has a finite stress under it: a point or line load on a solid gives a stress that grows without limit as the mesh is refined.
 
@@ -365,7 +367,7 @@ Fixed columns of text, a value a 12-character field `E12.5`, so **six significan
 | `STRESS` | columns 6-11 | xx, yy, zz, xy, **yz, zx**; FreeCAD keeps xz before yz, so it swaps the last two (`:670-685`) |
 | `TOSTRAIN` | columns 6-13 | the same order (`:687-702`) |
 
-- Windows builds have written `NAN(IND)`, which is turned into `NAN` first (`:386-388`; `20623a7757`, 2025-12-29). A NaN is then let through as a value.
+- Some builds write `NAN(IND)`, "depending on c runtime lib and possibly locale", which is turned into `NAN` first (`:386-388`; `20623a7757`, 2025-12-29). A NaN is then let through as a value.
 - The newer path's reader is C++ (`App/FemVTKTools.cpp:1067-1790`). It parses with `strtof`, in **single precision** (`:1171-1176`), and fills every node the block doesn't mention with **0** (`:1544-1558`).
 - The handling of NaN has changed several times (6.3), and 1.1.3 still accepts the file.
 
@@ -373,7 +375,7 @@ Fixed columns of text, a value a 12-character field `E12.5`, so **six significan
 
 `feminout/importCcxDatResults.py:69-96` reads one table, the eigenvalues: the mode from columns 1-7 and its frequency from 40-55.
 
-**Reaction forces are asked for and never read.** The whole `.dat` becomes a text object in the document (`ccxtools.py:787-794`; `dc967cdb1c`, 2025-08-10). Four commits worked on asking for them (`c1d0c9854e`, `c883cd6ccd`, `c6697bbc78`, `9774cd5750`), and none on showing them.
+**Reaction forces are asked for and never read.** The whole `.dat` becomes a text object in the document (`ccxtools.py:787-794`; the newer path's since `dc967cdb1c`, 2025-08-10). Four commits worked on asking for them (`c1d0c9854e`, `c883cd6ccd`, `c6697bbc78`, `9774cd5750`), and none on showing them.
 
 Silico has to read them with care. The manual says `RF` is "the sum of the reaction forces, concentrated loads (\*CLOAD) and distributed loads (\*DLOAD) in the node" (`node226`). So a support's total is its reaction only when no load reaches its nodes. A pressure on a face next to the support does, as does gravity, always.
 
@@ -385,15 +387,15 @@ Silico has to read them with care. The manual says `RF` is "the sum of the react
 - **Principal stresses:** the eigenvalues of the tensor, sorted from the greatest, and the greatest shear, (σ₁ − σ₃)/2 (`:724-746`). The newer path writes that same half-difference under the name "Tresca Stress" (`femsolver/calculix/calculixtools.py:318-322`), where the Tresca equivalent is σ₁ − σ₃.
 - **Statistics:** the least and greatest of each over the nodes (`:297-405`). There is no check of where, and no exclusion.
 
-By hand on FreeCAD's test node (`femtest/app/test_result.py`), S = (−452.840, −194.075, −194.075, xy 61.1223, xz −26.0754, yz 6.9e-5) MPa:
+By hand on FreeCAD's test node (`femtest/app/test_result.py:61-71`), S = (−452.840, −194.075, −194.075, xy 61.1223, xz −26.0754, yz 6.92759e-5) MPa:
 
 | | By hand | FreeCAD's expected value |
 |---|---|---|
-| von Mises | √(½(258.765² + 0 + 258.765²) + 3(61.1223² + 26.0754²)) = 283.2083 | 283.2082 |
-| Principal | −323.4575 ± √(129.3825² + 61.1223² + 26.0754²) = −178.0075, −468.9075; and −194.075 | −178.0076, −194.0749, −468.9075 |
+| von Mises | √(½(258.765² + 0 + 258.765²) + 3(61.1223² + 26.0754²)) = 283.20825 | 283.2082 |
+| Principal | −323.4575 ± √(129.3825² + 61.1223² + 26.0754²) = −178.0075, −468.9075; and −194.0750 | −178.0076, −194.0749, −468.9075 |
 | Greatest shear | 145.4500 | 145.4499 |
 
-(Taking yz as 0, which moves none of these digits.)
+The hand values take yz as 0. With it in, the cubic's roots are −178.007579, −194.074950, and −468.907471, and the shear 145.449946, which are FreeCAD's to its last digit.
 
 ### 4.4 Averaging, and what it hides
 
@@ -426,23 +428,25 @@ What that hides:
 
 One result object a mode, named `EigenMode_<n>` (`importCcxFrdResults.py:145-158`), its frequency matched from the `.dat` by the mode's number (`ccxtools.py:779-785`; by the list's order until `a440262126`, 2016-05-21). A mode's displacement has no size of its own. CalculiX scales it, and its "stress" with it, so neither is a stress in MPa. FreeCAD computes von Mises over it all the same (7.2).
 
+**Modes are shown as frames keyed by frequency, not by number,** and that can lose them. Each frequency is rounded to two decimals (`importCcxFrdResults.py:151-154`), and the pipeline refuses a set in which two are equal, "Values need to be unique" (`App/FemPostPipeline.cpp:607-611`). So two modes that round alike, as a square bar's bending pairs do and a free body's six near 0 can, stop the load.
+
 ## 5. Failures
 
 | Case | What FreeCAD 1.1.3 does | What Silico must do |
 |---|---|---|
 | **ccx not found** | The preference's path, or the name `ccx` on the search path (`femsolver/settings.py:85-107`, `:224-248`; `ccxtools.py:392-467`); a message | A worker beside the executable, `worker_unavailable` naming where it looked, as every worker |
 | **An old ccx** | 2.10 and before "creates broken output files" (`3dd1c9fb51`, 2017-08-02), found by running `ccx -v`; the panel then stops with a bare `raise` (`task_solver_ccxtools.py:275-286`) | One pinned build, no version question |
-| **Threads** | Whatever the machine has (`task_solver_ccxtools.py:387-388`). In `ccxtools.py:476-484` a preference of 1, the default, *also* means every processor, so one thread can't be asked for | One count, fixed and recorded (question 3) |
+| **Threads** | The preference `AnalysisNumCPUs`, or whatever the machine has if it isn't set (`task_solver_ccxtools.py:387-388`). In the script path a preference of 1, its default, *also* means every processor, so one thread can't be asked for there (`ccxtools.py:476-484`) | One count, fixed and recorded (question 3) |
 | **Folder** | Changes the whole program's directory to the deck's, since ccx limits a file name's length and must write there (`task_solver_ccxtools.py:381-396`) | The worker's own private directory, a fixed short name |
 | **Prerequisites unmet** | Listed as one message, and the run refused (`ccxtools.py:576-588`). **The newer path works the message out and never looks at it** (`calculixtools.py:61-66`), still so on main | Each a structured error from the core, before any mesh |
-| **Material values** | E = 0 refused; a negative E, or ν ≥ 0.5, not (`checksanalysis.py:128-136`). Density wanted for frequency and gravity (`:137-139`), but not for centrifugal, where the writer fails without it | E > 0, 0 ≤ ν < 0.5, ρ > 0 where needed, at the gate |
+| **Material values** | E = 0 refused; a negative E, or ν ≥ 0.5, not (`checksanalysis.py:128-136`). Density wanted for frequency and gravity (`:137-139`), but not for centrifugal, where the writer raises without it | E > 0, 0 ≤ ν < 0.5, ρ > 0 where needed, at the gate |
 | **No support at all** | "Static analysis: No mechanical boundary conditions defined" (`:222-224`) | Refused (question 13) |
 | **An unconstrained body** (one component held, or one edge) | **Nothing.** The module's source has no mention of a singular matrix, a zero pivot, or a rigid body motion. What comes back is whatever ccx makes of it | The core checks the supports against the six rigid motions and names the one left free, before the solve |
 | **No load** | Allowed on purpose, "because an analysis without loads at all is a valid analysis too" (`:219-221`); a force of 0 prints a warning (`meshsetsgetter.py:337-338`) | Question 14 |
 | **A support that finds no nodes** | Nothing (3.1) | Can't arise if each mesh facet carries its face; if one does, an error naming the face |
 | **A load that finds none** | A force: a printed line (`meshtools.py:782-784`, `:1086-1092`). A pressure: nothing (`:1639-1680`) | The same |
 | **Writer failure** | A flag, `femelement_count_test`, stops the run, but the class that sets it (`meshsetsgetter.py:508-509`) isn't the one that's read (`writerbase.py:105`, `writer.py:230`), so **it can't fire** | The deck is built whole or not at all |
-| **ccx ends badly** | Script path: a nonzero exit or anything on stderr is a failure, and stdout is searched (`ccxtools.py:547-567`). **Default panel: the exit code isn't read at all, and after an `*ERROR` it still says "Loading result sets..." and loads the `.frd`** (`task_solver_ccxtools.py:246-296`) | Any of: exit code, a signal, `*ERROR` in the output, an incomplete file, is a failure, and nothing is read |
+| **ccx ends badly** | Script path: a nonzero exit is a failure, and only then is stdout searched, for two phrases (`ccxtools.py:547-567`, `:607-612`). Text on stderr with exit 0 prints "failed with exit code 0" and loads the results, and an `*ERROR` with exit 0 and a quiet stderr is "finished without error". Newer path: the exit code alone (`femtools/objecttools.py:89-91`). **Default panel: the exit code isn't read at all, and after an `*ERROR` it still says "Loading result sets..." and loads the `.frd`** (`task_solver_ccxtools.py:246-296`) | Any of: exit code, a signal, `*ERROR` in the output, an incomplete file, is a failure, and nothing is read |
 | **A crash** | The panel prints the process's error and stops, with nothing about the study (`task_solver_ccxtools.py:221-223`, `:257-258`) | A structured error, the worker replaced |
 | **Nonpositive Jacobian** | The line `*ERROR in e_c3d: nonpositive jacobian` is looked for; the script path finds the elements and highlights their nodes (`ccxtools.py:674-727`; `36c9944199`, 2017-03-18); the panel says to run it the other way (`:204-210`) | Better before the solve: the core can evaluate each element's Jacobian when the mesh arrives. An error naming the CAD faces beside the elements, with their count |
 | **No material on an element** | The same way (`ccxtools.py:619-672`) | Can't arise with one body, one material |
@@ -462,12 +466,12 @@ The parts that rely on ccx's text come from ccx having ended normally after an `
 |---|---|---|
 | `73d8b31b55`, 2019-06-25 | A quad's area added its first triangle twice, "wrong for years" | Every load's nodal forces sum to the load, asserted in the core on each deck |
 | `c73c6097bf`, 2021-07-13 | E was written with no decimals, so a soft material's fell to 0 | One number writer for the deck, its text read back to the same value |
-| `7a07a61320`, 2024-03-13 (#12805) | A force was written as a quantity's display text, following the user's decimals | Nothing in a deck comes from display code |
-| `ab0965872e`, 2020-06-03 | A beam normal in fixed notation lost its small components | The same |
+| `7a07a61320`, 2024-03-13 (#12805) | A force was written as a float's own text. The issue shows ccx stop on `1.7302535485473438E-06`, which it read as `1.7302535485473438E-`, its first 20 characters | The same number writer everywhere, and a test at the field's edge. The pressure, the displacements, the times, and the frequency limits are still open to this at 1.1.3 (2.1) |
+| `3f45205ea6`, 2021-07-14 | A beam's normal was written to six decimals, since `ab0965872e` (2020-06-03), and its small components were lost | The same |
 | `f8d040f9fd`, 2021-08-02 | Direction components of 1e-17 were written as loads | An axis direction is exact in Silico: an integer-valued axis, not a normalised float |
-| `1ca27a2f9d`, 2017-06-06 | 15 digits overran ccx's 20-character field | A test at the field's edge: `-1.234567890123e-102` is FreeCAD's (`test_mesh.py:160-193`) |
+| `1ca27a2f9d`, 2017-06-06 | The mesh's coordinates at 15 digits overran the same field | The narrowest case there is: `-1.234567890123e-102` is FreeCAD's (`test_mesh.py:160-193`) |
 | `d553d50432`, 2017-01-21 | The split deck left node sets out when there was a displacement and no fixed support | Each support kind tested alone |
-| `37d9757399`, 2021-09-03 | A refactoring broke the writer for some objects | Golden decks, compared byte for byte (7.1) |
+| `37d9757399`, 2021-09-03 | A refactoring sent the split deck's comments and headers to the wrong file | Golden decks, compared byte for byte (7.1) |
 | `23d64fa7b7`, 2018-10-11 (0003629) | A non-ASCII document name broke the deck | No user text in a deck at all: its names are Silico's own, `load1`, `support1` |
 | `9da842d884`, 2024-01-19 (#11652) | Gravity was a vector times a constant nobody could see | A magnitude and a direction |
 | `703a1b52ff`, 2025-02-05 (#19375) | The expansion's reference temperature, added a week before (`e267508901`), was read from materials that had none | Every value the deck needs is known present before it's written |
@@ -484,7 +488,8 @@ The parts that rely on ccx's text come from ccx having ended normally after an `
 | `34cac07b43`, 2017-05-26 | A mesh group was found by the start of its name, so `Fixed` took `Fixed001`'s (loosened by `af9d1371b9`, 2016) | IDs compared whole |
 | `7e01116206`, 2020-01-31 | Node sets came out in a different order each run | Sorted, invariant 5 |
 | `f4736e0dd5`, 2020-05-27 | Straight-sided second-order elements left midnodes off the curved face, and the constraint missed them | Midnodes belong to a facet by record, not by where they are |
-| `1b2a9a9680`, 2020-01-07; `2d6aa10b69`, `45aef7b028`, 2020 | A point not found crashed, then was dropped; the lookup broke twice more | A lost load is an error |
+| `1b2a9a9680`, 2020-01-07 | A point not found crashed; now its load is dropped | A lost load is an error |
+| `2d6aa10b69`, 2020-03-01; `45aef7b028`, 2020-04-19 | Picking a face's nodes out of an element was off by one, then used a list never set | The table from an element's faces to its nodes is data, tested whole |
 | `96cc00b74e`, 2024-11-14 (#17570) | The one with no references takes the elements left over, and there were none | One body, one material at first |
 
 ### 6.3 Results
@@ -492,7 +497,7 @@ The parts that rely on ccx's text come from ccx having ended normally after an `
 | Commit | What was wrong | What Silico must hold |
 |---|---|---|
 | `82d92280af`, 2019-01-18 (#2873); `16435205d4`, 2019-01-14 (#3617); `6c60f60a05`, 2018; `43061bc8ad`, 2019-07-02 | Gaps in the node numbers put values on the wrong nodes, or left unused points at 0, which then showed as the least value | Number nodes 1 to n with none unused; every node must have a value |
-| `3fb053266b`, 2017-06-26 | Strains were read from the stresses' list | A test whose stress and strain differ in every component |
+| `3fb053266b`, 2017-06-26 | A frame was closed once it had displacements and stresses, before its strains were read | A frame ends where the format says it does, not when enough has been found |
 | `3af54a7dda`, `166eee5eed`, 2022-06-13, fixed by `c1946884d8`, 2022-07-24 (#7242) | A late fix lost every principal stress | |
 | `4dff5bb403`, 2019-07-02 | Principals were missing when a `.frd` was opened alone | |
 | `5fc337baf5`, 2018-09-26 | Only the displacements followed the display units, the rest stayed in SI | One unit system inside, converted once at the display |
@@ -506,7 +511,7 @@ The parts that rely on ccx's text come from ccx having ended normally after an `
 
 ### 6.5 On main, after 1.1.3
 
-`dfd12785bb` (2026-04-28) writes a prescribed rotation in radians, where 1.1.3 writes degrees; `f9358a3b78` (2026-03-31) rewrites the face masks; `0e20dfc924` (2026-04-07) reports mesh errors better. None is about solids in statics but the masks, and 3.2's hold.
+`dfd12785bb` (2026-04-28) writes a prescribed rotation in radians, where 1.1.3 writes degrees; `f9358a3b78` (2026-03-31) rewrites the face masks; `0e20dfc924` (2026-04-07) reports mesh errors better. 3.2's masks hold against its new table. The one that changes a solid's answer is `d23a4a1240` (2026-04-19), the force's direction (3.4).
 
 ## 7. Tests to port, and their answers by hand
 
@@ -535,7 +540,7 @@ It has let one through: all 28 stored static decks have a blank line under `*STA
 | Example (`femexamples/`) | Set-up | By hand | Worth as an oracle |
 |---|---|---|---|
 | `ccx_pipe_pressure_2D` | rᵢ 30, rₒ 50, 1 MPa inside, plane strain, ν 0 | Lamé below: von Mises 2.7642 at the bore, the example's own "2.764" | **The best, taken in 3D (7.4)** |
-| `ccx_cantilever_faceload`, `_nodeload`, `_ele_hexa20` | 8,000 × 1,000 × 1,000, E 210,000, ν 0.3, 9 MN down on the end | PL³/3EI = 87.771 mm, and shear PL/κGA = 1.049 (κ = 10(1+ν)/(12+11ν) = 0.8497): 88.820 mm. Mc/I = 432 MPa at the root, **216 MPa halfway** | Good for the tip and for halfway. Not at the root: the clamp's corners are singular. FreeCAD's coarse mesh gave 86.92 mm and 452.8 MPa |
+| `ccx_cantilever_faceload`, `_nodeload`, `_ele_hexa20` | 8,000 × 1,000 × 1,000, E 210,000, ν 0.3, 9 MN down on the end | PL³/3EI = 87.771 mm, and shear PL/κGA = 1.049 (κ = 10(1+ν)/(12+11ν) = 0.8497): 88.820 mm. Mc/I = 432 MPa at the root, **216 MPa halfway** | Good for the tip and for halfway. Not at the root: the clamp's corners are singular. FreeCAD's stored values from its coarse mesh, 86.92 mm down and Sxx −452.8 MPa, are single nodes' (`femtest/app/test_result.py:61-71`, `:183-187`), both labelled "node 4", though one is at the loaded end and the other has a clamped node's stress |
 | `ccx_cantilever_prescribeddisplacement` | The same, the end moved −250 mm | Reaction 250 × 9 MN / 87.771 = 25.635 MN; 25.332 with shear | Good for reactions, which FreeCAD never checks |
 | `constraint_selfweight_cantilever` | 32,000 long, ρ 7.9e-9 | w = ρgA = 77.4725 N/mm; weight 2,479,121 N; tip wL⁴/8EI = 580.256, and shear 0.578: 580.83 mm; root wL²c/2I = 238.0 MPa | Good for the tip and the total reaction. The example's text says 576.8 mm and "around 235", from its mesh and the steel's grade |
 | `frequency_beamsimple` | 3,000 × 100 × 50, E 200,000, ρ 7.9e-9, held along the bottom edge of each end (xyz, then yz) | Vertical, pinned: n²π/2L² · √(EI/ρA) = 12.675, 50.70, 114.1, 202.8 Hz. Sideways, clamped at x = 0 (the held edge runs along y) and pinned: 39.60, 128.3 Hz | The lowest few to about 1%, and their order |
@@ -546,7 +551,7 @@ It has let one through: all 28 stored static decks have a blank line under `*STA
 
 ### 7.4 What Silico should add
 
-**A thick pipe in 3D, open at its ends** (Lamé). With a = pᵢrᵢ²/(rₒ² − rᵢ²): σθ = a(1 + rₒ²/r²), σᵣ = a(1 − rₒ²/r²), σ_z = 0, and a uniform axial strain −2νa/E. It is exact for any ν and any length, held only against rigid motion, or as a quarter with symmetry planes. For rᵢ 30, rₒ 50, 1 MPa, E 210,000, ν 0.3: a = 0.5625;
+**A thick pipe in 3D, open at its ends** (Lamé). With a = pᵢrᵢ²/(rₒ² − rᵢ²): σθ = a(1 + rₒ²/r²), σᵣ = a(1 − rₒ²/r²), σ_z = 0, and a uniform axial strain −2νa/E. It is exact for any ν and any length. As a quarter, its two cut faces and one end each held along its own normal, it needs faces alone, as question 12 would have it. For rᵢ 30, rₒ 50, 1 MPa, E 210,000, ν 0.3: a = 0.5625;
 
 | | By hand |
 |---|---|
@@ -557,7 +562,7 @@ It has let one through: all 28 stored static decks have a blank line under `*STA
 
 It tests a pressure's sign, element faces on a curved face, midnodes on the curve, von Mises, and the display's greatest value, and it has **no singular point**. Closed ends give 2.7063, and plane strain at ν 0.3 gives 2.7157, so the ends' condition must be stated.
 
-**A patch test.** A bar 10 × 10 × 100 pulled at 100 MPa with one end held only along its length, and two more nodes against the rest: σ = 100 everywhere, to rounding, and 100 × 100/210,000 = 0.047619 mm. C3D10 represents it exactly on any mesh, so any difference is a bug in the deck or the reader, not the mesh.
+**A patch test.** A bar 10 × 10 × 100 pulled at 100 MPa on one end, with the other end and two sides that meet each held along its own normal, all three square to an axis: σ = 100 everywhere, to rounding, and 100 × 100/210,000 = 0.047619 mm. C3D10 represents it exactly on any mesh, so any difference is a bug in the deck or the reader, not the mesh.
 
 **The same bar, by three routes:** a force of 10,000 N, a pressure of −100 MPa, and a displacement of 0.047619 mm on the end must give one stress.
 
@@ -586,11 +591,11 @@ It tests a pressure's sign, element faces on a curved face, midnodes on the curv
 
 **Invariant 3.** Everything above is a command first: make a study, add a load, run it, read its status, its results at a point or a face, its picture. An agent needs numbers more than colours: the greatest von Mises and where, by face name; reactions; the balance. FreeCAD's API and its UI give different meshes and different error handling (1, 5), which is the thing the invariant is there to stop.
 
-**Invariant 5** is the hard one. Three things in FreeCAD's arrangement stand against it: the deck holds the time (2.6); the thread count is the machine's (5); and the solver is whichever the build has, some in mixed precision (6.4). The first two are Silico's to fix. The rest turns on the solver study: whether ccx, built with the pinned compiler and one thread, gives the same bytes on macOS ARM and Linux x86. CalculiX is C and **Fortran**, and the recipe has no Fortran compiler, so its share of the recipe would be new. A further point in favour of comparing with a tolerance: `.frd` carries six digits, which hides last-bit differences most of the time and turns the rest into a changed sixth digit.
+**Invariant 5** is the hard one, and it starts with the mesh. The mesh is the solver's input, so a mesher that differs in a last bit, or in an element, between runs, thread counts, or platforms has broken it before ccx starts. The mesher study should measure that on both platforms. After it, three things in FreeCAD's arrangement stand against it: the deck holds the time (2.6); the thread count is the machine's (5); and the solver is whichever the build has, some in mixed precision (6.4). The first two are Silico's to fix. The rest turns on the solver study: whether ccx, built with the pinned compiler and one thread, gives the same bytes on macOS ARM and Linux x86. CalculiX is C and **Fortran**, and the recipe has no Fortran compiler, so its share of the recipe would be new. A further point in favour of comparing with a tolerance: `.frd` carries six digits, which hides last-bit differences most of the time and turns the rest into a changed sixth digit.
 
 **Invariant 9.** The elements at fault are the *CAD* faces, by stable name, with a count of the mesh elements, never a list of 40,000 of them.
 
-**Dangling references.** A load is on a face by name. After an upstream edit it's found again as a fillet's edge is, or it's `reference_broken` with candidates, and the study doesn't run. FreeCAD's `Face6` moves silently to another face when the numbering changes.
+**Dangling references.** A load is on a face by name. After an upstream edit it's found again as a fillet's edge is, or it's `reference_broken` with candidates, and the study doesn't run. FreeCAD 1.1.3 keeps the element's mapped name beside `Face6` and follows it, warning of a "missing element reference" where it's lost (`src/App/PropertyLinks.cpp:416-560`), but the analysis still runs. For a shape with no element map, `Face6` moves to another face without a word.
 
 ## 9. Open questions, with a recommendation each
 
@@ -598,22 +603,22 @@ The design doc settles these.
 
 1. **Where a study lives in the document.** (a) A block of its own beside `features`, as `parameters` is; (b) a feature in the timeline; (c) a file of its own. **Recommend (a).** A study makes no geometry, nothing downstream depends on it, and it reads the finished body, so a place in the timeline means nothing. A separate file breaks its references each time the part is renamed.
 2. **Which results are saved.** **Recommend none in the document**: results in the cache, keyed as a step is, by the body's key, the study, and the identities of the mesher and solver. A result whose key no longer matches is out of date and shown as such. A stored summary, checked as a fingerprint is, is worth having once question 3 is answered, and not before.
-3. **Bit-identity.** (a) The solve joins invariant 5, in the recipe, with a reference file on both platforms; (b) it's declared outside it, as the render worker is, its numbers never saved. **Recommend aiming at (a), with one thread, one equation solver, and a pinned build, and shipping as (b) until a stress reference passes on both.** Either way ARCHITECTURE.md has to say which, and that's the maintainer's to agree.
-4. **How ccx runs.** (a) A Silico worker that starts the ccx program in a private directory; (b) ccx linked into a worker as PlaneGCS is. **Recommend (a)**: ccx is a program that reads and writes files and ends the process with a code of its own (201, `37a2cceab3`), so linking it gains little. The worker still handles time limits, cancelling, and logging.
+3. **Bit-identity, of the mesh and of the solve.** For each: (a) it joins invariant 5, in the recipe, with a reference file on both platforms; (b) it's declared outside it, as the render worker is, its numbers never saved. **Recommend aiming at (a) for both, with one thread, one equation solver, and pinned builds, and shipping each as (b) until its reference passes on both platforms.** The mesh comes first: a solve can't repeat on a mesh that doesn't. Either way ARCHITECTURE.md has to say which, and that's the maintainer's to agree.
+4. **How ccx runs.** (a) A Silico worker that starts the ccx program in a private directory; (b) ccx linked into a worker as PlaneGCS is. **Recommend (a)**: ccx is a program that reads and writes files and ends the process with a code of its own (201, `37a2cceab3`), so linking it gains little. The worker still handles time limits, cancelling, and logging, and **stopping the worker must stop ccx with it**: it's a process of its own, which a killed parent leaves running.
 5. **The deck.** **Recommend** the core writes it, whole, with no time, no file names, no user text, one number format proved to fit 20 characters, sets named by Silico's IDs, and every list sorted; golden decks compared byte for byte; and the deck readable by the user and by agents, since it's what an expert checks first.
 6. **Elements.** **Recommend C3D10 only, with midnodes on the curved surface, and no first-order choice.** A tet4 stress is wrong in the way that looks right. An element whose Jacobian isn't positive is the case to handle: straighten its midnodes and say how many, or refuse. The mesher study should say how often it happens.
 7. **Faces to facets.** **Recommend** the mesher reports each boundary facet's face, and **no search by distance anywhere**. Of FreeCAD's fixes, 6.2's whole table is the cost of the search. This is a requirement on the mesher: the study should check that Gmsh and Netgen each give it.
 8. **A force's total.** **Recommend** ∫N dA over the facets as they are, curved, by a fixed quadrature rule, then scaled so the nodal forces sum to exactly the force the user typed. The total is over all the faces named, as FreeCAD has it, and the field says so ("total"). Whether to offer the force for each face as well is the UX study's to raise.
 9. **A force's direction.** **Recommend it always be given**: a global axis, a planar face's normal, or a straight edge, each by stable name. "Normal to the face" is allowed only when every face named is planar and parallel, and otherwise refused with *use a pressure*. Never "the first face's".
 10. **Pressure.** **Recommend** positive pressing in, negative pulling, in MPa, with no `Reversed` beside a sign.
-11. **Supports in the first release.** **Recommend** fixed faces, and faces with any of x, y, z held at a value, 0 by default, in the global axes. That gives symmetry and rollers on faces square to an axis, which 7.4's pipe needs. "Held along its own normal", for a slanted or a cylindrical face, next: it needs `*TRANSFORM`, in which a set's reactions read differently (`node226`).
+11. **Supports in the first release.** **Recommend** fixed faces, and faces with any of x, y, z held at a value, 0 by default, in the global axes. That gives symmetry and rollers on faces square to an axis, which 7.4's pipe needs. "Held along its own normal", for a slanted or a cylindrical face, next, and only with an answer for its reactions: it needs `*TRANSFORM`, and the manual says forces at a node held in local coordinates "are not correctly delivered upon using the RF key" (`node226`). So neither the reaction nor question 18's balance could be shown for one as FreeCAD asks for them.
 12. **What a load or a support may be on.** **Recommend faces only.** A force on an edge or a point, or a support there, has no finite stress beneath it, and the number reported would be the mesh's size. FreeCAD allows both, with no warning.
 13. **Too few supports.** **Recommend the core refuse before the solve.** For each held component e at node r, the row (e, r × e); six independent rows are needed. Take the rank about the body's centre with lengths scaled by its size, from the exact set of held directions. The error says which motion is free ("can slide along x", "can turn about z"), which FreeCAD, and ccx for all this note knows, never says. No automatic soft springs: an answer that depends on a spring nobody asked for isn't exact.
 14. **A static study with no load.** **Recommend refusing it,** as Silico refuses a feature that does nothing. A prescribed displacement other than 0 is a load. FreeCAD allows it deliberately.
 15. **Which stress is shown.** (a) ccx's nodal mean; (b) each element's own, extrapolated; (c) both. **Recommend (c)**: contours drawn from the mean, since that's what others show and compare, the greatest value reported *with* the unaveraged one beside it, and their spread as the measure of the mesh. It needs integration-point stresses (`*EL PRINT`), more output, or the `ERR` estimate. Work the averages out in the core, so what's shown is Silico's own rule and not one inferred. The greatest stress at an edge of a fixed face should carry a warning that it's likely singular.
 16. **Safety factor.** **Recommend** yield/von Mises, least over the body, shown only if the material gives a yield strength, and never a default one. For a brittle or printed material it's the wrong criterion, so it says *yield*.
-17. **Modal.** **Recommend** supports optional. Six modes near 0 are then expected and labelled as rigid motions, and fewer than six rigid motions held is a note, not an error. Ask for a count, not a range (2.4). Show a mode's shape and frequency and **no stress**, nor any size in mm. Say that the study's loads don't act, where FreeCAD drops them silently.
-18. **Reactions.** **Recommend** showing them, from the equilibrium the core can check: each support's `RF` less the loads the core itself put on that support's nodes, plus gravity's and pressure's share, or else asked for in a way that avoids the overlap, for the solver study to find. Then the sum of reactions and loads must be 0 to a stated tolerance, and a study that doesn't balance is an error.
+17. **Modal.** **Recommend** supports optional. Six modes near 0 are then expected and labelled as rigid motions, and fewer than six rigid motions held is a note, not an error. Ask for a count, not a range (2.4), and key each mode by its number, since equal frequencies are ordinary (4.6). Show a mode's shape and frequency and **no stress**, nor any size in mm. Say that the study's loads don't act, where FreeCAD drops them silently.
+18. **Reactions.** **Recommend** showing them, from the equilibrium the core can check: each support's `RF` less the loads the core itself put on that support's nodes, plus gravity's and pressure's share, or else asked for in a way that avoids the overlap, for the solver study to find. Then the sum of reactions and loads must be 0 to a stated tolerance, and a study that doesn't balance is an error. This holds for supports in the global axes only (question 11).
 19. **When a result counts.** **Recommend** all of: exit code 0, no `*ERROR`, an `.frd` that ends as the format says, every node present once in every block, every value finite. Otherwise there's no result, and the last one isn't shown as if it were this one's.
 20. **New kinds of number.** The document has lengths, angles, and proportions, each a fixed-point integer. **Recommend** the same for a force (N), a pressure or a modulus (MPa), a density (kg/m³), and an acceleration (m/s²), each at a millionth in an `i64`, which reaches 9.2 × 10¹² of each; and Poisson's ratio as a proportion. Each is then an expression's kind too, once M7's language has them.
 21. **Materials.** (a) Numbers in the study; (b) a library in the core, a study naming one; (c) both, the numbers copied in. **Recommend (c)**: the document holds the values used, so a library's change never moves an old result, with the name for show. FreeCAD's cards are a source, but each has its own licence (most LGPL-2.0-or-later, some CC-BY) and its own author, so take values from a published standard and cite it.
