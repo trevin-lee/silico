@@ -294,7 +294,11 @@ for quit in quits where chosen.isEmpty || chosen.contains(quit.name) {
     quit.ask(app)
     app.asks(quit.name)
     app.cancel(quit.name)
-    if !quit.shown {
+    if quit.shown {
+        // Asked again, to be agreed to.
+        quit.ask(app)
+        app.asks("\(quit.name), again,")
+    } else {
         // Asked again of a window in the Dock, which comes back to ask. A second, for winit to
         // be told it's there.
         app.minimized = true
