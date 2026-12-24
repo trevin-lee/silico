@@ -483,10 +483,10 @@ index 994a253..0d96bdb 100644
  Item::Item(const std::string& str) : name(str)
 diff --git a/OndselSolver/Ladder.h b/OndselSolver/Ladder.h
 new file mode 100644
-index 0000000..64c48c9
+index 0000000..6d80c1a
 --- /dev/null
 +++ b/OndselSolver/Ladder.h
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,27 @@
 +// The spike's patches, each on by its bit in SPIKE_PATCHES, so one build compares them.
 +#pragma once
 +#include <cstdlib>
@@ -512,6 +512,7 @@ index 0000000..64c48c9
 +constexpr int COUNTED = 64;	// equations named by a count, not by the clock
 +constexpr int FLAT = 128;	// the matrices' rows flat, not std::map: every pivot and sum the same
 +constexpr int CURSOR = 256;	// the latest's alone: a drag's weights set after the masses', as at the pin
++constexpr int LIGHT = 512;	// a drag's staying put weighed at a millionth of its cursor, not a thousandth
 +}
 diff --git a/OndselSolver/NewtonRaphson.cpp b/OndselSolver/NewtonRaphson.cpp
 index f73c55f..676a69d 100644
@@ -538,7 +539,7 @@ index f73c55f..676a69d 100644
  		if (dxNormIterNo < (0.5 * dxNormIterNoOld)) {
  			stillConverging = true;
 diff --git a/OndselSolver/PosICDragNewtonRaphson.cpp b/OndselSolver/PosICDragNewtonRaphson.cpp
-index cdb2d17..5e6eae8 100644
+index cdb2d17..04b1428 100644
 --- a/OndselSolver/PosICDragNewtonRaphson.cpp
 +++ b/OndselSolver/PosICDragNewtonRaphson.cpp
 @@ -7,6 +7,7 @@
@@ -549,6 +550,15 @@ index cdb2d17..5e6eae8 100644
  #include "SystemSolver.h"
  #include "Part.h"
  #include "Constraint.h"
+@@ -47,7 +48,7 @@ void MbD::PosICDragNewtonRaphson::initializeGlobally()
+ 	dxTol = system->errorTolPosKine;
+ 	for (size_t i = 0; i < qsuWeights->size(); i++)
+ 	{
+-		qsuWeights->at(i) = 1.0e3;	//minimum weight
++		qsuWeights->at(i) = patched(LIGHT) ? 1.0 : 1.0e3;	//minimum weight
+ 	}
+ 	for (auto& part : *dragParts) {
+ 		auto iqX = part->iqX();
 @@ -58,7 +59,7 @@ void MbD::PosICDragNewtonRaphson::initializeGlobally()
  	}
  	system->partsJointsMotionsLimitsDo([&](std::shared_ptr<Item> item) {

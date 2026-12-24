@@ -20,6 +20,7 @@
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <fstream>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <sys/time.h>
@@ -35,6 +36,8 @@ enum Help {
     NUDGED = 32,      // on failing that, off the start by a set way, further each time, four times
     FACED = 64,       // an answer with a part facing the other way from its joint isn't one
     AGAIN = 128,      // a drag's step taken again while the point is still nearing the cursor
+    STALLED = 256,    // solving again from the answer given up once its error doesn't halve
+    WARM = 512,       // a hinge solved first, untimed, so no case pays for the process's start
 };
 static int help = 0;
 
@@ -94,7 +97,8 @@ static std::string label(size_t i) { char b[16]; snprintf(b, sizeof b, "j%04zu",
 static std::string text(double v) { char b[40]; snprintf(b, sizeof b, "%.17g", v); return b; }
 
 // How far each joint is from holding at these poses, as solver-spike's judge has it.
-static bool allHold(const Case& c, const std::vector<F>& x, double tol, bool faced = help & FACED) {
+static bool allHold(const Case& c, const std::vector<F>& x, double tol, bool faced = help & FACED, double* worst = nullptr) {
+    double most = 0;  // the worst of them, over what's allowed
     for (auto& j : c.joints) {
         F i = x[j.a] * j.ma, k = x[j.b] * j.mb;
         V d = k.p - i.p, zi = i.r.col(2), zk = k.r.col(2);
@@ -115,15 +119,19 @@ static bool allHold(const Case& c, const std::vector<F>& x, double tol, bool fac
         double travel = dot(d, zi);
         if (j.has[1]) l = std::max(l, j.at[1] - travel);
         if (j.has[2]) l = std::max(l, travel - j.at[2]);
-        if (!(l <= tol && a <= 1e-6)) return false;
+        most = std::max({most, l / tol, a / 1e-6});
+        if (worst) *worst = most;
+        else if (!(l <= tol && a <= 1e-6)) return false;
     }
     for (size_t b = 0; b < x.size(); b++) {
         if (!c.fixed[b]) continue;
         double turned = 0;
         for (int n = 0; n < 3; n++) turned = std::max(turned, norm(x[b].r.col(n) - c.start[b].r.col(n)));
-        if (!(norm(x[b].p - c.start[b].p) <= tol && turned <= 1e-6)) return false;
+        most = std::max({most, norm(x[b].p - c.start[b].p) / tol, turned / 1e-6});
+        if (worst) *worst = most;
+        else if (!(norm(x[b].p - c.start[b].p) <= tol && turned <= 1e-6)) return false;
     }
-    return true;
+    return !worst || most <= 1;
 }
 
 static double sizeOf(const Case& c) {
@@ -259,6 +267,14 @@ static void put(const char* how, double ms, const std::vector<F>* x) {
 static void runCase(const Case& c) {
     auto now = [] { return std::chrono::steady_clock::now(); };
     auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+    if (help & WARM) {
+        Asm m;
+        m.ground("g", F{});
+        m.part("p", F{{3, 2, 1}, rot(2, 10)});
+        m.joint("h", REVOLUTE, "g", F{}, "p", F{}, 0);
+        m.solve();
+        m.drag("p", F{{0, 0, 0}, {}}, false);
+    }
     double size = sizeOf(c), tol = std::max(1e-6, 1e-9 * size), unit = help & UNIT && size > 0 ? size : 1;
     bool limited = false;
     for (auto& j : c.joints) limited |= j.has[1] || j.has[2] || j.has[4] || j.has[5];
@@ -267,6 +283,7 @@ static void runCase(const Case& c) {
     std::shared_ptr<Built> b;
     bool ok = false;
     auto attempt = [&] {
+        double last = std::numeric_limits<double>::infinity();
         for (int i = 0; i < (help & CHECK ? 10 : 1); i++) {
             b = std::make_shared<Built>(build(c, from, unit));
             if (b->m.solve() != "ok") return false;
@@ -278,6 +295,12 @@ static void runCase(const Case& c) {
             x = poses(*b);
             if (!(help & CHECK) || allHold(c, x, tol)) return true;
             if (help & FACED && allHold(c, x, tol, false)) return false;  // solved, the wrong way
+            if (help & STALLED) {
+                double now = 0;
+                allHold(c, x, tol, help & FACED, &now);
+                if (!(now < 0.5 * last)) return false;
+                last = now;
+            }
             from = x;
         }
         return false;

@@ -64,8 +64,40 @@ if [[ $what != own ]]; then
     cmp "$out/nudged" "$out/flat" && echo "the flat rows give the maps' bytes"
     rung faced 247 127
     rung again 247 255
+    # What the review asked for: starts given up once they stall, and a drag weighed further
+    # toward its cursor, with and without its step repeated.
+    rung stalled 247 383
+    rung light 759 383
+    rung lightagain 759 511
+    # The ground held outright and nothing else; and the last again, no case paying for the
+    # process's start.
+    rung groundonly 7 1
+    rung warm 759 895
+    cmp "$out/light" "$out/warm" && echo "a warm start changes no byte"
     rung new-as-is 0 0 "$work/cases-latest"
     rung new-again 503 255 "$work/cases-latest"
+    rung new-light 1015 383 "$work/cases-latest"
     "$own" judge own="$out/own" "${judged[@]}" | tee "$out/judged"
 fi
-(cd "$out" && sha256sum own as-is patched redo ground unit check placed answered nudged flat faced again new-as-is new-again 2>/dev/null || true)
+if [[ $what == all ]]; then
+    # Drags written after both solvers were finished.
+    export SPIKE_FRESH=1
+    "$own" write "$out/fresh.txt"
+    "$own" own "$out/fresh-own"
+    judged=()
+    fresh() { # the rung's name, its patches, its help
+        SPIKE_PATCHES=$2 SPIKE_HELP=$3 "$work/cases" "$out/fresh.txt" "$out/fresh-$1" 0 1
+        mv "$out/fresh-$1.0" "$out/fresh-$1"
+        mv "$out/fresh-$1.times.0" "$out/fresh-$1.times"
+        judged+=("$1=$out/fresh-$1")
+    }
+    fresh as-is 0 0
+    fresh faced 247 127
+    fresh again 247 255
+    fresh light 759 383
+    fresh lightagain 759 511
+    echo "FRESH DRAGS"
+    "$own" judge own="$out/fresh-own" "${judged[@]}" | sed '/^AT RANDOM/,$d'
+    unset SPIKE_FRESH
+fi
+(cd "$out" && sha256sum own as-is patched redo ground unit check placed answered nudged flat faced again stalled light lightagain groundonly new-as-is new-again new-light 2>/dev/null || true)

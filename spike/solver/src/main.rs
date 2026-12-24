@@ -19,8 +19,15 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::time::Instant;
 
+/// The cases worked by hand; or, with SPIKE_FRESH, the drags made after both solvers were done.
+fn hand() -> Vec<Case> { if fresh() { fresh_drags() } else { by_hand() } }
+fn fresh() -> bool { std::env::var_os("SPIKE_FRESH").is_some() }
+
 fn all() -> Vec<Case> {
-    let mut out = by_hand();
+    let mut out = hand();
+    if fresh() {
+        return out;
+    }
     out.extend((0..1000).map(|s| random(s, false)));
     out.extend((0..1000).map(|s| random(s, true)));
     out
@@ -312,6 +319,14 @@ fn judge_case(c: &Case, a: &Answered) -> (Verdict, f64, usize) {
     (worst, far, bad)
 }
 
+/// How far one place is turned from another, in degrees.
+fn turn(p: &Pose, q: &Pose) -> f64 {
+    let (m, n) = (p.q.matrix(), q.q.matrix());
+    // The two matrices' difference is √8 times the sine of half the turn.
+    let far = (0..3).map(|i| dot(sub(m[i], n[i]), sub(m[i], n[i]))).sum::<f64>().sqrt();
+    2.0 * (far / 8f64.sqrt()).min(1.0).asin().to_degrees()
+}
+
 fn median(mut x: Vec<f64>) -> (f64, f64) {
     x.sort_by(f64::total_cmp);
     if x.is_empty() { (0.0, 0.0) } else { (x[x.len() / 2], x[x.len() - 1]) }
@@ -319,7 +334,7 @@ fn median(mut x: Vec<f64>) -> (f64, f64) {
 
 fn judge(files: &[String]) {
     let cases = all();
-    let hand = by_hand().len();
+    let hand = hand().len();
     let read: Vec<(String, Vec<Answered>)> = files
         .iter()
         .map(|f| {
@@ -338,6 +353,15 @@ fn judge(files: &[String]) {
             if !cases[i].drag.is_empty() {
                 let (m, most) = median(a[i].steps.iter().map(|s| s.ms).collect());
                 let _ = write!(line, ", {bad} of {} steps not right, farthest {off:.3e} mm, a step {m:.3} ms, worst {most:.3}", cases[i].drag.len());
+                let mut last = a[i].first.poses.as_ref();
+                let mut turned = 0.0f64;
+                for s in &a[i].steps {
+                    if let (Some(p), Some(q)) = (last, &s.poses) {
+                        turned = p.iter().zip(q).map(|(p, q)| turn(p, q)).fold(turned, f64::max);
+                    }
+                    last = s.poses.as_ref().or(last);
+                }
+                let _ = write!(line, ", a part turned {turned:.1} deg at most in one");
             } else if off.is_finite() {
                 let _ = write!(line, ", off by {off:.3e}");
             }
@@ -397,6 +421,30 @@ fn judge(files: &[String]) {
         }
         (sum / f64::max(n, 1.0)).sqrt()
     };
+    // And its free parts' origins, and how far they turned.
+    let gone = |i: usize, x: &[Pose]| {
+        let c = &cases[i];
+        let free: Vec<usize> = (0..x.len()).filter(|b| !c.sys.bodies[*b].1).collect();
+        let mean = |v: Vec<f64>| (v.iter().map(|v| v * v).sum::<f64>() / f64::max(v.len() as f64, 1.0)).sqrt();
+        (
+            mean(free.iter().map(|b| norm(sub(x[*b].p, c.start[*b].p))).collect()),
+            mean(free.iter().map(|b| turn(&x[*b], &c.start[*b])).collect()),
+        )
+    };
+    for k in 1..read.len() {
+        let (mut origins, mut turns) = ([0; 3], [0; 3]);
+        for i in hand..cases.len() {
+            if !cases[i].what.starts_with("solvable") || ![0, k].iter().all(|k| matches!(verdicts[*k][i].0, Right | Faced)) {
+                continue;
+            }
+            let at = |k: usize| read[k].1[i].first.poses.as_ref().map_or((0.0, 0.0), |p| gone(i, p));
+            let (ours, theirs) = (at(0), at(k));
+            for (n, a, b) in [(&mut origins, ours.0, theirs.0), (&mut turns, ours.1, theirs.1)] {
+                n[if a < b * 0.99 { 0 } else if a > b * 1.01 { 1 } else { 2 }] += 1;
+            }
+        }
+        println!("where both hold: {} moves the parts' origins less than {} in {}, more in {}, alike in {}; turns them less in {}, more in {}, alike in {}", read[0].0, read[k].0, origins[0], origins[1], origins[2], turns[0], turns[1], turns[2]);
+    }
     for k in 1..read.len() {
         for far in [false, true] {
             let word = if far { "far" } else { "near" };

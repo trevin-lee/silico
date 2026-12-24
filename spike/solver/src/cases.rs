@@ -526,3 +526,80 @@ pub fn miss(sys: &System, poses: &[Pose], strict: bool) -> (f64, f64) {
     }
     (length, angle)
 }
+
+/// Drags written on 2026-12-24 after both solvers were finished, and changed for neither.
+pub fn fresh_drags() -> Vec<Case> {
+    use Kind::*;
+    use Want::Holds;
+    let mut out = Vec::new();
+    let mut drawn = |m: Build, name: &str, what: &str, body: usize, end: V, path: Vec<(V, Check)>| {
+        let mut c = m.case(name, what, Holds(any()));
+        for (to, right) in path {
+            let on = move |x: &[Pose]| norm(sub(add(x[body].p, apply(&x[body].q.matrix(), end)), to));
+            c.drag.push((Pull { body, at: end, to }, Box::new(move |x| right(x).max(on(x)))));
+        }
+        out.push(c);
+    };
+    let count = |n: usize| (1..=n).map(move |i| f64::from(i as u32) / n as f64);
+
+    drawn(fourbar(1.0, 0.0), "fresh-crank", "the four-bar's crank round in 12 steps of 30 degrees", 1, [40.0, 0.0, 0.0],
+        count(12).map(|t| (t * 360.0 + 60.0) * DEG).map(|a| ([40.0 * libm::cos(a), 40.0 * libm::sin(a), 0.0], closed(1.0))).collect());
+
+    // Its slider drawn out to 139, in to 61, and back to 114: the crank keeps to its upper side.
+    let slid: Vec<f64> = count(10).map(|t| 114.0 + 25.0 * t).chain(count(39).map(|t| 139.0 - 78.0 * t)).chain(count(25).map(|t| 61.0 + 53.0 * t)).collect();
+    drawn(slider_crank(60.0), "fresh-slide", "a slider-crank drawn by its slider, near both its ends", 3, [0.0; 3],
+        slid.iter().map(|&x| {
+            let a = libm::acos((x * x + 1600.0 - 10000.0) / (80.0 * x));
+            let head = [40.0 * libm::cos(a), 40.0 * libm::sin(a), 0.0];
+            ([x, 0.0, 0.0], place(2, head))
+        }).collect());
+
+    drawn(scissor(20, 60.0), "fresh-lift", "a lift of 41 parts lowered from 60 to 20 degrees, 2 a step", 40, [50.0, 0.0, 0.0],
+        (1..=20).map(|i| 60.0 - 2.0 * f64::from(i)).map(|d| ([100.0 * libm::cos(d * DEG), 2000.0 * libm::sin(d * DEG), 0.0], scissor_at(20, d))).collect());
+
+    let mut m = Build::new();
+    let g = m.ground("ground");
+    let leaf = m.part("door", at(0.0, 0.0, 0.0));
+    m.joint("lower", Revolute, g, Pose::ZERO, leaf, Pose::ZERO, 0.0);
+    m.joint("upper", Revolute, g, at(0.0, 0.0, 100.0), leaf, at(0.0, 0.0, 100.0), 0.0);
+    drawn(m, "fresh-door", "a door on two hinges drawn open by its edge, 0 to 90 degrees in 9", 1, [80.0, 0.0, 50.0],
+        count(9).map(|t| t * 90.0 * DEG).map(|a| ([80.0 * libm::cos(a), 80.0 * libm::sin(a), 50.0], any())).collect());
+
+    let reach = 350.0 * libm::cos(20.0 * DEG);
+    drawn(chain(35), "fresh-chain-35", "a chain of 35 links, its end pushed straight in to three tenths, then out and up", 35, [10.0, 0.0, 0.0],
+        count(25).map(|t| [reach * (1.0 - 0.7 * t), 0.0, 0.0])
+            .chain(count(25).map(|t| {
+                let (r, a) = (reach * (0.3 + 0.6 * t), 40.0 * t * DEG);
+                [r * libm::cos(a), r * libm::sin(a), 0.0]
+            }))
+            .map(|to| (to, any())).collect());
+
+    let x = 380.0 * libm::cos(20.0 * DEG);
+    drawn(chain(75), "fresh-chain-75", "a chain of 75 links drawn aside by its middle", 38, [10.0, 0.0, 0.0],
+        count(40).map(|t| ([x + (250.0 - x) * t, 200.0 * t, 0.0], any())).collect());
+
+    let mut m = chain(40);
+    let span = 400.0 * libm::cos(20.0 * DEG);
+    m.joint("far", Revolute, 0, at(span, 0.0, 0.0), 40, at(10.0, 0.0, 0.0), 0.0);
+    drawn(m, "fresh-loop", "a chain of 40 links pinned at both ends, its middle drawn down 60 mm", 20, [10.0, 0.0, 0.0],
+        count(20).map(|t| ([span / 2.0, -60.0 * t, 0.0], any())).collect());
+
+    // Eight links of 50 mm on balls: space, not a plane.
+    let mut m = Build::new();
+    let mut last = (m.ground("ground"), Pose::ZERO);
+    let mut p = [0.0; 3];
+    for i in 0..8 {
+        let q = about(2, if i % 2 == 0 { 20.0 } else { -20.0 });
+        let b = m.part(&format!("link{i}"), Pose { p, q });
+        m.joint(&format!("ball{i}"), Ball, last.0, last.1, b, Pose::ZERO, 0.0);
+        p = add(p, apply(&q.matrix(), [50.0, 0.0, 0.0]));
+        last = (b, at(50.0, 0.0, 0.0));
+    }
+    let from = p[0];
+    drawn(m, "fresh-balls", "eight links on balls, their end drawn along a helix", 8, [50.0, 0.0, 0.0],
+        count(36).map(|t| {
+            let (r, a) = (from + (250.0 - from) * t, 180.0 * t * DEG);
+            ([r * libm::cos(a), r * libm::sin(a), 120.0 * t], any())
+        }).collect());
+    out
+}
