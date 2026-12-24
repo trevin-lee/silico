@@ -1,4 +1,4 @@
-# Temporary, third try: docs/study/simulation-solver.md's bolted joint. Deleted before its PR is ready.
+# Temporary, fourth try: docs/study/simulation-solver.md's bolted joint. Deleted before its PR is ready.
 name: simulation bolted
 on:
   push:
@@ -13,7 +13,6 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-24.04, part: check}
-          - {os: macos-15, part: repeat}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     env:
@@ -43,7 +42,7 @@ jobs:
       - if: matrix.part == 'check' && !cancelled()
         run: cd tests/simulation && python3 bolted.py m10 "$CCX" "$(getconf _NPROCESSORS_ONLN)"
       - if: matrix.part == 'check' && !cancelled()
-        run: cd tests/simulation && python3 bolted.py check "$CCX" "$(getconf _NPROCESSORS_ONLN)" | tee "$RUNNER_TEMP/joint.jsonl"
+        run: cd tests/simulation && python3 bolted.py check "$CCX" "$(getconf _NPROCESSORS_ONLN)" tight | tee "$RUNNER_TEMP/joint.jsonl"
       - if: matrix.part == 'repeat' && !cancelled()
         run: cd tests/simulation && python3 bolted.py repeat "$CCX" "$(getconf _NPROCESSORS_ONLN)" "$RUNNER_TEMP/kept" | tee "$RUNNER_TEMP/joint.jsonl"
       - if: ${{ !cancelled() }}

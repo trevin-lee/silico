@@ -5,9 +5,10 @@
 exact. Run it first.
 `python3 bolted.py m10 CCX [THREADS]`: that note's joint B, an M10 through two washers and two
 plates, meshed.
-`python3 bolted.py check CCX [THREADS]`: every other joint, against its values by hand. The
-bolt's force is taken twice in every step, from the stress in a layer of its shank and from
-*SECTION PRINT at its cut, and the script fails if one is missing, 0, or unlike the other.
+`python3 bolted.py check CCX [THREADS [ONLY]]`: every other joint, or those with ONLY in their
+names, against its values by hand. The bolt's force is taken twice in every step, from the
+stress in a layer of its shank and from *SECTION PRINT at its cut, and the script fails if one
+is missing, 0, or unlike the other.
 `python3 bolted.py beams CCX`: a bolt of beam elements, and each way of joining it to a face.
 `python3 bolted.py repeat CCX THREADS OUT`: one joint solved again and again.
 
@@ -261,9 +262,12 @@ class Joint:
         return min(at, key=lambda n: (round(math.dist(self.xyz[n], point), 6), n))
 
 
-def deck(joint, preload, services, meets, stiff_heads, guided, load_to, slope=50 * STEEL, mu=0.2, keep=False, step="1., 1."):
+def deck(joint, preload, services, meets, stiff_heads, guided, load_to, slope=50 * STEEL, mu=0.2, keep=False, step="1., 1.", tight=None):
     """The joint's deck. `meets` is `tied` (by *TIE), `SURFACE TO SURFACE` or `NODE TO
-    SURFACE` (contact with friction), or `welded` contact (`TIED` contact springs)."""
+    SURFACE` (contact with friction), or `welded` contact (`TIED` contact springs). `load_to` is where the
+    service load comes in: from one radius to another of the plates' outer faces, `washers`, on
+    them round the heads, or `heads`, on the heads' own outer faces. `tight` is how far the
+    forces and the movement may be from settled, where ccx's own test is 0.005 and 0.01."""
     grip = joint.grip
     d = Deck()
     d.add("*NODE, NSET=NALL", *(f"{n}, {num(x)}, {num(y)}, {num(z)}" for n, (x, y, z) in joint.xyz.items()))
@@ -332,10 +336,15 @@ def deck(joint, preload, services, meets, stiff_heads, guided, load_to, slope=50
             prints += [f"*CONTACT PRINT, SLAVE={slave}, MASTER={master}", "CF"]
     files = ["*NODE FILE", "U", "*EL FILE", "S"]
     static = ["*STATIC", step] if meets != "tied" else ["*STATIC"]
+    if tight:
+        d.add("*CONTROLS, PARAMETERS=FIELD", f"{num(tight)}, {num(tight)}, , , {num(tight)}")
     d.add("*STEP, INC=200", *(["*RESTART, WRITE, OVERLAY"] if keep else []), *static, "*CLOAD", f"{hold}, 1, {num(preload)}", *prints, *files, "*END STEP")
-    # On the washers, if there are any, from each head's edge out; or on the plates' outer faces.
-    up = joint.faces("nut washer", grip, False, joint.nut) if joint.washer else joint.faces("upper", grip, False, *load_to)
-    down = joint.faces("washer", 0, True, joint.head) if joint.washer else joint.faces("lower", 0, True, *load_to)
+    if load_to == "heads":
+        up, down = joint.faces("bolt", grip + joint.thick, False), joint.faces("bolt", -joint.thick, True)
+    elif load_to == "washers":
+        up, down = joint.faces("nut washer", grip, False, joint.nut), joint.faces("washer", 0, True, joint.head)
+    else:
+        up, down = joint.faces("upper", grip, False, *load_to), joint.faces("lower", 0, True, *load_to)
     for at, service in enumerate(services):
         d.add("*STEP, INC=200", *static)
         if at == 0:
@@ -460,7 +469,7 @@ def iterations(ran):
 def solve(ccx, name, joint, preload, services, share=None, between=None, threads=1, timeout=1500, sound=True, **how):
     """Solves a joint and prints what came of it. `wrong` in the row lists what can't stand:
     a step or a force missing or 0, the bolt's force unlike itself taken two ways, the preload
-    unlike what was asked for, or the bolt's share of the load outside `between`. `sound` says
+    unlike what was asked for, or the bolt's share of the first load outside `between`. `sound` says
     the solve is meant to end well."""
     text = deck(joint, preload, services, **how)
     ran = run(ccx, text, threads=threads, timeout=timeout)
@@ -486,7 +495,7 @@ def solve(ccx, name, joint, preload, services, share=None, between=None, threads
             first = bolt if first is None else first
             if service:
                 entry["share"] = round((bolt - first) / service, 5)
-                if between and not between[0] <= entry["share"] <= between[1]:
+                if between and step == 2 and not between[0] <= entry["share"] <= between[1]:
                     wrong.append(f"step {step}: the bolt takes {entry['share']} of the load, not {between[0]} to {between[1]}")
             if not bolt or not cut:
                 wrong.append(f"step {step}: a bolt force missing or 0")
@@ -528,12 +537,14 @@ def plates(around=4, layers=4, kind="C3D10"):
     return Joint(plate=30.0, grip=24.0, head=8.5, thick=8.0, around=around, layers=layers, kind=kind)
 
 
-def check(ccx, threads):
+def check(ccx, threads, only=""):
+    """Every joint whose name has `only` in it."""
     preload = 20000.0
     parted = preload / (1 - SHARE)
     pulls = [round(parted * part, 3) for part in (0.25, 0.5, 0.75, 0.95, 1.05, 1.25)]
     print(json.dumps({"share by hand": SHARE, "parts by hand at": parted, "preload stretch by hand": preload * 24 / STEEL * (1 / BOLT + 1 / WASHER)}))
     contact, good = "SURFACE TO SURFACE", True
+    one = lambda name, *rest, **how: only not in name or solve(ccx, name, *rest, **how)
     joint = collars()
     base = dict(share=SHARE, threads=threads, stiff_heads=True, load_to=(HOLE, 10.0))
     for name, how in (
@@ -541,6 +552,7 @@ def check(ccx, threads):
         ("tied, plates guided", dict(meets="tied", guided=True)),
         ("welded contact", dict(meets="welded", guided=False)),
         ("contact", dict(meets=contact, guided=True)),
+        ("contact, tight", dict(meets=contact, guided=True, tight=1e-6)),
         ("contact, plates free", dict(meets=contact, guided=False)),
         ("contact, slope 5 E", dict(meets=contact, guided=True, slope=5 * STEEL)),
         ("contact, slope 500 E", dict(meets=contact, guided=True, slope=500 * STEEL)),
@@ -549,25 +561,26 @@ def check(ccx, threads):
         ("contact, plates free, no friction to hold them", dict(meets=contact, guided=False, mu=1e-6)),
         ("node to surface", dict(meets="NODE TO SURFACE", guided=True)),
     ):
-        good &= solve(ccx, f"collars: {name}", joint, preload, pulls, **{**base, **how})
+        good &= one(f"collars: {name}", joint, preload, pulls, **{**base, **how})
     for cut, name in (("equations", "cut by *EQUATION"), ("naive", "cut through tetrahedra")):
         for how in (dict(meets="tied", guided=False), dict(meets=contact, guided=True)):
-            good &= solve(ccx, f"collars, {name}: {how['meets']}", collars(cut=cut), preload, pulls, **{**base, **how}, sound=cut != "naive")
-    # What it does when it can't converge: a preload of nothing, then both plates pulled off.
-    solve(ccx, "collars: pulled with no preload", joint, 1.0, [30000.0], **{**base, "meets": contact, "guided": False}, sound=False)
+            good &= one(f"collars, {name}: {how['meets']}", collars(cut=cut), preload, pulls, **{**base, **how}, sound=cut != "naive")
+    # Next to no preload, then both plates pulled off.
+    one("collars: pulled with no preload", joint, 1.0, [30000.0], **{**base, "meets": contact, "guided": False}, sound=False)
     for kind in ("C3D8I", "C3D20R"):
         for how in (dict(meets="tied", guided=False), dict(meets=contact, guided=True)):
-            good &= solve(ccx, f"collars {kind}: {how['meets']}", collars(kind=kind), preload, pulls, **{**base, **how})
+            good &= one(f"collars {kind}: {how['meets']}", collars(kind=kind), preload, pulls, **{**base, **how})
+        good &= one(f"collars {kind}: contact, tight", collars(kind=kind), preload, pulls, **{**base, "meets": contact, "guided": True, "tight": 1e-6})
     wide = dict(threads=threads, stiff_heads=False, load_to=(17.0, 30.0))
     for name, how in (
         ("tied", dict(meets="tied", guided=False)),
         ("contact", dict(meets=contact, guided=True)),
         ("contact, plates free", dict(meets=contact, guided=False)),
     ):
-        good &= solve(ccx, f"plates: {name}", plates(), preload, [5000.0, 10000.0, 15000.0, 20000.0], **wide, **how)
+        good &= one(f"plates: {name}", plates(), preload, [5000.0, 10000.0, 15000.0, 20000.0], **wide, **how)
     fine = collars(6, 6)
     for name, how in (("tied", dict(meets="tied", guided=False)), ("contact", dict(meets=contact, guided=True))):
-        good &= solve(ccx, f"collars, finer: {name}", fine, preload, [pulls[1], pulls[5]], **{**base, **how})
+        good &= one(f"collars, finer: {name}", fine, preload, [pulls[1], pulls[5]], **{**base, **how})
     return good
 
 
@@ -575,20 +588,23 @@ def m10(ccx, threads):
     """docs/study/bolted-joints.md's joint B: an M10 as a plain shank 8.160 across, tied whole to
     its head and nut; washers 20 across, 10.5 inside, and 2 thick; plates of 12 mm with holes of
     11, here 40 across where that note's are 40 wide; every face without friction. By hand the
-    screw takes 0.11 to 0.18 of a load on the washers' outer faces while the plates touch."""
+    screw takes 0.11 to 0.18 of a load that comes in under its head and nut while the plates
+    touch, so of the first load here on the heads; what it takes of one on the washers round
+    them is only told."""
     preload, good = 33558.0, True
     made = lambda around, layers, **how: Joint(20.0, 28.0, 7.665, 10.0, around, layers, shank=4.08, nut=7.3, washer=(5.25, 10.0, 2.0), **how)
-    how = dict(meets="SURFACE TO SURFACE", guided=True, stiff_heads=False, load_to=None, mu=0, threads=threads, between=(0.11, 0.18))
+    coarse, fine, tets = made(6, 6, kind="C3D8I"), made(10, 10, kind="C3D8I"), made(4, 4)
+    how = dict(meets="SURFACE TO SURFACE", guided=True, stiff_heads=False, mu=0, threads=threads, tight=1e-6)
     pulls = [8000.0, 16000.0, 24000.0, 32000.0]
-    for name, joint, services, more in (
-        ("C3D8I, coarse", made(6, 6, kind="C3D8I"), pulls, {}), ("C3D8I, fine", made(10, 10, kind="C3D8I"), pulls, {}),
-        ("coarse", made(4, 4), pulls, {}), ("fine", made(5, 5), pulls[:1], {}),
-        ("coarse, slope 5 E", made(4, 4), pulls[:1], {"slope": 5 * STEEL}), ("coarse, slope 500 E", made(4, 4), pulls[:1], {"slope": 500 * STEEL}),
-        ("coarse, friction 0.2", made(4, 4), pulls[:1], {"mu": 0.2}),
-    ):
-        good &= solve(ccx, f"M10: {name}", joint, preload, services, **{**how, **more})
-    # What it's like with the washers, plates, and heads all one piece where they meet.
-    good &= solve(ccx, "M10: coarse, tied", made(4, 4), preload, [8000.0], **{**how, "meets": "tied", "guided": False})
+    for load_to in ("heads", "washers"):
+        how.update(load_to=load_to, between=(0.11, 0.18) if load_to == "heads" else None)
+        for name, joint, services, more in (
+            ("C3D8I, coarse", coarse, pulls, {}), ("C3D8I, coarse, ccx's own test", coarse, pulls, {"tight": None}),
+            ("C3D8I, fine", fine, pulls[:1], {}), ("C3D10", tets, pulls, {}), ("C3D10, ccx's own test", tets, pulls, {"tight": None}),
+            ("C3D10, slope 5 E", tets, pulls[:1], {"slope": 5 * STEEL}), ("C3D10, slope 500 E", tets, pulls[:1], {"slope": 500 * STEEL}),
+            ("C3D10, tied", tets, pulls[:1], {"meets": "tied", "guided": False}),
+        ):
+            good &= solve(ccx, f"M10, load on its {load_to}: {name}", joint, preload, services, **{**how, **more})
     return good
 
 
@@ -610,8 +626,11 @@ def small(ccx):
         ("as written", text),
         # The same, asked for the hold node's reaction as well.
         ("RF asked for", text.replace("*NODE PRINT, NSET=HOLD\nU\n", "*NODE PRINT, NSET=HOLD\nU\n*NODE PRINT, NSET=HOLD\nRF\n")),
-        # The cut's surface named from the element above it.
-        ("cut named from above", text.replace("NAME=CUT\n1, S2", "NAME=CUT\n2, S1")),
+        # The cut's surface as a face of the element above it. The normal is that face's, out of
+        # its element: with the one the deck gives, up, ccx pushes where it should pull.
+        ("cut named from above, normal down", text.replace("NAME=CUT\n1, S2", "NAME=CUT\n2, S1").replace("NODE=99\n0, 0, 1", "NODE=99\n0, 0, -1")),
+        ("cut named from above, no normal", text.replace("NAME=CUT\n1, S2", "NAME=CUT\n2, S1").replace("NODE=99\n0, 0, 1\n", "NODE=99\n")),
+        ("no normal", text.replace("NODE=99\n0, 0, 1\n", "NODE=99\n")),
     ):
         ran = run(ccx, deck_, timeout=60)
         row = {"small joint": name, "ended": ran.ended(), "finished": ran.finished(), "seconds": round(ran.seconds, 2), "solver work": iterations(ran)}
@@ -641,8 +660,9 @@ def small(ccx):
                 }
                 row["steps"].append({k: v for k, (v, _) in found.items()} | {"axial stress, least and most": [min(axial), max(axial)], "RF on node 99": got.get(("forces", "HOLD"))})
                 for what, (value, want) in found.items():
-                    # Six digits are printed of each; contact is solved until it hardly changes.
-                    if abs(value - want) > 2e-5 * (30000.0 if abs(want) > 1 or want == 0 else 0.03):
+                    # Six digits are printed of each. *SECTION PRINT adds up nodal stresses, which
+                    # ccx carries out to the nodes by constants of five digits.
+                    if abs(value - want) > (5e-5 if "SECTION" in what else 2e-6) * (30000.0 if abs(want) > 1 or want == 0 else 0.03):
                         wrong.append(f"step {step}: {what} is {value:.8g}, not {want:.8g}")
         except (OSError, KeyError, IndexError, ValueError) as error:
             wrong.append(f"unreadable: {type(error).__name__} {error}")
@@ -652,7 +672,13 @@ def small(ccx):
         if wrong:
             print(json.dumps({"last said": ran.said.strip().splitlines()[-14:]}), flush=True)
         shutil.rmtree(ran.directory)
-    return good
+    # That face with the deck's own normal: the bolt pushes, nothing holds the plates together,
+    # and there's no answer to converge to.
+    ran = run(ccx, text.replace("NAME=CUT\n1, S2", "NAME=CUT\n2, S1"), timeout=60)
+    errors = [line.strip() for line in ran.said.splitlines() if "*ERROR" in line]
+    print(json.dumps({"small joint": "pushed, not pulled", "ended": ran.ended(), "finished": ran.finished(), "solver work": iterations(ran), "errors": errors, "files": ran.files()}), flush=True)
+    shutil.rmtree(ran.directory)
+    return good and ran.code == 201 and bool(errors)
 
 
 def beam_deck(beams, joined, preload, services):
@@ -704,9 +730,11 @@ def beam_deck(beams, joined, preload, services):
 
 def beams(ccx):
     """By hand, in a bolt of n elements one of which *PRE-TENSION SECTION takes away: locked,
-    kb = EA / (L (n - 1)/n), so a load F takes f F through the bolt, f = kb/(kb + kc), and all
-    of F where n = 1, a bolt as stiff as its one constraint. Were nothing taken away, f would
-    be 100/(100 + 400) = 0.2 for every n."""
+    kb = EA / (L (n - 1)/n), so a load F takes f F through the bolt, f = kb/(kb + kc). Were
+    nothing taken away, f would be 100/(100 + 400) = 0.2 for every n. Where n = 1 there's no
+    bolt left, and locked it's as stiff as its one constraint, which should take all of F; ccx
+    loses F, which reaches neither support. A `distributing` coupling doesn't hold what it's
+    given to, and the bolt flies off."""
     preload, service, good = 10000.0, 4000.0, True
     ways = [(n, "equations") for n in (1, 2, 4, 8)]
     ways += [(4, how) for how in ("distributing", "kinematic", "distributing coupling", "rigid body about it", "rigid body with it")]
@@ -733,7 +761,7 @@ def beams(ccx):
             if len(steps) == 2:
                 row["share found"] = (row["step 2"]["bolt"] - row["step 1"]["bolt"]) / service
                 row["as by hand"] = abs(row["share found"] - row["share by hand"]) < 1e-4 and abs(row["step 1"]["bolt"] - preload) < 1e-3 * preload
-                good &= row["as by hand"] or joined != "equations"
+                good &= row["as by hand"] == (n > 1 and joined != "distributing")
         except (OSError, KeyError, IndexError, ValueError) as error:
             row["unreadable"] = f"{type(error).__name__} {error}"
         print(json.dumps(row), flush=True)
@@ -808,7 +836,7 @@ if __name__ == "__main__":
     ccx = shutil.which(sys.argv[2]) or os.path.abspath(sys.argv[2])
     threads = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     if sys.argv[1] == "check":
-        sys.exit(not check(ccx, threads))
+        sys.exit(not check(ccx, threads, *sys.argv[4:]))
     elif sys.argv[1] == "m10":
         sys.exit(not m10(ccx, threads))
     elif sys.argv[1] == "small":
