@@ -139,11 +139,14 @@ jobs:
           # is mostly its tests', so it's estimated from the tests the plan gives it
           # (.github/mutants-tests.py --minutes, which says how it was measured): about 2
           # minutes with silico-app's tests alone, 7 with silico-core's and its dependents'
-          # (some 10,800 tests), 9 with every workspace test, 12 for a silico-oracle mutant. A
+          # (some 10,800 tests), 14 with every workspace test, 12 for a silico-oracle mutant. A
           # flat 2 minutes each, as before, put 40 of silico-core's in a shard, and runs
           # 47287494559 and 47300845475 lost shards to the job's limit, at 9.7 and 10.4 minutes
           # a mutant. The slowest shard seen ran 1.4 times its run's mean, so 180 minutes is
-          # some 250 at worst, and its setup and baseline under 25 more (a baseline is the
+          # some 250 at worst; with every workspace test, 2 times (the M6 milestone's
+          # silico-protocol mutants: 22.1 minutes a mutant against 11.3, so two shards of 15
+          # and 16 lost a mutant each to the job's limit), which the 14 a mutant takes, not its
+          # mean, keeps to some 287; and its setup and baseline under 25 more (a baseline is the
           # mutated packages' tests alone, at most 19 minutes so far). The 40 keeps a run of
           # quick mutants (silico-app's, 1 to 2 minutes each) in shards of about an hour.
           # Counted as the shards will list them, in a tree of the ref; past 32 shards' worth, a
@@ -190,11 +193,11 @@ jobs:
               tests_why=${chosen#*$'\n'}
             fi
             echo "Tests: ${TESTS:-every workspace test} ($tests_why)" | tee -a "$GITHUB_STEP_SUMMARY"
-            # A fault here takes every mutant at 12 minutes, the script's slowest figure
-            # (OWN_TESTS_ONLY; keep the two equal): more shards, none past the job's limit.
+            # A fault here takes every mutant at 14 minutes, the script's slowest figure
+            # (EVERY_TEST; keep the two equal): more shards, none past the job's limit.
             minutes=$(python3 -I .github/mutants-tests.py --minutes "$RUNNER_TEMP/metadata.json" "$RUNNER_TEMP/mutants.txt" "$TESTS") || {
-              echo "::warning::.github/mutants-tests.py --minutes failed: every mutant taken at 12 minutes"
-              minutes=$(( mutants * 12 ))
+              echo "::warning::.github/mutants-tests.py --minutes failed: every mutant taken at 14 minutes"
+              minutes=$(( mutants * 14 ))
             }
             budget=180 per=40
             needed=$(( (minutes + budget - 1) / budget ))

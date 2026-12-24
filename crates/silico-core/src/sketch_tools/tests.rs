@@ -10,6 +10,10 @@ use super::*;
 use crate::ErrorCode;
 use crate::command::Revision;
 
+/// A context's expressions where no dimension holds one.
+static NO_EXPRESSIONS: std::collections::BTreeMap<ElementId, String> =
+    std::collections::BTreeMap::new();
+
 mod dimension;
 mod edges;
 mod extend_entities;
@@ -234,6 +238,8 @@ impl Drive {
             construction: self.construction,
             states: &self.states,
             axes: self.axes,
+            parameters: &[],
+            expressions: &NO_EXPRESSIONS,
         };
         let shown: Vec<Relation> = self
             .tool
@@ -2119,6 +2125,8 @@ fn a_cancel_after_the_add_its_chain_names_was_refused_starts_afresh() {
         construction: false,
         states: no_states(),
         axes: Axes::BOTH,
+        parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let mut ids = Counter::after(0);
     let keys = Modifiers::default();
@@ -2232,6 +2240,8 @@ fn a_cancel_after_another_sketchs_read_cancels_nothing() {
         construction: false,
         states: no_states(),
         axes: Axes::BOTH,
+        parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let out = d
         .tool
@@ -2668,6 +2678,8 @@ fn clicks_on_a_stale_read(tool: &mut SketchTool, sketch: &Sketch, at: &[[f64; 2]
         construction: false,
         states: no_states(),
         axes: Axes::BOTH,
+        parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let mut ids = Counter::after(0);
     let keys = Modifiers::default();
@@ -2752,6 +2764,8 @@ fn a_source_with_no_ids_adds_nothing_and_says_why() {
         construction: false,
         states: no_states(),
         axes: Axes::BOTH,
+        parameters: &[],
+        expressions: &NO_EXPRESSIONS,
     };
     let mut tool = SketchTool::new(ToolKind::Line);
     let keys = Modifiers::default();

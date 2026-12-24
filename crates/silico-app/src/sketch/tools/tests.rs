@@ -91,6 +91,9 @@ struct Desk {
     held: Vec<(AddToken, Members)>,
     adds: Vec<Members>,
     edits: Vec<Request>,
+    /// The expressions the sketch's dimensions hold, by ID, as each add carried them: what
+    /// each read gives.
+    expressions: std::collections::BTreeMap<ElementId, String>,
 }
 
 impl Desk {
@@ -105,6 +108,7 @@ impl Desk {
             held: Vec::new(),
             adds: Vec::new(),
             edits: Vec::new(),
+            expressions: std::collections::BTreeMap::new(),
         };
         desk.publish();
         desk
@@ -112,9 +116,11 @@ impl Desk {
 
     /// The sketch read at the session's revision.
     fn publish(&mut self) {
+        let mut read = under(self.sketch.clone());
+        read.expressions = self.expressions.clone();
         self.mode.took(Read {
             model: Some(self.revision),
-            result: Ok(under(self.sketch.clone())),
+            result: Ok(read),
         });
     }
 
@@ -142,10 +148,15 @@ impl Desk {
     fn take(&mut self) {
         for request in self.mode.tools.take_requests() {
             match request {
-                Request::Add { token, members } if self.holding => {
+                Request::Add { token, members, .. } if self.holding => {
                     self.held.push((token, members));
                 }
-                Request::Add { token, members } => {
+                Request::Add {
+                    token,
+                    members,
+                    expressions,
+                } => {
+                    self.expressions.extend(expressions);
                     let revision = self.apply(&members);
                     self.mode.tools.added(token, revision);
                     self.publish();
@@ -1714,7 +1725,7 @@ fn length_of(members: &Members) -> (Reference, String, bool) {
 #[test]
 fn smart_dimensions_modify_box_text_reaches_the_core_whole_and_what_it_reads_is_placed() {
     use crate::sketch::dimension::ModifyAction;
-    use silico_core::sketch_tools::{Message, OfferChoice};
+    use silico_core::sketch_tools::OfferChoice;
     let mut desk = Desk::new(Choice::Dimension, boxed());
     // The right side, na000002, (40, 0) to (40, 20), picked at (40, 10); then a click at
     // (55, 10), off everything: its length, 20, placed there, and the Modify box opened
@@ -1729,20 +1740,26 @@ fn smart_dimensions_modify_box_text_reaches_the_core_whole_and_what_it_reads_is_
     assert_eq!(view.at, Pos2::new(650.0, 400.0));
     assert_eq!((view.unit, view.placing, view.said), ("mm", true, None));
     let first = view.opened;
-    // "25mm" reaches the core as typed; the core reads no number of it (SD9), says so, and
-    // the box stays open with the text kept.
-    desk.mode.modify(ModifyAction::Typed("25mm".to_owned()));
-    assert_eq!(modify_text(&desk).as_deref(), Some("25mm"));
+    // "9deg" reaches the core as typed; the core refuses an angle at a length (section
+    // 4.3, quoted as typed), says so, and the box stays open with the text kept.
+    desk.mode.modify(ModifyAction::Typed("9deg".to_owned()));
+    assert_eq!(modify_text(&desk).as_deref(), Some("9deg"));
     desk.mode.modify(ModifyAction::Accept);
     desk.take();
     assert!(desk.adds.is_empty());
-    let refused = Message::NotANumber.text();
-    assert_eq!(desk.said(), Some(refused.as_str()));
+    let refused = "\"9deg\" is an angle, and constraints.ID.value is a length";
+    assert_eq!(desk.said().map(unnamed).as_deref(), Some(refused));
     assert_eq!(
-        desk.mode.modify_view().unwrap().said.as_deref(),
-        Some(refused.as_str())
+        desk.mode
+            .modify_view()
+            .unwrap()
+            .said
+            .as_deref()
+            .map(unnamed)
+            .as_deref(),
+        Some(refused)
     );
-    assert_eq!(modify_text(&desk).as_deref(), Some("25mm"));
+    assert_eq!(modify_text(&desk).as_deref(), Some("9deg"));
     // " 25 ", its spaces and all, as typed: what's said goes with the old text, and the
     // core's reader takes JSON's spaces round the number, 25.
     desk.mode.modify(ModifyAction::Typed(" 25 ".to_owned()));
@@ -1833,6 +1850,48 @@ fn an_offers_three_choices_ask_driven_against_the_revision_its_add_made_cancel_u
     // With none open, a choice answers nothing.
     assert!(!desk.mode.answer_offer(OfferChoice::Driven));
     assert!(desk.mode.take_asks().is_empty());
+}
+
+#[test]
+fn driven_at_the_offer_for_a_dimension_typed_as_an_expression_answers_nothing_and_leaves_it_open() {
+    // Fable's SD7 ruling: the right side's length placed with `=30 mm` typed, its read
+    // holding that expression, is offered (the desk's reads leave the freedoms at 0) with
+    // Driven off. Driven answers nothing: the offer stays open, nothing is asked, nothing is
+    // left driving. Leave then answers it, as for any dimension.
+    use crate::sketch::dimension::ModifyAction;
+    use silico_core::sketch_tools::OfferChoice;
+    let mut desk = Desk::new(Choice::Dimension, boxed());
+    desk.frame(&click(40.0, 10.0));
+    desk.frame(&click(55.0, 10.0));
+    desk.mode.modify(ModifyAction::Typed("=30 mm".to_owned()));
+    desk.mode.modify(ModifyAction::Accept);
+    desk.take();
+    let added = desk.adds.last().unwrap().constraints[0].id.clone();
+    assert_eq!(
+        desk.expressions.get(&added).map(String::as_str),
+        Some("=30 mm")
+    );
+    let offer = desk.mode.offer().unwrap().clone();
+    assert_eq!(offer.constraint, added);
+    let reason = format!(
+        "constraints.{added} is driven by \"=30 mm\": write its value as a number before making it a reference"
+    );
+    assert_eq!(
+        offer.driven_refusal().map(|e| e.message().to_owned()),
+        Some(reason.clone())
+    );
+    assert_eq!(
+        desk.mode.offer_view("Sketch1").unwrap().driven_off,
+        Some(reason)
+    );
+    assert!(!desk.mode.answer_offer(OfferChoice::Driven));
+    assert_eq!(desk.mode.offer(), Some(&offer));
+    assert!(desk.mode.take_asks().is_empty());
+    assert!(desk.mode.left_driving.is_empty());
+    assert!(desk.mode.answer_offer(OfferChoice::Leave));
+    assert!(desk.mode.offer().is_none());
+    assert!(desk.mode.take_asks().is_empty());
+    assert_eq!(desk.mode.left_driving, [added]);
 }
 
 #[test]
@@ -2011,10 +2070,20 @@ fn both_modify_boxes_read_the_same_text_the_same_way() {
             [] => Err(desk.said().unwrap_or_default().to_owned()),
             other => panic!("{other:?}"),
         };
-        let sent = edit_value(&measured, text).map(|node| match node.value {
-            silico_core::document::json::Value::Number(number) => number,
-            other => panic!("{other:?}"),
+        // A placed length's box, its dimension `kb000001`; each refusal's path named alike,
+        // as each box names its own dimension's.
+        let read = crate::sketch::tests::under(boxed());
+        let constraint = silico_core::document::ElementId::new("kb000001").unwrap();
+        let sent = edit_value(&read, &read.sketch, &constraint, &measured, text).map(|node| {
+            match node.value {
+                silico_core::document::json::Value::Number(number) => number,
+                other => panic!("{other:?}"),
+            }
         });
+        let (placed, sent) = (
+            placed.map_err(|e| unnamed(&e)),
+            sent.map_err(|e| unnamed(&e)),
+        );
         // The gate's range (above 0, within reach) is the add's or the edit's to meet: a
         // value Smart Dimension's own check refuses there is still one the edit sends.
         match (&placed, &sent) {
@@ -2022,6 +2091,58 @@ fn both_modify_boxes_read_the_same_text_the_same_way() {
             _ => assert_eq!(placed, sent, "{text:?}"),
         }
     }
+}
+
+#[test]
+fn a_placed_dimensions_box_on_one_driven_by_an_expression_refuses_a_number_and_sends_an_expression()
+{
+    use crate::sketch::dimension::edit_value;
+    use silico_core::document::Length;
+    use silico_core::document::json::Value;
+    // kb000001, a driving length, holding "=w" in the read: a number typed is refused,
+    // saying the expression that drives it, and sends nothing (section 7: the box refuses
+    // a number by default); an expression typed is sent as the field's string, canonical.
+    let mut read = under(boxed());
+    let constraint = id("kb000001");
+    read.expressions.insert(constraint.clone(), "=w".to_owned());
+    let form = Form::Length {
+        line: Reference::Element(id("na000002")),
+        value: Length::parse("20").unwrap(),
+        driving: true,
+    };
+    let sent = |text: &str| edit_value(&read, &read.sketch, &constraint, &form, text);
+    for number in ["25", "25 mm", "1e1"] {
+        assert_eq!(
+            sent(number),
+            Err("this dimension is driven by \"=w\": type an expression to replace it".to_owned()),
+            "{number}"
+        );
+    }
+    let node = sent("=50 mm/2").unwrap();
+    assert_eq!(node.value, Value::String("=50 mm / 2".to_owned()));
+    // Without the expression in the read, the same number is sent as a number.
+    read.expressions.clear();
+    let node = edit_value(&read, &read.sketch, &constraint, &form, "25").unwrap();
+    assert!(
+        matches!(node.value, Value::Number(ref n) if n == "25"),
+        "{node:?}"
+    );
+}
+
+/// `said` with each element ID in a `constraints.<id>.` path written `ID`.
+fn unnamed(said: &str) -> String {
+    let mut out = String::new();
+    let mut rest = said;
+    while let Some(at) = rest.find("constraints.") {
+        out.push_str(&rest[..at + 12]);
+        rest = &rest[at + 12..];
+        if rest.len() > 8 && rest.as_bytes()[8] == b'.' {
+            out.push_str("ID");
+            rest = &rest[8..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 // ---- #364's mutants: the pick's edges, an arc's turn, and where a drag heads ----

@@ -2451,15 +2451,16 @@ fn a_sketch_request_is_read_written_back_and_holds_to_its_schema_and_its_result_
     // An angle's reversed, as the document writes it: left out, or true after b, never
     // false (the document's own schema's, the read's other fields required beside it).
     let equal = r#""type": "equal", "a": "cb000001", "b": "cb000002", "state": "satisfied""#;
-    let angle = |reversed: &str| {
+    let angle_with = |reversed: &str, expression: &str| {
         result.replacen(
             equal,
             &format!(
-                r#""type": "angle", "a": "nb000001", "b": "nb000002", {reversed}"value": 60, "driving": true, "state": "satisfied""#
+                r#""type": "angle", "a": "nb000001", "b": "nb000002", {reversed}"value": 60, "driving": true, {expression}"state": "satisfied""#
             ),
             1,
         )
     };
+    let angle = |reversed: &str| angle_with(reversed, r#""expression": null, "#);
     holds(&schema, &angle(""), "an angle as drawn");
     holds(
         &schema,
@@ -2475,6 +2476,19 @@ fn a_sketch_request_is_read_written_back_and_holds_to_its_schema_and_its_result_
         &schema,
         &angle("").replacen(r#""driving": true, "#, "", 1),
         "an angle with no driving",
+    );
+    // A dimension's expression (docs/design/m7.0-parameters.md, section 6.4): its "=…",
+    // or null; never left out, and never a string that isn't one.
+    holds(
+        &schema,
+        &angle_with("", r#""expression": "=90 deg - a", "#),
+        "an angle driven by an expression",
+    );
+    fails(&schema, &angle_with("", ""), "an angle with no expression");
+    fails(
+        &schema,
+        &angle_with("", r#""expression": "90 deg", "#),
+        "an expression without its =",
     );
 }
 

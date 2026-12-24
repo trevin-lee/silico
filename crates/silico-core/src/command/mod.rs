@@ -656,9 +656,18 @@ pub fn outline(document: &Document) -> String {
             let _ = writeln!(out, "  skip {skipped}");
         }
         // A sketch's points, curves, and constraints, a line each, as the file writes them,
-        // so an edit to one changes its line alone.
+        // so an edit to one changes its line alone; a dimension driven by an expression with
+        // its value after it, as a feature's field is shown.
         if let Operation::Sketch(sketch) = operation {
-            for (kind, text) in document::sketch_elements(sketch) {
+            let paths = document::MemberPaths::of(sketch);
+            let constraints = paths.list(document::ElementKind::Constraint);
+            let dimension = |place: usize| {
+                let path = format!("{}.value", constraints.get(place)?.path);
+                expressions
+                    .contains_key(&path)
+                    .then(|| shown(&path, String::new()))
+            };
+            for (kind, text) in document::sketch_elements_shown(sketch, Some(&dimension)) {
                 let _ = writeln!(out, "  {kind} {text}");
             }
         }

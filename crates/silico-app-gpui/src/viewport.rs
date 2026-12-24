@@ -210,6 +210,15 @@ pub fn take_device_threads() -> Vec<JoinHandle<()>> {
     std::mem::take(&mut *STARTING.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
+/// Threads that have ended, joined: the message of each that panicked, in their order.
+fn reap(ended: Vec<JoinHandle<()>>) -> Vec<String> {
+    ended
+        .into_iter()
+        .filter_map(|thread| thread.join().err())
+        .map(|payload| panic_message(payload.as_ref()).to_owned())
+        .collect()
+}
+
 /// A panic's message, if it's a string, as `panic!` makes them.
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
     payload
@@ -246,13 +255,8 @@ impl Viewport {
                     threads.push(thread);
                     ended
                 };
-                for thread in ended {
-                    if let Err(payload) = thread.join() {
-                        tracing::error!(
-                            panic = panic_message(payload.as_ref()),
-                            "a thread that started a viewport's device panicked"
-                        );
-                    }
+                for panic in reap(ended) {
+                    tracing::error!(%panic, "a thread that started a viewport's device panicked");
                 }
                 Device::Starting(receive)
             }
@@ -1288,6 +1292,21 @@ mod tests {
         for thread in threads {
             thread.join().unwrap();
         }
+    }
+
+    #[test]
+    fn threads_reaped_say_the_panics_of_those_that_panicked() {
+        let threads = vec![
+            std::thread::spawn(|| {}),
+            std::thread::spawn(|| panic!("the device was lost")),
+            std::thread::spawn(|| {}),
+            std::thread::spawn(|| std::panic::panic_any(7)),
+        ];
+        assert_eq!(
+            reap(threads),
+            ["the device was lost", "a panic with no message"]
+        );
+        assert!(reap(Vec::new()).is_empty());
     }
 
     #[test]

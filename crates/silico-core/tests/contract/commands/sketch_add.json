@@ -5,6 +5,17 @@
         "description": "An angle in degrees: a number, to at most 9 decimals (nanodegrees). An exponent is read exactly; Silico writes plain decimals.",
         "type": "number"
       },
+      "AngleField": {
+        "description": "An angle in degrees, or an expression giving one.",
+        "oneOf": [
+          {
+            "$ref": "#/$defs/Angle"
+          },
+          {
+            "$ref": "#/$defs/Expression"
+          }
+        ]
+      },
       "Coordinate": {
         "description": "A value the solver works out, in millimetres: a number, read correctly rounded to the nearest 64-bit float, and written in full as the shortest decimal that reads back as it. Within a kilometre of the origin.",
         "type": "number"
@@ -22,6 +33,12 @@
         "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
         "type": "string"
       },
+      "Expression": {
+        "description": "An expression: a string starting with =, worked out from the document's parameters. ASCII, spaces (U+0020) around any token. Numbers: 10, 2.5, .5, 1e3, at most 17 significant digits and a plain decimal of at most 32 characters, never a sign (-8 is minus 8) or a comma. Unit words after a number or a closing parenthesis: mm, cm, m, in, ft (lengths, held in millimetres) and deg, rad (angles, held in degrees). Operators: + - * / and ^ (above unary minus and right to left: -2^2 is -4, 2^3^2 is 512), unary minus, and parentheses. pi; parameters by name; and the functions sin, cos, tan (of an angle), asin, acos, atan, atan2 (giving an angle), sqrt, abs, min, max, floor, ceil, round (half away from zero), exp, ln, log10, pow, and hypot, their arguments separated by commas. Units must agree in +, -, min, max, hypot, and atan2, where a bare number takes the other side's length or angle unit (width - 8 is a length). The result is exactly its place's kind: a length, an angle, or a number with no unit (=40 is no length: write 40 or =40 mm). Lower-case grammar words; reserved in any case: the units, the functions, pi, e, tau, log, true, false, if, and, or, not, mod. At most 1000 bytes after its =, as given and as written, nested at most 64 deep; evaluated in f64 on libm, a parameter's value never rounded.",
+        "maxLength": 1001,
+        "pattern": "^=",
+        "type": "string"
+      },
       "FeatureId": {
         "description": "A feature's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u).",
         "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
@@ -30,6 +47,17 @@
       "Length": {
         "description": "A length in millimetres: a number, to at most 6 decimals (nanometres). An exponent is read exactly; Silico writes plain decimals.",
         "type": "number"
+      },
+      "LengthField": {
+        "description": "A length in millimetres, or an expression giving one.",
+        "oneOf": [
+          {
+            "$ref": "#/$defs/Length"
+          },
+          {
+            "$ref": "#/$defs/Expression"
+          }
+        ]
       },
       "LineSide": {
         "description": "Which side of a line, facing from its start (`from`) to its end (`to`); for an axis,\nfacing along it (+x, +y).",
@@ -187,7 +215,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               }
             },
             "required": [
@@ -215,7 +243,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               }
             },
             "required": [
@@ -244,7 +272,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               }
             },
             "required": [
@@ -273,7 +301,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               }
             },
             "required": [
@@ -305,7 +333,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               }
             },
             "required": [
@@ -400,7 +428,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/$defs/Angle"
+                "$ref": "#/$defs/AngleField"
               }
             },
             "required": [
@@ -426,7 +454,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               }
             },
             "required": [
@@ -451,7 +479,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/$defs/Length"
+                "$ref": "#/$defs/LengthField"
               }
             },
             "required": [

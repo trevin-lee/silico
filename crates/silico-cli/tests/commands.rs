@@ -2241,3 +2241,101 @@ fn fmt_check_merge_touching_writes_nothing_and_says_what_it_would_merge() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), TOUCHING);
     assert_eq!(ends_not_joined(&scratch, &file, 1).len(), 3);
 }
+
+/// A 40 × 10 rectangle on XY from the origin, `s0000001`, its width `=w` (`w` 40) and its
+/// height free (one freedom left: under-defined), padded 10, `p0000001`, on one line.
+fn under_defined(w: &str) -> String {
+    let point = |id: &str, x: u32, y: u32| {
+        format!(r#"{{"id": "{id}", "x": {x}, "y": {y}, "construction": false}}"#)
+    };
+    let line = |id: &str, from: &str, to: &str| {
+        format!(r#"{{"id": "{id}", "from": "{from}", "to": "{to}", "construction": false}}"#)
+    };
+    let points = [
+        point("pa000001", 0, 0),
+        point("pa000002", 40, 0),
+        point("pa000003", 40, 10),
+        point("pa000004", 0, 10),
+    ];
+    let lines = [
+        line("na000001", "pa000001", "pa000002"),
+        line("na000002", "pa000002", "pa000003"),
+        line("na000003", "pa000003", "pa000004"),
+        line("na000004", "pa000004", "pa000001"),
+    ];
+    let constraints = [
+        r#"{"id": "kb000001", "type": "horizontal", "line": "na000001"}"#,
+        r#"{"id": "kb000002", "type": "vertical", "line": "na000002"}"#,
+        r#"{"id": "kb000003", "type": "horizontal", "line": "na000003"}"#,
+        r#"{"id": "kb000004", "type": "vertical", "line": "na000004"}"#,
+        r#"{"id": "kb000005", "type": "horizontal_points", "a": "origin", "b": "pa000001"}"#,
+        r#"{"id": "kb000006", "type": "vertical_points", "a": "origin", "b": "pa000001"}"#,
+        r#"{"id": "kb000007", "type": "length", "line": "na000001", "value": "=w", "driving": true}"#,
+    ];
+    let sketch = format!(
+        r#"{{"id": "s0000001", "type": "sketch", "v": 1, "name": "Sketch", "plane": "xy", "points": [{}], "lines": [{}], "circles": [], "arcs": [], "constraints": [{}]}}"#,
+        points.join(", "),
+        lines.join(", "),
+        constraints.join(", ")
+    );
+    format!(
+        r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "parameters": [{{"name": "w", "kind": "length", "value": {w}}}], "features": [{sketch}, {}]}}"#,
+        sweeps::pad("p0000001", None, "s0000001", sweeps::TEN)
+    )
+}
+
+/// `file`'s `w` set to `to`, by hand, as an edit of its text would, then `silico fmt`.
+fn w_set(scratch: &Scratch, file: &Path, to: &str) {
+    let text = std::fs::read_to_string(file).unwrap();
+    let at = text.find(r#""name": "w""#).unwrap();
+    let value = at + text[at..].find(r#""value": "#).unwrap();
+    let end = value + text[value..].find(['}', ',']).unwrap();
+    let edited = format!(r#"{}"value": {to}{}"#, &text[..value], &text[end..]);
+    std::fs::write(file, edited).unwrap();
+    let out = silico(scratch, &["fmt"], file);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+}
+
+/// The pad's stored fingerprint, as `file` writes it.
+fn pad_fingerprint(file: &Path) -> String {
+    let text = std::fs::read_to_string(file).unwrap();
+    let pad = text.find(r#""id": "p0000001""#).unwrap();
+    let at = pad + text[pad..].find(r#""fingerprint""#).unwrap();
+    let end = at + text[at..].find('}').unwrap();
+    text[at..=end].to_owned()
+}
+
+#[test]
+fn a_parameters_edit_reaches_an_under_defined_sketch_alike_by_either_path() {
+    // docs/design/m7.0-parameters.md, sections 5.3 and 10: a sketch's solve starts from its
+    // stored coordinates, so the paths 40 → 50 and 40 → 45 → 50 are compared by
+    // fingerprint. Only the rectangle's right side moves, along x: each path's pad is
+    // 50 × 10 × 10, volume 5000, from (0, 0, 0) to (50, 10, 10).
+    let scratch = Scratch::new("parameter-paths");
+    let file = scratch.file(&under_defined("40"));
+    let out = silico(&scratch, &["fmt"], &file);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let at_40 = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        pad_fingerprint(&file).contains(r#""volume": 4000"#),
+        "{at_40}"
+    );
+    w_set(&scratch, &file, "50");
+    let direct = pad_fingerprint(&file);
+    std::fs::write(&file, &at_40).unwrap();
+    w_set(&scratch, &file, "45");
+    assert!(pad_fingerprint(&file).contains(r#""volume": 4500"#));
+    w_set(&scratch, &file, "50");
+    let stepped = pad_fingerprint(&file);
+    assert_eq!(direct, stepped);
+    assert!(direct.contains(r#""volume": 5000"#), "{direct}");
+    assert!(
+        direct.contains(r#""bbox": [0, 0, 0, 50, 10, 10]"#),
+        "{direct}"
+    );
+    // Each path leaves `=w` written, and `check` finds the file as its solve left it.
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains(r#""value": "=w""#), "{text}");
+    let out = silico(&scratch, &["check"], &file);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+}

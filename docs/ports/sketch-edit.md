@@ -365,7 +365,7 @@ The fixes that set a rule the port must carry, newest first within each operatio
 |---|---|---|---|
 | **Trim** | | | |
 | `1dcde4e4cc` | 2026-09 | `6d06b61c7e` had inverted the solve guard, so a trim without recompute was never solved | One solve after the edit; test that a trim's result is a solved sketch |
-| `bb5afb911a` | 2026-02, #27505 | Expressions lost on trim | Re-point constraints by ID rather than recreate them; a test once expressions exist |
+| `bb5afb911a` (1.1.3's `3a6c095194`) | 2026-02, #27505 | Expressions lost on trim: each constraint derived for a piece takes its original's expression (`newToOldConstraintMap`, `exprBackup`) | Constraints re-pointed by ID keep theirs; a constraint copied to the second piece under a new ID (an angle, as `transferToAll` copies it) takes its original's (`Trim::copied`, `command::edit::sketch_trim`; `a_trims_angle_copied_to_its_second_piece_keeps_its_expression`) |
 | `857190a20a` | 2025-11, #25008 | A line's `Equal` moved to a piece and broke polygons | A line's `equal` dropped; an arc's kept on one piece |
 | `fa2e5cd5fe`, `350a416708` | 2025-09, 2025-04 | A solve between removing the old constraints and adding the pieces' moved geometry | One solve, after the whole edit |
 | `114d3dcd87`, `018ac7b9dd` | 2025-07, #22352 | Constraints assigned from pieces that didn't exist yet (crash) | Build the pieces first; assign constraints from their own geometry |

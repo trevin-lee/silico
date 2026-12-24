@@ -296,7 +296,7 @@ fn a_reference_dimension_stored_wrong_and_points_stored_off_their_solve_read_as_
     );
     assert_eq!(
         result["constraints"][4],
-        json!({"id": "k0000005", "type": "length", "line": "n0000001", "value": 10, "driving": false, "state": "satisfied"})
+        json!({"id": "k0000005", "type": "length", "line": "n0000001", "value": 10, "driving": false, "expression": null, "state": "satisfied"})
     );
     // The published model is the same one: the same bytes.
     assert_eq!(f.read("published", "k7f2qx3m")["result"], *result);

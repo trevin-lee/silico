@@ -6,7 +6,7 @@
 //! in PlaneGCS's terms: a free arc has five) less its equations, its solved points where the
 //! tool drew them (the tools draw what their relations hold), and its profile's regions.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,7 +26,7 @@ use silico_core::sketch_states::{ConstraintState, SketchState};
 use silico_core::sketch_tools::{
     Axes, Context, DimensionEvent, Event, Modifiers, NewIds, Offer, OfferChoice, OfferRequest,
     Placement, PlacementKind, RelateEdit, RelationTool, SketchTool, SmartDimension, ToolKind,
-    offer, read_typed, relate,
+    TypedField, offer, read_typed, relate,
 };
 use tempfile::TempDir;
 
@@ -169,6 +169,8 @@ impl Fixture {
             construction: false,
             states: &read.states,
             axes: Axes::BOTH,
+            parameters: &[],
+            expressions: &read.expressions,
         };
         let outcome = self.tool.handle(&context, &mut self.ids, event, self.keys);
         assert_eq!(outcome.message, None, "{event:?}");
@@ -180,6 +182,15 @@ impl Fixture {
 
     /// `members` sent as a `sketch_add`, which must be taken: the revision it made.
     fn sketch_add(&self, members: &Members) -> Revision {
+        self.sketch_add_with(members, &BTreeMap::new())
+    }
+
+    /// [`Fixture::sketch_add`], each dimension `expressions` names holding its text.
+    fn sketch_add_with(
+        &self,
+        members: &Members,
+        expressions: &BTreeMap<ElementId, String>,
+    ) -> Revision {
         let revision = self.sessions.status(&s1()).session.unwrap().revision;
         let added = self
             .sessions
@@ -187,7 +198,7 @@ impl Fixture {
                 &s1(),
                 revision,
                 sketch_id(),
-                NewMembers::of(members).unwrap(),
+                NewMembers::with_expressions(members, expressions).unwrap(),
             )
             .wait_timeout(HANG)
             .unwrap_or_else(|_| panic!("sketch_add didn't answer in {HANG:?}"));
@@ -588,6 +599,8 @@ impl Fixture {
             construction: false,
             states: &read.states,
             axes: Axes::BOTH,
+            parameters: &[],
+            expressions: &read.expressions,
         };
         let ids: &mut dyn NewIds = if self.sort_first {
             &mut self.first
@@ -597,7 +610,7 @@ impl Fixture {
         let outcome = tool.handle(&context, ids, event.clone());
         assert_eq!(outcome.message, None, "{event:?}");
         if let (Some(members), Some(token)) = (outcome.add, outcome.token) {
-            let made = self.sketch_add(&members);
+            let made = self.sketch_add_with(&members, &outcome.expressions);
             tool.added(token, made);
         }
     }
@@ -696,6 +709,9 @@ fn a_conflicting_dimension_is_placed_read_over_defined_and_driven_solves_it() {
     let offer = f.offer(&tool).unwrap();
     assert_eq!(offer.constraint, k);
     assert_eq!(offer.state, ConstraintState::Conflicting);
+    // A number typed: no expression, so Driven is on (Fable's SD7 ruling's control).
+    assert!(read.expressions.is_empty());
+    assert_eq!(offer.driven_refusal(), None);
     assert_eq!(offer.request(OfferChoice::Leave), None);
     let Some(OfferRequest::SetField {
         revision,
@@ -726,6 +742,117 @@ fn a_conflicting_dimension_is_placed_read_over_defined_and_driven_solves_it() {
             driving: false,
         }
     );
+}
+
+/// `set_field`'s refusal of `constraints.<k>.driving` set to false where `k` holds
+/// `expression` (docs/design/m7.0-parameters.md, section 4.3): what the offer's Driven says
+/// where it's off (Fable's SD7 ruling).
+fn driven_refused(k: &ElementId, expression: &str) -> silico_core::Error {
+    silico_core::Error::new(
+        silico_core::ErrorCode::InvalidInput,
+        format!(
+            "constraints.{k} is driven by \"{expression}\": write its value as a number before making it a reference"
+        ),
+    )
+    .with_feature("s0000001")
+    .with_parameter(format!("constraints.{k}.driving"))
+}
+
+#[test]
+fn a_conflicting_dimension_typed_as_an_expression_is_offered_with_driven_off_and_cancel_undoes_it()
+{
+    // Fable's SD7 ruling. The rectangle fully defined, 50 × 20; the third dimension, 50 as
+    // drawn, typed `=60 mm`: placed driving, holding its expression, the read giving 60, the
+    // sketch over defined and it in conflict, as the number 60 is. Offered; Driven is off,
+    // saying `set_field`'s refusal, and sends nothing, nor does Leave; the same `set_field`
+    // sent by hand is refused in the same words; Cancel undoes the add byte for byte.
+    let (mut f, mut tool) = dimensioned();
+    let before = f.text();
+    third(&mut f, &mut tool, "=60 mm");
+    let k = tool.placement().unwrap().constraint;
+    let (read, revision) = f.read_at();
+    let text = f.text();
+    assert!(text.contains("\"=60 mm\""), "{text}");
+    let placed = read.members.constraints.iter().find(|c| c.id == k).unwrap();
+    assert_eq!(placed.form.driving(), Some(true));
+    assert!(
+        matches!(placed.form, Form::DistanceX { value, .. } if value == Length::parse("60").unwrap()),
+        "{placed:?}"
+    );
+    assert_eq!(read.expressions.get(&k).map(String::as_str), Some("=60 mm"));
+    assert_eq!(read.states.state, SketchState::OverDefined);
+    assert_eq!(read.states.constraints[&k], ConstraintState::Conflicting);
+    let offer = f.offer(&tool).unwrap();
+    assert_eq!(offer.constraint, k);
+    assert_eq!(offer.request(OfferChoice::Leave), None);
+    assert_eq!(offer.request(OfferChoice::Driven), None);
+    let refused = driven_refused(&k, "=60 mm");
+    assert_eq!(offer.driven_refusal(), Some(&refused));
+    assert_eq!(refused.code(), silico_core::ErrorCode::InvalidInput);
+    assert_eq!(refused.cause(), None);
+    assert_eq!(refused.suggestion(), None);
+    // The tool's own offer, settled on the same read, the same.
+    let sketch = sketch_id();
+    let context = Context {
+        sketch_id: &sketch,
+        revision,
+        sketch: &read.members,
+        tolerance: TOLERANCE,
+        automatic_relations: true,
+        construction: false,
+        states: &read.states,
+        axes: Axes::BOTH,
+        parameters: &[],
+        expressions: &read.expressions,
+    };
+    tool.settle(&context);
+    assert_eq!(tool.open_offer(), Some(&offer));
+    // Driven's `set_field`, sent by hand: refused, in the same words.
+    let OfferRequest::SetField {
+        revision: at,
+        feature,
+        field,
+        value,
+    } = OfferRequest::driven(revision, sketch_id(), &k)
+    else {
+        panic!("Driven is a set_field");
+    };
+    let set = f
+        .sessions
+        .set_field(&s1(), at, feature, field, value)
+        .wait_timeout(HANG)
+        .unwrap_or_else(|_| panic!("set_field didn't answer in {HANG:?}"));
+    let problems = set.result.unwrap_err();
+    assert_eq!(problems.errors(), [refused]);
+    assert_eq!(problems.total(), 1);
+    assert_eq!(f.text(), text);
+    let Some(OfferRequest::Undo { revision, to }) = offer.request(OfferChoice::Cancel) else {
+        panic!("{offer:?}");
+    };
+    f.sessions
+        .undo(&s1(), revision, to)
+        .wait_timeout(HANG)
+        .unwrap_or_else(|_| panic!("undo didn't answer in {HANG:?}"))
+        .result
+        .unwrap();
+    assert_eq!(f.text(), before);
+    assert_eq!(f.read().states.state, SketchState::FullyDefined);
+}
+
+#[test]
+fn an_agreeing_dimension_typed_as_an_expression_is_offered_with_driven_off() {
+    // `=50 mm`, as drawn: dependent, as the number 50 is, so offered; Driven off, its
+    // refusal quoting `=50 mm`.
+    let (mut f, mut tool) = dimensioned();
+    third(&mut f, &mut tool, "=50 mm");
+    let k = tool.placement().unwrap().constraint;
+    let read = f.read();
+    assert_eq!(read.expressions.get(&k).map(String::as_str), Some("=50 mm"));
+    assert_eq!(read.states.state, SketchState::OverDefined);
+    let offer = f.offer(&tool).unwrap();
+    assert_eq!(offer.constraint, k);
+    assert_eq!(offer.driven_refusal(), Some(&driven_refused(&k, "=50 mm")));
+    assert_eq!(offer.request(OfferChoice::Driven), None);
 }
 
 #[test]
@@ -868,6 +995,8 @@ fn each_equal_horizontal_distance_after_the_first_is_offered() {
             construction: false,
             states: &read.states,
             axes: Axes::BOTH,
+            parameters: &[],
+            expressions: &read.expressions,
         };
         tool.settle(&context);
         assert_eq!(tool.busy(), n > 0, "{n}");
@@ -1373,9 +1502,20 @@ fn set_value(f: &Fixture, id: &str, text: &str) {
         .find(|c| c.id == element(id))
         .unwrap()
         .form;
-    let value = read_typed(form, text)
+    let path = format!("constraints.{id}.value");
+    let sketch = sketch_id();
+    let field = TypedField::dimension(
+        &sketch,
+        &path,
+        form,
+        read.expressions.get(&element(id)).map(String::as_str),
+        &[],
+    )
+    .unwrap();
+    let value = read_typed(&field, text)
         .unwrap_or_else(|m| panic!("{m:?}"))
-        .node();
+        .node()
+        .unwrap();
     let revision = f.sessions.status(&s1()).session.unwrap().revision;
     let set = f
         .sessions
