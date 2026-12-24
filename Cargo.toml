@@ -21,6 +21,7 @@ silico-mcp = { path = "crates/silico-mcp" }
 silico-render = { path = "crates/silico-render" }
 # Its view is the GPUI app's alone (the feature `view`).
 silico-surface = { path = "crates/silico-surface" }
+silico-ui = { path = "crates/silico-ui" }
 cxx = "1.0"
 cxx-build = "1.0"
 serde = { version = "1.0.230", features = ["derive"] }

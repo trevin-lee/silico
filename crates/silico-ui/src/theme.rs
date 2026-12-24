@@ -1,0 +1,222 @@
+//! The look's values both apps draw with, as plain sRGB (docs/design/gpui-port.md, section 5):
+//! the approved prototype's (docs/design/m5-ui/DESIGN.md, *Tokens*), each an [`Rgba8`], which
+//! the egui app's `theme` turns into egui's colours and the GPUI app's into GPUI's, and which
+//! `silico-render`'s frames take as they are ([`rgb_of`] for those it takes without alpha).
+//! Rerun's greys, the surfaces, text, selection, and state colours the GPUI app draws so far,
+//! the axes, the sketch states' colours, and the viewport's. The egui app's other tokens move
+//! here as the panes that use them are ported.
+//!
+//! The values are Rerun's design tokens, from `re_ui` 0.38.1 (`data/dark_theme.ron`,
+//! `data/color_table.ron`, and `src/design_tokens.rs`), but for the few the prototype proposes
+//! and the maintainer approved (2026-11-01), each said where it's defined. They are
+//! Copyright (c) 2022 Rerun Technologies AB <opensource@rerun.io>, and used under its terms:
+//! licensed under either of the Apache License, Version 2.0
+//! (<http://www.apache.org/licenses/LICENSE-2.0>) or the MIT license
+//! (<http://opensource.org/licenses/MIT>), at your option. Under the MIT license:
+//!
+//! > Permission is hereby granted, free of charge, to any person obtaining a copy of this
+//! > software and associated documentation files (the "Software"), to deal in the Software
+//! > without restriction, including without limitation the rights to use, copy, modify,
+//! > merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+//! > permit persons to whom the Software is furnished to do so, subject to the following
+//! > conditions: The above copyright notice and this permission notice shall be included in
+//! > all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS",
+//! > WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+//! > WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+//! > NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+//! > OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+//! > OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+use silico_core::sketch_states::SketchState;
+
+// ---- Colour forms ----
+
+/// A colour as the renderer takes it: sRGB red, green, and blue, and alpha (not
+/// premultiplied).
+pub type Rgba8 = [u8; 4];
+
+/// An opaque [`Rgba8`] from its hex value, `0xrrggbb`.
+pub const fn rgba8(rgb: u32) -> Rgba8 {
+    let [_, r, g, b] = rgb.to_be_bytes();
+    [r, g, b, 0xff]
+}
+
+/// `colour`'s red, green, and blue, its alpha left out: the form the renderer's look, tints,
+/// and outlines take.
+pub const fn rgb_of(colour: Rgba8) -> [u8; 3] {
+    let [r, g, b, _] = colour;
+    [r, g, b]
+}
+
+// ---- Rerun's greys (`color_table.ron`'s Gray scale), which the tokens below name ----
+
+/// Gray.0.
+pub const GRAY_0: Rgba8 = rgba8(0x000000);
+/// Gray.100.
+pub const GRAY_100: Rgba8 = rgba8(0x0d0d0d);
+/// Gray.150.
+pub const GRAY_150: Rgba8 = rgba8(0x171717);
+/// Gray.200.
+pub const GRAY_200: Rgba8 = rgba8(0x212121);
+/// Gray.250.
+pub const GRAY_250: Rgba8 = rgba8(0x272626);
+/// Gray.300.
+pub const GRAY_300: Rgba8 = rgba8(0x2c2b2b);
+/// Gray.350.
+pub const GRAY_350: Rgba8 = rgba8(0x525151);
+/// Gray.400.
+pub const GRAY_400: Rgba8 = rgba8(0x646363);
+/// Gray.500.
+pub const GRAY_500: Rgba8 = rgba8(0x827f7f);
+/// Gray.550.
+pub const GRAY_550: Rgba8 = rgba8(0x939090);
+/// Gray.600.
+pub const GRAY_600: Rgba8 = rgba8(0x9f9f9f);
+/// Gray.700.
+pub const GRAY_700: Rgba8 = rgba8(0xbfbfbf);
+/// Gray.750.
+pub const GRAY_750: Rgba8 = rgba8(0xcfcfcf);
+/// Gray.800.
+pub const GRAY_800: Rgba8 = rgba8(0xe0dfdf);
+/// Gray.850.
+pub const GRAY_850: Rgba8 = rgba8(0xe6e6e5);
+/// Gray.900.
+pub const GRAY_900: Rgba8 = rgba8(0xeeeeed);
+/// Gray.1000.
+pub const GRAY_1000: Rgba8 = rgba8(0xffffff);
+
+// ---- Surfaces ----
+
+/// The side panels' background (`panel_bg_color`, Gray.100).
+pub const PANEL_BG: Rgba8 = GRAY_100;
+/// The timeline's and the status bar's background (`bottom_bar_color`, Gray.150).
+pub const BOTTOM_BAR_BG: Rgba8 = GRAY_150;
+/// The 1 px border between panels, and separators (`widget_noninteractive_bg_stroke`,
+/// Gray.250).
+pub const PANEL_BORDER: Rgba8 = GRAY_250;
+/// A button's background at rest, and a toolbar button's hovered
+/// (`widget_inactive_bg_fill`, Gray.300).
+pub const WIDGET_BG: Rgba8 = GRAY_300;
+
+// ---- Text ----
+
+/// Labels, hints, units, and section headers (`text_subdued`, Gray.550).
+pub const TEXT_SUBDUED: Rgba8 = GRAY_550;
+/// Disabled text and icons (`text_readonly`, Gray.400: the prototype's `.ab-btn:disabled`,
+/// `.tb-btn:disabled`, and `.menu .mi:disabled`).
+pub const TEXT_DISABLED: Rgba8 = GRAY_400;
+/// A browser row's name (`list_item_default_text`, Gray.700).
+pub const TEXT_ROW: Rgba8 = GRAY_700;
+
+// ---- Selection ----
+
+/// A selected row's, the active tool's, and the selection's fill (`selection_bg_fill`,
+/// Blue.500).
+pub const SELECTION_BG: Rgba8 = rgba8(0x186add);
+
+// ---- States ----
+
+/// Error text and icons (Red.550; approved, since `#ab0116` is too dark for text on black).
+pub const ERROR_TEXT: Rgba8 = rgba8(0xff3865);
+/// A blocked feature's mark, and warnings (`warn_fg_color`, `#ff7a0c`).
+pub const WARNING: Rgba8 = rgba8(0xff7a0c);
+
+// ---- Axes: the grid's, the triad's, and the view cube's stubs (`axis_color_x/y/z`) ----
+
+/// X (Red.600).
+pub const AXIS_X: Rgba8 = rgba8(0xff6981);
+/// Y (Green.600).
+pub const AXIS_Y: Rgba8 = rgba8(0x00b266);
+/// Z (Blue.600).
+pub const AXIS_Z: Rgba8 = rgba8(0x7a95ff);
+
+// ---- Sketches: definition states as SolidWorks means them, in the dark theme's colours ----
+
+/// Under defined (Blue.600, [`AXIS_Z`]'s blue).
+pub const SKETCH_UNDER_DEFINED: Rgba8 = AXIS_Z;
+/// Fully defined (Gray.900: SolidWorks' black on a dark canvas).
+pub const SKETCH_FULLY_DEFINED: Rgba8 = GRAY_900;
+/// Over defined, and unsolvable ([`ERROR_TEXT`]'s red).
+pub const SKETCH_OVER_DEFINED: Rgba8 = ERROR_TEXT;
+/// Invalid geometry (approved; `re_ui` has no yellow).
+pub const SKETCH_INVALID: Rgba8 = rgba8(0xf2c94c);
+
+/// The colour a sketch in `state` is drawn and worded in, wherever it shows (sketch mode's
+/// status, a shown sketch's lines): DESIGN.md's *Sketch definition states*, under defined
+/// [`SKETCH_UNDER_DEFINED`], fully defined [`SKETCH_FULLY_DEFINED`], over defined and
+/// unsolvable [`SKETCH_OVER_DEFINED`], invalid [`SKETCH_INVALID`].
+pub fn sketch_state_colour(state: SketchState) -> Rgba8 {
+    match state {
+        SketchState::UnderDefined => SKETCH_UNDER_DEFINED,
+        SketchState::FullyDefined => SKETCH_FULLY_DEFINED,
+        SketchState::OverDefined | SketchState::NoSolution => SKETCH_OVER_DEFINED,
+        SketchState::Invalid => SKETCH_INVALID,
+    }
+}
+
+// ---- The viewport: plain values the apps pass to the renderer's frames ----
+
+/// The canvas: a vertical gradient, soft charcoal along its top to a lighter grey along its
+/// bottom, as Fusion's dark theme's canvas is (Trevin's change of 2026-11-09, DESIGN.md's
+/// *Changes since approval*: a black canvas "looks like the void"), in place of `re_ui`'s
+/// `viewport_background`, Gray.0, then darkened by him the same day once he saw it: its
+/// first ends, #1e1f22 and #3a3c41, were "too light". Each end its own constant, to be set
+/// from a screenshot.
+pub const VIEWPORT_BG_TOP: Rgba8 = rgba8(0x141517);
+pub const VIEWPORT_BG_BOTTOM: Rgba8 = rgba8(0x2a2c30);
+/// A body's colour (the prototype's; `re_ui` has none), as the renderer takes it (the egui
+/// app's `renderer::look`).
+pub const VIEWPORT_BODY: Rgba8 = rgba8(0xb9c0ca);
+/// A body's edges (the prototype's).
+pub const VIEWPORT_EDGE: Rgba8 = rgba8(0x101010);
+/// Their width, in points: drawn and picked so.
+pub const VIEWPORT_EDGE_WIDTH: f32 = 1.5;
+/// A shown sketch's curves drawn among the bodies (the prototype's `syncSketchLines`
+/// lines), their width in points.
+pub const VIEWPORT_SKETCH_WIDTH: f32 = 1.5;
+/// A hovered face's tint: white, mixed in at [`VIEWPORT_HOVER_TINT_AMOUNT`].
+pub const VIEWPORT_HOVER_TINT: Rgba8 = rgba8(0xffffff);
+/// How much of [`VIEWPORT_HOVER_TINT`] a hovered face takes.
+pub const VIEWPORT_HOVER_TINT_AMOUNT: f32 = 0.28;
+/// A hovered edge, drawn as a selected one is wide ([`VIEWPORT_SELECTION_EDGE_WIDTH`]; the
+/// prototype's is 3: the egui app's `renderer::look`'s SEAM).
+pub const VIEWPORT_HOVER_EDGE: Rgba8 = rgba8(0xffffff);
+/// A selected face's tint, mixed in at [`VIEWPORT_SELECTION_TINT_AMOUNT`]: the prototype's
+/// own blue, a little brighter than [`SELECTION_BG`] so it reads on a lit grey body.
+pub const VIEWPORT_SELECTION_TINT: Rgba8 = rgba8(0x2f7bff);
+/// How much of [`VIEWPORT_SELECTION_TINT`] a selected face takes.
+pub const VIEWPORT_SELECTION_TINT_AMOUNT: f32 = 0.55;
+/// A selected edge (the prototype's).
+pub const VIEWPORT_SELECTION_EDGE: Rgba8 = rgba8(0x5b95ff);
+/// A selected edge's width, in points: its stroke, [`VIEWPORT_EDGE_WIDTH`], and its outline
+/// either side (the egui app's `renderer::look`).
+pub const VIEWPORT_SELECTION_EDGE_WIDTH: f32 = 3.5;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hex_value_is_its_bytes_opaque_and_rgb_of_drops_the_alpha() {
+        assert_eq!(rgba8(0x186add), [0x18, 0x6a, 0xdd, 0xff]);
+        assert_eq!(rgba8(0x000000), [0, 0, 0, 0xff]);
+        // A byte past the colour's three is no part of it.
+        assert_eq!(rgba8(0xab123456), [0x12, 0x34, 0x56, 0xff]);
+        assert_eq!(rgb_of([0x2f, 0x7b, 0xff, 0x80]), [0x2f, 0x7b, 0xff]);
+        assert_eq!(rgb_of(rgba8(0xb9c0ca)), [0xb9, 0xc0, 0xca]);
+    }
+
+    #[test]
+    fn a_sketchs_colour_is_its_states_as_design_md_gives_them() {
+        // Typed from DESIGN.md's *Sketch definition states* (sketch.js's `COL` has the same).
+        for (state, want) in [
+            (SketchState::UnderDefined, [0x7a, 0x95, 0xff, 0xff]),
+            (SketchState::FullyDefined, [0xee, 0xee, 0xed, 0xff]),
+            (SketchState::OverDefined, [0xff, 0x38, 0x65, 0xff]),
+            (SketchState::NoSolution, [0xff, 0x38, 0x65, 0xff]),
+            (SketchState::Invalid, [0xf2, 0xc9, 0x4c, 0xff]),
+        ] {
+            assert_eq!(sketch_state_colour(state), want, "{state:?}");
+        }
+    }
+}

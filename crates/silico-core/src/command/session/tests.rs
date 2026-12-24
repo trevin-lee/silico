@@ -2420,11 +2420,23 @@ fn save_as_held(
     replace: bool,
     meanwhile: impl FnOnce(),
 ) -> Response<Committed> {
-    f.sessions.begin(&f.id).wait().result.unwrap();
+    save_as_held_of(f, &f.id, to, replace, meanwhile)
+}
+
+/// [`save_as_held`], of `f`'s session `id`.
+fn save_as_held_of(
+    f: &Fixture,
+    id: &SessionId,
+    to: &Path,
+    replace: bool,
+    meanwhile: impl FnOnce(),
+) -> Response<Committed> {
+    f.sessions.begin(id).wait().result.unwrap();
     let (started, was_started) = mpsc::channel();
     let (through, wait) = mpsc::channel();
-    f.session().writing.shut(started, wait);
-    let saving = f.sessions.save_as(&f.id, to, replace);
+    let session = f.sessions.find(id).unwrap();
+    session.writing.shut(started, wait);
+    let saving = f.sessions.save_as(id, to, replace);
     was_started.recv_timeout(WAIT).unwrap();
     meanwhile();
     through.send(()).unwrap();
@@ -2455,6 +2467,69 @@ fn a_save_as_claims_its_path_before_it_writes_so_no_session_opens_it_meanwhile()
     assert_eq!(
         std::fs::read(&to).unwrap(),
         f.session().held.read().text.as_slice()
+    );
+}
+
+#[test]
+fn a_sessions_own_save_while_an_open_reads_its_file_leaves_it_working_on_it() {
+    // #524: an `open` of s1's path has its file open when s1's own save puts a new one there
+    // by a rename, so what it found is no longer what's at the path: s1's document all the
+    // same, by its path. Asked for by another name, that old file is no session's.
+    let f = opened(STORED);
+    let path = std::fs::canonicalize(&f.path).unwrap();
+    let found = std::fs::File::open(&path).unwrap();
+    f.begin();
+    f.edit(&longer());
+    assert!(f.sessions.commit(&f.id).wait().result.unwrap().written);
+    let [found_id, now_id] = [&found, &std::fs::File::open(&path).unwrap()]
+        .map(|file| registry::FileId::of(file).unwrap());
+    assert_ne!(found_id, now_id);
+    let works_on = |asked: &Path| registry::works_on(&f.sessions.registry, f.id, asked, &found);
+    assert!(works_on(&path));
+    let moved = path.with_file_name("moved.silico");
+    assert!(!works_on(&moved));
+    // So too where s1's path has become a link to the one asked for, the file moved there: a
+    // save goes through the link.
+    std::fs::rename(&path, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &path).unwrap();
+    assert!(works_on(&moved));
+}
+
+#[test]
+fn a_session_saving_as_is_no_opens_candidate_until_the_save_ends() {
+    // #524: s1 (a.silico) saved as b.silico, a document there already, held before it
+    // writes: b opened meanwhile is refused, s1 named, but no candidate, since the save may
+    // yet fail and leave s1 on a.silico; nor is it for a.silico, which it's leaving. Ended,
+    // it's b's. And the same of an untitled session's first save, onto c.silico.
+    let f = opened(STORED);
+    let [b, c] = ["b.silico", "c.silico"].map(|name| f.path.with_file_name(name));
+    for path in [&b, &c] {
+        std::fs::write(path, BOX).unwrap();
+    }
+    let refused = |path: &Path| {
+        let problems = f.sessions.open(path, false).wait().result.unwrap_err();
+        let error = &problems.errors()[0];
+        (error.message().to_owned(), error.candidates().to_vec())
+    };
+    let open_in = |path: &Path, id: &SessionId| {
+        format!("{} is already open in session {id}", shown_path(path))
+    };
+    let saved = save_as_held(&f, &b, true, || {
+        for path in [&b, &f.path] {
+            assert_eq!(refused(path), (open_in(path, &f.id), vec![]));
+        }
+    });
+    assert!(saved.result.unwrap().written);
+    assert_eq!(refused(&b), (open_in(&b, &f.id), vec![f.id.to_string()]));
+
+    let untitled = f.sessions.open_untitled().wait().session.unwrap().id;
+    let saved = save_as_held_of(&f, &untitled, &c, true, || {
+        assert_eq!(refused(&c), (open_in(&c, &untitled), vec![]));
+    });
+    assert!(saved.result.unwrap().written);
+    assert_eq!(
+        refused(&c),
+        (open_in(&c, &untitled), vec![untitled.to_string()])
     );
 }
 
