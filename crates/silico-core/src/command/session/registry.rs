@@ -633,18 +633,15 @@ fn made<P: Clients + 'static>(
             Unresolved::Unreachable(e) => uncreatable(e),
         })?
         .join(name);
-    let exists = || {
-        Problems::from(
+    if std::fs::symlink_metadata(&resolved).is_ok() {
+        return Err(Problems::from(
             Error::new(
                 ErrorCode::InvalidInput,
                 format!("{} already exists", shown_path(path)),
             )
             .with_parameter("create")
             .with_suggestion("open it without create, or give another path"),
-        )
-    };
-    if std::fs::symlink_metadata(&resolved).is_ok() {
-        return Err(exists());
+        ));
     }
     // Claimed before it's made, as a Save As claims where it writes: refused, nothing is
     // made, so the holder never reads a new, empty file at its path and takes it in place of
@@ -659,11 +656,8 @@ fn made<P: Clients + 'static>(
         already_open(path, taken.holder, standing)
     })?;
     let text = empty_document()?;
-    let made = match create_new(&resolved, &text) {
-        Ok(made) => made,
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(exists()),
-        Err(e) => return Err(Problems::from(uncreatable(e))),
-    };
+    // A file put there since the look above is never written over: it couldn't be made.
+    let made = create_new(&resolved, &text).map_err(uncreatable)?;
     // Removed again if it can't be claimed, or the open ends in no session.
     let unmade = MadeFile {
         path: resolved.clone(),
