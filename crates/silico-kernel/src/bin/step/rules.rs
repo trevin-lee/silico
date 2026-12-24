@@ -1,18 +1,90 @@
 //! What a STEP file is refused for (docs/ports/step-import.md, *Hostile files*), decided from
-//! the facts OCCT's reader gives of it: an assembly that holds itself, one with too many ways
-//! down it, a unit that's missing or no unit, and a placement OCCT wouldn't make as it's
-//! stated. Entities are by their index in the reader's model, and a fault's are made the
-//! file's own numbers last ([`by_number`]).
+//! the facts OCCT's reader gives of it: what it couldn't take of what a solid rests on, an
+//! assembly that holds itself, one with too many ways down it, a unit that's missing or no
+//! unit, and a placement OCCT wouldn't make as it's stated. Entities are by their index in the
+//! reader's model, and a fault's are made the file's own numbers last ([`by_number`]).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use silico_protocol::vec3::{cross, dot};
+use silico_protocol::vec3::{cross, dot, norm, normalize};
 use silico_protocol::{MAX_STEP_PLACES, STEP_ANGLE_UNITS, STEP_LENGTH_UNITS, StepFault};
 
-use crate::ffi::{StepHold, StepOperator, StepUnits};
+use crate::ffi::{StepFrame, StepHold, StepNote, StepOperator, StepUnits};
 
 /// How far a placement's scale may be from 1: a rounding of it.
 const ROUNDING: f64 = 1e-14;
+
+/// The sine of the angle at which two directions are one way to OCCT (`Precision::Angular`,
+/// 1e-12) and ten times that, so that none it takes for one is let by.
+const PARALLEL: f64 = 1e-11;
+
+/// The least a direction's ratio may be, either way, for OCCT to take none of it
+/// (`Precision::IsInfinite`).
+const NO_RATIO: f64 = 1e100;
+
+/// What a note OCCT made as it read the file, of the file itself or of what a solid rests on,
+/// refuses it for, if anything. Of the file: a reference to nothing, a number given twice, or
+/// a statement passed by, since any solid may rest on it; its header states nothing Silico
+/// reads. Of an entity: all but what leaves a solid whole, a name that isn't text, a whole
+/// number written as another, and a unit's dimensions, which OCCT reads nothing of; and what
+/// is looked for itself, a representation's context and the units among a context's
+/// ([`Assembly::units_fault`]). What a plain `SHAPE_REPRESENTATION` holds that OCCT doesn't
+/// know may be a drawing's, so it's let by; a solid's own kinds of representation hold no
+/// such thing.
+pub(super) fn note_fault(note: &StepNote) -> Option<StepFault> {
+    let StepNote {
+        entity,
+        kind,
+        sort,
+        said,
+    } = note;
+    let of = |parameter: &str| said.contains(&format!("({parameter})"));
+    let what = said.clone();
+    if *entity == 0 {
+        return [
+            "Unresolved Reference",
+            "Ident defined SEVERAL TIMES",
+            "Undefined Parsing",
+        ]
+        .iter()
+        .any(|damage| sort.starts_with(damage))
+        .then_some(StepFault::Damaged { what });
+    }
+    let whole = sort.ends_with(" not a quoted String")
+        || sort.ends_with(" was rounded")
+        || ["context_of_items", "dimensions", "units", "unit"]
+            .into_iter()
+            .any(of)
+        || (kind == "StepShape_ShapeRepresentation" && of("representation_item"));
+    (!whole).then_some(StepFault::Unread {
+        entity: *entity,
+        what,
+    })
+}
+
+/// What OCCT would turn of a frame a solid stands by: one whose axis or reference direction is
+/// no direction (fewer than three ratios, none but 0, or one past any), whose two are one
+/// way, or that gives an axis other than z and no reference. OCCT then takes a direction of its
+/// own where the standard (ISO 10303-42) takes x, square to the axis; along z they agree.
+pub(super) fn frame_fault(frame: &StepFrame) -> Option<StepFault> {
+    let direction = |given: bool, ratios: &[f64], unsaid: [f64; 3]| {
+        if !given {
+            return Some(unsaid);
+        }
+        let ratios = <[f64; 3]>::try_from(ratios).ok()?;
+        (ratios.iter().all(|ratio| ratio.abs() < NO_RATIO) && dot(ratios, ratios) > 0.0)
+            .then_some(ratios)
+    };
+    let said = direction(frame.has_axis, &frame.axis, [0.0, 0.0, 1.0]).is_some_and(|z| {
+        let x = direction(frame.has_reference, &frame.reference, [1.0, 0.0, 0.0]);
+        let along_z = z[0] == 0.0 && z[1] == 0.0 && z[2] > 0.0;
+        x.is_some_and(|x| norm(cross(normalize(z), normalize(x))) > PARALLEL)
+            && (frame.has_reference || along_z)
+    });
+    (!said).then_some(StepFault::AxesUnsaid {
+        entity: frame.entity,
+    })
+}
 
 /// What holds what in a file, as OCCT goes from one to the other: products, representations,
 /// and solids.
@@ -194,7 +266,7 @@ fn within(size: f64, [least, most]: [f64; 2]) -> bool {
 /// What OCCT wouldn't do of a placement `by` an operator that places any solid: scale it,
 /// mirror it, or take the axes left out as the standard does. It takes the operator's origin
 /// and its first and third axes, or makes the third of the first two. Of one by nothing it
-/// knows it does nothing.
+/// knows it does nothing, and a shape tied to the one a mapped item maps it leaves where it was.
 pub(super) fn operator_fault(by: &StepOperator) -> Option<StepFault> {
     if by.solids == 0 {
         return None;
@@ -202,6 +274,9 @@ pub(super) fn operator_fault(by: &StepOperator) -> Option<StepFault> {
     let entity = by.entity;
     if by.unmade {
         return Some(StepFault::NoFrames { entity });
+    }
+    if by.leaves > 0 {
+        return Some(StepFault::Leaves { entity });
     }
     let [x, y, z] = [0, 1, 2].map(|k| [0, 1, 2].map(|i| by.axes[3 * k + i]));
     match by.given {
@@ -246,8 +321,11 @@ pub(super) fn by_number<E>(
         | StepFault::Scales { entity, .. }
         | StepFault::Mirrors { entity }
         | StepFault::AxesUnsaid { entity }
-        | StepFault::NoFrames { entity } => *entity = number(*entity)?,
+        | StepFault::NoFrames { entity }
+        | StepFault::Leaves { entity }
+        | StepFault::NoPart { entity } => *entity = number(*entity)?,
         StepFault::NotStep
+        | StepFault::Damaged { .. }
         | StepFault::TooManyPlaces { .. }
         | StepFault::TooManySolids { .. }
         | StepFault::Unnumbered => {}
@@ -521,6 +599,177 @@ mod tests {
         );
     }
 
+    fn note(entity: u32, kind: &str, sort: &str, said: &str) -> StepNote {
+        StepNote {
+            entity,
+            kind: kind.to_owned(),
+            sort: sort.to_owned(),
+            said: said.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_file_that_doesnt_hold_together_is_refused_and_one_whose_header_is_odd_isnt() {
+        // Each as OCCT 7.9.3 writes it (StepData_StepReaderData.cxx), and what NIST's and
+        // FreeCAD's files have in their headers.
+        for (sort, said) in [
+            (
+                "Unresolved Reference",
+                "Unresolved Reference, Ent.Id.#18 Param.n0 2 (Id.#21)",
+            ),
+            (
+                "Ident defined SEVERAL TIMES : #%d",
+                "Ident defined SEVERAL TIMES : #18",
+            ),
+            (
+                "Undefined Parsing",
+                "Undefined Parsing: Line 31: Incorrect syntax",
+            ),
+        ] {
+            let what = said.to_owned();
+            assert_eq!(
+                note_fault(&note(0, "", sort, said)),
+                Some(StepFault::Damaged { what })
+            );
+        }
+        let header = note(
+            0,
+            "",
+            "Parameter n0.%d (%s) not a quoted String",
+            "Parameter n0.7 (authorisation) not a quoted String",
+        );
+        assert_eq!(note_fault(&header), None);
+    }
+
+    #[test]
+    fn what_a_solid_rests_on_is_refused_unread_but_for_what_leaves_it_whole() {
+        let of = |kind: &str, sort: &str, said: &str| note_fault(&note(214, kind, sort, said));
+        let missing = "Parameter n0.%d (%s) not an Entity";
+        let other = "Parameter n0.%d (%s) : Entity has illegal type";
+        for (kind, sort, said) in [
+            (
+                "StepGeom_Vector",
+                "Parameter n0.%d (%s) not a Real",
+                "Parameter n0.3 (magnitude) not a Real",
+            ),
+            (
+                "StepRepr_ProductDefinitionShape",
+                missing,
+                "Parameter n0.3 (property_definition.definition) not an Entity",
+            ),
+            // A prefix misspelt, which OCCT reads as a metre.
+            (
+                "StepBasic_SiUnitAndLengthUnit",
+                "Enumeration si_prefix has not an allowed value",
+                "Enumeration si_prefix has not an allowed value",
+            ),
+            (
+                "StepShape_AdvancedBrepShapeRepresentation",
+                other,
+                "Parameter n0.2 (representation_item) : Entity has illegal type",
+            ),
+        ] {
+            let what = said.to_owned();
+            assert_eq!(
+                of(kind, sort, said),
+                Some(StepFault::Unread { entity: 214, what })
+            );
+        }
+        for (kind, sort, said) in [
+            (
+                "StepShape_AdvancedFace",
+                "Parameter n0.%d (%s) not a quoted String",
+                "Parameter n0.1 (name) not a quoted String",
+            ),
+            (
+                "StepGeom_BSplineCurveWithKnots",
+                "Parameter n0.%d (%s) was rounded",
+                "Parameter n0.2 (degree) was rounded",
+            ),
+            (
+                "StepBasic_ConversionBasedUnitAndLengthUnit",
+                missing,
+                "Parameter n0.1 (dimensions) not an Entity",
+            ),
+            (
+                "StepShape_AdvancedBrepShapeRepresentation",
+                missing,
+                "Parameter n0.3 (context_of_items) not an Entity",
+            ),
+            (
+                "StepRepr_GlobalUnitAssignedContext",
+                other,
+                "Parameter n0.2 (unit) : Entity has illegal type",
+            ),
+            (
+                "StepShape_ShapeRepresentation",
+                other,
+                "Parameter n0.4 (representation_item) : Entity has illegal type",
+            ),
+        ] {
+            assert_eq!(of(kind, sort, said), None, "{kind}: {said}");
+        }
+    }
+
+    /// Whether a frame of this axis and reference direction, each if it's given, is refused.
+    fn turned(axis: Option<&[f64]>, reference: Option<&[f64]>) -> bool {
+        let frame = StepFrame {
+            entity: 31,
+            has_axis: axis.is_some(),
+            axis: axis.unwrap_or_default().to_vec(),
+            has_reference: reference.is_some(),
+            reference: reference.unwrap_or_default().to_vec(),
+        };
+        match frame_fault(&frame) {
+            None => false,
+            Some(fault) => {
+                assert_eq!(fault, StepFault::AxesUnsaid { entity: 31 });
+                true
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_occt_takes_as_the_standard_does_is_taken_and_no_other() {
+        const Z: Option<&[f64]> = Some(&[0.0, 0.0, 1.0]);
+        const X: Option<&[f64]> = Some(&[1.0, 0.0, 0.0]);
+        // Both, of any length and not square; either left out, or both, along z.
+        for (axis, reference) in [
+            (Z, X),
+            (Some(&[0.0, 3.0, 4.0][..]), Some(&[0.0, 1.0, 0.0][..])),
+            (Some(&[0.0, 0.0, 1e90]), Some(&[1e-90, 0.0, 0.0])),
+            (Z, Some(&[1e-6, 0.0, 1.0])),
+            (Z, None),
+            (Some(&[0.0, 0.0, 0.5]), None),
+            (None, X),
+            (None, None),
+        ] {
+            assert!(!turned(axis, reference), "{axis:?} {reference:?}");
+        }
+        // No reference and an axis that isn't z, where OCCT's x is −x for one down z; the two
+        // one way, either sense, or within what OCCT calls one; a reference along the z an axis
+        // left out is; and one that's no direction: none, two ratios, all 0, or past any.
+        for (axis, reference) in [
+            (Some(&[0.0, 0.0, -1.0][..]), None),
+            (Some(&[1e-9, 0.0, 1.0]), None),
+            (Some(&[1.0, 0.0, 0.0]), None),
+            (Z, Z),
+            (Z, Some(&[0.0, 0.0, -2.0])),
+            (Z, Some(&[1e-12, 0.0, 1.0])),
+            (None, Z),
+            (Z, Some(&[])),
+            (Z, Some(&[1.0, 0.0])),
+            (Z, Some(&[0.0, 0.0, 0.0])),
+            (Z, Some(&[1e100, 0.0, 0.0])),
+            (Z, Some(&[f64::NAN, 0.0, 0.0])),
+            (Some(&[]), X),
+            (Some(&[0.0, 0.0, 0.0]), X),
+            (Some(&[0.0, 0.0, -1e100]), X),
+        ] {
+            assert!(turned(axis, reference), "{axis:?} {reference:?}");
+        }
+    }
+
     /// An operator that places two solids, right-handed and unscaled.
     fn operator() -> StepOperator {
         StepOperator {
@@ -530,6 +779,7 @@ mod tests {
             given: [true; 3],
             axes: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
             solids: 2,
+            leaves: 0,
         }
     }
 

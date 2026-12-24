@@ -24,7 +24,8 @@ pub const MAX_STEP_SOLIDS: u32 = 1000;
 
 /// The most products, representations, and solids a STEP file's assembly may come to, each
 /// counted at each way down to it: OCCT goes every way, before it says how many solids there
-/// are. A thousand solids, each its own product ten assemblies down, come to some 12,000.
+/// are. A thousand solids, each its own product ten assemblies down and with a representation
+/// at each, come to some 23,000.
 pub const MAX_STEP_PLACES: u64 = 100_000;
 
 /// The largest coordinate a STEP file's points may have, either way, in the file's own unit:
@@ -141,9 +142,9 @@ pub enum SolidFault {
     Open,
     /// OCCT's `BRepCheck_Analyzer` finds it invalid.
     Invalid,
-    /// Its volume, for the area of its faces, is none to speak of: a solid turned inside out,
-    /// one whose faces enclose as much one way as the other, or one no thicker on average than
-    /// the [`LENGTH_TOLERANCE`] two points are one at.
+    /// Its volume isn't one, for the area of its faces: below 0, a solid turned inside out or
+    /// through itself; or none to speak of, one whose faces enclose as much one way as the
+    /// other, or one no thicker on average than the [`LENGTH_TOLERANCE`] two points are one at.
     Volume { volume: f64, area: f64 },
     /// An element of it has a tolerance past [`MAX_STEP_TOLERANCE`].
     Tolerance { tolerance: f64 },
@@ -174,9 +175,13 @@ pub struct ShapeCounts {
 pub enum StepFault {
     /// OCCT's reader finds no STEP in it, or none it can parse.
     NotStep,
-    /// A point, a curve, a surface, a placement, or a unit's size that isn't written as its
-    /// kind is: a number that isn't one, a reference to nothing or to another kind, or too few
-    /// of what it's made of, as OCCT says (`what`).
+    /// The file is damaged where it isn't known what rests on it, as OCCT says (`what`): a
+    /// reference to an entity that isn't in it (OCCT takes another for it), a number two
+    /// entities have, or a statement that can't be parsed (OCCT passes it by).
+    Damaged { what: String },
+    /// Something a solid rests on that isn't written as its kind is: a number that isn't one, a
+    /// reference to nothing or to another kind, or too few of what it's made of, as OCCT says
+    /// (`what`).
     Unread { entity: u32, what: String },
     /// A point with a coordinate that isn't a finite number, or is past
     /// [`MAX_STEP_COORDINATE`].
@@ -198,12 +203,18 @@ pub enum StepFault {
     Scales { entity: u32, scale: f64 },
     /// A placement that mirrors what it places: OCCT places it unmirrored.
     Mirrors { entity: u32 },
-    /// A placement that gives only some of its three axes, or not three ways: OCCT fills in
-    /// the rest by a rule that isn't the standard's.
+    /// A placement, or a frame one goes by, that gives only some of its axes, or not two or
+    /// three ways: OCCT fills in the rest by a rule that isn't the standard's.
     AxesUnsaid { entity: u32 },
     /// A placement that's neither from a frame to a frame nor by an operator: OCCT leaves what
     /// it places where it was drawn.
     NoFrames { entity: u32 },
+    /// A mapped shape that another is tied to: OCCT moves the first, and leaves the other's
+    /// solids where they were drawn, or for a drawing brings the shape once more there.
+    Leaves { entity: u32 },
+    /// A use of a part whose place is stated of a shape that's no part's: OCCT leaves it where
+    /// it was drawn, or out.
+    NoPart { entity: u32 },
     /// The solids come to more than [`MAX_STEP_SOLIDS`].
     TooManySolids { solids: u64 },
     /// Marked where they stand, the solids that failed change the order of the rest, so
@@ -274,9 +285,14 @@ impl fmt::Display for SolidFault {
             SolidFault::Invalid => write!(f, "isn't valid, even healed"),
             SolidFault::Volume { volume, area } => write!(
                 f,
-                "has a volume of {} mm³ in {} mm² of faces, which is none to speak of",
+                "has a volume of {} mm³ in {} mm² of faces, {}",
                 format_significant(*volume),
-                format_significant(*area)
+                format_significant(*area),
+                if *volume < -LENGTH_TOLERANCE * area {
+                    "so it's inside out, or its faces cross"
+                } else {
+                    "which is none to speak of"
+                }
             ),
             SolidFault::Tolerance { tolerance } => write!(
                 f,
@@ -306,7 +322,7 @@ impl StepFault {
             format!(
                 "the STEP file's unit of {what} for its representation #{entity} is {} {name}, \
                  and Silico reads one from {} to {} {name}",
-                format_significant(size),
+                past(size, if size < least { least } else { most }),
                 format_number(least),
                 format_number(most)
             )
@@ -315,6 +331,10 @@ impl StepFault {
             StepFault::NotStep => (
                 "the file isn't a STEP file Silico can read".to_owned(),
                 EXPORT.to_owned(),
+            ),
+            StepFault::Damaged { what } => (
+                format!("the STEP file doesn't hold together ({what})"),
+                damaged(),
             ),
             StepFault::Unread { entity, what } => (
                 format!("the STEP file's entity #{entity} isn't written as its kind is ({what})"),
@@ -341,8 +361,8 @@ impl StepFault {
             ),
             StepFault::TooManyPlaces { places } => (
                 format!(
-                    "the STEP file's assembly comes to at least {places} places, more than the \
-                     {MAX_STEP_PLACES} Silico reads"
+                    "the STEP file's assembly comes to at least {places} parts, shapes, and \
+                     solids, more than the {MAX_STEP_PLACES} Silico reads"
                 ),
                 FEWER.to_owned(),
             ),
@@ -388,8 +408,8 @@ impl StepFault {
             ),
             StepFault::AxesUnsaid { entity } => (
                 format!(
-                    "the STEP file's placement #{entity} doesn't say which way each of its three \
-                     axes points, so what it places could be mirrored"
+                    "the STEP file's placement #{entity} doesn't say which way each of its axes \
+                     points, so what it places could come turned or mirrored"
                 ),
                 "place the part itself in the program that made it, and export it again".to_owned(),
             ),
@@ -399,6 +419,20 @@ impl StepFault {
                      operator, so where it puts a part isn't known"
                 ),
                 "place the part itself in the program that made it, and export it again".to_owned(),
+            ),
+            StepFault::Leaves { entity } => (
+                format!(
+                    "the STEP file's placement #{entity} moves a shape that others are tied to, \
+                     and OCCT would leave their solids where they were drawn"
+                ),
+                "place the part itself in the program that made it, and export it again".to_owned(),
+            ),
+            StepFault::NoPart { entity } => (
+                format!(
+                    "the STEP file's use #{entity} of a part places a shape that's no part's, so \
+                     what stands there isn't known"
+                ),
+                damaged(),
             ),
             StepFault::TooManySolids { solids } => (
                 format!(
@@ -650,7 +684,15 @@ mod tests {
                     volume: -6000.0,
                     area: 2200.0,
                 },
-                "has a volume of -6000 mm³ in 2200 mm² of faces, which is none to speak of",
+                "has a volume of -6000 mm³ in 2200 mm² of faces, so it's inside out, or its \
+                 faces cross",
+            ),
+            (
+                SolidFault::Volume {
+                    volume: -5e-14,
+                    area: 800.0,
+                },
+                "has a volume of -5e-14 mm³ in 800 mm² of faces, which is none to speak of",
             ),
             (
                 SolidFault::Tolerance { tolerance: 1e15 },
@@ -699,6 +741,26 @@ mod tests {
                 &damaged,
             ),
             (
+                StepFault::Damaged {
+                    what: "Unresolved Reference, Ent.Id.#18 Param.n0 2 (Id.#21)".to_owned(),
+                },
+                "the STEP file doesn't hold together (Unresolved Reference, Ent.Id.#18 Param.n0 \
+                 2 (Id.#21))",
+                &damaged,
+            ),
+            (
+                StepFault::Leaves { entity: 88 },
+                "the STEP file's placement #88 moves a shape that others are tied to, and OCCT \
+                 would leave their solids where they were drawn",
+                "place the part itself in the program that made it, and export it again",
+            ),
+            (
+                StepFault::NoPart { entity: 71 },
+                "the STEP file's use #71 of a part places a shape that's no part's, so what \
+                 stands there isn't known",
+                &damaged,
+            ),
+            (
                 StepFault::FarPoint {
                     entity: 17,
                     value: -2e9,
@@ -738,8 +800,8 @@ mod tests {
             ),
             (
                 StepFault::TooManyPlaces { places: 163_838 },
-                "the STEP file's assembly comes to at least 163838 places, more than the 100000 \
-                 Silico reads",
+                "the STEP file's assembly comes to at least 163838 parts, shapes, and solids, more \
+                 than the 100000 Silico reads",
                 fewer,
             ),
             (

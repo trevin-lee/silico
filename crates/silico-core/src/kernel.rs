@@ -2036,6 +2036,15 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn a_step_file_has_ten_minutes_to_be_read() {
+        // A good file of 30 MB, 3375 voids in a block, took 130 s (docs/ports/step-import.md,
+        // *How long a file takes*), past what other operations have.
+        let request = KernelRequest::read_step(Blob::inline(vec![b' '])).unwrap();
+        assert_eq!(request.timeout, Some(Duration::from_secs(600)));
+        assert_eq!(DEFAULT_TIMEOUT, Duration::from_secs(60));
+    }
+
     /// A kernel that says nothing of its capacity: the fake's work, under the trait's
     /// default.
     struct Silent(crate::fake::FakeKernel);

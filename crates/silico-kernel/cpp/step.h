@@ -95,9 +95,11 @@ private:
 std::unique_ptr<StepWriter> step_writer();
 
 struct StepHold;
-struct StepUnread;
+struct StepNoted;
+struct StepNote;
 struct StepFar;
 struct StepUnits;
+struct StepFrame;
 struct StepOperator;
 struct StepCounts;
 struct StepProduct;
@@ -116,10 +118,13 @@ public:
 
   bool parsed() const;
   uint32_t number(uint32_t index) const;
-  StepUnread unread() const;
+  rust::Vec<StepNoted> noted() const;
+  StepNote note(StepNoted noted) const;
   StepFar far_point(double limit) const;
   rust::Vec<uint32_t> stated() const;
   rust::Vec<StepHold> holds(uint64_t most) const;
+  uint32_t placed_no_part() const;
+  rust::Vec<StepFrame> frames() const;
   rust::Vec<StepUnits> units() const;
   uint32_t angle_in(uint32_t representation);
 

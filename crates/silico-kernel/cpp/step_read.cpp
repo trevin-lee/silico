@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -41,9 +42,18 @@ uint32_t StepReading::number(uint32_t index) const {
   return static_cast<uint32_t>(reading_->number(index_of(index)));
 }
 
-StepUnread StepReading::unread() const {
-  const silico_step::Unread unread = reading_->unread();
-  return {index_of(unread.entity), rust::String::lossy(unread.what)};
+rust::Vec<StepNoted> StepReading::noted() const {
+  rust::Vec<StepNoted> all;
+  for (const auto &[entity, nth] : reading_->noted()) {
+    all.push_back({index_of(entity), index_of(nth)});
+  }
+  return all;
+}
+
+StepNote StepReading::note(StepNoted noted) const {
+  const silico_step::Note note = reading_->note(index_of(noted.entity), index_of(noted.nth));
+  return {index_of(note.entity), rust::String::lossy(note.kind), rust::String::lossy(note.sort),
+          rust::String::lossy(note.said)};
 }
 
 StepFar StepReading::far_point(double limit) const {
@@ -63,6 +73,24 @@ rust::Vec<StepHold> StepReading::holds(uint64_t most) const {
   rust::Vec<StepHold> all;
   for (const auto &[holder, held] : reading_->holds(most)) {
     all.push_back({index_of(holder), index_of(held)});
+  }
+  return all;
+}
+
+uint32_t StepReading::placed_no_part() const { return index_of(reading_->placed_no_part()); }
+
+rust::Vec<StepFrame> StepReading::frames() const {
+  auto ratios = [](const std::optional<std::vector<double>> &given) {
+    rust::Vec<double> all;
+    for (const double ratio : given.value_or(std::vector<double>())) {
+      all.push_back(ratio);
+    }
+    return all;
+  };
+  rust::Vec<StepFrame> all;
+  for (const silico_step::Frame &one : reading_->frames()) {
+    all.push_back({index_of(one.entity), one.axis.has_value(), ratios(one.axis),
+                   one.reference.has_value(), ratios(one.reference)});
   }
   return all;
 }
@@ -110,7 +138,7 @@ StepCounts StepReading::counts() const { return of(reading_->counts()); }
 rust::Vec<StepOperator> StepReading::operators() const {
   rust::Vec<StepOperator> all;
   for (const silico_step::Operator &one : reading_->operators()) {
-    StepOperator out{index_of(one.entity), one.unmade, one.scale, {}, {}, one.solids};
+    StepOperator out{index_of(one.entity), one.unmade, one.scale, {}, {}, one.solids, one.leaves};
     for (size_t k = 0; k < one.axes.size(); ++k) {
       if (const auto &axis = one.axes[k]) {
         out.given[k] = true;

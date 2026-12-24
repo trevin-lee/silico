@@ -18,8 +18,11 @@ import sys
 
 TOLERANCE = 1e-9
 # How far a random solid's volume may be from the one written, in proportion: healing moves its
-# surfaces' edges within their tolerances, and OCCT measures volume to about this.
-HEALED = 1e-4
+# surfaces' edges within their tolerances (the farthest, 8.9e-9).
+HEALED = 1e-7
+# How many of the random files are of valid solids: the rest, OCCT's writer is given something
+# invalid. One of these whose reading fails has no volume, and so isn't counted.
+VALID = 32
 
 
 def number(h):
@@ -154,9 +157,8 @@ def main(path):
         got, want = number(entry["volume"][0]), number(entry["written"])
         if not abs(got - want) <= HEALED * want:
             wrong.append(f"{name}: the volume is {got!r}, and {want!r} was written")
-    # Fewer, and the random files would say little.
-    if read < 30:
-        wrong.append(f"only {read} of {len(random)} random files are of valid solids")
+    if read != VALID:
+        wrong.append(f"{read} of {len(random)} random files read as they were written, and {VALID} are of valid solids")
 
     if wrong:
         print("\n".join(wrong), file=sys.stderr)

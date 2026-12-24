@@ -1180,10 +1180,15 @@ pub fn to_brep(shape: &Shape) -> Result<Vec<u8>, KernelError> {
             })
         })?
         .as_bytes();
-    let mut brep = Vec::with_capacity(bytes.len() + 4);
-    brep.extend_from_slice(bytes);
-    brep.extend_from_slice(&brep_checksum(bytes));
-    Ok(brep)
+    Ok(seal_brep(bytes))
+}
+
+/// OCCT's binary B-rep with the checksum [`to_brep`] gives it and [`from_brep`] checks.
+pub fn seal_brep(brep: &[u8]) -> Vec<u8> {
+    let mut sealed = Vec::with_capacity(brep.len() + 4);
+    sealed.extend_from_slice(brep);
+    sealed.extend_from_slice(&crc32fast::hash(brep).to_le_bytes());
+    sealed
 }
 
 /// A shape from [`to_brep`]'s output. Bytes whose CRC doesn't match are refused before
@@ -1199,15 +1204,10 @@ pub fn from_brep(brep: &[u8]) -> Result<Shape, KernelError> {
     let (body, crc) = brep
         .split_last_chunk::<4>()
         .ok_or_else(|| KernelError::new(Refusal::BrepTooShort))?;
-    if brep_checksum(body) != *crc {
+    if crc32fast::hash(body) != u32::from_le_bytes(*crc) {
         return Err(KernelError::new(Refusal::BrepCorrupted));
     }
     checked(ffi::shape_from_brep(body)?)
-}
-
-/// The checksum Silico appends to OCCT's binary B-rep ([`to_brep`]), and [`from_brep`] checks.
-pub fn brep_checksum(brep: &[u8]) -> [u8; 4] {
-    crc32fast::hash(brep).to_le_bytes()
 }
 
 /// A shape from OCCT's text B-rep (FreeCAD's `Shape.exportBrep`, the `.brp` files it

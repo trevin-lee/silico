@@ -1,7 +1,7 @@
 // A STEP file read to its solids by OCCT's plain reader (docs/ports/step-import.md, *The
 // worker*): used by the STEP worker (step_read.cpp) and by the stress test
 // (tests/determinism/stress.cpp), so both read by one recipe. It gives facts; what a file is
-// refused for is decided from them by the worker (silico-protocol's step_file.rs).
+// refused for is decided from them by the worker (src/bin/step/rules.rs).
 //
 // The file is bytes, never a path, and the plain STEPControl_Reader opens nothing else. Every
 // parameter is set here: none comes from an environment variable or a resource file. OCCT's
@@ -26,7 +26,6 @@
 #include <ShapeProcess.hxx>
 #include <Standard_Failure.hxx>
 #include <StepBasic_DocumentFile.hxx>
-#include <StepBasic_MeasureWithUnit.hxx>
 #include <StepBasic_Product.hxx>
 #include <StepBasic_ProductDefinition.hxx>
 #include <StepBasic_ProductDefinitionFormation.hxx>
@@ -46,6 +45,7 @@
 #include <StepGeom_Surface.hxx>
 #include <StepGeom_TrimmedCurve.hxx>
 #include <StepRepr_CharacterizedDefinition.hxx>
+#include <StepRepr_DefinitionalRepresentation.hxx>
 #include <StepRepr_GlobalUnitAssignedContext.hxx>
 #include <StepRepr_ItemDefinedTransformation.hxx>
 #include <StepRepr_MappedItem.hxx>
@@ -62,12 +62,12 @@
 #include <StepRepr_Transformation.hxx>
 #include <StepRepr_MechanicalDesignAndDraughtingRelationship.hxx>
 #include <StepRepr_ProductDefinitionShape.hxx>
+#include <StepRepr_ShapeAspect.hxx>
 #include <StepRepr_ShapeRepresentationRelationship.hxx>
 #include <StepRepr_ShapeRepresentationRelationshipWithTransformation.hxx>
-#include <StepShape_AdvancedBrepShapeRepresentation.hxx>
 #include <StepShape_ContextDependentShapeRepresentation.hxx>
-#include <StepShape_FacetedBrepShapeRepresentation.hxx>
 #include <StepShape_ShapeDefinitionRepresentation.hxx>
+#include <StepShape_ShapeRepresentation.hxx>
 #include <StepShape_SolidModel.hxx>
 #include <StepVisual_TessellatedShell.hxx>
 #include <StepVisual_TessellatedSolid.hxx>
@@ -89,6 +89,7 @@
 #include <Transfer_TransientProcess.hxx>
 #include <XSControl_TransferReader.hxx>
 #include <XSControl_WorkSession.hxx>
+#include <gp_Trsf.hxx>
 #include <gp_XYZ.hxx>
 
 #include <algorithm>
@@ -199,11 +200,12 @@ struct Placed {
   TopoDS_Shape solid;
 };
 
-// An entity that isn't written as its kind is, and what of it OCCT couldn't take; each entity
-// here and below by its index in the model, 0 for none.
-struct Unread {
+// What OCCT couldn't take of an entity, or of the file as a whole (entity 0): the entity's
+// kind, the sort of note it is, and the note; each entity here and below by its index in the
+// model, 0 for none.
+struct Note {
   int entity = 0;
-  std::string what;
+  std::string kind, sort, said;
 };
 
 // A point with a coordinate past a limit.
@@ -222,14 +224,22 @@ struct Units {
 
 // A placement OCCT might not make as it's stated. One by an operator can scale and mirror: its
 // scale, and its axes, each where it's given. One that's neither from a frame to a frame nor by
-// an operator is `unmade`: OCCT leaves what it places where it was drawn. And the solids that
-// came of what it places.
+// an operator is `unmade`: OCCT leaves what it places where it was drawn. The solids that came
+// of what it places; and those of them it `leaves` where they were drawn, being of a shape tied
+// to the one a mapped item maps, which OCCT moves alone.
 struct Operator {
   int entity = 0;
   bool unmade = false;
   double scale = 1;
   std::array<std::optional<gp_XYZ>, 3> axes;
-  uint64_t solids = 0;
+  uint64_t solids = 0, leaves = 0;
+};
+
+// A frame that says where a solid stands: the ratios its axis (its z) and its reference
+// direction (toward its x) are written with, each where it's given.
+struct Frame {
+  int entity = 0;
+  std::optional<std::vector<double>> axis, reference;
 };
 
 // What a file calls a product.
@@ -257,29 +267,31 @@ public:
 
   // ---- Before the transfer ----
 
-  // The first piece of geometry or topology, measured unit, or word on where a part stands
-  // that isn't written as its kind is. OCCT notes it and goes on, with nothing where a
-  // reference was, and where a number was whatever the memory held: a part whose placement it
-  // couldn't read, it puts where it was drawn. A name that isn't text, or a whole number
-  // written as another, leaves it what it needs, and a representation's context is looked at
-  // for its units (`units`).
-  Unread unread() const {
-    for (int i = 1; i <= model()->NbEntities(); ++i) {
-      const Handle(Standard_Transient) one = model()->Value(i);
-      if (!is_shape(one) && !is_place(one) &&
-          !one->IsKind(STANDARD_TYPE(StepBasic_MeasureWithUnit))) {
-        continue;
+  // What OCCT couldn't take as it read the file, each by its entity, and which it is of that
+  // one's, from 1: of the file as a whole, then of what the solids the file states rest on. OCCT
+  // notes it and goes on, with nothing where a reference was, another entity where one was to
+  // nothing, and where a number was whatever the memory held.
+  std::vector<std::pair<int, int>> noted() const {
+    std::vector<std::pair<int, int>> all;
+    auto each = [&](int entity) {
+      const int notes = check(entity)->NbFails();
+      for (int k = 1; k <= notes; ++k) {
+        all.emplace_back(entity, k);
       }
-      const Handle(Interface_Check) check = model()->Check(i, true);
-      for (int k = 1; k <= check->NbFails(); ++k) {
-        const std::string_view kind = check->CFail(k, false), fault = check->CFail(k, true);
-        if (!ends(kind, " not a quoted String") && !ends(kind, " was rounded") &&
-            fault.find("(context_of_items)") == std::string_view::npos) {
-          return {i, std::string(fault)};
-        }
+    };
+    each(0);
+    const std::vector<bool> on = rested_on();
+    for (int i = 1; i <= model()->NbEntities(); ++i) {
+      if (on[index(i)]) {
+        each(i);
       }
     }
-    return {};
+    return all;
+  }
+  Note note(int entity, int nth) const {
+    const Handle(Interface_Check) from = check(entity);
+    return {entity, entity == 0 ? "" : model()->Value(entity)->DynamicType()->Name(),
+            from->CFail(nth, false), from->CFail(nth, true)};
   }
 
   // The first point with a coordinate that isn't finite, or is past `limit` either way.
@@ -306,28 +318,21 @@ public:
 
   // What holds what, each by its index in the model, as OCCT goes from one to the other
   // (STEPControl_ActorRead): a product to the ones its assembly places and to its shape's
-  // representations, those a relationship ties to its own among them; and a representation
-  // to the ones its mapped items map, and to its solids. It stops once it has more than
+  // representations, those of a part of its shape and those a relationship ties to its own
+  // among them; and a representation to the ones its mapped items map, with what's tied to
+  // those, and to its solids. It stops once it has more than
   // `most`, since many parts of one shape, each with its many ties, are as many as the two
   // multiplied: enough to refuse the file by, since what holds nothing twice over comes to
   // a place for each at the least.
   std::vector<std::pair<int, int>> holds(size_t most) const {
     std::vector<std::pair<int, int>> all;
-    // The first part whose shape each representation is, and the representations a plain
-    // relationship ties to each.
-    std::map<int, Handle(StepBasic_ProductDefinition)> part_of;
+    const Parts part_of = parts();
+    // The representations a plain relationship ties to each.
     std::map<int, std::vector<Handle(StepRepr_Representation)>> tied;
     for (int i = 1; i <= model()->NbEntities(); ++i) {
-      if (const auto shape = entity<StepShape_ShapeDefinitionRepresentation>(i);
-          !shape.IsNull() && !shape->UsedRepresentation().IsNull()) {
-        if (const auto part = product_of(shape); !part.IsNull()) {
-          part_of.emplace(model()->Number(shape->UsedRepresentation()), part);
-        }
-      } else if (const auto tie = entity<StepRepr_RepresentationRelationship>(i);
-                 !tie.IsNull() && !tie->Rep1().IsNull() && !tie->Rep2().IsNull() &&
-                 (tie->DynamicType() == STANDARD_TYPE(StepRepr_ShapeRepresentationRelationship) ||
-                  tie->DynamicType() ==
-                      STANDARD_TYPE(StepRepr_MechanicalDesignAndDraughtingRelationship))) {
+      if (const auto tie = entity<StepRepr_RepresentationRelationship>(i);
+          !tie.IsNull() && !tie->Rep1().IsNull() && !tie->Rep2().IsNull() &&
+          (is_plain_tie(tie) || is_drawings_tie(tie))) {
         tied[model()->Number(tie->Rep1())].push_back(tie->Rep2());
         if (tie->Rep1() != tie->Rep2()) {
           tied[model()->Number(tie->Rep2())].push_back(tie->Rep1());
@@ -340,30 +345,30 @@ public:
         all.emplace_back(model()->Number(holder), model()->Number(held));
       }
     };
+    auto add_tied = [&](const Handle(Standard_Transient) & holder,
+                        const Handle(StepRepr_Representation) & to) {
+      const auto ties = holder.IsNull() || to.IsNull() ? tied.end() : tied.find(model()->Number(to));
+      for (size_t k = 0; ties != tied.end() && k < ties->second.size() && all.size() <= most; ++k) {
+        add(holder, ties->second[k]);
+      }
+    };
     for (int i = 1; i <= model()->NbEntities() && all.size() <= most; ++i) {
       if (const auto use = entity<StepRepr_NextAssemblyUsageOccurrence>(i); !use.IsNull()) {
         add(use->RelatingProductDefinition(), use->RelatedProductDefinition());
         // OCCT places the part whose representation the use's relationship names, whatever
         // part the use does.
-        const auto part = placed_by(use, part_of);
+        const auto part = placed_by(use, part_of).part;
         if (part != use->RelatedProductDefinition()) {
           add(use->RelatingProductDefinition(), part);
         }
       } else if (const auto shape = entity<StepShape_ShapeDefinitionRepresentation>(i);
                  !shape.IsNull()) {
-        const auto part = product_of(shape);
         const auto rep = shape->UsedRepresentation();
-        add(part, rep);
-        if (part.IsNull() || rep.IsNull()) {
-          continue;
-        }
-        if (const auto ties = tied.find(model()->Number(rep)); ties != tied.end()) {
-          for (const auto &other : ties->second) {
-            if (all.size() > most) {
-              break;
-            }
-            add(part, other);
-          }
+        if (const auto part = product_of(shape); !part.IsNull()) {
+          add(part, rep);
+          add_tied(part, rep);
+        } else if (!rep.IsNull() && holds_solids(rep)) {
+          add(product_of_aspect(shape), rep);
         }
       } else if (const auto rep = entity<StepRepr_Representation>(i);
                  !rep.IsNull() && !rep->Items().IsNull()) {
@@ -375,12 +380,82 @@ public:
           if (const auto map = Handle(StepRepr_MappedItem)::DownCast(item); !map.IsNull()) {
             if (!map->MappingSource().IsNull()) {
               add(rep, map->MappingSource()->MappedRepresentation());
+              add_tied(rep, map->MappingSource()->MappedRepresentation());
             }
           } else if (item->IsKind(STANDARD_TYPE(StepShape_SolidModel))) {
             add(rep, item);
           }
         }
       }
+    }
+    return all;
+  }
+
+  // The first use of a part whose place is stated of a shape that a solid is tied to and that is
+  // no part's, or 0: OCCT places whatever it finds beside it, or nothing.
+  int placed_no_part() const {
+    const Parts part_of = parts();
+    const std::vector<bool> over = above();
+    for (int i = 1; i <= model()->NbEntities(); ++i) {
+      const auto use = entity<StepRepr_NextAssemblyUsageOccurrence>(i);
+      if (use.IsNull()) {
+        continue;
+      }
+      const auto [part, shape] = placed_by(use, part_of);
+      if (part.IsNull() && !shape.IsNull() && over[index(model()->Number(shape))]) {
+        return i;
+      }
+    }
+    return 0;
+  }
+
+  // The frames that say where a solid stands: the two a placement goes between, those of a
+  // mapped item, and one that's an item of its representation, which OCCT moves a part by.
+  std::vector<Frame> frames() const {
+    std::set<int> found;
+    auto add = [&](const Handle(Standard_Transient) & one) {
+      if (!one.IsNull() && one->IsKind(STANDARD_TYPE(StepGeom_Axis2Placement3d))) {
+        found.insert(model()->Number(one));
+      }
+    };
+    const std::vector<bool> over = above();
+    for (int i = 1; i <= model()->NbEntities(); ++i) {
+      if (!over[index(i)]) {
+        continue;
+      }
+      if (const auto tie =
+              entity<StepRepr_ShapeRepresentationRelationshipWithTransformation>(i);
+          !tie.IsNull()) {
+        const auto between = Handle(StepRepr_ItemDefinedTransformation)::DownCast(
+            tie->TransformationOperator().Value());
+        if (!between.IsNull()) {
+          add(between->TransformItem1());
+          add(between->TransformItem2());
+        }
+      } else if (const auto item = entity<StepRepr_MappedItem>(i); !item.IsNull()) {
+        add(item->MappingTarget());
+        if (!item->MappingSource().IsNull()) {
+          add(item->MappingSource()->MappingOrigin());
+        }
+      } else if (const auto rep = entity<StepRepr_Representation>(i);
+                 !rep.IsNull() && !rep->Items().IsNull()) {
+        for (int k = 1; k <= rep->NbItems(); ++k) {
+          add(rep->ItemsValue(k));
+        }
+      }
+    }
+    std::vector<Frame> all;
+    for (const int i : found) {
+      const auto frame = entity<StepGeom_Axis2Placement3d>(i);
+      Frame one;
+      one.entity = i;
+      if (frame->HasAxis()) {
+        one.axis = ratios(frame->Axis());
+      }
+      if (frame->HasRefDirection()) {
+        one.reference = ratios(frame->RefDirection());
+      }
+      all.push_back(one);
     }
     return all;
   }
@@ -517,7 +592,7 @@ public:
   }
 
   // Each placement by an operator, of which OCCT takes the axes and the origin and neither the
-  // scale nor the hand; and each that's by nothing OCCT knows.
+  // scale nor the hand; each that's by nothing OCCT knows; and each that leaves a solid behind.
   std::vector<Operator> operators() {
     std::vector<Operator> all;
     auto frame = [](const Handle(Standard_Transient) & one) {
@@ -526,12 +601,13 @@ public:
     for (int i = 1; i <= model()->NbEntities(); ++i) {
       Handle(Standard_Transient) by;
       bool from_frame = false;
-      uint64_t solids = 0;
+      uint64_t solids = 0, leaves = 0;
       if (const auto item = entity<StepRepr_MappedItem>(i); !item.IsNull()) {
         by = item->MappingTarget();
         from_frame = frame(by) && !item->MappingSource().IsNull() &&
                      frame(item->MappingSource()->MappingOrigin());
         solids = tally_.of(result(i)).solids;
+        leaves = left_by(item);
       } else if (const auto tie =
                      entity<StepRepr_ShapeRepresentationRelationshipWithTransformation>(i);
                  !tie.IsNull()) {
@@ -549,18 +625,19 @@ public:
       } else {
         continue;
       }
-      if (from_frame) {
+      if (from_frame && leaves == 0) {
         continue;
       }
       Operator one;
       one.entity = i;
       one.solids = solids;
+      one.leaves = leaves;
       if (const auto with = Handle(StepGeom_CartesianTransformationOperator3d)::DownCast(by);
           !with.IsNull()) {
         one.scale = with->HasScale() ? with->Scale() : 1.;
         one.axes = {axis(with->Axis1()), axis(with->Axis2()), axis(with->Axis3())};
       } else {
-        one.unmade = true;
+        one.unmade = !from_frame;
       }
       all.push_back(one);
     }
@@ -708,6 +785,50 @@ private:
   }
   TopoDS_Shape result(int index) const { return result(model()->Value(index)); }
 
+  // The solids `item` brings where they were drawn, with the shape it maps: OCCT moves that one,
+  // then adds the shapes tied to it as they were drawn, which is right only if it moves it
+  // nowhere; and with a drawing tied to it, the shape once more.
+  uint64_t left_by(const Handle(StepRepr_MappedItem) & item) {
+    const Handle(StepRepr_Representation) mapped =
+        item->MappingSource().IsNull() ? Handle(StepRepr_Representation)()
+                                       : item->MappingSource()->MappedRepresentation();
+    const TopoDS_Shape came = result(item);
+    if (mapped.IsNull() || came.IsNull()) {
+      return 0;
+    }
+    auto solids = [&](const Handle(StepRepr_Representation) & of) {
+      return of.IsNull() ? 0 : tally_.of(result(of)).solids;
+    };
+    uint64_t tied = 0, again = 0;
+    for (Interface_EntityIterator by = graph().Sharings(mapped); by.More(); by.Next()) {
+      if (is_drawings_tie(by.Value())) {
+        again = Counts::sum(again, solids(mapped));
+      } else if (!is_plain_tie(by.Value())) {
+        continue;
+      }
+      const auto tie = Handle(StepRepr_RepresentationRelationship)::DownCast(by.Value());
+      tied = Counts::sum(tied, solids(tie->Rep1() == mapped ? tie->Rep2() : tie->Rep1()));
+    }
+    const TopoDS_Shape drawn = result(mapped);
+    const bool still = !drawn.IsNull() && came.ShapeType() == TopAbs_COMPOUND &&
+                       TopoDS_Iterator(came).More() &&
+                       in_one_place(TopoDS_Iterator(came).Value().Location(), drawn.Location());
+    return Counts::sum(again, still ? 0 : tied);
+  }
+
+  // Whether two places are one but for rounding: each number to 1e-9, in millimetres.
+  static bool in_one_place(const TopLoc_Location &a, const TopLoc_Location &b) {
+    const gp_Trsf first = a.Transformation(), second = b.Transformation();
+    for (int row = 1; row <= 3; ++row) {
+      for (int column = 1; column <= 4; ++column) {
+        if (std::abs(first.Value(row, column) - second.Value(row, column)) > 1e-9) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   // Transfers every root, a stated solid that `stand_ins` has taken as already come.
   void transfer(const std::map<int, TopoDS_Shape> &stand_ins) {
     for (const auto &[i, shape] : stand_ins) {
@@ -773,38 +894,145 @@ private:
     return order;
   }
 
-  // Whether `one` is a piece of geometry or topology: a point, a direction, a curve, a surface,
-  // a placement, an edge, a face, or a solid. What's drawn of a part, a note or its style, isn't.
-  static bool is_shape(const Handle(Standard_Transient) & one) {
-    const std::string_view kind = one->DynamicType()->Name();
-    return one->IsKind(STANDARD_TYPE(StepRepr_RepresentationItem)) &&
-           (kind.rfind("StepGeom_", 0) == 0 || kind.rfind("StepShape_", 0) == 0);
+  static size_t index(int entity) { return static_cast<size_t>(entity); }
+
+  Handle(Interface_Check) check(int entity) const {
+    return entity == 0 ? model()->GlobalCheck(true) : model()->Check(entity, true);
   }
 
-  // Whether `one` says what a part's shape is made of, or where a part or a shape stands. One
-  // OCCT can't read, it crashes on, or puts the part where it was drawn. Not a relationship
-  // that ties a drawing to a shape (`MECHANICAL_DESIGN_AND_DRAUGHTING_RELATIONSHIP`), which
-  // places nothing, and which 11 of NIST's files write wrong, 153 times; nor a representation
-  // that may hold what OCCT doesn't know beside its solids.
-  static bool is_place(const Handle(Standard_Transient) & one) {
-    for (const auto &kind :
-         {STANDARD_TYPE(StepShape_AdvancedBrepShapeRepresentation),
-          STANDARD_TYPE(StepShape_FacetedBrepShapeRepresentation),
-          STANDARD_TYPE(StepRepr_MappedItem), STANDARD_TYPE(StepRepr_RepresentationMap),
-          STANDARD_TYPE(StepRepr_ShapeRepresentationRelationship),
-          STANDARD_TYPE(StepRepr_ItemDefinedTransformation),
-          STANDARD_TYPE(StepShape_ShapeDefinitionRepresentation),
-          STANDARD_TYPE(StepShape_ContextDependentShapeRepresentation),
-          STANDARD_TYPE(StepRepr_NextAssemblyUsageOccurrence)}) {
-      if (one->IsKind(kind)) {
-        return true;
+  // Marks entities, each once, and gives them back to be gone on from.
+  struct Marks {
+    const Handle(StepData_StepModel) model;
+    std::vector<bool> marked;
+    std::vector<int> next;
+
+    explicit Marks(const Handle(StepData_StepModel) & of)
+        : model(of), marked(index(of->NbEntities()) + 1) {}
+    void mark(const Handle(Standard_Transient) & one) {
+      const int at = one.IsNull() ? 0 : model->Number(one);
+      if (at != 0 && !marked[index(at)]) {
+        marked[index(at)] = true;
+        next.push_back(at);
       }
     }
-    return false;
+    // One marked and not gone on from yet, or none.
+    Handle(Standard_Transient) take() {
+      if (next.empty()) {
+        return {};
+      }
+      const int at = next.back();
+      next.pop_back();
+      return model->Value(at);
+    }
+  };
+
+  // The solids the file states, and what holds one or says where it stands, up to the top of
+  // its assembly, by index: a representation of it, the map and the mapped item of that, what
+  // ties it to another, the part whose shape it is, that part's uses, and their places.
+  std::vector<bool> above() const {
+    Marks over(model());
+    for (const int i : stated_) {
+      over.mark(model()->Value(i));
+    }
+    while (const Handle(Standard_Transient) one = over.take()) {
+      if (is_tie(one)) {
+        const auto tie = Handle(StepRepr_RepresentationRelationship)::DownCast(one);
+        over.mark(Handle(StepShape_ShapeRepresentation)::DownCast(tie->Rep1()));
+        over.mark(Handle(StepShape_ShapeRepresentation)::DownCast(tie->Rep2()));
+      } else if (const auto shape = Handle(StepShape_ShapeDefinitionRepresentation)::DownCast(one);
+                 !shape.IsNull()) {
+        over.mark(product_of(shape));
+      } else if (const auto states =
+                     Handle(StepShape_ContextDependentShapeRepresentation)::DownCast(one);
+                 !states.IsNull()) {
+        over.mark(states->RepresentationRelation());
+      }
+      for (Interface_EntityIterator by = graph().Sharings(one); by.More(); by.Next()) {
+        if (const auto use = Handle(StepRepr_NextAssemblyUsageOccurrence)::DownCast(by.Value());
+            !use.IsNull()) {
+          if (use->RelatedProductDefinition() == one) {
+            over.mark(use);
+          }
+        } else if (by.Value()->IsKind(STANDARD_TYPE(StepRepr_ProductDefinitionShape))) {
+          if (one->IsKind(STANDARD_TYPE(StepRepr_NextAssemblyUsageOccurrence))) {
+            over.mark(by.Value());
+          }
+        } else if (is_tie(by.Value()) ||
+                   by.Value()->IsKind(STANDARD_TYPE(StepShape_ShapeRepresentation)) ||
+                   by.Value()->IsKind(STANDARD_TYPE(StepRepr_RepresentationMap)) ||
+                   by.Value()->IsKind(STANDARD_TYPE(StepRepr_MappedItem)) ||
+                   by.Value()->IsKind(STANDARD_TYPE(StepShape_ShapeDefinitionRepresentation)) ||
+                   by.Value()->IsKind(
+                       STANDARD_TYPE(StepShape_ContextDependentShapeRepresentation))) {
+          over.mark(by.Value());
+        }
+      }
+    }
+    return over.marked;
   }
 
-  static bool ends(std::string_view text, std::string_view with) {
-    return text.size() >= with.size() && text.substr(text.size() - with.size()) == with;
+  // What the solids the file states rest on, by index: `above`, and all each of those is made
+  // of, placed by, and measured in. Not a part's definition, which gives only its names; nor
+  // what else a representation holds, a drawing's text or loose geometry, but for an item that
+  // maps nothing, which OCCT crashes on; nor a tie from a part's own shape to nothing OCCT
+  // knows, which leaves the part as it is.
+  std::vector<bool> rested_on() const {
+    const std::vector<bool> over = above();
+    const Parts part_of = parts();
+    auto is_part = [&](const Handle(StepRepr_Representation) & rep) {
+      return !rep.IsNull() && part_of.count(model()->Number(rep)) != 0;
+    };
+    Marks on(model());
+    for (int i = 1; i <= model()->NbEntities(); ++i) {
+      const auto rep = entity<StepShape_ShapeRepresentation>(i);
+      for (int k = 1; !rep.IsNull() && !rep->Items().IsNull() && k <= rep->NbItems(); ++k) {
+        const auto item = Handle(StepRepr_MappedItem)::DownCast(rep->ItemsValue(k));
+        if (!item.IsNull() && item->MappingSource().IsNull()) {
+          on.mark(item);
+        }
+      }
+      if (!over[index(i)] || !entity<StepBasic_ProductDefinition>(i).IsNull()) {
+        continue;
+      }
+      if (const auto tie = entity<StepRepr_RepresentationRelationship>(i);
+          !tie.IsNull() && is_plain_tie(tie) && (is_part(tie->Rep1()) || is_part(tie->Rep2()))) {
+        continue;
+      }
+      on.mark(model()->Value(i));
+    }
+    while (const Handle(Standard_Transient) one = on.take()) {
+      const bool holder = one->IsKind(STANDARD_TYPE(StepShape_ShapeRepresentation));
+      for (Interface_EntityIterator held = graph().Shareds(one); held.More(); held.Next()) {
+        const Handle(Standard_Transient) & under = held.Value();
+        const bool stops =
+            holder ? !(under->IsKind(STANDARD_TYPE(StepRepr_RepresentationContext)) ||
+                       under->IsKind(STANDARD_TYPE(StepGeom_Axis2Placement3d)))
+                   : (under->IsKind(STANDARD_TYPE(StepRepr_Representation)) &&
+                      !under->IsKind(STANDARD_TYPE(StepRepr_DefinitionalRepresentation))) ||
+                         under->IsKind(STANDARD_TYPE(StepRepr_RepresentationContext)) ||
+                         under->IsKind(STANDARD_TYPE(StepBasic_ProductDefinition)) ||
+                         (under->IsKind(STANDARD_TYPE(StepRepr_PropertyDefinition)) &&
+                          !under->IsKind(STANDARD_TYPE(StepRepr_ProductDefinitionShape)));
+        if (!stops) {
+          on.mark(under);
+        }
+      }
+    }
+    return on.marked;
+  }
+
+  // Whether `one` ties two representations of a shape, in one place or at two; one that ties a
+  // drawing to a shape places nothing.
+  static bool is_tie(const Handle(Standard_Transient) & one) {
+    return is_plain_tie(one) ||
+           one->IsKind(STANDARD_TYPE(StepRepr_ShapeRepresentationRelationshipWithTransformation));
+  }
+  static bool is_plain_tie(const Handle(Standard_Transient) & one) {
+    return one->DynamicType() == STANDARD_TYPE(StepRepr_ShapeRepresentationRelationship);
+  }
+  static bool is_drawings_tie(const Handle(Standard_Transient) & one) {
+    return one->DynamicType() ==
+           STANDARD_TYPE(StepRepr_MechanicalDesignAndDraughtingRelationship);
   }
 
   static bool is_triangles(const Handle(Standard_Transient) & one) {
@@ -834,6 +1062,33 @@ private:
                              : property->Definition().ProductDefinition();
   }
 
+  // The product a definition says a representation is a part of the shape of.
+  static Handle(StepBasic_ProductDefinition) product_of_aspect(
+      const Handle(StepShape_ShapeDefinitionRepresentation) & shape) {
+    const auto property = shape->Definition().PropertyDefinition();
+    const auto aspect =
+        property.IsNull() ? Handle(StepRepr_ShapeAspect)() : property->Definition().ShapeAspect();
+    return aspect.IsNull() || aspect->OfShape().IsNull()
+               ? Handle(StepBasic_ProductDefinition)()
+               : aspect->OfShape()->Definition().ProductDefinition();
+  }
+
+  // The first part whose shape each representation is, by the representation's index.
+  using Parts = std::map<int, Handle(StepBasic_ProductDefinition)>;
+  Parts parts() const {
+    Parts all;
+    for (int i = 1; i <= model()->NbEntities(); ++i) {
+      const auto shape = entity<StepShape_ShapeDefinitionRepresentation>(i);
+      if (shape.IsNull() || shape->UsedRepresentation().IsNull()) {
+        continue;
+      }
+      if (const auto part = product_of(shape); !part.IsNull()) {
+        all.emplace(model()->Number(shape->UsedRepresentation()), part);
+      }
+    }
+    return all;
+  }
+
   // The use of a part whose place `one` states, if it states one.
   static Handle(StepRepr_NextAssemblyUsageOccurrence) use_of(
       const Handle(Standard_Transient) & one) {
@@ -845,16 +1100,24 @@ private:
         states->RepresentedProductRelation()->Definition().ProductDefinitionRelationship());
   }
 
-  // The part OCCT places for `use`: the one whose shape (`part_of`, by its representation) is
-  // the first representation its relationship ties, or the second where the two are given the
-  // other way round (STEPConstruct_Assembly::CheckSRRReversesNAUO).
-  Handle(StepBasic_ProductDefinition) placed_by(
-      const Handle(StepRepr_NextAssemblyUsageOccurrence) & use,
-      const std::map<int, Handle(StepBasic_ProductDefinition)> &part_of) const {
+  // The part OCCT places for `use`, or none if the shape its place is stated of, the last of
+  // them, is no part's.
+  struct PlacedPart {
+    Handle(StepBasic_ProductDefinition) part;
+    Handle(StepRepr_Representation) shape;
+  };
+
+  // The part whose shape is the first representation the use's relationship ties, or the second
+  // where the two are given the other way round (STEPConstruct_Assembly::CheckSRRReversesNAUO):
+  // where they're the use's two parts so, or, neither way being whole, either is.
+  PlacedPart placed_by(const Handle(StepRepr_NextAssemblyUsageOccurrence) & use,
+                       const Parts &part_of) const {
     auto part_with = [&](const Handle(StepRepr_Representation) & rep) {
       const auto found = part_of.find(model()->Number(rep));
       return found == part_of.end() ? Handle(StepBasic_ProductDefinition)() : found->second;
     };
+    const auto placed = use->RelatedProductDefinition(), in = use->RelatingProductDefinition();
+    PlacedPart out;
     for (Interface_EntityIterator of = graph().Sharings(use); of.More(); of.Next()) {
       if (!of.Value()->IsKind(STANDARD_TYPE(StepRepr_ProductDefinitionShape))) {
         continue;
@@ -870,14 +1133,16 @@ private:
           continue;
         }
         const auto first = part_with(tie->Rep1()), second = part_with(tie->Rep2());
-        const bool reversed = second == use->RelatedProductDefinition() &&
-                              first == use->RelatingProductDefinition() && first != second;
-        if (const auto part = reversed ? second : first; !part.IsNull()) {
-          return part;
+        const bool reversed =
+            !(first == placed && second == in) && (second == placed || first == in);
+        out.shape = reversed ? tie->Rep2() : tie->Rep1();
+        out.part = reversed ? second : first;
+        if (!out.part.IsNull()) {
+          return out;
         }
       }
     }
-    return {};
+    return out;
   }
 
   // The size `context` gives a length in millimetres and an angle in radians, as OCCT's
@@ -916,12 +1181,20 @@ private:
             cut->BasisCurve()->IsKind(STANDARD_TYPE(StepGeom_Ellipse)));
   }
 
-  static std::optional<gp_XYZ> axis(const Handle(StepGeom_Direction) & given) {
-    if (given.IsNull() || given->DirectionRatios().IsNull() || given->NbDirectionRatios() < 3) {
-      return {};
+  // The numbers a direction is written with, none if it's nothing.
+  static std::vector<double> ratios(const Handle(StepGeom_Direction) & given) {
+    std::vector<double> all;
+    if (!given.IsNull() && !given->DirectionRatios().IsNull()) {
+      for (int k = 1; k <= given->NbDirectionRatios(); ++k) {
+        all.push_back(given->DirectionRatiosValue(k));
+      }
     }
-    return gp_XYZ(given->DirectionRatiosValue(1), given->DirectionRatiosValue(2),
-                  given->DirectionRatiosValue(3));
+    return all;
+  }
+
+  static std::optional<gp_XYZ> axis(const Handle(StepGeom_Direction) & given) {
+    const std::vector<double> all = ratios(given);
+    return all.size() < 3 ? std::nullopt : std::optional(gp_XYZ(all[0], all[1], all[2]));
   }
 
   static std::string text(const Handle(TCollection_HAsciiString) & given) {

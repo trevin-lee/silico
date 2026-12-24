@@ -42,11 +42,21 @@ mod ffi {
         held: u32,
     }
 
-    /// An entity that isn't written as its kind is, if `entity` isn't 0, and what OCCT couldn't
-    /// take of it.
-    struct StepUnread {
+    /// Which of the notes OCCT made of an entity, or of the file as a whole (0), from 1.
+    #[derive(Clone, Copy)]
+    struct StepNoted {
         entity: u32,
-        what: String,
+        nth: u32,
+    }
+
+    /// What OCCT couldn't take of an entity, or of the file as a whole (0): the entity's kind,
+    /// as OCCT names it, the sort of note it is, and the note.
+    #[derive(Debug, Clone)]
+    struct StepNote {
+        entity: u32,
+        kind: String,
+        sort: String,
+        said: String,
     }
 
     /// A point with a coordinate past the limit asked of, if `entity` isn't 0.
@@ -64,9 +74,21 @@ mod ffi {
         places: bool,
     }
 
+    /// A frame a solid stands by: the ratios its axis and its reference direction are written
+    /// with, each if it's given.
+    #[derive(Debug, Clone)]
+    struct StepFrame {
+        entity: u32,
+        has_axis: bool,
+        axis: Vec<f64>,
+        has_reference: bool,
+        reference: Vec<f64>,
+    }
+
     /// A placement by an operator: its scale, which of its three axes it gives, those axes one
-    /// after another, and how many solids came of what it places; or one by nothing OCCT knows
-    /// (`unmade`).
+    /// after another, and how many solids came of what it places; one by nothing OCCT knows
+    /// (`unmade`); or one by two frames that `leaves` so many of its solids where they were
+    /// drawn.
     struct StepOperator {
         entity: u32,
         unmade: bool,
@@ -74,6 +96,7 @@ mod ffi {
         given: [bool; 3],
         axes: [f64; 9],
         solids: u64,
+        leaves: u64,
     }
 
     /// Shapes counted, as `silico_protocol::ShapeCounts` is.
@@ -122,10 +145,13 @@ mod ffi {
         fn step_reading<'a>(file: &'a [u8]) -> Result<UniquePtr<StepReading<'a>>>;
         fn parsed(self: &StepReading) -> bool;
         fn number(self: &StepReading, entity: u32) -> Result<u32>;
-        fn unread(self: &StepReading) -> Result<StepUnread>;
+        fn noted(self: &StepReading) -> Result<Vec<StepNoted>>;
+        fn note(self: &StepReading, noted: StepNoted) -> Result<StepNote>;
         fn far_point(self: &StepReading, limit: f64) -> Result<StepFar>;
         fn stated(self: &StepReading) -> Result<Vec<u32>>;
         fn holds(self: &StepReading, most: u64) -> Result<Vec<StepHold>>;
+        fn placed_no_part(self: &StepReading) -> Result<u32>;
+        fn frames(self: &StepReading) -> Result<Vec<StepFrame>>;
         fn units(self: &StepReading) -> Result<Vec<StepUnits>>;
         fn angle_in(self: Pin<&mut StepReading>, representation: u32) -> Result<u32>;
         fn transfer(self: Pin<&mut StepReading>, most: u64) -> Result<bool>;

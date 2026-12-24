@@ -2367,8 +2367,10 @@ std::string stepEntry(Make make) {
     if (!reading.parsed()) return "{\"not_done\": \"parse\"}";
     if (!reading.transfer(1000)) return "{\"not_done\": \"order\"}";
     const silico_step::Counts counts = reading.counts();
-    TopoDS_Compound all;
+    // The solids where they stand; and each settled in its own frame, as the worker settles one.
+    TopoDS_Compound all, settled;
     BRep_Builder().MakeCompound(all);
+    BRep_Builder().MakeCompound(settled);
     std::map<int, int> ranks;  // by the entity's place, so in the file's order
     const std::vector<silico_step::Placed> placed = reading.placed();
     for (const silico_step::Placed& one : placed) ranks.emplace(one.entity, 0);
@@ -2381,8 +2383,12 @@ std::string stepEntry(Make make) {
         came += (came.empty() ? "" : " ") + stepCounts(reading.came_as(one.entity));
       } else {
         BRep_Builder().Add(all, one.solid);
+        BRep_Builder().Add(settled, silico_step::settled(one.solid.Located(TopLoc_Location())));
       }
     }
+    std::ostringstream blob;
+    BinTools::Write(settled, blob, false, false, BinTools_FormatVersion_CURRENT);
+    const std::string bytes = blob.str();
     GProp_GProps written;
     BRepGProp::VolumeProperties(c.shape, written);
     int solids = 0;
@@ -2390,7 +2396,7 @@ std::string stepEntry(Make make) {
     std::string body = summarize(all, false);
     body.pop_back();  // the closing brace
     return body + ", \"solids\": " + std::to_string(placed.size()) + ", \"of\": \"" + of + "\", \"came_as\": \"" + came +
-           "\", \"loose\": \"" + stepCounts(counts) + "\", \"written\": \"" + hexd(written.Mass()) + "\", \"written_solids\": " + std::to_string(solids) +
+           "\", \"loose\": \"" + stepCounts(counts) + "\", \"settled_bytes\": \"" + hex64(fnv1a(bytes.data(), bytes.size())) + "\", \"written\": \"" + hexd(written.Mass()) + "\", \"written_solids\": " + std::to_string(solids) +
            ", \"written_valid\": " + (BRepCheck_Analyzer(c.shape).IsValid() ? "1" : "0") + "}";
   } catch (const Standard_Failure& e) {
     return "{" + failureOf(e) + "}";

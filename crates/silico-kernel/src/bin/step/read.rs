@@ -1,9 +1,9 @@
 //! `ReadStep`: a STEP file's bytes read to its solids by OCCT's plain reader
 //! (docs/ports/step-import.md, *The worker*). A step at a time, each before anything it keeps
-//! OCCT from: the file parsed; its points, assembly, and units checked, before anything is
-//! transferred, since OCCT hangs or crashes on the first two and guesses at the third; the
-//! whole transferred, healed; its solids counted, before any is gone through; and what came
-//! of each checked, before it's measured, once however often it's placed. What a file is
+//! OCCT from: the file parsed; what its solids rest on, its points, its assembly, its units,
+//! and its frames checked, before anything is transferred, since OCCT hangs or crashes on some
+//! and guesses at the rest; the whole transferred, healed; its solids counted, before any is
+//! measured; and what came of each checked, once however often it's placed. What a file is
 //! refused for is decided in [`rules`], from facts the C++ gives.
 
 use std::pin::Pin;
@@ -35,10 +35,7 @@ pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
     if let Some(fault) = before(reading.as_mut())? {
         return Err(refused(&reading, fault));
     }
-    let numbered = reading
-        .as_mut()
-        .transfer(u64::from(MAX_STEP_SOLIDS))
-        .map_err(thrown)?;
+    let numbered = reading.as_mut().transfer(MAX_STEP_PLACES).map_err(thrown)?;
     if let Some(fault) = after(&reading, numbered)? {
         return Err(refused(&reading, fault));
     }
@@ -60,9 +57,11 @@ pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
 
 /// What keeps the file from being transferred at all, if anything.
 fn before(mut reading: Pin<&mut ffi::StepReading>) -> Result<Option<StepFault>, Failure> {
-    let ffi::StepUnread { entity, what } = reading.unread().map_err(thrown)?;
-    if entity != 0 {
-        return Ok(Some(StepFault::Unread { entity, what }));
+    for noted in reading.noted().map_err(thrown)? {
+        let fault = rules::note_fault(&reading.note(noted).map_err(thrown)?);
+        if fault.is_some() {
+            return Ok(fault);
+        }
     }
     let far = reading.far_point(MAX_STEP_COORDINATE).map_err(thrown)?;
     if far.entity != 0 {
@@ -71,10 +70,18 @@ fn before(mut reading: Pin<&mut ffi::StepReading>) -> Result<Option<StepFault>, 
             value: far.value,
         }));
     }
-    // More of them than the places an assembly may have are more places than that.
+    // Listed only so far as they come to more places than an assembly may have.
     let holds = reading.holds(MAX_STEP_PLACES).map_err(thrown)?;
     let assembly = rules::Assembly::new(&holds);
     if let Some(fault) = assembly.fault() {
+        return Ok(Some(fault));
+    }
+    let entity = reading.placed_no_part().map_err(thrown)?;
+    if entity != 0 {
+        return Ok(Some(StepFault::NoPart { entity }));
+    }
+    let frames = reading.frames().map_err(thrown)?;
+    if let Some(fault) = frames.iter().find_map(rules::frame_fault) {
         return Ok(Some(fault));
     }
     let units = reading.units().map_err(thrown)?;
@@ -89,7 +96,14 @@ fn before(mut reading: Pin<&mut ffi::StepReading>) -> Result<Option<StepFault>, 
 /// What keeps the solids transferred from being gone through, if anything: too many, a
 /// placement OCCT doesn't make as it's stated, or no order to number them in.
 fn after(reading: &ffi::StepReading, numbered: bool) -> Result<Option<StepFault>, Failure> {
-    let solids = reading.counts().map_err(thrown)?.solids;
+    // One a drawing brings again where it stands is the same solid, so they're counted placed;
+    // but past the places an assembly may have, none was gone through to be.
+    let all = reading.counts().map_err(thrown)?.solids;
+    let solids = if all > MAX_STEP_PLACES {
+        all
+    } else {
+        u64::from(reading.solids())
+    };
     if solids > u64::from(MAX_STEP_SOLIDS) {
         return Ok(Some(StepFault::TooManySolids { solids }));
     }
@@ -119,8 +133,9 @@ fn shape(reading: &ffi::StepReading, n: u32) -> Result<StepShape, Failure> {
     })
 }
 
-/// The `n`th shape's solid, or why it isn't sound. One that's valid until its B-rep is read
-/// back, its healed edges a last digit past their tolerances, is settled there.
+/// The `n`th shape's solid, or why it isn't sound. One that's invalid once its B-rep is read
+/// back may only have healed edges a last digit past their tolerances, so it's settled, and
+/// sent if that makes it valid.
 fn solid(reading: &ffi::StepReading, n: u32) -> Result<StepCame, Failure> {
     if !reading.closed(n).map_err(thrown)? {
         return Ok(StepCame::Faulty(SolidFault::Open));
@@ -158,10 +173,7 @@ fn sealed(brep: &cxx::UniquePtr<cxx::CxxString>) -> Result<Vec<u8>, Failure> {
     let Some(brep) = brep.as_ref() else {
         return Err(super::internal("the STEP reader returned no solid"));
     };
-    let mut bytes = Vec::with_capacity(brep.len() + 4);
-    bytes.extend_from_slice(brep.as_bytes());
-    bytes.extend_from_slice(&silico_kernel::brep_checksum(brep.as_bytes()));
-    Ok(bytes)
+    Ok(silico_kernel::seal_brep(brep.as_bytes()))
 }
 
 /// The solid of `brep`, measured and described if it's sound, each value one the core takes.
@@ -201,23 +213,18 @@ fn placed(reading: &ffi::StepReading, n: u32, shapes: &[StepShape]) -> Result<St
         _ => None,
     };
     let far = match bounds {
-        Some(bounds) if past(place.reach(bounds)) => {
+        Some(bounds) if place.reach(bounds) > MAX_LENGTH => {
             let there = sealed(&reading.brep_there(n).map_err(thrown)?)?;
             silico_kernel::from_brep(&there)
                 .and_then(|there| silico_kernel::summarize(&there))
                 .map_err(super::failure)?
                 .bounds
                 .map(|bounds| StepPlace::HERE.reach(bounds))
-                .filter(|&reach| past(reach))
+                .filter(|&reach| reach > MAX_LENGTH)
         }
         _ => None,
     };
     Ok(StepSolid { shape, place, far })
-}
-
-/// Whether a reach is past a kilometre: one that isn't a number is.
-fn past(reach: f64) -> bool {
-    reach > MAX_LENGTH || reach.is_nan()
 }
 
 fn counts(counts: &ffi::StepCounts) -> ShapeCounts {
@@ -262,6 +269,9 @@ mod tests {
         let broken = Failure::new(Refusal::Internal {
             what: "the reader returned no solid".to_owned(),
         });
-        assert_eq!(of_the_solid(broken.clone()), Err(broken));
+        let out_of_memory = Failure::new(Refusal::OutOfMemory);
+        for of_the_read in [broken, out_of_memory] {
+            assert_eq!(of_the_solid(of_the_read.clone()), Err(of_the_read));
+        }
     }
 }
