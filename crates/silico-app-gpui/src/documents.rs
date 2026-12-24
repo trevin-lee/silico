@@ -955,8 +955,8 @@ impl<P: Clients + 'static> Documents<P> {
             && self.asking.is_empty()
             && self.quit_saves.is_empty()
             && self.dialog.is_none()
-            && let Some(document) = (self.open.iter())
-                .find(|d| d.changed && d.work.is_none() && d.asks.is_empty())
+            && let Some(document) =
+                (self.open.iter()).find(|d| d.changed && d.work.is_none() && d.asks.is_empty())
         {
             // Edited since the quit was asked, and not asked about.
             self.ask(Asking::Close(document.id));

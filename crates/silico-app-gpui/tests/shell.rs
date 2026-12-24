@@ -1024,25 +1024,28 @@ fn a_document_closes_while_its_rebuild_is_still_running() {
 
 #[test]
 fn the_documents_are_looked_after_with_no_window_drawn() {
-    on_lavapipe("the_documents_are_looked_after_with_no_window_drawn", || {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("block.silico");
-        std::fs::write(&path, BLOCK).unwrap();
-        let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
-        let mut cx = test_app();
-        cx.executor().allow_parking();
-        let start = Start {
-            path: Some(path),
-            ..untitled()
-        };
-        // In no window, so nothing draws it: only the core's wakes have it take its answers.
-        let shell = cx.new(|cx| Shell::new(Arc::clone(&sessions), start, cx));
-        let started = Instant::now();
-        while cx.read(|cx| shell.read(cx).session().is_none()) {
-            assert!(started.elapsed() < PATIENCE, "the open was never taken");
-            std::thread::sleep(Duration::from_millis(10));
-            cx.run_until_parked();
-        }
-        close(cx, shell);
-    });
+    on_lavapipe(
+        "the_documents_are_looked_after_with_no_window_drawn",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("block.silico");
+            std::fs::write(&path, BLOCK).unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            cx.executor().allow_parking();
+            let start = Start {
+                path: Some(path),
+                ..untitled()
+            };
+            // In no window, so nothing draws it: only the core's wakes have it take its answers.
+            let shell = cx.new(|cx| Shell::new(Arc::clone(&sessions), start, cx));
+            let started = Instant::now();
+            while cx.read(|cx| shell.read(cx).session().is_none()) {
+                assert!(started.elapsed() < PATIENCE, "the open was never taken");
+                std::thread::sleep(Duration::from_millis(10));
+                cx.run_until_parked();
+            }
+            close(cx, shell);
+        },
+    );
 }
