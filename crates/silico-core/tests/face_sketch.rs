@@ -4,8 +4,9 @@
 //! and the format's rules (docs/design/m2.1-document-format.md, D7); the real kernel's
 //! frames and solids are silico-kernel's tests/face_sketches.rs.
 
-use super::commands::engine;
+use super::fake_rebuild::{engine, published};
 use super::model::WAIT;
+use super::plane_docs::{cube, on_face, sketch_on, strs};
 use super::sweeps;
 
 use silico_core::ErrorCode;
@@ -19,22 +20,6 @@ use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use silico_core::timeline::{Excepted, timeline};
 use silico_protocol::{Primitive, Reply, Surface};
 use sweeps::*;
-
-/// A face plane's object, as the file writes it.
-fn face(name: &str, x: &str, reversed: bool) -> String {
-    format!(r#"{{"face": "{name}", "x": "{x}", "reversed": {reversed}}}"#)
-}
-
-/// A 4 × 2 rectangle from (1, 1) on the face plane `plane` (its text), sketch `id`.
-fn on_face(id: &str, plane: &str) -> String {
-    rectangle(id, "xy", [1.0, 1.0], 4.0, 2.0)
-        .replace(r#""plane": "xy""#, &format!(r#""plane": {plane}"#))
-}
-
-/// The 10 mm box `b0000001` at the origin.
-fn cube() -> String {
-    box_at("b0000001", [0.0, 0.0, 0.0], 10.0, 10.0, 10.0)
-}
 
 /// The canonical text of a box and an empty sketch on its top face, written by hand: the
 /// sketch holds an object, its plane, so it's written a member to a line (D7); the plane's
@@ -192,7 +177,7 @@ fn the_gate_refuses_a_face_that_isnt_a_faces_stable_name_of_a_feature_before_the
     // Not a name.
     let e = problem(&[
         &cube(),
-        &on_face("s0000001", &face("nonsense", "+x", false)),
+        &sketch_on("s0000001", &on_face("nonsense", "+x", false)),
     ]);
     assert_eq!(e.parameter(), Some("plane.face"));
     assert_eq!(e.feature(), Some("s0000001"));
@@ -206,7 +191,7 @@ fn the_gate_refuses_a_face_that_isnt_a_faces_stable_name_of_a_feature_before_the
     // An edge.
     let e = problem(&[
         &cube(),
-        &on_face("s0000001", &face("b0000001.box.Edge3", "+x", false)),
+        &sketch_on("s0000001", &on_face("b0000001.box.Edge3", "+x", false)),
     ]);
     assert_refused(
         &e,
@@ -218,7 +203,7 @@ fn the_gate_refuses_a_face_that_isnt_a_faces_stable_name_of_a_feature_before_the
     // A vertex.
     let e = problem(&[
         &cube(),
-        &on_face("s0000001", &face("b0000001.box.Vertex1", "+x", false)),
+        &sketch_on("s0000001", &on_face("b0000001.box.Vertex1", "+x", false)),
     ]);
     assert_refused(
         &e,
@@ -232,7 +217,7 @@ fn the_gate_refuses_a_face_that_isnt_a_faces_stable_name_of_a_feature_before_the
         &cube(),
         &second,
         fuse,
-        &on_face("s0000001", &face("f0000001.fuse.Face3", "+x", false)),
+        &sketch_on("s0000001", &on_face("f0000001.fuse.Face3", "+x", false)),
     ]);
     assert_refused(
         &e,
@@ -244,7 +229,7 @@ fn the_gate_refuses_a_face_that_isnt_a_faces_stable_name_of_a_feature_before_the
     // A duplicate: unstable too.
     let e = problem(&[
         &cube(),
-        &on_face("s0000001", &face("b0000001.box.Face6~1", "+x", false)),
+        &sketch_on("s0000001", &on_face("b0000001.box.Face6~1", "+x", false)),
     ]);
     assert_eq!(e.parameter(), Some("plane.face"));
     assert!(
@@ -254,7 +239,7 @@ fn the_gate_refuses_a_face_that_isnt_a_faces_stable_name_of_a_feature_before_the
     );
     // A feature after the sketch: a cycle, which the name can't be read before.
     let e = problem(&[
-        &on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        &sketch_on("s0000001", &on_face("b0000001.box.Face6", "+x", false)),
         &cube(),
     ]);
     assert_eq!(e.parameter(), Some("plane.face"));
@@ -268,13 +253,13 @@ fn the_gate_refuses_a_face_that_isnt_a_faces_stable_name_of_a_feature_before_the
     // Itself: no feature before it.
     let e = problem(&[
         &cube(),
-        &on_face("s0000001", &face("s0000001.sketch.Face1", "+x", false)),
+        &sketch_on("s0000001", &on_face("s0000001.sketch.Face1", "+x", false)),
     ]);
     assert_eq!(e.parameter(), Some("plane.face"));
     // A box named as a cut made it.
     let e = problem(&[
         &cube(),
-        &on_face("s0000001", &face("b0000001.cut.Face3", "+x", false)),
+        &sketch_on("s0000001", &on_face("b0000001.cut.Face3", "+x", false)),
     ]);
     assert_refused(
         &e,
@@ -286,7 +271,7 @@ fn the_gate_refuses_a_face_that_isnt_a_faces_stable_name_of_a_feature_before_the
     // A face of a feature before it, stably named: taken.
     checked(&[
         &cube(),
-        &on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        &sketch_on("s0000001", &on_face("b0000001.box.Face6", "+x", false)),
     ])
     .unwrap();
 }
@@ -316,13 +301,9 @@ fn a_fillets_edges_are_refused_by_the_gate_as_before() {
 fn padded() -> Vec<String> {
     vec![
         cube(),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &on_face("b0000001.box.Face6", "+x", false)),
         pad("p0000001", Some("b0000001"), "s0000001", &one_side("3")),
     ]
-}
-
-fn strs(features: &[String]) -> Vec<&str> {
-    features.iter().map(String::as_str).collect()
 }
 
 #[test]
@@ -381,7 +362,7 @@ fn the_timeline_gives_a_face_sketch_the_faces_feature_as_its_input() {
     // b0000001.box.Face6, and the sketch on it names the box.
     let second = box_at("b0000002", [20.0, 0.0, 0.0], 1.0, 1.0, 1.0);
     let fuse = r#"{"id": "f0000001", "type": "fuse", "v": 1, "name": "Both", "base": "b0000001", "tool": "b0000002"}"#;
-    let sketch = on_face("s0000001", &face("b0000001.box.Face6", "+x", false));
+    let sketch = sketch_on("s0000001", &on_face("b0000001.box.Face6", "+x", false));
     let fused = checked_document(&[&cube(), &second, fuse, &sketch]);
     let drawn = timeline(fused.document(), None, &Excepted::default());
     assert_eq!(drawn.features[3].inputs, [id("b0000001")]);
@@ -394,7 +375,7 @@ fn an_edit_of_the_faces_feature_reaches_the_sketch_and_a_pad_of_it_with_no_base(
     // anew at the commit), as one of its base would.
     let features = [
         cube(),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &on_face("b0000001.box.Face6", "+x", false)),
         pad("p0000001", None, "s0000001", &one_side("3")),
     ];
     let document = read(sweeps::document(&strs(&features)).as_bytes()).unwrap();
@@ -451,14 +432,6 @@ fn the_outline_says_a_face_planes_axis_and_flip_and_its_face_on_a_line_of_its_ow
     );
 }
 
-fn published(engine: &Recompute<FakeKernel>, features: &[&str]) -> std::sync::Arc<Model> {
-    match engine.start(checked_document(features)).wait_timeout(WAIT) {
-        Ok(Ok(RunOutcome::Published(model))) => model,
-        Ok(other) => panic!("not published: {other:?}"),
-        Err(_) => panic!("the recompute didn't finish"),
-    }
-}
-
 #[test]
 fn on_the_fake_a_face_typed_no_plane_breaks_the_sketch_and_blocks_its_pad() {
     // The fake describes every face as a surface of type other, never a plane: the sketch's
@@ -498,7 +471,7 @@ fn a_sketch_on_a_face_no_feature_sweeps_is_still_resolved_and_its_broken_face_re
         &engine(),
         &[
             &cube(),
-            &on_face("s0000001", &face("b0000001.box.Face7", "+x", false)),
+            &sketch_on("s0000001", &on_face("b0000001.box.Face7", "+x", false)),
         ],
     );
     let Some(FeatureOutcome::Broken { errors, .. }) = model.outcome(&id("s0000001")) else {
@@ -517,11 +490,11 @@ fn a_sketch_on_a_face_of_a_pad_blocked_by_its_own_sketch_is_blocked_on_that_sket
     // p1's solid could hold, is blocked on s1 too, and p2 with it.
     let features = [
         cube(),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &on_face("b0000001.box.Face6", "+x", false)),
         pad("p0000001", Some("b0000001"), "s0000001", &one_side("3")),
-        on_face(
+        sketch_on(
             "s0000002",
-            &face("p0000001.pad.Face(G s0000001.sketch.Face1)", "+x", false),
+            &on_face("p0000001.pad.Face(G s0000001.sketch.Face1)", "+x", false),
         ),
         pad("p0000002", Some("p0000001"), "s0000002", &one_side("1")),
     ];
@@ -548,9 +521,9 @@ fn a_sketch_on_a_face_is_never_blocked_by_a_solid_its_name_couldnt_be_in() {
     let features = [
         cube(),
         box_at("b0000002", [20.0, 0.0, 0.0], 5.0, 5.0, 5.0),
-        on_face("s0000002", &face("b0000002.box.Face7", "+x", false)),
+        sketch_on("s0000002", &on_face("b0000002.box.Face7", "+x", false)),
         pad("p0000002", Some("b0000002"), "s0000002", &one_side("1")),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &on_face("b0000001.box.Face6", "+x", false)),
     ];
     let model = published(&engine(), &strs(&features));
     assert_eq!(
@@ -608,10 +581,10 @@ fn a_faces_refusal_waits_for_every_live_solid_so_its_candidates_are_the_same_how
         box_at("b0000002", [20.0, 0.0, 0.0], 5.0, 5.0, 5.0),
         rectangle("s0000003", "xy", [21.0, 1.0], 2.0, 2.0).replace(
             r#""plane": "xy""#,
-            &format!(r#""plane": {}"#, face("b0000002.box.Face6", "+x", false)),
+            &format!(r#""plane": {}"#, on_face("b0000002.box.Face6", "+x", false)),
         ),
         pad("p0000003", Some("b0000002"), "s0000003", &one_side("1")),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &on_face("b0000001.box.Face6", "+x", false)),
     ];
     let mut seen = Vec::new();
     for delay in [0u64, 30, 80] {
@@ -741,7 +714,7 @@ fn a_face_sketchs_pad_is_built_while_an_unrelated_branch_is_still_building() {
     let features = [
         cube(),
         box_at("b0000002", [20.0, 0.0, 0.0], 5.0, 5.0, 5.0),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &on_face("b0000001.box.Face6", "+x", false)),
         pad("p0000001", Some("b0000001"), "s0000001", &one_side("3")),
     ];
     let (while_held, model, rounds, held) = rebuilt_holding_the_small_box(&features, 1);
@@ -777,11 +750,11 @@ fn a_sketch_on_a_face_of_a_face_sketchs_pad_and_its_pad_are_built_while_an_unrel
     let features = [
         cube(),
         box_at("b0000002", [20.0, 0.0, 0.0], 5.0, 5.0, 5.0),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &on_face("b0000001.box.Face6", "+x", false)),
         pad("p0000001", Some("b0000001"), "s0000001", &one_side("3")),
-        on_face(
+        sketch_on(
             "s0000002",
-            &face("p0000001.pad.Face(G s0000001.sketch.Face1)", "+x", false),
+            &on_face("p0000001.pad.Face(G s0000001.sketch.Face1)", "+x", false),
         ),
         pad("p0000002", Some("p0000001"), "s0000002", &one_side("1")),
     ];
@@ -816,7 +789,7 @@ fn beside_a_small_box() -> Vec<String> {
     vec![
         cube(),
         box_at("b0000002", [20.0, 0.0, 0.0], 5.0, 5.0, 5.0),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &on_face("b0000001.box.Face6", "+x", false)),
         pad("p0000001", Some("b0000001"), "s0000001", &one_side("3")),
     ]
 }
@@ -929,11 +902,11 @@ fn while_an_unrelated_branch_is_held_the_rebuild_says_the_sketches_placed_ahead_
     let features = [
         cube(),
         box_at("b0000002", [20.0, 0.0, 0.0], 5.0, 5.0, 5.0),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &on_face("b0000001.box.Face6", "+x", false)),
         pad("p0000001", Some("b0000001"), "s0000001", &one_side("3")),
-        on_face(
+        sketch_on(
             "s0000002",
-            &face("p0000001.pad.Face(G s0000001.sketch.Face1)", "+x", false),
+            &on_face("p0000001.pad.Face(G s0000001.sketch.Face1)", "+x", false),
         ),
         pad("p0000002", Some("p0000001"), "s0000002", &one_side("1")),
     ];
@@ -1052,7 +1025,7 @@ fn a_sketch_on_a_face_is_placed_ahead_only_from_its_own_solid_once_built_never_f
         cube(),
         box_at("b0000002", [20.0, 0.0, 0.0], 5.0, 5.0, 5.0),
         fillet.to_owned(),
-        on_face("s0000001", &face("b0000001.box.Face6", "+x", false)),
+        sketch_on("s0000001", &on_face("b0000001.box.Face6", "+x", false)),
         pad("p0000001", Some("f0000001"), "s0000001", &one_side("3")),
     ];
     let is_fillet = |op: &Op| matches!(op, Op::Fillet { .. });
