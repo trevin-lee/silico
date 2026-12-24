@@ -32,7 +32,7 @@
   }
   function enter() { if (S.dialog) { A.toast('Finish or cancel the dialog first.'); return; } V.ws = 'sim'; S.sel = []; S.selRow = S.selFeature = null; A.syncHighlight(); A.render(); }
   function leave() { if (S.dialog) { A.toast('Finish or cancel the dialog first.'); return; } V.ws = 'design'; V.playing = false; V.phase = 1; S.sel = []; S.selRow = S.selFeature = null; V.hover = null; A.syncHighlight(); A.render(); }
-  function copyStudy() { const d = doc(), st = X.active(d); if (!st) { A.toast('Make a study first.'); return; } let name = ''; X.change((s) => { const c = JSON.parse(JSON.stringify(st)); c.id = X.newId(s, 'st'); c.name = name = X.nextName(s.studies, 'Static'); s.studies.push(c); s.active = c.id; S.expanded['sim-' + c.id] = true; }, 'Copy ' + st.name); V.tab = 'setup'; A.render(); A.toast(`${name} is a copy of ${st.name}, ready to change.`, 'check'); }
+  function copyStudy() { const d = doc(), st = X.active(d); if (!st) { A.toast('Make a study first.'); return; } let name = ''; X.change((s) => { const c = JSON.parse(JSON.stringify(st)); c.id = X.newId(s, 'st'); c.name = name = X.nextName(s.studies, 'Static'); s.studies.push(c); s.active = c.id; S.expanded['sim-st-' + c.id] = true; }, 'Copy ' + st.name); V.tab = 'setup'; A.render(); A.toast(`${name} is a copy of ${st.name}, ready to change.`, 'check'); }
 
   // ───────── Toolbar: the workspace's menu, then SETUP and RESULTS (U1) ─────────
   const wsButton = (name) => `<button class="tb-ws sim-ws" data-sim="wsMenu" aria-haspopup="menu" data-tip="Workspace" data-tipd="Design makes the part. Simulation studies it">${name} ${icon('down')}</button>`;
@@ -75,15 +75,15 @@
     if (E.bodies) { h += g ? row({ id: 'body1', depth: 2, icon: 'body', name: 'Body1', meta: '1 solid', eye: S.vis.body, hidden: !S.vis.body, selected: S.selRow === 'body1', act: 'bodyRow' }) : '<div class="tree-empty">No solid body yet.</div>'; if (g) h += row({ id: 'sim-mat', depth: DEEP, icon: 'simMaterial', name: m ? m.name : 'No material', selected: S.selRow === 'sim-mat' }); }
     const act = X.active(d);
     for (const st of X.studies(d)) {
-      const id = 'sim-' + st.id, open = E[id] !== false && st === act; const [mk, tip] = mark(d, st); const run = X.lastRun(d, st), stale = X.isStale(d, st, run), j = X.job();
-      h += row({ id: 'sim-st-' + st.id, depth: 1, caret: null, icon: 'simStudy', name: st.name, meta: j && j.sid === st.id ? 'running' : st === act ? 'open' : run ? X.glance(run, 'stress') : '', mark: mk, markTip: tip, selected: S.selRow === 'sim-st-' + st.id });
+      const id = 'sim-st-' + st.id, open = E[id] !== false && st === act; const [mk, tip] = mark(d, st); const run = X.lastRun(d, st), stale = X.isStale(d, st, run), j = X.job();
+      h += row({ id, depth: 1, caret: st === act ? open : null, icon: 'simStudy', name: st.name, meta: j && j.sid === st.id ? 'running' : st === act ? 'open' : run ? X.glance(run, 'stress') : '', mark: mk, markTip: tip, selected: S.selRow === id });
       if (!open) continue;
-      h += row({ id: 'sim-fx', depth: 2, caret: E['sim-fx'] !== false, icon: 'simFixture', name: 'Fixtures', meta: st.fixtures.length ? '' : 'none' });
+      h += row({ id: 'sim-fx', depth: 2, caret: st.fixtures.length ? E['sim-fx'] !== false : null, icon: 'simFixture', name: 'Fixtures', meta: st.fixtures.length ? '' : 'none' });
       if (E['sim-fx'] !== false) for (const f of st.fixtures) h += item(d, row, f, 'simFixture', faceWords(d, f.faces), g);
-      h += row({ id: 'sim-ld', depth: 2, caret: E['sim-ld'] !== false, icon: 'simForce', name: 'Loads', meta: st.loads.length ? '' : 'none' });
+      h += row({ id: 'sim-ld', depth: 2, caret: st.loads.length ? E['sim-ld'] !== false : null, icon: 'simForce', name: 'Loads', meta: st.loads.length ? '' : 'none' });
       if (E['sim-ld'] !== false) for (const l of st.loads) h += item(d, row, l, X.DICON[l.kind], X.loadWords(l), g);
       if (V.later) h += `<div class="sim-later">${row({ id: 'sim-cn', depth: 2, icon: 'simLink', name: 'Connections', meta: 'later' })}</div>`;
-      h += row({ id: 'sim-mesh', depth: 2, icon: 'simMesh', name: 'Mesh', meta: `${fmt(X.sizeOf(st))} mm${X.MESHED.has(X.meshKey(d, st)) || (j && j.sid === st.id) ? '' : ', not made'}`, selected: S.selRow === 'sim-mesh' });
+      h += row({ id: 'sim-mesh', depth: 2, icon: 'simMesh', name: 'Mesh', meta: `${fmt(X.sizeOf(st))} mm${X.meshed(d, st) || (j && j.sid === st.id) ? '' : ', not made'}`, selected: S.selRow === 'sim-mesh' });
       h += row({ id: 'sim-res', depth: 2, caret: run ? E['sim-res'] !== false : null, icon: 'simStress', name: 'Results', meta: run ? (stale ? 'out of date' : '') : 'none yet', mark: stale ? 'warn' : null });
       if (run && E['sim-res'] !== false) for (const k of ['stress', 'move', 'factor']) h += row({ id: 'sim-show-' + k, depth: DEEP, icon: RES[k].icon, name: RES[k].name, meta: X.glance(run, k), selected: V.tab === 'results' && !S.selRow && !S.sel.length && X.shown(d, st) === k });
     }
@@ -195,7 +195,7 @@
       const w = X.loadParts(d, x, g).weight, m = d.p.sim.mat; b += row2('Direction', seg('ldDir', [['x', 'X'], ['y', 'Y'], ['z', 'Z']], x.dir)) + row2('Sense', seg('ldFlip', [['1', '+' + x.dir.toUpperCase()], ['0', '−' + x.dir.toUpperCase()]], x.flip ? '1' : '0')) + field('Size', 'size', D.text.size, 'm/s²', D.bad.size, {}) + section('In all') + (w ? note(`<span class="strong">${X.N(w)}</span><span>· Body1 weighs ${fmt(g.volume * 1e-9 * m.rho * 1000, 1)} g</span>`, 'sim-sum') : note(`${icon('error')} <span>Gravity needs a density. ${m ? esc(m.name) + ' has none.' : 'Body1 has no material.'}</span>`, 'err')) + '<div class="hint-block">9.807 m/s² is the Earth’s.</div>';
     } else if (D.type === 'mesh') {
       const h = X.sizeOf(st), n = F.counts(g.volume, h), wall = Math.min(X.geoNow(d).tb, X.geoNow(d).tu); b += section('Element size') + row2('Size', seg('meshAuto', [['1', 'Automatic'], ['0', 'Typed']], st.mesh.auto ? '1' : '0')) + field('Edge length', 'size', st.mesh.auto ? String(X.AUTO) : D.text.size, 'mm', D.bad.size, { off: st.mesh.auto }) + section('What that makes');
-      b += prop('Elements', 'about ' + fmt(n.elements, 0)) + prop('Unknowns', 'about ' + fmt(n.unknowns, 0)) + prop('Through a wall', `${fmt(wall / h, 1)} elements in ${fmt(wall)} mm`); if (h >= 12) b += note(`${icon('warn')} <span>Larger than the holes, 5.5 mm across. The mesh may not be made</span>`, 'warn'); else if (n.gb > 24) b += note(`${icon('warn')} <span>May need about ${fmt(n.gb, 0)} GB of memory to solve</span>`, 'warn'); else if (h > wall) b += note(`${icon('warn')} <span>Less than one element through the thinnest wall. The stress may read low</span>`, 'warn');
+      b += prop('Elements', 'about ' + fmt(n.elements, 0)) + prop('Unknowns', 'about ' + fmt(n.unknowns, 0)) + prop('Through a wall', `${fmt(wall / h, 1)} elements in ${fmt(wall)} mm`); if (h >= X.TOO_BIG) b += note(`${icon('warn')} <span>Larger than the holes, 5.5 mm across. The mesh may not be made</span>`, 'warn'); else if (n.gb > 24) b += note(`${icon('warn')} <span>May need about ${fmt(n.gb, 0)} GB of memory to solve</span>`, 'warn'); else if (h > wall) b += note(`${icon('warn')} <span>Less than one element through the thinnest wall. The stress may read low</span>`, 'warn');
       b += `<button class="check ${V.mesh ? 'on' : ''}" style="margin:8px var(--pad) 0" data-sim="toggle" data-v="mesh"><span class="box"><svg viewBox="0 0 10 10"><path d="M2 5l2 2 4-4"/></svg></span>Show the mesh on the part</button><div class="hint-block">Smaller elements follow the stress better and take longer. Run once more with half the size: if the highest stress barely moves, the mesh is fine enough.</div>`;
     }
     const why = X.blocked(d, D); const bad = Object.values(D.bad).some(Boolean);
@@ -271,6 +271,7 @@
   document.addEventListener('click', (e) => {
     const p = e.target.closest('[data-act="proto"]'); if (p) { if (STATES.some(([k]) => k === p.dataset.k)) { e.stopImmediatePropagation(); state(p.dataset.k); } else { reset(); } return; }
     const pal = e.target.closest('[data-act="runPal"]'); if (pal && C[pal.dataset.cmd]) { e.stopImmediatePropagation(); S.palette = null; A.render(); command(pal.dataset.cmd); return; }
+    const car = e.target.closest('.row[data-id^="sim-"] button.caret'); if (car) { e.stopImmediatePropagation(); S.expanded[car.dataset.id] = S.expanded[car.dataset.id] === false; A.renderBrowser(); return; }
     const row = e.target.closest('.row[data-id^="sim-"]'); if (row && !e.target.closest('.caret,.eye')) { const rid = row.dataset.id; if (e.detail === 2 && !S.dialog && (rid === 'sim-mat' || rid.startsWith('sim-it-'))) { e.stopImmediatePropagation(); if (rid === 'sim-mat') X.openDialog('material'); else DO.edit(rid.slice(7)); return; } if (rowClick(rid, row)) { e.stopImmediatePropagation(); return; } }
     const el = e.target.closest('[data-sim]'); if (!el || el.disabled) return; e.stopImmediatePropagation(); if (S.menu) { S.menu = null; A.renderFloating(); if (/Menu$/.test(el.dataset.sim)) return; } const f = DO[el.dataset.sim]; if (f) f(el.dataset.v, el);
   }, true);

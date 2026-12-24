@@ -50,7 +50,7 @@
 
   // ───────── What the workspace shows. A view, as the camera is: never in the document. ─────────
   const V = { ws: 'design', tab: 'setup', show: 'stress', bands: false, outline: true, high: true, low: false, glyphs: true, mesh: false, scale: 'auto', range: 'result', target: null, playing: false, phase: 1, hover: null, probes: [], free: null, flash: -1e9, sight: null, later: false };
-  const RUNS = new Map(); // a study's results, newest last, each under the key of everything that made it
+  const RUNS = new Map(); // a study's results, the last that were current at the end, each under the key of everything that made it
   const FAILS = new Map();
   let job = null;
 
@@ -136,18 +136,19 @@
     else if (sum.length() < 1e-6 && !lost.length) add('loads', 'warn', 'The loads cancel out', 'They sum to 0 N, so the fixtures carry nothing', { label: 'Edit…', act: 'edit', v: pushes[0].id });
     else if (!lost.some((l) => l.w !== 'fixture')) add('loads', 'ok', pushes.length === 1 ? pushes[0].name : pushes.length + ' loads', `${N(sum.length())} in all, ${wayOf(sum)}`, null);
     if (!g.hasFillet && geoNow(d)) add('sharp', 'warn', 'The inside corner is sharp', 'The stress there keeps rising as the mesh gets finer, so its number means little', { label: 'Show', act: 'sharp' });
-    const mk = meshKey(d, st), have = MESHED.has(mk); const n = F.counts(g.volume, sizeOf(st));
-    add('mesh', have ? 'ok' : 'todo', have ? `Meshed at ${fmt(sizeOf(st))} mm` : 'Not meshed yet', have ? `${fmt(n.elements, 0)} elements` : 'Run makes the mesh first', null);
+    const have = meshed(d, st), f = failOf(d, st); const n = F.counts(g.volume, sizeOf(st));
+    add('mesh', have ? 'ok' : 'todo', have ? `Meshed at ${fmt(sizeOf(st))} mm` : f && f.kind === 'mesh' ? 'Not meshed' : 'Not meshed yet', have ? `${fmt(n.elements, 0)} elements` : f && f.kind === 'mesh' ? 'The last try failed' : 'Run makes the mesh first', null);
     return R;
   }
   const stops = (R) => R.filter((r) => r.state === 'stop').length;
   const warns = (R) => R.filter((r) => r.state === 'warn').length;
 
   // ───────── Keys: results are current while everything that made them is as it was (U5) ─────────
-  const MESHED = new Set();
+  const MESHED = new Set(), TOO_BIG = 12; // element sizes the sample's holes can't take, mm
+  const meshed = (d, st) => MESHED.has(meshKey(d, st)) || (st === active(d) && mode(d) === 'mesh'); // showing a mesh makes it
   const meshKey = (d, st) => JSON.stringify([geoNow(d), sizeOf(st)]);
   function runKey(d, st) { const m = d.p.sim.mat; return JSON.stringify([geoNow(d), sizeOf(st), m && [m.E, m.nu, m.rho, m.sy], st.fixtures.map((f) => [f.kind, f.faces]), st.loads.map((l) => [l.kind, l.faces, l.size, l.dir, l.flip, l.per])]); }
-  function lastRun(d, st) { const L = RUNS.get(slot(d, st)); if (!L || !L.length) return null; const k = runKey(d, st); return L.find((r) => r.key === k) || L[L.length - 1]; }
+  function lastRun(d, st) { const L = RUNS.get(slot(d, st)); if (!L || !L.length) return null; const k = runKey(d, st), i = L.findIndex((r) => r.key === k); if (i >= 0) L.push(...L.splice(i, 1)); return L[L.length - 1]; }
   const isStale = (d, st, run) => !!run && run.key !== runKey(d, st);
   const loadWords = (l) => (l.kind === 'pressure' ? fmt(l.size, 4) + ' MPa' : l.kind === 'gravity' ? fmt(l.size, 3) + ' m/s²' : fmt(l.size) + ' N');
   // What changed since a run, in words.
@@ -218,7 +219,7 @@
     let label = '';
     if (D.type === 'study') {
       const s = ensure(d); const src = D.copy && s.studies.find((x) => x.id === D.copy); const st = src ? JSON.parse(JSON.stringify(src)) : { fixtures: [], loads: [], mesh: { auto: true, size: AUTO } };
-      st.id = newId(s, 'st'); st.name = (D.name || '').trim() || nextName(s.studies, 'Static'); st.kind = 'static'; s.studies.push(st); s.active = st.id; label = 'New study ' + st.name; S.expanded['sim-' + st.id] = true;
+      st.id = newId(s, 'st'); st.name = (D.name || '').trim() || nextName(s.studies, 'Static'); st.kind = 'static'; s.studies.push(st); s.active = st.id; label = 'New study ' + st.name; S.expanded['sim-st-' + st.id] = true;
     } else if (D.type === 'material') { d.p.sim.mat = D.mat; label = "Body1's material: " + D.mat.name; } else if (D.type === 'mesh') label = 'Mesh size';
     else { const x = find(d, D.id).x; if (D.name.trim()) x.name = D.name.trim(); label = (D.isNew ? 'Add ' : 'Edit ') + x.name; }
     S.dialog = null; if (A.snap(d) !== D.openSnap) { d.undo.push({ s: D.openSnap, rev: D.openRev, label, sim: true }); d.redo = []; d.rev++; d.modelRev = d.rev; }
@@ -265,7 +266,7 @@
     const R = check(d, st); if (stops(R)) { S.selRow = S.selFeature = null; S.sel = []; VP.setHighlight({ sel: [] }); V.tab = 'setup'; V.flash = performance.now(); A.render(); A.toast(`${st.name} can't run yet: ${R.find((r) => r.state === 'stop').text}.`, 'error', 'err'); return; }
     FAILS.delete(slot(d, st)); const fresh = MESHED.has(meshKey(d, st));
     job = Object.assign(begin(d, st), { at: fresh ? 1 : 0, skipped: fresh });
-    job.fail = job.h >= 12 ? 'mesh' : job.n.gb > 24 ? 'solver' : null; job.slow = S.slow ? 4 : job.fail === 'solver' ? 1.6 : 1;
+    job.fail = job.h >= TOO_BIG ? 'mesh' : job.n.gb > 24 ? 'solver' : null; job.slow = S.slow ? 4 : job.fail === 'solver' ? 1.6 : 1;
     V.tab = V.tab === 'results' && lastRun(d, st) ? 'results' : 'setup'; S.selRow = S.selFeature = null; S.sel = []; VP.setHighlight({ sel: [] }); V.mesh = false; tick(); A.render();
   }
   let timer = 0, phaseT0 = 0;
@@ -390,7 +391,7 @@
 
   function mode(d) {
     if (!on() || (S.dialog && !ours())) return 'off'; const st = active(d); if (!st) return 'setup';
-    if (V.tab === 'results' && lastRun(d, st) && !ours()) return 'results'; return V.mesh || (ours() && S.dialog.type === 'mesh' && V.mesh) ? 'mesh' : 'setup';
+    if (V.tab === 'results' && lastRun(d, st) && !ours()) return 'results'; return V.mesh && sizeOf(st) < TOO_BIG ? 'mesh' : 'setup';
   }
   function sync() {
     const d = doc(), md = d ? mode(d) : 'off'; const st = d && active(d); let k = md;
@@ -403,7 +404,7 @@
       drawn.key = k;
     }
     if (md === 'results') { pose(); paint(d, st); }
-    const hide = md === 'results' || md === 'mesh'; if (hide !== mine || hide) { VP.setBodyVisible(S.vis.body && !hide); mine = hide; } VP.setAxesUnder(md === 'results'); G.visible = S.vis.body; if (d && on()) showFaces(d); VP.request(); loop();
+    const hide = md === 'results' || md === 'mesh'; if (hide !== mine || hide) { VP.setBodyVisible(S.vis.body && !hide); mine = hide; } VP.setAxesUnder(hide); G.visible = S.vis.body; if (d && on()) showFaces(d); VP.request(); loop();
   }
   const geoKey = (d) => JSON.stringify(geoNow(d));
   let looping = false;
@@ -471,7 +472,7 @@
       }
       s += names.map((f) => f()).join('');
     }
-    if (V.free && drawn.kind === 'ghost') { const c = centre(g), ax = V3(...Object.values(AXES)[V.free.axis]); if (V.free.kind === 't') { const half = g.bbox[V.free.axis] / 2 + 14; const e = [c.clone().addScaledVector(ax, half), c.clone().addScaledVector(ax, -half)], q = e.map((p) => VP.project(p)); const l = `M${q[0].x} ${q[0].y}L${q[1].x} ${q[1].y}`; s += `<path d="${l}" ${HALO}/><path d="${l}" stroke="#fff" stroke-width="2" stroke-dasharray="1 5" stroke-linecap="round"/>` + arrow(e[0], ax, 16, {}) + arrow(e[1], ax.clone().negate(), 16, {}); } else { const [u, v] = V.free.axis === 0 ? [V3(0, 1, 0), V3(0, 0, 1)] : V.free.axis === 1 ? [V3(0, 0, 1), V3(1, 0, 0)] : [V3(1, 0, 0), V3(0, 1, 0)]; const pt = (t) => VP.project(c.clone().addScaledVector(u, 22 * Math.cos(t)).addScaledVector(v, 22 * Math.sin(t))); let path = ''; for (let i = 0; i <= 24; i++) { const q = pt(-0.7 + i * 0.09); path += (i ? 'L' : 'M') + q.x.toFixed(1) + ' ' + q.y.toFixed(1); } const e = -0.7 + 24 * 0.09; const tipP = c.clone().addScaledVector(u, 22 * Math.cos(e + 0.12)).addScaledVector(v, 22 * Math.sin(e + 0.12)); const w = u.clone().multiplyScalar(-Math.sin(e)).addScaledVector(v, Math.cos(e)); s += `<path d="${path}" ${HALO}/><path d="${path}" stroke="#fff" stroke-width="2" fill="none"/>` + arrow(tipP, w, 12, {}); } const q = VP.project(V3(g.bbox[0] / 2, g.bbox[1] / 2, g.bbox[2])); s += tag(q.x - 78, q.y - 96, [V.free.label, 'Nothing stops this motion'], { stroke: '#ff3865' }); }
+    if (V.free && drawn.kind === 'ghost') { let tip; const c = centre(g), ax = V3(...Object.values(AXES)[V.free.axis]); if (V.free.kind === 't') { const half = g.bbox[V.free.axis] / 2 + 14; const e = [c.clone().addScaledVector(ax, half), c.clone().addScaledVector(ax, -half)], q = e.map((p) => VP.project(p)); tip = q[0]; const l = `M${q[0].x} ${q[0].y}L${q[1].x} ${q[1].y}`; s += `<path d="${l}" ${HALO}/><path d="${l}" stroke="#fff" stroke-width="2" stroke-dasharray="1 5" stroke-linecap="round"/>` + arrow(e[0], ax, 16, {}) + arrow(e[1], ax.clone().negate(), 16, {}); } else { const [u, v] = V.free.axis === 0 ? [V3(0, 1, 0), V3(0, 0, 1)] : V.free.axis === 1 ? [V3(0, 0, 1), V3(1, 0, 0)] : [V3(1, 0, 0), V3(0, 1, 0)]; const pt = (t) => VP.project(c.clone().addScaledVector(u, 22 * Math.cos(t)).addScaledVector(v, 22 * Math.sin(t))); let path = ''; for (let i = 0; i <= 24; i++) { const q = pt(-0.7 + i * 0.09); path += (i ? 'L' : 'M') + q.x.toFixed(1) + ' ' + q.y.toFixed(1); } const e = -0.7 + 24 * 0.09; const tipP = c.clone().addScaledVector(u, 22 * Math.cos(e + 0.12)).addScaledVector(v, 22 * Math.sin(e + 0.12)); const w = u.clone().multiplyScalar(-Math.sin(e)).addScaledVector(v, Math.cos(e)); s += `<path d="${path}" ${HALO}/><path d="${path}" stroke="#fff" stroke-width="2" fill="none"/>` + arrow(tipP, w, 12, {}); tip = VP.project(tipP); } s += tag(tip.x + 14, tip.y - 46, [V.free.label, 'Nothing stops this motion'], { stroke: '#ff3865', at: tip }); }
     if (run) {
       const what = shown(d, st); const f = Math.abs(run.force); const label = (p, text, dx, dy, o) => { const q = VP.project(at(p)), { w } = boxOf(text); return tag(q.x + dx - (dx < 0 ? w : 0), q.y + dy, text, { ...o, at: q }) + `<circle cx="${q.x}" cy="${q.y}" r="4" fill="#fff" stroke="#0d0d0d" stroke-width="1.5"/>`; };
       if (V.high) { const [p, text] = what === 'move' ? [run.s.far.p, `Largest ${RES.move.key(run)}`] : what === 'factor' ? [run.s.top.p, `Smallest factor ${factorWords(run.factor)}`] : [run.s.top.p, `Highest ${MPa(run.max)}`]; const doubt = what !== 'move' && run.where.doubt; s += label(p, doubt ? [text, doubt === 'corner' ? 'On a sharp inner corner: may keep' : "At the fixture's edge: may keep", 'rising with a finer mesh'] : text, -44, -96, { stroke: doubt ? '#ff7a0c' : '#827f7f', sub: '#ffd28a' }); }
@@ -487,5 +488,5 @@
     if (drawn.kind !== 'results') return null; const hit = VP.ray(e.clientX, e.clientY).intersectObject(drawn.skin, false)[0]; if (!hit) return null; const { a, b, c } = hit.face; const s = drawn.run.s.pos; const P = (i, o) => V3(o[3 * i], o[3 * i + 1], o[3 * i + 2]); const w = T.Triangle.getBarycoord(hit.point, P(a, drawn.P), P(b, drawn.P), P(c, drawn.P), V3(0, 0, 0)); return V3(0, 0, 0).addScaledVector(P(a, s), w.x).addScaledVector(P(b, s), w.y).addScaledVector(P(c, s), w.z);
   }
 
-  window.SIMX = { massCentre, A, S, F, V, RES, TITLES, DICON, MATERIALS, matById, AUTO, TOP, PH, RUNS, FAILS, MESHED, on, ours, active, studies, sim, body, faceOf, lostWhy, loadParts, loadWords, wayOf, totalLoad, N, check, stops, warns, sizeOf, meshKey, runKey, lastRun, isStale, changes, change, ensure, newId, nextName, find, openDialog, okDialog, cancelDialog, blocked, input, run, runNow, cancelRun, cancelQuiet, failOf, sig, MPa, factorWords, glance, shown, span, autoScale, scaleOf, scaleWords, sync, overlay, probeAt, valueAt, mode, geoNow, job: () => job, tags: () => tags, checked: () => { const d = doc(), st = active(d); return st ? check(d, st) : null; }, centre, esc, fmt, $, doc };
+  window.SIMX = { massCentre, A, S, F, V, RES, TITLES, DICON, MATERIALS, matById, AUTO, TOP, PH, RUNS, FAILS, MESHED, TOO_BIG, meshed, on, ours, active, studies, sim, body, faceOf, lostWhy, loadParts, loadWords, wayOf, totalLoad, N, check, stops, warns, sizeOf, meshKey, runKey, lastRun, isStale, changes, change, ensure, newId, nextName, find, openDialog, okDialog, cancelDialog, blocked, input, run, runNow, cancelRun, cancelQuiet, failOf, sig, MPa, factorWords, glance, shown, span, autoScale, scaleOf, scaleWords, sync, overlay, probeAt, valueAt, mode, geoNow, job: () => job, tags: () => tags, checked: () => { const d = doc(), st = active(d); return st ? check(d, st) : null; }, centre, esc, fmt, $, doc };
 })();
