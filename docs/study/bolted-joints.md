@@ -107,7 +107,7 @@ Symbols, in N, mm, and MPa: d and p, the thread's diameter and pitch; d2 and d3,
 
 Four cautions the design should keep:
 
-- **Formulas 3 to 5 are fits.** On the one joint we found with a measured stiffness (a 25 mm hole, 50 mm grip, 100 mm plates: 5.11 and 5.54 × 10⁶ N/mm [wileman]) they give 5.32, 5.74, and 5.57. (Its bearing diameter is taken as 1.5 times the hole, [wileman]'s own model; the test's isn't said.) So they're good to 10% or so, and a test against them can't ask for more.
+- **Formulas 3 to 5 are fits.** On the one joint we found with a measured stiffness (a 25 mm hole, 50 mm grip, 100 mm plates: 5.11 and 5.54 × 10⁶ N/mm [wileman]) they give 5.32, 5.74, and 5.57. (Its bearing diameter is taken as 1.5 times the hole, [wileman]'s own model; the test's isn't said.) So they're good to 10% or so where they apply, and a test against them can't ask for more. The last doesn't know the head's width or the plates': on joint B below it's 45% stiffer than the cone, where Shigley's is 8%.
 - **n is a judgement.** 0.5 is usual for a simple joint [ecss]. Only a mesh finds it.
 - **The fatigue limit is generous.** [marten] finds VDI's line above what its tests, on M16 to M48, gave.
 - **An off-centre load pries.** Formulas 6 and 7 are for a load along the screw. [ecss] section 8 has the rest, and it isn't worked here.
@@ -418,7 +418,7 @@ Outside the invariants, two changes to the format are needed, and the maintainer
 6. The designation and its numbers both stored, the numbers read: **yes** (section 4).
 7. Holes from different sketches: **paired by axis, and by whether a straight screw passes** (6.3).
 8. The design loads in the joint: **yes, on one screw, and optional** (6.1). For a group, the split of section 2's row 19 as a read, later.
-9. The stiffness formula: **VDI's cone,** since it takes narrow plates, layers, and tapped holes. Shigley's and the fitted one are tests of it, within 10 to 20%.
+9. The stiffness formula: **VDI's cone,** since it takes narrow plates, layers, and tapped holes. Shigley's is a check on it, within 10% on this note's joints; the fitted one is for wide plates only.
 10. Preload: **a torque or a force, always with a scatter,** 25% unless said, and every limit judged at its worse end.
 11. Settling: **worked from the surfaces when they're given, else 5%,** and said which.
 12. What `least_thread` is filled with: in a tapped hole, **what makes the screw break before the thread,** from the materials, or 1.5d without them, said to be a rule of thumb; past a nut, **two threads.**
@@ -430,7 +430,7 @@ Outside the invariants, two changes to the format are needed, and the maintainer
 
 ## 9. What this note doesn't settle
 
-- **CalculiX was read, not run,** and neither deck nor claim of section 5 has been tried in it.
+- **CalculiX was read, not run,** so nothing section 5 says of it, nor the appendix's deck, has been tried.
 - VDI 2230, Shigley, and the ISO standards were read only through others. No row of section 4 was checked against ISO's own text.
 - Off-centre loads and prying ([ecss] section 8), shear past slip, screws in bending, and a joint's fatigue life beyond one limit weren't worked.
 - [kim] wasn't read, NASA's two older manuals weren't worked through, and roymech.co.uk and fasteners.eu, both often cited, couldn't be reached.
