@@ -183,7 +183,7 @@ pub fn view_name(camera: &Camera) -> Option<String> {
     Some(if view == navigate::ISOMETRIC {
         ISO.to_owned()
     } else {
-        crate::words::view_words(view)
+        silico_ui::words::view_words(view)
     })
 }
 
@@ -200,7 +200,7 @@ pub struct ViewLabel {
 /// [`theme::VIEW_LABEL_LEFT`] in from the canvas's left and [`theme::VIEW_LABEL_BOTTOM`] up
 /// from its bottom.
 pub fn view_label(camera: &Camera, rect: Rect) -> ViewLabel {
-    let projection = crate::words::projection_words(&camera.projection);
+    let projection = silico_ui::words::projection_words(&camera.projection);
     let words = match view_name(camera) {
         Some(name) => format!("{projection} · {name}"),
         None => projection.to_owned(),

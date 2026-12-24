@@ -3672,6 +3672,11 @@ fn quitting_with_two_changed_documents_and_save_all_saves_both_then_closes_the_w
         window_told(&h, ViewportCommand::CancelClose),
         "a close while the saves ran wasn't cancelled"
     );
+    step(&mut h);
+    assert!(
+        !anywhere(&h, "Save changes before quitting?"),
+        "asked again"
+    );
     hold.release();
     let _ = check.wait();
     step_until(&mut h, "the window closing", |h| {
@@ -3682,6 +3687,210 @@ fn quitting_with_two_changed_documents_and_save_all_saves_both_then_closes_the_w
         assert_eq!(names_in(path), ["Block", "PinQ", "Hole"]);
     }
     assert_eq!(never_waits::waits(), 0);
+}
+
+/// A tick of eframe's for a window that can't be seen, minimized or `covered` whole: the app's
+/// logic run alone, with no frame drawn, the window asked to close if `close`. What the app
+/// tells the window; eframe closes it unless that holds `CancelClose`.
+fn hidden_tick(h: &mut AppHarness, covered: bool, close: bool) -> Vec<ViewportCommand> {
+    logic_tick(h, !covered, Some(covered), close)
+}
+
+/// The app's logic run for a window `minimized`, or covered whole (`occluded`, `None` where
+/// the platform doesn't say), asked to close if `close`, as eframe 0.36.2 runs it
+/// (`update_logic_only`). What the app tells the window.
+fn logic_tick(
+    h: &mut AppHarness,
+    minimized: bool,
+    occluded: Option<bool>,
+    close: bool,
+) -> Vec<ViewportCommand> {
+    use eframe::egui::{RawInput, ViewportEvent, ViewportId, ViewportInfo};
+    let window = ViewportInfo {
+        minimized: Some(minimized),
+        occluded,
+        events: Vec::from_iter(close.then_some(ViewportEvent::Close)),
+        ..Default::default()
+    };
+    let input = RawInput {
+        viewports: [(ViewportId::ROOT, window)].into_iter().collect(),
+        ..Default::default()
+    };
+    let ctx = h.ctx.clone();
+    let mut frame = eframe::Frame::_new_kittest();
+    let _marked = never_waits::marked();
+    let mut told = ctx.run_logic(&input, |ctx| {
+        eframe::App::logic(h.state_mut(), ctx, &mut frame);
+    });
+    told.viewport_commands
+        .remove(&ViewportId::ROOT)
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_hidden_window_told_to_close_with_an_edit_unsaved_comes_back_and_asks() {
+    for covered in [false, true] {
+        let f = fixture();
+        let (mut h, path) = f.opened("example.silico", EXAMPLE);
+        // Nothing unsaved: it closes, asking nothing.
+        assert!(hidden_tick(&mut h, covered, true).is_empty());
+        step_until(&mut h, "its features", |h| shows(h, "Timeline", "Pin"));
+        select(&mut h, "Pin");
+        type_name(&mut h, "Q");
+        step_until(&mut h, "unsaved", |h| anywhere(h, "example.silico *"));
+        // Hidden, not closed: left hidden, and nothing asked.
+        assert!(hidden_tick(&mut h, covered, false).is_empty());
+        step(&mut h);
+        let asked = "Save changes before quitting?";
+        assert!(!anywhere(&h, asked));
+        // Closed: refused, and the window brought back, which asks in its next frame.
+        let back = [
+            ViewportCommand::CancelClose,
+            ViewportCommand::Minimized(false),
+            ViewportCommand::Focus,
+        ];
+        assert_eq!(hidden_tick(&mut h, covered, true), back);
+        step(&mut h);
+        assert!(anywhere(&h, asked), "covered: {covered}");
+        // Hidden and closed again, still unanswered: refused as before, and one question.
+        assert_eq!(hidden_tick(&mut h, covered, true), back);
+        step(&mut h);
+        assert!(anywhere(&h, asked));
+        // Agreed to, the edit is saved, and the window closes.
+        h.get_by_role_and_label(Role::Button, "Save all")
+            .click_accesskit();
+        step_until(&mut h, "the window closing", |h| {
+            window_told(h, ViewportCommand::Close)
+        });
+        assert_eq!(names_in(&path), ["Block", "PinQ", "Hole"]);
+        assert_eq!(never_waits::waits(), 0);
+    }
+}
+
+#[test]
+fn a_window_that_can_be_seen_leaves_its_close_to_its_frame() {
+    let f = fixture();
+    let (mut h, _path) = f.opened("a.silico", EXAMPLE);
+    pin_renamed(&mut h, "a.silico");
+    // Not covered, or on a platform that doesn't say whether it is.
+    for occluded in [Some(false), None] {
+        let told = logic_tick(&mut h, false, occluded, true);
+        assert!(told.is_empty(), "{occluded:?}: {told:?}");
+    }
+    step(&mut h);
+    assert!(!anywhere(&h, "Save changes before quitting?"));
+}
+
+#[test]
+fn an_edit_typed_in_the_frame_that_closes_the_window_is_asked_about() {
+    let f = fixture();
+    let (mut h, _path) = f.opened("example.silico", EXAMPLE);
+    step_until(&mut h, "its features", |h| shows(h, "Timeline", "Pin"));
+    select(&mut h, "Pin");
+    name_field(&h).focus();
+    step(&mut h);
+    assert!(!h.state().tabs()[0].unsaved());
+    name_field(&h).type_text("Q");
+    close_window(&mut h);
+    assert!(window_told(&h, ViewportCommand::CancelClose));
+}
+
+#[test]
+fn a_window_whose_save_finished_while_it_was_hidden_closes_asking_nothing() {
+    let f = fixture();
+    let (mut h, path) = f.opened("a.silico", EXAMPLE);
+    pin_renamed(&mut h, "a.silico");
+    // Saved, the save waiting behind a rebuild; then minimized, so no frame is drawn from here.
+    let (hold, check) = hold_queue(&f, &h, 0);
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::S);
+    step_until(&mut h, "the save sent", |h| h.state().tabs()[0].saves == 1);
+    hold.release();
+    let _ = check.wait();
+    // Answered after the save, in the session's order: the save is done.
+    text_of(&f.sessions, &h);
+    assert_eq!(names_in(&path), ["Block", "PinQ", "Hole"]);
+    let told = hidden_tick(&mut h, false, true);
+    assert!(told.is_empty(), "{told:?}");
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn a_window_hidden_while_a_quit_saves_comes_back_when_its_closed_again_and_asks_nothing_more() {
+    let f = fixture();
+    let (mut h, path) = f.opened("a.silico", EXAMPLE);
+    pin_renamed(&mut h, "a.silico");
+    let (hold, check) = quit_with_save_all_held(&f, &mut h);
+    // Brought back: hidden, no frame would take the save's answer, and the quit never end.
+    assert_eq!(
+        hidden_tick(&mut h, false, true),
+        [
+            ViewportCommand::CancelClose,
+            ViewportCommand::Minimized(false),
+            ViewportCommand::Focus,
+        ]
+    );
+    step(&mut h);
+    assert!(!anywhere(&h, "Save changes before quitting?"));
+    the_quit_ends(&mut h, &path, hold, check);
+}
+
+#[test]
+fn a_quit_whose_save_finished_while_the_window_was_hidden_closes_when_its_closed_again() {
+    let f = fixture();
+    let (mut h, path) = f.opened("a.silico", EXAMPLE);
+    pin_renamed(&mut h, "a.silico");
+    let (hold, check) = quit_with_save_all_held(&f, &mut h);
+    step_until(&mut h, "the save sent", |h| h.state().tabs()[0].saves == 1);
+    // Minimized, so no frame is drawn from here; the save let go, and done.
+    hold.release();
+    let _ = check.wait();
+    text_of(&f.sessions, &h);
+    assert_eq!(names_in(&path), ["Block", "PinQ", "Hole"]);
+    let told = hidden_tick(&mut h, false, true);
+    assert!(told.is_empty(), "{told:?}");
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn a_window_closed_with_edits_only_in_a_tab_not_shown_asks_seen_or_hidden() {
+    for hidden in [false, true] {
+        let f = fixture();
+        let (mut h, _path) = f.opened("a.silico", EXAMPLE);
+        pin_renamed(&mut h, "a.silico");
+        let b = f.file("b.silico", EXAMPLE);
+        open_and_wait(&mut h, &b);
+        step_until(&mut h, "b shown", |h| shows(h, "Timeline", "Pin"));
+        assert!(h.state().tabs()[0].unsaved() && !h.state().tabs()[1].unsaved());
+        if hidden {
+            let told = hidden_tick(&mut h, false, true);
+            assert!(told.contains(&ViewportCommand::CancelClose), "{told:?}");
+        } else {
+            close_window(&mut h);
+            assert!(window_told(&h, ViewportCommand::CancelClose));
+        }
+        step(&mut h);
+        assert!(
+            h.query_by_label_contains("Unsaved: a.silico. Quitting")
+                .is_some(),
+            "hidden: {hidden}"
+        );
+    }
+}
+
+#[test]
+fn a_window_hidden_as_its_first_edit_is_sent_refuses_to_close() {
+    let f = fixture();
+    let (mut h, _path) = f.opened("a.silico", EXAMPLE);
+    step_until(&mut h, "its features", |h| shows(h, "Timeline", "Pin"));
+    select(&mut h, "Pin");
+    let (hold, check) = hold_queue(&f, &h, 0);
+    type_name(&mut h, "Q");
+    // Its `begin` waits behind the held check: no transaction yet, the edit under way.
+    assert!(!h.state().tabs()[0].transaction && h.state().tabs()[0].unsaved());
+    let told = hidden_tick(&mut h, false, true);
+    hold.release();
+    let _ = check.wait();
+    assert!(told.contains(&ViewportCommand::CancelClose), "{told:?}");
 }
 
 #[test]
@@ -17738,6 +17947,9 @@ fn the_quit_ends(h: &mut AppHarness, a: &Path, hold: Hold, check: Running<CheckA
     });
     assert!(h.state().tabs().is_empty());
     assert_eq!(names_in(a), ["Block", "PinQ", "Hole"]);
+    // eframe gives the close it was told back as the window's, which nothing refuses.
+    close_window(h);
+    assert!(!window_told(h, ViewportCommand::CancelClose));
     assert_eq!(never_waits::waits(), 0);
 }
 

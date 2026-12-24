@@ -58,6 +58,5 @@ pub mod triad;
 pub mod viewport;
 mod wake;
 pub mod whats_wrong;
-mod words;
 
 pub use app::App;
