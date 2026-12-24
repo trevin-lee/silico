@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use eframe::egui::{self, Key, Modifiers, Ui};
@@ -589,6 +589,8 @@ pub struct App<P: Clients + 'static> {
     /// open, isn't shown over that one.
     open_numbers: BTreeMap<SessionId, u64>,
     asking: Option<Asking>,
+    /// Whether any tab held unsaved edits when the last frame ended.
+    holds_unsaved: Arc<AtomicBool>,
     /// The typed-path Open's field, kept from the last time it was open; and the typed Save
     /// As's, empty each time it opens.
     open_path: String,
@@ -763,6 +765,7 @@ impl<P: Clients + 'static> App<P> {
             quit_saves: VecDeque::new(),
             open_numbers: BTreeMap::new(),
             asking: None,
+            holds_unsaved: Arc::new(AtomicBool::new(false)),
             open_path: String::new(),
             save_as_path: String::new(),
             export: None,
@@ -1032,6 +1035,12 @@ impl<P: Clients + 'static> App<P> {
     /// Each open document's tab, in the order their opens were asked in.
     pub fn tabs(&self) -> &[Tab] {
         &self.tabs
+    }
+
+    /// Whether any tab holds unsaved edits, kept as of each frame's end: what a quit macOS
+    /// asks for between frames reads (`mac_quit`).
+    pub fn holds_unsaved(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.holds_unsaved)
     }
 
     /// Each open document's tab, to act on as the window's controls do (a client driving
@@ -1647,6 +1656,8 @@ impl<P: Clients + 'static> App<P> {
             // taken has its change drawn there.
             ui.ctx().request_repaint();
         }
+        let unsaved = self.tabs.iter().any(Tab::unsaved);
+        self.holds_unsaved.store(unsaved, Ordering::Relaxed);
         // With nothing pending, a frame each interval, whose `status` compares the files on
         // disk; with something pending, the same, the waker telling of each answer.
         ui.ctx().request_repaint_after(IDLE_FRAME);

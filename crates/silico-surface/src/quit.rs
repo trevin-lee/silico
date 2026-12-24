@@ -2,16 +2,19 @@
 //! end the app. Each reaches AppKit's `terminate:`, which asks the app's delegate whether to
 //! (`applicationShouldTerminate:`), and ends the app if the delegate has no such method.
 //! GPUI's has none (gpui 0.3.0, and its main branch as of 2026-12-24), and its own
-//! `App::on_app_quit` runs too late to refuse. So the method is added to GPUI's delegate
-//! class here, before the app runs; it goes once GPUI has a quit that can be refused.
+//! `App::on_app_quit` runs too late to refuse; nor has winit's (0.30.13), the egui app's. So
+//! the method is added to the delegate's class here; it goes once GPUI has a quit that can be
+//! refused, and the egui app has been removed.
 
 use std::cell::RefCell;
+use std::ffi::CStr;
 use std::marker::PhantomData;
 use std::ptr;
 use std::rc::Rc;
 
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{MainThreadMarker, ffi, sel};
+use objc2_app_kit::NSApplication;
 
 use crate::QuitError;
 
@@ -39,8 +42,14 @@ impl QuitRequests {
     /// AppKit its delegate. An error where GPUI's delegate isn't the class this knows, or
     /// answers `applicationShouldTerminate:` itself, as a later GPUI's may.
     pub fn catch() -> Result<QuitRequests, QuitError> {
+        QuitRequests::catch_in(c"GPUIApplicationDelegate")
+    }
+
+    /// [`catch`](Self::catch), for an app whose delegate's class is named `delegate`, which
+    /// has to be there already: winit makes its own as it makes its event loop.
+    pub fn catch_in(delegate: &CStr) -> Result<QuitRequests, QuitError> {
         MainThreadMarker::new().ok_or(QuitError::NotMainThread)?;
-        let class = AnyClass::get(c"GPUIApplicationDelegate").ok_or(QuitError::NoDelegate)?;
+        let class = AnyClass::get(delegate).ok_or(QuitError::NoDelegate)?;
         let method: extern "C-unwind" fn(*const AnyObject, Sel, *const AnyObject) -> usize =
             should_terminate;
         // SAFETY: a function's pointer as the untyped one the runtime takes, which calls it by
@@ -81,7 +90,15 @@ impl QuitRequests {
     }
 }
 
-/// `applicationShouldTerminate:`, as GPUI's delegate now answers it.
+/// Shows the app again if the person has hidden it, and brings it forward, for a question it's
+/// about to ask: winit leaves a hidden app hidden. Nothing off the main thread.
+pub fn unhide() {
+    if let Some(main_thread) = MainThreadMarker::new() {
+        NSApplication::sharedApplication(main_thread).unhide(None);
+    }
+}
+
+/// `applicationShouldTerminate:`, as the app's delegate now answers it.
 extern "C-unwind" fn should_terminate(_: *const AnyObject, _: Sel, _: *const AnyObject) -> usize {
     // Its own clone, so nothing is borrowed while it's asked.
     let may_end = MAY_END.with_borrow(Option::clone);

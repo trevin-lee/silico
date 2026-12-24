@@ -7,7 +7,8 @@
 //! the viewport covers it with a GPUI element that takes them.
 //!
 //! And the quits macOS asks for, asked about before they end the app ([`QuitRequests`]), which
-//! GPUI doesn't.
+//! neither GPUI does nor winit, the egui app's: all that app takes of this crate, the view
+//! being the feature `view`'s.
 //!
 //! An FFI crate, where `unsafe` is permitted (ARCHITECTURE.md, invariant 8, which names it),
 //! for AppKit's, QuartzCore's, and the Objective-C runtime's calls, GPUI's attachment of a
@@ -19,14 +20,14 @@
 
 use std::fmt;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "view"))]
 mod macos;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "view"))]
 pub use macos::MetalView;
 #[cfg(target_os = "macos")]
 mod quit;
 #[cfg(target_os = "macos")]
-pub use quit::QuitRequests;
+pub use quit::{QuitRequests, unhide};
 
 /// Why the view couldn't be made, shown, or drawn into.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,9 +69,9 @@ impl std::error::Error for SurfaceError {}
 pub enum QuitError {
     /// AppKit asks on the main thread alone, and this wasn't it.
     NotMainThread,
-    /// GPUI has no app delegate of the name this knows.
+    /// The app has no delegate class of the name this knows.
     NoDelegate,
-    /// GPUI's app delegate answers them itself, or they're caught already.
+    /// The app's delegate answers them itself, or they're caught already.
     Answered,
 }
 
@@ -81,10 +82,10 @@ impl fmt::Display for QuitError {
                 "the quits macOS asks for can only be caught on the main thread, which AppKit asks on"
             }
             QuitError::NoDelegate => {
-                "the quits macOS asks for can't be caught: GPUI has no GPUIApplicationDelegate"
+                "the quits macOS asks for can't be caught: the app has no delegate class of the name this knows"
             }
             QuitError::Answered => {
-                "the quits macOS asks for can't be caught: GPUI's app delegate answers them already"
+                "the quits macOS asks for can't be caught: the app's delegate answers them already"
             }
         })
     }
@@ -105,11 +106,11 @@ mod tests {
             ),
             (
                 QuitError::NoDelegate,
-                "the quits macOS asks for can't be caught: GPUI has no GPUIApplicationDelegate",
+                "the quits macOS asks for can't be caught: the app has no delegate class of the name this knows",
             ),
             (
                 QuitError::Answered,
-                "the quits macOS asks for can't be caught: GPUI's app delegate answers them already",
+                "the quits macOS asks for can't be caught: the app's delegate answers them already",
             ),
         ] {
             assert_eq!(error.to_string(), said);

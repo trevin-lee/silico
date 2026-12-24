@@ -10,12 +10,17 @@ publish.workspace = true
 # All of it but its errors is macOS's, so the workspace builds and lints
 # on Linux without it.
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui.workspace = true
-wgpu.workspace = true
+gpui = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
 tracing.workspace = true
 objc2.workspace = true
 objc2-app-kit.workspace = true
-objc2-quartz-core.workspace = true
+objc2-quartz-core = { workspace = true, optional = true }
+
+[features]
+# The viewport's view, the GPUI app's: without it, the quits alone, so the egui app builds no
+# GPUI.
+view = ["dep:gpui", "dep:wgpu", "dep:objc2-quartz-core"]
 
 [lints]
 workspace = true

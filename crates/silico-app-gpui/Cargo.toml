@@ -33,7 +33,7 @@ tracing.workspace = true
 # The viewport's view in GPUI's window, a native view hosting the layer it draws into: macOS's
 # alone (GPUI shows native views on macOS alone).
 [target.'cfg(target_os = "macos")'.dependencies]
-silico-surface.workspace = true
+silico-surface = { workspace = true, features = ["view"] }
 
 # The viewport drawn by Metal into the window's view: a window of its own, on the main thread,
 # so no test harness's (tests/metal.rs). Run where SILICO_METAL_WINDOW=1 alone (the app's

@@ -4215,6 +4215,25 @@ fn a_name_emptied_then_typed_is_what_was_typed() {
 }
 
 #[test]
+fn a_quit_between_frames_is_told_of_an_edit_from_the_frame_that_sends_it_till_its_saved() {
+    let f = fixture();
+    let (mut h, _path) = f.opened("example.silico", EXAMPLE);
+    let holds = h.state().holds_unsaved();
+    step_until(&mut h, "its features", |h| shows(h, "Timeline", "Pin"));
+    assert!(!holds.load(Ordering::Relaxed));
+    // Deleted: told in that frame, before the core has answered.
+    select(&mut h, "Pin");
+    h.key_press(eframe::egui::Key::Delete);
+    step(&mut h);
+    assert!(holds.load(Ordering::Relaxed));
+    step_until(&mut h, "deleted", |h| !shows(h, "Timeline", "Pin"));
+    assert!(holds.load(Ordering::Relaxed));
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::S);
+    step_until(&mut h, "saved", |h| !h.state().tabs()[0].unsaved());
+    assert!(!holds.load(Ordering::Relaxed));
+}
+
+#[test]
 fn the_window_for_missing_workers_says_each_and_quits() {
     use silico_app::missing::Missing;
     let lines = vec![

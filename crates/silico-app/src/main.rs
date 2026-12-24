@@ -99,6 +99,11 @@ fn main() -> ExitCode {
                 },
                 None => app.not_drawing("the window has no wgpu device to draw with".to_owned()),
             };
+            #[cfg(target_os = "macos")]
+            if let Err(e) = silico_app::mac_quit::ask_first(&creation.egui_ctx, app.holds_unsaved())
+            {
+                tracing::error!("Command+Q, the Dock's Quit, and a logout won't ask first: {e}");
+            }
             Ok(Box::new(app))
         }),
     );

@@ -8868,6 +8868,7 @@ dependencies = [
  "silico-oracle",
  "silico-protocol",
  "silico-render",
+ "silico-surface",
  "tempfile",
  "tracing",
  "wgpu 30.0.1",
