@@ -9017,7 +9017,7 @@ fn swept_extend(seed: u64, n: usize) -> Prepared {
 
 /// The distance in mm between two points.
 fn apart(a: [f64; 2], b: [f64; 2]) -> f64 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
+    libm::hypot(a[0] - b[0], a[1] - b[1])
 }
 
 /// Where a sketch's points are, by ID.
@@ -9216,7 +9216,7 @@ fn silicos_trim_at_a_cutters_held_end_and_a_crossing_is_held_by_hand() {
     // n0000023 runs up at 45 degrees through (-17.672, -20.152): y = x - 2.48, which is 1.335 mm
     // above the centre at its x. So the crossing is `u` to the centre's side with
     // u^2 + (u + 1.335)^2 = 2.671^2, the lesser root.
-    let u = (-1.335 - (2.0 * 2.671_f64.powi(2) - 1.335_f64.powi(2)).sqrt()) / 2.0;
+    let u = (-1.335 - (2.0 * 2.671_f64 * 2.671 - 1.335_f64 * 1.335).sqrt()) / 2.0;
     let crossing = [-11.363 + u, -13.843 + u];
     let [before, edited, solved] = silicos_places(&p);
     for at in [&edited, &solved] {
