@@ -1060,8 +1060,14 @@ fn a_quit_macos_asks_for_is_refused_till_the_person_has_answered_for_their_edits
             let mut cx = test_app();
             let (vcx, shell, _) = edited_block(&mut cx, dir.path(), &sessions);
             let may_end = vcx.update(|window, cx| actions::may_end(&shell, window, cx));
-            // Asked while GPUI is in the middle of something, it's refused, nothing asked.
-            assert!(!vcx.update(|_, _| may_end()));
+            // Asked while GPUI is in the middle of something, it's refused, and asked about, once,
+            // as soon as GPUI is free, the window brought forward.
+            vcx.deactivate_window();
+            vcx.update(|_, _| assert!(!may_end() && !may_end()));
+            step(vcx, &shell);
+            assert!(says(vcx, "Save changes before quitting?"));
+            assert!(read(vcx, &shell, |_, window| window.is_window_active()));
+            press(vcx, &shell, "asking-cancel");
             step(vcx, &shell);
             assert!(!read(vcx, &shell, |s, _| s.is_asking()));
             // Refused, and asked as Silico's own Quit asks; asked again, the question stays, one.

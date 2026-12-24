@@ -7,7 +7,7 @@
 //! nextest), but only where `SILICO_METAL_WINDOW=1` (the app's macOS lane,
 //! .github/workflows/app-macos.yml): elsewhere it lists none, and opens no window.
 //! It checks the quits macOS asks for too (section 5): in this process, and, as an app ends once,
-//! in another of itself with a window of its own.
+//! in others of itself, each with a window of its own.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -152,25 +152,29 @@ mod window {
             let held = Arc::clone(&sessions);
             let opening = cx.open_window(options, move |window, cx| {
                 let shell = cx.new(|cx| Shell::new(sessions, start, cx));
-                *keep.borrow_mut() = Some(shell.clone());
-                quits.ask(actions::may_end(&shell, window, cx));
+                let may_end: Rc<dyn Fn() -> bool> = Rc::new(actions::may_end(&shell, window, cx));
+                *keep.borrow_mut() = Some((shell.clone(), Rc::clone(&may_end)));
+                quits.ask(move || may_end());
                 cx.new(|cx| gpui_core::Root::new(shell, window, cx))
             });
             cx.spawn(async move |cx| {
                 let ended = match opening.await {
                     Ok(handle) => {
                         cx.update(|cx| cx.activate(true));
-                        let shell = made.borrow().clone().unwrap();
-                        if std::env::var_os(AGREEING).is_some() {
-                            refused_then_agreed(cx, &shell, handle.into(), &held, &ending).await
-                        } else {
-                            match checks(cx, &shell, handle).await {
-                                Ok(()) => match agreed_elsewhere() {
-                                    Ok(()) => ends_at_once(cx, &shell, &ending).await,
-                                    failed => failed,
-                                },
-                                failed => failed,
+                        let (shell, may_end) = made.borrow().clone().unwrap();
+                        match std::env::var(ELSEWHERE).as_deref() {
+                            Ok(AGREED) => {
+                                refused_then_agreed(cx, &shell, handle.into(), &held, &ending).await
                             }
+                            Ok(BUSY) => ends_once_free(cx, &shell, &*may_end, &ending).await,
+                            _ => match checks(cx, &shell, handle)
+                                .await
+                                .and_then(|()| elsewhere(AGREED))
+                                .and_then(|()| elsewhere(BUSY))
+                            {
+                                Ok(()) => ends_at_once(cx, &shell, &ending).await,
+                                failed => failed,
+                            },
                         }
                     }
                     Err(e) => Err(format!("the window couldn't be opened: {e}")),
@@ -386,19 +390,22 @@ mod window {
         Ok(())
     }
 
-    /// Set for the process [`refused_then_agreed`] is checked in, which this test starts: an
-    /// app ends once, and each of a quit's two answers ends one.
-    const AGREEING: &str = "SILICO_METAL_QUIT_AGREED";
+    /// Which of a quit's other endings a process of this test is to check, which this test
+    /// starts: an app ends once, and each of them ends one.
+    const ELSEWHERE: &str = "SILICO_METAL_QUIT";
+    /// [`refused_then_agreed`]'s.
+    const AGREED: &str = "agreed";
+    /// [`ends_once_free`]'s.
+    const BUSY: &str = "busy";
 
-    /// This test run again as the process whose quit is refused, asked about, and agreed to:
-    /// it must end itself, passed.
-    fn agreed_elsewhere() -> Result<(), String> {
-        /// Past what its own waits take, each of them [`PATIENCE`] at most.
+    /// This test run again as the process that checks `which`: it must end itself, passed.
+    fn elsewhere(which: &str) -> Result<(), String> {
+        /// Past the longest it takes to fail: the first of its waits to run out ends it.
         const LONGEST: Duration = Duration::from_secs(90);
         let app = std::env::current_exe().map_err(|e| e.to_string())?;
-        let couldnt = |e: std::io::Error| format!("the quit agreed to couldn't be run: {e}");
+        let couldnt = |e: std::io::Error| format!("the quit {which} couldn't be run: {e}");
         let mut ran = std::process::Command::new(app)
-            .env(AGREEING, "1")
+            .env(ELSEWHERE, which)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -418,7 +425,7 @@ mod window {
             return Ok(());
         }
         Err(format!(
-            "the quit agreed to: {}, saying {said:?}: {}",
+            "the quit {which}: {}, saying {said:?}: {}",
             ran.status,
             String::from_utf8_lossy(&ran.stderr)
         ))
@@ -481,6 +488,25 @@ mod window {
         cx.background_executor().timer(PATIENCE).await;
         Err(format!(
             "waited {PATIENCE:?} till the quit agreed to ended the app"
+        ))
+    }
+
+    /// A quit macOS asks for while GPUI is in the middle of something, with nothing unsaved: refused
+    /// then, and the app ended by itself as soon as GPUI is free.
+    async fn ends_once_free<P: Clients + 'static>(
+        cx: &mut AsyncApp,
+        shell: &Entity<Shell<P>>,
+        may_end: &dyn Fn() -> bool,
+        ending: &Cell<bool>,
+    ) -> Result<(), String> {
+        until(cx, shell, "the block is open", |s| s.session().is_some()).await?;
+        ending.set(true);
+        if cx.update(|_| may_end()) {
+            return Err("a quit asked for while the app was busy was let through".to_owned());
+        }
+        cx.background_executor().timer(PATIENCE).await;
+        Err(format!(
+            "waited {PATIENCE:?} till a quit asked for while the app was busy ended it"
         ))
     }
 

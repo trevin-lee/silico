@@ -4,7 +4,10 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{App, Entity, KeyBinding, Menu, MenuItem, WeakEntity, Window, actions};
+use gpui::{
+    AnyWindowHandle, App, AppContext, Entity, KeyBinding, Menu, MenuItem, WeakEntity, Window,
+    actions,
+};
 use silico_core::kernel::Clients;
 
 use crate::Shell;
@@ -84,7 +87,9 @@ pub fn install<P: Clients + 'static>(shell: &Entity<Shell<P>>, window: &Window, 
 /// macOS asks for (the Dock's, a logout, a restart). As `window`'s close ([`Shell::may_close`]),
 /// it asks the person first if a document holds edits, and the window closes, ending the app,
 /// once they're answered for: each time it's asked, its question brought in front of every app's
-/// windows, since the person asked from elsewhere. Once the window has closed, it may.
+/// windows, since the person asked from elsewhere. Asked while GPUI is in the middle of
+/// something, when nothing can be asked, it may not; it's then asked again as soon as GPUI is
+/// free, and the app ends if it may. Once the window has closed, it may.
 pub fn may_end<P: Clients + 'static>(
     shell: &Entity<Shell<P>>,
     window: &Window,
@@ -98,6 +103,7 @@ pub fn may_end<P: Clients + 'static>(
             closes.set(true);
         }
     });
+    let later = Rc::new(Cell::new(false));
     let cx = cx.to_async();
     move || {
         // Watched for as long as this is asked.
@@ -105,22 +111,50 @@ pub fn may_end<P: Clients + 'static>(
         if closed.get() {
             return true;
         }
-        window
-            .update(&mut cx.clone(), |_, window, cx| {
-                let may = shell.update(cx, |shell, cx| shell.may_close(cx))?;
-                if shell.read_with(cx, |shell, _| shell.is_asking())? {
-                    cx.activate(true);
-                    window.activate_window();
-                }
-                Ok(may)
-            })
-            .and_then(|may| may)
-            .unwrap_or_else(|e| {
-                // GPUI is in the middle of something, so nothing can be asked: nothing is lost.
-                tracing::warn!("a quit was refused, its documents not asked about: {e:#}");
-                false
-            })
+        ask_to_end(&shell, window, &mut cx.clone()).unwrap_or_else(|e| {
+            if !later.replace(true) {
+                tracing::info!("a quit is asked about once the app is free: {e:#}");
+                let (shell, closed, later) = (shell.clone(), Rc::clone(&closed), Rc::clone(&later));
+                cx.spawn(async move |cx| {
+                    later.set(false);
+                    cx.update(|cx| {
+                        // GPUI is free here, so an error is the window gone: nothing is left to
+                        // ask, now or at the quit's own asking.
+                        let may = ask_to_end(&shell, window, cx).unwrap_or_else(|_| {
+                            closed.set(true);
+                            true
+                        });
+                        if may {
+                            cx.quit();
+                        }
+                    });
+                })
+                .detach();
+            }
+            false
+        })
     }
+}
+
+/// The shell in `window` asked whether the app may end, its window brought forward if not (a
+/// question, a file dialog, or a save still running holds it); true with the shell gone, as
+/// nothing is open. An error if GPUI can't reach the window now, or it's gone.
+fn ask_to_end<P: Clients + 'static>(
+    shell: &WeakEntity<Shell<P>>,
+    window: AnyWindowHandle,
+    cx: &mut impl AppContext,
+) -> gpui::Result<bool> {
+    window.update(cx, |_, window, cx| {
+        let Some(shell) = shell.upgrade() else {
+            return true;
+        };
+        let may = shell.update(cx, |shell, cx| shell.may_close(cx));
+        if !may {
+            cx.activate(true);
+            window.activate_window();
+        }
+        may
+    })
 }
 
 /// Action `A` does `f` to the shell's documents, unless the person is being asked something

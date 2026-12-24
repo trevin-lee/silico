@@ -291,8 +291,10 @@ no fork.
   class before the app runs. It asks what the window's close button asks
   (`silico_app_gpui::actions::may_end`): with nothing unsaved the app ends at once; with an edit
   unsaved it answers `NSTerminateCancel`, the person is asked as Cmd+Q asks, and the app quits
-  if they agree. Cancelling calls off a logout or a restart, as other Mac apps do while a
-  document is unsaved: macOS says which app stopped it, and the person logs out again once
+  if they agree. A quit that arrives while GPUI is in the middle of something is refused too, and
+  asked about as soon as GPUI is free, the app ending then if nothing is unsaved. Cancelling calls
+  off a logout or a restart, as other Mac apps do while a document is unsaved: macOS says which app
+  stopped it, and the person logs out again once
   they've answered. It has no other job and stays small.
 - **`silico-app-gpui`** (new): the GPUI app. Phase 0's spike, then the port's home; renamed
   `silico-app` when the egui app is removed.
