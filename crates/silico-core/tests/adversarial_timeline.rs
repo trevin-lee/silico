@@ -22,7 +22,7 @@ use silico_core::{Error, ErrorCode};
 use silico_protocol::{BooleanOp, Op};
 use tempfile::TempDir;
 
-use crate::commands::engine;
+use crate::fake_rebuild::engine;
 use crate::model::published;
 use crate::sessions::answer;
 use crate::sweeps::{block, box_at, document};
