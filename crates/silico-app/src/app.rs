@@ -41,7 +41,7 @@ use crate::thumbs::Thumbs;
 use crate::toast::{Toast, Toasts};
 use crate::toolbar;
 
-pub use silico_ui::wake::{IDLE_FRAME, IDLE_MARGIN};
+pub use silico_ui::wake::IDLE_FRAME;
 
 /// What F5 says (the prototype's toast, interact.js): SolidWorks' key for its filter
 /// toolbar, which the app has none of (DESIGN.md, open question 2).
@@ -4060,7 +4060,7 @@ impl<P: Clients + 'static> App<P> {
                     [Button::new(question.go, Kind::Danger)],
                     [
                         Button::new("Cancel", Kind::Secondary),
-                        Button::new(question.save.unwrap_or_default(), Kind::Primary),
+                        Button::new(question.save.unwrap_or("Save"), Kind::Primary),
                     ],
                 );
                 let sessions = &self.sessions;
@@ -4102,7 +4102,7 @@ impl<P: Clients + 'static> App<P> {
                     [Button::new(question.go, Kind::Danger)],
                     [
                         Button::new("Cancel", Kind::Secondary),
-                        Button::new(question.save.unwrap_or_default(), Kind::Primary),
+                        Button::new(question.save.unwrap_or("Save"), Kind::Primary),
                     ],
                 );
                 let sessions = &self.sessions;

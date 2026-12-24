@@ -73,7 +73,7 @@ workspace's `rust-version`). What the move brought:
 ```
 ┌─ silico-app-gpui (one process) ───────────────────────────────────────────┐
 │ GPUI window (Metal on macOS, its own renderer)                            │
-│   Shell (root view) ─ documents ─ browser, viewport, properties, timeline   │
+│   Shell (root view) ─ documents ─ browser, viewport, properties, timeline │
 │     │                    │ input element over the view (GPUI's events)   │
 │     │                    │ NativeView: NSView + CAMetalLayer (beneath)    │
 │     │                    ▲                                                │
@@ -301,7 +301,9 @@ no fork.
   and health), which both apps say. And the timeline's steps (`step_of_each`), which the egui
   app reads and the GPUI app will once its timeline shows a rebuild running (step 4). Step 2
   moved the side panes' kept widths (`pane_widths`, over `app_data`, the files an app keeps in
-  the app-data folder), what a document's path says (`files`), and the words of a save. The
+  the app-data folder), what a document's path says (`files`), who to ask for a frame and how
+  often to look when idle (`wake`), and the words of a save, of a refusal, and of what's asked
+  before edits are dropped. The
   rest is woven through egui's types (the shortcut registry is egui's `Key`s and
   `Modifiers`, the sketch overlay's modules read `sketch::draw`'s egui shapes, selection's
   rules sit in `selection.rs` with its egui drawing), so each moves with its pane, its egui
