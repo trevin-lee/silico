@@ -32,7 +32,7 @@
           },
           {
             "const": "changed",
-            "description": "Other bytes. With no transaction open, the session reloads them itself (`reload`);\ninside one, a `commit` that would write over them is refused as a `conflict` until the session rolls back. A file this\nsession's own save left part written reads `changed` too, and isn't reloaded: the\nnext save says where its old text is.",
+            "description": "Other bytes. With no transaction open, the session reloads them itself (`reload`);\ninside one, a `commit` that would write over them is refused as a `conflict` until\nthe session rolls back. A file this session's own save left part written reads\n`changed` too, and isn't reloaded: the next save says where its old text is.",
             "type": "string"
           },
           {

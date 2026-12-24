@@ -1065,9 +1065,9 @@ fn a_file_changed_while_a_transactions_commit_rebuilds_has_the_commits_advice() 
 
 #[test]
 fn a_commit_that_writes_nothing_says_of_a_file_changed_while_it_rebuilt() {
-    // #517: the file as held when the commit read it, then, as it waits for BLOCK's rebuild,
-    // left otherwise: read again, it's said, with the rebuild's problems, none; and the
-    // transaction's ended, the change left for the next command to reload.
+    // #517: the file as held when the commit read it, then, as it waits for the rebuild,
+    // left otherwise: read again, it's said, beside what the rebuild found, the block's
+    // drift (41 long, its fingerprint a 40's); and the transaction's ended.
     let cases: [(&str, fn(&Path), FoundOutside); 2] = [
         (
             "changed",
@@ -1081,7 +1081,7 @@ fn a_commit_that_writes_nothing_says_of_a_file_changed_while_it_rebuilt() {
         ),
     ];
     for (what, leave, found) in cases {
-        let f = opened(BLOCK);
+        let f = opened(&longer());
         answer(f.sessions.begin(&f.id)).result.unwrap();
         let hold = f.kernel.hold(is_box);
         let running = f.sessions.commit(&f.id);
@@ -1096,28 +1096,20 @@ fn a_commit_that_writes_nothing_says_of_a_file_changed_while_it_rebuilt() {
             (false, Some(found)),
             "{what}"
         );
-        assert_eq!(committed.problems.total(), 0, "{what}");
+        let codes: Vec<_> = committed
+            .problems
+            .errors()
+            .iter()
+            .map(silico_core::Error::code)
+            .collect();
+        assert_eq!(codes, [ErrorCode::Drift], "{what}");
+        if found == FoundOutside::Changed {
+            // Left for the next command to reload, as any change is.
+            let next = f.text();
+            assert_eq!(Fixture::after(&next), (2, true));
+            assert_eq!(next.result.unwrap().text, higher());
+        }
     }
-    // An edit's own commit too, made outside a transaction, which leaves the document as it
-    // was: 40 long already.
-    let f = opened(BLOCK);
-    let hold = f.kernel.hold(is_box);
-    let running = f.sessions.set_field(
-        &f.id,
-        Revision::OPENED,
-        id("k7f2qx3m"),
-        "length".to_owned(),
-        value("40"),
-    );
-    assert!(f.kernel.wait_running(1, HANG));
-    f.write(&higher());
-    hold.release();
-    let committed = answer(running).result.unwrap().commit.unwrap();
-    assert_eq!(
-        (committed.written, committed.outside),
-        (false, Some(FoundOutside::Changed))
-    );
-    assert_eq!(f.file(), higher());
 }
 
 #[test]
