@@ -13,8 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
-        shape: [block, wall]
+        os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 350
     env:
@@ -38,14 +37,22 @@ jobs:
         run: |
           cd tests/simulation
           all=$(getconf _NPROCESSORS_ONLN)
-          if [ "${{ matrix.shape }}" = block ]; then sizes="10 23 39"; else sizes="22 70 157"; fi
-          for n in $sizes; do
-            python3 measure.py speed "$CCX" ${{ matrix.shape }} $n "ITERATIVE CHOLESKY" 1 2400 14 || true
-            python3 measure.py speed "$CCX" ${{ matrix.shape }} $n "ITERATIVE CHOLESKY" "$all" 2400 14 || true
-            python3 measure.py speed "$CCX" ${{ matrix.shape }} $n "ITERATIVE SCALING" 1 2400 14 || true
-            python3 measure.py speed "$CCX" ${{ matrix.shape }} $n SPOOLES "$all" 3000 14 || true
-            python3 measure.py speed "$CCX" ${{ matrix.shape }} $n SPOOLES 1 3000 14 || true
+          one() { python3 measure.py speed "$CCX" "$@" || true; }
+          # The most telling first, in case the job runs out of time: the shape and its cells,
+          # the solver, its threads, the seconds it may take, and its gigabytes (Linux).
+          for of in "wall 22" "block 10" "wall 70" "block 23"; do
+            for solver in SPOOLES "ITERATIVE CHOLESKY" "ITERATIVE SCALING"; do
+              one $of "$solver" "$all" 2400 14
+              one $of "$solver" 1 2400 14
+            done
           done
+          one wall 157 "ITERATIVE CHOLESKY" "$all" 2400 14
+          one wall 157 SPOOLES "$all" 2700 14
+          one block 39 "ITERATIVE CHOLESKY" "$all" 2400 14
+          one block 39 SPOOLES "$all" 2700 14
+          one wall 157 SPOOLES 1 2700 14
+          one wall 157 "ITERATIVE SCALING" "$all" 2400 14
+          one block 39 "ITERATIVE SCALING" "$all" 2400 14
   pastix:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
