@@ -9232,13 +9232,8 @@ fn an_extend_that_takes_an_arc_off_one_radius_is_settled_by_its_drag_alone() {
     // it. FreeCAD's arc, of one radius, takes the written end's, so its solve starts from
     // another sketch than Silico's and ends 0.19 mm away (#540); their drags agree.
     let p = swept_extend(175, 208);
-    let run = freecad_nudged(&p).unwrap().swap_remove(0);
-    // Eight runs, each like that one but for where its drag leaves a corner the extend doesn't
-    // reach: Silico's drag is far nearer the first than the 2 mm of the quarter nearest it.
-    let runs: Vec<Theirs> = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]
-        .iter()
-        .map(|by| shifted(&p, &run, "p0000003", *by, the_drag))
-        .collect();
+    let mut runs = freecad_nudged(&p).unwrap();
+    runs.retain(|t| matches!(t, Theirs::Edited(fc) if fc.after.code == 0));
     let why = settled(&p, &runs).unwrap();
     assert!(
         why.contains(
@@ -9246,12 +9241,11 @@ fn an_extend_that_takes_an_arc_off_one_radius_is_settled_by_its_drag_alone() {
         ),
         "{why}"
     );
-    // Eight alike: Silico's drag isn't theirs to the last bit, and nothing says how near is
+    // Sixty alike: Silico's drag isn't theirs to the last bit, and nothing says how near is
     // near.
-    assert_eq!(settled(&p, &vec![run.clone(); 8]), None);
-    // After the solve, the rest within twice the gap of the nearest run's: that corner, where
-    // neither side's solve moved it, taken 0.45 mm on by every run's solve is past 2 × 0.187
-    // mm; 0.3 mm isn't.
+    assert_eq!(settled(&p, &vec![runs[0].clone(); 60]), None);
+    // After the solve, the rest within twice the gap of the nearest run's: a corner every run's
+    // solve takes 0.45 mm on is past 2 × 0.187 mm; 0.3 mm isn't.
     let solve_moves = |by: f64| {
         let runs: Vec<Theirs> = runs
             .iter()
