@@ -21,7 +21,9 @@ use crate::document::chain::Rewired;
 use crate::document::json::{self, Node, Plain, Value};
 use crate::document::sketch_edit::Members;
 use crate::document::write::{self, Layout, Out};
-use crate::document::{Angle, Coordinate, ElementId, Feature, FeatureId, Length, Plane, Sketch};
+use crate::document::{
+    Angle, Coordinate, ElementId, Feature, FeatureId, Length, Parameter, Plane, Reader, Sketch,
+};
 use crate::recompute::{FeatureStates, Model, StepCount};
 use crate::timeline::{Entry, Excepted, Timeline, timeline};
 use crate::warnings::Warnings;
@@ -848,6 +850,49 @@ pub struct FieldSet {
     pub field: String,
     pub before: Plain,
     pub after: Plain,
+    pub changed: bool,
+    pub commit: Option<Committed>,
+}
+
+/// What `add_parameter` or `remove_parameter` did (docs/design/m7.0-parameters.md, section
+/// 6.2): the parameter, as the document now holds it, or as it held it; its place in the list,
+/// from 0; whether the document changed (always); and, outside a transaction, the commit's
+/// result, none inside one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParameterPlaced {
+    pub parameter: Parameter,
+    pub index: usize,
+    pub changed: bool,
+    pub commit: Option<Committed>,
+}
+
+/// What `set_parameter` did (docs/design/m7.0-parameters.md, section 6.2): the parameter and
+/// the field, as the request named them; the field's value before and after, as the document
+/// writes it (`null` for no note); the places that read the parameter directly; whether the
+/// document changed (not if the field was given the value it has: then there's no new revision
+/// and nothing is written); and, outside a transaction, the commit's result, none inside one or
+/// if nothing changed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParameterSet {
+    pub parameter: String,
+    pub field: String,
+    pub before: Plain,
+    pub after: Plain,
+    pub readers: Vec<Reader>,
+    pub changed: bool,
+    pub commit: Option<Committed>,
+}
+
+/// What `rename_parameter` did (docs/design/m7.0-parameters.md, section 6.2): the parameter's
+/// name before and after, as the request gave them; each place whose expression it rewrote;
+/// whether the document changed (not for the name it has: then nothing is rewritten, there's no
+/// new revision, and nothing is written); and, outside a transaction, the commit's result, none
+/// inside one or if nothing changed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParameterRenamed {
+    pub parameter: String,
+    pub to: String,
+    pub rewritten: Vec<Reader>,
     pub changed: bool,
     pub commit: Option<Committed>,
 }

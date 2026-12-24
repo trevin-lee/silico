@@ -122,9 +122,36 @@ fn parameter(index: usize, node: Node, keys: &mut ParameterKeys) -> Result<Param
     let name = string(fields.take("name")?, None, &fields.name("name"))?;
     let key = keys.key(index, &name);
     if key != index.to_string() {
-        fields.what = format!("parameter {key}");
-        fields = fields.under(&format!("parameters.{key}"));
+        fields = named_parameter(fields, &key);
     }
+    parameter_fields(fields, name)
+}
+
+/// The parameter `node` holds, one to add to a document (`add_parameter`'s `parameter`): its
+/// name first, refused at `parameter.name` where it has none, or as `judge` refuses it there;
+/// then its other fields, named in their refusals' paths by it, as a document's are. A `note`
+/// given as `null` is one left out.
+pub(crate) fn new_parameter(
+    node: Node,
+    judge: impl FnOnce(&str) -> Result<(), Error>,
+) -> Result<Parameter, Error> {
+    let mut fields = Fields::of(node, None, Some("parameter"), "the parameter")?.under("parameter");
+    let name = string(fields.take("name")?, None, &fields.name("name"))?;
+    judge(&name)?;
+    fields
+        .members
+        .retain(|member| !(member.key == "note" && member.value.value == Value::Null));
+    parameter_fields(named_parameter(fields, &name), name)
+}
+
+/// `fields`, a parameter's, named in their refusals by `key`, its key in their paths.
+fn named_parameter(mut fields: Fields, key: &str) -> Fields {
+    fields.what = format!("parameter {key}");
+    fields.under(&format!("parameters.{key}"))
+}
+
+/// The parameter named `name`, its other fields read from `fields`.
+fn parameter_fields(mut fields: Fields, name: String) -> Result<Parameter, Error> {
     let kind = word(
         &mut fields,
         "kind",
@@ -148,7 +175,11 @@ fn parameter(index: usize, node: Node, keys: &mut ParameterKeys) -> Result<Param
 /// expression, a string starting with `=` (section 3.1); any other string refused in the
 /// kind's words (section 4.1), and a `number` past a literal's bounds in a literal's
 /// (section 4.2).
-fn parameter_value(node: Node, kind: ParameterKind, path: &str) -> Result<ParameterValue, Error> {
+pub(crate) fn parameter_value(
+    node: Node,
+    kind: ParameterKind,
+    path: &str,
+) -> Result<ParameterValue, Error> {
     let (what, such) = match kind {
         ParameterKind::Length => (
             "a length in millimetres",
@@ -431,7 +462,7 @@ pub(crate) fn shown_number(text: &str) -> String {
     }
 }
 
-fn string(node: Node, feature: Option<&str>, parameter: &str) -> Result<String, Error> {
+pub(crate) fn string(node: Node, feature: Option<&str>, parameter: &str) -> Result<String, Error> {
     str_value(&node, feature, parameter).map(str::to_owned)
 }
 

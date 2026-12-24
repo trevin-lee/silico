@@ -184,6 +184,42 @@ fn matches(pattern: &str, path: &str) -> bool {
     segments.next().is_none()
 }
 
+/// `feature`'s expressions, each by its field's path, in the order the document writes the
+/// fields (`diff`'s): a list's items by place (`directions.2` before `directions.10`, which
+/// their paths sort the other way), each item's fields together; and a sketch's dimensions by
+/// their constraints' IDs, as its constraints are written.
+pub(super) fn as_written(feature: &Feature) -> Vec<(&str, &str)> {
+    let mut expressions: Vec<(&str, &str)> = feature
+        .expressions
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let type_name = feature.operation.type_name();
+    // A sketch's are its constraints' (`constraints.<id>.value`), in ID order as they are.
+    if type_name != "sketch" {
+        expressions.sort_by_cached_key(|(path, _)| written_at(type_name, path));
+    }
+    expressions
+}
+
+/// Where the document writes the field at `path` of a feature of type `type_name` among the
+/// fields that take an expression: the place in [`FIELDS`] of the first field of the member
+/// it's in, then each list place on its path, then its own field's place in [`FIELDS`].
+fn written_at(type_name: &str, path: &str) -> (usize, Vec<usize>, usize) {
+    let member = |path: &str| path.split('.').next().map(str::to_owned);
+    let place = |is: &dyn Fn(&str) -> bool| {
+        FIELDS
+            .iter()
+            .position(|(of, pattern, _)| *of == type_name && is(pattern))
+            .unwrap_or(FIELDS.len())
+    };
+    (
+        place(&|pattern| member(pattern) == member(path)),
+        path.split('.').filter_map(|s| s.parse().ok()).collect(),
+        place(&|pattern| matches(pattern, path)),
+    )
+}
+
 /// An expression as a feature keeps it: its canonical text if it reads, and as given if it
 /// doesn't, so the gate refuses it as it was written (section 3.3).
 pub(crate) fn stored(text: &str) -> String {

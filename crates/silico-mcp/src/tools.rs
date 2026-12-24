@@ -162,7 +162,8 @@ fn effect(command: Command) -> Effect {
         | Command::Pattern
         | Command::HoleSizes
         | Command::Plane
-        | Command::Draft => Effect::Reads,
+        | Command::Draft
+        | Command::Parameters => Effect::Reads,
         // An edit outside a transaction saves at once; commit and format save the file.
         Command::Commit
         | Command::Format
@@ -180,7 +181,11 @@ fn effect(command: Command) -> Effect {
         | Command::SketchUnjoin
         | Command::SketchMerge
         | Command::SketchExtend
-        | Command::SketchJoin => Effect::Changes { destructive: true },
+        | Command::SketchJoin
+        | Command::AddParameter
+        | Command::SetParameter
+        | Command::RenameParameter
+        | Command::RemoveParameter => Effect::Changes { destructive: true },
         // A drag is held by the server, and its moves change no file.
         Command::DragBegin | Command::DragMove => Effect::Changes { destructive: false },
         // `replace: true` writes over a file at `to`, or at `path`.
@@ -439,6 +444,26 @@ fn words(command: Command) -> (&'static str, String) {
             "Read a draft",
             "A draft as the model built it: its `angle` and `reversed` as stored; its neutral plane as the rebuild resolved it (`neutral`: a `point` on it and its unit `normal`, the pull, as sent to the kernel); and every face it lists or drafted, in its base's face order, each by its `name` with its `state`: `named` (listed and drafted), `tangent` (drafted though not listed: OCCT drafts every face tangent to a listed one, and theirs), `unchanged` (listed, but already at the angle from the pull, so given no new surface), or `null` where the draft didn't build; and the draft's problems.",
         ),
+        Command::Parameters => (
+            "Read the parameters",
+            "The document's parameters, the named values its expressions read, in the document's order: each one's `name`, `kind` (`length`, `angle`, or `number`), and `value` worked out (millimetres or degrees); its `expression` where it holds one, or null; its `note`; `readers`, every place that reads it directly, a feature's field by its path (`extent.length`, which `set_field` sets) or another parameter's value; and its `problem`, or null. Read it before changing a value, to see what will follow. A document the gate refuses is answered too, so its parameters can be mended.",
+        ),
+        Command::AddParameter => (
+            "Add a parameter",
+            "Add a named value, for expressions to read: `parameter` is `{\"name\": \"width\", \"kind\": \"length\", \"value\": 40}`, its `kind` `length` (millimetres), `angle` (degrees), or `number` (no unit), its `value` a number or an expression of other parameters (`\"=width / 2\"`), and a `note` if it needs one; `before` another by name, or null for the end. Then drive a dimension by it: give the expression as the value of a feature's length, angle, or count, or of a sketch's driving dimension, with `set_field`, or as you add it (`\"=width\"`, `\"=(width - pitch) / 2\"`). Units must agree, and a sum may mix a length with a plain number (`\"=width - 8\"`); `schema` gives the whole language, under `Expression`. Give the revision the edit was made against.",
+        ),
+        Command::SetParameter => (
+            "Set a parameter",
+            "Set one parameter's `value` (a number, or an expression starting with `=`) or its `note` (null removes it), by its name: every field and parameter that reads it follows, and the model is rebuilt from them. `readers` lists those that read it directly. Refused whole if any of them can't take its new value, each naming the field and why. A number replaces an expression, exactly as given. Its `kind` can't be set, and `rename_parameter` changes its name. Give the revision the edit was made against.",
+        ),
+        Command::RenameParameter => (
+            "Rename a parameter",
+            "Rename one parameter, and rewrite its name in every expression that reads it, as one edit; each place rewritten is in `rewritten`. No value changes. Refused, naming `to`, for a name that's reserved (a unit, a function, `pi`), or another parameter's in any case. Give the revision the edit was made against.",
+        ),
+        Command::RemoveParameter => (
+            "Remove a parameter",
+            "Remove one parameter that nothing reads; it's returned, with its `index`. Refused while any expression reads it, naming every place that does: write each of those without it first, as a number or another expression. To put it back, give `add_parameter` the returned parameter, `before` the one that followed it. Give the revision the edit was made against.",
+        ),
         Command::Sketch => (
             "Read a sketch",
             "A sketch as the model solved it: its plane in 3D, its state (under, fully, or over defined, no solution, or invalid) and degrees of freedom, each point, curve, and constraint as the document writes it, at its solved values, with its own state, the regions its profile makes or why it makes none, and why it wasn't solved.",
@@ -479,7 +504,11 @@ fn words(command: Command) -> (&'static str, String) {
         | Command::SketchUnjoin
         | Command::SketchMerge
         | Command::SketchExtend
-        | Command::SketchJoin => &[IN_A_TRANSACTION, READ_CURRENT],
+        | Command::SketchJoin
+        | Command::AddParameter
+        | Command::SetParameter
+        | Command::RenameParameter
+        | Command::RemoveParameter => &[IN_A_TRANSACTION, READ_CURRENT],
         Command::Check
         | Command::MassProperties
         | Command::Render
@@ -487,6 +516,7 @@ fn words(command: Command) -> (&'static str, String) {
         | Command::Meshes
         | Command::Sketch
         | Command::Draft
+        | Command::Parameters
         | Command::Undo
         | Command::Redo => &[READ_CURRENT],
         Command::Open => &[UNTITLED],

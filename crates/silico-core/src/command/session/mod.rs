@@ -94,6 +94,7 @@ mod clearing;
 mod drag;
 mod edits;
 mod holding;
+mod parameter_edits;
 mod rebuilds;
 mod registry;
 mod reload;
@@ -148,10 +149,10 @@ pub(crate) use types::SESSION_ID_PATTERN;
 pub use types::{
     Added, Begun, CacheCleared, Cancelled, CheckAnswer, CheckModel, Closed, Committed, DragBegun,
     DragEnded, DragFrame, DragGrab, DragOpen, ExtendBy, FieldSet, FrameEnd, ModelChoice, ModelRead,
-    Moved, NewMembers, Opened, OutlineAnswer, Progress, Published, Read, ReadClient, Rebuild,
-    RebuildState, Reformatted, Removed, Replaced, Response, Revision, RolledBack, Running,
-    SessionId, SessionInfo, SketchCut, SketchEdited, SketchJoined, Status, Stepped, Stopper,
-    Suppressed, TextAnswer, TimelineAnswer, Transaction,
+    Moved, NewMembers, Opened, OutlineAnswer, ParameterPlaced, ParameterRenamed, ParameterSet,
+    Progress, Published, Read, ReadClient, Rebuild, RebuildState, Reformatted, Removed, Replaced,
+    Response, Revision, RolledBack, Running, SessionId, SessionInfo, SketchCut, SketchEdited,
+    SketchJoined, Status, Stepped, Stopper, Suppressed, TextAnswer, TimelineAnswer, Transaction,
 };
 use types::{READ_STOPPED, SESSION_STOPPED};
 use waking::Waker;
@@ -1145,8 +1146,8 @@ impl<P: Clients + 'static> Sessions<P> {
     /// [`read_model`](Self::read_model), but answering a document the gate (or the reader)
     /// refused, where there's no model to read (the current one, or nothing published),
     /// with `answer_refused`, given the session's revision and that document, the response
-    /// naming no model: for `timeline`, which answers one.
-    fn read_model_or<T: Send + 'static>(
+    /// naming no model: for `timeline` and `parameters`, which answer one.
+    pub(super) fn read_model_or<T: Send + 'static>(
         &self,
         session: &SessionId,
         command: ReadCommand,

@@ -186,6 +186,8 @@ mod measures;
 mod meshes_read;
 #[path = "meshes_read_worker_faults.rs"]
 mod meshes_read_worker_faults;
+#[path = "parameter_commands.rs"]
+mod parameter_commands;
 #[path = "parameters.rs"]
 mod parameters;
 #[path = "parameters_gate.rs"]
