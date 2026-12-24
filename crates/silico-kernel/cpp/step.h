@@ -1,6 +1,8 @@
-// The STEP worker's C++ (docs/ports/step-export.md): bodies written as one STEP file by OCCT's
-// XCAF writer. Its own file and bridge, linked into silico-step-worker alone, so the kernel
-// worker carries none of STEP's toolkits (nor the windowing frameworks TKService loads).
+// The STEP worker's C++: bodies written as one STEP file by OCCT's XCAF writer
+// (docs/ports/step-export.md, step.cpp), and a STEP file read to its solids by its plain reader
+// (docs/ports/step-import.md, step_read.cpp). Its own files and bridge, linked into
+// silico-step-worker alone, so the kernel worker carries none of STEP's toolkits (nor the
+// windowing frameworks TKService loads).
 //
 // Every function here may throw: bridge.h's trycatch turns it into a Rust Err.
 #pragma once
@@ -15,6 +17,11 @@
 #include <vector>
 
 #include "rust/cxx.h"
+
+namespace silico_step {
+class Reading;
+struct Placed;
+} // namespace silico_step
 
 namespace silico {
 
@@ -86,5 +93,51 @@ private:
 };
 
 std::unique_ptr<StepWriter> step_writer();
+
+struct StepHold;
+struct StepFar;
+struct StepNoUnit;
+struct StepRescaled;
+struct StepCounts;
+
+// A STEP file being read, by step_read.h's recipe: parsed; asked what the caller must refuse
+// before anything is transferred; transferred; then asked what came. An entity is its place in
+// the file's model, from 1, and 0 is none; a solid is its place among those that came, from 0,
+// but `brep`, `closed`, and `tolerance` answer only for one that `came`. The file's bytes must
+// outlive it.
+class StepReading {
+public:
+  explicit StepReading(rust::Slice<const uint8_t> file);
+  ~StepReading();
+
+  bool parsed() const;
+  uint32_t label(uint32_t entity) const;
+  StepFar far_point(double limit) const;
+  rust::Vec<StepHold> holds() const;
+  StepNoUnit no_unit() const;
+
+  bool transfer(uint64_t most);
+  StepCounts counts() const;
+  StepRescaled rescaled() const;
+
+  uint32_t solids() const;
+  uint32_t entity(uint32_t solid) const;
+  bool came(uint32_t solid) const;
+  StepCounts came_as(uint32_t entity) const;
+  rust::String product(uint32_t entity) const;
+  std::unique_ptr<std::string> brep(uint32_t solid) const;
+  bool closed(uint32_t solid) const;
+  double tolerance(uint32_t solid) const;
+
+  uint64_t unplaced() const;
+  uint32_t triangulated() const;
+  uint32_t other_files() const;
+
+private:
+  std::unique_ptr<silico_step::Reading> reading_;
+  std::vector<silico_step::Placed> placed_;
+};
+
+std::unique_ptr<StepReading> step_reading(rust::Slice<const uint8_t> file);
 
 } // namespace silico

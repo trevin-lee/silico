@@ -844,7 +844,30 @@ impl crate::step_worker::StepExporter for FakeKernel {
         export: silico_protocol::ExportStep,
         started: &dyn Fn(crate::step_worker::StepStop),
     ) -> Result<(silico_protocol::StepFile, String), Error> {
-        let request = crate::kernel::KernelRequest::export_step(export)?;
+        self.as_step_worker(crate::kernel::KernelRequest::export_step(export)?, started)
+    }
+}
+
+/// The fake reads its own kind of STEP file as it answers `Op::ReadStep` ([`step_read`], or a
+/// test's rule's reply), as the STEP worker would.
+impl crate::step_worker::StepReader for FakeKernel {
+    fn read_step(
+        &self,
+        file: Blob,
+        started: &dyn Fn(crate::step_worker::StepStop),
+    ) -> Result<(silico_protocol::StepRead, String), Error> {
+        self.as_step_worker(crate::kernel::KernelRequest::read_step(file)?, started)
+    }
+}
+
+impl FakeKernel {
+    /// `request` answered as the STEP worker's process would, on the fake's own client's
+    /// generation; `started` given what stops it.
+    fn as_step_worker<T: Send + 'static>(
+        &self,
+        request: crate::kernel::KernelRequest<T>,
+        started: &dyn Fn(crate::step_worker::StepStop),
+    ) -> Result<(T, String), Error> {
         let generation = self.generation();
         let pending = self.submit(generation, request);
         // Stopped, as the STEP worker is killed: its request superseded.
@@ -853,12 +876,12 @@ impl crate::step_worker::StepExporter for FakeKernel {
             shared.advance(ClientId::KERNEL, Generation(generation.0 + 1));
         }));
         match pending.wait() {
-            Outcome::Done(file) => Ok((file?, "fake STEP worker".to_owned())),
+            Outcome::Done(result) => Ok((result?, "fake STEP worker".to_owned())),
             Outcome::Superseded => Err(Error::new(
                 ErrorCode::WorkerCrashed,
                 "the fake STEP worker was stopped",
             )
-            .with_suggestion("the export was stopped: run it again")),
+            .with_suggestion("it was stopped: run it again")),
         }
     }
 }
@@ -1125,6 +1148,7 @@ fn answer(op: &Op) -> Result<Reply, Error> {
         } => point_distance(&Symbolic::read(shape)?.counts(), *element, *point),
         Op::Echo { data } => Ok(Reply::Echo { data: data.clone() }),
         Op::ExportStep(export) => step_file(export),
+        Op::ReadStep { file } => step_read(file.as_bytes()),
         other => Err(Error::new(
             ErrorCode::Internal,
             format!("the fake kernel doesn't do {}", other.name()),
@@ -1163,6 +1187,66 @@ fn step_file(export: &silico_protocol::ExportStep) -> Result<Reply, Error> {
             expected: 0,
             written: 0,
         },
+    })))
+}
+
+/// The solids of a file of the fake's own: `FAKE STEP`, then a line for each, its product's
+/// name, a tab, and a primitive's (`base\tbox 10 20 30`, as a symbolic shape writes one), its
+/// entity the line's number. Anything else isn't STEP. Enough for a test of what's done with
+/// a read: a solid that fails is a test's rule's to give, and a real file a real worker's.
+fn step_read(file: &[u8]) -> Result<Reply, Error> {
+    let solids = std::str::from_utf8(file).ok().and_then(|text| {
+        let mut lines = text.lines().zip(1..);
+        lines.next().filter(|&(first, _)| first == "FAKE STEP")?;
+        lines
+            .map(|(line, entity)| {
+                let (product, made) = line.split_once('\t')?;
+                match parse_step(made)? {
+                    Step::Primitive(primitive) => Some((entity, product, primitive)),
+                    _ => None,
+                }
+            })
+            .collect::<Option<Vec<(u32, &str, Primitive)>>>()
+    });
+    let Some(solids) = solids else {
+        return Err(crate::worker::failure_error(
+            "ReadStep",
+            silico_protocol::Failure::new(silico_protocol::Refusal::StepNotRead {
+                fault: silico_protocol::StepFault::NotStep,
+            }),
+        ));
+    };
+    let solids = solids
+        .into_iter()
+        .map(|(entity, product, primitive)| {
+            let made = Symbolic::primitive(primitive);
+            let description = match described_all(&made.counts())? {
+                Reply::DescribedAll(description) => description,
+                other => {
+                    return Err(Error::new(
+                        ErrorCode::Internal,
+                        format!("the fake kernel described with a {} reply", other.kind()),
+                    ));
+                }
+            };
+            Ok(silico_protocol::StepSolid {
+                entity,
+                product: product.to_owned(),
+                came: silico_protocol::StepCame::Solid(Box::new(silico_protocol::ReadSolid {
+                    shape: made.shape(),
+                    summary: made.summary(),
+                    description,
+                    topology: made.topology(),
+                })),
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    Ok(Reply::StepRead(Box::new(silico_protocol::StepRead {
+        solids,
+        loose: silico_protocol::StepLoose::default(),
+        unplaced: 0,
+        triangulated: 0,
+        other_files: 0,
     })))
 }
 

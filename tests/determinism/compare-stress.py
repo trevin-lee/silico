@@ -18,6 +18,8 @@ LOFT = len(KINDS)  # the kernel's lofts after the sweeps, keyed by name (loft_L3
 KINDS.append("loft (kernel)")
 DRAFT = len(KINDS)  # the drafts after the lofts, keyed by name (draft_A, draft_occt_G8, draft000)
 KINDS.append("draft")
+STEP = len(KINDS)  # the STEP files after the drafts, keyed by name (step_voids27, step000)
+KINDS.append("STEP file")
 
 
 def kind_of(case):
@@ -29,6 +31,8 @@ def kind_of(case):
         return LOFT
     if case.startswith("draft"):
         return DRAFT
+    if case.startswith("step"):
+        return STEP
     return int(case.split("kind")[1])
 
 

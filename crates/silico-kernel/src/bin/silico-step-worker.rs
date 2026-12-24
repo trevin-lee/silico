@@ -1,9 +1,10 @@
-//! The STEP worker (docs/ports/step-export.md, ARCHITECTURE.md's Process model): bodies
-//! written as one STEP file by OCCT's XCAF writer, a request at a time. A worker of its own,
-//! started for each export, so the kernel worker carries none of STEP's toolkits (nor the
-//! windowing frameworks TKService loads on macOS): its startup and memory, the pool's rule for
-//! stopping superseded work, and its identity are the kernel's alone. It answers only
-//! `ExportStep`; every other operation is another worker's.
+//! The STEP worker (ARCHITECTURE.md's Process model): bodies written as one STEP file by
+//! OCCT's XCAF writer (docs/ports/step-export.md), and a STEP file read to its solids by its
+//! plain reader ([`read`], docs/ports/step-import.md), a request at a time. A worker of its
+//! own, started for each export and each read, so the kernel worker carries none of STEP's
+//! toolkits (nor the windowing frameworks TKService loads on macOS): its startup and memory,
+//! the pool's rule for stopping superseded work, and its identity are the kernel's alone. It
+//! answers only `ExportStep` and `ReadStep`; every other operation is another worker's.
 
 // FFI crate (silico-kernel, its STEP bridge): `unsafe` is permitted here, as at the library's
 // root (see ARCHITECTURE.md).
@@ -15,9 +16,13 @@ use std::process::ExitCode;
 
 use silico_kernel::KernelError;
 use silico_protocol::{
-    ElementKind, ElementRef, ExportStep, Failure, Generation, Op, Refusal, Reply, RequestId,
-    StepCount, StepFile, StepUnwritten,
+    ElementKind, ElementRef, ExportStep, Failure, Generation, InvalidParameter, Op, Refusal, Reply,
+    RequestId, StepCount, StepFile, StepUnwritten,
 };
+
+// In a directory of its own: Cargo takes every file beside this one for a program.
+#[path = "step/read.rs"]
+mod read;
 
 #[cxx::bridge(namespace = "silico")]
 mod ffi {
@@ -29,6 +34,43 @@ mod ffi {
         Face = 1,
         Edge = 2,
         Vertex = 3,
+    }
+
+    /// A file's entity that holds another (step.h has what an entity is).
+    struct StepHold {
+        holder: u32,
+        held: u32,
+    }
+
+    /// A point with a coordinate past the limit asked of, if `entity` isn't 0.
+    struct StepFar {
+        entity: u32,
+        value: f64,
+    }
+
+    /// The first solid with no length unit, and the first with no angle unit in a file that
+    /// states an angle, at `angle_stated`; each 0 if there's none.
+    struct StepNoUnit {
+        length: u32,
+        angle: u32,
+        angle_stated: u32,
+    }
+
+    /// A placement that scales or mirrors, if `entity` isn't 0.
+    struct StepRescaled {
+        entity: u32,
+        scale: f64,
+        mirrors: bool,
+    }
+
+    /// Shapes counted, as `silico_protocol::StepLoose` is.
+    struct StepCounts {
+        solids: u64,
+        shells: u64,
+        faces: u64,
+        wires: u64,
+        edges: u64,
+        vertices: u64,
     }
 
     unsafe extern "C++" {
@@ -51,6 +93,28 @@ mod ffi {
         fn faces_written(self: &StepOut) -> u64;
         fn bounds_expected(self: &StepOut) -> u64;
         fn bounds_written(self: &StepOut) -> u64;
+
+        type StepReading<'a>;
+        fn step_reading<'a>(file: &'a [u8]) -> Result<UniquePtr<StepReading<'a>>>;
+        fn parsed(self: &StepReading) -> bool;
+        fn label(self: &StepReading, entity: u32) -> Result<u32>;
+        fn far_point(self: &StepReading, limit: f64) -> Result<StepFar>;
+        fn holds(self: &StepReading) -> Result<Vec<StepHold>>;
+        fn no_unit(self: &StepReading) -> Result<StepNoUnit>;
+        fn transfer(self: Pin<&mut StepReading>, most: u64) -> Result<bool>;
+        fn counts(self: &StepReading) -> Result<StepCounts>;
+        fn rescaled(self: &StepReading) -> Result<StepRescaled>;
+        fn solids(self: &StepReading) -> u32;
+        fn entity(self: &StepReading, solid: u32) -> Result<u32>;
+        fn came(self: &StepReading, solid: u32) -> Result<bool>;
+        fn came_as(self: &StepReading, entity: u32) -> Result<StepCounts>;
+        fn product(self: &StepReading, entity: u32) -> Result<String>;
+        fn brep(self: &StepReading, solid: u32) -> Result<UniquePtr<CxxString>>;
+        fn closed(self: &StepReading, solid: u32) -> Result<bool>;
+        fn tolerance(self: &StepReading, solid: u32) -> Result<f64>;
+        fn unplaced(self: &StepReading) -> Result<u64>;
+        fn triangulated(self: &StepReading) -> Result<u32>;
+        fn other_files(self: &StepReading) -> Result<u32>;
     }
 }
 
@@ -58,11 +122,12 @@ fn main() -> ExitCode {
     silico_kernel::worker::run(|_: RequestId, _: Generation, op: Op, _: &mut dyn Write| handle(op))
 }
 
-/// An operation for the STEP worker: `ExportStep` written; anything else refused as another
-/// worker's.
+/// An operation for the STEP worker: `ExportStep` written, `ReadStep` read; anything else
+/// refused as another worker's.
 fn handle(op: Op) -> Result<Reply, Failure> {
     match op {
         Op::ExportStep(export) => Ok(Reply::StepFile(Box::new(export_step(&export)?))),
+        Op::ReadStep { file } => Ok(Reply::StepRead(Box::new(read::read_step(file.as_bytes())?))),
         other => Err(Failure::new(Refusal::OtherWorkersOp {
             op: other.name().to_owned(),
         })),
@@ -80,12 +145,7 @@ fn handle(op: Op) -> Result<Reply, Failure> {
 /// list says it failed to transfer, and the faces and their bounds against those written,
 /// for the core to refuse; what it warns of, it corrected, and is logged.
 fn export_step(export: &ExportStep) -> Result<StepFile, Failure> {
-    export.check().map_err(|invalid| {
-        Failure::new(Refusal::InvalidParameter {
-            parameter: invalid.parameter.to_owned(),
-            message: invalid.message,
-        })
-    })?;
+    export.check().map_err(invalid)?;
     let mut writer = ffi::step_writer();
     let Some(mut adding) = writer.as_mut() else {
         return Err(internal("the STEP writer couldn't be made"));
@@ -269,6 +329,13 @@ fn unwritten(
             }
         })
         .collect()
+}
+
+fn invalid(invalid: InvalidParameter) -> Failure {
+    Failure::new(Refusal::InvalidParameter {
+        parameter: invalid.parameter.to_owned(),
+        message: invalid.message,
+    })
 }
 
 fn failure(e: KernelError) -> Failure {
@@ -512,7 +579,7 @@ mod tests {
     }
 
     #[test]
-    fn an_operation_but_export_step_is_another_workers() {
+    fn an_operation_but_an_export_and_a_read_is_another_workers() {
         let failure = handle(Op::Summarize {
             shape: silico_protocol::ShapeData::unchecked(silico_protocol::Blob::inline(vec![])),
         })

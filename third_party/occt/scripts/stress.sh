@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # stress_corpus_bit_identical: runs the stress test (605 randomized operations, then 60
-# helices, 131 sweeps, the lofts, and 102 drafts, built by the kernel's recipes) 10 times
+# helices, 131 sweeps, the lofts, and 102 drafts, built by the kernel's recipes, and 54 STEP
+# files, read by the STEP worker's) 10 times
 # against the OCCT built by build.sh and requires every run to match the committed reference
 # byte for byte, every helix to match its volume by hand (check-helix-hand.py), every sweep
 # its values by hand (check-sweep-hand.py), every fixed loft its values (check-loft-hand.py),
-# and the drafts the port note probed their values by hand (check-draft-hand.py).
+# the drafts the port note probed their values by hand (check-draft-hand.py), and every fixed
+# STEP file its values by hand (check-step-hand.py).
 #
 # Run through pixi:  pixi run stress
 set -euo pipefail
@@ -31,7 +33,8 @@ mkdir -p "$work"
 # shellcheck disable=SC1091
 . "$root/target/occt/recipe.env"
 
-libs=(TKernel TKMath TKG2d TKG3d TKGeomBase TKGeomAlgo TKBRep TKTopAlgo TKPrim TKBO TKBool TKFillet TKOffset TKMesh TKShHealing)
+libs=(TKernel TKMath TKG2d TKG3d TKGeomBase TKGeomAlgo TKBRep TKTopAlgo TKPrim TKBO TKBool TKFillet TKOffset TKMesh TKShHealing
+  TKXSBase TKDESTEP)
 clang++ -std=c++17 -O2 $SILICO_CXXFLAGS $SILICO_LDFLAGS \
   -I"$occt/include/opencascade" -I"$root/crates" "$dir/stress.cpp" -o "$work/stress" \
   -L"$occt/lib" "${libs[@]/#/-l}" \
@@ -57,5 +60,6 @@ python3 -I "$dir/check-helix-hand.py" "$work/run1.json"
 python3 -I "$dir/check-sweep-hand.py" "$work/run1.json"
 python3 -I "$dir/check-loft-hand.py" "$work/run1.json"
 python3 -I "$dir/check-draft-hand.py" "$work/run1.json"
+python3 -I "$dir/check-step-hand.py" "$work/run1.json"
 cases=$(grep -c '^  ,\{0,1\}"' "$reference")
 echo "stress: $runs of $runs runs match the reference byte for byte ($cases cases)"

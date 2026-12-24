@@ -16,7 +16,7 @@ mod recipe;
 
 use recipe::{BuildResult, check_cxx_env, read_recipe};
 
-/// The OCCT libraries the STEP worker's bridge (cpp/step.cpp) calls into directly, linked
+/// The OCCT libraries the STEP worker's bridge (cpp/step.h) calls into directly, linked
 /// into silico-step-worker alone: no other executable carries STEP's toolkits, nor the
 /// windowing frameworks TKService (which TKXCAF links) loads on macOS.
 const STEP_LIBS: &[&str] = &["TKDESTEP", "TKXCAF", "TKXSBase", "TKLCAF", "TKCDF"];
@@ -108,6 +108,7 @@ fn main() -> BuildResult<()> {
     // cargo metadata: cxx_build would link it into every target).
     let mut step = cxx_build::bridge("src/bin/silico-step-worker.rs");
     step.file("cpp/step.cpp")
+        .file("cpp/step_read.cpp")
         .compiler(cxx)
         .std("c++17")
         .cpp_link_stdlib(None::<&str>)
@@ -165,6 +166,8 @@ fn main() -> BuildResult<()> {
         "cpp/loft.h",
         "cpp/step.h",
         "cpp/step.cpp",
+        "cpp/step_read.h",
+        "cpp/step_read.cpp",
         "cxx_env.rs",
         "recipe.rs",
     ] {

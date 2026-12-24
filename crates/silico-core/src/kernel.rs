@@ -1319,6 +1319,36 @@ impl KernelRequest<silico_protocol::StepFile> {
     }
 }
 
+impl KernelRequest<silico_protocol::StepRead> {
+    /// `file`, a STEP file's bytes, read to its solids by the STEP worker
+    /// (docs/ports/step-import.md, *The worker*), each counted at each place its assembly
+    /// puts it, and each either sound or what came instead. A file larger than Silico reads
+    /// is refused before it's sent. The reply is checked for each solid's tables to be those
+    /// of one sound shape ([`silico_protocol::StepRead::validate`]).
+    pub fn read_step(file: Blob) -> Result<Self, Error> {
+        if let Err(invalid) = silico_protocol::check_step_file(file.as_bytes().len()) {
+            return Err(refused("STEP read", None, invalid)
+                .with_suggestion("export the parts you need to a file of their own"));
+        }
+        Ok(Self::new(
+            Op::ReadStep { file },
+            |name, reply| match reply {
+                Reply::StepRead(read) => match read.validate() {
+                    Ok(()) => Ok(*read),
+                    Err(problem) => Err(Error::new(
+                        ErrorCode::ProtocolError,
+                        format!("the STEP worker sent a read that contradicts itself: {problem}"),
+                    )
+                    .with_suggestion(crate::worker::broken_worker(
+                        crate::worker::WorkerKind::Step,
+                    ))),
+                },
+                other => Err(unexpected_of(crate::worker::WorkerKind::Step, name, &other)),
+            },
+        ))
+    }
+}
+
 impl KernelRequest<Blob> {
     /// `data`, sent to the worker and back: a health check, and the cheapest round trip.
     pub fn echo(data: Blob) -> Self {

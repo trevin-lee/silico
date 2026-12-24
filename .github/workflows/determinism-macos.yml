@@ -1,7 +1,7 @@
 # The determinism references on macOS ARM (GitHub's macos-15 runner: Apple silicon, 3 CPUs,
 # 7 GB), as the gate checks them on Linux x86: the OCCT stress test (`pixi run stress`, ten
-# runs, each byte for byte stress-reference.json, its helices, sweeps, lofts, and drafts by
-# hand) and the Rust tests that hold to a committed reference (the golden models,
+# runs, each byte for byte stress-reference.json, its helices, sweeps, lofts, drafts, and STEP
+# files by hand) and the Rust tests that hold to a committed reference (the golden models,
 # sketch-stress-reference.json, oracle-reference.json, and expression-reference.json).
 # tests/determinism/README.md asks for the stress run on every OCCT, patch, and toolchain
 # change; this runs it, and the rest, on the other platform the references were written on,

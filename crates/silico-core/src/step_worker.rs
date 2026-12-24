@@ -1,13 +1,16 @@
-//! The STEP worker (docs/ports/step-export.md): OCCT's STEP writer in a process of its own
-//! (silico-kernel's `silico-step-worker`), so the kernel worker carries none of STEP's
-//! toolkits. `export` writes STEP through a [`StepExporter`]: the STEP worker, started for each
-//! export ([`StepWorkers`]; exports are rare, and a fresh process per file is deterministic by
-//! construction), or a test's stand-in (the fake kernel, with the `fake` feature).
+//! The STEP worker: OCCT's STEP writer (docs/ports/step-export.md) and reader
+//! (docs/ports/step-import.md) in a process of its own (silico-kernel's
+//! `silico-step-worker`), so the kernel worker carries none of STEP's toolkits, and a hostile
+//! file has no other worker's work to take with it. `export` writes STEP through a
+//! [`StepExporter`], and a STEP file is read through a [`StepReader`]: the STEP worker, started
+//! for each file ([`StepWorkers`]; files are rare, and a fresh process for each is
+//! deterministic by construction), or a test's stand-in (the fake kernel, with the `fake`
+//! feature).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use silico_protocol::{ExportStep, Generation, StepFile};
+use silico_protocol::{Blob, ExportStep, Generation, StepFile, StepRead};
 
 use crate::Error;
 use crate::kernel::KernelRequest;
@@ -42,7 +45,32 @@ impl<T: StepExporter + ?Sized> StepExporter for Arc<T> {
     }
 }
 
-/// What stops a STEP export under way ([`StepExporter::export_step`]'s `started`).
+/// What reads STEP files.
+pub trait StepReader: Send + Sync {
+    /// `file`, a STEP file's bytes, read to its solids, and the identity of what read it (the
+    /// STEP worker's build: what a file reads as is its reader's), checked as
+    /// [`KernelRequest::read_step`] checks a reply. Once the reading has started, `started` is
+    /// given what stops it, as an export's is ([`StepExporter::export_step`]).
+    fn read_step(
+        &self,
+        file: Blob,
+        started: &dyn Fn(StepStop),
+    ) -> Result<(StepRead, String), Error>;
+}
+
+/// A shared reader reads as it does.
+impl<T: StepReader + ?Sized> StepReader for Arc<T> {
+    fn read_step(
+        &self,
+        file: Blob,
+        started: &dyn Fn(StepStop),
+    ) -> Result<(StepRead, String), Error> {
+        (**self).read_step(file, started)
+    }
+}
+
+/// What stops a STEP export or read under way (`started`, of [`StepExporter::export_step`] and
+/// [`StepReader::read_step`]).
 pub struct StepStop(Box<dyn Fn() + Send + Sync>);
 
 impl StepStop {
@@ -50,15 +78,15 @@ impl StepStop {
         Self(Box::new(stop))
     }
 
-    /// Stops the export.
+    /// Stops the export or the read.
     pub fn stop(&self) {
         (self.0)();
     }
 }
 
 /// The STEP worker, found once (the one [`STEP_WORKER_ENV`] names, or `silico-step-worker`
-/// beside the running executable) and started for each export, then stopped. Not found, or
-/// not startable, an export is `worker_unavailable`, saying how to build or name it.
+/// beside the running executable) and started for each export and each read, then stopped. Not
+/// found, or not startable, either is `worker_unavailable`, saying how to build or name it.
 #[derive(Default)]
 pub struct StepWorkers {
     /// The executable, once found: its identity, and its stamp, so a build replaced under a
@@ -80,6 +108,23 @@ impl StepWorkers {
         *found = Some(Arc::clone(&exe));
         Ok(exe)
     }
+
+    /// `request` run on a worker started for it, and that worker's identity; `started` given
+    /// what kills it, once it's running.
+    fn run<T>(
+        &self,
+        request: KernelRequest<T>,
+        started: &dyn Fn(StepStop),
+    ) -> Result<(T, String), Error> {
+        let exe = self.executable()?;
+        let mut worker = exe.spawn()?;
+        let killer = worker.killer();
+        started(StepStop::new(move || {
+            killer.kill();
+        }));
+        let result = request.run_on(&mut worker, Generation(0))?;
+        Ok((result, exe.identity().to_owned()))
+    }
 }
 
 impl StepExporter for StepWorkers {
@@ -88,15 +133,17 @@ impl StepExporter for StepWorkers {
         export: ExportStep,
         started: &dyn Fn(StepStop),
     ) -> Result<(StepFile, String), Error> {
-        let request = KernelRequest::export_step(export)?;
-        let exe = self.executable()?;
-        let mut worker = exe.spawn()?;
-        let killer = worker.killer();
-        started(StepStop::new(move || {
-            killer.kill();
-        }));
-        let file = request.run_on(&mut worker, Generation(0))?;
-        Ok((file, exe.identity().to_owned()))
+        self.run(KernelRequest::export_step(export)?, started)
+    }
+}
+
+impl StepReader for StepWorkers {
+    fn read_step(
+        &self,
+        file: Blob,
+        started: &dyn Fn(StepStop),
+    ) -> Result<(StepRead, String), Error> {
+        self.run(KernelRequest::read_step(file)?, started)
     }
 }
 
@@ -122,6 +169,11 @@ impl StepWorker {
     /// [`KernelRequest::export_step`], run on this worker.
     pub fn export_step(&mut self, export: ExportStep) -> Result<StepFile, Error> {
         KernelRequest::export_step(export)?.run_on(&mut self.worker, Generation(0))
+    }
+
+    /// [`KernelRequest::read_step`], run on this worker.
+    pub fn read_step(&mut self, file: Blob) -> Result<StepRead, Error> {
+        KernelRequest::read_step(file)?.run_on(&mut self.worker, Generation(0))
     }
 }
 

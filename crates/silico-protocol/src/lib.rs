@@ -27,6 +27,7 @@ mod refusal;
 mod render;
 mod sketch;
 mod step;
+mod step_read;
 mod sweep;
 mod thick;
 pub mod vec3;
@@ -115,6 +116,10 @@ pub use sketch::{
 pub use step::{
     ExportStep, StepCount, StepFile, StepPart, StepUnwritten, is_step_encoded, step_decoded,
     step_encoded,
+};
+pub use step_read::{
+    MAX_STEP_COORDINATE, MAX_STEP_FILE, MAX_STEP_SOLIDS, MAX_STEP_TOLERANCE, ReadSolid, SolidFault,
+    StepCame, StepFault, StepLoose, StepRead, StepSolid, check_step_file, holds_itself, unsound,
 };
 pub use sweep::{
     ANGULAR_TOLERANCE, EndAtStart, MEASURE_PRECISION, SlitAt, SweepKind, THROUGH_ALL_FACTOR,
@@ -325,6 +330,10 @@ pub enum Op {
     /// part's shape, its strings checked by [`ExportStep::check`]. Replies with
     /// [`Reply::StepFile`].
     ExportStep(Box<ExportStep>),
+    /// A STEP file's solids, read by the STEP worker from its bytes, never from a path
+    /// (docs/ports/step-import.md, *The worker*), at most [`MAX_STEP_FILE`] of them. Replies
+    /// with [`Reply::StepRead`].
+    ReadStep { file: Blob },
     /// A scene drawn by the render worker, boxed, as it's every body's mesh. Replies with
     /// [`Reply::Rendered`].
     Render(Box<RenderScene>),
@@ -473,6 +482,7 @@ impl Op {
             Op::Distance { .. } => "Distance",
             Op::ExportMesh { .. } => "ExportMesh",
             Op::ExportStep(_) => "ExportStep",
+            Op::ReadStep { .. } => "ReadStep",
             Op::Render(_) => "Render",
             Op::Classify { .. } => "Classify",
             Op::PointDistance { .. } => "PointDistance",
@@ -674,6 +684,8 @@ pub enum Reply {
     ExportMesh(Box<ExportMesh>),
     /// Bodies written as a STEP file ([`Op::ExportStep`]), boxed, as it's the file.
     StepFile(Box<StepFile>),
+    /// A STEP file read ([`Op::ReadStep`]), boxed, as it's every solid's shape.
+    StepRead(Box<StepRead>),
     /// A scene drawn ([`Op::Render`]): the image, an 8-bit sRGB PNG, and the ID buffer, one
     /// pair a pixel row by row from the top left, if the scene asked for it.
     Rendered {
@@ -708,6 +720,7 @@ impl Reply {
             Reply::Distance(_) => "Distance",
             Reply::ExportMesh(_) => "ExportMesh",
             Reply::StepFile(_) => "StepFile",
+            Reply::StepRead(_) => "StepRead",
             Reply::Rendered { .. } => "Rendered",
             Reply::Classified { .. } => "Classified",
             Reply::MeshAt { .. } => "MeshAt",

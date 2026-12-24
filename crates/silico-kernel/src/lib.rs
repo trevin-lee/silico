@@ -1182,7 +1182,7 @@ pub fn to_brep(shape: &Shape) -> Result<Vec<u8>, KernelError> {
         .as_bytes();
     let mut brep = Vec::with_capacity(bytes.len() + 4);
     brep.extend_from_slice(bytes);
-    brep.extend_from_slice(&crc32fast::hash(bytes).to_le_bytes());
+    brep.extend_from_slice(&brep_checksum(bytes));
     Ok(brep)
 }
 
@@ -1199,10 +1199,15 @@ pub fn from_brep(brep: &[u8]) -> Result<Shape, KernelError> {
     let (body, crc) = brep
         .split_last_chunk::<4>()
         .ok_or_else(|| KernelError::new(Refusal::BrepTooShort))?;
-    if crc32fast::hash(body) != u32::from_le_bytes(*crc) {
+    if brep_checksum(body) != *crc {
         return Err(KernelError::new(Refusal::BrepCorrupted));
     }
     checked(ffi::shape_from_brep(body)?)
+}
+
+/// The checksum Silico appends to OCCT's binary B-rep ([`to_brep`]), and [`from_brep`] checks.
+pub fn brep_checksum(brep: &[u8]) -> [u8; 4] {
+    crc32fast::hash(brep).to_le_bytes()
 }
 
 /// A shape from OCCT's text B-rep (FreeCAD's `Shape.exportBrep`, the `.brp` files it
@@ -2640,6 +2645,13 @@ fn element_counts(counts: &ffi::Counts) -> ElementCounts {
         vertices: counts.vertices,
         solids: counts.solids,
     }
+}
+
+/// How `shape`'s elements bound each other, as an operation's history gives of its result.
+pub fn topology_of(shape: &Shape) -> Result<Topology, KernelError> {
+    let shape = shape.get()?;
+    let counts = element_counts(&ffi::count_elements(shape)?);
+    topology(&ffi::topology(shape)?, counts)
 }
 
 /// The result's topology, from the bridge's flattened facts, checked against its counts.
