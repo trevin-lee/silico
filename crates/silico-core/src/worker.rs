@@ -68,7 +68,7 @@ const SOCKET_BUFFER: usize = 4 * 1024 * 1024;
 /// The only variables a worker gets from the app's environment. OCCT reads others (such
 /// as `CSF_MeshAlgo`, which picks the meshing algorithm), so passing the user's shell
 /// environment through would make results depend on it.
-const WORKER_ENV: &[&str] = &["SILICO_LOG", "RUST_BACKTRACE", "RUST_LIB_BACKTRACE", "PATH"];
+const WORKER_ENV: &[&str] = &["SILICO_PROBE", "SILICO_LOG", "RUST_BACKTRACE", "RUST_LIB_BACKTRACE", "PATH"];
 
 /// Trace IDs, unique within this process (across all workers).
 static NEXT_TRACE: AtomicU64 = AtomicU64::new(1);

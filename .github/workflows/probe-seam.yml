@@ -1,0 +1,34 @@
+# Temporary, on a probe branch only, never merged.
+name: probe-seam
+on:
+  push:
+    branches: [probe/explore-seam]
+permissions:
+  contents: read
+concurrency:
+  group: probe-explore-seam
+env:
+  CARGO_INCREMENTAL: "0"
+jobs:
+  measure:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: designs, script: probe/all.sh }
+          - { name: tests with no fuzzy value, script: probe/none.sh }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/prepare
+        with:
+          rust-key: gate
+      - run: bash .github/scratch.sh start
+      - name: Measure
+        env:
+          SCRIPT: ${{ matrix.script }}
+        run: cd "$SILICO_GATE_TREE" && bash "$SCRIPT"

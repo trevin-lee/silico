@@ -1,3 +1,14 @@
+#include <GeomAPI_ProjectPointOnCurve.hxx>
+#include <Geom_Curve.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
+#include <BRepAlgoAPI_Common.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
 #include "silico-kernel/cpp/bridge.h"
 #include "silico-kernel/cpp/sweep.h"
 #include "silico-kernel/cpp/wire.h"
@@ -1966,6 +1977,105 @@ std::unique_ptr<BRepAlgoAPI_BooleanOperation> boolean_maker(BooleanOp op) {
   }
 }
 
+// PROBE (scratch): repeats `maker`'s boolean with no fuzzy value and logs what both gave and
+// what it took.
+double probe_now() {
+  return std::chrono::duration<double, std::micro>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+double probe_volume(const TopoDS_Shape &shape) {
+  GProp_GProps volume;
+  BRepGProp::VolumeProperties(shape, volume, 1e-9);
+  return volume.Mass();
+}
+void probe_check(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<TopoDS_Shape> &arguments,
+                 const NCollection_List<TopoDS_Shape> &tools, double first) {
+  std::ostringstream line;
+  line.precision(17);
+  const double fuzzy = maker.FuzzyValue();
+  double t = probe_now();
+  const double v1 = probe_volume(maker.Shape());
+  const double measured = probe_now() - t;
+  // The geometric look: how near a seam of an input the result's new corners come.
+  t = probe_now();
+  NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> old;
+  std::vector<TopoDS_Edge> seams;
+  int faces = 0;
+  for (const NCollection_List<TopoDS_Shape> *list : {&arguments, &tools}) {
+    for (const TopoDS_Shape &shape : *list) {
+      TopExp::MapShapes(shape, TopAbs_VERTEX, old);
+      for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) {
+        ++faces;
+        for (TopExp_Explorer e(f.Current(), TopAbs_EDGE); e.More(); e.Next()) {
+          const TopoDS_Edge &edge = TopoDS::Edge(e.Current());
+          if (edge.Orientation() == TopAbs_FORWARD && !BRep_Tool::Degenerated(edge) &&
+              BRep_Tool::IsClosed(edge, TopoDS::Face(f.Current()))) {
+            seams.push_back(edge);
+          }
+        }
+      }
+    }
+  }
+  NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> now;
+  TopExp::MapShapes(maker.Shape(), TopAbs_VERTEX, now);
+  double nearest = 1e100;
+  int pairs = 0;
+  for (int i = 1; i <= now.Extent(); ++i) {
+    if (old.Contains(now(i))) {
+      continue;
+    }
+    const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(now(i)));
+    for (const TopoDS_Edge &seam : seams) {
+      ++pairs;
+      double a = 0, b = 0;
+      Handle(Geom_Curve) curve = BRep_Tool::Curve(seam, a, b);
+      if (curve.IsNull()) {
+        continue;
+      }
+      GeomAPI_ProjectPointOnCurve on(p, curve, a, b);
+      double d = std::min(p.Distance(curve->Value(a)), p.Distance(curve->Value(b)));
+      if (on.NbPoints() > 0) {
+        d = std::min(d, on.LowerDistance());
+      }
+      nearest = std::min(nearest, d);
+    }
+  }
+  const double looked = probe_now() - t;
+  double again = 0, v2 = 0, measured2 = 0;
+  const char *said = "ok";
+  std::unique_ptr<BRepAlgoAPI_BooleanOperation> second;
+  switch (maker.Operation()) {
+  case BOPAlgo_FUSE: second = std::make_unique<BRepAlgoAPI_Fuse>(); break;
+  case BOPAlgo_COMMON: second = std::make_unique<BRepAlgoAPI_Common>(); break;
+  default: second = std::make_unique<BRepAlgoAPI_Cut>(); break;
+  }
+  t = probe_now();
+  second->SetArguments(arguments);
+  second->SetTools(tools);
+  second->SetFuzzyValue(0.0);
+  second->SetNonDestructive(true);
+  second->SetRunParallel(false);
+  second->Build();
+  again = probe_now() - t;
+  if (second->HasErrors() || !second->IsDone()) {
+    said = "failed";
+  } else {
+    t = probe_now();
+    v2 = probe_volume(second->Shape());
+    measured2 = probe_now() - t;
+    if (!BRepCheck_Analyzer(second->Shape()).IsValid()) {
+      said = "invalid";
+    }
+  }
+  const char *valid = BRepCheck_Analyzer(maker.Shape()).IsValid() ? "ok" : "invalid";
+  line << "BOOL " << int(maker.Operation()) << " faces " << faces << " fuzzy " << fuzzy << " first_us "
+       << first << " again_us " << again << " volume_us " << measured << " volume2_us " << measured2
+       << " look_us " << looked << " seams " << seams.size() << " pairs " << pairs << " nearest "
+       << nearest << " v " << v1 << " v0 " << v2 << ' ' << valid << ' ' << said << "\n";
+  std::ofstream("/dev/shm/silico-probe.log", std::ios::app) << line.str();
+}
+
 // Runs `maker` on `arguments` and `tools`, non-destructive and single-threaded, with
 // FreeCAD 1.1.3's automatic fuzzy value, throwing with OCCT's report if it fails, and
 // appends the names of the warnings OCCT reported to `warnings` and, two by two, each pair
@@ -1979,7 +2089,9 @@ void run_boolean(BRepAlgoAPI_BooleanOperation &maker,
   // FreeCAD 1.1.3's automatic fuzzy value, non-destructive, single-threaded (boolean.h,
   // which the stress test's helices set theirs up with too).
   silico_boolean::set_up(maker, arguments, tools);
+  const double probe_start = probe_now();
   maker.Build();
+  const double probe_first = probe_now() - probe_start;
   if (maker.HasErrors() || !maker.IsDone()) {
     std::ostringstream report;
     maker.DumpErrors(report);
@@ -1989,6 +2101,9 @@ void run_boolean(BRepAlgoAPI_BooleanOperation &maker,
     }
     throw Standard_Failure(
         (message.empty() ? std::string("the boolean couldn't be built") : message).c_str());
+  }
+  if (const char *probe = std::getenv("SILICO_PROBE"); probe && std::strstr(probe, "check")) {
+    probe_check(maker, arguments, tools, probe_first);
   }
   SkippedElements elements(std::move(inputs));
   for (const Handle(Message_Alert) &alert : maker.GetReport()->GetAlerts(Message_Warning)) {

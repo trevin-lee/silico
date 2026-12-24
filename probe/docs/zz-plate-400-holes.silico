@@ -1,0 +1,230 @@
+{
+ "silico": 1,
+ "naming": 6,
+ "units": {
+  "length": "mm",
+  "resolution": "1nm"
+ },
+ "features": [
+  {
+   "id": "s0000001",
+   "type": "sketch",
+   "v": 1,
+   "name": "Plate",
+   "plane": "xy",
+   "points": [
+    {
+     "id": "p0000001",
+     "x": 0,
+     "y": 0,
+     "construction": false
+    },
+    {
+     "id": "p0000002",
+     "x": 210,
+     "y": 0,
+     "construction": false
+    },
+    {
+     "id": "p0000003",
+     "x": 210,
+     "y": 210,
+     "construction": false
+    },
+    {
+     "id": "p0000004",
+     "x": 0,
+     "y": 210,
+     "construction": false
+    }
+   ],
+   "lines": [
+    {
+     "id": "n0000001",
+     "from": "p0000001",
+     "to": "p0000002",
+     "construction": false
+    },
+    {
+     "id": "n0000002",
+     "from": "p0000002",
+     "to": "p0000003",
+     "construction": false
+    },
+    {
+     "id": "n0000003",
+     "from": "p0000003",
+     "to": "p0000004",
+     "construction": false
+    },
+    {
+     "id": "n0000004",
+     "from": "p0000004",
+     "to": "p0000001",
+     "construction": false
+    }
+   ],
+   "circles": [],
+   "arcs": [],
+   "constraints": []
+  },
+  {
+   "id": "d0000001",
+   "type": "pad",
+   "v": 1,
+   "name": "Plate",
+   "sketch": "s0000001",
+   "extent": {
+    "type": "one_side",
+    "length": 10,
+    "reversed": true
+   }
+  },
+  {
+   "id": "s0000002",
+   "type": "sketch",
+   "v": 1,
+   "name": "Hole",
+   "plane": "xy",
+   "points": [
+    {
+     "id": "p0000001",
+     "x": 10,
+     "y": 10,
+     "construction": false
+    }
+   ],
+   "lines": [],
+   "circles": [
+    {
+     "id": "c0000001",
+     "center": "p0000001",
+     "radius": 2,
+     "construction": false
+    }
+   ],
+   "arcs": [],
+   "constraints": []
+  },
+  {
+   "id": "q0000001",
+   "type": "pocket",
+   "v": 1,
+   "name": "Hole",
+   "base": "d0000001",
+   "sketch": "s0000002",
+   "extent": {
+    "type": "through_all",
+    "reversed": false
+   }
+  },
+  {
+   "id": "t0000001",
+   "type": "linear_pattern",
+   "v": 1,
+   "name": "Holes",
+   "base": "q0000001",
+   "copies": {
+    "type": "features",
+    "features": [
+     "q0000001"
+    ]
+   },
+   "directions": [
+    {
+     "along": "x",
+     "reversed": false,
+     "distribution": {
+      "type": "extent",
+      "length": 190
+     },
+     "count": 20
+    },
+    {
+     "along": "y",
+     "reversed": false,
+     "distribution": {
+      "type": "extent",
+      "length": 190
+     },
+     "count": 20
+    }
+   ],
+   "skip": []
+  },
+  {
+   "id": "s0000003",
+   "type": "sketch",
+   "v": 1,
+   "name": "Slot",
+   "plane": "xy",
+   "points": [
+    {
+     "id": "p0000001",
+     "x": -5,
+     "y": 103,
+     "construction": false
+    },
+    {
+     "id": "p0000002",
+     "x": 60,
+     "y": 103,
+     "construction": false
+    },
+    {
+     "id": "p0000003",
+     "x": 60,
+     "y": 107,
+     "construction": false
+    },
+    {
+     "id": "p0000004",
+     "x": -5,
+     "y": 107,
+     "construction": false
+    }
+   ],
+   "lines": [
+    {
+     "id": "n0000001",
+     "from": "p0000001",
+     "to": "p0000002",
+     "construction": false
+    },
+    {
+     "id": "n0000002",
+     "from": "p0000002",
+     "to": "p0000003",
+     "construction": false
+    },
+    {
+     "id": "n0000003",
+     "from": "p0000003",
+     "to": "p0000004",
+     "construction": false
+    },
+    {
+     "id": "n0000004",
+     "from": "p0000004",
+     "to": "p0000001",
+     "construction": false
+    }
+   ],
+   "circles": [],
+   "arcs": [],
+   "constraints": []
+  },
+  {
+   "id": "q0000002",
+   "type": "pocket",
+   "v": 1,
+   "name": "Slot",
+   "base": "t0000001",
+   "sketch": "s0000003",
+   "extent": {
+    "type": "through_all",
+    "reversed": false
+   }
+  }
+ ]
+}

@@ -16,6 +16,8 @@
 #include <TopoDS_Shape.hxx>
 
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 
 namespace silico_boolean {
 
@@ -39,7 +41,10 @@ inline void set_up(BRepAlgoAPI_BooleanOperation &maker,
       BRepBndLib::Add(shape, box, false);
     }
   }
-  maker.SetFuzzyValue(BooleanFuzzy * std::sqrt(box.SquareExtent()) * Precision::Confusion());
+  const char *probe = std::getenv("SILICO_PROBE");
+  const bool none = probe != nullptr && std::strstr(probe, "none") != nullptr;
+  maker.SetFuzzyValue(none ? 0.0
+                           : BooleanFuzzy * std::sqrt(box.SquareExtent()) * Precision::Confusion());
   maker.SetNonDestructive(true);
   maker.SetRunParallel(false);
 }
