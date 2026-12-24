@@ -63888,8 +63888,9 @@ fn gap_f_command_ws_save_pressed_before_a_name_is_refused_keeps_the_tab_and_says
         .last()
         .unwrap()
         .click_accesskit();
-    step(&mut h);
-    assert!(!anywhere(&h, "Save changes to a.silico before closing?"));
+    step_until(&mut h, "the question answered", |h| {
+        !anywhere(h, "Save changes to a.silico before closing?")
+    });
     assert_eq!(h.state().tabs().len(), 1, "nothing answered yet");
     hold.release();
     let _ = check.wait();
@@ -63933,5 +63934,35 @@ fn gap_g_command_ws_question_goes_once_the_name_is_refused() {
     assert!(
         said.is_some() && !asked,
         "said: {said:?}; unsaved: {unsaved}; the question still up: {asked}"
+    );
+}
+
+#[test]
+fn gap_h_command_ws_save_pressed_after_a_name_is_refused_keeps_the_tab_and_says_so() {
+    let f = fixture();
+    let (mut h, path, hold, check, theirs) = command_w_on_a_name_to_be_refused(&f);
+    hold.release();
+    let _ = check.wait();
+    step_until(&mut h, "the name answered", |h| {
+        h.state().tabs()[0].edits.idle() && !h.state().tabs()[0].unsettled()
+    });
+    if anywhere(&h, "Save changes to a.silico before closing?") {
+        h.query_all_by_role_and_label(Role::Button, "Save")
+            .last()
+            .unwrap()
+            .click_accesskit();
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && !h.state().tabs().is_empty() {
+        step(&mut h);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let said = h.state().tabs().first().and_then(|tab| tab.message.clone());
+    let file = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        said.is_some(),
+        "{} tab open, the file as the other program wrote it: {}, said: {said:?}",
+        h.state().tabs().len(),
+        file == theirs
     );
 }
