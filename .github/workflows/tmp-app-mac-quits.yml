@@ -1,63 +1,84 @@
-# A throwaway: #800 with #796, its quits run on macOS, then again with each of its macOS-only
-# mutants, which each have to fail.
+# A throwaway: app-quits-macos.yml as #800 has it, on a push, and first what AppKit itself does.
 name: tmp-app-mac-quits
 on:
   push:
     branches: [tmp/app-mac-quits]
+
+concurrency:
+  group: tmp-app-mac-quits-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
+
 env:
   CARGO_PROFILE_DEV_DEBUG: "0"
+
 jobs:
   quits:
+    name: the egui app's quits on macOS
+    # A fork's pull request is skipped, as the gate's is (gate.yml says why).
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: macos-15
-    timeout-minutes: 120
+    timeout-minutes: 75
     steps:
+      # And a pull request's base, its merge's first parent, for what the pull request changes.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 2
+
+      - name: What AppKit asks
+        run: |
+          set -uo pipefail
+          sw_vers
+          swiftc -o "$RUNNER_TEMP/late" .github/tmp/late.swift || exit 0
+          for mode in "never added" "added late" "added late, the delegate set again"; do
+            "$RUNNER_TEMP/late" "$mode"; echo "exit $?"
+          done
+
       - name: The app and its driver
         run: |
           set -euo pipefail
-          rustup toolchain install
           swiftc -o "$RUNNER_TEMP/quit" crates/silico-app/tests/quit.swift
+          rustup toolchain install
+          rustc --version
           cargo test -p silico-surface --lib
-          cargo clippy -p silico-app -p silico-surface --lib --bins -- -D warnings
           cargo build -p silico-app --bin silico-app
-          cargo tree -p silico-app -i gpui 2>&1 | tail -2 || true
+
+      # Each alone, the rest tried whatever becomes of one; and each has to say it was, so a
+      # driver that stops short fails.
       - name: Its quits
-        run: mkdir "$RUNNER_TEMP/quits" && "$RUNNER_TEMP/quit" target/debug/silico-app "$RUNNER_TEMP/quits"
-      - name: Each mutant fails them
         run: |
-          set -uo pipefail
-          app=crates/silico-app/src/mac_quit.rs quit=crates/silico-surface/src/quit.rs
-          survived=0
-          mutant() { # mutant NAME FILE FROM TO
-            python3 -I - "$2" "$3" "$4" <<'PY' || { echo "RESULT $1: not made"; survived=1; return; }
-          import sys
-          path, old, new = sys.argv[1:]
-          text = open(path).read()
-          assert text.count(old) == 1, text.count(old)
-          open(path, "w").write(text.replace(old, new))
-          PY
-            if cargo build -q -p silico-app --bin silico-app; then
-              dir="$RUNNER_TEMP/quits/$1"; mkdir -p "$dir"
-              if "$RUNNER_TEMP/quit" target/debug/silico-app "$dir" >"$dir/said" 2>&1; then
-                echo "RESULT $1: SURVIVED"; survived=1
-              else
-                echo "RESULT $1: caught: $(grep -h FAILED "$dir/said" | cut -c1-160)"
-              fi
-            else echo "RESULT $1: didn't build"; survived=1; fi
-            git checkout -q -- "$2"
-          }
-          mutant "not caught, as main is" $app 'let ctx = ctx.clone();' 'let ctx = ctx.clone(); if true { return Ok(()); }'
-          mutant "ask_first, delete !" $app '        !unsaved' '        unsaved'
-          mutant "catch_in, delete !" $quit 'if !added.as_bool()' 'if added.as_bool()'
-          mutant "ask with ()" $quit 'MAY_END.set(Some(Rc::new(may_end)));' 'let _ = may_end;'
-          mutant "should_terminate with 0" $quit 'if now { NOW } else { CANCEL }' '0'
-          mutant "should_terminate with 1" $quit 'if now { NOW } else { CANCEL }' '1'
-          mutant "unhide with ()" $quit '.unhide(None);' ';'
-          exit $survived
-      - if: ${{ always() }}
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/quits"
+          failed=0
+          for quit in "the window's close button" "Command+Q" "the menu's Quit" "the Dock's Quit" "a logout"; do
+            tried=0
+            "$RUNNER_TEMP/quit" target/debug/silico-app "$RUNNER_TEMP/quits" "$quit" >"$RUNNER_TEMP/said" || tried=$?
+            cat "$RUNNER_TEMP/said"
+            if [ $tried -ne 0 ] || ! grep -qxF "ok: $quit" "$RUNNER_TEMP/said"; then
+              echo "$quit failed, or wasn't tried to its end (exit $tried)" >&2
+              failed=1
+            fi
+          done
+          exit $failed
+
+      # The mutants of what only these quits run, which Linux's mutants runs can't reach.
+      - name: Their mutants, where a pull request changes that code or the driver, or when asked
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] \
+            && git diff --quiet HEAD^1 HEAD -- .github/app-quits-mutants.sh crates/silico-app/src/mac_quit.rs \
+              crates/silico-app/tests/quit.swift crates/silico-surface/src/quit.rs; then
+            echo "unchanged"
+          else
+            bash .github/app-quits-mutants.sh "$RUNNER_TEMP/quit" "$RUNNER_TEMP/quits"
+          fi
+
+      # The screen, where a quit went wrong.
+      - if: ${{ failure() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: quits
-          path: ${{ runner.temp }}/quits
+          name: quits-macos
+          path: ${{ runner.temp }}/quits/**/failed.png
+          if-no-files-found: ignore
