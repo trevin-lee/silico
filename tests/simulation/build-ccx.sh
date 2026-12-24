@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Temporary: CalculiX, SPOOLES, ARPACK, and the reference BLAS and LAPACK from source under
-# the flags of Silico's recipe (third_party/occt/build.sh), one binary with nothing of the
-# platform's but its C library. Usage: spike-build.sh TOOLS WORK, TOOLS a pixi environment
-# with clang 21.1.8 and gfortran 15.3.0.
+# CalculiX, SPOOLES, ARPACK, and the reference BLAS and LAPACK from source under the flags of
+# Silico's recipe (third_party/occt/build.sh), into one binary, WORK/ccx-recipe, as
+# docs/study/simulation-solver.md measured it. Evidence for that note and a start on a real
+# build, which would pin every archive by its hash and carry conda-forge's patches.
+# Usage: build-ccx.sh TOOLS WORK, TOOLS a pixi environment with clang 21.1.8 and gfortran 15.3.0.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 tools=$1 work=$2
