@@ -814,7 +814,9 @@ impl<P: Clients + 'static> Sessions<P> {
     /// without the client saying so. It never reads the file (decision 2), so a file gone or
     /// changed never keeps it open. It doesn't cancel the command ahead of it: commands run
     /// in the order they arrive, each to its end (the design's section 3), and stopping one
-    /// is said by naming it ([`cancel`](Self::cancel)).
+    /// is said by naming it ([`cancel`](Self::cancel)). Nor does it wait for its file's
+    /// comparison on disk: one whose read hangs (a stalled network mount) holds its thread
+    /// and the session's bytes until the read ends ([`crate::disk`]).
     pub fn close(&self, session: &SessionId) -> Running<Closed> {
         let registry = Arc::downgrade(&self.registry);
         self.queued_with(
