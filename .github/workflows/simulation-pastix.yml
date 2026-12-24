@@ -35,6 +35,8 @@ jobs:
           ldd build/CalculiX
           echo "CCX=$PWD/build/CalculiX" >>"$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$env/lib" >>"$GITHUB_ENV"
+          # METIS's ordering: ccx asks for Scotch's unless told, and this PaStiX has none.
+          echo "PASTIX_ORDERING=1" >>"$GITHUB_ENV"
       - name: Solves
         run: |
           sudo swapoff -a
