@@ -6,7 +6,7 @@
 
 import math
 
-from fea import Deck, Mesh, balance, num, read_dat, read_frd
+from fea import Deck, Mesh, balance, doubles, num, read_dat, read_frd, read_frd_doubles, read_rout
 
 STEEL = 210000.0
 STRESS = ["*EL FILE", "S"]
@@ -113,6 +113,25 @@ def cantilever(cells, poisson, kind="C3D10"):
 
     text = static(deck, "*CLOAD", *down)
     return text, read
+
+
+def in_full():
+    """A cantilever's results as `*NODE OUTPUT, DOUBLE` writes them: the same bits as the
+    restart file's, and in better balance than six digits can show."""
+    deck, _ = cantilever((20, 2, 2), 0.3)
+    deck = deck.replace("*STATIC", "*RESTART, WRITE\n*STATIC").replace("*NODE FILE", "*NODE OUTPUT, DOUBLE").replace("*EL FILE", "*EL OUTPUT, DOUBLE")
+
+    def read(run):
+        found, ended = read_frd_doubles(run.path(".frd"))
+        held = doubles(read_rout(run.path(".rout"))[0])
+        same = sum(held[4 * (n - 1) + 1 : 4 * n] == tuple(u) for n, u in found["DISP"].items())
+        return [
+            ("nodes whose displacement is the restart's", same, len(held) / 4, 0),
+            ("results, and an end", len(found) + ended, 5, 0),
+            *((f"loads held, and {what}", 1 + by, 1, 1e-9) for what, by in balance(deck, found).items()),
+        ]
+
+    return deck, read
 
 
 def cylinder(cells, kind):
@@ -261,6 +280,7 @@ def cases():
     for poisson in (0.3, 0.0):
         for cells in ((10, 1, 1), (20, 2, 2), (40, 4, 4), (80, 8, 8)):
             yield (f"cantilever C3D10 nu={poisson}", "x".join(map(str, cells)), *cantilever(cells, poisson))
+    yield ("results as doubles", "20x2x2", *in_full())
     for cells in ((10, 2, 2), (40, 4, 4)):
         yield ("cantilever C3D4 nu=0.3", "x".join(map(str, cells)), *cantilever(cells, 0.3, "C3D4"))
     for kind in ("C3D10", "C3D20R"):

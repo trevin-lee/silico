@@ -285,6 +285,42 @@ def read_frd(path):
     return results, ended
 
 
+def read_frd_doubles(path):
+    """What `read_frd` reads, from the file `*NODE OUTPUT, DOUBLE` makes: lines of text, and
+    between them records of 4-byte integers and doubles with nothing to mark their end."""
+    nodes_of = {1: 8, 2: 6, 3: 4, 4: 20, 5: 15, 6: 10, 11: 2, 12: 3}
+    results, ended, name, stored, count = {}, False, None, 0, 0
+    with open(path, "rb") as f:
+        while line := f.readline():
+            mark = line[:5].strip()
+            if line.startswith((b"    2C", b"    3C")):
+                records = int(line[24:36])
+                for _ in range(records if mark == b"3C" else 0):
+                    head = struct.unpack("<4i", f.read(16))
+                    f.seek(4 * nodes_of[head[1]], 1)
+                f.seek(28 * records if mark == b"2C" else 0, 1)
+            elif line.startswith(b"  100C"):
+                count = int(line[24:36])
+                if line[74:75] != b"3":
+                    raise ValueError("results that aren't doubles")
+            elif mark == b"-4":
+                name, components, stored = line[5:13].strip().decode(), int(line[13:18]), 0
+            elif mark == b"-5" and name:
+                components -= 1
+                # A length worked out by whoever reads the file, named but not written.
+                stored += line[5:13].strip() != b"ALL"
+                if not components:
+                    size = 4 + 8 * stored
+                    raw = f.read(size * count)
+                    if len(raw) < size * count:
+                        break
+                    results[name] = {n: list(v) for n, *v in struct.iter_unpack(f"<i{stored}d", raw)}
+                    name = None
+            elif mark == b"9999":
+                ended = True
+    return results, ended
+
+
 def balance(deck, results):
     """How far a static solve is from holding its loads, from the deck's *CLOADs and what
     `RF` gave: the largest miss at a free degree of freedom, where RF is the load itself, and
