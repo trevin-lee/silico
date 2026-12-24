@@ -72,6 +72,9 @@ grep '\.c$' ccx.list | each 'clang $cflags $sysroot -std=gnu11 -w -Wno-error=imp
 grep '\.f$' ccx.list | each 'gfortran $fflags -cpp -Iccx/src -c "$1" -o obj/ccx/$(basename "$1").o'
 took "CalculiX ($(wc -l <ccx.list) files)"
 
+# Built without OpenMP, whose one call its Fortran makes this answers.
+echo 'int omp_get_thread_num_(void) { return 0; }' >omp.c
+clang $cflags $sysroot -c omp.c -o obj/ccx/omp.c.o
 for lib in spooles lapack arpack ccx; do
   rm -f lib$lib.a
   find obj/$lib -name '*.o' ! -name 'CalculiX.c.o' | sort | xargs ar -crs lib$lib.a
