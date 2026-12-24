@@ -5857,7 +5857,7 @@ fn a_merge_freecad_conflicts_on_only_from_its_own_start_is_excused_where_its_pla
 }
 
 /// The sweeps' cases named, `edit_<seed>_<n>`, prepared, with FreeCAD's outcome of each.
-fn swept(cases: &[(u64, usize)]) -> (Vec<Prepared>, Vec<Option<Theirs>>) {
+fn swept_all(cases: &[(u64, usize)]) -> (Vec<Prepared>, Vec<Option<Theirs>>) {
     let mut worker = SketchWorker::start().unwrap();
     let prepared: Vec<Prepared> = cases
         .iter()
@@ -5881,7 +5881,7 @@ fn a_merge_neither_of_freecads_starts_solves_is_excused_only_where_it_takes_sili
     // other point where it was. FreeCAD's solve fails (-1) from the points apart and from the
     // kept point's place. edit_335_5: an arc's centre merged onto a point, FreeCAD's solve in
     // conflict (-3) from the points apart, the arc not to be drawn from the kept point's place.
-    let (prepared, theirs) = swept(&[(105, 133), (335, 5)]);
+    let (prepared, theirs) = swept_all(&[(105, 133), (335, 5)]);
     for ((p, fc), code) in prepared.iter().zip(&theirs).zip([-1, -3]) {
         let Some(Theirs::Edited(edited)) = fc else {
             panic!("{}: {fc:?}", p.name);
@@ -5948,7 +5948,7 @@ fn a_merge_freecad_fails_once_it_has_collapsed_a_line_agrees_with_silicos_collap
     // which Silico refuses (#se-a-line-the-solve-shortens-to). FreeCAD's coincidence, solved as
     // it's added, does too, and its next solve then fails (-1) in most runs and is clean in
     // others: either way the two agree.
-    let (prepared, theirs) = swept(&[(226, 134), (322, 208)]);
+    let (prepared, theirs) = swept_all(&[(226, 134), (322, 208)]);
     for (p, fc) in prepared.iter().zip(&theirs) {
         assert_eq!(rule(p), Some(Rule::MergeSolveUnbuildable), "{:?}", p.silico);
         agrees(&verdict(p, fc.as_ref()));
@@ -5997,7 +5997,7 @@ fn a_merge_that_makes_a_tangent_line_its_arcs_chord_is_excused_only_where_freeca
     // (#se-a-merge-freecad-makes-by-collapsing). A line of length l tangent to a circle of
     // radius r has its far end off the circle by l²/2r, so only a line of no length is a chord
     // of it. edit_265_143, radius 6.956, the same.
-    let (prepared, theirs) = swept(&[(255, 49), (265, 143)]);
+    let (prepared, theirs) = swept_all(&[(255, 49), (265, 143)]);
     for ((p, fc), radius) in prepared.iter().zip(&theirs).zip([5.434, 6.956]) {
         assert_eq!(rule(p), Some(Rule::MergeSolveWorse), "{:?}", p.silico);
         agrees(&verdict(p, fc.as_ref()));
@@ -6057,7 +6057,7 @@ fn a_merge_the_gate_refuses_for_a_tangent_beside_a_tangent_on_is_excused_where_f
     // edit_121_178: n0000005's end merged onto p0000026, which the tangent_on k0000029 holds
     // on c0000023, the circle the edge tangent k0000024 makes n0000005 touch
     // (#se-the-merged-sketch-is-gated). FreeCAD keeps both, and its solve holds them.
-    let (prepared, theirs) = swept(&[(121, 178)]);
+    let (prepared, theirs) = swept_all(&[(121, 178)]);
     let (p, fc) = (&prepared[0], &theirs[0]);
     assert!(
         matches!(rule(p), Some(Rule::MergeGatedTangentOn(id)) if id == "k0000029"),
@@ -6096,7 +6096,7 @@ fn a_circle_split_where_a_tangent_on_holds_an_end_shares_it_as_a_tangent_at() {
     // tangent_on becomes the tangent_at there (#se-tangent-on-onto-the-split-curve), the pieces' own
     // two radii and centres one: 29 degrees of freedom before, 30 after, the new point's one
     // along the circle. FreeCAD 1.1.3 drops the tangency, which the harness puts back so.
-    let (prepared, theirs) = swept(&[(134, 362)]);
+    let (prepared, theirs) = swept_all(&[(134, 362)]);
     let p = &prepared[0];
     let SilicoSide::Edited(s) = &p.silico else {
         panic!("{:?}", p.silico);
@@ -6645,12 +6645,24 @@ fn a_sweep_reruns_at_most_its_cap_of_differing_cases_and_says_which_it_didnt() {
     }
     let first = vec![fc.clone(); prepared.len()];
     let mut calls = Vec::new();
-    let (verdicts, reruns) = rerun_differing(&prepared, first, 2, |p| {
+    let alone = |p: &Prepared| {
         calls.push(p.name.clone());
         Ok(fc.clone())
+    };
+    let mut nudged = Vec::new();
+    let (verdicts, reruns) = rerun_differing(&prepared, first, 2, alone, |p| {
+        nudged.push(p.name.clone());
+        Ok(vec![fc.clone().unwrap(); 3])
     })
     .unwrap();
     assert_eq!(calls, ["differs_0", "differs_0", "differs_1", "differs_1"]);
+    // Each run again still differs, so each is nudged once: the same answer again, which
+    // settles nothing.
+    assert_eq!(nudged, ["differs_0", "differs_1"]);
+    assert_eq!(
+        reruns.iter().map(|r| r.nudged).collect::<Vec<_>>(),
+        [3, 3, 0, 0]
+    );
     agrees(&verdicts[0]);
     assert!(verdicts[1..].iter().all(|v| !v.how.is_empty()));
     let said: Vec<(&str, usize, bool)> = reruns

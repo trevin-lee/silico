@@ -172,7 +172,13 @@ fn main() -> ExitCode {
 fn varying(reruns: &[sketch_edit::rerun::Rerun], differ: &[sketch_edit::Verdict]) -> Vec<String> {
     reruns
         .iter()
-        .filter(|r| matches!(r.reran, sketch_edit::rerun::Reran::Varied { .. }))
+        .filter(|r| {
+            matches!(
+                r.reran,
+                sketch_edit::rerun::Reran::Varied { .. }
+                    | sketch_edit::rerun::Reran::Settled { .. }
+            )
+        })
         .map(|r| {
             let differs = differ.iter().any(|v| v.case == r.case);
             if differs {
@@ -410,6 +416,7 @@ mod tests {
         let rerun = |case: &str, reran: Reran| Rerun {
             case: case.to_owned(),
             runs: 3,
+            nudged: 0,
             reran,
         };
         let varied = || Reran::Varied {

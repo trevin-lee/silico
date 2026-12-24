@@ -7,9 +7,11 @@
 # measures the pair instead, its outcome "measured". A sketch-edit case (silico-oracle's
 # sketch_edit.rs) builds a sketch, edits it with Sketcher's own calls, solves it, and gives
 # the sketch as it is then, its outcome "edited".
+import ctypes
 import json
 import math
 import os
+import random
 
 import FreeCAD
 import Part
@@ -915,6 +917,7 @@ HARNESS_ERRORS = (TypeError, AttributeError, NameError, KeyError, AssertionError
 def edit_call(call, *args):
     """Calls FreeCAD's edit `call`; what it raises is FreeCAD's refusal, but for an error of
     the harness's own (HARNESS_ERRORS), which is the harness's failure."""
+    shuffle_heap()
     try:
         return call(*args)
     except HARNESS_ERRORS:
@@ -1291,6 +1294,55 @@ def edit_trim(s, e, applied):
                 applied.append("se-a-line-only-shortened-keeps-a")
 
 
+# A nudged case's (src/sketch_edit_nudge.rs) random numbers, seeded by its nudge, and the
+# blocks its shuffled heap holds; none for a case as it is.
+NUDGE = None
+HELD = []
+
+
+def nudged(job, seed):
+    """`job` nudged by `seed`: each number FreeCAD draws it from a unit in its last place up,
+    down, or as it is, equal numbers alike; and, from here on, a shuffled heap (shuffle_heap)."""
+    global NUDGE
+    NUDGE = random.Random(seed)
+    moved = {}
+
+    def nudge(v):
+        if isinstance(v, list):
+            return [nudge(x) for x in v]
+        if not isinstance(v, float):
+            return v
+        if v not in moved:
+            moved[v] = math.nextafter(v, NUDGE.choice((-math.inf, v, math.inf)))
+        return moved[v]
+
+    drawn = [{k: nudge(v) for k, v in g.items()} for g in job["geometry"]]
+    return dict(job, geometry=drawn)
+
+
+def shuffle_heap():
+    """Has the next blocks of a number's size come in a random order of address: FreeCAD 1.1.3
+    makes each of a sketch's unknowns a block of its own and solves them in their blocks' order
+    (sketcher.md, "Determinism"), so its next solve takes them in another. Blocks as many as any
+    sketch here has are made, every other one held (so that those freed are never joined into
+    one, and handed out in order again), and the rest freed in a random order. Nothing for a
+    case as it is."""
+    if NUDGE is None:
+        return
+    libc = ctypes.CDLL(None)
+    libc.malloc.restype = ctypes.c_void_p
+    libc.malloc.argtypes = [ctypes.c_size_t]
+    libc.free.argtypes = [ctypes.c_void_p]
+    for block in HELD:
+        libc.free(block)
+    blocks = [libc.malloc(8) for _ in range(3000)]
+    HELD[:] = blocks[1::2]
+    freed = blocks[0::2]
+    NUDGE.shuffle(freed)
+    for block in freed:
+        libc.free(block)
+
+
 def sketch_edit_outcome(doc, job):
     """A sketch-edit case's outcome: "edited", FreeCAD's edit refusing ("failed"), or the
     harness's own code failing around it ("harness"), never taken for FreeCAD's refusal."""
@@ -1368,6 +1420,7 @@ SKETCH_EDITS = {
 
 
 def solve_state(s):
+    shuffle_heap()
     code = s.solve()
     return {
         "code": code,
@@ -1560,7 +1613,10 @@ for case in cases:
         if "measure" in case:
             outcome = json.dumps({"measured": measure_pair(doc, case["measure"])}, allow_nan=False)
         elif "sketch_edit" in case:
-            outcome = sketch_edit_outcome(doc, case["sketch_edit"])
+            job = case["sketch_edit"]
+            if case["nudge"] is not None:
+                job = nudged(job, case["nudge"])
+            outcome = sketch_edit_outcome(doc, job)
         else:
             outcome = json.dumps({"built": measure(build(doc, case["shape"]))}, allow_nan=False)
     except Exception as e:

@@ -1439,6 +1439,8 @@ pub fn prepare(case: &EditCase, worker: &mut dyn SketchSolver) -> Result<Prepare
 #[derive(Serialize)]
 struct Sent<'a> {
     sketch_edit: &'a Job,
+    /// Seeds how the case is nudged ([`nudge`]): none for the case as it is.
+    nudge: Option<u32>,
 }
 
 /// Runs `cases` through Silico (`silico-sketch-worker` beside the running executable) and
@@ -1474,7 +1476,10 @@ pub fn freecad_outcomes(prepared: &[Prepared]) -> Result<Vec<Option<Theirs>>, St
     let jobs: Vec<Sent> = prepared
         .iter()
         .filter_map(|p| match &p.plan {
-            Plan::Run { job, .. } => Some(Sent { sketch_edit: job }),
+            Plan::Run { job, .. } => Some(Sent {
+                sketch_edit: job,
+                nudge: None,
+            }),
             Plan::Refuses(_) => None,
         })
         .collect();
@@ -5722,6 +5727,8 @@ struct Compared {
     unmoved_lines: BTreeMap<String, String>,
 }
 
+#[path = "sketch_edit_nudge.rs"]
+pub mod nudge;
 #[path = "sketch_edit_rerun.rs"]
 pub mod rerun;
 

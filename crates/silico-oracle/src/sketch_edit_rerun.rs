@@ -15,13 +15,17 @@
 //! listed with what of FreeCAD's answer varied. Otherwise a difference of Silico's in what
 //! FreeCAD reproduced is never left out, nor one from where every run of FreeCAD is.
 //!
+//! What those few runs leave still differing is judged once more, against many more of
+//! FreeCAD's answers, each to the case nudged by no more than the two sides differ by anyway
+//! ([`super::nudge`]).
+//!
 //! The hand cases and the gate's tests don't rerun: [`run_rerunning`] is the sweeps' alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     DRAG_BAND, EditCase, FcGeometry, FreecadEdited, OUTCOME_APART, PlacedSolve, Plan, Prepared,
-    SilicoSide, Theirs, Verdict, both_sides, freecad_outcomes, judged, merge_refusal, rule,
+    SilicoSide, Theirs, Verdict, both_sides, freecad_outcomes, judged, merge_refusal, nudge, rule,
     silico_refused, verdict,
 };
 use crate::sketch::Details;
@@ -46,6 +50,9 @@ pub const REPRODUCED: f64 = DRAG_BAND;
 pub struct Rerun {
     pub case: String,
     pub runs: usize,
+    /// How many nudged runs it had besides ([`super::nudge`]): none where `runs` left no
+    /// difference.
+    pub nudged: usize,
     pub reran: Reran,
 }
 
@@ -60,13 +67,24 @@ pub enum Reran {
         varied: Vec<String>,
         uncompared: Vec<String>,
     },
+    /// Its difference a harness limit by its nudged runs ([`nudge::settled`]): why, and each
+    /// difference left uncompared for it.
+    Settled {
+        why: String,
+        uncompared: Vec<String>,
+    },
     /// Not judged by its reruns, so compared as the sweep's run has it: why.
     Unjudged(String),
 }
 
 impl std::fmt::Display for Rerun {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Rerun { case, runs, reran } = self;
+        let Rerun {
+            case,
+            runs,
+            nudged,
+            reran,
+        } = self;
         match reran {
             Reran::Alike => write!(
                 f,
@@ -83,35 +101,48 @@ impl std::fmt::Display for Rerun {
                 varied.join("; "),
                 uncompared.join("; ")
             ),
+            Reran::Settled { why, uncompared } => {
+                write!(
+                    f,
+                    "varies: {case}: {why}, so what differs isn't compared: {}",
+                    uncompared.join("; ")
+                )
+            }
             Reran::Unjudged(why) => write!(f, "rerun: {case}: {why}"),
+        }?;
+        if *nudged > 0 && !matches!(reran, Reran::Settled { .. }) {
+            write!(f, "; none of its {nudged} nudged runs settles it")?;
         }
+        Ok(())
     }
 }
 
 /// Runs `cases` as [`super::run`] does, then each that differs (up to [`MOST_RERUN`] of them,
 /// in order) through FreeCAD [`RERUNS`] times more, each alone in a FreeCAD of its own, and
 /// gives each case's verdict as [`rejudge`] gives it, in order, and what each rerun case's
-/// runs gave.
+/// runs gave; a case that differs still judged by its nudged runs ([`nudge`]).
 pub fn run_rerunning(cases: &[EditCase]) -> Result<(Vec<Verdict>, Vec<Rerun>), String> {
     let (prepared, theirs) = both_sides(cases)?;
-    rerun_differing(&prepared, theirs, MOST_RERUN, |p| {
+    let alone = |p: &Prepared| {
         Ok(freecad_outcomes(std::slice::from_ref(p))?
             .into_iter()
             .next()
             .flatten())
-    })
+    };
+    rerun_differing(&prepared, theirs, MOST_RERUN, alone, nudge::freecad_nudged)
 }
 
 /// Each of `prepared`'s verdicts against FreeCAD's `first` run of it, in order; and each that
 /// differs, up to `most` of them in order, run [`RERUNS`] times more through `alone` (FreeCAD's
-/// outcome of the one case, in a FreeCAD of its own) and judged by [`rejudge`]. A differing
-/// case past `most` is compared as its first run has it, and said to be
-/// ([`Reran::Unjudged`]).
+/// outcome of the one case, in a FreeCAD of its own) and judged by [`rejudge`]; and where it
+/// differs still, by its `nudged` runs ([`nudge::settled`]). A differing case past `most` is
+/// compared as its first run has it, and said to be ([`Reran::Unjudged`]).
 pub fn rerun_differing(
     prepared: &[Prepared],
     first: Vec<Option<Theirs>>,
     most: usize,
     mut alone: impl FnMut(&Prepared) -> Result<Option<Theirs>, String>,
+    mut nudged: impl FnMut(&Prepared) -> Result<Vec<Theirs>, String>,
 ) -> Result<(Vec<Verdict>, Vec<Rerun>), String> {
     let mut verdicts = Vec::with_capacity(prepared.len());
     let mut reruns = Vec::new();
@@ -127,6 +158,7 @@ pub fn rerun_differing(
             reruns.push(Rerun {
                 case: p.name.clone(),
                 runs: 1,
+                nudged: 0,
                 reran: Reran::Unjudged(format!(
                     "not run again: the sweep runs at most {most} of its differing cases again"
                 )),
@@ -140,10 +172,25 @@ pub fn rerun_differing(
         for _ in 0..RERUNS {
             runs.push(alone(p)?);
         }
-        let (v, reran) = rejudge(p, &runs);
+        let (mut v, mut reran) = rejudge(p, &runs);
+        let more = if v.how.is_empty() {
+            Vec::new()
+        } else {
+            nudged(p)?
+        };
+        if let Some(why) = nudge::settled(p, &more) {
+            reran = Reran::Settled {
+                why: why.clone(),
+                uncompared: std::mem::take(&mut v.how),
+            };
+            v.excused.push(why);
+            v.solved = 0;
+            v.unmoved_lines.clear();
+        }
         reruns.push(Rerun {
             case: p.name.clone(),
             runs: runs.len(),
+            nudged: more.len(),
             reran,
         });
         verdicts.push(v);
@@ -786,6 +833,7 @@ mod tests {
         let rerun = |reran: Reran| Rerun {
             case: "edit_1_2".to_owned(),
             runs: 3,
+            nudged: 0,
             reran,
         };
         assert_eq!(
@@ -811,6 +859,23 @@ mod tests {
         assert_eq!(
             rerun(Reran::Unjudged("why".to_owned())).to_string(),
             "rerun: edit_1_2: why"
+        );
+        // Nudged besides: settled, its differences listed; or not, which is said.
+        let nudged = |reran: Reran| Rerun {
+            nudged: 60,
+            ..rerun(reran)
+        };
+        assert_eq!(
+            nudged(Reran::Settled {
+                why: "why".to_owned(),
+                uncompared: vec!["a".to_owned(), "b".to_owned()],
+            })
+            .to_string(),
+            "varies: edit_1_2: why, so what differs isn't compared: a; b"
+        );
+        assert_eq!(
+            nudged(Reran::Alike).to_string(),
+            "rerun: edit_1_2: FreeCAD gave the same answer in all 3 runs, so the case is compared in full; none of its 60 nudged runs settles it"
         );
     }
 
