@@ -78,7 +78,7 @@ Every node evaluates to a Python object (`_getPyValue`), and the operators are P
 ### 1.5 Units
 
 - **A unit is eight signed exponents,** in the order mm, kg, s, A, K, mol, cd, **deg** (`Unit.h:39–41`): angle is a base dimension. Each is an `int8_t` held to −8 … 7, "Unit exponent overflow"/"underflow" outside (`Unit.h:44–46`, 102–112; `c61c12d834`). `Unit::root` refuses an exponent the root doesn't divide (`Unit.cpp:191–208`).
-- **A quantity is a `double` and a unit,** the value in the internal units: millimetres, kilograms, seconds, degrees. The lexer's units (EL:182–330) are scale factors to them: `m` 1000, `in` 25.4, `ft` 304.8, `rad` 180/π, `gon` 0.9, `M` and `′` an arc minute, `AS` and `″` an arc second (QC:334–476). Force is kg·mm/s², so `N` is 1000 (QC:393).
+- **A quantity is a `double` and a unit,** the value in the internal units: millimetres, kilograms, seconds, degrees. The lexer's units (EL:182–330) are scale factors to them: `m` 1000, `in` 25.4, `ft` 12 × 25.4 worked out in doubles, 304.79999999999995, one double below 304.8 (`UnitsConvData.h:30–31`) *(probed, M7.7)*, `rad` 180/π, `gon` 0.9, `M` and `′` an arc minute, `AS` and `″` an arc second (QC:334–476). Force is kg·mm/s², so `N` is 1000 (QC:393).
 - **Type names** (Length, Area, Angle, …, 58 of them) are lookups of an exponent vector (`Unit.cpp:43–111`). Angle and AngleOfFriction share one vector, as Stress and Pressure do.
 - **Unit schemas** (10: Internal, MKS, Imperial, ImperialDecimal, Centimeter, ImperialBuilding, MmMin, ImperialCivil, FEM, MeterDecimal; `UnitsSchemasData.h`) change only how a quantity is shown (`getUserString`); stored values are always internal units. The decimals shown default to the schema's, a user preference (`UnitsApi.cpp:69–76`).
 
