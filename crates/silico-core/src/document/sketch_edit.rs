@@ -569,7 +569,7 @@ fn implied_ons(sketch: &mut Sketch) -> BTreeSet<ElementId> {
 /// `tangent_at` at that point, keeping its ID (docs/design/m5.0-app.md, open item 13), as a
 /// merge leaves one where it made the shared end: FreeCAD's coincident command substitutes
 /// an endpoint tangency for an edge one so (`620188073e`). Its `direction` keeps the
-/// tangent's `side` (sketch-edit decision 8), whatever the merge moved: see [`kept_side`].
+/// tangent's `side` (sketch-edit decision 8), whatever the merge moved: see [`direction_keeping`].
 /// Curves sharing both ends, which have no one point for it, are left for [`own_curve`] to
 /// refuse. The IDs made `tangent_at`s.
 fn tangents_at_shared_ends(sketch: &mut Sketch) -> Vec<ElementId> {
@@ -605,7 +605,7 @@ fn tangents_at_shared_ends(sketch: &mut Sketch) -> Vec<ElementId> {
             a: a.clone(),
             b: b.clone(),
             at: Reference::Element(at.clone()),
-            direction: kept_side(*side, end_to_start),
+            direction: direction_keeping(*side, end_to_start),
         };
         made.push(constraint.id.clone());
     }
@@ -627,7 +627,7 @@ fn tangents_at_shared_ends(sketch: &mut Sketch) -> Vec<ElementId> {
 /// tangency holds no side, so its commands lock the angle the drawing shows at the point
 /// (`AutoLockTangencyAndPerpty`); where a sketch is drawn as it solves, that point is the
 /// contact and the two agree.
-fn kept_side(side: TangentSide, runs_on: bool) -> Direction {
+fn direction_keeping(side: TangentSide, runs_on: bool) -> Direction {
     let turn_alike = matches!(side, TangentSide::Left | TangentSide::Inside);
     if turn_alike == runs_on {
         Direction::Same
@@ -636,10 +636,10 @@ fn kept_side(side: TangentSide, runs_on: bool) -> Direction {
     }
 }
 
-/// [`kept_side`] read back: the `side` of the edge tangency that a `tangent_on` of this
+/// [`direction_keeping`] read back: the `side` of the edge tangency that a `tangent_on` of this
 /// `direction` keeps, its `a` starting at the point (`starts`) or ending there; a line's sides
 /// where either curve is a line or an axis (`of_a_line`), else two rounds'.
-fn side_kept(direction: Direction, starts: bool, of_a_line: bool) -> TangentSide {
+fn side_of(direction: Direction, starts: bool, of_a_line: bool) -> TangentSide {
     let turn_alike = (direction == Direction::Same) == starts;
     match (of_a_line, turn_alike) {
         (true, true) => TangentSide::Left,
@@ -650,9 +650,10 @@ fn side_kept(direction: Direction, starts: bool, of_a_line: bool) -> TangentSide
 }
 
 /// The `direction` of a `tangent_on` of `ending`'s end `at` on `held_on`, as `sketch` is drawn
-/// (the constraint tools' C3, where no edge tangent says a side): `same` when the curve,
-/// leaving `at`, runs as the other's own direction there, their dot product at least 0, so a
-/// right angle is `same`. `same` where either direction can't be found.
+/// (the constraint tools' C3, where no edge tangent says a side; an edit's always has one, and
+/// takes [`direction_keeping`]): `same` when the curve, leaving `at`, runs as the other's own
+/// direction there, their dot product at least 0, so a right angle is `same`. `same` where
+/// either direction can't be found.
 pub(crate) fn drawn(
     sketch: &Sketch,
     ending: &Reference,

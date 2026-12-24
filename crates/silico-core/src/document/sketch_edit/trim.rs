@@ -14,8 +14,8 @@ use super::split::{
     coordinate, line_parameter, next, point_at, project_on_line, reference_at, starts_at,
 };
 use super::{
-    Edited, NewIds, Refusal, edge_tangent, kept_side, kinds_of, new_ids, no_member, ordered,
-    own_curve, remove, takes_tangent_on,
+    Edited, NewIds, Refusal, direction_keeping, edge_tangent, kinds_of, new_ids, no_member,
+    ordered, own_curve, remove, takes_tangent_on,
 };
 use crate::document::sketch::{
     Direction, ElementId, ElementKind, Form, Reference, Sketch, SketchArc, SketchConstraint,
@@ -350,7 +350,7 @@ pub fn trim_with(
                             a: piece,
                             at: Reference::Element(end.clone()),
                             b: other.clone(),
-                            direction: kept_side(*side, join.side == Side::After),
+                            direction: direction_keeping(*side, join.side == Side::After),
                         },
                     });
                     modified.insert(id.clone());

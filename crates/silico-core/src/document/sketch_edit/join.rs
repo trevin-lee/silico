@@ -11,7 +11,7 @@ use silico_protocol::arc_from_points;
 use super::split::point_at;
 use super::{
     Edited, Refusal, curves, implied_ons, kinds_of, no_member, ordered, own_curve, references_mut,
-    side_kept,
+    side_of,
 };
 use crate::document::sketch::{
     Coordinate, Direction, ElementId, ElementKind, Form, Reference, Sketch, SketchCircle,
@@ -436,7 +436,7 @@ pub fn join(sketch: &Sketch, point: &ElementId) -> Result<Joined, Error> {
             Some(Form::Tangent {
                 a: a.clone(),
                 b: b.clone(),
-                side: side_kept(*direction, starts, is_line(a) || is_line(b)),
+                side: side_of(*direction, starts, is_line(a) || is_line(b)),
             })
         }
         _ => None,

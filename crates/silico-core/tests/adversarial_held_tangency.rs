@@ -16,12 +16,13 @@ use proptest::test_runner::RngSeed;
 use silico_core::document::sketch_edit::{Edited, Split, Trim, join, merge, split, trim};
 use silico_core::document::{
     Coordinate, Direction, Document, ElementId, Form, Operation, Reference, Sketch,
-    SketchConstraint, read, validate,
+    SketchConstraint, TangentSide, read, validate,
 };
 use silico_core::{Error, ErrorCode};
 
 use crate::fixture::{
-    arc, circle, document, fields, line, on, point, tangent, tangent_on, with_ids,
+    arc, circle, document, fields, line, on, point, tangent, tangent_on,
+    tangent_there_only_where_held, with_ids,
 };
 
 fn id(text: &str) -> ElementId {
@@ -862,6 +863,70 @@ fn a_circle_split_second_at_a_point_held_on_its_tangent_is_tangent_there() {
 }
 
 #[test]
+fn a_tangency_stays_edge_to_edge_where_its_curve_is_held_at_another_point() {
+    // Circle c about (20, 5), radius 5, rests on line a at (20, 0), on its left. Arc m starts
+    // at t, c's top (20, 10), tangent on c there: it leaves along +x, c runs along −x. s
+    // (8, 0), line n's end, is held on a and on nothing else, and that's where a is cut: the
+    // contact is still inside the piece from s to a's end, and c touches it there, not at s.
+    let before = doc(
+        &[
+            point("p0000000", 0.0, 0.0),
+            point("p0000001", 40.0, 0.0),
+            point("q0000000", 20.0, 5.0),
+            point("s0000000", 8.0, 0.0),
+            point("n0000001", 8.0, -10.0),
+            point("t0000000", 20.0, 10.0),
+            point("m0000001", 20.0, 13.0),
+            point("m0000002", 23.0, 13.0),
+        ],
+        &[
+            line("a0000000", "p0000000", "p0000001"),
+            line("n0000000", "s0000000", "n0000001"),
+        ],
+        &[circle("c0000000", "q0000000", 5.0)],
+        &[arc("m0000000", "m0000001", "t0000000", "m0000002")],
+        &[
+            on("h0000000", "s0000000", "a0000000"),
+            tangent("k0000000", "c0000000", "a0000000", "left"),
+            tangent_on("k0000001", "m0000000", "t0000000", "c0000000", "opposite"),
+        ],
+    );
+    let edge = |b: &str| Form::Tangent {
+        a: element("c0000000"),
+        b: element(b),
+        side: TangentSide::Left,
+    };
+    let done = split_at(&before, &[[8.0, 0.0]], &["w0000000", "w0000001"]).unwrap();
+    gated(&before, &done.edited.sketch);
+    assert_eq!(form(&done.edited.sketch, "k0000000"), &edge("w0000000"));
+    let done = trim_at(&before, [4.0, 0.0], &[]).unwrap();
+    gated(&before, &done.edited.sketch);
+    assert_eq!(form(&done.edited.sketch, "k0000000"), &edge("a0000000"));
+}
+
+#[test]
+fn a_circle_split_at_two_held_points_is_tangent_at_the_one_its_tangent_is_held_at() {
+    // Split at j3, (0, −20), held on circle a alone, and at s, which m holds on line y too. a
+    // runs up to s and leaves it back along +x, as y runs: same, at s, not at j3.
+    let mut before = touching(Kind::Circle, Kind::Line, true, Some(&held_by_m()), false);
+    insert(&mut before, 0, &on("h0000001", "j0000003", "a0000000"));
+    let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+        panic!("not a sketch");
+    };
+    let mut far = sketch.points[0].clone();
+    far.id = id("j0000003");
+    far.y = Coordinate::new(-20.0).unwrap();
+    sketch.points.push(far);
+    gated(&before, sketch_of(&before));
+    let done = split_at(&before, &[[0.0, -20.0], [0.0, 0.0]], &["w0000000"]).unwrap();
+    gated(&before, &done.edited.sketch);
+    assert_eq!(
+        form(&done.edited.sketch, "k0000000"),
+        &tangent_there("a0000000", "s0000000", "y0000000", Direction::Same)
+    );
+}
+
+#[test]
 fn a_split_at_a_point_held_on_thousands_of_lines_it_is_tangent_to_is_prompt() {
     // The most a file may hold, all at one point: circle a, and s on it, at the middle of
     // each of 4,900 lines a is edge tangent to. A pass over the holds for each tangency is
@@ -1407,6 +1472,7 @@ fn refused_or_gated(
                     invalid.errors()
                 )));
             }
+            tangent_there_only_where_held(sketch_of(before), &sketch);
             Ok(Some(sorted(sketch)))
         }
     }

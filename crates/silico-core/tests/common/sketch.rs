@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use silico_core::Error;
-use silico_core::document::{ElementId, Operation, read, validate};
+use silico_core::document::{ElementId, Form, Operation, Sketch, read, validate};
 
 /// The sketch feature's ID.
 pub const FEATURE: &str = "k7f2qx3m";
@@ -83,9 +83,9 @@ pub fn tangent_on(id: &str, a: &str, at: &str, b: &str, direction: &str) -> Stri
 }
 
 /// The result of `edit`, a split or a trim, given as many new IDs as it says it needs, up to
-/// 12: w0000000, w0000001, and so on.
+/// 16: w0000000, w0000001, and so on.
 pub fn with_ids<T>(edit: impl Fn(&[ElementId]) -> Result<T, Error>) -> Result<T, Error> {
-    let ids: Vec<ElementId> = (0..=12)
+    let ids: Vec<ElementId> = (0..=16)
         .map(|i| ElementId::new(&format!("w{i:07}")).unwrap())
         .collect();
     for n in 0..ids.len() {
@@ -94,7 +94,37 @@ pub fn with_ids<T>(edit: impl Fn(&[ElementId]) -> Result<T, Error>) -> Result<T,
             other => return other,
         }
     }
-    panic!("the edit takes more than 12 new IDs")
+    panic!("the edit takes more than 16 new IDs")
+}
+
+/// Fails unless each edge `tangent` of `before` that a split or a trim made a `tangent_on` in
+/// `after` is one at a point the edit made (a trim's, at its cutter), or at one that `before`
+/// holds on the very curve it's tangent on, by a `tangent_on` or a `midpoint`: elsewhere the
+/// two curves needn't touch, and the cut would drag them together.
+#[track_caller]
+pub fn tangent_there_only_where_held(before: &Sketch, after: &Sketch) {
+    for was in &before.constraints {
+        let now = after.constraints.iter().find(|c| c.id == was.id);
+        let (Form::Tangent { .. }, Some(Form::TangentOn { at, b, .. })) =
+            (&was.form, now.map(|c| &c.form))
+        else {
+            continue;
+        };
+        let made = !before.points.iter().any(|p| Some(&p.id) == at.element());
+        let held = before.constraints.iter().any(|c| match &c.form {
+            Form::TangentOn {
+                at: point,
+                b: curve,
+                ..
+            }
+            | Form::Midpoint { point, line: curve } => point == at && curve == b,
+            _ => false,
+        });
+        assert!(
+            made || held,
+            "{was:?} became {now:?}, held there by nothing"
+        );
+    }
 }
 
 /// pa (0, 0), pb (10, 0), pc (0, 10); line na from pa to pb; circle ca about pa, radius 5;

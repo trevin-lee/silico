@@ -9,7 +9,7 @@ use std::f64::consts::TAU;
 use silico_protocol::{LENGTH_TOLERANCE, arc_from_points, distance, format_number};
 
 use super::{
-    Edited, NewIds, Refusal, kept_side, kinds_of, new_ids, no_member, ordered, own_curve,
+    Edited, NewIds, Refusal, direction_keeping, kinds_of, new_ids, no_member, ordered, own_curve,
     takes_tangent_on,
 };
 use crate::document::sketch::{
@@ -787,7 +787,7 @@ impl Pieces<'_> {
                         a: to,
                         at: at.clone(),
                         b: other.clone(),
-                        direction: kept_side(*side, starts),
+                        direction: direction_keeping(*side, starts),
                     });
                 }
                 let swap = |r: &Reference| if r == curve { to.clone() } else { r.clone() };

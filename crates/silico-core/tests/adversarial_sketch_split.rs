@@ -18,7 +18,9 @@ use silico_core::document::{
 };
 use silico_core::sketch::Translation;
 
-use crate::fixture::{arc, circle, document, fields, line, point};
+use crate::fixture::{
+    arc, circle, document, fields, line, point, tangent_there_only_where_held, with_ids,
+};
 
 fn id(text: &str) -> ElementId {
     ElementId::new(text).unwrap()
@@ -57,21 +59,9 @@ fn gate(document: &Document, sketch: &Sketch) -> Vec<String> {
 /// IDs for new members, none of which the tests' sketches hold.
 const FRESH: [&str; 4] = ["w0000000", "w0000001", "w0000002", "w0000003"];
 
-/// The split with as many fresh IDs as it asks for: tried with one to four, a count the
-/// split refuses as the wrong count passed over.
+/// The split with as many fresh IDs as it asks for.
 fn split_any(sketch: &Sketch, curve: &str, at: &[[f64; 2]]) -> Result<Split, Error> {
-    let mut last = None;
-    for n in 1..=FRESH.len() {
-        match split(sketch, &id(curve), at, &ids(&FRESH[..n])) {
-            Err(e)
-                if e.parameter() == Some("ids") && e.message().starts_with("the split needs") =>
-            {
-                last = Some(e);
-            }
-            other => return other,
-        }
-    }
-    Err(last.unwrap())
+    with_ids(|ids| split(sketch, &id(curve), at, ids))
 }
 
 /// The split's contract for `curve` at `at`: a refusal naming the curve at an `at`
@@ -97,6 +87,7 @@ fn refused_or_gated(before: &Document, curve: &str, at: &[[f64; 2]]) -> Option<S
                 Vec::<String>::new(),
                 "the split returned a sketch the gate refuses"
             );
+            tangent_there_only_where_held(sketch_of(before), &done.edited.sketch);
             Some(done)
         }
     }
