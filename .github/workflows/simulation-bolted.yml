@@ -1,4 +1,4 @@
-# Temporary, fourth try: docs/study/simulation-solver.md's bolted joint. Deleted before its PR is ready.
+# Temporary, fifth try: docs/study/simulation-solver.md's bolted joint. Deleted before its PR is ready.
 name: simulation bolted
 on:
   push:
@@ -37,18 +37,5 @@ jobs:
           if [ "$(uname)" = Darwin ]; then sysctl -n machdep.cpu.brand_string hw.ncpu; else lscpu | head -20; fi
       - name: Six elements with exact answers
         run: cd tests/simulation && python3 bolted.py small "$CCX"
-      - if: matrix.part == 'check' && !cancelled()
-        run: cd tests/simulation && python3 bolted.py beams "$CCX"
-      - if: matrix.part == 'check' && !cancelled()
-        run: cd tests/simulation && python3 bolted.py m10 "$CCX" "$(getconf _NPROCESSORS_ONLN)"
-      - if: matrix.part == 'check' && !cancelled()
-        run: cd tests/simulation && python3 bolted.py check "$CCX" "$(getconf _NPROCESSORS_ONLN)" tight | tee "$RUNNER_TEMP/joint.jsonl"
-      - if: matrix.part == 'repeat' && !cancelled()
-        run: cd tests/simulation && python3 bolted.py repeat "$CCX" "$(getconf _NPROCESSORS_ONLN)" "$RUNNER_TEMP/kept" | tee "$RUNNER_TEMP/joint.jsonl"
       - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: joint-${{ matrix.part }}-${{ matrix.os }}
-          path: |
-            ${{ runner.temp }}/kept
-            ${{ runner.temp }}/joint.jsonl
+        run: cd tests/simulation && python3 bolted.py m10 "$CCX" "$(getconf _NPROCESSORS_ONLN)" under

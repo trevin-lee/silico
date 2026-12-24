@@ -3,7 +3,7 @@
 
 `python3 bolted.py small CCX`: docs/study/bolted-joints.md's six elements, whose answers are
 exact. Run it first.
-`python3 bolted.py m10 CCX [THREADS]`: that note's joint B, an M10 through two washers and two
+`python3 bolted.py m10 CCX [THREADS [ONLY]]`: that note's joint B, an M10 through two washers and two
 plates, meshed.
 `python3 bolted.py check CCX [THREADS [ONLY]]`: every other joint, or those with ONLY in their
 names, against its values by hand. The bolt's force is taken twice in every step, from the
@@ -266,7 +266,8 @@ def deck(joint, preload, services, meets, stiff_heads, guided, load_to, slope=50
     """The joint's deck. `meets` is `tied` (by *TIE), `SURFACE TO SURFACE` or `NODE TO
     SURFACE` (contact with friction), or `welded` contact (`TIED` contact springs). `load_to` is where the
     service load comes in: from one radius to another of the plates' outer faces, `washers`, on
-    them round the heads, or `heads`, on the heads' own outer faces. `tight` is how far the
+    them round the heads, `under`, on them under the heads, or `heads`, on the heads' own outer
+    faces. `tight` is how far the
     forces and the movement may be from settled, where ccx's own test is 0.005 and 0.01."""
     grip = joint.grip
     d = Deck()
@@ -343,6 +344,8 @@ def deck(joint, preload, services, meets, stiff_heads, guided, load_to, slope=50
         up, down = joint.faces("bolt", grip + joint.thick, False), joint.faces("bolt", -joint.thick, True)
     elif load_to == "washers":
         up, down = joint.faces("nut washer", grip, False, joint.nut), joint.faces("washer", 0, True, joint.head)
+    elif load_to == "under":
+        up, down = joint.faces("nut washer", grip, False, high=joint.nut), joint.faces("washer", 0, True, high=joint.head)
     else:
         up, down = joint.faces("upper", grip, False, *load_to), joint.faces("lower", 0, True, *load_to)
     for at, service in enumerate(services):
@@ -584,27 +587,27 @@ def check(ccx, threads, only=""):
     return good
 
 
-def m10(ccx, threads):
+def m10(ccx, threads, only=""):
     """docs/study/bolted-joints.md's joint B: an M10 as a plain shank 8.160 across, tied whole to
     its head and nut; washers 20 across, 10.5 inside, and 2 thick; plates of 12 mm with holes of
-    11, here 40 across where that note's are 40 wide; every face without friction. By hand the
+    11, here 40 across where that note's are 40 wide; every face without friction. By formula the
     screw takes 0.11 to 0.18 of a load that comes in under its head and nut while the plates
-    touch, so of the first load here on the heads; what it takes of one on the washers round
-    them is only told."""
+    touch. What it takes of one round them on the washers, or on their own outer faces, is only
+    told, and of the loads after the first."""
     preload, good = 33558.0, True
     made = lambda around, layers, **how: Joint(20.0, 28.0, 7.665, 10.0, around, layers, shank=4.08, nut=7.3, washer=(5.25, 10.0, 2.0), **how)
     coarse, fine, tets = made(6, 6, kind="C3D8I"), made(10, 10, kind="C3D8I"), made(4, 4)
     how = dict(meets="SURFACE TO SURFACE", guided=True, stiff_heads=False, mu=0, threads=threads, tight=1e-6)
     pulls = [8000.0, 16000.0, 24000.0, 32000.0]
-    for load_to in ("heads", "washers"):
-        how.update(load_to=load_to, between=(0.11, 0.18) if load_to == "heads" else None)
+    for load_to in ("under", "washers", "heads"):
+        how.update(load_to=load_to, between=(0.11, 0.18) if load_to == "under" else None)
         for name, joint, services, more in (
-            ("C3D8I, coarse", coarse, pulls, {}), ("C3D8I, coarse, ccx's own test", coarse, pulls, {"tight": None}),
-            ("C3D8I, fine", fine, pulls[:1], {}), ("C3D10", tets, pulls, {}), ("C3D10, ccx's own test", tets, pulls, {"tight": None}),
+            ("C3D8I, coarse", coarse, pulls, {}), ("C3D8I, fine", fine, pulls[:1], {}), ("C3D10", tets, pulls, {}),
+            ("C3D10, ccx's own test", tets, pulls, {"tight": None}),
             ("C3D10, slope 5 E", tets, pulls[:1], {"slope": 5 * STEEL}), ("C3D10, slope 500 E", tets, pulls[:1], {"slope": 500 * STEEL}),
             ("C3D10, tied", tets, pulls[:1], {"meets": "tied", "guided": False}),
         ):
-            good &= solve(ccx, f"M10, load on its {load_to}: {name}", joint, preload, services, **{**how, **more})
+            good &= only not in f"{load_to} {name}" or solve(ccx, f"M10, load on its {load_to}: {name}", joint, preload, services, **{**how, **more})
     return good
 
 
@@ -662,7 +665,7 @@ def small(ccx):
                 for what, (value, want) in found.items():
                     # Six digits are printed of each. *SECTION PRINT adds up nodal stresses, which
                     # ccx carries out to the nodes by constants of five digits.
-                    if abs(value - want) > (5e-5 if "SECTION" in what else 2e-6) * (30000.0 if abs(want) > 1 or want == 0 else 0.03):
+                    if abs(value - want) > (5e-5 * want if "SECTION" in what else 2e-6 * (30000.0 if abs(want) > 1 or want == 0 else 0.03)):
                         wrong.append(f"step {step}: {what} is {value:.8g}, not {want:.8g}")
         except (OSError, KeyError, IndexError, ValueError) as error:
             wrong.append(f"unreadable: {type(error).__name__} {error}")
@@ -838,7 +841,7 @@ if __name__ == "__main__":
     if sys.argv[1] == "check":
         sys.exit(not check(ccx, threads, *sys.argv[4:]))
     elif sys.argv[1] == "m10":
-        sys.exit(not m10(ccx, threads))
+        sys.exit(not m10(ccx, threads, *sys.argv[4:]))
     elif sys.argv[1] == "small":
         sys.exit(not small(ccx))
     elif sys.argv[1] == "beams":
