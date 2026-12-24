@@ -998,9 +998,10 @@ fn a_joint_whose_plates_give_isnt_known_settles_by_a_twentieth() {
     reads(clamp.left.unwrap(), "11146.1");
 }
 
-/// The share matters to a load that comes in between the plates, and to no other.
+/// The share matters to a load the screw feels a part of, and not to one that comes in where
+/// the plates meet, nor to one of nothing.
 #[test]
-fn a_load_that_never_comes_between_the_plates_needs_no_share() {
+fn a_load_the_screw_feels_none_of_needs_no_share() {
     let mut joint = joint_c();
     joint.temperatures = None;
     joint.plates[0].elastic_modulus = None;

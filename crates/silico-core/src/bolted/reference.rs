@@ -1,8 +1,8 @@
 //! Bolted joints' determinism reference: generated joints of every shape these formulas
 //! read, some with numbers left out, each result's bits written to
 //! `tests/determinism/joint-reference.json`, which every checked platform must give byte
-//! for byte (ARCHITECTURE.md, invariant 5). The generator is integers alone and one division
-//! each, so its joints are the same everywhere.
+//! for byte (ARCHITECTURE.md, invariant 5). The generator is integers and exact operations on
+//! them, so its joints are the same everywhere.
 //!
 //! To write the reference again (after a deliberate change to the arithmetic, for review):
 //! `SILICO_WRITE_JOINT_REFERENCE=1 cargo nextest run -p silico-core --lib

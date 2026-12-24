@@ -158,7 +158,9 @@ pub struct Load {
     pub axial: f64,
     /// Across it, N.
     pub shear: f64,
-    /// How far into the plates the axial load comes in, from 0 to 1: the study's n.
+    /// How much of the plates lies between the planes the axial load comes in at, from 0 to
+    /// 1, the study's n: 1 for a load that comes in under the head and the nut, and 0 for one
+    /// at the faces that meet, which the screw feels only once they part.
     pub entry: f64,
 }
 
@@ -863,7 +865,8 @@ fn clamp(joint: &Joint, preload: &Preload, form: &Form) -> Clamp {
         .iter()
         .map(|(_, load)| {
             let entering = load.entry * load.axial;
-            // The plates' share matters only to a load that comes in between them.
+            // The share matters only to a load with some of the plates between where it
+            // comes in.
             let carried = if entering > 0.0 {
                 both(&unloaded, &share).map(|(unloaded, share)| unloaded + share * entering)
             } else {
