@@ -23,12 +23,14 @@
 //! and each "blocked on a plane" case is kept with a plane that's refused in the rebuild
 //! itself, 2 km from the origin, past a sketch plane's reach (`planed_out_of_reach`).
 
-use super::commands::{engine, format_bytes};
+use super::commands::format_bytes;
+use super::fake_rebuild::{engine, published};
 use super::holes;
 use super::model::{WAIT, promptly};
-use super::sweeps::{
-    TEN, box_at, checked, checked_document, document, id, pad, problem, rectangle, rectangles,
+use super::plane_docs::{
+    FRONT, TOP, mirror, nth_id, offset, on_plane, pad_of_rectangle, plane, sketch_on, strs,
 };
+use super::sweeps::{TEN, box_at, checked, checked_document, document, id, pad, problem};
 use super::within::{spending, within};
 
 use std::collections::BTreeSet;
@@ -47,60 +49,11 @@ use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use silico_core::sketch::SketchSolver;
 use silico_core::timeline::{Excepted, timeline};
 
-/// The top of the pad, as M3.6's S4 names it (the note's example).
-const TOP: &str = "p0000001.pad.Face(G s0000001.sketch.Face1)";
-/// The pad's top edge over the outline's front line.
-const FRONT: &str = "p0000001.pad.Edge(G s0000001.sketch.Edge.na000001)";
-
 /// The note's planes (section 7.1), one a line.
 const LID: &str = r#"{"id": "w0000001", "type": "plane", "v": 1, "name": "Lid plane", "method": {"type": "offset", "from": "xy", "distance": 20}, "reversed": false}"#;
 const RAMP: &str = r#"{"id": "w0000002", "type": "plane", "v": 1, "name": "Ramp plane", "method": {"type": "angle", "from": "p0000001.pad.Face(G s0000001.sketch.Face1)", "hinge": "p0000001.pad.Edge(G s0000001.sketch.Edge.na000001)", "angle": 30}, "reversed": false}"#;
 const SECTION: &str = r#"{"id": "w0000003", "type": "plane", "v": 1, "name": "Section", "method": {"type": "normal_to_edge", "edge": "p0000001.pad.Edge(G s0000001.sketch.Edge.na000001)", "at": 0.25}, "reversed": false}"#;
 const CORNERS: &str = r#"{"id": "w0000004", "type": "plane", "v": 1, "name": "Corners", "method": {"type": "three_points", "points": ["p0000001.pad.Vertex(G s0000001.sketch.Vertex.pa000001)", "p0000001.pad.Vertex(G s0000001.sketch.Vertex.pa000002)", "p0000001.pad.Vertex(G s0000001.sketch.Vertex.pa000004)"]}, "reversed": true}"#;
-
-/// The 20 × 10 rectangle `s0000001` on xy and its pad `p0000001`, 10 high.
-fn pad_of_rectangle() -> [String; 2] {
-    [
-        rectangles("s0000001", "xy", &[[0.0, 0.0, 20.0, 10.0]]),
-        pad("p0000001", None, "s0000001", TEN),
-    ]
-}
-
-/// A plane `id` offset `distance` from `from`.
-fn offset(id: &str, from: &str, distance: &str) -> String {
-    format!(
-        r#"{{"id": "{id}", "type": "plane", "v": 1, "name": "Plane", "method": {{"type": "offset", "from": "{from}", "distance": {distance}}}, "reversed": false}}"#
-    )
-}
-
-/// A plane `id` of `method`'s object.
-fn plane(id: &str, method: &str) -> String {
-    format!(
-        r#"{{"id": "{id}", "type": "plane", "v": 1, "name": "Plane", "method": {method}, "reversed": false}}"#
-    )
-}
-
-/// A plane feature's sketch plane object.
-fn on_plane(feature: &str, x: &str, reversed: bool) -> String {
-    format!(r#"{{"feature": "{feature}", "x": "{x}", "reversed": {reversed}}}"#)
-}
-
-/// A 4 × 2 rectangle sketch `id` on the plane object `plane`.
-fn sketch_on(id: &str, plane: &str) -> String {
-    rectangle(id, "xy", [1.0, 1.0], 4.0, 2.0)
-        .replace(r#""plane": "xy""#, &format!(r#""plane": {plane}"#))
-}
-
-/// A mirror `id` of the solid `base` about `plane`.
-fn mirror(id: &str, base: &str, plane: &str) -> String {
-    format!(
-        r#"{{"id": "{id}", "type": "mirror", "v": 1, "name": "Mirror", "base": "{base}", "copies": {{"type": "solid"}}, "plane": "{plane}"}}"#
-    )
-}
-
-fn strs(features: &[String]) -> Vec<&str> {
-    features.iter().map(String::as_str).collect()
-}
 
 /// The pad, the note's planes after it, a sketch on the lid plane, its pad, and a mirror of
 /// the first pad about the lid plane.
@@ -131,18 +84,6 @@ fn planed_out_of_reach() -> Vec<String> {
     );
     features.insert(lid, offset("w0000006", "xy", "1000000"));
     features
-}
-
-/// The `n`th ID with `prefix`: `prefix` then `n` in seven of the ID alphabet's digits.
-fn nth_id(prefix: char, n: usize) -> String {
-    const ALPHABET: &[u8] = b"0123456789abcdefghjkmnpqrstvwxyz";
-    let mut digits = [b'0'; 7];
-    let mut k = n;
-    for digit in digits.iter_mut().rev() {
-        *digit = ALPHABET[k % 32];
-        k /= 32;
-    }
-    format!("{prefix}{}", std::str::from_utf8(&digits).unwrap())
 }
 
 /// The reader's refusal of `features`' document.
@@ -664,13 +605,7 @@ fn chain_of(n: usize) -> (Vec<String>, Vec<String>) {
 
 /// Each feature's outcome, as a recompute on the fake publishes it.
 fn rebuilt(features: &[String]) -> Arc<Model> {
-    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
-    let checked = checked_document(&strs(features));
-    match engine.start(checked).wait_timeout(WAIT) {
-        Ok(Ok(RunOutcome::Published(model))) => model,
-        Ok(other) => panic!("not published: {other:?}"),
-        Err(_) => panic!("the recompute didn't finish in {WAIT:?}"),
-    }
+    published(&engine(), &strs(features))
 }
 
 fn outcomes(model: &Model, features: &[String]) -> Vec<String> {
@@ -903,7 +838,7 @@ fn a_mirror_about_a_plane_its_base_suppressed_or_its_plane_suppressed_leaves_the
     }
     // With the plane suppressed: the fuse builds on the pad.
     let text = write(&by_plane.document).unwrap();
-    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let engine = engine();
     let checked = silico_core::document::Checked::new(read(text.as_bytes()).unwrap()).unwrap();
     let Ok(Ok(RunOutcome::Published(model))) = engine.start(checked).wait_timeout(WAIT) else {
         panic!("not published");
@@ -1529,7 +1464,7 @@ fn what_a_plane_of_many_points_reaches_is_found_in_less_than_quadratic_time_prom
 fn the_rebuilds_status_says_a_planes_users_built_on_it_or_blocked_on_it_at_the_end() {
     use silico_core::recompute::StepState::{self, Blocked, Built, Failed};
     let ended = |features: &[String]| -> Vec<(String, StepState)> {
-        let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+        let engine = engine();
         let run = engine.start(checked_document(&strs(features)));
         let progress = run.progress();
         let Ok(Ok(RunOutcome::Published(_))) = run.wait_timeout(WAIT) else {
