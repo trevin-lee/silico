@@ -410,8 +410,7 @@ def hole(body, sketches, f):
     for prop, value in want.items():
         if prop in driven_properties(f):
             continue
-        got = getattr(o, prop)
-        got = got.Value if hasattr(got, "Value") else got
+        got = number(getattr(o, prop))
         if got != value:
             raise RuntimeError("the hole's %s is %r, not the %r it was given" % (prop, got, value))
     return o
@@ -463,8 +462,7 @@ def helix(body, sketches, f):
     for prop, value in want.items():
         if prop in driven_properties(f):
             continue
-        got = getattr(o, prop)
-        got = got.Value if hasattr(got, "Value") else got
+        got = number(getattr(o, prop))
         if got != value:
             raise RuntimeError("the helix's %s is %r, not the %r it was given" % (prop, got, value))
     index, g = curves[f["axis"]]
@@ -554,13 +552,13 @@ def moved(what, sent, now):
 
 
 def bound(o, wanted):
-    """Refuses `o`, a feature or a sketch of a parametric case, unless FreeCAD's engine has an
+    """Refuses `o`, a feature or a sketch of a parametric case, unless FreeCAD's engine has one
     expression on each of `wanted`, its driven properties, and on no other: one that has none
     holds the number it was sent, which may be Silico's own."""
     # A path is written with a dot before it where it goes into a property.
-    has = {path.lstrip(".") for path, _ in o.ExpressionEngine}
-    if has != set(wanted):
-        raise RuntimeError("FreeCAD's expressions are on %s, not on %s" % (sorted(has), sorted(wanted)))
+    has = sorted(path.lstrip(".") for path, _ in o.ExpressionEngine)
+    if has != sorted(wanted):
+        raise RuntimeError("FreeCAD's expressions are on %s, not on %s" % (has, sorted(wanted)))
 
 
 def add_constraints(s, constraints):
@@ -1732,6 +1730,13 @@ def parameters(doc, named):
     return o
 
 
+def refused(e):
+    """What FreeCAD said in raising `e`, and in raising what `e` came of, which is what it has
+    to say where Python found it had raised and returned a value too."""
+    said = str(e) or type(e).__name__
+    return {"refused": said if e.__cause__ is None else "%s: %s" % (said, e.__cause__)}
+
+
 def evaluated(o, into, text):
     """What FreeCAD's expression engine gives for `text` among the VarSet `o`'s properties:
     its value (evalExpression), or, for a row that's `into` a kind of field, what a property
@@ -1753,7 +1758,7 @@ def evaluated(o, into, text):
             o.setExpression(name, None)
             o.Document.recompute()
     except Exception as e:
-        return {"refused": str(e) or type(e).__name__}
+        return refused(e)
 
 
 def printed(o, text):
@@ -1770,7 +1775,7 @@ def expression_row(doc, job):
     try:
         o = parameters(doc, job["parameters"])
     except Exception as e:
-        return {"answers": [{"refused": str(e) or type(e).__name__} for _ in job["texts"]], "printed": None}
+        return {"answers": [refused(e) for _ in job["texts"]], "printed": None}
     return {
         "answers": [evaluated(o, job["into"], text) for text in job["texts"]],
         "printed": printed(o, job["texts"][0]) if job["printed"] else None,

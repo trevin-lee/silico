@@ -28,8 +28,8 @@ use silico_core::sketch::Translation;
 
 use crate::Difference;
 use crate::compare::{Measured, Outcome as Solid};
-use crate::expressions::translate::{is_approximate, translate};
-use crate::expressions::{Answer, FreecadParameter, Given, SERIES_ULPS, unit_of};
+use crate::expressions::translate::translate;
+use crate::expressions::{Answer, FreecadParameter, Given, SERIES_ULPS, ulps, unit_of};
 use crate::features::{self, Cases, FeatureCase, PartDesignFeature};
 use crate::freecad;
 use crate::sketch;
@@ -82,9 +82,7 @@ impl Model {
         let document = cases.document.document();
         let mut units = BTreeMap::new();
         for p in &document.parameters {
-            let kind = p.kind.as_str();
-            let unit = unit_of(kind).ok_or_else(|| format!("{} is {kind}", p.name))?;
-            units.insert(p.name.clone(), unit);
+            units.insert(p.name.clone(), unit_of(p.kind));
         }
         let mut parameters = Vec::new();
         let mut expressions = BTreeMap::new();
@@ -267,7 +265,8 @@ impl Model {
         }
         for ((name, ours), theirs) in ours.iter().zip(parameters) {
             let what = format!("the parameter {name}");
-            found.extend(unlike(&what, *ours, theirs, self.ulps(name))?);
+            let ulps = ulps(name, &self.expressions);
+            found.extend(unlike(&what, *ours, theirs, ulps)?);
         }
         let mut written = BTreeSet::new();
         for model in &case.model {
@@ -296,25 +295,15 @@ impl Model {
                 .and_then(|e| e.evaluate(self.cases.document.parameters()))
                 .map_err(|e| e.message().to_owned())?;
             // A sketch's angle FreeCAD holds in radians, and gives back in degrees.
-            let turned = matches!(feature.operation, Operation::Sketch(_));
-            let ulps = if turned && ours.unit == Unit::ANGLE {
+            let in_sketch = matches!(feature.operation, Operation::Sketch(_));
+            let ulps = if in_sketch && ours.unit == Unit::ANGLE {
                 SERIES_ULPS
             } else {
-                self.ulps(text)
+                ulps(text, &self.expressions)
             };
             found.extend(unlike(&format!("{id} {path}"), ours, theirs, ulps)?);
         }
         Ok(found)
-    }
-
-    /// How many doubles apart two values of `text`, an expression or a parameter's name, may
-    /// be (M7.0, section 10).
-    fn ulps(&self, text: &str) -> u64 {
-        if is_approximate(text, &self.expressions) {
-            SERIES_ULPS
-        } else {
-            0
-        }
     }
 }
 
@@ -510,6 +499,7 @@ pub fn run(model: &Model) -> Result<Vec<Difference>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::expressions::Amount;
     use crate::features::{LinearPattern, Originals, PatternDirection, PolarPattern, Reference};
 
     #[test]
@@ -566,5 +556,84 @@ mod tests {
             assert_eq!(of(&polar(mode), "count").as_deref(), Some("Occurrences"));
             assert_eq!(of(&polar(mode), "distribution.length"), None);
         }
+    }
+
+    #[test]
+    fn a_documents_values_are_held_to_the_rows_one_rule() {
+        // M7.0, section 10: bit for bit; or within 4 doubles, where `^` or a function no IEEE
+        // rule rounds is in the expression or in a parameter it reads, or it's a sketch's
+        // angle, which FreeCAD holds in radians. FreeCAD's values are Silico's own here, one
+        // of them some doubles on.
+        let load = |file: &'static str, from: &str, to: &str| {
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/oracle");
+            let text = std::fs::read_to_string(dir.join(file)).unwrap();
+            assert!(text.contains(from), "{file}: {from}");
+            let temp = tempfile::tempdir().unwrap();
+            std::fs::write(temp.path().join(file), text.replacen(from, to, 1)).unwrap();
+            super::load(temp.path()).unwrap().remove(0)
+        };
+        let plate = load("expressions.silico", "", "");
+        let spring = load("expressions-turned.silico", "", "");
+        let leaning = load(
+            "expressions-tapered.silico",
+            "\"=lean\"",
+            "\"=36.869897646 deg\"",
+        );
+        for (model, what, most) in [
+            (&plate, "the parameter margin", 0),
+            (&plate, "p0000001 extent.length", 0),
+            (&plate, "s0000001 constraints.k0000007.value", 0),
+            (&spring, "the parameter wire", 4),
+            (&spring, "s0000005 constraints.k0000007.value", 4),
+            (&leaning, "s0000004 constraints.k0000006.value", 4),
+        ] {
+            let mut read = 0;
+            for case in &model.cases.cases {
+                for by in [0, most, most + 1] {
+                    let (parameters, fields) = theirs(model, case, what, by);
+                    let found = model.values(case, &parameters, &fields).unwrap();
+                    let held = what.starts_with("the parameter ")
+                        || fields
+                            .iter()
+                            .any(|h| format!("{} {}", h.feature, h.path) == what);
+                    read += u32::from(held);
+                    let want = usize::from(held && by > most);
+                    assert_eq!(found.len(), want, "{what}, {by} on: {found:?}");
+                    assert!(found.iter().all(|f| f.starts_with(&format!("{what} is "))));
+                }
+            }
+            assert!(read > 0, "no case has {what}");
+        }
+    }
+
+    /// `model`'s parameters and `case`'s driven fields as FreeCAD's side gives them, each
+    /// Silico's own value, but `what`'s `by` doubles on.
+    fn theirs(model: &Model, case: &FeatureCase, what: &str, by: u64) -> (Vec<Given>, Vec<Held>) {
+        let ours = model.cases.document.parameters();
+        let given = |value: Quantity, name: &str| {
+            let amount = Amount::from(value);
+            let on = if name == what { by } else { 0 };
+            Given::Gives {
+                bits: format!("{:016x}", amount.value.to_bits() + on),
+                unit: amount.unit,
+            }
+        };
+        let parameters = ours
+            .iter()
+            .map(|(name, value)| given(*value, &format!("the parameter {name}")))
+            .collect();
+        let mut fields = Vec::new();
+        for built in &case.model {
+            let id = built.id();
+            for (path, text) in &model.feature(id).unwrap().expressions {
+                let value = Expression::parse(text).unwrap().evaluate(ours).unwrap();
+                fields.push(Held {
+                    feature: id.to_owned(),
+                    path: path.clone(),
+                    holds: given(value, &format!("{id} {path}")),
+                });
+            }
+        }
+        (parameters, fields)
     }
 }

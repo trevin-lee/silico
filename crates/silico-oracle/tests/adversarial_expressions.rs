@@ -16,8 +16,8 @@ use std::path::Path;
 use random::Random;
 use serde_json::{Value as Json, json};
 use silico_core::expr::{Expression, Unit};
-use silico_oracle::expressions::translate::{is_approximate, translate};
-use silico_oracle::expressions::{self, Answer, Outcome, Row, SERIES_ULPS, rows, silico};
+use silico_oracle::expressions::translate::translate;
+use silico_oracle::expressions::{self, Answer, Outcome, Row, rows, silico, ulps};
 use silico_oracle::parametric;
 
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle");
@@ -127,7 +127,7 @@ fn exact(random: &mut Random, unit: Unit, depth: usize) -> String {
     }
 }
 
-/// One operation no IEEE rule rounds, of exact parts: within [`SERIES_ULPS`] in both.
+/// One operation no IEEE rule rounds, of exact parts, so both are within M7.0's bound.
 fn one_series(random: &mut Random) -> String {
     let small = exact(random, Unit::NONE, 2);
     let length = exact(random, Unit::LENGTH, 2);
@@ -308,14 +308,6 @@ fn generated_expressions_give_one_double_in_silico_and_in_freecads_words_by_the_
     let outcomes = expressions::freecad(&asked).unwrap();
     let mut wrong = Vec::new();
     for (row, outcome) in asked.iter().zip(outcomes) {
-        let Answer::Gives(ours) = row.silico else {
-            unreachable!("only rows with a value are asked")
-        };
-        let ulps = if is_approximate(&row.text, &BTreeMap::new()) {
-            SERIES_ULPS
-        } else {
-            0
-        };
         let theirs = match &outcome {
             Outcome::Evaluated { answers, .. } => match answers.get(1) {
                 Some(given) => given.answer().unwrap(),
@@ -323,10 +315,15 @@ fn generated_expressions_give_one_double_in_silico_and_in_freecads_words_by_the_
             },
             other => Answer::Refuses(format!("{other:?}")),
         };
-        let agree = matches!(theirs, Answer::Gives(theirs)
-            if ours.apart(&theirs).is_some_and(|apart| apart <= ulps));
-        if !agree {
-            wrong.push(format!("{:?}: Silico {ours}, FreeCAD {theirs}", row.text));
+        // No parameter it reads has an operation no IEEE rule rounds.
+        if !row
+            .silico
+            .is_within(&theirs, ulps(&row.text, &BTreeMap::new()))
+        {
+            wrong.push(format!(
+                "{:?}: Silico {}, FreeCAD {theirs}",
+                row.text, row.silico
+            ));
         }
     }
     assert!(

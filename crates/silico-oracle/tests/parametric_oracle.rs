@@ -401,13 +401,17 @@ fn the_harness_sees_a_freecad_build_driven_otherwise_by_the_oracle() {
             );
         }
     }
-    // One bound to a property that isn't its field's is refused, and one left out is seen by
-    // its field, whatever the solid.
-    let mut misplaced = jobs[plate].clone();
-    let (_, driven) = bound(&mut misplaced).last().unwrap();
-    driven.property = "Label".to_owned();
-    let theirs = parametric::freecad(&[misplaced]).unwrap();
-    assert!(matches!(theirs[0], Outcome::Failed(_)), "{theirs:?}");
+    // A property FreeCAD's engine has no expression of its own on is refused (two bound to
+    // one property here), and one left out is seen by its field, whatever the solid.
+    let mut doubled = jobs[plate].clone();
+    let last = doubled.parametric.features.last_mut().unwrap();
+    last.expressions.push(last.expressions[0].clone());
+    let theirs = parametric::freecad(&[doubled]).unwrap();
+    let said = "FreeCAD's expressions are on ['Length'], not on ['Length', 'Length']";
+    assert!(
+        matches!(&theirs[0], Outcome::Failed(why) if why.contains(said)),
+        "{theirs:?}"
+    );
     let mut undriven = jobs[plate].clone();
     for feature in &mut undriven.parametric.features {
         feature.expressions.clear();

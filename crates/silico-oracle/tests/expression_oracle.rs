@@ -118,6 +118,9 @@ fn the_rows_hold_every_probed_row_and_cite_sections_the_design_has() {
         "UnitTests.testConversions",
         "UnitTests.testImperial",
         "Quantity.cpp TestPow",
+        "Quantity.cpp TestPowEQ0",
+        "Quantity.cpp TestPowEQ1",
+        "Quantity.cpp TestPowGT1",
         "Unit.cpp overflow",
         "Expression.cpp Evaluate.test_evaluate_simple",
     ] {
@@ -303,6 +306,14 @@ fn the_harness_sees_each_side_answer_otherwise() {
     let mut other = refuses;
     other.silico = Answer::Refuses("it can't".to_owned());
     assert_eq!(against(&other, vec![gives(2.0, NONE)]).how.len(), 1);
+    // One the harness has no words for, though FreeCAD's answer as typed is Silico's.
+    let whole = row(json!({"from": ["x"], "text": "3000000000", "silico": "3000000000"}));
+    let how = against(&whole, vec![gives(3e9, NONE)]).how;
+    assert_eq!(how.len(), 1, "{how:?}");
+    assert!(
+        how[0].starts_with("it can't be put in FreeCAD's words: FreeCAD casts 3000000000"),
+        "{how:?}"
+    );
     // FreeCAD's side lost or failed, or answering for another text, is never agreement.
     for outcome in [
         Outcome::Lost("crashed".to_owned()),
@@ -509,19 +520,21 @@ fn a_report_counts_every_row_and_the_most_doubles_apart() {
     // Silico's refusal of `1 2` isn't "a": reported, naming its row, and counted nowhere else.
     assert_eq!((found.agree, found.both_refuse, found.rows()), (2, 0, 4));
     assert_eq!(found.differ, BTreeMap::from([("2.2".to_owned(), 1)]));
-    assert_eq!(found.apart, BTreeMap::from([("exp", 3)]));
+    // The power's, whose two answers as typed differ, by its words.
+    assert_eq!(found.apart, BTreeMap::from([("^", 0), ("exp", 3)]));
     assert_eq!(found.differences.len(), 1);
     assert!(found.differences[0].starts_with("the row \"1 2\" (x): Silico gives the refusal"));
     assert_eq!(
         found.to_string(),
         "4 expression rows: 1 aren't as they say; 2 agree, 0 are refused by both, and 1 differ \
          by docs/design/m7.0-parameters.md: 1 by section 2.2\n\
-         the most doubles between Silico and FreeCAD: exp 3"
+         the most doubles between Silico and FreeCAD: ^ 0, exp 3"
     );
-    // FreeCAD far off, or lost: neither row agrees, and how far off is what's shown.
+    // FreeCAD far off in its own words, or lost: neither row agrees, and how far off is what's
+    // shown.
     let far = f64::from_bits(1.0_f64.to_bits() + 1000);
     let theirs = [
-        evaluated(vec![gives(far, NONE); 2]),
+        evaluated(vec![gives(1.0, NONE), gives(far, NONE)]),
         Outcome::Lost("crashed".to_owned()),
     ];
     let found = report(&rows[..2], &ours[..2], &theirs, "x");

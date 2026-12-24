@@ -98,11 +98,11 @@ pub fn series(text: &str) -> Vec<&'static str> {
     found
 }
 
-/// The functions no IEEE rule rounds: Silico's twelve, then FreeCAD's own six, whose answers
-/// the rows Silico refuses pin.
-const SERIES: [&str; 18] = [
+/// The functions no IEEE rule rounds: Silico's twelve, then FreeCAD's own seven, whose answers
+/// the rows Silico refuses pin (`stddev`'s root is a power of 0.5).
+const SERIES: [&str; 19] = [
     "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "exp", "ln", "log10", "pow", "hypot",
-    "log", "sinh", "cosh", "tanh", "cbrt", "cath",
+    "log", "sinh", "cosh", "tanh", "cbrt", "cath", "stddev",
 ];
 
 fn is_word(c: char) -> bool {
@@ -711,6 +711,7 @@ mod tests {
             ("sinus + sin2", &[]),
             ("log(3)", &["log"]),
             ("cbrt(8) + cath(5, 3)", &["cbrt", "cath"]),
+            ("stddev(1, 2) + average(1, 2)", &["stddev"]),
         ] {
             assert_eq!(series(text), want, "{text}");
             assert_eq!(is_approximate(text, &BTreeMap::new()), !want.is_empty());

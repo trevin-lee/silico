@@ -24,7 +24,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value as Json, json};
-use silico_core::document::{Checked, read};
+use silico_core::document::{Checked, ParameterKind, read};
 use silico_core::expr::{Expression, Field, Quantity, Settled, Unit};
 
 use crate::freecad;
@@ -39,9 +39,19 @@ pub const DIR: &str = "expressions";
 pub const CASES: &str = "cases.json";
 
 /// How many doubles apart two answers may be where an operation no IEEE rule rounds is in the
-/// expression: libm's and each platform's are each within one or so of the true value, and the
-/// products by 180/π and π/180 around them round once more a side.
+/// expression or in a parameter it reads: libm's and each platform's are each within one or so
+/// of the true value, and the products by 180/π and π/180 around them round once more a side.
 pub const SERIES_ULPS: u64 = 4;
+
+/// How many doubles apart two answers to `text` may be (M7.0, section 10's one rule), given
+/// the `expressions` of the parameters whose values are ones ([`translate::is_approximate`]).
+pub fn ulps(text: &str, expressions: &BTreeMap<String, String>) -> u64 {
+    if translate::is_approximate(text, expressions) {
+        SERIES_ULPS
+    } else {
+        0
+    }
+}
 
 /// FreeCAD's base units, in the order its `Unit.Signature` gives their exponents.
 const BASE_UNITS: [&str; 8] = ["mm", "kg", "s", "A", "K", "mol", "cd", "deg"];
@@ -188,7 +198,7 @@ impl Answer {
     }
 
     /// Whether `self` and `other` are one answer, to `ulps` doubles.
-    pub(crate) fn is_within(&self, other: &Answer, ulps: u64) -> bool {
+    pub fn is_within(&self, other: &Answer, ulps: u64) -> bool {
         self.apart(other).is_some_and(|apart| apart <= ulps)
     }
 
@@ -281,14 +291,16 @@ pub struct Row {
     #[serde(default)]
     pub freecad: Option<Theirs>,
     /// The row in FreeCAD's words ([`translate`]), where they give Silico's answer and the
-    /// row's own text doesn't; `null` where the harness has no words that do.
+    /// row's own text doesn't, or give `spelled_gives`; `null` where the harness has no words
+    /// that give Silico's.
     #[serde(default, deserialize_with = "given")]
     pub spelled: Option<Option<String>>,
     /// What `spelled` gives, where both refuse the row as typed and FreeCAD gives its words a
     /// value all the same.
     #[serde(default)]
     pub spelled_gives: Option<Answer>,
-    /// Where the two answers differ, the design's section that chose Silico's, and why.
+    /// Where the two answers differ, as typed or in FreeCAD's words, the design's section that
+    /// chose Silico's, and why.
     #[serde(default)]
     pub section: Option<String>,
     #[serde(default)]
@@ -334,19 +346,16 @@ impl Row {
             }
     }
 
-    /// How many doubles apart two answers to the row may be (M7.0, section 10): none, unless
-    /// an operation no IEEE rule rounds is in it or in a parameter it reads.
+    /// How many doubles apart two answers to the row may be ([`ulps`]).
     fn ulps(&self) -> u64 {
         let expression = |p: &Json| {
             let text = |member: &str| p.get(member)?.as_str().map(str::to_owned);
             Some((text("name")?, text("value")?))
         };
-        let expressions = self.parameters.iter().filter_map(expression).collect();
-        if translate::is_approximate(&self.text, &expressions) {
-            SERIES_ULPS
-        } else {
-            0
-        }
+        ulps(
+            &self.text,
+            &self.parameters.iter().filter_map(expression).collect(),
+        )
     }
 
     /// Refuses a row that says more or less than one can.
@@ -513,13 +522,12 @@ struct Job {
     printed: bool,
 }
 
-/// The unit of a parameter's kind, by its name in the document.
-pub(crate) fn unit_of(kind: &str) -> Option<Unit> {
+/// The unit of a parameter's kind.
+pub(crate) fn unit_of(kind: ParameterKind) -> Unit {
     match kind {
-        "length" => Some(Unit::LENGTH),
-        "angle" => Some(Unit::ANGLE),
-        "number" => Some(Unit::NONE),
-        _ => None,
+        ParameterKind::Length => Unit::LENGTH,
+        ParameterKind::Angle => Unit::ANGLE,
+        ParameterKind::Number => Unit::NONE,
     }
 }
 
@@ -532,7 +540,11 @@ fn parameter(json: &Json) -> Result<(FreecadParameter, Unit), String> {
             .ok_or_else(|| format!("the parameter {json} has no {member}"))
     };
     let kind = text("kind")?;
-    let unit = unit_of(&kind).ok_or_else(|| format!("the parameter {json} is of no kind"))?;
+    let unit = ParameterKind::ALL
+        .into_iter()
+        .find(|k| k.as_str() == kind)
+        .map(unit_of)
+        .ok_or_else(|| format!("the parameter {json} is of no kind"))?;
     let value = json.get("value").and_then(Json::as_f64);
     let expression = json
         .get("value")
@@ -657,7 +669,8 @@ pub fn freecad(rows: &[Row]) -> Result<Vec<Outcome>, String> {
 }
 
 /// A row compared: how it isn't as it says, and how many doubles Silico's answer is from
-/// FreeCAD's, where the row says they agree and both give a quantity of one unit.
+/// FreeCAD's, as typed or in its own words, the more of the two, where the row says they agree
+/// and both give a quantity of one unit.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Compared {
     pub how: Vec<String>,
@@ -827,7 +840,10 @@ fn words(
         (None, _) if matches!(row.silico, Answer::Refuses(_)) => {
             matches!(answer, Answer::Refuses(_))
         }
-        (None, _) => ours.is_within(&answer, ulps),
+        (None, _) => {
+            found.apart = found.apart.max(ours.apart(&answer));
+            ours.is_within(&answer, ulps)
+        }
     };
     if !said {
         let want = row.spelled_gives.as_ref().unwrap_or(ours);
@@ -848,8 +864,8 @@ pub struct Report {
     pub agree: usize,
     pub both_refuse: usize,
     pub differ: BTreeMap<String, usize>,
-    /// The most doubles between Silico's answer and FreeCAD's, past the bound or not, for
-    /// each operation no IEEE rule rounds, over the rows it's in that say the two agree.
+    /// The most doubles between Silico's answer and FreeCAD's ([`Compared::apart`]), past the
+    /// bound or not, for each operation no IEEE rule rounds, over the rows it's in.
     pub apart: BTreeMap<&'static str, u64>,
 }
 
