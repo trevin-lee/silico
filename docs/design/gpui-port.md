@@ -86,8 +86,8 @@ workspace's `rust-version`). What the move brought:
 ```
 
 - **The shell** is the window's root view (`silico_app_gpui::Shell`), inside gpui-core's
-  `Root`. It holds the session, the panes' states, and the commands running (`Running`), and
-  takes each answer with `try_take` as it renders, never waiting.
+  `Root`. It holds the open documents (`documents`), the panes' states, and the commands
+  running (`Running`), and takes each answer with `try_take` as it renders, never waiting.
 - **Waking.** The core's waker (`Sessions::on_change`, called off the UI thread with no lock
   held) sends on an unbounded channel; a task on GPUI's foreground (`cx.spawn`) takes each
   message and notifies the shell, which renders and takes what's come. The viewport's device,
@@ -236,7 +236,7 @@ is a later platform (ARCHITECTURE.md, *Platforms*); its route is a native view o
 (an X11 or Wayland subsurface the viewport draws into), taken only if Zed builds it; Silico keeps
 no fork.
 
-## 4. The panes in the spike
+## 4. The panes
 
 - **The viewport** (`silico_app_gpui::viewport`). It reads `meshes` for its named view at the
   pane's pixel size, uploads each body's mesh once, draws the shown sketches' lines (from
@@ -252,6 +252,23 @@ no fork.
   egui app's words), coloured by its health, asked again when the session's revision moves
   past the one it was last asked for (so a read refused isn't asked again at every wake).
 - **The status line** says what's selected, by name.
+- **The window's layout** (`silico_app_gpui::window`, step 2). Fusion's: a bar along the top,
+  then the browser, the canvas, and the properties side by side over the timeline, then the
+  status bar. The side panes are dragged by their borders and the browser collapses to a strip,
+  at the egui app's widths and kept in its file (`silico_ui::pane_widths`), read off the UI
+  thread; what the person has changed wins over a file read late. The browser and the
+  properties are empty till steps 5 and 6. The top bar holds the File commands and the open
+  documents till the app bar comes (step 9); a switch between workspaces, once Trevin approves
+  one beside Design, goes in it before the documents.
+- **The documents** (`silico_app_gpui::documents`, step 2, with nothing of GPUI's in it). New,
+  Open, Save, Save As, Revert, and Close, each a session of the core's, its commands taken in
+  turn and never waited for; what's asked before edits are dropped or a file replaced, in the
+  egui app's words; and a quit, which closes every document before the window, and stops if one
+  stays open. The shell opens the platform's own file dialogs for it (`prompt_for_paths`,
+  `prompt_for_new_path`; GPUI's take no filter by extension, so a file that's no document is
+  picked and refused by the core). Each document keeps its view while another is shown.
+- **The missing workers** (`silico_app_gpui::missing`): each said in a window of its own, as
+  the egui app does, and the process ends with exit 2.
 
 ## 5. The crates
 
@@ -272,7 +289,9 @@ no fork.
   states' colours (the under-defined one is Z's blue, so the axes came too); and the
   viewport's, the canvas's gradient among them. The words (`words.rs`, with a feature's type
   and health), which both apps say. And the timeline's steps (`step_of_each`), which the egui
-  app reads and the GPUI app will once its timeline shows a rebuild running (step 4). The
+  app reads and the GPUI app will once its timeline shows a rebuild running (step 4). Step 2
+  moved the side panes' kept widths (`pane_widths`, over `app_data`, the files an app keeps in
+  the app-data folder), what a document's path says (`files`), and the words of a save. The
   rest is woven through egui's types (the shortcut registry is egui's `Key`s and
   `Modifiers`, the sketch overlay's modules read `sketch::draw`'s egui shapes, selection's
   rules sit in `selection.rs` with its egui drawing), so each moves with its pane, its egui
@@ -433,13 +452,15 @@ gpui-core has `SplitView` and `Pane` (two or three panes in a row), `Collapsible
 `RovingFocus`, `Sidebar`, and the controls. Missing for Silico:
 
 - **Docking.** No docking, tabs of panes, nested or vertical splits. Silico's layout is fixed
-  (Fusion's: browser, viewport, properties in a row; the timeline under them), and its side
-  panes are resized by dragging their borders, which `SplitView` does in a row; the vertical
-  split (viewport over timeline) and the browser's collapse to a strip are built in Silico from
-  `div`s, or `SplitView` grows a vertical mode in gpui-essentials (Trevin's call).
+  (Fusion's: browser, viewport, properties in a row; the timeline under them), its side panes
+  resized by dragging their borders. `SplitView` lays out a row alone, its last pane taking the
+  rest, and hides a collapsed pane whole, so the split is Silico's own (`silico_app_gpui::split`:
+  a row or a column, any pane filling, a fixed one, a strip in a collapsed one's place), its
+  builders shaped as `SplitView`'s and `Pane`'s and nothing of Silico's in it. *Provisional*:
+  Trevin may move it to gpui-essentials, which changes none of its callers.
 - **A tree view** for the browser. The nearest are `Collapsible`, `Accordion`, and
-  `RovingFocus`. Built in Silico on GPUI's `uniform_list` (virtual, for a long browser) with
-  `RovingFocus` for the keys, or proposed to gpui-essentials as a component (Trevin's call).
+  `RovingFocus`. To be built in Silico the same way (step 5), on GPUI's `uniform_list` (virtual,
+  for a long browser) with `RovingFocus` for the keys, and provisional too.
 - **Virtual lists** exist: `gpui-dnd`'s `virtual_list.rs`, `gpui-tables`, and GPUI's
   `uniform_list` and `list`.
 - **Tabs of documents** (the app bar's tabs): `Tabs` exists in gpui-core for a tab strip; the
@@ -482,7 +503,7 @@ None blocks the spike. Each is written up for Trevin, never pushed from here:
 
 - **Native views on Linux** (and Windows), for a viewport there: an X11 or Wayland subsurface
   GPUI places as it places an `NSView`, which the viewport's wgpu device draws into.
-- **A vertical `SplitView`** and **a tree view** in gpui-core, or Silico builds its own
+- **A vertical `SplitView`** and **a tree view** in gpui-core: Silico builds its own meanwhile
   (section 7).
 - **One-axis scrolling** is still broken upstream; gpui-core's `Scroller` stands in where a pane
   scrolls one way (the browser, the properties).
