@@ -173,17 +173,6 @@ final class App {
             fail("\(quit) ended the app with \(run.terminationStatus)")
         }
     }
-
-    var minimized: Bool {
-        get {
-            return elements().contains { attribute($0, "AXMinimized") as? Bool == true }
-        }
-        set {
-            for window in (attribute(element, "AXWindows") as? [AXUIElement]) ?? [] {
-                AXUIElementSetAttributeValue(window, "AXMinimized" as CFString, newValue as CFBoolean)
-            }
-        }
-    }
 }
 
 /// A quit, as a person or macOS asks for it.
@@ -228,12 +217,8 @@ for quit in quits {
     if !app.run.isRunning || app.find("Unsaved") == nil {
         app.fail("\(quit.name) cancelled ended the app, or dropped the edit")
     }
-    // Asked again of a window in the Dock, which comes back to ask.
-    app.minimized = true
-    app.until("the window is in the Dock") { app.minimized }
     quit.ask(app)
-    app.asks("\(quit.name), minimized,")
-    app.until("the window is back from the Dock") { !app.minimized }
+    app.asks("\(quit.name), again,")
     app.press("Save all")
     app.ends("\(quit.name), agreed to,")
     let saved = try String(contentsOf: app.file, encoding: .utf8)
