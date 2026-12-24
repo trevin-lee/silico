@@ -113,11 +113,11 @@
       ],
       "arcs": [],
       "constraints": [
+        {"id": "7e000003", "type": "diameter", "curve": "c0000001", "value": "=disc", "driving": true},
         {"id": "k0000001", "type": "on", "point": "p0000001", "curve": "x_axis"},
-        {"id": "k0000002", "type": "on", "point": "p0000001", "curve": "y_axis"},
-        {"id": "k0000003", "type": "diameter", "curve": "c0000001", "value": "=disc", "driving": true}
+        {"id": "k0000002", "type": "on", "point": "p0000001", "curve": "y_axis"}
       ],
-      "note": "A circle about the origin, 60 across."
+      "note": "A circle about the origin, 60 across; its dimension's ID starts with a digit, as a third of IDs do."
     },
     {
       "id": "p0000001",
