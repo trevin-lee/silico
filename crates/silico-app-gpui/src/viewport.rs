@@ -398,6 +398,11 @@ impl Viewport {
         matches!(self.device, Device::Ready(_))
     }
 
+    /// Whether a read of the model's meshes or of a sketch is running, or is to be asked.
+    pub fn busy(&self) -> bool {
+        self.stale || self.sketches_stale || self.reading.is_some() || !self.sketches.is_empty()
+    }
+
     /// The camera the pane draws with: the one the meshes were read for, once one has
     /// been, or where the pane has moved it since.
     pub fn camera(&self) -> Option<&Camera> {
@@ -1752,6 +1757,21 @@ mod tests {
         meshes(&mut viewport);
         viewport.stale = false;
         viewport.sketches_stale = false;
+        // Busy while either read runs, or either is to be asked; not once none is.
+        assert!(viewport.busy());
+        let sketches = std::mem::take(&mut viewport.sketches);
+        assert!(viewport.busy());
+        let reading = viewport.reading.take();
+        assert!(!viewport.busy());
+        viewport.sketches = sketches;
+        assert!(viewport.busy());
+        let sketches = std::mem::take(&mut viewport.sketches);
+        viewport.stale = true;
+        assert!(viewport.busy());
+        (viewport.stale, viewport.sketches_stale) = (false, true);
+        assert!(viewport.busy());
+        viewport.sketches_stale = false;
+        (viewport.reading, viewport.sketches) = (reading, sketches);
         viewport.stop();
         assert!(viewport.reading.is_none() && viewport.sketches.is_empty());
         assert!(viewport.stale && viewport.sketches_stale);
