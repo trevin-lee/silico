@@ -36,8 +36,8 @@ use silico_core::sketch::Measured;
 
 use super::rerun::did_as_silico;
 use super::{
-    DRAG_SHORT, FcGeometry, FreecadEdit, FreecadEdited, FreecadGeometry, NOTE, Plan, Prepared,
-    Rule, Sent, Shape, SilicoEdited, SilicoSide, Theirs, answer_taken, element_id, freecad,
+    DRAG_SHORT, FcGeometry, FreecadEdit, FreecadEdited, FreecadGeometry, NOTE, Pinned, Plan,
+    Prepared, Sent, Shape, SilicoEdited, SilicoSide, Theirs, answer_taken, element_id, freecad,
     geometry_where, held_but_made, rule, sketch, verdict, written_end,
 };
 
@@ -83,10 +83,11 @@ const GAPS: f64 = 2.0;
 const STOPS_SHORT: &[&str] = &["extend_9_170"];
 
 /// Extends whose places FreeCAD's runs all but agree on, a little off Silico's, each with how
-/// far in mm Silico's may be from the nearest run's, and from a place every run gives, in place
-/// of the scatter's limits, which such runs leave no room: 57 of `extend_52_364`'s 60 end
-/// within 3.1e-6 mm of each other and 3.6e-6 of Silico's, the other three 24 mm away, every one
-/// of their drags within 7e-7 mm of the target. A case by name, as [`STRAYS`] has it.
+/// far in mm Silico's may be from the nearest run's in place of the scatter's limits, which such
+/// runs leave no room: 57 and 51 of `extend_52_364`'s 60, in two samples, end within 3.4e-6 mm
+/// of each other and 3.6e-6 of Silico's, the rest 24 mm away, every one of their drags within
+/// 7.6e-7 mm of the target. One run in the second sample ended 2.2e-7 mm from Silico's, which
+/// settles it whole; none in the first. A case by name, as [`STRAYS`] has it.
 const A_LITTLE_OFF: &[(&str, f64)] = &[("extend_52_364", 4e-6)];
 
 /// FreeCAD's [`NUDGES`] nudged answers to `p`, in one FreeCAD, an extend's each with its solve of
@@ -140,7 +141,7 @@ pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
         .iter()
         .filter(|t| did_as_silico(p, t) && verdict(p, Some(t)).how.is_empty())
         .count();
-    let failed_drags = rule(p) == Some(Rule::ExtendFrame);
+    let failed_drags = rule(p).and_then(|r| r.pinned()) == Some(Pinned::EditsOrDragFails);
     if whole > 0 && (!failed_drags || FEWEST * whole >= runs.len()) {
         return Some(format!(
             "harness limit: FreeCAD 1.1.3's answer here turns on its heap and on its arithmetic's last bits ({NOTE}#se-an-answer-freecads-runs-give): {whole} of its {} nudged runs give Silico's answer, compared in full",
@@ -202,9 +203,7 @@ pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
         .find(|(name, _)| *name == p.name)
         .map(|(_, apart)| *apart);
     if off > named.unwrap_or(reach.min((STRAYS * median).max(ONE_PLACE)))
-        || !spread
-            .compared
-            .gives_what_every_run_does(named.unwrap_or(ONE_PLACE))
+        || !spread.compared.gives_what_every_run_does()
         || spread.moved.off(nearest)? > GAPS * spread.gap
         || !all_but_places(solved.get(nearest)?)
     {
@@ -403,15 +402,15 @@ impl Places {
             .collect()
     }
 
-    /// Whether each number every run gives alike, to `one_place`, is Silico's too: one
+    /// Whether each number every run gives alike, to [`ONE_PLACE`], is Silico's too: one
     /// FreeCAD never moves is no part of what its answers scatter over.
-    fn gives_what_every_run_does(&self, one_place: f64) -> bool {
+    fn gives_what_every_run_does(&self) -> bool {
         self.ours.iter().enumerate().all(|(i, ours)| {
             let theirs = || self.runs.iter().filter_map(|run| run.get(i));
             let (least, most) = theirs().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, m), v| {
                 (l.min(*v), m.max(*v))
             });
-            most - least > one_place || theirs().all(|v| (v - ours).abs() <= one_place)
+            most - least > ONE_PLACE || theirs().all(|v| (v - ours).abs() <= ONE_PLACE)
         })
     }
 }

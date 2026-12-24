@@ -4219,7 +4219,7 @@ fn freecad_refusing_an_extend_the_note_has_it_make_is_a_difference() {
             // differs.
             let line = !p.name.contains("arc");
             assert_eq!(v.refused && v.how.is_empty(), line, "{}: {v:?}", p.name);
-            // A nudged run that raises refuses as Silico does, and settles a line's; one that
+            // Nudged runs that raise refuse as Silico does, and 1 in 5 settle a line's; one that
             // makes the edit, excused, isn't Silico's answer, but where Silico's own drag can't
             // be built and FreeCAD's leaves the sketch as it was, its drag failing unsaid.
             let made = fc.clone().unwrap();
@@ -4230,11 +4230,18 @@ fn freecad_refusing_an_extend_the_note_has_it_make_is_a_difference() {
                     .any(|e| e.contains("FreeCAD 1.1.3's drag fails, leaves the sketch as it was"));
             let why = settled(p, &vec![made.clone(); 2]);
             assert_eq!(why.is_some(), failed, "{}: {why:?}", p.name);
-            let why = settled(p, &[made.clone(), drag.clone(), made]);
+            let raising = |times: usize| {
+                let mut runs = vec![drag.clone(); times];
+                runs.resize(60, made.clone());
+                settled(p, &runs)
+            };
+            let why = raising(11);
+            assert_eq!(why.is_some(), failed, "{}: {why:?}", p.name);
+            let why = raising(12);
             assert_eq!(why.is_some(), line, "{}: {why:?}", p.name);
             let gives = format!(
-                "{} of its 3 nudged runs give Silico's answer",
-                if failed { 3 } else { 1 }
+                "{} of its 60 nudged runs give Silico's answer",
+                if failed { 60 } else { 12 }
             );
             assert!(why.is_none_or(|why| why.contains(&gives)), "{}", p.name);
             assert!(
@@ -8930,7 +8937,19 @@ fn a_trim_at_a_cutters_held_end_freecad_holds_on_another_curve_is_excused_as_its
         fc.constraints.push(also);
     });
     reported(&line, &joined, "the new end the crossing's too");
-    // The arc's tangency gone from FreeCAD's: reported.
+    // The arc's tangency gone from Silico's, or from FreeCAD's: reported.
+    let mut lost = arc.clone();
+    let SilicoSide::Edited(s) = &mut lost.silico else {
+        panic!("{:?}", lost.silico)
+    };
+    s.model
+        .constraints
+        .retain(|c| c.id.as_deref() != Some("k0000034"));
+    let v = verdict(&lost, arcs.as_ref());
+    assert!(
+        !v.how.is_empty() && !excused(&v, "p0000031", "n0000016"),
+        "{v}"
+    );
     let v = verdict(
         &arc,
         Some(&doctored(&arcs, |fc| {
@@ -9016,17 +9035,30 @@ fn a_drag_neither_side_can_build_is_settled_where_freecads_fails_in_a_fifth_of_i
         .iter()
         .find(|t| !verdict(&p, Some(t)).how.is_empty())
         .unwrap();
-    let mixed = |failed: &Theirs, times: usize| {
+    let mix = |p: &Prepared, failed: &Theirs, made: &Theirs, times: usize| {
         let mut runs = vec![failed.clone(); times];
         runs.resize(60, made.clone());
-        settled(&p, &runs)
+        settled(p, &runs)
     };
+    let mixed = |failed: &Theirs, times: usize| mix(&p, failed, made, times);
     let why = mixed(untouched, 12).unwrap();
     assert!(
         why.contains("12 of its 60 nudged runs give Silico's answer"),
         "{why}"
     );
     assert_eq!(mixed(untouched, 11), None);
+    // The same where Silico's drag ends in no solution, the frame's other refusal.
+    let mut ended = p.clone();
+    let SilicoSide::Refused(r) = &mut ended.silico else {
+        panic!("{:?}", ended.silico)
+    };
+    r.message = r.message.replace(
+        "the drag reaches geometry that can't be built",
+        "the drag's solve ended Failed",
+    );
+    assert!(r.message.ends_with("ended Failed"), "{r:?}");
+    assert!(mix(&ended, untouched, made, 12).is_some());
+    assert_eq!(mix(&ended, untouched, made, 11), None);
     // A drag that raises is one bit too, held to the same.
     let raised = Theirs::Failed(
         "Not able to extend geometry with id : (4) for increment (19.052) and point position (2)"
@@ -9034,6 +9066,18 @@ fn a_drag_neither_side_can_build_is_settled_where_freecads_fails_in_a_fifth_of_i
     );
     assert!(mixed(&raised, 12).is_some());
     assert_eq!(mixed(&raised, 11), None);
+    // So it is where the gate refuses what Silico's drag makes: `sketch-extend-sweep --seed 173`'s
+    // case 34, a circle taken to a radius of 9.5e-11 mm, FreeCAD's drag raising in 21 of 60
+    // nudged runs and making the circle as small in the rest.
+    let gated = swept_extend(173, 34);
+    assert_eq!(rule(&gated), Some(Rule::ExtendGated), "{:?}", gated.silico);
+    let runs = freecad_nudged(&gated).unwrap();
+    let small = runs
+        .iter()
+        .find(|t| matches!(t, Theirs::Edited(_)))
+        .unwrap();
+    assert!(mix(&gated, &raised, small, 12).is_some());
+    assert_eq!(mix(&gated, &raised, small, 11), None);
     // A sketch FreeCAD's drag moved a point of, past the comparison's 1e-8 mm, isn't left.
     let moved = shifted(&p, untouched, "p0000013", 1.1e-8, the_drag);
     assert_eq!(mixed(&moved, 60), None);
@@ -9091,27 +9135,27 @@ fn a_lines_extend_is_settled_where_its_places_are_as_near_freecads_runs_as_their
     let close = |by: f64| settled(&p, &all(&[by, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0]));
     assert!(close(0.9e-6).is_some());
     assert_eq!(close(1.1e-6), None);
-    // extend_52_364, whose runs all but agree 3.6e-6 mm off Silico's: by name, no more than
-    // 4e-6 mm off them, whether one strays or none does, and all but the places alike.
+    // extend_52_364, whose runs all but agree 3.6e-6 mm off Silico's, the rest far off: by
+    // name, no more than 4e-6 mm off them, and all but the places alike. A place every run
+    // gives is held to 1e-6 mm still.
     let named = Prepared {
         name: "extend_52_364".to_owned(),
         ..p.clone()
     };
-    for last in [24.0, 3.6e-6] {
-        let runs = |by: f64| all(&[by, by, by, by, by, by, by, last]);
-        let why = settled(&named, &runs(3.6e-6)).unwrap();
-        assert!(
-            why.contains("no more than the 4e-6 mm this case is named with"),
-            "{why}"
-        );
-        assert_eq!(settled(&p, &runs(3.6e-6)), None);
-        let fewer = runs(3.6e-6)
-            .iter()
-            .map(|run| doctored(&Some(run.clone()), |fc| drop(fc.constraints.pop())))
-            .collect::<Vec<_>>();
-        assert_eq!(settled(&named, &fewer), None);
-    }
-    assert_eq!(settled(&named, &all(&[4.1e-6; 8])), None);
+    let strayed = |by: f64| all(&[by, by, by, by, by, by, by, 24.0]);
+    let why = settled(&named, &strayed(3.6e-6)).unwrap();
+    assert!(
+        why.contains("no more than the 4e-6 mm this case is named with"),
+        "{why}"
+    );
+    assert_eq!(settled(&p, &strayed(3.6e-6)), None);
+    assert_eq!(settled(&named, &strayed(4.1e-6)), None);
+    assert_eq!(settled(&named, &all(&[3.6e-6; 8])), None);
+    let fewer: Vec<Theirs> = strayed(3.6e-6)
+        .iter()
+        .map(|run| doctored(&Some(run.clone()), |fc| drop(fc.constraints.pop())))
+        .collect();
+    assert_eq!(settled(&named, &fewer), None);
     // The other line's start, at (0, 5) in Silico's answer and `by` mm off in y in every run,
     // which the scatter would hide: one place of FreeCAD's, so Silico's must be there too.
     // Where the runs put it apart, it's part of the scatter.
@@ -9234,7 +9278,6 @@ fn an_extend_that_takes_an_arc_off_one_radius_is_settled_by_its_drag_alone() {
     // another sketch than Silico's and ends 0.19 mm away (#540); their drags agree.
     let p = swept_extend(175, 208);
     let mut runs = freecad_nudged(&p).unwrap();
-    runs.retain(|t| matches!(t, Theirs::Edited(fc) if fc.after.code == 0));
     let why = settled(&p, &runs).unwrap();
     assert!(
         why.contains(
@@ -9242,8 +9285,9 @@ fn an_extend_that_takes_an_arc_off_one_radius_is_settled_by_its_drag_alone() {
         ),
         "{why}"
     );
-    // Sixty alike: Silico's drag isn't theirs to the last bit, and nothing says how near is
-    // near.
+    // Of those that solve, sixty alike: Silico's drag isn't theirs to the last bit, and
+    // nothing says how near is near.
+    runs.retain(|t| matches!(t, Theirs::Edited(fc) if fc.after.code == 0));
     assert_eq!(settled(&p, &vec![runs[0].clone(); 60]), None);
     // After the solve, the rest within twice the gap of the nearest run's: a corner every run's
     // solve takes 0.45 mm on is past 2 × 0.187 mm; 0.3 mm isn't.
