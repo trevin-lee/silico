@@ -5945,15 +5945,17 @@ fn swept_all(cases: &[(u64, usize)]) -> (Vec<Prepared>, Vec<Option<Theirs>>) {
     (prepared, theirs)
 }
 
-/// One of FreeCAD's nudged runs of `p` that made the edit and ended `as_said`: for a test of an
-/// answer FreeCAD gives in most runs, not all, as its heap has it.
+/// One of FreeCAD's nudged runs of `p` that made the edit and ended `as_said`, as more than half
+/// of them do: for a test of an answer FreeCAD gives in most runs, not all, as its heap has it.
 fn a_run_of(p: &Prepared, as_said: impl Fn(&FreecadEdited) -> bool) -> Option<Theirs> {
     let runs = freecad_nudged(p).unwrap();
-    let found = runs
+    let all = runs.len();
+    let mut said: Vec<Theirs> = runs
         .into_iter()
-        .find(|t| matches!(t, Theirs::Edited(fc) if as_said(fc)));
-    assert!(found.is_some(), "{}: no such run", p.name);
-    found
+        .filter(|t| matches!(t, Theirs::Edited(fc) if as_said(fc)))
+        .collect();
+    assert!(2 * said.len() > all, "{}: {} of {all}", p.name, said.len());
+    said.pop()
 }
 
 #[test]
@@ -5964,11 +5966,18 @@ fn a_merge_neither_of_freecads_starts_solves_is_excused_only_where_it_takes_sili
     // other point where it was. FreeCAD's solve fails (-1) from the points apart and from the
     // kept point's place. edit_335_5: an arc's centre merged onto a point, FreeCAD's solve in
     // conflict (-3) from the points apart, the arc not to be drawn from the kept point's place.
-    let (prepared, _) = swept_all(&[(105, 133), (335, 5)]);
-    for (p, code) in prepared.iter().zip([-1, -3]) {
-        let fc = &a_run_of(p, |fc| {
-            fc.after.code == code && fc.placed.as_ref().is_none_or(|d| d.solve.code == -1)
-        });
+    let (prepared, theirs) = swept_all(&[(105, 133), (335, 5)]);
+    for ((p, fc), code) in prepared.iter().zip(&theirs).zip([-1, -3]) {
+        let Some(Theirs::Edited(edited)) = fc else {
+            panic!("{}: {fc:?}", p.name);
+        };
+        assert_eq!(edited.after.code, code, "{}: {:?}", p.name, edited.after);
+        assert!(
+            edited.placed.as_ref().is_none_or(|d| d.solve.code == -1),
+            "{}: {:?}",
+            p.name,
+            edited.placed
+        );
         let SilicoSide::Edited(s) = &p.silico else {
             panic!("{:?}", p.silico);
         };
@@ -9143,11 +9152,11 @@ fn silicos_extend_that_freecads_drag_stops_short_of_reaches_its_target_by_hand()
 fn silicos_extend_that_freecads_drag_mostly_fails_holds_every_constraint_by_hand() {
     // `sketch-extend-sweep --seed 402 --count 500`'s case 384: p0000002, the end at
     // (29.787, -19.008) of the horizontal line n0000005, moved by 6.818 mm to (36.605, -19.008).
-    // FreeCAD's drag raises in 43 of 60 nudged runs and the rest end metres apart, so the free
-    // places can be Silico's own; what the constraints say, they can't. The edit writes the end
-    // at the target, off the level its drag left the line's start at, and the solve brings the
-    // two level again wherever it finds the least change, 2.4 mm from the target: a solve
-    // holding the end there is #se-extend-built's open design item, so that isn't held here.
+    // FreeCAD's drag raises in 43 of 60 nudged runs and the rest end up to 1.3 m apart, so the
+    // free places can be Silico's own; what the constraints say, they can't. The edit writes the
+    // end at the target, off the level its drag left the line's start at, and the solve levels
+    // the two, the end 2.4 mm from the target: a solve holding the end there is
+    // #se-extend-built's open design item, so that isn't held here.
     let p = swept_extend(402, 384);
     let [case, edited, solved] = silicos_places(&p);
     let near = |a: [f64; 2], b: [f64; 2], what: &str| {
