@@ -14,7 +14,8 @@
 //! projected, y = n × x), never through the code's own arithmetic.
 
 use super::model::WAIT;
-use super::sweeps::{box_at, checked_document, document, id, rectangle};
+use super::plane_docs::{angled, boxed, offset_as, on_plane, strs};
+use super::sweeps::{document, id, rectangle};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,50 +28,16 @@ use silico_core::command::plane::read;
 use silico_core::command::{Call, Sessions};
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::kernel::Op;
-use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
+use silico_core::recompute::{FeatureOutcome, Model, Recompute};
 use silico_core::sketch::SketchSolver;
 use silico_protocol::{Description, MAX_FRAME_ORIGIN, Reply, Surface};
 
 // ---------------------------------------------------------------------------------------
 // Documents.
 
-fn plane(id: &str, method: &str, reversed: bool) -> String {
-    format!(
-        r#"{{"id": "{id}", "type": "plane", "v": 1, "name": "Plane", "method": {method}, "reversed": {reversed}}}"#
-    )
-}
-
-fn offset(id: &str, from: &str, distance: &str, reversed: bool) -> String {
-    plane(
-        id,
-        &format!(r#"{{"type": "offset", "from": "{from}", "distance": {distance}}}"#),
-        reversed,
-    )
-}
-
-fn angled(id: &str, from: &str, hinge: &str, angle: &str) -> String {
-    plane(
-        id,
-        &format!(r#"{{"type": "angle", "from": "{from}", "hinge": "{hinge}", "angle": {angle}}}"#),
-        false,
-    )
-}
-
-/// A box `id` `length` long, 1 × 1, at the origin.
-fn boxed(id: &str, length: f64) -> String {
-    box_at(id, [0.0, 0.0, 0.0], length, 1.0, 1.0)
-}
-
-/// A 4 × 2 rectangle from (1, 1), sketch `id`, on the plane feature `plane` with `x`.
+/// `plane_docs`'s sketch `id` on the plane feature `plane` with `x`.
 fn sketch_on(id: &str, plane: &str, x: &str) -> String {
-    rectangle(id, "xy", [1.0, 1.0], 4.0, 2.0).replace(
-        r#""plane": "xy""#,
-        &format!(r#""plane": {{"feature": "{plane}", "x": "{x}", "reversed": false}}"#),
-    )
-}
-
-fn strs(features: &[String]) -> Vec<&str> {
-    features.iter().map(String::as_str).collect()
+    super::plane_docs::sketch_on(id, &on_plane(plane, x, false))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -97,14 +64,7 @@ fn forged_face(length: f64, normal: [f64; 3], location: [f64; 3]) -> FakeKernel 
 
 fn published(kernel: FakeKernel, features: &[String]) -> Arc<Model> {
     let engine = Recompute::new(kernel).with_sketches(FakeSketches::new());
-    match engine
-        .start(checked_document(&strs(features)))
-        .wait_timeout(WAIT)
-    {
-        Ok(Ok(RunOutcome::Published(model))) => model,
-        Ok(other) => panic!("not published: {other:?}"),
-        Err(_) => panic!("the recompute didn't finish in {WAIT:?}"),
-    }
+    super::fake_rebuild::published(&engine, &strs(features))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -242,7 +202,7 @@ fn a_plane_whose_origin_lands_an_ulp_past_the_reach_is_refused_by_the_rebuild_ne
     // sketch is blocked on the plane.
     let features = [
         boxed("b0000001", 7.0),
-        offset("w0000001", "b0000001.box.Face6", "1000000", false),
+        offset_as("w0000001", "b0000001.box.Face6", "1000000", false),
         sketch_on("s0000001", "w0000001", "+x"),
     ];
     let model = published(forged_face(7.0, TILTED, ON_IT), &features);
@@ -275,7 +235,7 @@ fn a_plane_exactly_at_the_reach_is_placed_read_and_sketched_on() {
     assert_eq!(at + 1_000_000.0, MAX_FRAME_ORIGIN);
     let features = [
         boxed("b0000001", 7.0),
-        offset("w0000001", "b0000001.box.Face6", "1000000", false),
+        offset_as("w0000001", "b0000001.box.Face6", "1000000", false),
         sketch_on("s0000001", "w0000001", "+x"),
     ];
     let model = published(forged_face(7.0, [0.0, 0.0, 1.0], [0.0, 0.0, at]), &features);
@@ -295,8 +255,8 @@ fn a_plane_a_nanometre_inside_the_reach_on_an_axis_is_read_exactly() {
     // distances in f64 (section 7.8), so within 4ε of the sum of their sizes, 1732050.807568
     // · 4ε ≈ 1.5e-9 mm, of the exact one, and the origin's z is the offset itself.
     let features = [
-        offset("w0000001", "xy", "732050.807568", false),
-        offset("w0000002", "w0000001", "1000000", false),
+        offset_as("w0000001", "xy", "732050.807568", false),
+        offset_as("w0000002", "w0000001", "1000000", false),
     ];
     let o = opened(FakeKernel::new(2).unwrap(), &features);
     let answer = o.plane("current", "w0000002");
@@ -330,13 +290,13 @@ fn every_kind_of_wrong_id_is_refused_naming_plane_and_a_plane_under_a_suppressed
         r#""v": 1, "suppressed": true, "#,
         1,
     );
-    let suppressed_plane = offset("w0000002", "xy", "5", false).replacen(
+    let suppressed_plane = offset_as("w0000002", "xy", "5", false).replacen(
         r#""v": 1, "#,
         r#""v": 1, "suppressed": true, "#,
         1,
     );
     let features = [
-        offset("w0000001", "xy", "3", false),
+        offset_as("w0000001", "xy", "3", false),
         suppressed_sketch,
         suppressed_plane,
         boxed("b0000001", 2.0),
@@ -406,7 +366,7 @@ fn candidates_are_the_first_five_planes_in_timeline_order_of_many() {
     let features: Vec<String> = ids
         .iter()
         .enumerate()
-        .map(|(k, plane)| offset(plane, "xy", &k.to_string(), false))
+        .map(|(k, plane)| offset_as(plane, "xy", &k.to_string(), false))
         .collect();
     let o = opened(FakeKernel::new(2).unwrap(), &features);
     let answer = o.plane("current", "w0000001");
@@ -426,10 +386,10 @@ fn a_chain_past_the_reach_is_blocked_at_its_root_each_read_naming_the_root() {
     // rebuild. w0000003 and w0000004 on it in turn, each blocked on w0000002 (M2.4's root),
     // read as a read of a blocked feature's solid words it, naming the root to mend.
     let features = [
-        offset("w0000001", "xy", "1000000", false),
-        offset("w0000002", "w0000001", "1000000", false),
-        offset("w0000003", "w0000002", "-1000000", false),
-        offset("w0000004", "w0000003", "-1000000", false),
+        offset_as("w0000001", "xy", "1000000", false),
+        offset_as("w0000002", "w0000001", "1000000", false),
+        offset_as("w0000003", "w0000002", "-1000000", false),
+        offset_as("w0000004", "w0000003", "-1000000", false),
     ];
     let o = opened(FakeKernel::new(2).unwrap(), &features);
     let root = o.plane("current", "w0000002");
@@ -470,7 +430,7 @@ fn a_broken_reference_is_the_reads_problem_with_its_candidates() {
     // offering the box's faces.
     let features = [
         boxed("b0000001", 2.0),
-        offset("w0000001", "b0000001.box.Face9", "1", false),
+        offset_as("w0000001", "b0000001.box.Face9", "1", false),
     ];
     let o = opened(FakeKernel::new(2).unwrap(), &features);
     let answer = o.plane("current", "w0000001");
@@ -512,8 +472,8 @@ fn a_kernel_fault_describing_the_face_is_the_reads_problem_and_a_plane_on_it_giv
     });
     let features = [
         boxed("b0000001", 2.0),
-        offset("w0000001", "b0000001.box.Face6", "1", false),
-        offset("w0000002", "w0000001", "1", false),
+        offset_as("w0000001", "b0000001.box.Face6", "1", false),
+        offset_as("w0000002", "w0000001", "1", false),
     ];
     let o = opened(kernel, &features);
     let first = o.plane("current", "w0000001");
@@ -558,10 +518,10 @@ fn offsets_of_zero_from_flipped_planes_are_written_with_no_negative_zero() {
     //   on xy reversed, 0 further and reversed again: n +Z, d 0.
     //   −90° from xy about x: n = cos(−90°) Z + sin(−90°) (X × Z) = (0, 1, 6.1e-17), d = 0.
     let features = [
-        offset("w0000001", "xy", "0", true),
-        offset("w0000002", "xz", "0", true),
-        offset("w0000003", "yz", "0", true),
-        offset("w0000004", "w0000001", "0", true),
+        offset_as("w0000001", "xy", "0", true),
+        offset_as("w0000002", "xz", "0", true),
+        offset_as("w0000003", "yz", "0", true),
+        offset_as("w0000004", "w0000001", "0", true),
         angled("w0000005", "xy", "x", "-90"),
     ];
     let o = opened(FakeKernel::new(2).unwrap(), &features);
@@ -607,12 +567,12 @@ fn each_axis_normal_reads_its_default_token_and_frame_by_hand() {
     // F1: |n| largest along X gives ±y (by n's sign), along Y ∓x, along Z +x; so −Z's is +x
     // too, and no plane's default is +z or −z. y = n × x.
     let features = [
-        offset("w0000001", "yz", "2", false),
-        offset("w0000002", "yz", "2", true),
-        offset("w0000003", "xz", "2", true),
-        offset("w0000004", "xz", "2", false),
-        offset("w0000005", "xy", "2", false),
-        offset("w0000006", "xy", "2", true),
+        offset_as("w0000001", "yz", "2", false),
+        offset_as("w0000002", "yz", "2", true),
+        offset_as("w0000003", "xz", "2", true),
+        offset_as("w0000004", "xz", "2", false),
+        offset_as("w0000005", "xy", "2", false),
+        offset_as("w0000006", "xy", "2", true),
     ];
     let o = opened(FakeKernel::new(2).unwrap(), &features);
     for (plane, n, d, origin, token, x, y) in [
@@ -749,9 +709,9 @@ fn a_plane_on_a_plane_placed_in_the_same_look_reads_its_own_place() {
     // −y, x −Y, y = (−X) × (−Y) = +Z.
     let features = [
         boxed("b0000001", 7.0),
-        offset("w0000001", "b0000001.box.Face6", "2", false),
-        offset("w0000002", "w0000001", "3", false),
-        offset("w0000003", "w0000001", "3", true),
+        offset_as("w0000001", "b0000001.box.Face6", "2", false),
+        offset_as("w0000002", "w0000001", "3", false),
+        offset_as("w0000003", "w0000001", "3", true),
     ];
     let o = opened(
         forged_face(7.0, [1.0, 0.0, 0.0], [7.0, 0.5, 0.5]),
@@ -793,7 +753,7 @@ fn published_before_the_first_rebuild_publishes_answers_promptly_and_never_as_a_
     let hold = kernel.hold(|op| matches!(op, Op::MakePrimitive(_)));
     let features = [
         boxed("b0000001", 2.0),
-        offset("w0000001", "b0000001.box.Face6", "4", false),
+        offset_as("w0000001", "b0000001.box.Face6", "4", false),
     ];
     let o = opened(kernel, &features);
     let calling = match o.sessions.call(
@@ -835,7 +795,7 @@ fn reads_racing_edits_each_answer_their_own_models_offset() {
     // An editor sets w0000001's distance to k at revision k + 1; readers read the current
     // and the published model meanwhile. Each answer's offset is its model's distance: the
     // model's revision less 1, never another revision's.
-    let features = [offset("w0000001", "xy", "0", false)];
+    let features = [offset_as("w0000001", "xy", "0", false)];
     let o = Arc::new(opened(FakeKernel::new(2).unwrap(), &features));
     let done = Arc::new(AtomicBool::new(false));
     let readers: Vec<_> = ["current", "published"]
@@ -879,7 +839,7 @@ fn reads_racing_edits_each_answer_their_own_models_offset() {
 
 #[test]
 fn a_read_after_an_undo_and_after_a_reload_is_the_documents_plane_then() {
-    let features = [offset("w0000001", "xy", "2", false)];
+    let features = [offset_as("w0000001", "xy", "2", false)];
     let o = opened(FakeKernel::new(2).unwrap(), &features);
     assert_eq!(o.call("begin", &json!({"session": "s1"}))["ok"], true);
     o.set("w0000001", "method.distance", json!(9));
@@ -908,7 +868,7 @@ fn a_read_after_an_undo_and_after_a_reload_is_the_documents_plane_then() {
     // reloads it.
     std::fs::write(
         o.path(),
-        document(&[offset("w0000001", "yz", "4", true).as_str()]),
+        document(&[offset_as("w0000001", "yz", "4", true).as_str()]),
     )
     .unwrap();
     let reloaded = o.plane("current", "w0000001");
@@ -934,7 +894,7 @@ fn a_read_after_an_undo_and_after_a_reload_is_the_documents_plane_then() {
 
 #[test]
 fn odd_arguments_by_name_are_each_refused_naming_their_field_and_briefly() {
-    let features = [offset("w0000001", "xy", "2", false)];
+    let features = [offset_as("w0000001", "xy", "2", false)];
     let o = opened(FakeKernel::new(2).unwrap(), &features);
     let huge = "w".repeat(1 << 20);
     for (arguments, field) in [
