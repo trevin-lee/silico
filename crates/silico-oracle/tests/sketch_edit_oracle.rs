@@ -9099,6 +9099,34 @@ fn silicos_extend_that_stops_as_short_as_one_of_freecads_runs_is_held_to_that_ru
 }
 
 #[test]
+fn silicos_extend_that_freecads_drag_stops_short_of_reaches_its_target_by_hand() {
+    // `sketch-extend-sweep --seed 9 --count 500`'s case 170: p0000002, the start at
+    // (-5.461, -0.93) of the vertical line n0000006, moved down by 25.787 mm to (-5.461, -26.717),
+    // where FreeCAD's drag stops 0.133 mm short in every run, for a cause not known. Nothing
+    // holds the end off the target: the horizontal n0000005 follows it down, and n0000013,
+    // parallel to that, with the arc a0000017, of radius 2.808, tangent at its end p0000012.
+    let p = swept_extend(9, 170);
+    let [case, edited, solved] = silicos_places(&p);
+    let near = |a: [f64; 2], b: [f64; 2], what: &str| {
+        assert!(apart(a, b) <= VALUE_TOLERANCE, "{what}: {a:?}, not {b:?}");
+    };
+    for at in [&edited, &solved] {
+        near(at["p0000002"], [-5.461, -26.717], "the end");
+        near(at["p0000001"], [-23.026, -26.717], "the level line's start");
+        assert!((at["p0000012"][1] + 26.717).abs() <= VALUE_TOLERANCE);
+        let centre = left_of(at["p0000002"], at["p0000012"], 2.808);
+        near(at["p0000015"], centre, "centre");
+        let radius = apart(at["p0000015"], at["p0000016"]);
+        assert!((radius - 2.808).abs() <= VALUE_TOLERANCE, "{radius}");
+        for id in [
+            "p0000003", "p0000004", "p0000020", "p0000021", "p0000024", "p0000027", "p0000028",
+        ] {
+            near(at[id], case[id], id);
+        }
+    }
+}
+
+#[test]
 fn silicos_extend_that_freecads_drag_mostly_fails_holds_every_constraint_by_hand() {
     // `sketch-extend-sweep --seed 402 --count 500`'s case 384: p0000002, the end at
     // (29.787, -19.008) of the horizontal line n0000005, moved by 6.818 mm to (36.605, -19.008).
