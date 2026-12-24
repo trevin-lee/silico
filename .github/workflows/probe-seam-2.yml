@@ -1,12 +1,12 @@
 # Temporary, on a probe branch only, never merged.
-name: probe-seam
+name: probe-seam-2
 on:
   push:
-    branches: [probe/explore-seam]
+    branches: [probe/explore-seam-2]
 permissions:
   contents: read
 concurrency:
-  group: probe-explore-seam
+  group: probe-explore-seam-2
 env:
   CARGO_INCREMENTAL: "0"
 jobs:
@@ -18,8 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: designs, script: probe/all.sh }
-          - { name: tests with no fuzzy value, script: probe/none.sh }
+          - { name: joins and warnings, script: probe/second.sh }
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:

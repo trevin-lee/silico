@@ -1,0 +1,156 @@
+{
+ "silico": 1,
+ "units": {
+  "length": "mm",
+  "resolution": "1nm"
+ },
+ "features": [
+  {
+   "id": "s0000001",
+   "type": "sketch",
+   "v": 1,
+   "name": "Plate profile",
+   "plane": "xy",
+   "points": [
+    {
+     "id": "p0000001",
+     "x": -0.949995,
+     "y": -22.34049,
+     "construction": false
+    },
+    {
+     "id": "p0000002",
+     "x": 18.442389,
+     "y": 12.644298,
+     "construction": false
+    },
+    {
+     "id": "p0000003",
+     "x": 0.949995,
+     "y": 22.34049,
+     "construction": false
+    },
+    {
+     "id": "p0000004",
+     "x": -18.442389,
+     "y": -12.644298,
+     "construction": false
+    }
+   ],
+   "lines": [
+    {
+     "id": "n0000001",
+     "from": "p0000001",
+     "to": "p0000002",
+     "construction": false
+    },
+    {
+     "id": "n0000002",
+     "from": "p0000002",
+     "to": "p0000003",
+     "construction": false
+    },
+    {
+     "id": "n0000003",
+     "from": "p0000003",
+     "to": "p0000004",
+     "construction": false
+    },
+    {
+     "id": "n0000004",
+     "from": "p0000004",
+     "to": "p0000001",
+     "construction": false
+    }
+   ],
+   "circles": [],
+   "arcs": [],
+   "constraints": []
+  },
+  {
+   "id": "r0000001",
+   "type": "pad",
+   "v": 1,
+   "name": "Plate",
+   "sketch": "s0000001",
+   "extent": {
+    "type": "symmetric",
+    "length": 10
+   }
+  },
+  {
+   "id": "s0000002",
+   "type": "sketch",
+   "v": 1,
+   "name": "Cut profile",
+   "plane": "xy",
+   "points": [
+    {
+     "id": "p0000001",
+     "x": -10.140371,
+     "y": -10.043052,
+     "construction": false
+    },
+    {
+     "id": "p0000002",
+     "x": 6.197714,
+     "y": 19.431633,
+     "construction": false
+    },
+    {
+     "id": "p0000003",
+     "x": 0.949995,
+     "y": 22.34049,
+     "construction": false
+    },
+    {
+     "id": "p0000004",
+     "x": -15.388089,
+     "y": -7.134194,
+     "construction": false
+    }
+   ],
+   "lines": [
+    {
+     "id": "n0000001",
+     "from": "p0000001",
+     "to": "p0000002",
+     "construction": false
+    },
+    {
+     "id": "n0000002",
+     "from": "p0000002",
+     "to": "p0000003",
+     "construction": false
+    },
+    {
+     "id": "n0000003",
+     "from": "p0000003",
+     "to": "p0000004",
+     "construction": false
+    },
+    {
+     "id": "n0000004",
+     "from": "p0000004",
+     "to": "p0000001",
+     "construction": false
+    }
+   ],
+   "circles": [],
+   "arcs": [],
+   "constraints": []
+  },
+  {
+   "id": "q0000001",
+   "type": "pocket",
+   "v": 1,
+   "name": "Cut",
+   "base": "r0000001",
+   "sketch": "s0000002",
+   "extent": {
+    "type": "symmetric",
+    "length": 60
+   }
+  }
+ ]
+}

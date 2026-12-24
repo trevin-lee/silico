@@ -1,0 +1,166 @@
+{
+ "silico": 1,
+ "units": {
+  "length": "mm",
+  "resolution": "1nm"
+ },
+ "features": [
+  {
+   "id": "s0000001",
+   "type": "sketch",
+   "v": 1,
+   "name": "Knob profile",
+   "plane": "xz",
+   "points": [
+    {
+     "id": "p0000001",
+     "x": 3.0,
+     "y": -7.0,
+     "construction": false
+    },
+    {
+     "id": "p0000002",
+     "x": 9.171904,
+     "y": -7.0,
+     "construction": false
+    },
+    {
+     "id": "p0000003",
+     "x": 9.171904,
+     "y": 7.0,
+     "construction": false
+    },
+    {
+     "id": "p0000004",
+     "x": 3.0,
+     "y": 7.0,
+     "construction": false
+    },
+    {
+     "id": "p0000005",
+     "x": -20.0,
+     "y": 0.0,
+     "construction": false
+    }
+   ],
+   "lines": [
+    {
+     "id": "n0000001",
+     "from": "p0000001",
+     "to": "p0000002",
+     "construction": false
+    },
+    {
+     "id": "n0000002",
+     "from": "p0000003",
+     "to": "p0000004",
+     "construction": false
+    },
+    {
+     "id": "n0000003",
+     "from": "p0000004",
+     "to": "p0000001",
+     "construction": false
+    }
+   ],
+   "circles": [],
+   "arcs": [
+    {
+     "id": "a0000001",
+     "center": "p0000005",
+     "start": "p0000002",
+     "end": "p0000003",
+     "construction": false
+    }
+   ],
+   "constraints": []
+  },
+  {
+   "id": "r0000001",
+   "type": "revolve",
+   "v": 1,
+   "name": "Knob",
+   "sketch": "s0000001",
+   "axis": "y_axis",
+   "extent": {
+    "type": "one_side",
+    "angle": 360,
+    "reversed": false
+   }
+  },
+  {
+   "id": "s0000002",
+   "type": "sketch",
+   "v": 1,
+   "name": "Block profile",
+   "plane": "xy",
+   "points": [
+    {
+     "id": "p0000001",
+     "x": -30.0,
+     "y": 0.001,
+     "construction": false
+    },
+    {
+     "id": "p0000002",
+     "x": 30.0,
+     "y": 0.001,
+     "construction": false
+    },
+    {
+     "id": "p0000003",
+     "x": 30.0,
+     "y": 30.001,
+     "construction": false
+    },
+    {
+     "id": "p0000004",
+     "x": -30.0,
+     "y": 30.001,
+     "construction": false
+    }
+   ],
+   "lines": [
+    {
+     "id": "n0000001",
+     "from": "p0000001",
+     "to": "p0000002",
+     "construction": false
+    },
+    {
+     "id": "n0000002",
+     "from": "p0000002",
+     "to": "p0000003",
+     "construction": false
+    },
+    {
+     "id": "n0000003",
+     "from": "p0000003",
+     "to": "p0000004",
+     "construction": false
+    },
+    {
+     "id": "n0000004",
+     "from": "p0000004",
+     "to": "p0000001",
+     "construction": false
+    }
+   ],
+   "circles": [],
+   "arcs": [],
+   "constraints": []
+  },
+  {
+   "id": "q0000001",
+   "type": "pad",
+   "v": 1,
+   "name": "Block",
+   "base": "r0000001",
+   "sketch": "s0000002",
+   "extent": {
+    "type": "symmetric",
+    "length": 60
+   }
+  }
+ ]
+}

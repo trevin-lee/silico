@@ -2069,11 +2069,26 @@ void probe_check(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<Top
     }
   }
   const char *valid = BRepCheck_Analyzer(maker.Shape()).IsValid() ? "ok" : "invalid";
+  GProp_GProps surface;
+  BRepGProp::SurfaceProperties(maker.Shape(), surface);
+  const double area = surface.Mass();
+  auto count = [](const TopoDS_Shape &shape) {
+    int n = 0;
+    for (TopExp_Explorer e(shape, TopAbs_SOLID); e.More(); e.Next()) {
+      ++n;
+    }
+    return n;
+  };
+  const int solids = count(maker.Shape());
+  const int solids2 = second->IsDone() && !second->HasErrors() ? count(second->Shape()) : 0;
   line << "BOOL " << int(maker.Operation()) << " faces " << faces << " fuzzy " << fuzzy << " first_us "
        << first << " again_us " << again << " volume_us " << measured << " volume2_us " << measured2
        << " look_us " << looked << " seams " << seams.size() << " pairs " << pairs << " nearest "
-       << nearest << " v " << v1 << " v0 " << v2 << ' ' << valid << ' ' << said << "\n";
-  std::ofstream("/dev/shm/silico-probe.log", std::ios::app) << line.str();
+       << nearest << " v " << v1 << " v0 " << v2 << " area " << area << " solids " << solids
+       << " solids0 " << solids2 << ' ' << valid << ' ' << said << "\n";
+  const char *probe = std::getenv("SILICO_PROBE");
+  const char *to = std::strstr(probe, "check=");
+  std::ofstream(to != nullptr ? to + 6 : "/dev/shm/silico-probe.log", std::ios::app) << line.str();
 }
 
 // Runs `maker` on `arguments` and `tools`, non-destructive and single-threaded, with

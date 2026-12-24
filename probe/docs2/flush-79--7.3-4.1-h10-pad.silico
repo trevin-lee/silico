@@ -1,0 +1,156 @@
+{
+ "silico": 1,
+ "units": {
+  "length": "mm",
+  "resolution": "1nm"
+ },
+ "features": [
+  {
+   "id": "s0000001",
+   "type": "sketch",
+   "v": 1,
+   "name": "Plate profile",
+   "plane": "xy",
+   "points": [
+    {
+     "id": "p0000001",
+     "x": 6.000092,
+     "y": -21.540634,
+     "construction": false
+    },
+    {
+     "id": "p0000002",
+     "x": 13.632452,
+     "y": 17.724454,
+     "construction": false
+    },
+    {
+     "id": "p0000003",
+     "x": -6.000092,
+     "y": 21.540634,
+     "construction": false
+    },
+    {
+     "id": "p0000004",
+     "x": -13.632452,
+     "y": -17.724454,
+     "construction": false
+    }
+   ],
+   "lines": [
+    {
+     "id": "n0000001",
+     "from": "p0000001",
+     "to": "p0000002",
+     "construction": false
+    },
+    {
+     "id": "n0000002",
+     "from": "p0000002",
+     "to": "p0000003",
+     "construction": false
+    },
+    {
+     "id": "n0000003",
+     "from": "p0000003",
+     "to": "p0000004",
+     "construction": false
+    },
+    {
+     "id": "n0000004",
+     "from": "p0000004",
+     "to": "p0000001",
+     "construction": false
+    }
+   ],
+   "circles": [],
+   "arcs": [],
+   "constraints": []
+  },
+  {
+   "id": "r0000001",
+   "type": "pad",
+   "v": 1,
+   "name": "Plate",
+   "sketch": "s0000001",
+   "extent": {
+    "type": "symmetric",
+    "length": 10
+   }
+  },
+  {
+   "id": "s0000002",
+   "type": "sketch",
+   "v": 1,
+   "name": "Block profile",
+   "plane": "xy",
+   "points": [
+    {
+     "id": "p0000001",
+     "x": -11.209178,
+     "y": -5.257788,
+     "construction": false
+    },
+    {
+     "id": "p0000002",
+     "x": -9.033955,
+     "y": 5.932761,
+     "construction": false
+    },
+    {
+     "id": "p0000003",
+     "x": -16.886972,
+     "y": 7.459233,
+     "construction": false
+    },
+    {
+     "id": "p0000004",
+     "x": -19.062195,
+     "y": -3.731317,
+     "construction": false
+    }
+   ],
+   "lines": [
+    {
+     "id": "n0000001",
+     "from": "p0000001",
+     "to": "p0000002",
+     "construction": false
+    },
+    {
+     "id": "n0000002",
+     "from": "p0000002",
+     "to": "p0000003",
+     "construction": false
+    },
+    {
+     "id": "n0000003",
+     "from": "p0000003",
+     "to": "p0000004",
+     "construction": false
+    },
+    {
+     "id": "n0000004",
+     "from": "p0000004",
+     "to": "p0000001",
+     "construction": false
+    }
+   ],
+   "circles": [],
+   "arcs": [],
+   "constraints": []
+  },
+  {
+   "id": "q0000001",
+   "type": "pad",
+   "v": 1,
+   "name": "Block",
+   "base": "r0000001",
+   "sketch": "s0000002",
+   "extent": {
+    "type": "symmetric",
+    "length": 10
+   }
+  }
+ ]
+}

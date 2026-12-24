@@ -1,0 +1,166 @@
+{
+ "silico": 1,
+ "units": {
+  "length": "mm",
+  "resolution": "1nm"
+ },
+ "features": [
+  {
+   "id": "s0000001",
+   "type": "sketch",
+   "v": 1,
+   "name": "Knob profile",
+   "plane": "xz",
+   "points": [
+    {
+     "id": "p0000001",
+     "x": 0.0,
+     "y": -7.0,
+     "construction": false
+    },
+    {
+     "id": "p0000002",
+     "x": 9.0,
+     "y": -7.0,
+     "construction": false
+    },
+    {
+     "id": "p0000003",
+     "x": 9.0,
+     "y": 7.0,
+     "construction": false
+    },
+    {
+     "id": "p0000004",
+     "x": 0.0,
+     "y": 7.0,
+     "construction": false
+    },
+    {
+     "id": "p0000005",
+     "x": -15.0,
+     "y": 0.0,
+     "construction": false
+    }
+   ],
+   "lines": [
+    {
+     "id": "n0000001",
+     "from": "p0000001",
+     "to": "p0000002",
+     "construction": false
+    },
+    {
+     "id": "n0000002",
+     "from": "p0000003",
+     "to": "p0000004",
+     "construction": false
+    },
+    {
+     "id": "n0000003",
+     "from": "p0000004",
+     "to": "p0000001",
+     "construction": false
+    }
+   ],
+   "circles": [],
+   "arcs": [
+    {
+     "id": "a0000001",
+     "center": "p0000005",
+     "start": "p0000002",
+     "end": "p0000003",
+     "construction": false
+    }
+   ],
+   "constraints": []
+  },
+  {
+   "id": "r0000001",
+   "type": "revolve",
+   "v": 1,
+   "name": "Knob",
+   "sketch": "s0000001",
+   "axis": "y_axis",
+   "extent": {
+    "type": "one_side",
+    "angle": 360,
+    "reversed": false
+   }
+  },
+  {
+   "id": "s0000002",
+   "type": "sketch",
+   "v": 1,
+   "name": "Cut profile",
+   "plane": "xy",
+   "points": [
+    {
+     "id": "p0000001",
+     "x": -19.284221,
+     "y": 28.284271,
+     "construction": false
+    },
+    {
+     "id": "p0000002",
+     "x": 37.284321,
+     "y": -28.284271,
+     "construction": false
+    },
+    {
+     "id": "p0000003",
+     "x": 65.568592,
+     "y": 0.0,
+     "construction": false
+    },
+    {
+     "id": "p0000004",
+     "x": 9.00005,
+     "y": 56.568542,
+     "construction": false
+    }
+   ],
+   "lines": [
+    {
+     "id": "n0000001",
+     "from": "p0000001",
+     "to": "p0000002",
+     "construction": false
+    },
+    {
+     "id": "n0000002",
+     "from": "p0000002",
+     "to": "p0000003",
+     "construction": false
+    },
+    {
+     "id": "n0000003",
+     "from": "p0000003",
+     "to": "p0000004",
+     "construction": false
+    },
+    {
+     "id": "n0000004",
+     "from": "p0000004",
+     "to": "p0000001",
+     "construction": false
+    }
+   ],
+   "circles": [],
+   "arcs": [],
+   "constraints": []
+  },
+  {
+   "id": "q0000001",
+   "type": "pocket",
+   "v": 1,
+   "name": "Cut",
+   "base": "r0000001",
+   "sketch": "s0000002",
+   "extent": {
+    "type": "symmetric",
+    "length": 60
+   }
+  }
+ ]
+}
