@@ -29,10 +29,11 @@ use std::sync::Arc;
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{
-    AnyElement, Bounds, ClickEvent, Context, DispatchPhase, FontWeight, InteractiveElement as _,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
-    Pixels, Point, Render, Role, ScrollEvent, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Task, Window, anchored, canvas, deferred, div, px,
+    AnyElement, AppContext as _, Bounds, ClickEvent, Context, DispatchPhase, FontWeight,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement as _, Pixels, Point, Render, Role, ScrollEvent, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, anchored, canvas, deferred, div,
+    px,
 };
 use silico_core::command::{Revision, SessionId, Sessions};
 use silico_core::kernel::Clients;
@@ -576,13 +577,9 @@ impl<P: Clients + 'static> Shell<P> {
                 .show_with(|instance| native.view.surface(instance).map_err(|e| e.to_string()));
         }
         let sketches = self.timeline.sketches();
-        let again = self.viewport.paint(
-            &self.sessions,
-            self.shown.as_ref(),
-            size,
-            &sketches,
-            scale,
-        );
+        let again =
+            self.viewport
+                .paint(&self.sessions, self.shown.as_ref(), size, &sketches, scale);
         if again {
             window.request_animation_frame();
         }

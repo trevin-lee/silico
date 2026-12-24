@@ -583,7 +583,13 @@ impl<P: Clients + 'static> Documents<P> {
         }
         match &mut self.panel {
             None => self.panel = Some((Panel::SaveAs { session: id, close }, false)),
-            Some((Panel::SaveAs { session, close: closes }, _)) if *session == id => {
+            Some((
+                Panel::SaveAs {
+                    session,
+                    close: closes,
+                },
+                _,
+            )) if *session == id => {
                 *closes |= close;
             }
             Some(_) => self.note = Some("A file dialog is already open".to_owned()),

@@ -218,7 +218,10 @@ impl Frame {
     fn laid(&self, sizes: &[f32]) -> Vec<f32> {
         let over = |values: &[f32]| -> Vec<f32> {
             let shown = values.iter().zip(&self.shown);
-            shown.filter(|(_, shown)| **shown).map(|(v, _)| *v).collect()
+            shown
+                .filter(|(_, shown)| **shown)
+                .map(|(v, _)| *v)
+                .collect()
         };
         let mut fitted = laid(
             &over(sizes),
@@ -238,7 +241,11 @@ impl Frame {
         else {
             return false;
         };
-        let travel = if after { drag.from - at } else { at - drag.from };
+        let travel = if after {
+            drag.from - at
+        } else {
+            at - drag.from
+        };
         let others: f32 = drag
             .sizes
             .iter()
@@ -371,7 +378,10 @@ impl RenderOnce for Split {
                 frame.after.push(is_after(i));
             }
             if pane.collapsed {
-                frame.fixed += pane.strip.as_ref().map_or(0.0, |(size, _)| f32::from(*size));
+                frame.fixed += pane
+                    .strip
+                    .as_ref()
+                    .map_or(0.0, |(size, _)| f32::from(*size));
             } else {
                 match pane.sizing {
                     Sizing::Dragged => {}
@@ -461,21 +471,24 @@ impl RenderOnce for Split {
                         (Axis::Vertical, false) => d.left_0().right_0().bottom(-out).h(HIT),
                         (Axis::Vertical, true) => d.left_0().right_0().top(-out).h(HIT),
                     })
-                    .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
-                        // The focus stays where it is, and nothing under the border is pressed.
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        state.update(cx, |s, cx| {
-                            s.drag = Some(Drag {
-                                pane: k,
-                                from: f32::from(event.position.along(axis)),
-                                start: shown.get(k).copied().unwrap_or(0.0),
-                                sizes: shown.clone(),
-                                moved: false,
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        move |event: &MouseDownEvent, window, cx| {
+                            // The focus stays where it is, and nothing under the border is pressed.
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            state.update(cx, |s, cx| {
+                                s.drag = Some(Drag {
+                                    pane: k,
+                                    from: f32::from(event.position.along(axis)),
+                                    start: shown.get(k).copied().unwrap_or(0.0),
+                                    sizes: shown.clone(),
+                                    moved: false,
+                                });
+                                cx.notify();
                             });
-                            cx.notify();
-                        });
-                    });
+                        },
+                    );
                 deferred(hit)
             });
             children.push(el.children(handle).into_any_element());
@@ -545,9 +558,15 @@ mod tests {
     #[test]
     fn panes_that_fit_are_as_asked_but_never_below_their_leasts() {
         // 1280 less the canvas's least, 340: 940 for 248 and 296.
-        assert_eq!(laid(&[248.0, 296.0], &[200.0, 232.0], 940.0), [248.0, 296.0]);
+        assert_eq!(
+            laid(&[248.0, 296.0], &[200.0, 232.0], 940.0),
+            [248.0, 296.0]
+        );
         // Room for them exactly.
-        assert_eq!(laid(&[248.0, 296.0], &[200.0, 232.0], 544.0), [248.0, 296.0]);
+        assert_eq!(
+            laid(&[248.0, 296.0], &[200.0, 232.0], 544.0),
+            [248.0, 296.0]
+        );
         assert_eq!(laid(&[10.0, 296.0], &[200.0, 232.0], 940.0), [200.0, 296.0]);
         assert!(laid(&[], &[], 100.0).is_empty());
     }
@@ -555,16 +574,28 @@ mod tests {
     #[test]
     fn panes_give_room_back_in_proportion_to_what_they_hold_above_their_leasts() {
         // 300 and 432 want 732; 100 and 200 above their leasts. 90 over: 30 and 60.
-        assert_eq!(laid(&[300.0, 432.0], &[200.0, 232.0], 642.0), [270.0, 372.0]);
+        assert_eq!(
+            laid(&[300.0, 432.0], &[200.0, 232.0], 642.0),
+            [270.0, 372.0]
+        );
         // 100 over: a third of it is 33.3, so 33 and the rest, 67.
-        assert_eq!(laid(&[300.0, 432.0], &[200.0, 232.0], 632.0), [267.0, 365.0]);
+        assert_eq!(
+            laid(&[300.0, 432.0], &[200.0, 232.0], 632.0),
+            [267.0, 365.0]
+        );
         // 300 over is all they have, and past it they give no more.
-        assert_eq!(laid(&[300.0, 432.0], &[200.0, 232.0], 432.0), [200.0, 232.0]);
+        assert_eq!(
+            laid(&[300.0, 432.0], &[200.0, 232.0], 432.0),
+            [200.0, 232.0]
+        );
         assert_eq!(laid(&[300.0, 432.0], &[200.0, 232.0], 10.0), [200.0, 232.0]);
         // Alone (the browser collapsed), a pane gives all that's over.
         assert_eq!(laid(&[296.0], &[232.0], 250.5), [250.5]);
         // One at its least gives nothing.
-        assert_eq!(laid(&[200.0, 432.0], &[200.0, 232.0], 600.0), [200.0, 400.0]);
+        assert_eq!(
+            laid(&[200.0, 432.0], &[200.0, 232.0], 600.0),
+            [200.0, 400.0]
+        );
     }
 
     #[test]

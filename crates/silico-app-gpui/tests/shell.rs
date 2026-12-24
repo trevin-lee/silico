@@ -556,7 +556,10 @@ fn the_panes_are_laid_out_as_they_were_left_and_what_the_person_changes_is_kept(
             step(vcx, &shell);
             // The prototype's widths, till the file is read: 248 and 296 of 1344; under the
             // top bar's 30, over the timeline's 40 and the status bar's 24, 540 of 634.
-            assert_eq!(drawn(vcx, "columns-pane-0"), Some([0.0, 30.0, 248.0, 540.0]));
+            assert_eq!(
+                drawn(vcx, "columns-pane-0"),
+                Some([0.0, 30.0, 248.0, 540.0])
+            );
             assert_eq!(
                 drawn(vcx, "columns-pane-2"),
                 Some([1048.0, 30.0, 296.0, 540.0])
@@ -637,7 +640,9 @@ fn a_document_is_made_edited_saved_and_closed_by_the_keys_and_the_dialogs() {
             assert!(!vcx.did_prompt_for_new_path());
 
             vcx.simulate_keystrokes("secondary-n");
-            until(vcx, &shell, "the part is made", |s, _| s.session().is_some());
+            until(vcx, &shell, "the part is made", |s, _| {
+                s.session().is_some()
+            });
             step(vcx, &shell);
             assert!(drawn(vcx, "document-s1").is_some());
             let id = read(vcx, &shell, |s, _| s.session().copied()).unwrap();
@@ -681,23 +686,30 @@ fn a_document_is_made_edited_saved_and_closed_by_the_keys_and_the_dialogs() {
             until(vcx, &shell, "the two blocks are read", |s, _| {
                 s.viewport().bodies() == 2 && s.timeline().entries().len() == 2
             });
-            let moved = vcx.update(|_, cx| {
-                shell.update(cx, |s, _| {
-                    let viewport = s.viewport_mut();
-                    assert!(viewport.navigate(|camera| {
-                        silico_render::navigate::orbit(camera, 30.0, 10.0)
-                    }));
-                    viewport.camera().cloned()
-                })
-            });
+            let moved =
+                vcx.update(|_, cx| {
+                    shell.update(cx, |s, _| {
+                        let viewport = s.viewport_mut();
+                        assert!(viewport.navigate(|camera| {
+                            silico_render::navigate::orbit(camera, 30.0, 10.0)
+                        }));
+                        viewport.camera().cloned()
+                    })
+                });
             press(vcx, &shell, "document-s1");
             assert_eq!(read(vcx, &shell, |s, _| s.session().copied()), Some(id));
             until(vcx, &shell, "the block is read again", |s, _| {
                 s.viewport().bodies() == 1 && s.timeline().entries().len() == 1
             });
-            assert_ne!(read(vcx, &shell, |s, _| s.viewport().camera().cloned()), moved);
+            assert_ne!(
+                read(vcx, &shell, |s, _| s.viewport().camera().cloned()),
+                moved
+            );
             press(vcx, &shell, "document-s2");
-            assert_eq!(read(vcx, &shell, |s, _| s.viewport().camera().cloned()), moved);
+            assert_eq!(
+                read(vcx, &shell, |s, _| s.viewport().camera().cloned()),
+                moved
+            );
 
             // Closed: nothing asked of the one with no edits, and the other shown.
             vcx.simulate_keystrokes("secondary-w");
@@ -790,7 +802,10 @@ fn a_window_says_each_worker_missing() {
     let mut cx = test_app();
     cx.update(gpui_core::init);
     let (_, vcx) = cx.add_window_view(|_, _| {
-        Missing::new(["there's no kernel worker".to_owned(), "nor a STEP one".to_owned()])
+        Missing::new([
+            "there's no kernel worker".to_owned(),
+            "nor a STEP one".to_owned(),
+        ])
     });
     vcx.simulate_accessibility_activation();
     vcx.update(|window, _| window.refresh());

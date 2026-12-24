@@ -117,7 +117,10 @@ mod tests {
         assert_eq!(name_of("/work/part.silico"), "part.silico");
         assert_eq!(name_of("part.silico"), "part.silico");
         assert_eq!(name_of("/"), "/");
-        assert_eq!(file_name_of("/work/part.silico").as_deref(), Some("part.silico"));
+        assert_eq!(
+            file_name_of("/work/part.silico").as_deref(),
+            Some("part.silico")
+        );
         assert_eq!(file_name_of("/"), None);
     }
 }

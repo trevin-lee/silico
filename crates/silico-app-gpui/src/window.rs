@@ -144,11 +144,15 @@ impl<P: Clients + 'static> Shell<P> {
         let kept = self.kept;
         let border = rgba(theme::PANEL_BORDER);
         let browser = pane("Browser", {
-            chevron("browser-collapse", "Collapse browser", IconName::ChevronLeft)
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.collapse_browser(true, cx);
-                }))
-                .into_any_element()
+            chevron(
+                "browser-collapse",
+                "Collapse browser",
+                IconName::ChevronLeft,
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.collapse_browser(true, cx);
+            }))
+            .into_any_element()
         });
         let strip = div()
             .size_full()
@@ -206,7 +210,10 @@ impl<P: Clients + 'static> Shell<P> {
                 .selected()
                 .map_or_else(|| "Nothing selected".to_owned(), |s| s.name.clone()),
         );
-        let note = self.documents.note().map(|n| SharedString::from(n.to_owned()));
+        let note = self
+            .documents
+            .note()
+            .map(|n| SharedString::from(n.to_owned()));
         div()
             .flex_none()
             .h(px(theme::STATUS_BAR_HEIGHT))
@@ -269,9 +276,9 @@ impl<P: Clients + 'static> Shell<P> {
                     })),
             );
         for (id, label, gives, drops) in question.buttons {
-            let button = Button::new(id).label(label).on_click(
-                cx.listener(move |this, _: &ClickEvent, _, cx| this.answer(gives, cx)),
-            );
+            let button = Button::new(id)
+                .label(label)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.answer(gives, cx)));
             dialog = dialog.action(if drops {
                 button.destructive()
             } else {

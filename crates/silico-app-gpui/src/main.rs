@@ -63,7 +63,11 @@ fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
 /// Whether there's a screen to show a window on: always but on Linux with neither X11 nor
 /// Wayland, where GPUI opens windows nobody sees.
 fn has_screen(display: Option<&OsStr>, wayland: Option<&OsStr>) -> bool {
-    !cfg!(target_os = "linux") || [display, wayland].into_iter().flatten().any(|v| !v.is_empty())
+    !cfg!(target_os = "linux")
+        || [display, wayland]
+            .into_iter()
+            .flatten()
+            .any(|v| !v.is_empty())
 }
 
 fn main() -> ExitCode {
