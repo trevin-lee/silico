@@ -1,0 +1,63 @@
+# A throwaway: #800 with #796, its quits run on macOS, then again with each of its macOS-only
+# mutants, which each have to fail.
+name: tmp-app-mac-quits
+on:
+  push:
+    branches: [tmp/app-mac-quits]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  quits:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: The app and its driver
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          swiftc -o "$RUNNER_TEMP/quit" crates/silico-app/tests/quit.swift
+          cargo test -p silico-surface --lib
+          cargo clippy -p silico-app -p silico-surface --lib --bins -- -D warnings
+          cargo build -p silico-app --bin silico-app
+          cargo tree -p silico-app -i gpui 2>&1 | tail -2 || true
+      - name: Its quits
+        run: mkdir "$RUNNER_TEMP/quits" && "$RUNNER_TEMP/quit" target/debug/silico-app "$RUNNER_TEMP/quits"
+      - name: Each mutant fails them
+        run: |
+          set -uo pipefail
+          app=crates/silico-app/src/mac_quit.rs quit=crates/silico-surface/src/quit.rs
+          survived=0
+          mutant() { # mutant NAME FILE FROM TO
+            python3 -I - "$2" "$3" "$4" <<'PY' || { echo "RESULT $1: not made"; survived=1; return; }
+          import sys
+          path, old, new = sys.argv[1:]
+          text = open(path).read()
+          assert text.count(old) == 1, text.count(old)
+          open(path, "w").write(text.replace(old, new))
+          PY
+            if cargo build -q -p silico-app --bin silico-app; then
+              dir="$RUNNER_TEMP/quits/$1"; mkdir -p "$dir"
+              if "$RUNNER_TEMP/quit" target/debug/silico-app "$dir" >"$dir/said" 2>&1; then
+                echo "RESULT $1: SURVIVED"; survived=1
+              else
+                echo "RESULT $1: caught: $(grep -h FAILED "$dir/said" | cut -c1-160)"
+              fi
+            else echo "RESULT $1: didn't build"; survived=1; fi
+            git checkout -q -- "$2"
+          }
+          mutant "not caught, as main is" $app 'let ctx = ctx.clone();' 'let ctx = ctx.clone(); if true { return Ok(()); }'
+          mutant "ask_first, delete !" $app '        !unsaved' '        unsaved'
+          mutant "catch_in, delete !" $quit 'if !added.as_bool()' 'if added.as_bool()'
+          mutant "ask with ()" $quit 'MAY_END.set(Some(Rc::new(may_end)));' 'let _ = may_end;'
+          mutant "should_terminate with 0" $quit 'if now { NOW } else { CANCEL }' '0'
+          mutant "should_terminate with 1" $quit 'if now { NOW } else { CANCEL }' '1'
+          mutant "unhide with ()" $quit '.unhide(None);' ';'
+          exit $survived
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: quits
+          path: ${{ runner.temp }}/quits
