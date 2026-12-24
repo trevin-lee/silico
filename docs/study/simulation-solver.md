@@ -8,7 +8,12 @@ A study for the simulation workspace, ahead of its design. It answers six questi
 
 ## In brief
 
-TODO
+- **Use it.** CalculiX gives the right answers for the workspace's first studies: every hand calculation and benchmark tried is met, or missed by an amount that shrinks as the mesh is refined (section 3).
+- **Build it from source.** Under the deterministic recipe it's one 7.5 MB program, built in 80 seconds with gfortran added to the toolchain, and gives the conda-forge package's answers to every printed digit (section 1).
+- **Run it on one thread, with its own direct solver, SPOOLES.** That repeats to the bit. On four threads the package never does (section 2). TODO macOS
+- **Run it as a program of its own,** started for each solve by a worker of Silico's, in a private directory. That also keeps clear of a doubt over its licence's version (sections 1 and 6).
+- **Never take its word that it succeeded.** It exits 0 for a body flying off, for stresses that aren't numbers, and for a results file cut short by a full disk. Six checks catch what can be caught, and a balance of the forces is the best of them (section 4).
+- **It's quick enough for a bracket and not for an engine block.** 10,000 nodes take a second or two, 100,000 take half a minute as a thin wall and five minutes as a solid block, and 500,000 nodes of solid don't fit in 16 GB (section 5).
 
 ## 1. Getting ccx
 
