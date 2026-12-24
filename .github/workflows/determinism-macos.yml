@@ -2,7 +2,8 @@
 # 7 GB), as the gate checks them on Linux x86: the OCCT stress test (`pixi run stress`, ten
 # runs, each byte for byte stress-reference.json, its helices, sweeps, lofts, and drafts by
 # hand) and the Rust tests that hold to a committed reference (the golden models,
-# sketch-stress-reference.json, oracle-reference.json, and expression-reference.json).
+# sketch-stress-reference.json, oracle-reference.json, expression-reference.json, and
+# joint-reference.json).
 # tests/determinism/README.md asks for the stress run on every OCCT, patch, and toolchain
 # change; this runs it, and the rest, on the other platform the references were written on,
 # for a pull request or a push to main that changes what they depend on, or on dispatch.
@@ -163,10 +164,14 @@ jobs:
           done
           # shellcheck disable=SC2086
           pixi run cargo nextest run --no-fail-fast --no-tests=fail $SELECTION -E "$FILTER"
-      - name: The expression reference
+      - name: The expression and bolted joint references
+        env:
+          FILTER: test(/^(expr|bolted)::reference::/)
         run: |
           set -euo pipefail
-          pixi run cargo nextest list -p silico-core --lib -E 'test(/^expr::reference::/)' --message-format oneline >"$RUNNER_TEMP/listed"
+          pixi run cargo nextest list -p silico-core --lib -E "$FILTER" --message-format oneline >"$RUNNER_TEMP/listed"
           cat "$RUNNER_TEMP/listed"
-          grep -qF 'silico-core expr::reference::' "$RUNNER_TEMP/listed" || { echo "no expression reference test selected" >&2; exit 1; }
-          pixi run cargo nextest run --no-fail-fast --no-tests=fail -p silico-core --lib -E 'test(/^expr::reference::/)'
+          for module in expr bolted; do
+            grep -qF "silico-core $module::reference::" "$RUNNER_TEMP/listed" || { echo "no $module reference test selected" >&2; exit 1; }
+          done
+          pixi run cargo nextest run --no-fail-fast --no-tests=fail -p silico-core --lib -E "$FILTER"

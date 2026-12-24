@@ -17,6 +17,7 @@
 //! name's element and whether a store can take it, or why it's gone); the rest of the
 //! command API arrives later.
 
+pub mod bolted;
 pub mod cache;
 pub mod command;
 pub mod disk;

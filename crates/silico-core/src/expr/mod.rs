@@ -18,7 +18,7 @@ mod words;
 #[cfg(test)]
 mod reference;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::document::{
     ANGLE_DECIMALS, Angle, Length, PROPORTION_DECIMALS, Proportion, well_formed_name,
