@@ -76,6 +76,7 @@ pub struct Pull {
     pub to: V,
 }
 const PULL: f64 = 1e-3;
+pub const MOST_PULLS: usize = 40;
 
 struct Frame {
     centre: Vec<V>, // each body's, in its own coordinates
@@ -673,16 +674,51 @@ pub fn solve_near(sys: &System, start: &[Pose]) -> (Answer, Vec<Pose>) {
     (Answer { poses: start.to_vec(), holds: false, steps: total, nudges: MOST_NUDGES }, near)
 }
 
-/// One step of a drag, from the last good poses: the point pulled as near the cursor as the
-/// joints let it, then the joints alone made exact.
+/// One step of a drag, from the last good poses: a step toward the cursor along what the joints
+/// leave free, the joints then made to hold again, and that kept if the point is nearer; until
+/// it gets no nearer. So a joint is never traded against the cursor, and every pose kept holds.
 pub fn drag(sys: &System, start: &[Pose], pull: Pull) -> Answer {
     let f = sys.frame();
     let shape = Shape::of(sys);
+    let far = |poses: &[Pose]| {
+        let p = poses[pull.body];
+        norm(sub(add(p.p, apply(&p.q.matrix(), pull.at)), pull.to)) / f.size
+    };
     let mut poses = start.to_vec();
-    let mut steps = descend(sys, &f, &shape, &mut poses, Some(pull), 60);
-    steps += descend(sys, &f, &shape, &mut poses, None, 60);
-    let holds = worst(&rows(sys, &poses, &f, None)) <= HOLDS;
-    Answer { poses: if holds { poses } else { start.to_vec() }, holds, steps, nudges: 0 }
+    let mut steps = descend(sys, &f, &shape, &mut poses, None, 60);
+    if worst(&rows(sys, &poses, &f, None)) > HOLDS {
+        return Answer { poses: start.to_vec(), holds: false, steps, nudges: 0 };
+    }
+    let mut now = far(&poses);
+    'steps: for _ in 0..MOST_PULLS {
+        if now < 1e-12 {
+            break;
+        }
+        // The joints' rows weigh a thousand times the cursor's, and staying put next to nothing.
+        let n = normal(&shape, &rows(sys, &poses, &f, Some(pull)));
+        steps += 1;
+        let Some(d) = step(&shape, &n, PULL * PULL * 1e-4) else { break };
+        let long = d.iter().map(|d| norm([d[3], d[4], d[5]]) / 1.2).fold(0.0, f64::max);
+        // How far a body moves isn't bounded: a long chain's parts go many times their own size.
+        let mut by = if long > 1.0 { 1.0 / long } else { 1.0 };
+        for _ in 0..6 {
+            let part: Vec<[f64; 6]> = d.iter().map(|d| d.map(|v| v * by)).collect();
+            let mut next = moved(&shape, &f, &poses, &part);
+            steps += descend(sys, &f, &shape, &mut next, None, 30);
+            let then = far(&next);
+            if worst(&rows(sys, &next, &f, None)) <= HOLDS && then < now {
+                let done = now - then < 1e-9 * now;
+                (poses, now) = (next, then);
+                if done {
+                    break 'steps;
+                }
+                continue 'steps;
+            }
+            by /= 2.0;
+        }
+        break;
+    }
+    Answer { poses, holds: true, steps, nudges: 0 }
 }
 
 /// A held coordinate walked to its value in steps of at most 5 degrees, or a twentieth of the

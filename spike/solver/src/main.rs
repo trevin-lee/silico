@@ -222,6 +222,8 @@ enum Verdict {
     Faced,
     /// Every joint holds, on a grounded part that moved.
     Moved,
+    /// In a drag, every joint holds, and the point is over 0.1 mm from where it should be.
+    Lags,
     /// Said to hold, and doesn't, or holds somewhere other than it should.
     Wrong,
     Refused,
@@ -235,6 +237,7 @@ impl Verdict {
             Right => "right",
             Faced => "faces back",
             Moved => "ground moved",
+            Lags => "lags",
             Wrong => "WRONG",
             Refused => "refused",
             Hung => "HUNG",
@@ -296,7 +299,8 @@ fn judge_case(c: &Case, a: &Answered) -> (Verdict, f64, usize) {
     // should be: OndselSolver weighs the cursor against every part's staying put.
     let (mut worst, mut far, mut bad) = (Right, 0.0f64, 0);
     for (s, (_, k)) in a.steps.iter().zip(&c.drag) {
-        let (v, off) = judge_said(c, s, Some(k), 0.1, false);
+        let (v, off) = judge_said(c, s, Some(k), f64::INFINITY, false);
+        let v = if v == Right && !(off <= 0.1) { Lags } else { v };
         worst = worst.max(v);
         far = far.max(if off.is_nan() { f64::INFINITY } else { off });
         bad += usize::from(v != Right);
@@ -373,6 +377,40 @@ fn judge(files: &[String]) {
         let more = (hand..cases.len()).filter(|i| held(verdicts[0][*i].0) && !held(verdicts[k][*i].0)).count();
         let faced = missed.iter().filter(|n| cases.iter().zip(&verdicts[k]).any(|(c, v)| c.name == **n && v.0 == Faced)).count();
         println!("{} held {} that {} didn't ({faced} of them facing back), and missed {more} it held: {}", read[k].0, missed.len(), read[0].0, missed.iter().take(12).copied().collect::<Vec<_>>().join(" "));
+    }
+    // How far each moves what it was given: the joints' places, root mean square, where both hold.
+    let moved = |i: usize, x: &[Pose]| {
+        let c = &cases[i];
+        let (mut sum, mut n) = (0.0, 0.0);
+        for j in &c.sys.joints {
+            for (b, m) in [(j.a, j.ma), (j.b, j.mb)] {
+                if !c.sys.bodies[b].1 {
+                    let d = norm(sub(x[b].times(m).p, c.start[b].times(m).p));
+                    sum += d * d;
+                    n += 1.0;
+                }
+            }
+        }
+        (sum / f64::max(n, 1.0)).sqrt()
+    };
+    for k in 1..read.len() {
+        for far in [false, true] {
+            let word = if far { "far" } else { "near" };
+            let (mut less, mut more, mut alike, mut most) = (0, 0, 0, (0.0f64, ""));
+            for i in hand..cases.len() {
+                let both = [0, k].iter().all(|k| matches!(verdicts[*k][i].0, Right | Faced));
+                if !both || !cases[i].what.starts_with("solvable") || !cases[i].what.contains(word) {
+                    continue;
+                }
+                let at = |k: usize| read[k].1[i].first.poses.as_ref().map_or(0.0, |p| moved(i, p));
+                let (ours, theirs) = (at(0), at(k));
+                if ours < theirs * 0.99 { less += 1 } else if ours > theirs * 1.01 { more += 1 } else { alike += 1 }
+                if ours - theirs > most.0 {
+                    most = (ours - theirs, cases[i].name.as_str());
+                }
+            }
+            println!("{word}, where both hold: {} moves the joints' places less than {} in {less}, more in {more}, alike in {alike}; at worst {:.3} mm more ({})", read[0].0, read[k].0, most.0, most.1);
+        }
     }
     for (k, (name, _)) in read.iter().enumerate() {
         let list = |v: Verdict| (hand..cases.len()).filter(|i| verdicts[k][*i].0 == v).map(|i| cases[i].name.as_str()).take(14).collect::<Vec<_>>().join(" ");
