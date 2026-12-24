@@ -291,6 +291,7 @@ A list of information, not a format. The design document decides the format, wha
 | A force | The faces, edges, or vertices, by stable name; its size; its direction (normal, an axis, a named edge's or face's, or components) and sense; whether the size is each pick's or the total |
 | A pressure | The faces; its size; its sense |
 | Gravity | On or off; its size; its direction and sense |
+| Connections, later | What joins one body to another: contacts and bolted joints (section 13), as their own study and design have them |
 | Mesh | Its element size, or a coarseness; whether it's draft or high quality; local sizes later |
 | The study's options | The safety factor's criterion with its limit (yield over von Mises, ultimate over the 1st principal stress), and a target if the user sets one. For frequencies: how many modes, and whether loads count |
 | How results are looked at | Probably nothing in the document: range, scale, and the shown result are a view, as the camera is. A probe the user wants kept is the exception to settle |
@@ -305,7 +306,7 @@ A list of information, not a format. The design document decides the format, wha
 Each takes SolidWorks' behaviour and Fusion's look unless it says otherwise. The prototype draws them; the maintainer and the design document decide.
 
 - **U1. The workspace is the toolbar's menu** (Fusion's), and entering it makes nothing: with no study it shows how to start one. Leaving it loses nothing; a run goes on.
-- **U2. Studies are browser nodes** (Fusion's) with fixtures, loads, mesh, and results under each. SolidWorks' tabs would be a second strip under the canvas, where the timeline is.
+- **U2. Studies are browser nodes** (Fusion's) with fixtures, loads, mesh, and results under each, and connections (contacts and bolted joints) later, between the loads and the mesh. SolidWorks' tabs would be a second strip under the canvas, where the timeline is.
 - **U3. The material is the body's**, chosen in the study's dialog, so mass is right everywhere and two studies can't disagree by accident. Both products let a study override it. That can come later: the document would gain a field, not change one.
 - **U4. The check is always on.** Run's own mark shows the state, and a list beside it names each thing that stops a run, and each that only warns, with a button that opens what fixes it. It combines Fusion's icon and SolidWorks' *What's Wrong*, and both words stay as they are used in Silico today: errors stop, warnings don't. The body's free motions are found and shown moving, as SolidWorks' tool does, without asking.
 - **U5. Old results stay, dimmed and named.** The legend and a banner say they're from before a change and what changed. An undo that brings the inputs back makes them current again, with nothing run.
@@ -334,7 +335,7 @@ Assemblies and contacts, connectors other than bolts, shells and beams, symmetry
 
 ### Bolted joints: wanted, and studied elsewhere
 
-Bolted joints are to be native to Silico (Trevin, 2026-12-24). They're being studied in docs/study/bolted-joints.md, which decides what they ask for and how they're drawn. They need more than one body, and contact between bodies, so they come after this workspace's first release, which only leaves them a place. What this note's reading found of them:
+Bolted joints are to be native to Silico (Trevin, 2026-12-24). Another study, which will be in docs/study/bolted-joints.md, takes up what they ask for and how they're drawn; the design document decides, as it does for this note. In this note's reading they need more than one body, and contact between bodies, so they come after this workspace's first release, which leaves connections a place (section 11, U2). SolidWorks' help speaks of "grounded bolts" too, on [its 2026 page on study reports](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_Study_Reports.htm), so a bolt from one part to ground may be a case for that study to look up. What this note's reading found of them:
 
 **Fusion's *Bolt Connector*** (Setup tab, Constraints panel) "adds a bolt to your model without having to model it" [f-bolt]. It works in static, modal, buckling, and nonlinear static studies [f-bolt-about]. It asks for, in order [f-bolt]:
 
@@ -344,24 +345,26 @@ Bolted joints are to be native to Silico (Trevin, 2026-12-24). They're being stu
 | *Bolt Subtype* | *With Nut* or *Threaded Hole* |
 | *Location for Nut* | An edge or a face "that is perpendicular to the bolt axis"; a face "must contain a hole that is concentric with the bolt axis" |
 | *Location for Threads* | "a cylindrical face that is concentric with the bolt axis" |
-| *Usable Thread Length* | For a threaded hole. With a nut, "the bolt length is determined automatically and cannot be altered" |
-| *Head Washer*, *Nut Washer* | Each optional, with a height |
-| *Pre-load Type* | *Axial*, a force; or *Torque*, a tightening torque with a *Torque Coefficient*, which it "converts ... to an equivalent axial pre-load force". The preload is optional |
-| *Material Properties* | One from the library, or the elastic modulus, Poisson's ratio, and thermal expansion typed in |
+| *Usable Thread Length* | Optional, for a threaded hole. With a nut, "the bolt length is determined automatically and cannot be altered" |
+| *Head Washer*, *Nut Washer* | Each optional, with its own height; its diameter can't be set |
+| *Pre-load Type* | *Axial*, a force; or *Torque*, a tightening torque "and also the friction coefficient in the Torque Coefficient field", which it "converts ... to an equivalent axial pre-load force"; the page gives no formula. The preload is optional |
+| *Material Properties* | Optional: one is assigned already. Another from the library, or, with *User Defined* on, the elastic modulus, Poisson's ratio, and thermal expansion typed in |
 
-- It won't take a wrong pick: "The software prevents you from selecting an invalid face" [f-bolt].
+- It won't take a wrong face for the nut or the threads: "The software prevents you from selecting an invalid face for either of these parameters" [f-bolt].
+- The *Torque Coefficient* needs care (this note's remark, not the help's): the usual rule, torque = K × preload × diameter, takes a nut factor K, which isn't a friction coefficient, and a diameter, which the page never asks for.
 - Its washers only make the bolt longer. They don't spread the load, and "the visualization of the bolt suggests this effect", which "the actual calculations do not consider" [f-bolt-about].
-- **It leaves a trap to the user.** The contact made by default between the bodies is *Bonded*, and "in most cases the contact between bodies held together by bolts should be Separation" [f-bolt]. Left bonded, the joint is glued, and the bolt carries almost nothing (this note's reading, not the help's words).
+- **It leaves a trap to the user.** The contact made by default between the bodies is *Bonded*, and "in most cases the contact between bodies held together by bolts should be Separation"; "it is important to manually update contacts" [f-bolt]. Left bonded, the joint is glued, and the bolt carries almost nothing (this note's reading, not the help's words).
+- **That contact changes the kind of solve.** In a static study, contact that can slide or separate "is a nonlinear effect", and "the solution becomes iterative" [f-static], so a joint set up as advised is no longer one linear solve. A modal study won't take it: "Only Bonded contact and Offset Bonded contact is permitted for modal analyses" [f-mfa].
 - The page names no bolt diameter, size, or grade, and no check of the bolt's own strength.
-- The bolt is a line (beam) element, the only one Fusion has [f-elements]. Its advice is to take the modelled fasteners out of the study and use connectors instead [f-simplify].
-- For one part alone, Fusion's way is a fixed constraint at each bolt, its reaction compared by hand with the bolt's strength: it "should not be high enough to shear the bolts or to break them in tension" [f-reactions]. The first release can do that much.
+- The bolt is a line (beam) element, the only one Fusion has [f-elements]. Its advice is typically to take the modelled fasteners out of the study and use connectors instead; "The exception is when a specially designed fastener is the focus of the analysis" [f-simplify].
+- For one part alone, one way the help gives is a fixed constraint at each bolt, its reaction compared with the bolt's strength: it "should not be high enough to shear the bolts or to break them in tension" [f-reactions]. The comparison is by hand, and it leaves preload out (both this note's reading). The first release can do that much.
 
 **SolidWorks' *Bolt* connector.** Its PropertyManager's page wasn't read for this note, so what it asks for isn't recorded here. The pages that were read say where it sits:
 
 - A connector "simulates the behavior of a mechanism without having to create detailed geometry": "rigid, spring, pin, bolt, elastic support, link, spot weld connectors, and bearing connectors" [sw-fixloads].
-- Contacts are in the study tree's *Connections* folder [sw-tree], and right-clicking *Connections* is one way to the tool that finds free motions, which counts connectors among what holds a body [sw-detect].
-- A bolt's head and nut leave imprints on the faces they press, which split those faces in the mesh [sw-mesh-default].
-- A study can plot a *Pin/Bolt Check* by default [sw-static-default], and its report has the connectors' definitions and forces [sw-report-sections].
+- Contacts and connectors are in the study tree's *Connections* folder [sw-tree] [sw-mesh-default], and right-clicking *Connections* is one way to the tool that finds free motions, which counts connectors among what holds a body [sw-detect].
+- A bolt connector can leave "head and nut imprints", which its help counts among "split or imprinted surfaces" [sw-mesh-default].
+- *Pin/Bolt Check* is one of the plots a user can set as a study's default [sw-static-default], and its report has the connectors' definitions and forces [sw-report-sections].
 
 ## Sources
 
@@ -480,6 +483,7 @@ Autodesk Fusion help, Simulation:
 - [f-sf-limits] [Safety factor thresholds](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-285AE6D7-B5EE-4940-B522-8490089B8A5A.htm)
 - [f-simplify] [Removable features](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-REMOVE-FEATURES.htm)
 - [f-solve] [Solve dialog](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-B492D744-3DCC-4C8D-A584-8CAFEBFBDA5C.htm)
+- [f-static] [Static stress](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-STATIC-STRESS-ANALYSIS.htm)
 - [f-stress] [Stress result](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-STRESS-VIEW-CONCEPT.htm)
 - [f-studies] [Studies](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-STUDIES-CPT.htm)
 - [f-tut-free] [Activity 5: Create and run a second study with different loads and constraints](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-2CBF16E3-56D2-4DDE-9F89-B74170C046B2.htm)
