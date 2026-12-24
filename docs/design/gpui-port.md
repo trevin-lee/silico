@@ -256,8 +256,11 @@ no fork.
 ## 5. The crates
 
 - **`silico-surface`** (new, an FFI crate: its `unsafe` is AppKit's and QuartzCore's calls,
-  `NativeView::new`, and wgpu's surface on a layer). The viewport's view on macOS (`MetalView`),
-  empty elsewhere. It has no other job and stays small.
+  `NativeView::new`, wgpu's surface on a layer, and the one method added to an app delegate's
+  class). The viewport's view on macOS (`MetalView`, the feature `view`); and the quits macOS
+  asks for, asked about before they end the app (`QuitRequests`), which GPUI's app delegate
+  doesn't do and winit's doesn't either, so the egui app takes that part alone until it's
+  removed. Elsewhere, only their errors. It has no other job and stays small.
 - **`silico-app-gpui`** (new): the GPUI app. Phase 0's spike, then the port's home; renamed
   `silico-app` when the egui app is removed.
 - **`silico-ui`** (proposed, the port's first step): the egui app's logic that isn't egui's,

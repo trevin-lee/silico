@@ -1,7 +1,8 @@
-# Mutants Linux's mutants runs can't catch and the macOS lane does (.github/workflows/app-macos.yml):
-# code only a window's surface on Metal runs, or code built for macOS alone. Linux's verdict
+# Mutants Linux's mutants runs can't catch and the macOS lanes do (.github/workflows/app-macos.yml,
+# and app-quits-macos.yml for quit.swift's): code only a window's surface on Metal runs, or
+# code built for macOS alone. Linux's verdict
 # (mutants.yml's summary) reads this list beside .github/mutants-triaged.txt; the macOS
-# lane's never does, so each is still a miss there. Not equivalents: each names the macOS
+# lanes' never do, so each is still a miss there. Not equivalents: each names the macOS
 # test that catches it, after its PR.
 #
 # Lines are "file | function | description | #PR test", keyed as .github/mutants-new.sh
@@ -52,3 +53,12 @@ crates/silico-surface/src/macos.rs | MetalView::set_scale | replace != with == |
 crates/silico-surface/src/macos.rs | MetalView::scale | replace MetalView::scale -> f64 with 0.0 | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
 crates/silico-surface/src/macos.rs | MetalView::scale | replace MetalView::scale -> f64 with 1.0 | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
 crates/silico-surface/src/macos.rs | MetalView::scale | replace MetalView::scale -> f64 with -1.0 | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+# The egui app's quits on macOS (`mac_quit`, and silico-surface's `quit`, built for macOS
+# alone), each made by .github/app-quits-mutants.sh and caught by the driver that quits the app.
+crates/silico-app/src/mac_quit.rs | ask_first | replace ask_first -> Result<(), QuitError> with Ok(()) | #800 quit.swift
+crates/silico-app/src/mac_quit.rs | ask_first | delete ! | #800 quit.swift
+crates/silico-surface/src/quit.rs | QuitRequests::catch_in | delete ! | #800 quit.swift
+crates/silico-surface/src/quit.rs | QuitRequests::ask | replace QuitRequests::ask with () | #800 quit.swift
+crates/silico-surface/src/quit.rs | should_terminate | replace should_terminate -> usize with 0 | #800 quit.swift
+crates/silico-surface/src/quit.rs | should_terminate | replace should_terminate -> usize with 1 | #800 quit.swift
+crates/silico-surface/src/quit.rs | unhide | replace unhide with () | #800 quit.swift
