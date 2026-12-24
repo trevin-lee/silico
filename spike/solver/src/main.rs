@@ -20,12 +20,18 @@ use std::fmt::Write as _;
 use std::time::Instant;
 
 /// The cases worked by hand; or, with SPIKE_FRESH, the drags made after both solvers were done.
-fn hand() -> Vec<Case> { if fresh() { fresh_drags() } else { by_hand() } }
+fn hand() -> Vec<Case> { if fresh() { fresh_drags() } else if limits() { limited_by_hand() } else { by_hand() } }
+/// With SPIKE_LIMITS, the cases with limits and held values in their loops, and those at size.
+fn limits() -> bool { std::env::var_os("SPIKE_LIMITS").is_some() }
 fn fresh() -> bool { std::env::var_os("SPIKE_FRESH").is_some() }
 
 fn all() -> Vec<Case> {
     let mut out = hand();
     if fresh() {
+        return out;
+    }
+    if limits() {
+        out.extend((0..1500).map(limited));
         return out;
     }
     out.extend((0..1000).map(|s| random(s, false)));
@@ -134,7 +140,10 @@ fn own_answers(cases: &[Case]) -> Vec<Answered> {
 
 /// Without times, so two runs can be compared byte for byte; the times go beside it.
 fn own(path: &str) {
-    let cases = all();
+    let mut cases = all();
+    if let Ok(only) = std::env::var("SPIKE_ONLY") {
+        cases.retain(|c| c.name == only);
+    }
     let answers = own_answers(&cases);
     let (mut out, mut times) = (String::new(), String::new());
     for (c, a) in cases.iter().zip(&answers) {

@@ -603,3 +603,173 @@ pub fn fresh_drags() -> Vec<Case> {
         }).collect());
     out
 }
+
+/// Limits and held values inside loops, worked by hand; and what holds, or can't, at a hundred
+/// parts. Written on 2026-12-24 after both solvers, and changed for neither.
+pub fn limited_by_hand() -> Vec<Case> {
+    use Kind::*;
+    use Want::*;
+    let mut out = Vec::new();
+    let range = |min: Option<f64>, max: Option<f64>| Coordinate { held: None, min, max };
+    let held = |x: f64| Coordinate { held: Some(x), min: None, max: None };
+    // Each joint's own error, its limits' among them, is the judge's; these add where parts end.
+    let mut m = fourbar(1.0, 0.0);
+    m.sys.joints[0].angle = range(Some(70.0 * DEG), Some(120.0 * DEG));
+    out.push(m.case("limit-crank", "a four-bar's crank at 60 degrees, kept from 70 to 120", Holds(closed(1.0))));
+    let mut m = slider_crank(60.0);
+    m.sys.joints[3].travel = range(None, Some(100.0));
+    out.push(m.case("limit-slide", "a slider-crank's slider at 113.8, kept under 100", Holds(any())));
+    let quarter = pin(90.0);
+    for (name, what, max, right) in [
+        ("held-in-range", "the crank held at 90, the slider kept from 91 to 92: 91.651514", 92.0, true),
+        ("held-at-edge", "the crank held at 90, the slider kept under where that puts it", quarter, true),
+        ("held-past", "the crank held at 90, the slider kept under 91.6: refused", 91.6, false),
+    ] {
+        let mut m = jolted(slider_crank(60.0), 1.0, 2.0, 7);
+        m.sys.joints[0].angle = held(90.0 * DEG);
+        m.sys.joints[3].travel = range(Some(91.0), Some(max));
+        out.push(m.case(name, what, if right { Holds(place(3, [quarter, 0.0, 0.0])) } else { Refused }));
+    }
+    // At 30 degrees the pin is at 132.6, and nearer 140 the less the crank turns.
+    let mut m = slider_crank(60.0);
+    m.sys.joints[0].angle = range(Some(0.0), Some(30.0 * DEG));
+    m.sys.joints[3].travel = range(None, Some(120.0));
+    out.push(m.case("limits-apart", "the crank kept from 0 to 30, the slider under 120: refused", Refused));
+
+    // Drags into a limit elsewhere in the loop.
+    let end = |a: f64| [40.0 * libm::cos(a), 40.0 * libm::sin(a), 0.0];
+    let head = |b: V| -> Check { Box::new(move |x| norm(sub(apply(&x[1].q.matrix(), [40.0, 0.0, 0.0]), b))) };
+    let mut m = fourbar(1.0, 0.0);
+    m.sys.joints[0].angle = range(None, Some(120.0 * DEG));
+    let mut c = m.case("drag-limit-crank", "the four-bar's crank kept under 120, dragged from 60 to 180: at 120", Holds(any()));
+    for i in 1..=24 {
+        let a = 60.0 + 5.0 * f64::from(i);
+        c.drag.push((Pull { body: 1, at: [40.0, 0.0, 0.0], to: end(a * DEG) }, head(end(a.min(120.0) * DEG))));
+    }
+    out.push(c);
+    let mut m = slider_crank(60.0);
+    m.sys.joints[0].angle = range(None, Some(90.0 * DEG));
+    let mut c = m.case("drag-limit-slide", "a slider drawn from 113 to 61, the crank kept under 90: at 91.65", Holds(any()));
+    for i in 0..=26 {
+        let x = 113.0 - 2.0 * f64::from(i);
+        c.drag.push((Pull { body: 3, at: [0.0; 3], to: [x, 0.0, 0.0] }, place(3, [x.max(quarter), 0.0, 0.0])));
+    }
+    out.push(c);
+    // The slider reaches 130 where cos = (130² + 40² − 100²) / (2 · 40 · 130).
+    let stop = libm::acos(8500.0 / 10400.0);
+    let mut m = slider_crank(60.0);
+    m.sys.joints[3].travel = range(None, Some(130.0));
+    let mut c = m.case("drag-limit-turn", "a crank dragged from 60 to 0, its slider kept under 130: at 35.18", Holds(any()));
+    for i in 1..=30 {
+        let a = (60.0 - 2.0 * f64::from(i)) * DEG;
+        c.drag.push((Pull { body: 1, at: [40.0, 0.0, 0.0], to: end(a) }, head(end(a.max(stop)))));
+    }
+    out.push(c);
+    // The lift raised from 30 to 60 degrees, its slide kept from passing 50.
+    let mut m = scissor(50, 30.0);
+    m.sys.joints[0].travel = range(Some(100.0 * libm::cos(50.0 * DEG)), None);
+    let mut c = m.case("drag-limit-lift", "the 101-part lift raised from 30 to 60, its slide stopped at 50", Holds(any()));
+    for i in 1..=30 {
+        let d = 30.0 + f64::from(i);
+        let top = [100.0 * libm::cos(d * DEG), 5000.0 * libm::sin(d * DEG), 0.0];
+        c.drag.push((Pull { body: 100, at: [50.0, 0.0, 0.0], to: top }, scissor_at(50, d.min(50.0))));
+    }
+    out.push(c);
+
+    // At size: what holds, and what can't.
+    let mut m = jolted(scissor(50, 40.0), 1.0, 1.0, 11);
+    m.sys.joints[0].travel = range(None, Some(100.0 * libm::cos(45.0 * DEG)));
+    out.push(m.case("size-limit-lift", "the lift at 40 degrees, out of place, its slide kept to 45 and up", Holds(any())));
+    let mut m = scissor(50, 40.0);
+    m.joint("too-high", Ball, 0, at(0.0, 6000.0, 0.0), 100, at(50.0, 0.0, 0.0), 0.0);
+    out.push(m.case("size-lift-short", "THE LIFT 1 m SHORT of where its top is pinned: refused", Refused));
+    let mut m = scissor(50, 40.0);
+    let sixty = [50.0, 5000.0 * libm::sin(60.0 * DEG), 0.0];
+    m.joint("pinned", Ball, 0, Pose::at(sixty), 100, at(50.0, 0.0, 0.0), 0.0);
+    out.push(m.case("size-lift-pinned", "the lift, its top pinned where 60 degrees puts it", Holds(scissor_at(50, 60.0))));
+    let mut m = scissor(50, 40.0);
+    m.joint("pinned", Ball, 0, Pose::at(sixty), 100, at(50.0, 0.0, 0.0), 0.0);
+    m.sys.joints[0].travel = range(Some(60.0), None);
+    out.push(m.case("size-lift-limited", "the same, its slide kept from passing 60 mm: refused", Refused));
+    let mut m = chain(100);
+    m.joint("too-far", Revolute, 0, at(1100.0, 0.0, 0.0), 100, at(10.0, 0.0, 0.0), 0.0);
+    out.push(m.case("size-chain-short", "A CHAIN OF 100 LINKS 100 mm SHORT, pinned at both ends: refused", Refused));
+    let mut m = chain(100);
+    m.joint("shut", Revolute, 0, at(600.0, 0.0, 0.0), 100, at(10.0, 0.0, 0.0), 0.0);
+    out.push(m.case("size-chain-slack", "the same with 400 mm to spare", Holds(any())));
+    out
+}
+
+/// A random assembly with a limit or a held value in a loop. Two of three have a solution, its
+/// parts then moved, a little (0 of 3) or a lot (1 of 3); in the third, each limit and held
+/// value is 5 to 30 (mm, or degrees) away from it, so another may or may not be found.
+pub fn limited(seed: u64) -> Case {
+    use Kind::*;
+    let mut g = Rng(seed.wrapping_mul(7919).wrapping_add(5_000_011));
+    let (n, extra) = (2 + g.below(4), 1 + g.below(3));
+    let (off, turn) = if seed % 3 == 0 { (5.0, 0.05) } else { (40.0, 0.6) };
+    let apart = seed % 3 == 2;
+    let mut m = Build::new();
+    m.ground("p0");
+    let mut truth = vec![Pose::ZERO];
+    for i in 1..=n {
+        let t = Pose { p: g.v(100.0), q: g.q(None) };
+        truth.push(t);
+        let by = g.v(off);
+        m.part(&format!("p{i}"), Pose { p: add(t.p, by), q: t.q.times(g.q(Some(turn))) });
+    }
+    let moving = [Revolute, Slider, Cylindrical];
+    let all = [Revolute, Revolute, Slider, Cylindrical, Ball, Planar, Fixed, Parallel, Perpendicular, Angle];
+    for j in 0..n + extra {
+        let b = if j < n { j + 1 } else { 1 + g.below(n) };
+        let mut a = if j < n { g.below(j + 1) } else { g.below(n + 1) };
+        if a == b {
+            a = 0;
+        }
+        // The first joint that closes a loop always has a rule.
+        let must = j == n;
+        let kind = if must { moving[g.below(3)] } else { all[g.below(10)] };
+        let d = match kind {
+            Angle => g.within(10.0, 170.0) * DEG,
+            Planar => g.within(-20.0, 20.0),
+            _ => 0.0,
+        };
+        let turns = matches!(kind, Revolute | Cylindrical);
+        let slides = matches!(kind, Slider | Cylindrical);
+        let round = if turns { g.within(-100.0, 100.0) * DEG } else { 0.0 };
+        let along = if slides { g.within(-40.0, 40.0) } else { 0.0 };
+        let w = Pose { p: g.v(100.0), q: g.q(None) };
+        let by = match kind {
+            Planar => at(0.0, 0.0, d),
+            Perpendicular => turned(0.0, 0.0, 0.0, about(0, 90.0)),
+            Angle => turned(0.0, 0.0, 0.0, about(0, d / DEG)),
+            _ => turned(0.0, 0.0, along, about(2, round / DEG)),
+        };
+        let (ma, mb) = (truth[a].back().times(w), truth[b].back().times(w.times(by)));
+        let k = m.joint(&format!("j{j}"), kind, a, ma, b, mb, d);
+        // `unit`, a millimetre or a degree; `x`, where the solution has it.
+        let mut rule = |x: f64, unit: f64, must: bool| {
+            let what = if must { 2 + g.below(4) } else { g.below(6) };
+            let x = if apart { x + unit * g.within(5.0, 30.0) * if g.below(2) == 0 { 1.0 } else { -1.0 } } else { x };
+            let (low, high) = (x - unit * g.within(2.0, 30.0), x + unit * g.within(2.0, 30.0));
+            let up = g.below(2) == 0;
+            match what {
+                0 | 1 => Coordinate::default(),
+                2 => Coordinate { held: Some(x), min: None, max: None },
+                // The solution inside; or at one end, the other side open or not.
+                3 if apart => Coordinate { held: None, min: Some(x - unit), max: Some(x + unit) },
+                3 => Coordinate { held: None, min: Some(low), max: Some(high) },
+                4 => Coordinate { held: None, min: Some(if up { low } else { x }), max: Some(if up { x } else { high }) },
+                _ => Coordinate { held: None, min: (!up).then_some(x), max: up.then_some(x) },
+            }
+        };
+        if turns {
+            m.sys.joints[k].angle = rule(round, DEG, must);
+        }
+        if slides {
+            m.sys.joints[k].travel = rule(along, 1.0, must && !turns);
+        }
+    }
+    let family = ["solvable, near, limited", "solvable, far, limited", "limits put elsewhere"][(seed % 3) as usize];
+    m.case(&format!("lim-{seed}"), family, Want::Holds(any()))
+}

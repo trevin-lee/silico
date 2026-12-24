@@ -68,6 +68,13 @@ static F frame(std::istream& in) {
     for (auto& r : f.r.m) for (double& v : r) v = number(in);
     return f;
 }
+// A held angle or travel: the joint with that freedom gone, its first side moved on. What's
+// left of its limits is of the other coordinate.
+static Row lowered(Row j) {
+    if (j.has[3]) { j.ma = j.ma * F{{}, rot(2, j.at[3] * 180 / PI)}; j.kind = j.kind == REVOLUTE ? FIXED : SLIDER; j.has[3] = false; }
+    if (j.has[0]) { j.ma = j.ma * F{{0, 0, j.at[0]}, {}}; j.kind = j.kind == SLIDER ? FIXED : REVOLUTE; j.has[0] = false; }
+    return j;
+}
 static std::vector<Case> readCases(const char* path) {
     std::ifstream in(path);
     std::vector<Case> all;
@@ -84,7 +91,7 @@ static std::vector<Case> readCases(const char* path) {
             r.mb = frame(in);
             r.d = number(in);
             for (int i = 0; i < 6; i++) r.at[i] = number(in, &r.has[i]);
-            c.joints.push_back(r);
+            c.joints.push_back(lowered(r));
         }
         while (pulls--) { Pulled p; in >> p.body; p.at = vec(in); p.to = vec(in); c.pulls.push_back(p); }
         all.push_back(c);
@@ -119,6 +126,10 @@ static bool allHold(const Case& c, const std::vector<F>& x, double tol, bool fac
         double travel = dot(d, zi);
         if (j.has[1]) l = std::max(l, j.at[1] - travel);
         if (j.has[2]) l = std::max(l, travel - j.at[2]);
+        V xk = k.r.col(0);
+        double round = std::atan2(dot(xk, i.r.col(1)), dot(xk, i.r.col(0)));
+        if (j.has[4]) a = std::max(a, j.at[4] - round);
+        if (j.has[5]) a = std::max(a, round - j.at[5]);
         most = std::max({most, l / tol, a / 1e-6});
         if (worst) *worst = most;
         else if (!(l <= tol && a <= 1e-6)) return false;
@@ -162,9 +173,6 @@ static Built build(const Case& c, const std::vector<F>& at, double unit) {
     }
     for (size_t i = 0; i < c.joints.size(); i++) {
         Row j = c.joints[i];
-        // A held angle or travel: the joint with that freedom gone, its first side moved on.
-        if (j.has[3] && j.kind == REVOLUTE) { j.ma = j.ma * F{{}, rot(2, j.at[3] * 180 / PI)}; j.kind = FIXED; }
-        if (j.has[0] && j.kind == SLIDER) { j.ma = j.ma * F{{0, 0, j.at[0]}, {}}; j.kind = FIXED; }
         F ma = scaled(inverse(b.origin[j.a]) * j.ma, 1 / unit), mb = scaled(inverse(b.origin[j.b]) * j.mb, 1 / unit);
         double d = j.kind == ANGLE ? j.d : j.d / unit;
         b.m.joint(label(i), Kind(j.kind), body(j.a), ma, body(j.b), mb, d);
@@ -406,7 +414,7 @@ int main(int argc, char** argv) {
         pid_t child = fork();
         if (child == 0) {
             close(fd[0]);
-            bool random = c.name.rfind("random", 0) == 0 || c.name.rfind("nine", 0) == 0;
+            bool random = c.name.rfind("random", 0) == 0 || c.name.rfind("nine", 0) == 0 || c.name.rfind("lim-", 0) == 0;
             rlim_t most = random ? 20 : 240;
             rlimit cpu{most, most + 5}, core{0, 0};
             setrlimit(RLIMIT_CPU, &cpu);
