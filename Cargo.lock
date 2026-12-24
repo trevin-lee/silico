@@ -8868,6 +8868,7 @@ dependencies = [
  "silico-oracle",
  "silico-protocol",
  "silico-render",
+ "silico-ui",
  "tempfile",
  "tracing",
  "wgpu 30.0.1",
@@ -8890,6 +8891,7 @@ dependencies = [
  "silico-protocol",
  "silico-render",
  "silico-surface",
+ "silico-ui",
  "tempfile",
  "tracing",
  "wgpu 30.0.1",
@@ -9058,6 +9060,14 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "tracing",
  "wgpu 30.0.1",
+]
+
+[[package]]
+name = "silico-ui"
+version = "0.0.0"
+dependencies = [
+ "silico-core",
+ "silico-protocol",
 ]
 
 [[package]]

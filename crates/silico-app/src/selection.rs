@@ -197,10 +197,9 @@ pub const CLICK_REDRAWN: &str =
 /// edge 3 wide; the renderer outlines both at one width (re_renderer's outline has one
 /// radius).
 pub fn outlines() -> Outlines {
-    let rgb = |[r, g, b, _]: theme::Rgba8| [r, g, b];
     Outlines {
-        selected: rgb(theme::VIEWPORT_SELECTION_EDGE),
-        hovered: rgb(theme::VIEWPORT_HOVER_EDGE),
+        selected: theme::rgb_of(theme::VIEWPORT_SELECTION_EDGE),
+        hovered: theme::rgb_of(theme::VIEWPORT_HOVER_EDGE),
     }
 }
 
@@ -398,7 +397,7 @@ impl LeftOut {
             };
             parts.push(format!("{} {word}", self.features));
         }
-        (!parts.is_empty()).then(|| crate::words::listed(&parts, "and"))
+        (!parts.is_empty()).then(|| silico_ui::words::listed(&parts, "and"))
     }
 }
 
@@ -2214,13 +2213,13 @@ fn gone_words(
             }
         })
         .collect();
-    let what = crate::words::listed(&parts, "and");
+    let what = silico_ui::words::listed(&parts, "and");
     let verb = if dropped.len() == 1 { "is" } else { "are" };
     let mut said = format!("{what} {verb} gone after the rebuild");
     if let [(_, one)] = dropped {
         said = format!("{said}: {}", words(&one.why));
     }
-    crate::words::capitalised(&said)
+    silico_ui::words::capitalised(&said)
 }
 
 /// The edge band, in physical pixels, at `ppp` pixels a point: at least one, and at most
