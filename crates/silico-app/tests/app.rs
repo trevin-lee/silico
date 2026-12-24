@@ -29932,6 +29932,7 @@ fn extend_clicks_again_after_the_core_refuses_its_extend() {
         let x = holds.lock().unwrap().and_then(|x| system.values.get(x));
         if x.is_some_and(|x: &f64| *x > 20.0) {
             solved.status = silico_protocol::SolveStatus::Failed;
+            solved.algorithm = None;
         }
         Ok(solved)
     });

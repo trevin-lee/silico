@@ -494,9 +494,9 @@ fn extend_line(
         )
         .with_elements([curve.to_string(), moving.to_string()]));
     }
-    // The worker's own refusal of the move (a frame out of reach, past its time, a crash),
-    // said as this edit's: naming the line, its end, and the increment to change.
-    let once = solver.move_once(begin.clone(), target).map_err(|error| {
+    // The worker's own refusal of the move or its solve (a frame out of reach, past its time,
+    // a crash), said as this edit's: naming the line, its end, and the increment to change.
+    let as_this_edits = |error: Error| {
         let reach = error.code() == ErrorCode::KernelFailed;
         let error = error
             .with_elements([curve.to_string(), moving.to_string()])
@@ -506,7 +506,10 @@ fn extend_line(
         } else {
             error
         }
-    })?;
+    };
+    let once = solver
+        .move_once(begin.clone(), target)
+        .map_err(as_this_edits)?;
     let moved = match once {
         MovedOnce::Moved(moved) => moved,
         MovedOnce::Conflicting(tags) => {
@@ -587,12 +590,12 @@ fn extend_line(
     }
     // An end the drag leaves where it was is held by its constraints, or only stalled there:
     // the drag follows the slope of its pull, which is none where the target lies square to
-    // what the end may move along (a line through a circle's centre sent across it). It mostly
-    // comes back bit for bit, but can come back a rounding off, up to 7.1e-15 mm near the
-    // origin and 5.8e-11 mm 500 m out. A target within the floor (only a point can be) is a
-    // move too small for the drag to tell. Either way the solve from the target tells: made if
-    // it keeps the end there; and refused if not, since the solve that brings the end back
-    // throws the rest of the sketch about on its way.
+    // what the end may move along (a line through a circle's centre sent across it) or the end
+    // can move along nothing. It mostly comes back bit for bit, but can come back a rounding
+    // off, up to 7.1e-15 mm near the origin and 5.8e-11 mm 500 m out. A target within the
+    // floor (only a point can be) is a move too small for the drag to tell. Either way the
+    // solve from the target tells: made if it keeps the end there; and refused if not, since
+    // the solve that brings the end back throws the rest of the sketch about on its way.
     let near = distance(target, p) <= FLOOR;
     let unmoved = near || distance(p1, p) <= FLOOR;
     // The drag's frame seeds the rest of the sketch; the end is written where the request
@@ -607,14 +610,17 @@ fn extend_line(
             "its target isn't a coordinate a document holds",
         )
     })?;
+    gated(&edited, curve)?;
     if unmoved {
-        let kept = solved_end(&edited, curve, moving, solver)?.is_some_and(|at| {
-            if near {
-                distance(at, target) < distance(at, p)
-            } else {
-                distance(at, target) <= FLOOR
-            }
-        });
+        let kept = solved_end(&edited, moving, solver)
+            .map_err(as_this_edits)?
+            .is_some_and(|at| {
+                if near {
+                    distance(at, target) < distance(at, p)
+                } else {
+                    distance(at, target) <= FLOOR
+                }
+            });
         if !kept {
             return Err(Error::new(
                 ErrorCode::InvalidResult,
@@ -627,7 +633,6 @@ fn extend_line(
             .with_suggestion("remove or change the constraints that keep the line's end from the target"));
         }
     }
-    gated(&edited, curve)?;
     Ok(Edited {
         modified: changed(sketch, &edited),
         sketch: edited,
@@ -636,19 +641,22 @@ fn extend_line(
     })
 }
 
-/// Where `edited`, its line `curve`'s end `moving` written at its target, solves with that
-/// end; none if the gate refuses it or its solve fails.
+/// Where the solve of `edited`, a line's end `moving` written at its target, leaves that end:
+/// none where the sketch has no solution from there, or can't be solved as drawn (the end put
+/// at the centre of a circle it's `on`). An error only for the worker's own fault.
 fn solved_end(
     edited: &Sketch,
-    curve: &ElementId,
     moving: &ElementId,
     solver: &mut dyn SketchSolver,
 ) -> Result<Option<[f64; 2]>, Error> {
-    if gated(edited, curve).is_err() {
-        return Ok(None);
+    let translation = match Translation::new(edited) {
+        Err(error) if !error.code().is_kernel_fault() => return Ok(None),
+        translation => translation?,
+    };
+    match translation.solve(solver)?.into_outcome() {
+        Err(error) if !error.code().is_kernel_fault() => Ok(None),
+        solution => Ok(solution?.point(moving)),
     }
-    let solved = Translation::new(edited)?.solve(solver)?.into_outcome();
-    Ok(solved.ok().and_then(|solution| solution.point(moving)))
 }
 
 /// An arc's `end` moved around its circle: turned `by` an angle about its centre (its
