@@ -1617,9 +1617,7 @@ impl<P: Clients + 'static> App<P> {
         }
         self.ask(ui, &mut next_frame);
         next_frame |= self.next_quit_save(ui.ctx());
-        if self.quitting && self.tabs.is_empty() && self.late_closes.is_empty() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-        }
+        self.end_quit(ui.ctx());
         self.refuse_close(ui.ctx());
         // A modal opened or closed after the window was drawn (a click's, a quit's): the
         // window drawn again at once, inert under it or taking input again.
@@ -1633,6 +1631,13 @@ impl<P: Clients + 'static> App<P> {
         // With nothing pending, a frame each interval, whose `status` compares the files on
         // disk; with something pending, the same, the waker telling of each answer.
         ui.ctx().request_repaint_after(IDLE_FRAME);
+    }
+
+    /// The window closed, once a quit has closed every tab.
+    fn end_quit(&self, ctx: &egui::Context) {
+        if self.quitting && self.tabs.is_empty() && self.late_closes.is_empty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
 
     /// The window's close refused, if it's asked to while a tab holds edits, which it never
@@ -4230,20 +4235,20 @@ impl<P: Clients + 'static> App<P> {
 
 impl<P: Clients + 'static> eframe::App for App<P> {
     /// Before each frame, and alone, with no frame drawn, while the window is minimized or
-    /// covered whole. A close asked then (a taskbar's Close, say) would end the app with
-    /// nothing asked, as eframe closes a window whose app doesn't refuse: refused here, and
-    /// the window brought back, whose next frame asks. A window that's seen has its close
+    /// covered whole: then at each of the core's wakes. What's been answered is taken here, so
+    /// a save asked before the window was hidden is sent once the edits before it are in, and
+    /// a quit goes on to its end. A close asked then (a taskbar's Close, say) would end the app
+    /// with nothing asked, as eframe closes a window whose app doesn't refuse: refused here,
+    /// and the window brought back, whose next frame asks. A window that's seen has its close
     /// judged at its frame's end (`after_drawing`), after the edits made in that frame.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let closed_hidden = ctx.input(|input| {
-            input.viewport().visible() == Some(false) && input.viewport().close_requested()
-        });
-        if !closed_hidden {
+        if ctx.input(|input| input.viewport().visible()) != Some(false) {
             return;
         }
-        // No frame since it was hidden has taken what has been answered: a save, perhaps,
-        // which leaves nothing to ask about.
         self.poll(self.frame_time);
+        // Each save sent now: no next frame comes to send the next.
+        while self.next_quit_save(ctx) {}
+        self.end_quit(ctx);
         if self.refuse_close(ctx) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

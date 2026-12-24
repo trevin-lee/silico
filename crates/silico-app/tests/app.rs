@@ -3820,7 +3820,7 @@ fn a_window_hidden_while_a_quit_saves_comes_back_when_its_closed_again_and_asks_
     let (mut h, path) = f.opened("a.silico", EXAMPLE);
     pin_renamed(&mut h, "a.silico");
     let (hold, check) = quit_with_save_all_held(&f, &mut h);
-    // Brought back: hidden, no frame would take the save's answer, and the quit never end.
+    // Refused while the save is under way, and brought back.
     assert_eq!(
         hidden_tick(&mut h, false, true),
         [
@@ -3846,8 +3846,116 @@ fn a_quit_whose_save_finished_while_the_window_was_hidden_closes_when_its_closed
     let _ = check.wait();
     text_of(&f.sessions, &h);
     assert_eq!(names_in(&path), ["Block", "PinQ", "Hole"]);
+    // Nothing refuses it, or brings the window back: at most, the quit closes it as well.
     let told = hidden_tick(&mut h, false, true);
-    assert!(told.is_empty(), "{told:?}");
+    assert!(
+        told.iter().all(|told| *told == ViewportCommand::Close),
+        "{told:?}"
+    );
+    assert_eq!(never_waits::waits(), 0);
+}
+
+/// The app's logic run alone, as eframe runs it for a minimized window at each of the core's
+/// wakes, till `done` says so of the app and of what the window has been told since.
+fn step_hidden_until(
+    h: &mut AppHarness,
+    what: &str,
+    done: impl Fn(&AppHarness, &[ViewportCommand]) -> bool,
+) {
+    let frames = h.state().frames();
+    let deadline = Instant::now() + WAIT;
+    let mut told = Vec::new();
+    loop {
+        told.extend(hidden_tick(h, false, false));
+        if done(h, &told) {
+            assert_eq!(h.state().frames(), frames, "a frame was drawn");
+            return;
+        }
+        assert!(Instant::now() < deadline, "never, hidden: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_save_asked_behind_an_edit_is_written_while_the_window_is_hidden() {
+    let f = fixture();
+    let (mut h, path) = f.opened("a.silico", EXAMPLE);
+    pin_renamed(&mut h, "a.silico");
+    settled(&mut h);
+    let (hold, check) = hold_queue(&f, &h, 0);
+    type_name(&mut h, "R");
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::S);
+    step(&mut h);
+    assert_eq!(h.state().tabs()[0].saves, 0, "it waits for the edit");
+    // Minimized, so no frame is drawn from here; and the edit let go.
+    hold.release();
+    let _ = check.wait();
+    step_hidden_until(&mut h, "saved", |h, _| !h.state().tabs()[0].unsaved());
+    assert_eq!(names_in(&path), ["Block", "PinQR", "Hole"]);
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn a_quits_save_all_saves_every_part_and_ends_the_app_while_the_window_is_hidden() {
+    let f = fixture();
+    let (mut h, a) = f.opened("a.silico", EXAMPLE);
+    pin_renamed(&mut h, "a.silico");
+    let b = f.file("b.silico", EXAMPLE);
+    open_and_wait(&mut h, &b);
+    pin_renamed(&mut h, "b.silico");
+    let (hold, check) = hold_queue(&f, &h, 0);
+    // An edit of a.silico's still on its way as the quit is asked and answered.
+    h.get_by_label("a.silico *").click();
+    step_until(&mut h, "a shown", |h| shows(h, "Timeline", "PinQ"));
+    select(&mut h, "PinQ");
+    type_name(&mut h, "R");
+    close_window(&mut h);
+    step_until(&mut h, "the question", |h| {
+        anywhere(h, "Save changes before quitting?")
+    });
+    h.get_by_role_and_label(Role::Button, "Save all")
+        .click_accesskit();
+    step(&mut h);
+    assert!(!anywhere(&h, "Save changes before quitting?"));
+    assert_eq!(names_in(&a), ["Block", "Pin", "Hole"]);
+    // Minimized, so no frame is drawn from here; and the edit let go.
+    hold.release();
+    let _ = check.wait();
+    step_hidden_until(&mut h, "the window closing", |_, told| {
+        told.contains(&ViewportCommand::Close)
+    });
+    assert!(h.state().tabs().is_empty());
+    assert_eq!(names_in(&a), ["Block", "PinQR", "Hole"]);
+    assert_eq!(names_in(&b), ["Block", "PinQ", "Hole"]);
+    // eframe gives the close it was told back as the window's, which nothing refuses.
+    let told = hidden_tick(&mut h, false, true);
+    assert!(!told.contains(&ViewportCommand::CancelClose), "{told:?}");
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn a_quit_whose_save_is_refused_while_the_window_is_hidden_stops_and_says_so_once_shown() {
+    let f = fixture();
+    let (mut h, path) = f.opened("a.silico", EXAMPLE);
+    pin_renamed(&mut h, "a.silico");
+    // An agent's commit meanwhile: the save is a conflict.
+    let theirs = EXAMPLE.replace(r#""name": "Hole""#, r#""name": "Theirs""#);
+    std::fs::write(&path, &theirs).unwrap();
+    let (hold, check) = quit_with_save_all_held(&f, &mut h);
+    step_until(&mut h, "the save sent", |h| h.state().tabs()[0].closing());
+    hold.release();
+    let _ = check.wait();
+    step_hidden_until(&mut h, "the save refused", |h, told| {
+        assert!(!told.contains(&ViewportCommand::Close), "{told:?}");
+        !h.state().tabs()[0].closing()
+    });
+    assert!(h.state().tabs()[0].unsaved(), "the edits dropped");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs);
+    // Shown again.
+    step_until(&mut h, "said", |h| {
+        h.query_by_label_contains("Quit stopped: a.silico")
+            .is_some()
+    });
     assert_eq!(never_waits::waits(), 0);
 }
 
