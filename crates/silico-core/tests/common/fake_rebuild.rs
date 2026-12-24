@@ -9,6 +9,9 @@ use silico_core::recompute::{FeatureOutcome, Model, Recompute};
 
 use super::sweeps::{checked_document, id};
 
+/// On the fake kernel, and the fake sketch solver: a core test never needs the sketch
+/// worker's binary (found by the council: two tests ran whatever build of it `target/` held,
+/// or failed without one).
 pub fn engine() -> Recompute<FakeKernel> {
     Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new())
 }
