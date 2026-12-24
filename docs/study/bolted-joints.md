@@ -7,8 +7,8 @@ It gives the evidence, the options, and a recommendation for each. The design do
 **In brief**
 
 - **Neither SolidWorks nor Fusion has this.** Each holds a joint's facts in several places that mostly don't read one another: the hole, the fastener part, the simulation's connector, and the contact between the plates (section 1).
-- **Most of a joint's worth needs no mesh.** Preload, load share, separation, slip, thread stripping, and pressure under the head are arithmetic on numbers Silico already has: the holes, the plates' thickness, and a screw's size. Section 3 works two published joints and two new ones to full numbers, to be a test's expected values.
-- **The two biggest unknowns are friction and where the head bears, not the mesh.** A torque wrench leaves ±25 to 35% of preload unknown [5020b]; in the M10 joint of section 3 that's ±8,400 N, where three ways of working out the plates' stiffness differ by 170 N.
+- **Most of a joint's worth needs no mesh.** Preload, load share, separation, slip, thread stripping, and pressure under the head are arithmetic on the holes, the plates' thickness, and a screw's size, and some of it on the materials. Section 3 works two published joints and two new ones to full numbers, to be a test's expected values.
+- **The two biggest unknowns are friction and where the head bears, not the mesh.** A torque wrench leaves ±25 to 35% of preload unknown [5020b]; in the M10 joint of section 3 that's ±8,400 N, where three ways of working out the plates' stiffness differ by 150 N.
 - **The smallest joint worth shipping** is between two bodies of one part. Silico can already hold two bodies, and one sketch can drill both. The joint names the holes, reads its grip from the model, and gives its numbers. It waits for no assembly, no contact, and no simulation (section 7).
 - **It needs two things no document has yet: forces, and materials.** The simulation workspace needs both too, so they should be designed once.
 
@@ -38,7 +38,7 @@ NASA's older manuals, [RP-1228](https://ntrs.nasa.gov/api/citations/19900009424/
 Four tools, each with its own copy of the joint.
 
 - **[Hole Series](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_Hole_Series_Overview.htm)** drills one hole through every part on an axis, in an assembly. The holes live in the part files, as features that refer back to the assembly, so editing the series rewrites the parts. It can also [place the fastener](https://help.solidworks.com/2027/english/SolidWorks/sldworks/r_hole_series_smart_fastener_pm.htm), size it from the first hole, and change its length with its washers. A part added later between two others isn't drilled until the series is edited.
-- **[Smart Fasteners](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_Smart_Fasteners_Overview.htm)** fills holes with Toolbox parts: the size from the hole, the length from the thickness, a pattern of holes giving a pattern of fasteners. The [length](https://help.solidworks.com/2027/english/SolidWorks/sldworks/HIDD_NEW_SMARTFASTENER_DLG.htm) is the next standard one down in a blind hole and up in a through hole, changed if need be to leave some [threads past a nut, or some diameters in a tapped hole](https://help.solidworks.com/2027/english/SolidWorks/toolbox/HIDD_TOOLBOX_SMART_FASTENERS.htm). It reads features, so it doesn't "recognize holes in derived or imported bodies".
+- **[Smart Fasteners](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_Smart_Fasteners_Overview.htm)** fills holes with Toolbox parts: the size from the hole, the length from the thickness, a pattern of holes giving a pattern of fasteners. The [length](https://help.solidworks.com/2027/english/SolidWorks/sldworks/HIDD_NEW_SMARTFASTENER_DLG.htm) is the next standard one down in a blind hole and up in a through hole, changed if need be to leave some [threads past a nut, or some diameters in a tapped hole](https://help.solidworks.com/2027/english/SolidWorks/toolbox/HIDD_TOOLBOX_SMART_FASTENERS.htm). An option, *Auto size to hole diameter*, keeps the size following the hole. It reads features, so it doesn't "recognize holes in derived or imported bodies".
 - When a hole changes after, the fastener is [flagged](https://help.solidworks.com/2027/english/SolidWorks/sldworks/t_Mark_Up-to-date.htm) "Hole series has changed. Please verify that current fastener is correct." until the user marks it up to date.
 - **[The Bolt connector](https://help.solidworks.com/2027/english/SolidWorks/cworks/r_connector_bolt.htm)**, in Simulation, is a third statement of the joint. Its types and what each asks for:
 
@@ -53,12 +53,12 @@ Four tools, each with its own copy of the joint.
 It then asks for the shank's diameter, typed; the head's and nut's, 1.5 times it unless typed; the material, *Alloy Steel* unless changed; the stress area, or the threads to work it out from; the strength; a safety factor; the preload, as a force, or a torque and a friction factor; and, past two parts, each middle part's hole. A bolt made from a Hole Series spreads to the whole series.
 - **What it is:** [a beam for the shank and rigid bars for the head and nut](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_Bolt_Connectors_Formulation.htm), taking tension only. The rigid bars [leave hot spots](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_distributed_coupling_bolts.htm), so linear studies can spread the load instead.
 - **What it checks:** [one combined ratio](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_Pin_Bolt_Safety_Check.htm) of tension, bending, and shear in the shank, (Ra + Rb)² + Rs³ ≤ 1. That page has no separation, slip, thread stripping, pressure under the head, or fatigue.
-- **Its preload isn't held.** A linear study's bolt settles below what was typed, so the help says to [run twice](https://help.solidworks.com/2027/english/SolidWorks/cworks/r_Bolt_Connector_PreLoad.htm): once to see the force, then again with the preload corrected.
+- **Its preload is corrected for it.** A static study [runs twice](https://help.solidworks.com/2027/english/SolidWorks/cworks/r_Bolt_Connector_PreLoad.htm) by itself: once with the preload alone, to see what each bolt is left with, then with every load and each preload adjusted by the difference. CalculiX's lock (section 5) does the same thing in steps.
 - **The one bridge** is that a study can [turn Toolbox fasteners into connectors](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_wn2014_automatic_conversion_fasteners.htm). The strength and material may come with them. The preload is guessed, 0.75 × area × 0.20 × yield: for an M10 10.9 screw that's 8,177 N, where 75% of its proof load is 36,099 N. And "You still need to define a contact interaction".
 
 ### Fusion
 
-- **[Its fastener library](https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-INSERT-FASTENER.htm)** places screws, nuts, and washers, each its own insert, on edges, cylinders, or sketch points, several at once. Size and length can be *Auto*. When a hole or a plate changes, Fusion says the fastener no longer fits, and the user updates it, one or all, by hand.
+- **[Its fastener library](https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-INSERT-FASTENER.htm)** places screws, nuts, and washers, each its own insert, on edges, cylinders, or sketch points, several at once. Size and length [can be *Auto*](https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-FASTENERS.htm). Then, when a hole or a plate changes, Fusion says the fastener no longer fits, and the user updates it, one or all, by hand.
 - **Its bolt connector** (simulation-ux.md, section 13) shares nothing with the library that we could find: it asks for the hole edges again, and names no size or grade. The contact between the plates starts bonded, which its own help says is usually wrong for a bolt.
 
 ### FreeCAD 1.1.3
@@ -70,10 +70,10 @@ No bolted joint, and no fastener in its core; screws come from an [add-on](https
 | Fact | SolidWorks | Fusion | Silico could |
 |---|---|---|---|
 | Which holes go together | Series; fastener's mates; connector's edges | Fastener's place; connector's edges | Say once |
-| Size | Hole; fastener; connector's diameter | Hole; fastener, or *Auto*; the connector shows none | Say once; the holes sized with it |
+| Size | Hole; fastener, unless told to follow it; connector's diameter | Hole; fastener, or *Auto*; the connector shows none | Say once; the holes sized with it |
 | Length | Fastener, checked by hand after a change | Fastener, updated by hand | Read the grip, and say when it doesn't fit |
 | Strength | Connector, unless converted | Nowhere we found | From the screw's class |
-| Preload | Connector; corrected after a first run | Connector | Say once, as the torque or the force |
+| Preload | Connector | Connector | Say once, as the torque or the force |
 | The plates touch, not glued | A contact, by hand | A contact, by hand | Follow from the joint |
 | Friction | Torque factor; contact | Contact | One for the thread, one for the plates |
 
@@ -87,72 +87,72 @@ Symbols, in N, mm, and MPa: d and p, the thread's diameter and pitch; d2 and d3,
 |---|---|---|---|
 | 1 | Thread | d2 = d − 0.649519p; d3 = d − 1.226869p; As = π/4·((d2 + d3)/2)² | ISO's basic profile; As as ISO 898-1 has it |
 | 2 | Screw's compliance | δb = (1/E)·(0.4d/Anom for a cylinder head, 0.5d for a hex + 0.5d/A3 in the thread + each free length over its area) + (0.4d for a nut, 0.33d for a tapped hole)/(E of that part · Anom) | [ecss] 7.5.5, Table 7-1 |
-| 3 | Plates' compliance, VDI's cone | From the head's bearing diameter D, widening by tan φ a side: tan φ = 0.362 + 0.032 ln(x/2) + 0.153 ln y with a nut, 0.348 + 0.013 ln x + 0.193 ln y in a tapped hole; x = grip/D, y = the width there is/D. A cone from diameter a to b, hole h: δ = ln[(a + h)(b − h)/((a − h)(b + h))]/(E·π·h·tan φ). Two cones meet halfway with a nut; one runs to the thread without | [ecss] 7.6.5–7.6.10 |
+| 3 | Plates' compliance, VDI's cone | From the head's bearing diameter D, widening by tan φ a side: tan φ = 0.362 + 0.032 ln(x/2) + 0.153 ln y with a nut, 0.348 + 0.013 ln x + 0.193 ln y in a tapped hole; x = grip/D, y = the width there is/D. A cone from diameter a to b, hole h: δ = ln[(a + h)(b − h)/((a − h)(b + h))]/(E·π·h·tan φ), layer by layer where E or h changes. Two cones meet halfway with a nut; one runs to the thread without. **Where the plate is narrower than the cone would get, the cone stops at the plate's width b,** and a sleeve takes the rest, δ = 4·length/(E·π(b² − h²)) | [ecss] 7.6.5–7.6.16 |
 | 4 | The same, Shigley's | tan φ = tan 30° | [sandia] eq. 18 |
 | 5 | The same, fitted to finite elements | 1/δc = E·h·0.78715·e^(0.62873 h/L), h the hole and L the grip; one steel, wide plates | [wileman] eq. 9 |
 | 6 | Load share | φ = δc/(δb + δc); a load brought in partway through the plates takes n·φ, n from 0 to 1 | [ecss] 7.4.2; [5020b] eqs 8, 9 |
 | 7 | Under load | Screw: F + nφFA. Plates: F − (1 − nφ)FA | the same |
-| 8 | Separation | FA = F/(1 − nφ); past it, the screw takes all of FA | [5020b] eq. 11 |
+| 8 | Separation | By the springs, FA = F/(1 − nφ); past it, the screw takes all of FA. **Judged at FA = F,** the least F, since a stiffness that's safe for the screw isn't for the plates | [5020b] eq. 11; A.11 |
 | 9 | Torque | T = F·[d2/2·(p/(πd2) + μ_thread/cos 30°) + μ_head·Dm/2], Dm the mean bearing diameter; or T = K·F·d | [ecss] 6.3.14; [5020b] eq. 24 |
-| 10 | Scatter | F between (1 − Γ) and (1 + Γ) of nominal, Γ 25% lubricated, 35% not, with a torque wrench; for N screws holding a slip together, the least is (1 − Γ/√N) | [5020b] 4.3.3, eqs 3 to 5 |
+| 10 | Scatter | F between c(1 − Γ) and c(1 + Γ) of nominal, c the wrench's own tolerance (0.95 and 1.05 for ±5%, 1 in this note). Γ with a torque wrench: at least 25% lubricated and 35% not, and only where parting isn't critical, else from tests. For N screws holding a slip together, the least is c(1 − Γ/√N) | [5020b] 4.3.3, Table 3, eqs 3 to 5 |
 | 11 | Settling | F lost = f/(δb + δc), f the surfaces' flattening: 3 µm in the thread, 2.5 to 6.5 under each head or nut, 1.5 to 3.5 at each joint of plates. Or 5% of F | [ecss] 6.4.2, Table 6-3 |
-| 12 | Warming | F gains (Σ α·L of the plates − α·L of the screw)·ΔT/(δb + δc) | [ecss] 6.3.23 |
-| 13 | Slip | Holds while μ·(plates' force) ≥ FQ, for each pair of faces | [ecss] 9.2.6; [5020b] eq. 84 |
-| 14 | Tightening | σ = F/As with τ = (thread's torque)/(π·ds³/16): √(σ² + 3τ²) against yield | [ecss] 6.5 |
-| 15 | Screw under load | (F + nφFA) against proof load, As × ISO 898-1's proof stress | |
-| 16 | Thread stripping | Nut or tapped thread: τ·π·d·(m/p)·(p/2 + (d − D2) tan 30°)·c1·c3, m the engagement less two pitches; c1 is 1 in a tapped hole; c3 = 0.897, or 0.728 + 1.769R − 2.896R² + 1.296R³ where the tapped thread is weaker than the screw's, R their ratio from 0.4 to 1. The screw's thread alike, on D1 | [ecss] 7.10 |
+| 12 | Warming | F gains (Σ α·L of the plates − α·L of the screw)·ΔT/(δb + δc) | [ecss] 6.3.27, 6.3.28 |
+| 13 | Slip | Holds while μ·(plates' force) ≥ FQ, for each pair of faces. The plates' force is row 7's by [ecss], and the least F less all of FA by [5020b] | [ecss] 9.2.6; [5020b] A.10 |
+| 14 | Tightening | σ = F/As with τ = (the torque less the head's friction)/W: √(σ² + 3τ²) against yield. W = π·ds³/16, ds the stress area's diameter, says when the surface yields; π·ds³/12, when the whole section has. Joint A is worked with the second, B and C with the first | [ecss] 6.5.1–6.5.5 |
+| 15 | Screw under load | (F + nφFA) against proof load, As × the class's proof stress | ISO 898-1's proof stress, as section 4 has it |
+| 16 | Thread stripping | Nut or tapped thread: τ·A·c1·c3, A = π·d·(m/p)·(p/2 + (d − D2) tan 30°), m the engagement less two pitches. Screw's thread: τ·A·c1·c2, A = π·D1·(m/p)·(p/2 + (d2 − D1) tan 30°). R = the first τ·A over the second. c1 = 1 in a tapped hole, and 3.8(s/d) − (s/d)² − 2.61 in a nut s across flats, for s/d from 1.4 to 1.9. c3 = 0.897 for R ≥ 1, else 0.728 + 1.769R − 2.896R² + 1.296R³, with R no less than 0.4. c2, where R > 1, is 1.187 from 2.2 up, else 5.594 − 13.682R + 14.107R² − 6.057R³ + 0.9353R⁴ | [ecss] 7.10.1–7.10.14 |
 | 17 | Pressure under the head | (F + nφFA)/bearing area against what the plate takes | [ecss] 7.11 |
 | 18 | Fatigue | Amplitude nφ·ΔFA/(2As), against 0.85(150/d + 45) MPa for threads rolled before heat treatment | [ecss] 7.13; [marten] eq. 1 |
 | 19 | A group of screws | An in-plane load V at a distance e from the group's middle: V/N each, plus V·e·r/Σr² square to each screw's radius r | Statics, the plate rigid |
 
 Four cautions the design should keep:
 
-- **Formulas 3 to 5 are fits.** On the one joint we found with a measured stiffness (a 25 mm hole, 50 mm grip, 100 mm plates: 5.11 and 5.54 × 10⁶ N/mm [wileman]) they give 5.32, 5.74, and 5.57. (Its bearing diameter is taken as 1.5 times the hole, [wileman]'s own model; the test's isn't said.) So they're good to 10% or so where they apply, and a test against them can't ask for more. The last doesn't know the head's width or the plates': on joint B below it's 45% stiffer than the cone, where Shigley's is 8%.
-- **n is a judgement.** 0.5 is usual for a simple joint [ecss]. Only a mesh finds it.
-- **The fatigue limit is generous.** [marten] finds VDI's line above what its tests, on M16 to M48, gave.
+- **Formulas 3 to 5 are fits.** On the one joint we found with a measured stiffness (a 25 mm hole, 50 mm grip, 100 mm plates: 5.11 and 5.54 × 10⁶ N/mm [wileman]) they give 5.32, 5.74, and 5.57. (Its bearing diameter is taken as 1.5 times the hole, [wileman]'s own model; the test's isn't said.) So they're good to 10% or so where they apply, and a test against them can't ask for more. The last doesn't know the head's width or the plates': on joint B below it's 41% stiffer than VDI's cone, where Shigley's is 8%.
+- **n is a judgement.** 0.5 is the usual first guess. [ecss] 7.7 has a table for six simple shapes and a long formula, neither worked here; past those, a mesh finds it.
+- **The fatigue limit is generous.** [marten] finds VDI's line above what tests gave, its own on M48 and Darmstadt's on M16 and M36.
 - **An off-centre load pries.** Formulas 6 and 7 are for a load along the screw. [ecss] section 8 has the rest, and it isn't worked here.
 
 ## 3. Joints worked by hand
 
-Four joints, two of them published. Every number was worked by a script of ours, and is meant to be a test's expected value, to the figures shown.
+Four joints, two of them published. Every number was worked by a script of ours, then again by this note's reviewer from the formulas and the sources alone, and both agree. They're meant to be a test's expected values, to the figures shown.
 
 ### A. Published: an M6 in aluminium ([ecss] 7.14 and 9.5.1)
 
-M6 × 14 in A-286 steel (yield 950, ultimate 1,100, shear 655 MPa, E 201,000), an anchor nut, two 7075 plates of 2 and 3 mm (E 71,000), holes 6.5, head 10 across, 24 mm of width. FA = FQ = 1,000 N, n = 0.5.
+M6 × 14 in A-286 steel (yield 950, ultimate 1,100, shear 655 MPa, E 201,000), an anchor nut, two 7075 plates of 2 and 3 mm (E 71,000), holes 6.5, head 10 across, 24 mm of width. FA = FQ = 1,000 N, n = 0.5. Friction 0.086 to 0.176 in the thread and 0.179 to 0.296 under the head, on a mean 8.25 across; the locking nut takes 400 to 2,000 N·mm of the torque; expansion 16.8 (screw) and 22 × 10⁻⁶ from 21 °C; factors 1.4375 on yield and 2.3 on ultimate, 548 MPa the shear yield. *Ours* is from formula 1's areas, not the source's rounded ones.
 
 | Quantity | Published | Ours |
 |---|---|---|
-| δb | 3.0689 × 10⁻⁶ mm/N | 3.06887 × 10⁻⁶ |
+| δb | 3.0689 × 10⁻⁶ mm/N | 3.06892 × 10⁻⁶ |
 | tan φ; the cone's widest | 0.4516; 12.2579 | 0.451585; 12.2579 |
 | δc | 1.1289 × 10⁻⁶ | 1.12889 × 10⁻⁶ |
-| φ; nφ | 0.2689; 0.1345 | 0.268927; 0.134463 |
-| Preload at 80% of yield; settled at 5% | 15,294; 764.7 N | 15,293.5; 764.67 |
+| φ; nφ | 0.2689; 0.1345 | 0.268923; 0.134462 |
+| Preload at 80% of yield; settled at 5% | 15,294; 764.7 N | 15,293.8; 764.69 |
 | Warmed 29 K; cooled 17 K | +179.6; −105.3 N | +179.62; −105.29 |
 | Preload at most (14.3 N·m) and least (13.0) | 12,129; 4,848 N | 12,129.5; 4,847.8 |
-| Stress while tightening | 656.3 MPa | 656.26 |
-| Nut thread's, screw thread's area | 49.48; 34.77 mm² | 49.480; 34.759 |
+| Stress while tightening, W = π·ds³/12 | 656.3 MPa | 656.26 |
+| Nut thread's, screw thread's area | 49.48; 34.77 mm² | 49.480; 34.760 |
 | Force to strip each | 16.8; 14.1 kN | 16,789; 14,100 N |
 | Margin on slip (μ 0.3, factor 1.25) | −0.04 | −0.0443 |
-| Combined use, yield and ultimate | 0.658; 0.588 | 0.65765; 0.58841 |
+| Combined use, yield and ultimate | 0.658; 0.588 | 0.65764; 0.58840 |
 
-It all reproduces. A test's author should know four things about it: 14.3 and 13.0 are 13.65 ± 5% rounded, and unrounded give 12,157 and 4,831 N; the screw thread's area uses D1 = 4.92, where the basic profile has 4.917; c1 is used at a width of 1.25d, outside the 1.4 to 1.9 its own text allows; and the text says the narrower edge is the upper plate's, where its data give it to the lower.
+It all reproduces. A test's author should know five things about it: the stress takes the whole section as yielded, where π·ds³/16 would give 700.99 MPa; 14.3 and 13.0 are 13.65 ± 5% rounded, and unrounded give 12,157 and 4,831 N; the screw thread's area is printed with D1 = 4.92 but worked with 4.917 (4.92 gives 34.71); c1 is used at a width of 1.25d, outside the 1.4 to 1.9 its own text allows; and the text says the narrower edge is the upper plate's, where its data give it to the lower.
 
 ### B. New: an M10 through two steel plates
 
-ISO 4762 M10 × 40, class 10.9, threaded all along; an ISO 4032 nut; an ISO 7089 washer at each end; two 12 mm steel plates, 40 wide, holes 11. E 210,000 throughout. Bearing diameters 15.33 (head), 14.6 (nut). Tightened to 55 N·m, μ 0.12 at thread and head, Γ 25%. FA 8,000 N, FQ 2,000 N, n 0.5, μ 0.2 between the plates.
+ISO 4762 M10 × 40, class 10.9, threaded all along; an ISO 4032 nut; an ISO 7089 washer at each end, 20 across, 10.5 inside, 2 thick; two 12 mm steel plates, 40 wide, holes 11. E 210,000 throughout. Bearing diameters 15.33 (head), 14.6 (nut). Tightened at the head to 55 N·m, μ 0.12 at thread and head, Γ 25%. FA 8,000 N, FQ 2,000 N, n 0.5, μ 0.2 between the plates.
 
 - **Thread.** d2 = 9.025721, d3 = 8.159696, A3 = 52.2923, As = 57.9896, Anom = 78.5398 mm². Proof load 830 × 57.9896 = 48,131 N.
 - **Screw.** Grip 2 + 12 + 12 + 2 = 28. δb = (0.8 × 10/78.5398 + (5 + 28)/52.2923)/210,000 = **3.49013 × 10⁻⁶** mm/N.
-- **Plates.** D = 14.6, the smaller. x = 1.91781, y = 2.73973, tan φ = 0.514859. The cone's widest is 14.6 + 28 × 0.514859 = 29.0161, inside 40. δc = 2 ln(25.6 × 18.0161/(3.6 × 40.0161))/(210,000π × 11 × 0.514859) = **6.22872 × 10⁻⁷**.
-- **Share.** φ = 0.622872/4.113001 = **0.151440**; nφ = 0.0757199. (By 30°, 0.1423; by [wileman], 0.1096.)
+- **Plates.** D = 14.6, the smaller. x = 1.91781, y = 2.73973, tan φ = 0.514859. The cone is 14.6 across at the washer's face, 14.6 + 4 × 0.514859 = 16.6594 at the plate's, and 14.6 + 28 × 0.514859 = 29.0161 at its widest, inside 40. From each end, the washer, on 10.5: 9.20056 × 10⁻⁸; the plate, on 11: 2.11067 × 10⁻⁷. Twice both, δc = **6.06145 × 10⁻⁷**.
+- **Share.** φ = 0.606145/4.096274 = **0.147975**; nφ = 0.0739874. (By 30°, 0.1390; by [wileman], 0.1096.)
 - **Preload.** 55,000/(4.512861 × (0.0529005 + 0.1385641) + 0.12 × 12.915/2) = 55,000/(0.864053 + 0.7749) = **33,558 N**, so K = 0.16390. Between 25,169 and 41,948 N.
-- **Tightening.** σ = 578.69, τ = 28,995.9/124.572 = 232.76, together 705.28 MPa: **0.750** of yield, 940.
-- **Settling.** 3 + 2 × 3 + 3 × 2 = 15 µm (the table's row for a load across, surfaces under 10 µm): 0.015/4.113001 × 10⁶ = **3,647 N**, 11% of nominal, over twice the usual 5%, since the joint is short and has five interfaces. [5020b] (Table 1) warns of just that.
-- **Least preload** 25,169 − 3,647 = 21,522 N. **It parts at** 21,522/(1 − 0.07572) = **23,285 N**, 2.91 times the load.
-- **Slip.** The plates keep 21,522 − 0.92428 × 8,000 = 14,127 N, and hold 0.2 of it: **2,825 N**, 1.41 times the load.
-- **Screw at most.** 41,948 + 605.8 = **42,553 N**, 0.884 of proof.
-- **Pressure.** On the plate under a washer's whole face, 42,553/219.126 = 194 MPa (at least; a washer bends). On the washer under the nut, 42,553/80.825 = 526 MPa.
-- **Fatigue.** 0.07572 × 8,000/(2 × 57.99) = 5.22 MPa, where the limit is 0.85 × 60 = 51.
+- **Tightening.** σ = 578.69, τ = 28,995.9/124.572 = 232.76, together 705.28 MPa: **0.750** of yield, 940. At the top of the scatter, 0.938 if both stresses grow with the preload, and 0.889 if the torque is exact and only the friction is lower.
+- **Settling.** 3 + 2 × 3 + 3 × 2 = 15 µm (the table's row for a load across, surfaces under 10 µm): 0.015/4.096274 × 10⁶ = **3,662 N**, 11% of nominal, over twice the usual 5%, since the joint is short and has five interfaces. [5020b] (Table 1) warns of just that.
+- **Separation.** Least preload, 25,169 − 3,662 = **21,507 N**, 2.69 times the load. By the springs the plates part at 21,507/(1 − 0.073987) = 23,225 N.
+- **Slip.** With all the load off them, the plates keep 13,507 N and hold 0.2 of it: **2,701 N**, 1.35 times the load. By the springs, 14,099 and 2,820 N.
+- **Screw at most.** 41,948 + 591.9 = **42,539 N**, 0.884 of proof.
+- **Pressure.** On the plate under a washer's whole face, 42,539/219.126 = 194 MPa (at least; a washer bends). On the washer under the nut, 42,539/80.825 = 526 MPa.
+- **Fatigue.** 0.073987 × 8,000/(2 × 57.9896) = 5.10 MPa, where the limit is 0.85 × 60 = 51.
 
 **Four of them,** 80 mm apart both ways, holding 4,000 N in the plates' plane, 100 mm off the group's middle: 1,000 N each, and 400,000 × 56.5685/12,800 = 1,767.8 N round the middle, 1,250 along each axis. The worst two screws carry √(1,250² + 2,250²) = **2,573.9 N**, and the other two 1,274.8. A joint that split the load evenly would say 1,000.
 
@@ -166,8 +166,10 @@ ISO 4762 M8 × 25, class 8.8, threaded all along, and an ISO 7089 washer, throug
 - **Screw.** Grip 11.6. δb = (3.2/50.2655 + (4 + 11.6)/32.8410)/210,000 + 2.64/(50.2655 × 70,000) = **3.31543 × 10⁻⁶**.
 - **Plates.** One cone, D = 12.33, tan φ = 0.348 + 0.013 ln 0.940795 + 0.193 ln 2.433090 = 0.518815. The washer, 12.33 to 13.9902 on its 8.4 hole, 9.57637 × 10⁻⁸; the plate, to 24.3665 on 9, 7.32566 × 10⁻⁷. δc = **8.28330 × 10⁻⁷**.
 - **Share.** φ = **0.199898**, nφ = 0.0999490.
-- **Preload.** 21,000/(0.696950 + 0.6219) = **15,923 N**, 75% of proof, the usual aim. Between 11,942 and 19,904. Settled 3 + 3 + 2 × 2 = 10 µm: 2,413 N. Warm +1,723, cold −1,149.
-- **Least,** cold: 8,380 N. Parts at 9,311 N, 4.66 times the load. Holds 0.15 × (8,380 − 1,800) = 987 N across, 3.29 times.
+- **Preload.** 21,000/(0.696950 + 0.6219) = **15,923 N**, 75% of proof, the usual aim. Between 11,942 and 19,904.
+- **Tightening.** σ = 434.95, τ = 177.61, together 532.74 MPa: 0.832 of yield, 640. At the top of the scatter, **1.04** if both stresses grow with the preload, and 0.986 if only the friction is lower. So 21 N·m can already make this screw yield.
+- **Settling and heat.** 3 + 3 + 2 × 2 = 10 µm: 2,413 N. Warm +1,723, cold −1,149.
+- **Least,** cold: **8,380 N**, 4.19 times the load; by the springs it parts at 9,311. With all the load off the plates it holds 0.15 × 6,380 = **957 N** across, 3.19 times; by the springs, 987.
 - **Most,** warm and loaded: 19,904 + 1,723 + 200 = **21,827 N**, past the proof load: 1.028 of it. The usual 75%, a torque wrench, and a warm day are together too much, and no single number says so.
 - **Pressure.** With the washer, 21,827/137.445 = 159 MPa. Without, 21,827/55.786 = **391 MPa**, where 6082-T6 is usually given a yield of about 250. Here the washer is the joint.
 - **Thread.** Engaged 25 − 11.6 = 13.4, of which 10.9 counts. Its area is 239.704 mm²; R = 0.526566, c3 = 1.045735: it strips at 180 × 239.704 × 1.045735 = **45,120 N**, so the screw breaks first.
@@ -175,7 +177,7 @@ ISO 4762 M8 × 25, class 8.8, threaded all along, and an ISO 7089 washer, throug
 
 ### D. Published: Shigley's Example 8-5, as [sandia] works it
 
-A 5/8-11 cap screw, a 1/16 in washer and 5/8 in steel plate (E 30 × 10⁶ psi) on tapped cast iron (16 × 10⁶), preload 14,400 lb, load 5,000 lb. Shigley's 30° cone, 0.9375 in at the head, a grip of 1.0 in, half the iron's thread counted.
+A 5/8-11 cap screw, a 1/16 in washer and 5/8 in steel plate (E 30 × 10⁶ psi) on tapped cast iron (16 × 10⁶), preload 14,400 lb, load 5,000 lb. Shigley's 30° cone, 0.9375 in at the head, the hole taken as 0.625 in, the screw's own size; a grip of 1.0 in, half the iron's thread counted; the screw's stiffness As·E/grip, with As 0.226 in², not formula 2.
 
 | | Published | Ours |
 |---|---|---|
@@ -189,7 +191,7 @@ That least preload is 0.65 × 14,400 less 5% of the most, 19,440. Its yield and 
 
 ### The scatter, from data
 
-[5020b]'s Table 6 lists 30 preloads, all tightened to 450 in·lb on 3/8 in fasteners, from 3,054 to 7,760 lb. Their mean is 4,720.6 and their standard deviation 1,097.0, so K = 0.25420. **Eight of the 30 fall outside ±25%, and three outside ±35%.** It's a good test case for whatever Silico says about scatter, and a reason to say a range and never one force.
+[5020b]'s Table 6 lists 30 preloads, ten 3/8 in fasteners tightened three times each to 450 in·lb, as received, from 3,054 to 7,760 lb. Their mean is 4,720.6 and their standard deviation 1,097.0, so K = 0.25420. **Eight of the 30 fall outside ±25%, and three outside ±35%.** [5020b] calls that unusually high. It's a good test case for whatever Silico says about scatter, and a reason to say a range and never one force.
 
 ## 4. Fastener data
 
@@ -211,7 +213,7 @@ That least preload is 0.65 × 14,400 less 5% of the most, 19,440. Its yield and 
 |---|---|---|
 | ISO 7089, M3 to M24 | FreeCAD's fastener add-on (LGPL-2.1), [MechaHandbook](https://mechahandbook.com/en/tools/standard-components/washers/plain-washer-normal/), and [Westfield](https://www.westfieldfasteners.co.uk/Standards/Washer_FormA_M.html), whose table is DIN 125's and says ISO 7089 has the same sizes | All agree (script) |
 | ISO 4762 | The add-on and [Westfield](https://www.westfieldfasteners.co.uk/Standards/ScrewBolt_SHCap_M.html) | Agree on 7 columns, but for M36's least shank (35.61, 35.67) (script). Westfield's own table has two slips, M8's least head width and M1.6's least height |
-| ISO 4014, 4017 | The add-on, [MechaHandbook](https://mechahandbook.com/en/tools/standard-components/bolts/hex-bolt/), [MechCodex](https://mechcodex.com/reference/hex-bolt-dimensions-metric) | Height agrees. **M14's width across flats is 22 in the add-on and 21 in the others.** The bearing diameter differs at every size, most at the small ones: M6's is 9.5 against 8.88 (script) |
+| ISO 4014, 4017 | The add-on, [MechaHandbook](https://mechahandbook.com/en/tools/standard-components/bolts/hex-bolt/), [MechCodex](https://mechcodex.com/reference/hex-bolt-dimensions-metric) | Height agrees. **M14's width across flats is 22 in the add-on and 21 in the others.** The add-on's two tables disagree with each other on M6's bearing diameter, 9.5 for ISO 4017 and 8.9 for ISO 4014, against MechaHandbook's 8.88 (script). MechCodex gives none |
 | ISO 4032 | The same three: [1](https://mechahandbook.com/en/tools/standard-components/nuts/hex-nut/), [2](https://mechcodex.com/reference/hex-nut-dimensions-metric) | The same: heights agree, but M14's width and most bearing diameters don't (script) |
 | ISO 10642 | The add-on, MechaHandbook, Westfield | Head width agrees for M3 to M20 in the first two (script); Westfield differs at M2 and M2.5 |
 | ISO 898-1 | [biopdi](https://biopdi.com/iso-898-1-mechanical-properties-of-bolts/), [MechCodex](https://mechcodex.com/reference/metric-bolt-property-classes) | The three classes agree: proof 580 (600 past M16), 830, 970 MPa |
@@ -241,7 +243,7 @@ What we'd not have guessed:
 - **A one-beam bolt has no stiffness.** With `ELEMENT=`, the beam is deleted. Once locked, the joint is too stiff and the screw takes the wrong share. A beam bolt needs more beams in line with it.
 - **`*COUPLING` with `*DISTRIBUTING` doesn't join anything.** It spreads a load given at its node, which never moves. Joining a beam to a plate takes `*DISTRIBUTING COUPLING` (translations only, and best under 50 nodes), `*KINEMATIC`, or `*RIGID BODY`, which refuses a beam's nodes.
 - **Contact** between second-order elements should be face to face (`TYPE=SURFACE TO SURFACE`) or mortar, and one deck can use only one kind. Its spring slope is ours to pick: at 50 times E, it adds 0.03% to joint B's δc; at 5 times, 0.3%.
-- **The cut mustn't touch a contact face,** so there's a layer of elements between it and the head.
+- **The cut wants a layer of its own.** The manual says it mustn't lie next to second-order elements whose faces are in contact, nor hold an edge or a corner of an element that has no face on it. The source shows why: it splits only the elements with a face on the cut, so any other that touches it stays joined across. A plane through tetrahedra nearly always has such elements, so the shank needs a layer of wedges or bricks there.
 
 **The levels,** cheapest first. The first three are at most one linear solve; levels 3 to 5 iterate on contact, and what that costs is the solver study's to measure:
 
@@ -263,7 +265,7 @@ What's published on cost and accuracy: [kim] has the solid screw nearest to its 
 **For the solver's tests.**
 
 - **The appendix's deck** has six elements and exact answers, contact springs included: 30,000 N of preload, then 35,003.33 N in the screw and 20,003.33 between the plates for 15,000 N at the head; 32,504.17 and 17,504.17 with the load halfway into each plate; 50,000 and 0 past separation; and back to 30,000. A small solver of our own that reads the deck gives the same five steps. CalculiX hasn't been given it.
-- **Joint B, meshed:** with a plain shank 8.160 across, the load on the plates under the washers (n = 1), and faces with no friction, the screw should take 0.11 to 0.15 of it before the plates part. The nut's engaged thread is 20% of δb by formula 2, and a tied thread will be stiffer, so expect the share a little high.
+- **Joint B, meshed:** with a plain shank 8.160 across, the load on the plates under the washers (n = 1), and faces with no friction, the screw should take 0.11 to 0.18 of it before the plates part: [wileman]'s share at the low end, and at the high one VDI's with a tied thread that doesn't stretch, the engaged thread being 20% of δb by formula 2.
 - **The solver study's own wide joint** (a 10 mm screw, 11 mm holes, a 17 mm head, two 12 mm steel plates 60 across): φ is 0.168 by the cone, 0.164 by 30°, and 0.175 by [wileman], with 0.4d of screw counted in each head. Its loads come in at the rims, so it takes n times that.
 
 ## 6. How it could live in Silico
@@ -271,6 +273,10 @@ What's published on cost and accuracy: [kim] has the solid screw nearest to its 
 ### 6.1 What the object is
 
 A feature in the timeline that makes no body, as a sketch or a construction plane does. It comes after the holes it joins, so a hole that breaks breaks it, `suppress_feature` and the timeline's edits work on it, and it has its own errors.
+
+**It should read the bodies as finished,** not as they stood at its place in the timeline. A pocket cut later where a head sits, or a plate thinned later, changes the joint, and a joint that read only what came before it would go on giving the old grip. Nothing is built from a joint, so nothing can go round in a circle. The cost is that a later feature can break a joint before it, which is what's wanted here and new to the timeline.
+
+The fields, as a sketch of the form (the IDs are written to be read, not in the file's own form):
 
 ```json
 {
@@ -292,6 +298,7 @@ A feature in the timeline that makes no body, as a sketch or a construction plan
 ```
 
 - **`holes`** go from the head to the nut or the thread, one entry a plate: a `hole` feature, a pattern or mirror of one, or, for a hole no `hole` made (an import's, a pocket's), its wall by stable name.
+- **Still missing from it:** the temperatures, how rough the faces are, for settling, and a nut's class.
 - **`least_thread`** is the thread the design asks for: engaged in a tapped hole, or sticking out past a nut. The command fills it (question 12), and the file holds the number.
 - **`loads`** are what the joint is designed for, on one screw, `entry` being section 2's n. Once there's a study, it gives each screw's load itself, and the numbers are worked out for both.
 - **Worked out and never stored:** the grip and each plate's part of it, the thread engaged, what sticks out, the washers' seats, the preload's range, and section 2's numbers.
@@ -308,7 +315,7 @@ A feature in the timeline that makes no body, as a sketch or a construction plan
 
 **Both, the part first.** In an assembly the joint is in the assembly's file and names holes in others. It writes nothing into them, so a part is never changed by an assembly it's used in, which is SolidWorks' Hole Series' trouble. A part edited later is read again, and the joint finds its holes or fails naming them, as docs/roadmap/m8-assembly.md has every joint do.
 
-There, it should also hold the parts together. A tightened joint lets nothing move, so it solves as M8's *fixed* joint, its frames the first screw's axis and the faces that meet. A second statement that the parts are fixed would be one of the repeats section 1 counts.
+There, it should also hold the parts together. A tightened joint lets nothing move, so it solves as M8's *fixed* joint, its frames the first screw's axis and the faces that meet. Those two leave the parts free to turn about that axis, so a second hole settles it, or, for a single screw, a stored axis, as that plan (decision 12) asks of this design. A second statement that the parts are fixed would be one of the repeats section 1 counts.
 
 ### 6.3 Does it make its holes?
 
@@ -318,9 +325,11 @@ There, it should also hold the parts together. A tightened joint lets nothing mo
 | It joins holes that are there | Fits everything built; imports and assemblies work | Alone, the user drills first, then joins |
 | **It joins them, and one command makes both** | One step to do, undo, and redo. The file shows plain holes | The size is in the joint and in each hole |
 
-**The third.** `add_bolted_joint`, given points and plates in place of `holes`, writes a sketch's holes and the joint in one transaction: clearance in all but the last, and clearance or the tap drill there. Changing the screw from M8 to M10 through the joint rewrites its holes in the same step and reports each change, as `remove_feature` reports what it rewired. A hole changed by hand so that the screw no longer goes in is an error on the joint, not a guess.
+**The third,** within one part for now: a command that drills two parts' files and joins them edits several files at once, and no session can yet (docs/roadmap/m8-assembly.md, decision 12, not merged). In an assembly the joint joins holes that are there. `add_bolted_joint`, given points and plates in place of `holes`, writes a sketch's holes and the joint in one transaction: clearance in all but the last, and clearance or the tap drill there. Changing the screw from M8 to M10 through the joint rewrites its holes in the same step and reports each change, as `remove_feature` reports what it rewired. A hole changed by hand so that the screw no longer goes in is an error on the joint, not a guess.
 
-**A pattern of holes is a pattern of screws.** The joint takes every hole its features make. Holes drilled from one sketch meet exactly. Holes from two are paired by their axes, and the test is the real one: a straight screw passes two holes H₁ and H₂ across while their axes are no further apart than (H₁ − d)/2 + (H₂ − d)/2, and passes more than two if some one place is inside them all. SolidWorks' connector allows a tenth of the smallest radius, whatever the clearance.
+**A cost to settle first.** A hole's depth is measured from its sketch's plane, not from the body it's in (docs/ports/bodies.md, decision 2). So with one sketch on top of both plates, thickening the upper one makes the tapped hole in the lower one shallower by as much. Until a hole can start at its own body's face, which that note leaves for later, the command has to write the depth as an expression that adds what lies above, such as `"=top_t + 12"`, or put the lower hole on a sketch of its own. The first needs the plate's thickness to be a parameter.
+
+**A pattern of holes is a pattern of screws.** The joint takes every hole its features make. Holes drilled from one sketch meet exactly. Holes from two are paired by their axes, and the test is the real one: a straight screw d across passes two clearance holes H₁ and H₂ across while their axes are no further apart than (H₁ − d)/2 + (H₂ − d)/2, and passes more than two if some one place is inside them all. A tapped hole holds the screw on its own axis, so its term is 0, and each clearance hole must take the screw there. SolidWorks' connector allows a tenth of the smallest radius, whatever the clearance.
 
 ### 6.4 When a plate's thickness changes
 
@@ -338,7 +347,7 @@ Joints B and C both fail on it, C without anything looking wrong.
 
 **Threads are never modelled.** The bore is the tap drill's, the screw a plain cylinder, and the thread a pattern drawn on them. Real threads cost the kernel and the mesh a great deal, and no number in section 2 wants them. Someone printing a thread can cut one with `helix_cut`, which is built.
 
-**The screw is drawn, weighed, listed, and checked for room, but isn't one of the part's bodies.** A part's bodies are what's made from it (docs/design/m2.1-document-format.md, D2). If screws were bodies, a 3MF would print them and a study would mesh them. So the joint has its hardware apart: shown in the viewport and `render`, measured by `mass_properties` when asked, exported to STEP when asked, and part of `interference` once that read exists. It's built by the kernel from the file's numbers, a few cylinders and cones revolved.
+**The screw is drawn, weighed, listed, and checked for room, but isn't one of the part's bodies.** A part's bodies are what's made from it (docs/design/m2.1-document-format.md, D2). If screws were bodies, a 3MF would print them and a study would mesh them. So the joint has its hardware apart: shown in the viewport and `render`, measured by `mass_properties` when asked, exported to STEP when asked, and part of `interference` once that read exists. It's built by the kernel from the file's numbers, a few cylinders and cones revolved. docs/ports/bodies.md (decision 3) takes the same direction, and leaves the names, the fingerprint, and the exports' default to this design.
 
 ### 6.6 What goes wrong, as data
 
@@ -351,7 +360,7 @@ Every one names the joint as its feature, with ARCHITECTURE.md invariant 9's fie
 | The shank won't go through | `invalid_input` | `screw.diameter` | the wall | the hole's size for this screw |
 | Too short: not through the nut, or less thread than `least_thread` | `invalid_input` | `screw.length` | the last wall | the shortest standard length that does |
 | Too long: it meets a blind hole's end | `invalid_input` | `screw.length` | the hole's floor | the longest that clears it |
-| The last hole can't be tapped for this thread: not between its root and pitch diameters | `invalid_input` | `holes.1` | the wall | the tap drill's size |
+| The last hole can't be tapped for this thread: not between its least and pitch diameters, D1 and D2 | `invalid_input` | `holes.1` | the wall | the tap drill's size |
 | The plates don't meet | `invalid_input` | `holes` | the two faces | the gap |
 | The head has no flat, whole seat | `invalid_input` | `screw.head`, or `head_washer` | the face | the seat it needs |
 
@@ -372,7 +381,7 @@ No invariant has to change. The ones it leans on:
 - **5, bit-identical.** The arithmetic uses `libm`, as M7's expressions do. A contact solve's repeatability is the solver study's to show.
 - **7, a feature can target any body.** A joint reads two or more, and changes none.
 
-Outside the invariants, two changes to the format are needed, and the maintainer should hear of them, since both are hard to undo: **force, torque, and stress as kinds of number,** beside length and angle (N, N·m, MPa), and **a body's material,** which docs/study/simulation-ux.md (U3) puts on the body too, and docs/design/manufacturability.md (#653) leaves for later.
+Outside the invariants, two changes to the format are needed, and the maintainer should hear of them, since both are hard to undo: **force, torque, and stress as kinds of number,** beside length and angle (N, N·m, MPa), in the file and in M7's expressions alike, and **a body's material,** which docs/study/simulation-ux.md (U3) puts on the body too, and docs/design/manufacturability.md (#653) leaves for later. The joint itself adds a feature type and a fingerprint of its own, which are format too, but touch no document that has no joint.
 
 ## 7. The order
 
@@ -389,7 +398,9 @@ Outside the invariants, two changes to the format are needed, and the maintainer
 | 9 | **Solid screws with contact and preload,** level 4 | 7; contact | The full answer |
 | 10 | Countersunk and hex screws, M3 to M24, tables for inch, bolts to ground, prying | 3 | Breadth |
 
-**Why step 3 comes so early.** Two bodies in one part are possible today: a pad with no `base` starts a second one, and any number of `hole` features can drill from one sketch. (docs/ports/bodies.md, being written on docs/step-import-port, has the detail.) What it needs from bodies is already there: which faces meet, and how far through each hole goes. If materials are late, it can still give everything that doesn't need them: the fit, the preload, the screw's stress, and the tightening's. Stiffness, stripping, and pressure would be `null`, for want of a material.
+**Why step 3 comes so early.** Two bodies in one part are possible today: a pad with no `base` starts a second one, and any number of `hole` features can drill from one sketch. (docs/ports/bodies.md, being written on docs/step-import-port, has the detail.) The facts it needs from bodies are there: each hole's wall by name, with its axis and its two ends, so the walls in order along an axis give the plates, the grip, and any gap between them at the screw. Working that out is the joint's, and part of step 3. How much of two faces touch, further out, nothing says yet; bodies.md plans it as a read, `interference`, and only level 2 and up want it.
+
+If materials are late, the joint can still give what doesn't need them: the fit, the preload and its range, the stress while tightening, and separation and slip, judged with all of the load off the plates (rows 8 and 13) and settling at 5%. The load share would be `null` for want of a material, and with it the screw's load, the pressure, and fatigue; so would stripping and warming, and settling worked from the surfaces.
 
 **What it adds to the simulation plan** (docs/ports/fem.md, #777; docs/study/simulation-ux.md, #772):
 
@@ -419,14 +430,16 @@ Outside the invariants, two changes to the format are needed, and the maintainer
 7. Holes from different sketches: **paired by axis, and by whether a straight screw passes** (6.3).
 8. The design loads in the joint: **yes, on one screw, and optional** (6.1). For a group, the split of section 2's row 19 as a read, later.
 9. The stiffness formula: **VDI's cone,** since it takes narrow plates, layers, and tapped holes. Shigley's is a check on it, within 10% on this note's joints; the fitted one is for wide plates only.
-10. Preload: **a torque or a force, always with a scatter,** 25% unless said, and every limit judged at its worse end.
+10. Preload: **a torque or a force, always with a scatter,** 25% unless said, and every limit judged at its worse end, tightening too, with both its stresses growing with the preload. Separation and slip with **all of the load off the plates** (rows 8 and 13): simpler, safer, and in need of no stiffness.
 11. Settling: **worked from the surfaces when they're given, else 5%,** and said which.
 12. What `least_thread` is filled with: in a tapped hole, **what makes the screw break before the thread,** from the materials, or 1.5d without them, said to be a rule of thumb; past a nut, **two threads.**
 13. Verdicts: **ratios and the nearest limit, never "safe"** (6.6).
 14. Threads: **never geometry** (6.5).
 15. New error codes: **none.** New warnings: 6.6's four.
 16. Simulation levels: **0, 1, 2, then 4** (section 5).
-17. Forces and materials in the format: **designed with the simulation workspace, once** (6.7).
+17. Forces and materials in the format: **designed with the simulation workspace, once** (6.7). As changes to the format they're the maintainer's to veto, but they don't say what *native* means, so they aren't among his three.
+18. Which model does it read, the finished one or the one at its place in the timeline? **The finished one** (6.1).
+19. What keeps a tapped hole's depth when the plate above it grows? **A hole that starts at its own body's face,** and an expression until there is one (6.3).
 
 ## 9. What this note doesn't settle
 
