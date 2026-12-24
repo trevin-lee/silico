@@ -47,7 +47,7 @@ fn every_expression_row_is_as_it_says_in_silico_and_in_freecad_by_the_oracle() {
                     ("2.2", 26),
                     ("2.3", 36),
                     ("2.4", 45),
-                    ("2.5", 18),
+                    ("2.5", 20),
                     ("2.7", 5),
                     ("4.3", 1),
                 ]
@@ -122,6 +122,7 @@ fn the_rows_hold_every_probed_row_and_cite_sections_the_design_has() {
         "Quantity.cpp TestPowEQ1",
         "Quantity.cpp TestPowGT1",
         "Unit.cpp overflow",
+        "ExpressionParser.cpp isTokenAConstant",
         "Expression.cpp Evaluate.test_evaluate_simple",
     ] {
         assert!(
