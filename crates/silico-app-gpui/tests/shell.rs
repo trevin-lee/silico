@@ -1072,6 +1072,10 @@ fn a_quit_macos_asks_for_is_refused_till_the_person_has_answered_for_their_edits
                 step(vcx, &shell);
                 assert!(!read(vcx, &shell, |s, _| s.is_asking()));
             }
+            // Nothing the core has to say is on its way: its wake would find the app borrowed too.
+            until(vcx, &shell, "it's drawn, and nothing's read", |s, _| {
+                s.viewport().ready() && !s.timeline().busy()
+            });
             // Still busy when what's queued is run, it's asked about after a while, not dropped.
             let executor = vcx.executor();
             vcx.update(|_, _| {
