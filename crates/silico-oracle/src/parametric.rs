@@ -4,13 +4,12 @@
 //! rebuilds one as any document, its expressions worked out by the gate. FreeCAD 1.1.3 is
 //! given its parameters as a VarSet and its features' expressions in FreeCAD's words
 //! ([`translate`]), each bound to the property that holds its field, so FreeCAD's own engine
-//! drives FreeCAD's build; each bound property holds another number first, so a build that
-//! took no expression is another solid.
+//! drives FreeCAD's build; each bound property holds another number first, and is refused if
+//! FreeCAD has no expression on it at the end, so a build that took none is never compared.
 //!
-//! Compared, for each case: every parameter's value and every bound property's, as an
-//! expression row's are ([`expressions`]: bit for bit, or within [`SERIES_ULPS`] where an
-//! operation no IEEE rule rounds is in it or in a parameter it reads); the two solids, as a
-//! sketch-feature case's; and Silico's with the values worked by hand in the case's note.
+//! Compared, for each case: every parameter's value and every bound property's, by the rule
+//! an expression row's are (M7.0, section 10); the two solids, as a sketch-feature case's;
+//! and Silico's with the values worked by hand in the case's note.
 //!
 //! A sketch with a driven dimension is given to FreeCAD with its constraints
 //! ([`sketch::freecad_sketch`]), solved there, and has to be fully defined. A sketch with
@@ -23,14 +22,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use silico_core::document::{Document, Feature, Operation, ParameterKind, ParameterValue};
-use silico_core::expr::{Expression, Quantity};
+use silico_core::document::{Feature, Operation, ParameterValue};
+use silico_core::expr::{Expression, Quantity, Unit};
 use silico_core::sketch::Translation;
 
 use crate::Difference;
 use crate::compare::{Measured, Outcome as Solid};
-use crate::expressions::translate::{ANGLE, Dimension, LENGTH, NONE, is_series, translate};
-use crate::expressions::{Amount, Answer, FreecadParameter, Given, SERIES_ULPS};
+use crate::expressions::translate::{is_approximate, translate};
+use crate::expressions::{Answer, FreecadParameter, Given, SERIES_ULPS, unit_of};
 use crate::features::{self, Cases, FeatureCase, PartDesignFeature};
 use crate::freecad;
 use crate::sketch;
@@ -49,10 +48,10 @@ pub struct Model {
     pub cases: Cases,
     /// Its parameters for FreeCAD's VarSet, in the document's order.
     parameters: Vec<FreecadParameter>,
-    /// Those whose value has an operation no IEEE rule rounds in it, or in a parameter it
-    /// reads.
-    approximate: BTreeSet<String>,
-    dimensions: BTreeMap<String, Dimension>,
+    /// The expression of each parameter whose value is one.
+    expressions: BTreeMap<String, String>,
+    /// Each parameter's unit.
+    units: BTreeMap<String, Unit>,
 }
 
 /// The [`MODELS`] in `dir`, in that order; those it hasn't, left out.
@@ -73,38 +72,32 @@ fn freecad_name(name: &str) -> String {
 }
 
 /// The parameter `name`'s value, in its unit, as the gate has it.
-fn held(cases: &Cases, name: &str) -> Option<f64> {
+fn parameter_value(cases: &Cases, name: &str) -> Option<f64> {
     let mut parameters = cases.document.parameters().iter();
     parameters.find(|(n, _)| n == name).map(|(_, q)| q.value)
-}
-
-/// `text`, an expression as the document writes it, with its `=`.
-fn parsed(text: &str) -> Result<Expression, String> {
-    Expression::parse(text).map_err(|e| e.message().to_owned())
 }
 
 impl Model {
     fn new(file: &'static str, cases: Cases) -> Result<Model, String> {
         let document = cases.document.document();
-        let mut dimensions = BTreeMap::new();
+        let mut units = BTreeMap::new();
         for p in &document.parameters {
-            let unit = match p.kind {
-                ParameterKind::Length => LENGTH,
-                ParameterKind::Angle => ANGLE,
-                ParameterKind::Number => NONE,
-            };
-            dimensions.insert(p.name.clone(), unit);
+            let kind = p.kind.as_str();
+            let unit = unit_of(kind).ok_or_else(|| format!("{} is {kind}", p.name))?;
+            units.insert(p.name.clone(), unit);
         }
         let mut parameters = Vec::new();
+        let mut expressions = BTreeMap::new();
         for p in &document.parameters {
             let (value, expression) = match &p.value {
                 ParameterValue::Expression(text) => {
+                    expressions.insert(p.name.clone(), text.clone());
                     let text = text.strip_prefix('=').unwrap_or(text);
-                    let text = translate(text, &dimensions, &freecad_name)
+                    let text = translate(text, &units, &freecad_name)
                         .map_err(|e| format!("{}: {e}", p.name))?;
                     (None, Some(text))
                 }
-                _ => (held(&cases, &p.name), None),
+                _ => (parameter_value(&cases, &p.name), None),
             };
             parameters.push(FreecadParameter {
                 name: freecad_name(&p.name),
@@ -113,24 +106,19 @@ impl Model {
                 expression,
             });
         }
-        let approximate = approximate(document)?;
         Ok(Model {
             file,
             cases,
             parameters,
-            approximate,
-            dimensions,
+            expressions,
+            units,
         })
     }
 
     /// `text`, a feature's expression, in FreeCAD's words from outside the VarSet.
     fn words(&self, text: &str) -> Result<String, String> {
         let name = |name: &str| format!("Parameters.{}", freecad_name(name));
-        translate(
-            text.strip_prefix('=').unwrap_or(text),
-            &self.dimensions,
-            &name,
-        )
+        translate(text.strip_prefix('=').unwrap_or(text), &self.units, &name)
     }
 
     /// `case`, its references described ([`features::describe`]), for `oracle.py`'s
@@ -227,17 +215,28 @@ impl Model {
                         .to_owned(),
                 );
             }
+            // With a letter before the ID, which may start with a digit: FreeCAD reads the
+            // path to `Constraints.7k000001` as a name, a number, and a name.
+            let name = c.id.as_ref().map(|id| format!("c_{id}"));
             let path = c.id.as_ref().map(|id| format!("constraints.{id}.value"));
-            let text = path.as_deref().and_then(|path| unbound.remove(path));
-            let bound = text.map(|text| self.words(text)).transpose()?;
+            let bound = match (&name, path) {
+                (Some(name), Some(path)) => match unbound.remove(path.as_str()) {
+                    Some(text) => Some(Bound {
+                        property: format!("Constraints.{name}"),
+                        text: self.words(text).map_err(|e| format!("{path}: {e}"))?,
+                        path,
+                    }),
+                    None => None,
+                },
+                _ => None,
+            };
             constraints.push(Constraint {
                 kind: c.kind,
                 ints: c.ints,
                 value: c.value,
                 driving: c.driving,
-                name: bound.is_some().then_some(c.id).flatten(),
-                path: bound.is_some().then_some(path).flatten(),
-                expression: bound,
+                name,
+                bound,
             });
         }
         match unbound.keys().next() {
@@ -267,13 +266,8 @@ impl Model {
             ));
         }
         for ((name, ours), theirs) in ours.iter().zip(parameters) {
-            let exact = !self.approximate.contains(name);
-            found.extend(unlike(
-                &format!("the parameter {name}"),
-                *ours,
-                theirs,
-                exact,
-            )?);
+            let what = format!("the parameter {name}");
+            found.extend(unlike(&what, *ours, theirs, self.ulps(name))?);
         }
         let mut written = BTreeSet::new();
         for model in &case.model {
@@ -298,57 +292,37 @@ impl Model {
                 .expressions
                 .get(path)
                 .ok_or_else(|| format!("{id} {path} has no expression"))?;
-            let expression = parsed(text)?;
-            let ours = expression
-                .evaluate(self.cases.document.parameters())
-                .map_err(|e| e.to_string())?;
+            let ours = Expression::parse(text)
+                .and_then(|e| e.evaluate(self.cases.document.parameters()))
+                .map_err(|e| e.message().to_owned())?;
             // A sketch's angle FreeCAD holds in radians, and gives back in degrees.
-            let turned = matches!(feature.operation, Operation::Sketch(_))
-                && Amount::from(ours).unit == Amount::from(Quantity::angle(0.0)).unit;
-            let exact = !turned
-                && !is_series(text)
-                && !expression
-                    .names()
-                    .iter()
-                    .any(|n| self.approximate.contains(*n));
-            found.extend(unlike(&format!("{id} {path}"), ours, theirs, exact)?);
+            let turned = matches!(feature.operation, Operation::Sketch(_));
+            let ulps = if turned && ours.unit == Unit::ANGLE {
+                SERIES_ULPS
+            } else {
+                self.ulps(text)
+            };
+            found.extend(unlike(&format!("{id} {path}"), ours, theirs, ulps)?);
         }
         Ok(found)
+    }
+
+    /// How many doubles apart two values of `text`, an expression or a parameter's name, may
+    /// be (M7.0, section 10).
+    fn ulps(&self, text: &str) -> u64 {
+        if is_approximate(text, &self.expressions) {
+            SERIES_ULPS
+        } else {
+            0
+        }
     }
 }
 
 /// How `what`, which Silico works out to `ours`, isn't what FreeCAD's holds.
-fn unlike(
-    what: &str,
-    ours: Quantity,
-    theirs: &Given,
-    exact: bool,
-) -> Result<Option<String>, String> {
+fn unlike(what: &str, ours: Quantity, theirs: &Given, ulps: u64) -> Result<Option<String>, String> {
     let (ours, theirs) = (Answer::Gives(ours.into()), theirs.answer()?);
-    let ulps = if exact { 0 } else { SERIES_ULPS };
-    Ok(ours
-        .apart(&theirs, ulps)
-        .is_none()
+    Ok((!ours.is_within(&theirs, ulps))
         .then(|| format!("{what} is {ours} in Silico, and FreeCAD's holds {theirs}")))
-}
-
-/// The parameters of `document` whose value has an operation no IEEE rule rounds in it, or
-/// reads one that has.
-fn approximate(document: &Document) -> Result<BTreeSet<String>, String> {
-    let mut found = BTreeSet::new();
-    loop {
-        let before = found.len();
-        for p in &document.parameters {
-            if let ParameterValue::Expression(text) = &p.value
-                && (is_series(text) || parsed(text)?.names().iter().any(|n| found.contains(*n)))
-            {
-                found.insert(p.name.clone());
-            }
-        }
-        if found.len() == before {
-            return Ok(found);
-        }
-    }
 }
 
 /// The property of FreeCAD's feature for `feature` that holds the field at `path`; none for a
@@ -422,7 +396,8 @@ pub struct Driven {
     pub constraints: Vec<Constraint>,
 }
 
-/// An expression bound to a property of FreeCAD's feature.
+/// An expression bound to a property of FreeCAD's feature, or to a named constraint of its
+/// sketch.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Bound {
     /// The field's path in the document.
@@ -431,8 +406,8 @@ pub struct Bound {
     pub text: String,
 }
 
-/// A sketch's constraint in FreeCAD's terms ([`sketch::FreecadConstraint`]); one an
-/// expression drives with its name (its ID), its field's path, and the expression.
+/// A sketch's constraint in FreeCAD's terms ([`sketch::FreecadConstraint`]), and the
+/// expression that drives it, if one does.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Constraint {
     pub kind: &'static str,
@@ -440,8 +415,7 @@ pub struct Constraint {
     pub value: Option<f64>,
     pub driving: bool,
     pub name: Option<String>,
-    pub path: Option<String>,
-    pub expression: Option<String>,
+    pub bound: Option<Bound>,
 }
 
 /// What FreeCAD made of a case.
@@ -592,29 +566,5 @@ mod tests {
             assert_eq!(of(&polar(mode), "count").as_deref(), Some("Occurrences"));
             assert_eq!(of(&polar(mode), "distribution.length"), None);
         }
-    }
-
-    #[test]
-    fn a_parameter_is_as_exact_as_what_it_reads() {
-        let document = |parameters: &str| {
-            let text = format!(
-                "{{\"silico\": 1, \"units\": {{\"length\": \"mm\", \"resolution\": \"1nm\"}}, \
-                 \"naming\": 11, \"parameters\": [{parameters}], \"features\": []}}"
-            );
-            silico_core::document::read(text.as_bytes()).unwrap()
-        };
-        let number = |name: &str, value: &str| {
-            format!("{{\"name\": \"{name}\", \"kind\": \"number\", \"value\": {value}}}")
-        };
-        // c reads b, listed after it, which reads a's sine; d and f read none.
-        let all = [
-            number("c", "\"=b + 1\""),
-            number("b", "\"=a * 2\""),
-            number("a", "\"=sin(30 deg)\""),
-            number("d", "\"=sqrt(4) + f\""),
-            number("f", "2"),
-        ];
-        let found = approximate(&document(&all.join(", "))).unwrap();
-        assert_eq!(found.into_iter().collect::<Vec<_>>(), ["a", "b", "c"]);
     }
 }

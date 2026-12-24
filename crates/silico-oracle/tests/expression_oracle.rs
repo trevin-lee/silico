@@ -13,8 +13,8 @@ use std::path::Path;
 
 use serde_json::{Value as Json, json};
 use silico_oracle::expressions::{
-    self, Answer, Compared, FreecadPrinted, Given, Outcome, Row, compare, platform, report, rows,
-    silico,
+    self, Amount, Answer, Compared, FreecadPrinted, Given, Outcome, Row, compare, platform, report,
+    rows, silico,
 };
 
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle");
@@ -39,15 +39,15 @@ fn every_expression_row_is_as_it_says_in_silico_and_in_freecad_by_the_oracle() {
     assert_eq!(
         (found.agree, found.both_refuse, &found.differ),
         (
-            217,
-            45,
+            222,
+            41,
             &BTreeMap::from(
                 [
-                    ("2.1", 26),
-                    ("2.2", 25),
-                    ("2.3", 31),
-                    ("2.4", 36),
-                    ("2.5", 14),
+                    ("2.1", 28),
+                    ("2.2", 26),
+                    ("2.3", 36),
+                    ("2.4", 45),
+                    ("2.5", 18),
                     ("2.7", 5),
                     ("4.3", 1),
                 ]
@@ -96,6 +96,13 @@ fn the_rows_hold_every_probed_row_and_cite_sections_the_design_has() {
         "TestSpreadsheet.test_cath",
         "TestSpreadsheet.test_min",
         "TestSpreadsheet.test_max",
+        "TestSpreadsheet.test_sum",
+        "TestSpreadsheet.test_average",
+        "TestSpreadsheet.test_stddev",
+        "TestSpreadsheet.test_count",
+        "TestSpreadsheet.test_and",
+        "TestSpreadsheet.test_or",
+        "TestSpreadsheet.test_not",
         "TestSpreadsheet.testPrecedence",
         "TestSpreadsheet.testUnits",
         "TestSpreadsheet.testNumbers",
@@ -136,7 +143,10 @@ fn the_rows_hold_every_probed_row_and_cite_sections_the_design_has() {
         .filter(|r| matches!(&r.freecad, Some(expressions::Theirs::Each(_))))
         .map(|r| r.text.as_str())
         .collect();
-    assert_eq!(by_platform, ["3000000000", "3000000000 mm"]);
+    assert_eq!(
+        by_platform,
+        ["3000000000", "3000000000 mm", "max(1500000000 * 2, 1)"]
+    );
 }
 
 /// One row, `json`, read as the file is.
@@ -202,6 +212,10 @@ fn a_row_that_hides_a_disagreement_isnt_read() {
         (with("silico", json!("512 mm^1")), "is written"),
         (with("silico", json!({"refuses": ""})), "isn't an answer"),
         (with("tolerance", json!(5)), "tolerance"),
+        (
+            with("spelled_gives", json!("64")),
+            "what its spelling gives",
+        ),
     ] {
         assert!(said.contains(want), "{said}");
     }
@@ -215,6 +229,29 @@ fn a_row_that_hides_a_disagreement_isnt_read() {
     let mut spelt = both;
     spelt["spelled"] = json!("1");
     assert!(refused(spelt).contains("spelled for FreeCAD"));
+    // Refused by both as typed, and not in FreeCAD's words: with all four, or not read.
+    let worded = json!({"from": ["x"], "text": "ln(0)", "silico": {"refuses": "a"},
+        "freecad": {"refuses": "b"}, "spelled": "log(0)", "spelled_gives": "-inf",
+        "section": "2.4", "why": "outside its domain"});
+    row(worded.clone());
+    for (key, want) in [
+        ("section", "a reason without a section"),
+        ("why", "a section without a reason"),
+        ("spelled", "refused by both, and so differs by no section"),
+        (
+            "spelled_gives",
+            "refused by both, and so differs by no section",
+        ),
+        ("freecad", "doesn't say what FreeCAD answers"),
+    ] {
+        let mut one = worded.clone();
+        one.as_object_mut().unwrap().remove(key);
+        let said = refused(one);
+        assert!(said.contains(want), "{key}: {said}");
+    }
+    let mut refuses = worded;
+    refuses["spelled_gives"] = json!({"refuses": "c"});
+    assert!(refused(refuses).contains("refused by both"));
     // Unlisted, one answer where FreeCAD refuses.
     let unlisted = json!({"from": ["P6"], "text": "10 + 5mm", "silico": "15 mm",
         "freecad": {"refuses": "Unit mismatch"}});
@@ -232,8 +269,8 @@ fn the_harness_sees_each_side_answer_otherwise() {
     assert_eq!(
         against(&sum, same.clone()),
         Compared {
+            how: Vec::new(),
             apart: Some(0),
-            ..Compared::default()
         }
     );
     // One double off, another unit, a refusal, a truth value, another object: each is seen.
@@ -325,14 +362,30 @@ fn four_doubles_apart_pass_where_a_function_is_in_it_and_five_nowhere() {
     };
     let four = at(&exp, 4);
     assert_eq!((four.how.len(), four.apart), (0, Some(4)));
-    assert_eq!(at(&exp, 5).how.len(), 3, "{:?}", at(&exp, 5));
-    // The same through a parameter that has one, and not where none has.
-    let read = |value: &str| {
-        row(json!({"from": ["x"], "text": "a", "silico": "1",
-            "parameters": [{"name": "a", "kind": "number", "value": value}]}))
+    // Past the bound, how far is said too.
+    let five = at(&exp, 5);
+    assert_eq!((five.how.len(), five.apart), (3, Some(5)), "{five:?}");
+    assert!(five.how[1].ends_with(", 5 doubles away"), "{five:?}");
+    // The same through a parameter that has one, read through another too; not where none
+    // has, nor where the row doesn't read it.
+    let read = |text: &str, value: &str| {
+        row(
+            json!({"from": ["x"], "text": text, "silico": "1", "parameters": [
+            {"name": "a", "kind": "number", "value": value},
+            {"name": "b", "kind": "number", "value": "=a"}]}),
+        )
     };
-    assert_eq!(at(&read("=exp(0)"), 4).how, [""; 0]);
-    assert!(!at(&read("=1"), 1).how.is_empty());
+    assert_eq!(at(&read("a", "=exp(0)"), 4).how, [""; 0]);
+    assert_eq!(at(&read("b", "=exp(0)"), 4).how, [""; 0]);
+    assert!(!at(&read("b", "=1"), 1).how.is_empty());
+    assert!(!at(&read("1", "=exp(0)"), 1).how.is_empty());
+    // An infinity is no double's neighbour.
+    let amount = |value| Amount { value, unit: NONE };
+    assert_eq!(amount(f64::MAX).apart(&amount(f64::INFINITY)), None);
+    assert_eq!(amount(f64::INFINITY).apart(&amount(f64::INFINITY)), Some(0));
+    assert_eq!(amount(f64::INFINITY).apart(&amount(-f64::INFINITY)), None);
+    assert_eq!(amount(f64::NAN).apart(&amount(f64::NAN)), Some(0));
+    assert_eq!(amount(f64::NAN).apart(&amount(1.0)), None);
     assert!(
         !at(
             &row(json!({"from": ["x"], "text": "sqrt(1)", "silico": "1"})),
@@ -369,7 +422,7 @@ fn what_each_file_holds_for_an_expression_is_compared_too() {
         compare(&printed, &silico(&printed), &outcome, "x").how
     };
     assert_eq!(with("max(1.2)", 1.2), [""; 0]);
-    assert!(with("max(1; 2)", 1.2)[0].contains("FreeCAD's file holds"));
+    assert!(with("max(1; 2)", 1.2)[0].contains("FreeCAD prints"));
     assert!(with("max(1.2)", 2.0)[0].contains("reads its own text back as 2.0"));
     let mut ours = printed.clone();
     ours.printed.as_mut().unwrap().silico = Some("max(1,2)".to_owned());
@@ -387,6 +440,48 @@ fn what_each_file_holds_for_an_expression_is_compared_too() {
             .how
             .is_empty()
     );
+}
+
+#[test]
+fn what_both_refuse_as_typed_freecad_refuses_in_its_own_words_or_the_row_says_what_it_gives() {
+    // FreeCAD refuses `ln(0)` for want of an ln; its log(0) is -inf, where Silico refuses.
+    let silent = row(json!({"from": ["x"], "text": "ln(0)",
+        "silico": {"refuses": "\"=ln(0)\" takes the ln of 0, outside its domain"},
+        "freecad": {"refuses": "Unknown function"}}));
+    let typed = Given::Refused("Unknown function: 0".to_owned());
+    let minus = gives(f64::NEG_INFINITY, NONE);
+    let how = against(&silent, vec![typed.clone(), minus.clone()]).how;
+    assert_eq!(how.len(), 1, "{how:?}");
+    assert!(
+        how[0].starts_with("FreeCAD gives -inf for it in its own words, \"log(0)\""),
+        "{how:?}"
+    );
+    // Refused in its words too, it's refused by both; not asked them, it's seen.
+    let refuses = Given::Refused("no".to_owned());
+    assert_eq!(
+        against(&silent, vec![typed.clone(), refuses.clone()]).how,
+        [""; 0]
+    );
+    assert!(against(&silent, vec![typed.clone()]).how[0].contains("a spelling the row hasn't"));
+    // The row saying so, and FreeCAD's answer held to what it says, words and value both.
+    let mut said = silent;
+    said.spelled = Some(Some("log(0)".to_owned()));
+    said.spelled_gives = Some(Answer::Gives(Amount {
+        value: f64::NEG_INFINITY,
+        unit: NONE,
+    }));
+    (said.section, said.why) = (Some("2.4".to_owned()), Some("its domain".to_owned()));
+    assert_eq!(
+        against(&said, vec![typed.clone(), minus.clone()]).how,
+        [""; 0]
+    );
+    for wrong in [refuses, gives(0.0, NONE)] {
+        let how = against(&said, vec![typed.clone(), wrong]).how;
+        assert!(how[0].ends_with("and not -inf"), "{how:?}");
+    }
+    said.spelled = Some(Some("log(0.0)".to_owned()));
+    let how = against(&said, vec![typed, minus]).how;
+    assert!(how[0].contains("is said to be \"log(0.0)\""), "{how:?}");
 }
 
 #[test]
@@ -411,21 +506,27 @@ fn a_report_counts_every_row_and_the_most_doubles_apart() {
     ];
     let ours: Vec<_> = rows.iter().map(silico).collect();
     let found = report(&rows, &ours, &theirs, "x");
-    assert_eq!((found.agree, found.both_refuse, found.rows()), (2, 1, 4));
+    // Silico's refusal of `1 2` isn't "a": reported, naming its row, and counted nowhere else.
+    assert_eq!((found.agree, found.both_refuse, found.rows()), (2, 0, 4));
     assert_eq!(found.differ, BTreeMap::from([("2.2".to_owned(), 1)]));
-    assert_eq!(
-        found.apart,
-        BTreeMap::from([("^", [0, 0, 0]), ("exp", [3, 0, 3])])
-    );
-    // Silico's refusal of `1 2` isn't "a": reported, naming its row.
+    assert_eq!(found.apart, BTreeMap::from([("exp", 3)]));
     assert_eq!(found.differences.len(), 1);
     assert!(found.differences[0].starts_with("the row \"1 2\" (x): Silico gives the refusal"));
     assert_eq!(
         found.to_string(),
-        "4 expression rows: 2 agree, 1 are refused by both, and 1 differ by \
-         docs/design/m7.0-parameters.md: 1 by section 2.2\n\
-         the most doubles between Silico and FreeCAD: ^ 0, exp 3"
+        "4 expression rows: 1 aren't as they say; 2 agree, 0 are refused by both, and 1 differ \
+         by docs/design/m7.0-parameters.md: 1 by section 2.2\n\
+         the most doubles between Silico and FreeCAD: exp 3"
     );
+    // FreeCAD far off, or lost: neither row agrees, and how far off is what's shown.
+    let far = f64::from_bits(1.0_f64.to_bits() + 1000);
+    let theirs = [
+        evaluated(vec![gives(far, NONE); 2]),
+        Outcome::Lost("crashed".to_owned()),
+    ];
+    let found = report(&rows[..2], &ours[..2], &theirs, "x");
+    assert_eq!((found.agree, found.differences.len()), (0, 2));
+    assert_eq!(found.apart, BTreeMap::from([("exp", 1000)]));
 }
 
 #[test]

@@ -1,47 +1,31 @@
-//! break-it on the expression oracle (M7.7; docs/ports/expressions.md, section 8): a thousand
-//! generated expressions, each evaluated by Silico and, in FreeCAD's words, by FreeCAD 1.1.3's
-//! engine, which has to give the same double; random texts, each that the core reads read by
-//! the harness's own reader too; and hostile rows and documents handed to the harness, each
-//! refused naming what's wrong with it, or seen as a difference.
+//! break-it on the expression oracle (M7.7; docs/ports/expressions.md, section 8): generated
+//! expressions, nested, of functions, and of operators with no parentheses, each evaluated by
+//! Silico and, in FreeCAD's words, by FreeCAD 1.1.3's engine, which has to give the same
+//! double; random texts, which the core and the harness's own reader read alike; and hostile
+//! rows and documents handed to the harness, each refused naming what's wrong with it, or
+//! seen as a difference.
 //! Needs the FreeCAD oracle (`pixi install -e oracle`) and the workers built.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::BTreeMap;
+#[path = "common/random.rs"]
+mod random;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use random::Random;
 use serde_json::{Value as Json, json};
-use silico_core::expr::Expression;
-use silico_oracle::expressions::translate::{ANGLE, Dimension, LENGTH, NONE, series, translate};
+use silico_core::expr::{Expression, Unit};
+use silico_oracle::expressions::translate::{is_approximate, translate};
 use silico_oracle::expressions::{self, Answer, Outcome, Row, SERIES_ULPS, rows, silico};
 use silico_oracle::parametric;
 
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle");
 
-/// SplitMix64: the same expressions on every platform.
-struct Random(u64);
-
-impl Random {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-
-    fn pick<'a>(&mut self, from: &[&'a str]) -> &'a str {
-        from[self.below(from.len())]
-    }
-
-    /// `text`, a space or two or none before it.
-    fn spaced(&mut self, text: &str) -> String {
-        let space = self.pick(&["", " ", "  "]);
-        format!("{space}{text}")
-    }
+/// `text`, a space or two or none before it.
+fn spaced(random: &mut Random, text: &str) -> String {
+    let space = random.pick(&["", " ", "  "]);
+    format!("{space}{text}")
 }
 
 /// Numbers small enough that no whole number passes 2^53 in a text this deep, where FreeCAD's
@@ -51,61 +35,60 @@ const NUMBERS: [&str; 16] = [
     "0.001", "11.3",
 ];
 
+/// A parameter, or a number written out, of `unit`.
+fn leaf(random: &mut Random, unit: Unit) -> String {
+    let words: &[&str] = match unit {
+        Unit::LENGTH if random.below(3) == 0 => return "width".to_owned(),
+        Unit::ANGLE if random.below(3) == 0 => return "tilt".to_owned(),
+        Unit::LENGTH => &["mm", "cm", "m", "in", "ft"],
+        Unit::ANGLE => &["deg", "rad"],
+        _ => {
+            let numbers = ["n", "pi", "3", "2", "0.5", "7", "1.75", "12", ".25"];
+            return random.pick(&numbers).to_owned();
+        }
+    };
+    let (word, number) = (random.pick(words), random.pick(&NUMBERS));
+    format!("{number}{}", spaced(random, word))
+}
+
 /// An expression whose result is of `unit`, `depth` operators deep at most, of operations IEEE
 /// 754 rounds alone (section 6), so both programs give one double.
-fn exact(random: &mut Random, unit: Dimension, depth: usize) -> String {
-    let leaf = |random: &mut Random| match unit {
-        LENGTH if random.below(3) == 0 => "width".to_owned(),
-        ANGLE if random.below(3) == 0 => "tilt".to_owned(),
-        LENGTH | ANGLE => {
-            let word = if unit == LENGTH {
-                random.pick(&["mm", "cm", "m", "in", "ft"])
-            } else {
-                random.pick(&["deg", "rad"])
-            };
-            let number = random.pick(&NUMBERS);
-            format!("{number}{}", random.spaced(word))
-        }
-        _ => random
-            .pick(&["n", "pi", "3", "2", "0.5", "7", "1.75", "12", ".25"])
-            .to_owned(),
-    };
+fn exact(random: &mut Random, unit: Unit, depth: usize) -> String {
     if depth == 0 {
-        return leaf(random);
+        return leaf(random, unit);
     }
     let one = |random: &mut Random| exact(random, unit, depth - 1);
     let bare = |random: &mut Random| random.pick(&NUMBERS).to_owned();
     match random.below(14) {
-        0 => leaf(random),
+        0 => leaf(random, unit),
         1..=3 => {
-            // Left to right, so what's on the right of a minus is in parentheses.
             let sign = random.pick(&["+", "-"]);
             let (left, right) = (one(random), one(random));
-            let (sign, right) = (random.spaced(sign), random.spaced(&format!("({right})")));
-            format!("{left}{sign}{right}")
+            let right = spaced(random, &format!("({right})"));
+            format!("{left}{}{right}", spaced(random, sign))
         }
         4 => {
             // Decision 1: a bare literal beside a length or an angle, on either side.
             let (part, number) = (one(random), bare(random));
             let sign = random.pick(&["+", "-"]);
             if random.below(2) == 0 {
-                format!("({part}) {sign}{}", random.spaced(&number))
+                format!("({part}) {sign}{}", spaced(random, &number))
             } else {
-                format!("{number}{} ({part})", random.spaced(sign))
+                format!("{number}{} ({part})", spaced(random, sign))
             }
         }
         5 | 6 => {
-            let number = exact(random, NONE, depth - 1);
+            let number = exact(random, Unit::NONE, depth - 1);
             let part = one(random);
             match random.below(3) {
-                0 => format!("({number}) *{}", random.spaced(&format!("({part})"))),
+                0 => format!("({number}) *{}", spaced(random, &format!("({part})"))),
                 1 => format!("({part})*({number})"),
-                _ => format!("({part}) /{}", random.spaced(&format!("({number})"))),
+                _ => format!("({part}) /{}", spaced(random, &format!("({number})"))),
             }
         }
         7 => {
             let part = format!("({})", one(random));
-            format!("-{}", random.spaced(&part))
+            format!("-{}", spaced(random, &part))
         }
         8 => {
             let name = random.pick(&["abs", "floor", "ceil", "round"]);
@@ -122,21 +105,21 @@ fn exact(random: &mut Random, unit: Dimension, depth: usize) -> String {
             // sqrt of a square of its unit: an area for a length.
             let part = one(random);
             let square = format!("sqrt(({part}) * ({part}))");
-            if unit == ANGLE { part } else { square }
+            if unit == Unit::ANGLE { part } else { square }
         }
-        12 if unit != NONE => {
-            let number = exact(random, NONE, depth - 1);
-            let word = if unit == LENGTH {
+        12 if unit != Unit::NONE => {
+            let number = exact(random, Unit::NONE, depth - 1);
+            let word = if unit == Unit::LENGTH {
                 random.pick(&["mm", "cm", "in", "ft"])
             } else {
                 random.pick(&["deg", "rad"])
             };
-            format!("({number}){}", random.spaced(word))
+            format!("({number}){}", spaced(random, word))
         }
         12 => {
             let (left, right) = (
-                exact(random, LENGTH, depth - 1),
-                exact(random, LENGTH, depth - 1),
+                exact(random, Unit::LENGTH, depth - 1),
+                exact(random, Unit::LENGTH, depth - 1),
             );
             format!("({left}) / ({right})")
         }
@@ -146,8 +129,9 @@ fn exact(random: &mut Random, unit: Dimension, depth: usize) -> String {
 
 /// One operation no IEEE rule rounds, of exact parts: within [`SERIES_ULPS`] in both.
 fn one_series(random: &mut Random) -> String {
-    let small = exact(random, NONE, 2);
-    let (length, angle) = (exact(random, LENGTH, 2), exact(random, ANGLE, 2));
+    let small = exact(random, Unit::NONE, 2);
+    let length = exact(random, Unit::LENGTH, 2);
+    let angle = exact(random, Unit::ANGLE, 2);
     match random.below(12) {
         0 => format!("sin({angle})"),
         1 => format!("cos({angle})"),
@@ -155,7 +139,7 @@ fn one_series(random: &mut Random) -> String {
         3 => format!("asin(({small}) / 40)"),
         4 => format!("acos(({small}) / 40)"),
         5 => format!("atan({small})"),
-        6 => format!("atan2({length}, {})", exact(random, LENGTH, 2)),
+        6 => format!("atan2({length}, {})", exact(random, Unit::LENGTH, 2)),
         7 => format!("exp(({small}) / 10)"),
         8 => format!("ln(abs({small}))"),
         9 => format!("log10(abs({small}))"),
@@ -165,9 +149,85 @@ fn one_series(random: &mut Random) -> String {
             if random.below(2) == 0 {
                 format!("pow({length}, {by})")
             } else {
-                format!("({small}) ^{}", random.spaced(by))
+                format!("({small}) ^{}", spaced(random, by))
             }
         }
+    }
+}
+
+/// Operands and the operators between them, with no parentheses: how they group is the
+/// grammar's to say.
+#[derive(Default)]
+struct Chain {
+    text: String,
+    /// Each operand's operator before it (a space for the first), and whether a minus is on it.
+    operands: Vec<(char, bool)>,
+}
+
+impl Chain {
+    fn push(&mut self, random: &mut Random, before: char, operand: &str) {
+        let minus = random.below(3) == 0;
+        self.push_signed(random, before, minus, operand);
+    }
+
+    fn push_signed(&mut self, random: &mut Random, before: char, minus: bool, operand: &str) {
+        if before != ' ' {
+            self.text.push_str(&spaced(random, &before.to_string()));
+            self.text.push_str(&spaced(random, ""));
+        }
+        self.text.push_str(if minus { "-" } else { "" });
+        self.text.push_str(operand);
+        self.operands.push((before, minus));
+    }
+
+    /// Up to three terms of up to three factors, its result of `unit`. A power is of 2, so
+    /// it's exact, and small, so no whole number passes 2^53.
+    fn new(random: &mut Random, unit: Unit) -> Chain {
+        let mut chain = Chain::default();
+        let terms = 1 + random.below(3);
+        // A bare literal may come first only where a length or an angle is next to it.
+        let bare_first = terms == 2 && random.below(4) == 0;
+        for term in 0..terms {
+            let sign = match term {
+                0 => ' ',
+                _ => ['+', '-'][random.below(2)],
+            };
+            let bare = match term {
+                0 => bare_first,
+                _ => !bare_first && random.below(4) == 0,
+            };
+            if unit != Unit::NONE && bare {
+                let number = random.pick(&NUMBERS);
+                chain.push(random, sign, number);
+                continue;
+            }
+            let factors = 1 + random.below(3);
+            // The factor of the unit, which nothing divides by.
+            let of_unit = (unit != Unit::NONE).then(|| random.below(factors));
+            for factor in 0..factors {
+                let before = match factor {
+                    0 => sign,
+                    _ if of_unit == Some(factor) => '*',
+                    _ => ['*', '/'][random.below(2)],
+                };
+                if of_unit == Some(factor) {
+                    let operand = leaf(random, unit);
+                    chain.push(random, before, &operand);
+                } else if random.below(2) == 0 {
+                    let operand = leaf(random, Unit::NONE);
+                    chain.push(random, before, &operand);
+                } else {
+                    chain.push(random, before, "2");
+                    let by = random.pick(&["1", "2", "3"]);
+                    chain.push(random, '^', by);
+                    if random.below(2) == 0 {
+                        let by = random.pick(&["1", "2"]);
+                        chain.push_signed(random, '^', false, by);
+                    }
+                }
+            }
+        }
+        chain
     }
 }
 
@@ -189,34 +249,42 @@ fn row(text: &str, silico: Answer) -> Row {
         silico,
         freecad: None,
         spelled: None,
+        spelled_gives: None,
         section: None,
         why: None,
         printed: None,
     }
 }
 
-/// How many doubles lie between `a` and `b`.
-fn doubles_between(a: f64, b: f64) -> i128 {
-    let place = |x: f64| {
-        let magnitude = i128::from(x.abs().to_bits());
-        if x < 0.0 { -magnitude } else { magnitude }
-    };
-    (place(a) - place(b)).abs()
-}
-
 #[test]
 fn generated_expressions_give_one_double_in_silico_and_in_freecads_words_by_the_oracle() {
     // A disagreement M7.0 doesn't list, in a combination no row has, shows here. FreeCAD is
     // asked each text in its own words (`translate`), so a chosen difference of spelling
-    // isn't one of value. `/ 0` and the like, which Silico refuses, are left out and counted.
+    // isn't one of value. What Silico refuses is left out, for the two reasons there are.
+    let units = [Unit::NONE, Unit::LENGTH, Unit::ANGLE];
     let mut random = Random(20_261_224);
     let mut texts: Vec<String> = Vec::new();
     for i in 0..700 {
-        let unit = [NONE, LENGTH, ANGLE][i % 3];
         let depth = 1 + random.below(3);
-        texts.push(exact(&mut random, unit, depth));
+        texts.push(exact(&mut random, units[i % 3], depth));
     }
     texts.extend((0..500).map(|_| one_series(&mut random)));
+    // Each operator on both sides of an operand, a minus on it or not, so a core that groups
+    // any two otherwise gives another value.
+    let mut around = BTreeSet::new();
+    for i in 0..600 {
+        let chain = Chain::new(&mut random, units[i % 3]);
+        for pair in chain.operands.windows(2) {
+            around.insert((pair[0].0, pair[0].1, pair[1].0));
+        }
+        texts.push(chain.text);
+    }
+    let every: BTreeSet<(char, bool, char)> = " +-*/^"
+        .chars()
+        .flat_map(|before| [(before, false), (before, true)])
+        .flat_map(|(before, minus)| "+-*/^".chars().map(move |after| (before, minus, after)))
+        .collect();
+    assert_eq!(around, every);
     texts.sort();
     texts.dedup();
     let mut asked = Vec::new();
@@ -229,17 +297,24 @@ fn generated_expressions_give_one_double_in_silico_and_in_freecads_words_by_the_
             }
         }
     }
-    assert!(asked.len() > 900, "{} asked: {refused:#?}", asked.len());
+    assert!(asked.len() > 1_600, "{} asked: {refused:#?}", asked.len());
+    assert!(
+        refused
+            .values()
+            .all(|answer| matches!(answer, Answer::Refuses(why)
+            if why.contains(" divides by 0 at column ") || why.ends_with(", outside its domain"))),
+        "{refused:#?}"
+    );
     let outcomes = expressions::freecad(&asked).unwrap();
     let mut wrong = Vec::new();
     for (row, outcome) in asked.iter().zip(outcomes) {
         let Answer::Gives(ours) = row.silico else {
             unreachable!("only rows with a value are asked")
         };
-        let ulps = if series(&row.text).is_empty() {
-            0
+        let ulps = if is_approximate(&row.text, &BTreeMap::new()) {
+            SERIES_ULPS
         } else {
-            i128::from(SERIES_ULPS)
+            0
         };
         let theirs = match &outcome {
             Outcome::Evaluated { answers, .. } => match answers.get(1) {
@@ -249,8 +324,7 @@ fn generated_expressions_give_one_double_in_silico_and_in_freecads_words_by_the_
             other => Answer::Refuses(format!("{other:?}")),
         };
         let agree = matches!(theirs, Answer::Gives(theirs)
-            if theirs.unit == ours.unit
-                && doubles_between(theirs.value, ours.value) <= ulps);
+            if ours.apart(&theirs).is_some_and(|apart| apart <= ulps));
         if !agree {
             wrong.push(format!("{:?}: Silico {ours}, FreeCAD {theirs}", row.text));
         }
@@ -265,14 +339,25 @@ fn generated_expressions_give_one_double_in_silico_and_in_freecads_words_by_the_
 }
 
 #[test]
-fn what_the_core_reads_the_harness_reads_whatever_the_text() {
-    // Two readers of one grammar, sharing nothing. A random text the core reads and the
-    // harness doesn't, for another reason than these, is one of them wrong.
-    let dimensions: BTreeMap<String, Dimension> = BTreeMap::from([
-        ("width".to_owned(), LENGTH),
-        ("tilt".to_owned(), ANGLE),
-        ("n".to_owned(), NONE),
+fn the_core_and_the_harness_read_the_same_texts_whatever_they_are() {
+    // Two readers of one grammar, sharing no code. A random text one reads and the other
+    // doesn't, for another reason than these, is one of them wrong.
+    let units = BTreeMap::from([
+        ("width".to_owned(), Unit::LENGTH),
+        ("tilt".to_owned(), Unit::ANGLE),
+        ("n".to_owned(), Unit::NONE),
     ]);
+    // Why the core refuses what the harness, which is given only what the core reads, takes.
+    let stricter = [
+        // Section 2.2: `5 mm^2`.
+        "reads two ways",
+        // Section 2.4: a function's count of arguments.
+        " argument, and has ",
+        " arguments, and has ",
+        // Section 2.1: a number's bounds.
+        "significant digits a number may have",
+        "characters a number may be",
+    ];
     let known = [
         // A name the scope hasn't, which reads and then isn't found.
         "no parameter is named",
@@ -338,8 +423,11 @@ fn what_the_core_reads_the_harness_reads_whatever_the_text() {
             let length = 1 + random.below(9);
             (0..length).map(|_| random.pick(&pieces)).collect()
         } else {
-            let unit = [NONE, LENGTH, ANGLE][random.below(3)];
-            let mut text = exact(&mut random, unit, 2);
+            let unit = [Unit::NONE, Unit::LENGTH, Unit::ANGLE][random.below(3)];
+            let mut text = match random.below(2) {
+                0 => exact(&mut random, unit, 2),
+                _ => Chain::new(&mut random, unit).text,
+            };
             for _ in 0..random.below(3) {
                 let at = random.below(text.chars().count() + 1);
                 let (before, after): (String, String) = (
@@ -354,11 +442,17 @@ fn what_the_core_reads_the_harness_reads_whatever_the_text() {
             }
             text
         };
-        let core = Expression::parse(&format!("={text}"));
-        let ours = translate(&text, &dimensions, &str::to_owned);
-        if core.is_err() {
-            continue;
-        }
+        let ours = translate(&text, &units, &str::to_owned);
+        let core = match Expression::parse(&format!("={text}")) {
+            Ok(core) => core,
+            Err(why) => {
+                let why = why.message();
+                if ours.is_ok() && !stricter.iter().any(|s| why.contains(s)) {
+                    wrong.push(format!("{text:?}: {why}"));
+                }
+                continue;
+            }
+        };
         read += 1;
         if let Err(why) = &ours
             && !known.iter().any(|k| why.contains(k))
@@ -366,8 +460,8 @@ fn what_the_core_reads_the_harness_reads_whatever_the_text() {
             wrong.push(format!("{text:?}: {why}"));
         }
         // Its canonical text means the same, so FreeCAD has words for both or neither.
-        let canonical = core.unwrap().canonical().trim_start_matches('=').to_owned();
-        let again = translate(&canonical, &dimensions, &str::to_owned);
+        let canonical = core.canonical().trim_start_matches('=').to_owned();
+        let again = translate(&canonical, &units, &str::to_owned);
         if ours.is_ok() != again.is_ok() {
             wrong.push(format!("{text:?} {ours:?}, and {canonical:?} {again:?}"));
         }

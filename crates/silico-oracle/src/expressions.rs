@@ -7,13 +7,15 @@
 //! else is a difference. So nothing is excused: a disagreement the design doesn't list has no
 //! section to name.
 //!
-//! Values are compared bit for bit, the sign of a zero aside, unless an operation no IEEE rule
-//! rounds is in the expression ([`translate::series`]): then within [`SERIES_ULPS`], counted
-//! as the doubles between the two (Fable, 2026-12-24). No row has a bound of its own.
+//! Values are compared by M7.0's one rule (section 10): bit for bit, or within [`SERIES_ULPS`]
+//! where an operation no IEEE rule rounds is in the row or in a parameter it reads
+//! ([`translate::is_approximate`]).
 //!
-//! Where Silico gives a value, the row's text in FreeCAD's words ([`translate`]) is evaluated
-//! too, and must agree: the words parametric cases ([`parametric`](crate::parametric)) drive
-//! FreeCAD's features with are held to these rows.
+//! The row's text in FreeCAD's words ([`translate`]) is evaluated too. Where Silico gives a
+//! value they must agree: the words parametric cases ([`parametric`](crate::parametric)) drive
+//! FreeCAD's features with are held to these rows. Where both refuse the row as typed,
+//! FreeCAD must refuse its words as well, or the row says what it gives for them
+//! (`ln(-3)`, which FreeCAD refuses only for want of an `ln`: its `log(-3)` is a NaN).
 //!
 //! The rows are `expressions/cases.json` in an oracle directory, a JSON list of [`Row`]s.
 
@@ -23,22 +25,22 @@ use std::path::Path;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value as Json, json};
 use silico_core::document::{Checked, read};
-use silico_core::expr::{Expression, Field, Quantity, Settled};
+use silico_core::expr::{Expression, Field, Quantity, Settled, Unit};
 
 use crate::freecad;
 
 pub mod translate;
 
-use translate::{ANGLE, Dimension, LENGTH, NONE, translate};
+use translate::translate;
 
 /// The directory of expression rows in an oracle directory.
 pub const DIR: &str = "expressions";
 /// Its rows.
 pub const CASES: &str = "cases.json";
 
-/// How many doubles apart two answers may be where a function or `^` is in the expression:
-/// libm's and each platform's are each within one or so of the true value, and the products by
-/// 180/π and π/180 around them round once more a side.
+/// How many doubles apart two answers may be where an operation no IEEE rule rounds is in the
+/// expression: libm's and each platform's are each within one or so of the true value, and the
+/// products by 180/π and π/180 around them round once more a side.
 pub const SERIES_ULPS: u64 = 4;
 
 /// FreeCAD's base units, in the order its `Unit.Signature` gives their exponents.
@@ -85,14 +87,15 @@ impl Amount {
         Ok(amount)
     }
 
-    /// Whether `self` and `other` are one quantity of one unit to `ulps` doubles, and how many
-    /// are between them; a zero's sign aside, and a NaN as a NaN.
-    fn apart(&self, other: &Amount, ulps: u64) -> Option<u64> {
+    /// How many doubles apart `self` and `other` are, if they're of one unit: a zero's sign
+    /// aside, and a NaN or an infinity comparable with nothing but itself.
+    pub fn apart(&self, other: &Amount) -> Option<u64> {
         if self.unit != other.unit {
             return None;
         }
-        if self.value.is_nan() || other.value.is_nan() {
-            return (self.value.is_nan() && other.value.is_nan()).then_some(0);
+        if !self.value.is_finite() || !other.value.is_finite() {
+            let same = self.value == other.value || (self.value.is_nan() && other.value.is_nan());
+            return same.then_some(0);
         }
         // Doubles in order, as integers: -0 and 0 both 0.
         let place = |x: f64| {
@@ -103,8 +106,7 @@ impl Amount {
                 magnitude
             }
         };
-        let apart = u64::try_from((place(self.value) - place(other.value)).abs()).ok()?;
-        (apart <= ulps).then_some(apart)
+        u64::try_from((place(self.value) - place(other.value)).abs()).ok()
     }
 }
 
@@ -174,13 +176,28 @@ impl Answer {
         }
     }
 
-    /// How many doubles apart `self` and `other` are, if they're one answer to `ulps` of them.
-    pub(crate) fn apart(&self, other: &Answer, ulps: u64) -> Option<u64> {
+    /// How many doubles apart `self` and `other` are, 0 for one truth value or one kind of
+    /// object; none for answers of two kinds, and for refusals, whose words are each its own.
+    fn apart(&self, other: &Answer) -> Option<u64> {
         match (self, other) {
-            (Answer::Gives(a), Answer::Gives(b)) => a.apart(b, ulps),
+            (Answer::Gives(a), Answer::Gives(b)) => a.apart(b),
             (Answer::Truth(a), Answer::Truth(b)) => (a == b).then_some(0),
             (Answer::Object(a), Answer::Object(b)) => (a == b).then_some(0),
             _ => None,
+        }
+    }
+
+    /// Whether `self` and `other` are one answer, to `ulps` doubles.
+    pub(crate) fn is_within(&self, other: &Answer, ulps: u64) -> bool {
+        self.apart(other).is_some_and(|apart| apart <= ulps)
+    }
+
+    /// Whether `got`, FreeCAD's answer, is this one, which a row records: a refusal by a
+    /// phrase of FreeCAD's message, and any other to `ulps` doubles.
+    fn is_recorded(&self, got: &Answer, ulps: u64) -> bool {
+        match (self, got) {
+            (Answer::Refuses(phrase), Answer::Refuses(message)) => message.contains(phrase),
+            _ => self.is_within(got, ulps),
         }
     }
 }
@@ -232,9 +249,9 @@ pub enum Target {
     Count,
 }
 
-/// The texts FreeCAD's file and Silico's hold for a row's expression, and what FreeCAD's gives
-/// when it's read back (expressions.md, section 1.11): `silico` is `null` where Silico refuses
-/// the row.
+/// The texts FreeCAD and Silico print for a row's expression, and what FreeCAD's gives when
+/// it's read back (expressions.md, section 1.11): `silico` is `null` where Silico refuses the
+/// row.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Printed {
@@ -263,10 +280,14 @@ pub struct Row {
     /// FreeCAD's, where it isn't Silico's.
     #[serde(default)]
     pub freecad: Option<Theirs>,
-    /// The text that gives Silico's answer in FreeCAD, where the row's own doesn't; `null`
-    /// where none does.
+    /// The row in FreeCAD's words ([`translate`]), where they give Silico's answer and the
+    /// row's own text doesn't; `null` where the harness has no words that do.
     #[serde(default, deserialize_with = "given")]
     pub spelled: Option<Option<String>>,
+    /// What `spelled` gives, where both refuse the row as typed and FreeCAD gives its words a
+    /// value all the same.
+    #[serde(default)]
+    pub spelled_gives: Option<Answer>,
     /// Where the two answers differ, the design's section that chose Silico's, and why.
     #[serde(default)]
     pub section: Option<String>,
@@ -302,16 +323,40 @@ impl Row {
         self.section.is_some()
     }
 
+    /// Whether both refuse the row as typed.
+    fn is_refused_by_both(&self) -> bool {
+        let refuses = |answer: &Answer| matches!(answer, Answer::Refuses(_));
+        refuses(&self.silico)
+            && match &self.freecad {
+                None => false,
+                Some(Theirs::Everywhere(answer)) => refuses(answer),
+                Some(Theirs::Each(each)) => !each.is_empty() && each.values().all(refuses),
+            }
+    }
+
+    /// How many doubles apart two answers to the row may be (M7.0, section 10): none, unless
+    /// an operation no IEEE rule rounds is in it or in a parameter it reads.
+    fn ulps(&self) -> u64 {
+        let expression = |p: &Json| {
+            let text = |member: &str| p.get(member)?.as_str().map(str::to_owned);
+            Some((text("name")?, text("value")?))
+        };
+        let expressions = self.parameters.iter().filter_map(expression).collect();
+        if translate::is_approximate(&self.text, &expressions) {
+            SERIES_ULPS
+        } else {
+            0
+        }
+    }
+
     /// Refuses a row that says more or less than one can.
     fn check(&self) -> Result<(), String> {
         let refuses = matches!(self.silico, Answer::Refuses(_));
-        let all_refuse = match &self.freecad {
-            None => false,
-            Some(Theirs::Everywhere(answer)) => matches!(answer, Answer::Refuses(_)),
-            Some(Theirs::Each(each)) => {
-                !each.is_empty() && each.values().all(|a| matches!(a, Answer::Refuses(_)))
-            }
-        };
+        let both_refuse = self.is_refused_by_both();
+        // Refused by both as typed, and FreeCAD gives its words a value.
+        let by_words = both_refuse && self.differs();
+        let words_give = matches!(&self.spelled, Some(Some(_)))
+            && matches!(&self.spelled_gives, Some(answer) if !matches!(answer, Answer::Refuses(_)));
         let why = if self.from.is_empty() || self.from.iter().any(String::is_empty) {
             "comes from nowhere"
         } else if matches!(self.silico, Answer::Truth(_) | Answer::Object(_)) {
@@ -322,11 +367,14 @@ impl Row {
             "is refused by Silico, and doesn't say what FreeCAD answers"
         } else if self.freecad.is_none() && self.differs() {
             "differs by a section of the design, and doesn't say what FreeCAD answers"
-        } else if self.freecad.is_some() && !self.differs() && !(refuses && all_refuse) {
+        } else if self.freecad.is_some() && !self.differs() && !both_refuse {
             "gives FreeCAD another answer, and no section of the design that chose Silico's"
-        } else if self.differs() && refuses && all_refuse {
-            "is refused by both, and so differs by no section"
-        } else if refuses && self.spelled.is_some() {
+        } else if by_words && !words_give {
+            "is refused by both, and so differs by no section, unless it's spelled for FreeCAD \
+             and says what that gives"
+        } else if self.spelled_gives.is_some() && !by_words {
+            "says what its spelling gives, which only a row both refuse and that differs does"
+        } else if refuses && self.spelled.is_some() && !by_words {
             "is refused by Silico, and is spelled for FreeCAD"
         } else if !refuses && self.differs() != self.spelled.is_some() {
             "has to say how FreeCAD spells it, or null if it can't, if and only if they differ"
@@ -412,23 +460,23 @@ fn evaluated(row: &Row) -> Result<(Amount, String), String> {
             .settle(scope, kind, "value")
             .map_err(|e| e.message().to_owned())
     };
-    let quantity = match row.into {
+    let found = match row.into {
         None => expression
             .evaluate(scope)
             .map_err(|e| e.message().to_owned())?,
         // The gate took the box, so its length is this.
-        Some(Target::Length | Target::Size) => held(settled(Field::Length)?),
-        Some(Target::Angle) => held(settled(Field::Angle)?),
-        Some(Target::Number) => held(settled(Field::Number)?),
-        Some(Target::Proportion) => held(settled(Field::Proportion)?),
-        Some(Target::Count) => held(settled(Field::Count)?),
+        Some(Target::Length | Target::Size) => quantity(settled(Field::Length)?),
+        Some(Target::Angle) => quantity(settled(Field::Angle)?),
+        Some(Target::Number) => quantity(settled(Field::Number)?),
+        Some(Target::Proportion) => quantity(settled(Field::Proportion)?),
+        Some(Target::Count) => quantity(settled(Field::Count)?),
     };
     let canonical = expression.canonical().trim_start_matches('=').to_owned();
-    Ok((quantity.into(), canonical))
+    Ok((found.into(), canonical))
 }
 
 /// What a field holds, as the nearest double of its decimal.
-fn held(settled: Settled) -> Quantity {
+fn quantity(settled: Settled) -> Quantity {
     match settled {
         Settled::Length(length) => Quantity::length(length.mm()),
         Settled::Angle(angle) => Quantity::angle(angle.degrees()),
@@ -450,7 +498,7 @@ pub struct FreecadParameter {
 }
 
 /// A row for `oracle.py`: its texts are the row's as typed, then in FreeCAD's words where
-/// there are any.
+/// they're asked and there are any.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FreecadRow {
     name: String,
@@ -465,8 +513,18 @@ struct Job {
     printed: bool,
 }
 
+/// The unit of a parameter's kind, by its name in the document.
+pub(crate) fn unit_of(kind: &str) -> Option<Unit> {
+    match kind {
+        "length" => Some(Unit::LENGTH),
+        "angle" => Some(Unit::ANGLE),
+        "number" => Some(Unit::NONE),
+        _ => None,
+    }
+}
+
 /// A parameter of a row, as its JSON has it: a row's parameters go to both sides as typed.
-fn parameter(json: &Json) -> Result<(FreecadParameter, Dimension), String> {
+fn parameter(json: &Json) -> Result<(FreecadParameter, Unit), String> {
     let text = |member: &str| {
         json.get(member)
             .and_then(Json::as_str)
@@ -474,12 +532,7 @@ fn parameter(json: &Json) -> Result<(FreecadParameter, Dimension), String> {
             .ok_or_else(|| format!("the parameter {json} has no {member}"))
     };
     let kind = text("kind")?;
-    let dimension = match kind.as_str() {
-        "length" => LENGTH,
-        "angle" => ANGLE,
-        "number" => NONE,
-        _ => return Err(format!("the parameter {json} is of no kind")),
-    };
+    let unit = unit_of(&kind).ok_or_else(|| format!("the parameter {json} is of no kind"))?;
     let value = json.get("value").and_then(Json::as_f64);
     let expression = json
         .get("value")
@@ -495,25 +548,31 @@ fn parameter(json: &Json) -> Result<(FreecadParameter, Dimension), String> {
         value,
         expression,
     };
-    Ok((parameter, dimension))
+    Ok((parameter, unit))
 }
 
 /// `row`'s text in FreeCAD's words, or why it has none.
 fn spelled(row: &Row) -> Result<String, String> {
-    let dimensions = row
+    let units = row
         .parameters
         .iter()
-        .map(|p| parameter(p).map(|(p, dimension)| (p.name, dimension)))
+        .map(|p| parameter(p).map(|(p, unit)| (p.name, unit)))
         .collect::<Result<_, _>>()?;
-    translate(&row.text, &dimensions, &str::to_owned)
+    translate(&row.text, &units, &str::to_owned)
+}
+
+/// The words of `row`'s that FreeCAD is asked too, and why it has none: where Silico gives a
+/// value, which they have to give; and where both refuse the row, which they have to refuse.
+/// A row Silico alone refuses already differs, as typed.
+fn asked(row: &Row) -> Option<Result<String, String>> {
+    let gives = !matches!(row.silico, Answer::Refuses(_));
+    (gives || row.is_refused_by_both()).then(|| spelled(row))
 }
 
 impl FreecadRow {
     fn new(row: &Row) -> Result<FreecadRow, String> {
         let mut texts = vec![row.text.clone()];
-        if !matches!(row.silico, Answer::Refuses(_)) {
-            texts.extend(spelled(row).ok());
-        }
+        texts.extend(asked(row).and_then(Result::ok));
         Ok(FreecadRow {
             name: row.to_string(),
             expression: Job {
@@ -530,7 +589,7 @@ impl FreecadRow {
     }
 }
 
-/// What FreeCAD made of a row: an answer to each text, and what its file held.
+/// What FreeCAD made of a row: an answer to each text, and what it prints.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
@@ -559,7 +618,7 @@ pub enum Given {
     Refused(String),
 }
 
-/// What FreeCAD's file held for a text, and what that gives.
+/// What FreeCAD prints for a text, and what that gives.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct FreecadPrinted {
     pub text: String,
@@ -597,16 +656,12 @@ pub fn freecad(rows: &[Row]) -> Result<Vec<Outcome>, String> {
     Ok(outcomes)
 }
 
-/// A row compared: how it isn't as it says, and how many doubles apart its answers were, for
-/// each operation no IEEE rule rounds.
+/// A row compared: how it isn't as it says, and how many doubles Silico's answer is from
+/// FreeCAD's, where the row says they agree and both give a quantity of one unit.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Compared {
     pub how: Vec<String>,
-    /// Silico's answer from FreeCAD's, where both give the row's value.
     pub apart: Option<u64>,
-    /// How far Silico's is from the answer by hand, and FreeCAD's from the answer it's to give.
-    pub silico_apart: u64,
-    pub freecad_apart: u64,
 }
 
 /// How `ours` (Silico's answer and its canonical text) and `theirs` (FreeCAD's), here on
@@ -641,26 +696,16 @@ fn compared(
     platform: &str,
     found: &mut Compared,
 ) -> Result<(), String> {
-    let texts = row
-        .parameters
-        .iter()
-        .filter_map(|p| p.get("value")?.as_str())
-        .chain([row.text.as_str()]);
-    let ulps = if texts.into_iter().any(translate::is_series) {
-        SERIES_ULPS
-    } else {
-        0
-    };
+    let ulps = row.ulps();
     let by_hand = match (&row.silico, ours) {
-        (Answer::Refuses(want), Answer::Refuses(got)) => (want == got).then_some(0),
-        (want, got) => want.apart(got, ulps),
+        (Answer::Refuses(want), Answer::Refuses(got)) => want == got,
+        (want, got) => want.is_within(got, ulps),
     };
-    match by_hand {
-        Some(apart) => found.silico_apart = apart,
-        None => found.how.push(format!(
+    if !by_hand {
+        found.how.push(format!(
             "Silico gives {ours}, and by hand it's {}",
             row.silico
-        )),
+        ));
     }
     let (answers, printed) = match theirs {
         Outcome::Evaluated { answers, printed } => (answers, printed),
@@ -675,33 +720,34 @@ fn compared(
             .get(platform)
             .ok_or_else(|| format!("no answer of FreeCAD's is given for {platform}"))?,
     };
-    let as_said = match (want, &typed) {
-        (Answer::Refuses(phrase), Answer::Refuses(got)) => got.contains(phrase).then_some(0),
-        (want, got) => want.apart(got, ulps),
-    };
-    match as_said {
-        Some(apart) => found.freecad_apart = apart,
-        None => found
+    if !want.is_recorded(&typed, ulps) {
+        found
             .how
-            .push(format!("FreeCAD gives {typed}, and is said to give {want}")),
+            .push(format!("FreeCAD gives {typed}, and is said to give {want}"));
     }
     // Silico's from FreeCAD's themselves, not each from the hand's.
-    let between = ours.apart(&typed, ulps);
     if !matches!(ours, Answer::Refuses(_)) {
-        match (between, row.differs()) {
-            (Some(apart), false) => found.apart = Some(apart),
-            (None, false) => found
-                .how
-                .push(format!("Silico gives {ours}, and FreeCAD {typed}")),
-            (Some(_), true) => found.how.push(format!(
+        let agree = ours.is_within(&typed, ulps);
+        if row.differs() && agree {
+            found.how.push(format!(
                 "Silico gives {ours}, and FreeCAD {typed}, which agree, though the row says they \
                  differ by section {}",
                 row.section.as_deref().unwrap_or("")
-            )),
-            (None, true) => {}
+            ));
+        } else if !row.differs() {
+            found.apart = ours.apart(&typed);
+            if !agree {
+                let by = match found.apart {
+                    Some(apart) => format!(", {apart} doubles away"),
+                    None => String::new(),
+                };
+                found
+                    .how
+                    .push(format!("Silico gives {ours}, and FreeCAD {typed}{by}"));
+            }
         }
-        translation(row, ours, answers.get(1), ulps, found)?;
     }
+    words(row, ours, answers.get(1), ulps, found)?;
     match (&row.printed, printed) {
         (None, None) => Ok(()),
         (Some(want), Some(got)) => {
@@ -713,12 +759,12 @@ fn compared(
             }
             if want.freecad != got.text {
                 found.how.push(format!(
-                    "FreeCAD's file holds {:?}, and is said to hold {:?}",
+                    "FreeCAD prints {:?}, and is said to print {:?}",
                     got.text, want.freecad
                 ));
             }
             let back = got.reads_back.answer()?;
-            if want.reads_back.apart(&back, ulps).is_none() {
+            if !want.reads_back.is_recorded(&back, ulps) {
                 found.how.push(format!(
                     "FreeCAD reads its own text back as {back}, and is said to read {}",
                     want.reads_back
@@ -730,58 +776,63 @@ fn compared(
     }
 }
 
-/// Checks the row's text in FreeCAD's words: FreeCAD's answer to it is Silico's, unless the row
-/// says no words give it.
-fn translation(
+/// Checks the row's text in FreeCAD's words ([`asked`]): FreeCAD's answer to it is Silico's,
+/// or a refusal where both refuse the row, unless the row says otherwise.
+fn words(
     row: &Row,
     ours: &Answer,
     given: Option<&Given>,
     ulps: u64,
     found: &mut Compared,
 ) -> Result<(), String> {
-    let text = spelled(row);
-    let answer = match (&text, given) {
-        (Ok(_), Some(given)) => Some(given.answer()?),
-        (Err(_), None) => None,
+    let (text, answer) = match (asked(row), given) {
+        (None, None) => return Ok(()),
+        (Some(Ok(text)), Some(given)) => (text, given.answer()?),
+        (Some(Err(why)), None) => {
+            // A row that both refuse as typed needs no words; any other says if it has none.
+            let none_said = match &row.spelled {
+                Some(spelled) => spelled.is_none(),
+                None => matches!(row.silico, Answer::Refuses(_)),
+            };
+            if !none_said {
+                found
+                    .how
+                    .push(format!("it can't be put in FreeCAD's words: {why}"));
+            }
+            return Ok(());
+        }
         _ => {
             return Err(
                 "FreeCAD answers a spelling the row hasn't, or not the one it has".to_owned(),
             );
         }
     };
-    let agrees = answer
-        .as_ref()
-        .and_then(|answer| ours.apart(answer, ulps))
-        .is_some();
-    let said = match (&row.spelled, &text) {
-        // The row's own text agrees, so its words must; or it's spelled so.
-        (None, Ok(_)) => agrees,
-        (Some(Some(want)), Ok(got)) => {
-            if want != got {
-                found.how.push(format!(
-                    "in FreeCAD's words it's {got:?}, and is said to be {want:?}"
-                ));
-            }
-            agrees
-        }
-        (Some(None), _) => {
-            if agrees {
+    if let Some(Some(want)) = &row.spelled
+        && *want != text
+    {
+        found.how.push(format!(
+            "in FreeCAD's words it's {text:?}, and is said to be {want:?}"
+        ));
+    }
+    let said = match (&row.spelled_gives, &row.spelled) {
+        (Some(want), _) => want.is_recorded(&answer, ulps),
+        (None, Some(None)) => {
+            if ours.is_within(&answer, ulps) {
                 found.how.push(format!(
                     "FreeCAD's words {text:?} give Silico's answer, and the row says none do"
                 ));
             }
             return Ok(());
         }
-        (_, Err(why)) => {
-            found
-                .how
-                .push(format!("it can't be put in FreeCAD's words: {why}"));
-            return Ok(());
+        (None, _) if matches!(row.silico, Answer::Refuses(_)) => {
+            matches!(answer, Answer::Refuses(_))
         }
+        (None, _) => ours.is_within(&answer, ulps),
     };
-    if !said && let (Ok(text), Some(answer)) = (&text, &answer) {
+    if !said {
+        let want = row.spelled_gives.as_ref().unwrap_or(ours);
         found.how.push(format!(
-            "FreeCAD gives {answer} for it in its own words, {text:?}, and Silico {ours}"
+            "FreeCAD gives {answer} for it in its own words, {text:?}, and not {want}"
         ));
     }
     Ok(())
@@ -792,39 +843,42 @@ fn translation(
 pub struct Report {
     /// Each row that isn't as it says, and how.
     pub differences: Vec<String>,
-    /// Rows where the two give one value; where both refuse; and where they differ, by the
-    /// design's section that chose so.
+    /// Of the rows that are as they say: those where the two give one value; where both
+    /// refuse; and where they differ, by the design's section that chose so.
     pub agree: usize,
     pub both_refuse: usize,
     pub differ: BTreeMap<String, usize>,
-    /// The most doubles between Silico's answer and FreeCAD's, Silico's and the hand's, and
-    /// FreeCAD's and the hand's, for each operation no IEEE rule rounds, over the rows it's in.
-    pub apart: BTreeMap<&'static str, [u64; 3]>,
+    /// The most doubles between Silico's answer and FreeCAD's, past the bound or not, for
+    /// each operation no IEEE rule rounds, over the rows it's in that say the two agree.
+    pub apart: BTreeMap<&'static str, u64>,
 }
 
 impl Report {
     pub fn rows(&self) -> usize {
-        self.agree + self.both_refuse + self.differ.values().sum::<usize>()
+        let as_said = self.agree + self.both_refuse + self.differ.values().sum::<usize>();
+        as_said + self.differences.len()
     }
 }
 
 impl std::fmt::Display for Report {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let chosen: usize = self.differ.values().sum();
+        write!(f, "{} expression rows: ", self.rows())?;
+        if !self.differences.is_empty() {
+            write!(f, "{} aren't as they say; ", self.differences.len())?;
+        }
         write!(
             f,
-            "{} expression rows: {} agree, {} are refused by both, and {chosen} differ by \
+            "{} agree, {} are refused by both, and {chosen} differ by \
              docs/design/m7.0-parameters.md",
-            self.rows(),
-            self.agree,
-            self.both_refuse
+            self.agree, self.both_refuse
         )?;
         for (i, (section, count)) in self.differ.iter().enumerate() {
             let lead = if i == 0 { ": " } else { ", " };
             write!(f, "{lead}{count} by section {section}")?;
         }
         write!(f, "\nthe most doubles between Silico and FreeCAD")?;
-        for (i, (name, [apart, ..])) in self.apart.iter().enumerate() {
+        for (i, (name, apart)) in self.apart.iter().enumerate() {
             let lead = if i == 0 { ": " } else { ", " };
             write!(f, "{lead}{name} {apart}")?;
         }
@@ -842,26 +896,22 @@ pub fn report(
     let mut report = Report::default();
     for ((row, ours), theirs) in rows.iter().zip(ours).zip(theirs) {
         let compared = compare(row, ours, theirs, platform);
+        if let Some(apart) = compared.apart {
+            for name in translate::series(&row.text) {
+                let worst = report.apart.entry(name).or_default();
+                *worst = (*worst).max(apart);
+            }
+        }
         if !compared.how.is_empty() {
             report
                 .differences
                 .push(format!("the row {row}: {}", compared.how.join("; ")));
+            continue;
         }
         match (&row.section, &row.silico) {
             (Some(section), _) => *report.differ.entry(section.clone()).or_default() += 1,
             (None, Answer::Refuses(_)) => report.both_refuse += 1,
             (None, _) => report.agree += 1,
-        }
-        for name in translate::series(&row.text) {
-            let worst = report.apart.entry(name).or_default();
-            let found = [
-                compared.apart.unwrap_or(0),
-                compared.silico_apart,
-                compared.freecad_apart,
-            ];
-            for (worst, found) in worst.iter_mut().zip(found) {
-                *worst = (*worst).max(found);
-            }
         }
     }
     report

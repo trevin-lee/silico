@@ -518,20 +518,22 @@ def pipe(body, sketches, f):
 
 
 def another(value):
-    """A number other than `value`, a property's: a count one more, anything else three
-    quarters of it. Smaller, so an angle isn't held at its bound of a whole turn."""
+    """A number other than `value`, a property's or a constraint's: a count one more, anything
+    else three quarters of it, or 1 for 0. Smaller, so an angle isn't held at its bound of a
+    whole turn."""
     if isinstance(value, int):
         return value + 1
-    return 0.75 * (value.Value if hasattr(value, "Value") else value)
+    return 0.75 * value or 1.0
 
 
-def driven_properties(f, none=False):
-    """The properties of `f`'s FreeCAD feature that expressions drive; refused where there
-    are any and `none` can be."""
-    found = {d["property"] for d in f.get("expressions", [])}
-    if none and found:
-        raise ValueError("a %s has no property an expression can drive: %s" % (f["kind"], sorted(found)))
-    return found
+def number(value):
+    """A property's value as a number, its unit left out."""
+    return value.Value if hasattr(value, "Value") else value
+
+
+def driven_properties(f):
+    """The properties of `f`'s FreeCAD feature that expressions drive."""
+    return {d["property"] for d in f.get("expressions", [])}
 
 
 def drive(o, f):
@@ -539,42 +541,59 @@ def drive(o, f):
     it, set first to another number than the one Silico worked out for it, so only FreeCAD's
     own engine can bring it to its value (parametric.rs compares what it holds then)."""
     for d in f.get("expressions", []):
-        sent = getattr(o, d["property"])
+        sent = number(getattr(o, d["property"]))
         setattr(o, d["property"], another(sent))
-        if getattr(o, d["property"]) == sent:
-            raise RuntimeError("%s still holds %r, so its expression couldn't be seen to drive it" % (d["property"], sent))
+        moved(d["property"], sent, number(getattr(o, d["property"])))
         o.setExpression(d["property"], d["text"])
-    if len(o.ExpressionEngine) != len(f.get("expressions", [])):
-        raise RuntimeError("the %s is driven by %r, not by %r" % (f["kind"], o.ExpressionEngine, f.get("expressions", [])))
     return o
 
 
-def constrain(sk, f):
-    """A parametric case's sketch's constraints, in FreeCAD's model (sketch.rs's
-    freecad_sketch), each dimension an expression drives named, set first to another value
-    than Silico's, which moves the sketch, and bound, as `drive` does a property. A case with
-    none has its curves where the document stores them."""
-    if not f.get("constraints"):
-        return
+def moved(what, sent, now):
+    if now == sent:
+        raise RuntimeError("%s still holds %r, so its expression couldn't be seen to drive it" % (what, sent))
+
+
+def bound(o, wanted):
+    """Refuses `o`, a feature or a sketch of a parametric case, unless FreeCAD's engine has an
+    expression on each of `wanted`, its driven properties, and on no other: one that has none
+    holds the number it was sent, which may be Silico's own."""
+    # A path is written with a dot before it where it goes into a property.
+    has = {path.lstrip(".") for path, _ in o.ExpressionEngine}
+    if has != set(wanted):
+        raise RuntimeError("FreeCAD's expressions are on %s, not on %s" % (sorted(has), sorted(wanted)))
+
+
+def add_constraints(s, constraints):
+    """`constraints` (sketch.rs's freecad_sketch's) added to the sketch `s`, named where they
+    have a name, each that isn't driving made a reference and left out of FreeCAD's solves."""
     import Sketcher
 
-    sk.addConstraint([
-        Sketcher.Constraint(*([c["kind"]] + c["ints"] + ([c["value"]] if c["value"] is not None else [])))
-        for c in f["constraints"]
-    ])
-    for i, c in enumerate(f["constraints"]):
+    if constraints:
+        s.addConstraint([
+            Sketcher.Constraint(*([c["kind"]] + c["ints"] + ([c["value"]] if c["value"] is not None else [])))
+            for c in constraints
+        ])
+    for i, c in enumerate(constraints):
         if c["name"] is not None:
-            sk.renameConstraint(i, c["name"])
+            s.renameConstraint(i, c["name"])
         if not c["driving"]:
-            sk.setDriving(i, False)
-    references_off(sk)
+            s.setDriving(i, False)
+    references_off(s)
+
+
+def constrain(sk, f):
+    """A parametric case's sketch's constraints, each dimension an expression drives set first
+    to another value than Silico's, which moves the sketch, and bound, as `drive` does a
+    property. A case with none has its curves where the document stores them."""
+    if not f.get("constraints"):
+        return
+    add_constraints(sk, f["constraints"])
     for i, c in enumerate(f["constraints"]):
-        if c["expression"] is not None:
+        if c["bound"] is not None:
+            sent = number(sk.getDatum(i))
             sk.setDatum(i, another(c["value"]))
-            sk.setExpression("Constraints." + c["name"], c["expression"])
-    driven = [c["name"] for c in f["constraints"] if c["expression"] is not None]
-    if len(sk.ExpressionEngine) != len(driven):
-        raise RuntimeError("the sketch is driven by %r, not by %r" % (sk.ExpressionEngine, driven))
+            moved(c["bound"]["property"], sent, number(sk.getDatum(i)))
+            sk.setExpression(c["bound"]["property"], c["bound"]["text"])
 
 
 def constrained(sk, f):
@@ -610,7 +629,6 @@ def part_design(doc, features, driven=None):
     for f in features:
         kind = f["kind"]
         if kind == "primitive":
-            driven_properties(f, none=True)
             if last is not None:
                 raise ValueError("a primitive is only a body's first feature")
             holder = doc.addObject("Part::Feature", "Shape")
@@ -708,19 +726,19 @@ def part_design(doc, features, driven=None):
         raise RuntimeError("the body's tip isn't the case's feature")
     if driven is not None:
         made = dict(solids, **datums)
+        made.update({i: sk for i, (sk, _) in sketches.items()})
         for f in features:
-            for d in f.get("expressions", []):
-                driven.append(held(f, d["path"], getattr(made[f["id"]], d["property"])))
-            for c in f.get("constraints", []):
-                if c["expression"] is not None:
-                    driven.append(held(f, c["path"], sketches[f["id"]][0].getDatum(c["name"])))
+            driven.extend(read_back(made[f["id"]], f))
     return last.Shape.copy()
 
 
-def held(f, path, value):
-    """What FreeCAD's property for the field `path` of the feature `f` holds, for
-    parametric.rs to compare with the document's."""
-    return {"feature": f["id"], "path": path, "holds": answer(value)}
+def read_back(o, f):
+    """What each property of `o`, FreeCAD's feature or sketch for `f`, that an expression
+    drives holds, for parametric.rs to compare with the document's."""
+    held = [(d, getattr(o, d["property"])) for d in f["expressions"]]
+    held += [(c["bound"], o.getDatum(c["name"])) for c in f["constraints"] if c["bound"] is not None]
+    bound(o, [d["property"] for d, _ in held])
+    return [{"feature": f["id"], "path": d["path"], "holds": answer(value)} for d, value in held]
 
 
 # Silico's kinds of curve and surface (silico-oracle's measures.rs), as FreeCAD's types.
@@ -1516,22 +1534,10 @@ def geometry_now(s):
 
 def built(doc, name, geometry, job):
     """A sketch of `geometry` with the job's construction and constraints, as given."""
-    import Sketcher
-
     s = doc.addObject("Sketcher::SketchObject", name)
     for g, construction in zip(geometry, job["construction"]):
         s.addGeometry(sketch_geometry(g), construction)
-    made = []
-    for c in job["constraints"]:
-        made.append(Sketcher.Constraint(*([c["kind"]] + c["ints"] + ([c["value"]] if c["value"] is not None else []))))
-    if made:
-        s.addConstraint(made)
-    for i, c in enumerate(job["constraints"]):
-        if c["name"] is not None:
-            s.renameConstraint(i, c["name"])
-        if not c["driving"]:
-            s.setDriving(i, False)
-    references_off(s)
+    add_constraints(s, job["constraints"])
     return s
 
 
@@ -1692,7 +1698,11 @@ def answer(value):
     if isinstance(value, bool):
         return {"truth": value}
     if isinstance(value, (int, float)):
-        return {"gives": {"bits": bits(float(value)), "unit": [0] * 8}}
+        try:
+            return {"gives": {"bits": bits(float(value)), "unit": [0] * 8}}
+        except OverflowError:
+            # A whole number past every double, which FreeCAD's are exact to.
+            return {"other": type(value).__name__}
     if isinstance(value, FreeCAD.Units.Quantity):
         return {"gives": {"bits": bits(value.Value), "unit": list(value.Unit.Signature)}}
     return {"other": type(value).__name__}
@@ -1701,18 +1711,24 @@ def answer(value):
 def parameters(doc, named):
     """A document's parameters as a VarSet's properties, each a number or an expression over
     the others in FreeCAD's words. An expression's property holds 0 until FreeCAD's engine
-    works it out."""
+    works it out. An angle is written as an expression too: Python can't set an Angle past a
+    whole turn, which a Silico parameter may be, and FreeCAD's engine can."""
     o = doc.addObject("App::VarSet", "Parameters")
     for p in named:
         o.addProperty(PROPERTIES[p["kind"]], p["name"], "Parameters", "")
     for p in named:
-        if p["expression"] is None:
-            setattr(o, p["name"], p["value"])
-        else:
+        if p["expression"] is not None:
             o.setExpression(p["name"], p["expression"])
+        elif p["kind"] == "angle":
+            o.setExpression(p["name"], "%r deg" % float(p["value"]))
+        else:
+            setattr(o, p["name"], p["value"])
     doc.recompute()
     if not o.isValid():
         raise RuntimeError(o.getStatusString())
+    for p in named:
+        if p["expression"] is None and number(getattr(o, p["name"])) != p["value"]:
+            raise RuntimeError("the parameter %s holds %r, not %r" % (p["name"], getattr(o, p["name"]), p["value"]))
     return o
 
 
@@ -1741,12 +1757,13 @@ def evaluated(o, into, text):
 
 
 def printed(o, text):
-    """The text FreeCAD's file holds for `text` (its ExpressionEngine's), and what that text
-    gives when it's read back."""
+    """The text FreeCAD prints for `text` (its ExpressionEngine's, from Expression.toString:
+    what its file holds too, for a text that names nothing), and what that text gives when
+    it's read back."""
     o.addProperty("App::PropertyQuantity", "printed", "Row", "")
     o.setExpression("printed", text)
-    (_, held), = o.ExpressionEngine
-    return {"text": held, "reads_back": evaluated(o, None, held)}
+    text, = [t for path, t in o.ExpressionEngine if path.lstrip(".") == "printed"]
+    return {"text": text, "reads_back": evaluated(o, None, text)}
 
 
 def expression_row(doc, job):

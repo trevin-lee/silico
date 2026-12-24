@@ -4,8 +4,8 @@
 //! expressions, rebuilt by Silico and built by FreeCAD 1.1.3's PartDesign, driven by FreeCAD's
 //! own expression engine over a VarSet. Each case's solids are compared with each other and
 //! with the values worked by hand in its note, and every parameter and driven field with what
-//! FreeCAD's holds. That each field the harness can drive is driven, and that it sees a build
-//! driven otherwise.
+//! FreeCAD's holds. That each field the harness can drive is driven, and drives FreeCAD's
+//! build, and that the harness sees one driven otherwise.
 //! Needs the FreeCAD oracle (`pixi install -e oracle`) and the workers built
 //! (`cargo nextest run --workspace` builds them).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -19,7 +19,7 @@ use std::path::Path;
 
 use shared::{case, report};
 use silico_oracle::features;
-use silico_oracle::parametric::{self, Job, MODELS, Model, Outcome, compare};
+use silico_oracle::parametric::{self, Bound, Job, MODELS, Model, Outcome, compare};
 
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle");
 
@@ -274,32 +274,77 @@ fn freecad_is_sent_its_own_words_for_a_document() {
     assert_eq!(
         constraints[6],
         serde_json::json!({"kind": "Distance", "ints": [0], "value": 60.0, "driving": true,
-            "name": "k0000007", "path": "constraints.k0000007.value",
-            "expression": "Parameters.p_width"})
+            "name": "c_k0000007",
+            "bound": {"path": "constraints.k0000007.value",
+                "property": "Constraints.c_k0000007", "text": "Parameters.p_width"}})
     );
-    let driven = constraints.iter().filter(|c| !c["expression"].is_null());
+    let driven = constraints.iter().filter(|c| !c["bound"].is_null());
     assert_eq!(driven.count(), 2);
+}
+
+/// Every expression of `job`, with its feature's ID: its fields', then its sketch's
+/// dimensions'.
+fn bound(job: &mut Job) -> impl Iterator<Item = (&str, &mut Bound)> {
+    job.parametric.features.iter_mut().flat_map(|f| {
+        let id = f.feature.id();
+        let constraints = f.constraints.iter_mut().flat_map(|c| &mut c.bound);
+        let bound = f.expressions.iter_mut().chain(constraints);
+        bound.map(move |b| (id, b))
+    })
 }
 
 /// `job` with the first expression whose field is `path` made `text`.
 fn redriven(job: &Job, path: &str, text: &str) -> Job {
     let mut job = job.clone();
-    let features = &mut job.parametric.features;
-    let bound = features
-        .iter_mut()
-        .flat_map(|f| &mut f.expressions)
-        .find(|b| b.path == path);
-    if let Some(bound) = bound {
-        bound.text = text.to_owned();
-        return job;
-    }
-    let constraint = features
-        .iter_mut()
-        .flat_map(|f| &mut f.constraints)
-        .find(|c| c.path.as_deref() == Some(path))
-        .unwrap();
-    constraint.expression = Some(text.to_owned());
+    let (_, found) = bound(&mut job).find(|(_, b)| b.path == path).unwrap();
+    found.text = text.to_owned();
     job
+}
+
+#[test]
+fn every_field_and_dimension_drives_freecads_build_by_the_oracle() {
+    // Each expression of each document made another, alone, in the first case that has it: a
+    // count one more, anything else nine tenths. FreeCAD's engine has to bring the property
+    // it's bound to there, and the solid with it, so a property bound that isn't the field's,
+    // or a feature's branch that binds none, is seen, whatever number was sent beside it.
+    let mut wrong = Vec::new();
+    for model in models() {
+        let rebuilt = features::rebuilt(&model.cases).unwrap();
+        let ours = features::silico(&model.cases, &rebuilt).unwrap();
+        let (mut seen, mut changed) = (BTreeSet::new(), Vec::new());
+        for (place, job) in jobs(&model).iter().enumerate() {
+            for n in 0..bound(&mut job.clone()).count() {
+                let mut other = job.clone();
+                let (id, driven) = bound(&mut other).nth(n).unwrap();
+                let field = format!("{id} {}", driven.path);
+                if !seen.insert(field.clone()) {
+                    continue;
+                }
+                driven.text = if driven.path.ends_with("count") {
+                    format!("{} + 1", driven.text)
+                } else {
+                    format!("({}) * 0.9", driven.text)
+                };
+                changed.push((place, field, other));
+            }
+        }
+        let sent: Vec<Job> = changed.iter().map(|(_, _, job)| job.clone()).collect();
+        let theirs = parametric::freecad(&sent).unwrap();
+        assert_eq!(theirs.len(), changed.len());
+        for ((place, field, _), theirs) in changed.iter().zip(&theirs) {
+            let case = &model.cases.cases[*place];
+            let differs = compare(&model, case, &ours[*place].outcome(), theirs).unwrap();
+            let how = differs.map(|d| d.how).unwrap_or_default();
+            let holds = |h: &String| h.contains(" in Silico, and FreeCAD's holds ");
+            let field_moved = how
+                .first()
+                .is_some_and(|h| h.starts_with(&format!("{field} is ")));
+            if !field_moved || how.iter().all(holds) {
+                wrong.push(format!("{}, {field}: {how:?}", case.name));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", report(&wrong));
 }
 
 #[test]
@@ -348,7 +393,13 @@ fn the_harness_sees_a_freecad_build_driven_otherwise_by_the_oracle() {
             "{want}: {differs}"
         );
     }
-    // An expression left out is seen by its field, whatever the solid.
+    // One bound to a property that isn't its field's is refused, and one left out is seen by
+    // its field, whatever the solid.
+    let mut misplaced = jobs[plate].clone();
+    let (_, driven) = bound(&mut misplaced).last().unwrap();
+    driven.property = "Label".to_owned();
+    let theirs = parametric::freecad(&[misplaced]).unwrap();
+    assert!(matches!(theirs[0], Outcome::Failed(_)), "{theirs:?}");
     let mut undriven = jobs[plate].clone();
     for feature in &mut undriven.parametric.features {
         feature.expressions.clear();
@@ -404,6 +455,21 @@ fn changed(from: &str, to: &str) -> Result<Vec<Model>, String> {
     )
     .unwrap();
     parametric::load(temp.path())
+}
+
+#[test]
+fn a_dimension_that_comes_to_0_is_moved_first_too_by_the_oracle() {
+    // The plate's corner held on the y axis by a distance along x of 0, an expression:
+    // FreeCAD's constraint is sent another number first, and its engine brings it back.
+    let on = r#""type": "on", "point": "p0000001", "curve": "y_axis"}"#;
+    let across = r#""type": "distance_x", "a": "origin", "b": "p0000001", "value": "=width / 2 - 30", "driving": true}"#;
+    let found = changed(on, across).unwrap();
+    let plate = &jobs(&found[0])[0];
+    assert_eq!(plate.name(), "driven_plate");
+    let sent = &plate.parametric.features[0].constraints[5];
+    assert_eq!((sent.value, sent.bound.is_some()), (Some(0.0), true));
+    let differ = parametric::run(&found[0]).unwrap();
+    assert!(differ.is_empty(), "{}", differ[0]);
 }
 
 #[test]

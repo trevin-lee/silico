@@ -6,6 +6,8 @@
 //! built (`cargo nextest run --workspace` builds it).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "common/random.rs"]
+mod random;
 #[path = "common/wait.rs"]
 mod wait;
 
@@ -16,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+use random::Random;
 use silico_core::kernel::{KernelWorker, ShapeSummary};
 use silico_oracle::compare::Measured;
 use silico_oracle::{
@@ -1392,6 +1395,91 @@ fn a_directory_of_pattern_cases_alone_is_run_and_its_differences_counted() {
 }
 
 #[test]
+fn a_directory_of_expression_rows_alone_is_run_and_its_differences_counted() {
+    // No other cases: 1 + 1, agreeing, and 1 + 2, 3 in both and said to be 4 by hand.
+    let temp = scratch("rows-alone");
+    let dir = temp.path();
+    let cases = dir.join("cases");
+    let rows = cases.join(silico_oracle::expressions::DIR);
+    std::fs::create_dir_all(&rows).unwrap();
+    std::fs::write(
+        rows.join(silico_oracle::expressions::CASES),
+        r#"[{"from": ["x"], "text": "1 + 1", "silico": "2"},
+            {"from": ["x"], "text": "1 + 2", "silico": "4"}]"#,
+    )
+    .unwrap();
+    let ran = cli(
+        dir,
+        &["run", cases.to_str().unwrap()],
+        &[],
+        Duration::from_secs(120),
+    );
+    let lines: Vec<&str> = ran.stdout.lines().collect();
+    assert!(
+        lines.first().is_some_and(|l| {
+            l.starts_with("the row \"1 + 2\" (x): Silico gives 3.0, and by hand it's 4.0")
+        }) && lines.get(1).is_some_and(|l| {
+            l.starts_with("2 expression rows: 1 aren't as they say; 1 agree, 0 are refused by both")
+        }) && lines.last() == Some(&"1 of 2 cases differ from FreeCAD")
+            && lines.len() == 4,
+        "{}{}",
+        ran.stdout,
+        ran.stderr
+    );
+    assert_eq!(ran.status.and_then(|s| s.code()), Some(1));
+}
+
+#[test]
+fn a_directory_of_a_parametric_document_alone_is_run_and_its_differences_counted() {
+    // No other cases: a square of side `side` padded `side`, 10 mm, two cubes said to be
+    // expected at 1000, agreeing, and at 2000.
+    let temp = scratch("parametric-alone");
+    let dir = temp.path();
+    let cases = dir.join("cases");
+    std::fs::create_dir_all(&cases).unwrap();
+    let cube = |n: usize, expected: u32| {
+        format!(
+            r#"{{"id": "s000000{n}", "type": "sketch", "v": 1, "name": "square_{n}", "plane": "xy",
+      "points": [{{"id": "p0000001", "x": 0, "y": 0, "construction": false}}, {{"id": "p0000002", "x": 10, "y": 0, "construction": false}}, {{"id": "p0000003", "x": 10, "y": 10, "construction": false}}, {{"id": "p0000004", "x": 0, "y": 10, "construction": false}}],
+      "lines": [{{"id": "n0000001", "from": "p0000001", "to": "p0000002", "construction": false}}, {{"id": "n0000002", "from": "p0000002", "to": "p0000003", "construction": false}}, {{"id": "n0000003", "from": "p0000003", "to": "p0000004", "construction": false}}, {{"id": "n0000004", "from": "p0000004", "to": "p0000001", "construction": false}}],
+      "circles": [], "arcs": [], "constraints": []}},
+      {{"id": "b000000{n}", "type": "pad", "v": 1, "name": "cube_{n}", "sketch": "s000000{n}",
+      "extent": {{"type": "one_side", "length": "=side", "reversed": false}},
+      "note": "A 10 mm cube. Expected: volume {expected}."}}"#
+        )
+    };
+    let text = document(&format!("{},\n{}", cube(1, 1000), cube(2, 2000)));
+    let block = r#""parameters": [{"name": "side", "kind": "length", "value": 10}], "features""#;
+    std::fs::write(
+        cases.join(silico_oracle::parametric::MODELS[0]),
+        text.replacen("\"features\"", block, 1),
+    )
+    .unwrap();
+    let ran = cli(
+        dir,
+        &["run", cases.to_str().unwrap()],
+        &[],
+        Duration::from_secs(120),
+    );
+    let lines: Vec<&str> = ran.stdout.lines().collect();
+    let volume = lines.first().and_then(|l| {
+        l.strip_prefix("expressions.silico: cube_2: Silico's volume ")?
+            .strip_suffix(" against the expected 2000")?
+            .parse::<f64>()
+            .ok()
+    });
+    assert!(
+        volume.is_some_and(|v| (v - 1000.0).abs() < 1e-9)
+            && lines.get(1) == Some(&"1 of 2 cases differ from FreeCAD")
+            && lines.len() == 2,
+        "{}{}",
+        ran.stdout,
+        ran.stderr
+    );
+    assert_eq!(ran.status.and_then(|s| s.code()), Some(1));
+}
+
+#[test]
 fn a_directory_of_measure_cases_alone_is_run_and_its_differences_counted() {
     // No other cases: a 10 mm cube's bottom and top, 10 apart, said to be 11 apart, is the
     // run's one case. FreeCAD's MeasureDistance agrees with Silico's 10, so the one
@@ -1814,18 +1902,13 @@ fn oracle_outcomes_dont_depend_on_case_order() {
     }
 }
 
-/// SplitMix64, for edge-biased values.
-struct Random(u64);
+/// Measures weighted to the edges.
+trait Edges {
+    fn value(&mut self, near: f64) -> f64;
+    fn measured(&mut self) -> Measured;
+}
 
-impl Random {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
+impl Edges for Random {
     /// A value from a pool weighted to the edges: zeros, tolerance-sized steps, huge, NaN.
     fn value(&mut self, near: f64) -> f64 {
         let pool = [

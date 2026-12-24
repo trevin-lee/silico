@@ -84,7 +84,7 @@ fn main() -> ExitCode {
         } else {
             run(&cases)?
         };
-        let mut sketch_differences = if sketches.is_empty() {
+        let mut other_differences = if sketches.is_empty() {
             Vec::new()
         } else {
             sketch::run(&sketches)?
@@ -94,7 +94,7 @@ fn main() -> ExitCode {
         };
         let feature_count: usize = features.iter().map(|f| f.cases.len()).sum();
         for features in &features {
-            sketch_differences.extend(
+            other_differences.extend(
                 silico_oracle::features::run(features)?
                     .into_iter()
                     .map(|d| d.to_string()),
@@ -102,7 +102,7 @@ fn main() -> ExitCode {
         }
         let measure_count = measures.as_ref().map_or(0, |m| m.cases.len());
         if let Some(measures) = &measures {
-            sketch_differences.extend(
+            other_differences.extend(
                 silico_oracle::measures::run(measures)?
                     .into_iter()
                     .filter(|c| !c.how.is_empty())
@@ -113,10 +113,10 @@ fn main() -> ExitCode {
         if !rows.is_empty() {
             let report = expressions::run(&rows)?;
             totals.push(report.to_string());
-            sketch_differences.extend(report.differences);
+            other_differences.extend(report.differences);
         }
         for model in &models {
-            sketch_differences.extend(
+            other_differences.extend(
                 parametric::run(model)?
                     .into_iter()
                     .map(|d| format!("{}: {d}", model.file)),
@@ -141,7 +141,7 @@ fn main() -> ExitCode {
             .collect();
         let (differ, shown, stale) = sketch_edit::without_known(verdicts, sketch_edit::KNOWN);
         let varying = varying(&reruns, &differ);
-        sketch_differences.extend(differ.iter().map(ToString::to_string));
+        other_differences.extend(differ.iter().map(ToString::to_string));
         excused.extend(shown);
         let (mut problems, mut notes, known) = without_known(source, &cases, &mut report)?;
         notes.extend(totals);
@@ -159,16 +159,16 @@ fn main() -> ExitCode {
             problems,
             known,
             notes,
-            sketch_differences,
+            other_differences,
             varying,
         ))
     });
     match ran {
-        Ok((count, report, problems, known, notes, sketch_differences, varying)) => {
+        Ok((count, report, problems, known, notes, other_differences, varying)) => {
             for d in &report.differences {
                 let _ = writeln!(out, "{d}");
             }
-            for d in &sketch_differences {
+            for d in &other_differences {
                 let _ = writeln!(out, "{d}");
             }
             for k in &known {
@@ -180,7 +180,7 @@ fn main() -> ExitCode {
             for p in &problems {
                 let _ = writeln!(out, "{p}");
             }
-            let found = report.differences.len() + sketch_differences.len();
+            let found = report.differences.len() + other_differences.len();
             let _ = match report.refused.len() {
                 0 => writeln!(out, "{found} of {count} cases differ from FreeCAD"),
                 refused => writeln!(

@@ -15,32 +15,29 @@
 //! - a number that ends in its point, or of 40 characters or more, which FreeCAD refuses or
 //!   reads as 0, is written shortest.
 //!
-//! What FreeCAD has no text for is an error, never left as it is: a whole number of 2³¹ to
-//! 2⁶³, a unit after it or not, which FreeCAD casts to a 32-bit integer (expressions.md N6).
+//! Two texts it has no words for, each an error, never left as it is: a whole number written
+//! out of 2³¹ to 2⁶³, a unit after it or not, which FreeCAD casts to a 32-bit integer
+//! (expressions.md N6); and a quantity with a unit raised to anything but a whole number
+//! written out, since the reader knows no parameter's value.
 //!
-//! The reader here is the harness's own, of the design's grammar (section 2.2), and shares
-//! nothing with the core's, so a text the core reads otherwise than the design says shows as a
+//! The reader here is the harness's own, of the design's grammar (section 2.2), and shares no
+//! code with the core's, so a text the core reads otherwise than the design says shows as a
 //! difference from FreeCAD. It takes texts the core has read; one it can't read is an error.
+//! A text whose words FreeCAD works out otherwise than Silico does (a whole number past 2⁶³,
+//! a negative zero) is translated all the same: the row or the case then differs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-/// A unit as two exponents, of a length and of an angle.
-pub type Dimension = [i32; 2];
-/// A length's.
-pub const LENGTH: Dimension = [1, 0];
-/// An angle's.
-pub const ANGLE: Dimension = [0, 1];
-/// A number's with none.
-pub const NONE: Dimension = [0, 0];
+use silico_core::expr::Unit;
 
 /// The deepest a text may nest, which the core holds a text to first.
 const DEPTH: usize = 200;
 
-/// `text`, an expression's without its `=`, in FreeCAD's words: `dimensions` gives each
+/// `text`, an expression's without its `=`, in FreeCAD's words: `units` gives each
 /// parameter's unit, and `name` what FreeCAD calls it.
 pub fn translate(
     text: &str,
-    dimensions: &BTreeMap<String, Dimension>,
+    units: &BTreeMap<String, Unit>,
     name: &dyn Fn(&str) -> String,
 ) -> Result<String, String> {
     let mut reader = Reader {
@@ -52,17 +49,32 @@ pub fn translate(
     if let Some(token) = reader.peek() {
         return Err(format!("{text}: {token:?} after its end"));
     }
-    let writer = Writer { dimensions, name };
+    let writer = Writer { units, name };
     Ok(writer.write(&tree)?.text)
 }
 
-/// Whether `text` holds an operation whose last bits differ by platform: `^`, or a function
-/// that libm or CPython works out by a series ([`SERIES`]), whoever's words it's in.
-pub fn is_series(text: &str) -> bool {
-    !series(text).is_empty()
+/// Whether an operation no IEEE rule rounds ([`series`]) is a token of `text`, or of the
+/// expression of a parameter it reads, itself or through others (M7.0, section 10):
+/// `expressions` holds each parameter's whose value is one.
+pub fn is_approximate(text: &str, expressions: &BTreeMap<String, String>) -> bool {
+    let mut read = BTreeSet::new();
+    let mut texts = vec![text];
+    while let Some(text) = texts.pop() {
+        if !series(text).is_empty() {
+            return true;
+        }
+        for word in text.split(|c| !is_word(c)) {
+            if let Some((name, expression)) = expressions.get_key_value(word)
+                && read.insert(name)
+            {
+                texts.push(expression);
+            }
+        }
+    }
+    false
 }
 
-/// Each operation of [`SERIES`] in `text`, and `^`, once, in order.
+/// Each operation of [`SERIES`] in `text`, whoever's words it's in, and `^`, once, in order.
 pub fn series(text: &str) -> Vec<&'static str> {
     let mut found = Vec::new();
     let mut rest = text;
@@ -86,11 +98,11 @@ pub fn series(text: &str) -> Vec<&'static str> {
     found
 }
 
-/// The functions no IEEE rule rounds, Silico's and FreeCAD's: FreeCAD's `log` is Silico's
-/// `ln`, and its `cath` two `pow`s, as its `hypot` is.
-const SERIES: [&str; 17] = [
-    "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "exp", "ln", "log", "log10", "pow",
-    "hypot", "sinh", "cosh", "tanh", "cath",
+/// The functions no IEEE rule rounds: Silico's twelve, then FreeCAD's own six, whose answers
+/// the rows Silico refuses pin.
+const SERIES: [&str; 18] = [
+    "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "exp", "ln", "log10", "pow", "hypot",
+    "log", "sinh", "cosh", "tanh", "cbrt", "cath",
 ];
 
 fn is_word(c: char) -> bool {
@@ -153,11 +165,11 @@ fn tokens(text: &str) -> Result<Vec<Token>, String> {
     Ok(found)
 }
 
-/// A unit's word: its dimension.
-fn unit(word: &str) -> Option<Dimension> {
+/// The unit a unit's word is of.
+fn unit(word: &str) -> Option<Unit> {
     match word {
-        "mm" | "cm" | "m" | "in" | "ft" => Some(LENGTH),
-        "deg" | "rad" => Some(ANGLE),
+        "mm" | "cm" | "m" | "in" | "ft" => Some(Unit::LENGTH),
+        "deg" | "rad" => Some(Unit::ANGLE),
         _ => None,
     }
 }
@@ -314,26 +326,26 @@ impl Reader {
 /// A part in FreeCAD's words, and its unit.
 struct Written {
     text: String,
-    unit: Dimension,
+    unit: Unit,
 }
 
 struct Writer<'a> {
-    dimensions: &'a BTreeMap<String, Dimension>,
+    units: &'a BTreeMap<String, Unit>,
     name: &'a dyn Fn(&str) -> String,
 }
 
 impl Writer<'_> {
     fn write(&self, tree: &Tree) -> Result<Written, String> {
-        self.write_beside(tree, NONE)
+        self.write_beside(tree, Unit::NONE)
     }
 
     /// `tree`, a bare literal given the unit `lent`.
-    fn write_beside(&self, tree: &Tree, lent: Dimension) -> Result<Written, String> {
+    fn write_beside(&self, tree: &Tree, lent: Unit) -> Result<Written, String> {
         Ok(match tree {
             Tree::Number { text, unit: own } => {
                 let lent = match lent {
-                    LENGTH => Some("mm"),
-                    ANGLE => Some("deg"),
+                    Unit::LENGTH => Some("mm"),
+                    Unit::ANGLE => Some("deg"),
                     _ => None,
                 };
                 let word = own.as_deref().or(lent);
@@ -344,17 +356,17 @@ impl Writer<'_> {
                         Some(word) => format!("{number} {word}"),
                         None => number,
                     },
-                    unit: word.and_then(unit).unwrap_or(NONE),
+                    unit: word.and_then(unit).unwrap_or(Unit::NONE),
                 }
             }
             Tree::Pi => Written {
                 text: "pi".to_owned(),
-                unit: NONE,
+                unit: Unit::NONE,
             },
             Tree::Name(name) => Written {
                 text: (self.name)(name),
                 unit: *self
-                    .dimensions
+                    .units
                     .get(name)
                     .ok_or_else(|| format!("no parameter is named {name}"))?,
             },
@@ -418,7 +430,11 @@ impl Writer<'_> {
             .iter()
             .map(|part| (!part.is_bare()).then(|| self.write(part)).transpose())
             .collect::<Result<_, _>>()?;
-        let lent = written.iter().flatten().next().map_or(NONE, |p| p.unit);
+        let lent = written
+            .iter()
+            .flatten()
+            .next()
+            .map_or(Unit::NONE, |p| p.unit);
         parts
             .iter()
             .zip(written)
@@ -438,9 +454,12 @@ impl Writer<'_> {
         let first = shared(&parts);
         let unit = match function {
             "abs" | "floor" | "ceil" | "round" | "min" | "max" | "hypot" => first,
-            "asin" | "acos" | "atan" | "atan2" => ANGLE,
-            "sin" | "cos" | "tan" | "exp" | "ln" | "log10" => NONE,
-            "sqrt" => first.map(|exponent| exponent / 2),
+            "asin" | "acos" | "atan" | "atan2" => Unit::ANGLE,
+            "sin" | "cos" | "tan" | "exp" | "ln" | "log10" => Unit::NONE,
+            "sqrt" => Unit {
+                length: first.length / 2,
+                angle: first.angle / 2,
+            },
             "pow" => raise(
                 first,
                 arguments.get(1).ok_or("pow takes 2 arguments, and has 1")?,
@@ -457,8 +476,8 @@ impl Writer<'_> {
 }
 
 /// The unit of the first of `parts`.
-fn shared(parts: &[Written]) -> Dimension {
-    parts.first().map_or(NONE, |p| p.unit)
+fn shared(parts: &[Written]) -> Unit {
+    parts.first().map_or(Unit::NONE, |p| p.unit)
 }
 
 /// `value`, in parentheses or a call, times one of the unit written after it.
@@ -477,25 +496,25 @@ fn times(value: Written, suffix: Option<&str>) -> Result<Written, String> {
 }
 
 /// `left` and `by` times `right`, each exponent its own.
-fn combine(left: Dimension, right: Dimension, by: i32) -> Result<Dimension, String> {
-    let each = |i: usize| {
-        let part = right.get(i)?.checked_mul(by)?;
-        left.get(i)?.checked_add(part)
-    };
-    match (each(0), each(1)) {
-        (Some(length), Some(angle)) => Ok([length, angle]),
+fn combine(left: Unit, right: Unit, by: i32) -> Result<Unit, String> {
+    let exponent = |left: i32, right: i32| left.checked_add(right.checked_mul(by)?);
+    match (
+        exponent(left.length, right.length),
+        exponent(left.angle, right.angle),
+    ) {
+        (Some(length), Some(angle)) => Ok(Unit { length, angle }),
         _ => Err("a unit's exponent past 32 bits".to_owned()),
     }
 }
 
 /// A unit raised to `exponent`, which has to be a whole number written out where the unit is
 /// one: the reader knows no parameter's value.
-fn raise(unit: Dimension, exponent: &Tree) -> Result<Dimension, String> {
-    if unit == NONE {
-        return Ok(NONE);
+fn raise(unit: Unit, exponent: &Tree) -> Result<Unit, String> {
+    if unit == Unit::NONE {
+        return Ok(Unit::NONE);
     }
     let by = whole(exponent).ok_or("a unit raised to something other than a whole number")?;
-    combine(NONE, unit, by)
+    combine(Unit::NONE, unit, by)
 }
 
 fn whole(tree: &Tree) -> Option<i32> {
@@ -548,12 +567,12 @@ mod tests {
     use super::*;
 
     fn to_freecad(text: &str) -> Result<String, String> {
-        let dimensions = BTreeMap::from([
-            ("w".to_owned(), LENGTH),
-            ("t".to_owned(), ANGLE),
-            ("n".to_owned(), NONE),
+        let units = BTreeMap::from([
+            ("w".to_owned(), Unit::LENGTH),
+            ("t".to_owned(), Unit::ANGLE),
+            ("n".to_owned(), Unit::NONE),
         ]);
-        translate(text, &dimensions, &|name| format!("P.{name}"))
+        translate(text, &units, &|name| format!("P.{name}"))
     }
 
     #[track_caller]
@@ -691,9 +710,37 @@ mod tests {
             ("atan2(1, 2) + asin(1)", &["atan2", "asin"]),
             ("sinus + sin2", &[]),
             ("log(3)", &["log"]),
+            ("cbrt(8) + cath(5, 3)", &["cbrt", "cath"]),
         ] {
             assert_eq!(series(text), want, "{text}");
-            assert_eq!(is_series(text), !want.is_empty());
+            assert_eq!(is_approximate(text, &BTreeMap::new()), !want.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_text_is_as_exact_as_the_parameters_it_reads_and_no_less() {
+        // c reads b, which reads a's sine; d reads f alone; g and h read each other.
+        let expressions: BTreeMap<String, String> = [
+            ("a", "=sin(30 deg)"),
+            ("b", "=a * 2"),
+            ("c", "=b + 1"),
+            ("d", "=sqrt(4) + f"),
+            ("g", "=h + 1"),
+            ("h", "=g / 2"),
+        ]
+        .map(|(name, text)| (name.to_owned(), text.to_owned()))
+        .into();
+        for (text, want) in [
+            ("a", true),
+            ("1 mm*b", true),
+            ("2 * (c - 1)", true),
+            ("d + f", false),
+            ("g * h", false),
+            // Not a word of its own: another name, and a unit's.
+            ("aa + a_ + a1", false),
+            ("f", false),
+        ] {
+            assert_eq!(is_approximate(text, &expressions), want, "{text}");
         }
     }
 }
