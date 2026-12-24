@@ -20,7 +20,7 @@ jobs:
     # A fork's pull request is skipped, as the gate's is (gate.yml says why).
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: macos-15
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       # And a pull request's base, its merge's first parent, for what the pull request changes.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -29,7 +29,7 @@ jobs:
 
       - name: What AppKit asks
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           sw_vers
           swiftc -o "$RUNNER_TEMP/late" .github/tmp/late.swift || exit 0
           for mode in "never added" "added late" "added late, the delegate set again"; do
@@ -48,6 +48,9 @@ jobs:
       # Each alone, the rest tried whatever becomes of one; and each has to say it was, so a
       # driver that stops short fails.
       - name: Its quits
+        env:
+          # The app says each time macOS asks it (quit.rs's own debug line).
+          SILICO_LOG: warn,silico_surface=debug
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/quits"
@@ -62,6 +65,44 @@ jobs:
             fi
           done
           exit $failed
+
+      # The control: the same app and driver, the quits not caught. Each of the four has to end
+      # the app with its edit unsaved and nothing asked.
+      - name: The control, without the fix
+        if: ${{ !cancelled() }}
+        run: |
+          set +e -uo pipefail
+          sed -i '' 's/    let ctx = ctx.clone();/    if true { return Ok(()); } let ctx = ctx.clone();/' crates/silico-app/src/mac_quit.rs
+          git diff --stat
+          cargo build -p silico-app --bin silico-app || exit 1
+          mkdir "$RUNNER_TEMP/control"
+          wrong=0
+          for quit in "Command+Q" "the menu's Quit" "the Dock's Quit" "a logout"; do
+            "$RUNNER_TEMP/quit" target/debug/silico-app "$RUNNER_TEMP/control" "$quit" >"$RUNNER_TEMP/said" 2>&1
+            if grep -qF "FAILED: $quit ended the app with nothing asked, its edit lost" "$RUNNER_TEMP/said"; then
+              echo "RESULT control, $quit: ended with nothing asked, the edit lost"
+            else
+              echo "RESULT control, $quit: SOMETHING ELSE"; cut -c1-600 "$RUNNER_TEMP/said"; wrong=1
+            fi
+          done
+          git checkout -- crates/silico-app/src/mac_quit.rs
+          exit $wrong
+
+      # The fix again, saying what the delegate responds to and each call, in case the first
+      # step's failure has to be told from the second's.
+      - name: What the delegate answers
+        if: ${{ !cancelled() }}
+        run: |
+          set +e -uo pipefail
+          python3 -I .github/tmp/told.py || exit 1
+          cargo build -p silico-app --bin silico-app || { git checkout -- crates/silico-surface; exit 1; }
+          mkdir "$RUNNER_TEMP/record"
+          for quit in "Command+Q" "the menu's Quit" "the Dock's Quit" "a logout"; do
+            echo "RESULT record of $quit"
+            "$RUNNER_TEMP/quit" target/debug/silico-app "$RUNNER_TEMP/record" "$quit" 2>&1 \
+              | grep -E "RESULT|FAILED|^ok" | cut -c1-600
+          done
+          git checkout -- crates/silico-surface
 
       # The mutants of what only these quits run, which Linux's mutants runs can't reach.
       - name: Their mutants, where a pull request changes that code or the driver, or when asked
@@ -80,5 +121,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: quits-macos
-          path: ${{ runner.temp }}/quits/**/failed.png
+          path: |
+            ${{ runner.temp }}/quits/**/failed.png
+            ${{ runner.temp }}/record/**/failed.png
           if-no-files-found: ignore
