@@ -7,7 +7,9 @@
 //! worker down brings nothing else.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
+use std::iter::zip;
 use std::os::unix::fs::PermissionsExt as _;
 
 use super::kernel::step;
@@ -53,6 +55,19 @@ fn tally(read: &StepRead) -> (usize, usize) {
     (sound, read.solids.len() - sound)
 }
 
+/// Where the centre of each sound solid stands, at each of its places.
+fn stand(read: &StepRead) -> Vec<[f64; 3]> {
+    read.placed()
+        .filter_map(|(at, shape)| {
+            let StepCame::Solid(solid) = &shape.came else {
+                return None;
+            };
+            let center = solid.summary.center;
+            Some(at.place.0.map(|[x, y, z, by]| dot([x, y, z], center) + by))
+        })
+        .collect()
+}
+
 /// The volume and the centre of the one solid that came, sound.
 #[track_caller]
 fn one(read: &StepRead) -> (f64, [f64; 3]) {
@@ -60,12 +75,7 @@ fn one(read: &StepRead) -> (f64, [f64; 3]) {
     let StepCame::Solid(solid) = &read.shapes[0].came else {
         panic!("{read:?}");
     };
-    let center = solid.summary.center;
-    let there = read.solids[0].place.0;
-    (
-        solid.summary.volume,
-        there.map(|[x, y, z, by]| dot([x, y, z], center) + by),
-    )
+    (solid.summary.volume, stand(read)[0])
 }
 
 #[test]
@@ -406,21 +416,70 @@ fn an_assembly_that_doubles_is_counted_and_never_gone_through() {
     // counted before it starts. Of a product n pairs up from the cube there are 2ᵐ⁻ⁿ, each
     // with its representation, and of the cube as many as of its own: 5·2ᵐ − 2 places for m
     // pairs. A mapped representation has one entity where a product has two.
-    let places = |file: &[u8], places: &str| {
+    let places = |file: &[u8], places: u64| {
         assert_eq!(
             refused(file),
             format!(
-                "the STEP file's assembly comes to {places} places, more than the 100000 Silico \
-                 reads"
+                "the STEP file's assembly comes to at least {places} places, more than the 100000 \
+                 Silico reads"
             )
         );
     };
-    places(&doubled(15), "163838");
-    places(&doubled(63), "18446744073709551615 or more");
-    places(&doubled(1000), "18446744073709551615 or more");
+    places(&doubled(15), 163_838);
+    places(&doubled(63), u64::MAX);
+    places(&doubled(1000), u64::MAX);
     // A product, 2ᵐ⁺¹ − 1 representations, and 2ᵐ cubes.
-    places(&doubled_by_mapping(16), "196608");
-    places(&doubled_by_mapping(70), "18446744073709551615 or more");
+    places(&doubled_by_mapping(16), 196_608);
+    places(&doubled_by_mapping(70), u64::MAX);
+}
+
+#[test]
+fn parts_that_share_a_shape_tied_to_many_are_counted_and_never_listed() {
+    // A part whose shape 20,001 definitions state, each bringing it the 20,000 representations
+    // tied to that shape: 400 million in all, from two megabytes.
+    let (mut file, cube) = cube();
+    let shape = file.of_kind("ADVANCED_BREP_SHAPE_REPRESENTATION")[0];
+    let of = file.of_kind("PRODUCT_DEFINITION_SHAPE")[0];
+    let other = file.representation("SHAPE_REPRESENTATION", &[]);
+    for _ in 0..20_000 {
+        file.add(format!("SHAPE_DEFINITION_REPRESENTATION(#{of},#{shape})"));
+        file.tie("SHAPE_REPRESENTATION_RELATIONSHIP", shape, other);
+    }
+    // The shape holds the cube, and each definition gives the part 20,001 more: listed up to
+    // the 100,001st, in the fifth. So the part is at one place, its shape and the cube in it at
+    // five, and the other 99,995 are the tied one's.
+    assert_eq!(file.of_kind("MANIFOLD_SOLID_BREP"), [cube]);
+    assert_eq!(
+        refused(&file.bytes()),
+        "the STEP file's assembly comes to at least 100006 places, more than the 100000 Silico \
+         reads"
+    );
+}
+
+/// A cube in an assembly, that one in another, and so on, `deep` times.
+fn nested(deep: usize) -> Vec<u8> {
+    let mut file = StepText::new();
+    let cube = file.block([0.0; 3], [1.0; 3]);
+    let mut held = file.part("Cube", &[cube]);
+    for n in 0..deep {
+        let holder = file.part(&format!("Level {n}"), &[]);
+        let to = file.placement([0.5, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        file.place(holder, held, to);
+        held = holder;
+    }
+    file.bytes()
+}
+
+#[test]
+fn an_assembly_a_thousand_deep_is_read_and_one_past_occts_stack_ends_in_an_error() {
+    // Half a millimetre a level, and half the cube's own.
+    let read = try_read(&nested(1000)).unwrap();
+    let (volume, at) = one(&read);
+    assert!((volume - 1.0).abs() < 1e-9, "{volume}");
+    assert!((at[0] - 500.5).abs() < 1e-9, "{at:?}");
+    // OCCT goes down it by calling itself, so its stack ends well before the 100,000 places.
+    let (_, outcome) = ends(&mut step(), nested(15_000));
+    assert_eq!(outcome, "WorkerCrashed");
 }
 
 /// A cube mapped, and a cube placed by an assembly, each by an operator `made` in its file: the
@@ -783,7 +842,7 @@ fn an_entity_that_is_another_or_isnt_there_never_gives_a_wrong_solid() {
     let ids: Vec<Id> = good.ids().collect();
     let gone = ids[ids.len() - 1] + 1;
     let mut worker = step();
-    let mut outcomes = std::collections::BTreeMap::new();
+    let mut outcomes = BTreeMap::new();
     let mut crashes = Vec::new();
     for &id in &ids {
         let entity = good.entity(id).to_owned();
@@ -819,6 +878,133 @@ fn an_entity_that_is_another_or_isnt_there_never_gives_a_wrong_solid() {
     }
 }
 
+/// What says what a part's shape is made of and where a part stands, as the files here write it.
+const PLACES: [&str; 9] = [
+    "ADVANCED_BREP_SHAPE_REPRESENTATION",
+    "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION",
+    "ITEM_DEFINED_TRANSFORMATION",
+    "MAPPED_ITEM",
+    "NEXT_ASSEMBLY_USAGE_OCCURRENCE",
+    "REPRESENTATION_MAP",
+    "SHAPE_DEFINITION_REPRESENTATION",
+    "SHAPE_REPRESENTATION_RELATIONSHIP",
+    "( REPRESENTATION_RELATIONSHIP",
+];
+
+/// A cube 100 along x, by its part's use in an assembly, the part's shape tied to the
+/// representation that holds it; and by a mapped item. And the last of the cube's entities.
+fn placed_cubes() -> ([StepText; 2], Id) {
+    let to = |file: &mut StepText| file.placement([100.0, 0.0, 0.0], Z, X);
+    let mut used = StepText::new();
+    let block = used.block([0.0; 3], [10.0; 3]);
+    let held = used.representation("ADVANCED_BREP_SHAPE_REPRESENTATION", &[block]);
+    let shape = used.representation("SHAPE_REPRESENTATION", &[]);
+    used.tie("SHAPE_REPRESENTATION_RELATIONSHIP", shape, held);
+    let definition = used.product("Cube", shape);
+    let root = used.part("Root", &[]);
+    let there = to(&mut used);
+    used.place(root, Part { definition, shape }, there);
+    let mut mapped = StepText::new();
+    assert_eq!(mapped.block([0.0; 3], [10.0; 3]), block);
+    let shape = mapped.representation("ADVANCED_BREP_SHAPE_REPRESENTATION", &[block]);
+    let there = to(&mut mapped);
+    let item = mapped.mapped(shape, there);
+    mapped.part("Mapped", &[item]);
+    ([used, mapped], block)
+}
+
+#[test]
+fn a_placement_that_is_another_or_isnt_there_never_puts_a_solid_elsewhere() {
+    // Each entity but the cube's own in turn, each of its references made nothing, one that
+    // isn't in the file, and the cube's shell: whatever comes, the cube is never put elsewhere,
+    // or twice, or left out in silence, and one that says where a part stands is refused by
+    // name when it's nothing. (OCCT puts a part whose transformation it can't read where it was
+    // drawn, and goes through a shape that is no part's until the worker is down.)
+    let (files, block) = placed_cubes();
+    let is_there = |read: &StepRead| {
+        let [at] = stand(read)[..] else {
+            return false;
+        };
+        zip(at, [105.0, 5.0, 5.0]).all(|(at, to)| (at - to).abs() < 1e-9)
+    };
+    let mut wrong = Vec::new();
+    let mut refused = BTreeSet::new();
+    for good in files {
+        assert!(is_there(&try_read(&good.bytes()).unwrap()));
+        let gone = format!("#{}", good.ids().last().unwrap() + 1);
+        let shell = format!("#{}", good.of_kind("CLOSED_SHELL")[0]);
+        // A representation with no context gives no units, which is said instead.
+        let context = format!("#{})", good.context());
+        for id in good.ids().filter(|&id| id > block) {
+            let entity = good.entity(id).to_owned();
+            let place = PLACES.into_iter().find(|kind| entity.starts_with(kind));
+            let named = format!("the STEP file's entity #{id} isn't written as its kind is (");
+            for (at, _) in entity.match_indices('#') {
+                let rest = entity[at + 1..].trim_start_matches(|c: char| c.is_ascii_digit());
+                let place = place.filter(|_| entity[at..] != context);
+                for other in ["$", &gone, &shell] {
+                    let entity = format!("{}{other}{rest}", &entity[..at]);
+                    let mut file = good.clone();
+                    file.replace(id, entity.clone());
+                    let nothing = place.filter(|_| other != shell);
+                    match (try_read(&file.bytes()), nothing) {
+                        (Err(error), Some(kind)) if error.message().starts_with(&named) => {
+                            refused.insert(kind);
+                        }
+                        (Err(error), None) if error.code() == ErrorCode::InvalidInput => {}
+                        (Ok(read), None)
+                            if is_there(&read)
+                                || (stand(&read).is_empty() && read.unplaced > 0) => {}
+                        (Ok(read), _) => {
+                            let at = stand(&read);
+                            wrong.push(format!("{entity}: {at:?}, {} left", read.unplaced));
+                        }
+                        (Err(error), _) => wrong.push(format!("{entity}: {error}")),
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(wrong, [""; 0]);
+    assert_eq!(refused, BTreeSet::from(PLACES));
+}
+
+#[test]
+fn a_placement_by_what_is_no_frame_is_refused_naming_it() {
+    // The cube's shell where a frame is: from it, and to it, in the transformation a part is
+    // placed by, and in a map and the item that maps it.
+    let ([used, mapped], _) = placed_cubes();
+    for (good, kind, placement) in [
+        (&used, "ITEM_DEFINED_TRANSFORMATION", "( REPRESENTATION_RE"),
+        (&mapped, "REPRESENTATION_MAP", "MAPPED_ITEM"),
+        (&mapped, "MAPPED_ITEM", "MAPPED_ITEM"),
+    ] {
+        let shell = good.of_kind("CLOSED_SHELL")[0];
+        let (id, placement) = (good.of_kind(kind)[0], good.of_kind(placement)[0]);
+        let frames: Vec<Id> = good.of_kind("AXIS2_PLACEMENT_3D");
+        let entity = good.entity(id).to_owned();
+        let mut changed = 0;
+        for frame in frames {
+            let other = entity.replace(&format!("#{frame}"), &format!("#{shell}"));
+            if other == entity {
+                continue;
+            }
+            changed += 1;
+            let mut file = good.clone();
+            file.replace(id, other.clone());
+            assert_eq!(
+                refused(&file.bytes()),
+                format!(
+                    "the STEP file's placement #{placement} gives no two frames to place by, nor \
+                     an operator, so where it puts a part isn't known"
+                ),
+                "{other}"
+            );
+        }
+        assert_eq!(changed, if kind.starts_with("ITEM") { 2 } else { 1 });
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 200, ..ProptestConfig::default() })]
 
@@ -843,6 +1029,26 @@ proptest! {
             outcome.ends_with("not") || outcome == "InvalidInput" || outcome == "WorkerCrashed",
             "{from}..{to}: {outcome}"
         );
+    }
+
+    /// A cube about as small as two points may be apart: itself, or no sound solid, and never a
+    /// worker that contradicts itself (OCCT gave one of 1e-7 mm, healed, a face of an area
+    /// below 0).
+    #[test]
+    fn a_speck_is_itself_or_no_solid(exponent in -9.0f64..-5.0) {
+        let size = libm::exp10(exponent);
+        let mut file = StepText::new();
+        let speck = file.block([0.0; 3], [size; 3]);
+        file.part("Speck", &[speck]);
+        let read = try_read(&file.bytes()).unwrap();
+        prop_assert_eq!(read.shapes.len(), 1);
+        if let StepCame::Solid(solid) = &read.shapes[0].came {
+            let volume = size * size * size;
+            prop_assert!((solid.summary.volume - volume).abs() <= 1e-6 * volume, "{size}");
+        } else {
+            // A sixth of its size on average is no thickness up to 6e-7 mm.
+            prop_assert!(size < 6.1e-7, "{size}: {:?}", read.shapes[0].came);
+        }
     }
 
     #[test]

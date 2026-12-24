@@ -65,9 +65,11 @@ mod ffi {
     }
 
     /// A placement by an operator: its scale, which of its three axes it gives, those axes one
-    /// after another, and how many solids came of what it places.
+    /// after another, and how many solids came of what it places; or one by nothing OCCT knows
+    /// (`unmade`).
     struct StepOperator {
         entity: u32,
+        unmade: bool,
         scale: f64,
         given: [bool; 3],
         axes: [f64; 9],
@@ -123,7 +125,7 @@ mod ffi {
         fn unread(self: &StepReading) -> Result<StepUnread>;
         fn far_point(self: &StepReading, limit: f64) -> Result<StepFar>;
         fn stated(self: &StepReading) -> Result<Vec<u32>>;
-        fn holds(self: &StepReading) -> Result<Vec<StepHold>>;
+        fn holds(self: &StepReading, most: u64) -> Result<Vec<StepHold>>;
         fn units(self: &StepReading) -> Result<Vec<StepUnits>>;
         fn angle_in(self: Pin<&mut StepReading>, representation: u32) -> Result<u32>;
         fn transfer(self: Pin<&mut StepReading>, most: u64) -> Result<bool>;

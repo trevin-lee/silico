@@ -83,7 +83,7 @@ A STEP file is read (docs/ports/step-import.md) by OCCT's parser, its transfer, 
 
 - **What they are.** Each a shape OCCT's writer writes in memory, set as Silico's export sets it. 14 fixed: a box in millimetres, inches, and metres; a pin, a ball, and a drilled plate; three solids of one part; a cube placed 16 times by nested assemblies; a cube with 27 voids, and the same with half its voids' shells turned out; eight cubes that meet along edges in one shell, and 27 cells that share walls in one, each with a whole cube after it; a cube with a face missing between two whole ones; and a cube with loose elements beside it. And 40 random: the stress test's own operations but its meshes, four of each, seeded apart (2^45 on) from every case before them.
 - **What's written.** The usual summary of the solids that came, together and in their order, so the hash of their bytes holds their order; which of the file's solids each is; what each that isn't one solid came as; what's in no solid; and the volume that was written.
-- **What's checked by hand.** `check-step-hand.py`: each fixed file's volume, area, centre, box, and counts by hand, and each random one's volume against the one written.
+- **What's checked by hand.** `check-step-hand.py`: each fixed file's volume, area, centre, box, and counts by hand, and each random one that writes a valid solid read back as one, valid, of the volume written, to 1e-4.
 
 ## Diagnostics
 

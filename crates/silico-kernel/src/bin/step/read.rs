@@ -8,11 +8,12 @@
 
 use std::pin::Pin;
 
+use silico_kernel::worker::{check_description, check_finite};
 use silico_kernel::{KernelError, Shape};
 use silico_protocol::{
-    Blob, Failure, FailureKind, LooseShapes, MAX_LENGTH, MAX_STEP_COORDINATE, MAX_STEP_SOLIDS,
-    MAX_STEP_TOLERANCE, ReadSolid, Refusal, ShapeCounts, ShapeData, SolidFault, StepCame,
-    StepFault, StepPlace, StepRead, StepShape, StepSolid, check_step_file, unsound,
+    Blob, Failure, FailureKind, LooseShapes, MAX_LENGTH, MAX_STEP_COORDINATE, MAX_STEP_PLACES,
+    MAX_STEP_SOLIDS, MAX_STEP_TOLERANCE, ReadSolid, Refusal, ShapeCounts, ShapeData, SolidFault,
+    StepCame, StepFault, StepPlace, StepRead, StepShape, StepSolid, check_step_file, unsound,
 };
 
 use super::ffi;
@@ -70,7 +71,9 @@ fn before(mut reading: Pin<&mut ffi::StepReading>) -> Result<Option<StepFault>, 
             value: far.value,
         }));
     }
-    let assembly = rules::Assembly::new(&reading.holds().map_err(thrown)?);
+    // More of them than the places an assembly may have are more places than that.
+    let holds = reading.holds(MAX_STEP_PLACES).map_err(thrown)?;
+    let assembly = rules::Assembly::new(&holds);
     if let Some(fault) = assembly.fault() {
         return Ok(Some(fault));
     }
@@ -131,25 +134,22 @@ fn solid(reading: &ffi::StepReading, n: u32) -> Result<StepCame, Failure> {
 /// The `n`th shape's solid, `settled` or as it came, or why it isn't sound. Its B-rep is read
 /// back as the kernel reads one, so what's measured is what's sent. What the kernel refuses of
 /// it is the solid's fault, and the rest of the file's solids still come; a worker short of
-/// memory, or broken, is the request's.
+/// memory, or broken, is the read's.
 fn as_sent(reading: &ffi::StepReading, n: u32, settled: bool) -> Result<StepCame, Failure> {
     let brep = sealed(&reading.brep(n, settled).map_err(thrown)?)?;
-    match measured(brep) {
-        Ok(came) => Ok(came),
-        Err(refused) => {
-            let failure = super::failure(refused);
-            match failure.kind() {
-                FailureKind::InvalidInput
-                | FailureKind::KernelFailed
-                | FailureKind::InvalidResult => {
-                    Ok(StepCame::Faulty(SolidFault::Refused(Box::new(failure))))
-                }
-                FailureKind::UnknownOp
-                | FailureKind::Internal
-                | FailureKind::ResourceExhausted
-                | FailureKind::Unavailable => Err(failure),
-            }
+    measured(brep).or_else(of_the_solid)
+}
+
+/// `failure`, of a solid measured, as the solid's fault, or as the request's.
+fn of_the_solid(failure: Failure) -> Result<StepCame, Failure> {
+    match failure.kind() {
+        FailureKind::InvalidInput | FailureKind::KernelFailed | FailureKind::InvalidResult => {
+            Ok(StepCame::Faulty(SolidFault::Refused(Box::new(failure))))
         }
+        FailureKind::UnknownOp
+        | FailureKind::Internal
+        | FailureKind::ResourceExhausted
+        | FailureKind::Unavailable => Err(failure),
     }
 }
 
@@ -164,23 +164,27 @@ fn sealed(brep: &cxx::UniquePtr<cxx::CxxString>) -> Result<Vec<u8>, Failure> {
     Ok(bytes)
 }
 
-/// The solid of `brep`, measured and described if it's sound.
-fn measured(brep: Vec<u8>) -> Result<StepCame, KernelError> {
-    let shape: Shape = silico_kernel::from_brep(&brep)?;
-    let tolerance = silico_kernel::max_tolerance(&shape)?;
+/// The solid of `brep`, measured and described if it's sound, each value one the core takes.
+fn measured(brep: Vec<u8>) -> Result<StepCame, Failure> {
+    let of_kernel = |refused: KernelError| super::failure(refused);
+    let shape: Shape = silico_kernel::from_brep(&brep).map_err(of_kernel)?;
+    let tolerance = silico_kernel::max_tolerance(&shape).map_err(of_kernel)?;
     if tolerance > MAX_STEP_TOLERANCE {
         return Ok(StepCame::Faulty(SolidFault::Tolerance { tolerance }));
     }
-    if !shape.is_valid()? {
+    if !shape.is_valid().map_err(of_kernel)? {
         return Ok(StepCame::Faulty(SolidFault::Invalid));
     }
-    let summary = silico_kernel::summarize(&shape)?;
+    let summary = silico_kernel::summarize(&shape).map_err(of_kernel)?;
+    check_finite(&summary)?;
     if let Some(fault) = unsound(&summary) {
         return Ok(StepCame::Faulty(fault));
     }
+    let description = silico_kernel::describe_whole(&shape).map_err(of_kernel)?;
+    check_description(1, &description)?;
     Ok(StepCame::Solid(Box::new(ReadSolid {
-        description: silico_kernel::describe_whole(&shape)?,
-        topology: silico_kernel::topology_of(&shape)?,
+        description,
+        topology: silico_kernel::topology_of(&shape).map_err(of_kernel)?,
         shape: ShapeData::checked(Blob::inline(brep), true),
         summary,
     })))
@@ -239,4 +243,25 @@ fn refused(reading: &ffi::StepReading, fault: StepFault) -> Failure {
 
 fn thrown(e: cxx::Exception) -> Failure {
     super::failure(KernelError::from(e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_kernel_refuses_of_a_solid_is_its_fault_and_a_workers_trouble_is_the_reads() {
+        let not_finite = Failure::new(Refusal::NotFinite {
+            quantity: "area".to_owned(),
+            value: f64::INFINITY,
+        });
+        assert_eq!(
+            of_the_solid(not_finite.clone()),
+            Ok(StepCame::Faulty(SolidFault::Refused(Box::new(not_finite))))
+        );
+        let broken = Failure::new(Refusal::Internal {
+            what: "the reader returned no solid".to_owned(),
+        });
+        assert_eq!(of_the_solid(broken.clone()), Err(broken));
+    }
 }

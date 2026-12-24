@@ -195,7 +195,7 @@ fn a_reply_that_contradicts_itself_is_the_workers_fault() {
     let cases = [
         (
             with_first(|s| s.summary.volume = f64::NAN),
-            "shape 0: it has a volume of NaN mm³, which isn't above 0",
+            "shape 0: it has a volume of NaN mm³ in 2200 mm² of faces, which is none to speak of",
         ),
         (
             with_first(|s| s.summary.valid = false),

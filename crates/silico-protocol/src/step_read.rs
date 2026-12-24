@@ -9,8 +9,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Description, ElementCounts, Failure, InvalidParameter, MAX_LENGTH, ShapeData, ShapeSummary,
-    Topology, format_number, format_significant,
+    Description, ElementCounts, Failure, InvalidParameter, LENGTH_TOLERANCE, MAX_LENGTH, ShapeData,
+    ShapeSummary, Topology, format_number, format_significant,
 };
 
 /// The most bytes a STEP file may have: read at once, it takes some twenty times as many of
@@ -141,8 +141,10 @@ pub enum SolidFault {
     Open,
     /// OCCT's `BRepCheck_Analyzer` finds it invalid.
     Invalid,
-    /// Its volume isn't above 0, or isn't a number.
-    Volume { volume: f64 },
+    /// Its volume, for the area of its faces, is none to speak of: a solid turned inside out,
+    /// one whose faces enclose as much one way as the other, or one no thicker on average than
+    /// the [`LENGTH_TOLERANCE`] two points are one at.
+    Volume { volume: f64, area: f64 },
     /// An element of it has a tolerance past [`MAX_STEP_TOLERANCE`].
     Tolerance { tolerance: f64 },
     /// The kernel refused it, or an element of it: its B-rep, or a measure of it.
@@ -181,8 +183,7 @@ pub enum StepFault {
     FarPoint { entity: u32, value: f64 },
     /// An assembly or a representation that holds itself.
     HoldsItself { entity: u32 },
-    /// The assembly comes to more than [`MAX_STEP_PLACES`] places, `u64::MAX` for that many
-    /// or more.
+    /// The assembly comes to more than [`MAX_STEP_PLACES`] places: this many at least.
     TooManyPlaces { places: u64 },
     /// A representation (`entity`) of solids, or that places one, whose lengths have no unit.
     NoLengthUnit { entity: u32 },
@@ -200,6 +201,9 @@ pub enum StepFault {
     /// A placement that gives only some of its three axes, or not three ways: OCCT fills in
     /// the rest by a rule that isn't the standard's.
     AxesUnsaid { entity: u32 },
+    /// A placement that's neither from a frame to a frame nor by an operator: OCCT leaves what
+    /// it places where it was drawn.
+    NoFrames { entity: u32 },
     /// The solids come to more than [`MAX_STEP_SOLIDS`].
     TooManySolids { solids: u64 },
     /// Marked where they stand, the solids that failed change the order of the rest, so
@@ -268,10 +272,11 @@ impl fmt::Display for SolidFault {
                 "isn't closed: a face of it is missing, or doesn't meet the next"
             ),
             SolidFault::Invalid => write!(f, "isn't valid, even healed"),
-            SolidFault::Volume { volume } => write!(
+            SolidFault::Volume { volume, area } => write!(
                 f,
-                "has a volume of {} mm³, which isn't above 0",
-                format_significant(*volume)
+                "has a volume of {} mm³ in {} mm² of faces, which is none to speak of",
+                format_significant(*volume),
+                format_significant(*area)
             ),
             SolidFault::Tolerance { tolerance } => write!(
                 f,
@@ -336,9 +341,8 @@ impl StepFault {
             ),
             StepFault::TooManyPlaces { places } => (
                 format!(
-                    "the STEP file's assembly comes to {} places, more than the \
-                     {MAX_STEP_PLACES} Silico reads",
-                    many(*places)
+                    "the STEP file's assembly comes to at least {places} places, more than the \
+                     {MAX_STEP_PLACES} Silico reads"
                 ),
                 FEWER.to_owned(),
             ),
@@ -386,6 +390,13 @@ impl StepFault {
                 format!(
                     "the STEP file's placement #{entity} doesn't say which way each of its three \
                      axes points, so what it places could be mirrored"
+                ),
+                "place the part itself in the program that made it, and export it again".to_owned(),
+            ),
+            StepFault::NoFrames { entity } => (
+                format!(
+                    "the STEP file's placement #{entity} gives no two frames to place by, nor an \
+                     operator, so where it puts a part isn't known"
                 ),
                 "place the part itself in the program that made it, and export it again".to_owned(),
             ),
@@ -543,10 +554,12 @@ impl ReadSolid {
     }
 }
 
-/// What keeps a solid of these measures from being sound, if anything: its volume.
+/// What keeps a solid of these measures from being sound, if anything: its volume, by its mean
+/// thickness (volume over area), as a boolean's result is judged.
 pub fn unsound(summary: &ShapeSummary) -> Option<SolidFault> {
-    let volume = summary.volume;
-    (!(volume.is_finite() && volume > 0.0)).then_some(SolidFault::Volume { volume })
+    let &ShapeSummary { volume, area, .. } = summary;
+    let sound = volume.is_finite() && volume > LENGTH_TOLERANCE * area;
+    (!sound).then_some(SolidFault::Volume { volume, area })
 }
 
 #[cfg(test)]
@@ -633,8 +646,11 @@ mod tests {
             ),
             (SolidFault::Invalid, "isn't valid, even healed"),
             (
-                SolidFault::Volume { volume: -6000.0 },
-                "has a volume of -6000 mm³, which isn't above 0",
+                SolidFault::Volume {
+                    volume: -6000.0,
+                    area: 2200.0,
+                },
+                "has a volume of -6000 mm³ in 2200 mm² of faces, which is none to speak of",
             ),
             (
                 SolidFault::Tolerance { tolerance: 1e15 },
@@ -722,13 +738,8 @@ mod tests {
             ),
             (
                 StepFault::TooManyPlaces { places: 163_838 },
-                "the STEP file's assembly comes to 163838 places, more than the 100000 Silico reads",
-                fewer,
-            ),
-            (
-                StepFault::TooManyPlaces { places: u64::MAX },
-                "the STEP file's assembly comes to 18446744073709551615 or more places, more than \
-                 the 100000 Silico reads",
+                "the STEP file's assembly comes to at least 163838 places, more than the 100000 \
+                 Silico reads",
                 fewer,
             ),
             (
@@ -758,6 +769,12 @@ mod tests {
                 StepFault::AxesUnsaid { entity: 88 },
                 "the STEP file's placement #88 doesn't say which way each of its three axes \
                  points, so what it places could be mirrored",
+                "place the part itself in the program that made it, and export it again",
+            ),
+            (
+                StepFault::NoFrames { entity: 88 },
+                "the STEP file's placement #88 gives no two frames to place by, nor an operator, \
+                 so where it puts a part isn't known",
                 "place the part itself in the program that made it, and export it again",
             ),
             (
@@ -837,17 +854,26 @@ mod tests {
     }
 
     #[test]
-    fn a_volume_above_0_is_sound_and_no_other() {
+    fn a_solid_thicker_than_the_tolerance_is_sound_and_no_other() {
+        // A box of 6000 mm³ in 2200 mm². Of that area, 2.2e-4 mm³ is 1e-7 mm on average.
         assert_eq!(unsound(&boxed()), None);
         let of = |volume: f64| unsound(&ShapeSummary { volume, ..boxed() });
-        assert_eq!(of(f64::MIN_POSITIVE), None);
-        for volume in [0.0, -0.0, -6000.0, f64::INFINITY] {
-            assert_eq!(of(volume), Some(SolidFault::Volume { volume }));
+        assert_eq!(of(2.21e-4), None);
+        for volume in [2.19e-4, 5e-14, 0.0, -0.0, -6000.0, f64::INFINITY] {
+            let area = 2200.0;
+            assert_eq!(of(volume), Some(SolidFault::Volume { volume, area }));
         }
         assert!(matches!(
             of(f64::NAN),
-            Some(SolidFault::Volume { volume }) if volume.is_nan()
+            Some(SolidFault::Volume { volume, .. }) if volume.is_nan()
         ));
+        // However small it is: a cube of 1 µm.
+        let small = ShapeSummary {
+            volume: 1e-9,
+            area: 6e-6,
+            ..boxed()
+        };
+        assert_eq!(unsound(&small), None);
     }
 
     /// No turn, moved by `by`.
@@ -1137,7 +1163,7 @@ mod tests {
         }
         assert_eq!(
             of(&|s| s.summary.volume = 0.0),
-            "shape 1: it has a volume of 0 mm³, which isn't above 0"
+            "shape 1: it has a volume of 0 mm³ in 2200 mm² of faces, which is none to speak of"
         );
         assert_eq!(
             of(&|s| s.summary.faces = 2),

@@ -119,7 +119,7 @@ public:
   StepUnread unread() const;
   StepFar far_point(double limit) const;
   rust::Vec<uint32_t> stated() const;
-  rust::Vec<StepHold> holds() const;
+  rust::Vec<StepHold> holds(uint64_t most) const;
   rust::Vec<StepUnits> units() const;
   uint32_t angle_in(uint32_t representation);
 

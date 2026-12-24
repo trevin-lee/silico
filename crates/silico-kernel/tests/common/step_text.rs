@@ -349,6 +349,163 @@ impl StepText {
         self.solid(&faces)
     }
 
+    /// A block with a void in it, or across its wall, each as its least corner and its size.
+    pub fn hollow(&mut self, block: [[f64; 3]; 2], void: [[f64; 3]; 2]) -> Id {
+        let [block, void] = [block, void].map(|[at, size]| {
+            let (corners, faces) = box_of(at, size);
+            let faces = self.faces(&corners, &faces);
+            self.add(format!("CLOSED_SHELL('',{})", list(&faces)))
+        });
+        let void = self.add(format!("ORIENTED_CLOSED_SHELL('',*,#{void},.F.)"));
+        self.add(format!("BREP_WITH_VOIDS('',#{block},(#{void}))"))
+    }
+
+    /// A prism on z = 0, `height` high, over the polygon `ring`.
+    pub fn prism(&mut self, ring: &[[f64; 2]], height: f64) -> Id {
+        let n = ring.len();
+        let corners: Vec<[f64; 3]> = [0.0, height]
+            .iter()
+            .flat_map(|&z| ring.iter().map(move |&[x, y]| [x, y, z]))
+            .collect();
+        let mut faces = vec![(0..n).rev().collect::<Vec<_>>(), (n..2 * n).collect()];
+        faces.extend((0..n).map(|i| vec![i, (i + 1) % n, n + (i + 1) % n, n + i]));
+        let faces = self.faces(&corners, &faces);
+        self.solid(&faces)
+    }
+
+    /// An eighth of a cone's frustum about y, in inches: one round face of NIST's
+    /// `nist_stc_07_asme1_ap242-e3.stp`, by its own numbers, and planes that close it. One of
+    /// its straight edges is on a line that starts 2.5 km away.
+    pub fn far_lined_sector(&mut self) -> Id {
+        const X: f64 = 4.5701962302;
+        const Z: f64 = -3.73;
+        const LOW: f64 = 0.412406708556;
+        let low = [
+            [4.90011311638, 0.412406708533, -4.05991688618],
+            [X, LOW, -4.19657293489],
+            [X, LOW, Z],
+        ];
+        let high = [
+            [4.90227603238, 0.5, -4.06207980218],
+            [X, 0.5, -4.19963176003],
+            [X, 0.5, Z],
+        ];
+        let ends = [low, high].map(|ring| ring.map(|at| self.vertex(at)));
+        let between = |file: &mut Self, [a, b]: [Id; 2], curve: Id| {
+            file.add(format!("EDGE_CURVE('',#{a},#{b},#{curve},.T.)"))
+        };
+        // Each end: round its arc, then in to the axis, and out from it.
+        let around = [
+            (low, ends[0], -1.0, 0.466572934888),
+            (high, ends[1], 1.0, 0.469631760025),
+        ]
+        .map(|(at, end, up, radius)| {
+            let (centre, along) = (self.point(at[2]), self.direction([0.0, up, 0.0]));
+            let frame = self.add(format!("AXIS2_PLACEMENT_3D('',#{centre},#{along},$)"));
+            let circle = self.add(format!("CIRCLE('',#{frame},{})", real(radius)));
+            // About y one way and then the other, so the low end's arc runs back.
+            let [from, to] = if up > 0.0 { [0, 1] } else { [1, 0] };
+            let arc = between(self, [end[from], end[to]], circle);
+            let [first, second] = [0, 1].map(|n| {
+                let line = self.line(at[n], at[2]);
+                between(self, [end[n], end[2]], line)
+            });
+            (arc, first, second)
+        });
+        let axis = self.line(low[2], high[2]);
+        let axis = between(self, [ends[0][2], ends[1][2]], axis);
+        // The round face's straight edges, the second's line the one that starts so far away.
+        let sides = [
+            (
+                0,
+                [4.90119457438, 0.456203354267, -4.06099834418],
+                [0.0246776707783, 0.999390827019, -0.0246776707783],
+            ),
+            (
+                1,
+                [4.57019623017, 98358.9886329, -3438.95373694],
+                [-3.15550436529e-16, 0.99939082702, -0.0348994966626],
+            ),
+        ]
+        .map(|(n, at, along)| {
+            let (at, along) = (self.point(at), self.direction(along));
+            // As long as it's written: a millimetre.
+            let along = self.add(format!("VECTOR('',#{along},0.0393700787402)"));
+            let line = self.add(format!("LINE('',#{at},#{along})"));
+            between(self, [ends[0][n], ends[1][n]], line)
+        });
+        let round = self.placement(
+            [X, 0.448, Z],
+            [0.0, 1.0, 0.0],
+            [
+                std::f64::consts::FRAC_1_SQRT_2,
+                0.0,
+                -std::f64::consts::FRAC_1_SQRT_2,
+            ],
+        );
+        let round = self.add(format!(
+            "CONICAL_SURFACE('',#{round},0.467815880014,0.034906585)"
+        ));
+        let [
+            (under, under_first, under_second),
+            (over, over_first, over_second),
+        ] = around;
+        let mut faces = vec![self.face(
+            round,
+            &[vec![
+                (under, false),
+                (sides[1], true),
+                (over, false),
+                (sides[0], false),
+            ]],
+        )];
+        for (at, normal, x, loop_of) in [
+            (
+                low[2],
+                [0.0, -1.0, 0.0],
+                [1.0, 0.0, 0.0],
+                vec![(under, true), (under_first, true), (under_second, false)],
+            ),
+            (
+                high[2],
+                [0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0],
+                vec![(over, true), (over_second, true), (over_first, false)],
+            ),
+            (
+                low[2],
+                [
+                    std::f64::consts::FRAC_1_SQRT_2,
+                    0.0,
+                    std::f64::consts::FRAC_1_SQRT_2,
+                ],
+                [0.0, 1.0, 0.0],
+                vec![
+                    (sides[0], true),
+                    (over_first, true),
+                    (axis, false),
+                    (under_first, false),
+                ],
+            ),
+            (
+                low[2],
+                [-1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                vec![
+                    (sides[1], false),
+                    (under_second, true),
+                    (axis, true),
+                    (over_second, false),
+                ],
+            ),
+        ] {
+            let frame = self.placement(at, normal, x);
+            let plane = self.add(format!("PLANE('',#{frame})"));
+            faces.push(self.face(plane, &[loop_of]));
+        }
+        self.solid(&faces)
+    }
+
     /// A cone's frustum about z from the origin: `base` its radius at z = 0, narrowing by
     /// `half_angle` (as the file's units write 45°) to `top` at z = `base` − `top`.
     pub fn frustum(&mut self, base: f64, top: f64, half_angle: f64) -> Id {

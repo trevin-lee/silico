@@ -59,9 +59,9 @@ rust::Vec<uint32_t> StepReading::stated() const {
   return all;
 }
 
-rust::Vec<StepHold> StepReading::holds() const {
+rust::Vec<StepHold> StepReading::holds(uint64_t most) const {
   rust::Vec<StepHold> all;
-  for (const auto &[holder, held] : reading_->holds()) {
+  for (const auto &[holder, held] : reading_->holds(most)) {
     all.push_back({index_of(holder), index_of(held)});
   }
   return all;
@@ -110,7 +110,7 @@ StepCounts StepReading::counts() const { return of(reading_->counts()); }
 rust::Vec<StepOperator> StepReading::operators() const {
   rust::Vec<StepOperator> all;
   for (const silico_step::Operator &one : reading_->operators()) {
-    StepOperator out{index_of(one.entity), one.scale, {}, {}, one.solids};
+    StepOperator out{index_of(one.entity), one.unmade, one.scale, {}, {}, one.solids};
     for (size_t k = 0; k < one.axes.size(); ++k) {
       if (const auto &axis = one.axes[k]) {
         out.given[k] = true;

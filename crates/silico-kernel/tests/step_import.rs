@@ -540,6 +540,83 @@ fn a_solid_of_no_faces_isnt_closed_and_the_next_keeps_its_number() {
 }
 
 #[test]
+fn a_solid_that_isnt_sound_says_why_and_the_next_keeps_its_number() {
+    // Another solid between two cubes, and the fault it came with.
+    let fault = |made: &dyn Fn(&mut StepText) -> u32| {
+        let (file, stated) = cubes(|file, _| made(file));
+        let read = read(file);
+        match between(&read, stated) {
+            StepCame::Faulty(fault) => fault.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let volume = |made: &dyn Fn(&mut StepText) -> u32| match fault(made) {
+        SolidFault::Volume { volume, .. } => volume,
+        other => panic!("{other:?}"),
+    };
+    // A void across the wall of the block it's in.
+    let across = fault(&|file| file.hollow([[0.0; 3], [10.0; 3]], [[8.0; 3], [5.0; 3]]));
+    assert_eq!(across, SolidFault::Invalid);
+    // A prism 10 high whose ends are bowties: its corners' shoelace is (−100 + 30) / 2 = −35.
+    let bowtie = [[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 3.0]];
+    close(volume(&|file| file.prism(&bowtie, 10.0)), -350.0);
+    // Two cubes in one shell, each through the other, which OCCT makes a "valid" solid of,
+    // one of them inside out: 1000 − 1000.
+    let both = volume(&|file| {
+        let faces: Vec<u32> = [[0.0; 3], [5.0; 3]]
+            .into_iter()
+            .flat_map(|at| {
+                let (corners, faces) = box_of(at, [10.0; 3]);
+                file.faces(&corners, &faces)
+            })
+            .collect();
+        file.solid(&faces)
+    });
+    assert!(both.abs() < 1e-9, "{both}");
+    // A plate thinner than the least two points may be apart by.
+    volume(&|file| file.block([0.0; 3], [10.0, 10.0, 0.9e-7]));
+    // A cube's corner 1.5 mm up its edge from where its faces meet.
+    let moved = fault(&|file| {
+        let cube = file.block([50.0, 0.0, 0.0], [10.0; 3]);
+        let corner = file
+            .of_kind("VERTEX_POINT")
+            .into_iter()
+            .find(|&id| {
+                let at = &file.entity(id)["VERTEX_POINT('',#".len()..];
+                let at = at.trim_end_matches(')').parse().unwrap();
+                file.entity(at) == "CARTESIAN_POINT('',(60.0,10.0,10.0))"
+            })
+            .unwrap();
+        let at = file.point([60.0, 10.0, 11.5]);
+        file.replace(corner, format!("VERTEX_POINT('',#{at})"));
+        cube
+    });
+    let SolidFault::Tolerance { tolerance } = moved else {
+        panic!("{moved:?}");
+    };
+    assert!((tolerance - 1.5).abs() < 1e-5, "{tolerance}");
+}
+
+#[test]
+fn a_solid_healing_leaves_on_the_edge_of_its_tolerances_is_sent_valid() {
+    // Healing gives an edge the tolerance its curves are apart by, and reading its B-rep back
+    // turns their directions by a last digit, which 2.5 km along a line is past it.
+    let mut file = StepText::in_units(Length::Converted("INCH", 25.4), Angle::Radian);
+    let sector = file.far_lined_sector();
+    file.part("Sector", &[sector]);
+    let read = read(file.bytes());
+    let solid = sound(&read.shapes[0]);
+    // An eighth of a frustum, π/8 · h/3 · (r² + r·s + s²), in inches.
+    let (r, s, h) = (0.466572934888, 0.469631760025, 0.5 - 0.412406708556);
+    let inches = PI / 24.0 * h * (r * r + r * s + s * s);
+    close(solid.summary.volume, inches * 25.4 * 25.4 * 25.4);
+    // As the kernel reads it, and as it reads what it writes of it.
+    let sent = silico_kernel::from_brep(solid.shape.brep().as_bytes()).unwrap();
+    let again = silico_kernel::from_brep(&silico_kernel::to_brep(&sent).unwrap()).unwrap();
+    assert_eq!((sent.is_valid(), again.is_valid()), (Ok(true), Ok(true)));
+}
+
+#[test]
 fn a_solid_that_fails_fails_at_every_place_its_assembly_puts_it() {
     // A part of a sound cube and a solid of no faces, placed twice: four numbers.
     let mut file = StepText::new();

@@ -193,12 +193,16 @@ fn within(size: f64, [least, most]: [f64; 2]) -> bool {
 
 /// What OCCT wouldn't do of a placement `by` an operator that places any solid: scale it,
 /// mirror it, or take the axes left out as the standard does. It takes the operator's origin
-/// and its first and third axes, or makes the third of the first two.
+/// and its first and third axes, or makes the third of the first two. Of one by nothing it
+/// knows it does nothing.
 pub(super) fn operator_fault(by: &StepOperator) -> Option<StepFault> {
     if by.solids == 0 {
         return None;
     }
     let entity = by.entity;
+    if by.unmade {
+        return Some(StepFault::NoFrames { entity });
+    }
     let [x, y, z] = [0, 1, 2].map(|k| [0, 1, 2].map(|i| by.axes[3 * k + i]));
     match by.given {
         // As the standard has it: an axis along each of the file's.
@@ -241,7 +245,8 @@ pub(super) fn by_number<E>(
         | StepFault::AngleUnit { entity, .. }
         | StepFault::Scales { entity, .. }
         | StepFault::Mirrors { entity }
-        | StepFault::AxesUnsaid { entity } => *entity = number(*entity)?,
+        | StepFault::AxesUnsaid { entity }
+        | StepFault::NoFrames { entity } => *entity = number(*entity)?,
         StepFault::NotStep
         | StepFault::TooManyPlaces { .. }
         | StepFault::TooManySolids { .. }
@@ -520,6 +525,7 @@ mod tests {
     fn operator() -> StepOperator {
         StepOperator {
             entity: 88,
+            unmade: false,
             scale: 1.0,
             given: [true; 3],
             axes: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
@@ -557,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn a_placement_that_scales_mirrors_or_leaves_an_axis_out_is_refused_if_it_places_a_solid() {
+    fn a_placement_occt_wouldnt_make_as_its_stated_is_refused_if_it_places_a_solid() {
         let refused = |change: StepOperator, fault: StepFault| {
             assert_eq!(operator_fault(&change), Some(fault));
             let nothing = StepOperator {
@@ -617,6 +623,14 @@ mod tests {
                 StepFault::AxesUnsaid { entity: 88 },
             );
         }
+        // By nothing OCCT knows, whatever the rest holds.
+        refused(
+            StepOperator {
+                unmade: true,
+                ..operator()
+            },
+            StepFault::NoFrames { entity: 88 },
+        );
     }
 
     #[test]
@@ -642,6 +656,7 @@ mod tests {
                 StepFault::Scales { entity, scale: 2.0 },
                 StepFault::Mirrors { entity },
                 StepFault::AxesUnsaid { entity },
+                StepFault::NoFrames { entity },
                 StepFault::NoAngleUnit {
                     entity,
                     angle: entity + 1,
