@@ -1,4 +1,4 @@
-# Temporary, second try: docs/study/simulation-solver.md's bolted joint. Deleted before its PR is ready.
+# Temporary, third try: docs/study/simulation-solver.md's bolted joint. Deleted before its PR is ready.
 name: simulation bolted
 on:
   push:
@@ -11,8 +11,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04]
-        part: [check, repeat]
+        include:
+          - {os: ubuntu-24.04, part: check}
+          - {os: macos-15, part: repeat}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     env:
@@ -35,11 +36,15 @@ jobs:
           pixi list
           echo "CCX=$PWD/.pixi/envs/default/bin/ccx" >>"$GITHUB_ENV"
           if [ "$(uname)" = Darwin ]; then sysctl -n machdep.cpu.brand_string hw.ncpu; else lscpu | head -20; fi
-      - if: matrix.part == 'check'
+      - name: Six elements with exact answers
+        run: cd tests/simulation && python3 bolted.py small "$CCX"
+      - if: matrix.part == 'check' && !cancelled()
         run: cd tests/simulation && python3 bolted.py beams "$CCX"
       - if: matrix.part == 'check' && !cancelled()
+        run: cd tests/simulation && python3 bolted.py m10 "$CCX" "$(getconf _NPROCESSORS_ONLN)"
+      - if: matrix.part == 'check' && !cancelled()
         run: cd tests/simulation && python3 bolted.py check "$CCX" "$(getconf _NPROCESSORS_ONLN)" | tee "$RUNNER_TEMP/joint.jsonl"
-      - if: matrix.part == 'repeat'
+      - if: matrix.part == 'repeat' && !cancelled()
         run: cd tests/simulation && python3 bolted.py repeat "$CCX" "$(getconf _NPROCESSORS_ONLN)" "$RUNNER_TEMP/kept" | tee "$RUNNER_TEMP/joint.jsonl"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

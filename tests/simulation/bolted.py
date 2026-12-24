@@ -1,8 +1,12 @@
 """A preloaded bolted joint in CalculiX against a hand calculation
 (docs/study/simulation-solver.md).
 
-`python3 bolted.py check CCX [THREADS]`: every joint, against its values by hand. The bolt's
-force is taken twice in every step, from the stress in a layer of its shank and from
+`python3 bolted.py small CCX`: docs/study/bolted-joints.md's six elements, whose answers are
+exact. Run it first.
+`python3 bolted.py m10 CCX [THREADS]`: that note's joint B, an M10 through two washers and two
+plates, meshed.
+`python3 bolted.py check CCX [THREADS]`: every other joint, against its values by hand. The
+bolt's force is taken twice in every step, from the stress in a layer of its shank and from
 *SECTION PRINT at its cut, and the script fails if one is missing, 0, or unlike the other.
 `python3 bolted.py beams CCX`: a bolt of beam elements, and each way of joining it to a face.
 `python3 bolted.py repeat CCX THREADS OUT`: one joint solved again and again.
@@ -48,39 +52,62 @@ class Joint:
     """The joint's mesh, body by body: node numbers are shared inside a body alone, so the
     plates and the bolt meet only through ties or contact."""
 
-    def __init__(self, plate, grip, head, thick, around=4, layers=4, kind="C3D10", cut="wedges"):
-        # `around` divides a quarter turn; the plates are `grip`/2 thick each. `cut` is how the
+    def __init__(self, plate, grip, head, thick, around=4, layers=4, kind="C3D10", cut="wedges", shank=SHANK, hole=HOLE, nut=None, washer=None):
+        # Radii: the `plate`'s, the `head`'s, the `nut`'s at the other end (or as the head's),
+        # the `shank`'s, and the `hole`'s. `washer`, if any, is (bore, outside, thickness), one
+        # under each head and inside the `grip`; the plates share the rest of it evenly.
+        # `around` divides a quarter turn. `cut` is how the
         # shank is cut at mid-grip. *PRE-TENSION SECTION parts only the elements with a face on
         # the cut, so every element that touches it from above must have one: bricks do, and of
         # tetrahedra some always touch it by an edge or a corner (`naive`). `wedges` puts one
         # layer of C3D15 over it; `equations` parts the tetrahedra itself and ties them by
         # *EQUATION as the card would.
         self.plate, self.grip, self.head, self.thick, self.kind = plate, grip, head, thick, kind
+        self.radius, self.hole, self.nut, self.washer = shank, hole, nut or head, washer
+        self.bore, seat, under = (washer[0], washer[1], washer[2]) if washer else (hole, head, 0)
         self.numbers, self.xyz, self.elements, self.bodies = {}, {}, [], []
         self.kinds, self.cuts, self.cut = [], {}, cut if kind == "C3D10" else "bricks"
         self.around, self.layers = around, layers
         half = grip / 2
         rows = lambda low, high, n: [low + (high - low) * i / n for i in range(n + 1)]
         heads = max(2, layers // 2)
-        shank = rows(0, grip, 2 * layers)
-        whole = rows(-thick, 0, heads)[:-1] + shank + rows(grip, grip + thick, heads)[1:]
+        whole = rows(-thick, 0, heads)[:-1] + rows(0, grip, 2 * layers) + rows(grip, grip + thick, heads)[1:]
         core = self.core(around)
-        size = SHANK * math.pi / 2 / around
+        size = shank * math.pi / 2 / around
         if self.cut == "wedges":
             # First, so the tetrahedra on both sides cut the faces they share as it does.
             at = whole.index(half)
             self.stack("bolt", core, whole[at : at + 2], "C3D15")
         self.stack("bolt", core, whole, skip=half if self.cut == "wedges" else None)
-        collar = self.ring([SHANK, HOLE, *self.grade(HOLE, head, size)[1:]], around)
-        self.stack("bolt", collar, rows(-thick, 0, heads))
-        self.stack("bolt", collar, rows(grip, grip + thick, heads))
-        radii = self.grade(HOLE, head, size)
-        if plate > head:
-            radii += self.grade(head, plate, size)[1:]
+        for out, low in ((head, -thick), (self.nut, grip)):
+            collar = self.ring([shank, self.bore, *self.grade(self.bore, out, size)[1:]], around)
+            self.stack("bolt", collar, rows(low, low + thick, heads))
+        radii = self.grade(hole, seat, size)
+        if plate > seat:
+            radii += self.grade(seat, plate, size)[1:]
         wall = self.ring(radii, around)
-        self.stack("lower", wall, rows(0, half, layers))
-        self.stack("upper", wall, rows(half, grip, layers))
+        self.stack("lower", wall, rows(under, half, layers))
+        self.stack("upper", wall, rows(half, grip - under, layers))
+        if washer:
+            for body, out, low in (("washer", head, 0), ("nut washer", self.nut, grip - under)):
+                disc = self.grade(self.bore, out, size) + self.grade(out, seat, size)[1:]
+                self.stack(body, self.ring(disc, around), rows(low, low + under, 2))
         self.finish()
+
+    def contacts(self):
+        """Where two bodies meet, from the head to the nut: the slave surface's name and faces,
+        then the master's."""
+        grip, under, out = self.grip, self.washer[2] if self.washer else 0, self.washer[1] if self.washer else min(self.head, self.plate)
+        found = [("LOWA", self.faces("lower", under, True, high=out), "HEADA", self.faces("bolt", 0, False, self.bore))]
+        found.append(("UPA", self.faces("upper", grip / 2, True), "LOWB", self.faces("lower", grip / 2, False)))
+        found.append(("UPB", self.faces("upper", grip - under, False, high=out), "HEADB", self.faces("bolt", grip, True, self.bore)))
+        if self.washer:
+            low, high = found[0], found[2]
+            found[0] = (*low[:2], "WASHB", self.faces("washer", under, False))
+            found[2] = (*high[:2], "NUTWASHA", self.faces("nut washer", grip - under, True))
+            found.insert(0, ("WASHA", self.faces("washer", 0, True, high=self.head), *low[2:]))
+            found.append(("NUTWASHB", self.faces("nut washer", grip, False, high=self.nut), *high[2:]))
+        return found
 
     @staticmethod
     def grade(low, high, size):
@@ -91,7 +118,7 @@ class Joint:
     def core(self, around):
         """The shank's section: a square inside a ring, each cell as four points."""
         n, m = around, max(2, around // 2)
-        a = 0.45 * SHANK
+        a = 0.45 * self.radius
         square = lambda i, j: (a * (2 * i / n - 1), a * (2 * j / n - 1))
         cells = [[square(i, j), square(i + 1, j), square(i + 1, j + 1), square(i, j + 1)] for i in range(n) for j in range(n)]
         rim = [(i, 0) for i in range(n)] + [(n, j) for j in range(n)] + [(n - i, n) for i in range(n)] + [(0, n - j) for j in range(n)]
@@ -99,7 +126,7 @@ class Joint:
             pair = []
             for k in (at, (at + 1) % (4 * n)):
                 inner, angle = square(*rim[k]), (k / n - 1.5) * math.pi / 2
-                outer = (SHANK * math.cos(angle), SHANK * math.sin(angle))
+                outer = (self.radius * math.cos(angle), self.radius * math.sin(angle))
                 pair.append([tuple(p + (q - p) * s / m for p, q in zip(inner, outer)) for s in range(m + 1)])
             cells += [[pair[0][s], pair[0][s + 1], pair[1][s + 1], pair[1][s]] for s in range(m)]
         return cells
@@ -155,7 +182,7 @@ class Joint:
                     add(hexa)
 
     def finish(self):
-        mids, rounds = {}, (SHANK, HOLE, self.head, self.plate)
+        mids, rounds = {}, (self.radius, self.hole, self.bore, self.head, self.nut, self.plate, *(self.washer or ())[:2])
         for kind, element in zip(self.kinds, self.elements):
             if kind == "C3D10":
                 p = [self.xyz[n] for n in element]
@@ -257,14 +284,10 @@ def deck(joint, preload, services, meets, stiff_heads, guided, load_to, slope=50
     def surface(name, faces):
         d.add(f"*SURFACE, NAME={name}, TYPE=ELEMENT", *(f"{e}, S{f}" for e, f, _ in faces))
 
-    reach = min(joint.head, joint.plate)
     surface("CUT", joint.faces("bolt", grip / 2, True))
-    surface("HEADA", joint.faces("bolt", 0, False, HOLE))
-    surface("HEADB", joint.faces("bolt", grip, True, HOLE))
-    surface("LOWA", joint.faces("lower", 0, True, high=reach))
-    surface("LOWB", joint.faces("lower", grip / 2, False))
-    surface("UPA", joint.faces("upper", grip / 2, True))
-    surface("UPB", joint.faces("upper", grip, False, high=reach))
+    meet = joint.contacts()
+    for name, faces in sorted({**{m[2]: m[3] for m in meet}, **{m[0]: m[1] for m in meet}}.items()):
+        surface(name, faces)
     if joint.cut == "equations":
         # As the card has it: the hold node's movement is how far the cut's sides overlap.
         for low, high in joint.pairs.items():
@@ -272,7 +295,7 @@ def deck(joint, preload, services, meets, stiff_heads, guided, load_to, slope=50
             d.add("*EQUATION", "3", f"{high}, 3, 1., {low}, 3, -1., {hold}, 1, 1.")
     else:
         d.add(f"*PRE-TENSION SECTION, SURFACE=CUT, NODE={hold}")
-    pairs = (("LOWA", "HEADA"), ("UPA", "LOWB"), ("UPB", "HEADB"))
+    pairs = [(slave, master) for slave, _, master, _ in meet]
     if meets == "tied":
         for at, (slave, master) in enumerate(pairs):
             d.add(f"*TIE, NAME=T{at}, POSITION TOLERANCE=0.01", f"{slave}, {master}")
@@ -282,7 +305,8 @@ def deck(joint, preload, services, meets, stiff_heads, guided, load_to, slope=50
             d.add("*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=TIED", num(slope))
         else:
             d.add("*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR", f"{num(slope)}, 1., 0.001" if meets.startswith("NODE") else num(slope))
-        d.add("*FRICTION", f"{num(mu)}, {num(slope / 100)}")
+        if mu:
+            d.add("*FRICTION", f"{num(mu)}, {num(slope / 100)}")
         kind = "SURFACE TO SURFACE" if meets == "welded" else meets
         for slave, master in pairs:
             d.add(f"*CONTACT PAIR, INTERACTION=DRY, TYPE={kind}{', SMALL SLIDING' if kind.startswith('NODE') else ''}, ADJUST=0.001", f"{slave}, {master}")
@@ -293,8 +317,11 @@ def deck(joint, preload, services, meets, stiff_heads, guided, load_to, slope=50
     d.add("*BOUNDARY", f"{a}, 1, 3", f"{b}, 1, 2", f"{c}, {turn}, {turn}")
     if guided:
         # The plates too, in their own plane, where nothing by hand depends on it.
-        for body, z in (("lower", 0), ("upper", grip)):
-            p, q = (joint.nearest(body, (s * joint.plate * math.cos(0.7853981634), s * joint.plate * math.sin(0.7853981634), z)) for s in (1, -1))
+        under = joint.washer[2] if joint.washer else 0
+        held = [("lower", joint.plate, under), ("upper", joint.plate, grip - under)]
+        held += [("washer", joint.washer[1], 0), ("nut washer", joint.washer[1], grip)] if joint.washer else []
+        for body, r, z in held:
+            p, q = (joint.nearest(body, (s * r * math.cos(0.7853981634), s * r * math.sin(0.7853981634), z)) for s in (1, -1))
             d.add(f"{p}, 1, 2", f"{q}, {2 if abs(joint.xyz[q][0]) >= abs(joint.xyz[q][1]) - 1e-6 else 1}")
     prints = [
         "*NODE PRINT, NSET=HOLD", "U", "*NODE PRINT, NSET=HOLD", "RF",
@@ -306,8 +333,9 @@ def deck(joint, preload, services, meets, stiff_heads, guided, load_to, slope=50
     files = ["*NODE FILE", "U", "*EL FILE", "S"]
     static = ["*STATIC", step] if meets != "tied" else ["*STATIC"]
     d.add("*STEP, INC=200", *(["*RESTART, WRITE, OVERLAY"] if keep else []), *static, "*CLOAD", f"{hold}, 1, {num(preload)}", *prints, *files, "*END STEP")
-    up = joint.faces("upper", grip, False, *load_to)
-    down = joint.faces("lower", 0, True, *load_to)
+    # On the washers, if there are any, from each head's edge out; or on the plates' outer faces.
+    up = joint.faces("nut washer", grip, False, joint.nut) if joint.washer else joint.faces("upper", grip, False, *load_to)
+    down = joint.faces("washer", 0, True, joint.head) if joint.washer else joint.faces("lower", 0, True, *load_to)
     for at, service in enumerate(services):
         d.add("*STEP, INC=200", *static)
         if at == 0:
@@ -316,6 +344,12 @@ def deck(joint, preload, services, meets, stiff_heads, guided, load_to, slope=50
         pull = [(n, f) for n, f in joint.spread(up, service).items()] + [(n, -f) for n, f in joint.spread(down, service).items()]
         d.add(*(f"{n}, 3, {num(f)}" for n, f in pull), "*END STEP")
     return d.text()
+
+
+def pressed(rows):
+    """A contact's normal force from its *CONTACT PRINT, + pressing. Where nothing touches,
+    ccx prints a total force of 0 but a normal force of NaN."""
+    return -rows[-1][1] if math.isfinite(rows[-1][1]) else norm(rows[0][:3])
 
 
 def told(ran):
@@ -335,7 +369,7 @@ def told(ran):
         elif "surface set" in about:
             entry["cut"] = rows[-1][1]
         elif "slave set" in about:
-            entry[about.split("slave set")[1].split(",")[0].strip()] = -rows[-1][1]
+            entry[about.split("slave set")[1].split(",")[0].strip()] = pressed(rows)
         else:
             entry[title] = rows[0][1]
     return steps
@@ -415,17 +449,19 @@ def iterations(ran):
     try:
         with open(ran.path(".sta")) as f:
             for line in f:
-                if re.fullmatch(r"\s*\d+\s+\d+U?\s+\d+\s+\d+\s+.*", line):
+                if re.match(r"\s*\d+\s+\d+\s+\d+U?\s+\d+\s", line):
                     rows.append(line.split())
     except OSError:
         return None
-    return {"increments": len(rows), "iterations": sum(int(r[3]) for r in rows), "cut back": sum(r[1].endswith("U") or int(r[2]) > 1 for r in rows)}
+    lost = sum(r[2].endswith("U") for r in rows)
+    return {"increments": len(rows) - lost, "iterations": sum(int(r[3]) for r in rows), "cut back": lost}
 
 
-def solve(ccx, name, joint, preload, services, share=None, threads=1, timeout=1500, sound=True, **how):
+def solve(ccx, name, joint, preload, services, share=None, between=None, threads=1, timeout=1500, sound=True, **how):
     """Solves a joint and prints what came of it. `wrong` in the row lists what can't stand:
-    a step or a force missing or 0, the bolt's force unlike itself taken two ways, or the
-    preload unlike what was asked for. `sound` says the solve is meant to end well."""
+    a step or a force missing or 0, the bolt's force unlike itself taken two ways, the preload
+    unlike what was asked for, or the bolt's share of the load outside `between`. `sound` says
+    the solve is meant to end well."""
     text = deck(joint, preload, services, **how)
     ran = run(ccx, text, threads=threads, timeout=timeout)
     row = {
@@ -434,7 +470,7 @@ def solve(ccx, name, joint, preload, services, share=None, threads=1, timeout=15
         "errors": [line.strip() for line in ran.said.splitlines() if "*ERROR" in line][:3],
         "warnings": sorted({line.strip() for line in ran.said.splitlines() if "*WARNING" in line})[:4],
     }
-    wrong, rows = [], []
+    wrong, rows, first = [], [], None
     try:
         whole = {round(t): v for t, v in told(ran).items() if abs(t - round(t)) < 1e-6}
         if len(whole) != 1 + len(services):
@@ -445,8 +481,13 @@ def solve(ccx, name, joint, preload, services, share=None, threads=1, timeout=15
             entry = {
                 "service": service, "bolt, from the shank": round(bolt, 2), "bolt, *SECTION PRINT": cut and round(cut, 2),
                 "RF on the hold node": got.get("forces"), "hold node moved": got.get("displacements"),
-                "clamps": {k: round(got[k], 2) for k in ("LOWA", "UPA", "UPB") if k in got},
+                "clamps": {slave: round(got[slave], 2) for slave, *_ in joint.contacts() if slave in got},
             }
+            first = bolt if first is None else first
+            if service:
+                entry["share"] = round((bolt - first) / service, 5)
+                if between and not between[0] <= entry["share"] <= between[1]:
+                    wrong.append(f"step {step}: the bolt takes {entry['share']} of the load, not {between[0]} to {between[1]}")
             if not bolt or not cut:
                 wrong.append(f"step {step}: a bolt force missing or 0")
             elif abs(bolt - cut) > 0.03 * abs(bolt):
@@ -527,6 +568,90 @@ def check(ccx, threads):
     fine = collars(6, 6)
     for name, how in (("tied", dict(meets="tied", guided=False)), ("contact", dict(meets=contact, guided=True))):
         good &= solve(ccx, f"collars, finer: {name}", fine, preload, [pulls[1], pulls[5]], **{**base, **how})
+    return good
+
+
+def m10(ccx, threads):
+    """docs/study/bolted-joints.md's joint B: an M10 as a plain shank 8.160 across, tied whole to
+    its head and nut; washers 20 across, 10.5 inside, and 2 thick; plates of 12 mm with holes of
+    11, here 40 across where that note's are 40 wide; every face without friction. By hand the
+    screw takes 0.11 to 0.18 of a load on the washers' outer faces while the plates touch."""
+    preload, good = 33558.0, True
+    made = lambda around, layers, **how: Joint(20.0, 28.0, 7.665, 10.0, around, layers, shank=4.08, nut=7.3, washer=(5.25, 10.0, 2.0), **how)
+    how = dict(meets="SURFACE TO SURFACE", guided=True, stiff_heads=False, load_to=None, mu=0, threads=threads, between=(0.11, 0.18))
+    pulls = [8000.0, 16000.0, 24000.0, 32000.0]
+    for name, joint, services, more in (
+        ("C3D8I, coarse", made(6, 6, kind="C3D8I"), pulls, {}), ("C3D8I, fine", made(10, 10, kind="C3D8I"), pulls, {}),
+        ("coarse", made(4, 4), pulls, {}), ("fine", made(5, 5), pulls[:1], {}),
+        ("coarse, slope 5 E", made(4, 4), pulls[:1], {"slope": 5 * STEEL}), ("coarse, slope 500 E", made(4, 4), pulls[:1], {"slope": 500 * STEEL}),
+        ("coarse, friction 0.2", made(4, 4), pulls[:1], {"mu": 0.2}),
+    ):
+        good &= solve(ccx, f"M10: {name}", joint, preload, services, **{**how, **more})
+    # What it's like with the washers, plates, and heads all one piece where they meet.
+    good &= solve(ccx, "M10: coarse, tied", made(4, 4), preload, [8000.0], **{**how, "meets": "tied", "guided": False})
+    return good
+
+
+def small(ccx):
+    """Six bricks as bars, with exact answers (small-joint.inp says whose, and how)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "small-joint.inp")) as f:
+        text = f.read()
+    by_hand = [
+        # Bolt, between the plates, node 99's movement, and node 9's up.
+        (30000.0, 30000.0, 0.09003, -0.03003),
+        (35003.332222592, 20003.332222592, 0.09003, -0.020023336),
+        (32504.165278241, 17504.165278241, 0.09003, -0.025021669),
+        (50000.0, 0.0, 0.09003, 0.00997),
+        (30000.0, 30000.0, 0.09003, -0.03003),
+    ]
+    good = True
+    for name, deck_ in (
+        ("as written", text),
+        # The same, asked for the hold node's reaction as well.
+        ("RF asked for", text.replace("*NODE PRINT, NSET=HOLD\nU\n", "*NODE PRINT, NSET=HOLD\nU\n*NODE PRINT, NSET=HOLD\nRF\n")),
+        # The cut's surface named from the element above it.
+        ("cut named from above", text.replace("NAME=CUT\n1, S2", "NAME=CUT\n2, S1")),
+    ):
+        ran = run(ccx, deck_, timeout=60)
+        row = {"small joint": name, "ended": ran.ended(), "finished": ran.finished(), "seconds": round(ran.seconds, 2), "solver work": iterations(ran)}
+        wrong = [line.strip() for line in ran.said.splitlines() if "*ERROR" in line]
+        try:
+            with open(ran.path(".dat"), errors="replace") as f:
+                said = f.read()
+            steps = {}
+            kinds = "displacements|forces|statistics|stresses"
+            for title, about, body in re.findall(rf"^ ({kinds})([^\n]*and time +[-+.\dE]+)\n(.*?)(?=^ (?:{kinds})|\Z)", said, re.M | re.S):
+                rows = [[float(x) for x in line.split()] for line in body.splitlines() if re.fullmatch(r"[-+\s\d.EINFinfNa]+", line) and line.strip()]
+                time = float(about.split()[-1])
+                if abs(time - round(time)) < 1e-6 and rows:
+                    of = re.search(r"(?:for set|surface set|slave set) (\w+)", about)
+                    steps.setdefault(round(time), {})[(title, of and of.group(1))] = rows
+            row["steps"] = []
+            if len(steps) != len(by_hand):
+                wrong.append(f"{len(steps)} steps of {len(by_hand)}")
+            for (step, got), (bolt, clamp, held, up) in zip(sorted(steps.items()), by_hand):
+                axial = [r[4] for r in got[("stresses", "BOLT")]]
+                found = {
+                    "bolt, from its stress": (100 * sum(axial) / len(axial), bolt),
+                    "bolt, *SECTION PRINT": (got[("statistics", "CUT")][-1][1], bolt),
+                    "between the plates": (pressed(got[("statistics", "UPPER")]), clamp),
+                    "node 99": (got[("displacements", "HOLD")][0][1], held),
+                    "node 9 up": ({int(r[0]): r for r in got[("displacements", "NALL")]}[9][3], up),
+                }
+                row["steps"].append({k: v for k, (v, _) in found.items()} | {"axial stress, least and most": [min(axial), max(axial)], "RF on node 99": got.get(("forces", "HOLD"))})
+                for what, (value, want) in found.items():
+                    # Six digits are printed of each; contact is solved until it hardly changes.
+                    if abs(value - want) > 2e-5 * (30000.0 if abs(want) > 1 or want == 0 else 0.03):
+                        wrong.append(f"step {step}: {what} is {value:.8g}, not {want:.8g}")
+        except (OSError, KeyError, IndexError, ValueError) as error:
+            wrong.append(f"unreadable: {type(error).__name__} {error}")
+        row["wrong"] = wrong
+        good &= not wrong
+        print(json.dumps(row), flush=True)
+        if wrong:
+            print(json.dumps({"last said": ran.said.strip().splitlines()[-14:]}), flush=True)
+        shutil.rmtree(ran.directory)
     return good
 
 
@@ -681,9 +806,14 @@ def repeat(ccx, threads, out):
 
 if __name__ == "__main__":
     ccx = shutil.which(sys.argv[2]) or os.path.abspath(sys.argv[2])
+    threads = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     if sys.argv[1] == "check":
-        sys.exit(not check(ccx, int(sys.argv[3]) if len(sys.argv) > 3 else 1))
+        sys.exit(not check(ccx, threads))
+    elif sys.argv[1] == "m10":
+        sys.exit(not m10(ccx, threads))
+    elif sys.argv[1] == "small":
+        sys.exit(not small(ccx))
     elif sys.argv[1] == "beams":
         sys.exit(not beams(ccx))
     else:
-        repeat(ccx, int(sys.argv[3]), sys.argv[4])
+        repeat(ccx, threads, sys.argv[4])
