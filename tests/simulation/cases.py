@@ -17,6 +17,8 @@ STRESS = ["*EL FILE", "S"]
 # stress comes out that much low at the nodes though the solve is exact. A C3D20's constants
 # are for 27 points, and leave it a little further off.
 ROUNDED = 1.3 * 4.1e-5
+# How many integration points an element of each kind has.
+POINTS = {"C3D4": 1, "C3D10": 4, "C3D8": 8, "C3D20": 27, "C3D20R": 8}
 
 
 def static(deck, *cards):
@@ -50,9 +52,17 @@ def patch(kind):
         astray = max(
             abs(found["DISP"][n][axis] - 0.0005 * (sum(mesh.xyz[n]) + mesh.xyz[n][axis])) for n in inside for axis in range(3)
         )
-        return [("worst nodal stress", 2000 + off, 2000, ROUNDED), ("worst inside displacement", 0.002 + astray, 0.002, 1e-5)]
+        # Its own points' stresses, by *EL PRINT: xx, yy, zz, xy, xz, yz, where the .frd has yz before xz.
+        inner = [row[2:] for row in read_dat(run.path(".dat")) if len(row) == 8]
+        adrift = max(abs(value - answer) for s in inner for value, answer in zip(s, [2000] * 3 + [400] * 3))
+        return [
+            ("worst nodal stress", 2000 + off, 2000, ROUNDED),
+            ("worst stress at an integration point", 2000 + adrift, 2000, 1e-6),
+            ("integration points", len(inner), len(mesh.elements) * POINTS[kind], 0),
+            ("worst inside displacement", 0.002 + astray, 0.002, 1e-5),
+        ]
 
-    return static(deck, "*BOUNDARY", *moves), read
+    return static(deck, "*BOUNDARY", *moves, "*EL PRINT, ELSET=EALL, GLOBAL=YES", "S"), read
 
 
 def bar(cells, kind):
@@ -98,8 +108,8 @@ def cantilever(cells, poisson, kind="C3D10"):
     # One depth from the wall, and at the wall.
     at_depth, at_wall = mesh.at[(2 * nx // 10, ny, 2 * nz)], mesh.at[(0, ny, 2 * nz)]
 
-    def read(run):
-        found = read_frd(run.path(".frd"))[0]
+    def read(run, results=read_frd):
+        found = results(run.path(".frd"))[0]
         stress = lambda n: found["STRESS"][n][0]
         missed = balance(text, found)
         # First-order tetrahedra are here to show how wrong they are: too stiff by 65% at first.
@@ -119,7 +129,7 @@ def cantilever(cells, poisson, kind="C3D10"):
 def in_full():
     """A cantilever's results as `*NODE OUTPUT, DOUBLE` writes them: the same bits as the
     restart file's, and in better balance than six digits can show."""
-    deck, _ = cantilever((20, 2, 2), 0.3)
+    deck, by_hand = cantilever((20, 2, 2), 0.3)
     deck = deck.replace("*STATIC", "*RESTART, WRITE\n*STATIC").replace("*NODE FILE", "*NODE OUTPUT, DOUBLE").replace("*EL FILE", "*ELEMENT OUTPUT, DOUBLE")
 
     def read(run):
@@ -128,11 +138,47 @@ def in_full():
         same = sum(held[4 * (n - 1) + 1 : 4 * n] == tuple(u) for n, u in found["DISP"].items())
         return [
             ("nodes whose displacement is the restart's", same, len(held) / 4, 0),
-            ("results, and an end", len(found) + ended, 4, 0),
-            *((f"loads held, and {what}", by, 0, 1e-9) for what, by in balance(deck, found).items()),
+            # Movements, forces, stresses, and the estimate of their error ccx gives with them.
+            ("results, and an end", len(found) + ended, 5, 0),
+            *((f"loads held, and {what}, in full", by, 0, 1e-9) for what, by in balance(deck, found).items()),
+            *by_hand(run, read_frd_doubles),
         ]
 
     return deck, read
+
+
+def slider():
+    """A block turned 30 degrees about y and pushed straight down by 1000 N, standing on a slope
+    that holds it square to itself alone, against a stop that does the same. By statics the
+    slope pushes back with 1000 cos 30 and the stop with 1000 sin 30, whatever the block does.
+    The supports are in a system of the slope's (*TRANSFORM), and so then are the loads on
+    their nodes. RF comes back in the global system in the .frd, and in the nodes' own in the
+    .dat."""
+    c, s = math.cos(math.radians(30)), math.sin(math.radians(30))
+    own = lambda f: (f[0] * c - f[2] * s, f[1], f[0] * s + f[2] * c)
+    mesh = Mesh((3, 3, 3), lambda u, v, w: (10 * (c * u + s * w), 10 * v, 10 * (c * w - s * u)), "C3D10")
+    slope, stop, side = mesh.plane(2, 0), mesh.plane(0, 1), mesh.plane(1, 0)
+    turned = {*slope, *stop}
+    loads = {n: (0.0, 0.0, -f) for n, f in mesh.shared(mesh.plane(2, 1), 1000.0).items() if f}
+    deck = Deck(mesh).material(STEEL, 0.3)
+    deck.nodes("SLOPE", slope).nodes("STOP", stop).nodes("SIDE", side).nodes("TURNED", turned)
+    deck.add("*TRANSFORM, NSET=TURNED, TYPE=R", f"{num(c)}, 0, {num(-s)}, 0, 1, 0")
+    deck.add("*BOUNDARY", "SLOPE, 3, 3", "STOP, 1, 1", "SIDE, 2, 2")
+    push = [f"{n}, {axis}, {num(v)}" for n, f in loads.items() for axis, v in enumerate(own(f) if n in turned else f, 1) if v]
+
+    def read(run):
+        found = read_frd(run.path(".frd"))[0]["FORC"]
+        with open(run.path(".dat")) as f:
+            local = {int(row[0]): [float(v) for v in row[1:4]] for row in map(str.split, f) if row[-1:] == ["L"]}
+        none = (0.0, 0.0, 0.0)
+        rows = []
+        for where, forces in ((".frd", {n: own(found[n]) for n in turned}), (".dat", local)):
+            back = [sum(forces[n][axis] - own(loads.get(n, none))[axis] for n in turned) for axis in range(3)]
+            rows += [(f"the slope's push, by the {where}", back[2], 1000 * c, 1e-5), (f"the stop's, by the {where}", -back[0], 1000 * s, 1e-5)]
+        free = max(abs(f[axis] - loads.get(n, none)[axis]) for n, f in found.items() if n not in turned for axis in range(3) if axis != 1 or n not in side)
+        return [*rows, ("the largest miss at a free node", free / 1000, 0, 1e-6)]
+
+    return static(deck, "*CLOAD", *push, "*NODE PRINT, NSET=TURNED", "RF"), read
 
 
 def cylinder(cells, kind):
@@ -282,6 +328,7 @@ def cases():
         for cells in ((10, 1, 1), (20, 2, 2), (40, 4, 4), (80, 8, 8)):
             yield (f"cantilever C3D10 nu={poisson}", "x".join(map(str, cells)), *cantilever(cells, poisson))
     yield ("results as doubles", "20x2x2", *in_full())
+    yield ("block on a slope", "3x3x3", *slider())
     for cells in ((10, 2, 2), (40, 4, 4)):
         yield ("cantilever C3D4 nu=0.3", "x".join(map(str, cells)), *cantilever(cells, 0.3, "C3D4"))
     for kind in ("C3D10", "C3D20R"):
