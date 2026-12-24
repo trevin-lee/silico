@@ -805,6 +805,7 @@ fn rolled_back_by_hand(p: &Prepared) -> FreecadEdited {
         after: diagnosis(0, &[], &[], &[]),
         applied: Vec::new(),
         placed: None,
+        answered: None,
         dragged_end: None,
         also_redundant: Vec::new(),
     }
@@ -1253,6 +1254,7 @@ fn as_modelled(p: &Prepared) -> FreecadEdited {
         after: diagnosis(0, &[], &[], &[]),
         applied: Vec::new(),
         placed: None,
+        answered: None,
         dragged_end: None,
         also_redundant: Vec::new(),
     }

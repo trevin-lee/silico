@@ -20,9 +20,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    DRAG_BAND, EditCase, FcGeometry, FreecadEdited, OUTCOME_APART, Plan, Prepared, SilicoSide,
-    Theirs, Verdict, both_sides, freecad_outcomes, judged, merge_refusal, rule, silico_refused,
-    verdict,
+    DRAG_BAND, EditCase, FcGeometry, FreecadEdited, OUTCOME_APART, PlacedSolve, Plan, Prepared,
+    SilicoSide, Theirs, Verdict, both_sides, freecad_outcomes, judged, merge_refusal, rule,
+    silico_refused, verdict,
 };
 use crate::sketch::Details;
 
@@ -439,8 +439,13 @@ pub fn snapped(first: &Theirs, run: &Theirs) -> Theirs {
                     snap(want.value, &mut got.value);
                 }
             }
-            if let (Some(want), Some(got)) = (&a.placed, &mut out.placed) {
-                snap_geometry(&want.geometry, &mut got.geometry);
+            for (want, got) in [
+                (&a.placed, &mut out.placed),
+                (&a.answered, &mut out.answered),
+            ] {
+                if let (Some(want), Some(got)) = (want, got) {
+                    snap_geometry(&want.geometry, &mut got.geometry);
+                }
             }
             Theirs::Edited(Box::new(out))
         }
@@ -545,6 +550,12 @@ pub fn varied(runs: &[Theirs], rolled_back: impl Fn(&FreecadEdited) -> bool) -> 
                 .map(|p| p.geometry.clone())
                 .unwrap_or_default()
         }),
+        ("its places from Silico's answer, after the solve", |fc| {
+            fc.answered
+                .as_ref()
+                .map(|p| p.geometry.clone())
+                .unwrap_or_default()
+        }),
     ] {
         if let Some(said) = places_varied(&edited, part) {
             varied.push(format!("{what} ({said})"));
@@ -557,13 +568,21 @@ pub fn varied(runs: &[Theirs], rolled_back: impl Fn(&FreecadEdited) -> bool) -> 
     if differs(&after) {
         varied.push(format!("its solve ({})", each(&after)));
     }
-    let placed = |fc: &FreecadEdited| {
-        fc.placed
+    let solved = |solve: &Option<PlacedSolve>| {
+        solve
             .as_ref()
             .map_or_else(|| "none".to_owned(), |p| diagnosis(&p.solve))
     };
+    let placed = |fc: &FreecadEdited| solved(&fc.placed);
     if differs(&placed) {
         varied.push(format!("its solve from Silico's start ({})", each(&placed)));
+    }
+    let answered = |fc: &FreecadEdited| solved(&fc.answered);
+    if differs(&answered) {
+        varied.push(format!(
+            "its solve from Silico's answer ({})",
+            each(&answered)
+        ));
     }
     if edited.iter().any(|fc| fc.applied != one.applied) {
         varied.push("the note's forms it was brought to".to_owned());
@@ -674,6 +693,7 @@ mod tests {
             after: solve(),
             applied: Vec::new(),
             placed: None,
+            answered: None,
             dragged_end: None,
             also_redundant: Vec::new(),
         }))

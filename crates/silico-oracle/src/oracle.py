@@ -1185,7 +1185,10 @@ def edit_split(s, e, applied):
             # To the piece holding its point, as main's findPieceContainingPoint
             # (#se-tangent-on-onto-the-split-curve).
             point = s.getPoint(refs[0][0], refs[0][1])
-            refs[1] = [which(point), 0]
+            # At the split point itself, an end-to-end tangency there: the point is shared.
+            meets = [pos for pos in ((1, 2) if kind == "circle" else (2,))
+                     if (s.getPoint(g, pos) - point).Length <= EDIT_TOLERANCE]
+            refs[1] = [g, meets[0]] if meets else [which(point), 0]
             put_back(s, cap, refs)
             applied.append("se-tangent-on-onto-the-split-curve")
         elif rule == "end":
@@ -1457,11 +1460,12 @@ def reference_value(s, c):
     raise RuntimeError("reference %r (%s, %s) isn't one the harness measures" % (c.Name, c.Type, refs))
 
 
-def placed_solve(doc, job):
-    """For points merged from apart, the merge of the sketch with them placed where Silico's
-    merge places them (sketch-edit.md#se-the-first-point-the-request-names), solved: FreeCAD's solve from Silico's start, and
-    the geometry it leaves. None where FreeCAD refuses that merge."""
-    p = built(doc, "Placed", job["edit"]["placed"], job)
+def placed_solve(doc, job, name, geometry):
+    """For points merged from apart, the merge of the sketch drawn as `geometry` has it, solved:
+    FreeCAD's solve from Silico's start, the merged points where Silico's merge places them
+    (sketch-edit.md#se-the-first-point-the-request-names), or from Silico's answer, where its
+    solve left them; and the geometry it leaves. None where FreeCAD refuses that merge."""
+    p = built(doc, name, geometry, job)
     try:
         edit_merge(p, job["edit"], [])
     except EditRefused:
@@ -1538,7 +1542,8 @@ def sketch_edit(doc, job):
         "after": after,
         "also_redundant": also_redundant(doc, s, after),
         "applied": sorted(set(applied)),
-        "placed": placed_solve(doc, job) if job["edit"].get("placed") else None,
+        "placed": placed_solve(doc, job, "Placed", job["edit"]["placed"]) if job["edit"].get("placed") else None,
+        "answered": placed_solve(doc, job, "Answered", job["edit"]["answer"]) if job["edit"].get("answer") else None,
         "dragged_end": dragged,
     }
 
