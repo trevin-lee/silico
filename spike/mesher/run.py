@@ -2,7 +2,7 @@
 # in a process of its own under a timeout, as a worker would be, then checked against the
 # kernel's shape by meshkit. One JSON line a mesh; a summary at the end of each experiment.
 #   python run.py SHAPES TOOLS OUT EXPERIMENT...
-import concurrent.futures, hashlib, json, math, os, platform, shutil, subprocess, sys, threading, time
+import concurrent.futures, hashlib, json, math, os, platform, shutil, subprocess, sys, threading, time, traceback
 
 import numpy as np
 
@@ -32,7 +32,7 @@ def kit(*args, timeout=900):
 def keys(group=None):
     out = []
     for name in sorted(os.listdir(SHAPES)):
-        if name.endswith(".bin") and not name.startswith("bad_"):
+        if name.endswith(".bin") and not name.startswith(("bad_", "joint_")):
             key = name[:-4]
             g = "nist" if key.startswith("nist") else "silico" if "." in key else "made"
             if group is None or g in group:
@@ -470,8 +470,79 @@ def names():
             print(row, flush=True)
 
 
+def owners(path):
+    """What each face's triangles bound: how many tetrahedra share each, and of which bodies."""
+    with open(path, "rb") as f:
+        data = f.read()
+    xyz, tets, tris, face = read_mesh(path)
+    body = np.frombuffer(data, "<i4", len(tets), 32 + len(xyz) * 24 + len(tets) * 40 + len(tris) * 28)
+    sides = np.sort(np.concatenate([tets[:, c] for c in ([0, 1, 2], [0, 1, 3], [1, 2, 3], [0, 2, 3])]), axis=1).astype(np.int64)
+    of = np.tile(body, 4)
+    n = len(xyz)
+    code = (sides[:, 0] * n + sides[:, 1]) * n + sides[:, 2]
+    order = np.argsort(code, kind="stable")
+    code, of = code[order], of[order]
+    t = np.sort(tris[:, :3], axis=1).astype(np.int64)
+    want = (t[:, 0] * n + t[:, 1]) * n + t[:, 2]
+    lo, hi = np.searchsorted(code, want, "left"), np.searchsorted(code, want, "right")
+    out = {}
+    for f in np.unique(face):
+        pick = face == f
+        sets = {tuple(sorted(of[a:b].tolist())) for a, b in zip(lo[pick], hi[pick])}
+        out[int(f)] = [int(pick.sum()), sorted(sets)]
+    used = {int(b): set(np.unique(tets[body == b]).tolist()) for b in np.unique(body)}
+    shared = {f"{a}-{b}": len(used[a] & used[b]) for a in used for b in used if a < b}
+    return {"faces": out, "bodies": {str(b): int((body == b).sum()) for b in used}, "nodes shared": shared}
+
+
+def under_head(path):
+    """The upper plate's top facets under the bolt's head: a ring from 4.5 to 6.5, 69.115 mm2."""
+    xyz, _, tris, face = read_mesh(path)
+    x = xyz[tris[:, :3]]
+    top = np.all(np.abs(x[:, :, 2] - 16) < 1e-9, axis=1)
+    x = x[top]
+    r = np.hypot(x[:, :, 0], x[:, :, 1])
+    area = np.linalg.norm(np.cross(x[:, 1] - x[:, 0], x[:, 2] - x[:, 0]), axis=1) / 2
+    edge = np.mean([np.linalg.norm(x[:, a] - x[:, b], axis=1) for a, b in ((0, 1), (1, 2), (2, 0))], axis=0)
+    middle = np.hypot(*x.mean(axis=1)[:, :2].T)
+    under, whole = middle < 6.5, np.all(r < 6.5 + 1e-6, axis=1)
+    return {"facets": int(under.sum()), "edge there": float(edge[under].mean()) if under.any() else None, "edge past it": float(edge[middle > 12].mean()),
+            "area by middles": float(area[under].sum()), "area wholly under": float(area[whole].sum()), "labels": sorted(map(int, np.unique(face[top]))), "crossing": int((np.any(r < 6.5 - 1e-6, axis=1) & np.any(r > 6.5 + 1e-6, axis=1)).sum())}
+
+
+def joint():
+    """Two plates in contact and a bolt through them (asked for after the rest)."""
+    made = kit("joint", SHAPES)
+    note("joint", made)
+    print(made)
+    h, fine = 4.0, 0.5
+    specs = []
+    for base in (dict(G), dict(G, build="stock", via="text"), dict(N), dict(N, build="stock")):
+        for shape in ("joint_a", "joint_b", "joint_bolt", "joint_apart", "joint_glued"):
+            specs.append(dict(base, what=shape, shape=shape, timeout=120, job=dict(max=h, bodies=True), _=dict(then=owners)))
+        specs.append(dict(base, what="glued by the mesher", shape="joint_glued", path=form("joint_apart", base["via"]), timeout=120, job=dict(max=h, bodies=True, glue=True), _=dict(then=owners)))
+        ring = next(i for i, f in enumerate(facts("joint_ring")["faces"], 1) if abs(f["area"] - math.pi * (6.5**2 - 4.5**2)) < 1e-3)
+        specs.append(dict(base, what="ring: nothing asked", shape="joint_b", timeout=120, job=dict(max=h), _=dict(then=under_head)))
+        specs.append(dict(base, what="ring: imprinted", shape="joint_ring", timeout=120, job=dict(max=h, local=[dict(dim=2, tag=ring, size=fine)]), _=dict(then=under_head)))
+        n = int(6.5 / fine) + 1
+        points = [[i * fine, j * fine, 16, fine] for i in range(-n, n + 1) for j in range(-n, n + 1) if 4.5 <= math.hypot(i * fine, j * fine) <= 6.5]
+        field = dict(cylinders=[dict(r=6.5, x=0, y=0, z=16, half=1, size=fine)]) if base["mesher"] == "gmsh" else dict(points=points)
+        specs.append(dict(base, what="ring: a size field", shape="joint_b", timeout=120, job=dict(max=h, **field), _=dict(then=under_head)))
+    rows = everything("joint", specs)
+    table([flat(r) for r in rows], ["mesher", "build", "what", "outcome", "good", "nodes", "tets", "faces", "pieces", "stray", "unlisted", "empty_faces", "sampled", "agreed", "worst_face_area_error", "volume_error", "min_dihedral", "bad_nodes", "why"])
+    for r in rows:
+        print(r["mesher"], r["build"], r["what"], r.get("then"), (r["made"] or {}).get("glue"), (r["made"] or {}).get("sides"))
+
+
+failed = []
 started = time.monotonic()
 print(platform.platform(), CPUS, "CPUs", sys.version.split()[0], flush=True)
 for name in sys.argv[4:]:
-    globals()[name]()
+    try:  # one experiment's fault leaves the rest to run
+        globals()[name]()
+    except Exception:
+        failed.append(name)
+        traceback.print_exc()
     print(f"==== {name} done at {time.monotonic() - started:.0f} s", flush=True)
+if failed:
+    sys.exit("experiments that broke: " + ", ".join(failed))

@@ -50,13 +50,22 @@ try:
         gmsh.model.occ.importShapesNativePointer(shape, highestDimOnly=False)
     else:
         gmsh.model.occ.importShapes(job["shape"], highestDimOnly=False)
+    if job.get("glue"):  # Gmsh's own general fuse, the faces given too, so its map says what each became
+        given = gmsh.model.occ.getEntities(3) + gmsh.model.occ.getEntities(2)
+        _, became = gmsh.model.occ.fragment(given, [])
+        result["glue"] = [[list(a), [list(x) for x in b]] for a, b in zip(given, became)]
     gmsh.model.occ.synchronize()
     t = done("load", t)
     result["entities"] = [len(gmsh.model.getEntities(d)) for d in range(4)]
     local = job.get("local", [])
-    if local:
+    if local or job.get("cylinders"):
         fields = []
         f = gmsh.model.mesh.field
+        for c in job.get("cylinders", []):  # a size inside a cylinder about Z, the shape untouched
+            d = f.add("Cylinder")
+            for k, v in dict(Radius=c["r"], XCenter=c["x"], YCenter=c["y"], ZCenter=c["z"], XAxis=0, YAxis=0, ZAxis=c["half"], VIn=c["size"], VOut=job["max"]).items():
+                f.setNumber(d, k, v)
+            fields.append(d)
         for item in local:
             d = f.add("Distance")
             if item["dim"] == 2:
@@ -91,12 +100,13 @@ try:
     tags, xyz = np.asarray(tags)[order], np.asarray(xyz).reshape(-1, 3)[order]
     place = np.zeros(int(tags.max()) + 1 if len(tags) else 1, dtype=np.int64) - 1
     place[tags] = np.arange(len(tags))
-    tets, tris, faces = [], [], []
+    tets, tris, faces, bodies = [], [], [], []
     for dim, tag in gmsh.model.getEntities(3):
         types, _, nodes = gmsh.model.mesh.getElements(3, tag)
         for k, x in zip(types, nodes):
             if k == 11:
                 tets.append(place[np.asarray(x).reshape(-1, 10)][:, [0, 1, 2, 3, 4, 5, 6, 7, 9, 8]])
+                bodies.append(np.full(len(tets[-1]), tag))
     for dim, tag in gmsh.model.getEntities(2):
         types, _, nodes = gmsh.model.mesh.getElements(2, tag)
         for k, x in zip(types, nodes):
@@ -110,6 +120,8 @@ try:
         out.write(b"SMSH0001" + np.array([len(xyz), len(tets), len(tris)], "<i8").tobytes())
         for a, kind in ((xyz, "<f8"), (tets, "<i4"), (tris, "<i4"), (faces, "<i4")):
             out.write(np.ascontiguousarray(a, kind).tobytes())
+        if job.get("bodies"):  # after the rest: each tetrahedron's solid
+            out.write(np.concatenate(bodies).astype("<i4").tobytes())
     result["nodes"], result["tets"], result["tris"] = len(xyz), len(tets), len(tris)
 except Exception as e:
     result["error"] = result["error"] or f"reading the mesh: {e}"

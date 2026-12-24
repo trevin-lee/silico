@@ -37,6 +37,12 @@ try:
         kind[item["tag"] - 1].maxh = item["size"]
     if job.get("local"):
         geo = occ.OCCGeometry(shape)
+    if job.get("glue"):  # Netgen's own general fuse, each face carrying a name through it
+        for i, face in enumerate(shape.faces.faces, 1):
+            face.name = f"f{i}"
+        shape = occ.Glue(shape)
+        result["glue"] = [face.name for face in shape.faces.faces]
+        geo = occ.OCCGeometry(shape)
     if job.get("heal"):
         geo.Heal()
     t = done("load", t)
@@ -50,7 +56,10 @@ try:
     if threads:
         ngcore.SetNumThreads(threads)
     with ngcore.TaskManager() if threads else contextlib.nullcontext():
-        mesh = geo.GenerateMesh(mp=meshing.MeshingParameters(**params))
+        mp = meshing.MeshingParameters(**params)
+        for x, y, z, h in job.get("points", []):  # a size about each point, the shape untouched
+            mp.RestrictH(x=x, y=y, z=z, h=h)
+        mesh = geo.GenerateMesh(mp=mp)
         t = done("mesh", t)
         mesh.SecondOrder()
         t = done("second_order", t)
@@ -73,12 +82,16 @@ if mesh is not None:
         if result["flipped"]:  # corners 1 and 2 swapped, and the middles that go with them
             tets = tets[:, [0, 2, 1, 3, 6, 5, 4, 7, 9, 8]]
     faces = tri["index"].astype(np.int64)
+    if job.get("bodies"):
+        result["sides"] = [[int(d.domin), int(d.domout)] for d in mesh.FaceDescriptors()]
     if (tri["np"] != 6).any() or (len(tet) and (tet["np"] != 10).any()):
         result["error"] = result["error"] or "elements that aren't tri6 or tet10"
     with open(job["out"], "wb") as out:
         out.write(b"SMSH0001" + np.array([len(xyz), len(tets), len(tris)], "<i8").tobytes())
         for a, kind in ((xyz, "<f8"), (tets, "<i4"), (tris, "<i4"), (faces, "<i4")):
             out.write(np.ascontiguousarray(a, kind).tobytes())
+        if job.get("bodies"):  # after the rest: each tetrahedron's solid
+            out.write(tet["index"].astype("<i4").tobytes())
     result["nodes"], result["tets"], result["tris"] = len(xyz), len(tets), len(tris)
 done("read", t)
 result["occt"] = loaded("TKernel")

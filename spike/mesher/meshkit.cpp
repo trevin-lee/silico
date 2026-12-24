@@ -7,8 +7,14 @@
 //   meshkit convert IN OUT               .bin, .brep (text), and .step, by extension
 //   meshkit trip IN.bin TMP              the shape through text, STEP, and binary, compared
 //   meshkit check IN.bin MESH [swap]     the mesh against the shape, as JSON
+//   meshkit joint OUTDIR                 two plates and a bolt, apart, glued, and ringed
 //   meshkit bad OUTDIR                   shapes no mesher should accept, and hard ones
+#include <BOPAlgo_Builder.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepAlgoAPI_Splitter.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
@@ -49,6 +55,8 @@
 #include <TopoDS_Solid.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
+#include <gp_Ax2.hxx>
+#include <gp_Circ.hxx>
 #include <gp_Lin.hxx>
 
 #include <algorithm>
@@ -619,6 +627,70 @@ static void bad(const string &dir) {
   { string b = bin_of(box); std::ofstream out(dir + "/bad_cut_short.bin", std::ios::binary); out.write(b.data(), std::streamsize(b.size() / 2)); }
 }
 
+// Two 60 x 40 x 8 plates in contact, a 9 mm clearance hole through both, and an M8 bolt with
+// its nut in it (one solid, 0.5 mm clear of the holes, touching each plate on a ring from
+// radius 4.5 to 6.5). Apart: a compound of the three as they are. Glued: OCCT's general fuse
+// of them, their shared faces one face each, with each result face's bodies and faces by its
+// history. Ring: the upper plate, its top face split by the head's circle.
+static void joint(const string &dir) {
+  auto turned = [](double r, double z, double h) { return BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, z), gp::DZ()), r, h).Shape(); };
+  auto plate = [&](double z) {
+    return BRepAlgoAPI_Cut(BRepPrimAPI_MakeBox(gp_Pnt(-30, -20, z), 60.0, 40.0, 8.0).Shape(), turned(4.5, z - 1, 10)).Shape();
+  };
+  auto solid = [](const TopoDS_Shape &s) { TopExp_Explorer e(s, TopAbs_SOLID); return e.Current(); };
+  vector<TopoDS_Shape> body = {solid(plate(0)), solid(plate(8)),
+                               solid(BRepAlgoAPI_Fuse(BRepAlgoAPI_Fuse(turned(4, -6.5, 22.5), turned(6.5, 16, 5)).Shape(), turned(6.5, -6.5, 6.5)).Shape())};
+  const char *name[3] = {"/joint_a.bin", "/joint_b.bin", "/joint_bolt.bin"};
+  BRep_Builder b;
+  TopoDS_Compound apart;
+  b.MakeCompound(apart);
+  BOPAlgo_Builder glue;
+  for (size_t i = 0; i < 3; i++) {
+    save(body[i], dir + name[i]);
+    b.Add(apart, body[i]);
+    glue.AddArgument(body[i]);
+  }
+  save(apart, dir + "/joint_apart.bin");
+  glue.Perform();
+  if (glue.HasErrors()) throw Standard_Failure("the general fuse failed");
+  save(glue.Shape(), dir + "/joint_glued.bin");
+  TopTools_IndexedMapOfShape result, solids;
+  TopExp::MapShapes(glue.Shape(), TopAbs_FACE, result);
+  TopExp::MapShapes(glue.Shape(), TopAbs_SOLID, solids);
+  printf("{\"glued_solids\": %d, \"glued_faces\": %d, \"from\": [", solids.Extent(), result.Extent());
+  bool first = true;
+  for (size_t i = 0; i < 3; i++) {
+    TopTools_IndexedMapOfShape own;
+    TopExp::MapShapes(body[i], TopAbs_FACE, own);
+    for (int f = 1; f <= own.Extent(); f++) {
+      TopTools_ListOfShape now = glue.Modified(own(f));
+      if (now.IsEmpty()) now.Append(own(f));
+      for (TopTools_ListIteratorOfListOfShape it(now); it.More(); it.Next(), first = false)
+        printf("%s[%zu, %d, %d]", first ? "" : ", ", i + 1, f, result.FindIndex(it.Value()));
+    }
+  }
+  BRepAlgoAPI_Splitter split;
+  TopTools_ListOfShape what, by;
+  what.Append(body[1]);
+  by.Append(BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(gp_Pnt(0, 0, 16), gp::DZ()), 6.5)).Shape());
+  split.SetArguments(what);
+  split.SetTools(by);
+  split.Build();
+  TopoDS_Shape ring = solid(split.Shape());
+  save(ring, dir + "/joint_ring.bin");
+  TopTools_IndexedMapOfShape own, ringed;
+  TopExp::MapShapes(body[1], TopAbs_FACE, own);
+  TopExp::MapShapes(ring, TopAbs_FACE, ringed);
+  printf("], \"ring_from\": [");
+  first = true;
+  for (int f = 1; f <= own.Extent(); f++) {
+    TopTools_ListOfShape now = split.Modified(own(f));
+    if (now.IsEmpty()) now.Append(own(f));
+    for (TopTools_ListIteratorOfListOfShape it(now); it.More(); it.Next(), first = false) printf("%s[%d, %d]", first ? "" : ", ", f, ringed.FindIndex(it.Value()));
+  }
+  printf("]}\n");
+}
+
 int main(int argc, char **argv) {
   Message::DefaultMessenger()->ChangePrinters().Clear();
   vector<string> a(argv + 1, argv + argc);
@@ -634,6 +706,7 @@ int main(int argc, char **argv) {
     else if (a.size() == 3 && a[0] == "trip") trip(a[1], a[2]);
     else if (a.size() >= 3 && a[0] == "check") check(load(a[1]), read_mesh(a[2]), a.size() > 3);
     else if (a.size() == 2 && a[0] == "bad") bad(a[1]);
+    else if (a.size() == 2 && a[0] == "joint") joint(a[1]);
     else { fprintf(stderr, "usage\n"); return 2; }
   } catch (const Standard_Failure &e) {
     fprintf(stderr, "meshkit: %s: %s\n", e.DynamicType()->Name(), e.GetMessageString());

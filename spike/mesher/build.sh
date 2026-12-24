@@ -35,7 +35,8 @@ checked "$out/meshkit"
 clang++ -std=c++17 -O2 -fPIC -shared $SILICO_CXXFLAGS $SILICO_LDFLAGS -I"$occt/include/opencascade" "$here/readbin.cpp" \
   -o "$out/libreadbin.$so" -L"$occt/lib" -lTKernel -lTKMath -lTKBRep -lTKG3d -lTKG2d -lTKGeomBase $rpaths
 
-if [ ! -f "$out/gmsh/gmsh.py" ]; then
+build_gmsh() (
+  set -euo pipefail
   fetch gmsh https://gmsh.info/src/gmsh-4.15.2-source.tgz be3f66f225d27ba9fa014f07e83169285da8a051b0e8ab7103d88066b39bdd3e
   clang -O2 -fPIC -fvisibility=hidden -c "$here/silico_rand.c" -o "$work/silico_rand.o"
   flags="$SILICO_CXXFLAGS -DEIGEN_DONT_VECTORIZE -Drand=silico_rand -Dsrand=silico_srand"
@@ -59,9 +60,9 @@ if [ ! -f "$out/gmsh/gmsh.py" ]; then
   cp "$work/gmsh-build"/libgmsh.* "$out/gmsh/"
   checked "$(find "$out/gmsh" -type f -name 'libgmsh*' | head -1)"
   cp "$work/gmsh/api/gmsh.py" "$out/gmsh/"
-fi
-
-if [ ! -d "$out/netgen/python/netgen" ]; then
+)
+build_netgen() (
+  set -euo pipefail
   fetch netgen https://github.com/NGSolve/netgen/archive/refs/tags/v6.2.2602.tar.gz "$(cat "$here/netgen.sha256")"
   link="$SILICO_LDFLAGS $SILICO_SHIM_HIDE_FLAG $rpaths"
   cmake -S "$work/netgen" -B "$work/netgen-build" -G Ninja \
@@ -84,5 +85,10 @@ if [ ! -d "$out/netgen/python/netgen" ]; then
     || { grep -E "error|FAILED|undefined" "$out/netgen-build.log" | head -40 >&2; exit 1; }
   cmake --install "$work/netgen-build" > "$out/netgen-install.log" 2>&1 || { tail -20 "$out/netgen-install.log" >&2; exit 1; }
   while IFS= read -r lib; do checked "$lib"; done < <(find "$out/netgen" -type f \( -name '*.so' -o -name '*.dylib' \))
-fi
+)
+# Each on its own (`&`, so bash keeps errexit inside), so one's failure doesn't hide the other's.
+failed=
+if [ ! -f "$out/gmsh/gmsh.py" ]; then build_gmsh & wait $! || failed="$failed gmsh"; fi
+if [ ! -d "$out/netgen/python/netgen" ]; then build_netgen & wait $! || failed="$failed netgen"; fi
+[ -z "$failed" ] || { echo "not built:$failed" >&2; exit 1; }
 du -sh "$out"/*
