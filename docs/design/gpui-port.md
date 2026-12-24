@@ -394,7 +394,11 @@ that `new` logs what `reap` says is in no test. It fails on a miss in those func
 can't catch, and this lane does, are in `.github/mutants-macos-only.txt`, each in one of those
 functions (`tests/mutants-summary-test.sh` checks it against `FUNCTIONS`) and naming the Metal
 test that catches it: Linux's verdict leaves them out, this one never does (both read their
-lists through `.github/mutants-new.sh`, keyed by file, function, and description).
+lists through `.github/mutants-new.sh`, keyed by file, function, and description). The list
+also holds the egui app's quits, until that app is removed: those name `quit.swift`, and aren't
+this lane's but `.github/workflows/app-quits-macos.yml`'s, each made by
+`.github/app-quits-mutants.sh` when a pull request changes the quits' code, their driver, or
+that lane's script.
 
 It runs in a process of its own on lavapipe, stopped and reported with what it had said (each
 wait's progress) if it runs past 110 seconds, so a hang says where it hung.

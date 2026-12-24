@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # The mutants of the code only the egui app's quits on macOS run, which cargo-mutants has no
 # Rust test to judge by: each made here, the app built with it, and one way of quitting it
-# tried by the driver (crates/silico-app/tests/quit.swift), which has to fail at that quit, or
-# at the part of it said. One the driver passes or fails elsewhere, that can't be made, or that
-# doesn't build fails this.
-# .github/workflows/app-quits-macos.yml runs it; it goes with the egui app.
+# tried by the driver (crates/silico-app/tests/quit.swift), which has to fail as that mutant
+# makes it, in the words given. One the driver passes or fails otherwise, that can't be made, or
+# that doesn't build fails this.
+# .github/workflows/app-quits-macos.yml runs it, on GitHub's runner alone: it changes the tree
+# it's run in, and the driver takes the screen. It goes with the egui app.
 #
 #   bash .github/app-quits-mutants.sh DRIVER FOLDER
 #
@@ -13,9 +14,10 @@
 set -euo pipefail
 
 driver=$1 folder=$2 made=0 missed=0
+git diff --quiet HEAD -- crates || { echo "crates/ holds changes this would drop" >&2; exit 1; }
 
-mutant() { # mutant QUIT[, PART,] 'FILE | FUNCTION | DESCRIPTION' FROM TO
-  local quit=$1 name=$2 file=${2%% | *} from=$3 to=$4 said
+mutant() { # mutant QUIT FAILS 'FILE | FUNCTION | DESCRIPTION' FROM TO
+  local quit=$1 fails=$2 name=$3 file=${3%% | *} from=$4 to=$5 said
   made=$((made + 1))
   local out=$folder/mutant-$made
   mkdir "$out"
@@ -31,14 +33,14 @@ PY
     said="NOT MADE"
   elif ! cargo build --quiet -p silico-app --bin silico-app; then
     said="NOT BUILT"
-  elif "$driver" target/debug/silico-app "$out" "${quit%%,*}" >"$out/said"; then
+  elif "$driver" target/debug/silico-app "$out" "$quit" >"$out/said"; then
     said="MISSED"
   else
     # What it gave up on, without what the window said then.
     said=$(sed -n 's/^FAILED: \(.*\)\. The window says: .*/\1/p' "$out/said")
     case $said in
-    *"$quit"*) said="caught, $said" ;;
-    *) said="FAILED ELSEWHERE, $said" ;;
+    *"$fails"*) said="caught, $said" ;;
+    *) said="FAILED OTHERWISE, $said" ;;
     esac
   fi
   git checkout --quiet -- "$file"
@@ -46,22 +48,26 @@ PY
   case $said in caught*) ;; *) missed=1 ;; esac
 }
 
-mutant "Command+Q" \
+unasked="Command+Q ended the app with nothing asked"
+goes_on="waited till Command+Q ends the app"
+mutant "Command+Q" "$unasked" \
   'crates/silico-app/src/mac_quit.rs | ask_first | replace ask_first -> Result<(), QuitError> with Ok(())' \
   'let ctx = ctx.clone();' 'if true { return Ok(()); } let ctx = ctx.clone();'
-mutant "Command+Q" 'crates/silico-app/src/mac_quit.rs | ask_first | delete !' \
+mutant "Command+Q" "$goes_on" 'crates/silico-app/src/mac_quit.rs | ask_first | delete !' \
   '        !unsaved' '        unsaved'
-mutant "Command+Q" 'crates/silico-surface/src/quit.rs | QuitRequests::catch_in | delete !' \
+mutant "Command+Q" "$unasked" \
+  'crates/silico-surface/src/quit.rs | QuitRequests::catch_in | delete !' \
   'if !added' 'if added'
-mutant "Command+Q" \
+mutant "Command+Q" "$unasked" \
   'crates/silico-surface/src/quit.rs | QuitRequests::ask | replace QuitRequests::ask with ()' \
   'MAY_END.set(Some(Rc::new(may_end)));' 'let _ = may_end;'
-mutant "Command+Q" \
+mutant "Command+Q" "$goes_on" \
   'crates/silico-surface/src/quit.rs | should_terminate | replace should_terminate -> usize with 0' \
   'if now { NOW } else { CANCEL }' '0'
-mutant "Command+Q" \
+mutant "Command+Q" "$unasked" \
   'crates/silico-surface/src/quit.rs | should_terminate | replace should_terminate -> usize with 1' \
   'if now { NOW } else { CANCEL }' '1'
-mutant "the Dock's Quit, hidden," 'crates/silico-surface/src/quit.rs | unhide | replace unhide with ()' \
+mutant "the Dock's Quit" "the Dock's Quit, hidden," \
+  'crates/silico-surface/src/quit.rs | unhide | replace unhide with ()' \
   '.unhide(None);' ';'
 exit $missed

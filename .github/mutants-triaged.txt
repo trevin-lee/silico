@@ -1029,7 +1029,7 @@ crates/silico-core/src/profile.rs | heading | replace > with >= | #759
 # Linux run, which doesn't build the module, reads each as missed.
 crates/silico-surface/src/macos.rs | MetalView::attach | replace MetalView::attach -> Result<gpui::NativeView, SurfaceError> with Ok(Default::default()) | #756
 crates/silico-surface/src/macos.rs | MetalView::surface | replace MetalView::surface -> Result<wgpu::Surface<'static>, SurfaceError> with Ok(Default::default()) | #756
-# The same (#800): `QuitRequests` has no `Default`.
+# Unviable on macOS, by reading (#800): `QuitRequests` has no `Default`. No lane builds them.
 crates/silico-surface/src/quit.rs | QuitRequests::catch | replace QuitRequests::catch -> Result<QuitRequests, QuitError> with Ok(Default::default()) | #800
 crates/silico-surface/src/quit.rs | QuitRequests::catch_in | replace QuitRequests::catch_in -> Result<QuitRequests, QuitError> with Ok(Default::default()) | #800
 # Equivalent (#760): the milestone mutants' m10. `Shell::direction`'s `thickness < 0.0` as

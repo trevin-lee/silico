@@ -217,12 +217,12 @@ final class App {
     }
 }
 
-/// A quit, as a person or macOS asks for it: of a window in the Dock too, unless it takes the
-/// window itself (`shown`); of the app in front, or (`outside`) from elsewhere, of one hidden or
-/// behind another app too.
+/// A quit, as a person or macOS asks for it.
 struct Quit {
     let name: String
-    var shown = false
+    /// It needs the window on screen, so it isn't asked of one in the Dock.
+    var needsWindow = false
+    /// It comes from outside the app, so it's asked of one hidden or behind another app too.
     var outside = false
     let ask: (App) -> Void
 }
@@ -233,7 +233,7 @@ func code(_ four: String) -> FourCharCode {
 
 let quits = [
     // No quit of macOS's: what each of them is to do.
-    Quit(name: "the window's close button", shown: true) { app in
+    Quit(name: "the window's close button", needsWindow: true) { app in
         for window in app.windows {
             if let button = attribute(window, "AXCloseButton") {
                 AXUIElementPerformAction(button as! AXUIElement, "AXPress" as CFString)
@@ -274,6 +274,10 @@ let quits = [
 
 // Each line as it's printed, so a run that's cut short has said how far it got.
 setvbuf(stdout, nil, _IOLBF, 0)
+if CommandLine.arguments.dropFirst() == ["--names"] {
+    quits.forEach { print($0.name) }
+    exit(0)
+}
 let (executable, folder) = (CommandLine.arguments[1], CommandLine.arguments[2])
 let chosen = CommandLine.arguments.dropFirst(3)
 if let unknown = chosen.first(where: { name in !quits.contains { $0.name == name } }) {
@@ -294,7 +298,7 @@ for quit in quits where chosen.isEmpty || chosen.contains(quit.name) {
     quit.ask(app)
     app.asks(quit.name)
     app.cancel(quit.name)
-    if quit.shown {
+    if quit.needsWindow {
         // Asked again, to be agreed to.
         quit.ask(app)
         app.asks("\(quit.name), again,")

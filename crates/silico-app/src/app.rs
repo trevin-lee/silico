@@ -1040,7 +1040,9 @@ impl<P: Clients + 'static> App<P> {
     /// Whether any tab holds unsaved edits, kept as of each frame's end: what a quit macOS
     /// asks for between frames reads (`mac_quit`). A key typed behind a slow frame, and the
     /// quit's behind it, both wait for that frame: the quit is then answered before the key's
-    /// own frame, so an edit it alone would have made is lost, nothing having been unsaved.
+    /// own frame, so an edit it alone would have made is lost, nothing having been unsaved. A
+    /// window hidden behind that frame takes the key only once it's seen again, so any quit
+    /// till then loses it too.
     pub fn holds_unsaved(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.holds_unsaved)
     }

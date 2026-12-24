@@ -285,7 +285,8 @@ pass
 # macOS lane mutates (app-macos.yml's FUNCTIONS, read from the workflow), naming the Metal
 # test that catches it (a test the Metal suite holds); and the macOS lane's verdict never
 # reads it, so each is still a miss there. An entry for a function the lane doesn't mutate
-# would leave its mutant tested by no lane.
+# would leave its mutant tested by no lane. Or it names quit.swift, the egui
+# app's quits' driver: app-quits-macos.yml makes its mutant, by app-quits-mutants.sh.
 functions=$(awk '/^ *FUNCTIONS: >-$/ { getline; sub(/^ +/, ""); print; exit }' "$repo/.github/workflows/app-macos.yml")
 case $functions in *'MetalView::('*) ;; *) fail "couldn't read FUNCTIONS from app-macos.yml: $functions" ;; esac
 in_lane() { printf '%s \n' "$1" | grep -qE "^$functions"; }
