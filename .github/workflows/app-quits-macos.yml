@@ -1,0 +1,82 @@
+# The egui app quit on macOS each way a person or macOS quits it: the window's close button,
+# Command+Q, the menu's Quit, the Dock's, and a logout, with an edit unsaved, which it has to
+# ask about, and without (crates/silico-app/tests/quit.swift). Linux has nothing to stand in for
+# it. On GitHub's macos-15 runner, never on a developer's machine: it opens windows, takes the
+# focus, and types. Apart from app-macos.yml, the GPUI app's, so neither app's changes run the
+# other's jobs. Deleted with the egui app.
+name: the egui app's quits on macOS
+
+on:
+  pull_request:
+    paths:
+      # A new winit or eframe can undo the answer unseen.
+      - Cargo.lock
+      - crates/silico-app/Cargo.toml
+      - crates/silico-app/src/**
+      - crates/silico-app/tests/quit.swift
+      - crates/silico-surface/**
+      - .github/app-quits-mutants.sh
+      - .github/workflows/app-quits-macos.yml
+  workflow_dispatch:
+
+concurrency:
+  group: app-quits-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  quits:
+    name: the egui app's quits on macOS
+    # A fork's pull request is skipped, as the gate's is (gate.yml says why).
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      # And a pull request's base, its merge's first parent, for what the pull request changes.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 2
+
+      - name: The app and its driver
+        run: |
+          set -euo pipefail
+          swiftc -o "$RUNNER_TEMP/quit" crates/silico-app/tests/quit.swift
+          rustup toolchain install
+          rustc --version
+          cargo test -p silico-surface --lib
+          cargo build -p silico-app --bin silico-app
+
+      # Each has to say it was tried, so a driver that stops short, or leaves one out, fails.
+      - name: Its quits
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/quits"
+          "$RUNNER_TEMP/quit" target/debug/silico-app "$RUNNER_TEMP/quits" | tee "$RUNNER_TEMP/said"
+          for quit in "the window's close button" "Command+Q" "the menu's Quit" "the Dock's Quit" "a logout"; do
+            grep -qxF "ok: $quit" "$RUNNER_TEMP/said" || { echo "$quit wasn't tried" >&2; exit 1; }
+          done
+
+      # The mutants of what only these quits run, which Linux's mutants runs can't reach.
+      - name: Their mutants, where a pull request changes that code or the driver, or when asked
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] \
+            && git diff --quiet HEAD^1 HEAD -- .github/app-quits-mutants.sh crates/silico-app/src/mac_quit.rs \
+              crates/silico-app/tests/quit.swift crates/silico-surface/src/quit.rs; then
+            echo "unchanged"
+          else
+            bash .github/app-quits-mutants.sh "$RUNNER_TEMP/quit" "$RUNNER_TEMP/quits"
+          fi
+
+      # The screen, where a quit went wrong.
+      - if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: quits-macos
+          path: ${{ runner.temp }}/quits/**/failed.png
+          if-no-files-found: ignore
