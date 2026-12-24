@@ -265,7 +265,7 @@ What's published on cost and accuracy: [kim] has the solid screw nearest to its 
 **For the solver's tests.**
 
 - **The appendix's deck** has six elements and exact answers, contact springs included: 30,000 N of preload, then 35,003.33 N in the screw and 20,003.33 between the plates for 15,000 N at the head; 32,504.17 and 17,504.17 with the load halfway into each plate; 50,000 and 0 past separation; and back to 30,000. A small solver of our own that reads the deck gives the same five steps. CalculiX hasn't been given it.
-- **Joint B, meshed:** with a plain shank 8.160 across, the load on the plates under the washers (n = 1), and faces with no friction, the screw should take 0.11 to 0.18 of it before the plates part: [wileman]'s share at the low end, and at the high one VDI's with a tied thread that doesn't stretch, the engaged thread being 20% of δb by formula 2.
+- **Joint B, meshed:** with a plain shank 8.160 across, the load on the washers' outer faces, round the head and the nut (n = 1), and faces with no friction, the screw should take 0.11 to 0.18 of it before the plates part: [wileman]'s share at the low end, and at the high one VDI's with a tied thread that doesn't stretch, the engaged thread being 20% of δb by formula 2. A load on the plates under the washers is a different case, n = 0.696, and gives 0.103 to 0.124 by VDI.
 - **The solver study's own wide joint** (a 10 mm screw, 11 mm holes, a 17 mm head, two 12 mm steel plates 60 across): φ is 0.168 by the cone, 0.164 by 30°, and 0.175 by [wileman], with 0.4d of screw counted in each head. Its loads come in at the rims, so it takes n times that.
 
 ## 6. How it could live in Silico
@@ -341,7 +341,7 @@ Joints B and C both fail on it, C without anything looking wrong.
 | It warns | The model stays built with a screw that can't hold |
 | **It fails, and says the length** | The joint alone is in error: 34 mm of grip, and the M10 × 40 ends 2.4 mm short of the nut's far face; 50 fits. Joint C's too: 8.4 mm of thread, where the file asks for 12; 30 fits. One command sets it, for one joint or every joint |
 
-**The third.** A joint has no feature after it, so its failure stops nothing. Both other products come close to it: they flag the screw, and the user updates it. A length that still holds but isn't the shortest standard one is said, not failed.
+**The third.** Nothing is built from a joint, so its failure stops nothing. Both other products come close to it: they flag the screw, and the user updates it. A length that still holds but isn't the shortest standard one is said, not failed.
 
 ### 6.5 Threads, and the screw's body
 
@@ -398,9 +398,9 @@ Outside the invariants, two changes to the format are needed, and the maintainer
 | 9 | **Solid screws with contact and preload,** level 4 | 7; contact | The full answer |
 | 10 | Countersunk and hex screws, M3 to M24, tables for inch, bolts to ground, prying | 3 | Breadth |
 
-**Why step 3 comes so early.** Two bodies in one part are possible today: a pad with no `base` starts a second one, and any number of `hole` features can drill from one sketch. (docs/ports/bodies.md, being written on docs/step-import-port, has the detail.) The facts it needs from bodies are there: each hole's wall by name, with its axis and its two ends, so the walls in order along an axis give the plates, the grip, and any gap between them at the screw. Working that out is the joint's, and part of step 3. How much of two faces touch, further out, nothing says yet; bodies.md plans it as a read, `interference`, and only level 2 and up want it.
+**Why step 3 comes so early.** Two bodies in one part are possible today: a pad with no `base` starts a second one, and any number of `hole` features can drill from one sketch. (docs/ports/bodies.md, being written on docs/step-import-port, has the detail, and ran it.) The facts it needs from bodies are there, by that note: each hole's wall by name, with its axis and its two ends, so the walls in order along an axis give the plates, the grip, and any gap between them at the screw. Working that out is the joint's, and part of step 3. How much of two faces touch, further out, nothing says yet; bodies.md plans it as a read, `interference`, and only level 2 and up want it.
 
-If materials are late, the joint can still give what doesn't need them: the fit, the preload and its range, the stress while tightening, and separation and slip, judged with all of the load off the plates (rows 8 and 13) and settling at 5%. The load share would be `null` for want of a material, and with it the screw's load, the pressure, and fatigue; so would stripping and warming, and settling worked from the surfaces.
+If materials are late, the joint can still give what doesn't need them: the fit, the preload and its range, the stress while tightening, and separation and slip, judged with all of the load off the plates (rows 8 and 13). Those two then leave out warming and take settling at 5%, which can be too little: joint B would keep 23,491 N where section 3 has 21,507, and C 11,146 where it has 8,380. So they should say which they are. The load share would be `null` for want of a material, and with it the screw's load, the pressure, and fatigue; so would stripping and warming, and settling worked from the surfaces.
 
 **What it adds to the simulation plan** (docs/ports/fem.md, #777; docs/study/simulation-ux.md, #772):
 
@@ -430,7 +430,7 @@ If materials are late, the joint can still give what doesn't need them: the fit,
 7. Holes from different sketches: **paired by axis, and by whether a straight screw passes** (6.3).
 8. The design loads in the joint: **yes, on one screw, and optional** (6.1). For a group, the split of section 2's row 19 as a read, later.
 9. The stiffness formula: **VDI's cone,** since it takes narrow plates, layers, and tapped holes. Shigley's is a check on it, within 10% on this note's joints; the fitted one is for wide plates only.
-10. Preload: **a torque or a force, always with a scatter,** 25% unless said, and every limit judged at its worse end, tightening too, with both its stresses growing with the preload. Separation and slip with **all of the load off the plates** (rows 8 and 13): simpler, safer, and in need of no stiffness.
+10. Preload: **a torque or a force, always with a scatter,** 25% unless said, and every limit judged at its worse end, tightening too, with both its stresses growing with the preload. Separation and slip with **all of the load off the plates** (rows 8 and 13): simpler, safer, and the load's part then needs no stiffness (settling and warming still do).
 11. Settling: **worked from the surfaces when they're given, else 5%,** and said which.
 12. What `least_thread` is filled with: in a tapped hole, **what makes the screw break before the thread,** from the materials, or 1.5d without them, said to be a rule of thumb; past a nut, **two threads.**
 13. Verdicts: **ratios and the nearest limit, never "safe"** (6.6).
