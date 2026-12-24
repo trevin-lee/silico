@@ -13,7 +13,7 @@ import shutil
 import sys
 
 from cases import cantilever, cylinder, le10, ring
-from fea import Deck, Mesh, doubles, environment, frd_lines, read_rout, run
+from fea import Deck, Mesh, doubles, environment, frd_lines, num, read_frd, read_rout, run
 
 
 def keeping_all(deck):
@@ -65,6 +65,7 @@ def repeat(ccx, threads, out):
         (f"Cholesky, {threads} threads", environment(threads), "ITERATIVE CHOLESKY", 3),
     ]
     for name, deck in models():
+        print(json.dumps({"model": name, "deck": hashlib.sha256(deck.encode()).hexdigest()}), flush=True)
         baseline = None
         for way, env, solver, times in ways:
             first, seen, worst, seconds = None, {}, {}, []
@@ -146,7 +147,7 @@ def speed(ccx, shape, cells, solver, threads, timeout=1800, gigabytes=None):
     counts, size = SHAPES[shape](cells)
     mesh = Mesh(counts, lambda u, v, w: tuple(s * t for s, t in zip(size, (u, v, w))), "C3D10")
     deck = Deck(mesh).material(210000.0, 0.3).nodes("HELD", mesh.plane(0, 0)).add("*BOUNDARY", "HELD, 1, 3")
-    pull = [f"{n}, 3, {-f!r}" for n, f in mesh.shared(mesh.plane(0, 1), 1000.0).items() if f]
+    pull = [f"{n}, 3, {num(-f)}" for n, f in mesh.shared(mesh.plane(0, 1), 1000.0).items() if f]
     deck.add("*STEP", f"*STATIC, SOLVER={solver}", "*CLOAD", *pull, "*NODE FILE", "U", "*EL FILE", "S", "*END STEP")
     ran = run(ccx, deck.text(), threads=threads, timeout=timeout, memory=int(gigabytes * 2**30) if gigabytes else None)
     tip = mesh.at[(2 * counts[0], counts[1], counts[2])]
@@ -156,8 +157,6 @@ def speed(ccx, shape, cells, solver, threads, timeout=1800, gigabytes=None):
         "deck MB": round(os.path.getsize(ran.path(".inp")) / 1e6, 1),
     }
     if ran.code == 0:
-        from fea import read_frd
-
         row["frd MB"] = round(os.path.getsize(ran.path(".frd")) / 1e6, 1)
         row["tip"] = read_frd(ran.path(".frd"))[0]["DISP"][tip][2]
         row["said"] = [line.strip() for line in ran.said.splitlines() if "# of iterations" in line or "cpu(s)" in line or "error condition" in line]

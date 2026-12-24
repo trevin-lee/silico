@@ -134,6 +134,13 @@ class Mesh:
         return {n: total * share / area for n, share in sorted(forces.items())}
 
 
+def num(value):
+    """A number for a deck: at most 20 characters, since CalculiX reads no more of one, and
+    "1.234567890123456e-05", 21, would be read as 1.23. Thirteen digits also put two
+    platforms' sines, a last bit apart, in the same deck."""
+    return f"{value + 0.0:.13g}"
+
+
 def sub(a, b):
     return tuple(p - q for p, q in zip(a, b))
 
@@ -164,7 +171,7 @@ class Deck:
 
     def mesh(self, mesh):
         self.add("*NODE, NSET=NALL")
-        self.add(*(f"{n}, {x!r}, {y!r}, {z!r}" for n, (x, y, z) in mesh.xyz.items()))
+        self.add(*(f"{n}, {num(x)}, {num(y)}, {num(z)}" for n, (x, y, z) in mesh.xyz.items()))
         self.add(f"*ELEMENT, TYPE={mesh.kind}, ELSET=EALL")
         for number, element in enumerate(mesh.elements, 1):
             fields = [str(n) for n in [number, *element]]
@@ -179,9 +186,9 @@ class Deck:
         return self.add(*(f"{n}," for n in sorted(nodes)))
 
     def material(self, young, poisson, density=None):
-        self.add("*MATERIAL, NAME=M", "*ELASTIC", f"{young!r}, {poisson!r}")
+        self.add("*MATERIAL, NAME=M", "*ELASTIC", f"{num(young)}, {num(poisson)}")
         if density is not None:
-            self.add("*DENSITY", f"{density!r}")
+            self.add("*DENSITY", num(density))
         return self.add("*SOLID SECTION, ELSET=EALL, MATERIAL=M")
 
     def text(self):

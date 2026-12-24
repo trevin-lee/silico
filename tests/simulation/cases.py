@@ -6,7 +6,7 @@
 
 import math
 
-from fea import Deck, Mesh, read_dat, read_frd
+from fea import Deck, Mesh, num, read_dat, read_frd
 
 STEEL = 210000.0
 STRESS = ["*EL FILE", "S"]
@@ -34,7 +34,7 @@ def patch(kind):
     for n in sorted(outside):
         x, y, z = mesh.xyz[n]
         for axis, by in enumerate((2 * x + y + z, x + 2 * y + z, x + y + 2 * z), 1):
-            moves.append(f"{n}, {axis}, {axis}, {by * 0.0005!r}")
+            moves.append(f"{n}, {axis}, {axis}, {num(by * 0.0005)}")
 
     def read(run):
         found = read_frd(run.path(".frd"))[0]
@@ -81,7 +81,7 @@ def cantilever(cells, poisson, kind="C3D10"):
     length, side, force = 100.0, 10.0, 1000.0
     mesh = Mesh(cells, lambda u, v, w: (length * u, side * v, side * w), kind)
     deck = Deck(mesh).material(STEEL, poisson).nodes("HELD", mesh.plane(0, 0)).add("*BOUNDARY", "HELD, 1, 3")
-    down = [f"{n}, 3, {-f!r}" for n, f in mesh.shared(mesh.plane(0, 1), force).items() if f]
+    down = [f"{n}, 3, {num(-f)}" for n, f in mesh.shared(mesh.plane(0, 1), force).items() if f]
     second = side**4 / 12
     shear = STEEL / (2 * (1 + poisson))
     tip = force * length**3 / (3 * STEEL * second) + force * length / (5 / 6 * shear * side**2)
@@ -116,7 +116,7 @@ def cylinder(cells, kind):
     deck = Deck(mesh).material(STEEL, nu)
     deck.nodes("Y0", mesh.plane(1, 0)).nodes("X0", mesh.plane(1, 1)).nodes("Z0", mesh.plane(2, 0) + mesh.plane(2, 1))
     deck.add("*BOUNDARY", "X0, 1, 1", "Y0, 2, 2", "Z0, 3, 3")
-    push = [f"{element}, P{face}, {p!r}" for element, face, _ in mesh.faces(mesh.plane(0, 0))]
+    push = [f"{element}, P{face}, {num(p)}" for element, face, _ in mesh.faces(mesh.plane(0, 0))]
     # At 45 degrees, away from the cut faces, halfway through: a corner of the grid while its
     # counts around and through are even.
     bore = mesh.at[(0, cells[1], cells[2])]

@@ -99,6 +99,7 @@ def decks():
     yield "load on a missing node", cube(load=["*CLOAD", "999, 3, 250."])
     yield "load on a missing set", cube(load=["*CLOAD", "NONE, 3, 250."])
     yield "load is words", cube(load=["*CLOAD", "TOP, 3, heavy"])
+    yield "load of 1.234567890123456e-05, 21 characters", cube(load=["*CLOAD", "TOP, 3, 1.234567890123456e-05"])
     yield "load with a decimal comma", cube(load=["*CLOAD", "TOP, 3, 250,5"])
     # Its text.
     yield "card misspelled", swap(cube(), "*CLOAD", "*CLOUD")
