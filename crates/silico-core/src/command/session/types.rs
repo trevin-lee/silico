@@ -15,6 +15,7 @@ use super::rebuilds::{Label, Newest};
 use super::transaction::{Checking, Reached};
 use super::{Cancellable, Gated, Problems, ReadCommand, RunningCommand};
 use crate::Error;
+use crate::disk::Disk;
 #[cfg(doc)]
 use crate::document;
 use crate::document::chain::Rewired;
@@ -762,6 +763,10 @@ pub struct Transaction {
 pub struct Committed {
     pub written: bool,
     pub path: String,
+    /// What the commit's read of the session's file found, where it wrote nothing and the
+    /// file isn't as the session last read or wrote it (#517): none where it is, and
+    /// whenever the commit wrote.
+    pub outside: Option<FoundOutside>,
     pub refingerprinted: Vec<FeatureId>,
     pub resolved: Vec<FeatureId>,
     pub problems: Problems,
@@ -787,12 +792,50 @@ pub struct Stepped {
     pub dropped: usize,
 }
 
+/// How a commit that wrote nothing found the session's file, where it isn't as the session
+/// last read or wrote it ([`Committed::outside`]), in the words of `status`'s `disk`
+/// ([`Disk`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoundOutside {
+    /// Other bytes, those this session's own save left part written among them.
+    Changed,
+    /// Nothing at its path.
+    Gone,
+    /// Not a regular file this user may read, or past what Silico reads of a document.
+    Unreadable,
+}
+
+impl FoundOutside {
+    /// Each, in the order the design gives them.
+    pub const ALL: [FoundOutside; 3] = [
+        FoundOutside::Changed,
+        FoundOutside::Gone,
+        FoundOutside::Unreadable,
+    ];
+
+    /// The word `commit` writes: the one `status`'s `disk` has for it.
+    pub fn word(self) -> &'static str {
+        match self {
+            FoundOutside::Changed => Disk::Changed,
+            FoundOutside::Gone => Disk::Gone,
+            FoundOutside::Unreadable => Disk::Unreadable,
+        }
+        .word()
+    }
+}
+
 impl Committed {
-    /// A commit that wrote nothing, of the document at `path`: what it found, `problems`.
-    pub(super) fn unwritten(path: String, problems: Problems) -> Self {
+    /// A commit that wrote nothing, of the document at `path`: how it found the file, if not
+    /// as the session holds it (`outside`), and what it couldn't fix, `problems`.
+    pub(super) fn unwritten(
+        path: String,
+        outside: Option<FoundOutside>,
+        problems: Problems,
+    ) -> Self {
         Committed {
             written: false,
             path,
+            outside,
             refingerprinted: Vec::new(),
             resolved: Vec::new(),
             problems,

@@ -3527,6 +3527,19 @@
                 "additionalProperties": false,
                 "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
                 "properties": {
+                  "outside": {
+                    "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                    "enum": [
+                      "changed",
+                      "gone",
+                      "unreadable",
+                      null
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "path": {
                     "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                     "type": "string"
@@ -3564,6 +3577,7 @@
                   }
                 },
                 "required": [
+                  "outside",
                   "path",
                   "problems",
                   "problems_total",
@@ -7232,6 +7246,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -7269,6 +7296,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -10365,6 +10393,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -10402,6 +10443,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -10927,6 +10969,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -10964,6 +11019,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -14040,6 +14096,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -14077,6 +14146,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -21844,6 +21914,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -21881,6 +21964,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -22407,6 +22491,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -22444,6 +22541,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -24452,6 +24550,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -24489,6 +24600,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -28228,6 +28340,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -28265,6 +28390,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -28758,6 +28884,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -28795,6 +28934,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -29313,6 +29453,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -29350,6 +29503,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -29881,6 +30035,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -29918,6 +30085,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -30440,6 +30608,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -30477,6 +30658,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -30970,6 +31152,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -31007,6 +31202,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -31605,6 +31801,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -31642,6 +31851,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",
@@ -32132,6 +32342,19 @@
             "additionalProperties": false,
             "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
             "properties": {
+              "outside": {
+                "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+                "enum": [
+                  "changed",
+                  "gone",
+                  "unreadable",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "path": {
                 "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
                 "type": "string"
@@ -32169,6 +32392,7 @@
               }
             },
             "required": [
+              "outside",
               "path",
               "problems",
               "problems_total",

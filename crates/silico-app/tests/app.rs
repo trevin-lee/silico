@@ -56549,9 +56549,10 @@ fn save_with_its_edits_undone_and_the_file_not_known_to_match_sends_the_commit()
     use eframe::egui::Key;
     use silico_core::disk::{Disk, Found};
     // The pin renamed, then undone back to the file's document: nothing unsaved, but the
-    // transaction open; then the file can't be read (the watch's reader says so). Save sends
-    // the commit in the frame it's pressed, the core's answer deciding: it writes nothing and
-    // ends the transaction, and "matches the file" isn't said.
+    // transaction open; then the file can't be read (a directory in its place, and the
+    // watch's reader says so). Save sends the commit in the frame it's pressed, the core's
+    // answer deciding: it writes nothing and ends the transaction, and "matches the file"
+    // isn't said.
     let unreadable = Arc::new(AtomicBool::new(false));
     let read: Reader = {
         let unreadable = Arc::clone(&unreadable);
@@ -56564,7 +56565,7 @@ fn save_with_its_edits_undone_and_the_file_not_known_to_match_sends_the_commit()
         })
     };
     let f = fixture_reading(Some(read));
-    let (mut h, _) = f.opened("example.silico", EXAMPLE);
+    let (mut h, path) = f.opened("example.silico", EXAMPLE);
     step_until(&mut h, "its features", |h| shows(h, "Timeline", "Pin"));
     select(&mut h, "Pin");
     type_name(&mut h, "x");
@@ -56574,6 +56575,8 @@ fn save_with_its_edits_undone_and_the_file_not_known_to_match_sends_the_commit()
         !h.state().tabs()[0].unsaved() && h.state().tabs()[0].transaction
     });
     unreadable.store(true, Ordering::SeqCst);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
     step_until(&mut h, "the file found unreadable", |h| {
         h.state().tabs()[0]
             .status

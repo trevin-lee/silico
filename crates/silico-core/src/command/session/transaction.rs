@@ -16,8 +16,8 @@ use super::registry::Unclaimed;
 #[cfg(doc)]
 use super::registry::claim;
 use super::{
-    Begun, Committed, Gated, ModelChoice, ModelRead, Problems, Published, Reformatted, Revision,
-    RolledBack, Session, SessionId, Transaction, shown_path,
+    Begun, Committed, FoundOutside, Gated, ModelChoice, ModelRead, Problems, Published,
+    Reformatted, Revision, RolledBack, Session, SessionId, Transaction, shown_path,
 };
 use crate::command::edit::Candidate;
 use crate::command::wire::Named;
@@ -916,8 +916,9 @@ impl<C: Kernel + 'static> Session<C> {
     /// records couldn't be written still carried. A document equal to the one `begin` saw
     /// is written nowhere, and the session's text is `begin`'s again (the file's as the
     /// session last read or wrote it), even if the file was found changed outside the
-    /// session (`changed_outside`, before the command), which then waits for no rebuild.
-    /// Refused, the transaction left open and nothing written, if none is open, the file
+    /// session (`changed_outside`, before the command) or left part written by its own save:
+    /// it then waits for no rebuild and says how it found the file ([`Committed::outside`],
+    /// #517). Refused, the transaction left open and nothing written, if none is open, the file
     /// was found changed or gone before the command (a conflict, before any rebuild) or
     /// unreadable (its `io_failed`), the model can't be had (the session closed, a
     /// recompute that failed, the commit cancelled), the canonical text is too long, or the
@@ -1121,8 +1122,23 @@ impl<C: Kernel + 'static> Session<C> {
                 }));
             }
             // Only a transaction's commit is given what was found outside.
+            let found = Some(outside.found());
             self.unwritten(stop, &begun, revision)?;
-            return Ok((Committed::unwritten(path, gated.problems()), None));
+            return Ok((Committed::unwritten(path, found, gated.problems()), None));
+        }
+        // The same over a file this session's own save left part written, which the read
+        // before the command takes as held.
+        if unchanged
+            && to.is_none()
+            && let Some(found) = self.found_part_written()
+        {
+            if through == Through::Transaction {
+                self.unwritten(stop, &begun, revision)?;
+            }
+            return Ok((
+                Committed::unwritten(path, Some(found), gated.problems()),
+                None,
+            ));
         }
         let checked = match &*gated {
             Gated::Checked(checked) => checked,
@@ -1131,7 +1147,7 @@ impl<C: Kernel + 'static> Session<C> {
                 if through == Through::Transaction {
                     self.unwritten(stop, &begun, revision)?;
                 }
-                return Ok((Committed::unwritten(path, problems), None));
+                return Ok((Committed::unwritten(path, None, problems), None));
             }
             refused => return Err(refused.problems()),
         };
@@ -1155,7 +1171,7 @@ impl<C: Kernel + 'static> Session<C> {
             if through == Through::Transaction {
                 self.unwritten(stop, &begun, revision)?;
             }
-            return Ok((Committed::unwritten(path, formatted.problems), None));
+            return Ok((Committed::unwritten(path, None, formatted.problems), None));
         }
         let saved = Arc::new(formatted.text.into_bytes());
         let publish = formatted.resolved.is_empty();
@@ -1175,12 +1191,35 @@ impl<C: Kernel + 'static> Session<C> {
             Committed {
                 written: true,
                 path: to.map_or(path, |to| to.given.clone()),
+                outside: None,
                 refingerprinted: formatted.refingerprinted,
                 resolved: formatted.resolved,
                 problems: formatted.problems,
             },
             Some(written),
         ))
+    }
+
+    /// How a commit that writes nothing finds a file this session's own save left part
+    /// written ([`HeldFile::part_written`]), if it doesn't hold what the session last read or
+    /// wrote again: read once more for it, since the read before the command
+    /// ([`reload`](Self::reload)) takes such a file as held, for the next save to refuse.
+    /// None for a file not left so.
+    fn found_part_written(&self) -> Option<FoundOutside> {
+        let part_written = self
+            .held
+            .read()
+            .file
+            .as_ref()
+            .is_some_and(|file| file.part_written.is_some());
+        if !part_written {
+            return None;
+        }
+        match self.reread(Rereads::Always) {
+            Ok(reread) => reread?.found(),
+            // Its path leads out of the workspace now, so it isn't read.
+            Err(_) => Some(FoundOutside::Unreadable),
+        }
     }
 
     /// A commit that writes nothing (its document is the one `begin` saw, `begun`, at
@@ -2077,8 +2116,22 @@ pub(super) struct Reread {
     pub(super) read: Result<(std::fs::File, Vec<u8>), Error>,
 }
 
+impl Reread {
+    /// How the file was read, if not as the session last read or wrote it (`held`).
+    fn found(&self) -> Option<FoundOutside> {
+        match &self.read {
+            Ok((_, now)) if *now == *self.held => None,
+            Ok((_, now)) if now.len() > MAX_INPUT_LEN => Some(FoundOutside::Unreadable),
+            Ok(_) => Some(FoundOutside::Changed),
+            Err(_) if matches!(self.resolved.try_exists(), Ok(false)) => Some(FoundOutside::Gone),
+            Err(_) => Some(FoundOutside::Unreadable),
+        }
+    }
+}
+
 /// A file found, inside a transaction, not as its session last read or wrote it: for a
-/// commit that would write, each but `Unreadable` a conflict.
+/// commit that would write, each but `Unreadable` a conflict; for one that wouldn't, what
+/// it says ([`found`](Self::found)).
 pub(super) enum Outside {
     /// It holds other bytes, these, at most what Silico reads of a document: what a read
     /// naming `"disk"` gives.
@@ -2090,6 +2143,18 @@ pub(super) enum Outside {
     Gone(Error),
     /// It couldn't be read, as the error, naming the file, says: an `io_failed`.
     Unreadable(Error),
+}
+
+impl Outside {
+    /// What a commit that writes nothing says of it ([`Committed::outside`]), as `status`'s
+    /// `disk` has it.
+    fn found(&self) -> FoundOutside {
+        match self {
+            Outside::Changed(_) => FoundOutside::Changed,
+            Outside::Gone(_) => FoundOutside::Gone,
+            Outside::TooLong | Outside::Unreadable(_) => FoundOutside::Unreadable,
+        }
+    }
 }
 
 /// A file read before a command ([`Session::reload`]), to be claimed for its session as

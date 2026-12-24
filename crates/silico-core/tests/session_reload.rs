@@ -15,8 +15,8 @@ use silico_core::ErrorCode;
 use silico_core::cache::Cache;
 use silico_core::command::wire::Named;
 use silico_core::command::{
-    CheckModel, Closed, ModelChoice, ReadCommand, Response, Revision, SessionId, Sessions,
-    TextAnswer, Transaction,
+    CheckModel, Closed, FoundOutside, ModelChoice, ReadCommand, Response, Revision, SessionId,
+    Sessions, TextAnswer, Transaction,
 };
 use silico_core::document::json::Node;
 use silico_core::fake::FakeKernel;
@@ -644,7 +644,10 @@ fn a_commit_that_writes_nothing_over_a_file_changed_outside_ends_and_the_next_co
     // The transaction's document is the one begin saw: nothing to write, nothing lost, and
     // no rebuild waited for.
     let commit = answer(f.sessions.commit(&f.id));
-    assert!(!commit.result.unwrap().written);
+    let committed = commit.result.unwrap();
+    assert!(!committed.written);
+    // Said, so whoever reads the result doesn't take the file for the document (#517).
+    assert_eq!(committed.outside, Some(FoundOutside::Changed));
     assert_eq!(f.boxes(), 0);
     let session = commit.session.unwrap();
     assert_eq!(
@@ -726,10 +729,79 @@ fn a_commit_that_writes_nothing_over_a_gone_file_ends() {
     answer(f.sessions.begin(&f.id)).result.unwrap();
     std::fs::remove_file(&f.path).unwrap();
     let commit = answer(f.sessions.commit(&f.id));
-    assert!(!commit.result.unwrap().written);
+    let committed = commit.result.unwrap();
+    assert!(!committed.written);
+    assert_eq!(committed.outside, Some(FoundOutside::Gone));
     assert!(!commit.session.unwrap().transaction);
     assert_eq!(f.boxes(), 0);
     assert!(!f.path.exists());
+}
+
+#[test]
+fn a_commit_that_writes_nothing_over_a_file_it_cant_read_ends_and_says_so() {
+    let cases: [(&str, fn(&Path)); 2] = [
+        ("a directory", |path| {
+            std::fs::remove_file(path).unwrap();
+            std::fs::create_dir(path).unwrap();
+        }),
+        // MAX_INPUT_LEN, 4 × 16 MiB, and one more byte: `status`'s `disk` calls it
+        // unreadable too.
+        ("a file too long", |path| {
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            file.set_len(4 * 16 * 1024 * 1024 + 1).unwrap();
+        }),
+    ];
+    for (what, leave) in cases {
+        let f = opened(BLOCK);
+        answer(f.sessions.begin(&f.id)).result.unwrap();
+        leave(&f.path);
+        let commit = answer(f.sessions.commit(&f.id));
+        let committed = commit.result.unwrap();
+        assert!(!committed.written, "{what}");
+        assert_eq!(committed.outside, Some(FoundOutside::Unreadable), "{what}");
+        assert!(!commit.session.unwrap().transaction, "{what}");
+        assert_eq!(f.boxes(), 0, "{what}");
+    }
+}
+
+#[test]
+fn a_commit_that_writes_nothing_over_a_file_changed_outside_gives_the_gates_problems_alone() {
+    // A block of no length, which the gate refuses, and its file changed since: the commit
+    // says both.
+    let flat = BLOCK.replace(r#""length": 40"#, r#""length": 0"#);
+    let f = opened(&flat);
+    answer(f.sessions.begin(&f.id)).result.unwrap();
+    f.write(BLOCK);
+    let committed = answer(f.sessions.commit(&f.id)).result.unwrap();
+    assert!(!committed.written);
+    assert_eq!(committed.outside, Some(FoundOutside::Changed));
+    assert_eq!(committed.problems.total(), 1);
+    assert_eq!(committed.problems.errors()[0].parameter(), Some("length"));
+}
+
+#[test]
+fn a_commit_says_nothing_of_a_file_as_the_session_holds_it_nor_of_one_it_wrote() {
+    // As the session read it: nothing to write, and the file matches.
+    let f = opened(BLOCK);
+    answer(f.sessions.begin(&f.id)).result.unwrap();
+    let kept = answer(f.sessions.commit(&f.id)).result.unwrap();
+    assert_eq!((kept.written, kept.outside), (false, None));
+    // As the session wrote it itself: the edit's own commit, then a commit of nothing.
+    let set = f.set_length(Revision::OPENED, "41").result.unwrap();
+    let wrote = set.commit.unwrap();
+    assert_eq!((wrote.written, wrote.outside), (true, None));
+    answer(f.sessions.begin(&f.id)).result.unwrap();
+    let again = answer(f.sessions.commit(&f.id)).result.unwrap();
+    assert_eq!((again.written, again.outside), (false, None));
+    // A Save As writes elsewhere, whatever its own file holds now.
+    answer(f.sessions.begin(&f.id)).result.unwrap();
+    f.write(&higher());
+    let to = f.path.with_file_name("b.silico");
+    let saved = answer(f.sessions.save_as(&f.id, &to, false))
+        .result
+        .unwrap();
+    assert_eq!((saved.written, saved.outside), (true, None));
+    assert_eq!(f.file(), higher());
 }
 
 #[test]
