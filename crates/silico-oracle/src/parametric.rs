@@ -24,7 +24,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use silico_core::document::{Document, Feature, Operation, ParameterKind, ParameterValue};
-use silico_core::expr::{Expression, Field, Quantity};
+use silico_core::expr::{Expression, Quantity};
 use silico_core::sketch::Translation;
 
 use crate::Difference;
@@ -70,15 +70,6 @@ pub fn load(dir: &Path) -> Result<Vec<Model>, String> {
 /// something else (a VarSet's `Label`).
 fn freecad_name(name: &str) -> String {
     format!("p_{name}")
-}
-
-/// A field's kind's unit.
-fn dimension(kind: Field) -> Dimension {
-    match kind {
-        Field::Length => LENGTH,
-        Field::Angle => ANGLE,
-        Field::Proportion | Field::Count | Field::Number => NONE,
-    }
 }
 
 /// The parameter `name`'s value, in its unit, as the gate has it.

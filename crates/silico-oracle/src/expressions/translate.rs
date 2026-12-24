@@ -500,7 +500,11 @@ fn raise(unit: Dimension, exponent: &Tree) -> Result<Dimension, String> {
 
 fn whole(tree: &Tree) -> Option<i32> {
     match tree {
-        Tree::Number { text, unit: None } => text.parse().ok(),
+        Tree::Number { text, unit: None } => {
+            let value: f64 = text.parse().ok()?;
+            let is_whole = value.fract() == 0.0 && value <= f64::from(i32::MAX);
+            is_whole.then_some(value as i32)
+        }
         Tree::Negate(inner) => whole(inner)?.checked_neg(),
         Tree::Group(inner, None) => whole(inner),
         _ => None,
@@ -567,6 +571,7 @@ mod tests {
         gives(".5e-2 + 1E2", ".5e-2 + 1E2");
         gives("pi * 1 rad", "pi * 1 rad");
         gives("(5 mm) ^ 2", "(5 mm) ^ 2");
+        gives("w ^ 2e0 / w - 1", "P.w ^ 2e0 / P.w - 1 mm");
     }
 
     #[test]
@@ -662,6 +667,8 @@ mod tests {
             "max(1; 2)",
             "mm",
             "w ^ n",
+            "w ^ 2.5",
+            "w ^ 3000000000",
             "1)",
         ] {
             assert!(to_freecad(text).is_err(), "{text}");
