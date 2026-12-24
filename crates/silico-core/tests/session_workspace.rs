@@ -428,6 +428,74 @@ fn a_new_document_where_a_transactions_file_was_deleted_says_so_and_its_text_sav
 }
 
 #[test]
+fn a_save_as_where_a_sessions_file_was_deleted_says_to_read_its_text_before_closing_it() {
+    // #524: s2, an untitled part, saved as `part.silico`, deleted outside s1, which holds the
+    // last copy of its text: the refusal says so. Following it, BOX is kept, s1 closed, and
+    // s2's commit made again saves there. (With the file there, the ordinary words:
+    // session_save_as.rs.)
+    let f = fixture();
+    let part = f.file("part.silico", BOX);
+    let s1 = f.session_of("part.silico");
+    std::fs::remove_file(&part).unwrap();
+    let s2 = answer(f.sessions.open_untitled()).session.unwrap().id;
+    answer(f.sessions.begin(&s2)).result.unwrap();
+    for replace in [false, true] {
+        let refused = answer(f.sessions.save_as(&s2, "part.silico", replace));
+        assert_eq!(
+            refused_with_cause(&refused),
+            (
+                ErrorCode::InvalidInput,
+                "\"part.silico\" is open in session s1".to_owned(),
+                Some("path".to_owned()),
+                Some("session s1's file is gone from this path, and s1 holds its text".to_owned()),
+                Some(
+                    "give another path; or, to save here, read session s1's text first if it's wanted, with text at the revision its status gives, since closing s1 drops it, then close s1 and commit again"
+                        .to_owned()
+                ),
+            )
+        );
+    }
+    let revision = f.sessions.status(&s1).session.unwrap().revision;
+    let kept = answer(
+        f.sessions
+            .text_at(&s1, None, Some(Named::Revision(revision))),
+    );
+    assert_eq!(kept.result.unwrap().text, BOX);
+    answer(f.sessions.close(&s1)).result.unwrap();
+    let saved = answer(f.sessions.save_as(&s2, "part.silico", false));
+    assert!(saved.result.unwrap().written);
+    assert_eq!(std::fs::read_to_string(&part).unwrap(), NEW);
+}
+
+#[test]
+fn a_new_document_is_its_sessions_from_before_its_file_is_there() {
+    // A path opened again and again as a new document is made there: no open finds its file
+    // before its session has claimed it, so none takes it, perhaps part written, and has it
+    // removed as the new document's own open is refused.
+    let f = fixture();
+    for n in 0..50 {
+        let name = format!("new{n}.silico");
+        let (made, met) = std::thread::scope(|scope| {
+            let met = scope.spawn(|| {
+                // Bounded, so a document that isn't made can't leave the scope waiting for ever.
+                (0..1_000_000)
+                    .map(|_| answer(f.sessions.open(name.as_str(), false)))
+                    .find(|met| met.result.is_ok() || refusal(met).0 != ErrorCode::IoFailed)
+            });
+            let made = answer(f.sessions.open(name.as_str(), true));
+            (made, met.join().unwrap().unwrap())
+        });
+        assert!(made.result.is_ok(), "{n}: {made:?}");
+        let new = made.session.unwrap().id;
+        assert_eq!(
+            refusal(&met).1,
+            format!("\"{name}\" is already open in session {new}")
+        );
+        answer(f.sessions.close(&new)).result.unwrap();
+    }
+}
+
+#[test]
 fn an_open_as_its_sessions_file_is_removed_and_written_anew_offers_the_session_or_names_none() {
     use std::sync::atomic::{AtomicBool, Ordering};
     // #524: a program that saves by removing the file first. An open finds no file, naming

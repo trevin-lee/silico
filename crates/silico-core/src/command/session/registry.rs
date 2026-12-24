@@ -647,10 +647,10 @@ fn made<P: Clients + 'static>(
     // the text it holds. Let go with the session, if the open ends in none. Nothing is
     // there, so the holder is about to write there, or has lost its file from there.
     reserve(registry, id, &resolved).map_err(|taken| {
-        let standing = if taken.writing {
-            Standing::OnlyClaims
-        } else {
+        let standing = if taken.gone {
             Standing::LostIt
+        } else {
+            Standing::OnlyClaims
         };
         already_open(path, taken.holder, standing)
     })?;
@@ -759,8 +759,7 @@ pub(super) fn already_open(given: &Path, holder: SessionId, standing: Standing) 
         format!("{} is already open in session {holder}", shown_path(given)),
     )
     .with_parameter("path");
-    let gone =
-        format!("session {holder}'s file is gone from this path, and {holder} holds its text");
+    let gone = gone_from(holder);
     Problems::from(match standing {
         Standing::WorksOnIt { gone: false } => held
             .with_suggestion(format!(
@@ -780,6 +779,12 @@ pub(super) fn already_open(given: &Path, holder: SessionId, standing: Standing) 
             "close session {holder}, which this client opened, then open again: {holder} claims it, but may hold another file, or none"
         )),
     })
+}
+
+/// Why closing session `holder`, whose file isn't at the path a refusal names, may lose the
+/// last copy of its text (#524): the refusal's cause.
+pub(super) fn gone_from(holder: SessionId) -> String {
+    format!("session {holder}'s file is gone from this path, and {holder} holds its text")
 }
 
 impl Unclaimed {
@@ -905,11 +910,12 @@ pub(super) fn reclaim<P: Clients + 'static>(
 }
 
 /// Why a path couldn't be claimed before a write ([`reserve`]): the session that holds or is
-/// opening the file there, or claims the path, and whether it's about to write there itself,
-/// or elsewhere ([`Book::writing`]).
+/// opening the file there, or claims the path.
 pub(super) struct Taken {
     pub(super) holder: SessionId,
-    writing: bool,
+    /// Nothing is there, and the session isn't about to write a file ([`Book::writing`]): its
+    /// own is gone from there, and it holds the text of it.
+    pub(super) gone: bool,
 }
 
 /// The path `target`, where session `id`'s Save As, or its open making a document, is about
@@ -925,11 +931,8 @@ pub(super) fn reserve<P: Clients + 'static>(
 ) -> Result<(), Taken> {
     let there = file_at(target);
     let mut book = lock(&registry.book);
-    match held_in(&book, there, target, id) {
-        Some(holder) => Err(Taken {
-            holder,
-            writing: book.writing.contains(&holder),
-        }),
+    match taken(&book, there, target, id) {
+        Some(taken) => Err(taken),
         None => {
             book.paths.insert(target.to_owned(), id);
             book.writing.insert(id);
@@ -945,9 +948,23 @@ pub(super) fn holder<P: Clients + 'static>(
     registry: &Registry<P>,
     id: SessionId,
     target: &Path,
-) -> Option<SessionId> {
+) -> Option<Taken> {
     let there = file_at(target);
-    held_in(&lock(&registry.book), there, target, id)
+    taken(&lock(&registry.book), there, target, id)
+}
+
+/// The session other than `id` that `book` says has `target`, where the file `there` is.
+fn taken<C: Kernel + 'static>(
+    book: &Book<C>,
+    there: Option<FileId>,
+    target: &Path,
+    id: SessionId,
+) -> Option<Taken> {
+    let holder = held_in(book, there, target, id)?;
+    Some(Taken {
+        holder,
+        gone: there.is_none() && !book.writing.contains(&holder),
+    })
 }
 
 /// The file at `target`, if one can be opened there, opened without waiting, as a read is:

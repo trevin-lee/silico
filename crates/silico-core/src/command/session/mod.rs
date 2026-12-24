@@ -1406,7 +1406,7 @@ impl<P: Clients + 'static> Sessions<P> {
             move |session, stop, model, _| {
                 let id = session.id;
                 let reserve = |target: &Path| match registry.upgrade() {
-                    Some(registry) => reserve(&registry, id, target).map_err(|taken| taken.holder),
+                    Some(registry) => reserve(&registry, id, target),
                     // The sessions are being dropped: no claim is kept.
                     None => Ok(()),
                 };

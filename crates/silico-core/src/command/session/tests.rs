@@ -2553,6 +2553,7 @@ fn a_new_document_asked_for_tells_a_save_as_that_lost_its_file_from_one_under_wa
         let problems = f.sessions.open(path, true).wait().result.unwrap_err();
         problems.errors()[0].cause().map(str::to_owned)
     };
+    assert!(reserve(&f.sessions.registry, f.id, &b).is_ok());
     moved(&Arc::downgrade(&f.sessions.registry), f.id, &b);
     assert_eq!(
         causes(&b).as_deref(),

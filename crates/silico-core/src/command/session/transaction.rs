@@ -12,9 +12,9 @@ use std::sync::{Arc, OnceLock};
 
 use super::cancel::Ticket;
 use super::rebuilds::{Kept, Rebuilds};
-use super::registry::Unclaimed;
 #[cfg(doc)]
 use super::registry::claim;
+use super::registry::{Taken, Unclaimed, gone_from};
 use super::{
     Begun, Committed, Gated, ModelChoice, ModelRead, Problems, Published, Reformatted, Revision,
     RolledBack, Session, SessionId, Transaction, shown_path,
@@ -256,8 +256,8 @@ pub(super) struct SaveTo<'a> {
     pub(super) given: String,
     pub(super) replace: bool,
     pub(super) held: Vec<PathBuf>,
-    pub(super) holder: &'a dyn Fn(&Path) -> Option<SessionId>,
-    pub(super) reserve: &'a dyn Fn(&Path) -> Result<(), SessionId>,
+    pub(super) holder: &'a dyn Fn(&Path) -> Option<Taken>,
+    pub(super) reserve: &'a dyn Fn(&Path) -> Result<(), Taken>,
     pub(super) unreserve: &'a dyn Fn(&Path),
 }
 
@@ -310,8 +310,8 @@ impl SaveTo<'_> {
             .with_parameter("path")
             .with_suggestion(file::OWN_FILE_ADVICE));
         }
-        if let Some(holder) = (self.holder)(&target) {
-            return Err(held_elsewhere(&self.given, holder));
+        if let Some(taken) = (self.holder)(&target) {
+            return Err(held_elsewhere(&self.given, &taken));
         }
         if there.is_ok() && !self.replace {
             return Err(file::exists(given, "path"));
@@ -338,19 +338,27 @@ fn left_part_written(path: &str, old: &Path) -> Error {
     )
 }
 
-/// The refusal of a Save As to `given`, a file session `holder` holds or is opening.
-fn held_elsewhere(given: &str, holder: SessionId) -> Error {
-    Error::new(
+/// The refusal of a Save As to `given`, a file another session holds or is opening: with
+/// none there any more, that session may hold the last copy of its text (#524).
+fn held_elsewhere(given: &str, taken: &Taken) -> Error {
+    let holder = taken.holder;
+    let held = Error::new(
         ErrorCode::InvalidInput,
         format!(
             "{} is open in session {holder}",
             shown_path(Path::new(given))
         ),
     )
-    .with_parameter("path")
-    .with_suggestion(format!(
-        "give another path, or close session {holder} first"
-    ))
+    .with_parameter("path");
+    if taken.gone {
+        held.with_cause(gone_from(holder)).with_suggestion(format!(
+            "give another path; or, to save here, read session {holder}'s text first if it's wanted, with text at the revision its status gives, since closing {holder} drops it, then close {holder} and commit again"
+        ))
+    } else {
+        held.with_suggestion(format!(
+            "give another path, or close session {holder} first"
+        ))
+    }
 }
 
 /// The refusal of a `commit` with no path in session `id`, which is untitled (opened with
@@ -1753,7 +1761,7 @@ impl<C: Kernel + 'static> Session<C> {
     ) -> Result<PathBuf, Problems> {
         stop.settle()?;
         let target = to.target(self.workspace.as_ref(), own)?;
-        (to.reserve)(&target).map_err(|holder| held_elsewhere(&to.given, holder))?;
+        (to.reserve)(&target).map_err(|taken| held_elsewhere(&to.given, &taken))?;
         #[cfg(test)]
         self.writing.pass();
         // Written only where it was checked and claimed: a link put on its way since is
