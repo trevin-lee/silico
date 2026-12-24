@@ -1242,6 +1242,21 @@ fn a_sweep_runs_the_cases_of_its_seed_and_count() {
 }
 
 #[test]
+fn a_sketch_edit_sweep_runs_as_many_cases_as_its_count() {
+    let temp = scratch("sketch-edit-sweep");
+    let args = ["sketch-edit-sweep", "--count", "3", "--seed", "1"];
+    let ran = cli(temp.path(), &args, &[], Duration::from_secs(90));
+    assert_eq!(
+        ran.stdout.lines().last(),
+        Some("0 of 3 cases differ from FreeCAD"),
+        "{}{}",
+        ran.stdout,
+        ran.stderr
+    );
+    assert_eq!(ran.status.and_then(|s| s.code()), Some(0));
+}
+
+#[test]
 fn a_run_of_more_than_one_directory_is_refused() {
     // `pixi run oracle` names tests/oracle; a directory after it was ignored, and the run
     // passed on cases the user didn't ask for.

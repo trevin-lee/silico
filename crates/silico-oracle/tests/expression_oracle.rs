@@ -34,6 +34,7 @@ fn every_expression_row_is_as_it_says_in_silico_and_in_freecad_by_the_oracle() {
         found.differences.len(),
         found.differences.join("\n")
     );
+    assert_eq!(found.rows(), rows.len());
     // The agreement table (docs/ports/expressions.md, section 8): a row added or changed says
     // so there too.
     assert_eq!(
@@ -215,6 +216,10 @@ fn a_row_that_hides_a_disagreement_isnt_read() {
         (with("silico", json!("512 mm mm")), "mm twice"),
         (with("silico", json!("512 mm^1")), "is written"),
         (with("silico", json!({"refuses": ""})), "isn't an answer"),
+        (
+            with("silico", json!({"refuses": "a", "gives": "1"})),
+            "isn't an answer",
+        ),
         (with("tolerance", json!(5)), "tolerance"),
         (
             with("spelled_gives", json!("64")),
@@ -226,6 +231,18 @@ fn a_row_that_hides_a_disagreement_isnt_read() {
     let both = json!({"from": ["N1"], "text": "1 2", "silico": {"refuses": "a"},
         "freecad": {"refuses": "b"}});
     row(both.clone());
+    // Refused by both is by FreeCAD on every platform the row names, and on one at least.
+    let on = |each: Json| {
+        let mut one = both.clone();
+        one["freecad"] = each;
+        one
+    };
+    row(on(
+        json!({"here": {"refuses": "b"}, "there": {"refuses": "c"}}),
+    ));
+    for each in [json!({"here": {"refuses": "b"}, "there": "1"}), json!({})] {
+        assert!(refused(on(each)).contains("no section"));
+    }
     let mut chosen = both.clone();
     chosen["section"] = json!("2.2");
     chosen["why"] = json!("for no reason");

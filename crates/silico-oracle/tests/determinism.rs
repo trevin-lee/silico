@@ -9,9 +9,9 @@
 //! its fields and dimensions expressions), its document rebuilt twice by recompute,
 //! and every measure case's answer (M4.5), as the command API writes it, its witness's
 //! points included, its document rebuilt twice.
-//! Their digests match a committed reference, recorded on the Mac, so CI on Linux checks
-//! that both platforms build every case the same, bit for bit. Rerecord (only with the
-//! maintainer's agreement, as for tests/determinism/stress-reference.json) with
+//! Their digests match a committed reference, recorded on one platform, so CI on Linux and
+//! on macOS ARM checks that both build every case the same, bit for bit. Rerecord (only with
+//! the maintainer's agreement, as for tests/determinism/stress-reference.json) with
 //! `SILICO_DETERMINISM_RECORD=1 cargo nextest run -p silico-oracle --test determinism`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

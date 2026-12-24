@@ -30,8 +30,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use silico_core::expr::Unit;
 
-/// The deepest a text may nest, which the core holds a text to first.
-const DEPTH: usize = 200;
+/// The deepest a text may nest here, past the core's own bound, which a text meets first.
+const DEPTH: usize = 100;
 
 /// `text`, an expression's without its `=`, in FreeCAD's words: `units` gives each
 /// parameter's unit, and `name` what FreeCAD calls it.
@@ -604,6 +604,7 @@ mod tests {
         gives("hypot(3, w)", "hypot(3 mm; P.w)");
         gives("atan2(w, 4)", "atan2(P.w; 4 mm)");
         gives("sqrt((3 * w) ^ 2) + 1", "sqrt((3 * P.w) ^ 2) + 1 mm");
+        gives("sqrt(t * t) + 1", "sqrt(P.t * P.t) + 1 deg");
         gives("abs(w) - 1", "abs(P.w) - 1 mm");
         gives("w * w / w - 1", "P.w * P.w / P.w - 1 mm");
         gives("asin(0.5) + 1", "asin(0.5) + 1 deg");
@@ -627,6 +628,9 @@ mod tests {
         gives("--2^2", "--(2 ^ 2)");
         gives("n - 2^2", "P.n - 2 ^ 2");
         gives("-n * 2", "-P.n * 2");
+        // An exponent in parentheses, or under a minus, is written out too.
+        gives("w ^ (2) / w - 1", "P.w ^ (2) / P.w - 1 mm");
+        gives("w ^ -(-2) / w - 1", "P.w ^ -(-2) / P.w - 1 mm");
     }
 
     #[test]
@@ -692,8 +696,22 @@ mod tests {
         ] {
             assert!(to_freecad(text).is_err(), "{text}");
         }
-        let deep = format!("{}1{}", "(".repeat(300), ")".repeat(300));
-        assert!(to_freecad(&deep).is_err());
+        // An e with no digits after it is a word, and a unit alone no name.
+        for (text, want) in [
+            ("1e", "1e: Word(\"e\") after its end"),
+            ("mm", "Some(Word(\"mm\")) where a value should be"),
+        ] {
+            assert_eq!(to_freecad(text), Err(want.to_owned()));
+        }
+        let nested = |deep: usize| format!("{}1{}", "(".repeat(deep), ")".repeat(deep));
+        gives(&nested(DEPTH - 1), &nested(DEPTH - 1));
+        assert_eq!(to_freecad(&nested(DEPTH)), Err("nests too deep".to_owned()));
+        // How deep, not how many.
+        let many = vec!["1"; 2 * DEPTH];
+        gives(
+            &format!("max({})", many.join(",")),
+            &format!("max({})", many.join("; ")),
+        );
         assert!(to_freecad("((w ^ 2000000000) ^ 2) ^ 2").is_err());
         // Each part is written once, however deep it is.
         let nested = format!("{}w{}", "(".repeat(60), " + 1)".repeat(60));
