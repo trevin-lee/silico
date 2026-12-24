@@ -10,11 +10,11 @@
 //! [`Needs`] that say which, and every other number stands.
 //!
 //! Forces are in newtons, lengths in millimetres, stresses in megapascals, so a give is in
-//! mm/N. Lengths are whole nanometres until the one division that makes each a float, sums
-//! run from the head to the nut, the logarithm is the `libm` crate's, and square roots and
-//! arithmetic are exact everywhere, so a joint's numbers are the same bits on every platform
-//! ([`reference`]'s test). They're given unrounded: [`shown`] rounds one as a reader sees
-//! it, and a check is judged on that.
+//! mm/N. Lengths are whole nanometres until the one division that makes each a float, each
+//! sum runs from the head, or, for what the nut squeezes, from the nut, the logarithm is the
+//! `libm` crate's, and square roots and arithmetic are exact everywhere, so a joint's numbers
+//! are the same bits on every platform (`tests/determinism/joint-reference.json`). They're
+//! given unrounded: [`shown`] rounds one as a reader sees it, and a check is judged on that.
 
 mod give;
 #[cfg(test)]
@@ -25,6 +25,8 @@ mod tests;
 use std::collections::BTreeSet;
 use std::f64::consts::PI;
 
+use silico_protocol::{MAX_LENGTH, round_significant};
+
 use crate::document::Length;
 
 /// A bolted joint at one screw, from the head to the nut or the tapped plate.
@@ -33,6 +35,9 @@ pub struct Joint {
     pub screw: Screw,
     /// How far across the hole is where the head's side sits: the seat's inner edge.
     pub head_seat: Length,
+    /// How far the head's seat is sunk in its plate, from the face the hole opens in: a
+    /// counterbore's depth, or nothing.
+    pub head_sunk: Length,
     pub head_washer: Option<Washer>,
     /// The plates clamped, from the head; a tapped plate isn't one of them.
     pub plates: Vec<Plate>,
@@ -93,12 +98,16 @@ pub enum End {
     /// A plate's own thread, of the screw's size, `engaged` as far as both have thread.
     Tapped {
         engaged: Length,
+        /// How long the hole's wall is: as thick as the plate where it goes through.
+        wall: Length,
         elastic_modulus: Option<f64>,
         shear_strength: Option<f64>,
     },
     Nut {
         /// As [`Joint::head_seat`], at the nut's side.
         seat: Length,
+        /// As [`Joint::head_sunk`].
+        sunk: Length,
         washer: Option<Washer>,
         bearing_diameter: Length,
         /// The load the nut is proved to, N.
@@ -111,6 +120,9 @@ pub enum End {
 pub struct Preload {
     /// How wide the plates are about the screw: as far as the force can spread in them.
     pub width: Length,
+    /// The least way from the screw's axis to an edge of any part it goes through: the plates
+    /// can press on each other no farther out.
+    pub edge: Length,
     pub tightening: Tightening,
     /// How far the preload may be from its nominal, either way, as a proportion of it.
     pub scatter: f64,
@@ -158,10 +170,28 @@ pub struct Load {
     pub axial: f64,
     /// Across it, N.
     pub shear: f64,
-    /// How much of the plates lies between the planes the axial load comes in at, from 0 to
-    /// 1, the study's n: 1 for a load that comes in under the head and the nut, and 0 for one
-    /// at the faces that meet, which the screw feels only once they part.
+    /// How hard the load tips the joint about the faces that meet, N·mm: `axial` times how
+    /// far off the screw's axis it acts, and `shear` times how far from those faces.
+    ///
+    /// Nothing only for a load on the axis or all round it, whose shear acts at those faces;
+    /// or where something else holds the tipping, screws farther along the load or the rest
+    /// of the part, and what holding it pulls on this screw is in `axial` already.
+    pub moment: f64,
+    /// Where along the screw the axial load comes into the plates: how much of them lies
+    /// between the two planes it comes in at, from 0 to 1, the study's n. 1 is a load that
+    /// comes in under the head and, at the other end, under the nut or at the tapped plate's
+    /// face; 0 is one at the faces that meet, which the screw feels only once they part.
+    ///
+    /// The screw takes the share times this of the load's pull, so an entry too low reads
+    /// too little on the screw: in doubt, 1, the most that a load on plates that stay flat
+    /// puts on it. Separation and slip don't read it: they take all of it off the plates.
+    ///
+    /// A load that pulls on the head or the nut itself puts more on the screw than 1 does,
+    /// their own give then lying between the planes too, and can't be said here.
     pub entry: f64,
+    /// The clamped plates it pulls on, by their place in [`Joint::plates`], in order: the two
+    /// it pulls apart, or the one it pulls off the tapped plate.
+    pub on: Vec<usize>,
 }
 
 /// °C.
@@ -216,9 +246,11 @@ impl Key {
 pub enum Missing {
     /// A number its part leaves out.
     Key { part: Part, key: Key },
-    /// The force, as far as it has spread on its way to this part, is no wider than the
-    /// part's hole, so none of the part is under it, and how much it gives has no formula.
-    Reach(Part),
+    /// The force, as far as it has spread on its way to `part`, is `width` across, to the
+    /// nearest nanometre, and the part's hole is as wide, so none of the part is under it,
+    /// and how much it gives has no formula. A part the force comes to from both ends may be
+    /// here for each.
+    Reach { part: Part, width: Length },
 }
 
 /// Everything a number still needs: never empty.
@@ -251,7 +283,7 @@ pub struct Strength {
     /// None without a preload: nothing is then said of what holds the plates.
     pub clamp: Option<Clamp>,
     /// The nearest its limit first, as [`shown`]; those with no ratio last; else in
-    /// [`Checked`]'s order, then the loads'.
+    /// [`CheckKind`]'s order, then the loads'.
     pub checks: Vec<Check>,
 }
 
@@ -262,7 +294,8 @@ pub struct Clamp {
     pub screw_give: Known,
     /// How much the plates and washers are squeezed, mm/N.
     pub plates_give: Known,
-    /// How much of a load along the screw the screw takes, where it comes in under the head.
+    /// How much of a load along the screw the screw takes, where it comes in under the head
+    /// and the nut and the plates stay flat.
     pub share: Known,
     /// The plates are wider, against what the force starts from, than any joint these
     /// formulas have been checked against by a measurement.
@@ -280,20 +313,44 @@ pub struct Clamp {
     /// The least that holds the plates together, settled and at its worst temperature, with
     /// no load: never under 0, N.
     pub left: Known,
-    /// The most the screw carries under each load, or the one with none, N.
+    /// For each load, or the one with none, how far from the screw's axis the plates press on
+    /// each other once it has tipped them open on one side, mm: no farther than their edge,
+    /// nor than 1.5 of the thickness of the thinner it pulls apart, past which they bend away.
+    /// That's from plates meshed, not from a standard (docs/study/bolted-joints.md). None for
+    /// no load.
+    pub heel: Vec<Option<f64>>,
+    /// What each comes to on the screw's axis, N: the load along it, and its moment over the
+    /// heel, since the screw then holds the heel's press too.
+    pub pull: Vec<f64>,
+    /// The most the screw carries under each, N, where the plates stay flat:
+    /// [`Clamp::may_pry`] says where they may not.
     pub screw_most: Vec<Known>,
+    /// For each, the plates it's on that may bend under it and lever on the screw, which then
+    /// carries more than `screw_most`: each thinner through its body at the hole than the
+    /// screw's diameter, and pulled past its `bends_from`, as shown.
+    pub may_pry: Vec<Vec<Bends>>,
 }
 
-/// What the preload gains, or loses, below 0, at each temperature, N.
+/// A plate that may bend under a load.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bends {
+    /// By its place in [`Joint::plates`].
+    pub plate: usize,
+    /// The pull from which it's taken to bend, N.
+    pub bends_from: f64,
+}
+
+/// What the preload gains, or loses, below 0, N: at the least temperature, and at the most.
+/// Which is the greater turns on which grows more as it warms, the plates or the screw.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Heat {
-    pub least: f64,
-    pub most: f64,
+    pub cold: f64,
+    pub hot: f64,
 }
 
 /// What's checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Checked {
+pub enum CheckKind {
     Tightening,
     ScrewProof,
     NutProof,
@@ -304,18 +361,18 @@ pub enum Checked {
     Stripping,
 }
 
-impl Checked {
+impl CheckKind {
     /// As a read writes it.
     pub fn as_str(self) -> &'static str {
         match self {
-            Checked::Tightening => "tightening",
-            Checked::ScrewProof => "screw_proof",
-            Checked::NutProof => "nut_proof",
-            Checked::Separation => "separation",
-            Checked::Slip => "slip",
-            Checked::HeadPressure => "head_pressure",
-            Checked::NutPressure => "nut_pressure",
-            Checked::Stripping => "stripping",
+            CheckKind::Tightening => "tightening",
+            CheckKind::ScrewProof => "screw_proof",
+            CheckKind::NutProof => "nut_proof",
+            CheckKind::Separation => "separation",
+            CheckKind::Slip => "slip",
+            CheckKind::HeadPressure => "head_pressure",
+            CheckKind::NutPressure => "nut_pressure",
+            CheckKind::Stripping => "stripping",
         }
     }
 }
@@ -323,11 +380,46 @@ impl Checked {
 /// A value against its limit: stresses in MPa, the rest in N.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Check {
-    pub check: Checked,
+    pub kind: CheckKind,
     /// Which load, by its place in [`Joint::loads`]; none if the check is of no load.
     pub load: Option<usize>,
     pub value: Known,
     pub limit: Known,
+    /// What its value holds only by, sorted.
+    pub assumes: Vec<Assumes>,
+}
+
+/// What a check takes for granted of its load: where that isn't so the screw carries more than
+/// the check has it, and one that passes may not hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Assumes {
+    /// Nothing tips the joint, or what holding that pulls on the screw is in the load's
+    /// `axial`.
+    NoMoment,
+    /// The plates don't bend.
+    PlatesFlat,
+}
+
+impl Assumes {
+    /// As a read writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Assumes::NoMoment => "no_moment",
+            Assumes::PlatesFlat => "plates_flat",
+        }
+    }
+}
+
+impl Load {
+    /// What a check of the screw, or of the plates' parting, takes for granted of a load that
+    /// comes to `pull`: something, wherever there's a force.
+    fn assumes(&self, pull: f64) -> Vec<Assumes> {
+        let untipped = self.moment == 0.0 && (self.axial > 0.0 || self.shear > 0.0);
+        let mut assumes = Vec::new();
+        assumes.extend(untipped.then_some(Assumes::NoMoment));
+        assumes.extend((pull > 0.0).then_some(Assumes::PlatesFlat));
+        assumes
+    }
 }
 
 impl Check {
@@ -350,31 +442,49 @@ impl Check {
 /// `value` as a reader sees it: to 6 significant digits, from its exact decimal, a tie to
 /// even; and no negative zero.
 pub fn shown(value: f64) -> f64 {
-    format!("{value:.5e}").parse().unwrap_or(value) + 0.0
+    round_significant(value) + 0.0
 }
 
 /// Why a joint isn't one these formulas read: what its caller rules out before it asks.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Unfit {
     /// A number out of its range, or not one.
-    Range { what: &'static str, value: f64 },
+    Range {
+        whose: Whose,
+        what: &'static str,
+        value: f64,
+    },
     /// No plate between the head and the thread.
     NoPlate,
-    /// What bears at the head's end or the nut's is no wider than the hole it's over.
+    /// The head, the nut, or a washer is no wider than a hole it bears over, or, a washer,
+    /// than its own.
     Seat(Part),
     /// The plain shank is longer than what it clamps, so the thread stops the screw first.
     Shank,
     /// The nut is turned, and the joint has none.
     NoNut,
+    /// The load of that place in [`Joint::loads`] isn't on clamped plates: two of them, in
+    /// order, or one and the tapped plate.
+    On(usize),
 }
 
-/// The longest a length may be: a kilometre.
-const LONGEST: f64 = 1e6;
+/// Whose a number is. A seat is the head's or the nut's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whose {
+    Part(Part),
+    Preload,
+    /// By its place in [`Joint::loads`].
+    Load(usize),
+    Temperatures,
+}
+
 /// The least a force, a torque, or a stress may be that isn't 0: as little as a document
 /// holds.
 const LEAST: f64 = 1e-6;
-/// The most a force or a torque may be: past what a document holds.
-const MOST: f64 = 1e13;
+/// The most a force may be, N, and a torque, N·mm: each past what a document holds, 2⁶³
+/// millionths of a newton or of a newton metre.
+const MOST_FORCE: f64 = 1e13;
+const MOST_TORQUE: f64 = 1e16;
 /// The most a load may be, N.
 const MOST_LOAD: f64 = 1e9;
 /// The most a strength and a modulus may be, MPa, and an expansion, either way.
@@ -385,81 +495,109 @@ const MOST_EXPANSION: f64 = 1000.0;
 const COLDEST: f64 = -273.15;
 const HOTTEST: f64 = 1e4;
 
-/// `value` between `least` and `most`, neither left out.
-fn within(what: &'static str, value: f64, least: f64, most: f64) -> Result<(), Unfit> {
-    if (least..=most).contains(&value) {
-        Ok(())
-    } else {
-        Err(Unfit::Range { what, value })
+impl Whose {
+    /// `value` between `least` and `most`, neither left out.
+    fn within(self, what: &'static str, value: f64, least: f64, most: f64) -> Result<(), Unfit> {
+        if (least..=most).contains(&value) {
+            Ok(())
+        } else {
+            let whose = self;
+            Err(Unfit::Range { whose, what, value })
+        }
+    }
+
+    /// A length above 0.
+    fn long(self, what: &'static str, value: Length) -> Result<(), Unfit> {
+        self.within(what, value.mm(), Length::from_nm(1).mm(), MAX_LENGTH)
+    }
+
+    /// A length that may be nothing.
+    fn long_or_none(self, what: &'static str, value: Length) -> Result<(), Unfit> {
+        self.within(what, value.mm(), 0.0, MAX_LENGTH)
+    }
+
+    /// A number that may be left out.
+    fn if_given(self, key: Key, value: Option<f64>, least: f64, most: f64) -> Result<(), Unfit> {
+        value.map_or(Ok(()), |value| {
+            self.within(key.as_str(), value, least, most)
+        })
+    }
+
+    fn strong(self, key: Key, value: Option<f64>) -> Result<(), Unfit> {
+        self.if_given(key, value, LEAST, STRONGEST)
+    }
+
+    fn elastic(self, modulus: Option<f64>) -> Result<(), Unfit> {
+        self.if_given(Key::ElasticModulus, modulus, LEAST, STIFFEST)
+    }
+
+    fn expands(self, expansion: Option<f64>) -> Result<(), Unfit> {
+        self.if_given(
+            Key::ThermalExpansion,
+            expansion,
+            -MOST_EXPANSION,
+            MOST_EXPANSION,
+        )
     }
 }
 
-/// A length above 0.
-fn long(what: &'static str, value: Length) -> Result<(), Unfit> {
-    within(what, value.mm(), Length::from_nm(1).mm(), LONGEST)
-}
-
-/// A number that may be left out.
-fn if_given(what: &'static str, value: Option<f64>, least: f64, most: f64) -> Result<(), Unfit> {
-    value.map_or(Ok(()), |value| within(what, value, least, most))
-}
-
-fn strong(what: &'static str, value: Option<f64>) -> Result<(), Unfit> {
-    if_given(what, value, LEAST, STRONGEST)
-}
-
-fn elastic(modulus: Option<f64>, expansion: Option<f64>) -> Result<(), Unfit> {
-    if_given("elastic_modulus", modulus, LEAST, STIFFEST)?;
-    if_given(
-        "thermal_expansion",
-        expansion,
-        -MOST_EXPANSION,
-        MOST_EXPANSION,
-    )
-}
-
 impl Washer {
-    fn check(&self) -> Result<(), Unfit> {
-        long("inner_diameter", self.inner_diameter)?;
-        long("outer_diameter", self.outer_diameter)?;
-        long("thickness", self.thickness)?;
-        elastic(self.elastic_modulus, self.thermal_expansion)
+    fn check(&self, part: Part) -> Result<(), Unfit> {
+        let its = Whose::Part(part);
+        its.long("inner_diameter", self.inner_diameter)?;
+        its.long("outer_diameter", self.outer_diameter)?;
+        its.long("thickness", self.thickness)?;
+        its.elastic(self.elastic_modulus)?;
+        its.expands(self.thermal_expansion)?;
+        if self.outer_diameter <= self.inner_diameter {
+            return Err(Unfit::Seat(part));
+        }
+        Ok(())
     }
 }
 
 /// What sits at one end of the screw: the head or the nut, and its washer.
 struct Seated<'a> {
-    /// The head's bearing diameter, or the nut's.
+    /// The head, as the screw, or the nut.
+    part: Part,
+    /// How far across it bears.
     bearing: Length,
-    washer: Option<&'a Washer>,
+    /// Its washer, and which of the joint's parts that is.
+    washer: Option<(Part, &'a Washer)>,
     /// The plate's hole there.
     seat: Length,
+    /// How far into the plate that is.
+    sunk: Length,
 }
 
 impl Seated<'_> {
     /// The hole of what's turned against: the washer's, or the plate's.
     fn under(&self) -> Length {
         self.washer
-            .map_or(self.seat, |washer| washer.inner_diameter)
+            .map_or(self.seat, |(_, washer)| washer.inner_diameter)
     }
 
     /// How far across the plate is borne on.
     fn on_plate(&self) -> Length {
         self.washer
-            .map_or(self.bearing, |washer| washer.outer_diameter)
+            .map_or(self.bearing, |(_, washer)| washer.outer_diameter)
     }
 
-    fn check(&self, part: Part) -> Result<(), Unfit> {
-        long("bearing_diameter", self.bearing)?;
-        long("seat", self.seat)?;
-        if let Some(washer) = self.washer {
-            washer.check()?;
+    fn check(&self) -> Result<(), Unfit> {
+        let its = Whose::Part(self.part);
+        its.long("bearing_diameter", self.bearing)?;
+        its.long("seat", self.seat)?;
+        its.long_or_none("sunk", self.sunk)?;
+        if let Some((part, washer)) = self.washer {
+            washer.check(part)?;
+            if washer.outer_diameter <= self.seat {
+                return Err(Unfit::Seat(part));
+            }
         }
         // A washer spreads the force from the head: it's the head the cone starts at, so
         // that's over the plate's hole too.
-        if self.bearing <= self.under() || self.bearing <= self.seat || self.on_plate() <= self.seat
-        {
-            return Err(Unfit::Seat(part));
+        if self.bearing <= self.under() || self.bearing <= self.seat {
+            return Err(Unfit::Seat(self.part));
         }
         Ok(())
     }
@@ -467,10 +605,13 @@ impl Seated<'_> {
 
 impl Joint {
     fn head(&self) -> Seated<'_> {
+        let washer = self.head_washer.as_ref();
         Seated {
+            part: Part::Screw,
             bearing: self.screw.bearing_diameter,
-            washer: self.head_washer.as_ref(),
+            washer: washer.map(|washer| (Part::HeadWasher, washer)),
             seat: self.head_seat,
+            sunk: self.head_sunk,
         }
     }
 
@@ -480,68 +621,103 @@ impl Joint {
             End::Tapped { .. } => None,
             End::Nut {
                 seat,
+                sunk,
                 washer,
                 bearing_diameter,
                 ..
             } => Some(Seated {
+                part: Part::Nut,
                 bearing: *bearing_diameter,
-                washer: washer.as_ref(),
+                washer: washer.as_ref().map(|washer| (Part::NutWasher, washer)),
                 seat: *seat,
+                sunk: *sunk,
             }),
         }
+    }
+
+    /// How thick a clamped plate is at the hole from face to face, in whole nanometres: what's
+    /// clamped of it, and any counterbore over that, which is as much of the plate.
+    fn body(&self, place: usize) -> i128 {
+        let clamped = self.plates.get(place).map(|plate| plate.thickness);
+        let head = (place == 0).then_some(self.head_sunk);
+        let last = place + 1 == self.plates.len();
+        let nut = self.nut().filter(|_| last).map(|nut| nut.sunk);
+        let parts = [clamped, head, nut].into_iter().flatten();
+        parts.map(|length| i128::from(length.nm())).sum()
+    }
+
+    /// How far from the axis the plates press once `load` has tipped them open on one side,
+    /// twice, in whole nanometres: as far as `edge`, or as [`HEEL_TWICE`] has it of the thinner
+    /// of the two it pulls apart. None for the load that's on none.
+    fn heel(&self, load: &Load, edge: Length) -> Option<i128> {
+        let clamped = load.on.iter().map(|&place| self.body(place));
+        let tapped = match self.end {
+            End::Tapped { wall, .. } if load.on.len() == 1 => Some(i128::from(wall.nm())),
+            _ => None,
+        };
+        let thinnest = clamped.chain(tapped).min()?;
+        Some((HEEL_TWICE * thinnest).min(2 * i128::from(edge.nm())))
     }
 
     /// Whether these formulas read the joint: each number in its range, the shank no longer
     /// than the grip, and each end wider than the hole it's over.
     fn check(&self) -> Result<(), Unfit> {
         let screw = &self.screw;
-        long("diameter", screw.thread.diameter)?;
-        long("pitch", screw.thread.pitch)?;
+        let its = Whose::Part(Part::Screw);
+        its.long("diameter", screw.thread.diameter)?;
+        its.long("pitch", screw.thread.pitch)?;
         // A pitch so coarse that no root is left.
-        if Form::of(screw.thread).root <= 0.0 {
-            let value = screw.thread.pitch.mm();
+        if Form::of(screw.thread).root_diameter <= 0.0 {
             return Err(Unfit::Range {
+                whose: its,
                 what: "pitch",
-                value,
+                value: screw.thread.pitch.mm(),
             });
         }
-        within("shank", screw.shank.mm(), 0.0, LONGEST)?;
-        strong("proof_strength", screw.proof_strength)?;
-        strong("yield_strength", screw.yield_strength)?;
-        strong("tensile_strength", screw.tensile_strength)?;
-        strong("shear_strength", screw.shear_strength)?;
-        elastic(screw.elastic_modulus, screw.thermal_expansion)?;
-        self.head().check(Part::Screw)?;
+        its.long_or_none("shank", screw.shank)?;
+        its.strong(Key::ProofStrength, screw.proof_strength)?;
+        its.strong(Key::YieldStrength, screw.yield_strength)?;
+        its.strong(Key::TensileStrength, screw.tensile_strength)?;
+        its.strong(Key::ShearStrength, screw.shear_strength)?;
+        its.elastic(screw.elastic_modulus)?;
+        its.expands(screw.thermal_expansion)?;
+        self.head().check()?;
         if self.plates.is_empty() {
             return Err(Unfit::NoPlate);
         }
-        for plate in &self.plates {
-            long("thickness", plate.thickness)?;
-            long("hole", plate.hole)?;
-            strong("yield_strength", plate.yield_strength)?;
-            elastic(plate.elastic_modulus, plate.thermal_expansion)?;
+        for (place, plate) in self.plates.iter().enumerate() {
+            let its = Whose::Part(Part::Plate(place));
+            its.long("thickness", plate.thickness)?;
+            its.long("hole", plate.hole)?;
+            its.strong(Key::YieldStrength, plate.yield_strength)?;
+            its.elastic(plate.elastic_modulus)?;
+            its.expands(plate.thermal_expansion)?;
         }
         match &self.end {
             End::Tapped {
                 engaged,
+                wall,
                 elastic_modulus,
                 shear_strength,
             } => {
-                within("engaged", engaged.mm(), 0.0, LONGEST)?;
-                strong("shear_strength", *shear_strength)?;
-                elastic(*elastic_modulus, None)?;
+                let its = Whose::Part(Part::TappedPlate);
+                its.long("wall", *wall)?;
+                its.long_or_none("engaged", *engaged)?;
+                its.strong(Key::ShearStrength, *shear_strength)?;
+                its.elastic(*elastic_modulus)?;
             }
             End::Nut {
                 proof_load,
                 elastic_modulus,
                 ..
             } => {
-                if_given("proof_load", *proof_load, LEAST, MOST)?;
-                elastic(*elastic_modulus, None)?;
+                let its = Whose::Part(Part::Nut);
+                its.if_given(Key::ProofLoad, *proof_load, LEAST, MOST_FORCE)?;
+                its.elastic(*elastic_modulus)?;
             }
         }
         if let Some(nut) = self.nut() {
-            nut.check(Part::Nut)?;
+            nut.check()?;
         }
         if i128::from(screw.shank.nm()) > give::grip(&give::layers(self)) {
             return Err(Unfit::Shank);
@@ -559,18 +735,31 @@ impl Joint {
                 return Err(Unfit::NoNut);
             }
         }
-        for load in &self.loads {
+        for (place, load) in self.loads.iter().enumerate() {
+            let its = Whose::Load(place);
             for (what, force) in [("axial", load.axial), ("shear", load.shear)] {
                 if force != 0.0 {
-                    within(what, force, LEAST, MOST_LOAD)?;
+                    its.within(what, force, LEAST, MOST_LOAD)?;
                 }
             }
-            within("entry", load.entry, 0.0, 1.0)?;
+            if load.moment != 0.0 {
+                its.within("moment", load.moment, LEAST, MOST_TORQUE)?;
+            }
+            its.within("entry", load.entry, 0.0, 1.0)?;
+            let on = match load.on[..] {
+                [plate] => plate < self.plates.len(),
+                [first, second] => first < second && second < self.plates.len(),
+                _ => false,
+            };
+            if !on {
+                return Err(Unfit::On(place));
+            }
         }
         if let Some(at) = &self.temperatures {
-            within("assembly", at.assembly, COLDEST, HOTTEST)?;
-            within("least", at.least, COLDEST, HOTTEST)?;
-            within("most", at.most, at.least, HOTTEST)?;
+            let its = Whose::Temperatures;
+            its.within("assembly", at.assembly, COLDEST, HOTTEST)?;
+            its.within("least", at.least, COLDEST, HOTTEST)?;
+            its.within("most", at.most, at.least, HOTTEST)?;
         }
         Ok(())
     }
@@ -578,8 +767,10 @@ impl Joint {
 
 impl Preload {
     fn check(&self) -> Result<(), Unfit> {
-        long("width", self.width)?;
-        let friction = |what, value: f64| within(what, value, f64::MIN_POSITIVE, 1.0);
+        let its = Whose::Preload;
+        its.long("width", self.width)?;
+        its.long("edge", self.edge)?;
+        let friction = |what, value: f64| its.within(what, value, f64::MIN_POSITIVE, 1.0);
         match self.tightening {
             Tightening::Torque {
                 torque,
@@ -587,7 +778,7 @@ impl Preload {
                 head_friction,
                 ..
             } => {
-                within("torque", torque, LEAST, MOST)?;
+                its.within("torque", torque, LEAST, MOST_TORQUE)?;
                 friction("thread_friction", thread_friction)?;
                 friction("head_friction", head_friction)?;
             }
@@ -595,7 +786,7 @@ impl Preload {
                 force,
                 thread_friction,
             } => {
-                within("force", force, LEAST, MOST)?;
+                its.within("force", force, LEAST, MOST_FORCE)?;
                 if let Some(thread_friction) = thread_friction {
                     friction("thread_friction", thread_friction)?;
                 }
@@ -603,7 +794,7 @@ impl Preload {
         }
         friction("face_friction", self.face_friction)?;
         // Up to 1, and not 1, which would leave nothing of the least.
-        within("scatter", self.scatter, 0.0, 1.0_f64.next_down())
+        its.within("scatter", self.scatter, 0.0, 1.0_f64.next_down())
     }
 }
 
@@ -632,42 +823,46 @@ fn mm(nm: i128) -> f64 {
 
 /// A thread's basic form (row 1), mm, with no tolerance.
 struct Form {
-    nominal: f64,
     pitch: f64,
+    nominal_diameter: f64,
     /// The screw's pitch diameter, d2, and the tapped thread's, D2.
-    flank: f64,
-    /// The screw's root, d3.
-    root: f64,
-    /// The tapped thread's least diameter, D1.
-    bore: f64,
-    /// The stress area's diameter.
-    stress: f64,
+    pitch_diameter: f64,
+    /// The screw's, d3.
+    root_diameter: f64,
+    /// The tapped thread's least, D1.
+    bore_diameter: f64,
+    /// The stress area's.
+    stress_diameter: f64,
 }
 
 impl Form {
     fn of(thread: Thread) -> Self {
-        let (nominal, pitch) = (thread.diameter.mm(), thread.pitch.mm());
-        let flank = nominal - 0.649519 * pitch;
-        let root = nominal - 1.226869 * pitch;
+        // The nominal less so many millionths of the pitch, in whole millionths of a
+        // nanometre, so a root of nothing is 0, and one of anything more is above it.
+        let less = |millionths: i128| {
+            let (diameter, pitch) = (thread.diameter.nm(), thread.pitch.nm());
+            (1_000_000 * i128::from(diameter) - millionths * i128::from(pitch)) as f64 / 1e12
+        };
+        let (pitch_diameter, root_diameter) = (less(649_519), less(1_226_869));
         Form {
-            nominal,
-            pitch,
-            flank,
-            root,
-            bore: nominal - 1.082532 * pitch,
-            stress: (flank + root) / 2.0,
+            pitch: thread.pitch.mm(),
+            nominal_diameter: thread.diameter.mm(),
+            pitch_diameter,
+            root_diameter,
+            bore_diameter: less(1_082_532),
+            stress_diameter: (pitch_diameter + root_diameter) / 2.0,
         }
     }
 
     /// As, the area a screw's stress is taken over.
     fn stress_area(&self) -> f64 {
-        disc(self.stress)
+        disc(self.stress_diameter)
     }
 
     /// What turns the thread, in mm: its torque over the preload it makes (row 9).
     fn arm(&self, friction: f64) -> f64 {
         let (cos, _) = half_angle();
-        self.flank / 2.0 * (self.pitch / (PI * self.flank) + friction / cos)
+        self.pitch_diameter / 2.0 * (self.pitch / (PI * self.pitch_diameter) + friction / cos)
     }
 
     /// The load that strips the thread of a screw and a plate, their shear strengths
@@ -682,13 +877,15 @@ impl Form {
     /// The area one turn shears through in the plate, as the screw's crests strip it.
     fn plate_turn(&self) -> f64 {
         let (_, tan) = half_angle();
-        PI * self.nominal * (self.pitch / 2.0 + (self.nominal - self.flank) * tan)
+        let deep = self.nominal_diameter - self.pitch_diameter;
+        PI * self.nominal_diameter * (self.pitch / 2.0 + deep * tan)
     }
 
     /// The area one turn shears through in the screw.
     fn screw_turn(&self) -> f64 {
         let (_, tan) = half_angle();
-        PI * self.bore * (self.pitch / 2.0 + (self.flank - self.bore) * tan)
+        let deep = self.pitch_diameter - self.bore_diameter;
+        PI * self.bore_diameter * (self.pitch / 2.0 + deep * tan)
     }
 }
 
@@ -732,6 +929,18 @@ impl Roughness {
 const THREAD_FLATTENS: f64 = 3.0;
 /// What a preload loses in settling where its give isn't known, of the nominal.
 const SETTLING_UNCOUNTED: f64 = 0.05;
+/// How far from the axis the plates press once a load off it has parted them on its side, over
+/// the thickness of the thinner, where their edge isn't nearer, twice: 1.5. Past that they bend
+/// away. A line drawn under the plates meshed (docs/study/bolted-joints.md), 2 to 20 mm thick
+/// under an M10, which pressed 1.4 to 2.7 times as far out as they're thick. It's not a
+/// derivation, and not a standard's.
+const HEEL_TWICE: i128 = 3;
+/// A plate thinner than its screw's diameter is taken to bend under a pull of more than the
+/// most preload over this, times its thickness over the diameter: a fifth of the most preload
+/// for a plate just under the diameter, a fiftieth for one a tenth of it. A line drawn under
+/// every load at which a screw first carried more than an `entry` of 1 or of a half gives, in
+/// the round joints meshed, and no more a standard's.
+const PRY_FROM: f64 = 5.0;
 
 /// The strength of `joint`, or why these formulas don't read it.
 pub fn strength(joint: &Joint) -> Result<Strength, Unfit> {
@@ -761,16 +970,17 @@ pub fn strength(joint: &Joint) -> Result<Strength, Unfit> {
             &given(shear_strength, Part::TappedPlate, Key::ShearStrength),
         );
         checks.push(Check {
-            check: Checked::Stripping,
+            kind: CheckKind::Stripping,
             load: None,
             value: given(screw.tensile_strength, Part::Screw, Key::TensileStrength)
                 .map(|tensile| tensile * form.stress_area()),
             limit: shear.map(|(screw, plate)| form.strips_at(turns, screw, plate)),
+            assumes: Vec::new(),
         });
     }
-    // Stable, so equal ratios keep the order they're worked in.
-    let place = |check: &Check| check.ratio().map_or(f64::INFINITY, shown);
-    checks.sort_by(|a, b| place(a).total_cmp(&place(b)));
+    // Stable, so equal ratios keep the order they're worked in; and none is below 0, so
+    // their bits are in their order.
+    checks.sort_by_cached_key(|check| check.ratio().map_or(f64::INFINITY, shown).to_bits());
     Ok(Strength { clamp, checks })
 }
 
@@ -781,6 +991,8 @@ fn cases(joint: &Joint) -> Vec<(Option<usize>, Load)> {
             axial: 0.0,
             shear: 0.0,
             entry: 0.0,
+            moment: 0.0,
+            on: Vec::new(),
         };
         return vec![(None, none)];
     }
@@ -846,25 +1058,52 @@ fn clamp(joint: &Joint, preload: &Preload, form: &Form) -> Clamp {
             // Added to 0, a loss of nothing is 0 and not −0, which `min` and `max` below
             // may put either side of it.
             Heat {
-                least: gains * (at.least - at.assembly) + 0.0,
-                most: gains * (at.most - at.assembly) + 0.0,
+                cold: gains * (at.least - at.assembly) + 0.0,
+                hot: gains * (at.most - at.assembly) + 0.0,
             }
         })
     });
     let (loses, gains) = match &heat {
         None => (Ok(0.0), Ok(0.0)),
         Some(Ok(heat)) => (
-            Ok(heat.least.min(heat.most).min(0.0)),
-            Ok(heat.least.max(heat.most).max(0.0)),
+            Ok(heat.cold.min(heat.hot).min(0.0)),
+            Ok(heat.cold.max(heat.hot).max(0.0)),
         ),
         Some(Err(needs)) => (Err(needs.clone()), Err(needs.clone())),
     };
     let left = loses.map(|loses| (least - settling + loses).max(0.0));
     let unloaded: Known = gains.map(|gains| most + gains);
-    let screw_most = cases(joint)
+    let cases = cases(joint);
+    let heels: Vec<Option<i128>> = cases
         .iter()
-        .map(|(_, load)| {
-            let entering = load.entry * load.axial;
+        .map(|(_, load)| joint.heel(load, preload.edge))
+        .collect();
+    let pull: Vec<f64> = cases
+        .iter()
+        .zip(&heels)
+        .map(|((_, load), heel)| match heel {
+            // Added, so a load that tips nothing is its own pull to the bit. The heel is twice
+            // itself, in nanometres.
+            Some(heel) => load.axial + load.moment * 2e6 / *heel as f64,
+            None => load.axial,
+        })
+        .collect();
+    let diameter = joint.screw.thread.diameter.nm();
+    let may_pry = cases.iter().zip(&pull).map(|((_, load), pull)| {
+        let bends = |&plate: &usize| {
+            let body = joint.body(plate);
+            let bends_from = most * body as f64 / (PRY_FROM * diameter as f64);
+            let past = *pull > 0.0 && shown(bends_from / pull) < 1.0;
+            (body < i128::from(diameter) && past).then_some(Bends { plate, bends_from })
+        };
+        load.on.iter().filter_map(bends).collect()
+    });
+    let may_pry = may_pry.collect();
+    let screw_most = cases
+        .iter()
+        .zip(&pull)
+        .map(|((_, load), &pull)| {
+            let entering = load.entry * pull;
             // The share matters only to a load with some of the plates between where it
             // comes in.
             let carried = if entering > 0.0 {
@@ -872,8 +1111,9 @@ fn clamp(joint: &Joint, preload: &Preload, form: &Form) -> Clamp {
             } else {
                 unloaded.clone()
             };
-            // Past parting, the screw carries all of the load and nothing else.
-            carried.map(|carried| carried.max(load.axial))
+            // Past parting, the screw carries all of the pull (row 8). Plates that bend put
+            // more on it than that, which `may_pry` says.
+            carried.map(|carried| carried.max(pull))
         })
         .collect();
 
@@ -889,11 +1129,17 @@ fn clamp(joint: &Joint, preload: &Preload, form: &Form) -> Clamp {
         settling_counted: gives.is_ok(),
         heat,
         left,
+        heel: heels
+            .iter()
+            .map(|heel| heel.map(|heel| mm(heel) / 2.0))
+            .collect(),
+        pull,
         screw_most,
+        may_pry,
     }
 }
 
-/// Every check a preload lets be made, rows 13 to 15 and 17, in [`Checked`]'s order.
+/// Every check a preload lets be made, rows 13 to 15 and 17, in [`CheckKind`]'s order.
 fn clamp_checks(
     joint: &Joint,
     preload: &Preload,
@@ -914,33 +1160,37 @@ fn clamp_checks(
     // the stress area's section (row 14); a screw that isn't turned has no twist.
     let pulled = clamp.most / form.stress_area();
     let twisted = thread_friction.map_or(0.0, |friction| {
-        let section = PI * form.stress * form.stress * form.stress / 16.0;
+        let across = form.stress_diameter;
+        let section = PI * across * across * across / 16.0;
         clamp.most * form.arm(friction) / section
     });
     checks.push(Check {
-        check: Checked::Tightening,
+        kind: CheckKind::Tightening,
         load: None,
         value: Ok((pulled * pulled + 3.0 * twisted * twisted).sqrt()),
         limit: given(screw.yield_strength, Part::Screw, Key::YieldStrength),
+        assumes: Vec::new(),
     });
 
     let cases = cases(joint);
-    let mut screw_against = |check, limit: Known, over: f64| {
-        for ((load, _), most) in cases.iter().zip(&clamp.screw_most) {
+    let mut screw_against = |kind, limit: Known, over: f64| {
+        let under = cases.iter().zip(&clamp.pull).zip(&clamp.screw_most);
+        for (((place, load), &pull), most) in under {
             checks.push(Check {
-                check,
-                load: *load,
+                kind,
+                load: *place,
                 value: most.clone().map(|most| most / over),
                 limit: limit.clone(),
+                assumes: load.assumes(pull),
             });
         }
     };
     let proof = given(screw.proof_strength, Part::Screw, Key::ProofStrength);
     let area = form.stress_area();
-    screw_against(Checked::ScrewProof, proof.map(|proof| proof * area), 1.0);
+    screw_against(CheckKind::ScrewProof, proof.map(|proof| proof * area), 1.0);
     if let End::Nut { proof_load, .. } = joint.end {
         let limit = given(proof_load, Part::Nut, Key::ProofLoad);
-        screw_against(Checked::NutProof, limit, 1.0);
+        screw_against(CheckKind::NutProof, limit, 1.0);
     }
     let pressed = |at: usize, plate: Option<&Plate>| {
         let strength = plate.and_then(|plate| plate.yield_strength);
@@ -949,29 +1199,40 @@ fn clamp_checks(
     let head = joint.head();
     let limit = pressed(0, joint.plates.first());
     screw_against(
-        Checked::HeadPressure,
+        CheckKind::HeadPressure,
         limit,
         ring(head.on_plate(), head.seat),
     );
     if let Some(nut) = joint.nut() {
         let limit = pressed(joint.plates.len() - 1, joint.plates.last());
-        screw_against(Checked::NutPressure, limit, ring(nut.on_plate(), nut.seat));
+        screw_against(
+            CheckKind::NutPressure,
+            limit,
+            ring(nut.on_plate(), nut.seat),
+        );
     }
 
-    // All of the load is taken off the plates (rows 8 and 13).
-    for (place, load) in joint.loads.iter().enumerate() {
+    // All of the pull is taken off the plates (rows 8 and 13); but where they slip, the load
+    // alone, since what its moment adds to the screw presses on their heel.
+    for ((place, load), &pull) in joint.loads.iter().enumerate().zip(&clamp.pull) {
+        let assumes = load.assumes(pull);
         checks.push(Check {
-            check: Checked::Separation,
+            kind: CheckKind::Separation,
             load: Some(place),
-            value: Ok(load.axial),
+            value: Ok(pull),
             limit: clamp.left.clone(),
+            assumes: assumes.clone(),
         });
         let gripped = clamp.left.clone().map(|left| (left - load.axial).max(0.0));
         checks.push(Check {
-            check: Checked::Slip,
+            kind: CheckKind::Slip,
             load: Some(place),
             value: Ok(load.shear),
             limit: gripped.map(|gripped| preload.face_friction * gripped),
+            assumes: assumes
+                .into_iter()
+                .filter(|assumes| *assumes != Assumes::NoMoment)
+                .collect(),
         });
     }
 }

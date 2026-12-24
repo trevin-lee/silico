@@ -6,7 +6,7 @@
 use proptest::prelude::*;
 use silico_core::bolted::{
     Check, End, Joint, Known, Load, Part, Plate, Preload, Roughness, Screw, Strength, Temperatures,
-    Thread, Tightening, Turned, Unfit, Washer, shown, strength,
+    Thread, Tightening, Turned, Unfit, Washer, Whose, shown, strength,
 };
 use silico_core::document::Length;
 
@@ -32,6 +32,7 @@ fn joint() -> Joint {
             thermal_expansion: Some(11.5),
         },
         head_seat: len(11.0),
+        head_sunk: len(0.0),
         head_washer: Some(Washer {
             inner_diameter: len(10.5),
             outer_diameter: len(20.0),
@@ -48,6 +49,7 @@ fn joint() -> Joint {
         }],
         end: End::Nut {
             seat: len(11.0),
+            sunk: len(0.0),
             washer: None,
             bearing_diameter: len(14.6),
             proof_load: Some(60_300.0),
@@ -55,6 +57,7 @@ fn joint() -> Joint {
         },
         preload: Some(Preload {
             width: len(40.0),
+            edge: len(20.0),
             tightening: Tightening::Torque {
                 torque: 55_000.0,
                 turned: Turned::Nut,
@@ -69,6 +72,8 @@ fn joint() -> Joint {
             axial: 8000.0,
             shear: 2000.0,
             entry: 0.5,
+            moment: 0.0,
+            on: vec![0],
         }],
         temperatures: Some(Temperatures {
             assembly: 20.0,
@@ -81,14 +86,29 @@ fn joint() -> Joint {
 fn tapped() -> End {
     End::Tapped {
         engaged: len(13.4),
+        wall: len(20.0),
         elastic_modulus: Some(70_000.0),
         shear_strength: Some(180.0),
     }
 }
 
-/// A plain number of a joint: its name, how to reach it, and the least and the most it may
-/// be.
-type Number = (&'static str, fn(&mut Joint) -> &mut f64, f64, f64);
+/// [`joint`] with two of what it has one of: a washer under its nut too, a second plate, and
+/// a second load.
+fn doubled() -> Joint {
+    let mut joint = joint();
+    joint.plates.push(joint.plates[0].clone());
+    joint.loads.push(joint.loads[0].clone());
+    let under = joint.head_washer.clone();
+    let End::Nut { washer, .. } = &mut joint.end else {
+        unreachable!()
+    };
+    *washer = under;
+    joint
+}
+
+/// A plain number of a joint: whose it is, its name, how to set it, and the least and the
+/// most it may be.
+type Number = (Whose, &'static str, fn(&mut Joint, f64), f64, f64);
 
 fn preload(joint: &mut Joint) -> &mut Preload {
     joint.preload.as_mut().unwrap()
@@ -105,7 +125,18 @@ fn pulled() -> Joint {
     joint
 }
 
-fn torque(joint: &mut Joint) -> [&mut f64; 3] {
+fn head_washer(joint: &mut Joint) -> &mut Washer {
+    joint.head_washer.as_mut().unwrap()
+}
+
+fn nut_washer(joint: &mut Joint) -> &mut Washer {
+    match &mut joint.end {
+        End::Nut { washer, .. } => washer.as_mut().unwrap(),
+        End::Tapped { .. } => unreachable!(),
+    }
+}
+
+fn turned(joint: &mut Joint) -> [&mut f64; 3] {
     match &mut preload(joint).tightening {
         Tightening::Torque {
             torque,
@@ -117,294 +148,259 @@ fn torque(joint: &mut Joint) -> [&mut f64; 3] {
     }
 }
 
-fn force(joint: &mut Joint) -> [&mut f64; 2] {
+fn pull(joint: &mut Joint) -> (&mut f64, &mut Option<f64>) {
     match &mut preload(joint).tightening {
         Tightening::Force {
             force,
             thread_friction,
-        } => [force, thread_friction.as_mut().unwrap()],
+        } => (force, thread_friction),
         Tightening::Torque { .. } => unreachable!(),
     }
 }
 
 /// The end's modulus, and the nut's proof load or the plate's shear strength.
-fn end_numbers(joint: &mut Joint) -> [&mut f64; 2] {
-    let (modulus, other) = match &mut joint.end {
+fn end_numbers(joint: &mut Joint) -> [&mut Option<f64>; 2] {
+    match &mut joint.end {
         End::Nut {
             proof_load,
             elastic_modulus,
             ..
-        } => (elastic_modulus, proof_load),
+        } => [elastic_modulus, proof_load],
         End::Tapped {
             elastic_modulus,
             shear_strength,
             ..
-        } => (elastic_modulus, shear_strength),
-    };
-    [modulus, other].map(|number| number.as_mut().unwrap())
+        } => [elastic_modulus, shear_strength],
+    }
+}
+
+fn temperatures(joint: &mut Joint) -> &mut Temperatures {
+    joint.temperatures.as_mut().unwrap()
 }
 
 /// Each number at its least and its most is taken, and the next one past either is refused
-/// by its name, as nothing like a number is.
+/// by whose it is and its name, as nothing like a number is.
 fn hold_their_ranges(base: fn() -> Joint, numbers: &[Number]) {
     assert!(strength(&base()).is_ok());
-    for &(name, reach, least, most) in numbers {
+    for &(whose, name, set, least, most) in numbers {
         let with = |value: f64| {
             let mut joint = base();
-            *reach(&mut joint) = value;
+            set(&mut joint, value);
             strength(&joint)
         };
         for value in [least, most] {
-            assert!(with(value).is_ok(), "{name} at {value}");
+            let taken = with(value);
+            assert!(taken.is_ok(), "{whose:?} {name} at {value}: {taken:?}");
         }
         let past = [least.next_down(), most.next_up()];
-        for value in past
-            .into_iter()
-            .chain([-1.0, f64::INFINITY, f64::NEG_INFINITY])
-        {
-            let refused = Err(Unfit::Range { what: name, value });
+        for value in past.into_iter().chain([f64::INFINITY, f64::NEG_INFINITY]) {
+            let what = name;
+            let refused = Err(Unfit::Range { whose, what, value });
             assert_eq!(with(value), refused, "{name}");
         }
         let nan = with(f64::NAN);
-        let named =
-            matches!(nan, Err(Unfit::Range { what, value }) if what == name && value.is_nan());
-        assert!(named, "{name}: {nan:?}");
+        let named = matches!(
+            nan,
+            Err(Unfit::Range { whose: of, what, value })
+                if of == whose && what == name && value.is_nan()
+        );
+        assert!(named, "{whose:?} {name}: {nan:?}");
     }
 }
 
+const SCREW: Whose = Whose::Part(Part::Screw);
+const HEAD_WASHER: Whose = Whose::Part(Part::HeadWasher);
+const FIRST: Whose = Whose::Part(Part::Plate(0));
+const SECOND: Whose = Whose::Part(Part::Plate(1));
+const NUT_WASHER: Whose = Whose::Part(Part::NutWasher);
+const NUT: Whose = Whose::Part(Part::Nut);
+const TAPPED: Whose = Whose::Part(Part::TappedPlate);
+
+#[rustfmt::skip]
 #[test]
 fn a_number_out_of_its_range_is_refused_by_its_name() {
+    use Whose::{Load, Preload, Temperatures};
     const FRICTION: f64 = f64::MIN_POSITIVE;
-    hold_their_ranges(
-        joint,
-        &[
-            (
-                "proof_strength",
-                |j| j.screw.proof_strength.as_mut().unwrap(),
-                1e-6,
-                1e6,
-            ),
-            (
-                "yield_strength",
-                |j| j.screw.yield_strength.as_mut().unwrap(),
-                1e-6,
-                1e6,
-            ),
-            (
-                "tensile_strength",
-                |j| j.screw.tensile_strength.as_mut().unwrap(),
-                1e-6,
-                1e6,
-            ),
-            (
-                "shear_strength",
-                |j| j.screw.shear_strength.as_mut().unwrap(),
-                1e-6,
-                1e6,
-            ),
-            (
-                "elastic_modulus",
-                |j| j.screw.elastic_modulus.as_mut().unwrap(),
-                1e-6,
-                1e7,
-            ),
-            (
-                "elastic_modulus",
-                |j| j.plates[0].elastic_modulus.as_mut().unwrap(),
-                1e-6,
-                1e7,
-            ),
-            (
-                "yield_strength",
-                |j| j.plates[0].yield_strength.as_mut().unwrap(),
-                1e-6,
-                1e6,
-            ),
-            (
-                "elastic_modulus",
-                |j| {
-                    j.head_washer
-                        .as_mut()
-                        .unwrap()
-                        .elastic_modulus
-                        .as_mut()
-                        .unwrap()
-                },
-                1e-6,
-                1e7,
-            ),
-            (
-                "elastic_modulus",
-                |j| end_numbers(j).into_iter().next().unwrap(),
-                1e-6,
-                1e7,
-            ),
-            (
-                "proof_load",
-                |j| end_numbers(j).into_iter().nth(1).unwrap(),
-                1e-6,
-                1e13,
-            ),
-            (
-                "torque",
-                |j| torque(j).into_iter().next().unwrap(),
-                1e-6,
-                1e13,
-            ),
-            (
-                "thread_friction",
-                |j| torque(j).into_iter().nth(1).unwrap(),
-                FRICTION,
-                1.0,
-            ),
-            (
-                "head_friction",
-                |j| torque(j).into_iter().nth(2).unwrap(),
-                FRICTION,
-                1.0,
-            ),
-            (
-                "face_friction",
-                |j| &mut preload(j).face_friction,
-                FRICTION,
-                1.0,
-            ),
-            (
-                "scatter",
-                |j| &mut preload(j).scatter,
-                0.0,
-                1.0_f64.next_down(),
-            ),
-            ("axial", |j| &mut j.loads[0].axial, 1e-6, 1e9),
-            ("shear", |j| &mut j.loads[0].shear, 1e-6, 1e9),
-            ("entry", |j| &mut j.loads[0].entry, 0.0, 1.0),
-        ],
-    );
-    hold_their_ranges(
-        pulled,
-        &[
-            (
-                "force",
-                |j| force(j).into_iter().next().unwrap(),
-                1e-6,
-                1e13,
-            ),
-            (
-                "thread_friction",
-                |j| force(j).into_iter().nth(1).unwrap(),
-                FRICTION,
-                1.0,
-            ),
-            (
-                "elastic_modulus",
-                |j| end_numbers(j).into_iter().next().unwrap(),
-                1e-6,
-                1e7,
-            ),
-            (
-                "shear_strength",
-                |j| end_numbers(j).into_iter().nth(1).unwrap(),
-                1e-6,
-                1e6,
-            ),
-        ],
-    );
-    // A load may be nothing, along the screw and across it.
+    hold_their_ranges(doubled, &[
+        (SCREW, "proof_strength", |j, v| j.screw.proof_strength = Some(v), 1e-6, 1e6),
+        (SCREW, "yield_strength", |j, v| j.screw.yield_strength = Some(v), 1e-6, 1e6),
+        (SCREW, "tensile_strength", |j, v| j.screw.tensile_strength = Some(v), 1e-6, 1e6),
+        (SCREW, "shear_strength", |j, v| j.screw.shear_strength = Some(v), 1e-6, 1e6),
+        (SCREW, "elastic_modulus", |j, v| j.screw.elastic_modulus = Some(v), 1e-6, 1e7),
+        (SCREW, "thermal_expansion", |j, v| j.screw.thermal_expansion = Some(v), -1e3, 1e3),
+        (HEAD_WASHER, "elastic_modulus", |j, v| head_washer(j).elastic_modulus = Some(v), 1e-6, 1e7),
+        (HEAD_WASHER, "thermal_expansion", |j, v| head_washer(j).thermal_expansion = Some(v), -1e3, 1e3),
+        (FIRST, "yield_strength", |j, v| j.plates[0].yield_strength = Some(v), 1e-6, 1e6),
+        (FIRST, "elastic_modulus", |j, v| j.plates[0].elastic_modulus = Some(v), 1e-6, 1e7),
+        (FIRST, "thermal_expansion", |j, v| j.plates[0].thermal_expansion = Some(v), -1e3, 1e3),
+        (SECOND, "yield_strength", |j, v| j.plates[1].yield_strength = Some(v), 1e-6, 1e6),
+        (SECOND, "elastic_modulus", |j, v| j.plates[1].elastic_modulus = Some(v), 1e-6, 1e7),
+        (SECOND, "thermal_expansion", |j, v| j.plates[1].thermal_expansion = Some(v), -1e3, 1e3),
+        (NUT_WASHER, "elastic_modulus", |j, v| nut_washer(j).elastic_modulus = Some(v), 1e-6, 1e7),
+        (NUT_WASHER, "thermal_expansion", |j, v| nut_washer(j).thermal_expansion = Some(v), -1e3, 1e3),
+        (NUT, "elastic_modulus", |j, v| *end_numbers(j)[0] = Some(v), 1e-6, 1e7),
+        (NUT, "proof_load", |j, v| *end_numbers(j)[1] = Some(v), 1e-6, 1e13),
+        (Preload, "torque", |j, v| *turned(j)[0] = v, 1e-6, 1e16),
+        (Preload, "thread_friction", |j, v| *turned(j)[1] = v, FRICTION, 1.0),
+        (Preload, "head_friction", |j, v| *turned(j)[2] = v, FRICTION, 1.0),
+        (Preload, "face_friction", |j, v| preload(j).face_friction = v, FRICTION, 1.0),
+        (Preload, "scatter", |j, v| preload(j).scatter = v, 0.0, 1.0_f64.next_down()),
+        (Load(0), "axial", |j, v| j.loads[0].axial = v, 1e-6, 1e9),
+        (Load(0), "shear", |j, v| j.loads[0].shear = v, 1e-6, 1e9),
+        (Load(0), "moment", |j, v| j.loads[0].moment = v, 1e-6, 1e16),
+        (Load(0), "entry", |j, v| j.loads[0].entry = v, 0.0, 1.0),
+        (Load(1), "axial", |j, v| j.loads[1].axial = v, 1e-6, 1e9),
+        (Load(1), "shear", |j, v| j.loads[1].shear = v, 1e-6, 1e9),
+        (Load(1), "moment", |j, v| j.loads[1].moment = v, 1e-6, 1e16),
+        (Load(1), "entry", |j, v| j.loads[1].entry = v, 0.0, 1.0),
+        (Temperatures, "assembly", |j, v| temperatures(j).assembly = v, -273.15, 1e4),
+        (Temperatures, "least", |j, v| {
+            temperatures(j).least = v;
+            temperatures(j).most = 1e4;
+        }, -273.15, 1e4),
+        (Temperatures, "most", |j, v| {
+            temperatures(j).least = -273.15;
+            temperatures(j).most = v;
+        }, -273.15, 1e4),
+    ]);
+    hold_their_ranges(pulled, &[
+        (Preload, "force", |j, v| *pull(j).0 = v, 1e-6, 1e13),
+        (Preload, "thread_friction", |j, v| *pull(j).1 = Some(v), FRICTION, 1.0),
+        (TAPPED, "elastic_modulus", |j, v| *end_numbers(j)[0] = Some(v), 1e-6, 1e7),
+        (TAPPED, "shear_strength", |j, v| *end_numbers(j)[1] = Some(v), 1e-6, 1e6),
+    ]);
+    // A load may be nothing, along the screw and across it, and tip nothing.
     let mut idle = joint();
     idle.loads[0].axial = 0.0;
     idle.loads[0].shear = 0.0;
+    idle.loads[0].moment = 0.0;
     assert!(strength(&idle).is_ok());
 }
 
-/// An expansion may be either side of 0, and a temperature is no colder than there is.
+/// The most it's used at is no colder than the least, and it needn't ever be at the
+/// temperature it's put together at.
 #[test]
-fn expansions_and_temperatures_have_ranges_of_their_own() {
-    let expands = |value: f64| {
-        let mut joint = joint();
-        joint.plates[0].thermal_expansion = Some(value);
-        strength(&joint)
-    };
-    for value in [-1000.0, 0.0, 1000.0] {
-        assert!(expands(value).is_ok());
-    }
-    for value in [-1000.1, 1000.1, f64::INFINITY] {
-        let what = "thermal_expansion";
-        assert_eq!(expands(value), Err(Unfit::Range { what, value }));
-    }
+fn temperatures_run_from_the_least_to_the_most() {
     let at = |assembly: f64, least: f64, most: f64| {
         let mut joint = joint();
-        joint.temperatures = Some(Temperatures {
+        *temperatures(&mut joint) = Temperatures {
             assembly,
             least,
             most,
-        });
+        };
         strength(&joint)
     };
-    assert!(at(-273.15, -273.15, -273.15).is_ok());
-    // It's never at the temperature it's put together at, and that's no fault.
     assert!(at(20.0, 60.0, 80.0).is_ok());
-    let refused = |what, value| Err(Unfit::Range { what, value });
-    assert_eq!(at(-273.2, 0.0, 0.0), refused("assembly", -273.2));
-    assert_eq!(at(0.0, -300.0, 0.0), refused("least", -300.0));
-    // The most under the least.
-    assert_eq!(at(0.0, 20.0, 19.9), refused("most", 19.9));
-    assert_eq!(at(0.0, 20.0, 1e5), refused("most", 1e5));
+    assert!(at(20.0, 60.0, 60.0).is_ok());
+    let (whose, what, value) = (Whose::Temperatures, "most", 59.9);
+    let refused = Err(Unfit::Range { whose, what, value });
+    assert_eq!(at(20.0, 60.0, value), refused);
 }
 
 #[test]
 fn a_length_of_nothing_or_less_is_refused_by_its_name() {
     type Reach = fn(&mut Joint) -> &mut Length;
-    let lengths: [(&str, Reach); 10] = [
-        ("diameter", |j| &mut j.screw.thread.diameter),
-        ("pitch", |j| &mut j.screw.thread.pitch),
-        ("bearing_diameter", |j| &mut j.screw.bearing_diameter),
-        ("seat", |j| &mut j.head_seat),
-        ("inner_diameter", |j| {
-            &mut j.head_washer.as_mut().unwrap().inner_diameter
+    let nut_seat: Reach = |j| match &mut j.end {
+        End::Nut { seat, .. } => seat,
+        End::Tapped { .. } => unreachable!(),
+    };
+    let nut_sunk: Reach = |j| match &mut j.end {
+        End::Nut { sunk, .. } => sunk,
+        End::Tapped { .. } => unreachable!(),
+    };
+    let nut_bearing: Reach = |j| match &mut j.end {
+        End::Nut {
+            bearing_diameter, ..
+        } => bearing_diameter,
+        End::Tapped { .. } => unreachable!(),
+    };
+    let lengths: [(Whose, &str, Reach); 18] = [
+        (SCREW, "diameter", |j| &mut j.screw.thread.diameter),
+        (SCREW, "pitch", |j| &mut j.screw.thread.pitch),
+        (SCREW, "bearing_diameter", |j| &mut j.screw.bearing_diameter),
+        (SCREW, "seat", |j| &mut j.head_seat),
+        (HEAD_WASHER, "inner_diameter", |j| {
+            &mut head_washer(j).inner_diameter
         }),
-        ("outer_diameter", |j| {
-            &mut j.head_washer.as_mut().unwrap().outer_diameter
+        (HEAD_WASHER, "outer_diameter", |j| {
+            &mut head_washer(j).outer_diameter
         }),
-        ("thickness", |j| {
-            &mut j.head_washer.as_mut().unwrap().thickness
+        (HEAD_WASHER, "thickness", |j| &mut head_washer(j).thickness),
+        (FIRST, "thickness", |j| &mut j.plates[0].thickness),
+        (FIRST, "hole", |j| &mut j.plates[0].hole),
+        (SECOND, "thickness", |j| &mut j.plates[1].thickness),
+        (SECOND, "hole", |j| &mut j.plates[1].hole),
+        (NUT_WASHER, "inner_diameter", |j| {
+            &mut nut_washer(j).inner_diameter
         }),
-        ("thickness", |j| &mut j.plates[0].thickness),
-        ("hole", |j| &mut j.plates[0].hole),
-        ("width", |j| &mut preload(j).width),
+        (NUT_WASHER, "outer_diameter", |j| {
+            &mut nut_washer(j).outer_diameter
+        }),
+        (NUT_WASHER, "thickness", |j| &mut nut_washer(j).thickness),
+        (NUT, "seat", nut_seat),
+        (NUT, "bearing_diameter", nut_bearing),
+        (Whose::Preload, "width", |j| &mut preload(j).width),
+        (Whose::Preload, "edge", |j| &mut preload(j).edge),
     ];
-    for (name, reach) in lengths {
+    let named = |joint: &Joint, whose: Whose, name: &str| {
+        let refused = strength(joint).unwrap_err();
+        let named = matches!(
+            refused,
+            Unfit::Range { whose: of, what, .. } if of == whose && what == name
+        );
+        assert!(named, "{whose:?} {name}: {refused:?}");
+    };
+    for (whose, name, reach) in lengths {
         for nm in [0, -1, i64::MIN, 1_000_000_000_001, i64::MAX] {
-            let mut joint = joint();
+            let mut joint = doubled();
             *reach(&mut joint) = Length::from_nm(nm);
-            let refused = strength(&joint).unwrap_err();
-            let named = matches!(refused, Unfit::Range { what, .. } if what == name);
-            assert!(named, "{name} at {nm}: {refused:?}");
+            named(&joint, whose, name);
         }
     }
-    // A kilometre is as long as a length gets.
+    // A kilometre is as long as a length gets, the shank, a counterbore, and the thread in a
+    // plate too; and those may be nothing, and not less.
+    let kilometre = Length::from_nm(1_000_000_000_000);
     let mut far = joint();
-    preload(&mut far).width = Length::from_nm(1_000_000_000_000);
+    preload(&mut far).width = kilometre;
+    preload(&mut far).edge = kilometre;
+    far.plates[0].thickness = kilometre;
+    far.screw.shank = kilometre;
+    far.head_sunk = kilometre;
+    *nut_sunk(&mut far) = kilometre;
     assert!(strength(&far).is_ok());
-    // The shank and the thread in a plate may be nothing, and not less.
-    let mut plain = joint();
-    plain.screw.shank = Length::from_nm(-1);
-    let refused = strength(&plain).unwrap_err();
-    assert!(matches!(refused, Unfit::Range { what: "shank", .. }));
-    let mut loose = joint();
-    loose.preload = None;
-    loose.end = End::Tapped {
-        engaged: Length::from_nm(-1),
-        elastic_modulus: None,
-        shear_strength: None,
+    let mut held = pulled();
+    let mut engage = |engaged: Length| {
+        let End::Tapped { engaged: e, .. } = &mut held.end else {
+            unreachable!()
+        };
+        *e = engaged;
+        held.clone()
     };
-    let refused = strength(&loose).unwrap_err();
-    assert!(matches!(
-        refused,
-        Unfit::Range {
-            what: "engaged",
-            ..
-        }
-    ));
+    assert!(strength(&engage(kilometre)).is_ok());
+    assert!(strength(&engage(len(0.0))).is_ok());
+    let walled = |thick: Length| {
+        let mut held = pulled();
+        let End::Tapped { wall, .. } = &mut held.end else {
+            unreachable!()
+        };
+        *wall = thick;
+        held
+    };
+    assert!(strength(&walled(kilometre)).is_ok());
+    for nm in [0, -1, 1_000_000_000_001] {
+        named(&walled(Length::from_nm(nm)), TAPPED, "wall");
+    }
+    for nm in [-1, 1_000_000_000_001] {
+        let mut sunk = joint();
+        sunk.head_sunk = Length::from_nm(nm);
+        named(&sunk, SCREW, "sunk");
+        let mut sunk = joint();
+        *nut_sunk(&mut sunk) = Length::from_nm(nm);
+        named(&sunk, NUT, "sunk");
+        far.screw.shank = Length::from_nm(nm);
+        named(&far, SCREW, "shank");
+        named(&engage(Length::from_nm(nm)), TAPPED, "engaged");
+    }
 }
 
 #[test]
@@ -417,6 +413,19 @@ fn a_joint_the_formulas_cannot_read_is_refused_and_the_last_one_they_can_is_not(
     coarse.screw.thread.pitch = len(8.15083);
     let refused = strength(&coarse).unwrap_err();
     assert!(matches!(refused, Unfit::Range { what: "pitch", .. }));
+    // Exactly none is none, and a nanometre more is a root: 1.226869 at a pitch of 1, and
+    // 19 times both, which floats have a hair over none.
+    for (diameter, pitch) in [(1_226_869, 1_000_000), (23_310_511, 19_000_000)] {
+        let mut none = joint();
+        none.screw.thread = Thread {
+            diameter: Length::from_nm(diameter),
+            pitch: Length::from_nm(pitch),
+        };
+        let refused = strength(&none).unwrap_err();
+        assert!(matches!(refused, Unfit::Range { what: "pitch", .. }));
+        none.screw.thread.diameter = Length::from_nm(diameter + 1);
+        assert!(strength(&none).is_ok());
+    }
 
     // A shank as long as the grip, 2 + 12, and a nanometre more.
     let mut long = joint();
@@ -426,24 +435,65 @@ fn a_joint_the_formulas_cannot_read_is_refused_and_the_last_one_they_can_is_not(
     assert_eq!(strength(&long), Err(Unfit::Shank));
 
     // A head no wider than its washer's hole, or than the plate's; a washer than the
-    // plate's; and the nut's side.
+    // plate's, or its own; and the nut's side.
     let head = Err(Unfit::Seat(Part::Screw));
     let mut small = joint();
     small.screw.bearing_diameter = len(11.0);
     assert_eq!(strength(&small), head);
     small.screw.bearing_diameter = nm(len(11.0), 1);
     assert!(strength(&small).is_ok());
-    small.head_washer.as_mut().unwrap().inner_diameter = len(12.0);
+    small.screw.bearing_diameter = len(11.5);
+    head_washer(&mut small).inner_diameter = len(11.5);
     assert_eq!(strength(&small), head);
-    let mut thin = joint();
-    thin.head_washer.as_mut().unwrap().outer_diameter = len(11.0);
-    assert_eq!(strength(&thin), head);
+    head_washer(&mut small).inner_diameter = nm(len(11.5), -1);
+    assert!(strength(&small).is_ok());
+    type Under = fn(&mut Joint) -> &mut Washer;
+    let washers = [
+        (Part::HeadWasher, head_washer as Under),
+        (Part::NutWasher, nut_washer),
+    ];
+    for (part, washer) in washers {
+        // The plate's hole, 11, and then its own, 13, which is wider.
+        for (hole, across) in [(10.5, 11.0), (13.0, 13.0)] {
+            let mut thin = doubled();
+            washer(&mut thin).inner_diameter = len(hole);
+            washer(&mut thin).outer_diameter = len(across);
+            assert_eq!(strength(&thin), Err(Unfit::Seat(part)));
+            washer(&mut thin).outer_diameter = nm(len(across), 1);
+            assert!(strength(&thin).is_ok());
+        }
+    }
     let mut nut = joint();
     let End::Nut { seat, .. } = &mut nut.end else {
         unreachable!()
     };
     *seat = len(14.6);
     assert_eq!(strength(&nut), Err(Unfit::Seat(Part::Nut)));
+
+    // A wide cover on a narrow tapped post is one they can: the width is the clamped plates'
+    // alone, and the edge the post's.
+    let mut post = joint();
+    preload(&mut post).width = len(60.0);
+    preload(&mut post).edge = len(8.0);
+    assert_eq!(strength(&post).unwrap().clamp.unwrap().heel, [Some(8.0)]);
+
+    // A load on no plate, on one twice, out of order, past the last, or on three.
+    let mut pulled = doubled();
+    for on in [
+        vec![],
+        vec![1, 1],
+        vec![1, 0],
+        vec![0, 2],
+        vec![2],
+        vec![0, 1, 1],
+    ] {
+        pulled.loads[1].on = on;
+        assert_eq!(strength(&pulled), Err(Unfit::On(1)));
+    }
+    for on in [vec![0], vec![1], vec![0, 1]] {
+        pulled.loads[1].on = on;
+        assert!(strength(&pulled).is_ok());
+    }
 
     let mut bare = joint();
     bare.plates.clear();
@@ -475,6 +525,23 @@ fn sound(strength: &Strength) -> Result<(), TestCaseError> {
         {
             prop_assert!(known(value), "{clamp:?}");
         }
+        prop_assert_eq!(clamp.may_pry.len(), clamp.screw_most.len());
+        prop_assert_eq!(clamp.pull.len(), clamp.screw_most.len());
+        prop_assert_eq!(clamp.heel.len(), clamp.screw_most.len());
+        prop_assert!(
+            clamp.heel.iter().flatten().all(|&heel| heel > 0.0),
+            "{clamp:?}"
+        );
+        for bends in clamp.may_pry.iter().flatten() {
+            prop_assert!(number(bends.bends_from), "{clamp:?}");
+        }
+        for (&pull, most) in clamp.pull.iter().zip(&clamp.screw_most) {
+            prop_assert!(number(pull), "{clamp:?}");
+            prop_assert!(
+                most.as_ref().map_or(true, |most| *most >= pull),
+                "{clamp:?}"
+            );
+        }
         for value in [clamp.nominal, clamp.least, clamp.most, clamp.settling] {
             prop_assert!(number(value), "{clamp:?}");
         }
@@ -482,7 +549,7 @@ fn sound(strength: &Strength) -> Result<(), TestCaseError> {
             prop_assert!(share <= 1.0, "{share}");
         }
         if let Some(Ok(heat)) = &clamp.heat {
-            prop_assert!(heat.least.is_finite() && heat.most.is_finite(), "{heat:?}");
+            prop_assert!(heat.cold.is_finite() && heat.hot.is_finite(), "{heat:?}");
         }
         prop_assert!(clamp.least <= clamp.nominal && clamp.nominal <= clamp.most);
     }
@@ -534,23 +601,22 @@ fn washer() -> impl Strategy<Value = Option<Washer>> {
         maybe(1e-6, 1e7),
         maybe(-1000.0, 1000.0),
     );
-    prop::option::of(
-        washer.prop_map(
-            |(a, b, thickness, elastic_modulus, thermal_expansion)| Washer {
-                inner_diameter: a.min(b),
-                outer_diameter: a.max(b),
-                thickness,
-                elastic_modulus,
-                thermal_expansion,
-            },
-        ),
-    )
+    prop::option::of(washer.prop_map(
+        |(inner_diameter, outer_diameter, thickness, elastic_modulus, thermal_expansion)| Washer {
+            inner_diameter,
+            outer_diameter,
+            thickness,
+            elastic_modulus,
+            thermal_expansion,
+        },
+    ))
 }
 
 prop_compose! {
     fn screw()(
-        diameter in length(),
-        pitch in 1i64..81,
+        // From 100 nm across, so every pitch leaves a root.
+        diameter in length().prop_map(|diameter| diameter.max(Length::from_nm(100))),
+        pitch in 1i64..=81,
         shank in prop_oneof![Just(0), 0i64..20_000_000],
         bearing_diameter in length(),
         strengths in (maybe(1e-6, 1e6), maybe(1e-6, 1e6), maybe(1e-6, 1e6), maybe(1e-6, 1e6)),
@@ -560,7 +626,7 @@ prop_compose! {
         Screw {
             thread: Thread {
                 diameter,
-                pitch: Length::from_nm((diameter.nm() / 100 * pitch).max(1)),
+                pitch: Length::from_nm(diameter.nm() / 100 * pitch),
             },
             shank: Length::from_nm(shank),
             bearing_diameter,
@@ -586,20 +652,27 @@ prop_compose! {
     }
 }
 
+/// A length, or as often nothing.
+fn or_none() -> impl Strategy<Value = Length> {
+    prop_oneof![Just(len(0.0)), length()]
+}
+
 fn end() -> impl Strategy<Value = End> {
     let nut = (
         length(),
+        or_none(),
         washer(),
         length(),
         maybe(1e-6, 1e13),
         maybe(1e-6, 1e7),
     );
-    let tapped = (length(), maybe(1e-6, 1e7), maybe(1e-6, 1e6));
+    let tapped = (length(), length(), maybe(1e-6, 1e7), maybe(1e-6, 1e6));
     prop_oneof![
         nut.prop_map(
-            |(seat, washer, bearing_diameter, proof_load, elastic_modulus)| {
+            |(seat, sunk, washer, bearing_diameter, proof_load, elastic_modulus)| {
                 End::Nut {
                     seat,
+                    sunk,
                     washer,
                     bearing_diameter,
                     proof_load,
@@ -607,35 +680,54 @@ fn end() -> impl Strategy<Value = End> {
                 }
             }
         ),
-        tapped.prop_map(|(engaged, elastic_modulus, shear_strength)| End::Tapped {
-            engaged,
-            elastic_modulus,
-            shear_strength,
-        }),
+        tapped.prop_map(
+            |(engaged, wall, elastic_modulus, shear_strength)| End::Tapped {
+                engaged,
+                wall,
+                elastic_modulus,
+                shear_strength,
+            }
+        ),
     ]
+}
+
+fn friction() -> impl Strategy<Value = f64> {
+    number(f64::MIN_POSITIVE, 1.0)
+}
+
+fn tightening() -> impl Strategy<Value = Tightening> {
+    let turned = prop_oneof![Just(Turned::Head), Just(Turned::Nut)];
+    let torque = (number(1e-6, 1e16), turned, friction(), friction());
+    let torque =
+        torque.prop_map(
+            |(torque, turned, thread_friction, head_friction)| Tightening::Torque {
+                torque,
+                turned,
+                thread_friction,
+                head_friction,
+            },
+        );
+    let force = (number(1e-6, 1e13), prop::option::of(friction()));
+    let force = force.prop_map(|(force, thread_friction)| Tightening::Force {
+        force,
+        thread_friction,
+    });
+    prop_oneof![torque, force]
 }
 
 prop_compose! {
     fn preloaded()(
-        width in length(),
-        force in number(1e-6, 1e13),
-        frictions in (number(1e-9, 1.0), number(1e-9, 1.0), number(1e-9, 1.0)),
-        way in 0..3,
-        scatter in number(0.0, 0.999_999_999),
+        (width, edge) in (length(), length()),
+        tightening in tightening(),
+        scatter in number(0.0, 1.0_f64.next_down()),
+        face_friction in friction(),
+        roughness in prop_oneof![
+            Just(Roughness::Under10),
+            Just(Roughness::From10To40),
+            Just(Roughness::From40To160),
+        ],
     ) -> Preload {
-        let (thread_friction, head_friction, face_friction) = frictions;
-        let tightening = match way {
-            0 => Tightening::Torque {
-                torque: force,
-                turned: Turned::Head,
-                thread_friction,
-                head_friction,
-            },
-            1 => Tightening::Force { force, thread_friction: Some(thread_friction) },
-            _ => Tightening::Force { force, thread_friction: None },
-        };
-        let roughness = Roughness::From40To160;
-        Preload { width, tightening, scatter, face_friction, roughness }
+        Preload { width, edge, tightening, scatter, face_friction, roughness }
     }
 }
 
@@ -644,42 +736,84 @@ prop_compose! {
         axial in prop_oneof![Just(0.0), number(1e-6, 1e9)],
         shear in prop_oneof![Just(0.0), number(1e-6, 1e9)],
         entry in number(0.0, 1.0),
+        moment in prop_oneof![Just(0.0), number(1e-6, 1e16)],
+        on in Just(vec![0]),
     ) -> Load {
-        Load { axial, shear, entry }
+        Load { axial, shear, moment, entry, on }
     }
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(4096))]
 
-    /// Whatever the numbers, in their ranges, a joint comes to an answer that is one. Its
-    /// seats are cut to fit, so most aren't refused for them.
+    /// Whatever the numbers, in their ranges, a joint comes to an answer that is one. Most
+    /// are cut to fit: each seat and hole under what's over it, and the shank to the grip.
     #[test]
     fn the_ends_of_every_range_come_to_numbers(
-        screw in screw(),
-        washer in washer(),
-        plates in prop::collection::vec(plate(), 1..4),
+        mut screw in screw(),
+        mut washer in washer(),
+        mut plates in prop::collection::vec(plate(), 1..4),
         mut end in end(),
-        preload in prop::option::of(preloaded()),
-        loads in prop::collection::vec(load(), 0..3),
+        mut preload in prop::option::weighted(0.9, preloaded()),
+        mut loads in prop::collection::vec(load(), 0..3),
         at in prop::option::of((number(-273.15, 1e4), number(-273.15, 1e4), number(0.0, 1.0))),
+        head_sunk in or_none(),
+        fits in prop::bool::weighted(0.9),
+        reaches in prop::bool::weighted(0.8),
     ) {
-        let nm = |length: Length| length.nm();
-        let under = |bearing: Length, washer: &mut Option<Washer>| {
-            if let Some(washer) = washer {
-                washer.inner_diameter = Length::from_nm(nm(washer.inner_diameter).min(nm(bearing) - 1));
-            }
-            let over = washer.as_ref().map_or(bearing, |washer| washer.outer_diameter.min(bearing));
-            Length::from_nm(nm(over) - 1)
+        // Under `over` by a nanometre at least, where there's room.
+        let cut = |hole: &mut Length, over: Length| {
+            *hole = (*hole).min(Length::from_nm((over.nm() - 1).max(1)));
         };
-        let mut washer = washer;
-        let head_seat = under(screw.bearing_diameter, &mut washer);
-        if let End::Nut { seat, washer, bearing_diameter, .. } = &mut end {
-            *seat = under(*bearing_diameter, washer);
+        let mut ends = vec![(screw.bearing_diameter, &mut washer)];
+        if let End::Nut { washer, bearing_diameter, .. } = &mut end {
+            ends.push((*bearing_diameter, washer));
+        }
+        let mut narrowest = preload.as_ref().map_or(screw.bearing_diameter, |preload| preload.width);
+        let mut seats = Vec::new();
+        for (bearing, washer) in ends {
+            narrowest = narrowest.min(bearing);
+            let mut over = bearing;
+            if let Some(washer) = washer.as_mut().filter(|_| fits) {
+                cut(&mut washer.inner_diameter, bearing.min(washer.outer_diameter));
+                over = over.min(washer.outer_diameter);
+            }
+            let mut seat = over;
+            cut(&mut seat, over);
+            seats.push(seat);
+        }
+        let head_seat = seats[0];
+        if let End::Nut { seat, washer, .. } = &mut end {
+            *seat = seats[1];
+            if let Some(washer) = washer.as_mut().filter(|_| reaches) {
+                cut(&mut washer.inner_diameter, narrowest);
+            }
+        } else if let Some(Tightening::Torque { turned, .. }) =
+            preload.as_mut().map(|preload| &mut preload.tightening)
+        {
+            *turned = Turned::Head;
+        }
+        if reaches {
+            if let Some(washer) = &mut washer {
+                cut(&mut washer.inner_diameter, narrowest);
+            }
+            for plate in &mut plates {
+                cut(&mut plate.hole, narrowest);
+            }
+        }
+        if fits {
+            let grip: i64 = plates.iter().map(|plate| plate.thickness.nm()).sum();
+            screw.shank = screw.shank.min(Length::from_nm(grip));
+        }
+        // Each on the last plate, and the first where there's another.
+        let last = plates.len() - 1;
+        for load in &mut loads {
+            load.on = if last == 0 { vec![0] } else { vec![0, last] };
         }
         let joint = Joint {
             screw,
             head_seat,
+            head_sunk,
             head_washer: washer,
             plates,
             end,
@@ -693,11 +827,7 @@ proptest! {
         };
         match strength(&joint) {
             Ok(strength) => sound(&strength)?,
-            // Two nanometres is as narrow as a head with a hole under it gets.
             Err(Unfit::Shank | Unfit::Seat(_)) => {}
-            Err(Unfit::Range { what, .. }) => {
-                prop_assert!(["seat", "inner_diameter", "pitch"].contains(&what), "{what}");
-            }
             Err(unfit) => prop_assert!(false, "{unfit:?}"),
         }
     }

@@ -11,12 +11,8 @@
 use std::fmt::Write as _;
 
 use super::*;
-use crate::expr::tests::Rng;
+use crate::determinism::{Rng, hold};
 
-const REFERENCE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/determinism/joint-reference.json"
-);
 const JOINTS: usize = 256;
 
 /// `of` times a proportion from `least` to `most` hundredths, and up to a thousand
@@ -71,6 +67,7 @@ fn joint(rng: &mut Rng) -> Joint {
     let end = if nut {
         End::Nut {
             seat: seat(rng),
+            sunk: Length::from_nm(0),
             washer: yes(rng).then(|| washer(rng, diameter)),
             bearing_diameter: bearing(rng),
             proof_load: maybe(rng, 1000, 500_000),
@@ -79,6 +76,7 @@ fn joint(rng: &mut Rng) -> Joint {
     } else {
         End::Tapped {
             engaged: about(rng, diameter, 0, 250),
+            wall: diameter,
             elastic_modulus: maybe(rng, 45_000, 220_000),
             shear_strength: maybe(rng, 60, 900),
         }
@@ -105,16 +103,21 @@ fn joint(rng: &mut Rng) -> Joint {
             thread_friction: yes(rng).then(|| friction(rng)),
         }
     };
-    let preload = (rng.below(12) > 0).then(|| Preload {
-        width: about(rng, diameter, 130, 600),
-        tightening,
-        scatter: rng.below(400) as f64 / 1000.0,
-        face_friction: friction(rng),
-        roughness: [
-            Roughness::Under10,
-            Roughness::From10To40,
-            Roughness::From40To160,
-        ][rng.below(3) as usize],
+    let preload = (rng.below(12) > 0).then(|| {
+        let width = about(rng, diameter, 130, 600);
+        Preload {
+            width,
+            // No load here is off the screw's axis, so nothing reads it.
+            edge: width,
+            tightening,
+            scatter: rng.below(400) as f64 / 1000.0,
+            face_friction: friction(rng),
+            roughness: [
+                Roughness::Under10,
+                Roughness::From10To40,
+                Roughness::From40To160,
+            ][rng.below(3) as usize],
+        }
     });
     let load = |rng: &mut Rng, most: u64| {
         if rng.below(4) == 0 {
@@ -123,11 +126,18 @@ fn joint(rng: &mut Rng) -> Joint {
             number(rng, 0, most)
         }
     };
+    let on = if nut && plates.len() > 1 {
+        vec![0, plates.len() - 1]
+    } else {
+        vec![0]
+    };
     let loads = (0..rng.below(4))
         .map(|_| Load {
             axial: load(rng, 2 + bar * 300),
             shear: load(rng, 2 + bar * 60),
             entry: rng.below(1001) as f64 / 1000.0,
+            moment: 0.0,
+            on: on.clone(),
         })
         .collect();
     Joint {
@@ -150,6 +160,7 @@ fn joint(rng: &mut Rng) -> Joint {
             thermal_expansion: maybe(rng, 9, 20),
         },
         head_seat: seat(rng),
+        head_sunk: Length::from_nm(0),
         head_washer: yes(rng).then(|| washer(rng, diameter)),
         plates,
         end,
@@ -198,7 +209,7 @@ fn line(strength: &Strength) -> String {
         let heat = match &clamp.heat {
             Some(Ok(heat)) => {
                 let bits = |value: f64| format!("\"{:016x}\"", value.to_bits());
-                format!("[{}, {}]", bits(heat.least), bits(heat.most))
+                format!("[{}, {}]", bits(heat.cold), bits(heat.hot))
             }
             Some(Err(_)) => "null".to_owned(),
             None => "[]".to_owned(),
@@ -216,7 +227,7 @@ fn line(strength: &Strength) -> String {
                 .map_or_else(|| "null".to_owned(), |load| load.to_string());
             format!(
                 "[\"{}\", {load}, {}, {}]",
-                check.check.as_str(),
+                check.kind.as_str(),
                 bits(&check.value),
                 bits(&check.limit)
             )
@@ -242,16 +253,12 @@ fn generated_joints_come_to_the_references_bits() {
             parted += usize::from(clamp.left == Ok(0.0));
             sleeves += usize::from(preload.width <= joint.screw.bearing_diameter);
             let needs = clamp.plates_give.as_ref().err();
-            let reaches = |needs: &Needs| needs.iter().any(|n| matches!(n, Missing::Reach(_)));
+            let reaches = |needs: &Needs| needs.iter().any(|n| matches!(n, Missing::Reach { .. }));
             out_of_reach += usize::from(needs.is_some_and(reaches));
         }
         lines.push(format!("  \"joint_{i:03}\": {}", line(&strength)));
     }
     let text = format!("{{\n{}\n}}\n", lines.join(",\n"));
-    if std::env::var_os("SILICO_WRITE_JOINT_REFERENCE").is_some() {
-        std::fs::write(REFERENCE, &text).unwrap();
-        return;
-    }
     let counts = [nuts, unknown, sleeves, parted, out_of_reach];
     assert!(
         counts
@@ -260,27 +267,9 @@ fn generated_joints_come_to_the_references_bits() {
             .all(|(got, want)| *got >= want),
         "nuts, unknown gives, sleeves, nothing left, and holes out of reach: {counts:?}"
     );
-
-    let reference = std::fs::read_to_string(REFERENCE).unwrap();
-    if reference != text {
-        let want: Vec<&str> = reference.lines().collect();
-        let got: Vec<&str> = text.lines().collect();
-        let differing: Vec<String> = want
-            .iter()
-            .zip(&got)
-            .filter(|(want, got)| want != got)
-            .map(|(want, got)| format!("reference {want}\n     this {got}"))
-            .collect();
-        panic!(
-            "{} of {} lines differ from {REFERENCE} (first 3):\n{}",
-            differing.len() + want.len().abs_diff(got.len()),
-            want.len(),
-            differing
-                .iter()
-                .take(3)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join("\n")
-        );
-    }
+    hold(
+        "joint-reference.json",
+        "SILICO_WRITE_JOINT_REFERENCE",
+        &text,
+    );
 }

@@ -81,17 +81,17 @@ pub(super) fn screw(joint: &Joint, form: &Form, grip: i128) -> Known {
             elastic_modulus, ..
         } => (Part::Nut, elastic_modulus, 0.4),
     };
-    let (bar, root) = (disc(form.nominal), disc(form.root));
+    let (bar, root) = (disc(form.nominal_diameter), disc(form.root_diameter));
     let shank = i128::from(screw.shank.nm());
-    let own = 0.4 * form.nominal / bar
+    let own = 0.4 * form.nominal_diameter / bar
         + mm(shank) / bar
         + mm(grip - shank) / root
-        + 0.5 * form.nominal / root;
+        + 0.5 * form.nominal_diameter / root;
     let moduli = both(
         &given(screw.elastic_modulus, Part::Screw, Key::ElasticModulus),
         &given(elastic_modulus, part, Key::ElasticModulus),
     );
-    moduli.map(|(screw, end)| own / screw + meeting * form.nominal / bar / end)
+    moduli.map(|(screw, end)| own / screw + meeting * form.nominal_diameter / bar / end)
 }
 
 /// The space the force spreads through in the plates: from `start` across at a head or nut,
@@ -141,14 +141,21 @@ impl Cone {
         };
         let (near, far) = (halves(from), halves(to));
 
+        let elastic_modulus = given(layer.elastic_modulus, layer.part, Key::ElasticModulus);
         // The force's width as it comes to the layer, less the hole's: it only widens.
-        let bears = if near < full {
-            less(self.start, hole) + widens(near)
+        let (across, wider) = if near < full {
+            (self.start, widens(near))
         } else {
-            less(self.width, hole)
+            (self.width, 0.0)
         };
+        let bears = less(across, hole) + wider;
         if bears <= 0.0 {
-            return Err(Needs::from([Missing::Reach(layer.part)]));
+            let mut needs = elastic_modulus.err().unwrap_or_default();
+            needs.insert(Missing::Reach {
+                part: layer.part,
+                width: Length::from_nm(across.nm() + (wider * 1e6).round() as i64),
+            });
+            return Err(needs);
         }
         // Each per unit of modulus. The study's ln[(a + h)(b − h)/((a − h)(b + h))], from a
         // to b across, is ln[1 + 2h(b − a)/((a − h)(b + h))], which a thin layer doesn't
@@ -176,8 +183,7 @@ impl Cone {
         } else {
             0.0
         };
-        given(layer.elastic_modulus, layer.part, Key::ElasticModulus)
-            .map(|modulus| (cone + sleeve) / modulus)
+        elastic_modulus.map(|modulus| (cone + sleeve) / modulus)
     }
 
     /// How much `layers` are squeezed, in the order the force comes to them, as far as
@@ -195,14 +201,14 @@ impl Cone {
     /// How much `layers` are squeezed by a force that spreads from both ends and is widest
     /// halfway, or from the head alone.
     pub(super) fn gives(&self, layers: &[Layer], two: bool) -> Known {
-        // The grip's nanometres, taken as half nanometres, are half of it.
-        let half = grip(layers);
+        // In half nanometres, so half of it is whole.
+        let whole = 2 * grip(layers);
         if two {
-            let head = self.squeezes_to(layers.iter(), half);
-            let nut = self.squeezes_to(layers.iter().rev(), half);
+            let head = self.squeezes_to(layers.iter(), whole / 2);
+            let nut = self.squeezes_to(layers.iter().rev(), whole / 2);
             sum([head, nut].into_iter())
         } else {
-            self.squeezes_to(layers.iter(), 2 * half)
+            self.squeezes_to(layers.iter(), whole)
         }
     }
 }
