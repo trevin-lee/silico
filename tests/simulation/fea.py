@@ -316,9 +316,8 @@ def read_dat(path):
     return [row for row in rows if row]
 
 
-def read_rout(path):
-    """A linear static step's displacements and stresses as CalculiX held them, in full: the
-    bytes of `vold` and of `sti` in the restart file (`restartwrite.f`)."""
+def rout_records(path):
+    """The records of a restart file, as bytes, in `restartwrite.f`'s order."""
     with open(path, "rb") as f:
         data = f.read()
     records, at = [], 0
@@ -332,6 +331,13 @@ def read_rout(path):
             if size >= 0:
                 break
         records.append(whole)
+    return records
+
+
+def read_rout(path):
+    """A linear static step's displacements and stresses as CalculiX held them, in full: the
+    bytes of `vold` and of `sti` in the restart file."""
+    records = rout_records(path)
     # The end of a step's records: vold, sti, eme, ctrl, qaold, output, ttime, irstrt.
     displacements, stresses = records[-8], records[-7]
     if len(stresses) != len(records[-6]) or len(records[-5]) != 480:
