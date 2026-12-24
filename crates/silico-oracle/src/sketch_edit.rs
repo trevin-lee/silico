@@ -4068,6 +4068,29 @@ fn settles_otherwise(p: &Prepared, fc: &FreecadEdited) -> bool {
     SETTLES_OTHERWISE.contains(&p.name.as_str()) && far() == Some(true)
 }
 
+/// How Silico made a line's extend that its own rule refuses by FreeCAD's drag, which leaves the
+/// end where it was, to the gate's 1e-7 mm: its solve doesn't keep the end at the target either
+/// (#se-a-line-s-end-that-stays). Nothing else shows it: both ends are written at the target
+/// before the solves compared, so FreeCAD's solve, which its own extend wouldn't have run from
+/// there, throws the sketch about as Silico's does (`extend_254_479` and 184 more over seeds 1
+/// to 340, of which the places of 8 told).
+fn held_but_made(p: &Prepared, s: &SilicoEdited, fc: &FreecadEdited) -> Option<String> {
+    let before = Shape::of(&p.sketch);
+    let (end, target) = written_end(&p.edit, &before)?;
+    let start = *before.points.get(&end)?;
+    let far = |a: [f64; 2], b: [f64; 2]| libm::hypot(a[0] - b[0], a[1] - b[1]) > LENGTH_TOLERANCE;
+    let id = element_id(&end).ok()?;
+    let solved = s.ours.outcome.as_ref().ok().and_then(|o| o.point(&id));
+    let made = !far(fc.dragged_end?, start)
+        && far(target, start)
+        && solved.is_none_or(|at| far(at, target));
+    made.then(|| {
+        format!(
+            "Silico made an extend whose end {end} FreeCAD's drag leaves where it was, and which Silico's solve doesn't keep at the target: the note refuses it ({NOTE}#se-a-line-s-end-that-stays)"
+        )
+    })
+}
+
 /// What an edit leaves unsettled, whose places or curves the comparison takes only where
 /// both sides settle them alike: points merged from apart (#se-the-first-point-the-request-names),
 /// a trim's curves within decision 6's band (#se-where-trim-finds-intersections), an extended arc's
@@ -4975,6 +4998,7 @@ fn compare_edited(
         settles,
     } = *unsettled;
     let mut how = Vec::new();
+    how.extend(held_but_made(p, s, fc));
     let before = Shape::of(&p.sketch);
     // A split construction circle: FreeCAD 1.1.3's pieces aren't construction, where every
     // piece of Silico's keeps it (#se-the-start-side-piece-keeps-the). Its pieces only: the

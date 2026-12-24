@@ -324,7 +324,7 @@ fn value(measured: Measured) -> f64 {
 
 /// The arcs of `sketch`'s that end at point `end` and have their two ends at distances from
 /// their centres more than [`DRAG_SHORT`] apart, each with its other end's.
-fn split_arcs(sketch: &Shape, end: &str) -> BTreeMap<String, f64> {
+pub(super) fn split_arcs(sketch: &Shape, end: &str) -> BTreeMap<String, f64> {
     let mut split = BTreeMap::new();
     for (id, m) in &sketch.members {
         let radius = |pos: i32| {

@@ -2246,3 +2246,29 @@ fn a_cutter_touches_a_curve_where_their_carriers_are_tangent_or_one_within_1e_7(
         assert_eq!(touches(&s, cutter, curve), touching, "{cutter} on {curve}");
     }
 }
+
+#[test]
+fn an_arc_is_split_where_the_written_point_is_its_end_and_off_its_other_ends_circle() {
+    // The arc a1 about the origin from p1 = (5, 0) to p2 = (0, y): its ends are 5 and y from
+    // its centre.
+    let to = |y: f64| {
+        shape(
+            &[("p1", [5.0, 0.0]), ("p2", [0.0, y]), ("p3", [0.0, 0.0])],
+            &[
+                ("a1", "arc", &[(1, "p1"), (2, "p2"), (3, "p3")]),
+                ("n1", "line", &[(1, "p1"), (2, "p2")]),
+            ],
+            &[],
+        )
+    };
+    // Each end written, the other's distance is what's left of the drag's radius.
+    let split = |y: f64, end: &str| nudge::split_arcs(&to(y), end);
+    assert_eq!(split(5.5, "p1"), BTreeMap::from([("a1".to_owned(), 5.5)]));
+    assert_eq!(split(5.5, "p2"), BTreeMap::from([("a1".to_owned(), 5.0)]));
+    // Not its centre, nor a point of nothing; nor ends no farther apart than 1e-6 mm.
+    assert_eq!(split(5.5, "p3"), BTreeMap::new());
+    assert_eq!(split(5.5, "p4"), BTreeMap::new());
+    assert_eq!(split(5.000_000_9, "p1"), BTreeMap::new());
+    assert_eq!(split(5.000_001_1, "p1").len(), 1);
+    assert_eq!(split(4.999_998_9, "p2").len(), 1);
+}
