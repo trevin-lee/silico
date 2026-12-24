@@ -941,10 +941,11 @@ fn a_curved_boolean_a_little_too_large_is_told_apart() {
 
 #[test]
 fn a_curved_boolean_freecad_builds_otherwise_is_reported_measured_precisely_or_not() {
-    // A sphere in common with a box that cuts a cap off it, FreeCAD's radius 2e-4 larger than
-    // Silico's: 6e-5 apart in volume at 10, 5e-5 at 11. Compared again with both shapes
-    // measured precisely, the first still differs; FreeCAD killed as it builds the second
-    // again, that one's own difference stays, saying why it's no more than that.
+    // A box less a sphere that breaks one of its faces, FreeCAD's radius 1e-3 larger than
+    // Silico's: 2 pi r (r + 5) 1e-3 more taken out, 4e-5 of the volume left at 10 and 5e-5 at
+    // 11, the bounding box the box's on both sides. Compared again with both shapes measured
+    // precisely, the first still differs; FreeCAD killed as it builds the second again, that
+    // one's own difference stays, saying why it's no more than that.
     let temp = scratch("precise-otherwise");
     let dir = temp.path();
     let freecad = freecad_hooked(
@@ -964,7 +965,7 @@ with open(os.environ["SILICO_ORACLE_CASES"], encoding="utf-8") as _f:
 _killed = [bool(c.get("brep")) and any(s["radius"] == 11.0 for s in _spheres(c["shape"])) for c in _cases]
 for _c in _cases:
     for _s in _spheres(_c["shape"]):
-        _s["radius"] += 2e-4
+        _s["radius"] += 1e-3
 os.environ["SILICO_ORACLE_CASES"] += ".larger"
 with open(os.environ["SILICO_ORACLE_CASES"], "w", encoding="utf-8") as _f:
     json.dump(_cases, _f)
@@ -979,15 +980,15 @@ def _hooked(*a, **k):
 FreeCAD.newDocument = _hooked
 "#,
     );
-    let common = |radius| Shape::Common {
-        base: Box::new(Shape::Sphere { radius }),
-        tool: Box::new(moved(block(30.0, 30.0, 30.0), [-5.0, -15.0, -15.0])),
+    let cut = |radius| Shape::Cut {
+        base: Box::new(moved(block(30.0, 30.0, 30.0), [-5.0, -15.0, -15.0])),
+        tool: Box::new(Shape::Sphere { radius }),
     };
     let cases = dir.join("cases");
     std::fs::create_dir_all(&cases).unwrap();
     write_cases(
         &cases,
-        &[case("larger", common(10.0)), case("killed", common(11.0))],
+        &[case("larger", cut(10.0)), case("killed", cut(11.0))],
     );
     let ran = cli(
         dir,
