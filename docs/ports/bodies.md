@@ -57,19 +57,19 @@ SolidWorks says what the techniques are for: bridging (rim and hub first, the sp
 
 **1. Move or copy a body. It matters most.** Nothing in a document moves a solid. A primitive has a `position` and no rotation; a pad follows its sketch. An imported part comes at its file's own coordinates, so without a move it can't be put anywhere, and a vendor's motor can't be cut from a bracket. Copying, with the original kept, is also what *Keep Tools*, a subtraction of one body from two, and both halves of a split need, since a solid is consumed once. The kernel has the pieces: `Op::Translate`, and `Placement`'s rotation and mirror in the copies boolean.
 
-**2. Cut a body with a plane, keeping a side. It matters.** A pocket through all does it for a plane a sketch can be drawn square to, clumsily, with a sketch drawn larger than the part. Moulds, two-part prints, and sectioned vendor parts want a plane and a side.
+**2. What touches what, and what overlaps. It matters as soon as there are two bodies.** Nothing says that two bodies overlap: the stand-in bolt below ran 2 mm into the plate and `check` had no word for it. A bolted joint, an imported part put in place, and a study of two parts pressed together all start from this question.
 
-**3. Results in pieces. It matters less than it looks.** With 1 and 2, a part is split by copying it and cutting each copy, every solid still one feature's. What's left is a pocket that cuts its base in two, refused with a message that says so. Letting one feature make several solids would touch everything that takes a feature's ID to mean a solid: `base`, `tool`, `edges` (a name starts with its feature's ID), fingerprints, the element map, patterns' chains, the timeline's edits, `export`'s bodies, the app's rows. And it needs a name for each piece that survives an edit, which FreeCAD's number in a compound doesn't, and which SolidWorks solves by asking again.
+**3. Cut a body with a plane, keeping a side. It matters.** A pocket through all does it for a plane a sketch can be drawn square to, clumsily, with a sketch drawn larger than the part. Moulds, two-part prints, and sectioned vendor parts want a plane and a side.
 
-**4. Which bodies a cut cuts. It's the app's to help with.** Silico's pocket names its one base, which is SolidWorks' *Selected bodies* with one selected. *All bodies* and Fusion's visible ones change what a file means when a body is added or hidden, so the file couldn't be read alone. A cut through two bodies is two pockets of one sketch (S2), which the app can make in one step.
+**4. Which bodies a cut cuts. The format is right as it is; making the cuts together is what's missing.** Silico's pocket or hole names its one base, which is SolidWorks' *Selected bodies* with one selected. *All bodies* and Fusion's visible ones change what a file means when a body is added or hidden, so the file couldn't be read alone. A cut through two bodies is two features of one sketch (S2), made in one step.
 
-**5. Several tools in one boolean. It's a convenience.** Three pins cut from a plate are three cuts. One boolean of them all is faster, and sometimes right where a chain isn't; FreeCAD's fixes for compound tools (`27c9c9d0ac`, `648bb8f5e4`, `f8f525e62d`, `abacccb690`, `c664e93bf4`, docs/ports/booleans.md) come with it.
+**5. Results in pieces. It matters less than it looks.** With 1 and 3, a part is split by copying it and cutting each copy, every solid still one feature's. What's left is a pocket that cuts its base in two, refused with a message that says so. Letting one feature make several solids would touch everything that takes a feature's ID to mean a solid: `base`, `tool`, `edges` (a name starts with its feature's ID), fingerprints, the element map, patterns' chains, the timeline's edits, `export`'s bodies, the app's rows. And it needs a name for each piece that survives an edit, which FreeCAD's number in a compound doesn't, and which SolidWorks solves by asking again.
 
-**6. Patterns of bodies as bodies. It can wait** for the assembly, where a repeated part belongs, or for 3.
+**6. Several tools in one boolean. It's a convenience.** Three pins cut from a plate are three cuts. One boolean of them all is faster, and sometimes right where a chain isn't; FreeCAD's fixes for compound tools (`27c9c9d0ac`, `648bb8f5e4`, `f8f525e62d`, `abacccb690`, `c664e93bf4`, docs/ports/booleans.md) come with it.
 
-**7. Delete or keep a body. It isn't needed.** A body nobody wants is a feature nobody needs: it's removed or suppressed. SolidWorks' use for it is configurations, which Silico doesn't have.
+**7. Patterns of bodies as bodies. It can wait** for the assembly, where a repeated part belongs. A joint's repeated fasteners aren't bodies (*Decided*, 3).
 
-**8. Interference between bodies. It's worth a read** to an agent placing an imported part: which bodies overlap, and by how much. `common` answers for two, by making a feature.
+**8. Delete or keep a body. It isn't needed.** A body nobody wants is a feature nobody needs: it's removed or suppressed. SolidWorks' use for it is configurations, which Silico doesn't have.
 
 ## What a bolted joint needs from bodies
 
@@ -81,14 +81,14 @@ Everything below marked *run* was run on Silico at `9a2ee33d`, over MCP, on 2026
 |---|---|---|
 | **Two bodies in contact that stay two** | **Here** *(run)*. Nothing joins solids but a feature told to: a pad joins only the `base` it names. The two plates are two bodies, 22,727.654975 and 35,078.934827 mm³, by hand 24000 − 2·π·4.5²·10 and 36000 − 2·(π·3.4²·12 + π·3.4²·(3.4/tan 59°)/3). The faces between them are 0 apart (`distance`), each with its own name | Nothing says that two bodies touch, or where. `common` of the two is refused as empty, in words that ask for more overlap |
 | **They stay in contact through edits** | **Here** *(run)*, when the upper is sketched on the lower's face: the upper plate thickened from 10 to 12 still sits on the lower, and its holes and the lower's follow | A body placed by numbers, a primitive or an import, stays where it was. The stand-in bolt did: its head ended 2 mm inside the plate, with no word |
-| **One hole through several bodies, each body's walls named** | **Here** *(run)*, as a hole feature for each body on one sketch, since a sketch is used, not consumed (S2). At the point `e0000001` the walls are `h0000001.hole.Face(G wall s0000001.sketch.Vertex.e0000001)` and `h0000002.hole.Face(G wall s0000001.sketch.Vertex.e0000001)`, both stable; one point moved moves both holes, coaxial by construction | Making them in one step; and the lower hole's depth, which is measured from the sketch's plane, so an expression has to add what lies above |
+| **One hole through several bodies, each body's walls named** | **Here** *(run)*, as a hole feature for each body on one sketch, since a sketch is used, not consumed (S2). At the point `e0000001` the walls are `h0000001.hole.Face(G wall s0000001.sketch.Vertex.e0000001)` and `h0000002.hole.Face(G wall s0000001.sketch.Vertex.e0000001)`, both stable; one point moved moves both holes, coaxial by construction | Making them in one step. And the lower hole's depth is measured from the sketch's plane, so an expression has to add what lies above it (`"=top_t + 12"`) |
 | **A size for each body** | **Here:** each hole has its own diameter, head, and extent, and `hole_sizes` has the clearance and tap drills | Nothing |
-| **Which bodies a bolt passes through, in order, and how thick each is** (the grip) | Not here. Each hole's rims are elements with positions, so an agent can work it out | A read: along a line, the bodies crossed, where each starts and ends, and the faces it crosses |
+| **Which bodies a bolt passes through, in order, and how thick each is** (the grip) | **The facts are here** *(run)*: each hole's wall has its axis and radius in `elements`, and its rims their places, so the walls on one axis, in order along it, are the stack | Nothing in the kernel. Working the stack out is the joint's |
 | **What's in contact, and how much** (the faces pressed together, and their area) | Not here | The `interference` read below |
 | **Fasteners as bodies the user didn't model** | Only as features the user would see: a primitive, a revolve, an import. By D2 each is one feature, so 8 bolts, 16 washers, and 8 nuts are 32 rows | A rule for solids a feature brings that nothing may build on: *Decided* |
 | **A fastener that follows its hole** | Not here: nothing places a solid by reference | The joint's own feature can place what it brings from the hole's names, as a hole places its tool from a sketch's points; a general *place by reference* is later |
 | **Threads that overlap on purpose** | A ⌀8 shank in a ⌀6.8 hole shares 167.384057 mm³ with it *(run)*, by hand π(4² − 3.4²)·12 | `interference` has to say what overlaps and leave the reader to know why. SolidWorks puts fasteners' in a folder of their own |
-| **Export** | **Here** *(run)*: the 3MF has an object a body and the STEP a product a body | Leaving the fasteners out of a print, which `export`'s `features` does by naming the rest |
+| **Export** | **Here** *(run)*: the 3MF has an object a body and the STEP a product a body | Nothing: `export`'s `features` leaves a body out by naming the rest |
 
 **A union isn't a way round it.** Joining the plates first and drilling once *(run)* gives one body, one wall through both, and no face between them: nothing for a joint to press on.
 
@@ -96,7 +96,26 @@ Everything below marked *run* was run on Silico at `9a2ee33d`, over MCP, on 2026
 
 ## How it fits Silico
 
-BODIES_FIT
+**D2 and S5 stay as they are:** every feature makes one solid, and one that would make two is refused. The table above is why: bodies in contact, a hole through each, sizes of their own, and names that say whose wall is whose all come from it already. What's added:
+
+- **`interference`,** a read over the model's bodies, or those named. For each pair: *apart*, with the least distance; *touching*, with each pair of faces in contact by name and the area they share; or *overlapping*, with the volume they share. It judges touching at the booleans' own fuzzy value, which the reply states, and it's never a warning, as SolidWorks runs its check when asked. It takes solids and placements, so docs/roadmap/m8-assembly.md's `interference` over instances is this read, built once. The kernel has the distance and the common; the area two faces share is new.
+- **Several features added in one step** (`add_features`, all or none, one undo step). The app's hole dialog with several bodies chosen uses it to write a hole for each, and an import of several solids needs the same. An agent can do it today inside a transaction; the server's instructions gain a line that says so.
+- **`move`,** a feature that takes a solid as its `base`, turns it about an axis, and then shifts it, each number able to be an expression. It consumes its base, and every element keeps its name, as a draft's do. With `copy` true the original stays a body, and the copy's elements take the pattern's whole-solid form under the move's own ID (`…move.Face(S1 …)`, N10), never the bare names, since one name must not find two faces.
+- **A cut by a plane,** a feature with a `base`, a plane (an origin plane, a construction plane, or a planar face by name), and the side kept. It isn't called `trim`, which is a sketch's edit here and a surface's in SolidWorks.
+- **Later:** several tools in one boolean; a hole whose depth starts at its base's own face; placing by reference, face on face and axis on axis.
+
+What was turned down, and why: a hole with several `bases` and a solid for each (it breaks "a feature's ID is one solid" for a form that can't give each body its own size); a group in the document that ties holes together (parameters already share a size); a placement on the import alone (it leaves every other body where it is).
+
+## Decided
+
+Fable, 2026-12-24, on the maintainer's behalf; his veto is open on each. Logged in the decisions log.
+
+1. **One hole through several bodies is a hole feature for each,** on one sketch's points. No format change. A test pins what the table above shows.
+2. **A hole's depth stays measured from its sketch's plane.** A start at the base's own face is a later, additive form of `extent`. Until then a head cut in a lower body is cut in the air above it.
+3. **A joint's fasteners aren't bodies.** The joint is a feature that makes no solid a later feature can take, as a sketch or a plane makes none. What it brings is worked out from its fields and references and never stored, listed apart from the bodies in every read and export, so no list of bodies changes meaning. This is a direction for the joint's design, not a format: their names, fingerprint, and default in exports come back for a ruling with it. The other way, a feature a fastener, is D2 as it stands and 32 rows for a joint of 8.
+4. **`move`, with `copy`. FORMAT, for the maintainer's veto.** `copy: true` is a use that doesn't consume, which amends D2, and its names need the next naming scheme. Its rotation goes through the polar pattern's own functions, from the document's integers.
+5. **`interference` as above.** A read, cancellable, taking a slot, on the published model as the other measures are.
+6. **S5 stays; a part is split by a copy and a cut of each.** The cut's type word is FORMAT when it's built.
 
 ## FreeCAD's tests
 
@@ -113,3 +132,13 @@ BODIES_FIT
 | `68077de39b` (2025-08, #23151) | Slice and the split tools gave pieces no names | Each feature here names its elements from its history |
 | `69498be228` (2025-11, #25293) | Slice Apart failed on a slice inside a container | None: no containers |
 | `0460563da0` (2023, #9549) | A fuse of objects inside an `App::Part` used their global places | A solid's place is in its geometry |
+
+## Experiments
+
+- **Two plates over MCP** (2026-12-24, GitHub's `ubuntu-24.04`, a temporary branch since deleted): the document of *What a bolted joint needs*, opened through `silico serve`, then the upper plate thickened, the plates joined, the bolt and the lower plate intersected, the plates intersected, one hole drilled through a union, and both exports. Each number marked *(run)* is from it. A pattern of one plate's holes was tried too and refused for a field the script left out, so patterns weren't run.
+
+## Not verified
+
+- SolidWorks' Hole Series and interference options: from search excerpts of its help, not the pages.
+- What an area shared by two curved faces costs or gives in OCCT: the first thing `interference`'s step measures.
+- A hole's sketch on a face of a body that a later edit removes, with a second body's hole on the same sketch: by the rules it's `reference_broken` for both; no run shows it.
