@@ -629,5 +629,9 @@
     VP.request();
   };
 
+  // For simulate.js, which draws its own coloured skin among the bodies.
+  VP.addGroup = (g) => scene.add(g); VP.lineMesh = lineMesh; VP.ray = ray;
+  VP.setAxesUnder = (on) => gridGroup.children.forEach((m) => { if (m.isMesh) m.material.depthWrite = !on; }); // a bent part dips below the ground, and is drawn over its axes
+
   window.VP = VP;
 })();
