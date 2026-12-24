@@ -63731,3 +63731,128 @@ fn the_renderer_tells_the_pane_while_its_frames_leave_faces_to_make() {
         },
     );
 }
+
+/// The logic run as eframe runs it for a minimized window at each of the core's wakes, till
+/// `done` says so of the app and of what the window has been told, or 10 s are up. Whether it did.
+fn hidden_until(
+    h: &mut AppHarness,
+    done: impl Fn(&AppHarness, &[ViewportCommand]) -> bool,
+) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut told = Vec::new();
+    while Instant::now() < deadline {
+        told.extend(hidden_tick(h, false, false));
+        if done(h, &told) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+#[test]
+fn gap_a_save_asked_behind_an_edit_is_done_while_the_window_is_hidden() {
+    let f = fixture();
+    let (mut h, path) = f.opened("a.silico", EXAMPLE);
+    pin_renamed(&mut h, "a.silico");
+    settled(&mut h);
+    let (hold, check) = hold_queue(&f, &h, 0);
+    type_name(&mut h, "R");
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::S);
+    step(&mut h);
+    assert_eq!(
+        h.state().tabs()[0].saves,
+        0,
+        "the save waits behind the edit"
+    );
+    hold.release();
+    let _ = check.wait();
+    let saved = ["Block", "PinQR", "Hole"];
+    let hidden = hidden_until(&mut h, |_, _| names_in(&path) == saved);
+    let then = names_in(&path);
+    // Shown again: the next frames send it.
+    step_until(&mut h, "saved once shown", |_| names_in(&path) == saved);
+    assert!(
+        hidden,
+        "hidden, the file held {then:?} for 10 s; shown, it was saved"
+    );
+}
+
+#[test]
+fn gap_b_a_quits_save_all_ends_the_app_while_the_window_is_hidden() {
+    let f = fixture();
+    let (mut h, path) = f.opened("a.silico", EXAMPLE);
+    pin_renamed(&mut h, "a.silico");
+    let (hold, check) = quit_with_save_all_held(&f, &mut h);
+    hold.release();
+    let _ = check.wait();
+    let ended = hidden_until(&mut h, |_, told| told.contains(&ViewportCommand::Close));
+    let (tabs, names) = (h.state().tabs().len(), names_in(&path));
+    step_until(&mut h, "closed once shown", |h| {
+        window_told(h, ViewportCommand::Close)
+    });
+    assert!(
+        ended,
+        "hidden, the app ran on for 10 s, {tabs} tab open, the file holding {names:?}; shown, it ended"
+    );
+}
+
+#[test]
+fn gap_c_a_quits_save_all_behind_an_edit_is_written_while_the_window_is_hidden() {
+    let f = fixture();
+    let (mut h, path) = f.opened("a.silico", EXAMPLE);
+    pin_renamed(&mut h, "a.silico");
+    settled(&mut h);
+    let (hold, check) = hold_queue(&f, &h, 0);
+    type_name(&mut h, "R");
+    close_window(&mut h);
+    step(&mut h);
+    h.get_by_role_and_label(Role::Button, "Save all")
+        .click_accesskit();
+    step(&mut h);
+    assert!(!anywhere(&h, "Save changes before quitting?"));
+    assert_eq!(
+        h.state().tabs()[0].saves,
+        0,
+        "the save waits behind the edit"
+    );
+    hold.release();
+    let _ = check.wait();
+    let saved = ["Block", "PinQR", "Hole"];
+    let hidden = hidden_until(&mut h, |_, _| names_in(&path) == saved);
+    let then = names_in(&path);
+    step_until(&mut h, "saved once shown", |_| names_in(&path) == saved);
+    assert!(
+        hidden,
+        "hidden, the file held {then:?} for 10 s; shown, it was saved"
+    );
+}
+
+#[test]
+fn gap_d_a_name_typed_in_its_field_is_asked_about_when_the_window_closes() {
+    let f = fixture();
+    let (mut h, _path) = f.opened("a.silico", EXAMPLE);
+    step_until(&mut h, "its features", |h| shows(h, "Timeline", "Pin"));
+    f2_typed(&mut h, "Pin", "Dowel");
+    assert!(
+        !h.state().tabs()[0].unsaved(),
+        "typed, not counted as unsaved"
+    );
+    close_window(&mut h);
+    assert!(
+        window_told(&h, ViewportCommand::CancelClose),
+        "the window closed, asking nothing, the typed name dropped"
+    );
+}
+
+#[test]
+fn gap_e_command_w_sends_the_typed_name_and_asks() {
+    let f = fixture();
+    let (mut h, _path) = f.opened("a.silico", EXAMPLE);
+    step_until(&mut h, "its features", |h| shows(h, "Timeline", "Pin"));
+    f2_typed(&mut h, "Pin", "Dowel");
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
+    step_until(&mut h, "the question", |h| {
+        anywhere(h, "Save changes to a.silico before closing?")
+    });
+}
