@@ -1,7 +1,9 @@
 //! The File menu's commands and Quit, each an action the menu bar and the keys run through
 //! the same code: on the shell itself, wherever the keyboard is, since the window has one.
 
-use gpui::{App, Entity, KeyBinding, Menu, MenuItem, WeakEntity, Window, actions};
+use std::cell::BorrowMutError;
+
+use gpui::{App, AppContext as _, Entity, KeyBinding, Menu, MenuItem, WeakEntity, Window, actions};
 use silico_core::kernel::Clients;
 
 use crate::Shell;
@@ -75,6 +77,32 @@ pub fn install<P: Clients + 'static>(shell: &Entity<Shell<P>>, window: &Window, 
     on(&shell, cx, |_: &Revert, documents| documents.revert());
     on(&shell, cx, |_: &Close, documents| documents.close());
     on(&shell, cx, |_: &Quit, documents| documents.ask_quit());
+}
+
+/// Whether the app may end now, asked by what isn't a window's close or an action: the quits
+/// macOS asks for (the Dock's, a logout, a restart). As `window`'s close ([`Shell::may_close`]),
+/// it asks the person first if a document holds edits, and the window closes, ending the app,
+/// once they're answered for. Once the window is gone, or GPUI is ending the app, it may.
+pub fn may_end<P: Clients + 'static>(
+    shell: &Entity<Shell<P>>,
+    window: &Window,
+    cx: &App,
+) -> impl Fn() -> bool + use<P> {
+    let (shell, window, cx) = (shell.downgrade(), window.window_handle(), cx.to_async());
+    move || {
+        let asked = window.update(&mut cx.clone(), |_, _, cx| {
+            shell.update(cx, |shell, cx| shell.may_close(cx))
+        });
+        match asked {
+            Ok(may) => may.unwrap_or(true),
+            // GPUI is in the middle of something: nothing can be asked, so nothing is lost.
+            Err(e) if e.is::<BorrowMutError>() => {
+                tracing::warn!("a quit was refused: the app couldn't ask about its documents");
+                false
+            }
+            Err(_) => true,
+        }
+    }
 }
 
 /// Action `A` does `f` to the shell's documents, unless the person is being asked something

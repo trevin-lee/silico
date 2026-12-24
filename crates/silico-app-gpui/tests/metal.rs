@@ -75,7 +75,7 @@ fn main() -> ExitCode {
 
 #[cfg(target_os = "macos")]
 mod window {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::io::Write as _;
     use std::process::ExitCode;
     use std::rc::Rc;
@@ -87,12 +87,13 @@ mod window {
         AppContext as _, AsyncApp, Bounds, Entity, WindowBounds, WindowHandle, WindowOptions, px,
         size,
     };
-    use silico_app_gpui::{Adapter, Shell, Start};
+    use silico_app_gpui::{Adapter, Shell, Start, actions, documents::Answer};
+    use silico_core::command::Sessions;
     use silico_core::kernel::Clients;
     use silico_core::views::NamedView;
 
     use super::NAME;
-    use crate::common::fake::{BLOCK, sessions};
+    use crate::common::fake::{BLOCK, edit, sessions};
 
     /// How long any one wait may take: each takes a second or two, and a mutant that breaks
     /// one fails in this, under the macOS lane's mutants' limit for the whole test.
@@ -105,6 +106,12 @@ mod window {
         let path = dir.path().join("block.silico");
         std::fs::write(&path, BLOCK).unwrap();
         let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+        let quits = silico_surface::QuitRequests::catch().unwrap();
+        // GPUI's delegate answers them now, so they're caught once.
+        assert_eq!(
+            silico_surface::QuitRequests::catch().err(),
+            Some(silico_surface::QuitError::Answered)
+        );
         gpui_platform::application().run(move |cx| {
             gpui_core::init(cx);
             cx.text_system()
@@ -118,6 +125,20 @@ mod window {
                 ))),
                 ..Default::default()
             };
+            // As the app: ended once its last window closes.
+            cx.set_quit_mode(gpui::QuitMode::LastWindowClosed);
+            // The app's end, by a quit: the test's last check, or one that ended it too soon.
+            let ending = Rc::new(Cell::new(false));
+            let ends = Rc::clone(&ending);
+            cx.on_app_quit(move |_| {
+                let ended = if ends.get() {
+                    Ok(())
+                } else {
+                    Err("a quit ended the app before it was to".to_owned())
+                };
+                async move { end(ended) }
+            })
+            .detach();
             let made = Rc::new(RefCell::new(None));
             let keep = Rc::clone(&made);
             let start = Start {
@@ -126,9 +147,11 @@ mod window {
                 adapter: Adapter::Metal,
                 scale: None,
             };
+            let held = Arc::clone(&sessions);
             let opening = cx.open_window(options, move |window, cx| {
                 let shell = cx.new(|cx| Shell::new(sessions, start, cx));
                 *keep.borrow_mut() = Some(shell.clone());
+                quits.ask(actions::may_end(&shell, window, cx));
                 cx.new(|cx| gpui_core::Root::new(shell, window, cx))
             });
             cx.spawn(async move |cx| {
@@ -136,28 +159,43 @@ mod window {
                     Ok(handle) => {
                         cx.update(|cx| cx.activate(true));
                         let shell = made.borrow().clone().unwrap();
-                        checks(cx, &shell, handle).await
+                        if std::env::var_os(AGREEING).is_some() {
+                            refused_then_agreed(cx, &shell, &held, &ending).await
+                        } else {
+                            match checks(cx, &shell, handle).await {
+                                Ok(()) => match agreed_elsewhere() {
+                                    Ok(()) => ends_at_once(cx, &shell, &ending).await,
+                                    failed => failed,
+                                },
+                                failed => failed,
+                            }
+                        }
                     }
                     Err(e) => Err(format!("the window couldn't be opened: {e}")),
                 };
                 // The temporary directory goes with the process.
                 let _ = &dir;
-                match ended {
-                    Ok(()) => {
-                        let _ = writeln!(std::io::stdout(), "test {NAME} ... ok");
-                        std::process::exit(0);
-                    }
-                    Err(why) => {
-                        let _ = writeln!(std::io::stdout(), "test {NAME} ... FAILED");
-                        let _ = writeln!(std::io::stderr(), "{why}");
-                        std::process::exit(1);
-                    }
-                }
+                end(ended)
             })
             .detach();
         });
         let _ = writeln!(std::io::stderr(), "the app ended before its checks did");
         ExitCode::FAILURE
+    }
+
+    /// The test's verdict said as libtest says it, and the process ended.
+    fn end(ended: Result<(), String>) -> ! {
+        match ended {
+            Ok(()) => {
+                let _ = writeln!(std::io::stdout(), "test {NAME} ... ok");
+                std::process::exit(0);
+            }
+            Err(why) => {
+                let _ = writeln!(std::io::stdout(), "test {NAME} ... FAILED");
+                let _ = writeln!(std::io::stderr(), "{why}");
+                std::process::exit(1);
+            }
+        }
     }
 
     /// Frames asked for till `done`, or `what` said as the failure; and failed at once on the
@@ -344,6 +382,73 @@ mod window {
                 .await;
         }
         Ok(())
+    }
+
+    /// Set for the process [`refused_then_agreed`] is checked in, which this test starts: an
+    /// app ends once, and each of a quit's two answers ends one.
+    const AGREEING: &str = "SILICO_METAL_QUIT_AGREED";
+
+    /// This test run again as the process whose quit is refused, asked about, and agreed to:
+    /// it must end itself, passed.
+    fn agreed_elsewhere() -> Result<(), String> {
+        let app = std::env::current_exe().map_err(|e| e.to_string())?;
+        let ran = std::process::Command::new(app)
+            .env(AGREEING, "1")
+            .output()
+            .map_err(|e| format!("the quit agreed to couldn't be run: {e}"))?;
+        if ran.status.success() {
+            return Ok(());
+        }
+        Err(format!(
+            "the quit agreed to: {}: {}",
+            ran.status,
+            String::from_utf8_lossy(&ran.stderr)
+        ))
+    }
+
+    /// A quit as macOS asks for one, with the block edited: GPUI's own `App::quit`, which is
+    /// AppKit's `terminate:`, as the Dock's Quit and a logout are. It's refused and the person
+    /// asked; cancelled, the app goes on; agreed to, the window closes and the app ends.
+    async fn refused_then_agreed<P: Clients + 'static>(
+        cx: &mut AsyncApp,
+        shell: &Entity<Shell<P>>,
+        sessions: &Sessions<P>,
+        ending: &Cell<bool>,
+    ) -> Result<(), String> {
+        until(cx, shell, "the block is open", |s| s.session().is_some()).await?;
+        let session = cx.update(|cx| shell.read(cx).session().copied()).unwrap();
+        edit(sessions, &session, 41);
+        cx.update(|cx| cx.quit());
+        until(cx, shell, "the quit asks about the edit", Shell::asking).await?;
+        cx.update(|cx| shell.update(cx, |s, cx| s.answer(Answer::Cancel, cx)));
+        // The app still here, and nothing asked, for as long as a quit takes to be asked for.
+        cx.background_executor().timer(Duration::from_secs(1)).await;
+        if cx.update(|cx| shell.read(cx).asking() || cx.windows().len() != 1) {
+            return Err("the quit cancelled was asked again, or closed the window".to_owned());
+        }
+        cx.update(|cx| cx.quit());
+        until(cx, shell, "the second quit asks too", Shell::asking).await?;
+        ending.set(true);
+        cx.update(|cx| shell.update(cx, |s, cx| s.answer(Answer::Go, cx)));
+        cx.background_executor().timer(PATIENCE).await;
+        Err(format!(
+            "waited {PATIENCE:?} till the quit agreed to ended the app"
+        ))
+    }
+
+    /// The same quit with nothing unsaved, which ends the app at once: the test's pass.
+    async fn ends_at_once<P: Clients + 'static>(
+        cx: &mut AsyncApp,
+        shell: &Entity<Shell<P>>,
+        ending: &Cell<bool>,
+    ) -> Result<(), String> {
+        ending.set(true);
+        cx.update(|cx| cx.quit());
+        cx.background_executor().timer(PATIENCE).await;
+        let asking = cx.update(|cx| shell.read(cx).asking());
+        Err(format!(
+            "waited {PATIENCE:?} till a quit with nothing unsaved ended the app (asked: {asking})"
+        ))
     }
 
     /// A view made alone, in no window: not seen, and drawn into only once a surface is

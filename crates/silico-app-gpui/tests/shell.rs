@@ -1049,3 +1049,69 @@ fn the_documents_are_looked_after_with_no_window_drawn() {
         },
     );
 }
+
+#[test]
+fn a_quit_macos_asks_for_is_refused_till_the_person_has_answered_for_their_edits() {
+    on_lavapipe(
+        "a_quit_macos_asks_for_is_refused_till_the_person_has_answered_for_their_edits",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell, _) = edited_block(&mut cx, dir.path(), &sessions);
+            let may_end = vcx.update(|window, cx| actions::may_end(&shell, window, cx));
+            // Asked while GPUI is in the middle of something, it's refused, nothing asked.
+            assert!(!vcx.update(|_, _| may_end()));
+            step(vcx, &shell);
+            assert!(!read(vcx, &shell, |s, _| s.asking()));
+            // Refused, and asked as Silico's own Quit asks; asked again, the question stays, one.
+            for _ in 0..2 {
+                assert!(!may_end());
+                step(vcx, &shell);
+                assert!(says(vcx, "Save changes before quitting?"));
+            }
+            press(vcx, &shell, "asking-cancel");
+            assert!(!read(vcx, &shell, |s, _| s.asking()));
+            assert_eq!(vcx.windows().len(), 1);
+            // Quit without saving: the window closes, and then the app may end.
+            assert!(!may_end());
+            step(vcx, &shell);
+            let go = vcx.debug_bounds("asking-go").unwrap().center();
+            vcx.simulate_click(go, Modifiers::none());
+            let started = Instant::now();
+            while !vcx.windows().is_empty() {
+                assert!(started.elapsed() < PATIENCE, "the window never closed");
+                std::thread::sleep(Duration::from_millis(10));
+                shell.update(vcx, |_, cx| cx.notify());
+                vcx.run_until_parked();
+            }
+            assert!(may_end());
+            let text = std::fs::read_to_string(dir.path().join("block.silico")).unwrap();
+            assert_eq!(text, BLOCK);
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn a_quit_macos_asks_for_goes_ahead_at_once_with_nothing_unsaved() {
+    on_lavapipe(
+        "a_quit_macos_asks_for_goes_ahead_at_once_with_nothing_unsaved",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("block.silico");
+            std::fs::write(&path, BLOCK).unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let start = Start {
+                path: Some(path),
+                ..untitled()
+            };
+            let (vcx, shell) = window(&mut cx, &sessions, start);
+            until(vcx, &shell, "it's open", |s, _| s.session().is_some());
+            let may_end = vcx.update(|window, cx| actions::may_end(&shell, window, cx));
+            assert!(may_end());
+            close(cx, shell);
+        },
+    );
+}

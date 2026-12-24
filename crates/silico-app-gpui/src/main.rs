@@ -100,10 +100,18 @@ fn main() -> ExitCode {
         },
         scale: viewport_scale(std::env::var("SILICO_VIEWPORT_SCALE").ok().as_deref()),
     };
+    // Before the app runs, which gives AppKit its delegate.
+    #[cfg(target_os = "macos")]
+    let quits = silico_surface::QuitRequests::catch()
+        .inspect_err(|e| tracing::error!("the Dock's Quit and a logout won't ask first: {e}"));
     show(move |window, cx| {
         let shell = cx.new(|cx| Shell::new(sessions, start, cx));
         shell.update(cx, |shell, cx| shell.keep_layout(layout, cx));
         actions::install(&shell, window, cx);
+        #[cfg(target_os = "macos")]
+        if let Ok(quits) = &quits {
+            quits.ask(actions::may_end(&shell, window, cx));
+        }
         cx.bind_keys([KeyBinding::new(
             "ctrl-alt-shift-l",
             LoseViewportDevice,

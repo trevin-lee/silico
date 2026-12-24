@@ -241,6 +241,11 @@ impl<P: Clients + 'static> Shell<P> {
             .or_else(|| self.documents.problem())
     }
 
+    /// Whether the person is being asked something (their unsaved edits, a file to replace).
+    pub fn asking(&self) -> bool {
+        self.documents.asking().is_some()
+    }
+
     /// Whether the window's view of the viewport (macOS's native view) is seen and is the one
     /// frames are drawn into: a surface made on its layer, and the view in the window, not
     /// hidden.
@@ -310,7 +315,7 @@ impl<P: Clients + 'static> Shell<P> {
     }
 
     /// The person's answer to what's asked.
-    pub(crate) fn answer(&mut self, answer: Answer, cx: &mut Context<Self>) {
+    pub fn answer(&mut self, answer: Answer, cx: &mut Context<Self>) {
         self.documents.answer(answer);
         self.tend(cx);
         cx.notify();

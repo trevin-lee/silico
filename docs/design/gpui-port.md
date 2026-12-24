@@ -282,9 +282,18 @@ no fork.
 
 ## 5. The crates
 
-- **`silico-surface`** (new, an FFI crate: its `unsafe` is AppKit's and QuartzCore's calls,
+- **`silico-surface`** (new, an FFI crate: its `unsafe` is AppKit's, QuartzCore's, and the
+  Objective-C runtime's calls,
   `NativeView::new`, and wgpu's surface on a layer). The viewport's view on macOS (`MetalView`),
-  empty elsewhere. It has no other job and stays small.
+  empty elsewhere. And the quits macOS asks for (`QuitRequests`): the Dock's Quit, a logout, and
+  a restart all reach AppKit's `terminate:`, which asks the app's delegate
+  `applicationShouldTerminate:`. GPUI's delegate has no such method, so one is added to its
+  class before the app runs. It asks what the window's close button asks
+  (`silico_app_gpui::actions::may_end`): with nothing unsaved the app ends at once; with an edit
+  unsaved it answers `NSTerminateCancel`, the person is asked as Cmd+Q asks, and the app quits
+  if they agree. Cancelling calls off a logout or a restart, as other Mac apps do while a
+  document is unsaved: macOS says which app stopped it, and the person logs out again once
+  they've answered. It has no other job and stays small.
 - **`silico-app-gpui`** (new): the GPUI app. Phase 0's spike, then the port's home; renamed
   `silico-app` when the egui app is removed.
 - **`silico-ui`** (new, the port's first step): the egui app's logic that isn't egui's, moved
@@ -523,14 +532,13 @@ app keeps working throughout.
 
 ## 9. What Silico needs from GPUI and gpui-essentials
 
-None blocked the spike; the first blocks step 4. Each is written up for Trevin, never pushed from
-here:
+None blocks a step. Each is written up for Trevin, never pushed from here:
 
-- **A quit macOS asks for.** GPUI's app delegate has no `applicationShouldTerminate:`, so the Dock's
-  Quit, a logout, or a restart ends the app with nothing asked, its unsaved edits lost; Silico's
-  own Quit (its menu and Cmd+Q) and the window's close button do ask. No edit can be made in the
-  window till step 4, so it's fixed before then: in GPUI, or in `silico-surface`, whose AppKit
-  calls would add the method and answer it `NSTerminateCancel` while anything is unsaved.
+- **A quit macOS asks for.** GPUI's app delegate has no `applicationShouldTerminate:` (neither 0.3.0
+  nor its main branch on 2026-12-24), and `App::on_app_quit` runs too late to refuse, so the Dock's
+  Quit, a logout, or a restart would end the app with nothing asked, its unsaved edits lost.
+  `silico-surface` adds the method meanwhile (section 5), until GPUI has a quit that can be
+  refused; its catch then fails, saying so, if GPUI answers the method itself.
 - **Native views on Linux** (and Windows), for a viewport there: an X11 or Wayland subsurface
   GPUI places as it places an `NSView`, which the viewport's wgpu device draws into.
 - **A vertical `SplitView`** and **a tree view** in gpui-core: Silico builds its own meanwhile
