@@ -52,3 +52,6 @@ crates/silico-surface/src/macos.rs | MetalView::set_scale | replace != with == |
 crates/silico-surface/src/macos.rs | MetalView::scale | replace MetalView::scale -> f64 with 0.0 | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
 crates/silico-surface/src/macos.rs | MetalView::scale | replace MetalView::scale -> f64 with 1.0 | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
 crates/silico-surface/src/macos.rs | MetalView::scale | replace MetalView::scale -> f64 with -1.0 | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+# The egui app's menu bar, built for macOS alone, its quits asked of the app itself.
+crates/silico-app/src/mac_menu.rs | show | replace show -> Result<(), muda::Error> with Ok(()) | #797 crates/silico-app/tests/quit.swift
+crates/silico-app/src/mac_menu.rs | show | replace == with != | #797 crates/silico-app/tests/quit.swift
