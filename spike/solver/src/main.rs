@@ -479,6 +479,20 @@ fn proofs() {
         rounded = rounded.max(if b.holds { far(&b.poses) } else { f64::INFINITY });
     }
     println!("    {n} answers: again moves {again:.3e} mm at most; rounded, {rounded:.3e}");
+    println!("AT SIZE, what can't hold: how long it takes to say so");
+    let mut lift = scissor(50, 40.0);
+    lift.joint("too-high", Kind::Ball, 0, Pose::at([0.0, 6000.0, 0.0]), 100, Pose::at([50.0, 0.0, 0.0]), 0.0);
+    let mut reach = chain(100);
+    reach.joint("too-far", Kind::Revolute, 0, Pose::at([1100.0, 0.0, 0.0]), 100, Pose::at([10.0, 0.0, 0.0]), 0.0);
+    // And what can: the chain's end pinned 600 mm out, its 101 pins one loop.
+    let mut loop_ = chain(100);
+    loop_.joint("shut", Kind::Revolute, 0, Pose::at([600.0, 0.0, 0.0]), 100, Pose::at([10.0, 0.0, 0.0]), 0.0);
+    for (what, m) in [("a lift 1 m short", lift), ("a chain 100 mm short", reach), ("a chain with slack", loop_)] {
+        let t = Instant::now();
+        let a = solve::solve(&m.sys, &m.start);
+        let ms = t.elapsed().as_secs_f64() * 1e3;
+        println!("    {what}: {} after {} steps, {} nudges, {ms:.1} ms", if a.holds { "holds" } else { "refused" }, a.steps, a.nudges);
+    }
     println!("WHICH JOINTS, at the least error found");
     for c in &cases {
         if !matches!(c.right, Want::Refused) {
