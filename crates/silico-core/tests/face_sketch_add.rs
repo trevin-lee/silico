@@ -9,6 +9,7 @@
 //! are silico-kernel's tests/face_sketches.rs.
 
 use super::model::WAIT;
+use super::plane_docs::{cube, strs};
 use super::sweeps::{box_at, document, one_side, pad, rectangle};
 
 use std::sync::Arc;
@@ -57,10 +58,6 @@ fn planar_boxes() -> FakeKernel {
     kernel
 }
 
-fn cube() -> String {
-    box_at("b0000001", [0.0, 0.0, 0.0], 10.0, 10.0, 10.0)
-}
-
 /// A 4 × 2 rectangle from (1, 1), sketch `id`, its plane `plane` (any JSON).
 fn sketch_on(id: &str, plane: Value) -> Value {
     let mut sketch: Value =
@@ -89,8 +86,7 @@ fn opened_on(kernel: FakeKernel, features: &[String]) -> Opened {
         move || Ok(Box::new(sketches.clone()) as Box<dyn SketchSolver>),
     );
     let path = dir.path().join("part.silico");
-    let features: Vec<&str> = features.iter().map(String::as_str).collect();
-    std::fs::write(&path, document(&features)).unwrap();
+    std::fs::write(&path, document(&strs(features))).unwrap();
     let opened = Opened {
         _dir: dir,
         sessions,

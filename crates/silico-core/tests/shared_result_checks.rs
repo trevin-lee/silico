@@ -5,7 +5,7 @@
 //! proofs, then each path (fresh, warm in memory, the disk cache) for a sketch feature's
 //! no-op refusal: the same refusal, in the feature's own words, once.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use super::commands::engine;
+use super::fake_rebuild::engine;
 use super::model::WAIT;
 use super::sweeps;
 
