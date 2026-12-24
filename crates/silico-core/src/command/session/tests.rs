@@ -2461,6 +2461,14 @@ fn a_save_as_claims_its_path_before_it_writes_so_no_session_opens_it_meanwhile()
         problems.errors()[0].message(),
         format!("{} is already open in session {}", shown_path(&to), f.id)
     );
+    // It hasn't lost a file there: it's about to write one, so there's no text to keep.
+    assert_eq!(problems.errors()[0].cause(), None);
+    assert_eq!(
+        problems.errors()[0].suggestion(),
+        Some(
+            "close session s1, which this client opened, then open again: s1 claims it, but may hold another file, or none"
+        )
+    );
     let committed = response.result.unwrap();
     assert!(committed.written);
     assert_eq!(f.session().held.read().path(), to.to_str());
@@ -2493,6 +2501,29 @@ fn a_sessions_own_save_while_an_open_reads_its_file_leaves_it_working_on_it() {
     std::fs::rename(&path, &moved).unwrap();
     std::os::unix::fs::symlink(&moved, &path).unwrap();
     assert!(works_on(&moved));
+}
+
+#[test]
+fn a_session_whose_file_is_gone_since_an_open_read_it_is_that_opens_candidate() {
+    // #524: nothing is left where the open read its file, so the session holds its text, and
+    // is never to be closed for it: by its own path, and by a link there to the one asked
+    // for. With another document put at its path, that's what it would go on in.
+    let f = opened(STORED);
+    let path = std::fs::canonicalize(&f.path).unwrap();
+    let found = std::fs::File::open(&path).unwrap();
+    let works_on = |asked: &Path| registry::works_on(&f.sessions.registry, f.id, asked, &found);
+    let moved = path.with_file_name("moved.silico");
+    std::fs::rename(&path, &moved).unwrap();
+    // Moved, not gone: `moved` opens once the session's closed.
+    assert!(!works_on(&moved));
+    std::os::unix::fs::symlink(&moved, &path).unwrap();
+    std::fs::remove_file(&moved).unwrap();
+    assert!(works_on(&moved));
+    std::fs::remove_file(&path).unwrap();
+    assert!(works_on(&path));
+    std::fs::write(&path, BOX).unwrap();
+    assert!(!works_on(&moved));
+    assert!(works_on(&path));
 }
 
 #[test]

@@ -141,7 +141,7 @@ const REREAD: &str =
 /// What to do about a file at `path` the session couldn't take as it is now.
 fn put_back(path: &Path) -> String {
     format!(
-        "put the file back at {}, or close the session and open the file where it is now",
+        "put the file back at {}, or close the session and open the file where it is now: the session holds its text until it's closed (text, at the revision status gives)",
         quoted(path)
     )
 }

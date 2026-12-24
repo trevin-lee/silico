@@ -1886,10 +1886,10 @@ pub const NOT_RELOADED: &str =
     "the session reads its file before each command to find changes made outside it";
 
 /// What to do about a session's file at `path` (as `open` was given it) gone or grown too
-/// long, outside a transaction.
+/// long, outside a transaction: the session may hold the last copy of its text (#524).
 pub(super) fn put_back(path: &str) -> String {
     format!(
-        "put the file back at {}, or close the session and open the file where it is now",
+        "put the file back at {}, or close the session and open the file where it is now: the session holds its text until it's closed (text, at the revision status gives)",
         shown_path(Path::new(path))
     )
 }
