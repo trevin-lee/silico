@@ -1063,7 +1063,7 @@ fn a_quit_macos_asks_for_is_refused_till_the_person_has_answered_for_their_edits
             // Asked while GPUI is in the middle of something, it's refused, nothing asked.
             assert!(!vcx.update(|_, _| may_end()));
             step(vcx, &shell);
-            assert!(!read(vcx, &shell, |s, _| s.asking()));
+            assert!(!read(vcx, &shell, |s, _| s.is_asking()));
             // Refused, and asked as Silico's own Quit asks; asked again, the question stays, one.
             for _ in 0..2 {
                 assert!(!may_end());
@@ -1071,7 +1071,7 @@ fn a_quit_macos_asks_for_is_refused_till_the_person_has_answered_for_their_edits
                 assert!(says(vcx, "Save changes before quitting?"));
             }
             press(vcx, &shell, "asking-cancel");
-            assert!(!read(vcx, &shell, |s, _| s.asking()));
+            assert!(!read(vcx, &shell, |s, _| s.is_asking()));
             assert_eq!(vcx.windows().len(), 1);
             // Quit without saving: the window closes, and then the app may end.
             assert!(!may_end());

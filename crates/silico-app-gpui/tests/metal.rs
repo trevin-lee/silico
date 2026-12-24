@@ -419,15 +419,15 @@ mod window {
         let session = cx.update(|cx| shell.read(cx).session().copied()).unwrap();
         edit(sessions, &session, 41);
         cx.update(|cx| cx.quit());
-        until(cx, shell, "the quit asks about the edit", Shell::asking).await?;
+        until(cx, shell, "the quit asks about the edit", Shell::is_asking).await?;
         cx.update(|cx| shell.update(cx, |s, cx| s.answer(Answer::Cancel, cx)));
         // The app still here, and nothing asked, for as long as a quit takes to be asked for.
         cx.background_executor().timer(Duration::from_secs(1)).await;
-        if cx.update(|cx| shell.read(cx).asking() || cx.windows().len() != 1) {
+        if cx.update(|cx| shell.read(cx).is_asking() || cx.windows().len() != 1) {
             return Err("the quit cancelled was asked again, or closed the window".to_owned());
         }
         cx.update(|cx| cx.quit());
-        until(cx, shell, "the second quit asks too", Shell::asking).await?;
+        until(cx, shell, "the second quit asks too", Shell::is_asking).await?;
         ending.set(true);
         cx.update(|cx| shell.update(cx, |s, cx| s.answer(Answer::Go, cx)));
         cx.background_executor().timer(PATIENCE).await;
@@ -445,7 +445,7 @@ mod window {
         ending.set(true);
         cx.update(|cx| cx.quit());
         cx.background_executor().timer(PATIENCE).await;
-        let asking = cx.update(|cx| shell.read(cx).asking());
+        let asking = cx.update(|cx| shell.read(cx).is_asking());
         Err(format!(
             "waited {PATIENCE:?} till a quit with nothing unsaved ended the app (asked: {asking})"
         ))

@@ -242,7 +242,7 @@ impl<P: Clients + 'static> Shell<P> {
     }
 
     /// Whether the person is being asked something (their unsaved edits, a file to replace).
-    pub fn asking(&self) -> bool {
+    pub fn is_asking(&self) -> bool {
         self.documents.asking().is_some()
     }
 

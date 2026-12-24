@@ -1,9 +1,10 @@
 //! The File menu's commands and Quit, each an action the menu bar and the keys run through
 //! the same code: on the shell itself, wherever the keyboard is, since the window has one.
 
-use std::cell::BorrowMutError;
+use std::cell::Cell;
+use std::rc::Rc;
 
-use gpui::{App, AppContext as _, Entity, KeyBinding, Menu, MenuItem, WeakEntity, Window, actions};
+use gpui::{App, Entity, KeyBinding, Menu, MenuItem, WeakEntity, Window, actions};
 use silico_core::kernel::Clients;
 
 use crate::Shell;
@@ -82,26 +83,37 @@ pub fn install<P: Clients + 'static>(shell: &Entity<Shell<P>>, window: &Window, 
 /// Whether the app may end now, asked by what isn't a window's close or an action: the quits
 /// macOS asks for (the Dock's, a logout, a restart). As `window`'s close ([`Shell::may_close`]),
 /// it asks the person first if a document holds edits, and the window closes, ending the app,
-/// once they're answered for. Once the window is gone, or GPUI is ending the app, it may.
+/// once they're answered for. Once the window has closed, it may.
 pub fn may_end<P: Clients + 'static>(
     shell: &Entity<Shell<P>>,
     window: &Window,
     cx: &App,
 ) -> impl Fn() -> bool + use<P> {
-    let (shell, window, cx) = (shell.downgrade(), window.window_handle(), cx.to_async());
-    move || {
-        let asked = window.update(&mut cx.clone(), |_, _, cx| {
-            shell.update(cx, |shell, cx| shell.may_close(cx))
-        });
-        match asked {
-            Ok(may) => may.unwrap_or(true),
-            // GPUI is in the middle of something: nothing can be asked, so nothing is lost.
-            Err(e) if e.is::<BorrowMutError>() => {
-                tracing::warn!("a quit was refused: the app couldn't ask about its documents");
-                false
-            }
-            Err(_) => true,
+    let (shell, window) = (shell.downgrade(), window.window_handle());
+    let closed = Rc::new(Cell::new(false));
+    let closes = Rc::clone(&closed);
+    let watching = cx.on_window_closed(move |_, id| {
+        if id == window.window_id() {
+            closes.set(true);
         }
+    });
+    let cx = cx.to_async();
+    move || {
+        // Watched for as long as this is asked.
+        let _ = &watching;
+        if closed.get() {
+            return true;
+        }
+        window
+            .update(&mut cx.clone(), |_, _, cx| {
+                shell.update(cx, |shell, cx| shell.may_close(cx))
+            })
+            .and_then(|may| may)
+            .unwrap_or_else(|e| {
+                // GPUI is in the middle of something, so nothing can be asked: nothing is lost.
+                tracing::warn!("a quit was refused, its documents not asked about: {e:#}");
+                false
+            })
     }
 }
 
