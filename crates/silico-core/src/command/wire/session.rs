@@ -376,9 +376,9 @@ pub enum DiskSchema {
     /// The bytes the session last read or wrote.
     Unchanged,
     /// Other bytes. With no transaction open, the session reloads them itself (`reload`);
-    /// inside one, its `commit` is refused as a `conflict` until it rolls back. A file this
-    /// session's own save left part written reads `changed` too, and isn't reloaded: the
-    /// next save says where its old text is.
+    /// inside one, a `commit` that would write over them is refused as a `conflict` until
+    /// the session rolls back. A file this session's own save left part written reads
+    /// `changed` too, and isn't reloaded: the next save says where its old text is.
     Changed,
     /// No file at its path.
     Gone,

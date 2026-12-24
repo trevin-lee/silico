@@ -3988,8 +3988,9 @@ impl Tab {
                     // the one `begin` saw, that it wrote nothing, and the file matches, if
                     // the commit's own read found it so. The core writes nothing too of a
                     // file changed or gone since (an unchanged transaction loses nothing),
-                    // and says so (`outside`), which the reload's banner tells. Not of a
-                    // save to close, whose tab goes.
+                    // and says so (`outside`): the reload's banner tells of a change it
+                    // reloads, and the status bar of any other. Not of a save to close,
+                    // whose tab goes.
                     if let Ok(committed) = &response.result
                         && !then_close
                     {

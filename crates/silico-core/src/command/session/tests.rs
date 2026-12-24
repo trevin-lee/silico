@@ -2432,6 +2432,45 @@ fn a_commit_that_writes_nothing_says_how_it_finds_a_file_this_session_left_part_
 }
 
 #[test]
+fn a_commit_of_edits_over_a_file_this_session_left_part_written_is_refused_and_keeps_them() {
+    // Only a commit with nothing to write ends over it: with the lug 20 long, by an edit in
+    // the transaction, there's work to lose, so it's refused and the edit still held.
+    let f = opened(STORED);
+    let old = f.path.with_file_name(".a.silico.fmt-1");
+    *f.session().held.session_changing().part_written_mut() = Some(old.clone());
+    let half = &COMMITTED[..COMMITTED.len() / 2];
+    std::fs::write(&f.path, half).unwrap();
+    f.begin();
+    f.edit(&longer());
+    let response = f.sessions.commit(&f.id).wait();
+    assert!(response.session.unwrap().transaction);
+    assert_eq!(
+        response.result.unwrap_err().errors(),
+        [part_written(f.path.to_str().unwrap(), &old)]
+    );
+    let text = f.sessions.text(&f.id, None).wait().result.unwrap().text;
+    assert!(text.contains("\"length\": 20,"), "{text}");
+    assert_eq!(f.file(), half);
+}
+
+#[test]
+fn a_commit_that_writes_nothing_says_how_it_finds_the_file_beside_what_the_gate_refuses() {
+    // A document the gate refuses (a length of 0), held as opened, over a file this session's
+    // own save left part written: both said.
+    let f = opened(FLAT);
+    let old = f.path.with_file_name(".a.silico.fmt-1");
+    *f.session().held.session_changing().part_written_mut() = Some(old);
+    std::fs::write(&f.path, "part written").unwrap();
+    f.begin();
+    let committed = f.sessions.commit(&f.id).wait().result.unwrap();
+    assert_eq!(
+        (committed.written, committed.outside),
+        (false, Some(FoundOutside::Changed))
+    );
+    assert_eq!(committed.problems.errors()[0].parameter(), Some("length"));
+}
+
+#[test]
 fn a_commit_that_writes_nothing_says_nothing_of_a_part_written_file_whose_old_text_is_back() {
     let f = opened(STORED);
     let old = f.path.with_file_name(".a.silico.fmt-1");
@@ -2457,6 +2496,9 @@ fn a_save_as_from_a_file_left_part_written_writes_and_says_where_its_old_text_is
     // it as the session wrote it clears the mark).
     f.sessions.begin(&f.id).wait().result.unwrap();
     *f.session().held.session_changing().part_written_mut() = Some(old.clone());
+    // As the mark says: the first half of the new text.
+    let half = &COMMITTED[..COMMITTED.len() / 2];
+    std::fs::write(&f.path, half).unwrap();
     let to = f.path.with_file_name("b.silico");
     let response = f.sessions.save_as(&f.id, &to, false).wait();
     let committed = response.result.unwrap();
@@ -2464,6 +2506,7 @@ fn a_save_as_from_a_file_left_part_written_writes_and_says_where_its_old_text_is
     // The file it wrote is the session's now: nothing to say of the old one but its mark.
     assert_eq!(committed.outside, None);
     assert!(to.exists());
+    assert_eq!(f.file(), half);
     // Beside STORED's drift, one: the old file's, last.
     let io: Vec<_> = committed
         .problems

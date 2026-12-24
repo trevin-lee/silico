@@ -1064,6 +1064,63 @@ fn a_file_changed_while_a_transactions_commit_rebuilds_has_the_commits_advice() 
 }
 
 #[test]
+fn a_commit_that_writes_nothing_says_of_a_file_changed_while_it_rebuilt() {
+    // #517: the file as held when the commit read it, then, as it waits for BLOCK's rebuild,
+    // left otherwise: read again, it's said, with the rebuild's problems, none; and the
+    // transaction's ended, the change left for the next command to reload.
+    let cases: [(&str, fn(&Path), FoundOutside); 2] = [
+        (
+            "changed",
+            |path| std::fs::write(path, higher()).unwrap(),
+            FoundOutside::Changed,
+        ),
+        (
+            "gone",
+            |path| std::fs::remove_file(path).unwrap(),
+            FoundOutside::Gone,
+        ),
+    ];
+    for (what, leave, found) in cases {
+        let f = opened(BLOCK);
+        answer(f.sessions.begin(&f.id)).result.unwrap();
+        let hold = f.kernel.hold(is_box);
+        let running = f.sessions.commit(&f.id);
+        assert!(f.kernel.wait_running(1, HANG));
+        leave(&f.path);
+        hold.release();
+        let commit = answer(running);
+        assert!(!commit.session.as_ref().unwrap().transaction, "{what}");
+        let committed = commit.result.unwrap();
+        assert_eq!(
+            (committed.written, committed.outside),
+            (false, Some(found)),
+            "{what}"
+        );
+        assert_eq!(committed.problems.total(), 0, "{what}");
+    }
+    // An edit's own commit too, made outside a transaction, which leaves the document as it
+    // was: 40 long already.
+    let f = opened(BLOCK);
+    let hold = f.kernel.hold(is_box);
+    let running = f.sessions.set_field(
+        &f.id,
+        Revision::OPENED,
+        id("k7f2qx3m"),
+        "length".to_owned(),
+        value("40"),
+    );
+    assert!(f.kernel.wait_running(1, HANG));
+    f.write(&higher());
+    hold.release();
+    let committed = answer(running).result.unwrap().commit.unwrap();
+    assert_eq!(
+        (committed.written, committed.outside),
+        (false, Some(FoundOutside::Changed))
+    );
+    assert_eq!(f.file(), higher());
+}
+
+#[test]
 fn inside_a_transaction_a_file_grown_too_long_is_a_change_like_any_other() {
     let f = opened(BLOCK);
     answer(f.sessions.begin(&f.id)).result.unwrap();
