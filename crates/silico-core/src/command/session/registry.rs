@@ -714,7 +714,9 @@ pub(super) enum Unclaimed {
 }
 
 impl Unclaimed {
-    /// The refusal of `open` of the file at `given`, as `open` was given it.
+    /// The refusal of `open` of the file at `given`, as `open` was given it: held by
+    /// another session, that session its one candidate, what to use in place of the open
+    /// (#524).
     fn opening(self, given: &Path) -> Problems {
         Problems::from(match self {
             Unclaimed::Held(holder) => Error::new(
@@ -724,7 +726,8 @@ impl Unclaimed {
             .with_parameter("path")
             .with_suggestion(format!(
                 "use session {holder}, which this client opened, or close it first"
-            )),
+            ))
+            .with_candidates([holder.to_string()]),
             Unclaimed::Unreadable(error) => error.with_parameter("path"),
         })
     }

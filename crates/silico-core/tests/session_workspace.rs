@@ -90,6 +90,17 @@ fn refused_with_cause<T: std::fmt::Debug>(
     )
 }
 
+/// The one error of a refused response: the field it names, and its candidates.
+fn field_and_candidates<T: std::fmt::Debug>(
+    response: &silico_core::command::Response<T>,
+) -> (Option<&str>, Vec<&str>) {
+    let problems = response.result.as_ref().unwrap_err();
+    assert_eq!(problems.total(), 1, "{problems:?}");
+    let e = &problems.errors()[0];
+    let candidates = e.candidates().iter().map(String::as_str).collect();
+    (e.parameter(), candidates)
+}
+
 fn value(text: &str) -> Node {
     silico_core::document::json::read(text.as_bytes()).unwrap()
 }
@@ -136,6 +147,79 @@ fn a_relative_path_is_opened_made_and_saved_in_the_workspace_and_named_as_given(
         refusal(&alias).1,
         "\"alias.silico\" is already open in session s3"
     );
+}
+
+#[test]
+fn an_open_refused_as_open_already_gives_the_session_that_holds_the_file_as_its_candidate() {
+    // #524: `part.silico` in s1 and `other.silico` in s2, 41 long by hand. The second opened
+    // again, by its path, through a link to it, and through one to the directory: refused,
+    // s2 the one candidate, and the session a client goes on in, reading no message.
+    let f = fixture();
+    f.file("part.silico", BOX);
+    let other = BOX.replace("\"length\": 40", "\"length\": 41");
+    assert_ne!(other, BOX);
+    f.file("other.silico", &other);
+    f.session_of("part.silico");
+    f.session_of("other.silico");
+    let link = |to: &str, at: &str| {
+        std::os::unix::fs::symlink(f.work.join(to), f.work.join(at)).unwrap();
+    };
+    link("other.silico", "alias.silico");
+    link(".", "here");
+    for again in ["other.silico", "alias.silico", "here/other.silico"] {
+        let refused = answer(f.sessions.open(again, false));
+        assert_eq!(refused.session, None, "{again}");
+        let (field, candidates) = field_and_candidates(&refused);
+        assert_eq!((field, &candidates[..]), (Some("path"), &["s2"][..]));
+        let holder = SessionId::parse(candidates[0]).unwrap();
+        let text = answer(f.sessions.text(&holder, None)).result.unwrap();
+        assert_eq!(text.text, other, "{again}");
+    }
+    // Made where s2's file was, gone from disk since: s2 holds the path all the same.
+    std::fs::remove_file(f.work.join("other.silico")).unwrap();
+    let made = answer(f.sessions.open("other.silico", true));
+    assert_eq!(field_and_candidates(&made), (Some("path"), vec!["s2"]));
+}
+
+#[test]
+fn no_other_refusal_of_an_open_and_no_other_refusal_naming_a_holder_carries_a_candidate() {
+    // #524: a candidate says "go on in this session", so no other refusal of an `open` has
+    // one, nor a Save As onto a file s2 holds, or a command that finds s2's file at its own
+    // path, where s2 is no fix.
+    let f = fixture();
+    f.file("part.silico", BOX);
+    f.file("other.silico", BOX);
+    std::fs::create_dir(f.work.join("sub")).unwrap();
+    let s1 = f.session_of("part.silico");
+    f.session_of("other.silico");
+    for (given, create, field) in [
+        ("missing.silico", false, "path"),
+        ("sub", false, "path"),
+        ("../outside/part.silico", false, "path"),
+        ("../outside/new.silico", true, "path"),
+        ("nowhere/new.silico", true, "path"),
+        ("sub/", true, "path"),
+        ("part.silico", true, "create"),
+    ] {
+        let refused = answer(f.sessions.open(given, create));
+        assert_eq!(
+            field_and_candidates(&refused),
+            (Some(field), vec![]),
+            "{given}, create {create}"
+        );
+    }
+    answer(f.sessions.begin(&s1)).result.unwrap();
+    let saved = answer(f.sessions.save_as(&s1, "other.silico", true));
+    assert_eq!(refusal(&saved).1, "\"other.silico\" is open in session s2");
+    assert_eq!(field_and_candidates(&saved), (Some("path"), vec![]));
+    answer(f.sessions.rollback(&s1)).result.unwrap();
+    swap_for_link(&f.work.join("part.silico"), &f.work.join("other.silico"));
+    let found = answer(f.sessions.text(&s1, None));
+    assert_eq!(
+        refusal(&found).1,
+        "\"part.silico\" is already open in session s2"
+    );
+    assert_eq!(field_and_candidates(&found), (Some("path"), vec![]));
 }
 
 #[test]
