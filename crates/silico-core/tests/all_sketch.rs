@@ -34,6 +34,8 @@ mod adversarial_decision5_parts;
 mod adversarial_drag_commands;
 #[path = "adversarial_drag_session.rs"]
 mod adversarial_drag_session;
+#[path = "adversarial_held_tangency.rs"]
+mod adversarial_held_tangency;
 #[path = "adversarial_load_path.rs"]
 mod adversarial_load_path;
 #[path = "adversarial_redundant_resolve.rs"]
