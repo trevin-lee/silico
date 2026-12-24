@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use silico_core::document::{self, NamingScheme};
 use silico_core::naming::NAMING_SCHEMES_READ;
 use silico_oracle::{
-    Case, Difference, Outcome, Tolerance, differences, generate, load, outcomes, run,
+    Case, Difference, Outcome, Shape, Tolerance, differences, generate, load, outcomes, precisely,
+    run,
 };
 
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle");
@@ -233,6 +234,72 @@ fn freecads_measures_are_compared_not_silicos_precise_ones() {
         panic!("{theirs:?}")
     };
     assert!((precise - theirs.volume).abs() > 1e-3 * theirs.volume);
+}
+
+#[test]
+fn a_curved_boolean_only_freecads_way_measures_apart_is_no_difference() {
+    // A cone common a sphere and a torus common a torus (#538): FreeCAD's way measures the two
+    // sides' shapes 1.3e-5 and 1.0e-4 apart, and both of them 4e-4 and 1.2e-2 too large. By
+    // hand, slice by slice, their volumes are 641.4226563 (the two disks' intersection at each
+    // height, Simpson's rule) and 375.8197210 (the annuli's, adaptive Gauss-Kronrod).
+    for (seed, index, by_hand) in [(243, 21, 641.422_656_3), (105, 120, 375.819_721_0)] {
+        let case = generate::cases(seed, index + 1).remove(index);
+        assert_eq!(case.shape.operation(), "common");
+        let tolerance = Tolerance::of(&case.shape);
+        assert_eq!(tolerance, Tolerance::CURVED_BOOLEAN);
+        let cases = [case];
+        let (ours, theirs) = outcomes(&cases).unwrap().remove(0);
+        let how = differences(&ours, &theirs, tolerance);
+        assert!(!how.is_empty(), "{seed}: measured alike FreeCAD's way");
+        let found = run(&cases).unwrap().differences;
+        assert!(found.is_empty(), "{}", report(&found));
+        let shape = &cases[0].shape;
+        let (ours, theirs) = precisely(&[(shape, shape)]).unwrap().remove(0).unwrap();
+        for side in [ours, theirs] {
+            let Outcome::Built(measured) = side else {
+                panic!("{side:?}")
+            };
+            let off = (measured.volume - by_hand).abs() / by_hand;
+            assert!(off < 1e-6, "{seed}: {} against {by_hand}", measured.volume);
+        }
+    }
+}
+
+#[test]
+fn shapes_that_differ_differ_measured_precisely_and_a_side_that_refuses_says_so() {
+    // A cylinder of radius 10 less a ball at its side of radius 3.03, and of 3: the ball's
+    // half is 1.7 mm³ larger, 2.8e-4 of the whole.
+    let bitten = |radius| Shape::Cut {
+        base: Box::new(Shape::Cylinder {
+            radius: 10.0,
+            height: 20.0,
+        }),
+        tool: Box::new(Shape::Translate {
+            shape: Box::new(Shape::Sphere { radius }),
+            by: [10.0, 0.0, 10.0],
+        }),
+    };
+    let (a, b) = (bitten(3.03), bitten(3.0));
+    // A fillet larger than its box: neither side builds it.
+    let refused = Shape::Fillet {
+        shape: Box::new(Shape::Block {
+            dx: 1.0,
+            dy: 1.0,
+            dz: 1.0,
+        }),
+        edges: vec![1],
+        radius: 5.0,
+    };
+    let pairs = precisely(&[(&a, &b), (&refused, &a), (&a, &refused), (&a, &a)]).unwrap();
+    let differ = |i: usize| {
+        let (ours, theirs) = pairs[i].as_ref().unwrap();
+        differences(ours, theirs, Tolerance::CURVED_BOOLEAN)
+    };
+    assert!(differ(0)[0].starts_with("volume"), "{:?}", differ(0));
+    assert_eq!(differ(3), Vec::<String>::new());
+    let why = |i: usize| pairs[i].as_ref().unwrap_err();
+    assert!(why(1).starts_with("Silico's: "), "{}", why(1));
+    assert!(why(2).starts_with("FreeCAD's: "), "{}", why(2));
 }
 
 #[test]

@@ -18,12 +18,14 @@ pub mod features;
 pub mod freecad;
 pub mod generate;
 pub mod measures;
+mod precise;
 pub mod silico;
 pub mod sketch;
 pub mod sketch_edit;
 
 pub use case::{Case, Chamfer, Shape, load};
 pub use compare::{Measured, Outcome, Tolerance, differences};
+pub use precise::precisely;
 
 /// A case whose two outcomes differ, and how.
 #[derive(Debug, Clone, PartialEq)]
@@ -160,7 +162,10 @@ pub struct Validity {
     pub freecad: Option<bool>,
 }
 
-/// Runs `cases` through Silico and FreeCAD, each compared to its shape's [`Tolerance`].
+/// Runs `cases` through Silico and FreeCAD, each compared to its shape's [`Tolerance`]. A
+/// boolean of curved shapes that differs is compared again with each side's shape measured
+/// precisely ([`precisely`]), which says whether the shapes differ or only FreeCAD's way of
+/// measuring them.
 pub fn run(cases: &[Case]) -> Result<Report, String> {
     let mut report = Report::default();
     for (case, (ours, theirs)) in cases.iter().zip(outcomes(cases)?) {
@@ -186,6 +191,31 @@ pub fn run(cases: &[Case]) -> Result<Report, String> {
             });
         }
     }
+    // The booleans of curved shapes both sides built and measure apart: whether the shapes
+    // are, both measured precisely.
+    let again: Vec<(usize, &Shape)> = report
+        .differences
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| matches!((&d.ours, &d.theirs), (Outcome::Built(_), Outcome::Built(_))))
+        .filter_map(|(i, d)| Some((i, &cases.iter().find(|c| c.name == d.case)?.shape)))
+        .filter(|(_, shape)| Tolerance::of(shape) == Tolerance::CURVED_BOOLEAN)
+        .collect();
+    let pairs: Vec<(&Shape, &Shape)> = again.iter().map(|(_, shape)| (*shape, *shape)).collect();
+    for ((i, _), pair) in again.iter().zip(precisely(&pairs)?) {
+        let Some(difference) = report.differences.get_mut(*i) else {
+            continue;
+        };
+        match pair {
+            Ok((ours, theirs)) => {
+                difference.how = differences(&ours, &theirs, Tolerance::CURVED_BOOLEAN);
+            }
+            Err(why) => difference
+                .how
+                .push(format!("not measured precisely: {why}")),
+        }
+    }
+    report.differences.retain(|d| !d.how.is_empty());
     Ok(report)
 }
 
