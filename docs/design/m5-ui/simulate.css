@@ -27,7 +27,7 @@ span.tb-label:hover { background: none; color: var(--g550); }
 .sim-ck.stop, .sim-ck.warn { background: var(--g150); }
 .sim-ck .btn { margin-top: -1px; }
 .sim-check.flash .sim-ck.stop { box-shadow: inset 0 0 0 1px var(--red); }
-.sim-motions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.sim-motions { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 4px; }
 .sim-motions button { height: 18px; padding: 0 6px; border-radius: 3px; background: var(--g250); color: var(--g750); font-size: var(--fs-small); }
 .sim-motions button:hover { background: var(--g350); color: var(--g1000); }
 .sim-motions button.on { background: var(--blue); color: var(--blue-text); }
@@ -57,6 +57,7 @@ span.tb-label:hover { background: none; color: var(--g550); }
 .dlg-status.err { background: var(--alert-red-bg); color: #ffd1d6; align-items: flex-start; }
 .dlg-status.sim-sum { flex-wrap: wrap; }
 .sim-search { margin: 4px var(--pad); padding-left: 6px; color: var(--g550); }
+.sim-mats-h { display: flex; justify-content: space-between; padding: 4px 14px 2px; color: var(--g550); font-size: var(--fs-small); }
 .sim-mats { margin: 0 6px 4px; max-height: 228px; overflow: auto; }
 .sim-mats button { display: flex; width: 100%; height: 24px; align-items: center; justify-content: space-between; padding: 0 8px; border-radius: var(--r-sm); color: var(--g750); }
 .sim-mats button:hover { background: var(--g250); color: var(--g1000); }
@@ -65,6 +66,7 @@ span.tb-label:hover { background: none; color: var(--g550); }
 .sim-log { margin: 0 var(--pad); padding: 8px; background: var(--g50); border-radius: var(--r-sm); color: var(--g750); white-space: pre-wrap; user-select: text; }
 
 /* Results. */
+.sim-changes { padding-bottom: 2px; } .sim-changes .v { color: var(--alert-warn-text); }
 .sim-table { width: calc(100% - 2 * var(--pad)); margin: 2px var(--pad) 6px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .sim-table th { font-weight: inherit; color: var(--g550); font-size: var(--fs-small); }
 .sim-table th, .sim-table td { text-align: right; height: 22px; padding: 0 0 0 6px; }
@@ -101,6 +103,11 @@ span.tb-label:hover { background: none; color: var(--g550); }
 .sim-legend.old .bar { filter: saturate(.4) brightness(.72); }
 /* The prototype's own words on its numbers, in the prototype strip's colours: not part of the app. */
 .sim-fake { padding: 5px 10px 6px; border-top: 1px dashed #6d4bb0; color: #a991e0; background: #1b1430; font-size: 10.5px; line-height: 14px; border-radius: 0 0 var(--r) var(--r); }
+
+/* What comes later, shown in the prototype's own colours in state s24 alone. */
+.tb-panel.sim-later, .sim-later > .row { box-shadow: inset 0 0 0 1px #6d4bb0; background: #1b1430; }
+.tb-panel.sim-later .tb-label, .sim-later .r-meta, .sim-later .r-name, .sim-later .r-icon { color: #a991e0; }
+.canvas-hint.sim-note { background: #1b1430; border: 1px dashed #6d4bb0; color: #d9c8ff; }
 
 /* The prototype strip: more states than it was drawn for, and the kinds of colour sight to look with. */
 #proto .proto-list { max-height: calc(100vh - 60px); overflow: auto; }

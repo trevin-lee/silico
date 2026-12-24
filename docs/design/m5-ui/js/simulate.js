@@ -17,21 +17,23 @@
     simMaterial: '<path d="M10 2.5l6.5 3.7v7.6L10 17.5l-6.5-3.7V6.2z"/><path d="M4.5 9.5l5-5M4.2 13.5l8.6-8.6M7 15.3l8.8-8.8M10.5 16.5l5.7-5.7" opacity=".6"/>',
     simFixture: '<path d="M10 4l4.5 7.5h-9z" fill="currentColor" fill-opacity=".3"/><path d="M3 11.5h14M5 15l2-3.5M9 15l2-3.5M13 15l2-3.5"/>',
     simSlider: '<path d="M10 3.5l4 6.5H6z" fill="currentColor" fill-opacity=".3"/><circle cx="7.5" cy="12.3" r="1.6"/><circle cx="12.5" cy="12.3" r="1.6"/><path d="M3 15.5h14"/>',
-    simForce: '<path d="M10 2.5v9.5M6.8 9l3.2 3.4L13.200 9"/><path d="M3 15.500h14" /><path d="M3 15.500l3-1.500h11l-3 1.500" opacity=".5"/>',
-    simPressure: '<path d="M4 3.500h12M4.500 3.500v7M8.200 3.500v7M11.800 3.500v7M15.500 3.500v7"/><path d="M3.200 9l1.300 1.700L5.800 9M6.900 9l1.300 1.700L9.500 9M10.500 9l1.300 1.700L13.100 9M14.200 9l1.300 1.700L16.800 9"/><path d="M3 14.500h14"/>',
-    simGravity: '<circle cx="10" cy="5.500" r="3"/><path d="M10 10.500v6.500M7.500 14.600L10 17l2.500-2.400"/>',
-    simMesh: '<path d="M3 5l7-2.500L17 5v9.500l-7 3-7-3z"/><path d="M3 5l7 4.500L17 5M10 9.500v8M3 14.500l7-5 7 5M3 9.800l7-.3 7 .3" opacity=".7"/>',
-    simRun: '<path d="M6 3.500l10 6.500-10 6.500z" fill="currentColor" fill-opacity=".35"/>',
-    simPause: '<path d="M7 4.500v11M13 4.500v11" stroke-width="2.600"/>',
-    simStress: '<path d="M3 13.500c4 0 5-7 7-7s3 7 7 7"/><path d="M3 16.500h14" opacity=".5"/><circle cx="10" cy="6.500" r="1.500" fill="currentColor"/>',
-    simMove: '<path d="M3 6h14" stroke-dasharray="2 1.800" opacity=".6"/><path d="M3 6c6 0 10 2 13.500 8.500"/><path d="M16.800 8.500v3" /><path d="M15.500 10.300l1.300 1.500 1.300-1.500" opacity=".8"/>',
-    simFactor: '<path d="M3 15a7 7 0 0 1 14 0"/><path d="M10 15l3.500-5.500"/><path d="M3 15h1.500M15.500 15H17M10 8v1.500"/>',
-    simOutline: '<path d="M4 7l6-3.500L16 7v7l-6 3.500L4 14z" stroke-dasharray="2.200 1.800"/>',
-    simBands: '<rect x="6" y="2.500" width="8" height="15" rx="1"/><path d="M6 6.200h8M6 10h8M6 13.800h8"/>',
-    simHigh: '<path d="M3.500 16.500l4-7 3 3.500 6-9"/><path d="M13 4h3.500v3.500"/>',
-    simLow: '<path d="M3.500 4l4 7 3-3.500 6 9"/><path d="M13 16.500h3.500V13"/>',
-    simProbe: '<path d="M10 17.500v-6"/><circle cx="10" cy="7.500" r="4"/><circle cx="10" cy="7.500" r="1.200" fill="currentColor"/>',
-    simGlyphs: '<path d="M6 3v7M4 8l2 2.200L8 8"/><path d="M14 7l3 5h-6z"/><path d="M10 12h8M3 15h14"/>',
+    simForce: '<path d="M10 2.5v9.5M6.8 9l3.2 3.4L13.2 9"/><path d="M3 15.5h14" /><path d="M3 15.5l3-1.5h11l-3 1.5" opacity=".5"/>',
+    simPressure: '<path d="M4 3.5h12M4.5 3.5v7M8.2 3.5v7M11.8 3.5v7M15.5 3.5v7"/><path d="M3.2 9l1.3 1.7L5.8 9M6.9 9l1.3 1.7L9.5 9M10.5 9l1.3 1.7L13.1 9M14.2 9l1.3 1.7L16.8 9"/><path d="M3 14.5h14"/>',
+    simGravity: '<circle cx="10" cy="5.5" r="3"/><path d="M10 10.5v6.5M7.5 14.6L10 17l2.5-2.4"/>',
+    simMesh: '<path d="M3 5l7-2.5L17 5v9.5l-7 3-7-3z"/><path d="M3 5l7 4.5L17 5M10 9.5v8M3 14.5l7-5 7 5M3 9.8l7-.3 7 .3" opacity=".7"/>',
+    simRun: '<path d="M6 3.5l10 6.5-10 6.5z" fill="currentColor" fill-opacity=".35"/>',
+    simPause: '<path d="M7 4.5v11M13 4.5v11" stroke-width="2.6"/>',
+    simStress: '<path d="M3 13.5c4 0 5-7 7-7s3 7 7 7"/><path d="M3 16.5h14" opacity=".5"/><circle cx="10" cy="6.5" r="1.5" fill="currentColor"/>',
+    simMove: '<path d="M3 6h14" stroke-dasharray="2 1.8" opacity=".6"/><path d="M3 6c6 0 10 2 13.5 8.5"/><path d="M16.8 8.5v3" /><path d="M15.5 10.3l1.3 1.5 1.3-1.5" opacity=".8"/>',
+    simFactor: '<path d="M3 15a7 7 0 0 1 14 0"/><path d="M10 15l3.5-5.5"/><path d="M3 15h1.5M15.5 15H17M10 8v1.5"/>',
+    simOutline: '<path d="M4 7l6-3.5L16 7v7l-6 3.5L4 14z" stroke-dasharray="2.2 1.8"/>',
+    simBands: '<rect x="6" y="2.5" width="8" height="15" rx="1"/><path d="M6 6.2h8M6 10h8M6 13.8h8"/>',
+    simHigh: '<path d="M3.5 16.5l4-7 3 3.5 6-9"/><path d="M13 4h3.5v3.5"/>',
+    simLow: '<path d="M3.5 4l4 7 3-3.5 6 9"/><path d="M13 16.5h3.5V13"/>',
+    simLink: '<path d="M3 4.5h9v6H3z"/><path d="M8 10.5h9v6H8z"/><path d="M8 10.5h4" stroke-width="2.6"/>',
+    simBolt: '<path d="M6 3.5h8v3H6zM6 14h8v2.5H6z" fill="currentColor" fill-opacity=".3"/><path d="M8.5 6.5V14M11.5 6.5V14"/><path d="M2.5 6.5h15M2.5 10.2h6M11.5 10.2h6M2.5 14h15" opacity=".6"/>',
+    simProbe: '<path d="M10 17.5v-6"/><circle cx="10" cy="7.5" r="4"/><circle cx="10" cy="7.5" r="1.2" fill="currentColor"/>',
+    simGlyphs: '<path d="M6 3v7M4 8l2 2.2L8 8"/><path d="M14 7l3 5h-6z"/><path d="M10 12h8M3 15h14"/>',
   });
 
   // ───────── Materials: typical handbook values, each to be checked against the supplier's ─────────
@@ -47,7 +49,7 @@
   const matById = (id) => MATERIALS.find((m) => m.id === id);
 
   // ───────── What the workspace shows. A view, as the camera is: never in the document. ─────────
-  const V = { ws: 'design', tab: 'setup', show: 'stress', bands: false, outline: true, high: true, low: false, glyphs: true, mesh: false, scale: 'auto', range: 'result', target: null, playing: false, phase: 1, hover: null, probes: [], free: null, flash: 0, sight: null };
+  const V = { ws: 'design', tab: 'setup', show: 'stress', bands: false, outline: true, high: true, low: false, glyphs: true, mesh: false, scale: 'auto', range: 'result', target: null, playing: false, phase: 1, hover: null, probes: [], free: null, flash: -1e9, sight: null, later: false };
   const RUNS = new Map(); // a study's results, newest last, each under the key of everything that made it
   const FAILS = new Map();
   let job = null;
@@ -65,6 +67,15 @@
   const geoNow = (d) => (d.built && d.built.geoParams) || null;
   const body = (d) => bodyOf(geoNow(d));
   const faceOf = (g, stable) => (g ? g.faces.find((f) => f.stable === stable) : null);
+  // The centre of mass, from the body's own triangles.
+  function massCentre(g) {
+    if (g.com) return g.com; const c = V3(0, 0, 0); let v = 0;
+    for (const f of g.faces) {
+      const { position: p, normal: m } = f.geom.attributes, ix = f.geom.index, hole = f.radius === F.HOLE; const P = (i, k) => { const q = ix ? ix.getX(i) : i; return V3(k.getX(q), k.getY(q), k.getZ(q)); };
+      for (let i = 0; i < (ix ? ix.count : p.count); i += 3) { const a = P(i, p), b = P(i + 1, p), q = P(i + 2, p); const out = f.kind === 'plane' ? V3(...f.normal) : P(i, m).multiplyScalar(hole ? -1 : 1); const w = Math.abs(a.dot(b.clone().cross(q))) * Math.sign(a.dot(out)); v += w; c.addScaledVector(a.add(b).add(q), w / 4); }
+    }
+    return (g.com = c.divideScalar(v));
+  }
   const centre = (g) => V3(g.bbox[0] / 2, g.bbox[1] / 2, g.bbox[2] / 2);
   function lostWhy(d, stable) { const m = stable.split('.')[0]; const f = d.features.find((x) => x.id === m); if (!f) return 'the feature that made it is gone'; const h = d.health[m]; return h === 'suppressed' ? f.name + ' is suppressed' : h === 'healthy' ? f.name + ' no longer makes it' : f.name + " doesn't build"; }
 
@@ -112,11 +123,12 @@
     else if (!(m.sy > 0)) add('material', 'warn', `${m.name} has no yield strength`, 'The study runs, but gives no safety factor', { label: 'Edit…', act: 'dlg', v: 'material' });
     else add('material', 'ok', m.name, "Body1's material", null);
     const lost = [].concat(...st.fixtures.map((x) => x.faces.filter((s) => !faceOf(g, s)).map((s) => ({ x, s, w: 'fixture' }))), ...st.loads.map((x) => (x.faces || []).filter((s) => !faceOf(g, s)).map((s) => ({ x, s, w: x.kind }))));
-    for (const l of lost) add('lost-' + l.x.id, 'stop', `${l.x.name} lost a face`, `${lostWhy(d, l.s)}. Its name is kept, and never moved to another face`, { label: 'Edit…', act: 'edit', v: l.x.id, code: 'reference_broken', stable: l.s });
+    for (const x of new Set(lost.map((l) => l.x))) { const names = lost.filter((l) => l.x === x).map((l) => l.s); add('lost-' + x.id, 'stop', `${x.name} lost ${names.length === 1 ? 'a face' : names.length + ' faces'}`, lostWhy(d, names[0]), { label: 'Edit…', act: 'edit', v: x.id }); Object.assign(R[R.length - 1], { code: 'reference_broken', names }); }
     const free = freeMotions(st, g);
     if (!st.fixtures.length) add('held', 'stop', 'Nothing holds Body1', 'It would drift off at the first push', { label: 'Add a fixture…', act: 'dlg', v: 'fixture' });
+    else if (lost.some((l) => l.w === 'fixture')) free.length = 0;
     else if (free.length) add('held', 'stop', `Body1 can still move ${free.length === 1 ? 'one way' : free.length + ' ways'}`, null, { label: 'Add a fixture…', act: 'dlg', v: 'fixture' });
-    else if (!lost.some((l) => l.w === 'fixture')) add('held', 'ok', st.fixtures.length === 1 ? `${st.fixtures[0].name} holds Body1 still` : `${st.fixtures.length} fixtures hold Body1 still`, null, null);
+    else add('held', 'ok', st.fixtures.length === 1 ? `${st.fixtures[0].name} holds Body1 still` : `${st.fixtures.length} fixtures hold Body1 still`, null, null);
     R.free = free;
     const pushes = st.loads.filter((l) => l.kind !== 'gravity' ? l.size !== 0 && l.faces.length : true); const sum = totalLoad(d, st, g);
     if (!pushes.length) add('loads', 'stop', 'Nothing pushes on Body1', 'With no load there is nothing to work out', { label: 'Add a force…', act: 'dlg', v: 'force' });
@@ -275,9 +287,9 @@
   // The prototype's states that open on results have them at once.
   function runNow(d) { const j = begin(d, active(d)); j.t0 -= 3150; MESHED.add(j.mk); keep(j); }
   function keep(j) {
-    const s = F.sample(j.inputs.geo, j.inputs.mat.E, j.h); const Fz = -j.sum.z || 1e-9; const f = Math.abs(Fz);
+    const s = F.sample(j.inputs.geo, j.inputs.mat.E, j.h); const f = j.sum.length() || 1e-9, Fz = j.sum.z > 1e-6 ? -f : f;
     const run = { key: j.key, inputs: j.inputs, h: j.h, n: j.n, seconds: (performance.now() - j.t0) / 1000, force: Fz, s, max: s.top.s * f, min: s.low.s * f, far: s.far.u * f, sy: j.inputs.mat.sy, parts: j.parts, sum: j.sum, geom: null };
-    run.factor = run.sy ? run.sy / run.max : null; run.where = where(run);
+    run.factor = run.sy ? run.sy / run.max : null; run.where = where(run); run.asDrawn = drawnCase(j);
     const k = j.d.uid + '/' + j.sid; const L = (RUNS.get(k) || []).filter((r) => r.key !== run.key); L.push(run); RUNS.set(k, L.slice(-6)); return run;
   }
   function finish() {
@@ -286,7 +298,10 @@
     if (free) { V.tab = 'results'; S.sel = []; S.selRow = null; V.show = V.show || 'stress'; V.probes = []; }
     A.render(); A.toast(`${j.name} is done in ${fmt(run.seconds, 1)} s.${here ? '' : ' Its results are in the Simulation workspace.'}`, 'check');
   }
-  function where(run) { const p = run.s.top.p, r = run.inputs.geo.r, geo = run.inputs.geo; if (!(r > 0) && Math.abs(p.x - geo.tu) < 0.6 && Math.abs(p.z - geo.tb) < 0.6) return { words: 'on the sharp inside corner', doubt: 'corner' }; if (p.x < 0.6) return { words: "at the fixture's edge", doubt: 'fixture' }; return { words: run.s.top.face === 'Face9' ? "on Inside corner's fillet" : 'on ' + run.s.top.face, doubt: null }; }
+  // Whether the study is the one case the sample numbers were worked for: held by its back, pushed straight up or down on its base.
+  function drawnCase(j) { const g = bodyOf(j.inputs.geo), st = j.inputs.st, is = (s, id) => { const f = faceOf(g, s); return !!f && f.id === id; }; return st.fixtures.every((x) => x.kind === 'fixed' && x.faces.every((s) => is(s, 'Face8'))) && st.loads.every((l) => l.kind === 'gravity' || l.faces.every((s) => is(s, 'Face5'))) && Math.hypot(j.sum.x, j.sum.y) < 1e-6 * f1(j.sum); }
+  const f1 = (v) => v.length() || 1;
+  function where(run) { const p = run.s.top.p, r = run.inputs.geo.r, geo = run.inputs.geo; if (!(r > 0) && Math.abs(p.x - geo.tu) < 0.6 && Math.abs(p.z - geo.tb) < 0.6) return { words: 'at a sharp corner', doubt: 'corner' }; if (p.x < 0.6) return { words: "at a fixture", doubt: 'fixture' }; return { words: run.s.top.face === 'Face9' ? 'at Inside corner' : 'on ' + run.s.top.face, doubt: null }; }
   function failed(kind) { const j = job; job = null; const k = j.d.uid + '/' + j.sid; FAILS.set(k, { kind, key: j.key, h: j.h, n: j.n, seconds: (performance.now() - j.t0) / 1000 }); V.tab = 'setup'; A.render(); A.toast(`${j.name} stopped: ${kind === 'mesh' ? "the mesh couldn't be made" : 'the solver ran out of memory'}.`, 'error', 'err'); }
   function cancelQuiet() { clearTimeout(timer); job = null; }
   function cancelRun() { if (!job) return; const n = job.name, [, w] = PH[job.at]; clearTimeout(timer); job = null; A.render(); A.toast(`${n} cancelled during "${w}". Nothing in the document changed.`); }
@@ -295,12 +310,14 @@
   // ───────── Numbers in words ─────────
   const sig = (v) => { const a = Math.abs(v); return a === 0 ? '0' : a >= 1000 ? fmt(v, 0) : a >= 100 ? fmt(v, 0) : a >= 10 ? fmt(v, 1) : a >= 1 ? fmt(v, 2) : fmt(v, 3); };
   const MPa = (v) => sig(v) + ' MPa';
-  const factorWords = (f) => (f == null ? '–' : f >= 10 ? fmt(Math.floor(f), 0) : f >= 2 ? fmt(Math.floor(f * 10) / 10, 1) : fmt(Math.floor(f * 100) / 100, 2)); // rounded down, so it's never overstated
+  const factorWords = (f) => (f == null ? '–' : f >= 10 ? fmt(Math.floor(f), 0) : f >= 2 ? (Math.floor(f * 10 + 1e-9) / 10).toFixed(1) : (Math.floor(f * 100 + 1e-9) / 100).toFixed(2)); // rounded down, so it's never overstated
   const RES = {
     stress: { name: 'Stress', long: 'von Mises stress', unit: 'MPa', icon: 'simStress', key: (r) => MPa(r.max), end: 'highest' },
     move: { name: 'Displacement', long: 'Displacement', unit: 'mm', icon: 'simMove', key: (r) => sig(r.far) + ' mm', end: 'largest' },
     factor: { name: 'Safety factor', long: 'Safety factor', unit: '', icon: 'simFactor', key: (r) => (r.factor ? factorWords(r.factor) : 'no yield strength'), end: 'smallest' },
   };
+  // The browser's rows give a glance, not a reading: whole MPa, hundredths of a millimetre.
+  const glance = (r, k) => (k === 'stress' ? (r.max >= 10 ? fmt(r.max, 0) + ' MPa' : MPa(r.max)) : k === 'move' ? (r.far >= 0.1 ? fmt(r.far, 2) + ' mm' : sig(r.far) + ' mm') : r.factor ? factorWords(r.factor) : 'none');
   const TOP = 10; // a factor of 10 and more is one end of its scale
   function shown(d, st) { const r = lastRun(d, st); return r && V.show === 'factor' && !r.factor ? 'stress' : V.show; }
   function span(run, what) {
@@ -338,19 +355,20 @@
       float s = clamp(0.2 + clamp(dot(normalize(vec3(1.,2.,3.)),n),0.,1.) + 0.5*clamp(dot(normalize(vec3(-1.,-3.,-5.)),n),0.,1.), 0., 1.); gl_FragColor = vec4(uColor*s, uA); }`;
   function drawResults(run) {
     const s = run.s; const g = new T.BufferGeometry(); const P = new Float32Array(s.pos); g.setAttribute('position', new T.BufferAttribute(P, 3)); g.setAttribute('normal', new T.BufferAttribute(s.nor, 3)); g.setAttribute('aS', new T.BufferAttribute(new Float32Array(s.stress.length), 1));
-    const m = new T.ShaderMaterial({ vertexShader: surfVS, fragmentShader: surfFS, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, uniforms: { uRamp: { value: F.RAMP.map((c) => new T.Color(c)) }, uLo: { value: 0 }, uHi: { value: 1 }, uBands: { value: 0 }, uHatch: { value: 0 }, uOld: { value: 0 }, uK: { value: 0 }, uMode: { value: 0 }, uPx: { value: Math.min(devicePixelRatio || 1, 2) } } });
-    const skin = new T.Mesh(g, m); skin.frustumCulled = false; const wire = new T.Group(), lines = new T.Group(), ghost = new T.Group(); G.add(skin, wire, lines, ghost);
+    const m = new T.ShaderMaterial({ vertexShader: surfVS, fragmentShader: surfFS, side: T.DoubleSide, transparent: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, uniforms: { uRamp: { value: F.RAMP.map((c) => new T.Color(c)) }, uLo: { value: 0 }, uHi: { value: 1 }, uBands: { value: 0 }, uHatch: { value: 0 }, uOld: { value: 0 }, uK: { value: 0 }, uMode: { value: 0 }, uPx: { value: Math.min(devicePixelRatio || 1, 2) } } });
+    const skin = new T.Mesh(g, m); skin.frustumCulled = false; skin.renderOrder = 1.5; const wire = new T.Group(), lines = new T.Group(), ghost = new T.Group(); G.add(skin, wire, lines, ghost);
     const b = Geo.buildBracket(run.inputs.geo); const edges = b.edges.map((e) => { const out = []; for (let i = 0; i < e.pts.length - 1; i++) { const n = Math.max(1, Math.ceil(e.pts[i].distanceTo(e.pts[i + 1]) / 2.5)); for (let k = 0; k < n; k++) out.push(e.pts[i].clone().lerp(e.pts[i + 1], k / n)); } out.push(e.pts[e.pts.length - 1].clone()); return { pts: out, u: out.map((p) => s.field.move(p)) }; });
-    b.edges.forEach((e) => { const l = VP.lineMesh(e.pts, '#cfd3da', 1, 0.42); l.renderOrder = 1; ghost.add(l); });
     drawn = { kind: 'results', run, skin, wire, lines, ghost, edges, P, meshOn: false };
   }
   function wires(faces, move, scale) { const pts = []; const seen = new Set(); for (const f of faces) for (const t of f.tris) for (let i = 0; i < 3; i++) { const a = t[i], b = t[(i + 1) % 3]; const k = f.id + (a < b ? a + '_' + b : b + '_' + a); if (seen.has(k)) continue; seen.add(k); for (const q of [a, b]) { const p = f.map(...f.pts[q]); if (move) p.addScaledVector(move(p), scale); pts.push(p.x, p.y, p.z); } } const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pts, 3)); return g; }
+  // The part as it was, drawn only where it moved: elsewhere the two outlines would fight over the same pixels.
+  function outline(D, k) { D.ghost.clear(); for (const e of D.edges) { let part = []; const put = () => { if (part.length > 1) { const l = VP.lineMesh(part, '#cfd3da', 1, 0.42); l.renderOrder = 2; D.ghost.add(l); } part = []; }; e.pts.forEach((p, i) => { if (e.u[i].length() * Math.abs(k) > 0.25) part.push(p); else put(); }); put(); } }
   // Where everything goes for the scale and the moment of the animation.
   function pose() {
     const D = drawn; if (D.kind !== 'results') return; const run = D.run, k = scaleOf(run) * run.force * V.phase, s = run.s;
-    if (D.k !== k) { D.k = k; for (let i = 0; i < D.P.length; i++) D.P[i] = s.pos[i] + s.move[i] * k; D.skin.geometry.attributes.position.needsUpdate = true; D.skin.geometry.computeBoundingSphere(); D.lines.clear(); for (const e of D.edges) { const l = VP.lineMesh(e.pts.map((p, i) => p.clone().addScaledVector(e.u[i], k)), '#101010', 1.4, 1); l.renderOrder = 2; D.lines.add(l); } D.wk = null; }
+    if (D.k !== k) { D.k = k; for (let i = 0; i < D.P.length; i++) D.P[i] = s.pos[i] + s.move[i] * k; D.skin.geometry.attributes.position.needsUpdate = true; D.skin.geometry.computeBoundingSphere(); D.lines.clear(); for (const e of D.edges) { const l = VP.lineMesh(e.pts.map((p, i) => p.clone().addScaledVector(e.u[i], k)), '#101010', 1.4, 1); l.renderOrder = 2; D.lines.add(l); } outline(D, k); D.wk = null; }
     D.ghost.visible = V.outline && Math.abs(k) > 0;
-    if (V.mesh && D.wk !== k) { D.wk = k; D.wire.clear(); const w = new T.LineSegments(wires(s.skin.faces, s.field.move, k), new T.LineBasicMaterial({ color: '#101010', transparent: true, opacity: 0.45 })); w.renderOrder = 1; D.wire.add(w); } D.wire.visible = V.mesh;
+    if (V.mesh && D.wk !== k) { D.wk = k; D.wire.clear(); const w = new T.LineSegments(wires(s.skin.faces, s.field.move, k), new T.LineBasicMaterial({ color: '#101010', transparent: true, opacity: 0.45 })); w.renderOrder = 1.6; D.wire.add(w); } D.wire.visible = V.mesh;
   }
   function paint(d, st) {
     const D = drawn, run = D.run, what = shown(d, st), sp = span(run, what), u = D.skin.material.uniforms, a = D.skin.geometry.attributes.aS; const f = Math.abs(run.force);
@@ -369,7 +387,6 @@
   function drawGhost(d, mo) { const g = body(d); const c = centre(g); const w = new T.Group(); w.position.copy(c); for (const e of g.edges) { const l = VP.lineMesh(e.pts.map((p) => p.clone().sub(c)), '#ffffff', 1.5, 0.85); l.renderOrder = 5; l.material.depthTest = false; w.add(l); } G.add(w); drawn = { kind: 'ghost', w, c, mo }; swing(); }
   function swing() { const { w, c, mo } = drawn; const k = still ? 1 : Math.sin((performance.now() - (V.free ? V.free.t0 : 0)) / 520); w.position.copy(c); w.rotation.set(0, 0, 0); if (mo.kind === 't') w.position.setComponent(mo.axis, c.getComponent(mo.axis) + 7 * k); else w.rotation[['x', 'y', 'z'][mo.axis]] = 0.16 * k; }
 
-  let checkMemo = null;
   function mode(d) {
     if (!on() || (S.dialog && !ours())) return 'off'; const st = active(d); if (!st) return 'setup';
     if (V.tab === 'results' && lastRun(d, st) && !ours()) return 'results'; return V.mesh || (ours() && S.dialog.type === 'mesh' && V.mesh) ? 'mesh' : 'setup';
@@ -377,15 +394,15 @@
   function sync() {
     const d = doc(), md = d ? mode(d) : 'off'; const st = d && active(d); let k = md;
     if (md === 'results') { k += lastRun(d, st).key; } else if (md === 'mesh') k += meshKey(d, st);
-    const g = md === 'setup' && st ? body(d) : null; checkMemo = md !== 'off' && st ? check(d, st) : null;
-    const f = md === 'setup' && st ? failOf(d, st) : null; const free = checkMemo && checkMemo.free ? checkMemo.free : [];
+    const g = md === 'setup' && st ? body(d) : null; const R = md !== 'off' && st ? check(d, st) : null;
+    const f = md === 'setup' && st ? failOf(d, st) : null; const free = R && R.free ? R.free : [];
     if (md === 'setup' && f) k += 'fail' + f.kind; else if (md === 'setup' && g && st.fixtures.length && free.length && !ours()) { if (!V.free || !free.some((m) => m.label === V.free.label)) V.free = { ...free[0], t0: performance.now() }; k += 'free' + V.free.label + geoKey(d); } else if (md === 'setup') V.free = null;
     if (drawn.key !== k) {
       G.clear(); drawn = { kind: null }; if (md === 'results') drawResults(lastRun(d, st)); else if (md === 'mesh') drawMesh(geoNow(d), Math.max(1, sizeOf(st))); else if (f && f.kind === 'mesh') tint(g.faces.filter((x) => x.kind === 'cylinder' && x.radius === F.HOLE), '#ff3865', 1); else if (V.free && k.includes('free')) drawGhost(d, V.free);
       drawn.key = k;
     }
     if (md === 'results') { pose(); paint(d, st); }
-    const hide = md === 'results' || md === 'mesh'; if (hide !== mine || hide) { VP.setBodyVisible(S.vis.body && !hide); mine = hide; } G.visible = S.vis.body; if (d && on()) showFaces(d); VP.request(); loop();
+    const hide = md === 'results' || md === 'mesh'; if (hide !== mine || hide) { VP.setBodyVisible(S.vis.body && !hide); mine = hide; } VP.setAxesUnder(md === 'results'); G.visible = S.vis.body; if (d && on()) showFaces(d); VP.request(); loop();
   }
   const geoKey = (d) => JSON.stringify(geoNow(d));
   let looping = false;
@@ -397,7 +414,7 @@
 
   // ───────── Glyphs, labels, and probes over the canvas. Kind is told by shape; colour stays state's. ─────────
   let tags = [];
-  const HALO = 'stroke="#0d0d0d" stroke-width="4.500" stroke-linejoin="round" stroke-linecap="round" fill="none"';
+  const HALO = 'stroke="#0d0d0d" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round" fill="none"';
   function anchors(f) {
     const out = []; const p = f.geom.attributes.position;
     if (f.kind === 'plane') {
@@ -410,32 +427,56 @@
   }
   const seeMemo = new Map();
   function sees(g, p, n) { const dir = VP.camBasis().dir; if (n.dot(dir) < 0.03) return false; const rc = new T.Raycaster(p.clone().addScaledVector(n, 0.05), dir.clone(), 0.02, 500); if (!g.pickers) g.pickers = g.faces.map((f) => new T.Mesh(f.geom, new T.MeshBasicMaterial({ side: T.DoubleSide }))); return !rc.intersectObjects(g.pickers, false).length; }
-  function arrow(tip, way, len, o) { const a = VP.project(tip), b = VP.project(tip.clone().addScaledVector(way, -10)); const px = Math.hypot(a.x - b.x, a.y - b.y); const full = 10 * VP.pxPerUnit(); if (px < full * 0.12) return `<circle cx="${a.x}" cy="${a.y}" r="4" fill="${o.c}" stroke="#0d0d0d" stroke-width="1.500" opacity="${o.a}"/>`; const L = len * Math.max(0.35, px / full), ux = (a.x - b.x) / px, uy = (a.y - b.y) / px; const x1 = a.x - ux * L, y1 = a.y - uy * L, hx = a.x - ux * 8, hy = a.y - uy * 8; const head = `M${a.x} ${a.y}L${hx - uy * 4.200} ${hy + ux * 4.200}L${hx + uy * 4.200} ${hy - ux * 4.200}Z`; return `<g opacity="${o.a}"><path d="M${x1} ${y1}L${hx} ${hy}${head}" ${HALO}/><path d="M${x1} ${y1}L${hx} ${hy}" stroke="${o.c}" stroke-width="2" stroke-linecap="round"/><path d="${head}" fill="${o.c}"/></g>`; }
-  function hold(p, n, kind, o) { const a = VP.project(p), b = VP.project(p.clone().addScaledVector(n, 10)); let dx = b.x - a.x, dy = b.y - a.y; const L = Math.hypot(dx, dy); if (L < 10 * VP.pxPerUnit() * 0.12) { dx = 0; dy = 1; } else { dx /= L; dy /= L; } const q = (f, s) => `${(a.x + dx * f - dy * s).toFixed(1)} ${(a.y + dy * f + dx * s).toFixed(1)}`; let s = `M${q(0, 0)}L${q(8, -5)}L${q(8, 5)}Z`; const far = kind === 'slider' ? 12.500 : 8; let extra = `M${q(far, -7)}L${q(far, 7)}`; if (kind === 'fixed') extra += `M${q(8, -4)}L${q(11.500, -7)}M${q(8, 1)}L${q(11.500, -2)}M${q(8, 6)}L${q(11.500, 3)}`; const wheels = kind === 'slider' ? [-3, 3].map((w) => { const [x, y] = q(10.200, w).split(' '); return `<circle cx="${x}" cy="${y}" r="1.700" fill="${o.c}"/>`; }).join('') : ''; return `<g opacity="${o.a}"><path d="${s}${extra}" ${HALO}/><path d="${s}" fill="${o.c}"/><path d="${extra}" stroke="${o.c}" stroke-width="1.500" stroke-linecap="round" fill="none"/>${wheels}</g>`; }
-  function tag(x, y, text, o = {}) {
-    const lines = [].concat(text); const w = Math.max(...lines.map((t, i) => t.length * (i ? 5.700 : 6.300))) + 14, h = 6 + lines.length * 15; const X = Math.max(6, Math.min(VP.size().w - w - 6, x)), Y = Math.max(6, Math.min(VP.size().h - h - 6, y)); if (o.id) tags.push({ id: o.id, x: X, y: Y, w, h });
-    return `<rect x="${X}" y="${Y}" width="${w}" height="${h}" rx="4" fill="#212121" stroke="${o.stroke || '#525151'}"/>` + lines.map((t, i) => `<text x="${X + 7}" y="${Y + 14.500 + i * 15}" fill="${i ? o.sub || '#bfbfbf' : '#fff'}" font-size="${i ? 10.500 : 11.500}" font-family="Inter Silico, Inter">${esc(t)}</text>`).join('');
+  function arrow(tip, way, len, o) {
+    const a = VP.project(tip), b = VP.project(tip.clone().addScaledVector(way, -10)); const px = Math.hypot(a.x - b.x, a.y - b.y); const full = 10 * VP.pxPerUnit(), dim = o.back ? 0.3 : 1; if (px < full * 0.12) return `<circle cx="${a.x}" cy="${a.y}" r="4" fill="#fff" stroke="#0d0d0d" stroke-width="1.5" opacity="${dim}"/>`;
+    const L = len * Math.max(0.35, px / full), ux = (a.x - b.x) / px, uy = (a.y - b.y) / px; const x1 = a.x - ux * L, y1 = a.y - uy * L, hx = a.x - ux * 9, hy = a.y - uy * 9; const head = `M${a.x} ${a.y}L${hx - uy * 4.6} ${hy + ux * 4.6}L${hx + uy * 4.6} ${hy - ux * 4.6}Z`;
+    return `<g opacity="${dim}"><path d="M${x1} ${y1}L${hx} ${hy}${head}" ${HALO}/><path d="M${x1} ${y1}L${hx} ${hy}" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><path d="${head}" fill="#fff"/></g>`;
   }
-  function leader(p, tx, ty, w, h) { const x = Math.max(tx, Math.min(tx + w, p.x)), y = p.y < ty ? ty : p.y > ty + h ? ty + h : ty + h / 2; return `<path d="M${p.x} ${p.y}L${x} ${y}" stroke="#0d0d0d" stroke-width="3.500"/><path d="M${p.x} ${p.y}L${x} ${y}" stroke="#fff" stroke-width="1.200"/>`; }
+  // What holds a face: a cone with its point on it, on a bar where it's fixed, on wheels where it slides. Hollow behind the part.
+  function hold(p, n, kind, o) {
+    const a = VP.project(p), b = VP.project(p.clone().addScaledVector(n, 10)); let dx = b.x - a.x, dy = b.y - a.y; const L = Math.hypot(dx, dy); if (L < 10 * VP.pxPerUnit() * 0.12) { dx = 0; dy = 1; } else { dx /= L; dy /= L; }
+    const q = (f, s) => `${(a.x + dx * f - dy * s).toFixed(1)} ${(a.y + dy * f + dx * s).toFixed(1)}`; const cone = `M${q(0, 0)}L${q(9.5, -5.5)}L${q(9.5, 5.5)}Z`, bar = kind === 'slider' ? `M${q(15.5, -7.5)}L${q(15.5, 7.5)}` : `M${q(12, -7.5)}L${q(12, 7.5)}`;
+    const wheels = kind === 'slider' ? [-3.2, 3.2].map((w) => { const [x, y] = q(12, w).split(' '); return [x, y]; }) : []; const dots = (r, more) => wheels.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="${r}" ${more}/>`).join('');
+    if (o.back) return `<g opacity=".62"><path d="${cone}${bar}" stroke="#0d0d0d" stroke-width="3" fill="none" stroke-linejoin="round" opacity=".55"/>${dots(1.7, 'fill="none" stroke="#fff"')}<path d="${cone}${bar}" stroke="#fff" stroke-width="1.1" fill="none" stroke-linejoin="round"/></g>`;
+    return `<g><path d="${cone}${bar}" stroke="#0d0d0d" stroke-width="4.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>${dots(3.4, 'fill="#0d0d0d"')}<path d="${cone}" fill="#fff"/><path d="${bar}" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>${dots(1.9, 'fill="#fff"')}</g>`;
+  }
+  const pen = document.createElement('canvas').getContext('2d');
+  const wide = (t, px) => { pen.font = `${px}px "Inter Silico", Inter`; return pen.measureText(t).width; };
+  const boxOf = (text) => { const lines = [].concat(text); return { w: Math.ceil(Math.max(...lines.map((t, i) => wide(t, i ? 10.5 : 11.5)))) + 15, h: 6 + lines.length * 15 }; };
+  // A label's place: inside the canvas, and clear of the ones already put down.
+  let placed = [];
+  function place(x, y, w, h) { const S0 = VP.size(); const X = Math.max(6, Math.min(S0.w - w - 6, x)); let Y = Math.max(6, Math.min(S0.h - h - 6, y)); const hit = (yy) => placed.find((r) => X < r.x + r.w + 4 && X + w + 4 > r.x && yy < r.y + r.h + 4 && yy + h + 4 > r.y); for (let k = 0, r; k < 6 && (r = hit(Y)); k++) Y = r.y - h - 5; Y = Math.max(6, Y); placed.push({ x: X, y: Y, w, h }); return { X, Y }; }
+  // A label with, given the point it's about, a line to it.
+  function tag(x, y, text, o = {}) {
+    const lines = [].concat(text), { w, h } = boxOf(lines), { X, Y } = o.free ? { X: Math.max(6, Math.min(VP.size().w - w - 6, x)), Y: y } : place(x, y, w, h); if (o.id) tags.push({ id: o.id, x: X, y: Y, w, h });
+    return (o.at ? leader(o.at, X, Y, w, h) : '') + `<rect x="${X}" y="${Y}" width="${w}" height="${h}" rx="4" fill="#212121" stroke="${o.stroke || '#525151'}"/>` + lines.map((t, i) => `<text x="${X + 7}" y="${Y + 14.5 + i * 15}" fill="${i ? o.sub || '#bfbfbf' : '#fff'}" font-size="${i ? 10.5 : 11.5}" font-family="Inter Silico, Inter">${esc(t)}</text>`).join('');
+  }
+  function leader(p, tx, ty, w, h) { const x = Math.max(tx, Math.min(tx + w, p.x)), y = p.y < ty ? ty : p.y > ty + h ? ty + h : ty + h / 2; return `<path d="M${p.x} ${p.y}L${x} ${y}" stroke="#0d0d0d" stroke-width="3.5"/><path d="M${p.x} ${p.y}L${x} ${y}" stroke="#fff" stroke-width="1.2"/>`; }
   function overlay() {
-    const d = doc(); tags = []; if (!d || !on() || !S.vis.body) return ''; const st = active(d); if (!st) return ''; const md = mode(d); if (md === 'off') return ''; const run = md === 'results' ? lastRun(d, st) : null; const src = run ? run.inputs.st : st; const g = run ? bodyOf(run.inputs.geo) : body(d); if (!g) return ''; let s = '';
+    const d = doc(); tags = []; placed = []; if (!d || !on() || !S.vis.body) return ''; const st = active(d); if (!st) return ''; const md = mode(d); if (md === 'off') return ''; const run = md === 'results' ? lastRun(d, st) : null; const src = run ? run.inputs.st : st; const g = run ? bodyOf(run.inputs.geo) : body(d); if (!g) return ''; let s = '';
     const k = run ? drawn.k || 0 : 0; const at = (p) => (run ? p.clone().addScaledVector(run.s.field.move(p), k) : p); const hot = ours() ? S.dialog.id : S.selRow && S.selRow.startsWith('sim-it-') ? S.selRow.slice(7) : null;
     if (V.glyphs && md !== 'mesh') {
-      const put = (x, draw, word, up) => { let best = null, back = ''; let front = ''; for (const fs of x.faces) { const f = faceOf(g, fs); if (!f) continue; for (const a of anchors(f)) { const v = sees(g, a.p, a.n); const c = hot === x.id ? '#8fb4ff' : '#ffffff'; const t = draw(at(a.p), a.n, { c, a: v ? 1 : 0.28 }, f); if (v) front += t; else back += t; const q = VP.project(at(a.p)); const score = (v ? 0 : 1e4) + (up ? q.y : -q.x); if (!best || score < best.score) best = { score, q, v }; } } s += back + front; if (best && !run) { const wide = word.length * 6.300 + 14; s += up ? tag(best.q.x - wide / 2, best.q.y - 68, word, { id: x.id, stroke: hot === x.id ? '#4676ff' : null }) : tag(best.q.x - wide - 18, best.q.y - 11, word, { id: x.id, stroke: hot === x.id ? '#4676ff' : null }); } };
+      const put = (x, draw, word, up) => {
+        let best = null, back = '', front = '';
+        for (const fs of x.faces) { const f = faceOf(g, fs); if (!f) continue; for (const a of anchors(f)) { const v = sees(g, a.p, a.n); const t = draw(at(a.p), a.n, { back: !v }, f); if (v) front += t; else back += t; const q = VP.project(at(a.p)); const score = (v ? 0 : 1e4) + (up ? q.y : q.x); if (!best || score < best.score) best = { score, q }; } }
+        s += `<g opacity="${dim(x.id)}">${back}${front}</g>`; if (!best || run) return; const { w } = boxOf(word), o = { id: x.id, stroke: hot === x.id ? '#4676ff' : null }; names.push(() => (up ? tag(best.q.x - w / 2, best.q.y - 74, word, { ...o, at: { x: best.q.x, y: best.q.y - 36 } }) : tag(best.q.x - w - 34, best.q.y - 11, word, { ...o, at: { x: best.q.x - 10, y: best.q.y } })));
+      };
+      const names = []; const dim = (id) => (hot && hot !== id && ours() ? 0.35 : 1); // while one is edited, the rest step back
       for (const fx of src.fixtures) put(fx, (p, n, o) => hold(p, n, fx.kind, o), fx.name, false);
       for (const l of src.loads) {
-        if (l.kind === 'gravity') { const c = VP.project(centre(g)); const w = V3(...AXES[l.dir]).multiplyScalar(l.flip ? 1 : -1); s += arrow(centre(g), w, 44, { c: hot === l.id ? '#8fb4ff' : '#fff', a: 1 }) + `<circle cx="${c.x}" cy="${c.y}" r="3" fill="#0d0d0d" stroke="#fff"/>`; if (!run) s += tag(c.x + 10, c.y - 30, 'Gravity', { id: l.id }); continue; }
+        if (l.kind === 'gravity') { const m = massCentre(g), c = VP.project(at(m)); const w = V3(...AXES[l.dir]).multiplyScalar(l.flip ? 1 : -1); s += `<g opacity="${dim(l.id)}">` + arrow(at(m).clone().addScaledVector(w, 70 / VP.pxPerUnit()), w, 64, {}) + arrow(at(m).clone().addScaledVector(w, 59 / VP.pxPerUnit()), w, 10, {}) + `<circle cx="${c.x}" cy="${c.y}" r="5" fill="#0d0d0d" stroke="#fff" stroke-width="1.5"/><path d="M${c.x} ${c.y}v-5a5 5 0 0 1 5 5zM${c.x} ${c.y}v5a5 5 0 0 1-5-5z" fill="#fff"/></g>`; if (!run) names.push(() => tag(c.x - 26 - boxOf('Gravity').w, c.y - 34, 'Gravity', { id: l.id, stroke: hot === l.id ? '#4676ff' : null, at: { x: c.x - 5, y: c.y - 3 } })); continue; }
         const parts = loadParts(d, l, g).parts; const word = l.name + ' · ' + loadWords(l);
         put(l, (p, n, o, f) => { const pt = parts.find((q) => q.f === f); const way = l.kind === 'pressure' || l.dir === 'normal' ? n.clone().multiplyScalar(l.flip ? 1 : -1) : pt ? pt.v.clone().normalize() : n.clone().negate(); const pull = way.dot(n) > 0.5; return arrow(pull ? p.clone().addScaledVector(way, 30 / VP.pxPerUnit()) : p, way, l.kind === 'pressure' ? 20 : 34, o); }, word, true);
       }
+      s += names.map((f) => f()).join('');
     }
-    if (V.free && drawn.kind === 'ghost') { const c = centre(g), ax = V3(...Object.values(AXES)[V.free.axis]); if (V.free.kind === 't') { s += arrow(c.clone().addScaledVector(ax, 34), ax, 40, { c: '#fff', a: 1 }) + arrow(c.clone().addScaledVector(ax, -34), ax.clone().negate(), 40, { c: '#fff', a: 1 }); } else { const [u, v] = V.free.axis === 0 ? [V3(0, 1, 0), V3(0, 0, 1)] : V.free.axis === 1 ? [V3(0, 0, 1), V3(1, 0, 0)] : [V3(1, 0, 0), V3(0, 1, 0)]; const pt = (t) => VP.project(c.clone().addScaledVector(u, 36 * Math.cos(t)).addScaledVector(v, 36 * Math.sin(t))); let path = ''; for (let i = 0; i <= 24; i++) { const q = pt(-0.7 + i * 0.09); path += (i ? 'L' : 'M') + q.x.toFixed(1) + ' ' + q.y.toFixed(1); } const e = -0.7 + 24 * 0.09; const tipP = c.clone().addScaledVector(u, 36 * Math.cos(e + 0.12)).addScaledVector(v, 36 * Math.sin(e + 0.12)); const w = u.clone().multiplyScalar(-Math.sin(e)).addScaledVector(v, Math.cos(e)); s += `<path d="${path}" ${HALO}/><path d="${path}" stroke="#fff" stroke-width="2" fill="none"/>` + arrow(tipP, w, 12, { c: '#fff', a: 1 }); } const q = VP.project(V3(g.bbox[0] / 2, g.bbox[1] / 2, g.bbox[2])); s += tag(q.x - 60, q.y - 70, [V.free.label, 'Nothing stops this motion'], { stroke: '#ff3865' }); }
+    if (V.free && drawn.kind === 'ghost') { const c = centre(g), ax = V3(...Object.values(AXES)[V.free.axis]); if (V.free.kind === 't') { const half = g.bbox[V.free.axis] / 2 + 14; const e = [c.clone().addScaledVector(ax, half), c.clone().addScaledVector(ax, -half)], q = e.map((p) => VP.project(p)); const l = `M${q[0].x} ${q[0].y}L${q[1].x} ${q[1].y}`; s += `<path d="${l}" ${HALO}/><path d="${l}" stroke="#fff" stroke-width="2" stroke-dasharray="1 5" stroke-linecap="round"/>` + arrow(e[0], ax, 16, {}) + arrow(e[1], ax.clone().negate(), 16, {}); } else { const [u, v] = V.free.axis === 0 ? [V3(0, 1, 0), V3(0, 0, 1)] : V.free.axis === 1 ? [V3(0, 0, 1), V3(1, 0, 0)] : [V3(1, 0, 0), V3(0, 1, 0)]; const pt = (t) => VP.project(c.clone().addScaledVector(u, 36 * Math.cos(t)).addScaledVector(v, 36 * Math.sin(t))); let path = ''; for (let i = 0; i <= 24; i++) { const q = pt(-0.7 + i * 0.09); path += (i ? 'L' : 'M') + q.x.toFixed(1) + ' ' + q.y.toFixed(1); } const e = -0.7 + 24 * 0.09; const tipP = c.clone().addScaledVector(u, 36 * Math.cos(e + 0.12)).addScaledVector(v, 36 * Math.sin(e + 0.12)); const w = u.clone().multiplyScalar(-Math.sin(e)).addScaledVector(v, Math.cos(e)); s += `<path d="${path}" ${HALO}/><path d="${path}" stroke="#fff" stroke-width="2" fill="none"/>` + arrow(tipP, w, 12, {}); } const q = VP.project(V3(g.bbox[0] / 2, g.bbox[1] / 2, g.bbox[2])); s += tag(q.x - 78, q.y - 96, [V.free.label, 'Nothing stops this motion'], { stroke: '#ff3865' }); }
     if (run) {
-      const what = shown(d, st); const f = Math.abs(run.force); const label = (p, text, dx, dy, o) => { const q = VP.project(at(p)); const lines = [].concat(text); const w = Math.max(...lines.map((t, i) => t.length * (i ? 5.700 : 6.300))) + 14, h = 6 + lines.length * 15; const X = Math.max(6, Math.min(VP.size().w - w - 6, q.x + dx - (dx < 0 ? w : 0))), Y = Math.max(6, Math.min(VP.size().h - h - 6, q.y + dy)); return leader(q, X, Y, w, h) + `<circle cx="${q.x}" cy="${q.y}" r="4" fill="#fff" stroke="#0d0d0d" stroke-width="1.500"/>` + tag(X, Y, text, o); };
+      const what = shown(d, st); const f = Math.abs(run.force); const label = (p, text, dx, dy, o) => { const q = VP.project(at(p)), { w } = boxOf(text); return tag(q.x + dx - (dx < 0 ? w : 0), q.y + dy, text, { ...o, at: q }) + `<circle cx="${q.x}" cy="${q.y}" r="4" fill="#fff" stroke="#0d0d0d" stroke-width="1.5"/>`; };
       if (V.high) { const [p, text] = what === 'move' ? [run.s.far.p, `Largest ${RES.move.key(run)}`] : what === 'factor' ? [run.s.top.p, `Smallest factor ${factorWords(run.factor)}`] : [run.s.top.p, `Highest ${MPa(run.max)}`]; const doubt = what !== 'move' && run.where.doubt; s += label(p, doubt ? [text, doubt === 'corner' ? 'On a sharp inner corner: may keep' : "At the fixture's edge: may keep", 'rising with a finer mesh'] : text, -44, -96, { stroke: doubt ? '#ff7a0c' : '#827f7f', sub: '#ffd28a' }); }
       if (V.low && what !== 'move') s += label(run.s.low.p, what === 'factor' ? 'Factor above 10' : `Lowest ${MPa(run.min)}`, -40, -30, {});
-      V.probes.forEach((p, i) => { const v = valueAt(run, what, p.p); const q = VP.project(at(p.p)); s += leader(q, q.x + 14, q.y - 34, 40, 21) + `<circle cx="${q.x}" cy="${q.y}" r="3.500" fill="#fff" stroke="#0d0d0d" stroke-width="1.500"/>` + tag(q.x + 14, q.y - 34, `${i + 1} · ${v}`, {}); });
-      if (V.hover) s += tag(V.hover.x + 14, V.hover.y + 12, valueAt(run, what, V.hover.p), { stroke: '#4676ff' });
+      V.probes.forEach((p, i) => { const v = valueAt(run, what, p.p); const q = VP.project(at(p.p)); s += tag(q.x + 14, q.y - 34, `${i + 1} · ${v}`, { at: q }) + `<circle cx="${q.x}" cy="${q.y}" r="3.5" fill="#fff" stroke="#0d0d0d" stroke-width="1.5"/>`; });
+      if (V.hover) s += tag(V.hover.x + 14, V.hover.y + 12, valueAt(run, what, V.hover.p), { stroke: '#4676ff', free: true });
     }
     return s;
   }
@@ -445,5 +486,5 @@
     if (drawn.kind !== 'results') return null; const hit = VP.ray(e.clientX, e.clientY).intersectObject(drawn.skin, false)[0]; if (!hit) return null; const { a, b, c } = hit.face; const s = drawn.run.s.pos; const P = (i, o) => V3(o[3 * i], o[3 * i + 1], o[3 * i + 2]); const w = T.Triangle.getBarycoord(hit.point, P(a, drawn.P), P(b, drawn.P), P(c, drawn.P), V3(0, 0, 0)); return V3(0, 0, 0).addScaledVector(P(a, s), w.x).addScaledVector(P(b, s), w.y).addScaledVector(P(c, s), w.z);
   }
 
-  window.SIMX = { A, S, F, V, RES, TITLES, DICON, MATERIALS, matById, AUTO, TOP, PH, RUNS, FAILS, MESHED, on, ours, active, studies, sim, body, faceOf, lostWhy, loadParts, loadWords, wayOf, totalLoad, N, check, stops, warns, sizeOf, meshKey, runKey, lastRun, isStale, changes, change, ensure, newId, nextName, find, openDialog, okDialog, cancelDialog, blocked, input, run, runNow, cancelRun, cancelQuiet, failOf, sig, MPa, factorWords, shown, span, autoScale, scaleOf, scaleWords, sync, overlay, probeAt, valueAt, mode, geoNow, job: () => job, tags: () => tags, checked: () => checkMemo, centre, esc, fmt, $, doc };
+  window.SIMX = { massCentre, A, S, F, V, RES, TITLES, DICON, MATERIALS, matById, AUTO, TOP, PH, RUNS, FAILS, MESHED, on, ours, active, studies, sim, body, faceOf, lostWhy, loadParts, loadWords, wayOf, totalLoad, N, check, stops, warns, sizeOf, meshKey, runKey, lastRun, isStale, changes, change, ensure, newId, nextName, find, openDialog, okDialog, cancelDialog, blocked, input, run, runNow, cancelRun, cancelQuiet, failOf, sig, MPa, factorWords, glance, shown, span, autoScale, scaleOf, scaleWords, sync, overlay, probeAt, valueAt, mode, geoNow, job: () => job, tags: () => tags, checked: () => { const d = doc(), st = active(d); return st ? check(d, st) : null; }, centre, esc, fmt, $, doc };
 })();
