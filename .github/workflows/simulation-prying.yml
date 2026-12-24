@@ -1,0 +1,42 @@
+# Temporary, on a branch that's never merged: a bracket loaded on one side, a counterbored plate, and the 5 mm plates meshed finer (docs/study/simulation-bolted-joint.md).
+name: simulation prying
+on:
+  push:
+    branches: [spike/simulation-prying]
+    paths: [.github/workflows/simulation-prying.yml]
+permissions:
+  contents: read
+jobs:
+  joint:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, part: check}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    defaults:
+      run:
+        shell: bash -eo pipefail {0}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.81.0
+          run-install: false
+      - name: CalculiX from conda-forge
+        run: |
+          set -euxo pipefail
+          mkdir "$RUNNER_TEMP/ccx" && cd "$RUNNER_TEMP/ccx"
+          pixi init .
+          pixi add calculix==2.24
+          pixi list
+          echo "CCX=$PWD/.pixi/envs/default/bin/ccx" >>"$GITHUB_ENV"
+          if [ "$(uname)" = Darwin ]; then sysctl -n machdep.cpu.brand_string hw.ncpu; else lscpu | head -20; fi
+      - run: |
+          cd tests/simulation && python3 bolted.py pry "$CCX" "$(getconf _NPROCESSORS_ONLN)"
+      - if: ${{ !cancelled() }}
+        run: |
+          cd tests/simulation && python3 bolted.py m10 "$CCX" "$(getconf _NPROCESSORS_ONLN)" '^pried, .*fine'

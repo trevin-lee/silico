@@ -53,7 +53,7 @@ class Joint:
     """The joint's mesh, body by body: node numbers are shared inside a body alone, so the
     plates and the bolt meet only through ties or contact."""
 
-    def __init__(self, plate, grip, head, thick, around=4, layers=4, kind="C3D10", cut="wedges", shank=SHANK, hole=HOLE, nut=None, washer=None):
+    def __init__(self, plate, grip, head, thick, around=4, layers=4, kind="C3D10", cut="wedges", shank=SHANK, hole=HOLE, nut=None, washer=None, bracket=None, counterbore=None):
         # Radii: the `plate`'s, the `head`'s, the `nut`'s at the other end (or as the head's),
         # the `shank`'s, and the `hole`'s. `washer`, if any, is (bore, outside, thickness), one
         # under each head and inside the `grip`; the plates share the rest of it evenly.
@@ -63,13 +63,21 @@ class Joint:
         # tetrahedra some always touch it by an edge or a corner (`naive`). `wedges` puts one
         # layer of C3D15 over it; `equations` parts the tetrahedra itself and ties them by
         # *EQUATION as the card would.
+        # `bracket` (reach, far, line) makes both plates rectangles: `reach` to the back of the axis
+        # and to both sides, `far` to the front, with a row of nodes across them at x = `line`.
+        # `counterbore` (radius, left, ring) lets the head down into the plate under it, which has
+        # `left` of its thickness below the head and no washer there; a circle of nodes is at `ring`.
         self.plate, self.grip, self.head, self.thick, self.kind = plate, grip, head, thick, kind
         self.radius, self.hole, self.nut, self.washer = shank, hole, nut or head, washer
         self.bore, seat, under = (washer[0], washer[1], washer[2]) if washer else (hole, head, 0)
         self.numbers, self.xyz, self.elements, self.bodies = {}, {}, [], []
         self.kinds, self.cuts, self.cut = [], {}, cut if kind == "C3D10" else "bricks"
         self.around, self.layers = around, layers
-        half = grip / 2
+        half, split = grip / 2, counterbore[1] if counterbore else grip / 2
+        self.split, self.line = split, bracket and bracket[2]
+        # Where the plates' outer faces are, and the washers.
+        self.outer = (split - (grip - under - split), grip - under) if counterbore else (under, grip - under)
+        self.ends = () if not washer else ("nut",) if counterbore else ("head", "nut")
         rows = lambda low, high, n: [low + (high - low) * i / n for i in range(n + 1)]
         heads = max(2, layers // 2)
         whole = rows(-thick, 0, heads)[:-1] + rows(0, grip, 2 * layers) + rows(grip, grip + thick, heads)[1:]
@@ -84,13 +92,25 @@ class Joint:
             collar = self.ring([shank, self.bore, *self.grade(self.bore, out, size)[1:]], around)
             self.stack("bolt", collar, rows(low, low + thick, heads))
         radii = self.grade(hole, seat, size)
-        if plate > seat:
-            radii += self.grade(seat, plate, size)[1:]
-        wall = self.ring(radii, around)
-        self.stack("lower", wall, rows(under, half, layers))
-        self.stack("upper", wall, rows(half, grip - under, layers))
-        if washer:
-            for body, out, low in (("washer", head, 0), ("nut washer", self.nut, grip - under)):
+        if bracket:
+            wall = self.ring(radii, around) + self.square(seat, *bracket, around, size)
+        elif plate > seat:
+            wall = self.ring(radii + self.grade(seat, plate, size)[1:], around)
+        else:
+            wall = self.ring(radii, around)
+        if counterbore:
+            ring = counterbore[2]
+            wall = self.ring(radii + self.grade(seat, ring, size)[1:] + self.grade(ring, plate, size)[1:], around)
+            wide = self.ring(self.grade(counterbore[0], ring, size) + self.grade(ring, plate, size)[1:], around)
+            wall_low = self.ring(self.grade(hole, counterbore[0], size), around) + wide
+            self.stack("lower", wide, rows(self.outer[0], 0, layers))
+            self.stack("lower", wall_low, rows(0, split, layers))
+            self.stack("upper", wall, rows(split, grip - under, layers))
+        else:
+            self.stack("lower", wall, rows(under, half, layers))
+            self.stack("upper", wall, rows(half, grip - under, layers))
+        for body, out, low in (("washer", head, 0), ("nut washer", self.nut, grip - under)):
+            if body.split()[0].replace("washer", "head") in self.ends:
                 disc = self.grade(self.bore, out, size) + self.grade(out, seat, size)[1:]
                 self.stack(body, self.ring(disc, around), rows(low, low + under, 2))
         self.finish()
@@ -99,14 +119,15 @@ class Joint:
         """Where two bodies meet, from the head to the nut: the slave surface's name and faces,
         then the master's."""
         grip, under, out = self.grip, self.washer[2] if self.washer else 0, self.washer[1] if self.washer else min(self.head, self.plate)
-        found = [("LOWA", self.faces("lower", under, True, high=out), "HEADA", self.faces("bolt", 0, False, self.bore))]
-        found.append(("UPA", self.faces("upper", grip / 2, True), "LOWB", self.faces("lower", grip / 2, False)))
+        found = [("LOWA", self.faces("lower", 0 if "head" not in self.ends else under, True, high=self.head if self.ends == ("nut",) else out), "HEADA", self.faces("bolt", 0, False, self.bore))]
+        found.append(("UPA", self.faces("upper", self.split, True), "LOWB", self.faces("lower", self.split, False)))
         found.append(("UPB", self.faces("upper", grip - under, False, high=out), "HEADB", self.faces("bolt", grip, True, self.bore)))
         if self.washer:
             low, high = found[0], found[2]
-            found[0] = (*low[:2], "WASHB", self.faces("washer", under, False))
             found[2] = (*high[:2], "NUTWASHA", self.faces("nut washer", grip - under, True))
-            found.insert(0, ("WASHA", self.faces("washer", 0, True, high=self.head), *low[2:]))
+            if "head" in self.ends:
+                found[0] = (*low[:2], "WASHB", self.faces("washer", under, False))
+                found.insert(0, ("WASHA", self.faces("washer", 0, True, high=self.head), *low[2:]))
             found.append(("NUTWASHB", self.faces("nut washer", grip, False, high=self.nut), *high[2:]))
         return found
 
@@ -138,6 +159,34 @@ class Joint:
             [spot(p, k), spot(q, k), spot(q, (k + 1) % (4 * around)), spot(p, (k + 1) % (4 * around))]
             for p, q in zip(radii, radii[1:]) for k in range(4 * around)
         ]
+
+    def square(self, seat, reach, far, line, around, size):
+        """From the circle `seat` out to a square `reach` each way, then on in x to `far`."""
+        turns = [(k / around - 1.5) * math.pi / 2 for k in range(4 * around)]
+        n = max(2, len(self.grade(seat, reach, size)) - 1)
+        rim = lambda t: (reach * math.cos(t) / max(abs(math.cos(t)), abs(math.sin(t))), reach * math.sin(t) / max(abs(math.cos(t)), abs(math.sin(t))))
+        spot = lambda i, k: tuple(p + (q - p) * i / n for p, q in zip((seat * math.cos(turns[k]), seat * math.sin(turns[k])), rim(turns[k])))
+        cells = [[spot(i, k), spot(i + 1, k), spot(i + 1, (k + 1) % len(turns)), spot(i, (k + 1) % len(turns))] for i in range(n) for k in range(len(turns))]
+        # The square's side in front is a quarter of its rim, from the corner at -45 degrees.
+        side = [rim(turns[k])[1] for k in range(around, 2 * around + 1)]
+        ends = [reach, line, far] if line > reach + 1e-9 else [reach, far]
+        columns = [reach]
+        for a, b in zip(ends, ends[1:]):
+            steps = max(2, round((b - a) / (reach / 4)))
+            columns += [a + (b - a) * i / steps for i in range(1, steps + 1)]
+        return cells + [[(a, p), (b, p), (b, q), (a, q)] for a, b in zip(columns, columns[1:]) for p, q in zip(side, side[1:])]
+
+    def across(self, body, height, total):
+        """`total` as an even line load across a face of `body` at x = `line`: the forces on its nodes."""
+        used = {n for of, element in zip(self.bodies, self.elements) if of == body for n in element}
+        on = sorted((self.xyz[n][1], n) for n in used if abs(self.xyz[n][2] - height) < 1e-6 and abs(self.xyz[n][0] - self.line) < 1e-6)
+        step, parts = (1, (0.5, 0.5)) if self.kind == "C3D8I" else (2, (1 / 6, 4 / 6, 1 / 6))
+        forces, wide = {}, on[-1][0] - on[0][0]
+        for at in range(0, len(on) - 1, step):
+            piece = on[at : at + step + 1]
+            for (_, n), part in zip(piece, parts):
+                forces[n] = forces.get(n, 0.0) + total * part * (piece[-1][0] - piece[0][0]) / wide
+        return forces
 
     def number(self, body, point):
         key = (body, *(round(c, 7) + 0.0 for c in point))
@@ -266,14 +315,22 @@ def loaded(joint, load_to):
     """The faces the service load pulls on, up and down: from one radius to another of the
     plates' outer faces, or of the washers' the part round the heads (`washers`) or the part
     under them (`under`), or the heads' own outer faces (`heads`)."""
-    grip, under = joint.grip, joint.washer[2] if joint.washer else 0
+    grip = joint.grip
     if load_to == "heads":
         return joint.faces("bolt", grip + joint.thick, False), joint.faces("bolt", -joint.thick, True)
     if load_to == "washers":
         return joint.faces("nut washer", grip, False, joint.nut), joint.faces("washer", 0, True, joint.head)
     if load_to == "under":
         return joint.faces("nut washer", grip, False, high=joint.nut), joint.faces("washer", 0, True, high=joint.head)
-    return joint.faces("upper", grip - under, False, *load_to), joint.faces("lower", under, True, *load_to)
+    return joint.faces("upper", joint.outer[1], False, *load_to), joint.faces("lower", joint.outer[0], True, *load_to)
+
+
+def pulls_on(joint, load_to, total):
+    """The service load's forces on the nodes of its two sides, up and down; `across`, on the
+    line a bracket's mesh has for it."""
+    if load_to == "across":
+        return joint.across("upper", joint.outer[1], total), joint.across("lower", joint.outer[0], total)
+    return tuple(joint.spread(faces, total) for faces in loaded(joint, load_to))
 
 
 def deck(joint, preload, services, meets, stiff_heads, guided, load_to, slope=50 * STEEL, mu=0.2, keep=False, step="1., 1.", tight=None, plates=None, look=False):
@@ -338,9 +395,9 @@ def deck(joint, preload, services, meets, stiff_heads, guided, load_to, slope=50
     d.add("*BOUNDARY", f"{a}, 1, 3", f"{b}, 1, 2", f"{c}, {turn}, {turn}")
     if guided:
         # The plates too, in their own plane, where nothing by hand depends on it.
-        under = joint.washer[2] if joint.washer else 0
-        held = [("lower", joint.plate, under), ("upper", joint.plate, grip - under)]
-        held += [("washer", joint.washer[1], 0), ("nut washer", joint.washer[1], grip)] if joint.washer else []
+        held = [("lower", joint.plate, joint.outer[0]), ("upper", joint.plate, joint.outer[1])]
+        held += [("washer", joint.washer[1], 0)] if "head" in joint.ends else []
+        held += [("nut washer", joint.washer[1], grip)] if joint.washer else []
         for body, r, z in held:
             p, q = (joint.nearest(body, (s * r * math.cos(0.7853981634), s * r * math.sin(0.7853981634), z)) for s in (1, -1))
             d.add(f"{p}, 1, 2", f"{q}, {2 if abs(joint.xyz[q][0]) >= abs(joint.xyz[q][1]) - 1e-6 else 1}")
@@ -358,13 +415,13 @@ def deck(joint, preload, services, meets, stiff_heads, guided, load_to, slope=50
     if tight:
         d.add("*CONTROLS, PARAMETERS=FIELD", f"{num(tight)}, {num(tight)}, , , {num(tight)}")
     d.add("*STEP, INC=200", *(["*RESTART, WRITE, OVERLAY"] if keep else []), *static, "*CLOAD", f"{hold}, 1, {num(preload)}", *prints, *files, "*END STEP")
-    up, down = loaded(joint, load_to)
     for at, service in enumerate(services):
         d.add("*STEP, INC=200", *static)
         if at == 0:
             d.add("*BOUNDARY, FIXED", f"{hold}, 1, 1")
         d.add("*CLOAD, OP=NEW")
-        pull = [(n, f) for n, f in joint.spread(up, service).items()] + [(n, -f) for n, f in joint.spread(down, service).items()]
+        up, down = pulls_on(joint, load_to, service)
+        pull = [*up.items(), *((n, -f) for n, f in down.items())]
         d.add(*(f"{n}, 3, {num(f)}" for n, f in pull), "*END STEP")
     return d.text()
 
@@ -417,10 +474,11 @@ def shape(kind, x, y, z):
 
 def pull_in(joint, rows):
     """The bolt's force from the axial stress at the integration points of one layer of its
-    shank: the stress's integral over the layer, over its height. A solve in balance makes it
-    exact, whatever the mesh, since nothing loads the shank there."""
+    shank, and its bending moment about y: the integrals over the layer of the stress and of the
+    stress by x, over its height. A solve in balance makes both exact, whatever the mesh, since
+    nothing loads the shank there, across it either while there's no friction."""
     elements, height = joint.shank()
-    seen, total = set(), 0.0
+    seen, total, bent = set(), 0.0, 0.0
     near, far, g = 0.138196601125011, 0.585410196624968, 1 / math.sqrt(3)
     for number, point, _, _, axial, *_ in rows:
         number, point = int(number), int(point)
@@ -436,11 +494,13 @@ def pull_in(joint, rows):
             # A central difference of a quadratic is its derivative.
             sides = [shape(kind, *(s + sign * h * (axis == k) for k, s in enumerate(spot))) for sign in (1, -1)]
             columns.append([sum((p - q) * joint.xyz[n][c] for p, q, n in zip(*sides, nodes)) / (2 * h) for c in range(3)])
-        total += axial * weight * triple(*columns)
+        pull = axial * weight * triple(*columns)
+        total += pull
+        bent += pull * sum(p * joint.xyz[n][0] for p, n in zip(shape(kind, *spot), nodes))
         seen.add(number)
     if seen != set(elements):
         raise ValueError(f"stresses for {len(seen)} of the shank layer's {len(elements)} elements")
-    return total / height
+    return total / height, bent / height
 
 
 def parted(ran, joint):
@@ -470,7 +530,7 @@ def seen(ran, joint, load_to):
     """By step, from the results file: how far apart the loaded faces have moved, weighted as
     the load is; and, where the contact's pressures were written, from and to what radius each
     pair still presses, more than a hundredth of its most."""
-    sides = [joint.spread(faces, 1.0) for faces in loaded(joint, load_to)]
+    sides = pulls_on(joint, load_to, 1.0)
     slaves = {slave: sorted({n for _, _, on in faces for n in on}) for slave, faces, *_ in joint.contacts()}
     steps, step, block = {}, None, None
     with open(ran.path(".frd"), errors="replace") as f:
@@ -494,6 +554,9 @@ def seen(ran, joint, load_to):
                 most = max(by.values(), default=0)
                 at = [math.hypot(*joint.xyz[n][:2]) for n, p in by.items() if p > 0.01 * most > 0]
                 out[step]["presses"][slave] = [round(min(at), 2), round(max(at), 2)] if at else None
+                if joint.line and slave == "UPA" and at:
+                    x = [joint.xyz[n][0] for n, p in by.items() if p > 0.01 * most]
+                    out[step]["plates press from x"] = [round(min(x), 2), round(max(x), 2)]
     return out
 
 
@@ -511,7 +574,7 @@ def iterations(ran):
     return {"increments": len(rows) - lost, "iterations": sum(int(r[3]) for r in rows), "cut back": lost}
 
 
-def solve(ccx, name, joint, preload, services, share=None, between=None, threads=1, timeout=1500, sound=True, **how):
+def solve(ccx, name, joint, preload, services, share=None, between=None, foreseen=None, threads=1, timeout=1500, sound=True, **how):
     """Solves a joint and prints what came of it. `wrong` in the row lists what can't stand:
     a step or a force missing or 0, the bolt's force unlike itself taken two ways, the preload
     unlike what was asked for, or the bolt's share of the first load outside `between`. `sound` says
@@ -531,17 +594,27 @@ def solve(ccx, name, joint, preload, services, share=None, between=None, threads
             wrong.append(f"{len(whole)} steps of {1 + len(services)}")
         for step, got in sorted(whole.items()):
             service = 0 if step == 1 else services[step - 2]
-            bolt, cut = pull_in(joint, got["layer"]), got.get("cut")
+            (bolt, bent), cut = pull_in(joint, got["layer"]), got.get("cut")
             entry = {
                 "service": service, "bolt, from the shank": round(bolt, 2), "bolt, *SECTION PRINT": cut and round(cut, 2),
                 "RF on the hold node": got.get("forces"), "hold node moved": got.get("displacements"),
                 "clamps": {slave: round(got[slave], 2) for slave, *_ in joint.contacts() if slave in got},
             }
+            if joint.line and service:
+                # On one plate, with nothing across it: the load at `line` up, the screw down where
+                # its pull and its bending put it, and the other plate up at the heel.
+                press = entry["clamps"].get("UPA")
+                entry["screw bent, N mm"], entry["its pull off its axis"] = round(bent), round(bent / bolt, 3)
+                entry["heel at x"] = round((bent - service * joint.line) / press, 2) if press else None
             first = bolt if first is None else first
             if service:
                 entry["share"] = round((bolt - first) / service, 5)
                 if between and step == 2 and not between[0] <= entry["share"] <= between[1]:
                     wrong.append(f"step {step}: the bolt takes {entry['share']} of the load, not {between[0]} to {between[1]}")
+            if service and foreseen:
+                entry["bolt by another model"] = foreseen[step - 2]
+                if abs(bolt - foreseen[step - 2]) > 0.02 * service:
+                    wrong.append(f"step {step}: the bolt holds {bolt:.0f}, not {foreseen[step - 2]:.0f} within 0.02 of the load")
             if not bolt or not cut:
                 wrong.append(f"step {step}: a bolt force missing or 0")
             elif abs(bolt - cut) > 0.03 * abs(bolt):
@@ -668,6 +741,33 @@ def m10(ccx, threads, only=""):
         for kind, around, layers, more in (("C3D8I", 6, 6, ""), ("C3D10", 4, 4, ""), ("C3D8I", 10, 10, ", fine")):
             name = f"pried, {of}: {kind}{more}"
             good &= not re.search(only, name) or solve(ccx, f"M10, {name}", made(around, layers, 40.0, 5.0, kind=kind), preload, services, plates=young, **how)
+    return good
+
+
+def pry(ccx, threads, only=""):
+    """The same screw where docs/study/bolted-joints.md's rule on prying was a guess: a bracket of
+    two rectangular plates pulled apart along a line on one side of it, and a 15 mm plate
+    counterbored to leave 6.4 under its head, against one of 15 whole.
+
+    The counterbored plate's forces were worked first by a model of another kind (axisymmetric
+    elements and contact by active set, the bolted-joints study's), to 0.01 of the load; the
+    bracket's by ECSS-E-HB-32-23A section 8.2 until one side opens, and then by statics."""
+    preload, good = 33558.0, True
+    base = dict(shank=4.08, nut=7.3, washer=(5.25, 10.0, 2.0))
+    how = dict(meets="SURFACE TO SURFACE", guided=True, stiff_heads=False, mu=0, threads=threads, look=True)
+    parts = (0.1, 0.25, 0.5, 0.75, 1.0)
+    services = [round(preload * part, 1) for part in parts]
+    for kind, around, layers in (("C3D8I", 6, 6), ("C3D10", 4, 4)):
+        for thick in (10.0, 5.0, 15.0):
+            for line in (40.0, 20.0):
+                name = f"bracket {thick:g} thick, load at {line:g}: {kind}"
+                joint = lambda: Joint(20.0, 4 + 2 * thick, 7.665, 10.0, around, layers, kind=kind, bracket=(20.0, line + 10, line), **base)
+                good &= not re.search(only, name) or solve(ccx, name, joint(), preload, services, load_to="across", **how)
+        name = f"counterbored: {kind}"
+        if re.search(only, name):
+            by_model = [33478.0, 33402.0, 33486.0, 34007.0, 35274.0]
+            joint = Joint(40.0, 23.4, 7.665, 10.0, around, layers, kind=kind, counterbore=(9.0, 6.4, 20.0), **base)
+            good &= solve(ccx, name, joint, preload, services, load_to=(20.0, 40.0), foreseen=by_model, **how)
     return good
 
 
@@ -902,6 +1002,8 @@ if __name__ == "__main__":
         sys.exit(not check(ccx, threads, *sys.argv[4:]))
     elif sys.argv[1] == "m10":
         sys.exit(not m10(ccx, threads, *sys.argv[4:]))
+    elif sys.argv[1] == "pry":
+        sys.exit(not pry(ccx, threads, *sys.argv[4:]))
     elif sys.argv[1] == "small":
         sys.exit(not small(ccx))
     elif sys.argv[1] == "beams":
