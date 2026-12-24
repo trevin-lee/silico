@@ -1,10 +1,9 @@
 //! For the feature tests on the fake kernel: a rebuild on it and the fake sketch solver, a
-//! document of features (as `sweeps` writes one) published by it, and what it made of each.
+//! document of features (as `sweeps` writes one) published by it, and which it built.
 #![allow(dead_code)]
 
 use std::sync::Arc;
 
-use silico_core::Error;
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::recompute::{FeatureOutcome, Model, Recompute};
 
@@ -24,12 +23,4 @@ pub fn built(model: &Model, feature: &str) -> bool {
         model.outcome(&id(feature)),
         Some(FeatureOutcome::Built { .. })
     )
-}
-
-/// `feature`'s failure.
-pub fn failed(model: &Model, feature: &str) -> Error {
-    match model.outcome(&id(feature)) {
-        Some(FeatureOutcome::Failed(error)) => error.clone(),
-        other => panic!("{feature}: {other:?}"),
-    }
 }

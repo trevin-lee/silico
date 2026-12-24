@@ -33,6 +33,8 @@ mod listing;
 mod lofts;
 #[path = "common/model.rs"]
 mod model;
+#[path = "common/outcomes.rs"]
+mod outcomes;
 #[path = "common/path_sweeps.rs"]
 mod path_sweeps;
 #[path = "common/patterns.rs"]
