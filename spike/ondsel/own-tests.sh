@@ -53,12 +53,12 @@ static void keep(ASMTAssembly* a, const std::string& how, bool whole)
     mkdir -p "$3.objects"
     for f in gtest-all gtest_main; do
         # shellcheck disable=SC2086
-        $SILICO_CXX -std=c++20 -O2 -w $SILICO_CXXFLAGS -I"$gtest/googletest/include" -I"$gtest/googletest" \
+        $SILICO_CXX -std=c++20 -O2 -w $SILICO_CXXFLAGS -DGTEST_HAS_PTHREAD=0 -I"$gtest/googletest/include" -I"$gtest/googletest" \
             -c "$gtest/googletest/src/$f.cc" -o "$3.objects/$f.cc.o"
     done
     # Its asserts are left in: at both versions the reader takes lines off inside them.
     SPIKE_MAIN=$(realpath --relative-to="$here" "$src/tests/test.cpp") bash "$here/build.sh" "$src" "$3" \
-        -I"$gtest/googletest/include" "-DTEST_DATA_PATH=\"$src/testapp\""
+        -DGTEST_HAS_PTHREAD=0 -I"$gtest/googletest/include" "-DTEST_DATA_PATH=\"$src/testapp\""
 }
 pin=30e9b64e8bf881d438d4b88834f9ba3674865418
 latest=4be80ee
