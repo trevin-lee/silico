@@ -685,6 +685,38 @@ fn a_click_takes_its_own_allowance_not_that_of_the_pointers_event_before() {
 }
 
 #[test]
+fn a_click_takes_its_own_axes_not_those_of_the_pointers_event_before() {
+    // The pointer still at (0.1, 20), 0.1 off the y axis and 0.2 off the line x = 0.3, both
+    // within 0.5, the view turned between its events: the axis where the event's own axes
+    // allow it, being nearer, and the line where they don't.
+    let sketch = with_line(empty(), "zz000001", [0.3, 10.0], [0.3, 50.0]);
+    let without_y = Axes { x: true, y: false };
+    let at = [0.1, 20.0];
+    for (before, own, want) in [
+        (Axes::BOTH, without_y, el("zz000001")),
+        (without_y, Axes::BOTH, Reference::YAxis),
+    ] {
+        let hovered = || {
+            let mut d = Dim::new(sketch.clone());
+            d.axes = before;
+            d.to(at[0], at[1]);
+            d
+        };
+        let mut d = hovered();
+        d.send(DimensionEvent::Press(at));
+        d.axes = own;
+        d.send(DimensionEvent::Release(at));
+        assert_eq!(d.tool.preview().picks, vec![want.clone()], "{own:?}");
+        for event in [DimensionEvent::Press(at), DimensionEvent::RightClick(at)] {
+            let mut d = hovered();
+            d.axes = own;
+            d.send(event);
+            assert_eq!(d.tool.preview().hover, Some(want.clone()), "{own:?}");
+        }
+    }
+}
+
+#[test]
 fn smart_dimensions_hover_after_a_key_keeps_what_the_pointer_was_allowed() {
     // #508. p (10, 10) picked, the pointer then 0.3 off q (40, 30), within its 0.5: q
     // hovered. Esc, given no tolerance (a key has no place on the screen to work one out
