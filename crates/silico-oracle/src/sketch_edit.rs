@@ -5246,10 +5246,10 @@ fn compare_edited(
             radii.insert(circle.clone(), r);
         }
     }
-    let mut values = vec![f64::NAN; model.constraints.len()];
+    let mut values = vec![None; model.constraints.len()];
     for (&ti, &oi) in &to_model {
         if let (Some(v), Some(c)) = (values.get_mut(oi), fc.constraints.get(ti)) {
-            *v = c.value;
+            *v = Some(c.value);
         }
     }
     let theirs = FreecadSolved {
@@ -5388,10 +5388,11 @@ fn compare_edited(
         let near = |a: [f64; 2], b: [f64; 2]| {
             (a[0] - b[0]).abs() <= sketch::TOLERANCE && (a[1] - b[1]).abs() <= sketch::TOLERANCE
         };
-        // Each point's places in FreeCAD's result, where the case drew the point and where
-        // FreeCAD's solves left it.
-        // Where the case drew it, and where FreeCAD left it.
-        type Places = Vec<([f64; 2], [f64; 2])>;
+        // Each point's places in FreeCAD's result: whether its solves left it where the case
+        // drew it and where its edit put it, and where it is. A point its edit moved and its
+        // solve took back to where it was drawn (an extended arc's shared end,
+        // #se-a-line-s-end-goes-through) is one its solve moved.
+        type Places = Vec<(bool, [f64; 2])>;
         let mut places: BTreeMap<String, Places> = BTreeMap::new();
         for (i, solved) in fc.geometry.iter().enumerate() {
             let gi = i32::try_from(i).unwrap_or(i32::MAX);
@@ -5401,7 +5402,13 @@ fn compare_edited(
                 };
                 let id = fc_name_place(gi, n, false);
                 if let Some(was) = before.points.get(&id) {
-                    places.entry(id).or_default().push((*was, *at));
+                    let put = fc
+                        .edited
+                        .iter()
+                        .find(|g| g.id == solved.id)
+                        .and_then(|g| g.points.get(pos));
+                    let left = near(*was, *at) && put.is_none_or(|put| near(*put, *at));
+                    places.entry(id).or_default().push((left, *at));
                 }
             }
         }
@@ -5427,7 +5434,7 @@ fn compare_edited(
             // whether or not FreeCAD's solve moved it, for the sweeps' reruns.
             let agrees = theirs.iter().all(|(_, at)| alike(ours, *at));
             unmoved.insert(id.as_str().to_owned(), agrees);
-            if theirs.iter().any(|(was, at)| !near(*was, *at)) {
+            if theirs.iter().any(|(left, _)| !left) {
                 continue;
             }
             if let Some((_, at)) = theirs.iter().find(|(_, at)| !alike(ours, *at)) {

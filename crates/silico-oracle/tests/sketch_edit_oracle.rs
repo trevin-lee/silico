@@ -1370,6 +1370,56 @@ fn a_refusal_naming_another_constraint_than_the_one_no_piece_takes_is_a_differen
 }
 
 #[test]
+fn an_arcs_shared_end_freecads_solve_takes_back_to_where_it_was_drawn_is_one_it_moved() {
+    // extend_arc_order_probe: the arc's end, p0000003, drawn at (0, 10), turned 30 degrees on,
+    // to (-5, 8.660254). FreeCAD's setRange moves the arc's end alone, and its solve may take it
+    // all the way back to the neighbour's (the sweep's extend_23_464, its arc's start turned to
+    // x 20.670433 and back at 20.671): its result as drawn, which its solve moved the end to.
+    let (_, prepared, theirs) = both(&["extend_arc_order_probe"]);
+    let p = &prepared[0];
+    let (arc, line) = (
+        fc_id(p, &theirs[0], "a0000004"),
+        fc_id(p, &theirs[0], "n0000006"),
+    );
+    let as_drawn = |fc: &mut FreecadEdited| {
+        for g in &mut fc.geometry {
+            if g.id == arc {
+                g.points.insert("1".to_owned(), [10.0, 0.0]);
+                g.points.insert("2".to_owned(), [0.0, 10.0]);
+                g.points.insert("3".to_owned(), [0.0, 0.0]);
+            } else if g.id == line {
+                g.points.insert("1".to_owned(), [0.0, 10.0]);
+                g.points.insert("2".to_owned(), [-10.0, 10.0]);
+            }
+        }
+    };
+    let taken_back = doctored(&theirs[0], as_drawn);
+    let Theirs::Edited(fc) = &taken_back else {
+        panic!("{taken_back:?}");
+    };
+    let turned = fc.edited.iter().find(|g| g.id == arc).unwrap().points["2"];
+    assert!(
+        (turned[0] + 5.0).abs() < 1e-8 && (turned[1] - 75.0_f64.sqrt()).abs() < 1e-8,
+        "{turned:?}"
+    );
+    agrees(&verdict(p, Some(&taken_back)));
+    // The end where FreeCAD's edit never turned it: neither its edit nor its solve moved it, so
+    // Silico's, at (-5, 8.660254) after its solve, is a difference.
+    let never_turned = doctored(&theirs[0], |fc| {
+        as_drawn(fc);
+        let edited = fc.edited.iter_mut().find(|g| g.id == arc).unwrap();
+        edited.points.insert("2".to_owned(), [0.0, 10.0]);
+    });
+    let v = verdict(p, Some(&never_turned));
+    assert!(
+        v.how
+            .iter()
+            .any(|h| h.starts_with("after the solve, Silico's point p0000003, which neither solve")),
+        "{v:?}"
+    );
+}
+
+#[test]
 fn a_merge_not_from_apart_reports_a_point_it_doesnt_merge_moved() {
     // merge_touching_ends, Silico's result with p0000001 (the first line's start) moved:
     // the points merged are at one place, so every point is compared.
