@@ -132,9 +132,10 @@ Every answer is by hand, or a benchmark's published value. The numbers below are
 - **Where a beam is a beam, it converges to beam theory.** With ν = 0.3 the tip settles 0.7% stiffer than the formula, since a wall that holds the whole section also stops it from thinning, which the formula leaves out. With ν = 0 there's nothing to stop, and it settles on the formula to five digits.
 - **The stress at a clamped corner has no answer, and grows with every refinement:** 748 MPa on the finest mesh, where the formula says 600. It's elasticity's, not ccx's, and every solver shows it. (With ν = 0 the root reads 2.7% high and still climbs, far more slowly: the wall keeps shear from warping the section.) A workspace that reports the greatest stress has to say when it's at the edge of a support.
 - **FV52's supports are lines under a solid,** which have the same trouble: every mode that loads them drifts down as the mesh is refined, past the benchmark's reference. Mode 8, which doesn't, agrees to five digits. LE10 and the cylinder are the better golden cases.
+- **Supports at an angle work, and so do their reactions.** A block pushed down a 30° slope against a stop, each support in a system turned with the slope (`*TRANSFORM`), pushes back with 866.025 and 500.000 N, as statics says. `RF` is in the global system in the results file, and in the node's own in the printed one. A load on a turned node has to be given in the node's own system too.
 - **C3D20R, the 20-node brick, agrees as well** (the cylinder's hoop stress −1.7% to −0.08%, LE10 −1.6% to −0.4%), so what's left is the mesh's.
 - **C3D4, the first-order tetrahedron, is wrong in the way that looks right.** The same cantilever is 65% too stiff on a coarse mesh and 21% on a finer one, its stresses 74% and 31% low. Silico shouldn't offer it.
-- **ccx rounds the stresses it prints at the nodes.** It carries them from the integration points by constants kept to three to five decimals (`extrapolate.f`), whose rows add up to 0.99999 for a C3D10 and 0.99996 for a brick. So a stress that is exactly 100 MPa prints as 99.999, or 99.996. That's 10⁻⁵ for the elements Silico would use, and it's in the results file whatever its format. The stresses at the integration points have no such error, and the core could do its own averaging from them.
+- **ccx rounds the stresses it prints at the nodes.** It carries them from the integration points by constants kept to three to five decimals (`extrapolate.f`), whose rows add up to 0.99999 for a C3D10 and 0.99996 for a brick. So a stress that is exactly 100 MPa prints as 99.999, or 99.996. That's 10⁻⁵ for the elements Silico would use, and it's in the results file whatever its format. The stresses at the integration points have no such error (the patch test's are 2000 and 400 to all seven digits, in all five kinds of element), and the core could do its own averaging from them.
 
 ## 4. How it fails
 
@@ -242,7 +243,7 @@ How each of the rules is met:
 - **Progress.** Through a pipe, nothing useful: ccx's lines sit in its buffer, and all those after "Static analysis was selected" came at once when it ended. Given a terminal instead, each came as it happened, but the factorization is one silent stage, 62 of the 64 seconds of a 50,000-node cube. So a solve's progress is its stages (meshing, assembling, solving, reading) and the time elapsed, not a percentage, and the worker needs a pseudo-terminal to know even that.
 - **Time.** A direct solve ends; how long it takes follows from the mesh (section 5), so the core can refuse one that won't fit before starting it, and give the rest a limit from the same table. The iterative solvers may take up to 5,000,000 iterations, and don't end in reasonable time on a body nothing holds.
 - **Memory.** The same table. ccx says so when it's refused memory, but on Linux and macOS it's more often given it and then swapped, or killed (a `SIGKILL` nobody sent).
-- **What comes back.** The displacements, the stresses, and the forces, with how ccx ended and what it said. ccx can write them as doubles, in a binary form of the same results file: `*NODE OUTPUT, DOUBLE` in place of `*NODE FILE`, and `*ELEMENT OUTPUT, DOUBLE` in place of `*EL FILE`. The displacements and the forces so written are ccx's own to the last bit (all 1,025 nodes of the cantilever, against its restart file), and the balance closes to 3 × 10⁻¹² instead of 4 × 10⁻⁵. TODO stresses. The layout is written down nowhere but in ccx's source; `read_frd_doubles` in `tests/simulation/fea.py` reads it. The stresses at the integration points aren't in that file in either form: they come as text by `*EL PRINT`, with 7 digits, or in full from the restart file, whose layout is private to a version. The worker decides nothing: section 4's checks are the core's.
+- **What comes back.** The displacements, the stresses, and the forces, with how ccx ended and what it said. ccx can write them as doubles, in a binary form of the same results file: `*NODE OUTPUT, DOUBLE` in place of `*NODE FILE`, and `*ELEMENT OUTPUT, DOUBLE` in place of `*EL FILE`. The displacements and the forces so written are ccx's own to the last bit (all 1,025 nodes of the cantilever, against its restart file), and the balance closes to 3 × 10⁻¹² instead of 4 × 10⁻⁵. The stresses come the same way, and are the text's to its last digit. Asking for stresses brings a result nobody asked for, `ERROR`, ccx's estimate of the stress's error in percent, unless `NOE` is asked for too. The layout is written down nowhere but in ccx's source; `read_frd_doubles` in `tests/simulation/fea.py` reads it. The stresses at the integration points aren't in that file in either form: they come as text by `*EL PRINT`, with 7 digits (in the order xx, yy, zz, xy, xz, yz, where the results file has xy, yz, zx), or in full from the restart file, whose layout is private to a version. The worker decides nothing: section 4's checks are the core's.
 
 ## 7. Recommendation
 
@@ -272,12 +273,13 @@ Every run was on GitHub's hosted runners, from a temporary workflow on this bran
 | 51650687084, 51653994838 | bb1ce235, ce882f62 | PaStiX builds that couldn't order a matrix |
 | 51655794070 | cee8d57c | PaStiX: answers, repeatability, speed |
 | 51660875699 | 9f474824 | Results as doubles, against the restart file |
+| 51666150508 | d244a80e | Which sound decks give a warning: none |
+| 51674156077 | 550b108f | Reactions on a slope, stresses at integration points and as doubles, and every case of section 3 again |
 
-TODO the last two runs
+TODO the macOS run
 
 **Not measured, and worth knowing before the design relies on it:**
 
-- **`RF` at a node held in a local system** (`*TRANSFORM`), as a slider at an angle needs. By the source it's right.
 - **A modal study of a preloaded part,** and whether a mode can be missed. ccx has no check for one.
 - **Windows.** The package is there; nothing here ran it.
 - **Two processors of one platform against each other,** on purpose. The runs landed on whatever GitHub gave (an EPYC 7763 and a Xeon 6975P-C among them).
