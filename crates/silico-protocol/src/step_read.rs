@@ -829,8 +829,8 @@ mod tests {
             ),
             (
                 StepFault::AxesUnsaid { entity: 88 },
-                "the STEP file's placement #88 doesn't say which way each of its three axes \
-                 points, so what it places could be mirrored",
+                "the STEP file's placement #88 doesn't say which way each of its axes \
+                 points, so what it places could come turned or mirrored",
                 "place the part itself in the program that made it, and export it again",
             ),
             (

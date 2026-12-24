@@ -17,9 +17,10 @@ import struct
 import sys
 
 TOLERANCE = 1e-9
-# How far a random solid's volume may be from the one written, in proportion: healing moves its
-# surfaces' edges within their tolerances (the farthest, 8.9e-9).
-HEALED = 1e-7
+# How far healing may move a random solid's faces, in mm, on average over them: its volume may be
+# from the one written by its area times this, a tenth of the kernel's tolerance (the farthest,
+# 6.1e-9).
+HEALED = 1e-8
 # How many of the random files are of valid solids: the rest, OCCT's writer is given something
 # invalid. One of these whose reading fails has no volume, and so isn't counted.
 VALID = 32
@@ -155,7 +156,7 @@ def main(path):
         check(name, "the count of its solids", entry["solids"], entry["written_solids"])
         check(name, "the check of its validity", entry["valid"], 1)
         got, want = number(entry["volume"][0]), number(entry["written"])
-        if not abs(got - want) <= HEALED * want:
+        if not abs(got - want) <= HEALED * number(entry["area"][0]):
             wrong.append(f"{name}: the volume is {got!r}, and {want!r} was written")
     if read != VALID:
         wrong.append(f"{read} of {len(random)} random files read as they were written, and {VALID} are of valid solids")

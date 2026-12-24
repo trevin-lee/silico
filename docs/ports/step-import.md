@@ -2,7 +2,7 @@
 
 A STEP file (ISO 10303-21) read as solids the timeline can build on: ARCHITECTURE.md's `import` feature, "**Imported geometry** is an `import` feature that references a STEP file committed next to the document". This note says how FreeCAD 1.1.3 imports STEP, what OCCT's reader does with good, odd, and hostile files, measured on both checked platforms, and how the feature fits Silico. The writer's half is docs/ports/step-export.md. What a document may do with the bodies it brings is docs/ports/bodies.md's. The steps that build both are docs/roadmap/import-and-bodies.md's.
 
-**Status: a study. Nothing here is built.** The questions it leaves were put to Fable (2026-12-24); the rulings are under *Decided*, with those that fix the file format marked for the maintainer's veto.
+**Status: the reader is built (I1 of docs/roadmap/import-and-bodies.md; *The worker*). The rest is a study:** no document holds an import, and no command reads a file. The questions it leaves were put to Fable (2026-12-24); the rulings are under *Decided*, with those that fix the file format marked for the maintainer's veto.
 
 Citations are to FreeCAD 1.1.3 (tag `1.1.3`, commit `145529fe74`), or **main** (`876271d660`) where marked. OCCT citations are to 7.9.3 with Silico's patches, `src/<Package>/<file>:line`. The probes ran on GitHub's hosted runners, on a branch deleted since; each is listed under *Experiments*.
 
@@ -287,15 +287,49 @@ The tolerance is fixed and in the reply. SolidWorks does this as *Match faces an
 
 `silico-step-worker` gains a read beside its export: the file's bytes in, each solid's B-rep out, a fresh process for each read, as for each export. The kernel worker carries none of STEP's code.
 
+Built as I1: `silico-kernel/cpp/step_read.h` reads the file and gives facts, `src/bin/step/rules.rs` decides from them what it's refused for, and the reply is `silico_protocol::StepRead`.
+
 - **Bytes, never a path.** The plain `STEPControl_Reader` reads a stream and opens nothing else. The worker needs no file access at all, which leaves room to take it away from it (*For the maintainer*).
 - **Healing on,** every parameter set in code to the value *The reader's settings* gives, nothing taken from an environment variable or a resource file, `read.step.tessellated` off so that triangles don't pose as a solid, and the code page fixed.
-- **Checked between reading and transferring,** on OCCT's own entities: every point's coordinates finite and within 10⁹ of the file's unit, no assembly or representation that holds itself, and a length unit for each solid. The bound on a coordinate only keeps from OCCT the numbers it hangs or crashes on. It can't be the kilometre a solid is held to: `nist_stc_07_asme1_ap242-e3.stp` is good and has a line whose origin is 4.3 km out. The worker answers in data, and the core words the refusal.
-- **Checked once transferred, before any solid is gone through:** how many solids the assembly's occurrences come to, and no placement that scales or mirrors.
-- **Checked of each solid:** closed, valid by `BRepCheck_Analyzer`, of volume above 0, within a kilometre, its largest tolerance at most 1 mm (healing's own bound). These run in this worker, not the kernel's: both files that crashed OCCT crashed while a solid was being measured too.
+- **Checked between reading and transferring,** on OCCT's own entities, since the transfer is where it hangs, crashes, and guesses:
+  - **A file that doesn't hold together:** a reference to an entity that isn't in it, a number two entities have, or a statement OCCT can't parse. OCCT notes each of the file as a whole and reads on. It takes a reference it can't find, #40, for the 40th entity of the file (`StepData_StepReaderData::SetEntityNumbers`), whichever that is, so a frame may be placed at another's point and nothing said; and it leaves a statement it can't parse out. Nobody can say what rests on it, so the file is refused. (Notes on the header alone are let by.)
+  - **What a solid rests on that isn't written as its kind is.** Where a number should be and isn't, OCCT notes it and goes on with whatever its memory held (`StepData_StepReaderData::ReadReal` leaves the caller's variable unset); where a reference is missing or of another kind, with nothing; and where an SI unit's prefix or name is misspelt, with a metre (`RWStepBasic_RWSiUnitAndLengthUnit::ReadStep` returns before it sets either). So whatever a solid the file states is made of, placed by, or measured in is refused where OCCT notes a failure of it, naming the entity and OCCT's words. (Of a transformation it can't read OCCT makes none, and the part stands where it was drawn, with nothing said: `STEPControl_ActorRead::ComputeSRRWT`.) What leaves a solid whole is let by: a name that isn't text, which programs leave out, a whole number written with a point, a unit's dimensions, and a unit of a kind OCCT doesn't know beside the lengths' and angles'. And what no solid rests on isn't looked at: a drawing's text, a tolerance, a measure in pascals, a style, a shape of a kind OCCT doesn't know tied to a part's. An item OCCT doesn't know in a plain `SHAPE_REPRESENTATION` is let by too, since a drawing's items stand there beside a part's: a solid whose keyword is misspelt in one is left out with nothing said, while in an `ADVANCED_BREP_SHAPE_REPRESENTATION` it's refused. None of NIST's 33 files or of the 34 in FreeCAD's tree is refused by any of these rules.
+  - **A part placed by a shape that's no part's.** OCCT finds the part a use places by the representation its placement names, and where that's no part's, places the last thing it finds tied to it, or nothing.
+  - **A frame that doesn't say which way it faces,** where a solid stands by it: one whose reference direction is left out where its axis isn't z, runs along the axis, or is no direction (fewer than three ratios, all 0, or one of 10¹⁰⁰). OCCT then takes an x of its own (`gp_Ax2`'s, which for an axis down z is −x) where ISO 10303-42 takes the global x, square to the axis; the two agree along z.
+  - **Every point's coordinates** finite and within 10⁹ of the file's unit. The bound only keeps from OCCT the numbers it hangs or crashes on. It can't be the kilometre a solid is held to: `nist_stc_07_asme1_ap242-e3.stp` is good and has a line whose origin is 4.3 km out.
+  - **No assembly or representation that holds itself, nor one of more than 100,000 parts, shapes, and solids,** each at each way down to it. OCCT goes down every way from the file's roots to its solids, so an assembly that doubles 63 deep would take years. It goes down a drawing that maps the shape it's tied to until its stack is gone. The ways are counted first, over the graph OCCT follows: a use of a part by the representation its placement names, not by the part the use does; a part's shape with those a plain relationship ties to it and those of its aspects; and a mapped shape with those tied to that.
+  - **A length unit** for each representation that holds a solid or places one, from 10⁻⁷ to 10⁷ mm, and an angle unit, up to 7 radians, for one that states an angle (a cone, or a circle, an ellipse, or a surface cut at one). OCCT keeps the units of the representation before it where one gives none.
+- **Checked once transferred, before any solid is measured:** at most 1,000 solids over all their places, one a drawing brings again where it stands counted once; and no placement of a solid by an operator that scales or mirrors, or that doesn't say which way each of its axes points, from which OCCT makes a turn where the file may mean a mirror; nor by anything but two frames or an operator, where OCCT warns "location ignored" and leaves the solid where it was drawn; nor of a shape that others are tied to by a mapped item that moves it, since OCCT moves the mapped one, then adds those tied to it unmoved (`STEPControl_ActorRead::TransferEntity`), so a part would stand in two halves; one that moves it nowhere is let by, but where a drawing is tied to the shape, when OCCT brings the shape once more.
+- **Checked of each solid, once however many places it's in:** one solid, closed, valid by `BRepCheck_Analyzer`, of a volume thicker over its faces' area than the kernel's tolerance (10⁻⁷ mm, as a boolean's result is judged), its largest tolerance at most 1 mm (healing's own bound). OCCT doesn't look for faces of one solid that cross: two cubes through each other in one shell are valid to it, of 5.7 × 10⁻¹⁴ mm³, one inside out of the other, and the volume is what refuses them. Two that cross and still have a volume come as FreeCAD takes them. Then each place: within a kilometre. These run in this worker, not the kernel's: both files that crashed OCCT crashed while a solid was being measured too.
+- **Measured as it's sent.** A solid is written as its B-rep and read back, and what's checked and measured is that, since the kernel reads it so. Healing leaves an edge the tolerance it measured its curves apart by, to the last digit, and reading a B-rep back makes each direction a unit long again, a last digit off: in `nist_stc_07_asme1_ap242-e3.stp`, whose lines start kilometres away, three edges are then past their tolerances by 3 in 10⁵, and OCCT calls the solid invalid. So a solid that's invalid once read back is read back again with `ShapeFix::SameParameter`, which gives each such edge a tolerance it's within, and is valid from then on. NIST's other 31 solids need no such thing.
 - **OCCT's signal handler stays off,** as in every worker, so a fault ends the process and isn't swallowed (*Hostile files*).
 - **A crash or a hang** is `worker_crashed` or `worker_timeout` on the import, kept for the session, and changes nothing in the document.
-- **Counted across the transfer:** each solid the file states, at each place an assembly puts it, against what came of it. One that came as a loose shell, as several solids, or not at all keeps its number and fails the feature that asks for it, so that those after it don't move up a number in silence.
-- **Caps** on the file's size, its solids, and a solid's faces are measured by the worker's step and given by `version`. The document's own reader stops past 64 MiB, so an imported file has a cap of its own.
+- **Counted across the transfer:** each solid the file states, at each place an assembly puts it, against what came of it. One that came as a loose shell, as several solids, or not at all keeps its number and fails the feature that asks for it, so that those after it don't move up a number in silence. OCCT leaves no trace of where such a solid would have stood, so the file is then read again with an empty solid standing for each. A solid come to twice in one place (a drawing's model tied to its part's shape) is one, as FreeCAD's `Shape.Solids` has it.
+- **Its product's name,** or its id where the name is blank, as OCCT's assembly-aware reader falls back (`STEPCAFControl_Reader::ReadNames`) and so FreeCAD's import does, in UTF-8 whatever the file's bytes were.
+
+### How long a file takes
+
+Most of it is OCCT's healing and measuring, and it grows with what the solids are, not with the file. Measured on a 32-core x86 machine, a release build, one file at a time, each solid measured too:
+
+| File | Size | Time | Worker's memory |
+|---|---|---|---|
+| `nist_ctc_02_asme1_rc.stp`, 663 faces | 1.2 MB | 1.5 s | 68 MiB |
+| `nist_ftc_09_asme1_ap242-e1.stp`, 158 faces | 6.1 MB | 0.3 s | 95 MiB |
+| 1,000 blocks | 8.8 MB | 2.6 s | 118 MiB |
+| A block, and a million points nothing uses | 90 MB | 2.6 s | 528 MiB |
+| One prism of 500 sides | 0.9 MB | 0.4 s | 60 MiB |
+| One prism of 2,000 sides | 3.8 MB | 10 s | 122 MiB |
+| One prism of 4,000 sides, its transfer alone | 7.8 MB | 69 s | not measured |
+| One prism of 8,000 sides | 15.8 MB | more than 600 s | not measured |
+| A block with 1,000 voids, 6,006 faces | 8.8 MB | 14 s | 228 MiB |
+| A block with 3,375 voids, 20,256 faces | 30 MB | 130 s | 667 MiB |
+
+- **Healing goes with the cube of the edges round one face,** and checking a solid with the square of its shells. A solid of 20,000 faces is read; a face of 8,000 edges isn't.
+- **The core waits 600 s** (`STEP_READ_TIMEOUT`), then ends the worker, and the error says what to do of the file. Ten minutes takes every file here but the last prism.
+- **Memory** is at most some 20 times the file's size, so the cap of 256 MiB on a file is one of about 5 GiB on the worker.
+- **An assembly is refused in seconds** when it's too many places to count, and in 39 s when it's 20,000 of one part, since those are only counted once transferred. One 3,000 levels deep reads in 0.3 s. Ten thousand levels overflow OCCT's stack, which ends the worker and nothing else.
+- **What the worker still hangs or crashes on.** Of 2,840 files, each a real one with one number of its geometry changed, 36 hung it and 11 crashed it: all but 6 a number of 10³⁰⁰ or more, and those a torus's radius of 10¹⁰⁰, in a spline, a circle, an ellipse, a torus, or a vector. A point's coordinates, which hang it from far smaller numbers, are refused before the transfer. An edge that's its own part (`#5 = ORIENTED_EDGE('',*,*,#5,.T.)`) overflows the stack as the file is parsed. None is worth a rule of its own: the worker is let go, and the session, the document, and the next file are untouched.
+
 
 ### What comes in, and what's left out
 
@@ -316,7 +350,13 @@ The tolerance is fixed and in the reply. SolidWorks does this as *Match faces an
 | A scaled or mirrored placement | In, unscaled and unmirrored | Refused |
 | Loose faces, curves, points | Dropped with no word, or objects of their own | Left out and counted |
 | Files the file names | Opened, wherever they are | Never opened; the reply says it names some |
-| No unit | Millimetres | Refused |
+| No length unit | Millimetres | Refused |
+| No angle unit, where a solid states an angle | Degrees | Refused |
+| A placement by neither two frames nor an operator, or by a frame that doesn't say which way it faces | In, where it was drawn, or turned as OCCT's default is | Refused |
+| A mapped shape moved, with others tied to it | In, those left where they were drawn | Refused |
+| What OCCT notes it couldn't read | In, built of whatever came | Refused, where a solid rests on it or it can't be told |
+| One stated solid that comes as several, or as none | In as they come | Fails by its number, and the rest keep theirs |
+| More than 1,000 solids | In | Refused |
 
 ## Tests to write
 
@@ -364,9 +404,7 @@ All on 2026-12-24, on GitHub's hosted runners, from two temporary branches since
 
 ## Not verified
 
-- **A file with no plane-angle unit:** what OCCT takes, and so what a cone's half-angle becomes. The worker's step says, and refuses it as one with no length unit if anything transferred reads an angle.
 - **Vendors' files.** Every real file here is NIST's or FreeCAD's. How many from vendors' libraries are valid after healing, whole, and of one solid isn't known, and it decides how often rule 5 refuses.
-- **The triangulated file with `read.step.tessellated` off** (`nist_ftc_08_asme1_ap242-e1-tg.stp`): the probe read it with OCCT's default. The worker's step runs it.
 - **Address-keyed maps in healing** (*The same bytes every time*) were exercised, not ruled out.
 - **The assembly-aware reader's names** for each solid: that a product's name reaches the solid it's for, by the plain reader and `STEPConstruct`'s product links, is the commands' step to show.
 - **Which CAD system** wrote each NIST file, beyond its header.
