@@ -285,6 +285,32 @@ def read_frd(path):
     return results, ended
 
 
+def balance(deck, results):
+    """How far a static solve is from holding its loads, from the deck's *CLOADs and what
+    `RF` gave: the largest miss at a free degree of freedom, where RF is the load itself, and
+    of the held nodes' total against the loads', each over the loads' greatest total."""
+    sets, loads, held, forces, card = {}, {}, set(), results["FORC"], ""
+    for line in deck.splitlines():
+        fields = [f.strip() for f in line.split(",")]
+        if line.startswith("*"):
+            card = fields[0].upper()
+            name = next((f.split("=")[1].strip() for f in fields if f.upper().startswith("NSET=")), None)
+        elif card == "*NSET":
+            sets.setdefault(name, []).extend(int(f) for f in fields if f)
+        elif card in ("*BOUNDARY", "*CLOAD"):
+            for n in sets.get(fields[0]) or [int(fields[0])]:
+                if card == "*CLOAD":
+                    loads.setdefault(n, [0.0, 0.0, 0.0])[int(fields[1]) - 1] += float(fields[2])
+                else:
+                    held.update((n, axis) for axis in range(int(fields[1]) - 1, int(fields[2] or fields[1]) if len(fields) > 2 else int(fields[1])))
+    none = [0.0, 0.0, 0.0]
+    total = [sum(f[axis] for f in loads.values()) for axis in range(3)]
+    scale = max(sum(abs(f[axis]) for f in loads.values()) for axis in range(3))
+    miss = max((abs(f[axis] - loads.get(n, none)[axis]) for n, f in forces.items() for axis in range(3) if (n, axis) not in held), default=0.0)
+    pushed = [sum(forces[n][axis] - loads.get(n, none)[axis] for n, a in held if a == axis) for axis in range(3)]
+    return {"free nodes miss by": miss / scale, "supports miss by": max(abs(p + t) for p, t in zip(pushed, total)) / scale}
+
+
 def number(text):
     """A number as Fortran or C prints one, an exponent past two digits without its E too."""
     text = text.strip()

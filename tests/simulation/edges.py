@@ -15,7 +15,7 @@ import sys
 import tempfile
 import time
 
-from fea import Deck, Mesh, environment, read_frd, run
+from fea import Deck, Mesh, balance, environment, read_frd, run
 
 HELD = ["*BOUNDARY", "FOOT, 1, 3"]
 PULL = ["*CLOAD", "TOP, 3, 250."]
@@ -47,8 +47,9 @@ def swap(text, old, new):
     return text.replace(old, new, 1)
 
 
-def turned_inside_out(kind):
-    """The cube's first element with two of its nodes swapped, or folded through itself."""
+def turned_inside_out(kind, whole=True):
+    """The cube's first element with its nodes in the other hand's order; `whole` False swaps
+    a C3D10's two corners and not their midnodes, which folds it through itself."""
     lines = cube(kind).split("\n")
     at = next(i for i, line in enumerate(lines) if line.startswith("*ELEMENT")) + 1
     fields = lines[at].split(", ")
@@ -56,6 +57,8 @@ def turned_inside_out(kind):
         fields = [fields[0], *fields[5:9], *fields[1:5]]
     else:
         fields[1], fields[2] = fields[2], fields[1]
+        if kind == "C3D10" and whole:
+            fields[6], fields[7], fields[8], fields[9] = fields[7], fields[6], fields[9], fields[8]
     lines[at] = ", ".join(fields)
     return "\n".join(lines)
 
@@ -66,6 +69,7 @@ def decks():
     yield "nothing held", cube(held=[])
     yield "nothing held, load balanced", cube(held=[], load=["*CLOAD", "TOP, 3, 250.", "FOOT, 3, -250."])
     yield "nothing held, C3D10", cube("C3D10", (2, 2, 2), held=[])
+    yield "nothing held, C3D10, 9,261 nodes", cube("C3D10", (10, 10, 10), held=[])
     yield "held in z alone", cube(held=["*BOUNDARY", "FOOT, 3, 3"])
     yield "free to turn", cube(held=["*BOUNDARY", "1, 1, 3"], load=["*CLOAD", "TOP, 1, 250."])
     yield "a second body nothing holds", two_cubes()
@@ -78,7 +82,12 @@ def decks():
     yield "inverted C3D8", turned_inside_out("C3D8")
     yield "inverted C3D4", turned_inside_out("C3D4")
     yield "inverted C3D10", turned_inside_out("C3D10")
-    yield "flat element", swap(cube(), "2, 0, 0, 10", "2, 0, 0, 0")
+    yield "C3D10 folded, two corners swapped", turned_inside_out("C3D10", whole=False)
+    for off in (4, 8, 20):
+        # The midnode of the cube's lowest edge along x, moved up through the elements on it.
+        middle = next(line for line in cube("C3D10").split("\n") if line.endswith(", 5, 0, 0"))
+        yield f"C3D10 with a midnode {off} mm off", swap(cube("C3D10"), middle, middle.replace(", 5, 0, 0", f", 5, {off}, {off}"))
+    yield "two of a brick's nodes in one place", swap(cube(), "2, 0, 0, 10", "2, 0, 0, 0")
     yield "node not defined", swap(cube(), "*ELEMENT, TYPE=C3D8, ELSET=EALL\n1, ", "*ELEMENT, TYPE=C3D8, ELSET=EALL\n1, 9")
     yield "node at NaN", swap(cube(), "2, 0, 0, 10", "2, 0, 0, NaN")
     # Its material.
@@ -118,8 +127,8 @@ def decks():
     ).replace("*STEP", "*STEP, NLGEOM", 1)
 
 
-def look(ran):
-    """What a caller can tell from what a run left."""
+def look(ran, deck=None):
+    """What a caller can tell from what a run left, and from the deck it was given."""
     row = {"ended": ran.ended(), "said it finished": ran.finished(), "seconds": round(ran.seconds, 3)}
     row["errors"] = [line.strip() for line in ran.said.splitlines() if "*ERROR" in line][:4]
     row["warnings"] = [line.strip() for line in ran.said.splitlines() if "*WARNING" in line][:4]
@@ -138,10 +147,16 @@ def look(ran):
             "not finite": sum(not math.isfinite(v) for v in values),
             "largest displacement": max((abs(v) for node in found.get("DISP", {}).values() for v in node), default=None),
             "largest stress": max((abs(v) for node in found.get("STRESS", {}).values() for v in node), default=None),
-            "reaction in z": sum(node[2] for node in found.get("FORC", {}).values()) if "FORC" in found else None,
+            "reaction in z": sum(node[2] for node in found["FORC"].values() if len(node) == 3) if "FORC" in found else None,
+            "nodes": {name: len(block) for name, block in found.items()},
         }
     except (OSError, ValueError) as error:
         row["frd"] = f"unreadable: {error}"
+        return row
+    try:
+        row["balance"] = balance(deck, found)
+    except (AttributeError, IndexError, KeyError, ValueError, ZeroDivisionError, TypeError):
+        row["balance"] = None
     return row
 
 
@@ -232,7 +247,7 @@ def full_disk(ccx, threads, small):
                     left -= f.write(bytes(min(left, 65536)))
         except OSError:
             pass
-        rows[f"{room} bytes free"] = {"free before": shutil.disk_usage(small).free, **look(run(ccx, None, directory, threads, 120))}
+        rows[f"{room} bytes free"] = {"free before": shutil.disk_usage(small).free, **look(run(ccx, None, directory, threads, 120), deck)}
         os.remove(filler)
     return rows
 
@@ -241,7 +256,7 @@ def main():
     ccx = shutil.which(sys.argv[1]) or os.path.abspath(sys.argv[1])
     threads = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     for name, deck in decks():
-        show(name, look(run(ccx, deck, threads=threads, timeout=60)))
+        show(name, look(run(ccx, deck, threads=threads, timeout=60), deck))
     show("no such deck", look(run(ccx, None, threads=threads)))
     long_name = "n" * 129
     show("a name of 129 letters", look(run(ccx, None, threads=threads, name=long_name)))
