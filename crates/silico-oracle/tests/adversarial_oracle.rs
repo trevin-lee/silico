@@ -1242,18 +1242,26 @@ fn a_sweep_runs_the_cases_of_its_seed_and_count() {
 }
 
 #[test]
-fn a_sketch_edit_sweep_runs_as_many_cases_as_its_count() {
+fn a_sketch_edit_sweep_runs_the_cases_of_its_seed_and_count() {
+    // `--dump` writes each case it runs, named for its sweep, its seed, and its number.
     let temp = scratch("sketch-edit-sweep");
-    let args = ["sketch-edit-sweep", "--count", "3", "--seed", "1"];
+    let dump = temp.path().join("dump");
+    let mut args = vec!["sketch-edit-sweep", "--count", "3", "--seed", "1"];
+    args.extend(["--dump", dump.to_str().unwrap()]);
     let ran = cli(temp.path(), &args, &[], Duration::from_secs(90));
-    assert_eq!(
-        ran.stdout.lines().last(),
-        Some("0 of 3 cases differ from FreeCAD"),
+    // Any line: a case FreeCAD answers otherwise run to run is said after the count.
+    let count = "0 of 3 cases differ from FreeCAD";
+    assert!(
+        ran.stdout.lines().any(|l| l == count),
         "{}{}",
         ran.stdout,
         ran.stderr
     );
     assert_eq!(ran.status.and_then(|s| s.code()), Some(0));
+    let mut dumped = files(&dump);
+    dumped.sort();
+    let cases = ["edit_1_0.json", "edit_1_1.json", "edit_1_2.json"];
+    assert_eq!(dumped, cases.map(|name| dump.join(name)));
 }
 
 #[test]
