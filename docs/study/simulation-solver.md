@@ -86,6 +86,17 @@ Models: a cantilever (6,561 nodes), NAFEMS LE10 (54,145), and a thick cylinder (
 - **Text hides most of it, and not all.** The results file rounds to six digits, and between platforms 239 of the cantilever's 33,953 lines still differ, and 8,776 of the cylinder's 27,185, whose stresses that ought to be 0 are printed as noise.
 - **The iterative solvers are repeatable and wrong in the fifth digit, or the third.** They stop at a tolerance fixed in the source (10⁻⁴). They aren't a substitute for the direct solver's answer.
 
+**The build from source, under the recipe, on Linux** (run 51648042036), the same models:
+
+| Our build | Runs | Different results | From one thread's |
+|---|---|---|---|
+| **1 thread** | 5 each | **1** | |
+| 4 threads | 15 each | **1** | up to 1.4 × 10⁻¹² |
+| Iterative, and modal, 1 and 4 threads | 3 to 10 each | 1 | |
+
+- **It repeats at any thread count,** because its SPOOLES has no threads of its own, which is where the package's differences came from. Each count still has its own answer, so the count has to be fixed: one.
+- **It isn't the package's to the bit:** up to 1.7 × 10⁻¹¹ of the greatest stress away (LE10), from another BLAS and another compiler. The direct solver's differences in this section are all of that size, and nothing an engineer would see.
+
 TODO source cross-platform
 
 TODO decision for invariant 5
@@ -186,7 +197,27 @@ Anything else is an error, and ccx's own words are its evidence, never its messa
 
 ## 5. Speed and memory
 
-TODO
+Two shapes in C3D10, clamped at one end and pulled at the other. **The block** is a solid cube, the most a direct solver has to fill in for its nodes. **The wall** is square and two elements through, nearer a bracket or a housing. Seconds of the whole run and its peak memory, on hosted Linux runners with 4 CPUs and 16 GB, where each run could take 14 GB. PaStiX's column is another build on another runner (section 1), so read it as roughly so.
+
+| Nodes | SPOOLES, 1 thread | SPOOLES, 4 | PaStiX, 1 thread | PaStiX, 4 | Conjugate gradients, Cholesky | The same, scaling |
+|---|---|---|---|---|---|---|
+| Wall, 10,125 | 1.2 s, 0.14 GB | 0.9 s, 0.23 GB | 1.3 s, 0.25 GB | 0.9 s, 0.26 GB | 1.9 s, 0.04 GB | 3.1 s, 0.04 GB |
+| Block, 9,261 | 2.3 s, 0.18 GB | 1.6 s, 0.33 GB | 0.9 s, 0.29 GB | 0.7 s, 0.29 GB | 1.0 s, 0.04 GB | 0.8 s, 0.04 GB |
+| Wall, 99,405 | **30 s, 1.8 GB** | 20 s, 3.1 GB | 16 s, 2.9 GB | 10 s, 2.9 GB | 131 s, 0.3 GB | 284 s, 0.3 GB |
+| Block, 103,823 | **289 s, 4.5 GB** | 180 s, 8.4 GB | 45 s, 5.6 GB | 27 s, 5.6 GB | 21 s, 0.4 GB | 21 s, 0.4 GB |
+| Wall, 496,125 | 314 s, 10.8 GB | out of memory, 188 s | out of memory, 150 s | out of memory, 140 s | not done in 2,400 s | not done in 2,400 s |
+| Block, 493,039 | not tried | out of memory, 280 s | out of memory, 166 s | out of memory, 149 s | 138 s, 2.0 GB | 168 s, 2.0 GB |
+
+- **The shape decides, more than the count.** The same 100,000 nodes take SPOOLES ten times as long in a cube as in a wall. So a limit in nodes would be wrong both ways; the matrix's fill, or a table by shape, is what tells.
+- **SPOOLES's threads buy little and cost memory:** 1.5 times as fast on four, at nearly twice the memory. The 500,000-node wall solves on one thread and doesn't fit on four.
+- **PaStiX on one thread is quicker than SPOOLES on four** from about 50,000 nodes: LE10's 54,145 nodes took it 14 s, against 41 to 45 for SPOOLES on one thread and 32 on four (section 2's runs).
+- **The iterative solvers are the only ones that take a 500,000-node solid in 16 GB,** and they do it in two or three minutes. But they need the body to be stout (179 iterations for the cube, 2,514 for the wall at the same count, and no end in 40 minutes for the bigger wall), and their stresses are off by up to 2.5 × 10⁻³ of the peak.
+- **Threads hardly help the iterative solvers,** so those columns are at one thread, but for the last two rows, at four.
+- **The files:** at 500,000 nodes the deck is 51 to 57 MB and the results 145 to 152 MB of text.
+
+macOS TODO
+
+**What a user would meet:** a first study at 10,000 to 50,000 nodes is seconds to a minute; 100,000 is half a minute to five; 500,000 on one machine isn't for a direct solver.
 
 ## 6. How it should run
 
@@ -206,7 +237,7 @@ How each of the rules is met:
 - **Progress.** Through a pipe, nothing useful: ccx's lines sit in its buffer, and all those after "Static analysis was selected" came at once when it ended. Given a terminal instead, each came as it happened, but the factorization is one silent stage, 62 of the 64 seconds of a 50,000-node cube. So a solve's progress is its stages (meshing, assembling, solving, reading) and the time elapsed, not a percentage, and the worker needs a pseudo-terminal to know even that.
 - **Time.** A direct solve ends; how long it takes follows from the mesh (section 5), so the core can refuse one that won't fit before starting it, and give the rest a limit from the same table. The iterative solvers may take up to 5,000,000 iterations, and don't end in reasonable time on a body nothing holds.
 - **Memory.** The same table. ccx says so when it's refused memory, but on Linux and macOS it's more often given it and then swapped, or killed (a `SIGKILL` nobody sent).
-- **What comes back.** The displacements, the stresses, and the forces, with how ccx ended and what it said. ccx can write them as doubles: `*NODE OUTPUT, DOUBLE` in place of `*NODE FILE`, a binary form of the same file, TODO checked. The worker decides nothing: section 4's checks are the core's.
+- **What comes back.** The displacements, the stresses, and the forces, with how ccx ended and what it said. ccx can write them as doubles, in a binary form of the same results file: `*NODE OUTPUT, DOUBLE` in place of `*NODE FILE`, and `*ELEMENT OUTPUT, DOUBLE` in place of `*EL FILE`. The displacements and the forces so written are ccx's own to the last bit (all 1,025 nodes of the cantilever, against its restart file), and the balance closes to 3 × 10⁻¹² instead of 4 × 10⁻⁵. TODO stresses. The layout is written down nowhere but in ccx's source; `read_frd_doubles` in `tests/simulation/fea.py` reads it. The stresses at the integration points aren't in that file in either form: they come as text by `*EL PRINT`, with 7 digits, or in full from the restart file, whose layout is private to a version. The worker decides nothing: section 4's checks are the core's.
 
 ## 7. Recommendation
 
@@ -214,4 +245,18 @@ TODO
 
 ## 8. Runs, and what wasn't measured
 
-TODO
+Every run was on GitHub's hosted runners, from a temporary workflow on this branch at the commit given.
+
+| Run | Commit | What it measured |
+|---|---|---|
+| 51643912430 | 43cc6ee4 | conda-forge's package on both platforms: the answers, repeatability, edges, and the platforms compared |
+| 51651043831 | 8fb76807 | The same again on Linux, with the balances and more edges (its macOS job never got a runner) |
+| 51646668928 | abbca223 | Speed and memory on Linux |
+| 51648042036 | c3a55bb7 | The build from source on Linux, its answers and repeatability |
+| 51650687084, 51653994838 | bb1ce235, ce882f62 | PaStiX builds that couldn't order a matrix |
+| 51655794070 | cee8d57c | PaStiX: answers, repeatability, speed |
+| 51660875699 | 9f474824 | Results as doubles, against the restart file |
+
+TODO the last two runs
+
+TODO not measured
