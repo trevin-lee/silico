@@ -1,4 +1,4 @@
-# Temporary, on a branch that's never merged: a bracket reaching far behind its screw, and thin ones under small loads (docs/study/simulation-bolted-joint.md).
+# Temporary, on a branch that's never merged: a bracket reaching far behind its screw, thin ones under small loads, and one turned by a couple (docs/study/simulation-bolted-joint.md).
 name: simulation prying
 on:
   push:
@@ -36,4 +36,4 @@ jobs:
           echo "CCX=$PWD/.pixi/envs/default/bin/ccx" >>"$GITHUB_ENV"
           if [ "$(uname)" = Darwin ]; then sysctl -n machdep.cpu.brand_string hw.ncpu; else lscpu | head -20; fi
       - run: |
-          cd tests/simulation && python3 bolted.py pry "$CCX" "$(getconf _NPROCESSORS_ONLN)" 'reaching|small'
+          cd tests/simulation && python3 bolted.py pry "$CCX" "$(getconf _NPROCESSORS_ONLN)" 'reaching|small|couple'

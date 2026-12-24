@@ -193,10 +193,10 @@ class Joint:
         spans = [*zip(columns, columns[1:]), *zip(behind, behind[1:])]
         return cells + [[(a, p), (b, p), (b, q), (a, q)] for a, b in spans for p, q in zip(side, side[1:])]
 
-    def across(self, body, height, total):
+    def across(self, body, height, total, line):
         """`total` as an even line load across a face of `body` at x = `line`: the forces on its nodes."""
         used = {n for of, element in zip(self.bodies, self.elements) if of == body for n in element}
-        on = sorted((self.xyz[n][1], n) for n in used if abs(self.xyz[n][2] - height) < 1e-6 and abs(self.xyz[n][0] - self.line) < 1e-6)
+        on = sorted((self.xyz[n][1], n) for n in used if abs(self.xyz[n][2] - height) < 1e-6 and abs(self.xyz[n][0] - line) < 1e-6)
         step, parts = (1, (0.5, 0.5)) if self.kind == "C3D8I" else (2, (1 / 6, 4 / 6, 1 / 6))
         forces, wide = {}, on[-1][0] - on[0][0]
         for at in range(0, len(on) - 1, step):
@@ -344,9 +344,12 @@ def loaded(joint, load_to):
 
 def pulls_on(joint, load_to, total):
     """The service load's forces on the nodes of its two sides, up and down; `across`, on the
-    line a bracket's mesh has for it."""
+    line a bracket's mesh has for it; `couple`, there and as much the other way 20 nearer."""
+    sides = ("upper", joint.outer[1]), ("lower", joint.outer[0])
     if load_to == "across":
-        return joint.across("upper", joint.outer[1], total), joint.across("lower", joint.outer[0], total)
+        return tuple(joint.across(*side, total, joint.line) for side in sides)
+    if load_to == "couple":
+        return tuple({**joint.across(*side, total, joint.line), **joint.across(*side, -total, joint.line - 20)} for side in sides)
     return tuple(joint.spread(faces, total) for faces in loaded(joint, load_to))
 
 
@@ -618,11 +621,12 @@ def solve(ccx, name, joint, preload, services, share=None, between=None, foresee
                 "clamps": {slave: round(got[slave], 2) for slave, *_ in joint.contacts() if slave in got},
             }
             if joint.line and service:
-                # On one plate, with nothing across it: the load at `line` up, the screw down where
-                # its pull and its bending put it, and the other plate up at the heel.
+                # On one plate, with nothing across it: the load up, the screw down where its pull
+                # and its bending put it, and the other plate up at the heel.
+                turn = service * sum(f * joint.xyz[n][0] for n, f in pulls_on(joint, how["load_to"], 1.0)[0].items())
                 press = entry["clamps"].get("UPA")
                 entry["screw bent, N mm"], entry["its pull off its axis"] = round(bent), round(bent / bolt, 3)
-                entry["heel at x"] = round((bent - service * joint.line) / press, 2) if press else None
+                entry["heel at x"] = round((bent - turn) / press, 2) if press else None
             first = bolt if first is None else first
             if service:
                 entry["share"] = round((bolt - first) / service, 5)
@@ -792,6 +796,10 @@ def pry(ccx, threads, only=""):
         name = f"bracket 10 thick, reaching 60 back, load at 40: {mesh}"
         if re.search(only, name) and mesh in ("C3D8I, edges", "C3D8I, edges, fine"):
             good &= solve(ccx, name, Joint(20.0, 24.0, 7.665, 10.0, bracket=(20.0, 50.0, 40.0, 60.0), **made), preload, services, load_to="across", **how)
+        name = f"bracket 10 thick, a couple: {mesh}"
+        if re.search(only, name) and mesh in ("C3D8I, edges", "C3D8I, edges, fine"):
+            couples = [6292.0, 12584.0, 18876.0, 25169.0, 50337.0]
+            good &= solve(ccx, name, Joint(20.0, 24.0, 7.665, 10.0, bracket=(20.0, 50.0, 40.0, 20.0), **made), preload, couples, load_to="couple", **how)
         for line, small in ((40.0, (0.014, 0.03)), (20.0, (0.025, 0.045))):
             name = f"bracket 5 thick, small loads at {line:g}: {mesh}"
             if re.search(only, name) and mesh in ("C3D8I, edges", "C3D8I, edges, fine"):
