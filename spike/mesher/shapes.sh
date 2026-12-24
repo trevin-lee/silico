@@ -5,6 +5,8 @@
 set -euo pipefail
 out=$1
 mkdir -p "$out"
+# The dependencies' cache, restored over target/, takes recipe.env with it.
+pixi run occt
 SPIKE_SHAPES=$out pixi run cargo test -p silico-kernel --test spike_dump -- --nocapture
 work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/shapes.XXXXXX")
 pixi run env ONLY_MESHKIT=1 bash spike/mesher/build.sh "$work/tools" none
