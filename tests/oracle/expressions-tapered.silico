@@ -1,0 +1,230 @@
+{
+  "silico": 1,
+  "units": {"length": "mm", "resolution": "1nm"},
+  "naming": 11,
+  "parameters": [
+    {"name": "size", "kind": "length", "value": 20},
+    {"name": "height", "kind": "length", "value": "=0.6 * size", "note": "12"},
+    {"name": "wall", "kind": "length", "value": "=max(size / 10, 1)", "note": "2: the bare 1 is a millimetre"},
+    {"name": "taper", "kind": "angle", "value": "=atan2(1 mm, 10)", "note": "5.710593137, its tangent 1 / 10"},
+    {"name": "lean", "kind": "angle", "value": "=atan2(3, 4)", "note": "36.869897646, a 3-4-5 triangle's"},
+    {"name": "part", "kind": "number", "value": "=2 / 5"}
+  ],
+  "features": [
+    {
+      "id": "s0000001",
+      "type": "sketch",
+      "v": 1,
+      "name": "driven_draft_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "p0000001", "x": 0, "y": 0, "construction": false},
+        {"id": "p0000002", "x": 20, "y": 0, "construction": false},
+        {"id": "p0000003", "x": 20, "y": 20, "construction": false},
+        {"id": "p0000004", "x": 0, "y": 20, "construction": false}
+      ],
+      "lines": [
+        {"id": "n0000001", "from": "p0000001", "to": "p0000002", "construction": false},
+        {"id": "n0000002", "from": "p0000002", "to": "p0000003", "construction": false},
+        {"id": "n0000003", "from": "p0000003", "to": "p0000004", "construction": false},
+        {"id": "n0000004", "from": "p0000004", "to": "p0000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": [
+        {"id": "k0000001", "type": "horizontal", "line": "n0000001"},
+        {"id": "k0000002", "type": "vertical", "line": "n0000002"},
+        {"id": "k0000003", "type": "horizontal", "line": "n0000003"},
+        {"id": "k0000004", "type": "vertical", "line": "n0000004"},
+        {"id": "k0000005", "type": "on", "point": "p0000001", "curve": "x_axis"},
+        {"id": "k0000006", "type": "on", "point": "p0000001", "curve": "y_axis"},
+        {"id": "k0000007", "type": "length", "line": "n0000001", "value": "=size", "driving": true},
+        {"id": "k0000008", "type": "point_line_distance", "point": "p0000003", "line": "n0000001", "value": "=size", "side": "left", "driving": true}
+      ],
+      "note": "A square from the origin, its far side driven by its distance from the near one."
+    },
+    {
+      "id": "p0000001",
+      "type": "pad",
+      "v": 1,
+      "name": "driven_draft_seed",
+      "sketch": "s0000001",
+      "extent": {"type": "one_side", "length": "=height", "reversed": false},
+      "note": "20 x 20 x 12. Expected: volume 4800; area 1760; faces 6; edges 12; vertices 8; box 0 0 0 20 20 12; center 10 10 6."
+    },
+    {
+      "id": "d0000001",
+      "type": "draft",
+      "v": 1,
+      "name": "driven_draft",
+      "base": "p0000001",
+      "faces": [
+        "p0000001.pad.Face(G s0000001.sketch.Edge.n0000001)",
+        "p0000001.pad.Face(G s0000001.sketch.Edge.n0000002)",
+        "p0000001.pad.Face(G s0000001.sketch.Edge.n0000003)",
+        "p0000001.pad.Face(G s0000001.sketch.Edge.n0000004)"
+      ],
+      "angle": "=taper",
+      "neutral": "xy",
+      "reversed": false,
+      "note": "Its four sides leaning in by z / 10: the integral of (20 - z / 5)^2 from 0 to 12, (20^3 - 17.6^3) / 0.6; the sides trapezoids 12 sqrt(1.01) high. Expected: volume 4247.04; area 1616.66077605; faces 6; edges 12; vertices 8; box 0 0 0 20 20 12; center 10 10 5.74502712477."
+    },
+    {
+      "id": "h0000001",
+      "type": "shell",
+      "v": 1,
+      "name": "driven_shell",
+      "base": "d0000001",
+      "faces": [
+        "p0000001.pad.Face(G s0000001.sketch.Face1)"
+      ],
+      "thickness": "=wall",
+      "direction": "inside",
+      "join": "intersection",
+      "note": "Hollowed 2 inside, its top open: each side's plane moved 2 along its normal, 2 sqrt(1.01) across, so the cavity is 20 - z / 5 - 4 sqrt(1.01) a side, from z 2 to 12. Expected: volume 2117.92815909; area 2261.09172127; faces 11; edges 24; vertices 16; box 0 0 0 20 20 12; center 10 10 4.71289771052."
+    },
+    {
+      "id": "s0000002",
+      "type": "sketch",
+      "v": 1,
+      "name": "driven_two_sides_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "p0000001", "x": 0, "y": 0, "construction": false},
+        {"id": "p0000002", "x": 20, "y": 0, "construction": false},
+        {"id": "p0000003", "x": 20, "y": 12, "construction": false},
+        {"id": "p0000004", "x": 0, "y": 12, "construction": false}
+      ],
+      "lines": [
+        {"id": "n0000001", "from": "p0000001", "to": "p0000002", "construction": false},
+        {"id": "n0000002", "from": "p0000002", "to": "p0000003", "construction": false},
+        {"id": "n0000003", "from": "p0000003", "to": "p0000004", "construction": false},
+        {"id": "n0000004", "from": "p0000004", "to": "p0000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": [
+        {"id": "k0000001", "type": "horizontal", "line": "n0000001"},
+        {"id": "k0000002", "type": "vertical", "line": "n0000002"},
+        {"id": "k0000003", "type": "horizontal", "line": "n0000003"},
+        {"id": "k0000004", "type": "vertical", "line": "n0000004"},
+        {"id": "k0000005", "type": "on", "point": "p0000001", "curve": "x_axis"},
+        {"id": "k0000006", "type": "on", "point": "p0000001", "curve": "y_axis"},
+        {"id": "k0000007", "type": "distance", "a": "p0000001", "b": "p0000002", "value": "=size", "driving": true},
+        {"id": "k0000008", "type": "distance", "a": "p0000002", "b": "p0000003", "value": "=height", "driving": true}
+      ],
+      "note": "A rectangle from the origin, 20 by 12, its sides driven between their ends."
+    },
+    {
+      "id": "p0000002",
+      "type": "pad",
+      "v": 1,
+      "name": "driven_two_sides",
+      "sketch": "s0000002",
+      "extent": {"type": "two_sides", "length": "=height / 3", "length2": "=height * 2 / 3"},
+      "note": "20 x 12, 4 up and 8 down. Expected: volume 2880; area 1248; faces 6; edges 12; vertices 8; box 0 0 -8 20 12 4; center 10 6 -2."
+    },
+    {
+      "id": "f0000001",
+      "type": "fillet",
+      "v": 1,
+      "name": "driven_fillet",
+      "base": "p0000002",
+      "edges": [
+        "p0000002.pad.Edge(G s0000002.sketch.Vertex.p0000003)"
+      ],
+      "radius": "=wall + 1",
+      "note": "Its edge at (20, 12) rounded 3: 12 (9 - 9 pi / 4) less. Expected: volume 2856.82300165; area 1228.68583471; faces 7; edges 15; vertices 10; box 0 0 -8 20 12 4; center 9.92430788035 5.95675931096 -2."
+    },
+    {
+      "id": "b0000001",
+      "type": "box",
+      "v": 1,
+      "name": "driven_plane_box",
+      "position": [0, 0, 0],
+      "length": 20,
+      "width": 20,
+      "height": 10,
+      "note": "A 20 x 20 x 10 box from the origin, for the plane on its edge."
+    },
+    {
+      "id": "w0000001",
+      "type": "plane",
+      "v": 1,
+      "name": "driven_plane",
+      "method": {"type": "normal_to_edge", "edge": "b0000001.box.Edge10", "at": "=part"},
+      "reversed": false,
+      "note": "Square to the box's front top edge, Edge10, (0, 0, 10) to (20, 0, 10), 2 / 5 along it: p (8, 0, 10), n +X. FreeCAD's datum NormalToEdge there: z -X, x -Y; reversed, z +X, x +Y (planes.silico's normal_to_edge_plane). FreeCAD: offset 0 0 0; axis 0 0 1; angle 0; reversed true."
+    },
+    {
+      "id": "s0000003",
+      "type": "sketch",
+      "v": 1,
+      "name": "driven_boss_profile",
+      "plane": {"feature": "w0000001", "x": "+y", "reversed": false},
+      "points": [
+        {"id": "p0000001", "x": 2, "y": 8, "construction": false},
+        {"id": "p0000002", "x": 8, "y": 8, "construction": false},
+        {"id": "p0000003", "x": 8, "y": 14, "construction": false},
+        {"id": "p0000004", "x": 2, "y": 14, "construction": false}
+      ],
+      "lines": [
+        {"id": "n0000001", "from": "p0000001", "to": "p0000002", "construction": false},
+        {"id": "n0000002", "from": "p0000002", "to": "p0000003", "construction": false},
+        {"id": "n0000003", "from": "p0000003", "to": "p0000004", "construction": false},
+        {"id": "n0000004", "from": "p0000004", "to": "p0000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": [],
+      "note": "Silico's frame: origin (8, 0, 0), x +Y, y +Z. FreeCAD's sketch FlatFace on the datum: origin (8, 0, 10), x +Y, y +Z; moved -10 along its y. FreeCAD: offset 0 -10 0; axis 0 0 1; angle 0; reversed false."
+    },
+    {
+      "id": "p0000003",
+      "type": "pad",
+      "v": 1,
+      "name": "driven_plane_boss",
+      "base": "b0000001",
+      "sketch": "s0000003",
+      "extent": {"type": "one_side", "length": "=height - 7", "reversed": false},
+      "note": "A 6 x 6 rectangle, y 2 to 8 and z 8 to 14, padded 5 along +X from x = 8: 5 x 6 x 4 above the top. Area 1600 - 30 + its four sides above, 2 (5 x 4) + 2 (6 x 4), + its top 30. Expected: volume 4120; area 1688; faces 11; edges 24; vertices 16; box 0 0 0 20 20 14; center 10.0145631068 9.85436893204 5.20388349515."
+    },
+    {
+      "id": "s0000004",
+      "type": "sketch",
+      "v": 1,
+      "name": "driven_wedge_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "p0000001", "x": 0, "y": 0, "construction": false},
+        {"id": "p0000002", "x": 20, "y": 0, "construction": false},
+        {"id": "p0000003", "x": 20, "y": 15, "construction": false}
+      ],
+      "lines": [
+        {"id": "n0000001", "from": "p0000001", "to": "p0000002", "construction": false},
+        {"id": "n0000002", "from": "p0000002", "to": "p0000003", "construction": false},
+        {"id": "n0000003", "from": "p0000001", "to": "p0000003", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": [
+        {"id": "k0000001", "type": "horizontal", "line": "n0000001"},
+        {"id": "k0000002", "type": "vertical", "line": "n0000002"},
+        {"id": "k0000003", "type": "on", "point": "p0000001", "curve": "x_axis"},
+        {"id": "k0000004", "type": "on", "point": "p0000001", "curve": "y_axis"},
+        {"id": "k0000005", "type": "distance", "a": "p0000001", "b": "p0000002", "value": "=size", "driving": true},
+        {"id": "k0000006", "type": "angle", "a": "n0000001", "b": "n0000003", "value": "=lean", "driving": true}
+      ],
+      "note": "A 3-4-5 triangle, 20 along x, its height 20 tan(lean) = 15."
+    },
+    {
+      "id": "p0000004",
+      "type": "pad",
+      "v": 1,
+      "name": "driven_wedge",
+      "sketch": "s0000004",
+      "extent": {"type": "symmetric", "length": "=height"},
+      "note": "The triangle 12 through, half each side of xy: 150 x 12; area 2 x 150 + (20 + 15 + 25) x 12. Expected: volume 1800; area 1020; faces 5; edges 9; vertices 6; box 0 0 -6 20 15 6; center 13.3333333333 5 0."
+    }
+  ]
+}

@@ -16,6 +16,10 @@
 //!   And its sketch-edit cases (`sketch-edits/`), each a sketch and one edit, made by
 //!   Silico's `sketch_edit` and by FreeCAD's Sketcher, solved by each, and compared modulo
 //!   what docs/ports/sketch-edit.md says Silico does otherwise.
+//!   And its expression rows (`expressions/cases.json`), each evaluated by Silico and by
+//!   FreeCAD's expression engine and compared, or shown to differ as M7.0 chose, their totals
+//!   printed; and its parametric cases (`parametric::MODELS`), documents whose fields are
+//!   expressions, FreeCAD's build driven by its own engine.
 //! - `silico-oracle sweep [--count N] [--seed S]`: N generated cases (default 500) from seed
 //!   S (default 1).
 //! - `silico-oracle sketch-edit-sweep [--count N] [--seed S]`: N generated sketch-edit cases
@@ -44,7 +48,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use silico_oracle::{Case, corpus, generate, load, run, sketch, sketch_edit};
+use silico_oracle::{
+    Case, corpus, expressions, generate, load, parametric, run, sketch, sketch_edit,
+};
 
 const USAGE: &str = "usage: silico-oracle run [DIR] | silico-oracle sweep [--count N] [--seed S] | silico-oracle sketch-edit-sweep [--count N] [--seed S] [--only INDEX] [--dump DIR] | silico-oracle sketch-extend-sweep [the same] | silico-oracle corpus DIR";
 
@@ -54,10 +60,25 @@ const MAX_SWEEP: usize = 1_000_000;
 
 fn main() -> ExitCode {
     let mut out = std::io::stdout().lock();
-    let ran = cases().and_then(|(cases, source, sketches, features, measures, edits)| {
-        // A directory may hold sketch, sketch-feature, measure, or sketch-edit cases alone.
-        let others =
-            !sketches.is_empty() || !features.is_empty() || measures.is_some() || !edits.is_empty();
+    let ran = cases().and_then(|asked| {
+        let Asked {
+            cases,
+            source,
+            sketches,
+            features,
+            measures,
+            edits,
+            rows,
+            models,
+        } = asked;
+        // A directory may hold sketch, sketch-feature, measure, sketch-edit, expression, or
+        // parametric cases alone.
+        let others = !sketches.is_empty()
+            || !features.is_empty()
+            || measures.is_some()
+            || !edits.is_empty()
+            || !rows.is_empty()
+            || !models.is_empty();
         let mut report = if cases.is_empty() && others {
             silico_oracle::Report::default()
         } else {
@@ -88,6 +109,21 @@ fn main() -> ExitCode {
                     .map(|c| c.to_string()),
             );
         }
+        let mut totals = Vec::new();
+        if !rows.is_empty() {
+            let report = expressions::run(&rows)?;
+            totals.push(report.to_string());
+            sketch_differences.extend(report.differences);
+        }
+        for model in &models {
+            sketch_differences.extend(
+                parametric::run(model)?
+                    .into_iter()
+                    .map(|d| format!("{}: {d}", model.file)),
+            );
+        }
+        let expression_count: usize =
+            rows.len() + models.iter().map(|m| m.cases.cases.len()).sum::<usize>();
         // A sweep's differing cases are run through FreeCAD again, alone, and judged against
         // every run (`sketch_edit::rerun`); the hand cases aren't.
         let (verdicts, reruns) = if matches!(source, Source::Sweep) {
@@ -108,11 +144,17 @@ fn main() -> ExitCode {
         sketch_differences.extend(differ.iter().map(ToString::to_string));
         excused.extend(shown);
         let (mut problems, mut notes, known) = without_known(source, &cases, &mut report)?;
+        notes.extend(totals);
         notes.extend(excused);
         notes.extend(reruns.iter().map(ToString::to_string));
         problems.extend(stale);
         Ok((
-            cases.len() + sketches.len() + feature_count + measure_count + edits.len(),
+            cases.len()
+                + sketches.len()
+                + feature_count
+                + measure_count
+                + edits.len()
+                + expression_count,
             report,
             problems,
             known,
@@ -256,17 +298,37 @@ enum Source {
     Corpus(CorpusNotes),
 }
 
-/// The cases the command line asks for, where they come from (for the corpus its files
-/// FreeCAD couldn't read and the B-reps it wrote), the sketch cases, the sketch-feature and
-/// pattern cases, the measure cases, and the sketch-edit cases.
-type Asked = (
-    Vec<Case>,
-    Source,
-    Vec<sketch::SketchCase>,
-    Vec<silico_oracle::features::Cases>,
-    Option<silico_oracle::measures::Cases>,
-    Vec<sketch_edit::EditCase>,
-);
+/// The cases the command line asks for.
+struct Asked {
+    cases: Vec<Case>,
+    /// Where they come from: for the corpus, its files FreeCAD couldn't read and the B-reps it
+    /// wrote.
+    source: Source,
+    sketches: Vec<sketch::SketchCase>,
+    /// The sketch-feature and pattern cases, and the rest in a document of their kind.
+    features: Vec<silico_oracle::features::Cases>,
+    measures: Option<silico_oracle::measures::Cases>,
+    edits: Vec<sketch_edit::EditCase>,
+    /// The expression rows, and the parametric cases' documents.
+    rows: Vec<expressions::Row>,
+    models: Vec<parametric::Model>,
+}
+
+impl Asked {
+    /// `cases` from `source`, and nothing else.
+    fn of(cases: Vec<Case>, source: Source) -> Asked {
+        Asked {
+            cases,
+            source,
+            sketches: Vec::new(),
+            features: Vec::new(),
+            measures: None,
+            edits: Vec::new(),
+            rows: Vec::new(),
+            models: Vec::new(),
+        }
+    }
+}
 
 fn cases() -> Result<Asked, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -278,11 +340,11 @@ fn cases() -> Result<Asked, String> {
             let dir = args
                 .get(1)
                 .map_or_else(|| PathBuf::from("tests/oracle"), PathBuf::from);
-            Ok((
-                load(&dir)?,
-                Source::Hand,
-                sketch::load(&dir)?,
-                silico_oracle::features::load(&dir)?
+            Ok(Asked {
+                cases: load(&dir)?,
+                source: Source::Hand,
+                sketches: sketch::load(&dir)?,
+                features: silico_oracle::features::load(&dir)?
                     .into_iter()
                     .chain(silico_oracle::features::load_patterns(&dir)?)
                     .chain(silico_oracle::features::load_shells(&dir)?)
@@ -293,9 +355,11 @@ fn cases() -> Result<Asked, String> {
                     .chain(silico_oracle::features::load_lofts(&dir)?)
                     .chain(silico_oracle::features::load_sweeps(&dir)?)
                     .collect(),
-                silico_oracle::measures::load(&dir)?,
-                sketch_edit::load(&dir)?,
-            ))
+                measures: silico_oracle::measures::load(&dir)?,
+                edits: sketch_edit::load(&dir)?,
+                rows: expressions::load(&dir)?.unwrap_or_default(),
+                models: parametric::load(&dir)?,
+            })
         }
         Some("corpus") => match &args[1..] {
             [dir] => {
@@ -304,14 +368,7 @@ fn cases() -> Result<Asked, String> {
                     unread: corpus.unread,
                     breps: corpus.breps,
                 };
-                Ok((
-                    corpus.cases,
-                    Source::Corpus(notes),
-                    Vec::new(),
-                    Vec::new(),
-                    None,
-                    Vec::new(),
-                ))
+                Ok(Asked::of(corpus.cases, Source::Corpus(notes)))
             }
             _ => Err(format!("corpus takes one directory\n{USAGE}")),
         },
@@ -372,23 +429,12 @@ fn cases() -> Result<Asked, String> {
                         sketch_edit::dump(case, dir, &mut worker)?;
                     }
                 }
-                return Ok((
-                    Vec::new(),
-                    Source::Sweep,
-                    Vec::new(),
-                    Vec::new(),
-                    None,
-                    cases,
-                ));
+                return Ok(Asked {
+                    edits: cases,
+                    ..Asked::of(Vec::new(), Source::Sweep)
+                });
             }
-            Ok((
-                generate::cases(seed, count),
-                Source::Sweep,
-                Vec::new(),
-                Vec::new(),
-                None,
-                Vec::new(),
-            ))
+            Ok(Asked::of(generate::cases(seed, count), Source::Sweep))
         }
         _ => Err(USAGE.to_owned()),
     }
