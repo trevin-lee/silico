@@ -2,11 +2,11 @@
 
 A study note for Silico's simulation workspace, whose first release is a linear static stress study of one solid body, with natural frequencies next. It records what SOLIDWORKS Simulation does (behaviour) and what Fusion's Simulation workspace looks like (layout and visuals), as CLAUDE.md's rule has it, and never FreeCAD's UX. The UI prototype (docs/design/m5-ui/) is drawn from it. It decides nothing: what it recommends is in section 11, and what a document would have to hold is listed in section 10 for the design document to settle.
 
-CalculiX, the mesher, and FreeCAD's FEM module are studied in notes of their own.
+CalculiX, the mesher, and FreeCAD's FEM module will have notes of their own.
 
 **Sources**, all read on 2026-12-24:
 
-- The SOLIDWORKS 2026 Design Help's Simulation book (help.solidworks.com/2026, English). Keys start with `sw-`.
+- The SOLIDWORKS 2027 Design Help's Simulation book (help.solidworks.com/2027, English, the current release, as docs/ux/solidworks.md uses). Every page cited was also read in the 2026 help. Two differ, neither in anything said here: the mesh page's warning on distorted elements, and a note on the plot settings page that discrete plots are slower. Keys start with `sw-`.
 - Autodesk's Fusion help for Simulation (help.autodesk.com, unversioned, kept current). Keys start with `f-`.
 
 Each line gives its page's key; the links are at the end. Text in quotation marks is the help's own. Nothing here comes from a forum, a reseller, or a running copy of either product: where the help is silent, the line says so.
@@ -16,7 +16,7 @@ Each line gives its page's key; the links are at the end. Text in quotation mark
 - **A study is a set-up kept with the model.** A document holds several. SolidWorks gives each a tab under the canvas and a tree of its own; Fusion gives each a node in the browser, one of them active. Both copy a study in one command.
 - **The flow is the toolbar, left to right:** material, fixtures, loads, mesh, run, results. Neither product makes the user mesh first: running an unmeshed study meshes it.
 - **Faces are the default pick for everything.** Fixtures and forces also take edges and vertices; pressure takes faces only; gravity takes a direction.
-- **What stops a run is small and plain:** a body with no material, or one missing a property the study needs, and a body that is free to move. What only warns is everything that is odd but solvable.
+- **What stops a run is small and plain:** no material, a property missing that the study needs, no fixture or load where one is needed. Neither help lists these in one place, and they don't agree on a body that's free to move (section 5).
 - **Neither product solves a study while it's being set up.** A run is a command, it goes on in the background, and it can be cancelled.
 - **A change never deletes results.** They stay on show, marked as out of date, until the next run. A change of geometry or of mesh settings also makes the mesh out of date; a change of load, fixture, or material doesn't.
 - **A result is a colour plot on a deformed shape whose scale is exaggerated and says so.** SolidWorks scales the largest movement to 10% of the model's largest dimension.
@@ -102,18 +102,18 @@ SolidWorks' static analysis assumes loads "applied slowly and gradually until th
 | Default direction | The help doesn't say | Planar faces Normal, curved faces Angle, edges and vertices Vectors [f-force] |
 | Picks | Faces, edges, vertices, reference points | Faces, edges, vertices, of one kind |
 | Value on several picks | "The specified force value is applied to each selected vertex, edge, face or beam" [sw-force]. The PropertyManager has *Per item* and *Total*; Total shares it by area or length, one kind of pick only [sw-force-pm] | Shared: "distributed, on a prorated basis, among all selected faces or edges". *Force Per Entity* gives each the whole value [f-force] |
-| Reverse | *Reverse direction*, or a negative value [sw-force-pm] | *Flip Direction* [f-load] |
+| Reverse | A negative value, along an edge [sw-force-pm] | *Flip Direction* [f-load] |
 | Units | SI, English, Metric, chosen in the dialog [sw-force-pm] | N, dyne, pound-force, and others [f-load-dialog]; *Override Units* in the dialog [f-load] |
 
-- **The two disagree on several picks,** and it changes the answer: 100 N on three faces is 300 N in SolidWorks and 100 N in Fusion. Whichever Silico takes, the dialog has to say the total.
+- **The two disagree on several picks,** and it changes the answer: 100 N on each of three faces pointing the same way is 300 N under SolidWorks' *Per item*, and 100 N in Fusion. Whichever Silico takes, the dialog has to say the total.
 - "if you apply a force that is normal to a full cylindrical face, the vector sum of the applied forces is zero" [sw-force]. A Normal force on a hole does nothing useful, and neither product warns of it.
-- Fusion can keep a force to a circle within a face (*Limit Target*) [f-force]; in SolidWorks the face is split first [sw-fixtures].
+- Fusion can keep a force to a circle within a face (*Limit Target*) [f-force]; in SolidWorks a face can be split first (*Splitting a Face*, listed at [sw-fixtures]).
 
 ### Pressure
 
 - SolidWorks: *Normal to selected face*, or *Use reference geometry* for another direction; faces only for solids; a value in the chosen unit; nonuniform by an equation [sw-pressure-pm]. "The equivalent force magnitude generated by pressure is equal to the pressure value times the area of the face" [sw-pressure].
-- Fusion: the same dialog as Force with its Type changed; faces only; normal into the face [f-load] [f-load-dialog].
-- Neither help says which sign pushes. Both draw arrows, so the picture carries it.
+- Fusion: the same dialog as Force with its Type changed; faces only [f-load] [f-load-dialog].
+- Neither help says whether a positive value pushes on the face or pulls. SolidWorks shows arrows as the value is typed (*Show preview*) [sw-pressure-pm].
 
 ### Gravity
 
@@ -129,7 +129,7 @@ SolidWorks' static analysis assumes loads "applied slowly and gradually until th
 
 ## 4. The mesh
 
-- SolidWorks' Mesh PropertyManager: a slider from Coarse to Fine, "The leftmost position (Coarse) sets the global element size to twice the default. The rightmost position (Fine) sets the global element size to half the default" [sw-mesh]. Under *Mesh Parameters* are sizes in millimetres: maximum and minimum element size, elements in a circle, growth ratio. The default size "based on the model volume and surface area" [sw-mesh].
+- SolidWorks' Mesh PropertyManager: a slider from Coarse to Fine, "The leftmost position (Coarse) sets the global element size to twice the default. The rightmost position (Fine) sets the global element size to half the default" [sw-mesh]. Under *Mesh Parameters*, in a unit the dialog sets: maximum and minimum element size, elements in a circle, growth ratio. The default mesher is the blended curvature-based one; the standard one takes a single size, suggested "based on the model volume and surface area" [sw-mesh].
 - *Draft Quality Mesh* uses 4-node solids; the default, high quality, uses 10-node ones [sw-mesh] [sw-mesh-default]. The help's guidance is draft "for a quick evaluation" and high "for final results and for models with curved geometry" [sw-mesh-default].
 - Fusion sizes as a share of the model: average element size 10% (5 to 10% recommended), minimum 20% of that, 60° at most of a curve an element, neighbours within 1.5 times each other, curved elements on [f-mesh].
 - Fusion says what the choice costs: "Finer meshes take longer to solve (because there are more elements) but produce better results." [f-mesh]
@@ -151,19 +151,19 @@ SolidWorks' static analysis assumes loads "applied slowly and gradually until th
 
 ### What stops a run and what warns
 
-Put together from both, for one solid body and a static study:
+This is Silico's list, for one solid body and a static study. The last column says how much of each row the help backs; neither help has such a list, and a row marked *Silico's* is this note's own judgement.
 
-| | Stops | Warns | Source |
+| | Stops | Warns | Basis |
 |---|---|---|---|
 | No material, or no elastic modulus | x | | [sw-input] [f-mat] |
-| No density, with gravity on | x | | [sw-gravity]. Fusion only leaves the body out [f-gravity] |
-| No yield strength | Fusion | SolidWorks | Fusion won't solve with such a material: "the material strength must be specified for structural stress analyses" [f-mat]. SolidWorks only leaves the safety factor out: "not calculated for components that have no stress limit defined" [sw-fos] |
+| No density, with gravity on | x | | *Silico's:* a load asked for would do nothing. SolidWorks says "make sure to specify the density" [sw-gravity]. In Fusion gravity just doesn't affect the body [f-gravity] |
+| No yield strength | | x: no safety factor | *Silico's*, as the stress and the movement don't need it. Fusion won't solve with such a material: "the material strength must be specified for structural stress analyses" [f-mat]. SolidWorks solves, and greys the component in the safety factor plot: "not calculated for components that have no stress limit defined" [sw-fos] |
 | Poisson's ratio of 0.5 or more | x | | [sw-evaluator] gives above 0.5 as invalid; at 0.5 the elastic equations divide by zero |
-| Nothing held, or a motion left free | x | | [sw-under] [f-rigid]. Both offer a way round (soft springs; removing rigid body modes) and tell users not to lean on it [sw-rbm] [f-rigid-guide] |
+| Nothing held, or a motion left free | x | | *Silico's,* since with one body nothing else can hold it. SolidWorks says to stabilize the body "before you proceed with the analysis" [sw-under], and that its way round, soft springs, is "recommended NOT to use" in a final study [sw-rbm]. Fusion's check only warns: of "partially constrained groups", where contact holds the parts [f-tut-partial], and of no constraints at all, where its own way round, *Remove rigid body modes*, is on [f-tut-free]. It recommends that one [f-rigid], within limits [f-rigid-guide] |
 | No load | x | | "At least one" [sw-input] |
-| Loads that balance to nothing (a normal force on a whole hole) | | x | From [sw-force]'s remark; neither product warns |
-| A load or fixture whose face is gone | x | | Fusion's *Load Case Attributes* marks it as needing "to be positioned in the model" [f-loadcase]. SolidWorks marks the feature invalid [sw-wrong] |
-| A sharp inner corner, or a load on an edge or a vertex | | x: the stress there won't settle | [sw-hotspot] [sw-singular] |
+| Loads that balance to nothing (a normal force on a whole hole) | | x | *Silico's,* from [sw-force]'s remark; neither product warns |
+| A load or fixture whose face is gone | x | | *Silico's,* as every broken reference is an error there. Neither help says. SolidWorks' error icon is for a feature that "is invalid" [sw-wrong]; Fusion marks a load that "needs to be positioned in the model" with a warning [f-loadcase] |
+| A sharp inner corner, or a load on an edge or a vertex | | x: the stress there won't settle | *Silico's.* SolidWorks finds these after a run [sw-hotspot] [sw-singular]; neither product warns before one |
 | Not meshed yet | | | Neither: a run meshes it [sw-running] |
 
 Neither help prints the messages word for word. The wording in the prototype is Silico's own.
@@ -179,7 +179,7 @@ Neither help prints the messages word for word. The wording in the prototype is 
 
 ## 7. What goes stale
 
-SolidWorks draws the line exactly [sw-remesh]:
+SolidWorks draws the line [sw-remesh]:
 
 | Change | Mesh | Results |
 |---|---|---|
@@ -190,7 +190,7 @@ SolidWorks draws the line exactly [sw-remesh]:
 | The study's own options | kept | out of date |
 | How a plot looks (range, scale, units) | kept | kept |
 
-(The last line follows from the plot options being the plot's own [sw-chart]; the help's list doesn't name it.)
+The last line follows from the plot options being the plot's own [sw-chart]; the help's list doesn't name it. The help contradicts itself on the mesh: "Any change in meshing options" needs a new mesh, and "Modifying options in the Mesh PropertyManager" doesn't [sw-remesh]. The table takes the first, for the options that change the mesh.
 
 - **Out-of-date results stay on show.** SolidWorks: "you can still run the study or view existing results" [sw-wrong]. Fusion: "If the results are outdated, a warning icon appears, and the background color is highlighted in yellow" on the Results node, only "after" the study was solved once [f-browser].
 - Running a study with an out-of-date mesh remeshes first, unasked [sw-remesh].
@@ -205,7 +205,7 @@ SolidWorks draws the line exactly [sw-remesh]:
 |---|---|---|
 | Stress | von Mises, principal, normal, shear, intensity; at nodes or by element [sw-stressplot] | von Mises, 1st to 3rd principal, normal, shear [f-stress] |
 | Displacement | resultant (URES), and X, Y, Z [sw-static-default] | Total, X, Y, Z [f-results] |
-| Safety factor | a wizard: criterion, limit, then the plot or "Areas below factor of safety" [sw-fos] | first of the results, yield over von Mises [f-results] |
+| Safety factor | a wizard: criterion, limit, then the plot or "Areas below factor of safety" [sw-fos] | first of the results: yield over von Mises stress, or ultimate strength over the 1st principal stress [f-results] [f-sf-calc] |
 | Reactions | a list for picked faces and the whole model [sw-reaction] | a plot, and a table for the picked entities [f-reactions-table] |
 | Shown first | The default plots are options; the page lists no default [sw-static-default] | Safety factor [f-results] |
 
@@ -214,7 +214,8 @@ SolidWorks draws the line exactly [sw-remesh]:
 
 ### Safety factor
 
-- SolidWorks: "Factor of Safety (FOS) = σlimit / σvonMises", the limit the yield strength in most cases, or the ultimate strength, or the user's own, times a multiplication factor [sw-vm] [sw-fos].
+- SolidWorks: "Factor of Safety (FOS) = σlimit / σvonMises", the limit the yield strength in most cases, or the ultimate strength, or the user's own, times a multiplication factor [sw-vm] [sw-fos]. That is one of four criteria: maximum von Mises, maximum shear (Tresca), Mohr-Coulomb, and maximum normal stress. *Automatic* takes the material's own, or Mohr-Coulomb if it has none [sw-fos].
+- **The limit and the stress go together.** Yield strength is held against von Mises stress, and suits ductile metals. Ultimate strength is held against the 1st principal stress, and suits brittle materials [f-sf-calc]. Ultimate over von Mises is neither.
 - "Areas of the FOS plot with values larger than 100 are shown with the color of the 100 value" [sw-fos], since the factor goes to infinity where the stress goes to nothing. The number worth reading is the smallest one, and SolidWorks shows it in its wizard's *Safety result* box [sw-fos].
 - *Areas below factor of safety* paints the part below a chosen value red and the rest blue [sw-fos].
 - Fusion's default is a three-colour plot: red below 2, green from 2 to 4, blue above 4, both limits the user's to change [f-sf-limits]. Beside it a panel says what that means and lists next steps [f-sf-light].
@@ -232,14 +233,14 @@ SolidWorks draws the line exactly [sw-remesh]:
 
 - Both draw a colour bar beside the model, with the result's name and unit, and the study and deformation scale beside it (SolidWorks' *Show plot details* [sw-chart]).
 - Range: SolidWorks' is automatic or typed (*Max*, *Min*), with a colour of the user's choice for what lies outside it [sw-chart]. Fusion's has a slider and a box at each end, spreads the whole colour range over what's chosen, and always shows "The actual maximum and minimum result values" at the ends [f-legend-range].
-- Colours: SolidWorks has Default, Rainbow, Grayscale, User Defined (up to 9), and "Optimized for Colorblindness"; 2 to 24 colours; *Flip*; and *Specify color for values above yield limit*, for von Mises stress [sw-chart]. Fusion's legacy viewer has *Smooth* or *Banded* [f-legend-options].
+- Colours: SolidWorks has Default, Rainbow, Grayscale, User Defined (up to 9), and "Optimized for Colorblindness"; 2 to 24 colours; *Flip*; and *Specify color for values above yield limit*, for von Mises stress [sw-chart]. Fusion's *Result Settings*, at the result's name over the legend: the number of colours (up to 256), units, a threshold slider, and for the safety factor which of its three plots [f-result-settings]. What lies outside a narrowed range is drawn as a wireframe [f-legend-hide].
 - A double click on SolidWorks' legend opens its options [sw-chart].
 
 ### The deformed shape
 
 - SolidWorks: *Automatic* scales "the largest deformation to 10% of the largest dimension of the smallest box that surrounds the model"; *True scale*; *User defined* [sw-stressplot].
 - Fusion: Undeformed, Actual, and Adjusted at 0.5, 1 (the default), 2, and 5 times [f-deform].
-- Both can lay the undeformed shape over it: SolidWorks as a translucent model (*Superimpose model on the deformed shape*) [sw-plotset].
+- SolidWorks can lay the undeformed shape over it, as a translucent model (*Superimpose model on the deformed shape*) [sw-plotset].
 
 ### The highest and lowest, and probes
 
@@ -259,27 +260,28 @@ SolidWorks draws the line exactly [sw-remesh]:
 
 ### Natural frequencies (the next release)
 
-- Loads and fixtures are optional; density isn't [sw-freq-input]. A body with no fixture shows six rigid-body modes first, at 0 Hz [sw-rigidmodes].
-- The number of modes is the one setting [sw-freq-input]; 8 is Fusion's default [f-settings].
+- Loads and fixtures are optional; density isn't [sw-freq-input]. A load that puts the part in tension raises its frequencies, and one in compression lowers them [sw-freq]. SolidWorks counts loads always ("their effect will be considered") [sw-freq]; Fusion ignores them unless *Compute Preloaded Modes* is on [f-mfa]. A body with no fixture shows six rigid-body modes first, at 0 Hz [sw-rigidmodes].
+- The number of modes is the setting that matters; 8 is Fusion's default [f-settings]. Others narrow it: the frequencies closest to a value, or up to one [sw-freq-input]; a frequency range [f-settings].
 - The result is a list of modes with their frequencies in hertz [sw-modes] and a shape for each. Fusion puts the list in a drop-down over the legend ("Mode 1: 440 Hz") [f-freq].
 - **A mode shape's size means nothing.** "The mode shape amplitudes have no units and they do not depict actual displacements" [sw-mode]; Fusion's legend shows no unit for it [f-modal-disp]. There's no stress and no safety factor to show.
 
 ## 9. Known traps
 
 1. **A stress that never settles.** At a sharp inner corner, at a fixture's edge, and under a load on a point, "the stress value keeps increasing with mesh refinement ... and is diverging theoretically to infinity" [sw-singular]. A real concentration, at a hole or a fillet, "will converge to a limit value given that the mesh is sufficiently refined" [sw-singular]. The largest number on the legend is often the false one. The help's cures: fillet the corner (a real "sharp corner" "will always have a small fillet radius"), put loads on faces, refine and compare, and ignore a spot far from what matters, since by St. Venant's principle it's wrong only locally [sw-singular].
-2. **A body that isn't held.** Balanced loads aren't enough: "Even when the loads acting on a model are balanced, the solution is not statically stable without constraints" [f-rigid]. A solver then fails, or gives a huge movement. One bolt hole held by its cylinder alone may leave a spin free.
+2. **A body that isn't held.** Balanced loads aren't enough: "Even when the loads acting on a model are balanced, the solution is not statically stable without constraints" [f-rigid]. A solver then fails, or gives a huge movement. One hole held as a hinge leaves a spin free; a face that's fixed leaves none [sw-rbm].
 3. **Too much held.** SolidWorks: "in the real world there are no" infinitely stiff "supports or fixtures" [sw-hotspot]. A fixed face makes the part look stiffer than it is and puts a false peak along its edge.
-4. **A safety factor misread.** It's a stress over a strength, for the loads typed, at the finest spot the mesh can see. It says nothing of fatigue, impact, buckling, wear, or a wrong load [f-sf-choice]. Colouring one as safe is a claim the program can't make [f-sf-info].
-5. **Stress past yield read as real.** The study is linear: past the yield strength the real part gives way and the numbers are too high, and the shape is wrong [sw-linear]. SolidWorks' only sign is an optional colour above yield [sw-chart].
-6. **The deformed shape taken as real.** It's exaggerated by default in both products, and the scale is a small number on the legend.
+4. **A safety factor misread.** It's a strength over a stress, for the loads typed, at the most stressed point the mesh resolves. It says nothing of fatigue, impact, buckling, wear, or a wrong load [f-sf-choice]. Colouring one as safe is a claim the program can't make [f-sf-info].
+5. **Stress past yield read as real.** The study is linear: past the yield strength the real part gives way, so the stress shown is too high and the movement too small. (The help says only that the material must obey Hooke's law [sw-linear].) SolidWorks' only sign is an optional colour above yield [sw-chart].
+6. **The deformed shape taken as real.** It's exaggerated by default in both products. The scale is a small line beside SolidWorks' legend [sw-chart], and a drop-down in Fusion [f-deform-task].
 7. **Units.** N, kN, and lbf; MPa and psi; SolidWorks lets each dialog and each plot have its own [sw-units]. A load typed as 500 in the wrong unit is still a plausible picture. Density and elastic modulus are where a consistent-units solver goes wrong silently.
 8. **A force on several faces** meaning each or in all (section 3).
 9. **A colour scale from the peak.** With one hot spot the rest of the part is a single colour. Both products let the user narrow the range for this [sw-chart] [f-legend-range].
 10. **Old results read as new** (section 7).
+11. **A mesh too coarse to see the stress.** It gives a lower peak, never a warning: "an overly coarse mesh results in underpredicted stresses" [f-converge]. One run can't show it; a second, finer one can.
 
 ## 10. What a document would have to hold
 
-A list of information, not a format. The design document decides the format, what is stored and what is worked out, and what goes with git. Everything a user or an agent chooses is in the document; meshes and results are neither (ARCHITECTURE.md's invariant 6: rebuildable caches, never committed).
+A list of information, not a format. The design document decides the format, what is stored and what is worked out, and what goes with git. Everything that decides a result is in the document. Meshes and results aren't (ARCHITECTURE.md's invariant 6: rebuildable caches, never committed), nor is how they're looked at.
 
 | For | Information |
 |---|---|
@@ -290,9 +292,9 @@ A list of information, not a format. The design document decides the format, wha
 | A pressure | The faces; its size; its sense |
 | Gravity | On or off; its size; its direction and sense |
 | Mesh | Its element size, or a coarseness; whether it's draft or high quality; local sizes later |
-| The study's options | The safety factor's limit (yield, ultimate, or a value), and a target if the user sets one |
+| The study's options | The safety factor's criterion with its limit (yield over von Mises, ultimate over the 1st principal stress), and a target if the user sets one. For frequencies: how many modes, and whether loads count |
 | How results are looked at | Probably nothing in the document: range, scale, and the shown result are a view, as the camera is. A probe the user wants kept is the exception to settle |
-| A run's result | Nothing. What a cache needs beside it: the key of everything that made it (the body, material, loads, fixtures, mesh settings, and the mesher's and solver's identities), so old results are known as old, and are current again when an undo brings the inputs back |
+| A run's result | Nothing. What a cache needs beside it: the key of everything that made it (the body, material, loads, fixtures, mesh settings, those of the study's options that the solver sees, and the mesher's and solver's identities), so old results are known as old, and are current again when an undo brings the inputs back |
 
 - Sizes would take expressions, as features' fields do (docs/design/m7.0-parameters.md), in kinds M7 doesn't have: force, stress, density, acceleration.
 - A document has no material today, on a body or anywhere, so `mass_properties` gives volume and no mass. A material on the body would give it one.
@@ -310,80 +312,82 @@ Each takes SolidWorks' behaviour and Fusion's look unless it says otherwise. The
 - **U6. Results open on von Mises stress**, as an engineer's first question of a static study; the safety factor is one click away with its smallest value beside its name. Fusion opens on the safety factor. The help doesn't say what SolidWorks opens on.
 - **U7. One colour scale, readable by everyone:** one whose lightness only rises, so it reads in grey and with any colour blindness. Not a rainbow, and no red-amber-green for safety.
 - **U8. The scale of the deformed shape is on the legend in words** ("shown 24 times larger"), automatic as SolidWorks' is, 10% of the largest dimension.
-- **U9. The peak is pointed at, and doubted where it should be.** The highest value has a label at its spot. When it lies on a sharp inner corner or a fixture's edge, the label says it may keep rising with a finer mesh.
-- **U10. A force on several faces says its total.** SolidWorks' *Per item* and *Total*, with the sum in words under the field.
+- **U9. The peak is pointed at, and doubted where it should be.** SolidWorks has the full tool: *Stress Hot Spot Diagnostics* finds elements whose stress jumps from their neighbours', greys them, then refines the mesh at the sharp edges two or three times and plots whether the stress settles [sw-hotspot]. A first release can do the part that needs no second run. The highest value has a label at its spot. When it lies on a sharp inner corner or a fixture's edge, the label says it may keep rising with a finer mesh.
+- **U10. A force on several faces says its total.** SolidWorks' *Per item* and *Total*, with what they come to in words under the field: the vector sum, so faces pointing different ways, or a whole hole, show what's left.
 - **U11. Past yield is said, not only coloured:** "Past the yield strength of 275 MPa: a linear study's numbers don't hold there."
 - **U12. No verdicts.** Silico never says a part is safe. It says the smallest factor, where it is, and what it's measured against.
 - **U13. Reactions sit beside the loads they should balance**, so a wrong set-up shows itself.
-- **U14. Units are one system:** N, mm, MPa, kg/m³, each written in its field; a value typed with another unit is converted where it's typed, as a length is today.
+- **U14. Units are one system:** N, mm, MPa, kg/m³, each written in its field; a value typed with another unit is converted where it's typed, as the sketch's Modify box does today and feature dialogs will from M7.
 
 ## 12. Conflicts and gaps in the help
 
 - Fusion's two pages on the deformation scale disagree. One gives the factor for *Adjusted* as "0.5 * (the bounding box diagonal length) / (the maximum displacement magnitude)" [f-deform], which would move a part by half its own size. The other gives 5.0% of the model's size [f-deform-task]. The second is plausible; Silico takes SolidWorks' 10% either way.
 - SolidWorks' force page says a value is applied to each pick [sw-force], and its PropertyManager has both *Per item* and *Total* [sw-force-pm]. It doesn't say which is on at first.
+- SolidWorks' page on remeshing contradicts itself on mesh options (section 7).
 - SolidWorks' help doesn't give the default plots, the default symbol colours, or how to cancel a run.
 - Neither help shows the words of an error.
 - SolidWorks counts Poisson's ratio above 0.5 as invalid [sw-evaluator]. Exactly 0.5 is as unsolvable for these elements, and its page doesn't say so.
 
 ## 13. Not covered
 
-Assemblies and contacts, connectors and bolts, shells and beams, symmetry, thermal loads, buckling, fatigue, nonlinear studies, remote loads, bearing loads, torque, prescribed displacements, load cases, comparing studies side by side, shape optimisation, simplifying a model for its study, and stress along a line. Each is in both products. Hinged and sliding fixtures and torque are the first a user of one part would miss.
+Assemblies and contacts, connectors and bolts, shells and beams, symmetry, thermal loads, buckling, fatigue, nonlinear studies, remote loads, bearing loads, torque, prescribed displacements, load cases, comparing studies side by side, shape optimisation, simplifying a model for its study, strain as a result, cutting planes through the results, and stress along a line. Most are in both products; Fusion has no shells, and beams only as bolts [f-elements]. Hinged and sliding fixtures, torque, and a cutting plane are the first a user of one part would miss.
 
 ## Sources
 
-SOLIDWORKS 2026 Design Help, Simulation:
+SOLIDWORKS 2027 Design Help, Simulation:
 
-- [sw-animate] [Animation PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/cworks/IDH_HELP_ANIMATE.htm)
-- [sw-apply] [Applying a Restraint](https://help.solidworks.com/2026/english/SolidWorks/cworks/IDC_HELP_RESTRAINTS.htm)
-- [sw-chart] [Chart Options PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/cworks/IDH_HELP_PLOT_CHARTOPT.htm)
-- [sw-copy] [Copy Study PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/cworks/hidd_copy_study.htm)
-- [sw-detect] [Detecting Underconstrained Bodies](https://help.solidworks.com/2026/english/SolidWorks/cworks/r_detection_rigid_body_modes.htm)
-- [sw-dispplot] [Displacement Plot PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/cworks/HIDD_HELP_DISPPLOTTYPE.htm)
-- [sw-evaluator] [Simulation Evaluator](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_simulation_evaluator.htm)
-- [sw-fixed] [Fixed](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_Fixed.htm)
-- [sw-fixloads] [Fixtures and Loads](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_Fixtures_and_Loads.htm)
-- [sw-fixtures] [Fixtures](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_fixtures.htm)
-- [sw-force] [Force](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_Force.htm)
-- [sw-force-pm] [Force/Torque PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/cworks/IDC_HELP_LOAD_FORCE.htm)
-- [sw-fos] [Performing a Factor of Safety Check](https://help.solidworks.com/2026/english/SolidWorks/cworks/t_Performing_Factor_of_Safety_Check.htm)
-- [sw-freq-input] [Required Input for Frequency Analysis](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_Required_Input_for_Frequency_Analysis.htm)
-- [sw-fund] [SOLIDWORKS Simulation Fundamentals](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_sw_simulation_fundamentals.htm)
-- [sw-gravity] [Gravity](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_Gravity.htm)
-- [sw-gravity-pm] [Gravity PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/cworks/IDC_HELP_LOAD_GRAVITY.htm)
-- [sw-hotspot] [Stress Hot Spot PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/cworks/hidd_stress_hot_spot.htm)
-- [sw-input] [Input for Linear Static Analysis](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_Input_for_Linear_Static_Analysis.htm)
-- [sw-linear] [Linear Static Analysis](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_Linear_Static_Analysis.htm)
-- [sw-mat] [Materials](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_Materials_Fundamentals.htm)
-- [sw-mesh] [Mesh PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/cworks/IDC_HELP_MESHSOLID.htm)
-- [sw-mesh-default] [Default Options - Mesh](https://help.solidworks.com/2026/english/SolidWorks/cworks/IDC_HELP_PREFERENCE_MESH.htm)
-- [sw-meshfail] [Mesh Failure Diagnostics](https://help.solidworks.com/2026/english/SolidWorks/cworks/IDC_HELP_MESHDIAGNOSTICS.htm)
-- [sw-minmax] [Annotating Extreme Values on a Plot](https://help.solidworks.com/2026/english/SolidWorks/cworks/t_Annotating_Extreme_Values.htm)
-- [sw-mode] [Mode Shape/Amplitude Plot PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/cworks/HIDD_Mode_Shape_Amplitude.htm)
-- [sw-modes] [List Modes](https://help.solidworks.com/2026/english/SolidWorks/cworks/HIDD_SIM_HELP_LIST_MODES.htm)
-- [sw-newstudy] [Creating a Study](https://help.solidworks.com/2026/english/SolidWorks/cworks/t_Creating_a_Study.htm)
-- [sw-plotset] [Settings PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/cworks/IDH_HELP_PLOT_SETTINGS.htm)
-- [sw-pressure] [Pressure](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_Pressure.htm)
-- [sw-pressure-pm] [Pressure PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/cworks/IDC_HELP_PREPRESSURE.htm)
-- [sw-probe] [Probe Result PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/cworks/HIDD_HELP_PM_PROBE.htm)
-- [sw-rbm] [Preventing Rigid Body Motion](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_Preventing_Rigid_Body_Motion.htm)
-- [sw-reaction] [List Reaction Force](https://help.solidworks.com/2026/english/SolidWorks/cworks/HIDD_SIM_HELP_Result_Force.htm)
-- [sw-remesh] [Rebuilding the Mesh](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_Rebuilding_the_Mesh.htm)
-- [sw-report] [Generating a Report](https://help.solidworks.com/2026/english/SolidWorks/cworks/t_Generating_a_Report.htm)
-- [sw-report-sections] [Report Sections](https://help.solidworks.com/2026/english/SolidWorks/cworks/Report_Sections.htm)
-- [sw-rigidmodes] [Rigid Body Modes](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_Rigid_Body_Modes.htm)
-- [sw-running] [Running Studies](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_Running_Studies.htm)
-- [sw-runspec] [Run Specified Studies](https://help.solidworks.com/2026/english/SolidWorks/cworks/HIDD_RUN_SPECIFIED_STUDIES.htm)
-- [sw-singular] [Assessing Stress Hot Spots](https://help.solidworks.com/2026/english/SolidWorks/cworks/r_assessing_stress_hot_spots.htm)
-- [sw-static] [Performing Static Analysis](https://help.solidworks.com/2026/english/SolidWorks/cworks/t_Performing_Static_Analysis.htm)
-- [sw-static-default] [Default Options - Plot - Static Study](https://help.solidworks.com/2026/english/SolidWorks/cworks/IDH_HELP_PREFERENCE_STATIC_RESULT.htm)
-- [sw-stressplot] [https://help.solidworks.com/2026/english/SolidWorks/cworks/hidd_help_stressplottype.htm](https://help.solidworks.com/2026/english/SolidWorks/cworks/hidd_help_stressplottype.htm)
-- [sw-study-pm] [Study PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/cworks/IDH_HELP_STUDYNAME.htm)
-- [sw-symbols] [Default Options - Load/Fixture](https://help.solidworks.com/2026/english/SolidWorks/cworks/IDH_HELP_PREFERENCE_LBC.htm)
-- [sw-tree] [Simulation Study Tree](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_Simulation_Study_Tree.htm)
-- [sw-under] [Underconstrained Bodies PropertyManager](https://help.solidworks.com/2026/english/SolidWorks/cworks/r_underconstrained_bodies.htm)
-- [sw-units] [About Units](https://help.solidworks.com/2026/english/SolidWorks/cworks/c_About_Units.htm)
-- [sw-vm] [Maximum von Mises Stress Criterion](https://help.solidworks.com/2026/english/SolidWorks/cworks/r_Maximum_von_Mises_Stress_Criterion.htm)
-- [sw-wrong] [What's Wrong](https://help.solidworks.com/2026/english/SolidWorks/cworks/IDH_HELP_WHATS_WRONG.htm)
+- [sw-animate] [Animation PropertyManager](https://help.solidworks.com/2027/english/SolidWorks/cworks/IDH_HELP_ANIMATE.htm)
+- [sw-apply] [Applying a Restraint](https://help.solidworks.com/2027/english/SolidWorks/cworks/IDC_HELP_RESTRAINTS.htm)
+- [sw-chart] [Chart Options PropertyManager](https://help.solidworks.com/2027/english/SolidWorks/cworks/IDH_HELP_PLOT_CHARTOPT.htm)
+- [sw-copy] [Copy Study PropertyManager](https://help.solidworks.com/2027/english/SolidWorks/cworks/hidd_copy_study.htm)
+- [sw-detect] [Detecting Underconstrained Bodies](https://help.solidworks.com/2027/english/SolidWorks/cworks/r_detection_rigid_body_modes.htm)
+- [sw-dispplot] [Displacement Plot PropertyManager](https://help.solidworks.com/2027/english/SolidWorks/cworks/HIDD_HELP_DISPPLOTTYPE.htm)
+- [sw-evaluator] [Simulation Evaluator](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_simulation_evaluator.htm)
+- [sw-fixed] [Fixed](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_Fixed.htm)
+- [sw-fixloads] [Fixtures and Loads](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_Fixtures_and_Loads.htm)
+- [sw-fixtures] [Fixtures](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_fixtures.htm)
+- [sw-force] [Force](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_Force.htm)
+- [sw-force-pm] [Force/Torque PropertyManager](https://help.solidworks.com/2027/english/SolidWorks/cworks/IDC_HELP_LOAD_FORCE.htm)
+- [sw-fos] [Performing a Factor of Safety Check](https://help.solidworks.com/2027/english/SolidWorks/cworks/t_Performing_Factor_of_Safety_Check.htm)
+- [sw-freq] [Frequency Analysis](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_Frequency_Analysis.htm)
+- [sw-freq-input] [Required Input for Frequency Analysis](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_Required_Input_for_Frequency_Analysis.htm)
+- [sw-fund] [SOLIDWORKS Simulation Fundamentals](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_sw_simulation_fundamentals.htm)
+- [sw-gravity] [Gravity](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_Gravity.htm)
+- [sw-gravity-pm] [Gravity PropertyManager](https://help.solidworks.com/2027/english/SolidWorks/cworks/IDC_HELP_LOAD_GRAVITY.htm)
+- [sw-hotspot] [Stress Hot Spot PropertyManager](https://help.solidworks.com/2027/english/SolidWorks/cworks/hidd_stress_hot_spot.htm)
+- [sw-input] [Input for Linear Static Analysis](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_Input_for_Linear_Static_Analysis.htm)
+- [sw-linear] [Linear Static Analysis](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_Linear_Static_Analysis.htm)
+- [sw-mat] [Materials](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_Materials_Fundamentals.htm)
+- [sw-mesh] [Mesh PropertyManager](https://help.solidworks.com/2027/english/SolidWorks/cworks/IDC_HELP_MESHSOLID.htm)
+- [sw-mesh-default] [Default Options - Mesh](https://help.solidworks.com/2027/english/SolidWorks/cworks/IDC_HELP_PREFERENCE_MESH.htm)
+- [sw-meshfail] [Mesh Failure Diagnostics](https://help.solidworks.com/2027/english/SolidWorks/cworks/IDC_HELP_MESHDIAGNOSTICS.htm)
+- [sw-minmax] [Annotating Extreme Values on a Plot](https://help.solidworks.com/2027/english/SolidWorks/cworks/t_Annotating_Extreme_Values.htm)
+- [sw-mode] [Mode Shape/Amplitude Plot PropertyManager](https://help.solidworks.com/2027/english/SolidWorks/cworks/HIDD_Mode_Shape_Amplitude.htm)
+- [sw-modes] [List Modes](https://help.solidworks.com/2027/english/SolidWorks/cworks/HIDD_SIM_HELP_LIST_MODES.htm)
+- [sw-newstudy] [Creating a Study](https://help.solidworks.com/2027/english/SolidWorks/cworks/t_Creating_a_Study.htm)
+- [sw-plotset] [Settings PropertyManager](https://help.solidworks.com/2027/english/SolidWorks/cworks/IDH_HELP_PLOT_SETTINGS.htm)
+- [sw-pressure] [Pressure](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_Pressure.htm)
+- [sw-pressure-pm] [Pressure PropertyManager](https://help.solidworks.com/2027/english/SolidWorks/cworks/IDC_HELP_PREPRESSURE.htm)
+- [sw-probe] [Probe Result PropertyManager](https://help.solidworks.com/2027/english/SolidWorks/cworks/HIDD_HELP_PM_PROBE.htm)
+- [sw-rbm] [Preventing Rigid Body Motion](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_Preventing_Rigid_Body_Motion.htm)
+- [sw-reaction] [List Reaction Force](https://help.solidworks.com/2027/english/SolidWorks/cworks/HIDD_SIM_HELP_Result_Force.htm)
+- [sw-remesh] [Rebuilding the Mesh](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_Rebuilding_the_Mesh.htm)
+- [sw-report] [Generating a Report](https://help.solidworks.com/2027/english/SolidWorks/cworks/t_Generating_a_Report.htm)
+- [sw-report-sections] [Report Sections](https://help.solidworks.com/2027/english/SolidWorks/cworks/Report_Sections.htm)
+- [sw-rigidmodes] [Rigid Body Modes](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_Rigid_Body_Modes.htm)
+- [sw-running] [Running Studies](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_Running_Studies.htm)
+- [sw-runspec] [Run Specified Studies](https://help.solidworks.com/2027/english/SolidWorks/cworks/HIDD_RUN_SPECIFIED_STUDIES.htm)
+- [sw-singular] [Assessing Stress Hot Spots](https://help.solidworks.com/2027/english/SolidWorks/cworks/r_assessing_stress_hot_spots.htm)
+- [sw-static] [Performing Static Analysis](https://help.solidworks.com/2027/english/SolidWorks/cworks/t_Performing_Static_Analysis.htm)
+- [sw-static-default] [Default Options - Plot - Static Study](https://help.solidworks.com/2027/english/SolidWorks/cworks/IDH_HELP_PREFERENCE_STATIC_RESULT.htm)
+- [sw-stressplot] [Stress Plot PropertyManager](https://help.solidworks.com/2027/english/SolidWorks/cworks/hidd_help_stressplottype.htm)
+- [sw-study-pm] [Study PropertyManager](https://help.solidworks.com/2027/english/SolidWorks/cworks/IDH_HELP_STUDYNAME.htm)
+- [sw-symbols] [Default Options - Load/Fixture](https://help.solidworks.com/2027/english/SolidWorks/cworks/IDH_HELP_PREFERENCE_LBC.htm)
+- [sw-tree] [Simulation Study Tree](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_Simulation_Study_Tree.htm)
+- [sw-under] [Underconstrained Bodies PropertyManager](https://help.solidworks.com/2027/english/SolidWorks/cworks/r_underconstrained_bodies.htm)
+- [sw-units] [About Units](https://help.solidworks.com/2027/english/SolidWorks/cworks/c_About_Units.htm)
+- [sw-vm] [Maximum von Mises Stress Criterion](https://help.solidworks.com/2027/english/SolidWorks/cworks/r_Maximum_von_Mises_Stress_Criterion.htm)
+- [sw-wrong] [What's Wrong](https://help.solidworks.com/2027/english/SolidWorks/cworks/IDH_HELP_WHATS_WRONG.htm)
 
 Autodesk Fusion help, Simulation:
 
@@ -400,6 +404,7 @@ Autodesk Fusion help, Simulation:
 - [f-details] [Solve details](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-SOLVE-DETAILS-CONCEPT.htm)
 - [f-disp] [Displacement result](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-DISPLACEMENT-VIEW-CONCEPT.htm)
 - [f-dof] [DOF view](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-9E9C3C94-71EB-4478-8EBB-EC3CBD70F5D2.htm)
+- [f-elements] [Meshes](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-8B876C32-91C7-4E9A-BB30-15F9BD0B229B.htm)
 - [f-fixed] [Fixed constraint](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-FIXED-CONSTRAINT.htm)
 - [f-flow] [General workflow](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-A312551A-F2B3-42C1-8F24-5A64D30FFADF.htm)
 - [f-force] [Force](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-FORCE-LOAD-CONCEPT.htm)
@@ -408,7 +413,7 @@ Autodesk Fusion help, Simulation:
 - [f-gravity-edit] [Edit gravity](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-030416F5-AB4E-4B3C-A11F-B3AD5DEC6DF0.htm)
 - [f-gravity-toggle] [Toggle gravity](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-TOGGLE-GRAVITY-TSK.htm)
 - [f-job] [Job Status dialog](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-C91E8298-38B9-4E7D-A89E-D01B1203EACF.htm)
-- [f-legend-options] [Legend Options reference](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-LEGEND-OPTIONS-CONCEPT.htm)
+- [f-legend-hide] [Change the simulation legend range of interest](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-LEGEND-RANGE-TASK.htm)
 - [f-legend-range] [Change the simulation result legend min/max](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-LEGEND-MINMAX-TASK.htm)
 - [f-load] [Apply a structural load](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-STRUCTURAL-LOADS-CMD.htm)
 - [f-load-dialog] [Structural loads dialog](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-STRUCTURAL-LOADS-DIALOG.htm)
@@ -427,6 +432,7 @@ Autodesk Fusion help, Simulation:
 - [f-reactions-table] [View reactions forces and moments](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-REACTIONS-TABLE-TASK.htm)
 - [f-report] [Simulation report](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-REPORTS-CONCEPT.htm)
 - [f-report-dialog] [Report dialog](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-REPORT-DIALOG-REF.htm)
+- [f-result-settings] [Result Settings reference](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-RESULT-DETAILS-REF.htm)
 - [f-results] [Static Stress](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-STATIC-STRESS-RESULTS-CONCEPT.htm)
 - [f-results-tab] [Results tab](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-RESULTS-TAB.htm)
 - [f-rigid] [Rigid body motion](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-RGD-BDY-MTN-CPT.htm)
@@ -434,6 +440,7 @@ Autodesk Fusion help, Simulation:
 - [f-settings] [Settings dialog](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-6C601D7C-4329-4E4C-BFFF-DF4B1089EEA9.htm)
 - [f-setup] [Setup tab](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-SETUP-TAB.htm)
 - [f-sf] [Safety factor result](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-8D0B2980-6B54-4006-A89E-53C0C2E202B4.htm)
+- [f-sf-calc] [Safety factor calculation](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-SAFETY-FACTOR-CALC-CONCEPT.htm)
 - [f-sf-choice] [Factors to consider when choosing a design safety factor](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-SAFETY-FACTOR-CHOICE-CONCEPT.htm)
 - [f-sf-info] [Additional safety factor information](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-SAFETY-FACTOR-INFO-CONCEPT.htm)
 - [f-sf-light] [Is my design strong enough?](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-SF-TRAFFIC-LIGHT-CPT.htm)
@@ -441,3 +448,5 @@ Autodesk Fusion help, Simulation:
 - [f-solve] [Solve dialog](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-B492D744-3DCC-4C8D-A584-8CAFEBFBDA5C.htm)
 - [f-stress] [Stress result](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-STRESS-VIEW-CONCEPT.htm)
 - [f-studies] [Studies](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-STUDIES-CPT.htm)
+- [f-tut-free] [Activity 5: Create and run a second study with different loads and constraints](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-2CBF16E3-56D2-4DDE-9F89-B74170C046B2.htm)
+- [f-tut-partial] [Activity 3: Complete the simulation setup and solve the study](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-B59662BD-5833-43E4-B889-FB51C3A50F6E.htm)
