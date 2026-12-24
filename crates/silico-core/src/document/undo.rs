@@ -40,7 +40,8 @@ pub const CHUNK: usize = 64;
 
 /// What a state's list of chunks counts for, beyond its chunks: the list itself, and each
 /// of its entries (constants, not measured sizes, as A2 has them; a state's own small
-/// fixed size beside them isn't counted).
+/// fixed size beside them isn't counted, nor its list of revisions, 8 bytes an undo or a
+/// redo: 33 million of them in one transaction would equal [`UNDO_BYTES`]).
 pub const LIST_BYTES: usize = 24;
 pub const ENTRY_BYTES: usize = 8;
 
@@ -261,10 +262,11 @@ pub enum Refusal<K> {
     /// No edit to redo: none was undone, or an edit since dropped what was.
     NothingToRedo,
     /// `to` isn't a revision any state undo or redo can reach was the session's state at:
-    /// the bound dropped it, or it's from before the transaction, or an edit dropped it
-    /// from redo. `held` is every revision a state the same command can restore was (for
-    /// undo, those before the session's state that undo reaches; for redo, those after it),
-    /// in order, for the refusal to name: each one a `to` the command takes.
+    /// the bound dropped it, or an edit dropped it from redo, or it's from before the
+    /// transaction, or the session hasn't reached it. `held` is every revision a state the
+    /// same command can restore was (for undo, those before the session's state that undo
+    /// reaches; for redo, those after it), in order, for the refusal to name: each one a
+    /// `to` the command takes.
     NotHeld { to: K, held: Vec<K> },
     /// `to` is the session's state now, or a revision on the other side of it (an undo to
     /// a later state, a redo to an earlier one).

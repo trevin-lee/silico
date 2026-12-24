@@ -513,7 +513,7 @@ fn a_to_from_before_begin_or_from_a_transaction_before_is_not_held() {
         assert_eq!(
             cause.as_deref(),
             Some(
-                "the stack dropped its oldest edits past its bound, or the revision is from before the transaction"
+                "the stack dropped its oldest edits past its bound, an edit after an undo dropped what was undone, or the revision was never one of the transaction's states"
             )
         );
         assert_eq!(revision, Revision(first.0 + 1));
