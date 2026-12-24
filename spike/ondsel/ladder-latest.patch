@@ -1,0 +1,634 @@
+diff --git a/OndselSolver/Constraint.cpp b/OndselSolver/Constraint.cpp
+index dffa648..ec76d45 100644
+--- a/OndselSolver/Constraint.cpp
++++ b/OndselSolver/Constraint.cpp
+@@ -11,6 +11,7 @@
+ #include <cstdint>
+ 
+ #include "Constraint.h"
++#include "Ladder.h"
+ #include "FullColumn.h"
+ #include "enum.h"
+ 
+@@ -29,7 +30,7 @@ void Constraint::initialize()
+ {
+ 	auto now = std::chrono::high_resolution_clock::now();
+ 	auto nanoseconds = now.time_since_epoch().count();
+-	name = std::to_string(nanoseconds);
++	name = patched(COUNTED) ? counted() : std::to_string(nanoseconds);
+ }
+ 
+ void Constraint::postInput()
+diff --git a/OndselSolver/GESpMat.cpp b/OndselSolver/GESpMat.cpp
+index 0141e8f..cec11a9 100644
+--- a/OndselSolver/GESpMat.cpp
++++ b/OndselSolver/GESpMat.cpp
+@@ -6,7 +6,10 @@
+  *   See LICENSE file for details about copyright.                         *
+  ***************************************************************************/
+  
++#include <chrono>
++
+ #include "GESpMat.h"
++#include "Tally.h"
+ #include "FullColumn.h"
+ #include "SparseMatrix.h"
+ 
+@@ -20,14 +23,31 @@ FColDsptr GESpMat::solvewithsaveOriginal(SpMatDsptr spMat, FColDsptr fullCol, bo
+ 
+ FColDsptr GESpMat::basicSolvewithsaveOriginal(SpMatDsptr spMat, FColDsptr fullCol, bool saveOriginal)
+ {
+-	this->preSolvewithsaveOriginal(spMat, fullCol, saveOriginal);
+-	for (size_t p = 0; p < m; p++)
+-	{
+-		this->doPivoting(p);
+-		this->forwardEliminateWithPivot(p);
++	auto start = std::chrono::steady_clock::now();
++	auto entries = [](const SpMatDsptr& a) { size_t n = 0; for (auto& row : *a) if (row) n += row->size(); return n; };
++	auto tally = [&](bool singular) {
++		if (!profiled()) return;
++		auto& t = tallies()[typeid(*this).name()];
++		t.times++;
++		t.singular += singular;
++		t.ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
++		if (m >= t.rows) t.rows = m, t.before = entries(spMat), t.after = std::max(t.after, entries(matrixA));
++	};
++	try {
++		this->preSolvewithsaveOriginal(spMat, fullCol, saveOriginal);
++		for (size_t p = 0; p < m; p++)
++		{
++			this->doPivoting(p);
++			this->forwardEliminateWithPivot(p);
++		}
++		this->backSubstituteIntoDU();
++		this->postSolve();
++	}
++	catch (...) {
++		tally(true);
++		throw;
+ 	}
+-	this->backSubstituteIntoDU();
+-	this->postSolve();
++	tally(false);
+ 	return answerX;
+ }
+ 
+diff --git a/OndselSolver/GESpMatFullPvPosIC.cpp b/OndselSolver/GESpMatFullPvPosIC.cpp
+index 9336de4..811629a 100644
+--- a/OndselSolver/GESpMatFullPvPosIC.cpp
++++ b/OndselSolver/GESpMatFullPvPosIC.cpp
+@@ -6,11 +6,14 @@
+  *   See LICENSE file for details about copyright.                         *
+  ***************************************************************************/
+  
++#include <algorithm>
+ #include <algorithm>
+ #include <cassert>
++#include <cmath>
+ #include <cstdint>
+ 
+ #include "GESpMatFullPvPosIC.h"
++#include "Ladder.h"
+ #include "SingularMatrixError.h"
+ #include "PosICNewtonRaphson.h"
+ 
+@@ -26,6 +29,60 @@ void GESpMatFullPvPosIC::preSolvewithsaveOriginal(SpMatDsptr spMat, FColDsptr fu
+ 		pivotRowLimits = system->pivotRowLimits;
+ 	}
+ 	pivotRowLimit = SIZE_MAX;
++	if (!patched(FLAT)) return;
++	flat.assign(m * n, 0.0);
++	flatRows.resize(m);
++	rowMax.resize(m);
++	for (size_t i = 0; i < m; i++) {
++		flatRows[i] = &flat[i * n];
++		for (auto const& kv : *matrixA->at(i)) flatRows[i][kv.first] = kv.second;
++		widest(i);
++	}
++}
++
++// The greatest magnitude in a row, four at a time.
++void GESpMatFullPvPosIC::widest(size_t i)
++{
++	const double* r = flatRows[i];
++	double a[4] = {0, 0, 0, 0};
++	size_t j = 0;
++	for (; j + 4 <= n; j += 4)
++		for (int k = 0; k < 4; k++) {
++			double v = std::fabs(r[j + k]);
++			a[k] = v > a[k] ? v : a[k];
++		}
++	for (; j < n; j++) a[0] = std::max(a[0], std::fabs(r[j]));
++	rowMax[i] = std::max(std::max(a[0], a[1]), std::max(a[2], a[3]));
++}
++
++void GESpMatFullPvPosIC::forwardEliminateWithPivot(size_t p)
++{
++	if (!patched(FLAT)) return GESpMatFullPv::forwardEliminateWithPivot(p);
++	auto jp = colOrder->at(p);
++	const double* pivot = flatRows[p];
++	double app = pivot[jp], bp = rightHandSideB->at(p);
++	for (size_t i = p + 1; i < m; i++) {
++		double* r = flatRows[i];
++		if (r[jp] == 0.0) continue;
++		double factor = r[jp] / app;
++		for (size_t j = 0; j < n; j++) r[j] -= factor * pivot[j];
++		r[jp] = 0.0;
++		rightHandSideB->at(i) -= bp * factor;
++		widest(i);
++	}
++}
++
++void GESpMatFullPvPosIC::backSubstituteIntoDU()
++{
++	if (!patched(FLAT)) return GESpMatFullPv::backSubstituteIntoDU();
++	answerX = std::make_shared<FullColumn<double>>(m);
++	for (size_t i = n; i-- > 0;) {
++		double sum = 0.0;
++		for (size_t j = 0; j < n; j++)
++			if (positionsOfOriginalCols->at(j) > i) sum += answerX->at(j) * flatRows[i][j];
++		auto ji = colOrder->at(i);
++		answerX->at(ji) = (rightHandSideB->at(i) - sum) / flatRows[i][ji];
++	}
+ }
+ 
+ void GESpMatFullPvPosIC::doPivoting(size_t p)
+@@ -37,7 +94,7 @@ void GESpMatFullPvPosIC::doPivoting(size_t p)
+ 	double max = 0.0;
+ 	auto pivotRow = p;
+ 	auto pivotCol = p;
+-	for (size_t j = p; j < n; j++)
++	for (size_t j = p; !patched(FLAT) && j < n; j++)
+ 	{
+ 		rowPositionsOfNonZerosInColumns->at(colOrder->at(j))->clear();
+ 	}
+@@ -46,7 +103,15 @@ void GESpMatFullPvPosIC::doPivoting(size_t p)
+ 			pivotRowLimits->begin(), pivotRowLimits->end(),
+ 			[&](size_t limit) { return limit > p; });
+ 	}
+-	for (size_t i = p; i < pivotRowLimit; i++)
++	if (patched(FLAT)) {
++		for (size_t i = p; i < pivotRowLimit; i++) if (max < rowMax[i]) max = rowMax[i], pivotRow = i;
++		if (max > 0.0) {
++			size_t j = 0;
++			while (std::fabs(flatRows[pivotRow][j]) != max) j++;
++			pivotCol = positionsOfOriginalCols->at(j);
++		}
++	}
++	else for (size_t i = p; i < pivotRowLimit; i++)
+ 	{
+ 		auto& rowi = matrixA->at(i);
+ 		for (auto const& kv : *rowi) {
+@@ -63,6 +128,7 @@ void GESpMatFullPvPosIC::doPivoting(size_t p)
+ 	}
+ 	if (p != pivotRow) {
+ 		matrixA->swapElems(p, pivotRow);
++		if (patched(FLAT)) std::swap(flatRows[p], flatRows[pivotRow]), std::swap(rowMax[p], rowMax[pivotRow]);
+ 		rightHandSideB->swapElems(p, pivotRow);
+ 		rowOrder->swapElems(p, pivotRow);
+ 	}
+@@ -87,6 +153,7 @@ void GESpMatFullPvPosIC::doPivoting(size_t p)
+ 		}
+ 		return this->doPivoting(p);
+ 	}
++	if (patched(FLAT)) return;
+ 	auto jp = colOrder->at(p);
+ 	rowPositionsOfNonZerosInPivotColumn = rowPositionsOfNonZerosInColumns->at(jp);
+ 	for (size_t i = pivotRowLimit; i < m; i++)
+diff --git a/OndselSolver/GESpMatFullPvPosIC.h b/OndselSolver/GESpMatFullPvPosIC.h
+index 203660d..532fc54 100644
+--- a/OndselSolver/GESpMatFullPvPosIC.h
++++ b/OndselSolver/GESpMatFullPvPosIC.h
+@@ -23,6 +23,14 @@ namespace MbD {
+         PosICNewtonRaphson* system; //Use raw pointer when pointing backwards.
+         std::shared_ptr<std::vector<size_t>> pivotRowLimits;
+         size_t pivotRowLimit;
++
++        // The same elimination on a flat array: every pivot, factor, and sum the maps' own.
++        void forwardEliminateWithPivot(size_t p) override;
++        void backSubstituteIntoDU() override;
++        void widest(size_t i);
++        std::vector<double> flat;
++        std::vector<double*> flatRows;
++        std::vector<double> rowMax;
+     };
+ }
+ 
+diff --git a/OndselSolver/GESpMatParPv.cpp b/OndselSolver/GESpMatParPv.cpp
+index b76f3dc..93bde2e 100644
+--- a/OndselSolver/GESpMatParPv.cpp
++++ b/OndselSolver/GESpMatParPv.cpp
+@@ -12,10 +12,65 @@
+ 
+ using namespace MbD;
+ 
++void GESpMatParPv::flatten()
++{
++	flat.assign(m * n, 0.0);
++	flatHas.assign(m * n, 0);
++	rowValues.resize(m);
++	rowHas.resize(m);
++	rowEntries.resize(m);
++	for (size_t i = 0; i < m; i++) {
++		rowValues[i] = &flat[i * n];
++		rowHas[i] = &flatHas[i * n];
++		rowEntries[i] = matrixA->at(i)->size();
++		for (auto const& kv : *matrixA->at(i)) rowValues[i][kv.first] = kv.second, rowHas[i][kv.first] = 1;
++	}
++}
++
++bool GESpMatParPv::has(size_t i, size_t j) const
++{
++	return !rowValues.empty() ? rowHas[i][j] != 0 : matrixA->at(i)->find(j) != matrixA->at(i)->end();
++}
++
++double GESpMatParPv::value(size_t i, size_t j) const { return !rowValues.empty() ? rowValues[i][j] : matrixA->at(i)->at(j); }
++
++size_t GESpMatParPv::entries(size_t i) const { return !rowValues.empty() ? rowEntries[i] : matrixA->at(i)->size(); }
++
++void GESpMatParPv::swapRows(size_t i, size_t ii)
++{
++	if (rowValues.empty()) return matrixA->swapElems(i, ii);
++	std::swap(rowValues[i], rowValues[ii]);
++	std::swap(rowHas[i], rowHas[ii]);
++	std::swap(rowEntries[i], rowEntries[ii]);
++}
++
+ void GESpMatParPv::forwardEliminateWithPivot(size_t p)
+ {
+ 	//"rightHandSideB may be multidimensional."
+ 
++	if (!rowValues.empty()) {
++		const double* pivot = rowValues[p];
++		pivotColumns.clear();
++		for (size_t j = p + 1; j < n; j++) if (rowHas[p][j]) pivotColumns.push_back(j);
++		double app = pivot[p], bp = rightHandSideB->at(p);
++		for (size_t ii = 0; ii < markowitzPivotColCount; ii++) {
++			size_t i = rowPositionsOfNonZerosInPivotColumn->at(ii);
++			double* r = rowValues[i];
++			unsigned char* there = rowHas[i];
++			double factor = r[p] / app;
++			there[p] = 0;
++			size_t fresh = 0;
++			for (size_t j : pivotColumns) {
++				r[j] -= factor * pivot[j];
++				fresh += !there[j];
++				there[j] = 1;
++			}
++			rowEntries[i] += fresh - 1;
++			rightHandSideB->at(i) -= bp * factor;
++		}
++		return;
++	}
++
+ 	auto& rowp = matrixA->at(p);
+ 	auto app = rowp->at(p);
+ 	auto elementsInPivotRow = std::make_shared<std::vector<const std::pair<const size_t, double>*>>(rowp->size() - 1);
+@@ -52,6 +107,14 @@ void GESpMatParPv::backSubstituteIntoDU()
+ 	//answerX = rightHandSideB->copyEmpty();
+ 	assert(m == n);
+ 	answerX = std::make_shared<FullColumn<double>>(m);
++	if (!rowValues.empty()) {
++		for (size_t i = n; i-- > 0;) {
++			sum = 0.0;
++			for (size_t j = i + 1; j < n; j++) if (rowHas[i][j]) sum += answerX->at(j) * rowValues[i][j];
++			answerX->at(i) = (rightHandSideB->at(i) - sum) / rowValues[i][i];
++		}
++		return;
++	}
+ 	answerX->at(n - 1) = rightHandSideB->at(m - 1) / matrixA->at(m - 1)->at(n - 1);
+ 	//auto rhsZeroElement = this->rhsZeroElement();
+ 	for (ssize_t i = (ssize_t)n - 2; i >= 0; i--)	//Use ssize_t because of decrement
+diff --git a/OndselSolver/GESpMatParPv.h b/OndselSolver/GESpMatParPv.h
+index 06a7ffa..41e4443 100644
+--- a/OndselSolver/GESpMatParPv.h
++++ b/OndselSolver/GESpMatParPv.h
+@@ -19,6 +19,19 @@ namespace MbD {
+         void backSubstituteIntoDU() override;
+         void postSolve() override;
+ 
++        // The same elimination on flat rows: which entries there are, zeros too, and every
++        // factor and sum are the maps' own.
++        void flatten();
++        bool has(size_t i, size_t j) const;
++        double value(size_t i, size_t j) const;
++        size_t entries(size_t i) const;
++        void swapRows(size_t i, size_t ii);
++        std::vector<double> flat;
++        std::vector<unsigned char> flatHas;
++        std::vector<double*> rowValues;
++        std::vector<unsigned char*> rowHas;
++        std::vector<size_t> rowEntries, pivotColumns;
++
+     };
+ }
+ 
+diff --git a/OndselSolver/GESpMatParPvMarkoFast.cpp b/OndselSolver/GESpMatParPvMarkoFast.cpp
+index fb72e15..f23cb53 100644
+--- a/OndselSolver/GESpMatParPvMarkoFast.cpp
++++ b/OndselSolver/GESpMatParPvMarkoFast.cpp
+@@ -10,6 +10,7 @@
+ #include <memory>
+ 
+ #include "GESpMatParPvMarkoFast.h"
++#include "Ladder.h"
+ #include "SingularMatrixError.h"
+ 
+ using namespace MbD;
+@@ -39,6 +40,7 @@ void GESpMatParPvMarkoFast::preSolvewithsaveOriginal(SpMatDsptr spMat, FColDsptr
+ 		matrixA->at(i) = spRowi->timesconditionedWithTol(scaling, singularPivotTolerance);
+ 		rightHandSideB->atitimes(i, scaling);
+ 	}
++	if (patched(FLAT)) flatten();
+ }
+ 
+ void GESpMatParPvMarkoFast::doPivoting(size_t p)
+@@ -54,36 +56,33 @@ void GESpMatParPvMarkoFast::doPivoting(size_t p)
+ 	ssize_t i;	//Use ssize_t because of decrement
+ 	size_t rowPivoti;
+ 	double aip, max, criterion, criterionMax;
+-	SpRowDsptr spRowi;
+ 	rowPositionsOfNonZerosInPivotColumn->clear();
+ 	auto lookForFirstNonZeroInPivotCol = true;
+ 	i = (ssize_t)m - 1;
+ 	while (lookForFirstNonZeroInPivotCol) {
+-		spRowi = matrixA->at(i);
+-		if (spRowi->find(p) == spRowi->end()) {
++		if (!has(i, p)) {
+ 			if (i <= (ssize_t)p) throwSingularMatrixError("");	//Use ssize_t because i can be negative
+ 		}
+ 		else {
+ 			markowitzPivotColCount = 0;
+-			aip = spRowi->at(p);
++			aip = value(i, p);
+ 			if (aip < 0) aip = -aip;
+ 			max = aip;
+-			criterionMax = aip / std::pow(2.0, spRowi->size());
++			criterionMax = aip / std::pow(2.0, entries(i));
+ 			rowPivoti = (size_t)i;
+ 			lookForFirstNonZeroInPivotCol = false;
+ 		}
+ 		i--;
+ 	}
+ 	while (i >= (ssize_t)p) {	//Use ssize_t because i can be negative
+-		spRowi = matrixA->at(i);
+-		if (spRowi->find(p) == spRowi->end()) {
++		if (!has(i, p)) {
+ 			aip = std::numeric_limits<double>::min();
+ 		}
+ 		else {
+-			aip = spRowi->at(p);
++			aip = value(i, p);
+ 			markowitzPivotColCount++;
+ 			if (aip < 0) aip = -aip;
+-			criterion = aip / std::pow(2.0, spRowi->size());
++			criterion = aip / std::pow(2.0, entries(i));
+ 			if (criterion > criterionMax) {
+ 				max = aip;
+ 				criterionMax = criterion;
+@@ -97,7 +96,7 @@ void GESpMatParPvMarkoFast::doPivoting(size_t p)
+ 		i--;
+ 	}
+ 	if (p != rowPivoti) {
+-		matrixA->swapElems(p, rowPivoti);
++		swapRows(p, rowPivoti);
+ 		rightHandSideB->swapElems(p, rowPivoti);
+ 		if (aip != std::numeric_limits<double>::min()) rowPositionsOfNonZerosInPivotColumn->at(markowitzPivotColCount - 1) = rowPivoti;
+ 	}
+diff --git a/OndselSolver/GESpMatParPvPrecise.cpp b/OndselSolver/GESpMatParPvPrecise.cpp
+index 106a31a..38c3420 100644
+--- a/OndselSolver/GESpMatParPvPrecise.cpp
++++ b/OndselSolver/GESpMatParPvPrecise.cpp
+@@ -9,6 +9,7 @@
+ #include <cassert>
+ 
+ #include "GESpMatParPvPrecise.h"
++#include "Ladder.h"
+ #include "SingularMatrixError.h"
+ #include "CREATE.h"
+ 
+@@ -24,18 +25,16 @@ void GESpMatParPvPrecise::doPivoting(size_t p)
+ 	ssize_t i;	//Use ssize_t because of decrement
+ 	size_t rowPivoti;
+ 	double aip, mag, max;
+-	SpRowDsptr spRowi;
+ 	rowPositionsOfNonZerosInPivotColumn->clear();
+ 	auto lookForFirstNonZeroInPivotCol = true;
+ 	i = (ssize_t)m - 1;
+ 	while (lookForFirstNonZeroInPivotCol) {
+-		spRowi = matrixA->at(i);
+-		if (spRowi->find(p) == spRowi->end()) {
++		if (!has(i, p)) {
+ 			if (i <= (ssize_t)p) throwSingularMatrixError("doPivoting");	//Use ssize_t because i can be negative
+ 		}
+ 		else {
+ 			markowitzPivotColCount = 0;
+-			aip = spRowi->at(p);
++			aip = value(i, p);
+ 			mag = aip * rowScalings->at(i);
+ 			if (mag < 0) mag = -mag;
+ 			max = mag;
+@@ -45,12 +44,11 @@ void GESpMatParPvPrecise::doPivoting(size_t p)
+ 		i--;
+ 	}
+ 	while (i >= (ssize_t)p) { //Use ssize_t because i can be negative
+-		spRowi = matrixA->at(i);
+-		if (spRowi->find(p) == spRowi->end()) {
++		if (!has(i, p)) {
+ 			aip = std::numeric_limits<double>::min();
+ 		}
+ 		else {
+-			aip = spRowi->at(p);
++			aip = value(i, p);
+ 			markowitzPivotColCount++;
+ 			mag = aip * rowScalings->at(i);
+ 			if (mag < 0) mag = -mag;
+@@ -66,7 +64,7 @@ void GESpMatParPvPrecise::doPivoting(size_t p)
+ 		i--;
+ 	}
+ 	if (p != rowPivoti) {
+-		matrixA->swapElems(p, rowPivoti);
++		swapRows(p, rowPivoti);
+ 		rightHandSideB->swapElems(p, rowPivoti);
+ 		rowScalings->swapElems(p, rowPivoti);
+ 		rowOrder->swapElems(p, rowPivoti);
+@@ -104,6 +102,7 @@ void GESpMatParPvPrecise::preSolvewithsaveOriginal(SpMatDsptr spMat, FColDsptr f
+ 		matrixA->at(i) = spRowi->conditionedWithTol(singularPivotTolerance * maxRowMagnitude);
+ 		rowOrder->at(i) = i;
+ 	}
++	if (patched(FLAT)) flatten();
+ }
+ 
+ void MbD::GESpMatParPvPrecise::runSpMat()
+diff --git a/OndselSolver/Item.cpp b/OndselSolver/Item.cpp
+index 994a253..0d96bdb 100644
+--- a/OndselSolver/Item.cpp
++++ b/OndselSolver/Item.cpp
+@@ -13,6 +13,7 @@
+ #include <chrono>
+ 
+ #include "Item.h"
++#include "Ladder.h"
+ #include "System.h"
+ #include "Symbolic.h"
+ 
+@@ -21,7 +22,7 @@ using namespace MbD;
+ Item::Item() {
+ 	auto now = std::chrono::high_resolution_clock::now();
+ 	auto nanoseconds = now.time_since_epoch().count();
+-	name = std::to_string(nanoseconds);
++	name = patched(COUNTED) ? counted() : std::to_string(nanoseconds);
+ }
+ 
+ Item::Item(const std::string& str) : name(str)
+diff --git a/OndselSolver/Ladder.h b/OndselSolver/Ladder.h
+new file mode 100644
+index 0000000..64c48c9
+--- /dev/null
++++ b/OndselSolver/Ladder.h
+@@ -0,0 +1,26 @@
++// The spike's patches, each on by its bit in SPIKE_PATCHES, so one build compares them.
++#pragma once
++#include <cstdlib>
++#include <string>
++
++namespace MbD {
++inline std::string counted()
++{
++	static size_t next = 0;
++	return "c" + std::to_string(next++);
++}
++inline bool patched(int bit)
++{
++	static const int on = std::getenv("SPIKE_PATCHES") ? std::atoi(std::getenv("SPIKE_PATCHES")) : 0;
++	return on & bit;
++}
++constexpr int INDEX = 1;	// upstream's own fixes, 9e8a885 and a90709d
++constexpr int UNNAMED = 2;	// a singular matrix that names no row is a refusal, not a null read
++constexpr int RESTARTS = 4;	// a bound on starting again with fewer rows
++constexpr int CONVERGED = 8;	// the step against the one before it, and a tolerance that loosens
++constexpr int REDO = 16;	// dropped rows tried again where the last solve ended, as runAllIC does
++constexpr int ANSWERED = 32;	// upstream's 9992565: a full-pivot solve that succeeds is an answer
++constexpr int COUNTED = 64;	// equations named by a count, not by the clock
++constexpr int FLAT = 128;	// the matrices' rows flat, not std::map: every pivot and sum the same
++constexpr int CURSOR = 256;	// the latest's alone: a drag's weights set after the masses', as at the pin
++}
+diff --git a/OndselSolver/NewtonRaphson.cpp b/OndselSolver/NewtonRaphson.cpp
+index f73c55f..676a69d 100644
+--- a/OndselSolver/NewtonRaphson.cpp
++++ b/OndselSolver/NewtonRaphson.cpp
+@@ -12,6 +12,7 @@
+ #include <cstdint>
+ 
+ #include "NewtonRaphson.h"
++#include "Ladder.h"
+ #include "SystemSolver.h"
+ #include "MaximumIterationError.h"
+ 
+@@ -112,9 +113,9 @@ bool NewtonRaphson::isConvergedToNumericalLimit()
+ 	size_t nDivergenceMax = 3;
+ 	auto dxNormIterNo = dxNorms->at(iterNo);
+ 	if (iterNo > 0) {
+-		auto dxNormIterNoOld = dxNorms->at(iterNo);
++		auto dxNormIterNoOld = dxNorms->at(patched(CONVERGED) ? iterNo - 1 : iterNo);
+ 		auto farTooLargeError = dxNormIterNo > tooLargeTol;
+-		auto worthIterating = dxNormIterNo > (smallEnoughTol * pow(10.0, (iterNo / iterMax) * nDecade));
++		auto worthIterating = dxNormIterNo > (smallEnoughTol * pow(10.0, (patched(CONVERGED) ? double(iterNo) / iterMax : iterNo / iterMax) * nDecade));
+ 		bool stillConverging;
+ 		if (dxNormIterNo < (0.5 * dxNormIterNoOld)) {
+ 			stillConverging = true;
+diff --git a/OndselSolver/PosICDragNewtonRaphson.cpp b/OndselSolver/PosICDragNewtonRaphson.cpp
+index cdb2d17..5e6eae8 100644
+--- a/OndselSolver/PosICDragNewtonRaphson.cpp
++++ b/OndselSolver/PosICDragNewtonRaphson.cpp
+@@ -7,6 +7,7 @@
+  ***************************************************************************/
+ 
+ #include "PosICDragNewtonRaphson.h"
++#include "Ladder.h"
+ #include "SystemSolver.h"
+ #include "Part.h"
+ #include "Constraint.h"
+@@ -58,7 +59,7 @@ void MbD::PosICDragNewtonRaphson::initializeGlobally()
+ 	}
+ 	system->partsJointsMotionsLimitsDo([&](std::shared_ptr<Item> item) {
+ 		item->fillqsu(qsuOld);
+-		item->fillqsuWeights(qsuWeights);
++		if (!patched(CURSOR)) item->fillqsuWeights(qsuWeights);
+ 		item->fillqsulam(x);
+ 		});
+ }
+diff --git a/OndselSolver/PosICNewtonRaphson.cpp b/OndselSolver/PosICNewtonRaphson.cpp
+index 41963a1..e5bcdce 100644
+--- a/OndselSolver/PosICNewtonRaphson.cpp
++++ b/OndselSolver/PosICNewtonRaphson.cpp
+@@ -10,6 +10,7 @@
+ #include <exception>
+ 
+ #include "PosICNewtonRaphson.h"
++#include "Ladder.h"
+ #include "SingularMatrixError.h"
+ #include "SystemSolver.h"
+ #include "Part.h"
+@@ -22,6 +23,7 @@ using namespace MbD;
+ 
+ void PosICNewtonRaphson::run()
+ {
++	size_t starts = 0;
+ 	while (true) {
+ 		try {
+ 			//VectorNewtonRaphson::run();   //Inline to help debugging
+@@ -34,6 +36,8 @@ void PosICNewtonRaphson::run()
+ 		}
+ 		catch (const SingularMatrixError& ex) {
+ 			auto redundantEqnNos = ex.getRedundantEqnNos();
++			if (patched(UNNAMED) && !redundantEqnNos) throw SimulationStoppingError("singular, and no row to drop");
++			if (patched(RESTARTS) && ++starts > 20) throw SimulationStoppingError("still singular after 20 starts");
+ 			system->partsJointsMotionsDo([&](std::shared_ptr<Item> item) { item->removeRedundantConstraints(redundantEqnNos); });
+ 			system->partsJointsMotionsDo([&](std::shared_ptr<Item> item) { item->constraintsReport(); });
+ 			system->partsJointsMotionsDo([&](std::shared_ptr<Item> item) { item->setqsu(qsuOld); });
+diff --git a/OndselSolver/SystemSolver.cpp b/OndselSolver/SystemSolver.cpp
+index a6b740c..e74fa3c 100644
+--- a/OndselSolver/SystemSolver.cpp
++++ b/OndselSolver/SystemSolver.cpp
+@@ -11,6 +11,7 @@
+ #include <algorithm>
+ 
+ #include "SystemSolver.h"
++#include "Ladder.h"
+ #include "System.h"
+ #include "NewtonRaphson.h"
+ #include "PosICNewtonRaphson.h"
+@@ -172,6 +173,7 @@ void SystemSolver::runPreDrag()
+ 	initializeGlobally();
+ 	//Redundant constraints are removed here.
+ 	runPosIC();
++	for (int i = 0; patched(REDO) && i < 10 && needToRedoPosIC(); i++) runPosIC();
+ }
+ 
+ void MbD::SystemSolver::runDragStep(std::shared_ptr<std::vector<std::shared_ptr<Part>>> dragParts)
+diff --git a/OndselSolver/Tally.h b/OndselSolver/Tally.h
+new file mode 100644
+index 0000000..09f93ce
+--- /dev/null
++++ b/OndselSolver/Tally.h
+@@ -0,0 +1,19 @@
++// The spike's count of what each factorisation costs, kept only where SPIKE_PROFILE is set.
++#pragma once
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <map>
++#include <string>
++
++namespace MbD {
++struct Tally { size_t times = 0, singular = 0, rows = 0, before = 0, after = 0; double ms = 0; };
++inline std::map<std::string, Tally>& tallies() { static std::map<std::string, Tally> all; return all; }
++inline bool profiled() { static const bool on = std::getenv("SPIKE_PROFILE"); return on; }
++inline void say_tallies()
++{
++	for (auto& [name, t] : tallies())
++		std::fprintf(stderr, "  %-34s %4zu times (%zu singular), %5zu rows at most, %7zu entries before, %8zu after, %10.1f ms\n",
++			name.c_str(), t.times, t.singular, t.rows, t.before, t.after, t.ms);
++}
++}

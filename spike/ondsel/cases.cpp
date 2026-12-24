@@ -13,9 +13,16 @@
 #define main spike_main
 #include "spike.cpp"
 #undef main
+#include "Tally.h"
 
+#include <array>
+#include <cxxabi.h>
+#include <dlfcn.h>
+#include <execinfo.h>
 #include <fstream>
+#include <set>
 #include <sstream>
+#include <sys/time.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 
@@ -25,6 +32,9 @@ enum Help {
     LIMITS = 4,       // limits kept by a drag that goes nowhere, after the solve
     CHECK = 8,        // each joint checked, and solved again from the answer, up to ten times
     PLACED = 16,      // on failing that, each part first placed by the joint that reaches it
+    NUDGED = 32,      // on failing that, off the start by a set way, further each time, four times
+    FACED = 64,       // an answer with a part facing the other way from its joint isn't one
+    AGAIN = 128,      // a drag's step taken again while the point is still nearing the cursor
 };
 static int help = 0;
 
@@ -84,11 +94,11 @@ static std::string label(size_t i) { char b[16]; snprintf(b, sizeof b, "j%04zu",
 static std::string text(double v) { char b[40]; snprintf(b, sizeof b, "%.17g", v); return b; }
 
 // How far each joint is from holding at these poses, as solver-spike's judge has it.
-static bool allHold(const Case& c, const std::vector<F>& x, double tol) {
+static bool allHold(const Case& c, const std::vector<F>& x, double tol, bool faced = help & FACED) {
     for (auto& j : c.joints) {
         F i = x[j.a] * j.ma, k = x[j.b] * j.mb;
         V d = k.p - i.p, zi = i.r.col(2), zk = k.r.col(2);
-        double across = norm(d - dot(d, zi) * zi), axes = norm(cross(zi, zk)), whole = 0, l = 0, a = 0;
+        double across = norm(d - dot(d, zi) * zi), axes = faced ? norm(zi - zk) : norm(cross(zi, zk)), whole = 0, l = 0, a = 0;
         for (int n = 0; n < 3; n++) whole = std::max(whole, norm(i.r.col(n) - k.r.col(n)));
         switch (j.kind) {
             case FIXED: l = norm(d); a = whole; break;
@@ -210,6 +220,27 @@ static std::vector<F> placed(const Case& c, std::vector<F> x) {
     return x;
 }
 
+// Each free part moved and turned a set way, by its place in the list alone: the same four
+// nudges, and the same numbers, as the core's solver has (solve.rs, solve_near).
+static std::vector<F> nudged(const Case& c, std::vector<F> x, int nudge, double size) {
+    double by = std::array{0.02, 0.2, 0.6, 1.5}[nudge - 1];
+    size_t n = 0;
+    for (size_t i = 0; i < x.size(); i++) {
+        if (c.fixed[i]) continue;
+        double d[6];
+        for (int k = 0; k < 6; k++) {
+            double w = double(n * 6 + nudge * 7919 + k + 1) * 0.6180339887498949;
+            d[k] = by * 2 * (w - std::floor(w) - 0.5);
+        }
+        n++;
+        V turn{d[3], d[4], d[5]};
+        double angle = norm(turn);
+        if (angle > 0) x[i].r = aboutAxis((1 / angle) * turn, angle) * x[i].r;
+        x[i].p = x[i].p + size * V{d[0], d[1], d[2]};
+    }
+    return x;
+}
+
 static std::string result;  // the child's, written in one piece
 static void put(const char* how, double ms, const std::vector<F>* x) {
     char b[64];
@@ -246,12 +277,17 @@ static void runCase(const Case& c) {
             }
             x = poses(*b);
             if (!(help & CHECK) || allHold(c, x, tol)) return true;
+            if (help & FACED && allHold(c, x, tol, false)) return false;  // solved, the wrong way
             from = x;
         }
         return false;
     };
     ok = attempt();
     if (!ok && help & PLACED) { from = placed(c, c.start); ok = attempt(); }
+    for (int k = 1; !ok && help & NUDGED && k <= 4; k++) {
+        from = nudged(c, k <= 2 ? x : c.start, k, size);
+        ok = attempt();
+    }
     put(ok ? "ok" : "refused", ms(t0, now()), ok ? &x : nullptr);
     if (!ok) return;
     for (auto& p : c.pulls) {
@@ -264,9 +300,69 @@ static void runCase(const Case& c) {
             if (attempt()) next = x;
             else { b = std::make_shared<Built>(build(c, x, unit)); b->m.solve(); s = "broke"; }
         }
+        auto away = [&](const std::vector<F>& x) { return norm(x[p.body].p + x[p.body].r * p.at - p.to); };
+        double was = away(next);
+        for (int k = 0; help & AGAIN && s == "ok" && was > 1e-3 && k < 10; k++) {
+            if (b->m.drag(body(p.body), {(1 / unit) * p.to, {}}, false) != "ok") break;
+            auto nearer = poses(*b);
+            if (!allHold(c, nearer, tol) || !(away(nearer) < was)) break;
+            bool enough = away(nearer) > 0.9 * was;
+            was = away(nearer), next = nearer;
+            if (enough) break;
+        }
         double took = ms(t, now());
         if (s == "ok") x = next;
         put(s == "ok" ? "ok" : "refused", took, s == "ok" ? &x : nullptr);
+    }
+}
+
+// Where the time goes (SPIKE_PROFILE): the stack at every 2 ms of processor time, each
+// function counted once a sample wherever it stands in it.
+static void* stacks[200000][24];
+static int depths[200000];
+static volatile size_t samples = 0;
+static void sample() {
+    void* warm[4];
+    backtrace(warm, 4);
+    signal(SIGPROF, [](int) { if (samples < 200000) { depths[samples] = backtrace(stacks[samples], 24); samples = samples + 1; } });
+    itimerval every{{0, 2000}, {0, 2000}};
+    setitimer(ITIMER_PROF, &every, nullptr);
+}
+static void sampled(const std::string& name) {
+    itimerval never{};
+    setitimer(ITIMER_PROF, &never, nullptr);
+    std::map<void*, std::string> names;
+    auto named = [&](void* at) -> const std::string& {
+        auto [it, fresh] = names.try_emplace(at);
+        if (fresh) {
+            Dl_info info{};
+            if (dladdr(at, &info) && info.dli_sname) {
+                int bad = 0;
+                char* plain = abi::__cxa_demangle(info.dli_sname, nullptr, nullptr, &bad);
+                it->second = bad ? info.dli_sname : plain;
+                free(plain);
+            } else it->second = "?";
+        }
+        return it->second;
+    };
+    std::map<std::string, std::pair<size_t, size_t>> count;  // on top, anywhere
+    for (size_t i = 0; i < samples; i++) {
+        std::set<std::string> seen;
+        for (int k = 2; k < depths[i]; k++) {  // past the handler and the kernel's frame
+            const std::string& n = named(stacks[i][k]);
+            if (k == 2) count[n].first++;
+            if (seen.insert(n).second) count[n].second++;
+        }
+    }
+    std::vector<std::pair<size_t, std::string>> most, top;
+    for (auto& [n, c] : count) most.push_back({c.second, n}), top.push_back({c.first, n});
+    fprintf(stderr, "PROFILE of %s, %zu samples\n", name.c_str(), size_t(samples));
+    MbD::say_tallies();
+    for (auto* list : {&most, &top}) {
+        std::sort(list->rbegin(), list->rend());
+        fprintf(stderr, list == &most ? "  in it or in what it calls:\n" : "  in it alone:\n");
+        for (size_t i = 0; i < std::min<size_t>(24, list->size()); i++)
+            fprintf(stderr, "    %5.1f %%  %s\n", 100.0 * double((*list)[i].first) / double(samples), (*list)[i].second.substr(0, 150).c_str());
     }
 }
 
@@ -281,6 +377,7 @@ int main(int argc, char** argv) {
     std::ofstream file(answers + "." + argv[3]), times(answers + ".times." + argv[3]);
     for (size_t i = part; i < all.size(); i += parts) {
         const Case& c = all[i];
+        if (getenv("SPIKE_ONLY") && c.name != getenv("SPIKE_ONLY")) continue;
         int fd[2];
         if (pipe(fd)) return 1;
         pid_t child = fork();
@@ -291,8 +388,10 @@ int main(int argc, char** argv) {
             rlimit cpu{most, most + 5}, core{0, 0};
             setrlimit(RLIMIT_CPU, &cpu);
             setrlimit(RLIMIT_CORE, &core);
+            if (MbD::profiled()) sample();
             try { runCase(c); }
             catch (const std::exception& e) { put("refused", 0, nullptr); }
+            if (MbD::profiled()) sampled(c.name);
             for (size_t n = 0; n < result.size();) {
                 ssize_t w = ::write(fd[1], result.data() + n, result.size() - n);
                 if (w <= 0) _exit(3);

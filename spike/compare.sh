@@ -28,22 +28,24 @@ if [[ $what != ondsel ]]; then
 fi
 
 if [[ $what != own ]]; then
-    src=$work/ondsel
-    if [[ ! -d $src ]]; then
-        git clone --quiet https://github.com/FreeCAD/OndselSolver.git "$src"
-        git -C "$src" checkout --quiet 30e9b64e8bf881d438d4b88834f9ba3674865418
-    fi
-    git -C "$src" checkout --quiet --force 30e9b64e8bf881d438d4b88834f9ba3674865418
-    rm -f "$src/OndselSolver/Ladder.h"
-    git -C "$src" apply "$here/ondsel/ladder.patch"
-    if [[ ! -x $work/cases || $here/ondsel/cases.cpp -nt $work/cases || $here/ondsel/ladder.patch -nt $work/cases ]]; then
-        SPIKE_MAIN=cases.cpp bash "$here/ondsel/build.sh" "$src" "$work/cases" -DNDEBUG
-    fi
+    linux=()
+    [[ $(uname) == Linux ]] && linux=(-rdynamic -ldl)
+    solver() { # its commit, its patch, the binary
+        local src=$work/ondsel
+        [[ -d $src ]] || git clone --quiet https://github.com/FreeCAD/OndselSolver.git "$src"
+        git -C "$src" checkout --quiet --force "$1"
+        rm -f "$src/OndselSolver/Ladder.h" "$src/OndselSolver/Tally.h"
+        git -C "$src" apply "$here/ondsel/$2"
+        rm -rf "$3.objects"
+        SPIKE_MAIN=cases.cpp bash "$here/ondsel/build.sh" "$src" "$3" -DNDEBUG "${linux[@]}"
+    }
+    solver 30e9b64e8bf881d438d4b88834f9ba3674865418 ladder.patch "$work/cases"
+    solver 4be80ee ladder-latest.patch "$work/cases-latest"
     judged=()
-    rung() { # name, the solver's patches, the caller's help
+    rung() { # name, the solver's patches (Ladder.h), the caller's help (cases.cpp), the binary
         local start=$SECONDS
         rm -f "$out/$1".*
-        seq 0 $((jobs - 1)) | SPIKE_PATCHES=$2 SPIKE_HELP=$3 xargs -P "$jobs" -I{} "$work/cases" "$out/cases.txt" "$out/$1" {} "$jobs"
+        seq 0 $((jobs - 1)) | SPIKE_PATCHES=$2 SPIKE_HELP=$3 xargs -P "$jobs" -I{} "${4:-$work/cases}" "$out/cases.txt" "$out/$1" {} "$jobs"
         cat $(seq -f "$out/$1.%g" 0 $((jobs - 1))) >"$out/$1"
         cat $(seq -f "$out/$1.times.%g" 0 $((jobs - 1))) >"$out/$1.times"
         judged+=("$1=$out/$1")
@@ -56,6 +58,14 @@ if [[ $what != own ]]; then
     rung unit 23 7
     rung check 23 15
     rung placed 23 31
+    rung answered 119 31
+    rung nudged 119 63
+    rung flat 247 63
+    cmp "$out/nudged" "$out/flat" && echo "the flat rows give the maps' bytes"
+    rung faced 247 127
+    rung again 247 255
+    rung new-as-is 0 0 "$work/cases-latest"
+    rung new-again 503 255 "$work/cases-latest"
     "$own" judge own="$out/own" "${judged[@]}" | tee "$out/judged"
 fi
-(cd "$out" && sha256sum own as-is patched redo ground unit check placed 2>/dev/null || true)
+(cd "$out" && sha256sum own as-is patched redo ground unit check placed answered nudged flat faced again new-as-is new-again 2>/dev/null || true)
