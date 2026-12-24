@@ -314,7 +314,7 @@
   // ───────── The prototype's states ─────────
   const STATES = [['s1', 'No study yet'], ['s2', 'New Study'], ['s3', 'The check'], ['s4', 'Material'], ['s5', 'Fixture'], ['s6', 'Force'], ['s6t', 'Force on two faces'], ['s7', 'Pressure'], ['s8', 'Gravity'], ['s9', 'Mesh'], ['s10', 'Ready to run'], ['s11', 'Running'], ['s12', 'Stress'], ['s13', 'Displacement'], ['s14', 'Safety factor'], ['s15', 'Probes'], ['s16', 'Out of date'], ['s17', 'Past yield'], ['s18', 'A sharp corner'], ['s19', 'Free to move'], ['s20', 'Mesh failed'], ['s21', 'Solver failed'], ['s22', 'A lost face'], ['s23', 'Two studies']];
   const SIGHT = [['protan', 'No red cones'], ['deutan', 'No green cones'], ['tritan', 'No blue cones'], ['grey', 'Grey']];
-  function reset() { X.cancelQuiet && X.cancelQuiet(); Object.assign(V, { ws: 'design', tab: 'setup', show: 'stress', bands: false, outline: true, high: true, low: false, glyphs: true, mesh: false, scale: 'auto', range: 'result', target: null, playing: false, phase: 1, hover: null, probes: [], free: null, log: false }); }
+  function reset() { X.cancelQuiet(); Object.assign(V, { ws: 'design', tab: 'setup', show: 'stress', bands: false, outline: true, high: true, low: false, glyphs: true, mesh: false, scale: 'auto', range: 'result', target: null, playing: false, phase: 1, hover: null, probes: [], free: null, log: false }); }
   // One state: the bracket opened afresh, then the study as it would stand after the clicks SIMULATION.md lists.
   function state(k) {
     reset(); PROTO.proto('2'); S.proto.current = k; S.proto.collapsed = true; S.slow = k === 's11'; const d = doc(), g = X.body(d); V.ws = 'sim'; const face = (id) => g.faces.find((f) => f.id === id).stable; const n = +k.slice(1).replace('t', '');

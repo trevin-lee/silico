@@ -251,10 +251,9 @@
     const d = doc(), st = active(d); if (!st) { openDialog('study'); return; } if (job) { A.toast(job.name + ' is still running.'); return; }
     if (S.dialog) { A.toast('Finish or cancel the dialog first.'); return; }
     const R = check(d, st); if (stops(R)) { S.selRow = null; S.sel = []; VP.setHighlight({ sel: [] }); V.tab = 'setup'; V.flash = performance.now(); A.render(); A.toast(`${st.name} can't run yet: ${R.find((r) => r.state === 'stop').text}.`, 'error', 'err'); return; }
-    const h = sizeOf(st), g = body(d), n = F.counts(g.volume, h); FAILS.delete(slot(d, st));
-    const fresh = MESHED.has(meshKey(d, st));
-    job = { d, sid: st.id, name: st.name, at: fresh ? 1 : 0, skipped: fresh, t: 0, t0: performance.now(), took: {}, h, n, key: runKey(d, st), mk: meshKey(d, st), inputs: { geo: { ...geoNow(d) }, mat: { ...d.p.sim.mat }, st: JSON.parse(JSON.stringify(st)) }, volume: g.volume, sum: totalLoad(d, st, g), parts: st.loads.map((l) => ({ name: l.name, v: loadParts(d, l, g).sum })) };
-    job.fail = h >= 12 ? 'mesh' : n.gb > 24 ? 'solver' : null; job.slow = S.slow ? 4 : job.fail === 'solver' ? 1.6 : 1;
+    FAILS.delete(slot(d, st)); const fresh = MESHED.has(meshKey(d, st));
+    job = Object.assign(begin(d, st), { at: fresh ? 1 : 0, skipped: fresh });
+    job.fail = job.h >= 12 ? 'mesh' : job.n.gb > 24 ? 'solver' : null; job.slow = S.slow ? 4 : job.fail === 'solver' ? 1.6 : 1;
     V.tab = V.tab === 'results' && lastRun(d, st) ? 'results' : 'setup'; S.selRow = null; S.sel = []; VP.setHighlight({ sel: [] }); V.mesh = false; tick(); A.render();
   }
   let timer = 0, phaseT0 = 0;
@@ -269,17 +268,27 @@
     timer = setTimeout(go, 30);
   }
   function progress() { if (!job) return; if (doc() === job.d && on() && !S.dialog && !S.sel.length && !S.selRow) A.renderRight(); A.renderStatus(); }
-  function finish() {
-    const j = job; job = null; const s = F.sample(j.inputs.geo, j.inputs.mat.E, j.h); const Fz = -j.sum.z || 1e-9; const f = Math.abs(Fz);
+  function begin(d, st) {
+    const h = sizeOf(st), g = body(d);
+    return { d, sid: st.id, name: st.name, t: 0, t0: performance.now(), took: {}, h, n: F.counts(g.volume, h), key: runKey(d, st), mk: meshKey(d, st), inputs: { geo: { ...geoNow(d) }, mat: { ...d.p.sim.mat }, st: JSON.parse(JSON.stringify(st)) }, volume: g.volume, sum: totalLoad(d, st, g), parts: st.loads.map((l) => ({ name: l.name, v: loadParts(d, l, g).sum })) };
+  }
+  // The prototype's states that open on results have them at once.
+  function runNow(d) { const j = begin(d, active(d)); j.t0 -= 3150; MESHED.add(j.mk); keep(j); }
+  function keep(j) {
+    const s = F.sample(j.inputs.geo, j.inputs.mat.E, j.h); const Fz = -j.sum.z || 1e-9; const f = Math.abs(Fz);
     const run = { key: j.key, inputs: j.inputs, h: j.h, n: j.n, seconds: (performance.now() - j.t0) / 1000, force: Fz, s, max: s.top.s * f, min: s.low.s * f, far: s.far.u * f, sy: j.inputs.mat.sy, parts: j.parts, sum: j.sum, geom: null };
     run.factor = run.sy ? run.sy / run.max : null; run.where = where(run);
-    const k = j.d.uid + '/' + j.sid; const L = (RUNS.get(k) || []).filter((r) => r.key !== run.key); L.push(run); RUNS.set(k, L.slice(-6));
+    const k = j.d.uid + '/' + j.sid; const L = (RUNS.get(k) || []).filter((r) => r.key !== run.key); L.push(run); RUNS.set(k, L.slice(-6)); return run;
+  }
+  function finish() {
+    const j = job; job = null; const run = keep(j);
     const here = doc() === j.d && on(); const free = here && !S.dialog && !S.menu && !S.modal;
     if (free) { V.tab = 'results'; S.sel = []; S.selRow = null; V.show = V.show || 'stress'; V.probes = []; }
     A.render(); A.toast(`${j.name} is done in ${fmt(run.seconds, 1)} s.${here ? '' : ' Its results are in the Simulation workspace.'}`, 'check');
   }
   function where(run) { const p = run.s.top.p, r = run.inputs.geo.r, geo = run.inputs.geo; if (!(r > 0) && Math.abs(p.x - geo.tu) < 0.6 && Math.abs(p.z - geo.tb) < 0.6) return { words: 'on the sharp inside corner', doubt: 'corner' }; if (p.x < 0.6) return { words: "at the fixture's edge", doubt: 'fixture' }; return { words: run.s.top.face === 'Face9' ? "on Inside corner's fillet" : 'on ' + run.s.top.face, doubt: null }; }
   function failed(kind) { const j = job; job = null; const k = j.d.uid + '/' + j.sid; FAILS.set(k, { kind, key: j.key, h: j.h, n: j.n, seconds: (performance.now() - j.t0) / 1000 }); V.tab = 'setup'; A.render(); A.toast(`${j.name} stopped: ${kind === 'mesh' ? "the mesh couldn't be made" : 'the solver ran out of memory'}.`, 'error', 'err'); }
+  function cancelQuiet() { clearTimeout(timer); job = null; }
   function cancelRun() { if (!job) return; const n = job.name, [, w] = PH[job.at]; clearTimeout(timer); job = null; A.render(); A.toast(`${n} cancelled during "${w}". Nothing in the document changed.`); }
   const failOf = (d, st) => { const f = FAILS.get(slot(d, st)); return f && f.key === runKey(d, st) ? f : null; };
 
@@ -436,5 +445,5 @@
     if (drawn.kind !== 'results') return null; const hit = VP.ray(e.clientX, e.clientY).intersectObject(drawn.skin, false)[0]; if (!hit) return null; const { a, b, c } = hit.face; const s = drawn.run.s.pos; const P = (i, o) => V3(o[3 * i], o[3 * i + 1], o[3 * i + 2]); const w = T.Triangle.getBarycoord(hit.point, P(a, drawn.P), P(b, drawn.P), P(c, drawn.P), V3(0, 0, 0)); return V3(0, 0, 0).addScaledVector(P(a, s), w.x).addScaledVector(P(b, s), w.y).addScaledVector(P(c, s), w.z);
   }
 
-  window.SIMX = { A, S, F, V, RES, TITLES, DICON, MATERIALS, matById, AUTO, TOP, PH, RUNS, FAILS, MESHED, on, ours, active, studies, sim, body, faceOf, lostWhy, loadParts, loadWords, wayOf, totalLoad, N, check, stops, warns, sizeOf, meshKey, runKey, lastRun, isStale, changes, change, ensure, newId, nextName, find, openDialog, okDialog, cancelDialog, blocked, input, run, cancelRun, failOf, sig, MPa, factorWords, shown, span, autoScale, scaleOf, scaleWords, sync, overlay, probeAt, valueAt, mode, geoNow, job: () => job, tags: () => tags, checked: () => checkMemo, centre, esc, fmt, $, doc };
+  window.SIMX = { A, S, F, V, RES, TITLES, DICON, MATERIALS, matById, AUTO, TOP, PH, RUNS, FAILS, MESHED, on, ours, active, studies, sim, body, faceOf, lostWhy, loadParts, loadWords, wayOf, totalLoad, N, check, stops, warns, sizeOf, meshKey, runKey, lastRun, isStale, changes, change, ensure, newId, nextName, find, openDialog, okDialog, cancelDialog, blocked, input, run, runNow, cancelRun, cancelQuiet, failOf, sig, MPa, factorWords, shown, span, autoScale, scaleOf, scaleWords, sync, overlay, probeAt, valueAt, mode, geoNow, job: () => job, tags: () => tags, checked: () => checkMemo, centre, esc, fmt, $, doc };
 })();
