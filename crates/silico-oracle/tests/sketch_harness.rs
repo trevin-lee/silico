@@ -263,14 +263,18 @@ fn the_harness_catches_each_measure_freecad_gives_otherwise() {
         .iter()
         .position(|c| c.locked.is_some())
         .unwrap();
-    reported(0, &|t| t.values[lock] += PI, "locked");
+    reported(0, &|t| *t.values[lock].as_mut().unwrap() += PI, "locked");
     reported(0, &|t| t.code = -3, "FreeCAD's solve gave -3");
     let reference = models[1]
         .constraints
         .iter()
         .position(|c| !c.driving)
         .unwrap();
-    reported(1, &|t| t.values[reference] += 1e-3, "reference");
+    reported(
+        1,
+        &|t| *t.values[reference].as_mut().unwrap() += 1e-3,
+        "reference",
+    );
 }
 
 #[test]

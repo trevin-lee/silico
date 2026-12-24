@@ -2804,10 +2804,20 @@ fn excused(p: &Prepared, rule: &Rule, fc: &FreecadEdited) -> Option<String> {
                     "an extend whose result the gate refuses: Silico refuses it as the edit's ({NOTE}#se-each-result-is-checked-by-the), FreeCAD makes it, a curve or radius 1e-7 mm or less"
                 ));
             }
+            let shape = Shape::of(&p.sketch);
+            // A line's end sent to a neighbour's far end, which FreeCAD's drag leaves where it
+            // was: the gate refuses the neighbour, of no length there, before the solve that
+            // would say whether the end stays (#se-a-line-s-end-that-stays).
+            if let Some(neighbour) = collapsed_at_target(p, &shape)
+                && fc_untouched(p, fc)
+            {
+                return Some(format!(
+                    "an extend that would take {neighbour} to no length, whose end stays where it is: Silico refuses it as the edit's ({NOTE}#se-each-result-is-checked-by-the, #se-a-line-s-end-that-stays), FreeCAD reports success with nothing moved"
+                ));
+            }
             // An arc's end another curve shares, whose move the gate refuses, naming that end:
             // Silico's write takes the neighbour's end with it, where FreeCAD's setRange moves
             // only the arc's and its solve settles them otherwise (#se-a-line-s-end-goes-through).
-            let shape = Shape::of(&p.sketch);
             let at_shared_end = shared_arc_end(p).is_some_and(|end| {
                 let neighbours: Vec<&String> = shape
                     .users(&end.point)
@@ -3548,6 +3558,26 @@ fn written_end(edit: &Edit, before: &Shape) -> Option<(String, [f64; 2])> {
         moving.clone(),
         [p[0] + (p[0] - q[0]) * along, p[1] + (p[1] - q[1]) * along],
     ))
+}
+
+/// The neighbour a line's extend by a length would leave with none, named in Silico's refusal
+/// of it: a line from the moving end to the extend's target, within the gate's 1e-7 mm.
+fn collapsed_at_target<'a>(p: &'a Prepared, before: &Shape) -> Option<&'a String> {
+    let (end, target) = written_end(&p.edit, before)?;
+    let SilicoSide::Refused(refusal) = &p.silico else {
+        return None;
+    };
+    refusal.elements.iter().find(|e| {
+        before.members.get(*e).is_some_and(|m| {
+            m.kind == "line"
+                && m.at.values().any(|q| *q == end)
+                && m.at.values().any(|q| {
+                    before.points.get(q).is_some_and(|q| {
+                        libm::hypot(q[0] - target[0], q[1] - target[1]) <= LENGTH_TOLERANCE
+                    })
+                })
+        })
+    })
 }
 
 /// Whether FreeCAD's extend of an arc a whole turn or more wrapped its range, as the note

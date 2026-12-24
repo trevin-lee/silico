@@ -1419,6 +1419,51 @@ fn an_extend_refused_for_what_it_reaches_is_excused_by_freecads_degenerate_curve
 }
 
 #[test]
+fn a_line_that_stays_short_of_its_neighbours_far_end_is_excused_by_the_neighbour_it_names() {
+    // The line n0000003 from (0, 0) to p0000002 (1, 0), and n0000005 on to p0000004 (3, 0).
+    // Extended by 2, n0000003's end is at (3, 0), n0000005 with no length; by 1 it isn't.
+    let case = |by, named: &[&str]| {
+        prepared_with(
+            sketch_of(
+                &[
+                    ("p0000001", 0.0, 0.0),
+                    ("p0000002", 1.0, 0.0),
+                    ("p0000004", 3.0, 0.0),
+                ],
+                &[
+                    ("n0000003", "p0000001", "p0000002"),
+                    ("n0000005", "p0000002", "p0000004"),
+                ],
+                &[],
+                &[],
+                &[],
+            ),
+            extend("n0000003", ExtendEnd::End, ExtendBy::Length(by)),
+            refusal(
+                "extending n0000003 there would leave a sketch the gate refuses: x",
+                named,
+                "by",
+            ),
+        )
+    };
+    let excuse = |p: &Prepared, fc: &FreecadEdited| excused(p, &Rule::ExtendGated, fc);
+    let p = case(2.0, &["n0000003", "n0000005"]);
+    let why = excuse(&p, &as_modelled(&p)).unwrap_or_default();
+    assert!(why.contains("take n0000005 to no length"), "{why}");
+    assert!(why.contains("#se-a-line-s-end-that-stays"), "{why}");
+    // FreeCAD's drag having moved the end, the refusal not naming the neighbour, or the target
+    // not its far end: a difference.
+    let moved = line_made(&p, [0.0, 0.0], [2.0, 0.0]);
+    assert_eq!(excuse(&p, &moved), None);
+    for p in [
+        case(2.0, &["n0000003", "p0000002"]),
+        case(1.0, &["n0000003", "n0000005"]),
+    ] {
+        assert_eq!(excuse(&p, &as_modelled(&p)), None);
+    }
+}
+
+#[test]
 fn a_held_lines_refusal_is_the_rule_by_its_code_and_the_line_and_end_it_names() {
     // The line n0000003 from p0000001 (0, 0) to p0000002 (1, 0), its end extended by 1, and
     // the arc a0000007 about p0000004 (0, 5) from p0000005 (1, 5) to p0000006 (0, 6).
