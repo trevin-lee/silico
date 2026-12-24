@@ -979,7 +979,7 @@ mod tests {
     use serde_json::Value as Json;
 
     use super::super::{Document, schema_value_of};
-    use super::{FIELDS, Field};
+    use super::{FIELDS, Field, written_at};
 
     /// Each place the document's schema offers an expression, as (feature type, path, kind):
     /// each operation's form walked from the feature's own properties through the
@@ -1200,5 +1200,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_lists_items_are_in_their_places_order_each_ones_fields_together() {
+        // The order a linear pattern's directions are written in: each one's length, then its
+        // count, the eleventh after the third, though its path sorts before.
+        let written = [
+            "directions.0.distribution.length",
+            "directions.0.count",
+            "directions.2.distribution.length",
+            "directions.2.count",
+            "directions.10.distribution.length",
+            "directions.10.count",
+        ];
+        let mut sorted = written;
+        sorted.sort_unstable();
+        assert_ne!(sorted, written);
+        sorted.sort_by_key(|path| written_at("linear_pattern", path));
+        assert_eq!(sorted, written);
+        // A box's: its position before its length, and that before its height.
+        let written = ["position.0", "position.2", "length", "width", "height"];
+        let mut sorted = written;
+        sorted.sort_unstable();
+        assert_ne!(sorted, written);
+        sorted.sort_by_key(|path| written_at("box", path));
+        assert_eq!(sorted, written);
     }
 }

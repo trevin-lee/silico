@@ -840,13 +840,13 @@ mod no_point {
     use silico_core::document::json::read;
     use silico_core::sketch::SketchSolver;
 
-    fn answer<T>(running: Running<T>) -> Response<T> {
+    pub fn answer<T>(running: Running<T>) -> Response<T> {
         running
             .wait_timeout(HANG)
             .unwrap_or_else(|_| panic!("the command didn't answer in {HANG:?}"))
     }
 
-    fn opened(dir: &Path, text: &str) -> (Sessions<KernelPool>, SessionId) {
+    pub fn opened(dir: &Path, text: &str) -> (Sessions<KernelPool>, SessionId) {
         let secret = dir.join("secret");
         let pool = KernelPool::start_on_demand(Path::new(WORKER), 2).unwrap();
         let sessions = Sessions::with_stand_ins(
@@ -926,4 +926,98 @@ mod no_point {
         assert!(errors(&sessions, &id).is_empty());
         assert_close("drilled again", volume(&sessions), drilled, 1e-9);
     }
+}
+
+// --- A hole's diameter set to an expression, and to a number again (M7.5) ----------------
+
+#[test]
+fn a_holes_diameter_set_to_an_expression_is_drilled_at_its_value_and_a_number_replaces_it() {
+    use no_point::{answer, opened};
+    use silico_core::command::{Call, CheckModel, SessionId, Sessions};
+
+    /// The command `name` called on `session`, `fields` its request's others: its result.
+    fn call(sessions: &Sessions<KernelPool>, name: &str, fields: &str) -> serde_json::Value {
+        let request = if fields.is_empty() {
+            r#"{"session": "s1"}"#.to_owned()
+        } else {
+            format!(r#"{{"session": "s1", {fields}}}"#)
+        };
+        let Call::Running(calling) = sessions.call(name, &request) else {
+            panic!("{name} is no command");
+        };
+        let answered = calling
+            .wait_timeout(HANG)
+            .unwrap_or_else(|_| panic!("{name} didn't answer in {HANG:?}"));
+        let envelope: serde_json::Value = serde_json::from_str(&answered.text).unwrap();
+        assert_eq!(envelope["ok"], true, "{name}: {}", answered.text);
+        envelope["result"].clone()
+    }
+    let volume = |sessions: &Sessions<KernelPool>, id: &SessionId| {
+        let checked = answer(sessions.check(id, CheckModel::Current { fresh: false }));
+        assert!(checked.result.unwrap().problems.is_empty());
+        summary(&sessions.published(id).result.unwrap().model, "h0000001").volume
+    };
+
+    // The plate 60 × 40 × 5, its hole ⌀6 through its middle.
+    let text = pattern_docs::document(&[
+        rectangle("s0000001", "xy", [-30.0, -20.0], 60.0, 40.0),
+        pad("p0000001", None, "s0000001", &down("5")),
+        at("s0000002", "xy", &[[0.0, 0.0]]),
+        hole(
+            "h0000001",
+            "p0000001",
+            "s0000002",
+            "6",
+            NONE,
+            &through(false),
+        ),
+    ])
+    .replacen(
+        r#""features": ["#,
+        r#""parameters": [{"name": "width", "kind": "length", "value": 40}], "features": ["#,
+        1,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let (sessions, id) = opened(dir.path(), &text);
+    call(&sessions, "begin", "");
+    let set = |value: &str, revision: u64| {
+        call(
+            &sessions,
+            "set_field",
+            &format!(
+                r#""revision": {revision}, "feature": "h0000001", "field": "diameter", "value": {value}"#
+            ),
+        )
+    };
+    let revision = || sessions.status(&id).session.unwrap().revision.number();
+    let first = set(r#""=width / 2""#, revision());
+    assert_eq!(
+        (&first["before"], &first["after"]),
+        (&6.into(), &"=width / 2".into())
+    );
+    // ⌀20: 60 · 40 · 5 − π · 10² · 5 = 12000 − 500π.
+    assert_close("⌀20", volume(&sessions, &id), 12000.0 - 500.0 * PI, 1e-9);
+    // The parameter 24: ⌀12, the hole alone following it: 12000 − π · 6² · 5.
+    let followed = call(
+        &sessions,
+        "set_parameter",
+        &format!(
+            r#""revision": {}, "parameter": "width", "field": "value", "value": 24"#,
+            revision()
+        ),
+    );
+    assert_eq!(
+        followed["readers"],
+        serde_json::json!([{"feature": "h0000001", "field": "diameter"}])
+    );
+    assert_close("⌀12", volume(&sessions, &id), 12000.0 - 180.0 * PI, 1e-9);
+    let second = set("5", revision());
+    assert_eq!(
+        (&second["before"], &second["after"]),
+        (&"=width / 2".into(), &5.into())
+    );
+    // ⌀5: 12000 − π · 2.5² · 5 = 12000 − 31.25π; and nothing reads `width` now.
+    assert_close("⌀5", volume(&sessions, &id), 12000.0 - 31.25 * PI, 1e-9);
+    let read = call(&sessions, "parameters", r#""model": "current""#);
+    assert_eq!(read["parameters"][0]["readers"], serde_json::json!([]));
 }
