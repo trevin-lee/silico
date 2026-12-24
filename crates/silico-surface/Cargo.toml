@@ -1,13 +1,13 @@
 [package]
 name = "silico-surface"
-description = "The viewport's view in the GPUI window on macOS: an NSView backed by a CAMetalLayer, shown by GPUI as a native view and drawn into as a wgpu surface (docs/design/gpui-port.md)"
+description = "The viewport's view in the GPUI window on macOS: an NSView backed by a CAMetalLayer, shown by GPUI as a native view and drawn into as a wgpu surface; and the quits macOS asks for, asked about first (docs/design/gpui-port.md)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# Everything here is macOS's: elsewhere the crate is empty, so the workspace builds and lints
+# All of it but its errors is macOS's, so the workspace builds and lints
 # on Linux without it.
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui.workspace = true

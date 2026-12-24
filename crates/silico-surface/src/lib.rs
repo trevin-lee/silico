@@ -6,9 +6,13 @@
 //! drawable's size, which GPUI leaves alone. The view takes no mouse and no keys of its own:
 //! the viewport covers it with a GPUI element that takes them.
 //!
+//! And the quits macOS asks for, asked about before they end the app ([`QuitRequests`]), which
+//! GPUI doesn't.
+//!
 //! An FFI crate, where `unsafe` is permitted (ARCHITECTURE.md, invariant 8, which names it),
-//! for AppKit's and QuartzCore's calls, GPUI's attachment of a native view, and wgpu's surface
-//! on a layer. Elsewhere than macOS it's empty: GPUI shows native views on macOS alone.
+//! for AppKit's, QuartzCore's, and the Objective-C runtime's calls, GPUI's attachment of a
+//! native view, and wgpu's surface on a layer. Elsewhere than macOS it holds only its errors:
+//! GPUI shows native views, and macOS asks its apps to quit, on macOS alone.
 
 // FFI crate: `unsafe` is permitted here (ARCHITECTURE.md, invariant 8).
 #![allow(unsafe_code)]
@@ -19,6 +23,10 @@ use std::fmt;
 mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::MetalView;
+#[cfg(target_os = "macos")]
+mod quit;
+#[cfg(target_os = "macos")]
+pub use quit::QuitRequests;
 
 /// Why the view couldn't be made, shown, or drawn into.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,3 +62,57 @@ impl fmt::Display for SurfaceError {
 }
 
 impl std::error::Error for SurfaceError {}
+
+/// Why the quits macOS asks for can't be caught: it then ends the app without asking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuitError {
+    /// AppKit asks on the main thread alone, and this wasn't it.
+    NotMainThread,
+    /// GPUI has no app delegate of the name this knows.
+    NoDelegate,
+    /// GPUI's app delegate answers them itself, or they're caught already.
+    Answered,
+}
+
+impl fmt::Display for QuitError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            QuitError::NotMainThread => {
+                "the quits macOS asks for can only be caught on the main thread, which AppKit asks on"
+            }
+            QuitError::NoDelegate => {
+                "the quits macOS asks for can't be caught: GPUI has no GPUIApplicationDelegate"
+            }
+            QuitError::Answered => {
+                "the quits macOS asks for can't be caught: GPUI's app delegate answers them already"
+            }
+        })
+    }
+}
+
+impl std::error::Error for QuitError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn why_quits_cant_be_caught_is_said() {
+        for (error, said) in [
+            (
+                QuitError::NotMainThread,
+                "the quits macOS asks for can only be caught on the main thread, which AppKit asks on",
+            ),
+            (
+                QuitError::NoDelegate,
+                "the quits macOS asks for can't be caught: GPUI has no GPUIApplicationDelegate",
+            ),
+            (
+                QuitError::Answered,
+                "the quits macOS asks for can't be caught: GPUI's app delegate answers them already",
+            ),
+        ] {
+            assert_eq!(error.to_string(), said);
+        }
+    }
+}
