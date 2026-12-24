@@ -23,6 +23,8 @@ mod hostile;
 mod loops;
 #[path = "common/model.rs"]
 mod model;
+#[path = "common/outcomes.rs"]
+mod outcomes;
 #[path = "common/paths.rs"]
 mod paths;
 #[path = "common/sweeps.rs"]
