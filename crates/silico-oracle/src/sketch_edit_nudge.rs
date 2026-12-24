@@ -11,12 +11,14 @@
 //! a harness limit, left uncompared, only where FreeCAD's own answers say it is ([`settled`]):
 //!
 //! - some run that did what Silico did, made the edit or refused it, gives Silico's answer
-//!   whole, compared in full; or,
+//!   whole, compared in full (1 run in [`FEWEST`], where what it shows is only that a drag
+//!   failed); or,
 //! - for a line's extend, whose drag stops where its steps grow small, anywhere along what the
 //!   constraints leave free, Silico's places are no farther from the nearest run's than 1 in
 //!   [`REACH`] of the other runs' are, nor off one every run gives alike, FreeCAD takes
 //!   Silico's answer as a solution, drawn there and solved ([`super::answer_taken`]), and
-//!   everything but the places agrees with that run, compared in full; or,
+//!   everything but the places agrees with that run, compared in full, 1 run in [`FEWEST`] at
+//!   least solving; or,
 //! - the same, but for the scatter, for a line's extend named in [`STOPS_SHORT`], or within the
 //!   distance [`A_LITTLE_OFF`] names for it.
 //!
@@ -35,8 +37,8 @@ use silico_core::sketch::Measured;
 use super::rerun::did_as_silico;
 use super::{
     DRAG_SHORT, FcGeometry, FreecadEdit, FreecadEdited, FreecadGeometry, NOTE, Plan, Prepared,
-    Sent, Shape, SilicoEdited, SilicoSide, Theirs, answer_taken, element_id, freecad,
-    geometry_where, held_but_made, sketch, verdict, written_end,
+    Rule, Sent, Shape, SilicoEdited, SilicoSide, Theirs, answer_taken, element_id, freecad,
+    geometry_where, held_but_made, rule, sketch, verdict, written_end,
 };
 
 /// How many nudged answers FreeCAD gives a case. An answer it gives 1 run in 20 is missed by
@@ -48,6 +50,13 @@ pub const NUDGES: u32 = 60;
 /// nudged run gave Silico's answer whole, 46 were within 0.76 of that, and one, whose drag
 /// FreeCAD stops short every run, 58 times past it.
 pub const REACH: usize = 4;
+
+/// One run in this many, at least, must solve for their scatter to be FreeCAD's answers, and
+/// must fail its drag as Silico's does for that to be FreeCAD's refusal, which is one bit, where
+/// an edit made is every place (Fable, 2026-12-24). FreeCAD's drag raises "Not able to extend
+/// geometry" in up to 43 of 60 runs of a case it solves in the rest (`extend_402_384`). Never
+/// raised to fit a case: one with fewer is reported.
+const FEWEST: usize = 5;
 
 /// How many times the median run's own such distance the nearest run's may be and still be
 /// taken: a run that strays, alone among the rest, is far from all of them, and is no measure
@@ -131,7 +140,8 @@ pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
         .iter()
         .filter(|t| did_as_silico(p, t) && verdict(p, Some(t)).how.is_empty())
         .count();
-    if whole > 0 {
+    let failed_drags = rule(p) == Some(Rule::ExtendFrame);
+    if whole > 0 && (!failed_drags || FEWEST * whole >= runs.len()) {
         return Some(format!(
             "harness limit: FreeCAD 1.1.3's answer here turns on its heap and on its arithmetic's last bits ({NOTE}#se-an-answer-freecads-runs-give): {whole} of its {} nudged runs give Silico's answer, compared in full",
             runs.len()
@@ -175,8 +185,11 @@ pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
             runs.len()
         ));
     }
-    // Half of the runs at least, so that what they scatter over is FreeCAD's usual answer.
-    if 2 * solved.len() < runs.len() {
+    // Where FreeCAD fails most runs, each that solves must take Silico's answer.
+    if FEWEST * solved.len() < runs.len()
+        || (2 * solved.len() < runs.len()
+            && !solved.iter().all(|run| answer_taken(s, run, &answer)))
+    {
         return None;
     }
     let spread = Spread::of(s, &end, &solved)?;
@@ -215,8 +228,9 @@ pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
         |apart| format!("no more than the {apart:e} mm this case is named with"),
     );
     Some(format!(
-        "harness limit: FreeCAD 1.1.3's places here turn on its heap and on its arithmetic's last bits ({NOTE}#se-an-answer-freecads-runs-give): Silico's are within {off:e} mm of one of its {} nudged runs', {as_near}{start}; FreeCAD takes Silico's answer as a solution, and all but its places are compared in full with that run",
-        solved.len()
+        "harness limit: FreeCAD 1.1.3's places here turn on its heap and on its arithmetic's last bits ({NOTE}#se-an-answer-freecads-runs-give): Silico's are within {off:e} mm of one of the {} of its {} nudged runs that solve, {as_near}{start}; FreeCAD takes Silico's answer as a solution, and all but its places are compared in full with that run",
+        solved.len(),
+        runs.len()
     ))
 }
 

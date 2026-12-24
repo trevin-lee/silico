@@ -4220,16 +4220,23 @@ fn freecad_refusing_an_extend_the_note_has_it_make_is_a_difference() {
             let line = !p.name.contains("arc");
             assert_eq!(v.refused && v.how.is_empty(), line, "{}: {v:?}", p.name);
             // A nudged run that raises refuses as Silico does, and settles a line's; one that
-            // makes the edit, excused, isn't Silico's answer.
+            // makes the edit, excused, isn't Silico's answer, but where Silico's own drag can't
+            // be built and FreeCAD's leaves the sketch as it was, its drag failing unsaid.
             let made = fc.clone().unwrap();
-            assert_eq!(settled(p, &vec![made.clone(); 2]), None, "{}", p.name);
+            let failed = r == Rule::ExtendFrame
+                && verdict(p, Some(&made))
+                    .excused
+                    .iter()
+                    .any(|e| e.contains("FreeCAD 1.1.3's drag fails, leaves the sketch as it was"));
+            let why = settled(p, &vec![made.clone(); 2]);
+            assert_eq!(why.is_some(), failed, "{}: {why:?}", p.name);
             let why = settled(p, &[made.clone(), drag.clone(), made]);
             assert_eq!(why.is_some(), line, "{}: {why:?}", p.name);
-            assert!(
-                why.is_none_or(|why| why.contains("1 of its 3 nudged runs give Silico's answer")),
-                "{}",
-                p.name
+            let gives = format!(
+                "{} of its 3 nudged runs give Silico's answer",
+                if failed { 3 } else { 1 }
             );
+            assert!(why.is_none_or(|why| why.contains(&gives)), "{}", p.name);
             assert!(
                 !refused.refused && refused.how.len() == 1,
                 "{}: {refused:?}",
@@ -8988,6 +8995,50 @@ fn agreeing_run(case: &str) -> (Prepared, Theirs) {
 }
 
 #[test]
+fn a_drag_neither_side_can_build_is_settled_where_freecads_fails_in_a_fifth_of_its_runs() {
+    // `sketch-extend-sweep --seed 196 --count 500`'s case 395: Silico's drag reaches geometry
+    // that can't be built. FreeCAD's fails too in about half its nudged runs, which 1.1.3 says
+    // only by leaving the sketch as it was (#se-a-frame-that-isn-t-a), and makes the extend in the
+    // rest.
+    let p = swept_extend(196, 395);
+    assert_eq!(rule(&p), Some(Rule::ExtendFrame), "{:?}", p.silico);
+    let runs = freecad_nudged(&p).unwrap();
+    let leaves = |t: &Theirs| {
+        let v = verdict(&p, Some(t));
+        v.how.is_empty()
+            && v.excused
+                .iter()
+                .any(|e| e.contains("FreeCAD 1.1.3's drag fails, leaves the sketch as it was"))
+    };
+    let untouched = runs.iter().find(|t| leaves(t)).unwrap();
+    let made = runs
+        .iter()
+        .find(|t| !verdict(&p, Some(t)).how.is_empty())
+        .unwrap();
+    let mixed = |failed: &Theirs, times: usize| {
+        let mut runs = vec![failed.clone(); times];
+        runs.resize(60, made.clone());
+        settled(&p, &runs)
+    };
+    let why = mixed(untouched, 12).unwrap();
+    assert!(
+        why.contains("12 of its 60 nudged runs give Silico's answer"),
+        "{why}"
+    );
+    assert_eq!(mixed(untouched, 11), None);
+    // A drag that raises is one bit too, held to the same.
+    let raised = Theirs::Failed(
+        "Not able to extend geometry with id : (4) for increment (19.052) and point position (2)"
+            .to_owned(),
+    );
+    assert!(mixed(&raised, 12).is_some());
+    assert_eq!(mixed(&raised, 11), None);
+    // A sketch FreeCAD's drag moved a point of, past the comparison's 1e-8 mm, isn't left.
+    let moved = shifted(&p, untouched, "p0000013", 1.1e-8, the_drag);
+    assert_eq!(mixed(&moved, 60), None);
+}
+
+#[test]
 fn a_case_is_settled_where_a_nudged_run_gives_silicos_answer_whole() {
     let (p, run) = agreeing_run("extend_line_beside_a_reference");
     let off = |by| shifted(&p, &run, "p0000001", by, both_solves);
@@ -9077,17 +9128,38 @@ fn a_lines_extend_is_settled_where_its_places_are_as_near_freecads_runs_as_their
     assert_eq!(one_place(0.5, 0.0), None);
     assert_eq!(one_place(0.5, 0.9e-6), None);
     assert!(one_place(0.5, 1.1e-6).is_some());
-    // At least half must solve: of sixteen, eight, as above; not seven, though alone those
-    // seven would do, their quarter one run, 1.5 mm from the nearest.
-    let failed = doctored(&Some(off(0.0)), |fc| fc.after.code = -1);
-    let failing = |solved: usize| {
-        let mut runs = all(&scattered[..solved]);
-        runs.resize(16, failed.clone());
+    // 1 in 5 must solve: of sixty, twelve, their quarter three runs, 2.5 mm from the nearest;
+    // not eleven, though alone those would do. FreeCAD's drag raising, or its solve failing.
+    let twelve = [
+        1.0, 2.5, 3.0, 3.5, 60.0, 61.0, 62.0, 63.0, 64.0, 65.0, 66.0, 67.0,
+    ];
+    let failing = |mut runs: Vec<Theirs>| {
+        let raised = Theirs::Failed("Not able to extend geometry with id : (0)".to_owned());
+        let unsolved = doctored(&Some(off(0.0)), |fc| fc.after.code = -1);
+        runs.resize(40, raised);
+        runs.resize(60, unsolved);
         runs
     };
-    assert!(settled(&p, &failing(8)).is_some());
-    assert_eq!(settled(&p, &failing(7)), None);
-    assert!(settled(&p, &all(&scattered[..7])).is_some());
+    let why = settled(&p, &failing(all(&twelve))).unwrap();
+    assert!(
+        why.contains("one of the 12 of its 60 nudged runs that solve"),
+        "{why}"
+    );
+    assert_eq!(settled(&p, &failing(all(&twelve[..11]))), None);
+    assert!(settled(&p, &all(&twelve[..11])).is_some());
+    // Where fewer than half solve, each that does must take Silico's answer, the farthest too.
+    let one_wont = |runs: usize| {
+        let mut by = twelve.to_vec();
+        by.extend((68_i32..).map(f64::from).take(runs - 12));
+        let mut solved = all(&by);
+        solved[11] = doctored(&Some(off(67.0)), |fc| {
+            fc.answered.as_mut().unwrap().solve.code = -1;
+        });
+        settled(&p, &failing(solved))
+    };
+    assert_eq!(one_wont(12), None);
+    assert_eq!(one_wont(29), None);
+    assert!(one_wont(30).is_some());
     // An arc's extend is a write, not a drag, so its runs' scatter settles nothing.
     let (arc, run) = agreeing_run("extend_arc_end_by_30");
     let end = |by: f64| shifted(&arc, &run, "p0000003", by, both_solves);
@@ -9337,4 +9409,5 @@ fn an_extend_freecads_drag_leaves_where_it_is_is_reported_where_silico_makes_it(
     assert!(why.contains("3 of its 5 nudged runs give"), "{why}");
     assert_eq!(settles(2, 2), None);
     assert_eq!(settles(1, 2), None);
+    assert_eq!(settles(12, 48), None);
 }

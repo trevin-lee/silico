@@ -25,8 +25,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     DRAG_BAND, EditCase, FcGeometry, FreecadEdited, OUTCOME_APART, PlacedSolve, Plan, Prepared,
-    SilicoSide, Theirs, Verdict, both_sides, freecad_outcomes, judged, merge_refusal, nudge, rule,
-    silico_refused, verdict,
+    Rule, SilicoSide, Theirs, Verdict, both_sides, fc_untouched, freecad_outcomes, judged,
+    merge_refusal, nudge, rule, silico_refused, verdict,
 };
 use crate::sketch::Details;
 
@@ -475,10 +475,15 @@ fn silico_made(p: &Prepared) -> Option<bool> {
 }
 
 /// Whether FreeCAD's run `t` made `p`'s edit, or refused it (its merge rolled back by its
-/// Coincident command, or its edit raising); none for a run that gave no answer.
+/// Coincident command, its edit raising, or, where Silico's extend is refused for a drag that
+/// can't be built, its drag failing too, which 1.1.3 says only by leaving the sketch as it was,
+/// #se-a-frame-that-isn-t-a); none for a run that gave no answer.
 fn made(p: &Prepared, t: &Theirs) -> Option<bool> {
     match t {
-        Theirs::Edited(fc) => Some(merge_refusal(p, fc).is_none()),
+        Theirs::Edited(fc) => {
+            let drag_failed = rule(p) == Some(Rule::ExtendFrame) && fc_untouched(p, fc);
+            Some(merge_refusal(p, fc).is_none() && !drag_failed)
+        }
         Theirs::Failed(_) => Some(false),
         Theirs::Lost(_) | Theirs::Harness(_) => None,
     }
