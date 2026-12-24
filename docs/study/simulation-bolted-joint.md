@@ -70,7 +70,7 @@ The bolt's share of the load, at 8,000, 16,000, 24,000 and 32,000 N (run 5166824
 
 | The load comes in | C3D10, 23,505 nodes | C3D8I, 6,211 nodes | C3D8I, 23,991 | C3D10, all tied |
 |---|---|---|---|---|
-| Under the head and nut | TODO under | | | |
+| Under the head and nut | 0.196, 0.195, 0.196, 0.197 | 0.199, 0.195, 0.194, 0.196 | 0.203 | 0.153 |
 | On the washers, round the head and nut | 0.078, 0.115, 0.211, 0.405 | 0.087, 0.118, 0.231, 0.405 | 0.084 | 0.078 |
 | On the head's and nut's own outer faces | 0.272, 0.272, 0.272, 0.272 | 0.275, 0.271, 0.270, 0.269 | 0.282 | 0.214 |
 
