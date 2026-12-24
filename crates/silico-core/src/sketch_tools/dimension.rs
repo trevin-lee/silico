@@ -238,7 +238,7 @@ pub struct SmartDimension {
     picks: Vec<Reference>,
     lock: Option<Measure>,
     pressed: bool,
-    pointer: Option<Pointer>,
+    pointer: Option<PointerAt>,
     modify: Option<Modify>,
     placed: Option<Placed>,
     preview: DimensionPreview,
@@ -251,7 +251,7 @@ pub struct SmartDimension {
 #[derive(Debug, Clone, Copy)]
 struct BeforePress {
     pressed: bool,
-    pointer: Option<Pointer>,
+    pointer: Option<PointerAt>,
 }
 
 /// The pointer, as its last event gave it: where it is, and what the viewport allowed a pick
@@ -260,7 +260,7 @@ struct BeforePress {
 /// did: only the viewport knows how near the pointer things are drawn, and only with the
 /// pointer (#508).
 #[derive(Debug, Clone, Copy)]
-struct Pointer {
+struct PointerAt {
     at: Xy,
     tolerance: f64,
     axes: Axes,
@@ -690,7 +690,7 @@ impl SmartDimension {
             | DimensionEvent::RightClick(at),
         ) = event
         {
-            self.pointer = Some(Pointer {
+            self.pointer = Some(PointerAt {
                 at,
                 tolerance: context.tolerance,
                 axes: context.axes,
@@ -921,7 +921,7 @@ impl SmartDimension {
     }
 
     /// The preview, at the pointer, with what a click there would pick by what the viewport
-    /// allowed it there ([`Pointer`], [`pick_in`]).
+    /// allowed it there ([`PointerAt`], [`pick_in`]).
     fn drawn(&self, view: &View<'_>) -> DimensionPreview {
         let mut preview = DimensionPreview {
             pointer: self.pointer.map(|pointer| pointer.at),
@@ -934,7 +934,7 @@ impl SmartDimension {
             preview.modify = Some(modify.text.clone());
             return preview;
         }
-        let Some(Pointer {
+        let Some(PointerAt {
             at,
             tolerance,
             axes,

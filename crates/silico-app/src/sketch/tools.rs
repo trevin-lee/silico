@@ -387,6 +387,10 @@ impl Tools {
             {
                 extend.asked = None;
             }
+            // SEAM: within the pick tolerance at the view's middle, not at the pointer, which
+            // differs in a perspective view across the sketch's plane. Smart Dimension keeps
+            // its pointer's own (#508), as Extend is to once it's the core's, with the GPUI
+            // app's sketch mode; its click takes its own event's already.
             if extend.pressed.is_none()
                 && let Some(at) = self.last
             {

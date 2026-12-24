@@ -615,6 +615,76 @@ fn smart_dimensions_hover_on_a_read_keeps_what_the_pointer_was_allowed() {
 }
 
 #[test]
+fn smart_dimensions_hover_on_a_read_is_of_that_reads_sketch() {
+    // The pointer at (0.1, 20), its own tolerance 0.5 and no y axis, over the line x = 0.3.
+    // A read with the line moved to x = 5, 4.9 off: nothing, though the read's own 10 would
+    // reach it. Moved back: the line, though the read's own 0 wouldn't. Gone: nothing,
+    // though the read's own allowance would take the y axis.
+    let without_y = Axes { x: true, y: false };
+    let near = with_line(empty(), "zz000001", [0.3, 10.0], [0.3, 50.0]);
+    let moved = with_line(empty(), "zz000001", [5.0, 10.0], [5.0, 50.0]);
+    let line = Some(el("zz000001"));
+    let mut d = Dim::new(near.clone());
+    d.axes = without_y;
+    d.to(0.1, 20.0);
+    assert_eq!(d.tool.preview().hover, line);
+    let sketch_id = sketch_id();
+    let states = under();
+    for (what, sketch, tolerance, axes, hover) in [
+        ("moved", &moved, 10.0, without_y, None),
+        ("moved back", &near, 0.0, Axes::BOTH, line),
+        ("gone", &empty(), 10.0, Axes::BOTH, None),
+    ] {
+        d.tool.settle(&Context {
+            sketch_id: &sketch_id,
+            revision: Revision::OPENED,
+            sketch,
+            tolerance,
+            automatic_relations: true,
+            construction: false,
+            states: &states,
+            axes,
+            parameters: &[],
+            expressions: &NO_EXPRESSIONS,
+        });
+        assert_eq!(d.tool.preview().hover, hover, "{what}");
+    }
+}
+
+#[test]
+fn a_click_takes_its_own_allowance_not_that_of_the_pointers_event_before() {
+    // The pointer still at (40.3, 30), 0.3 off q (40, 30), the view zoomed between its
+    // events. Zoomed in after the press: the release's 0.05 doesn't reach q, so nothing is
+    // picked or hovered.
+    let q = Some(el("p0000002"));
+    let at = [40.3, 30.0];
+    let mut d = Dim::new(two_points());
+    d.to(at[0], at[1]);
+    d.send(DimensionEvent::Press(at));
+    assert_eq!(d.tool.preview().hover, q);
+    d.tolerance = 0.05;
+    d.send(DimensionEvent::Release(at));
+    assert!(d.tool.preview().picks.is_empty());
+    assert_eq!(d.tool.preview().hover, None);
+    // Zoomed out before the press: its 0.5 reaches q, and the click picks it.
+    let mut d = Dim::new(two_points());
+    d.tolerance = 0.05;
+    d.to(at[0], at[1]);
+    assert_eq!(d.tool.preview().hover, None);
+    d.tolerance = TOLERANCE;
+    d.send(DimensionEvent::Press(at));
+    assert_eq!(d.tool.preview().hover, q);
+    d.send(DimensionEvent::Release(at));
+    assert_eq!(d.tool.preview().picks, vec![el("p0000002")]);
+    // A right-click, zoomed in before it: nothing hovered.
+    let mut d = Dim::new(two_points());
+    d.to(at[0], at[1]);
+    d.tolerance = 0.05;
+    d.right(at[0], at[1]);
+    assert_eq!(d.tool.preview().hover, None);
+}
+
+#[test]
 fn smart_dimensions_hover_after_a_key_keeps_what_the_pointer_was_allowed() {
     // #508. p (10, 10) picked, the pointer then 0.3 off q (40, 30), within its 0.5: q
     // hovered. Esc, given no tolerance (a key has no place on the screen to work one out
@@ -3580,6 +3650,16 @@ fn a_cancelled_press_puts_back_what_the_pointer_was_allowed_with_where_it_was() 
             assert_eq!(d.tool.preview(), &before, "{tolerance}, {axes:?}");
         }
     }
+    // The line gone from the sketch by the cancel (another client's edit, say): the hover is
+    // worked out again there, not put back.
+    let mut d = Dim::new(sketch);
+    d.axes = without_y;
+    d.to(0.1, 20.0);
+    d.send(DimensionEvent::Press([30.0, 40.0]));
+    d.sketch = empty();
+    d.send(DimensionEvent::Cancel);
+    assert_eq!(d.tool.preview().pointer, Some([0.1, 20.0]));
+    assert_eq!(d.tool.preview().hover, None);
 }
 
 #[test]
