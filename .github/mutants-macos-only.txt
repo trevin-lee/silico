@@ -57,3 +57,6 @@ crates/silico-surface/src/quit.rs | QuitRequests::catch | delete ! | #791 metal:
 crates/silico-surface/src/quit.rs | QuitRequests::ask | replace QuitRequests::ask with () | #791 metal::the_viewport_draws_into_the_windows_view_on_metal
 crates/silico-surface/src/quit.rs | should_terminate | replace should_terminate -> usize with 0 | #791 metal::the_viewport_draws_into_the_windows_view_on_metal
 crates/silico-surface/src/quit.rs | should_terminate | replace should_terminate -> usize with 1 | #791 metal::the_viewport_draws_into_the_windows_view_on_metal
+# The egui app's, its quits asked of the app itself.
+crates/silico-app/src/mac_quit.rs | ask_first | replace ask_first -> Result<(), QuitError> with Ok(()) | #798 crates/silico-app/tests/quit.swift
+crates/silico-app/src/mac_quit.rs | ask_first | delete ! | #798 crates/silico-app/tests/quit.swift

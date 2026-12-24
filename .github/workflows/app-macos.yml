@@ -1,8 +1,8 @@
-# The GPUI app's window on macOS (docs/design/gpui-port.md): what Linux's headless tests can't
-# reach, the viewport drawn by Metal into the window's native view. On GitHub's macos-15 runner
-# (Apple silicon, a VM whose GPU is Apple's paravirtual one), never on a developer's machine:
-# its window opens on the runner's own screen. First the runner's Metal device is found, or the
-# job stops saying there's none.
+# The apps on macOS, what Linux's headless tests can't reach: the GPUI app's viewport drawn by
+# Metal into the window's native view (docs/design/gpui-port.md), and the egui app's quits. On
+# GitHub's macos-15 runner (Apple silicon, a VM whose GPU is Apple's paravirtual one), never on
+# a developer's machine: their windows open on the runner's own screen. First the runner's Metal
+# device is found, or the GPUI app's job stops saying there's none.
 name: app on macOS
 
 on:
@@ -15,6 +15,10 @@ on:
       - crates/silico-surface/**
       - crates/silico-ui/**
       - crates/silico-render/**
+      - crates/silico-app/Cargo.toml
+      - crates/silico-app/src/mac_quit.rs
+      - crates/silico-app/src/main.rs
+      - crates/silico-app/tests/quit.swift
       - .github/workflows/app-macos.yml
       - .github/mutants-triaged.txt
       - .github/mutants-macos-only.txt
@@ -29,6 +33,10 @@ on:
       - crates/silico-surface/**
       - crates/silico-ui/**
       - crates/silico-render/**
+      - crates/silico-app/Cargo.toml
+      - crates/silico-app/src/mac_quit.rs
+      - crates/silico-app/src/main.rs
+      - crates/silico-app/tests/quit.swift
       - .github/workflows/app-macos.yml
       - .github/mutants-triaged.txt
       - .github/mutants-macos-only.txt
@@ -113,6 +121,36 @@ jobs:
           cargo test -p silico-app-gpui --test binary -- --nocapture 2>&1 | tee "$RUNNER_TEMP/missing"
           grep -qF 'ended with exit 2, a window: true' "$RUNNER_TEMP/missing" \
             || { echo "the missing workers' window wasn't opened" >&2; exit 1; }
+
+  # The egui app itself, quit as a person quits it (crates/silico-app/tests/quit.swift), with
+  # an edit unsaved and without, and as the Dock and a logout quit it. Its driver works the
+  # window through the accessibility tree, which the runner's image lets it.
+  quits:
+    name: the egui app's quits on macOS
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: The app and its driver
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustc --version
+          cargo build -p silico-app --bin silico-app
+          swiftc -o "$RUNNER_TEMP/quit" crates/silico-app/tests/quit.swift
+
+      - name: Its quits
+        run: mkdir "$RUNNER_TEMP/quits" && "$RUNNER_TEMP/quit" target/debug/silico-app "$RUNNER_TEMP/quits"
+
+      # The screen, where a quit went wrong.
+      - if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: quits-macos
+          path: ${{ runner.temp }}/quits/*/failed.png
+          if-no-files-found: ignore
 
   # The mutants of the code only macOS runs (the window's view and its surface, and the quits
   # macOS asks for), which Linux's mutants run can't reach, each run against tests/metal.rs. A
