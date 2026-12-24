@@ -638,10 +638,10 @@ def check(ccx, threads, only=""):
 def m10(ccx, threads, only=""):
     """docs/study/bolted-joints.md's joint B: an M10 as a plain shank 8.160 across, tied whole to
     its head and nut; washers 20 across, 10.5 inside, and 2 thick; plates of 12 mm with holes of
-    11, here 40 across where that note's are 40 wide; every face without friction. By formula the
-    screw takes 0.11 to 0.18 of a load that comes in under its head and nut while the plates
-    touch, and by the hand value the plates part at a load of the preload itself: past it, a load
-    on the plates is all in the screw. What it takes of a load anywhere else is only told.
+    11, here 40 across where that note's are 40 wide; every face without friction. A load that
+    comes in under its head and nut puts 0.196 of it in the screw by a model of another kind
+    (axisymmetric, the bolted-joints study's), and 0.152 or 0.166 by formula, which is a tied
+    joint's. What it takes of a load anywhere else is only told.
 
     `pried` is the same screw and washers through two plates of 5 mm, 80 across, pulled apart 20
     to 40 mm from its middle."""
@@ -653,7 +653,8 @@ def m10(ccx, threads, only=""):
     pulls = [8000.0, 16000.0, 24000.0, 32000.0, 36000.0]
     for load_to in ("under", "washers", "heads", (10.0, 20.0)):
         place = load_to if isinstance(load_to, str) else "plates"
-        how.update(load_to=load_to, between=(0.11, 0.18) if load_to == "under" else None)
+        how.update(load_to=load_to, between=(0.18, 0.21) if load_to == "under" else None)
+        tied["between"] = (0.14, 0.17) if load_to == "under" else None
         for name, joint, services, more in (
             ("C3D8I, coarse", coarse, pulls, {}), ("C3D8I, fine", fine, pulls[:1], {}), ("C3D10", tets, pulls, {}),
             ("C3D10, ccx's own test", tets, pulls, {"tight": None}),
@@ -664,8 +665,8 @@ def m10(ccx, threads, only=""):
     how.update(load_to=(20.0, 40.0), between=None)
     services = [round(preload * part, 1) for part in (0.5, 0.75, 1.0)]
     for of, young in (("steel", None), ("aluminium", 70000.0)):
-        for kind, around, layers in (("C3D8I", 6, 6), ("C3D10", 4, 4)):
-            name = f"pried, {of}: {kind}"
+        for kind, around, layers, more in (("C3D8I", 6, 6, ""), ("C3D10", 4, 4, ""), ("C3D8I", 10, 10, ", fine")):
+            name = f"pried, {of}: {kind}{more}"
             good &= not re.search(only, name) or solve(ccx, f"M10, {name}", made(around, layers, 40.0, 5.0, kind=kind), preload, services, plates=young, **how)
     return good
 

@@ -6,7 +6,14 @@ A companion to docs/study/simulation-solver.md, by the same means: CalculiX 2.24
 
 ## In brief
 
-TODO
+- **CalculiX can do a preloaded joint, parting included.** It's exact where there's an exact answer (section 1), right to 1% where there's a formula (section 3), and within 0.05 of the load of a second model, of another kind, for an M10 through 12 mm plates (section 4).
+- **Never put `*PRE-TENSION SECTION` through tetrahedra.** The preload doesn't reach the bolt, and ccx says nothing and exits 0. The same cut written out as equations is right on any mesh.
+- **Two checks find every silent failure met here:** the bolt's force from its own stress against the preload asked for, and what crosses each pair of faces against the load.
+- **Where the load comes in decides what the bolt takes,** far more than the mesh does: from 0.003 of 8,000 N on the plates to 0.27 on the heads, in one M10.
+- **Thin plates pry.** With the load 20 to 40 mm off the axis of 5 mm steel plates, a load equal to the preload puts 1.5 times the preload in the screw, and 2.1 times with aluminium ones. The aluminium figure is still in question.
+- **Report forces, not the bolt's share.** The share changes with the load, and magnifies every error in the force.
+- **It costs 2 to 5 times a tied joint a step:** 80 to 120 s for an M10 of 23,505 nodes, preloaded and loaded five times, on four threads.
+- **It isn't repeatable to the bit** on several threads or between platforms: up to 10⁻⁵ of the peak stress apart. The forces are the same to seven digits.
 
 ## 1. How a bolt's preload is put in
 
@@ -64,27 +71,47 @@ Two steel collars as wide as the bolt's head, clamped by it with 20,000 N and pu
 
 ## 4. An M10 from the joints study
 
-docs/study/bolted-joints.md's joint B: an M10 through two 12 mm steel plates and two washers, tightened to 33,558 N, meshed whole. Every face can lift and slide, without friction. The bolt is a plain shank of the thread's root, tied to its head and nut. By formula it takes 0.11 to 0.18 of a load that comes in under the head and the nut.
+docs/study/bolted-joints.md's joint B: an M10 through two 12 mm steel plates and two washers, tightened to 33,558 N, meshed whole. Every face can lift and slide, without friction. The bolt is a plain shank of the thread's root, tied to its head and nut.
 
-The bolt's share of the load, at 8,000, 16,000, 24,000 and 32,000 N (run 51668243017):
+Its share of the load, at 8,000, 16,000, 24,000, 32,000 and 36,000 N. The last column is **a second model**, written by the joints study's author and sharing nothing with ccx or this script: axisymmetric, with its own elements and its own contact. Its script isn't in the repository.
 
-| The load comes in | C3D10, 23,505 nodes | C3D8I, 6,211 nodes | C3D8I, 23,991 | C3D10, all tied |
-|---|---|---|---|---|
-| Under the head and nut | 0.196, 0.195, 0.196, 0.197 | 0.199, 0.195, 0.194, 0.196 | 0.203 | 0.153 |
-| On the washers, round the head and nut | 0.078, 0.115, 0.211, 0.405 | 0.087, 0.118, 0.231, 0.405 | 0.084 | 0.078 |
-| On the head's and nut's own outer faces | 0.272, 0.272, 0.272, 0.272 | 0.275, 0.271, 0.270, 0.269 | 0.282 | 0.214 |
+| The load comes in | C3D10, 23,505 nodes | C3D8I, 6,211 nodes | The second model |
+|---|---|---|---|
+| Under the head and nut | 0.196, 0.195, 0.196, 0.197, 0.203 | 0.199, 0.195, 0.194, 0.196, 0.199 | 0.196 at first |
+| On the washers, round the head and nut | 0.078, 0.115, 0.211, 0.405, 0.483 | 0.087, 0.118, 0.231, 0.405, 0.482 | 0.074, 0.122, 0.261, 0.434, 0.507 |
+| On the head's and nut's own outer faces | 0.272, 0.272, 0.272, 0.272, 0.272 | 0.275, 0.271, 0.270, 0.269, 0.269 | 0.279 at first |
+| On the plates' outer faces, 10 to 20 mm out | 0.003, 0.009, 0.021, 0.044, 0.069 | 0.010, 0.013, 0.023, 0.044, 0.069 | |
+| *All tied:* under, washers, heads, plates | 0.153, 0.078, 0.214, 0.015 | 0.151, 0.078, 0.212, 0.015 | 0.151, 0.075, 0.217 |
 
-- **Where the load comes in decides the share, by more than three times,** though all three places are on or under the same two heads.
-- **docs/study/bolted-joints.md's check on the mesh doesn't hold as written.** It has the load on the washers' faces round the head, and expects 0.11 to 0.18. The first load there gives 0.08 to 0.09. That ring is outside the one the head presses on, so part of the load goes round the bolt through the plates.
-- **On the washers the share isn't a constant.** It grows five times while the plates still press on each other, since they part from the outside in, and a formula with one stiffness for the plates can't have that. On the heads it stays put.
-- **The bolt's force is good to 0.3%, and the share only to 10%.** At the first load every mesh and every contact stiffness puts the bolt at 34,174 to 34,261 N. The share is the last 700 N of that, so it magnifies whatever is left over: 0.077 to 0.088. **A result should be the bolt's force, not its share.**
+On 23,991 nodes of C3D8I the first load gives 0.203 under the heads, 0.084 on the washers, and 0.282 on the heads.
+
+- **Where the load comes in decides the share.** All but the last place are on or under the same two heads.
+- **The formula is 15 to 22% low for a load under the heads.** With a bolt tied whole to its nut, as here, docs/study/bolted-joints.md's gives 0.152 or 0.166, by whose stiffness the plates are given. The tied joint gives 0.151 to 0.153: what the formula leaves out is that the faces can part at their edges.
+- **That note's check on the mesh doesn't hold as written.** It puts the load on the washers round the head, and expects 0.11 to 0.18. The first load there gives 0.08 to 0.09. That ring is outside the one the head presses on, so part of the load goes round the bolt through the plates. Under the heads is the place it means, and there a joint in contact is above its band.
+- **On the washers the share grows five or six times while the plates still press on each other,** and it's the washers' doing, not the plates'. The plates press on each other out to 12 or 14 mm at every load. But by 24,000 N the head touches its washer by the head's outer edge alone, 6.3 to 7.7 mm out, and the washer presses its plate by the washer's inner edge, 5.5 to 7.4: the load at the washer's rim levers it over the edge of the head. The second model shows the same. Nobody loads a washer so, but it's a warning against judging a joint by one share.
+- **Loaded on their own faces, the plates part later than by hand.** The hand value is the preload itself, 33,558 N. They still press with 30 N at 36,000, since by then the screw has taken 2,400 N more than its preload.
+- **The bolt's force is good to 0.3%, and the share only to 10%.** At the first load on the washers, every mesh and every contact stiffness puts the bolt at 34,174 to 34,261 N, and the second model at 34,150. The share is the last 700 N of that, so it magnifies whatever is left over: 0.074 to 0.088. **A result should be the bolt's force, not its share.**
 - **One of the runs settled a little wrong, we think.** C3D10 at a contact stiffness of 50 E stretched the bolt by 0.13902 mm at preload, less than at 500 E (0.13914), and a softer contact can only stretch it more. Its five faces also disagree on the force by 0.3 N, where the others agree to the last digit, and it needed an extra increment. ccx called it converged, and a test a thousand times tighter gave the same digits. It's 0.2% of the force.
 - **Friction of 0.2 between the plates** takes the share from 0.078 to 0.053: the plates carry more when they can't slide.
-- **Time:** 145 s for the five steps in C3D10 on four threads, 50 s in the coarse bricks, 277 s for two in the fine ones, and 8.5 s for two steps tied.
+- **Time,** on four threads: 78 to 118 s for the six steps in C3D10, 23 to 36 s in the coarse bricks, 277 s for two in the fine ones, and 6 s for two steps tied in C3D10.
+
+**Prying.** The same screw and washers through two 5 mm plates, 80 mm across, loaded on their outer faces from 20 to 40 mm out. What the screw holds, N:
+
+| Plates | Load, of the preload | C3D10, 30,033 nodes | C3D8I, 7,219 nodes | The second model |
+|---|---|---|---|---|
+| Steel | 0.5 | 36,947 | 37,716 | 36,900 |
+| | 0.75 | 43,679 | 44,991 | 42,900 |
+| | 1.0 | 51,592 | 52,957 | 50,700 |
+| Aluminium | 0.5 | 44,471 | 44,437 | 43,300 |
+| | 0.75 | 57,668 | 57,439 | 53,400 |
+| | 1.0 | 71,208 | 71,984 | 63,800 |
+
+- **The plates bend over the edge of the hole.** They press on each other there alone, 5.5 to 7.4 mm out, and the screw holds the load and that press together: 18,000 N of it in steel at full load, and 37,700 in aluminium.
+- **The steel ones agree to 5%. The aluminium ones don't:** ccx has 12 to 13% more in the screw at full load. Both of ccx's elements say the same, but neither mesh was refined, so which is right is open.
 
 ## 5. Does it converge, and how does it fail?
 
-- **Every joint that was set out rightly converged,** at the default controls, in one increment a step: 7 to 23 iterations for the collars, 39 to 52 for the M10 and the plates. Only two runs cut a step back: a contact stiffness of 50,000 E, and a cut through tetrahedra.
+- **Every joint that was set out rightly converged,** at the default controls, in one increment a step: 7 to 23 iterations for the collars, 27 to 58 for the M10 and the plates. Only two runs cut a step back: a contact stiffness of 50,000 E, and a cut through tetrahedra.
 - **A joint with 1 N of preload, then pulled off,** converged too, in 8 iterations.
 - **When it can't converge it stops, says so, and exits 201:** `*ERROR: too many cutbacks` or `*ERROR: increment size smaller than minimum`, and `best solution and residuals are in the frd file`. So the results file then exists, looks complete, and holds a state that isn't in balance. The exit code is what tells.
 - **The dangerous failures exit 0,** and are section 2's: a preload that never reached the bolt, a beam that isn't there, a coupling that doesn't join. All show in the same two checks: the bolt's force from its stress against the force asked for at step 1, and the balance.
@@ -112,8 +139,8 @@ One contact joint, solved again and again (runs 51650386930 and 51654418586).
 - **Cut the shank through wedges or bricks, or write the equations.** Silico writes the deck, so the equations are the simplest: the mesher only has to give the shank a flat face across it, and no element card is in doubt. Never `*PRE-TENSION SECTION` through tetrahedra.
 - **Surface to surface contact, 50 E, C3D10,** with the default controls and one increment a step. Friction is the user's to give: it changes the share.
 - **Check each step, as in every other study, and two things more:** the bolt's force from its own stress against what was asked for at preload; and the sum over each pair of faces against the load that has to cross it. The deadly failures all exit 0, and these two find every one met here.
-- **Report forces, not the share:** the bolt's force, what each face still presses with, and what the faces carry sideways. The formula's 0.148 for the M10 is 0.08 here or 0.27, by where the load comes in, and it changes with the load.
-- **Offer the tied joint as a quick look and call it that.** It's some 4 to 16 times faster. While the plates are tight it's close for a load on the washers or the plates (0.078 against 0.078 to 0.087) and 20% low for one on the heads, and it can never show a joint parting.
+- **Report forces, not the share:** the bolt's force, what each face still presses with, and what the faces carry sideways. The M10's share is anything from 0.003 to 0.27 at the first load, by where the load comes in, and it changes with the load.
+- **Offer the tied joint as a quick look and call it that.** It's some 4 to 16 times faster. While the plates are tight it's close for a small load on the washers (0.078 against 0.078 to 0.087) and 20% low for one on or under the heads, and it can never show a joint parting or prying.
 - **Beams for bolts are for later, if at all.** They work with several elements to the bolt and the right card to join them, and fail silently otherwise.
 - **Results of a contact study are outside bit for bit repeatability** between platforms and thread counts, at 10⁻⁵ of the peak stress. Compare them with a tolerance, everywhere.
 
@@ -125,6 +152,8 @@ One contact joint, solved again and again (runs 51650386930 and 51654418586).
 | 51654418586 | 17a21b51 | Every joint in sections 3 and 4, on Linux; repeatability on macOS |
 | 51659704365 | ff04f722 | The six elements on both platforms, and the beams |
 | 51668243017 | 77c5fe0d | The M10 loaded on its heads and on its washers, and tighter convergence |
+| 51674179250 | 1db2949a | The M10 loaded under its heads, and on 23,991 nodes |
+| 51676651437 | e15097ed | The M10 at five loads in four places, with where each contact presses, and the 5 mm plates |
 
 **Not measured:**
 
