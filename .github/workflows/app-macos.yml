@@ -94,6 +94,14 @@ jobs:
           done
           cargo test -p silico-app-gpui --test metal
 
+      # silico-surface's own tests, built for macOS alone: they open no window.
+      - name: What the view and the quits refuse
+        run: |
+          set -euo pipefail
+          cargo test -p silico-surface --lib | tee "$RUNNER_TEMP/surface"
+          grep -qF 'quits_are_caught_on_the_main_thread_alone ... ok' "$RUNNER_TEMP/surface" \
+            || { echo "the quits' own test wasn't run" >&2; exit 1; }
+
       # tests/binary.rs: the app with no workers beside it, which says so in a window, closes
       # it, and ends with exit 2; left out of any run on macOS without SILICO_METAL_WINDOW=1,
       # so what it says as it passes is looked for.
@@ -106,9 +114,9 @@ jobs:
           grep -qF 'ended with exit 2, a window: true' "$RUNNER_TEMP/missing" \
             || { echo "the missing workers' window wasn't opened" >&2; exit 1; }
 
-  # The mutants of the code only macOS runs (the window's view and its surface), which
-  # Linux's mutants run can't reach, each run against tests/metal.rs. A mutant it misses
-  # fails the job.
+  # The mutants of the code only macOS runs (the window's view and its surface, and the quits
+  # macOS asks for), which Linux's mutants run can't reach, each run against tests/metal.rs. A
+  # mutant it misses fails the job.
   mutants:
     name: the window's view's mutants on macOS
     needs: window
@@ -129,7 +137,7 @@ jobs:
           echo "$RUNNER_TEMP/tools/bin" >>"$GITHUB_PATH"
 
       # Every mutant in the functions macOS alone runs (named here: one added there is named
-      # here too), the app's and the view's (silico-surface), each tested by the Metal
+      # here too), the app's, and the view's and the quits' (silico-surface), each tested by the Metal
       # window's test alone, which fails a broken wait in 30 s: past cargo-mutants' own limit
       # (five times the baseline's), so the limit is 180 s, and a mutant that breaks a wait
       # fails rather than times out. cargo-mutants adds its field deletions whatever the names

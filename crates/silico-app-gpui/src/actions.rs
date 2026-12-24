@@ -83,7 +83,8 @@ pub fn install<P: Clients + 'static>(shell: &Entity<Shell<P>>, window: &Window, 
 /// Whether the app may end now, asked by what isn't a window's close or an action: the quits
 /// macOS asks for (the Dock's, a logout, a restart). As `window`'s close ([`Shell::may_close`]),
 /// it asks the person first if a document holds edits, and the window closes, ending the app,
-/// once they're answered for. Once the window has closed, it may.
+/// once they're answered for: each time it's asked, its question brought in front of every app's
+/// windows, since the person asked from elsewhere. Once the window has closed, it may.
 pub fn may_end<P: Clients + 'static>(
     shell: &Entity<Shell<P>>,
     window: &Window,
@@ -105,8 +106,13 @@ pub fn may_end<P: Clients + 'static>(
             return true;
         }
         window
-            .update(&mut cx.clone(), |_, _, cx| {
-                shell.update(cx, |shell, cx| shell.may_close(cx))
+            .update(&mut cx.clone(), |_, window, cx| {
+                let may = shell.update(cx, |shell, cx| shell.may_close(cx))?;
+                if shell.read_with(cx, |shell, _| shell.is_asking())? {
+                    cx.activate(true);
+                    window.activate_window();
+                }
+                Ok(may)
             })
             .and_then(|may| may)
             .unwrap_or_else(|e| {

@@ -6,6 +6,8 @@
 //! `the_viewport_draws_into_the_windows_view_on_metal`, listed and run as libtest's are (for
 //! nextest), but only where `SILICO_METAL_WINDOW=1` (the app's macOS lane,
 //! .github/workflows/app-macos.yml): elsewhere it lists none, and opens no window.
+//! It checks the quits macOS asks for too (section 5): in this process, and, as an app ends once,
+//! in another of itself with a window of its own.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -77,15 +79,15 @@ fn main() -> ExitCode {
 mod window {
     use std::cell::{Cell, RefCell};
     use std::io::Write as _;
-    use std::process::ExitCode;
+    use std::process::{ExitCode, Stdio};
     use std::rc::Rc;
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
     use std::time::{Duration, Instant};
 
     use gpui::{
-        AppContext as _, AsyncApp, Bounds, Entity, WindowBounds, WindowHandle, WindowOptions, px,
-        size,
+        AnyWindowHandle, AppContext as _, AsyncApp, Bounds, Entity, WindowBounds, WindowHandle,
+        WindowOptions, px, size,
     };
     use silico_app_gpui::{Adapter, Shell, Start, actions, documents::Answer};
     use silico_core::command::Sessions;
@@ -160,7 +162,7 @@ mod window {
                         cx.update(|cx| cx.activate(true));
                         let shell = made.borrow().clone().unwrap();
                         if std::env::var_os(AGREEING).is_some() {
-                            refused_then_agreed(cx, &shell, &held, &ending).await
+                            refused_then_agreed(cx, &shell, handle.into(), &held, &ending).await
                         } else {
                             match checks(cx, &shell, handle).await {
                                 Ok(()) => match agreed_elsewhere() {
@@ -391,27 +393,70 @@ mod window {
     /// This test run again as the process whose quit is refused, asked about, and agreed to:
     /// it must end itself, passed.
     fn agreed_elsewhere() -> Result<(), String> {
+        /// Past what its own waits take, each of them [`PATIENCE`] at most.
+        const LONGEST: Duration = Duration::from_secs(90);
         let app = std::env::current_exe().map_err(|e| e.to_string())?;
-        let ran = std::process::Command::new(app)
+        let couldnt = |e: std::io::Error| format!("the quit agreed to couldn't be run: {e}");
+        let mut ran = std::process::Command::new(app)
             .env(AGREEING, "1")
-            .output()
-            .map_err(|e| format!("the quit agreed to couldn't be run: {e}"))?;
-        if ran.status.success() {
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(couldnt)?;
+        let started = Instant::now();
+        while ran.try_wait().map_err(couldnt)?.is_none() {
+            if started.elapsed() > LONGEST {
+                let _ = ran.kill();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ran = ran.wait_with_output().map_err(couldnt)?;
+        // Its verdict said, not only its exit: AppKit ends an app with 0 too.
+        let said = String::from_utf8_lossy(&ran.stdout);
+        if ran.status.success() && said.contains(&format!("test {NAME} ... ok")) {
             return Ok(());
         }
         Err(format!(
-            "the quit agreed to: {}: {}",
+            "the quit agreed to: {}, saying {said:?}: {}",
             ran.status,
             String::from_utf8_lossy(&ran.stderr)
         ))
     }
 
+    /// Waited till `window` is the active one, or till it isn't, as `active` says.
+    async fn until_active(
+        cx: &mut AsyncApp,
+        window: AnyWindowHandle,
+        active: bool,
+    ) -> Result<(), String> {
+        let started = Instant::now();
+        loop {
+            let is = window
+                .update(cx, |_, window, _| window.is_window_active())
+                .map_err(|e| e.to_string())?;
+            if is == active {
+                return Ok(());
+            }
+            if started.elapsed() > PATIENCE {
+                return Err(format!(
+                    "waited {PATIENCE:?} till the window's being active was {active}"
+                ));
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(16))
+                .await;
+        }
+    }
+
     /// A quit as macOS asks for one, with the block edited: GPUI's own `App::quit`, which is
     /// AppKit's `terminate:`, as the Dock's Quit and a logout are. It's refused and the person
-    /// asked; cancelled, the app goes on; agreed to, the window closes and the app ends.
+    /// asked; cancelled, the app goes on; asked again with the app hidden, the window is brought
+    /// forward; agreed to, it closes and the app ends.
     async fn refused_then_agreed<P: Clients + 'static>(
         cx: &mut AsyncApp,
         shell: &Entity<Shell<P>>,
+        window: AnyWindowHandle,
         sessions: &Sessions<P>,
         ending: &Cell<bool>,
     ) -> Result<(), String> {
@@ -426,8 +471,11 @@ mod window {
         if cx.update(|cx| shell.read(cx).is_asking() || cx.windows().len() != 1) {
             return Err("the quit cancelled was asked again, or closed the window".to_owned());
         }
+        cx.update(|cx| cx.hide());
+        until_active(cx, window, false).await?;
         cx.update(|cx| cx.quit());
         until(cx, shell, "the second quit asks too", Shell::is_asking).await?;
+        until_active(cx, window, true).await?;
         ending.set(true);
         cx.update(|cx| shell.update(cx, |s, cx| s.answer(Answer::Go, cx)));
         cx.background_executor().timer(PATIENCE).await;

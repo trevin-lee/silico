@@ -1065,10 +1065,13 @@ fn a_quit_macos_asks_for_is_refused_till_the_person_has_answered_for_their_edits
             step(vcx, &shell);
             assert!(!read(vcx, &shell, |s, _| s.is_asking()));
             // Refused, and asked as Silico's own Quit asks; asked again, the question stays, one.
+            // Each time the window is brought forward to ask it, wherever it was put meanwhile.
             for _ in 0..2 {
+                vcx.deactivate_window();
                 assert!(!may_end());
                 step(vcx, &shell);
                 assert!(says(vcx, "Save changes before quitting?"));
+                assert!(read(vcx, &shell, |_, window| window.is_window_active()));
             }
             press(vcx, &shell, "asking-cancel");
             assert!(!read(vcx, &shell, |s, _| s.is_asking()));
