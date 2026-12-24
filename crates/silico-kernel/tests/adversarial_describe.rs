@@ -1512,14 +1512,19 @@ fn open_cornered_misses(
 }
 
 #[test]
-fn booleans_occt_leaves_a_corner_of_open_are_freecads_and_off_by_no_more_than_it_costs() {
-    // A box's largest tolerance is OCCT's confusion: what the ends are held to is the shape's.
-    let plain = make(&Primitive::Box {
+fn max_tolerance_reads_the_shapes_own() {
+    // OCCT makes a box at its confusion. The flat solids' ends are held to their solids'
+    // tolerance, so one read as anything larger would let any end pass.
+    let block = make(&Primitive::Box {
         dx: 1.0,
         dy: 1.0,
         dz: 1.0,
     });
-    assert_eq!(max_tolerance(&plain.unwrap()).unwrap(), CONFUSION);
+    assert_eq!(max_tolerance(&block.unwrap()).unwrap(), CONFUSION);
+}
+
+#[test]
+fn booleans_occt_leaves_a_corner_of_open_are_freecads_and_off_by_no_more_than_it_costs() {
     let mut wrong = Vec::new();
     for case in open_cornered() {
         let [a, b] = [&case.a, &case.b].map(|p| summarize(&build(p).unwrap()).unwrap().volume);

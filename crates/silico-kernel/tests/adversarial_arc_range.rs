@@ -12,7 +12,8 @@
 //! annulus's turn is K(outer) − K(inner) for a closed-form K of the radius (`kept`), so its
 //! volume is ∫∫ K′(x) dA over the profile, which Green's theorem makes ∮ K(x) dz along the
 //! profile's boundary, counter-clockwise: each line and arc integrated along itself by
-//! Gauss–Legendre, the integrand smooth on each.
+//! Gauss–Legendre, the integrand smooth on each. The exceptions are FreeCAD 1.1.3's volumes
+//! in `BARRELS`, `STRIPS`, and `SEAMS`, OCCT's wrong results, accepted as FreeCAD's.
 
 use super::kernel::kernel;
 use super::logs::warnings_of;
@@ -830,29 +831,44 @@ impl Barrel {
         THROUGH_ALL_FACTOR * diagonal
     }
 
+    /// OCCT's reach t ([`reach_of`]) in the booleans of this barrel, turning `turn`, with the
+    /// box at its own scale.
+    fn reach(&self, turn: f64) -> f64 {
+        let half = self.half();
+        // A quarter turn, from +x towards +y, never goes below y = 0.
+        let depth = if turn > PI {
+            half + self.bounds()[3]
+        } else {
+            half
+        };
+        reach_of(fuzzy_of([2.0 * half, depth, 2.0 * half]))
+    }
+
+    /// How far OCCT takes ends in at the corners those booleans make: where two edges cross
+    /// at θ, t / sin θ + t (docs/ports/booleans.md). The box's face y = Y0 crosses each circle
+    /// of the barrel's caps, of radius ρ, where cos θ = Y0 / ρ, and every ρ is at least the
+    /// bore's.
+    fn corner_reach(&self, turn: f64) -> f64 {
+        let (t, cos) = (self.reach(turn), Y0 / INNER);
+        t / (1.0 - cos * cos).sqrt() + t
+    }
+
     /// How this barrel's booleans are held, turning `turn`, with the box at its own scale: to
     /// 5e-7, as before the fuzzy value, but for what OCCT's reach costs, which is what it costs
-    /// FreeCAD 1.1.3 ([`BARRELS`], [`STRIPS`]). OCCT's reach t is its fuzzy value's
-    /// ([`reach_of`]), and where two edges cross at θ, t / sin θ + t
-    /// (docs/ports/booleans.md):
-    /// - it can end an edge off its corner by that, and the result is off by what that costs
-    ///   ([`cost_of_a_corner`]). The box's face y = Y0 crosses each circle of the barrel's
-    ///   caps, of radius ρ, where cos θ = Y0 / ρ, and every ρ is at least the bore's;
-    /// - a part thinner than t can merge away: here only the strip below z = `zc` that a wall
-    ///   split at angle 0 has, at most an annulus as wide as the barrel, `turn` of it.
+    /// FreeCAD 1.1.3 ([`BARRELS`], [`STRIPS`]):
+    /// - it can end an edge off its corner by its reach there ([`Barrel::corner_reach`]), and
+    ///   the result is off by what that costs ([`cost_of_a_corner`]);
+    /// - a part thinner than its reach t can merge away: here only the strip below z = `zc`
+    ///   that a wall split at angle 0 has, at most an annulus as wide as the barrel, `turn` of
+    ///   it.
     fn against(&self, turn: f64) -> Against {
-        let half = self.half();
         let [_, _, low, x1, ..] = self.bounds();
-        // A quarter turn, from +x towards +y, never goes below y = 0.
-        let depth = if turn > PI { half + x1 } else { half };
-        let t = reach_of(fuzzy_of([2.0 * half, depth, 2.0 * half]));
-        let cos = Y0 / INNER;
         let strip = self.zc - low;
-        let thin = self.split && strip <= t;
+        let thin = self.split && strip <= self.reach(turn);
         Against {
-            half,
+            half: self.half(),
             tolerance: 5e-7,
-            reach: Some(t / (1.0 - cos * cos).sqrt() + t),
+            reach: Some(self.corner_reach(turn)),
             merged: if thin {
                 strip * turn / 2.0 * (x1 * x1 - INNER * INNER)
             } else {
@@ -861,24 +877,36 @@ impl Barrel {
         }
     }
 
-    /// The radii of the circles the face y = Y0 crosses this barrel at: the bore's, the caps',
-    /// and its widest, where a wall split at angle 0 has an edge, and where the section's curve
-    /// on one that isn't turns level.
-    fn circles(&self) -> [f64; 4] {
-        let out = |t: f64| self.c + self.r * libm::cos(t);
-        [INNER, out(self.from), out(self.to), out(0.0)]
+    /// The radius of this barrel's wall at the arc's angle `t`.
+    fn radius(&self, t: f64) -> f64 {
+        self.c + self.r * libm::cos(t)
     }
 
-    /// Whether the seam of this barrel's whole turn from `start` passes within twice OCCT's
-    /// `reach` of such a crossing. A boolean then takes the seam and the section for one there,
-    /// or the corners they end in, and on a wall that's an arc it can be off by anything, or
-    /// invalid, as FreeCAD 1.1.3's is ([`SEAMS`]). They're wrong up to 1.2 times the reach, at
+    /// The radii of the circles the face y = Y0 crosses this barrel at, each once, the least
+    /// first: the bore's, the caps', and its widest, where a wall split at angle 0 has an
+    /// edge, and where the section's curve on one that isn't turns level.
+    fn circles(&self) -> Vec<f64> {
+        let mut circles = vec![
+            INNER,
+            self.radius(self.from),
+            self.radius(self.to),
+            self.radius(0.0),
+        ];
+        circles.sort_by(f64::total_cmp);
+        circles.dedup();
+        circles
+    }
+
+    /// Whether the seam of this barrel's whole turn from `start` passes such a crossing within
+    /// twice what OCCT takes in there ([`Barrel::corner_reach`]). A boolean then can take the
+    /// seam and the section for one, or the corners they end in, and be off by anything, or
+    /// invalid, as FreeCAD 1.1.3's is ([`SEAMS`]). They're wrong up to 1.2 times that far, at
     /// the widest circle, where the two run side by side.
-    fn seam_meets_the_section(&self, start: f64, reach: f64) -> bool {
+    fn seam_meets_the_section(&self, start: f64) -> bool {
         self.circles().into_iter().any(|radius| {
             let across = (radius * radius - Y0 * Y0).sqrt();
             let (x, y) = (radius * libm::cos(start), radius * libm::sin(start));
-            libm::hypot(x.abs() - across, y - Y0) <= 2.0 * reach
+            libm::hypot(x.abs() - across, y - Y0) <= 2.0 * self.corner_reach(TAU)
         })
     }
 }
@@ -973,8 +1001,8 @@ fn a_random_barrel_across_angle_0_is_cut_commoned_and_fused_as_by_hand() {
         // A part turn from elsewhere would hold another share of the cap: whole turns only
         // from elsewhere.
         let start = if turn == TAU { start } else { 0.0 };
-        let against = barrel.against(turn);
-        prop_assume!(!against.reach.is_some_and(|r| barrel.seam_meets_the_section(start, r)));
+        // A part turn's seam is y = 0, far from the section.
+        prop_assume!(!barrel.seam_meets_the_section(start));
         let regions = barrel.regions();
         let [x0, _, z0, x1, _, z1] = barrel.bounds();
         let half = barrel.half();
@@ -984,6 +1012,7 @@ fn a_random_barrel_across_angle_0_is_cut_commoned_and_fused_as_by_hand() {
         );
         let misses = with_worker(|k| {
             let what = format!("{barrel:?} from {start}");
+            let against = barrel.against(turn);
             let Outcome {
                 mut misses,
                 excused: by_reach,
@@ -1275,34 +1304,96 @@ const SPLIT: Barrel = Barrel {
 /// What it shrank to: 0.022 high.
 const THIN: Barrel = whole(-0.5, 2.0, 0.0, 0.011096220659601431);
 
+/// [`SPLIT`], its wall one arc.
+const ONE: Barrel = Barrel {
+    split: false,
+    ..SPLIT
+};
+
+/// A ring whose rims are alike, so a seam on one's corner is on the other's too.
+const RING: Barrel = whole(-0.5, 2.5, -0.5, 0.5);
+
+/// A ring whose wall is a torus: its circle doesn't reach the axis, as the others' do.
+const TORUS: Barrel = whole(3.0, 1.0, -0.6, 0.6);
+
+/// The volume of FreeCAD's result, or the code Silico refuses it with, empty or invalid.
+type Freecads = Result<f64, ErrorCode>;
+const EMPTY: Freecads = Err(ErrorCode::KernelFailed);
+const INVALID: Freecads = Err(ErrorCode::InvalidResult);
+
 /// Barrels turned whole from where their seam meets the section
-/// ([`Barrel::seam_meets_the_section`]), and the volumes FreeCAD 1.1.3's `-1.0` cut and common
-/// of each with its box have, or none where it's empty or invalid, which Silico refuses. With
-/// no fuzzy value FreeCAD's are right to 5e-9. By hand SPLIT's are 45.6882482 and 31.2143836,
-/// and THIN's 0.0550003631 and 0.0321387780: the third's cut removes nothing, and what's left
-/// of the last two is 23% and 4% short.
-const SEAMS: [(Barrel, f64, [Option<f64>; 2]); 6] = [
+/// ([`Barrel::seam_meets_the_section`]), exactly on it in the last three, and the volumes
+/// FreeCAD 1.1.3's `-1.0` cut, common, and fuse of each with its box have. With no fuzzy value
+/// FreeCAD's are right, but for the last's common, 2.3e-5 of it off. By hand SPLIT's and ONE's
+/// cut and common are 45.6882482 and 31.2143836, THIN's 0.0550003631 and 0.0321387780, RING's
+/// 12.0769994 and 7.6576583, and TORUS's 29.1849968 and 22.4617448. So of SPLIT's third and of
+/// RING's the cut removes nothing, and the fuse is both solids whole, overlapping; THIN's cut
+/// is 4% short, its common 23%, and two of its fuses the box alone. A miss here towards the
+/// value by hand is OCCT mended, not Silico broken.
+const SEAMS: [(Barrel, f64, [Freecads; 3]); 11] = [
     (
         SPLIT,
         2.618017445836063,
-        [Some(45.688307843697956), Some(31.2143514466162)],
+        [
+            Ok(45.688307843697956),
+            Ok(31.2143514466162),
+            Ok(21029.363491758922),
+        ],
     ),
     (
         THIN,
         2.618017445836063,
-        [Some(0.05500062626299594), Some(0.032138590109000845)],
+        [
+            Ok(0.05500062626299594),
+            Ok(0.032138590109000845),
+            Ok(2371.0693530795347),
+        ],
     ),
-    (SPLIT, 2.9190090845543235, [Some(76.90263182303919), None]),
     (
-        Barrel {
-            split: false,
-            ..SPLIT
-        },
-        0.22247869149459715,
-        [None, None],
+        SPLIT,
+        2.9190090845543235,
+        [Ok(76.90263182303919), EMPTY, Ok(21060.577824258668)],
     ),
-    (THIN, 2.8017539808770824, [None, Some(0.024617141743399667)]),
-    (THIN, 0.3398641693873773, [Some(0.052737054053656966), None]),
+    (ONE, 0.22247869149459715, [INVALID, INVALID, INVALID]),
+    (ONE, 0.1992618307213521, [INVALID, INVALID, INVALID]),
+    (
+        THIN,
+        2.8017539808770824,
+        [EMPTY, Ok(0.024617141743399667), Ok(2371.0144072310654)],
+    ),
+    (
+        THIN,
+        0.3398641693873773,
+        [Ok(0.052737054053656966), EMPTY, Ok(2371.0659625692824)],
+    ),
+    (
+        TORUS,
+        0.1310706345961507,
+        [
+            Ok(29.165338570976157),
+            Ok(22.4618392681159),
+            Ok(47434.6033910311),
+        ],
+    ),
+    (
+        SPLIT,
+        2.942367480629236,
+        [
+            Ok(45.688248651893815),
+            Ok(31.214321340260323),
+            Ok(21029.36344105565),
+        ],
+    ),
+    (
+        RING,
+        0.299630282886573,
+        [Ok(19.73465765807299), EMPTY, Ok(7357.519706236146)],
+    ),
+    (
+        THIN,
+        2.8017557441356713,
+        [INVALID, EMPTY, Ok(2371.01435235162)],
+    ),
 ];
 
 #[test]
@@ -1310,11 +1401,12 @@ fn a_seam_that_meets_the_section_is_cut_as_freecad_cuts_it() {
     let mut k = kernel();
     let mut misses = Vec::new();
     for (barrel, start, freecads) in SEAMS {
-        let reach = barrel.against(TAU).reach.unwrap();
-        assert!(barrel.seam_meets_the_section(start, reach), "{barrel:?}");
-        let solid = revolved(&mut k, &barrel.regions(), Z_AXIS, start, TAU);
+        assert!(barrel.seam_meets_the_section(start), "{barrel:?}");
+        let regions = barrel.regions();
+        let volume = by_hand(&regions, false, |r| PI * r * r);
+        let solid = revolved(&mut k, &regions, Z_AXIS, start, TAU);
         let block = beyond_of(&mut k, Z_AXIS, barrel.half());
-        for (op, freecads) in [BooleanOp::Cut, BooleanOp::Common]
+        for (op, freecads) in [BooleanOp::Cut, BooleanOp::Common, BooleanOp::Fuse]
             .into_iter()
             .zip(freecads)
         {
@@ -1322,10 +1414,10 @@ fn a_seam_that_meets_the_section_is_cut_as_freecad_cuts_it() {
                 Ok(built) => Ok(k.summarize(&built.shape).unwrap().volume),
                 Err(e) => Err(e.code()),
             };
-            let as_freecads = match (&got, freecads) {
-                (Ok(got), Some(freecads)) => near(*got, freecads, 3e-8),
-                (Err(ErrorCode::KernelFailed | ErrorCode::InvalidResult), None) => true,
-                _ => false,
+            let as_freecads = match (&got, &freecads) {
+                // FreeCAD's default integration is off by up to 6e-8 of the barrel here.
+                (Ok(got), Ok(freecads)) => (got - freecads).abs() <= 1e-7 * volume,
+                (got, freecads) => got == freecads,
             };
             if !as_freecads {
                 misses.push(format!(
@@ -1337,20 +1429,25 @@ fn a_seam_that_meets_the_section_is_cut_as_freecad_cuts_it() {
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
 
+/// What `barrel`'s cut, common, and fuse miss the values by hand by, turned whole from `start`,
+/// no allowance given for OCCT's reach.
+fn strict_misses(k: &mut KernelWorker, barrel: Barrel, start: f64) -> Vec<String> {
+    let strict = Against {
+        reach: None,
+        ..barrel.against(TAU)
+    };
+    let what = format!("{barrel:?} from {start}");
+    outcome_against(k, &what, &barrel.regions(), Z_AXIS, start, TAU, strict).misses
+}
+
 #[test]
 fn a_seam_a_hair_past_the_section_is_cut_as_by_hand() {
     let mut k = kernel();
     let (mut misses, mut held) = (Vec::new(), 0);
-    for barrel in [SPLIT, THIN] {
-        let against = barrel.against(TAU);
-        let reach = against.reach.unwrap();
-        let strict = Against {
-            reach: None,
-            ..against
-        };
+    for barrel in [SPLIT, ONE, THIN] {
         for radius in barrel.circles() {
             let crossing = libm::asin(Y0 / radius);
-            let apart = 2.0 * libm::asin(1.02 * reach / radius);
+            let apart = 2.0 * libm::asin(1.02 * barrel.corner_reach(TAU) / radius);
             for start in [
                 crossing - apart,
                 crossing + apart,
@@ -1359,17 +1456,69 @@ fn a_seam_a_hair_past_the_section_is_cut_as_by_hand() {
             ] {
                 // Two circles can be nearly one, so a seam past one can meet the section at
                 // the other.
-                if barrel.seam_meets_the_section(start, reach) {
+                if barrel.seam_meets_the_section(start) {
                     continue;
                 }
                 held += 1;
-                let what = format!("{barrel:?} from {start}");
-                let outcome =
-                    outcome_against(&mut k, &what, &barrel.regions(), Z_AXIS, start, TAU, strict);
-                misses.extend(outcome.misses);
+                misses.extend(strict_misses(&mut k, barrel, start));
             }
         }
     }
     assert!(misses.is_empty(), "{}", misses.join("\n"));
-    assert_eq!(held, 22, "of 32 seams");
+    assert_eq!(held, 32, "of 44 seams");
+}
+
+#[test]
+fn a_seam_exactly_on_the_section_is_cut_as_by_hand_but_where_freecads_isnt() {
+    // Every crossing but those OCCT gets wrong: SPLIT's widest circle and RING's rims
+    // ([`SEAMS`]), and ONE's widest, off by 1.6e-7, held with the rest.
+    let mut k = kernel();
+    let mut misses = Vec::new();
+    for (barrel, radii) in [
+        (
+            SPLIT,
+            vec![INNER, SPLIT.radius(SPLIT.from), SPLIT.radius(SPLIT.to)],
+        ),
+        (ONE, ONE.circles()),
+        (RING, vec![INNER, RING.radius(0.0)]),
+        (TORUS, TORUS.circles()),
+    ] {
+        for radius in radii {
+            let crossing = libm::asin(Y0 / radius);
+            for start in [crossing, PI - crossing] {
+                assert!(barrel.seam_meets_the_section(start), "{barrel:?}");
+                misses.extend(strict_misses(&mut k, barrel, start));
+            }
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+#[test]
+fn a_barrel_cut_in_half_along_or_across_its_seam_is_cut_as_by_hand() {
+    // The box beyond y = 0, through the axis: the seam in its face, from either side, and
+    // square to it.
+    let mut k = kernel();
+    let mut misses = Vec::new();
+    for barrel in [SPLIT, ONE, THIN, RING, TORUS] {
+        let regions = barrel.regions();
+        let half = barrel.half();
+        let half_volume = by_hand(&regions, false, |r| PI / 2.0 * r * r);
+        for start in [0.0, PI, FRAC_PI_2] {
+            let solid = revolved(&mut k, &regions, Z_AXIS, start, TAU);
+            let block = slab_of(&mut k, half, 0.0, half);
+            for (op, want) in [
+                (BooleanOp::Cut, half_volume),
+                (BooleanOp::Common, half_volume),
+                (BooleanOp::Fuse, 4.0 * half * half * half + half_volume),
+            ] {
+                let result = k.boolean(op, &solid, &block).unwrap().shape;
+                let got = k.summarize(&result).unwrap().volume;
+                if !near(got, want, 1e-9) {
+                    misses.push(format!("{barrel:?} from {start}, {op:?}: {got} for {want}"));
+                }
+            }
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
