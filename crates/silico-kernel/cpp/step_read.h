@@ -13,16 +13,20 @@
 
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
+#include <BinTools.hxx>
 #include <DESTEP_Parameters.hxx>
 #include <DE_ShapeFixParameters.hxx>
 #include <IFSelect_ReturnStatus.hxx>
+#include <Interface_Check.hxx>
 #include <Interface_EntityIterator.hxx>
 #include <Interface_Graph.hxx>
 #include <STEPConstruct_UnitContext.hxx>
 #include <STEPControl_Reader.hxx>
+#include <ShapeFix.hxx>
 #include <ShapeProcess.hxx>
 #include <Standard_Failure.hxx>
 #include <StepBasic_DocumentFile.hxx>
+#include <StepBasic_MeasureWithUnit.hxx>
 #include <StepBasic_Product.hxx>
 #include <StepBasic_ProductDefinition.hxx>
 #include <StepBasic_ProductDefinitionFormation.hxx>
@@ -93,6 +97,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <streambuf>
 #include <string>
 #include <string_view>
@@ -190,8 +195,14 @@ struct Placed {
   TopoDS_Shape solid;
 };
 
-// A point with a coordinate past a limit; each entity here and below by its index in the
-// model, 0 for none.
+// An entity that isn't written as its kind is, and what of it OCCT couldn't take; each entity
+// here and below by its index in the model, 0 for none.
+struct Unread {
+  int entity = 0;
+  std::string what;
+};
+
+// A point with a coordinate past a limit.
 struct FarPoint {
   int entity = 0;
   double value = 0;
@@ -238,6 +249,27 @@ public:
   int number(int index) const { return model()->IdentLabel(model()->Value(index)); }
 
   // ---- Before the transfer ----
+
+  // The first piece of geometry or topology, or measured unit, that isn't written as its kind
+  // is. OCCT notes it and goes on, with nothing where a reference was, and where a number
+  // was whatever the memory held. A name that isn't text, or a whole number written as another,
+  // leaves it what it needs.
+  Unread unread() const {
+    for (int i = 1; i <= model()->NbEntities(); ++i) {
+      const Handle(Standard_Transient) one = model()->Value(i);
+      if (!is_shape(one) && !one->IsKind(STANDARD_TYPE(StepBasic_MeasureWithUnit))) {
+        continue;
+      }
+      const Handle(Interface_Check) check = model()->Check(i, true);
+      for (int k = 1; k <= check->NbFails(); ++k) {
+        const std::string_view fault = check->CFail(k, false);
+        if (!ends(fault, " not a quoted String") && !ends(fault, " was rounded")) {
+          return {i, check->CFail(k, true)};
+        }
+      }
+    }
+    return {};
+  }
 
   // The first point with a coordinate that isn't finite, or is past `limit` either way.
   FarPoint far_point(double limit) const {
@@ -690,6 +722,18 @@ private:
     return order;
   }
 
+  // Whether `one` is a piece of geometry or topology: a point, a direction, a curve, a surface,
+  // a placement, an edge, a face, or a solid. What's drawn of a part, a note or its style, isn't.
+  static bool is_shape(const Handle(Standard_Transient) & one) {
+    const std::string_view kind = one->DynamicType()->Name();
+    return one->IsKind(STANDARD_TYPE(StepRepr_RepresentationItem)) &&
+           (kind.rfind("StepGeom_", 0) == 0 || kind.rfind("StepShape_", 0) == 0);
+  }
+
+  static bool ends(std::string_view text, std::string_view with) {
+    return text.size() >= with.size() && text.substr(text.size() - with.size()) == with;
+  }
+
   static bool is_triangles(const Handle(Standard_Transient) & one) {
     return one->IsKind(STANDARD_TYPE(StepVisual_TessellatedSolid)) ||
            one->IsKind(STANDARD_TYPE(StepVisual_TessellatedShell));
@@ -844,6 +888,19 @@ inline bool closed(const TopoDS_Shape &solid) {
     }
   }
   return any;
+}
+
+// `solid` as its B-rep gives it back, each edge then past its tolerance given one it's within.
+// Healing leaves an edge the tolerance it measured its curves apart by, to the last digit, and
+// reading a B-rep makes each direction a unit long again, a last digit off: enough to put an
+// edge past it whose line starts kilometres from it.
+inline TopoDS_Shape settled(const TopoDS_Shape &solid) {
+  std::stringstream brep(std::ios::in | std::ios::out | std::ios::binary);
+  BinTools::Write(solid, brep, false, false, BinTools_FormatVersion_CURRENT);
+  TopoDS_Shape back;
+  BinTools::Read(back, brep);
+  ShapeFix::SameParameter(back, false);
+  return back;
 }
 
 } // namespace silico_step

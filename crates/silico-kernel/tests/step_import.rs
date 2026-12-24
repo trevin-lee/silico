@@ -16,8 +16,8 @@ use silico_core::step_worker::{StepReader, StepWorkers};
 use silico_kernel::{BooleanOp, Primitive, Shape, boolean, make, make_box, translate};
 use silico_protocol::vec3::dot;
 use silico_protocol::{
-    Blob, EdgeCurve, ExportStep, LooseShapes, ReadSolid, ShapeCounts, StepCame, StepPart,
-    StepPlace, StepRead, StepShape, StepSolid, Surface, step_encoded,
+    Blob, EdgeCurve, ExportStep, LooseShapes, ReadSolid, ShapeCounts, SolidFault, StepCame,
+    StepPart, StepPlace, StepRead, StepShape, StepSolid, Surface, step_encoded,
 };
 
 const NOTHING: LooseShapes = LooseShapes {
@@ -377,7 +377,7 @@ fn a_products_name_is_found_through_what_ties_its_shape_to_the_solid() {
 }
 
 #[test]
-fn a_product_with_no_name_is_called_by_its_id_and_bytes_that_arent_text_are_replaced() {
+fn a_product_with_no_name_is_called_by_its_id_and_its_name_is_read_as_its_file_encodes_it() {
     for (id, name, called) in [
         ("P-100", "Bracket", "Bracket"),
         ("P-100", "", "P-100"),
@@ -391,7 +391,7 @@ fn a_product_with_no_name_is_called_by_its_id_and_bytes_that_arent_text_are_repl
         let read = read(file.bytes());
         assert_eq!(read.shapes[0].product, called, "{id:?} {name:?}");
     }
-    // `Klötzchen` in UTF-8, in STEP's own encoding, and in Latin-1, which isn't text here.
+    // `Klötzchen` in UTF-8, in STEP's own encoding, and in Latin-1, whose ö is the byte f6.
     let named = |name: &[u8]| {
         let mut file = StepText::new();
         let block = file.block([0.0; 3], [10.0; 3]);
@@ -407,7 +407,7 @@ fn a_product_with_no_name_is_called_by_its_id_and_bytes_that_arent_text_are_repl
     };
     assert_eq!(named("Klötzchen".as_bytes()), "Klötzchen");
     assert_eq!(named(br"Kl\X2\00F6\X0\tzchen"), "Klötzchen");
-    assert_eq!(named(b"Kl\xf6tzchen"), "Kl\u{fffd}tzchen");
+    assert_eq!(named(b"Kl\xf6tzchen"), "Klötzchen");
 }
 
 #[test]
@@ -532,24 +532,19 @@ fn a_solid_with_a_face_missing_fails_alone_and_the_next_keeps_its_number() {
 }
 
 #[test]
-fn a_solid_of_nothing_fails_alone_and_the_next_keeps_its_number() {
-    // Its shell names an entity that isn't one: nothing comes of it.
-    let (file, stated) = cubes(|file, _| {
-        let point = file.point([0.0; 3]);
-        file.add(format!("MANIFOLD_SOLID_BREP('',#{point})"))
-    });
+fn a_solid_of_no_faces_isnt_closed_and_the_next_keeps_its_number() {
+    let (file, stated) = cubes(|file, _| file.faceless());
     let read = read(file);
     let came = between(&read, stated);
-    assert_eq!(came, &StepCame::Otherwise(ShapeCounts::default()));
+    assert_eq!(came, &StepCame::Faulty(SolidFault::Open));
 }
 
 #[test]
 fn a_solid_that_fails_fails_at_every_place_its_assembly_puts_it() {
-    // A part of a sound cube and a solid of nothing, placed twice: four numbers.
+    // A part of a sound cube and a solid of no faces, placed twice: four numbers.
     let mut file = StepText::new();
     let good = file.block([0.0; 3], [10.0; 3]);
-    let point = file.point([0.0; 3]);
-    let bad = file.add(format!("MANIFOLD_SOLID_BREP('',#{point})"));
+    let bad = file.faceless();
     let part = file.part("Part", &[bad, good]);
     let root = file.part("Root", &[]);
     for x in [0.0, 100.0] {
@@ -566,7 +561,7 @@ fn a_solid_that_fails_fails_at_every_place_its_assembly_puts_it() {
         came,
         [(bad, false), (good, true), (bad, false), (good, true)]
     );
-    // Where each would stand is known, though it came as nothing.
+    // Where each would stand is known, though it came with no face.
     for (n, center) in [
         (0, [5.0; 3]),
         (1, [5.0; 3]),

@@ -172,6 +172,10 @@ pub struct ShapeCounts {
 pub enum StepFault {
     /// OCCT's reader finds no STEP in it, or none it can parse.
     NotStep,
+    /// A point, a curve, a surface, a placement, or a unit's size that isn't written as its
+    /// kind is: a number that isn't one, a reference to nothing or to another kind, or too few
+    /// of what it's made of, as OCCT says (`what`).
+    Unread { entity: u32, what: String },
     /// A point with a coordinate that isn't a finite number, or is past
     /// [`MAX_STEP_COORDINATE`].
     FarPoint { entity: u32, value: f64 },
@@ -306,6 +310,10 @@ impl StepFault {
             StepFault::NotStep => (
                 "the file isn't a STEP file Silico can read".to_owned(),
                 EXPORT.to_owned(),
+            ),
+            StepFault::Unread { entity, what } => (
+                format!("the STEP file's entity #{entity} isn't written as its kind is ({what})"),
+                damaged(),
             ),
             StepFault::FarPoint { entity, value } => (
                 if value.is_finite() {
@@ -664,6 +672,15 @@ mod tests {
                 StepFault::NotStep,
                 "the file isn't a STEP file Silico can read",
                 export,
+            ),
+            (
+                StepFault::Unread {
+                    entity: 214,
+                    what: "Parameter n0.3 (magnitude) not a Real".to_owned(),
+                },
+                "the STEP file's entity #214 isn't written as its kind is (Parameter n0.3 \
+                 (magnitude) not a Real)",
+                &damaged,
             ),
             (
                 StepFault::FarPoint {

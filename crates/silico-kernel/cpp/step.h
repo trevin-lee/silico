@@ -95,6 +95,7 @@ private:
 std::unique_ptr<StepWriter> step_writer();
 
 struct StepHold;
+struct StepUnread;
 struct StepFar;
 struct StepUnits;
 struct StepOperator;
@@ -115,6 +116,7 @@ public:
 
   bool parsed() const;
   uint32_t number(uint32_t index) const;
+  StepUnread unread() const;
   StepFar far_point(double limit) const;
   rust::Vec<uint32_t> stated() const;
   rust::Vec<StepHold> holds() const;
@@ -131,7 +133,7 @@ public:
   StepCounts came_as(uint32_t shape) const;
   StepProduct product(uint32_t shape) const;
   bool closed(uint32_t shape) const;
-  std::unique_ptr<std::string> brep(uint32_t shape) const;
+  std::unique_ptr<std::string> brep(uint32_t shape, bool settled) const;
 
   uint32_t solids() const;
   uint32_t shape_of(uint32_t solid) const;

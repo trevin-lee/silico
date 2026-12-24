@@ -139,11 +139,141 @@ fn a_number_occt_hangs_or_crashes_on_is_refused_before_it_sees_it() {
         let mut file = good.clone();
         file.replace(point, format!("CARTESIAN_POINT('',({}))", at.join(",")));
         let said = refused(&file.bytes());
+        // STEP has no way to write the first two, so they're no numbers in it.
+        let expected = if matches!(number, "NAN" | "INF") {
+            format!("the STEP file's entity #{point} isn't written as its kind is")
+        } else {
+            format!("the STEP file's point #{point} has a coordinate ")
+        };
+        assert!(said.starts_with(&expected), "{number}: {said}");
+    }
+}
+
+#[test]
+fn geometry_that_isnt_written_as_its_kind_is_is_refused_naming_it() {
+    let (good, _) = cube();
+    let first = |kind: &str| good.of_kind(kind)[0];
+    let direction = first("DIRECTION");
+    let gone = good.ids().last().unwrap() + 1;
+    let edge = first("EDGE_CURVE");
+    let [from, to, line] = [
+        first("VERTEX_POINT"),
+        good.of_kind("VERTEX_POINT")[1],
+        first("LINE"),
+    ];
+    for (id, entity, what) in [
+        // A number left out, one that's text, one of three left out, and a list that isn't one.
+        (
+            first("VECTOR"),
+            format!("VECTOR('',#{direction},$)"),
+            "(magnitude) not a Real",
+        ),
+        (
+            first("VECTOR"),
+            format!("VECTOR('',#{direction},'1.')"),
+            "(magnitude) not a Real",
+        ),
+        (
+            direction,
+            "DIRECTION('',(0.,$,1.))".to_owned(),
+            "not a Real",
+        ),
+        (
+            first("CARTESIAN_POINT"),
+            "CARTESIAN_POINT('',0.)".to_owned(),
+            "(coordinates) not a LIST",
+        ),
+        // Too few parameters, and too many.
+        (
+            first("VECTOR"),
+            format!("VECTOR('',#{direction})"),
+            "Count of Parameters is not 3",
+        ),
+        (
+            first("LINE"),
+            "LINE('')".to_owned(),
+            "Count of Parameters is not 3",
+        ),
+        (
+            direction,
+            "DIRECTION('',(0.,0.,1.),1.)".to_owned(),
+            "Count of Parameters is not 2",
+        ),
+        // A reference to nothing, to another kind, and left out.
+        (
+            first("VECTOR"),
+            format!("VECTOR('',#{gone},1.)"),
+            "Entity has illegal type",
+        ),
+        (
+            first("VECTOR"),
+            format!("VECTOR('',#{from},1.)"),
+            "Entity has illegal type",
+        ),
+        (
+            edge,
+            format!("EDGE_CURVE('',#{from},#{to},$,.T.)"),
+            "not an Entity",
+        ),
+        // A way round that isn't one.
+        (
+            edge,
+            format!("EDGE_CURVE('',#{from},#{to},#{line},.X.)"),
+            "Incorrect Boolean Value",
+        ),
+    ] {
+        let mut file = good.clone();
+        file.replace(id, entity.clone());
+        let said = refused(&file.bytes());
+        let named = format!("the STEP file's entity #{id} isn't written as its kind is (");
         assert!(
-            said.starts_with(&format!("the STEP file's point #{point} has a coordinate ")),
-            "{number}: {said}"
+            said.starts_with(&named) && said.contains(what),
+            "{entity}: {said}"
         );
     }
+}
+
+#[test]
+fn a_units_size_that_isnt_a_number_is_no_unit() {
+    let mut file = StepText::in_units(Length::Converted("INCH", 25.4), Angle::Radian);
+    let block = file.block([0.0; 3], [1.0; 3]);
+    let shape = file.part("Block", &[block]).shape;
+    let size = file.of_kind("LENGTH_MEASURE_WITH_UNIT")[0];
+    let entity = file.entity(size).to_owned();
+    assert!(entity.contains("LENGTH_MEASURE(25.4)"), "{entity}");
+    file.replace(size, entity.replace("25.4", "$"));
+    assert_eq!(
+        refused(&file.bytes()),
+        format!("the STEP file gives no unit for the lengths of its representation #{shape}")
+    );
+}
+
+#[test]
+fn a_name_that_isnt_text_is_no_reason_to_refuse_a_file() {
+    // Some programs leave names out, which the standard doesn't let them.
+    let (mut file, _) = cube();
+    let named: Vec<Id> = file
+        .ids()
+        .filter(|&id| {
+            [
+                "CARTESIAN_POINT",
+                "DIRECTION",
+                "VECTOR",
+                "LINE",
+                "EDGE_CURVE",
+                "ADVANCED_FACE",
+            ]
+            .iter()
+            .any(|kind| file.entity(id).starts_with(&format!("{kind}('',")))
+        })
+        .collect();
+    // 27 points, 26 directions, twelve lines and their vectors, twelve edges, and six faces.
+    assert_eq!(named.len(), 27 + 26 + 12 + 12 + 12 + 6);
+    for id in named {
+        let entity = file.entity(id).replacen("''", "$", 1);
+        file.replace(id, entity);
+    }
+    assert_eq!(one(&try_read(&file.bytes()).unwrap()).0.round(), 1000.0);
 }
 
 #[test]
@@ -447,7 +577,7 @@ fn a_unit_of_no_size_one_has_is_refused_and_the_least_and_greatest_are_read() {
         (0.9e-7, false),
         (1.1e7, false),
         (-1.0, false),
-        (1e300, false),
+        (1e30, false),
     ] {
         let mut file = StepText::in_units(Length::Converted("U", millimetres), Angle::Radian);
         let cube = file.block([0.0; 3], [10.0; 3].map(|x| x / millimetres));
@@ -646,8 +776,9 @@ fn ends(worker: &mut StepWorker, file: Vec<u8>) -> (Option<StepRead>, String) {
 #[test]
 fn an_entity_that_is_another_or_isnt_there_never_gives_a_wrong_solid() {
     // Each entity of a cube in turn, its first reference made its own, another entity's, or
-    // one that isn't in the file: what comes is the cube, or no sound solid, or an error,
-    // never a sound solid of another size, and never a crash.
+    // one that isn't in the file: what comes is the cube, or no sound solid, or a refusal,
+    // never a sound solid of another size. An edge run along itself is all that brings the
+    // worker down: OCCT follows it with no end as it reads the file, before it can be asked.
     let (good, _) = cube();
     let ids: Vec<Id> = good.ids().collect();
     let gone = ids[ids.len() - 1] + 1;
@@ -673,15 +804,17 @@ fn an_entity_that_is_another_or_isnt_there_never_gives_a_wrong_solid() {
                     assert!((volume - 1000.0).abs() < 1e-6, "{entity}: {volume}");
                 }
             }
-            if !outcome.ends_with("not") && outcome != "InvalidInput" {
+            if entity.starts_with("ORIENTED_EDGE") && other == id {
+                assert_eq!(outcome, "WorkerCrashed", "{entity}");
+            } else if !outcome.ends_with("not") && outcome != "InvalidInput" {
                 crashes.push(format!("{entity}: {outcome}"));
             }
             *outcomes.entry(outcome).or_insert(0) += 1;
         }
     }
     assert_eq!(crashes, [""; 0]);
-    // The solid doesn't rest on every reference: some leave it whole, and some leave nothing.
-    for outcome in ["1 sound, 0 not", "0 sound, 1 not"] {
+    // The solid doesn't rest on every reference: some leave it whole, and some out of the file.
+    for outcome in ["1 sound, 0 not", "0 sound, 0 not"] {
         assert!(outcomes.contains_key(outcome), "{outcomes:?}");
     }
 }

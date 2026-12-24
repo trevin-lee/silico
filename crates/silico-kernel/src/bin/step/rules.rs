@@ -233,7 +233,8 @@ pub(super) fn by_number<E>(
             *entity = number(*entity)?;
             *angle = number(*angle)?;
         }
-        StepFault::FarPoint { entity, .. }
+        StepFault::Unread { entity, .. }
+        | StepFault::FarPoint { entity, .. }
         | StepFault::HoldsItself { entity }
         | StepFault::NoLengthUnit { entity }
         | StepFault::LengthUnit { entity, .. }
@@ -465,7 +466,7 @@ mod tests {
         for angle in [
             1.0,
             0.017_453_292_519_943_295,
-            6.283_185_307_179_586,
+            std::f64::consts::TAU,
             1e-7,
             7.0,
         ] {

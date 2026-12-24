@@ -42,6 +42,13 @@ mod ffi {
         held: u32,
     }
 
+    /// An entity that isn't written as its kind is, if `entity` isn't 0, and what OCCT couldn't
+    /// take of it.
+    struct StepUnread {
+        entity: u32,
+        what: String,
+    }
+
     /// A point with a coordinate past the limit asked of, if `entity` isn't 0.
     struct StepFar {
         entity: u32,
@@ -113,6 +120,7 @@ mod ffi {
         fn step_reading<'a>(file: &'a [u8]) -> Result<UniquePtr<StepReading<'a>>>;
         fn parsed(self: &StepReading) -> bool;
         fn number(self: &StepReading, entity: u32) -> Result<u32>;
+        fn unread(self: &StepReading) -> Result<StepUnread>;
         fn far_point(self: &StepReading, limit: f64) -> Result<StepFar>;
         fn stated(self: &StepReading) -> Result<Vec<u32>>;
         fn holds(self: &StepReading) -> Result<Vec<StepHold>>;
@@ -127,7 +135,7 @@ mod ffi {
         fn came_as(self: &StepReading, shape: u32) -> Result<StepCounts>;
         fn product(self: &StepReading, shape: u32) -> Result<StepProduct>;
         fn closed(self: &StepReading, shape: u32) -> Result<bool>;
-        fn brep(self: &StepReading, shape: u32) -> Result<UniquePtr<CxxString>>;
+        fn brep(self: &StepReading, shape: u32, settled: bool) -> Result<UniquePtr<CxxString>>;
         fn solids(self: &StepReading) -> u32;
         fn shape_of(self: &StepReading, solid: u32) -> Result<u32>;
         fn place(self: &StepReading, solid: u32) -> Result<StepPlaced>;

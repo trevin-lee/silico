@@ -2,8 +2,9 @@
 //! held to two others': FreeCAD 1.1.3's solids of the same file, and the volume the file
 //! itself states, worked out by the CAD system that wrote it.
 
+use silico_core::kernel::KernelWorker;
 use silico_core::step_worker::{StepReader, StepWorkers};
-use silico_protocol::{Blob, StepCame, StepRead};
+use silico_protocol::{Blob, ReadSolid, StepCame, StepRead};
 
 use crate::corpus::FileRead;
 
@@ -18,8 +19,8 @@ pub struct Solid {
 }
 
 /// How far a solid's volume may be from FreeCAD's, in proportion: both read with one OCCT,
-/// and measure with rules of their own.
-const AS_FREECAD: f64 = 1e-6;
+/// and measure by one rule, on math libraries of their own.
+const AS_FREECAD: f64 = 1e-9;
 
 /// How far a solid's volume may be from the one its file states, in proportion. The worst of
 /// the 13 files that are met is 3.02e-6 out (docs/ports/step-import.md, *Healing is what makes
@@ -92,6 +93,15 @@ const HOLD_A_VOLUME: usize = 15;
 /// were read.
 pub fn differences(files: &[FileRead]) -> (Vec<String>, String) {
     let workers = StepWorkers::new();
+    // As FreeCAD measures one: Silico's own rule is up to 6.5e-5 from it on these parts.
+    let mut kernel = None;
+    let mut volume = |solid: &ReadSolid| -> Result<f64, silico_core::Error> {
+        let kernel = match &mut kernel {
+            Some(kernel) => kernel,
+            none => none.insert(KernelWorker::start()?),
+        };
+        Ok(kernel.measure_as_freecad(&solid.shape)?.volume)
+    };
     let mut found = Vec::new();
     let (mut were_read, mut stated) = (0, 0);
     for file in files {
@@ -106,7 +116,7 @@ pub fn differences(files: &[FileRead]) -> (Vec<String>, String) {
             Ok((read, _)) => {
                 were_read += 1;
                 stated += usize::from(STATED.iter().any(|s| s.file == file.name));
-                compared(&file.name, &read, &file.solids)
+                compared(&file.name, &read, &file.solids, &mut volume)
             }
             Err(why) => vec![why],
         };
@@ -126,8 +136,14 @@ pub fn differences(files: &[FileRead]) -> (Vec<String>, String) {
     (found, said)
 }
 
-/// How Silico's reading of `file` differs from FreeCAD's solids, and from what it states.
-fn compared(file: &str, read: &StepRead, freecad: &[Solid]) -> Vec<String> {
+/// How Silico's reading of `file` differs from FreeCAD's solids, and from what it states, each
+/// solid's `volume` measured as FreeCAD measures it.
+fn compared(
+    file: &str,
+    read: &StepRead,
+    freecad: &[Solid],
+    volume: &mut impl FnMut(&ReadSolid) -> Result<f64, silico_core::Error>,
+) -> Vec<String> {
     let mut found = Vec::new();
     let mut solids = Vec::new();
     for (n, (solid, shape)) in read.placed().enumerate() {
@@ -135,12 +151,15 @@ fn compared(file: &str, read: &StepRead, freecad: &[Solid]) -> Vec<String> {
             StepCame::Solid(_) if solid.far.is_some() => {
                 found.push(format!("solid {} is too far", n + 1));
             }
-            StepCame::Solid(sound) => solids.push(Solid {
-                volume: sound.summary.volume,
-                faces: sound.summary.faces,
-                edges: sound.summary.edges,
-                vertices: sound.summary.vertices,
-            }),
+            StepCame::Solid(sound) => match volume(sound) {
+                Ok(volume) => solids.push(Solid {
+                    volume,
+                    faces: sound.summary.faces,
+                    edges: sound.summary.edges,
+                    vertices: sound.summary.vertices,
+                }),
+                Err(e) => found.push(format!("solid {} can't be measured: {e}", n + 1)),
+            },
             StepCame::Faulty(fault) => found.push(format!("solid {} {fault}", n + 1)),
             StepCame::Otherwise(counts) => {
                 found.push(format!("solid {} came as {counts}", n + 1));
@@ -217,6 +236,11 @@ mod tests {
             triangulated,
             other_files: 0,
         }
+    }
+
+    /// [`compared`], each solid's volume the one it's said to have.
+    fn compared(file: &str, read: &StepRead, freecad: &[Solid]) -> Vec<String> {
+        super::compared(file, read, freecad, &mut |solid| Ok(solid.summary.volume))
     }
 
     const BOX: Solid = Solid {
@@ -345,7 +369,7 @@ mod tests {
 
     #[test]
     fn volumes_are_the_same_within_their_proportion_only() {
-        assert!(within(1.000_000_9, 1.0, AS_FREECAD) && !within(1.000_001_1, 1.0, AS_FREECAD));
+        assert!(within(1.0 + 0.9e-9, 1.0, AS_FREECAD) && !within(1.0 + 1.1e-9, 1.0, AS_FREECAD));
         assert!(!within(f64::NAN, 1.0, AS_FREECAD) && !within(-1.0, 1.0, AS_FREECAD));
     }
 }

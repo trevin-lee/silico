@@ -41,6 +41,11 @@ uint32_t StepReading::number(uint32_t index) const {
   return static_cast<uint32_t>(reading_->number(index_of(index)));
 }
 
+StepUnread StepReading::unread() const {
+  const silico_step::Unread unread = reading_->unread();
+  return {index_of(unread.entity), rust::String::lossy(unread.what)};
+}
+
 StepFar StepReading::far_point(double limit) const {
   const silico_step::FarPoint far = reading_->far_point(limit);
   return {index_of(far.entity), far.value};
@@ -149,8 +154,9 @@ StepProduct StepReading::product(uint32_t shape) const {
 
 bool StepReading::closed(uint32_t shape) const { return silico_step::closed(sound(shape)); }
 
-std::unique_ptr<std::string> StepReading::brep(uint32_t shape) const {
-  return std::make_unique<std::string>(brep_bytes(sound(shape).Located(TopLoc_Location())));
+std::unique_ptr<std::string> StepReading::brep(uint32_t shape, bool settled) const {
+  const TopoDS_Shape solid = sound(shape).Located(TopLoc_Location());
+  return std::make_unique<std::string>(brep_bytes(settled ? silico_step::settled(solid) : solid));
 }
 
 uint32_t StepReading::solids() const { return static_cast<uint32_t>(placed_.size()); }

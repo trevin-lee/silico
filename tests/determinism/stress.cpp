@@ -2322,8 +2322,8 @@ std::string draftEntry(Make make) {
 // their order, summarized together as every other case is, so their bytes hold their order too,
 // and besides: how many they are; which of the file's solids each is, by its rank among them;
 // what each of the file's solids that didn't come as one came as (solids, and shells, faces,
-// wires, edges, and vertices in none); what else came, in no solid; and the volume that was
-// written. The healing goes through maps keyed by address (docs/ports/step-import.md, *What
+// wires, edges, and vertices in none); what else came, in no solid; and of the shape that was
+// written, its volume, its solids, and whether it was valid. The healing goes through maps keyed by address (docs/ports/step-import.md, *What
 // was measured*), and voids27, voids27_turned, cells_one_shell, and checker_edges are made to
 // reach them. Seeded apart from every case before them, and written after them.
 
@@ -2385,10 +2385,13 @@ std::string stepEntry(Make make) {
     }
     GProp_GProps written;
     BRepGProp::VolumeProperties(c.shape, written);
+    int solids = 0;
+    for (TopExp_Explorer at(c.shape, TopAbs_SOLID); at.More(); at.Next()) ++solids;
     std::string body = summarize(all, false);
     body.pop_back();  // the closing brace
     return body + ", \"solids\": " + std::to_string(placed.size()) + ", \"of\": \"" + of + "\", \"came_as\": \"" + came +
-           "\", \"loose\": \"" + stepCounts(counts) + "\", \"written\": \"" + hexd(written.Mass()) + "\"}";
+           "\", \"loose\": \"" + stepCounts(counts) + "\", \"written\": \"" + hexd(written.Mass()) + "\", \"written_solids\": " + std::to_string(solids) +
+           ", \"written_valid\": " + (BRepCheck_Analyzer(c.shape).IsValid() ? "1" : "0") + "}";
   } catch (const Standard_Failure& e) {
     return "{" + failureOf(e) + "}";
   } catch (const std::exception& e) {

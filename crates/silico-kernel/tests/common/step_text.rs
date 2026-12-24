@@ -331,6 +331,17 @@ impl StepText {
         self.add(format!("MANIFOLD_SOLID_BREP('',#{shell})"))
     }
 
+    /// A solid that comes with no face: its one is a plane's, bounded by a point.
+    pub fn faceless(&mut self) -> Id {
+        let vertex = self.vertex([0.0; 3]);
+        let around = self.add(format!("VERTEX_LOOP('',#{vertex})"));
+        let bound = self.add(format!("FACE_OUTER_BOUND('',#{around},.T.)"));
+        let frame = self.placement([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        let plane = self.add(format!("PLANE('',#{frame})"));
+        let face = self.add(format!("ADVANCED_FACE('',(#{bound}),#{plane},.T.)"));
+        self.solid(&[face])
+    }
+
     /// A box `size` across, its least corner at `at`.
     pub fn block(&mut self, at: [f64; 3], size: [f64; 3]) -> Id {
         let (corners, faces) = box_of(at, size);

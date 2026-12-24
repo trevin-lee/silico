@@ -7,8 +7,8 @@ writes and the STEP worker's recipe reads (crates/silico-kernel/cpp/step_read.h)
 cylinders, and ball have closed forms: the solids read back together must have their volume,
 area, centre of mass, and box, their faces, edges, and vertices, and no more; each of the
 file's solids that isn't one solid must be told, with what it came as; and each solid must be
-the file's own, in the file's order. Every random file (`step000` on) that holds solids must
-give back as many, of the volume that was written, valid if they were.
+the file's own, in the file's order. Every random file (`step000` on) of valid solids must give
+back as many, valid, of the volume that was written.
 """
 
 import json
@@ -17,6 +17,9 @@ import struct
 import sys
 
 TOLERANCE = 1e-9
+# How far a random solid's volume may be from the one written, in proportion: healing moves its
+# surfaces' edges within their tolerances, and OCCT measures volume to about this.
+HEALED = 1e-4
 
 
 def number(h):
@@ -98,9 +101,12 @@ ROWS = {
     "voids27_turned": ([cube_with_voids()], "1", "", "1/0/0/0/0/0"),
     # Eight cubes called one.
     "checker_edges": ([FAR], "1 2", "8/0/0/0/0/0", "2/0/0/0/0/0"),
-    "cells_one_shell": ([FAR], None, None, None),
-    "open_between": ([CUBE, Box(40, 0, 0, 20, 20, 20)], None, None, None),
-    "loose": ([CUBE], None, None, None),
+    # The cells come as shells and no solid: how many shells is OCCT's to say, not hand's.
+    "cells_one_shell": ([FAR], "1 2", None, "2/0/0/0/0/0"),
+    # The five faces left of the cube between are one shell.
+    "open_between": ([CUBE, Box(40, 0, 0, 20, 20, 20)], "1 2 3", "0/1/0/0/0/0", "3/0/0/0/0/0"),
+    # Of what's in no solid, STEP holds a face as a shell of one, and a wire as its four edges.
+    "loose": ([CUBE], "1", "", "1/1/0/0/5/1"),
 }
 
 
@@ -130,18 +136,27 @@ def main(path):
         # A solid placed many times over shares its faces' geometry and nothing else.
         check(name, "the count of faces, edges, and vertices", entry["counts"], "/".join(str(sum(s.counts[i] for s in solids)) for i in range(3)))
         check(name, "the check of its validity", entry["valid"], 1)
-        if of is not None:
-            check(name, "the order of the file's solids", entry["of"], of)
+        check(name, "the order of the file's solids", entry["of"], of)
+        check(name, "what came", entry["loose"], loose)
+        if came_as is not None:
             check(name, "what came as no solid", entry["came_as"], came_as)
-            check(name, "what came", entry["loose"], loose)
+        else:
+            check(name, "how many solids came of what isn't one", entry["came_as"].split("/")[0], "0")
 
     random = {k: v for k, v in run.items() if k.startswith("step") and k[4:].isdigit()}
     read = 0
     for name, entry in random.items():
-        if "volume" not in entry:
+        if "volume" not in entry or not entry["written_valid"] or not entry["written_solids"]:
             continue
         read += 1
-        check(name, "the volume", number(entry["volume"][0]), number(entry["written"]))
+        check(name, "the count of its solids", entry["solids"], entry["written_solids"])
+        check(name, "the check of its validity", entry["valid"], 1)
+        got, want = number(entry["volume"][0]), number(entry["written"])
+        if not abs(got - want) <= HEALED * want:
+            wrong.append(f"{name}: the volume is {got!r}, and {want!r} was written")
+    # Fewer, and the random files would say little.
+    if read < 30:
+        wrong.append(f"only {read} of {len(random)} random files are of valid solids")
 
     if wrong:
         print("\n".join(wrong), file=sys.stderr)

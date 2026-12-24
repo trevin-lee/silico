@@ -59,6 +59,10 @@ pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
 
 /// What keeps the file from being transferred at all, if anything.
 fn before(mut reading: Pin<&mut ffi::StepReading>) -> Result<Option<StepFault>, Failure> {
+    let ffi::StepUnread { entity, what } = reading.unread().map_err(thrown)?;
+    if entity != 0 {
+        return Ok(Some(StepFault::Unread { entity, what }));
+    }
     let far = reading.far_point(MAX_STEP_COORDINATE).map_err(thrown)?;
     if far.entity != 0 {
         return Ok(Some(StepFault::FarPoint {
@@ -112,15 +116,24 @@ fn shape(reading: &ffi::StepReading, n: u32) -> Result<StepShape, Failure> {
     })
 }
 
-/// The `n`th shape's solid, or why it isn't sound. Its B-rep is read back as the kernel reads
-/// one, so what's measured is what's sent. What the kernel refuses of it is the solid's fault,
-/// and the rest of the file's solids still come; a worker short of memory, or broken, is the
-/// request's.
+/// The `n`th shape's solid, or why it isn't sound. One that's valid until its B-rep is read
+/// back, its healed edges a last digit past their tolerances, is settled there.
 fn solid(reading: &ffi::StepReading, n: u32) -> Result<StepCame, Failure> {
     if !reading.closed(n).map_err(thrown)? {
         return Ok(StepCame::Faulty(SolidFault::Open));
     }
-    let brep = sealed(&reading.brep(n).map_err(thrown)?)?;
+    match as_sent(reading, n, false)? {
+        StepCame::Faulty(SolidFault::Invalid) => as_sent(reading, n, true),
+        came => Ok(came),
+    }
+}
+
+/// The `n`th shape's solid, `settled` or as it came, or why it isn't sound. Its B-rep is read
+/// back as the kernel reads one, so what's measured is what's sent. What the kernel refuses of
+/// it is the solid's fault, and the rest of the file's solids still come; a worker short of
+/// memory, or broken, is the request's.
+fn as_sent(reading: &ffi::StepReading, n: u32, settled: bool) -> Result<StepCame, Failure> {
+    let brep = sealed(&reading.brep(n, settled).map_err(thrown)?)?;
     match measured(brep) {
         Ok(came) => Ok(came),
         Err(refused) => {
