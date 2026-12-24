@@ -1,7 +1,8 @@
 """Cases with answers by hand: each a deck, and what reading its results should find.
 
 `cases()` gives (name, mesh's size, deck, read), `read(run)` a list of
-(what, value, answer, the largest relative error allowed).
+(what, value, answer, the largest relative error allowed, or of an answer of 0, the largest
+miss).
 """
 
 import math
@@ -108,7 +109,7 @@ def cantilever(cells, poisson, kind="C3D10"):
             ("stress at mid-length", stress(at_middle), bending(50), loose),
             ("stress one depth from the root", stress(at_depth), bending(10), loose),
             ("stress at the root" + (" (its peak: singular)" if poisson else ""), stress(at_wall), bending(0), 1.0 if poisson else loose),
-            *((f"loads held, and {what}", 1 + by, 1, 1e-4) for what, by in missed.items()),
+            *((f"loads held, and {what}", by, 0, 1e-4) for what, by in missed.items()),
         ]
 
     text = static(deck, "*CLOAD", *down)
@@ -128,7 +129,7 @@ def in_full():
         return [
             ("nodes whose displacement is the restart's", same, len(held) / 4, 0),
             ("results, and an end", len(found) + ended, 5, 0),
-            *((f"loads held, and {what}", 1 + by, 1, 1e-9) for what, by in balance(deck, found).items()),
+            *((f"loads held, and {what}", by, 0, 1e-9) for what, by in balance(deck, found).items()),
         ]
 
     return deck, read
