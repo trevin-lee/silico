@@ -1,0 +1,85 @@
+# Temporary: docs/study/simulation-solver.md's measurements. Deleted before its PR is ready.
+name: simulation spike
+on:
+  push:
+    branches: [docs/simulation-solver]
+    paths: [.github/workflows/simulation-spike.yml]
+permissions:
+  contents: read
+concurrency:
+  group: simulation-spike-${{ github.sha }}
+jobs:
+  packaged:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.81.0
+          run-install: false
+      - name: CalculiX from conda-forge
+        run: |
+          set -euxo pipefail
+          mkdir "$RUNNER_TEMP/ccx" && cd "$RUNNER_TEMP/ccx"
+          pixi init .
+          /usr/bin/time pixi add calculix==2.24
+          pixi list
+          cat pixi.lock | grep -A2 calculix
+          bin=$PWD/.pixi/envs/default/bin/ccx
+          echo "CCX=$bin" >>"$GITHUB_ENV"
+          ls -l "$bin"
+          du -sh .pixi/envs/default
+          if [ "$(uname)" = Darwin ]; then otool -L "$bin"; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; nm -u "$bin" | tr '\n' ' '
+          else ldd "$bin"; lscpu | head -20; free -g; nm -D --undefined-only "$bin" | awk '{print $NF}' | tr '\n' ' '; readelf -d "$bin" | head -20; fi
+          "$bin" -v
+          strings "$bin" | grep -iE "pastix|pardiso|spooles|taucs|not linked|arpack" | sort -u | head -40 || true
+      - name: Answers by hand, one thread
+        run: cd tests/simulation && python3 check.py "$CCX" 1
+        continue-on-error: true
+      - name: Answers by hand, every thread
+        run: cd tests/simulation && python3 check.py "$CCX" "$(getconf _NPROCESSORS_ONLN)"
+        continue-on-error: true
+      - name: A small disk
+        run: |
+          set -euxo pipefail
+          if [ "$(uname)" = Darwin ]; then
+            hdiutil create -size 16m -fs HFS+ -volname small "$RUNNER_TEMP/small.dmg"
+            hdiutil attach "$RUNNER_TEMP/small.dmg" -mountpoint "$RUNNER_TEMP/small"
+          else
+            mkdir "$RUNNER_TEMP/small"
+            sudo mount -t tmpfs -o size=16m,mode=777 tmpfs "$RUNNER_TEMP/small"
+          fi
+          echo "SMALL_DISK=$RUNNER_TEMP/small" >>"$GITHUB_ENV"
+      - name: Failures, one thread
+        run: cd tests/simulation && python3 edges.py "$CCX" 1 | tee "$RUNNER_TEMP/edges-1.jsonl"
+        continue-on-error: true
+      - name: Failures, every thread
+        run: cd tests/simulation && python3 edges.py "$CCX" "$(getconf _NPROCESSORS_ONLN)" | tee "$RUNNER_TEMP/edges-n.jsonl"
+        continue-on-error: true
+      - name: Repeatability
+        run: cd tests/simulation && python3 measure.py repeat "$CCX" "$(getconf _NPROCESSORS_ONLN)" "$RUNNER_TEMP/kept"
+        continue-on-error: true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: packaged-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/kept
+            ${{ runner.temp }}/edges-*.jsonl
+  compare:
+    needs: packaged
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/all
+      - run: |
+          cd tests/simulation
+          python3 measure.py compare "$RUNNER_TEMP/all/packaged-ubuntu-24.04/kept" "$RUNNER_TEMP/all/packaged-macos-15/kept"

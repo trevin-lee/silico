@@ -1,0 +1,271 @@
+"""Decks and circumstances CalculiX should fail on, and what it does instead: its exit status,
+what it says, and the files it leaves. `python3 edges.py CCX [THREADS]` prints a row for each.
+
+Each deck is a 10 mm steel cube, held at its foot and pulled at its top, with one thing wrong.
+"""
+
+import json
+import math
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+from fea import Deck, Mesh, environment, read_frd, run
+
+HELD = ["*BOUNDARY", "FOOT, 1, 3"]
+PULL = ["*CLOAD", "TOP, 3, 250."]
+
+
+def cube(kind="C3D8", cells=(1, 1, 1), material=None, section=None, held=HELD, load=PULL, step=None, extra=()):
+    mesh = Mesh(cells, lambda u, v, w: (10 * u, 10 * v, 10 * w), kind)
+    deck = Deck(mesh).nodes("FOOT", mesh.plane(2, 0)).nodes("TOP", mesh.plane(2, 1))
+    deck.add(*(material or ["*MATERIAL, NAME=M", "*ELASTIC", "210000., 0.3"]))
+    deck.add(*(["*SOLID SECTION, ELSET=EALL, MATERIAL=M"] if section is None else section))
+    deck.add(*held, *extra, "*STEP", *(step or ["*STATIC"]), *load, "*NODE FILE", "U, RF", "*EL FILE", "S", "*END STEP")
+    return deck.text()
+
+
+def two_cubes():
+    """The cube, and another beside it that nothing holds."""
+    other = [
+        "*NODE, NSET=NALL", *(f"{100 + n}, {30 + x}., {y}., {z}." for n, (x, y, z) in enumerate(
+            [(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0), (0, 0, 10), (10, 0, 10), (10, 10, 10), (0, 10, 10)], 1)),
+        "*ELEMENT, TYPE=C3D8, ELSET=EALL", "100, 101, 102, 103, 104, 105, 106, 107, 108",
+    ]
+    whole = cube(load=["*CLOAD", "TOP, 3, 250.", "105, 1, 1."])
+    return whole.replace("*NSET, NSET=FOOT", "\n".join(other) + "\n*NSET, NSET=FOOT", 1)
+
+
+def swap(text, old, new):
+    if old not in text:
+        raise ValueError(f"no {old!r} in the deck")
+    return text.replace(old, new, 1)
+
+
+def turned_inside_out(kind):
+    """The cube's first element with two of its nodes swapped, or folded through itself."""
+    lines = cube(kind).split("\n")
+    at = next(i for i, line in enumerate(lines) if line.startswith("*ELEMENT")) + 1
+    fields = lines[at].split(", ")
+    if kind == "C3D8":
+        fields = [fields[0], *fields[5:9], *fields[1:5]]
+    else:
+        fields[1], fields[2] = fields[2], fields[1]
+    lines[at] = ", ".join(fields)
+    return "\n".join(lines)
+
+
+def decks():
+    yield "sound", cube()
+    # What holds it.
+    yield "nothing held", cube(held=[])
+    yield "nothing held, load balanced", cube(held=[], load=["*CLOAD", "TOP, 3, 250.", "FOOT, 3, -250."])
+    yield "nothing held, C3D10", cube("C3D10", (2, 2, 2), held=[])
+    yield "held in z alone", cube(held=["*BOUNDARY", "FOOT, 3, 3"])
+    yield "free to turn", cube(held=["*BOUNDARY", "1, 1, 3"], load=["*CLOAD", "TOP, 1, 250."])
+    yield "a second body nothing holds", two_cubes()
+    yield "nothing held, scaling", cube(held=[], step=["*STATIC, SOLVER=ITERATIVE SCALING"])
+    yield "nothing held, Cholesky", cube(held=[], step=["*STATIC, SOLVER=ITERATIVE CHOLESKY"])
+    yield "nothing held, frequency", cube(
+        held=[], load=[], material=["*MATERIAL, NAME=M", "*ELASTIC", "210000., 0.3", "*DENSITY", "7.85E-9"],
+        cells=(3, 3, 3), step=["*FREQUENCY", "8"])
+    # Its mesh.
+    yield "inverted C3D8", turned_inside_out("C3D8")
+    yield "inverted C3D4", turned_inside_out("C3D4")
+    yield "inverted C3D10", turned_inside_out("C3D10")
+    yield "flat element", swap(cube(), "2, 0.0, 0.0, 10.0", "2, 0.0, 0.0, 0.0")
+    yield "node not defined", swap(cube(), "*ELEMENT, TYPE=C3D8, ELSET=EALL\n1, ", "*ELEMENT, TYPE=C3D8, ELSET=EALL\n1, 9")
+    yield "node at NaN", swap(cube(), "2, 0.0, 0.0, 10.0", "2, 0.0, 0.0, NaN")
+    # Its material.
+    yield "section names no material", cube(section=["*SOLID SECTION, ELSET=EALL, MATERIAL=OTHER"])
+    yield "no section", cube(section=[])
+    yield "material with no stiffness", cube(material=["*MATERIAL, NAME=M", "*DENSITY", "7.85E-9"])
+    yield "E = 0", cube(material=["*MATERIAL, NAME=M", "*ELASTIC", "0., 0.3"])
+    yield "E < 0", cube(material=["*MATERIAL, NAME=M", "*ELASTIC", "-210000., 0.3"])
+    yield "E = NaN", cube(material=["*MATERIAL, NAME=M", "*ELASTIC", "NaN, 0.3"])
+    yield "nu = 0.5", cube(material=["*MATERIAL, NAME=M", "*ELASTIC", "210000., 0.5"])
+    yield "frequency with no density", cube(step=["*FREQUENCY", "2"], load=[])
+    # Its loads.
+    yield "no load", cube(load=[])
+    yield "NaN load", cube(load=["*CLOAD", "TOP, 3, NaN"])
+    yield "infinite load", cube(load=["*CLOAD", "TOP, 3, Infinity"])
+    yield "load past a double", cube(load=["*CLOAD", "TOP, 3, 1E400"])
+    yield "load of 1e300", cube(load=["*CLOAD", "TOP, 3, 1E300"])
+    yield "load on a missing node", cube(load=["*CLOAD", "999, 3, 250."])
+    yield "load on a missing set", cube(load=["*CLOAD", "NONE, 3, 250."])
+    yield "load is words", cube(load=["*CLOAD", "TOP, 3, heavy"])
+    yield "load with a decimal comma", cube(load=["*CLOAD", "TOP, 3, 250,5"])
+    # Its text.
+    yield "card misspelled", swap(cube(), "*CLOAD", "*CLOUD")
+    yield "option misspelled", swap(cube(), "*STATIC", "*STATIC, SOLVR=PASTIX")
+    yield "solver not built in: PASTIX", swap(cube(), "*STATIC", "*STATIC, SOLVER=PASTIX")
+    yield "solver not built in: PARDISO", swap(cube(), "*STATIC", "*STATIC, SOLVER=PARDISO")
+    yield "solver of no such name", swap(cube(), "*STATIC", "*STATIC, SOLVER=FASTEST")
+    yield "no *END STEP", swap(cube(), "*END STEP\n", "")
+    yield "cut off in its nodes", cube()[:60]
+    yield "no step", cube().split("*STEP")[0]
+    yield "empty", ""
+    yield "bytes of noise", bytes((i * 73 + i // 7) % 256 for i in range(4096))
+    # Large deflection that can't converge.
+    yield "crushed past nothing", cube(
+        cells=(2, 2, 2), held=HELD + ["TOP, 1, 2"], step=["*STATIC", "1., 1."], load=["*BOUNDARY", "TOP, 3, 3, -12."]
+    ).replace("*STEP", "*STEP, NLGEOM", 1)
+
+
+def look(ran):
+    """What a caller can tell from what a run left."""
+    row = {"ended": ran.ended(), "said it finished": ran.finished(), "seconds": round(ran.seconds, 3)}
+    row["errors"] = [line.strip() for line in ran.said.splitlines() if "*ERROR" in line][:4]
+    row["warnings"] = [line.strip() for line in ran.said.splitlines() if "*WARNING" in line][:4]
+    row["stderr"] = ran.errors.strip().splitlines()[:4]
+    try:
+        with open(os.path.join(ran.directory, "spooles.out"), errors="replace") as f:
+            row["spooles.out"] = " ".join(f.read().split())[-120:]
+    except OSError:
+        row["spooles.out"] = None
+    row["files"] = ran.files()
+    try:
+        found, ended = read_frd(ran.path(".frd"))
+        values = [v for block in found.values() for node in block.values() for v in node]
+        row["frd"] = {
+            "reached its end": ended, "results": sorted(found), "values": len(values),
+            "not finite": sum(not math.isfinite(v) for v in values),
+            "largest displacement": max((abs(v) for node in found.get("DISP", {}).values() for v in node), default=None),
+            "largest stress": max((abs(v) for node in found.get("STRESS", {}).values() for v in node), default=None),
+            "reaction in z": sum(node[2] for node in found.get("FORC", {}).values()) if "FORC" in found else None,
+        }
+    except (OSError, ValueError) as error:
+        row["frd"] = f"unreadable: {error}"
+    return row
+
+
+def long_deck():
+    """One that takes ccx tens of seconds: about 50,000 nodes."""
+    return cube("C3D10", (18, 18, 18))
+
+
+def show(name, row):
+    print(json.dumps({"case": name, **row}), flush=True)
+
+
+def killed_midway(ccx, threads, sent, after):
+    directory = tempfile.mkdtemp(prefix="ccx-")
+    with open(os.path.join(directory, "job.inp"), "w") as f:
+        f.write(long_deck())
+    child = subprocess.Popen([ccx, "-i", "job"], cwd=directory, env=environment(threads), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    time.sleep(after)
+    running = child.poll() is None
+    asked = time.monotonic()
+    child.send_signal(sent)
+    said, errors = child.communicate()
+    return {
+        "was running": running, "returned": child.returncode, "gone after ms": round(1000 * (time.monotonic() - asked), 1),
+        "said": said.decode(errors="replace").strip().splitlines()[-3:], "stderr": errors.decode(errors="replace").strip()[-200:],
+        "files": {f: os.path.getsize(os.path.join(directory, f)) for f in sorted(os.listdir(directory))},
+    }
+
+
+def outlives_its_parent(ccx, threads, group):
+    """Whether ccx runs on once the process that started it is killed: that process alone, or
+    with `group`, everything in its process group."""
+    directory = tempfile.mkdtemp(prefix="ccx-")
+    with open(os.path.join(directory, "job.inp"), "w") as f:
+        f.write(long_deck())
+    parent = subprocess.Popen(
+        [sys.executable, "-c", "import subprocess, sys\nc = subprocess.Popen([sys.argv[1], '-i', 'job'], stdout=subprocess.DEVNULL)\nprint(c.pid, flush=True)\nc.wait()", ccx],
+        cwd=directory, env=environment(threads), stdout=subprocess.PIPE, text=True, start_new_session=True,
+    )
+    child = int(parent.stdout.readline())
+    time.sleep(1)
+    (os.killpg if group else os.kill)(parent.pid, signal.SIGKILL)
+    parent.wait()
+    time.sleep(1)
+    try:
+        os.kill(child, 0)
+        alive = True
+        os.kill(child, signal.SIGKILL)
+    except ProcessLookupError:
+        alive = False
+    return {"ccx still running a second later": alive}
+
+
+def said_when(ccx, threads):
+    """When each line of its output reaches a pipe, in seconds, and when the files grow."""
+    directory = tempfile.mkdtemp(prefix="ccx-")
+    with open(os.path.join(directory, "job.inp"), "w") as f:
+        f.write(long_deck())
+    start = time.monotonic()
+    child = subprocess.Popen([ccx, "-i", "job"], cwd=directory, env=environment(threads), stdout=subprocess.PIPE)
+    lines = []
+    for line in child.stdout:
+        if line.strip():
+            lines.append((round(time.monotonic() - start, 2), line.decode(errors="replace").strip()[:90]))
+    child.wait()
+    return {"took": round(time.monotonic() - start, 2), "lines": lines}
+
+
+def full_disk(ccx, threads, small):
+    """Runs on `small`, a nearly full file system, given as a directory on it: as it is, and
+    with the space left cut to where the deck fits and the results don't."""
+    deck = cube("C3D10", (6, 6, 6))
+    rows = {}
+    for room in (4_000_000, 1_500_000, 700_000, 60_000, 0):
+        directory = os.path.join(small, "job")
+        shutil.rmtree(directory, ignore_errors=True)
+        os.mkdir(directory)
+        with open(os.path.join(directory, "job.inp"), "w") as f:
+            f.write(deck)
+        filler = os.path.join(small, "filler")
+        if os.path.exists(filler):
+            os.remove(filler)
+        free = shutil.disk_usage(small).free
+        try:
+            with open(filler, "wb", buffering=0) as f:
+                left = max(free - room, 0)
+                while left > 0:
+                    left -= f.write(bytes(min(left, 65536)))
+        except OSError:
+            pass
+        rows[f"{room} bytes free"] = {"free before": shutil.disk_usage(small).free, **look(run(ccx, None, directory, threads, 120))}
+        os.remove(filler)
+    return rows
+
+
+def main():
+    ccx = shutil.which(sys.argv[1]) or os.path.abspath(sys.argv[1])
+    threads = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+    for name, deck in decks():
+        show(name, look(run(ccx, deck, threads=threads, timeout=60)))
+    show("no such deck", look(run(ccx, None, threads=threads)))
+    long_name = "n" * 129
+    show("a name of 129 letters", look(run(ccx, None, threads=threads, name=long_name)))
+    held = tempfile.mkdtemp(prefix="ccx-")
+    with open(os.path.join(held, "job.inp"), "w") as f:
+        f.write(cube())
+    os.chmod(held, 0o500)
+    show("a directory it can't write", look(run(ccx, None, held, threads)))
+    os.chmod(held, 0o700)
+    spaced = os.path.join(tempfile.mkdtemp(prefix="ccx-"), "a b \u00e9")
+    os.mkdir(spaced)
+    show("a directory with a space and an accent", look(run(ccx, cube(), spaced, threads)))
+    if sys.platform.startswith("linux"):
+        show("memory capped at 300 MB", look(run(ccx, long_deck(), threads=threads, memory=300 << 20, timeout=600)))
+        show("memory capped at 1 GB", look(run(ccx, long_deck(), threads=threads, memory=1 << 30, timeout=600)))
+    for sent in (signal.SIGTERM, signal.SIGKILL, signal.SIGINT):
+        show(f"{sent.name} midway", killed_midway(ccx, threads, sent, 3))
+    show("its parent killed", outlives_its_parent(ccx, threads, False))
+    show("its parent's group killed", outlives_its_parent(ccx, threads, True))
+    show("what it says, and when", said_when(ccx, threads))
+    small = os.environ.get("SMALL_DISK")
+    if small:
+        for name, row in full_disk(ccx, threads, small).items():
+            show(f"disk with {name}", row)
+
+
+if __name__ == "__main__":
+    main()
