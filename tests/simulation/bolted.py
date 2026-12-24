@@ -4,7 +4,7 @@
 `python3 bolted.py small CCX`: docs/study/bolted-joints.md's six elements, whose answers are
 exact. Run it first.
 `python3 bolted.py m10 CCX [THREADS [ONLY]]`: that note's joint B, an M10 through two washers and two
-plates, meshed.
+plates, meshed; or those of its cases ONLY, a regular expression, finds.
 `python3 bolted.py check CCX [THREADS [ONLY]]`: every other joint, or those with ONLY in their
 names, against its values by hand. The bolt's force is taken twice in every step, from the
 stress in a layer of its shank and from *SECTION PRINT at its cut, and the script fails if one
@@ -30,7 +30,7 @@ import re
 import shutil
 import sys
 
-from fea import Deck, cross, doubles, environment, frd_lines, norm, num, read_frd, rout_records, run, sub, triple
+from fea import Deck, cross, doubles, environment, frd_lines, norm, num, number, read_frd, rout_records, run, sub, triple
 
 STEEL = 210000.0
 SHANK, HOLE = 5.0, 5.5
@@ -262,29 +262,45 @@ class Joint:
         return min(at, key=lambda n: (round(math.dist(self.xyz[n], point), 6), n))
 
 
-def deck(joint, preload, services, meets, stiff_heads, guided, load_to, slope=50 * STEEL, mu=0.2, keep=False, step="1., 1.", tight=None):
+def loaded(joint, load_to):
+    """The faces the service load pulls on, up and down: from one radius to another of the
+    plates' outer faces, or of the washers' the part round the heads (`washers`) or the part
+    under them (`under`), or the heads' own outer faces (`heads`)."""
+    grip, under = joint.grip, joint.washer[2] if joint.washer else 0
+    if load_to == "heads":
+        return joint.faces("bolt", grip + joint.thick, False), joint.faces("bolt", -joint.thick, True)
+    if load_to == "washers":
+        return joint.faces("nut washer", grip, False, joint.nut), joint.faces("washer", 0, True, joint.head)
+    if load_to == "under":
+        return joint.faces("nut washer", grip, False, high=joint.nut), joint.faces("washer", 0, True, high=joint.head)
+    return joint.faces("upper", grip - under, False, *load_to), joint.faces("lower", under, True, *load_to)
+
+
+def deck(joint, preload, services, meets, stiff_heads, guided, load_to, slope=50 * STEEL, mu=0.2, keep=False, step="1., 1.", tight=None, plates=None, look=False):
     """The joint's deck. `meets` is `tied` (by *TIE), `SURFACE TO SURFACE` or `NODE TO
-    SURFACE` (contact with friction), or `welded` contact (`TIED` contact springs). `load_to` is where the
-    service load comes in: from one radius to another of the plates' outer faces, `washers`, on
-    them round the heads, `under`, on them under the heads, or `heads`, on the heads' own outer
-    faces. `tight` is how far the
-    forces and the movement may be from settled, where ccx's own test is 0.005 and 0.01."""
+    SURFACE` (contact with friction), or `welded` contact (`TIED` contact springs). `load_to` is
+    where the service load comes in, as `loaded` has it. `tight` is how far the forces and the
+    movement may be from settled, where ccx's own test is 0.005 and 0.01. `plates` is the plates'
+    E, if it isn't the bolt's. `look` writes the contact pressures to the results file."""
     grip = joint.grip
     d = Deck()
     d.add("*NODE, NSET=NALL", *(f"{n}, {num(x)}, {num(y)}, {num(z)}" for n, (x, y, z) in joint.xyz.items()))
     hold = len(joint.xyz) + 1
     d.add(f"{hold}, 0, 0, {num(grip / 2)}")
-    for name, want in (("SOFT", False), ("HEADS", True)):
+    part = lambda at, body: "HEADS" if body == "bolt" and not 0 < joint.middle(at) < grip else "PLATES" if plates and body in ("lower", "upper") else "SOFT"
+    for name in ("SOFT", "HEADS", *(["PLATES"] if plates else [])):
         for kind in sorted(set(joint.kinds)):
             d.add(f"*ELEMENT, TYPE={kind}, ELSET={name}")
             for at, (body, of, e) in enumerate(zip(joint.bodies, joint.kinds, joint.elements)):
-                if of == kind and (body == "bolt" and not 0 < joint.middle(at) < grip) == want:
+                if of == kind and part(at, body) == name:
                     fields = [str(n) for n in (at + 1, *e)]
                     d.add(*(", ".join(fields[k : k + 12]) + ("," if k + 12 < len(fields) else "") for k in range(0, len(fields), 12)))
     d.add("*ELSET, ELSET=LAYER", *(f"{e}," for e in joint.shank()[0]))
     d.add("*NSET, NSET=HOLD", f"{hold},")
     d.add("*MATERIAL, NAME=STEEL", "*ELASTIC", f"{num(STEEL)}, 0.3", "*MATERIAL, NAME=STIFF", "*ELASTIC", f"{num(STEEL * (100 if stiff_heads else 1))}, 0.3")
     d.add("*SOLID SECTION, ELSET=SOFT, MATERIAL=STEEL", "*SOLID SECTION, ELSET=HEADS, MATERIAL=STIFF")
+    if plates:
+        d.add("*MATERIAL, NAME=PLATE", "*ELASTIC", f"{num(plates)}, 0.3", "*SOLID SECTION, ELSET=PLATES, MATERIAL=PLATE")
 
     def surface(name, faces):
         d.add(f"*SURFACE, NAME={name}, TYPE=ELEMENT", *(f"{e}, S{f}" for e, f, _ in faces))
@@ -336,18 +352,13 @@ def deck(joint, preload, services, meets, stiff_heads, guided, load_to, slope=50
         for slave, master in pairs:
             prints += [f"*CONTACT PRINT, SLAVE={slave}, MASTER={master}", "CF"]
     files = ["*NODE FILE", "U", "*EL FILE", "S"]
+    if look and meets != "tied":
+        files += ["*CONTACT FILE", "CDIS, CSTR"]
     static = ["*STATIC", step] if meets != "tied" else ["*STATIC"]
     if tight:
         d.add("*CONTROLS, PARAMETERS=FIELD", f"{num(tight)}, {num(tight)}, , , {num(tight)}")
     d.add("*STEP, INC=200", *(["*RESTART, WRITE, OVERLAY"] if keep else []), *static, "*CLOAD", f"{hold}, 1, {num(preload)}", *prints, *files, "*END STEP")
-    if load_to == "heads":
-        up, down = joint.faces("bolt", grip + joint.thick, False), joint.faces("bolt", -joint.thick, True)
-    elif load_to == "washers":
-        up, down = joint.faces("nut washer", grip, False, joint.nut), joint.faces("washer", 0, True, joint.head)
-    elif load_to == "under":
-        up, down = joint.faces("nut washer", grip, False, high=joint.nut), joint.faces("washer", 0, True, high=joint.head)
-    else:
-        up, down = joint.faces("upper", grip, False, *load_to), joint.faces("lower", 0, True, *load_to)
+    up, down = loaded(joint, load_to)
     for at, service in enumerate(services):
         d.add("*STEP, INC=200", *static)
         if at == 0:
@@ -455,6 +466,37 @@ def parted(ran, joint):
     return {"pairs": len(gaps), "apart, least": min(along), "apart, greatest": max(along), "sideways": max(math.hypot(*g[:2]) for g in gaps)}
 
 
+def seen(ran, joint, load_to):
+    """By step, from the results file: how far apart the loaded faces have moved, weighted as
+    the load is; and, where the contact's pressures were written, from and to what radius each
+    pair still presses, more than a hundredth of its most."""
+    sides = [joint.spread(faces, 1.0) for faces in loaded(joint, load_to)]
+    slaves = {slave: sorted({n for _, _, on in faces for n in on}) for slave, faces, *_ in joint.contacts()}
+    steps, step, block = {}, None, None
+    with open(ran.path(".frd"), errors="replace") as f:
+        for line in f:
+            if line.startswith("    1PSTEP"):
+                step = int(line.split()[3])
+            elif line.startswith(" -4") and step:
+                block = steps.setdefault(step, {})[line[5:13].strip()] = {}
+            elif line.startswith(" -3"):
+                block = None
+            elif line.startswith(" -1") and block is not None and int(line[3:13]) <= len(joint.xyz):
+                block[int(line[3:13])] = [number(line[at : at + 12]) for at in range(13, len(line.rstrip()), 12)]
+    out = {}
+    for step, got in steps.items():
+        up, down = (sum(w * got["DISP"][n][2] for n, w in side.items()) for side in sides)
+        out[step] = {"loaded faces apart": up - down}
+        if "CONTACT" in got:
+            out[step]["presses"] = {}
+            for slave, nodes in slaves.items():
+                by = {n: got["CONTACT"][n][3] for n in nodes if n in got["CONTACT"]}
+                most = max(by.values(), default=0)
+                at = [math.hypot(*joint.xyz[n][:2]) for n, p in by.items() if p > 0.01 * most > 0]
+                out[step]["presses"][slave] = [round(min(at), 2), round(max(at), 2)] if at else None
+    return out
+
+
 def iterations(ran):
     """Increments, attempts, and iterations, from the .sta file."""
     rows = []
@@ -514,6 +556,12 @@ def solve(ccx, name, joint, preload, services, share=None, between=None, threads
                 entry["clamp by hand"] = round(preload - (1 - share) * service if together else 0, 1)
             rows.append(entry)
         row["cut"] = parted(ran, joint)
+        for step, more in seen(ran, joint, how["load_to"]).items() if how.get("look") else ():
+            rows[step - 1].update(more)
+        if how.get("look") and services:
+            # By reciprocity: while nothing opens, the bolt takes of a load what the loaded faces
+            # came together by at preload, over what the bolt was stretched.
+            row["share by the preload step"] = round(-rows[0]["loaded faces apart"] / rows[0]["hold node moved"], 5)
     except (OSError, KeyError, ValueError, IndexError) as error:
         wrong.append(f"unreadable: {type(error).__name__} {error}")
     row.update(steps=rows, wrong=wrong if sound else None, **({} if sound else {"not meant to end well": wrong}))
@@ -592,22 +640,33 @@ def m10(ccx, threads, only=""):
     its head and nut; washers 20 across, 10.5 inside, and 2 thick; plates of 12 mm with holes of
     11, here 40 across where that note's are 40 wide; every face without friction. By formula the
     screw takes 0.11 to 0.18 of a load that comes in under its head and nut while the plates
-    touch. What it takes of one round them on the washers, or on their own outer faces, is only
-    told, and of the loads after the first."""
+    touch, and by the hand value the plates part at a load of the preload itself: past it, a load
+    on the plates is all in the screw. What it takes of a load anywhere else is only told.
+
+    `pried` is the same screw and washers through two plates of 5 mm, 80 across, pulled apart 20
+    to 40 mm from its middle."""
     preload, good = 33558.0, True
-    made = lambda around, layers, **how: Joint(20.0, 28.0, 7.665, 10.0, around, layers, shank=4.08, nut=7.3, washer=(5.25, 10.0, 2.0), **how)
+    made = lambda around, layers, plate=20.0, thick=12.0, **how: Joint(plate, 4 + 2 * thick, 7.665, 10.0, around, layers, shank=4.08, nut=7.3, washer=(5.25, 10.0, 2.0), **how)
     coarse, fine, tets = made(6, 6, kind="C3D8I"), made(10, 10, kind="C3D8I"), made(4, 4)
-    how = dict(meets="SURFACE TO SURFACE", guided=True, stiff_heads=False, mu=0, threads=threads, tight=1e-6)
-    pulls = [8000.0, 16000.0, 24000.0, 32000.0]
-    for load_to in ("under", "washers", "heads"):
+    how = dict(meets="SURFACE TO SURFACE", guided=True, stiff_heads=False, mu=0, threads=threads, tight=1e-6, look=True)
+    tied = dict(meets="tied", guided=False)
+    pulls = [8000.0, 16000.0, 24000.0, 32000.0, 36000.0]
+    for load_to in ("under", "washers", "heads", (10.0, 20.0)):
+        place = load_to if isinstance(load_to, str) else "plates"
         how.update(load_to=load_to, between=(0.11, 0.18) if load_to == "under" else None)
         for name, joint, services, more in (
             ("C3D8I, coarse", coarse, pulls, {}), ("C3D8I, fine", fine, pulls[:1], {}), ("C3D10", tets, pulls, {}),
             ("C3D10, ccx's own test", tets, pulls, {"tight": None}),
             ("C3D10, slope 5 E", tets, pulls[:1], {"slope": 5 * STEEL}), ("C3D10, slope 500 E", tets, pulls[:1], {"slope": 500 * STEEL}),
-            ("C3D10, tied", tets, pulls[:1], {"meets": "tied", "guided": False}),
+            ("C3D8I, coarse, tied", coarse, pulls[:1], tied), ("C3D10, tied", tets, pulls[:1], tied),
         ):
-            good &= only not in f"{load_to} {name}" or solve(ccx, f"M10, load on its {load_to}: {name}", joint, preload, services, **{**how, **more})
+            good &= not re.search(only, f"{place}: {name}") or solve(ccx, f"M10, load on its {place}: {name}", joint, preload, services, **{**how, **more})
+    how.update(load_to=(20.0, 40.0), between=None)
+    services = [round(preload * part, 1) for part in (0.5, 0.75, 1.0)]
+    for of, young in (("steel", None), ("aluminium", 70000.0)):
+        for kind, around, layers in (("C3D8I", 6, 6), ("C3D10", 4, 4)):
+            name = f"pried, {of}: {kind}"
+            good &= not re.search(only, name) or solve(ccx, f"M10, {name}", made(around, layers, 40.0, 5.0, kind=kind), preload, services, plates=young, **how)
     return good
 
 

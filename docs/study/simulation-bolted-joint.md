@@ -108,7 +108,14 @@ One contact joint, solved again and again (runs 51650386930 and 51654418586).
 
 ## 7. What this says for the design
 
-TODO
+- **ccx can do it,** with the solver and the build the main study recommends: preload, contact, parting, and a locked bolt, right to 1% where there's a formula and to every digit where there's an exact answer.
+- **Cut the shank through wedges or bricks, or write the equations.** Silico writes the deck, so the equations are the simplest: the mesher only has to give the shank a flat face across it, and no element card is in doubt. Never `*PRE-TENSION SECTION` through tetrahedra.
+- **Surface to surface contact, 50 E, C3D10,** with the default controls and one increment a step. Friction is the user's to give: it changes the share.
+- **Check each step, as in every other study, and two things more:** the bolt's force from its own stress against what was asked for at preload; and the sum over each pair of faces against the load that has to cross it. The deadly failures all exit 0, and these two find every one met here.
+- **Report forces, not the share:** the bolt's force, what each face still presses with, and what the faces carry sideways. The formula's 0.148 for the M10 is 0.08 here or 0.27, by where the load comes in, and it changes with the load.
+- **Offer the tied joint as a quick look and call it that.** It's some 4 to 16 times faster. While the plates are tight it's close for a load on the washers or the plates (0.078 against 0.078 to 0.087) and 20% low for one on the heads, and it can never show a joint parting.
+- **Beams for bolts are for later, if at all.** They work with several elements to the bolt and the right card to join them, and fail silently otherwise.
+- **Results of a contact study are outside bit for bit repeatability** between platforms and thread counts, at 10⁻⁵ of the peak stress. Compare them with a tolerance, everywhere.
 
 ## 8. Runs, and what wasn't measured
 
@@ -119,4 +126,11 @@ TODO
 | 51659704365 | ff04f722 | The six elements on both platforms, and the beams |
 | 51668243017 | 77c5fe0d | The M10 loaded on its heads and on its washers, and tighter convergence |
 
-TODO not measured
+**Not measured:**
+
+- **Friction beyond two values,** and a joint that slips. No case here is loaded across the bolt.
+- **Threads.** The bolt is a plain shank tied to its nut, so the thread's own give isn't in it.
+- **Several bolts,** bending of the bolt, and a preload put in bolt by bolt.
+- **Plasticity and settling,** which decide how much preload is left. docs/study/bolted-joints.md works them by formula.
+- **A real mesher's mesh.** These are mapped, and nearly match across the contact faces.
+- **Joints on the build from source.** Everything here ran on conda-forge's.

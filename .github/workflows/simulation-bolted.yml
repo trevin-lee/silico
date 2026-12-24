@@ -1,4 +1,4 @@
-# Temporary, fifth try: docs/study/simulation-solver.md's bolted joint. Deleted before its PR is ready.
+# Temporary, sixth try: docs/study/simulation-solver.md's bolted joint. Deleted before its PR is ready.
 name: simulation bolted
 on:
   push:
@@ -38,4 +38,4 @@ jobs:
       - name: Six elements with exact answers
         run: cd tests/simulation && python3 bolted.py small "$CCX"
       - if: ${{ !cancelled() }}
-        run: cd tests/simulation && python3 bolted.py m10 "$CCX" "$(getconf _NPROCESSORS_ONLN)" under
+        run: cd tests/simulation && python3 bolted.py m10 "$CCX" "$(getconf _NPROCESSORS_ONLN)" '^(under|washers|heads|plates): (C3D8I, coarse|C3D10)(, tied)?$|^pried'
