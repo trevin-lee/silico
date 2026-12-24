@@ -103,7 +103,10 @@ fn exact(random: &mut Random, unit: Dimension, depth: usize) -> String {
                 _ => format!("({part}) /{}", random.spaced(&format!("({number})"))),
             }
         }
-        7 => format!("-{}", random.spaced(&format!("({})", one(random)))),
+        7 => {
+            let part = format!("({})", one(random));
+            format!("-{}", random.spaced(&part))
+        }
         8 => {
             let name = random.pick(&["abs", "floor", "ceil", "round"]);
             format!("{name}({})", one(random))
