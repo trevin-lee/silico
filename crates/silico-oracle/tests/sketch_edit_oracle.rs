@@ -9172,9 +9172,12 @@ fn an_extend_freecads_drag_leaves_where_it_is_is_reported_where_silico_makes_it(
         added: Vec::new(),
         removed: Vec::new(),
     };
+    // FreeCAD is asked the extend as it is of one Silico makes, its end written at the target
+    // after its drag: where Silico refuses, as here, `prepare` leaves its end alone.
     let mut worker = SketchWorker::start().unwrap();
     let made = Prepared {
         silico: silico_side(&cases[0].document, cases[0].feature, edited, &mut worker).unwrap(),
+        plan: plan(&p.sketch, &p.model, &p.edit),
         ..p.clone()
     };
     let said = |theirs: &Theirs| {
@@ -9183,8 +9186,13 @@ fn an_extend_freecads_drag_leaves_where_it_is_is_reported_where_silico_makes_it(
             .iter()
             .any(|h| h.contains("whose end p0000002 FreeCAD's drag leaves where it was"))
     };
-    let run = theirs[0].clone().unwrap();
-    assert!(said(&run), "{}", verdict(&made, Some(&run)));
+    let run = freecad_outcomes(std::slice::from_ref(&made))
+        .unwrap()
+        .remove(0)
+        .unwrap();
+    // That alone: each side's end is written at the target, and each solve brings it back.
+    let v = verdict(&made, Some(&run));
+    assert!(said(&run) && v.how.len() == 1, "{v}");
     // To the gate's 1e-7 mm; an end FreeCAD's drag moves farther lands where the solve puts it.
     let left = |by: f64| {
         doctored(&Some(run.clone()), |fc| {
