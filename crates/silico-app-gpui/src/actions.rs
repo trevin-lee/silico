@@ -26,16 +26,27 @@ actions!(
     ]
 );
 
+/// Keys held with Cmd on macOS and Ctrl elsewhere, as `KeyBinding::new` reads them.
+macro_rules! keys {
+    ($rest:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $rest)
+        } else {
+            concat!("ctrl-", $rest)
+        }
+    };
+}
+
 /// The keys, the menu bar, and what each action does to `shell`. The keys are the egui app's:
 /// Cmd on macOS, Ctrl elsewhere. And `window`, asked to close, asks the shell first.
 pub fn install<P: Clients + 'static>(shell: &Entity<Shell<P>>, window: &Window, cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("secondary-n", New, None),
-        KeyBinding::new("secondary-o", Open, None),
-        KeyBinding::new("secondary-s", Save, None),
-        KeyBinding::new("secondary-shift-s", SaveAs, None),
-        KeyBinding::new("secondary-w", Close, None),
-        KeyBinding::new("secondary-q", Quit, None),
+        KeyBinding::new(keys!("n"), New, None),
+        KeyBinding::new(keys!("o"), Open, None),
+        KeyBinding::new(keys!("s"), Save, None),
+        KeyBinding::new(keys!("shift-s"), SaveAs, None),
+        KeyBinding::new(keys!("w"), Close, None),
+        KeyBinding::new(keys!("q"), Quit, None),
     ]);
     cx.set_menus([
         Menu::new("Silico").items([MenuItem::action("Quit Silico", Quit)]),

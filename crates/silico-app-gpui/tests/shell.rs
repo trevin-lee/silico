@@ -635,11 +635,13 @@ fn a_document_is_made_edited_saved_and_closed_by_the_keys_and_the_dialogs() {
             step(vcx, &shell);
             assert!(read(vcx, &shell, |s, _| s.session().is_none()));
             // Nothing to save or close, and nothing is.
-            vcx.simulate_keystrokes("secondary-s secondary-w secondary-shift-s");
+            for key in ["s", "w", "shift-s"] {
+                command(vcx, key);
+            }
             step(vcx, &shell);
             assert!(!vcx.did_prompt_for_new_path());
 
-            vcx.simulate_keystrokes("secondary-n");
+            command(vcx, "n");
             until(vcx, &shell, "the part is made", |s, _| {
                 s.session().is_some()
             });
@@ -657,7 +659,7 @@ fn a_document_is_made_edited_saved_and_closed_by_the_keys_and_the_dialogs() {
             assert!(says(vcx, "Untitled*"));
 
             // Saved where the dialog says.
-            vcx.simulate_keystrokes("secondary-s");
+            command(vcx, "s");
             step(vcx, &shell);
             assert!(vcx.did_prompt_for_new_path());
             let to = dir.path().join("part.silico");
@@ -712,7 +714,7 @@ fn a_document_is_made_edited_saved_and_closed_by_the_keys_and_the_dialogs() {
             );
 
             // Closed: nothing asked of the one with no edits, and the other shown.
-            vcx.simulate_keystrokes("secondary-w");
+            command(vcx, "w");
             until(vcx, &shell, "the two blocks are closed", |s, _| {
                 s.session() == Some(&id)
             });
@@ -751,22 +753,22 @@ fn the_window_closes_once_the_person_has_answered_for_its_unsaved_edits() {
             // Each question in its words, and Escape or Cancel leaving all as it was.
             for (keys, title, said) in [
                 (
-                    "secondary-q",
+                    "q",
                     "Save changes before quitting?",
                     "Unsaved: block.silico. Quitting without saving drops their edits.",
                 ),
                 (
-                    "secondary-w",
+                    "w",
                     "Save changes to block.silico before closing?",
                     "It has unsaved edits. Closing without saving drops them.",
                 ),
             ] {
-                vcx.simulate_keystrokes(keys);
+                command(vcx, keys);
                 step(vcx, &shell);
                 assert!(drawn(vcx, "gpui-core-dialog").is_some(), "{keys}");
                 assert!(says(vcx, title) && says(vcx, said), "{keys}");
                 // Asked, nothing else is done.
-                vcx.simulate_keystrokes("secondary-n");
+                command(vcx, "n");
                 vcx.simulate_keystrokes("escape");
                 step(vcx, &shell);
                 assert!(!says(vcx, title), "{keys}");
@@ -800,7 +802,12 @@ fn the_window_closes_once_the_person_has_answered_for_its_unsaved_edits() {
 #[test]
 fn a_window_says_each_worker_missing() {
     let mut cx = test_app();
-    cx.update(gpui_core::init);
+    cx.update(|cx| {
+        gpui_core::init(cx);
+        cx.text_system()
+            .add_fonts(silico_app_gpui::fonts())
+            .unwrap();
+    });
     let (_, vcx) = cx.add_window_view(|_, _| {
         Missing::new([
             "there's no kernel worker".to_owned(),
@@ -813,4 +820,14 @@ fn a_window_says_each_worker_missing() {
     assert!(says(vcx, "there's no kernel worker") && says(vcx, "nor a STEP one"));
     assert!(vcx.debug_bounds("missing-quit").is_some());
     cx.quit();
+}
+
+/// `key` pressed with Cmd on macOS, or Ctrl elsewhere.
+fn command(vcx: &mut VisualTestContext, key: &str) {
+    let held = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    vcx.simulate_keystrokes(&format!("{held}-{key}"));
 }
