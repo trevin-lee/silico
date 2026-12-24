@@ -5,12 +5,13 @@
 //! the note says. Expected values are worked by hand from the cases' drawings.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use silico_core::document::sketch_edit::Edited;
 use silico_core::document::{
     Checked, Coordinate, ElementId, Form, Length, LineSide, Operation, Reference, Sketch,
-    SketchConstraint, read,
+    SketchConstraint, SketchPoint, read,
 };
 use silico_core::sketch::{SketchWorker, Translation};
 use silico_oracle::sketch::{FreecadGeometry, freecad_sketch};
@@ -18,8 +19,8 @@ use silico_oracle::sketch_edit::nudge::{NUDGES, freecad_nudged, settled};
 use silico_oracle::sketch_edit::rerun::{REPRODUCED, Reran, rejudge, rerun_differing};
 use silico_oracle::sketch_edit::{
     self, Edit, EditCase, ExtendBy, FcConstraint, FcGeometry, FreecadEdit, FreecadEdited, KNOWN,
-    PlacedSolve, Plan, Prepared, Refusal, Rule, SilicoSide, Theirs, Verdict, freecad_outcomes,
-    plan, prepare, rule, silico_side, verdict, without_known,
+    PlacedSolve, Plan, Prepared, Refusal, Rule, SilicoSide, Theirs, VALUE_TOLERANCE, Verdict,
+    freecad_outcomes, plan, prepare, rule, silico_side, verdict, without_known,
 };
 
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle");
@@ -7468,7 +7469,7 @@ fn a_circle_on_a_dragged_end_freecads_runs_size_otherwise_is_kept_where_silicos_
             fc.geometry.push(FcGeometry {
                 id: 99,
                 kind: "circle".to_owned(),
-                points: std::collections::BTreeMap::from([("3".to_owned(), centre)]),
+                points: BTreeMap::from([("3".to_owned(), centre)]),
                 radius: Some(2.0 + by),
                 construction: false,
             });
@@ -8937,6 +8938,49 @@ fn a_trim_at_a_cutters_held_end_freecad_holds_on_another_curve_is_excused_as_its
         fc.constraints.push(also);
     });
     reported(&line, &joined, "the new end the crossing's too");
+    // The end held by the case is a point alone, no cutter's: nothing cuts there but the
+    // crossing, so an end taken there is no tie. The line that ended there ends elsewhere.
+    let mut alone = line.clone();
+    alone.sketch.points.push(SketchPoint {
+        id: id("p0000099"),
+        x: Coordinate::new(30.0).unwrap(),
+        y: Coordinate::new(0.0).unwrap(),
+        construction: false,
+    });
+    for l in &mut alone.sketch.lines {
+        if l.id == id("n0000003") {
+            l.from = id("p0000099");
+        }
+    }
+    reported(
+        &alone,
+        theirs.as_ref().unwrap(),
+        "a point alone on the line",
+    );
+    // The tie leaves FreeCAD's new end, the piece's second, compared by its place: 1e-6 mm off,
+    // its join and all else as they were, it's a difference still.
+    for (p, theirs, end, kind, at) in [
+        (&line, &theirs, "p0000005", "line", [10.0, 0.0]),
+        (&arc, &arcs, "p0000031", "arc", [-11.363, -12.507]),
+    ] {
+        let moved = doctored(theirs, |fc| {
+            for geometry in [&mut fc.edited, &mut fc.geometry] {
+                let ends = geometry.iter_mut().filter(|g| g.kind == kind);
+                let mut ends = ends
+                    .filter_map(|g| g.points.get_mut("2"))
+                    .filter(|q| apart(**q, at) < 1e-8);
+                ends.next().unwrap()[0] += 1e-6;
+                assert!(ends.next().is_none());
+            }
+        });
+        let v = verdict(p, Some(&moved));
+        assert!(
+            v.how
+                .iter()
+                .any(|h| h.contains(&format!("Silico's point {end} is at"))),
+            "{end}: {v}"
+        );
+    }
     // The arc's tangency gone from Silico's, or from FreeCAD's: reported.
     let mut lost = arc.clone();
     let SilicoSide::Edited(s) = &mut lost.silico else {
@@ -8969,6 +9013,220 @@ fn swept_extend(seed: u64, n: usize) -> Prepared {
         .swap_remove(n);
     assert_eq!(case.name, format!("extend_{seed}_{n}"));
     prepare(&case, &mut SketchWorker::start().unwrap()).unwrap()
+}
+
+/// The distance in mm between two points.
+fn apart(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// Where a sketch's points are, by ID.
+type Drawn = BTreeMap<String, [f64; 2]>;
+
+/// Where `sketch` draws each point.
+fn drawn(sketch: &Sketch) -> Drawn {
+    let points = sketch.points.iter();
+    points
+        .map(|q| (q.id.as_str().to_owned(), [q.x.mm(), q.y.mm()]))
+        .collect()
+}
+
+/// Silico's edit of `p`: where the case draws each point, where the edit does, and where the
+/// solve after it puts it.
+fn silicos_places(p: &Prepared) -> [Drawn; 3] {
+    let SilicoSide::Edited(s) = &p.silico else {
+        panic!("{}: Silico didn't edit it: {:?}", p.name, p.silico);
+    };
+    let solution = s.ours.outcome.as_ref().unwrap();
+    let solved = solution.points.iter();
+    [
+        drawn(&p.sketch),
+        drawn(&s.edited.sketch),
+        solved
+            .map(|(id, [x, y])| (id.as_str().to_owned(), [x.mm(), y.mm()]))
+            .collect(),
+    ]
+}
+
+/// The centre of the arc of radius `r` that turns left out of the end `at` of a line from
+/// `from`, tangent to it there (`tangent_at`, direction `same`): `r` to the line's left.
+fn left_of(from: [f64; 2], at: [f64; 2], r: f64) -> [f64; 2] {
+    let k = r / apart(from, at);
+    [at[0] - k * (at[1] - from[1]), at[1] + k * (at[0] - from[0])]
+}
+
+#[test]
+fn silicos_extend_that_stops_as_short_as_one_of_freecads_runs_is_held_to_that_run_and_by_hand() {
+    // `sketch-extend-sweep --seed 52 --count 500`'s case 364: p0000002, the end at
+    // (-11.135, -5.176) of the line n0000005, 18.089 mm long from p0000001, moved by 22.374 mm
+    // to (11.239, -5.176), drawing along n0000011, which starts there, and the arc a0000014 of
+    // radius 7.543 tangent at n0000011's end p0000010. Where FreeCAD's drag stops within 1e-6 mm
+    // of the target turns on its heap, the free points following it, so the sweep reports the
+    // case where no run stops as short as Silico's (docs/ports/sketch-edit.md,
+    // #se-an-answer-freecads-runs-give), whatever Silico does. So this holds Silico's own.
+    let p = swept_extend(52, 364);
+    let [case, edited, solved] = silicos_places(&p);
+    let near = |a: [f64; 2], b: [f64; 2], by: f64, what: &str| {
+        assert!(apart(a, b) <= by, "{what}: {a:?}, not {b:?}");
+    };
+    // By hand: the edit writes the end at its target, and the solve holds the length, the
+    // radius, and the tangency, and leaves alone what nothing joins to the end.
+    near(edited["p0000002"], [11.239, -5.176], VALUE_TOLERANCE, "end");
+    let long = apart(solved["p0000001"], solved["p0000002"]);
+    assert!((long - 18.089).abs() <= VALUE_TOLERANCE, "{long}");
+    let centre = left_of(solved["p0000002"], solved["p0000010"], 7.543);
+    near(solved["p0000012"], centre, VALUE_TOLERANCE, "centre");
+    let radius = apart(solved["p0000012"], solved["p0000013"]);
+    assert!((radius - 7.543).abs() <= VALUE_TOLERANCE, "{radius}");
+    for id in [
+        "p0000003", "p0000004", "p0000017", "p0000019", "p0000020", "p0000021",
+    ] {
+        near(solved[id], case[id], VALUE_TOLERANCE, id);
+    }
+    // The rest is free, and FreeCAD's to say: the run of 60 nudged ones (2026-12-24) whose drag
+    // stopped shortest, 7.643e-7 mm from the target, chosen by that and not by how near
+    // Silico's it is. Silico's stops 7.7e-7 mm short, and the solve takes either's end back
+    // there for the line's length.
+    for (id, at) in [
+        ("p0000001", [-6.783439796561775, -6.726358323376521]),
+        ("p0000002", [11.238999274472341, -5.176]),
+        ("p0000010", [-1.6038481267385478, -14.074566712367226]),
+        ("p0000012", [2.6921058943229306, -20.27469800524528]),
+        ("p0000013", [10.204243159737576, -19.593050951728156]),
+    ] {
+        near(solved[id], at, 1e-6, id);
+    }
+}
+
+#[test]
+fn silicos_extend_that_freecads_drag_mostly_fails_holds_every_constraint_by_hand() {
+    // `sketch-extend-sweep --seed 402 --count 500`'s case 384: p0000002, the end at
+    // (29.787, -19.008) of the horizontal line n0000005, moved by 6.818 mm to (36.605, -19.008).
+    // FreeCAD's drag raises in 43 of 60 nudged runs and the rest end up to 97 mm apart, so the
+    // free places can be Silico's own; what the constraints say, they can't.
+    let p = swept_extend(402, 384);
+    let [case, edited, solved] = silicos_places(&p);
+    let near = |a: [f64; 2], b: [f64; 2], what: &str| {
+        assert!(apart(a, b) <= VALUE_TOLERANCE, "{what}: {a:?}, not {b:?}");
+    };
+    near(edited["p0000002"], [36.605, -19.008], "end");
+    let level = |a: &str, b: &str| {
+        let [a, b] = [solved[a], solved[b]];
+        assert!((a[1] - b[1]).abs() <= VALUE_TOLERANCE, "{a:?}, {b:?}");
+    };
+    // n0000005 and n0000007 horizontal, n0000013 parallel to the first, p0000030 on it, and
+    // n0000008 vertical.
+    level("p0000001", "p0000002");
+    level("p0000003", "p0000004");
+    level("p0000002", "p0000012");
+    level("p0000001", "p0000030");
+    assert!((solved["p0000004"][0] - solved["p0000001"][0]).abs() <= VALUE_TOLERANCE);
+    // The arc a0000017, of radius 6.019, tangent to n0000013 at its end p0000012, going on as
+    // it does: its centre is to the line's left.
+    let centre = left_of(solved["p0000002"], solved["p0000012"], 6.019);
+    near(solved["p0000015"], centre, "centre");
+    let radius = apart(solved["p0000015"], solved["p0000016"]);
+    assert!((radius - 6.019).abs() <= VALUE_TOLERANCE, "{radius}");
+    // n0000025 is at 45 degrees to n0000005, which stays level and points right, so it stays
+    // where it is, as does all that nothing joins to the end.
+    assert!(solved["p0000001"][0] < solved["p0000002"][0]);
+    for id in [
+        "p0000003", "p0000020", "p0000021", "p0000023", "p0000024", "p0000027", "p0000032",
+    ] {
+        near(solved[id], case[id], id);
+    }
+}
+
+#[test]
+fn silicos_refusal_of_a_drag_it_cant_build_is_held_whole() {
+    // `sketch-extend-sweep --seed 196 --count 500`'s case 395, settled where FreeCAD's drag fails
+    // in a fifth of its runs (30 of 60 did): Silico's drag ends at no sketch, so it refuses the
+    // extend for that, naming the line and its end (#se-a-frame-that-isn-t-a), and nothing else.
+    let p = swept_extend(196, 395);
+    let SilicoSide::Refused(r) = &p.silico else {
+        panic!("{:?}", p.silico);
+    };
+    assert_eq!(r.code, "invalid_result");
+    assert_eq!(
+        r.message,
+        "line n0000014's end p0000013 can't move by 19.052 mm: the drag reaches geometry that can't be built"
+    );
+    assert_eq!(r.elements, ["n0000014", "p0000013"]);
+    assert_eq!(r.parameter.as_deref(), Some("by"));
+}
+
+#[test]
+fn silicos_trim_at_a_cutters_held_end_and_a_crossing_is_held_by_hand() {
+    // `sketch-edit-sweep --seed 364 --count 500`'s case 89: the circle c0000026, centre
+    // (-11.363, -15.178) and radius 2.671, trimmed between its top, where n0000033 starts, held
+    // `tangent_on` it, and the free upright n0000016 crosses it, and where n0000023 crosses it on
+    // its left. What holds the end at the top is the note's rule
+    // (#se-of-cuts-within-1e-7-mm, rank 1): the held end p0000031 itself, never the upright.
+    let case = silico_oracle::generate::sketch_edit_cases(364, 500)
+        .unwrap()
+        .swap_remove(89);
+    assert_eq!(case.name, "edit_364_89");
+    let p = prepare(&case, &mut SketchWorker::start().unwrap()).unwrap();
+    let SilicoSide::Edited(s) = &p.silico else {
+        panic!("{:?}", p.silico);
+    };
+    // The arc keeps the circle's ID and centre, and runs counter-clockwise from the crossing
+    // on the left, under the centre, to the top.
+    let new = id("w0000000");
+    let arc = s
+        .edited
+        .sketch
+        .arcs
+        .iter()
+        .find(|a| a.id == id("c0000026"))
+        .unwrap();
+    assert_eq!(
+        (&arc.center, &arc.start, &arc.end),
+        (&id("p0000025"), &new, &id("p0000031"))
+    );
+    assert_eq!(s.edited.added, [new.clone(), id("w0000001")]);
+    // n0000023 runs up at 45 degrees through (-17.672, -20.152): y = x - 2.48, which is 1.335 mm
+    // above the centre at its x. So the crossing is `u` to the centre's side with
+    // u^2 + (u + 1.335)^2 = 2.671^2, the lesser root.
+    let u = (-1.335 - (2.0 * 2.671_f64.powi(2) - 1.335_f64.powi(2)).sqrt()) / 2.0;
+    let crossing = [-11.363 + u, -13.843 + u];
+    let [before, edited, solved] = silicos_places(&p);
+    for at in [&edited, &solved] {
+        assert!(apart(at["w0000000"], crossing) <= VALUE_TOLERANCE, "{at:?}");
+        assert!(apart(at["p0000031"], [-11.363, -12.507]) <= VALUE_TOLERANCE);
+        // Every point the case drew is where it was.
+        for (id, was) in &before {
+            assert!(apart(at[id], *was) <= VALUE_TOLERANCE, "{id}: {at:?}");
+        }
+        assert_eq!(at.len(), before.len() + 1);
+    }
+    // Every constraint of the case's but the tangency is as it was. That is the arc's end's
+    // now, and the new point is `on` the line that cuts there.
+    let mut held = p.sketch.constraints.clone();
+    let tangency = held.iter_mut().find(|k| k.id == id("k0000034")).unwrap();
+    let Form::TangentOn {
+        a,
+        at,
+        b,
+        direction,
+    } = tangency.form.clone()
+    else {
+        panic!("{tangency:?}")
+    };
+    tangency.form = Form::TangentAt {
+        a,
+        b,
+        at,
+        direction,
+    };
+    held.push(SketchConstraint {
+        id: id("w0000001"),
+        form: Form::On {
+            point: Reference::Element(new),
+            curve: Reference::Element(id("n0000023")),
+        },
+    });
+    assert_eq!(s.edited.sketch.constraints, held);
 }
 
 /// `run` with point `id` of `p`'s off by `by` mm in y, in each of `list`'s geometries.
@@ -9135,27 +9393,16 @@ fn a_lines_extend_is_settled_where_its_places_are_as_near_freecads_runs_as_their
     let close = |by: f64| settled(&p, &all(&[by, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0]));
     assert!(close(0.9e-6).is_some());
     assert_eq!(close(1.1e-6), None);
-    // extend_52_364, whose runs all but agree 3.6e-6 mm off Silico's, the rest far off: by
-    // name, no more than 4e-6 mm off them, and all but the places alike. A place every run
-    // gives is held to 1e-6 mm still.
-    let named = Prepared {
-        name: "extend_52_364".to_owned(),
-        ..p.clone()
+    // As `sketch-extend-sweep --seed 52`'s case 364 has them, whose drags stop from 0 to
+    // 7.6e-7 mm short of the target and Silico's 7.7e-7: a run that stopped as short as Silico's
+    // ends 2.3e-7 mm from it, and the rest 3.6e-6 mm. With no such run in the sample, the
+    // difference is reported.
+    let shortfalls = |nearest: f64| {
+        let rest = [3.6e-6; 6];
+        settled(&p, &all(&[&[nearest][..], &rest, &[24.0]].concat()))
     };
-    let strayed = |by: f64| all(&[by, by, by, by, by, by, by, 24.0]);
-    let why = settled(&named, &strayed(3.6e-6)).unwrap();
-    assert!(
-        why.contains("no more than the 4e-6 mm this case is named with"),
-        "{why}"
-    );
-    assert_eq!(settled(&p, &strayed(3.6e-6)), None);
-    assert_eq!(settled(&named, &strayed(4.1e-6)), None);
-    assert_eq!(settled(&named, &all(&[3.6e-6; 8])), None);
-    let fewer: Vec<Theirs> = strayed(3.6e-6)
-        .iter()
-        .map(|run| doctored(&Some(run.clone()), |fc| drop(fc.constraints.pop())))
-        .collect();
-    assert_eq!(settled(&named, &fewer), None);
+    assert!(shortfalls(2.3e-7).is_some());
+    assert_eq!(shortfalls(3.6e-6), None);
     // The other line's start, at (0, 5) in Silico's answer and `by` mm off in y in every run,
     // which the scatter would hide: one place of FreeCAD's, so Silico's must be there too.
     // Where the runs put it apart, it's part of the scatter.

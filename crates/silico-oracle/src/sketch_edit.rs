@@ -4760,6 +4760,11 @@ fn held_end_tie(
             .get(curve)
             .is_some_and(|m| [1, 2].iter().any(|pos| m.at.get(pos) == Some(w)))
     };
+    // A cutter's end, not a point alone held on the curve, which cuts nothing.
+    let cutters_end = before
+        .members
+        .iter()
+        .any(|(id, m)| id != trimmed && m.kind != "point" && ends_at(before, id));
     let piece = [a, b].into_iter().find_map(|curves| match &curves[..] {
         [one]
             if (one == trimmed || !before.members.contains_key(one))
@@ -4771,7 +4776,7 @@ fn held_end_tie(
         _ => None,
     })?;
     let near = off_curve(before, x, *after.points.get(w)?)? <= LENGTH_TOLERANCE;
-    if x == piece || ends_at(before, x) || !near {
+    if x == piece || ends_at(before, x) || !cutters_end || !near {
         return None;
     }
     let key = |kind: &str, refs: [String; 2]| Key {

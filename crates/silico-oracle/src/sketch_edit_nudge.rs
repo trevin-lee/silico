@@ -19,8 +19,7 @@
 //!   Silico's answer as a solution, drawn there and solved ([`super::answer_taken`]), and
 //!   everything but the places agrees with that run, compared in full, 1 run in [`FEWEST`] at
 //!   least solving; or,
-//! - the same, but for the scatter, for a line's extend named in [`STOPS_SHORT`], or within the
-//!   distance [`A_LITTLE_OFF`] names for it.
+//! - the same, but for the scatter, for a line's extend named in [`STOPS_SHORT`].
 //!
 //! And nothing says so of an extend Silico makes whose end half the runs or more hold where it
 //! is ([`super::held_but_made`]): constraints that hold an end hold it in every heap.
@@ -81,14 +80,6 @@ const GAPS: f64 = 2.0;
 /// 5.7 mm away. Only a case by name: a drag that stops short of what the constraints allow is a
 /// fault to look into wherever else it shows, Silico's most of all.
 const STOPS_SHORT: &[&str] = &["extend_9_170"];
-
-/// Extends whose places FreeCAD's runs all but agree on, a little off Silico's, each with how
-/// far in mm Silico's may be from the nearest run's in place of the scatter's limits, which such
-/// runs leave no room: 57 and 51 of `extend_52_364`'s 60, in two samples, end within 3.4e-6 mm
-/// of each other and 3.6e-6 of Silico's, the rest 24 mm away, every one of their drags within
-/// 7.6e-7 mm of the target. One run in the second sample ended 2.2e-7 mm from Silico's, which
-/// settles it whole; none in the first. A case by name, as [`STRAYS`] has it.
-const A_LITTLE_OFF: &[(&str, f64)] = &[("extend_52_364", 4e-6)];
 
 /// FreeCAD's [`NUDGES`] nudged answers to `p`, in one FreeCAD, an extend's each with its solve of
 /// Silico's answer besides; none for a case whose plan refuses.
@@ -198,11 +189,7 @@ pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
     let reaches = spread.compared.reaches()?;
     let reach = *reaches.get(nearest)?;
     let median = median(reaches)?;
-    let named = A_LITTLE_OFF
-        .iter()
-        .find(|(name, _)| *name == p.name)
-        .map(|(_, apart)| *apart);
-    if off > named.unwrap_or(reach.min((STRAYS * median).max(ONE_PLACE)))
+    if off > reach.min((STRAYS * median).max(ONE_PLACE))
         || !spread.compared.gives_what_every_run_does()
         || spread.moved.off(nearest)? > GAPS * spread.gap
         || !all_but_places(solved.get(nearest)?)
@@ -218,16 +205,8 @@ pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
             spread.gap
         )
     };
-    let as_near = named.map_or_else(
-        || {
-            format!(
-                "as near as the nearest 1 in {REACH} of the others' are ({reach:e} mm, and {median:e} mm for the median run)"
-            )
-        },
-        |apart| format!("no more than the {apart:e} mm this case is named with"),
-    );
     Some(format!(
-        "harness limit: FreeCAD 1.1.3's places here turn on its heap and on its arithmetic's last bits ({NOTE}#se-an-answer-freecads-runs-give): Silico's are within {off:e} mm of one of the {} of its {} nudged runs that solve, {as_near}{start}; FreeCAD takes Silico's answer as a solution, and all but its places are compared in full with that run",
+        "harness limit: FreeCAD 1.1.3's places here turn on its heap and on its arithmetic's last bits ({NOTE}#se-an-answer-freecads-runs-give): Silico's are within {off:e} mm of one of the {} of its {} nudged runs that solve, as near as the nearest 1 in {REACH} of the others' are ({reach:e} mm, and {median:e} mm for the median run){start}; FreeCAD takes Silico's answer as a solution, and all but its places are compared in full with that run",
         solved.len(),
         runs.len()
     ))
