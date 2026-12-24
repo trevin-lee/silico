@@ -218,9 +218,10 @@ def smoke():
         for build in ("recipe", "stock"):
             rows += [dict(mesher="gmsh", build=build, via="text", shape=shape, job=dict(max=h, about=True)),
                      dict(mesher="netgen", build=build, via="binary", shape=shape, job=dict(max=h))]
-        rows += [dict(G, shape=shape, job=dict(max=h)), dict(G, shape=shape, job=dict(max=h, ho=1))]
+        rows += [dict(G, shape=shape, job=dict(max=h)), dict(G, shape=shape, job=dict(max=h, ho=1)), dict(N, shape=shape, job=dict(max=h, whole=True))]
     rows = everything("smoke", rows)
     table([flat(r) for r in rows], ["mesher", "build", "via", "shape", "outcome", "good", "nodes", "s", "rss_mb", "volume_error", "min_jacobian_ratio", "min_dihedral", "mid_gap", "why"])
+    print("Netgen in two calls gives what it gives in one:", [(s, len({r.get("sha") for r in rows if r["mesher"] == "netgen" and r["build"] == "recipe" and r["shape"] == s}) == 1) for s in ("box", "bracket", "torus")])
     for top, _, names in sorted(os.walk(TOOLS)):
         for name in sorted(names):
             if os.path.getsize(f"{top}/{name}") > 100_000 and not os.path.islink(f"{top}/{name}"):
@@ -466,7 +467,7 @@ def speed(targets=(10_000, 100_000, 500_000)):
                 for r in everything("speed", specs, workers=1):
                     s = (r["made"] or {}).get("seconds", {})
                     out.append({"mesher": r["mesher"], "way": r["way"], "shape": shape, "target": target, "h": h, "outcome": r["outcome"], "good": good(r), "nodes": (r["made"] or {}).get("nodes"), "tets": (r["made"] or {}).get("tets"),
-                                "wall": r["wall"], **{k: s.get(k) for k in ("load", "edges", "surface", "volume", "mesh", "second_order", "read")}, "rss_mb": r["rss_mb"]})
+                                "wall": r["wall"], **{k: s.get(k) for k in ("load", "edges", "surface", "volume", "second_order", "read")}, "rss_mb": r["rss_mb"]})
                 table(out, list(out[-1]))
 
 

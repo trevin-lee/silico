@@ -59,8 +59,21 @@ try:
         mp = meshing.MeshingParameters(**params)
         for x, y, z, h in job.get("points", []):  # a size about each point, the shape untouched
             mp.RestrictH(x=x, y=y, z=z, h=h)
-        mesh = geo.GenerateMesh(mp=mp)
-        t = done("mesh", t)
+        if job.get("whole"):
+            mesh = geo.GenerateMesh(mp=mp)
+        else:  # the skin first, so a face it couldn't mesh is known by number before the volume is tried
+            mesh = geo.GenerateMesh(mp=mp, perfstepsend=4)
+            t = done("surface", t)
+            skin = mesh.Elements2D().NumPy()
+            corners, owner = skin["nodes"][:, :3].astype(np.int64), skin["index"].astype(np.int64)
+            sides = np.sort(np.concatenate([corners[:, [0, 1]], corners[:, [1, 2]], corners[:, [2, 0]]]), axis=1)
+            _, place, uses = np.unique(sides, axis=0, return_inverse=True, return_counts=True)
+            open_faces = set(np.tile(owner, 3)[uses[place.ravel()] == 1].tolist()) | (set(range(1, len(mesh.FaceDescriptors()) + 1)) - set(owner.tolist()))
+            if open_faces:
+                result["open_faces"] = sorted(open_faces)[:20]
+                raise Exception(f"the skin is open at faces {result['open_faces']}")
+            geo.GenerateMesh(mp=mp, mesh=mesh, perfstepsstart=5)
+        t = done("volume", t)
         mesh.SecondOrder()
         t = done("second_order", t)
 except Exception as e:
