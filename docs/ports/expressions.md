@@ -67,11 +67,11 @@ So:
 Every node evaluates to a Python object (`_getPyValue`), and the operators are Python's number protocol (`calc`, EX:1363–1473). A dimensionless value becomes a Python `int` when it's integral and a `float` otherwise (`pyFromQuantity`, EX:501–514); a value with a unit is a `Base.Quantity` whose handlers do the unit work (QP:368–549). So:
 
 - **`/` is true division:** `7/2` is 3.5 *(probed)*.
-- **Dimensionless integers are Python's unbounded integers:** `2^64 + 1 - 2^64` is exactly 1 *(probed)*, where doubles give 0.
+- **Dimensionless integers are Python's unbounded integers:** `2^64 + 1 - 2^64` is exactly 1 *(probed)*, where doubles give 0. One past 2⁶³ − 1 fails in a function or beside a unit, `sqrt(2^64)` and `2^64 * 1 mm` alike a `SystemError`, "returned a result with an exception set" *(probed, M7.7)*.
 - **`%` is Python's floor modulo:** `-7 % 3` is 2; the function `mod(-7; 3)` is C's `fmod`, −1 *(probed)*. On a quantity, `%` takes the floor modulo of the two values and keeps the left's unit, ignoring the right's (QP:472–510): `10mm % 3deg` is 1 mm *(probed)*.
 - **`+` and `-` of different units** throw "Quantity::operator +(): Unit mismatch in plus operation" (QC:210–237). A dimensionless number is a unit of its own: `10 + 5mm` is an error *(probed)*.
 - **`*` and `/`** multiply and divide the units (QC:173–191). A quantity divided by zero is IEEE's: `1mm/0` is `inf mm`, accepted *(probed)*; a dimensionless `1/0` is Python's `ZeroDivisionError`, "division by zero" *(probed)*.
-- **`^`** with a quantity base takes a dimensionless exponent and raises each unit exponent by it, refused unless every product is within `DBL_EPSILON` of an integer, "pow() of unit not possible" (`Unit.cpp:210–225`, `daa23162a4`). With two plain numbers it's Python's `**`: `(-8)^(1/3)` is a complex number, which no property takes ("Invalid type '...PyObjectWrapper'") *(probed)*.
+- **`^`** with a quantity base takes a dimensionless exponent and raises each unit exponent by it, refused unless every product is within `DBL_EPSILON` of an integer, "pow() of unit not possible" (`Unit.cpp:210–225`, `daa23162a4`). An exponent that is itself a quantity, a quotient of two lengths, is cut to a `signed char` for the unit and used whole for the value (`Quantity::pow(const Quantity&)`, `Quantity.cpp:193–203`), so `(2 mm) ^ (3 mm / 2 mm)` is 2.8284271247461903 mm *(probed, M7.7)*. With two plain numbers it's Python's `**`: `(-8)^(1/3)` is a complex number, which no property takes ("Invalid type '...PyObjectWrapper'") *(probed)*.
 - **Comparisons:** two quantities compare by value only when their units are equal; `<` of different units throws "quantities need to have same unit to compare" (QC:129–171), and `==` of different units is false. **A quantity against a plain number compares values, ignoring the unit:** `1mm == 1` is true *(probed)* (QP's `richCompare`, its second branch). `0.1 + 0.2 == 0.3` is false *(probed)*: equality is exact.
 - **NaN is a value:** `sqrt(-1)` is stored as `nan` and the recompute reports nothing *(probed)*. `45c2e5cb21` (2020-06-06) refused it; `89ddab33f6` the next day moved the check to the GUI dialog (DEI:377), so only the dialog refuses it.
 
@@ -229,6 +229,7 @@ The ones that change behaviour Silico would port or avoid (all in 1.1.3):
 | Commit | What broke | Lesson |
 |---|---|---|
 | `9d5d05a708` (2015-06, #2099) | Unary minus was `-1 * x`, below `^`; the unit rule took any exponent | Gave NEG its own level, above `^` (the source of P1) |
+| `1da5543657` (2014-08) | A minus typed as U+2212, as a Swedish locale's is, wasn't one | The lexer takes both; Silico's language is ASCII, and refuses it by name |
 | `7b39e233e3` (2015-09) | `2e3`, with no decimal part, didn't lex | Every number form needs a lexer test |
 | `9d617ce4c8` (2016-03) | `?:` and comparisons had the wrong precedence | — |
 | `c506881614` (2016-03) | Parentheses mishandled by precedence | — |
@@ -306,7 +307,7 @@ Section 2's rows are hand-checked cases to add beside them: P1, P2, P4, P6, N1, 
 ## 6. Determinism
 
 - **libm:** `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log`, `sinh`, `cosh`, `tanh`, `cbrt`, `pow` (the function, `hypot`, `cath`, and `^` on floats or quantities, through CPython's `float.__pow__`) are the platform's, not correctly rounded, so FreeCAD's last bits can differ between macOS, glibc, and Windows. `sqrt`, `fmod`, `ceil`, `floor`, `trunc`, `round`, `+ − × ÷`, and the `toRadians` product are IEEE-exact. `log10` is `log(x)/log(10)`, two roundings.
-- **Measured (M7.7):** over the oracle's rows (section 8), Silico's answers and FreeCAD's are the same double wherever `+ − × ÷`, `sqrt`, `abs`, `min`, `max`, `floor`, `ceil`, and `round` are all there is, and otherwise at most 1 double apart, on Linux x86-64: 1 in `^`, `exp`, `hypot`, and `log10` (`log10(1000)` is 2.9999999999999996 in FreeCAD), 0 in `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `ln`, and `pow`. The oracle allows 4.
+- **Measured (M7.7):** over the oracle's rows (section 8), Silico's answers and FreeCAD's are the same double wherever `+ − × ÷`, `sqrt`, `abs`, `min`, `max`, `floor`, `ceil`, and `round` are all there is, and otherwise at most 1 double apart, on Linux x86-64: 1 in `^`, `exp`, `hypot`, and `log10` (`log10(1000)` is 2.9999999999999996 in FreeCAD), 0 in `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `ln`, and `pow`. The oracle allows 4, by M7.0's rule (section 10).
 - **Two number systems in one expression:** dimensionless integers are exact (Python's), everything else is a double, and which one a value is depends on whether it happens to be integral (EX:501–514). `2^53 + 1` is exact; `2^53 + 1.0` isn't.
 - **Undefined behaviour** at EX:351 makes N6 platform-dependent.
 - **Text:** the saved expression is printed with 15 digits and the saved value with 16 fixed decimals (sections 1.11, 2), so neither round-trips every double; the reloaded value is the saved one until a recompute (section 1.9), and a recompute may then give a different last bit.
@@ -334,16 +335,16 @@ Not decisions: what the study suggests, for the design note and the maintainer.
 
 How `silico-oracle` compares Silico's expressions with FreeCAD 1.1.3's, and what it found. It runs in every gate (`crates/silico-oracle/tests/expression_oracle.rs`, `parametric_oracle.rs`) and in `pixi run oracle`.
 
-**Rows** (`tests/oracle/expressions/cases.json`): each an expression as typed, the parameters it reads, the field it goes into if any, and Silico's answer by hand. Silico evaluates it through the gate; FreeCAD evaluates it with `evalExpression` on a `VarSet` that holds the parameters, or, for a row with a field, in a property of the field's kind after a recompute. An answer is a double's bits and its unit, or a refusal: Silico's whole message, and words FreeCAD's holds. The two agree bit for bit, a zero's sign aside, or within 4 doubles where a function that libm works out, or `^`, is in the row (section 6). A row where they don't agree has to give FreeCAD's answer, M7.0's section that chose Silico's, and why; without all three it isn't read, and a FreeCAD that answers anything else fails.
+**Rows** (`tests/oracle/expressions/cases.json`): each an expression as typed, the parameters it reads, the field it goes into if any, and Silico's answer by hand. Silico evaluates it through the gate; FreeCAD evaluates it with `evalExpression` on a `VarSet` that holds the parameters, or, for a row with a field, in a property of the field's kind after a recompute. An answer is a double's bits and its unit, or a refusal: Silico's whole message, and words FreeCAD's holds. The two are compared by M7.0's one rule (section 10). A row where they don't agree has to give FreeCAD's answer, M7.0's section that chose Silico's, and why; without all three it isn't read, and a FreeCAD that answers anything else fails.
 
 | | Rows |
 |---|---|
-| Agree | 217 |
-| Refused by both | 45 |
-| Differ, by a choice of M7.0's (the table below) | 138 |
-| **All** | **400** |
+| Agree | 222 |
+| Refused by both | 41 |
+| Differ, by a choice of M7.0's (the table below) | 159 |
+| **All** | **422** |
 
-Where Silico gives a value, the row's text in FreeCAD's words (`expressions/translate.rs`: a bare literal given its unit, `^` parenthesised, `ln` as `log`, a unit after a parenthesis multiplied, a foot in millimetres, `;` between arguments) has to give it too: 248 of the 258 rows with a value do, and in the other 10 no text gives FreeCAD Silico's answer (a field rounded to its nanometre, a whole number past 32 bits, a unit's exponent past 7, a parameter named `W`).
+FreeCAD is asked the row's text in its own words too (`expressions/translate.rs`: a bare literal given its unit, `^` parenthesised, `ln` as `log`, a unit after a parenthesis multiplied, a foot in millimetres, `;` between arguments). Where Silico gives a value, they have to give it: 254 of the 268 rows with a value do. In the other 14 the harness has none that do: a field rounded to its nanometre, nanodegree, or billionth, a whole number written out past 32 bits or one FreeCAD's exact arithmetic or cast changes, a negative zero, a unit's exponent past 7, a `hypot` whose squares overflow, and a parameter named `W`; each says so. Where both refuse the row as typed, FreeCAD has to refuse its words as well, or the row gives their value and counts as a difference: 4 do (`ln(0)` and `ln(-3)`, −∞ and NaN from `log`; `sin (30)`; `hypot(3mm, 4, 5)`).
 
 **Every chosen difference,** with one row's two answers and how many rows it covers. The rest are in the file, each with both answers.
 
@@ -356,8 +357,9 @@ Where Silico gives a value, the row's text in FreeCAD's words (`expressions/tran
 | 2.1 | Arguments are separated by commas alone; FreeCAD's by `;` or `, ` | `max(1;2)` | refused | 2 | 4 |
 | 2.1 | No `%`: FreeCAD's is Python's, which takes the divisor's sign and ignores its unit | `-7 % 3` | refused | 2 | 3 |
 | 2.1 | No comparison and no conditional | `1 < 2 ? 3 : 4` | refused | 3 | 13 |
+| 2.1 | Characters are ASCII, and a space U+0020 alone; FreeCAD reads U+2212 as a minus, and a tab as a space | `5 − 3` | refused | 2 | 2 |
 | 2.1 | Feet and inches are words, not marks | `1' 3"` | refused | 380.99999999999994 mm | 1 |
-| 2.2 | `^` binds above a minus; FreeCAD's minus binds above `^` | `-2^2` | -4 | 4 | 2 |
+| 2.2 | `^` binds above a minus; FreeCAD's minus binds above `^` | `-2^2` | -4 | 4 | 3 |
 | 2.2 | `^` groups right to left; FreeCAD's left to right | `2^3^2` | 512 | 64 | 2 |
 | 2.2 | A comma always separates arguments; FreeCAD reads `1,2` as 1.2 | `max(1,2)` | 2 | 1.2 | 1 |
 | 2.2 | `^` after a unit reads two ways, so it's refused; FreeCAD raises the unit alone | `5mm^2` | refused | 5 mm^2 | 3 |
@@ -368,20 +370,22 @@ Where Silico gives a value, the row's text in FreeCAD's words (`expressions/tran
 | 2.3 | A result must have its field's unit; FreeCAD gives a number the property's, and a property the result's | `40`, into a length | refused | 40 mm | 6 |
 | 2.3 | The units are `mm`, `cm`, `m`, `in`, `ft`, `deg`, and `rad` | `100 km/h` | refused | 27777.777777777777 mm s^-1 | 5 |
 | 2.3 | A foot is 304.8 mm; FreeCAD's is `12 * 25.4` in doubles, a last bit less | `1 ft` | 304.8 mm | 304.79999999999995 mm | 3 |
-| 2.3 | Every number is a double; FreeCAD casts a whole number of 2³¹ to 2⁶³ to a 32-bit integer, undefined in C++ (N6) | `3000000000 mm` | 3000000000 mm | 2147483647 mm (macOS ARM) / -2147483648 mm (Linux x86-64) | 2 |
+| 2.3 | Every number is a double; FreeCAD casts a whole number of 2³¹ to 2⁶³ to a 32-bit integer, undefined in C++ (N6) | `3000000000 mm` | 3000000000 mm | 2147483647 mm (macOS ARM) / -2147483648 mm (Linux x86-64) | 3 |
 | 2.3 | Every number is a double; FreeCAD's whole numbers are exact (N7) | `2^64 + 1 - 2^64` | 0 | 1 | 1 |
+| 2.3 | Every number is a double; a whole number past 2⁶³ meets no function and no unit in FreeCAD | `2^64 * 1 mm` | 18446744073709551616 mm | refused | 2 |
+| 2.3 | Every number is a double, 0 a negative one too; FreeCAD's whole numbers have no negative 0 | `atan2(-(1 - 1), -1)` | -180 deg | 180 deg | 1 |
 | 2.3 | A unit's exponents are 32-bit; FreeCAD's hold −8 to 7 | `(1 mm) ^ 8` | 1 mm^8 | refused | 2 |
-| 2.3 | A quantity with a unit is raised to a whole number alone, and `sqrt` halves its unit; FreeCAD takes a power its exponents divide by | `(8 * (1 mm) ^ 3) ^ (1 / 3)` | refused | 2 mm | 1 |
-| 2.4 | `sin`, `cos`, and `tan` take an angle with its unit; FreeCAD reads a bare number as degrees | `sin(30)` | refused | 0.49999999999999994 | 3 |
+| 2.3 | A quantity with a unit is raised to a whole number alone, and `sqrt` halves its unit; FreeCAD takes a power its exponents divide by, and raises the unit to the whole part of a quotient of two lengths | `(8 * (1 mm) ^ 3) ^ (1 / 3)` | refused | 2 mm | 2 |
+| 2.4 | `sin`, `cos`, and `tan` take an angle with its unit; FreeCAD reads a bare number as degrees | `sin(30)` | refused | 0.49999999999999994 | 4 |
 | 2.4 | The natural log is `ln`; FreeCAD's is `log` | `ln(3)` | 1.0986122886681098 | refused | 2 |
-| 2.4 | 19 functions: no `trunc`, `sinh`, `cosh`, `tanh`, `cbrt`, or `cath` | `trunc(3.6)` | refused | 3 | 18 |
-| 2.4 | `hypot` takes two arguments, FreeCAD's two or three; `min` and `max` two or more, FreeCAD's one or more | `hypot(3, 4, 5)` | refused | 7.0710678118654755 | 5 |
-| 2.4 | A value outside a function's domain is refused; FreeCAD gives NaN, or 0 for `atan2(0; 0)` | `sqrt(-1)` | refused | nan | 4 |
+| 2.4 | 19 functions: no `trunc`, `sinh`, `cosh`, `tanh`, `cbrt`, `cath`, `sum`, `average`, `stddev`, or `count` | `trunc(3.6)` | refused | 3 | 22 |
+| 2.4 | `hypot` takes two arguments, FreeCAD's two or three; `min` and `max` two or more, FreeCAD's one or more | `hypot(3, 4, 5)` | refused | 7.0710678118654755 | 6 |
+| 2.4 | A value outside a function's domain is refused; FreeCAD gives NaN, −∞ for `log(0)`, or 0 for `atan2(0; 0)` | `sqrt(-1)` | refused | nan | 6 |
 | 2.4 | A negative number has no fractional power; FreeCAD gives a Python `complex`, which no property takes | `(-8)^(1/3)` | refused | a Python `complex` | 1 |
-| 2.4 | A result that isn't finite is refused where it's made | `1mm/0` | refused | ∞ mm | 2 |
+| 2.4 | A result that isn't finite is refused where it's made; FreeCAD carries an infinity, or an exact whole number past every double | `1mm/0` | refused | ∞ mm | 3 |
 | 2.4 | `hypot` overflows only where its result does; FreeCAD squares both sides first | `hypot(1e31^6, 1e31^6)` | 1.4142135623730947e+186 | ∞ | 1 |
 | 2.5 | `log` is reserved, and names `ln` and `log10` | `log(3)` | refused | 1.0986122886681098 | 2 |
-| 2.5 | `mod` and `not` are reserved, and no functions yet | `mod(-7, 3)` | refused | -1 | 8 |
+| 2.5 | `mod`, `not`, `and`, and `or` are reserved, and no functions yet | `mod(-7, 3)` | refused | -1 | 12 |
 | 2.5 | `pi` is the only constant, and `e` is reserved, so it names no parameter; FreeCAD takes a property `e`, and reads the constant | `e * 2` | refused | 5.43656365691809 | 2 |
 | 2.5 | Only the seven units, the functions, and the kept words are reserved, so `W` is a name; FreeCAD's is the watt | `W * 2` | 10 mm | refused | 1 |
 | 2.5 | Words are lower case; FreeCAD reads `M` as an arc minute | `60 M` | refused | 1 deg | 1 |
@@ -389,7 +393,9 @@ Where Silico gives a value, the row's text in FreeCAD's words (`expressions/tran
 | 2.7 | A field's value is rounded once, to whole nanometres, nanodegrees, or billionths; FreeCAD holds the double | `1 in / 3`, into a length | 8.466667 mm | 8.466666666666667 mm | 3 |
 | 4.3 | A field's own range is checked on the evaluated value; FreeCAD skips a bound property's | `-5 mm`, into a box's length | refused | -5 mm | 1 |
 
-**Parametric documents** (`tests/oracle/expressions.silico`, `expressions-tapered.silico`, `expressions-turned.silico`): 20 cases whose parameters, feature fields, and sketch dimensions are expressions, each rebuilt by Silico and built by FreeCAD's PartDesign. FreeCAD's `VarSet` holds the parameters, each expression is bound in FreeCAD's words to the property or the named constraint that holds its field, and each bound property is first set to another number, so only FreeCAD's own engine can bring it to its value. The solids are compared with each other and with values worked by hand, and every parameter and bound property with what Silico works the same expression out to, before Silico rounds it. A sketch with a driven dimension is solved by FreeCAD, and has to be fully defined. A field the harness can't bind is an error: a construction plane's distance and angle (its case's attachment is written by hand), and a whole number that FreeCAD casts.
+**Parametric documents** (`tests/oracle/expressions.silico`, `expressions-tapered.silico`, `expressions-turned.silico`): 20 cases whose parameters, feature fields, and sketch dimensions are expressions, each rebuilt by Silico and built by FreeCAD's PartDesign. FreeCAD's `VarSet` holds the parameters, each expression is bound in FreeCAD's words to the property or the named constraint that holds its field, and each bound property is first set to another number and refused if FreeCAD has no expression on it at the end, so only FreeCAD's own engine can bring it to its value. Each expression, driven to another value alone, moves its property and FreeCAD's solid. The solids are compared with each other and with values worked by hand, and every parameter and bound property with what Silico works the same expression out to, before Silico rounds it. A sketch with a driven dimension is solved by FreeCAD, and has to be fully defined. A field the harness can't bind is an error: a construction plane's distance and angle (its case's attachment is written by hand), and a whole number that FreeCAD casts.
+
+**Generated expressions** (`adversarial_expressions.rs`): 1,700 texts in every gate, nested, of functions, and of operators with no parentheses, every pair of operators around an operand with a minus on it and without, each worked out by Silico and, in FreeCAD's words, by FreeCAD, and one value in both. The harness's reader is its own, of M7.0's grammar, and reads 60,000 random texts as the core does.
 
 The parametric bracket's four variants (M7.0, section 10) aren't among them yet: they're M7.6's document, and join `parametric::MODELS` once it's recorded.
 
@@ -398,7 +404,10 @@ The parametric bracket's four variants (M7.0, section 10) aren't among them yet:
 | Test | Why |
 |---|---|
 | `Expression.cpp`'s `tokenize*`; `ExpressionParser.cpp`'s `isTokenAConstant` | One program's tokens, not an answer: M7.1's tests (`silico-core/src/expr/tests.rs`) |
+| `Expression.cpp`'s `toString`, `test_simplify_*` | FreeCAD's printer, whose losses are rows (S1 to S3), and its simplifier, which Silico hasn't: M7.1's printer is tested by reading back what it writes |
 | `functionPARSEQUANT`, `executeCrossPropertyReference` | Strings, which the language hasn't |
+| `test_range`, `test_range_invalid`, and the ranges of `test_min`, `test_max`, `test_sum`, `test_average`, `test_stddev`, `test_count` | Cells, which Silico hasn't; the functions over a list are rows |
+| `Unit.cpp`'s `zero_root`, `one_root`, `type_string`, `string_*`, `representation_*` | A root by 0 or 1, which no expression asks for, and the names FreeCAD shows its units by |
 | `VarSet.cpp` | Every row with a parameter, and every parametric case, adds one to a `VarSet` and reads it |
 | `testRelationalOperators`, `testImplicitRelOpChains`, `testParensAroundCondition`, `testIssue3363`, and the rest of `testTernaryOperator` and `testExplicitRelOpChaining` | Comparisons and conditionals, which the language hasn't: 13 rows hold one of each kind |
 | `testAlias`, `testRenameAlias*`, `testIssue4649`, and what removing a property does to its readers (`testRemovePropertyExpression`) | Edits, not values: the parameter commands' (M7.5) and `undo`'s. What a reader gives once its parameter is gone is a row |
