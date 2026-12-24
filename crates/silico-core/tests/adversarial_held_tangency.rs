@@ -15,11 +15,14 @@ use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
 use silico_core::document::sketch_edit::{Edited, Split, Trim, join, merge, split, trim};
 use silico_core::document::{
-    Direction, Document, ElementId, Form, Operation, Reference, Sketch, read, validate,
+    Coordinate, Direction, Document, ElementId, Form, Operation, Reference, Sketch,
+    SketchConstraint, read, validate,
 };
 use silico_core::{Error, ErrorCode};
 
-use crate::fixture::{arc, circle, document, fields, line, point};
+use crate::fixture::{
+    arc, circle, document, fields, line, on, point, tangent, tangent_on, with_ids,
+};
 
 fn id(text: &str) -> ElementId {
     ElementId::new(text).unwrap()
@@ -86,22 +89,8 @@ fn form<'a>(sketch: &'a Sketch, name: &str) -> &'a Form {
         .form
 }
 
-fn on(name: &str, point: &str, curve: &str) -> String {
-    format!(r#"{{"id": "{name}", "type": "on", "point": "{point}", "curve": "{curve}"}}"#)
-}
-
-fn tangent(name: &str, a: &str, b: &str, side: &str) -> String {
-    format!(r#"{{"id": "{name}", "type": "tangent", "a": "{a}", "b": "{b}", "side": "{side}"}}"#)
-}
-
-fn tangent_on(name: &str, a: &str, at: &str, b: &str, direction: &str) -> String {
-    format!(
-        r#"{{"id": "{name}", "type": "tangent_on", "a": "{a}", "at": "{at}", "b": "{b}", "direction": "{direction}"}}"#
-    )
-}
-
-/// The refusal of an edge tangency, `[k0, a, b]`, that `edit` would leave where `hold` holds
-/// an end of one on the other, all of it: naming only members of `before`.
+/// The refusal of an edge tangency, `[k0, a, b]`, that `edit` would leave where `hold`, an
+/// `on`, holds an end of one on the other, all of it: naming only members of `before`.
 #[track_caller]
 fn refused(
     before: &Document,
@@ -110,13 +99,12 @@ fn refused(
     parameter: &str,
     [tangent, a, b]: [&str; 3],
     hold: &str,
-    held: &str,
 ) {
     assert_eq!(error.code(), ErrorCode::InvalidInput, "{error:?}");
     assert_eq!(
         error.message(),
         format!(
-            "the {edit} would make constraint {tangent} an edge tangency of {a} and {b} where {hold} holds an end of one {held}"
+            "the {edit} would make constraint {tangent} an edge tangency of {a} and {b} where {hold} holds an end of one on the other: that's a tangent_on"
         )
     );
     assert_eq!(error.parameter(), Some(parameter));
@@ -134,20 +122,29 @@ fn refused(
     }
 }
 
-/// What a refusal says of the end each kind of hold holds: an `on`'s, another curve's
-/// `tangent_on`'s, and a `midpoint`'s.
-const BY_AN_ON: &str = "on the other: that's a tangent_on";
-const BY_A_TANGENT_ON: &str = "on the other: that's a tangent_on of its own";
-const BY_A_MIDPOINT: &str = "at the other's middle: that's a tangent_on beside the midpoint";
-
-/// `a`'s `tangent_on` of its end `at` on `b`.
+/// `a`'s `tangent_on` of its end `at` on `b`, a curve or an axis.
 fn tangent_there(a: &str, at: &str, b: &str, direction: Direction) -> Form {
     Form::TangentOn {
         a: element(a),
         at: element(at),
-        b: element(b),
+        b: match b {
+            "x_axis" => Reference::XAxis,
+            "y_axis" => Reference::YAxis,
+            b => element(b),
+        },
         direction,
     }
+}
+
+/// The constraint `json` put in the document's sketch at `place` in its list.
+fn insert(document: &mut Document, place: usize, json: &str) {
+    // A constraint reads the same in any sketch, so it's read alone.
+    let read = read(document_of_constraint(json).as_bytes()).unwrap();
+    let Operation::Sketch(sketch) = &mut document.features[0].operation else {
+        panic!("not a sketch");
+    };
+    let constraint = sketch_of(&read).constraints[0].clone();
+    sketch.constraints.insert(place, constraint);
 }
 
 fn split_at(before: &Document, at: &[[f64; 2]], new: &[&str]) -> Result<Split, Error> {
@@ -559,32 +556,21 @@ fn a_curve_cut_where_an_on_holds_the_point_on_its_tangent_is_refused_for_each_pa
                 parameter,
                 ["k0000000", "a0000000", "y0000000"],
                 "k0000001",
-                BY_AN_ON,
             );
         }
     }
     // An `on` beside m's tangent_on, or beside the midpoint, either listed first: the `on` is
     // still one with the tangency (beside a's own tangent_on the solve finds it redundant), so
-    // refused, naming the first hold listed.
-    for (a, y, hold, by_the_hold) in [
-        (Kind::Line, Kind::Circle, held_by_m(), BY_A_TANGENT_ON),
-        (Kind::Arc, Kind::Line, MIDPOINT.to_owned(), BY_A_MIDPOINT),
+    // refused, naming the `on`, without which the edit would go.
+    for (a, y, hold) in [
+        (Kind::Line, Kind::Circle, held_by_m()),
+        (Kind::Arc, Kind::Line, MIDPOINT.to_owned()),
     ] {
         for on_first in [true, false] {
             let mut before = touching(a, y, true, Some(&hold), false);
             let extra = on("k0000002", "s0000000", "y0000000");
-            let extra = touching(a, y, true, Some(&extra), false);
-            let extra = sketch_of(&extra).constraints.last().unwrap().clone();
-            let Operation::Sketch(sketch) = &mut before.features[0].operation else {
-                panic!("not a sketch");
-            };
-            let last = sketch.constraints.len();
-            let (place, named, held) = if on_first {
-                (0, "k0000002", BY_AN_ON)
-            } else {
-                (last, "k0000001", by_the_hold)
-            };
-            sketch.constraints.insert(place, extra);
+            let place = if on_first { 0 } else { 3 };
+            insert(&mut before, place, &extra);
             gated(&before, sketch_of(&before));
             for (edit, parameter, _, result) in cut_at_s(&before, a) {
                 refused(
@@ -593,8 +579,7 @@ fn a_curve_cut_where_an_on_holds_the_point_on_its_tangent_is_refused_for_each_pa
                     edit,
                     parameter,
                     ["k0000000", "a0000000", "y0000000"],
-                    named,
-                    held,
+                    "k0000002",
                 );
             }
         }
@@ -602,40 +587,328 @@ fn a_curve_cut_where_an_on_holds_the_point_on_its_tangent_is_refused_for_each_pa
 }
 
 #[test]
-fn a_curve_cut_at_its_tangent_circles_centre_as_drawn_is_refused_for_want_of_a_direction() {
-    // s, held on line a at (20, 0), starts the arc m, tangent on the circle c at s (k1), but
-    // c, edge tangent to a (k0), is drawn about (20, 0) itself: at its centre a circle runs
-    // no way for a tangent_on to follow or turn back along. Split at s, a would leave its
-    // edge tangency on a piece ending there: refused, naming k1, and nothing guessed.
+fn a_circle_split_at_two_held_points_is_refused_at_the_one_thats_wrong() {
+    // Circle a of radius 10 about (0, −10), split at (0, −20) and s, the origin, each a point
+    // held on it; s held on the circle y, edge tangent to a, by an `on` as well. What's wrong
+    // is at s: `at.1`, and split the other way round, `at.0`.
+    let mut before = touching(
+        Kind::Circle,
+        Kind::Circle,
+        true,
+        Some(&on("k0000001", "s0000000", "y0000000")),
+        false,
+    );
+    insert(&mut before, 0, &on("h0000001", "j0000003", "a0000000"));
+    let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+        panic!("not a sketch");
+    };
+    let mut far = sketch.points[0].clone();
+    far.id = id("j0000003");
+    far.y = Coordinate::new(-20.0).unwrap();
+    sketch.points.push(far);
+    gated(&before, sketch_of(&before));
+    let (s, far) = ([0.0, 0.0], [0.0, -20.0]);
+    for (at, parameter) in [([far, s], "at.1"), ([s, far], "at.0")] {
+        refused(
+            &before,
+            &split_at(&before, &at, &["w0000000"]).unwrap_err(),
+            "split",
+            parameter,
+            ["k0000000", "a0000000", "y0000000"],
+            "k0000001",
+        );
+    }
+}
+
+// ---- the direction is the side's
+
+/// The line a from (−20, 0) to (20, 0), or the half a of the circle of radius 10 about
+/// (0, −10) from (10, −10) over the origin to (−10, −10); the circle y of radius 5 about
+/// `centre`, edge tangent to a on `side`, whatever that draws; and s, the origin, held on a,
+/// starting m, an arc about (0, −3), tangent on y there.
+fn on_its_side(a: Kind, centre: [f64; 2], side: &str) -> Document {
+    let mut points = vec![
+        point("q0000000", centre[0], centre[1]),
+        point("s0000000", 0.0, 0.0),
+        point("m0000001", 0.0, -3.0),
+        point("m0000002", -3.0, -3.0),
+    ];
+    let mut lines = Vec::new();
+    let mut arcs = vec![arc("m0000000", "m0000001", "s0000000", "m0000002")];
+    if a == Kind::Line {
+        points.extend([point("p0000001", -20.0, 0.0), point("p0000002", 20.0, 0.0)]);
+        lines.push(line("a0000000", "p0000001", "p0000002"));
+    } else {
+        points.extend([
+            point("p0000000", 0.0, -10.0),
+            point("p0000001", 10.0, -10.0),
+            point("p0000002", -10.0, -10.0),
+        ]);
+        arcs.push(arc("a0000000", "p0000000", "p0000001", "p0000002"));
+    }
+    doc(
+        &points,
+        &lines,
+        &[circle("y0000000", "q0000000", 5.0)],
+        &arcs,
+        &[
+            on("h0000000", "s0000000", "a0000000"),
+            tangent("k0000000", "a0000000", "y0000000", side),
+            held_by_m(),
+        ],
+    )
+}
+
+#[test]
+fn a_tangency_made_an_ends_keeps_the_side_the_file_gives_whatever_is_drawn() {
+    // A side added or changed since the coordinates were written isn't drawn yet, and it's
+    // what the file says (docs/ports/sketch-edit.md, decision 8). The side fixes how the two
+    // curves run where they touch: a round on a line's left, counter-clockwise, runs as the
+    // line does, and on its right the other way; of two rounds, one inside the other runs as
+    // it does, and one outside the other way. So a piece that starts at the point, leaving it
+    // as it runs, leaves it as y runs (same) on the left or inside, and one that ends there,
+    // leaving it back, does on the right or outside. The circle y drawn above s, below it, or
+    // about s itself, where it runs no way: the same each time.
+    let turned = |starts: bool, alike: bool| {
+        if starts == alike {
+            Direction::Same
+        } else {
+            Direction::Opposite
+        }
+    };
+    for (a, sides) in [
+        (Kind::Line, [("left", true), ("right", false)]),
+        (Kind::Arc, [("inside", true), ("outside", false)]),
+    ] {
+        for (side, alike) in sides {
+            for centre in [[0.0, 5.0], [0.0, -5.0], [0.0, 0.0]] {
+                let before = on_its_side(a, centre, side);
+                // Split, and trimmed past s, the line runs up to s; the arc runs up to it
+                // split, and trimmed on the left. y's other cuts of a, where it's drawn
+                // crossing it, are none of these: each is s's, held.
+                let mut cuts = cut_at_s(&before, a);
+                if centre != [0.0, 5.0] {
+                    // A trim would meet y's own cuts first, or as well.
+                    cuts.truncate(1);
+                }
+                let starts = match a {
+                    Kind::Line => [false, false, true],
+                    _ => [false, true, false],
+                };
+                for ((edit, _, _, result), starts) in cuts.into_iter().zip(starts) {
+                    let case = format!("{a:?}, {side}, y about {centre:?}, {edit}");
+                    let done = result.unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                    gated(&before, &done.sketch);
+                    assert_eq!(
+                        form(&done.sketch, "k0000000"),
+                        &tangent_there("a0000000", "s0000000", "y0000000", turned(starts, alike)),
+                        "{case}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_trims_tangency_with_its_cutter_keeps_the_side_the_file_gives_whatever_is_drawn() {
+    // Line a from (0, 0) to (40, 0) and the circle c about (20, 5), radius 5, touching it at
+    // (20, 0) from the left; an upright d at x = 8. Picked at (14, 0), a ends on d, and the
+    // second piece starts at c's contact, a new point: on the side the file gives, the same
+    // way as c runs for the left, and the other way for the right, though c is drawn on the
+    // left. Said both ways round and once on each side, each keeps its own, so that the solve
+    // still finds they contradict.
     let before = doc(
         &[
             point("p0000000", 0.0, 0.0),
             point("p0000001", 40.0, 0.0),
-            point("q0000000", 20.0, 0.0),
-            point("s0000000", 20.0, 0.0),
-            point("m0000001", 20.0, -3.0),
-            point("m0000002", 17.0, -3.0),
+            point("q0000000", 20.0, 5.0),
+            point("d0000001", 8.0, -10.0),
+            point("d0000002", 8.0, 10.0),
         ],
-        &[line("a0000000", "p0000000", "p0000001")],
-        &[circle("c0000000", "q0000000", 5.0)],
-        &[arc("m0000000", "m0000001", "s0000000", "m0000002")],
         &[
-            on("h0000000", "s0000000", "a0000000"),
-            tangent("k0000000", "a0000000", "c0000000", "left"),
-            tangent_on("k0000001", "m0000000", "s0000000", "c0000000", "same"),
+            line("a0000000", "p0000000", "p0000001"),
+            line("d0000000", "d0000001", "d0000002"),
+        ],
+        &[circle("c0000000", "q0000000", 5.0)],
+        &[],
+        &[
+            tangent("k0000000", "c0000000", "a0000000", "left"),
+            tangent("k0000001", "a0000000", "c0000000", "right"),
         ],
     );
-    let error = split_at(&before, &[[20.0, 0.0]], &["w0000000", "w0000001"]).unwrap_err();
-    refused(
-        &before,
-        &error,
-        "split",
-        "at.0",
-        ["k0000000", "a0000000", "c0000000"],
-        "k0000001",
-        BY_A_TANGENT_ON,
+    let new = ["w0000000", "w0000001", "w0000002", "w0000003"];
+    let done = trim_at(&before, [14.0, 0.0], &new).unwrap();
+    gated(&before, &done.edited.sketch);
+    for (k, direction) in [
+        ("k0000000", Direction::Same),
+        ("k0000001", Direction::Opposite),
+    ] {
+        assert_eq!(
+            form(&done.edited.sketch, k),
+            &tangent_there("w0000002", "w0000001", "c0000000", direction),
+            "{k}"
+        );
+    }
+}
+
+// ---- said twice, tangent to an axis, and the held point second
+
+#[test]
+fn a_tangency_said_twice_is_the_pieces_twice_where_its_end_is_held() {
+    // Edge tangent twice over, once named each way round (k0, k2): each is a's piece's
+    // tangent_on at s, as at a new cut, and neither is left edge to edge for the gate.
+    for (a, y) in PAIRS {
+        let mut before = touching(a, y, true, Some(&held_by_m()), false);
+        let again = touching(a, y, false, None, false);
+        let mut again = sketch_of(&again).constraints[1].clone();
+        assert!(matches!(again.form, Form::Tangent { .. }));
+        again.id = id("k0000002");
+        let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+            panic!("not a sketch");
+        };
+        sketch.constraints.push(again);
+        gated(&before, sketch_of(&before));
+        for (edit, _, direction, result) in cut_at_s(&before, a) {
+            let done = result.unwrap_or_else(|e| panic!("{a:?} with {y:?}, {edit}: {e:?}"));
+            gated(&before, &done.sketch);
+            for k in ["k0000000", "k0000002"] {
+                assert_eq!(
+                    form(&done.sketch, k),
+                    &tangent_there("a0000000", "s0000000", "y0000000", direction),
+                    "{a:?} with {y:?}, {edit}, {k}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_arc_cut_at_a_point_held_on_the_axis_its_tangent_to_is_tangent_there() {
+    // The arc a of radius 10 about (0, −10), over the origin along −x, on the x axis's right;
+    // and one about (−10, 0), over the origin along +y, on the y axis's left (facing +y, −x is
+    // to the left). Split at s, the origin, a runs up to s and leaves it back: along +x, as the
+    // x axis runs, same; and along −y, against the y axis, opposite.
+    let before = |axis: &str, side: &str, ends: [[f64; 2]; 3], m: [[f64; 2]; 2], way: &str| {
+        let at = |id: &str, [x, y]: [f64; 2]| point(id, x, y);
+        doc(
+            &[
+                at("p0000000", ends[0]),
+                at("p0000001", ends[1]),
+                at("p0000002", ends[2]),
+                point("s0000000", 0.0, 0.0),
+                at("m0000001", m[0]),
+                at("m0000002", m[1]),
+            ],
+            &[],
+            &[],
+            &[
+                arc("a0000000", "p0000000", "p0000001", "p0000002"),
+                arc("m0000000", "m0000001", "s0000000", "m0000002"),
+            ],
+            &[
+                on("h0000000", "s0000000", "a0000000"),
+                tangent("k0000000", "a0000000", axis, side),
+                tangent_on("k0000001", "m0000000", "s0000000", axis, way),
+            ],
+        )
+    };
+    let x = before(
+        "x_axis",
+        "right",
+        [[0.0, -10.0], [10.0, -10.0], [-10.0, -10.0]],
+        [[0.0, -3.0], [-3.0, -3.0]],
+        "opposite",
+    );
+    for (edit, _, direction, result) in cut_at_s(&x, Kind::Arc) {
+        let done = result.unwrap_or_else(|e| panic!("{edit}: {e:?}"));
+        gated(&x, &done.sketch);
+        assert_eq!(
+            form(&done.sketch, "k0000000"),
+            &tangent_there("a0000000", "s0000000", "x_axis", direction),
+            "{edit}"
+        );
+    }
+    let y = before(
+        "y_axis",
+        "left",
+        [[-10.0, 0.0], [-10.0, -10.0], [-10.0, 10.0]],
+        [[-3.0, 0.0], [-3.0, 3.0]],
+        "same",
+    );
+    let done = split_at(&y, &[[0.0, 0.0]], &["w0000000"]).unwrap();
+    gated(&y, &done.edited.sketch);
+    assert_eq!(
+        form(&done.edited.sketch, "k0000000"),
+        &tangent_there("a0000000", "s0000000", "y_axis", Direction::Opposite)
     );
 }
+
+#[test]
+fn a_circle_split_second_at_a_point_held_on_its_tangent_is_tangent_there() {
+    // Split at (0, −20), then s: a runs counter-clockwise from (0, −20) up to s, over it along
+    // −x, so it leaves s back along +x, as y runs: same (split at s first, it starts there).
+    for y in [Kind::Line, Kind::Arc, Kind::Circle] {
+        let before = touching(Kind::Circle, y, true, Some(&held_by_m()), false);
+        let at = [[0.0, -20.0], [0.0, 0.0]];
+        let done = split_at(&before, &at, &["w0000000", "w0000001"]).unwrap();
+        gated(&before, &done.edited.sketch);
+        assert_eq!(
+            form(&done.edited.sketch, "k0000000"),
+            &tangent_there("a0000000", "s0000000", "y0000000", Direction::Same),
+            "{y:?}"
+        );
+    }
+}
+
+#[test]
+fn a_split_at_a_point_held_on_thousands_of_lines_it_is_tangent_to_is_prompt() {
+    // The most a file may hold, all at one point: circle a, and s on it, at the middle of
+    // each of 4,900 lines a is edge tangent to. A pass over the holds for each tangency is
+    // 5e7 steps; one that looked up each held line too would be 1e11, minutes, before any
+    // solve a cancel could stop.
+    let ends = 150;
+    let mut points = vec![point("e0000000", 0.0, 0.0), point("s0000000", 25.0, 0.0)];
+    points.extend((0..ends).map(|i| point(&format!("p{i:07}"), f64::from(i), 100.0)));
+    let lines: Vec<String> = (0..ends)
+        .flat_map(|i| (i + 1..ends).map(move |j| (i, j)))
+        .take(4900)
+        .enumerate()
+        .map(|(n, (i, j))| {
+            line(
+                &format!("n{n:07}"),
+                &format!("p{i:07}"),
+                &format!("p{j:07}"),
+            )
+        })
+        .collect();
+    let mut constraints = vec![on("h0000000", "s0000000", "a0000000")];
+    for n in 0..lines.len() {
+        constraints.push(format!(
+            r#"{{"id": "m{n:07}", "type": "midpoint", "point": "s0000000", "line": "n{n:07}"}}"#
+        ));
+        constraints.push(tangent(
+            &format!("k{n:07}"),
+            "a0000000",
+            &format!("n{n:07}"),
+            "left",
+        ));
+    }
+    let a = [circle("a0000000", "e0000000", 25.0)];
+    let before = doc(&points, &lines, &a, &[], &constraints);
+    let started = std::time::Instant::now();
+    let at = [[25.0, 0.0], [-25.0, 0.0]];
+    let done = split_at(&before, &at, &["w0000000", "w0000001"]).unwrap();
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(60), "took {took:?}");
+    let made = |c: &&SketchConstraint| matches!(c.form, Form::TangentOn { .. });
+    assert_eq!(
+        done.edited.sketch.constraints.iter().filter(made).count(),
+        4900
+    );
+}
+
+// ---- what a refusal advises
 
 #[test]
 fn what_the_refusal_advises_makes_the_edit_for_each_pair() {
@@ -803,7 +1076,20 @@ fn a_refused_copy_and_a_refused_second_piece_are_named_as_the_sketch_has_them() 
         "pick",
         ["k0000000", "c0000000", "a0000000"],
         "k0000001",
-        BY_AN_ON,
+    );
+    // And a constraint that would hold the second piece's own start on it, a reference
+    // distance of s from a, is named so too: a's, not the piece's.
+    let distance = r#"{"id": "k0000001", "type": "point_line_distance", "point": "s0000000", "line": "a0000000", "value": 0, "side": "left", "driving": false}"#;
+    let before = line_cut_at_a_contact(distance);
+    let error = with_ids(|ids| trim(sketch_of(&before), &id("a0000000"), [14.0, 0.0], ids));
+    let error = error.unwrap_err();
+    assert_eq!(
+        (error.message(), error.parameter(), error.elements()),
+        (
+            "the trim would make constraint k0000001 hold s0000000, a point of a0000000, on a0000000 itself",
+            Some("pick"),
+            &["k0000001", "s0000000", "a0000000"].map(str::to_owned)[..],
+        )
     );
     // A split whose edge tangency goes to the new piece: a split at t (10, 0), held on a and
     // drawn off c but held on it by k1. The contact, (20, 0), is on the second piece, from t.
@@ -831,7 +1117,6 @@ fn a_refused_copy_and_a_refused_second_piece_are_named_as_the_sketch_has_them() 
         "at.0",
         ["k0000000", "c0000000", "a0000000"],
         "k0000001",
-        BY_AN_ON,
     );
 }
 
@@ -1054,22 +1339,15 @@ fn any_of(a: Kind, y: Kind, held: bool, picks: &[Pick]) -> Document {
     sketch.points.extend(extra.points.into_iter().skip(1));
     sketch.lines.extend(extra.lines);
     sketch.arcs.extend(extra.arcs);
-    // The constraint list alone changes from here: read with the geometry each time.
     sketch
         .constraints
         .retain(|c| held && c.id == id("h0000000"));
     let mut kept = document;
     for (i, pick) in picks.iter().enumerate() {
         let one = constraint(&format!("k{i:07}"), *pick);
-        // A constraint reads the same in any sketch, so read alone and put in this one.
-        let read = read(document_of_constraint(&one).as_bytes()).unwrap();
         let mut trial = kept.clone();
-        let Operation::Sketch(sketch) = &mut trial.features[0].operation else {
-            panic!("not a sketch");
-        };
-        sketch
-            .constraints
-            .extend(sketch_of(&read).constraints.iter().cloned());
+        let last = sketch_of(&trial).constraints.len();
+        insert(&mut trial, last, &one);
         if validate(&trial).is_ok() {
             kept = trial;
         }
@@ -1089,7 +1367,8 @@ fn sorted(mut sketch: Sketch) -> Sketch {
 }
 
 /// An edit of a at `parameter`, of `before`: refused in the edit's words, naming only
-/// members of `before` and saying what to do; or its sketch, which the gate takes.
+/// members of `before` and saying what to do, and an edge tangency only where an `on` holds the
+/// end; or its sketch, which the gate takes.
 fn refused_or_gated(
     before: &Document,
     edit: &str,
@@ -1113,6 +1392,10 @@ fn refused_or_gated(
                     .any(|(id, _)| id.as_str() == named);
                 prop_assert!(ours, "{} isn't the sketch's: {:?}", named, e);
             }
+            if e.message().contains(" holds an end of one ") {
+                let hold = form(sketch_of(before), &e.elements()[1]);
+                prop_assert!(matches!(hold, Form::On { .. }), "{:?} by {:?}", e, hold);
+            }
             Ok(None)
         }
         Ok(sketch) => {
@@ -1129,18 +1412,6 @@ fn refused_or_gated(
     }
 }
 
-/// An edit's result with as many new IDs as it asks for, up to 12.
-fn with_ids<T>(edit: impl Fn(&[ElementId]) -> Result<T, Error>) -> Result<T, Error> {
-    let ids: Vec<ElementId> = (0..=12).map(|i| id(&format!("w{i:07}"))).collect();
-    for n in 0..ids.len() {
-        match edit(&ids[..n]) {
-            Err(e) if e.parameter() == Some("ids") => {}
-            other => return other,
-        }
-    }
-    panic!("the edit takes more than 12 new IDs")
-}
-
 proptest! {
     #![proptest_config(ProptestConfig {
         cases: 2000,
@@ -1150,7 +1421,8 @@ proptest! {
     })]
 
     /// Curves touching at s, any constraints the gate takes among the curves there, said any
-    /// number of times: a split at s and a trim back to it, or to d, from either side is
+    /// number of times: a split at s (a circle's, first or second) and a trim back to it, or
+    /// to d, from either side is
     /// refused in its own words, naming the sketch's own members, or gives a sketch the gate
     /// takes; and either way the constraints' order in the list changes nothing (the port
     /// note: "Nothing depends on constraint order").
@@ -1160,6 +1432,7 @@ proptest! {
         held in any::<bool>(),
         picks in prop::collection::vec((0u8..10, any::<bool>(), any::<bool>()), 0..=8),
         order in prop::collection::vec(any::<u16>(), 9),
+        s_first in any::<bool>(),
     ) {
         let (a, y) = PAIRS[pair];
         let before = any_of(a, y, held, &picks);
@@ -1181,13 +1454,14 @@ proptest! {
             });
             prop_assert_eq!(one?, other?, "trimmed at {}", x);
         }
-        let at: &[[f64; 2]] = match a {
-            Kind::Circle => &[[0.0, 0.0], [0.0, -20.0]],
-            _ => &[[0.0, 0.0]],
+        let (at, parameter): (&[[f64; 2]], &str) = match a {
+            Kind::Circle if s_first => (&[[0.0, 0.0], [0.0, -20.0]], "at.0"),
+            Kind::Circle => (&[[0.0, -20.0], [0.0, 0.0]], "at.1"),
+            _ => (&[[0.0, 0.0]], "at.0"),
         };
         let [one, other] = [&before, &shuffled].map(|document| {
             let result = with_ids(|ids| split(sketch_of(document), &curve, at, ids));
-            refused_or_gated(document, "split", "at.0", result.map(|s| s.edited.sketch))
+            refused_or_gated(document, "split", parameter, result.map(|s| s.edited.sketch))
         });
         prop_assert_eq!(one?, other?, "split");
     }

@@ -1519,23 +1519,33 @@ fn judged(document: &silico_core::document::Document) -> (Vec<String>, Vec<(Stri
 
 /// Why `saved` isn't judged as `given`, the same document with its lists in another order; Ok
 /// if it is: refused at the same places, and by the tangent rule for the same pairs. That rule
-/// refuses a pair at whichever of the two comes later in the list, naming the first it pairs
-/// with (docs/design/m3.2-sketch-format.md, *The gate's rules for sketches*; pinned both ways
-/// round in sketch_gate.rs), so a sort moves its refusals between the two: a pair the one is
-/// refused for, the other must be, at either member.
+/// refuses a pair at whichever of the two comes later in the list, once a constraint, naming
+/// one it pairs with (docs/design/m3.2-sketch-format.md, *The gate's rules for sketches*; pinned
+/// both ways round in sketch_gate.rs), so a sort moves its refusals between the two: a pair the
+/// one is refused for, the other must be, at the later of the two in its own list (either,
+/// where they share an ID, which the list can't tell apart).
 fn judged_alike(
     given: &silico_core::document::Document,
     saved: &silico_core::document::Document,
 ) -> Result<(), String> {
-    let (given, saved) = (judged(given), judged(saved));
-    if given.0 != saved.0 {
-        return Err(format!("refused at {:?}, then {:?}", given.0, saved.0));
+    let (one, other) = (judged(given), judged(saved));
+    if one.0 != other.0 {
+        return Err(format!("refused at {:?}, then {:?}", one.0, other.0));
     }
-    for ((_, pairs), (_, others)) in [(&given, &saved), (&saved, &given)] {
-        for pair in pairs {
-            if !others.iter().any(|(at, _)| *at == pair.0 || *at == pair.1) {
+    for (pairs, others, document) in [(&one.1, &other.1, saved), (&other.1, &one.1, given)] {
+        let constraints = &sketch_in(document).constraints;
+        let after = |x: &str, y: &str| {
+            let first = constraints.iter().position(|c| c.id.as_str() == y);
+            let last = constraints.iter().rposition(|c| c.id.as_str() == x);
+            first.zip(last).is_some_and(|(y, x)| x > y)
+        };
+        for (x, y) in pairs {
+            let refused = |at: &str, with: &str| {
+                after(at, with) && others.iter().any(|(refused, _)| refused == at)
+            };
+            if !refused(x, y) && !refused(y, x) {
                 return Err(format!(
-                    "refused for the pair {pair:?} one way, not the other: {given:?}, then {saved:?}"
+                    "refused for the pair {x} and {y} one way, not at the later of them the other: {one:?}, then {other:?}"
                 ));
             }
         }

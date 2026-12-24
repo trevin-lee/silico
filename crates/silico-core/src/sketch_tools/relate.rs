@@ -909,7 +909,7 @@ impl<'p> Picked<'p> {
                 let at = Reference::Element((*at).clone());
                 (
                     Form::TangentOn {
-                        direction: sketch_edit::drawn(self.read, self.read, ending, &at, held_on),
+                        direction: sketch_edit::drawn(self.read, ending, &at, held_on),
                         a: (*ending).clone(),
                         at,
                         b: (*held_on).clone(),

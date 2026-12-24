@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use silico_core::Error;
-use silico_core::document::{Operation, read, validate};
+use silico_core::document::{ElementId, Operation, read, validate};
 
 /// The sketch feature's ID.
 pub const FEATURE: &str = "k7f2qx3m";
@@ -63,6 +63,38 @@ pub fn arc(id: &str, center: &str, start: &str, end: &str) -> String {
     format!(
         r#"{{"id": "{id}", "center": "{center}", "start": "{start}", "end": "{end}", "construction": false}}"#
     )
+}
+
+/// An `on`'s JSON: `point` held on `curve`.
+pub fn on(id: &str, point: &str, curve: &str) -> String {
+    format!(r#"{{"id": "{id}", "type": "on", "point": "{point}", "curve": "{curve}"}}"#)
+}
+
+/// An edge `tangent`'s JSON.
+pub fn tangent(id: &str, a: &str, b: &str, side: &str) -> String {
+    format!(r#"{{"id": "{id}", "type": "tangent", "a": "{a}", "b": "{b}", "side": "{side}"}}"#)
+}
+
+/// A `tangent_on`'s JSON: `a`'s end `at`, tangent on `b` there.
+pub fn tangent_on(id: &str, a: &str, at: &str, b: &str, direction: &str) -> String {
+    format!(
+        r#"{{"id": "{id}", "type": "tangent_on", "a": "{a}", "at": "{at}", "b": "{b}", "direction": "{direction}"}}"#
+    )
+}
+
+/// The result of `edit`, a split or a trim, given as many new IDs as it says it needs, up to
+/// 12: w0000000, w0000001, and so on.
+pub fn with_ids<T>(edit: impl Fn(&[ElementId]) -> Result<T, Error>) -> Result<T, Error> {
+    let ids: Vec<ElementId> = (0..=12)
+        .map(|i| ElementId::new(&format!("w{i:07}")).unwrap())
+        .collect();
+    for n in 0..ids.len() {
+        match edit(&ids[..n]) {
+            Err(e) if e.parameter() == Some("ids") && e.message().contains(" needs ") => {}
+            other => return other,
+        }
+    }
+    panic!("the edit takes more than 12 new IDs")
 }
 
 /// pa (0, 0), pb (10, 0), pc (0, 10); line na from pa to pb; circle ca about pa, radius 5;
