@@ -2575,21 +2575,21 @@ impl Tab {
             }
             CanvasAct::Hide(id) => self.toggle_shown(Hideable::Feature(id)),
             CanvasAct::Fit => self.view.ask(ViewAsk::Fit),
-            CanvasAct::Home => self.view.ask(ViewAsk::Named(crate::navigate::HOME)),
+            CanvasAct::Home => self.view.ask(ViewAsk::Named(silico_ui::navigate::HOME)),
             CanvasAct::ClearSelection => self.selection.clear(),
             CanvasAct::CreateSketch => self.begin_plane_pick(),
         }
     }
 
-    /// What sketch mode adds to the view's fits this frame ([`crate::navigate::Framing`]):
+    /// What sketch mode adds to the view's fits this frame ([`silico_ui::navigate::Framing`]):
     /// the open sketch's geometry, and `inset`, the bands its bar and palette cover, in the
     /// canvas's pixels; nothing outside sketch mode.
-    pub fn frame_view(&mut self, inset: crate::navigate::Inset) {
+    pub fn frame_view(&mut self, inset: silico_ui::navigate::Inset) {
         let framing = self
             .sketch
             .as_ref()
-            .map_or_else(crate::navigate::Framing::default, |mode| {
-                crate::navigate::Framing {
+            .map_or_else(silico_ui::navigate::Framing::default, |mode| {
+                silico_ui::navigate::Framing {
                     sketch_box: mode.model_box(),
                     inset,
                 }
@@ -11650,7 +11650,7 @@ mod tests {
         let frame = |left: Vec<LeftEvent>| ViewFrame {
             session,
             rect,
-            camera: crate::navigate::HOME.camera(crate::navigate::NO_BOX, 100, 100),
+            camera: silico_ui::navigate::HOME.camera(silico_ui::navigate::NO_BOX, 100, 100),
             size_px: [100, 100],
             pixels_per_point: 1.0,
             pointer_px: None,

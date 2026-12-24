@@ -1,5 +1,6 @@
-//! The viewport's camera controls (docs/design/m5.0-app.md, section 8, *Navigation*;
-//! docs/ux/fusion.md, *Navigation defaults* and *ViewCube and Navigation Bar*): orbit about
+//! The viewport's camera controls, which both apps share (docs/design/m5.0-app.md, section 8,
+//! *Navigation*; docs/ux/fusion.md, *Navigation defaults* and *ViewCube and Navigation Bar*;
+//! docs/design/gpui-port.md, section 3, *Input*): orbit about
 //! the target, pan, zoom toward the cursor, fit, the named views, and the projection. The
 //! camera is the app's own (decision 29), held in `f64` as the core's [`Camera`], and never
 //! reaches a document (section 11). Each control gives the camera it makes, or none when
@@ -13,15 +14,15 @@
 //! orthographic view no smaller than their reach allows at the pane's height in pixels),
 //! which the viewport asks of every camera a control makes.
 
-use eframe::egui::Vec2;
 use silico_core::views::{self, NamedView};
-use silico_protocol::vec3::{dot, sub};
+use silico_protocol::vec3::{cross, dot, sub};
 use silico_protocol::{Camera, Frame, Projection, least_view_height};
 
-/// Orbit, pan, and zoom, shared with the GPUI app (`silico_render::navigate`).
-pub use silico_render::navigate::{
-    ORBIT_DEGREES_PER_POINT, ZOOM_POINTS_PER_OCTAVE, mm_per_point, orbit, pan, zoom,
-};
+/// How far a drag of one point orbits, in degrees: half a turn across 360 points.
+pub const ORBIT_DEGREES_PER_POINT: f64 = 0.5;
+
+/// How far the wheel scrolls, in points, to halve (or double) the view's size.
+pub const ZOOM_POINTS_PER_OCTAVE: f64 = 200.0;
 
 /// A perspective view's vertical angle, in degrees, when the view is switched to one.
 pub const PERSPECTIVE_FIELD_OF_VIEW: f64 = 30.0;
@@ -45,6 +46,16 @@ fn scaled(a: [f64; 3], s: f64) -> [f64; 3] {
     [a[0] * s, a[1] * s, a[2] * s]
 }
 
+/// `v` turned by `angle` radians about the unit `axis` (Rodrigues' formula).
+fn rotated(v: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
+    let (sin, cos) = (libm::sin(angle), libm::cos(angle));
+    let along = dot(axis, v) * (1.0 - cos);
+    add(
+        add(scaled(v, cos), scaled(cross(axis, v), sin)),
+        scaled(axis, along),
+    )
+}
+
 /// `camera` if it makes a frame ([`Camera::frame`]).
 fn checked(camera: Camera) -> Option<Camera> {
     camera.frame().ok().map(|_| camera)
@@ -53,6 +64,85 @@ fn checked(camera: Camera) -> Option<Camera> {
 /// `camera` if it passes its check at an image `width` by `height`.
 fn checked_at(camera: Camera, width: u32, height: u32) -> Option<Camera> {
     camera.check(width, height).ok().map(|_| camera)
+}
+
+/// How many mm a point spans at the target's depth, in a view `height` points high: what a
+/// pan moves the view by for each point dragged.
+pub fn mm_per_point(camera: &Camera, height: f64) -> Option<f64> {
+    let frame = camera.frame().ok()?;
+    let view_height = match camera.projection {
+        Projection::Orthographic { view_height } => view_height,
+        Projection::Perspective { field_of_view } => {
+            2.0 * frame.distance * libm::tan(field_of_view.to_radians() / 2.0)
+        }
+    };
+    (height > 0.0 && height.is_finite()).then(|| view_height / height)
+}
+
+/// Orbits about the target by a drag of `dx`, `dy` points (y down, as the screen's), as
+/// Fusion's constrained orbit turns a Z-up model: across, about the world's Z through the
+/// target; up and down, about the view's right. The model turns with the pointer: a drag to
+/// the right brings its left side into view, and a drag up its bottom.
+pub fn orbit(camera: &Camera, dx: f64, dy: f64) -> Option<Camera> {
+    let frame = camera.frame().ok()?;
+    let per_point = ORBIT_DEGREES_PER_POINT.to_radians();
+    let turn = |v: [f64; 3]| {
+        let tilted = rotated(v, frame.right, -dy * per_point);
+        rotated(tilted, [0.0, 0.0, 1.0], -dx * per_point)
+    };
+    let offset = turn(sub(camera.eye, camera.target));
+    checked(Camera {
+        eye: add(camera.target, offset),
+        up: turn(frame.up),
+        ..*camera
+    })
+}
+
+/// Pans by a drag of `dx`, `dy` points (y down) in a view `height` points high: the model
+/// follows the pointer at the target's depth.
+pub fn pan(camera: &Camera, dx: f64, dy: f64, height: f64) -> Option<Camera> {
+    let frame = camera.frame().ok()?;
+    let mm = mm_per_point(camera, height)?;
+    let shift = add(scaled(frame.right, -dx * mm), scaled(frame.up, dy * mm));
+    checked(Camera {
+        eye: add(camera.eye, shift),
+        target: add(camera.target, shift),
+        ..*camera
+    })
+}
+
+/// Zooms by `scroll` points of the wheel (positive toward the model: in) toward the point
+/// under the cursor, `cursor` points from the view's centre (y down), in a view `height`
+/// points high: that point, at the target's depth, stays under the cursor (#196's M5.6;
+/// docs/design/m5.0-app.md, section 8). The view's size scales by 2^(−scroll / 200).
+pub fn zoom(camera: &Camera, scroll: f64, cursor: [f64; 2], height: f64) -> Option<Camera> {
+    let frame = camera.frame().ok()?;
+    let mm = mm_per_point(camera, height)?;
+    let factor = libm::exp2(-scroll / ZOOM_POINTS_PER_OCTAVE);
+    let under = add(
+        camera.target,
+        add(
+            scaled(frame.right, cursor[0] * mm),
+            scaled(frame.up, -cursor[1] * mm),
+        ),
+    );
+    let about = |p: [f64; 3]| add(under, scaled(sub(p, under), factor));
+    let target = about(camera.target);
+    let (eye, projection) = match camera.projection {
+        Projection::Orthographic { view_height } => (
+            add(camera.eye, sub(target, camera.target)),
+            Projection::Orthographic {
+                view_height: view_height * factor,
+            },
+        ),
+        Projection::Perspective { .. } => (about(camera.eye), camera.projection),
+    };
+    checked(Camera {
+        projection,
+        eye,
+        target,
+        up: camera.up,
+    })
 }
 
 /// Fits the view to `bounds` in an image `width` by `height`, looking the way it looks: the
@@ -158,7 +248,7 @@ pub struct Inset {
 
 /// What sketch mode adds to a view's fit (the M5.12 slice's finding, docs/walkthrough/m5.md):
 /// the open sketch's geometry, taken into the bounds with the bodies'
-/// (`crate::sketch::bounds`), and the bands its bar and palette cover, which a fitted view
+/// (`silico_app::sketch::bounds`), and the bands its bar and palette cover, which a fitted view
 /// keeps its box out of. The tab sets it on its view each frame; the default, outside sketch
 /// mode, adds nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -252,10 +342,10 @@ pub fn look_at(
 /// `scale` points per unit of `v` square across the view: its part along the view's right,
 /// rightward, and along its up, upward (the screen's y down). The ViewCube and the triad turn
 /// with the camera by it.
-pub fn screen_offset(frame: &Frame, v: [f64; 3], scale: f64) -> Vec2 {
+pub fn screen_offset(frame: &Frame, v: [f64; 3], scale: f64) -> [f32; 2] {
     let x = dot(v, frame.right) * scale;
     let y = -dot(v, frame.up) * scale;
-    Vec2::new(x as f32, y as f32)
+    [x as f32, y as f32]
 }
 
 /// How near a view's elevation and its azimuth must each be to a named view's to be at it, in
@@ -278,7 +368,7 @@ pub(crate) fn azimuth_and_elevation(d: [f64; 3]) -> (f64, f64) {
 /// Whether `camera` is at the named view `view`, by the prototype's rule (viewport.js's
 /// `viewName`): its elevation within [`AT_NAMED_VIEW`] of the view's, and its azimuth too,
 /// compared round the circle (the difference brought into [−π, π) as the prototype brings it,
-/// `crate::transition::short_turn`), but for the top and the bottom, which take any
+/// [`crate::transition::short_turn`]), but for the top and the bottom, which take any
 /// azimuth. Each is [`azimuth_and_elevation`] of a direction: the camera's, and the view's
 /// ([`NamedView::direction`]; the prototype's iso is at its corner's elevation rounded,
 /// 35.264°, the app's at asin(1/√3) = 35.26439°). Its up isn't looked at, as the
@@ -762,5 +852,60 @@ mod tests {
         let mut bad = front();
         bad.eye = bad.target;
         assert!(views::NAMED_VIEWS.iter().all(|v| !at_view(&bad, *v)));
+    }
+
+    fn top() -> Camera {
+        Camera {
+            projection: Projection::Orthographic { view_height: 100.0 },
+            eye: [0.0, 0.0, 100.0],
+            target: [0.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+        }
+    }
+
+    fn close(a: [f64; 3], b: [f64; 3]) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9)
+    }
+
+    #[test]
+    fn a_drag_of_180_points_across_turns_the_view_a_quarter_about_z() {
+        // From the top, its up +y: a quarter turn about z by −90° takes +y to +x.
+        let turned = orbit(&top(), 180.0, 0.0).unwrap();
+        assert!(close(turned.eye, [0.0, 0.0, 100.0]));
+        assert!(close(turned.up, [1.0, 0.0, 0.0]), "{:?}", turned.up);
+    }
+
+    #[test]
+    fn a_pan_moves_the_view_by_the_points_dragged_at_its_scale() {
+        // 100 mm over 200 points: half a mm a point. A drag right by 20 moves the view
+        // left by 10 mm, the model following the pointer; one down by 10, up by 5.
+        let panned = pan(&top(), 20.0, 10.0, 200.0).unwrap();
+        assert!(
+            close(panned.target, [-10.0, 5.0, 0.0]),
+            "{:?}",
+            panned.target
+        );
+        assert!(close(panned.eye, [-10.0, 5.0, 100.0]));
+    }
+
+    #[test]
+    fn two_hundred_points_of_scroll_halve_the_view_about_the_cursor() {
+        // The cursor 40 points right of centre, at half a mm a point: (20, 0) stays put.
+        let zoomed = zoom(&top(), 200.0, [40.0, 0.0], 200.0).unwrap();
+        assert_eq!(
+            zoomed.projection,
+            Projection::Orthographic { view_height: 50.0 }
+        );
+        assert!(
+            close(zoomed.target, [10.0, 0.0, 0.0]),
+            "{:?}",
+            zoomed.target
+        );
+    }
+
+    #[test]
+    fn a_camera_that_makes_no_frame_is_refused() {
+        assert_eq!(zoom(&top(), f64::NAN, [0.0, 0.0], 200.0), None);
+        assert_eq!(pan(&top(), 1.0, 1.0, 0.0), None);
     }
 }

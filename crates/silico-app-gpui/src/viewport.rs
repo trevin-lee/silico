@@ -1393,7 +1393,7 @@ mod tests {
         );
         assert_eq!(Some(&second), viewport.home.as_ref());
         // Navigated, it stays where it was moved to, Home the read's.
-        assert!(viewport.navigate(|camera| { silico_render::navigate::orbit(camera, 30.0, 10.0) }));
+        assert!(viewport.navigate(|camera| { silico_ui::navigate::orbit(camera, 30.0, 10.0) }));
         let moved = viewport.camera().cloned().unwrap();
         read(&mut viewport, [200, 100]);
         assert_eq!(viewport.camera(), Some(&moved));

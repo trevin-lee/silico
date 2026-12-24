@@ -10,7 +10,6 @@
 #[cfg(feature = "bench")]
 pub mod bench;
 pub mod lavapipe;
-pub mod navigate;
 pub mod render;
 pub mod worker;
 

@@ -20,7 +20,7 @@ use eframe::egui::{self, Event, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use silico_app::App;
-use silico_app::navigate;
+use silico_ui::navigate;
 use silico_app::renderer::{Change, FrameData, Picking, Present, ViewRenderer};
 use silico_app::viewport::{Navigation, read_size};
 use silico_core::command::Sessions;

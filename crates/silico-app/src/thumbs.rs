@@ -93,7 +93,7 @@ pub const PICTURE: [usize; 2] = [
 /// The render a picture is drawn by: Home's view, [`WIDTH`] by [`HEIGHT`].
 fn request() -> Render {
     Render {
-        view: Some(crate::navigate::HOME),
+        view: Some(silico_ui::navigate::HOME),
         camera: None,
         width: WIDTH,
         height: HEIGHT,

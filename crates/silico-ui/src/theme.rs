@@ -3,7 +3,8 @@
 //! the egui app's `theme` turns into egui's colours and the GPUI app's into GPUI's, and which
 //! `silico-render`'s frames take as they are ([`rgb_of`] for those it takes without alpha).
 //! Rerun's greys, the surfaces, text, selection, and state colours the GPUI app draws so far,
-//! the axes, the sketch states' colours, and the viewport's. The egui app's other tokens move
+//! the axes, the sketch states' colours, the viewport's, and how long its view transitions take.
+//! The egui app's other tokens move
 //! here as the panes that use them are ported.
 //!
 //! The values are Rerun's design tokens, from `re_ui` 0.38.1 (`data/dark_theme.ron`,
@@ -191,6 +192,13 @@ pub const VIEWPORT_SELECTION_EDGE: Rgba8 = rgba8(0x5b95ff);
 /// A selected edge's width, in points: its stroke, [`VIEWPORT_EDGE_WIDTH`], and its outline
 /// either side (the egui app's `renderer::look`).
 pub const VIEWPORT_SELECTION_EDGE_WIDTH: f32 = 3.5;
+
+/// How long a view transition takes, in seconds (DESIGN.md's *egui mapping*: "a 200 ms view
+/// transition"; the prototype's `animateTo` takes 220 ms by default, DESIGN.md the 200):
+/// Home, Fit, a named view, a ViewCube click, and Look At ease to their view over it
+/// (`crate::transition`). The app's own, not egui's `animation_time`, which only says
+/// whether the view moves at all (0: it jumps).
+pub const VIEW_TRANSITION_SECONDS: f64 = 0.2;
 
 #[cfg(test)]
 mod tests {

@@ -4,6 +4,8 @@
 //! here links a toolkit: colours are plain sRGB bytes, which each app turns into its own
 //! colour type. The rest of `silico-app`'s shared logic moves here as each pane is ported.
 
+pub mod navigate;
 pub mod theme;
 pub mod timeline;
+pub mod transition;
 pub mod words;

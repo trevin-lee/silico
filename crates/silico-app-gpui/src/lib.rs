@@ -32,7 +32,7 @@ use gpui::{
 use silico_core::command::{Opened, Revision, Running, SessionId, Sessions};
 use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
-use silico_render::navigate;
+use silico_ui::navigate;
 
 use crate::theme::rgba;
 

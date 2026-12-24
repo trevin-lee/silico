@@ -9066,6 +9066,7 @@ dependencies = [
 name = "silico-ui"
 version = "0.0.0"
 dependencies = [
+ "libm",
  "silico-core",
  "silico-protocol",
 ]

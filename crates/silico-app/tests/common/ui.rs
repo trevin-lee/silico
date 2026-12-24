@@ -260,7 +260,7 @@ pub fn close_window<P: AppKernel>(h: &mut AppUi<P>) {
 
 /// egui's `animation_time`, in every style, `seconds`: what decides whether the viewport eases
 /// to a view worked out whole (Home, Fit, a named view, Look At) or takes it at once
-/// (`silico_app::transition::Motion::of`). The view transitions' own tests set it above 0.
+/// (`viewport::motion_of`). The view transitions' own tests set it above 0.
 pub fn animation_time<S>(h: &Harness<'_, S>, seconds: f32) {
     h.ctx.all_styles_mut(|style| style.animation_time = seconds);
 }
