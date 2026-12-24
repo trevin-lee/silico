@@ -5,10 +5,11 @@
 //! a closed form or FreeCAD's (named where it's used).
 
 use super::close;
-use super::corners::{gap, middle_off};
 use super::geometry::{cross, dot, norm, sub};
 use super::numbers;
+use super::reach::{ends_off, farther_end_off};
 
+use std::cell::Cell;
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::path::Path;
 
@@ -22,7 +23,7 @@ use silico_kernel::{
     Axis, BooleanOp, ChamferSize, Primitive, Profile, Shape, boolean, chamfer, describe_whole,
     extrude, from_brep, from_text_brep, make, revolve, summarize, translate,
 };
-use silico_protocol::{Blob, Description, EdgeCurve, ShapeData, Surface};
+use silico_protocol::{Blob, Description, EdgeCurve, ShapeData, ShapeSummary, Surface};
 
 const WORKER: &str = env!("CARGO_BIN_EXE_silico-kernel-worker");
 
@@ -835,13 +836,18 @@ fn build(part: &Part) -> Option<Shape> {
     }
 }
 
-/// How a solid's corners were left, of one whose every measure held.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Ends {
-    /// Every edge ends at its corners, to rounding.
-    Meet,
-    /// An edge ends off a corner, within the solid's tolerance of it.
-    Open,
+/// The furthest an edge's end may be from its corner in a random boolean, whatever the
+/// corner's tolerance. The furthest of [`open_cornered`]'s is 1.01e-3, about its plate's
+/// thickness, and these solids come no thinner.
+const FARTHEST_END: f64 = 2e-3;
+
+/// A flat solid whose every measure held.
+struct Flat {
+    summary: ShapeSummary,
+    description: Description,
+    /// How far its edges' ends are off their corners, added up: nothing, or what a boolean's
+    /// reach left.
+    open: f64,
 }
 
 /// The property, for `a` alone or one boolean of `a` and `b`, or nothing for one that isn't
@@ -850,15 +856,16 @@ enum Ends {
 /// as long as its corners are apart, its middle halfway between them.
 ///
 /// OCCT's booleans, run with FreeCAD's fuzzy value, can end an edge off its corner, by up to
-/// the corner's tolerance, as FreeCAD 1.1.3's do ([`found`]). Then the edge is held to that
-/// tolerance, and Σ A·n to what the open corners can put the faces' areas off: an end `g`
-/// off its corner leaves the boundary of each of the edge's two faces open by `g`, and its
-/// area off by at most `g · D`, for a solid `D` across ([`super::corners`]).
+/// the corner's tolerance, as FreeCAD 1.1.3's do ([`open_cornered`]). Then each end is held
+/// to that tolerance and to [`FARTHEST_END`], and Σ A·n to what the open corners can put the
+/// faces' areas off: an end `g` off its corner leaves the boundary of each of the edge's two
+/// faces open by `g`, and its area off by at most `g · D`, for a solid `D` across
+/// ([`super::reach`]).
 fn flat_solid_is_closed(
     a: &Part,
     b: &Part,
     op: Option<BooleanOp>,
-) -> Result<Option<Ends>, TestCaseError> {
+) -> Result<Option<Flat>, TestCaseError> {
     let Some(sa) = build(a) else { return Ok(None) };
     let shape = match op {
         None => sa,
@@ -881,23 +888,19 @@ fn flat_solid_is_closed(
         "describe twice, differently"
     );
     let tolerance = max_tolerance(&shape).unwrap();
-    let (mut ends, mut open) = (Ends::Meet, 0.0);
+    let mut open = 0.0;
     for (i, e) in d.edges.iter().enumerate() {
         prop_assert!(e.curve.is_straight(), "Edge{} isn't straight: {e:?}", i + 1);
-        let span = norm(sub(e.end, e.start));
-        let middle = middle_off(e);
-        if relative_error(e.length, span) < 1e-9 && middle <= 1e-9 * (1.0 + span) {
+        let (span, end) = (norm(sub(e.end, e.start)), farther_end_off(e));
+        if relative_error(e.length, span) < 1e-9 && end <= 1e-9 * (1.0 + span) {
             continue;
         }
-        // Each end within the solid's largest tolerance of its corner: the middle is off by
-        // the two ends' mean, the length by at most both.
         prop_assert!(
-            op.is_some() && middle <= tolerance && (e.length - span).abs() <= 2.0 * tolerance,
-            "Edge{}, the tolerance {tolerance}: {e:?}",
+            op.is_some() && end <= tolerance.min(FARTHEST_END),
+            "Edge{}, an end {end:e} off its corner, the solid's tolerance {tolerance:e}: {e:?}",
             i + 1
         );
-        ends = Ends::Open;
-        open += gap(e);
+        open += ends_off(e);
     }
     let [low, high] = summary.bounds.unwrap();
     let corners = 2.0 * open * norm(sub(high, low));
@@ -922,14 +925,17 @@ fn flat_solid_is_closed(
     // 0.5 × 0.001 at (5, −8, 5), 5.157e-9, off by 3.4e-16). And OCCT sums its faces about a
     // point p inside the solid, not the origin, which is ⅓ p · Σ A·n apart: nothing where
     // the solid is closed.
-    let farthest = (0..3).map(|k| low[k].abs().max(high[k].abs()));
-    let farthest = farthest.map(|x| x * x).sum::<f64>().sqrt();
+    let farthest = norm([0, 1, 2].map(|k| low[k].abs().max(high[k].abs())));
     prop_assert!(
         (volume - summary.volume).abs() <= 1e-8 * scale + farthest * closure * summary.area / 3.0,
         "⅓ Σ A (n · c) = {volume}, volume {}, terms {scale}",
         summary.volume
     );
-    Ok(Some(ends))
+    Ok(Some(Flat {
+        summary,
+        description: d,
+        open,
+    }))
 }
 
 #[test]
@@ -943,7 +949,7 @@ fn every_flat_solid_is_closed_and_measures_its_volume_by_its_faces() {
     // area); and some cuts leave an INTERNAL edge where one solid's edge lies in the other's
     // face, and describe refused the solid, "an edge without both its vertices"
     // (a_cut_that_leaves_an_internal_edge_is_described_with_that_edge_and_its_ends).
-    let (held, open) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
+    let (held, open) = (Cell::new(0), Cell::new(0));
     let config = ProptestConfig {
         cases: 1000,
         failure_persistence: None,
@@ -961,10 +967,9 @@ fn every_flat_solid_is_closed_and_measures_its_volume_by_its_faces() {
             Just(Some(BooleanOp::Common)),
         ],
     )| {
-        match flat_solid_is_closed(&a, &b, op)? {
-            Some(Ends::Meet) => held.set(held.get() + 1),
-            Some(Ends::Open) => open.set(open.get() + 1),
-            None => {}
+        if let Some(flat) = flat_solid_is_closed(&a, &b, op)? {
+            held.set(held.get() + 1);
+            open.set(open.get() + u32::from(flat.open > 0.0));
         }
     });
     // One solid in about 5,000 has an open corner (24 of some 123,000, over 150 random seeds),
@@ -974,14 +979,26 @@ fn every_flat_solid_is_closed_and_measures_its_volume_by_its_faces() {
     assert!(held.get() >= 700, "only {} solids held", held.get());
 }
 
-/// The cuts the random solids turned up (#557), each `a` less `b`, shrunk, by the seed that
-/// first met it, with its volume by hand (`a` clipped by `b`'s planes) and as FreeCAD 1.1.3's
-/// `-1.0` cut has it: OCCT's doing under FreeCAD's fuzzy value, and so FreeCAD's too, whose
-/// cut of each has the same faces, edges, and corners, to 1e-15, and the same edges off them. Where two sides cross at a small angle, or a side's a hair from a corner, one
-/// corner takes in what comes near it (booleans.md, "Known wrong results"). With no fuzzy
-/// value FreeCAD's cut of each is right, but for 15674171670305310883's, whose chamfered box
-/// brings a tolerance of 1e-4 with it.
-fn found() -> [(u64, Part, Part, f64, f64); 21] {
+/// A cut that leaves a corner open, `a` less `b`, and their fuse and common.
+struct OpenCornered {
+    /// The seed that first met it.
+    seed: u64,
+    a: Part,
+    b: Part,
+    /// The cut's volume by hand: `a` clipped by `b`'s planes.
+    cut_by_hand: f64,
+    /// FreeCAD 1.1.3's `-1.0` cut, fuse, and common of the same B-reps: each one's volume, its
+    /// area, and how many faces, edges, and vertices it has.
+    freecads: [(f64, f64, [u32; 3]); 3],
+}
+
+/// The cuts the random solids turned up (#557), shrunk: OCCT's doing under FreeCAD's fuzzy
+/// value, and so FreeCAD's too, whose cut of each has the same edges off the same corners.
+/// Where two sides cross at a small angle, or a side's a hair from a corner, one corner takes
+/// in what comes near it (booleans.md, "Corners left open"). With no fuzzy value FreeCAD's
+/// cut of each is right, but for 15674171670305310883's, whose chamfered box brings a
+/// tolerance of 1e-4 with it.
+fn open_cornered() -> [OpenCornered; 21] {
     let prism = |origin, normal, radius, corners, turn, length, lean| Part::Prism {
         origin,
         normal,
@@ -993,9 +1010,9 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
     };
     let chamfered = |at, size, edge, fraction| Part::Chamfered(at, size, vec![edge], fraction);
     [
-        (
-            15180062001437937686,
-            prism(
+        OpenCornered {
+            seed: 15180062001437937686,
+            a: prism(
                 [0.0, 0.0, 1.0150873316666198],
                 (PI, 0.0),
                 6.9364254413558095,
@@ -1004,7 +1021,7 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 1.8930255115485377,
                 Some((1.078848257727882e-5, 0.0)),
             ),
-            prism(
+            b: prism(
                 [0.0, 5.0, 0.0],
                 (0.0, 0.0),
                 6.019056161867015,
@@ -1013,12 +1030,16 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 0.5,
                 None,
             ),
-            170.754163095,
-            170.75415393997588,
-        ),
-        (
-            6950285038709026906,
-            prism(
+            cut_by_hand: 170.754163095,
+            freecads: [
+                (170.75415393997588, 314.8672417575051, [10, 24, 16]),
+                (194.28560371844722, 319.68745072375464, [11, 27, 18]),
+                (11.407898279337363, 56.81150109619709, [6, 12, 8]),
+            ],
+        },
+        OpenCornered {
+            seed: 6950285038709026906,
+            a: prism(
                 [0.0, 0.0, 0.0],
                 (0.0, 0.0),
                 1.0,
@@ -1027,17 +1048,21 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 0.5,
                 Some((0.08676015366886049, 2.78463895663187)),
             ),
-            Part::Box(
+            b: Part::Box(
                 [-5.705508411844565, 0.0, 0.0],
                 [12.025963538116924, 10.0, 0.001],
             ),
-            1.29773913824,
-            1.2977393769722312,
-        ),
-        (
-            2809933156685940365,
-            Part::Box([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
-            prism(
+            cut_by_hand: 1.29773913824,
+            freecads: [
+                (1.2977393769722312, 8.200409564860992, [10, 24, 16]),
+                (1.4179997126910628, 246.16244044532638, [16, 41, 27]),
+                (0.0012989680751727423, 2.602678598446136, [7, 15, 10]),
+            ],
+        },
+        OpenCornered {
+            seed: 2809933156685940365,
+            a: Part::Box([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
+            b: prism(
                 [0.0, -1.4433099880243982, 0.0],
                 (0.0, 0.0),
                 1.5337716479399381,
@@ -1046,12 +1071,16 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 6.442288644375368,
                 Some((0.028206222910503075, 0.0)),
             ),
-            1000.0,
-            1000.0,
-        ),
-        (
-            7188355497554035100,
-            prism(
+            cut_by_hand: 1000.0,
+            freecads: [
+                (1000.0, 599.9999999999999, [6, 13, 9]),
+                (1030.3103942961045, 665.316318852245, [12, 26, 17]),
+                (0.0, 0.0, [0, 0, 0]),
+            ],
+        },
+        OpenCornered {
+            seed: 7188355497554035100,
+            a: prism(
                 [0.0, 0.0, 0.0],
                 (FRAC_PI_2, 1.563683723314438),
                 1.0,
@@ -1060,30 +1089,38 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 0.5,
                 None,
             ),
-            Part::Box([0.0, 0.0, 0.0], [0.001, 10.0, 0.5]),
-            0.649269048293,
-            0.6492690517464415,
-        ),
-        (
-            3144421563177351335,
-            chamfered(
+            b: Part::Box([0.0, 0.0, 0.0], [0.001, 10.0, 0.5]),
+            cut_by_hand: 0.649269048293,
+            freecads: [
+                (0.6492690517464415, 5.6951615356315015, [9, 21, 14]),
+                (0.6542690475978148, 14.715143293577038, [13, 29, 18]),
+                (0.0002500006261607158, 0.5020090805186858, [6, 12, 8]),
+            ],
+        },
+        OpenCornered {
+            seed: 3144421563177351335,
+            a: chamfered(
                 [0.0, 2.9489087357319193, 3.5386887656229637],
                 [1.0, 1.0, 1.0],
                 1,
                 0.05,
             ),
-            chamfered(
+            b: chamfered(
                 [0.0, -2.0176132631773003, 4.538059305438643],
                 [11.30505994144946, 4.966511054357286, 1.0],
                 1,
                 0.05,
             ),
-            0.99875,
-            0.9987500000000001,
-        ),
-        (
-            3017545104478968249,
-            prism(
+            cut_by_hand: 0.99875,
+            freecads: [
+                (0.9987500000000001, 5.968210678118655, [8, 18, 12]),
+                (57.14420517156205, 150.77177771226155, [14, 34, 22]),
+                (0.0, 0.0, [0, 0, 0]),
+            ],
+        },
+        OpenCornered {
+            seed: 3017545104478968249,
+            a: prism(
                 [0.0, 5.0, 5.0],
                 (1.4798476209980302, 0.0),
                 4.815555726090296,
@@ -1092,7 +1129,7 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 9.617246627260412,
                 Some((0.10042822685098683, 0.42622270882135427)),
             ),
-            prism(
+            b: prism(
                 [7.2855473509967705, 5.0, -0.35461982655522484],
                 (0.8388038560175244, FRAC_PI_2),
                 7.628278884642106,
@@ -1101,13 +1138,17 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 7.320182299033876,
                 Some((0.34193527105638005, 0.0)),
             ),
-            155.704013386,
-            155.70400959076517,
-        ),
-        (
-            2344755323117319060,
-            Part::Box([0.0, 0.0, 0.0], [6.80520619904638, 8.56842359998027, 0.001]),
-            prism(
+            cut_by_hand: 155.704013386,
+            freecads: [
+                (155.70400959076517, 247.70982540625164, [9, 21, 14]),
+                (1321.3219114573124, 778.7187395814535, [16, 42, 28]),
+                (134.0073141748279, 190.94715760093783, [8, 18, 12]),
+            ],
+        },
+        OpenCornered {
+            seed: 2344755323117319060,
+            a: Part::Box([0.0, 0.0, 0.0], [6.80520619904638, 8.56842359998027, 0.001]),
+            b: prism(
                 [0.0, 0.0, 0.0],
                 (0.0, 0.0),
                 6.357853689290589,
@@ -1116,12 +1157,16 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 0.5,
                 Some((0.0340718654974236, PI)),
             ),
-            0.0380988155039,
-            0.03809881616101994,
-        ),
-        (
-            1916474990586115958,
-            prism(
+            cut_by_hand: 0.0380988155039,
+            freecads: [
+                (0.03809881616101994, 76.22823714493953, [8, 18, 12]),
+                (40.46040222365865, 255.8874117081105, [13, 31, 20]),
+                (0.020211073237621023, 40.44027593659728, [6, 12, 8]),
+            ],
+        },
+        OpenCornered {
+            seed: 1916474990586115958,
+            a: prism(
                 [0.0, 0.0, 0.0],
                 (0.0, 0.0),
                 7.478741693256408,
@@ -1130,13 +1175,17 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 0.5,
                 Some((0.0004951184246447931, 0.0)),
             ),
-            Part::Box([0.0, 0.0, 0.0], [10.0, 10.001487227730363, 0.001]),
-            79.0596456037,
-            79.05964573897565,
-        ),
-        (
-            15500142683976736971,
-            prism(
+            b: Part::Box([0.0, 0.0, 0.0], [10.0, 10.001487227730363, 0.001]),
+            cut_by_hand: 79.0596456037,
+            freecads: [
+                (79.05964573897565, 339.2951865530561, [13, 33, 22]),
+                (79.1596605772962, 460.2378829323995, [17, 44, 29]),
+                (0.039549599698421, 79.12457113949893, [7, 15, 10]),
+            ],
+        },
+        OpenCornered {
+            seed: 15500142683976736971,
+            a: prism(
                 [5.0, 0.0, 5.0],
                 (0.0, 0.0),
                 4.800588837144608,
@@ -1145,14 +1194,18 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 0.5,
                 Some((0.05090229383858643, PI)),
             ),
-            Part::Box([0.0, 0.0, 5.0], [6.204190114326679, 10.0, 0.001]),
-            14.9573613701,
-            14.9573613700537,
-        ),
-        (
-            17663671941991075120,
-            Part::Box([0.0, 0.0, 0.0], [10.0, 10.0, 0.001]),
-            prism(
+            b: Part::Box([0.0, 0.0, 5.0], [6.204190114326679, 10.0, 0.001]),
+            cut_by_hand: 14.9573613701,
+            freecads: [
+                (14.9573613700537, 72.35230036577822, [8, 18, 12]),
+                (15.019403322554123, 173.9978059614902, [12, 28, 18]),
+                (0.011229457615517703, 22.473150847657344, [6, 12, 8]),
+            ],
+        },
+        OpenCornered {
+            seed: 17663671941991075120,
+            a: Part::Box([0.0, 0.0, 0.0], [10.0, 10.0, 0.001]),
+            b: prism(
                 [5.0, 0.0, 0.0],
                 (FRAC_PI_2, 1.585726996508415),
                 1.0,
@@ -1161,13 +1214,17 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 0.5,
                 None,
             ),
-            0.0994248521752,
-            0.09942485217501609,
-        ),
-        (
-            3685741433609981793,
-            Part::Box([5.0, -4.280128797562961, 5.0], [10.0, 0.5, 0.001]),
-            prism(
+            cut_by_hand: 0.0994248521752,
+            freecads: [
+                (0.09942485217501609, 198.89200430540083, [11, 26, 17]),
+                (0.7484055738246442, 204.08153538695458, [14, 35, 23]),
+                (0.0005751478249840337, 1.1537510103482638, [7, 14, 9]),
+            ],
+        },
+        OpenCornered {
+            seed: 3685741433609981793,
+            a: Part::Box([5.0, -4.280128797562961, 5.0], [10.0, 0.5, 0.001]),
+            b: prism(
                 [0.0, -4.155375684324004, 5.0],
                 (0.01975488751861813, FRAC_PI_2),
                 5.835040107200141,
@@ -1176,16 +1233,20 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 0.5,
                 None,
             ),
-            0.0047117867973,
-            0.0046716806965923655,
-        ),
-        (
-            15068936215194252466,
-            Part::Box(
+            cut_by_hand: 0.0047117867973,
+            freecads: [
+                (0.0046716806965923655, 9.474148591651042, [10, 22, 14]),
+                (40.481312214953604, 188.46825538675137, [14, 37, 24]),
+                (0.00028345605322526807, 0.607838790703615, [8, 16, 10]),
+            ],
+        },
+        OpenCornered {
+            seed: 15068936215194252466,
+            a: Part::Box(
                 [-9.366525145979628, 0.0, -9.1059423564985],
                 [10.0, 10.732304516115962, 10.0],
             ),
-            prism(
+            b: prism(
                 [0.0, 0.0, 0.0],
                 (2.825651793749253, 2.0824893510129447),
                 6.1625747564485405,
@@ -1194,12 +1255,16 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 11.39005885044131,
                 Some((0.019583235018496164, FRAC_PI_2)),
             ),
-            644.166004972,
-            644.1660161532706,
-        ),
-        (
-            18205176440606616310,
-            prism(
+            cut_by_hand: 644.166004972,
+            freecads: [
+                (644.1660161532706, 561.5831627677064, [11, 27, 18]),
+                (1768.0002440699166, 900.1891599537836, [17, 45, 30]),
+                (429.064446208911, 347.6319295975226, [8, 18, 12]),
+            ],
+        },
+        OpenCornered {
+            seed: 18205176440606616310,
+            a: prism(
                 [0.0, 0.0, 5.0],
                 (3.13632471766402, 0.0),
                 1.0,
@@ -1208,17 +1273,21 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 0.5,
                 None,
             ),
-            Part::Box([0.0, 0.0, 5.0], [10.0, 10.0, 0.001]),
-            0.649205661709,
-            0.6492056617084931,
-        ),
-        (
-            17038594230360244383,
-            Part::Box(
+            b: Part::Box([0.0, 0.0, 5.0], [10.0, 10.0, 0.001]),
+            cut_by_hand: 0.649205661709,
+            freecads: [
+                (0.6492056617084931, 5.727154371198651, [9, 22, 14]),
+                (0.7492056617085044, 204.51262496647604, [13, 33, 21]),
+                (0.0002987895417049138, 0.7233376355848212, [7, 13, 8]),
+            ],
+        },
+        OpenCornered {
+            seed: 17038594230360244383,
+            a: Part::Box(
                 [0.0, 0.0, 5.0],
                 [14.071445331480886, 14.108091843848912, 0.001],
             ),
-            prism(
+            b: prism(
                 [0.0, 0.0, 5.0],
                 (0.0, 0.0),
                 1.0,
@@ -1227,13 +1296,17 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 0.5,
                 Some((0.07468493631888934, PI)),
             ),
-            0.197937526769,
-            0.19793752678418325,
-        ),
-        (
-            15999474167675447242,
-            Part::Box([0.0, 0.0, 5.0], [10.0, 10.0, 0.001]),
-            prism(
+            cut_by_hand: 0.197937526769,
+            freecads: [
+                (0.19793752678418325, 395.93118294718664, [8, 18, 12]),
+                (1.3867581688258657, 403.626611161323, [14, 34, 22]),
+                (0.0005837163280707821, 1.1705521750064094, [6, 12, 8]),
+            ],
+        },
+        OpenCornered {
+            seed: 15999474167675447242,
+            a: Part::Box([0.0, 0.0, 5.0], [10.0, 10.0, 0.001]),
+            b: prism(
                 [5.0, -4.78909816032527, 0.0],
                 (0.0, 0.0),
                 5.578936981665735,
@@ -1242,12 +1315,16 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 10.070648059425825,
                 None,
             ),
-            0.0997623804367,
-            0.09976238043654788,
-        ),
-        (
-            14278359496607903683,
-            prism(
+            cut_by_hand: 0.0997623804367,
+            freecads: [
+                (0.09976238043654788, 199.5648149083956, [9, 20, 13]),
+                (814.4517128340522, 698.3829293711158, [15, 38, 25]),
+                (0.00023761956346491706, 0.4853946848287247, [5, 8, 5]),
+            ],
+        },
+        OpenCornered {
+            seed: 14278359496607903683,
+            a: prism(
                 [0.0, 0.0, 0.0],
                 (0.0, 0.0),
                 1.0,
@@ -1256,17 +1333,21 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 0.5,
                 Some((0.012808539678633076, 0.0)),
             ),
-            Part::Box([0.0, 0.0, 0.0], [10.0, 10.0, 0.001]),
-            1.29838858108,
-            1.2983887403814753,
-        ),
-        (
-            6204778273583774866,
-            Part::Box(
+            b: Part::Box([0.0, 0.0, 0.0], [10.0, 10.0, 0.001]),
+            cut_by_hand: 1.29838858108,
+            freecads: [
+                (1.2983887403814753, 8.196655306691547, [11, 26, 17]),
+                (1.3983886959505543, 206.9338574045618, [15, 36, 23]),
+                (0.0006495250616171478, 1.302418071834652, [6, 12, 8]),
+            ],
+        },
+        OpenCornered {
+            seed: 6204778273583774866,
+            a: Part::Box(
                 [-5.341866569866963, 5.0, 5.0],
                 [9.3971658657727, 0.001, 1.9319273910565495],
             ),
-            prism(
+            b: prism(
                 [8.557596978565094, 0.0, 5.0],
                 (FRAC_PI_2, FRAC_PI_2),
                 5.619603187258737,
@@ -1275,25 +1356,33 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 5.651689215673999,
                 None,
             ),
-            0.018116177746,
-            0.015862078796242376,
-        ),
-        (
-            15674171670305310883,
-            chamfered(
+            cut_by_hand: 0.018116177746,
+            freecads: [
+                (0.015862078796242376, 36.25328597385085, [7, 14, 9]),
+                (424.3802152543798, 373.1100738681562, [13, 29, 19]),
+                (1.9232194220531454e-05, 0.07697451426515288, [5, 8, 5]),
+            ],
+        },
+        OpenCornered {
+            seed: 15674171670305310883,
+            a: chamfered(
                 [0.0, 0.0, 1.6985670339114936],
                 [9.390169552589024, 8.085320024526178, 5.985755188716091],
                 2,
                 0.4484358042319114,
             ),
-            Part::Box([0.0, 0.0, 5.0], [10.0, 10.0, 10.0]),
-            250.653129932,
-            250.6543355897129,
-        ),
-        (
-            14575597990495660683,
-            Part::Box([5.0, 0.0, 0.0], [0.001, 10.0, 10.0]),
-            prism(
+            b: Part::Box([0.0, 0.0, 5.0], [10.0, 10.0, 10.0]),
+            cut_by_hand: 250.653129932,
+            freecads: [
+                (250.6543355897129, 267.2341369858059, [6, 12, 8]),
+                (1250.6531299318985, 715.3883147768483, [12, 27, 17]),
+                (174.67147987686866, 225.7456715060901, [6, 12, 8]),
+            ],
+        },
+        OpenCornered {
+            seed: 14575597990495660683,
+            a: Part::Box([5.0, 0.0, 0.0], [0.001, 10.0, 10.0]),
+            b: prism(
                 [5.0, 0.0, 5.0],
                 (1.580133963574149, 0.0),
                 1.0,
@@ -1302,18 +1391,22 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 0.5,
                 None,
             ),
-            0.0996093270154,
-            0.09928377111784038,
-        ),
-        (
-            7320541716841355028,
-            chamfered(
+            cut_by_hand: 0.0996093270154,
+            freecads: [
+                (0.09928377111784038, 199.3186525118378, [11, 25, 16]),
+                (0.7491283798534489, 204.3953308632937, [13, 34, 22]),
+                (0.00033634878451559304, 0.8402442217289341, [7, 13, 8]),
+            ],
+        },
+        OpenCornered {
+            seed: 7320541716841355028,
+            a: chamfered(
                 [-0.14337022962941218, 1.529792990888643, 4.487931833914644],
                 [3.436558662915579, 8.830377007130773, 4.492466099032851],
                 9,
                 0.3304676072543815,
             ),
-            prism(
+            b: prism(
                 [5.0, 6.312455248950884, 5.0],
                 (2.972062088718983, PI),
                 5.5804862442654635,
@@ -1322,12 +1415,16 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 0.5,
                 None,
             ),
-            126.457036377,
-            126.45710861314352,
-        ),
-        (
-            15147340968893784198,
-            prism(
+            cut_by_hand: 126.457036377,
+            freecads: [
+                (126.45710861314352, 198.4951949722168, [11, 29, 19]),
+                (157.59893888336467, 267.6349904034187, [17, 41, 27]),
+                (7.655670562863508, 40.050118673217256, [7, 14, 9]),
+            ],
+        },
+        OpenCornered {
+            seed: 15147340968893784198,
+            a: prism(
                 [0.0, 5.0, 5.0],
                 (FRAC_PI_2, 0.0),
                 4.983667811424871,
@@ -1336,42 +1433,95 @@ fn found() -> [(u64, Part, Part, f64, f64); 21] {
                 7.855508128496878,
                 None,
             ),
-            chamfered(
+            b: chamfered(
                 [2.608331686735267, 2.037836402665308, 4.159973114716784],
                 [1.0, 1.0, 5.169811022737404],
                 1,
                 0.05,
             ),
-            250.153444674,
-            250.15344467386004,
-        ),
+            cut_by_hand: 250.153444674,
+            freecads: [
+                (250.15344467386004, 273.4595158098882, [10, 24, 16]),
+                (255.31679343281903, 273.0589567995616, [16, 36, 22]),
+                (3.297752031798893, 17.420076495720174, [7, 15, 10]),
+            ],
+        },
     ]
 }
 
+/// What's wrong with one boolean of `case`'s, of the volume `by_hand` and as FreeCAD has it.
+fn open_cornered_misses(
+    case: &OpenCornered,
+    op: BooleanOp,
+    by_hand: f64,
+    (volume, area, counts): (f64, f64, [u32; 3]),
+) -> Vec<String> {
+    let flat = match flat_solid_is_closed(&case.a, &case.b, Some(op)) {
+        Ok(Some(flat)) => flat,
+        // Silico refuses an empty result; FreeCAD's is an empty shape.
+        Ok(None) if counts == [0; 3] => return Vec::new(),
+        Ok(None) => return vec!["not built, not valid, or empty".into()],
+        Err(e) => return vec![e.to_string()],
+    };
+    let s = &flat.summary;
+    let mut misses = Vec::new();
+    // Open: else OCCT closes its corners now, and the property's bounds can go back to
+    // rounding's.
+    if flat.open == 0.0 {
+        misses.push("its corners closed".into());
+    }
+    if relative_error(s.volume, volume) > 1e-11
+        || relative_error(s.area, area) > 1e-11
+        || [s.faces, s.edges, s.vertices] != counts
+    {
+        misses.push(format!("{s:?}, FreeCAD's {volume}, {area}, {counts:?}"));
+    }
+    // Off by no more than its open corners cost: each face's area, off by at most that, over
+    // the solid's height across it. On a plate 0.001 thick that can be more than there is of
+    // it, and FreeCAD's volume is what holds it.
+    let [low, high] = s.bounds.unwrap();
+    let across = norm(sub(high, low));
+    let cost = 2.0 * flat.open * across * across / 3.0;
+    if (s.volume - by_hand).abs() > cost + 1e-9 {
+        misses.push(format!(
+            "volume {}, by hand {by_hand}, {cost:e} allowed",
+            s.volume
+        ));
+    }
+    // Three of them have a face that measures below nothing, by its plate's open corners, and
+    // the core refuses each one's description, naming the face.
+    let refused = flat.description.validate(1).err().map(|e| e.problem);
+    let below_nothing = match (case.seed, op) {
+        (3685741433609981793, BooleanOp::Cut) => Some("Face6's area is -0.0000300714"),
+        (3685741433609981793, BooleanOp::Common) => Some("Face8's area is -0.0000300714"),
+        (18205176440606616310, BooleanOp::Common) => Some("Face7's area is -0.0000949103"),
+        _ => None,
+    };
+    let as_expected = match (&refused, below_nothing) {
+        (Some(refused), Some(says)) => refused.contains(says),
+        (None, None) => true,
+        _ => false,
+    };
+    if !as_expected {
+        misses.push(format!("its description's refusal: {refused:?}"));
+    }
+    misses
+}
+
 #[test]
-fn every_cut_occt_leaves_a_corner_of_open_is_off_by_no_more_than_it_costs() {
+fn booleans_occt_leaves_a_corner_of_open_are_freecads_and_off_by_no_more_than_it_costs() {
     let mut wrong = Vec::new();
-    for (seed, a, b, by_hand, freecads) in found() {
-        // Open: else OCCT closes its corners now, and the property's bounds can go back to
-        // rounding's.
-        let held = flat_solid_is_closed(&a, &b, Some(BooleanOp::Cut));
-        if !matches!(held, Ok(Some(Ends::Open))) {
-            wrong.push(format!("{seed}: {held:?}"));
-        }
-        let cut = boolean(BooleanOp::Cut, &build(&a).unwrap(), &build(&b).unwrap());
-        let cut = cut.unwrap().shape;
-        let summary = summarize(&cut).unwrap();
-        // As OCCT leaves it, open corners and all, and off by no more than they cost: each
-        // face's area, off by at most that, over the solid's height across it.
-        let [low, high] = summary.bounds.unwrap();
-        let across = norm(sub(high, low));
-        let open: f64 = describe_whole(&cut).unwrap().edges.iter().map(gap).sum();
-        let cost = 2.0 * open * across * across / 3.0;
-        let volume = summary.volume;
-        if relative_error(volume, freecads) > 1e-11 || (volume - by_hand).abs() > cost + 1e-9 {
-            wrong.push(format!(
-                "{seed}: volume {volume}, FreeCAD's {freecads}, by hand {by_hand}, {cost:e} allowed"
-            ));
+    for case in open_cornered() {
+        let [a, b] = [&case.a, &case.b].map(|p| summarize(&build(p).unwrap()).unwrap().volume);
+        let by_hand = [
+            (BooleanOp::Cut, case.cut_by_hand),
+            (BooleanOp::Fuse, b + case.cut_by_hand),
+            (BooleanOp::Common, a - case.cut_by_hand),
+        ];
+        for ((op, by_hand), freecads) in by_hand.into_iter().zip(case.freecads) {
+            for miss in open_cornered_misses(&case, op, by_hand, freecads) {
+                wrong.push(format!("{} {op:?}: {miss}", case.seed));
+            }
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

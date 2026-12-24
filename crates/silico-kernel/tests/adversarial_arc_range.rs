@@ -14,12 +14,12 @@
 //! profile's boundary, counter-clockwise: each line and arc integrated along itself by
 //! Gauss–Legendre, the integrand smooth on each.
 
-use super::corners::gap;
 use super::kernel::kernel;
 use super::logs::warnings_of;
 use super::quadrature::integral;
+use super::reach::{ends_off, farther_end_off, fuzzy_of, reach_of};
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use proptest::prelude::*;
@@ -236,19 +236,17 @@ fn misses(
         reach: None,
         merged: 0.0,
     };
-    misses_against(k, what, regions, axis, start, turn, against)
+    outcome_against(k, what, regions, axis, start, turn, against).misses
 }
 
-/// How far, in all, the edges along which the face y = Y0 meets the caps of a whole turn
-/// about z are off their corners ([`gap`]), each no more than `reach`; one past it isn't
-/// OCCT's reach, so counts nothing, and nor does any other edge's.
-fn open_corners(d: &Description, reach: f64) -> f64 {
-    let level = |e: &&EdgeDescription| {
-        let on = |p: [f64; 3], z: f64| (p[1] - Y0).abs() < 1e-9 && (p[2] - z).abs() < 1e-9;
-        e.curve.is_straight() && on(e.start, e.start[2]) && on(e.end, e.start[2])
-    };
-    let gaps = d.edges.iter().filter(level).map(gap);
-    gaps.filter(|&g| g <= reach).sum()
+/// The edges along which the face y = Y0 meets the caps of a whole turn about z, whose ends
+/// OCCT can leave off their corners.
+fn cap_edges(d: &Description) -> impl Iterator<Item = &EdgeDescription> {
+    d.edges.iter().filter(|e| {
+        let z = e.start[2];
+        let on = |p: [f64; 3]| (p[1] - Y0).abs() < 1e-9 && (p[2] - z).abs() < 1e-9;
+        e.curve.is_straight() && on(e.start) && on(e.end)
+    })
 }
 
 /// The most that such an edge, ending 1 mm off its corner, can put the volume of a result in
@@ -258,10 +256,12 @@ fn open_corners(d: &Description, reach: f64) -> f64 {
 /// √(X² + Y²), at a height of at most Z; the other face is in y = Y0, X × Z, so its area is
 /// off by at most Z (the edge runs along x), at a height of at most Y.
 ///
-/// By hand on [`BARRELS`]' first, whose cap's edge ends 3.2e-5 past its corner, 2.558 from
-/// the cap's far end: its area is 8.209e-5 over, and being 1.0006 over the corners' mean, it
-/// puts the volume 8.209e-5 × 1.0006 / 3 = 2.738e-5 over. The box face is level with that
-/// mean, so it adds nothing. OCCT's is 2.738e-5 over FreeCAD's cut with no fuzzy value.
+/// By hand on [`BARRELS`]' first, whose cap's edge ends 3.1966e-5 past its corner: OCCT
+/// measures the cap across the revolve's own frame, turned −1.7687 rad, in which 0.98048 of
+/// that is along the boundary, 2.6192 from its far side. So the cap's area is 3.1966e-5 ×
+/// 0.98048 × 2.6192 = 8.2092e-5 over, and being 1.00058 over the corners' mean, it puts the
+/// volume 8.2092e-5 × 1.00058 / 3 = 2.7380e-5 over. The box's face is level with that mean, so
+/// it adds nothing. FreeCAD 1.1.3's common is 2.7380e-5 over its own with no fuzzy value.
 fn cost_of_a_corner([low, high]: [[f64; 3]; 2]) -> f64 {
     let [x, y, z] = [0, 1, 2].map(|k| high[k] - low[k]);
     ((x * x + y * y).sqrt() * z + z * y) / 3.0
@@ -275,15 +275,27 @@ struct Against {
     /// How far each boolean's volume may be from its hand value, relative to it.
     tolerance: f64,
     /// How far off its corner OCCT can end an edge of such a boolean, if a result past
-    /// `tolerance` may be off by what its open corners cost ([`cost_of_a_corner`]) too.
+    /// `tolerance` may be off by what OCCT's reach costs too: what its open corners do
+    /// ([`cost_of_a_corner`]), and `merged`.
     reach: Option<f64>,
-    /// The volume of a part of the solid thinner than OCCT's fuzzy value, which a boolean may
-    /// merge away; none, usually.
+    /// The volume of a part of the solid thinner than OCCT's reach, which a boolean may merge
+    /// away; none, usually.
     merged: f64,
 }
 
-/// [`misses`] against `against`'s box, each boolean held as it says.
-fn misses_against(
+/// What [`outcome_against`] found.
+struct Outcome {
+    /// Each miss, said.
+    misses: Vec<String>,
+    /// Whether a boolean was further from its hand value than the tolerance alone, and held
+    /// by what OCCT's reach costs it.
+    excused: bool,
+    /// The cut's volume, the common's, and the fuse's.
+    volumes: [f64; 3],
+}
+
+/// [`misses`] with the box and the bounds `against`.
+fn outcome_against(
     k: &mut KernelWorker,
     what: &str,
     regions: &FaceRegions,
@@ -291,7 +303,7 @@ fn misses_against(
     start: f64,
     turn: f64,
     against: Against,
-) -> Vec<String> {
+) -> Outcome {
     let half = against.half;
     let about_x = axis == X_AXIS;
     let whole = by_hand(regions, about_x, |r| turn / 2.0 * r * r);
@@ -308,32 +320,47 @@ fn misses_against(
         let result = k.boolean(op, &solid, &block).unwrap().shape;
         results.push((format!("{op:?}"), result, want, Some(op)));
     }
-    let mut wrong = Vec::new();
+    let (mut misses, mut excused, mut volumes) = (Vec::new(), false, Vec::new());
     for (name, shape, want, op) in results {
         let s = k.summarize(&shape).unwrap();
         let off = (s.volume - want).abs();
-        let mut within = match op {
+        let strict = match op {
             None => SOLID * want.abs(),
-            Some(_) => against.tolerance * want.abs() + against.merged,
+            Some(_) => against.tolerance * want.abs(),
         };
-        let mut open = 0.0;
-        if off > within
+        let (mut within, mut ends) = (strict, String::new());
+        if off > strict
             && let (Some(_), Some(reach), Some(bounds)) = (op, against.reach, s.bounds)
         {
-            open = open_corners(&k.describe(&shape).unwrap(), reach);
-            within += open * cost_of_a_corner(bounds);
+            let d = k.describe(&shape).unwrap();
+            // An end further off than OCCT reaches isn't its reach's doing: it's held to the
+            // tolerance alone.
+            let widest = cap_edges(&d).map(farther_end_off).fold(0.0, f64::max);
+            within += against.merged;
+            if widest <= reach {
+                within += cap_edges(&d).map(ends_off).sum::<f64>() * cost_of_a_corner(bounds);
+            }
+            ends = format!("; an end {widest:e} off its corner, for OCCT's reach of {reach:e}");
+            excused |= off <= within;
+        }
+        if op.is_some() {
+            volumes.push(s.volume);
         }
         if !(s.valid && off <= within) {
-            wrong.push(format!(
+            misses.push(format!(
                 "{what}, {name}: valid {}, volume {} for {want} within {within:e} (relative \
-                 error {:e}); corners open by {open:e}",
+                 error {:e}){ends}",
                 s.valid,
                 s.volume,
                 off / want.abs()
             ));
         }
     }
-    wrong
+    Outcome {
+        misses,
+        excused,
+        volumes: volumes.try_into().unwrap(),
+    }
 }
 
 // ---- The hand rule itself ----
@@ -804,10 +831,9 @@ impl Barrel {
 
     /// How this barrel's booleans are held, turning `turn`, with the box at its own scale: to
     /// 5e-7, as before the fuzzy value, but for what OCCT's reach costs, which is what it costs
-    /// FreeCAD 1.1.3 ([`BARRELS`], [`STRIPS`]).
-    ///
-    /// OCCT reaches t = f + 2e-7, f the fuzzy value, 1e-6 of the diagonal of the box round
-    /// both inputs, and where two edges cross at θ, t / sin θ + t (docs/ports/booleans.md):
+    /// FreeCAD 1.1.3 ([`BARRELS`], [`STRIPS`]). OCCT's reach t is its fuzzy value's
+    /// ([`reach_of`]), and where two edges cross at θ, t / sin θ + t
+    /// (docs/ports/booleans.md):
     /// - it can end an edge off its corner by that, and the result is off by what that costs
     ///   ([`cost_of_a_corner`]). The box's face y = Y0 crosses each circle of the barrel's
     ///   caps, of radius ρ, where cos θ = Y0 / ρ, and every ρ is at least the bore's;
@@ -815,10 +841,10 @@ impl Barrel {
     ///   split at angle 0 has, at most an annulus as wide as the barrel, `turn` of it.
     fn against(&self, turn: f64) -> Against {
         let half = self.half();
-        let [x0, _, low, x1, ..] = self.bounds();
-        let (width, depth) = (2.0 * half, half - x0);
-        let fuzzy = 1e-6 * (width * width + depth * depth + width * width).sqrt();
-        let t = fuzzy + 2e-7;
+        let [_, _, low, x1, ..] = self.bounds();
+        // A quarter turn, from +x towards +y, never goes below y = 0.
+        let depth = if turn > PI { half + x1 } else { half };
+        let t = reach_of(fuzzy_of([2.0 * half, depth, 2.0 * half]));
         let cos = Y0 / INNER;
         let strip = self.zc - low;
         let thin = self.split && strip <= t;
@@ -904,228 +930,307 @@ fn with_worker<T>(f: impl FnOnce(&mut KernelWorker) -> T) -> T {
     })
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig {
+#[test]
+fn a_random_barrel_across_angle_0_is_cut_commoned_and_fused_as_by_hand() {
+    let excused = Cell::new(0);
+    let config = ProptestConfig {
         cases: 200,
         failure_persistence: None,
         // Fixed, so a red run is red every time.
         rng_seed: proptest::test_runner::RngSeed::Fixed(0xa5c0_0000),
         ..ProptestConfig::default()
-    })]
-
-    #[test]
-    fn a_random_barrel_across_angle_0_is_cut_commoned_and_fused_as_by_hand(
+    };
+    proptest!(config, |(
         barrel in barrels(),
         turn in prop_oneof![Just(TAU), Just(1.5 * PI), Just(FRAC_PI_2)],
         start in prop_oneof![Just(0.0), -PI..PI],
-    ) {
+    )| {
         // A part turn from elsewhere would hold another share of the cap: whole turns only
         // from elsewhere.
         let start = if turn == TAU { start } else { 0.0 };
         let regions = barrel.regions();
         let [x0, _, z0, x1, _, z1] = barrel.bounds();
         let half = barrel.half();
-        prop_assert!(half > x1.max(-x0).max(z1.abs()).max(z0.abs()).max(Y0), "{barrel:?}");
-        let against = barrel.against(turn);
-        let wrong = with_worker(|k| {
-            let mut wrong = misses_against(k, &format!("{barrel:?} from {start}"), &regions, Z_AXIS, start, turn, against);
+        prop_assert!(
+            half > x1.max(-x0).max(z1.abs()).max(z0.abs()).max(Y0),
+            "{barrel:?}"
+        );
+        let misses = with_worker(|k| {
+            let what = format!("{barrel:?} from {start}");
+            let against = barrel.against(turn);
+            let Outcome {
+                mut misses,
+                excused: by_reach,
+                ..
+            } = outcome_against(k, &what, &regions, Z_AXIS, start, turn, against);
+            excused.set(excused.get() + u32::from(by_reach));
             if turn == TAU && start == 0.0 {
                 let solid = revolved(k, &regions, Z_AXIS, 0.0, TAU);
                 let [low, high] = k.summarize(&solid).unwrap().bounds.unwrap();
                 let want = barrel.bounds();
-                if low.iter().chain(&high).zip(want).any(|(got, want)| (got - want).abs() > 1e-6) {
-                    wrong.push(format!("{barrel:?}: box {low:?} {high:?} for {want:?}"));
+                if low
+                    .iter()
+                    .chain(&high)
+                    .zip(want)
+                    .any(|(got, want)| (got - want).abs() > 1e-6)
+                {
+                    misses.push(format!("{barrel:?}: box {low:?} {high:?} for {want:?}"));
                 }
             }
-            wrong
+            misses
         });
-        prop_assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        prop_assert!(misses.is_empty(), "{}", misses.join("\n"));
+    });
+    // One barrel in about 1,500 is (8 of 12,000, over 60 random seeds), so more than 4 of a
+    // round's 200 is one seed in millions.
+    assert!(
+        excused.get() <= 4,
+        "{} barrels off by OCCT's reach",
+        excused.get()
+    );
+}
+
+/// A barrel on z = 0, its wall one arc.
+const fn whole(c: f64, r: f64, from: f64, to: f64) -> Barrel {
+    Barrel {
+        c,
+        zc: 0.0,
+        r,
+        from,
+        to,
+        shift: 0.0,
+        split: false,
     }
 }
 
-/// Whole barrels the random ones turned up (#571), shrunk: `c`, `r`, `from`, `to`, and the
-/// turn's start. The common of each with its box is off by more than 5e-7: OCCT's doing
-/// under FreeCAD's fuzzy value, and FreeCAD 1.1.3's too. Its `-1.0` booleans of these
-/// barrels, Silico's or built by itself, are off by the same but for its coarser integration
-/// (2.5e-8 at most): the first's common is 28.7898610 by hand, 28.7898884 in Silico, and
-/// 28.7898882 in FreeCAD. With no fuzzy value FreeCAD's are right to 2.3e-8. One end of an
-/// edge of the section y = 1/2 is up to half the fuzzy value off its corner; the corners,
-/// and the section's curves, are where they should be.
-const BARRELS: [(f64, f64, f64, f64, f64); 13] = [
+/// Barrels the random ones turned up (#571), shrunk: each, turned whole from an angle, and
+/// the volumes FreeCAD 1.1.3's `-1.0` cut and common of it with its box have. A cut or common
+/// of each is off by more than 5e-7, OCCT's doing under FreeCAD's fuzzy value, and so
+/// FreeCAD's too: the first's common is 28.7898610 by hand. With no fuzzy value FreeCAD's are
+/// right to 2.3e-8. One end of an edge of the section y = 1/2 is up to half the fuzzy value
+/// off its corner; the corners, and the section's curves, are where they should be.
+const BARRELS: [(Barrel, f64, [f64; 2]); 13] = [
     (
-        1.403380934828768,
-        2.3349399547985525,
-        0.0,
-        1.0295097765253467,
+        whole(
+            1.403380934828768,
+            2.3349399547985525,
+            0.0,
+            1.0295097765253467,
+        ),
         -1.768729943206144,
+        [38.54871192175044, 28.789888200304784],
     ),
     (
-        -1.4688107943764184,
-        11.500689679132027,
-        0.0,
-        0.9257813512389758,
+        whole(
+            -1.4688107943764184,
+            11.500689679132027,
+            0.0,
+            0.9257813512389758,
+        ),
         -1.6677823090333483,
+        [1161.201097817419, 1019.8795188247527],
     ),
     (
-        -0.3425942583106465,
-        2.0,
-        0.0,
-        0.6119013185076291,
+        whole(-0.3425942583106465, 2.0, 0.0, 0.6119013185076291),
         -1.1779673391849368,
+        [3.142248009427121, 1.862517728667456],
     ),
     (
-        -1.1881522302678853,
-        10.051904458947172,
-        -0.8943323652315698,
-        0.026618408852720644,
+        whole(
+            -1.1881522302678853,
+            10.051904458947172,
+            -0.8943323652315698,
+            0.026618408852720644,
+        ),
         1.478253508707288,
+        [823.954980840438, 713.7473135888246],
     ),
     (
-        -4.017170143323442,
-        5.814527578129095,
-        0.0,
-        0.009145240071525805,
+        whole(
+            -4.017170143323442,
+            5.814527578129095,
+            0.0,
+            0.009145240071525805,
+        ),
         1.8557260137722709,
+        [0.22973513070523374, 0.14282631734240037],
     ),
     (
-        0.39081035553664467,
-        2.2328850655878854,
-        0.0,
-        0.28826687803385953,
+        whole(
+            0.39081035553664467,
+            2.2328850655878854,
+            0.0,
+            0.28826687803385953,
+        ),
         -1.7737935500303954,
+        [6.737850774910014, 4.680540694385053],
     ),
     (
-        0.07097630786081588,
-        8.348326851089555,
-        0.0,
-        0.028702822606539415,
+        whole(
+            0.07097630786081588,
+            8.348326851089555,
+            0.0,
+            0.028702822606539415,
+        ),
         1.5086553968287297,
+        [28.079886428823883, 24.506876147903604],
     ),
     (
-        2.673744736464011,
-        8.640964949225477,
-        -0.29096653774214987,
-        0.029845130209103034,
+        whole(
+            2.673744736464011,
+            8.640964949225477,
+            -0.29096653774214987,
+            0.029845130209103034,
+        ),
         1.529208860496725,
+        [563.6089848157977, 507.5302518624857],
     ),
     (
-        -1.7819359415960907,
-        13.113335008362773,
-        -1.2209629610838146,
-        0.7596611215323245,
+        whole(
+            -1.7819359415960907,
+            13.113335008362773,
+            -1.2209629610838146,
+            0.7596611215323245,
+        ),
         -1.6409654927217148,
+        [3309.0181561959016, 2944.3370121764237],
     ),
     (
-        11.311879791511886,
-        13.260029575083736,
-        0.0,
-        0.37724668146157053,
+        whole(
+            11.311879791511886,
+            13.260029575083736,
+            0.0,
+            0.37724668146157053,
+        ),
         -1.552922545682832,
+        [4624.507235727085, 4396.8188266514035],
     ),
     (
-        6.346174176673511,
-        7.700805040080882,
-        0.0,
-        0.6749720909671885,
+        whole(
+            6.346174176673511,
+            7.700805040080882,
+            0.0,
+            0.6749720909671885,
+        ),
         -1.5265312899028542,
+        [1434.5853910109604, 1313.7876248560733],
     ),
     (
-        -5.860004728689887,
-        14.820161058632763,
-        0.0,
-        0.02148530467737457,
+        whole(
+            -5.860004728689887,
+            14.820161058632763,
+            0.0,
+            0.02148530467737457,
+        ),
         -1.5184275899898891,
+        [42.18855489504188, 37.095719960026095],
     ),
     (
-        -5.4096982246374115,
-        11.287254954107892,
-        -0.3465523147271211,
-        0.8642019169767905,
+        whole(
+            -5.4096982246374115,
+            11.287254954107892,
+            -0.3465523147271211,
+            0.8642019169767905,
+        ),
         1.47929276638001,
+        [534.3791255695379, 434.86050819483484],
     ),
 ];
+
+/// Holds a cut and a common of `barrel`, turned `turn` from `start`, to its bounds, to
+/// FreeCAD's volumes, and to being further off than 5e-7: else OCCT gets them right now, and
+/// needs no allowance.
+fn is_off_as_freecads(
+    k: &mut KernelWorker,
+    barrel: Barrel,
+    start: f64,
+    turn: f64,
+    freecads: [f64; 2],
+) -> Vec<String> {
+    let what = format!("{barrel:?} from {start}");
+    let against = barrel.against(turn);
+    let outcome = outcome_against(k, &what, &barrel.regions(), Z_AXIS, start, turn, against);
+    let mut misses = outcome.misses;
+    if !outcome.excused {
+        misses.push(format!("{what}: right to 5e-7"));
+    }
+    // To FreeCAD's integration, OCCT's default, up to 2.3e-8 off on a surface of revolution.
+    for (got, freecads) in outcome.volumes.into_iter().zip(freecads) {
+        if !near(got, freecads, 3e-8) {
+            misses.push(format!("{what}: volume {got}, FreeCAD's {freecads}"));
+        }
+    }
+    misses
+}
 
 #[test]
 fn barrels_occt_leaves_a_corner_of_open_are_off_by_no_more_than_it_costs() {
     let mut k = kernel();
-    let (mut wrong, mut open) = (Vec::new(), 0);
-    for (c, r, from, to, start) in BARRELS {
-        let barrel = Barrel {
-            c,
-            zc: 0.0,
-            r,
-            from,
-            to,
-            shift: 0.0,
-            split: false,
-        };
-        let what = format!("{barrel:?} from {start}");
-        let against = barrel.against(TAU);
-        let mut held = |against| {
-            let regions = barrel.regions();
-            misses_against(&mut k, &what, &regions, Z_AXIS, start, TAU, against)
-        };
-        wrong.extend(held(against));
-        let strict = Against {
-            reach: None,
-            ..against
-        };
-        open += usize::from(!held(strict).is_empty());
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    // Else OCCT closes its corners now, and the bound can go back to 5e-7 alone.
-    assert_eq!(open, BARRELS.len(), "barrels with a corner left open");
+    let misses: Vec<String> = BARRELS
+        .into_iter()
+        .flat_map(|(barrel, start, freecads)| {
+            is_off_as_freecads(&mut k, barrel, start, TAU, freecads)
+        })
+        .collect();
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
 
-/// Barrels split at angle 0 whose lower arc is thinner than the fuzzy value, each its `c`,
-/// `zc`, `r`, `from`, `to`, and turn: one a random round turned up (seed
+/// Barrels split at angle 0 whose lower arc is thinner than the fuzzy value, each with its
+/// turn and FreeCAD's volumes as [`BARRELS`]' are: one a random round turned up (seed
 /// 1571552152168066388), and what it shrank to. Their strips are 1.47e-4 high for f =
 /// 1.66e-4, and 1.03e-5 for 2.62e-5, and the kernel merges what of them it can: the second's
 /// common is 1.410e-5 short, its strip there holding 1.486e-5 (the strip's height times the
-/// annulus's share beyond y = Y0, 1.4484). FreeCAD 1.1.3's `-1.0` booleans of them are off by
-/// the same, with as many faces and edges.
-const STRIPS: [([f64; 5], f64); 2] = [
+/// annulus's share beyond y = Y0, 1.4484). With no fuzzy value FreeCAD's are right on the
+/// first and invalid or empty on the second.
+const STRIPS: [(Barrel, f64, [f64; 2]); 2] = [
     (
-        [
-            -3.705857555104229,
-            -0.9597786915307959,
-            13.315099507645057,
-            -1.1032487494750768e-5,
-            0.25947972320926666,
-        ],
+        Barrel {
+            c: -3.705857555104229,
+            zc: -0.9597786915307959,
+            r: 13.315099507645057,
+            from: -1.1032487494750768e-5,
+            to: 0.25947972320926666,
+            shift: TAU,
+            split: true,
+        },
         FRAC_PI_2,
+        [14.521178187348223, 223.062017004935],
     ),
     (
-        [-0.5, 0.0, 2.0, -5.1287290552395305e-6, 0.011096220659601431],
+        Barrel {
+            split: true,
+            ..whole(-0.5, 2.0, -5.1287290552395305e-6, 0.011096220659601431)
+        },
         TAU,
+        [0.05502411865265847, 0.032139530253359645],
     ),
 ];
 
 #[test]
 fn a_barrels_strip_thinner_than_the_fuzzy_value_may_merge_away_and_a_thicker_one_is_kept() {
     let mut k = kernel();
-    let mut held = |[c, zc, r, from, to]: [f64; 5], turn, merging: bool| {
-        let barrel = Barrel {
-            c,
-            zc,
-            r,
-            from,
-            to,
-            shift: 0.0,
-            split: true,
-        };
-        let mut against = barrel.against(turn);
-        if !merging {
-            against.merged = 0.0;
-        }
-        let what = format!("{barrel:?} turning {turn}");
-        misses_against(&mut k, &what, &barrel.regions(), Z_AXIS, 0.0, turn, against)
-    };
-    for (strip, turn) in STRIPS {
-        assert_eq!(held(strip, turn, true), Vec::<String>::new());
-        assert_ne!(held(strip, turn, false), Vec::<String>::new());
+    for (barrel, turn, freecads) in STRIPS {
+        let misses = is_off_as_freecads(&mut k, barrel, 0.0, turn, freecads);
+        assert!(misses.is_empty(), "{}", misses.join("\n"));
     }
     // 4e-5 high for the same f as the second's: kept, so held to 5e-7 as any other.
-    let thicker = [-0.5, 0.0, 2.0, -2e-5, 0.011];
-    assert_eq!(held(thicker, TAU, false), Vec::<String>::new());
+    let thicker = Barrel {
+        split: true,
+        ..whole(-0.5, 2.0, -2e-5, 0.011)
+    };
+    let strict = Against {
+        reach: None,
+        merged: 0.0,
+        ..thicker.against(TAU)
+    };
+    let kept = outcome_against(
+        &mut k,
+        "4e-5 high",
+        &thicker.regions(),
+        Z_AXIS,
+        0.0,
+        TAU,
+        strict,
+    );
+    assert_eq!(kept.misses, Vec::<String>::new());
 }

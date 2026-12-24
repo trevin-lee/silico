@@ -14,8 +14,6 @@ mod cached;
 mod chamfer_sizes;
 #[path = "common/close.rs"]
 mod close;
-#[path = "common/corners.rs"]
-mod corners;
 #[path = "common/cube_elements.rs"]
 mod cube_elements;
 #[path = "common/drafting.rs"]
@@ -56,6 +54,8 @@ mod paths;
 mod planes;
 #[path = "common/quadrature.rs"]
 mod quadrature;
+#[path = "common/reach.rs"]
+mod reach;
 #[path = "../../silico-core/tests/common/share.rs"]
 mod share;
 #[path = "common/sweep_curves.rs"]
