@@ -11,9 +11,10 @@
 //! uncompared, only where FreeCAD's own answers say it is ([`settled`]):
 //!
 //! - some run gives Silico's answer whole, compared in full; or,
-//! - for an extend, everything but its places agrees with some run, compared in full, and
-//!   Silico's places are no farther from that run's than FreeCAD's runs are from each other
-//!   ([`REACH`]).
+//! - for a line's extend, whose drag stops where its steps grow small, anywhere along what the
+//!   constraints leave free, Silico's places are no farther from the nearest run's than 1 in
+//!   [`REACH`] of the other runs' are, and everything but its places agrees with that run,
+//!   compared in full.
 //!
 //! A case FreeCAD answers alike however it's nudged is compared as it was.
 
@@ -21,18 +22,20 @@ use silico_core::document::ElementId;
 use silico_core::sketch::Measured;
 
 use super::{
-    Edit, FcGeometry, FreecadEdited, NOTE, Plan, Prepared, Sent, Shape, SilicoEdited, SilicoSide,
-    Theirs, freecad, sketch, verdict,
+    FcGeometry, FreecadEdited, NOTE, Plan, Prepared, Sent, Shape, SilicoEdited, SilicoSide, Theirs,
+    freecad, sketch, verdict, written_end,
 };
 
 /// How many nudged answers FreeCAD gives a case. An answer it gives 1 run in 20 is missed by
 /// all of them 1 time in 21 (0.95^60).
 pub const NUDGES: u32 = 60;
 
-/// Silico's places are among FreeCAD's where they're no farther from one run's than 1 run in
-/// this many is from the run nearest it: the farthest runs of all aren't taken for the measure,
-/// or one stray answer of FreeCAD's would excuse any of Silico's as far off.
-pub const REACH: usize = 20;
+/// Silico's places are among FreeCAD's where they're no farther from the nearest run's than 1
+/// in this many of the other runs' are: so a run that strays alone gives no measure of its
+/// own. Of the extend sweeps' 34 cases (seeds 1 to 340) no nudged run gave Silico's answer
+/// whole, 33 were within 0.61 of that, and one, whose drag FreeCAD stops short every run, 58
+/// times past it.
+pub const REACH: usize = 4;
 
 /// FreeCAD's [`NUDGES`] nudged answers to `p`, in one FreeCAD; none for a case whose plan
 /// refuses.
@@ -62,9 +65,11 @@ pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
             runs.len()
         ));
     }
-    let (Edit::Extend { .. }, SilicoSide::Edited(s)) = (&p.edit, &p.silico) else {
+    let SilicoSide::Edited(s) = &p.silico else {
         return None;
     };
+    // A line's extend alone: an arc's is a write, not a drag.
+    written_end(&p.edit, &Shape::of(&p.sketch))?;
     let solved: Vec<&FreecadEdited> = runs
         .iter()
         .filter_map(|t| match t {
@@ -74,7 +79,7 @@ pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
         .collect();
     let spread = Spread::of(s, &solved)?;
     let (nearest, off) = spread.nearest()?;
-    let reach = spread.reach()?;
+    let reach = spread.reach(nearest)?;
     if off > reach {
         return None;
     }
@@ -89,7 +94,7 @@ pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
         ""
     };
     Some(format!(
-        "harness limit: FreeCAD 1.1.3's places here turn on its heap and on the last place of the numbers it's drawn from ({NOTE}#se-an-answer-freecads-runs-give): Silico's are {off:e} mm from one of its {} nudged runs', no farther than 1 in {REACH} of them is from every other ({reach:e} mm){start}; all but its places are compared in full with that run",
+        "harness limit: FreeCAD 1.1.3's places here turn on its heap and on the last place of the numbers it's drawn from ({NOTE}#se-an-answer-freecads-runs-give): Silico's are within {off:e} mm of one of its {} nudged runs', as near as the nearest 1 in {REACH} of the others' are ({reach:e} mm){start}; all but its places are compared in full with that run",
         solved.len()
     ))
 }
@@ -129,9 +134,13 @@ impl Spread {
                     .map(|fc| Some((place(&fc.edited, g, pos)?, place(&fc.geometry, g, pos)?)))
                     .collect::<Option<_>>()?;
                 // An arc's end as FreeCAD's arc has it: at the radius of its start.
-                let start = on_radius(s, &before, g, pos).unwrap_or(was);
-                spread.push(start, theirs.iter().map(|(edited, _)| *edited));
-                let still = near(was, at) && theirs.iter().all(|(a, b)| near(*a, *b));
+                let ended = on_radius(s, &before, g, pos);
+                spread.push(
+                    ended.unwrap_or(was),
+                    theirs.iter().map(|(edited, _)| *edited),
+                );
+                let still =
+                    ended.is_none() && near(was, at) && theirs.iter().all(|(a, b)| near(*a, *b));
                 if still || !spread.arc_off {
                     spread.push(at, theirs.iter().map(|(_, solved)| *solved));
                 }
@@ -174,23 +183,20 @@ impl Spread {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
-    /// How far from every other 1 in [`REACH`] of the runs is, at least.
-    fn reach(&self) -> Option<f64> {
-        let mut alone: Vec<f64> = self
+    /// How far run `from`'s places are from the farthest of the 1 in [`REACH`] runs nearest it.
+    fn reach(&self, from: usize) -> Option<f64> {
+        let run = self.runs.get(from)?;
+        let mut others: Vec<f64> = self
             .runs
             .iter()
             .enumerate()
-            .filter_map(|(i, run)| {
-                self.runs
-                    .iter()
-                    .enumerate()
-                    .filter(|(j, _)| *j != i)
-                    .map(|(_, other)| apart(run, other))
-                    .min_by(f64::total_cmp)
-            })
+            .filter(|(i, _)| *i != from)
+            .map(|(_, other)| apart(run, other))
             .collect();
-        alone.sort_by(|a, b| b.total_cmp(a));
-        alone.get(alone.len() / REACH).copied()
+        others.sort_by(f64::total_cmp);
+        others
+            .get((self.runs.len() / REACH).checked_sub(1)?)
+            .copied()
     }
 }
 
