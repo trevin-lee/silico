@@ -5978,7 +5978,8 @@ fn a_merge_neither_of_freecads_starts_solves_is_excused_only_where_it_takes_sili
         // FreeCAD's solve from that answer not run, failing, with a constraint redundant or in
         // conflict, a degree of freedom off Silico's, or moving a place by 1e-6 mm: a
         // difference each.
-        let changes: Vec<(&str, fn(&mut PlacedSolve))> = vec![
+        type Change = fn(&mut PlacedSolve);
+        let changes: Vec<(&str, Change)> = vec![
             ("failing", |d| d.solve.code = -1),
             ("redundant", |d| d.solve.redundant.push(1)),
             ("in conflict", |d| d.solve.conflicting.push(1)),
