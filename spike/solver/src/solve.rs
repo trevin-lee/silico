@@ -78,9 +78,15 @@ pub struct Pull {
 const PULL: f64 = 1e-3;
 pub const MOST_PULLS: usize = 40;
 
+/// What the run asks to be tried, by its environment; without it the solver is as it was.
+fn knob(name: &str, unasked: f64) -> f64 {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(unasked)
+}
+
 struct Frame {
     centre: Vec<V>, // each body's, in its own coordinates
     size: f64,
+    stay: [f64; 2], // what staying put weighs, for a move of the size and for a radian
 }
 
 impl System {
@@ -93,8 +99,12 @@ impl System {
                 count[b] += 1.0;
             }
         }
-        let centre: Vec<V> =
-            (0..n).map(|b| if count[b] > 0.0 { mul(1.0 / count[b], sum[b]) } else { [0.0; 3] }).collect();
+        // SPIKE_ORIGIN: a part moves and turns about its own origin, as OndselSolver has it, not
+        // about its joints' middle.
+        let about_joints = knob("SPIKE_ORIGIN", 0.0) == 0.0;
+        let centre: Vec<V> = (0..n)
+            .map(|b| if about_joints && count[b] > 0.0 { mul(1.0 / count[b], sum[b]) } else { [0.0; 3] })
+            .collect();
         let mut size = 0.0f64;
         for j in &self.joints {
             size = size.max(norm(sub(j.ma.p, centre[j.a]))).max(norm(sub(j.mb.p, centre[j.b])));
@@ -106,7 +116,10 @@ impl System {
         if size == 0.0 {
             size = 1.0;
         }
-        Frame { centre, size }
+        // SPIKE_TURN: how many radians weigh what a millimetre does; the size does, unasked.
+        let turn = knob("SPIKE_TURN", 0.0);
+        let stay = if turn == 0.0 { [1.0; 2] } else { [turn * size, 1.0 / (turn * size)] };
+        Frame { centre, size, stay }
     }
 }
 
@@ -466,12 +479,12 @@ fn normal(shape: &Shape, rows: &[Row]) -> Normal {
 }
 
 /// d with (H + damping) d = −g.
-fn step(shape: &Shape, n: &Normal, damping: f64) -> Option<Vec<[f64; 6]>> {
+fn step(shape: &Shape, f: &Frame, n: &Normal, damping: f64) -> Option<Vec<[f64; 6]>> {
     let columns = shape.diagonal.len();
     let mut h = n.h.clone();
     for k in &shape.diagonal {
         for i in 0..6 {
-            h[*k][i][i] += damping;
+            h[*k][i][i] += damping * f.stay[i / 3];
         }
     }
     let mut x: Vec<[f64; 6]> = n.g.iter().map(|g| g.map(|v| -v)).collect();
@@ -581,7 +594,7 @@ fn descend(sys: &System, f: &Frame, shape: &Shape, poses: &mut Vec<Pose>, pull: 
         }
         steps += 1;
         let n = normal(shape, &now);
-        let Some(mut d) = step(shape, &n, damping) else {
+        let Some(mut d) = step(shape, f, &n, damping) else {
             damping = damping.max(1e-12) * 100.0;
             if damping > 1e6 { break } else { continue }
         };
@@ -697,7 +710,7 @@ pub fn drag(sys: &System, start: &[Pose], pull: Pull) -> Answer {
         // The joints' rows weigh a thousand times the cursor's, and staying put next to nothing.
         let n = normal(&shape, &rows(sys, &poses, &f, Some(pull)));
         steps += 1;
-        let Some(d) = step(&shape, &n, PULL * PULL * 1e-4) else { break };
+        let Some(d) = step(&shape, &f, &n, PULL * PULL * knob("SPIKE_STAY", 1e-4)) else { break };
         let long = d.iter().map(|d| norm([d[3], d[4], d[5]]) / 1.2).fold(0.0, f64::max);
         // How far a body moves isn't bounded: a long chain's parts go many times their own size.
         let mut by = if long > 1.0 { 1.0 / long } else { 1.0 };
