@@ -737,6 +737,9 @@ fn a_commit_that_writes_nothing_over_a_gone_file_ends() {
     assert!(!f.path.exists());
 }
 
+/// What's done to a session's file outside it, given its path.
+type Meddling = fn(&Path);
+
 #[test]
 fn what_a_commit_that_writes_nothing_says_of_the_file_is_what_status_finds_of_it() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -753,7 +756,7 @@ fn what_a_commit_that_writes_nothing_says_of_the_file_is_what_status_finds_of_it
     }
     // MAX_INPUT_LEN, 4 × 16 MiB: the most Silico reads of a document.
     const MOST: u64 = 4 * 16 * 1024 * 1024;
-    let cases: [(&str, fn(&Path), Option<FoundOutside>); 11] = [
+    let cases: [(&str, Meddling, Option<FoundOutside>); 11] = [
         ("left alone", |_| {}, None),
         (
             "replaced by its own bytes",
@@ -1068,7 +1071,7 @@ fn a_commit_that_writes_nothing_says_of_a_file_changed_while_it_rebuilt() {
     // #517: the file as held when the commit read it, then, as it waits for the rebuild,
     // left otherwise: read again, it's said, beside what the rebuild found, the block's
     // drift (41 long, its fingerprint a 40's); and the transaction's ended.
-    let cases: [(&str, fn(&Path), FoundOutside); 2] = [
+    let cases: [(&str, Meddling, FoundOutside); 2] = [
         (
             "changed",
             |path| std::fs::write(path, higher()).unwrap(),

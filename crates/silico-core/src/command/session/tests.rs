@@ -2374,13 +2374,16 @@ fn a_save_this_session_left_part_written_refuses_the_next_saying_where_the_text_
     assert_ne!(f.file(), STORED);
 }
 
+/// What's done to a session's file outside it, given its path.
+type Meddling = fn(&Path);
+
 #[test]
 fn a_commit_that_writes_nothing_says_how_it_finds_a_file_this_session_left_part_written() {
     // The read before the command takes a file this session's own save left part written as
     // held, for the next save to refuse; a commit with nothing to write says how it finds
     // it, as it does a file changed outside: with no rebuild waited for, so STORED's drift
     // isn't listed.
-    let cases: [(&str, fn(&Path), FoundOutside); 4] = [
+    let cases: [(&str, Meddling, FoundOutside); 4] = [
         // What a write in place cut short leaves: the first half of the new text.
         (
             "cut short",
