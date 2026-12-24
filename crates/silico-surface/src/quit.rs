@@ -47,9 +47,9 @@ impl QuitRequests {
 
     /// [`catch`](Self::catch), for an app whose delegate's class is named `delegate`, which
     /// has to be there already: winit makes its own as it makes its event loop.
-    pub fn catch_in(delegate: &CStr) -> Result<QuitRequests, QuitError> {
+    pub fn catch_in(delegate: &'static CStr) -> Result<QuitRequests, QuitError> {
         MainThreadMarker::new().ok_or(QuitError::NotMainThread)?;
-        let class = AnyClass::get(delegate).ok_or(QuitError::NoDelegate)?;
+        let class = AnyClass::get(delegate).ok_or(QuitError::NoDelegate(delegate))?;
         let method: extern "C-unwind" fn(*const AnyObject, Sel, *const AnyObject) -> usize =
             should_terminate;
         // SAFETY: a function's pointer as the untyped one the runtime takes, which calls it by

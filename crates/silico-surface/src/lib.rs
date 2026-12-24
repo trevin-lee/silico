@@ -18,6 +18,7 @@
 // FFI crate: `unsafe` is permitted here (ARCHITECTURE.md, invariant 8).
 #![allow(unsafe_code)]
 
+use std::ffi::CStr;
 use std::fmt;
 
 #[cfg(all(target_os = "macos", feature = "view"))]
@@ -69,25 +70,29 @@ impl std::error::Error for SurfaceError {}
 pub enum QuitError {
     /// AppKit asks on the main thread alone, and this wasn't it.
     NotMainThread,
-    /// The app has no delegate class of the name this knows.
-    NoDelegate,
+    /// The app has no delegate class of this name, the one it was looked for by.
+    NoDelegate(&'static CStr),
     /// The app's delegate answers them itself, or they're caught already.
     Answered,
 }
 
 impl fmt::Display for QuitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            QuitError::NotMainThread => {
+        match self {
+            QuitError::NotMainThread => write!(
+                f,
                 "the quits macOS asks for can only be caught on the main thread, which AppKit asks on"
-            }
-            QuitError::NoDelegate => {
-                "the quits macOS asks for can't be caught: the app has no delegate class of the name this knows"
-            }
-            QuitError::Answered => {
+            ),
+            QuitError::NoDelegate(name) => write!(
+                f,
+                "the quits macOS asks for can't be caught: the app has no delegate class named {}",
+                name.to_string_lossy()
+            ),
+            QuitError::Answered => write!(
+                f,
                 "the quits macOS asks for can't be caught: the app's delegate answers them already"
-            }
-        })
+            ),
+        }
     }
 }
 
@@ -105,8 +110,8 @@ mod tests {
                 "the quits macOS asks for can only be caught on the main thread, which AppKit asks on",
             ),
             (
-                QuitError::NoDelegate,
-                "the quits macOS asks for can't be caught: the app has no delegate class of the name this knows",
+                QuitError::NoDelegate(c"SomeDelegate"),
+                "the quits macOS asks for can't be caught: the app has no delegate class named SomeDelegate",
             ),
             (
                 QuitError::Answered,

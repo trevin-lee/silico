@@ -1038,7 +1038,9 @@ impl<P: Clients + 'static> App<P> {
     }
 
     /// Whether any tab holds unsaved edits, kept as of each frame's end: what a quit macOS
-    /// asks for between frames reads (`mac_quit`).
+    /// asks for between frames reads (`mac_quit`). A key typed behind a slow frame, and the
+    /// quit's behind it, both wait for that frame: the quit is then answered before the key's
+    /// own frame, so an edit it alone would have made is lost, nothing having been unsaved.
     pub fn holds_unsaved(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.holds_unsaved)
     }
@@ -1639,20 +1641,23 @@ impl<P: Clients + 'static> App<P> {
             // taken has its change drawn there.
             ui.ctx().request_repaint();
         }
-        let unsaved = self.tabs.iter().any(Tab::unsaved);
-        self.holds_unsaved.store(unsaved, Ordering::Relaxed);
+        self.holds_unsaved
+            .store(self.any_unsaved(), Ordering::Relaxed);
         // With nothing pending, a frame each interval, whose `status` compares the files on
         // disk; with something pending, the same, the waker telling of each answer.
         ui.ctx().request_repaint_after(IDLE_FRAME);
+    }
+
+    /// Whether any tab holds edits, which neither the window's close nor a quit drops unasked.
+    fn any_unsaved(&self) -> bool {
+        self.tabs.iter().any(Tab::unsaved)
     }
 
     /// The window's close refused, if it's asked to while a tab holds edits, which it never
     /// drops unasked: the person is asked, unless a quit is already closing the tabs, which
     /// closes the window once every one has gone. Whether it was refused.
     fn refuse_close(&mut self, ctx: &egui::Context) -> bool {
-        if !ctx.input(|input| input.viewport().close_requested())
-            || !self.tabs.iter().any(Tab::unsaved)
-        {
+        if !ctx.input(|input| input.viewport().close_requested()) || !self.any_unsaved() {
             return false;
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

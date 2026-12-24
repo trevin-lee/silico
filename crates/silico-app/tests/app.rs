@@ -4430,16 +4430,41 @@ fn a_quit_between_frames_is_told_of_an_edit_from_the_frame_that_sends_it_till_it
     let holds = h.state().holds_unsaved();
     step_until(&mut h, "its features", |h| shows(h, "Timeline", "Pin"));
     assert!(!holds.load(Ordering::Relaxed));
-    // Deleted: told in that frame, before the core has answered.
+    // Deleted: told by the very frame that takes the key, before the core has answered. The
+    // key's press alone, as its release would draw a frame more.
     select(&mut h, "Pin");
-    h.key_press(eframe::egui::Key::Delete);
+    let frames = h.state().frames();
+    h.event(eframe::egui::Event::Key {
+        key: eframe::egui::Key::Delete,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: eframe::egui::Modifiers::NONE,
+    });
     step(&mut h);
+    assert_eq!(h.state().frames(), frames + 1);
     assert!(holds.load(Ordering::Relaxed));
     step_until(&mut h, "deleted", |h| !shows(h, "Timeline", "Pin"));
     assert!(holds.load(Ordering::Relaxed));
     h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::S);
     step_until(&mut h, "saved", |h| !h.state().tabs()[0].unsaved());
     assert!(!holds.load(Ordering::Relaxed));
+}
+
+#[test]
+fn a_quit_between_frames_is_told_of_an_edit_in_a_tab_not_shown() {
+    let f = fixture();
+    let (mut h, _path) = f.opened("a.silico", EXAMPLE);
+    let holds = h.state().holds_unsaved();
+    pin_renamed(&mut h, "a.silico");
+    let other = f.file("b.silico", EXAMPLE);
+    h.state_mut().open(other.to_str().unwrap(), false);
+    step_until(&mut h, "the other shown", |h| {
+        h.state().tabs().len() == 2 && shows(h, "Timeline", "Pin")
+    });
+    assert!(h.state().tabs()[0].unsaved());
+    assert!(!h.state().tabs()[1].unsaved());
+    assert!(holds.load(Ordering::Relaxed));
 }
 
 #[test]
