@@ -11,7 +11,6 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 
 use super::edits::{FieldValueSchema, null_left_out};
 use super::elements::ModelChoiceSchema;
-use super::sketch::ExpressionOrNull;
 use super::transaction::CommitResultSchema;
 use super::{ErrorSchema, Json, RequestFields, ToWire, wire_shape, words};
 use crate::command::parameters::{ParameterRead, ParametersRead};
@@ -347,9 +346,14 @@ pub struct ParameterReadSchema {
     /// Its value: a length in millimetres or an angle in degrees, rounded to the document's 6
     /// or 9 decimals, or a number, never rounded. An expression that reads it takes it
     /// unrounded. Null where it couldn't be worked out: `problem` says why, or, where that's
-    /// null too, the problem is another parameter's, one it reads.
+    /// null too, the problem is another parameter's, one it reads, or the document's own, which
+    /// `check` gives.
     pub value: Option<f64>,
-    pub expression: ExpressionOrNull,
+    /// The expression the document holds for its value, a string starting with =, or null
+    /// where it holds a number. In a document the gate refuses it may be one no expression
+    /// may be, unreadable or past 1000 bytes: `problem` says.
+    #[schemars(regex(pattern = "^="))]
+    pub expression: Option<String>,
     /// Its note: null for none.
     pub note: Option<String>,
     /// Each place that reads it directly: the parameters whose values do, in the document's

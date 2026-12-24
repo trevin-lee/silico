@@ -468,6 +468,28 @@ fn a_document_the_gate_refuses_is_answered_each_parameters_own_problem_beside_it
 }
 
 #[test]
+fn an_expression_no_expression_may_be_is_read_as_held_and_holds_to_the_schema() {
+    // One past the most bytes (200 · 8 + 5 = 1,605 after its `=`), and one that ends too soon:
+    // the document reads, the gate refuses both, and the read that mends them gives them.
+    let long = format!("={}width", "width + ".repeat(200));
+    let parameters = [
+        length("width", "40"),
+        length("long", &format!("\"{long}\"")),
+        length("short", r#""=(""#),
+    ];
+    let f = opened(&text(&parameters.each_ref().map(String::as_str), ""));
+    let read = f.ok("parameters", r#"{"session": "s1", "model": "current"}"#);
+    holds("parameters", "result", &read);
+    let read = f.parameters();
+    assert_eq!(read[1]["expression"], long);
+    assert_eq!(read[2]["expression"], "=(");
+    for (at, path) in [(1, "parameters.long.value"), (2, "parameters.short.value")] {
+        assert_eq!(read[at]["value"], serde_json::Value::Null);
+        assert_eq!(read[at]["problem"]["parameter"], path);
+    }
+}
+
+#[test]
 fn each_problem_is_the_parameters_first_and_a_cycle_is_told_once() {
     let parameters = [
         // Two problems: a reserved name, and an expression that doesn't read.

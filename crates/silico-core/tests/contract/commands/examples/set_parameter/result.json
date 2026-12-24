@@ -1,0 +1,12 @@
+{
+  "parameter": "width",
+  "field": "value",
+  "before": 40,
+  "after": 50,
+  "readers": [
+    {"feature": null, "field": "parameters.hole_y.value"},
+    {"feature": "p0000001", "field": "extent.length"}
+  ],
+  "changed": true,
+  "commit": null
+}

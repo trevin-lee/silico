@@ -1,0 +1,10 @@
+{
+  "parameter": "pitch",
+  "to": "spacing",
+  "rewritten": [
+    {"feature": null, "field": "parameters.hole_y.value"},
+    {"feature": "s0000002", "field": "constraints.kb000006.value"}
+  ],
+  "changed": true,
+  "commit": null
+}
