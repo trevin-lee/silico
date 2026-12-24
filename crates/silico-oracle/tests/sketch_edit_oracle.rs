@@ -5945,6 +5945,17 @@ fn swept_all(cases: &[(u64, usize)]) -> (Vec<Prepared>, Vec<Option<Theirs>>) {
     (prepared, theirs)
 }
 
+/// One of FreeCAD's nudged runs of `p` that made the edit and ended `as_said`: for a test of an
+/// answer FreeCAD gives in most runs, not all, as its heap has it.
+fn a_run_of(p: &Prepared, as_said: impl Fn(&FreecadEdited) -> bool) -> Option<Theirs> {
+    let runs = freecad_nudged(p).unwrap();
+    let found = runs
+        .into_iter()
+        .find(|t| matches!(t, Theirs::Edited(fc) if as_said(fc)));
+    assert!(found.is_some(), "{}: no such run", p.name);
+    found
+}
+
 #[test]
 fn a_merge_neither_of_freecads_starts_solves_is_excused_only_where_it_takes_silicos_answer() {
     // edit_105_133: a rectangle from (-4.349, -13.017), its corner p0000004 merged onto
@@ -5953,18 +5964,11 @@ fn a_merge_neither_of_freecads_starts_solves_is_excused_only_where_it_takes_sili
     // other point where it was. FreeCAD's solve fails (-1) from the points apart and from the
     // kept point's place. edit_335_5: an arc's centre merged onto a point, FreeCAD's solve in
     // conflict (-3) from the points apart, the arc not to be drawn from the kept point's place.
-    let (prepared, theirs) = swept_all(&[(105, 133), (335, 5)]);
-    for ((p, fc), code) in prepared.iter().zip(&theirs).zip([-1, -3]) {
-        let Some(Theirs::Edited(edited)) = fc else {
-            panic!("{}: {fc:?}", p.name);
-        };
-        assert_eq!(edited.after.code, code, "{}: {:?}", p.name, edited.after);
-        assert!(
-            edited.placed.as_ref().is_none_or(|d| d.solve.code == -1),
-            "{}: {:?}",
-            p.name,
-            edited.placed
-        );
+    let (prepared, _) = swept_all(&[(105, 133), (335, 5)]);
+    for (p, code) in prepared.iter().zip([-1, -3]) {
+        let fc = &a_run_of(p, |fc| {
+            fc.after.code == code && fc.placed.as_ref().is_none_or(|d| d.solve.code == -1)
+        });
         let SilicoSide::Edited(s) = &p.silico else {
             panic!("{:?}", p.silico);
         };
@@ -6083,9 +6087,11 @@ fn a_merge_that_makes_a_tangent_line_its_arcs_chord_is_excused_only_where_freeca
     // (#se-a-merge-freecad-makes-by-collapsing). A line of length l tangent to a circle of
     // radius r has its far end off the circle by l²/2r, so only a line of no length is a chord
     // of it. edit_265_143, radius 6.956, the same.
-    let (prepared, theirs) = swept_all(&[(255, 49), (265, 143)]);
-    for ((p, fc), radius) in prepared.iter().zip(&theirs).zip([5.434, 6.956]) {
+    // FreeCAD's solve is clean in all but 1 run in 119 of the first and 2 in 99 of the second.
+    let (prepared, _) = swept_all(&[(255, 49), (265, 143)]);
+    for (p, radius) in prepared.iter().zip([5.434, 6.956]) {
         assert_eq!(rule(p), Some(Rule::MergeSolveWorse), "{:?}", p.silico);
+        let fc = &a_run_of(p, |fc| fc.after.code == 0);
         agrees(&verdict(p, fc.as_ref()));
         let line = p
             .model
@@ -8957,29 +8963,36 @@ fn a_trim_at_a_cutters_held_end_freecad_holds_on_another_curve_is_excused_as_its
         theirs.as_ref().unwrap(),
         "a point alone on the line",
     );
-    // The tie leaves FreeCAD's new end, the piece's second, compared by its place: 1e-6 mm off,
-    // its join and all else as they were, it's a difference still.
+    // The tie leaves FreeCAD's new end, the piece's second, compared by its place, before the
+    // solve and after it: 1e-6 mm off in either, its join and all else as they were, it's a
+    // difference still.
+    type Lists = fn(&mut FreecadEdited) -> Vec<&mut Vec<FcGeometry>>;
+    let lists: [(bool, Lists); 2] = [(true, the_drag), (false, the_solve)];
     for (p, theirs, end, kind, at) in [
         (&line, &theirs, "p0000005", "line", [10.0, 0.0]),
         (&arc, &arcs, "p0000031", "arc", [-11.363, -12.507]),
     ] {
-        let moved = doctored(theirs, |fc| {
-            for geometry in [&mut fc.edited, &mut fc.geometry] {
-                let ends = geometry.iter_mut().filter(|g| g.kind == kind);
-                let mut ends = ends
-                    .filter_map(|g| g.points.get_mut("2"))
-                    .filter(|q| apart(**q, at) < 1e-8);
-                ends.next().unwrap()[0] += 1e-6;
-                assert!(ends.next().is_none());
-            }
-        });
-        let v = verdict(p, Some(&moved));
-        assert!(
-            v.how
-                .iter()
-                .any(|h| h.contains(&format!("Silico's point {end} is at"))),
-            "{end}: {v}"
-        );
+        for (before_the_solve, list) in lists {
+            let moved = doctored(theirs, |fc| {
+                for geometry in list(fc) {
+                    let ends = geometry.iter_mut().filter(|g| g.kind == kind);
+                    let mut ends = ends
+                        .filter_map(|g| g.points.get_mut("2"))
+                        .filter(|q| apart(**q, at) < 1e-8);
+                    ends.next().unwrap()[0] += 1e-6;
+                    assert!(ends.next().is_none());
+                }
+            });
+            let v = verdict(p, Some(&moved));
+            let [how] = &v.how[..] else {
+                panic!("{end}, before the solve {before_the_solve}: {v}");
+            };
+            assert!(
+                how.contains(&format!("point {end} "))
+                    && how.starts_with("after the edit, before the solve") == before_the_solve,
+                "{end}: {how}"
+            );
+        }
     }
     // The arc's tangency gone from Silico's, or from FreeCAD's: reported.
     let mut lost = arc.clone();
@@ -9085,8 +9098,8 @@ fn silicos_extend_that_stops_as_short_as_one_of_freecads_runs_is_held_to_that_ru
     }
     // The rest is free, and FreeCAD's to say: the run of 60 nudged ones (2026-12-24) whose drag
     // stopped shortest, 7.643e-7 mm from the target, chosen by that and not by how near
-    // Silico's it is. Silico's stops 7.7e-7 mm short, and the solve takes either's end back
-    // there for the line's length.
+    // Silico's it is. Its line is 7.23e-7 mm too long once its end is written at the target,
+    // Silico's 7.72e-7, and the solve takes either's end back by that.
     for (id, at) in [
         ("p0000001", [-6.783439796561775, -6.726358323376521]),
         ("p0000002", [11.238999274472341, -5.176]),
@@ -9130,8 +9143,11 @@ fn silicos_extend_that_freecads_drag_stops_short_of_reaches_its_target_by_hand()
 fn silicos_extend_that_freecads_drag_mostly_fails_holds_every_constraint_by_hand() {
     // `sketch-extend-sweep --seed 402 --count 500`'s case 384: p0000002, the end at
     // (29.787, -19.008) of the horizontal line n0000005, moved by 6.818 mm to (36.605, -19.008).
-    // FreeCAD's drag raises in 43 of 60 nudged runs and the rest end up to 97 mm apart, so the
-    // free places can be Silico's own; what the constraints say, they can't.
+    // FreeCAD's drag raises in 43 of 60 nudged runs and the rest end metres apart, so the free
+    // places can be Silico's own; what the constraints say, they can't. The edit writes the end
+    // at the target, off the level its drag left the line's start at, and the solve brings the
+    // two level again wherever it finds the least change, 2.4 mm from the target: a solve
+    // holding the end there is #se-extend-built's open design item, so that isn't held here.
     let p = swept_extend(402, 384);
     let [case, edited, solved] = silicos_places(&p);
     let near = |a: [f64; 2], b: [f64; 2], what: &str| {
@@ -9155,6 +9171,11 @@ fn silicos_extend_that_freecads_drag_mostly_fails_holds_every_constraint_by_hand
     near(solved["p0000015"], centre, "centre");
     let radius = apart(solved["p0000015"], solved["p0000016"]);
     assert!((radius - 6.019).abs() <= VALUE_TOLERANCE, "{radius}");
+    let SilicoSide::Edited(s) = &p.silico else {
+        panic!("{:?}", p.silico);
+    };
+    let circle = s.ours.outcome.as_ref().unwrap().radius(&id("c0000028"));
+    assert!((circle.unwrap() - 9.491).abs() <= VALUE_TOLERANCE);
     // n0000025 is at 45 degrees to n0000005, which stays level and points right, so it stays
     // where it is, as does all that nothing joins to the end.
     assert!(solved["p0000001"][0] < solved["p0000002"][0]);
@@ -9166,10 +9187,12 @@ fn silicos_extend_that_freecads_drag_mostly_fails_holds_every_constraint_by_hand
 }
 
 #[test]
-fn silicos_refusal_of_a_drag_it_cant_build_is_held_whole() {
+fn silicos_refusal_of_a_drag_it_cant_build_is_pinned_whole() {
     // `sketch-extend-sweep --seed 196 --count 500`'s case 395, settled where FreeCAD's drag fails
-    // in a fifth of its runs (30 of 60 did): Silico's drag ends at no sketch, so it refuses the
-    // extend for that, naming the line and its end (#se-a-frame-that-isn-t-a), and nothing else.
+    // in a fifth of its runs (30 of 60 did, and 30 made it). Nothing worked by hand says that a
+    // drag must fail, so this pins what Silico answers: the note's refusal of a frame it can't
+    // build (#se-a-frame-that-isn-t-a), naming the line and its end. Making the extend instead,
+    // or refusing it for another reason, is a change to look at.
     let p = swept_extend(196, 395);
     let SilicoSide::Refused(r) = &p.silico else {
         panic!("{:?}", p.silico);
@@ -9421,10 +9444,10 @@ fn a_lines_extend_is_settled_where_its_places_are_as_near_freecads_runs_as_their
     let close = |by: f64| settled(&p, &all(&[by, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0, 7.0]));
     assert!(close(0.9e-6).is_some());
     assert_eq!(close(1.1e-6), None);
-    // As `sketch-extend-sweep --seed 52`'s case 364 has them, whose drags stop from 0 to
-    // 7.6e-7 mm short of the target and Silico's 7.7e-7: a run that stopped as short as Silico's
-    // ends 2.3e-7 mm from it, and the rest 3.6e-6 mm. With no such run in the sample, the
-    // difference is reported.
+    // As `sketch-extend-sweep --seed 52`'s case 364 has them, whose drags stop anywhere in the
+    // last 1e-6 mm before the target: a run that stopped about as short as Silico's ends
+    // 2.3e-7 mm from it, and the rest 3.6e-6 mm. With no such run in the sample, the difference
+    // is reported.
     let shortfalls = |nearest: f64| {
         let rest = [3.6e-6; 6];
         settled(&p, &all(&[&[nearest][..], &rest, &[24.0]].concat()))

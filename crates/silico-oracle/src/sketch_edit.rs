@@ -1269,6 +1269,18 @@ fn shown_as_varying(shows: &Shows, v: &Verdict) -> bool {
     still_varies(shows, v) && (!matches!(shows, Shows::VariesMade) || v.rolled_back)
 }
 
+/// Whether [`without_known`] shows `v` as one of `known`, so that it's neither an agreement nor
+/// a difference, even where FreeCAD's answer this run is Silico's.
+pub fn is_known(v: &Verdict, known: &[Known]) -> bool {
+    known.iter().any(|k| {
+        k.case == v.case
+            && match &k.shows {
+                Shows::Difference(difference) => *difference == v.how.join("; "),
+                varies => shown_as_varying(varies, v),
+            }
+    })
+}
+
 /// `verdicts` less the [`KNOWN`] differences that showed: the cases that differ, a line for
 /// each known one that showed, and a problem for each known one of these cases that didn't.
 pub fn without_known(
@@ -5581,12 +5593,14 @@ fn compare_edited(
             (point.clone(), curves.collect())
         })
         .collect();
+    let mut held_end = None;
     if let Some(tie) = trim_tie(p, &before, &after, &ours_keys, &theirs_keys, &curves_apart) {
         if tie.held
             && let Some(list) = groups_of.get(&tie.taken)
         {
             let said = apart(&tie.taken, list);
             how.retain(|h| *h != said);
+            held_end = Some(tie.taken.clone());
         }
         for k in &tie.theirs {
             theirs_keys.remove(k);
@@ -5789,6 +5803,31 @@ fn compare_edited(
         modulo.push("se-which-of-a-redundant-set".to_owned());
     }
     how.extend(outcome);
+    // FreeCAD's two ends at a tie's held end, which its sketch doesn't join: `theirs`, one place a
+    // point, has the first alone, so the other is compared after the solve here.
+    if let (Some(end), Ok(solution), 0) = (&held_end, &ours.outcome, theirs.code)
+        && !unsettled.any()
+        && let Some(at) = ElementId::new(end).and_then(|id| solution.point(&id))
+    {
+        let first = theirs.points.get(end);
+        for (i, g) in fc.geometry.iter().enumerate() {
+            let gi = i32::try_from(i).unwrap_or(i32::MAX);
+            for (pos, place) in &g.points {
+                if let Ok(pos) = pos.parse::<i32>()
+                    && fc_name_place(gi, pos, false) == *end
+                    && Some(place) != first
+                    && !near(at, *place)
+                {
+                    solved.push(format!(
+                        "after the solve, Silico's point {end} is at {:?}, FreeCAD's {} at {}",
+                        shown(at),
+                        details.say(|| describe((gi, pos))),
+                        details.say(|| format!("{:?}", shown(*place)))
+                    ));
+                }
+            }
+        }
+    }
     // The points the drag moved, and the radii of the curves they're on, after the solve,
     // within its band; none where FreeCAD's solve settles them otherwise run to run.
     if let (Ok(solution), 0, false) = (&s.ours.outcome, theirs.code, settles) {

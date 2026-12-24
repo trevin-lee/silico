@@ -107,7 +107,7 @@ fn main() -> ExitCode {
         let (differ, shown, stale) = sketch_edit::without_known(verdicts, sketch_edit::KNOWN);
         let rerun: Vec<String> = [
             matches!(source, Source::Sweep)
-                .then(|| counted(&all, &differ, &reruns))
+                .then(|| counted(&all, &differ, &reruns, sketch_edit::KNOWN))
                 .flatten(),
             varying_said(&varying(&reruns, &differ)),
             settled_said(&reruns),
@@ -178,31 +178,44 @@ fn main() -> ExitCode {
 
 /// The summary's line of how much of a sketch sweep is agreement, which its count of
 /// differences doesn't say: each of `verdicts` once, in the first of these it is, those that
-/// `differ` first. None for a sweep of solids.
+/// `differ` first. An agreement by one of the note's anchors is apart from the rest: the harness
+/// brought one side to the note's form before comparing them, a line's extend that FreeCAD made
+/// having its end written at the target always. None for a sweep of solids.
 fn counted(
     verdicts: &[sketch_edit::Verdict],
     differ: &[sketch_edit::Verdict],
     reruns: &[sketch_edit::rerun::Rerun],
+    known: &[sketch_edit::Known],
 ) -> Option<String> {
     use sketch_edit::rerun::Reran;
-    let mut counts = [0; 7];
+    let mut counts = [0; 8];
     for v in verdicts {
         let reran = reruns.iter().find(|r| r.case == v.case).map(|r| &r.reran);
         let class = match reran {
-            _ if differ.iter().any(|d| d.case == v.case) => 6,
-            _ if !v.how.is_empty() => 5,
-            Some(Reran::Settled { .. }) => 3,
-            Some(Reran::Varied { uncompared, .. }) if !uncompared.is_empty() => 4,
-            _ if v.refused => 1,
-            _ if v.crashed || !v.excused.is_empty() => 2,
+            _ if differ.iter().any(|d| d.case == v.case) => 7,
+            _ if sketch_edit::is_known(v, known) => 6,
+            Some(Reran::Settled { .. }) => 4,
+            Some(Reran::Varied { uncompared, .. }) if !uncompared.is_empty() => 5,
+            _ if v.refused => 2,
+            _ if v.crashed || !v.excused.is_empty() => 3,
+            _ if !v.modulo.is_empty() => 1,
             _ => 0,
         };
         counts[class] += 1;
     }
-    let [agree, refused, excused, settled, varying, known, differ] = counts;
+    let [
+        agree,
+        modulo,
+        refused,
+        excused,
+        settled,
+        varying,
+        known,
+        differ,
+    ] = counts;
     (!verdicts.is_empty()).then(|| {
         format!(
-            "Of {}: {agree} agree, compared in full; {refused} refused by both; {excused} excused by the note, in part or whole; {settled} settled by FreeCAD's nudged runs; {varying} left to its runs' own variance; {known} known differences; {differ} differ",
+            "Of {}: {agree} agree as made; {modulo} agree with a side brought to the note's form; {refused} refused by both; {excused} excused by the note, in part or whole; {settled} settled by FreeCAD's nudged runs; {varying} left to its runs' own variance; {known} known; {differ} differ",
             verdicts.len()
         )
     })
@@ -457,8 +470,8 @@ fn cases() -> Result<Asked, String> {
 mod tests {
     use silico_oracle::{Difference, Measured, Outcome, Report, Shape, Validity};
 
-    use silico_oracle::sketch_edit::Verdict;
     use silico_oracle::sketch_edit::rerun::{Reran, Rerun};
+    use silico_oracle::sketch_edit::{Known, Rule, Shows, Verdict};
 
     use super::{Case, Source, counted, settled_said, varying, varying_said, without_known};
 
@@ -515,38 +528,35 @@ mod tests {
 
     #[test]
     fn a_sketch_sweeps_cases_are_counted_by_how_far_each_was_compared() {
-        // One to seven cases of each kind, 28 in all, each of those counted later in the line
-        // carrying what the ones before it are counted by.
-        let named = |kind: &str, i: usize| format!("{kind}_{i}");
-        let mut verdicts = Vec::new();
-        let mut reruns = Vec::new();
-        let mut differ = Vec::new();
+        // One to eight cases of each kind, in the line's order, each kind carrying what the
+        // kinds before it are counted by.
         let some = || vec!["a reason".to_owned()];
         let kinds = [
-            "agree", "refused", "excused", "settled", "varied", "known", "differ",
+            "agree", "modulo", "refused", "excused", "settled", "varied", "known", "differ",
         ];
+        let (mut verdicts, mut reruns, mut differ) = (Vec::new(), Vec::new(), Vec::new());
         for (class, kind) in kinds.into_iter().enumerate() {
             for i in 0..=class {
                 let v = Verdict {
-                    case: named(kind, i),
-                    how: if class >= 5 { some() } else { Vec::new() },
-                    excused: if class >= 1 { some() } else { Vec::new() },
-                    refused: class == 1 || class >= 3,
+                    case: format!("{kind}_{i}"),
+                    how: if class >= 6 { some() } else { Vec::new() },
+                    modulo: if class >= 1 { some() } else { Vec::new() },
+                    excused: if class >= 2 { some() } else { Vec::new() },
+                    refused: class == 2 || class >= 4,
                     ..Verdict::default()
                 };
+                let varied = |uncompared| Reran::Varied {
+                    varied: some(),
+                    uncompared,
+                };
+                let settled = || Reran::Settled {
+                    why: String::new(),
+                    uncompared: some(),
+                };
                 let reran = match class {
-                    0 => Some(Reran::Varied {
-                        varied: some(),
-                        uncompared: Vec::new(),
-                    }),
-                    3 | 5 => Some(Reran::Settled {
-                        why: String::new(),
-                        uncompared: some(),
-                    }),
-                    4 | 6 => Some(Reran::Varied {
-                        varied: some(),
-                        uncompared: some(),
-                    }),
+                    0 => Some(varied(Vec::new())),
+                    4 | 6 => Some(settled()),
+                    5 | 7 => Some(varied(some())),
                     _ => None,
                 };
                 reruns.extend(reran.map(|reran| Rerun {
@@ -555,7 +565,7 @@ mod tests {
                     nudged: 0,
                     reran,
                 }));
-                if class == 6 {
+                if class == 7 {
                     differ.push(v.clone());
                 }
                 verdicts.push(v);
@@ -567,13 +577,32 @@ mod tests {
             crashed: true,
             ..Verdict::default()
         });
+        // Nor is a case FreeCAD answers otherwise run to run, where this run's answer is
+        // Silico's refusal.
+        verdicts.push(Verdict {
+            case: "varies_0".to_owned(),
+            rule: Some(Rule::ExtendFrame),
+            refused: true,
+            ..Verdict::default()
+        });
+        let known = |case, shows| Known {
+            case,
+            shows,
+            why: "",
+        };
+        let mut all_known = vec![known("varies_0", Shows::Varies(Rule::ExtendFrame))];
+        for case in [
+            "known_0", "known_1", "known_2", "known_3", "known_4", "known_5", "known_6",
+        ] {
+            all_known.push(known(case, Shows::Difference("a reason")));
+        }
         assert_eq!(
-            counted(&verdicts, &differ, &reruns).as_deref(),
+            counted(&verdicts, &differ, &reruns, &all_known).as_deref(),
             Some(
-                "Of 29: 1 agree, compared in full; 2 refused by both; 4 excused by the note, in part or whole; 4 settled by FreeCAD's nudged runs; 5 left to its runs' own variance; 6 known differences; 7 differ"
+                "Of 38: 1 agree as made; 2 agree with a side brought to the note's form; 3 refused by both; 5 excused by the note, in part or whole; 5 settled by FreeCAD's nudged runs; 6 left to its runs' own variance; 8 known; 8 differ"
             )
         );
-        assert_eq!(counted(&[], &[], &[]), None);
+        assert_eq!(counted(&[], &[], &[], &[]), None);
     }
 
     /// generated_111_374 as the seed-111 sweep found it (FreeCAD's cut turned inside out,
