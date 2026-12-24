@@ -8833,6 +8833,108 @@ fn a_trimmed_end_two_unheld_cutters_cut_at_one_place_is_excused_only_for_freecad
     }
 }
 
+#[test]
+fn a_trim_at_a_cutters_held_end_freecad_holds_on_another_curve_is_excused_as_its_tie_break() {
+    // The line n0000002 along y = 0, trimmed past (10, 0), where n0000003 ends, held `on` it,
+    // and n0000001 crosses it, held by nothing. A held end goes first
+    // (#se-of-cuts-within-1e-7-mm), so Silico's line ends at p0000005 itself, its `on` implied;
+    // FreeCAD's tie-break takes the crossing's lower GeoId, a new end on it, the `on` kept.
+    let case = case_of(
+        "trim_at_a_held_end_and_a_crossing",
+        r#""points": [{"id": "p0000001", "x": 10, "y": -5, "construction": false}, {"id": "p0000002", "x": 10, "y": 5, "construction": false}, {"id": "p0000003", "x": 0, "y": 0, "construction": false}, {"id": "p0000004", "x": 20, "y": 0, "construction": false}, {"id": "p0000005", "x": 10, "y": 0, "construction": false}, {"id": "p0000006", "x": 10, "y": 8, "construction": false}],
+        "lines": [{"id": "n0000001", "from": "p0000001", "to": "p0000002", "construction": false}, {"id": "n0000002", "from": "p0000003", "to": "p0000004", "construction": false}, {"id": "n0000003", "from": "p0000005", "to": "p0000006", "construction": false}],
+        "circles": [], "arcs": [],
+        "constraints": [{"id": "k0000001", "type": "on", "point": "p0000005", "curve": "n0000002"}]"#,
+        Edit::Trim {
+            curve: "n0000002".to_owned(),
+            pick: [15.0, 0.0],
+        },
+    );
+    let line = prepare(&case, &mut SketchWorker::start().unwrap()).unwrap();
+    let theirs = freecad_outcomes(std::slice::from_ref(&line))
+        .unwrap()
+        .remove(0);
+    // The nightly sweep's edit_364_89 (seed 364): the circle c0000026 trimmed at its top,
+    // (-11.363, -12.507), where n0000033 starts, `tangent_on` it, and the upright n0000016
+    // crosses it. Silico's arc ends at p0000031, the tangency the arc's end's.
+    let (arc, arcs) = swept(364, 89);
+    let excused = |v: &Verdict, end: &str, on: &str| {
+        v.excused.iter().any(|e| {
+            e.starts_with(&format!(
+                "a trimmed end that two cutters cut at one place: Silico's is the cutter's own end {end}, which the case holds on the curve, FreeCAD 1.1.3's another there, held on {on},"
+            ))
+        }) && v.modulo.iter().any(|c| c == "se-of-cuts-within-1e-7-mm")
+    };
+    for (p, theirs, end, on) in [
+        (&line, &theirs, "p0000005", "n0000001"),
+        (&arc, &arcs, "p0000031", "n0000016"),
+    ] {
+        let v = verdict(p, theirs.as_ref());
+        agrees(&v);
+        assert!(excused(&v, end, on), "{v:?}");
+        // The end not held on the curve in the case: no rank of its own, reported.
+        let mut unheld = p.clone();
+        unheld
+            .sketch
+            .constraints
+            .retain(|k| !matches!(k.form, Form::On { .. } | Form::TangentOn { .. }));
+        let v = verdict(&unheld, theirs.as_ref());
+        assert!(!v.how.is_empty() && !excused(&v, end, on), "{v}");
+    }
+    let reported = |p: &Prepared, theirs: &Theirs, what: &str| {
+        let v = verdict(p, Some(theirs));
+        let apart = "Silico's point p0000005 is one point, which FreeCAD has apart";
+        assert!(
+            v.how.iter().any(|h| h.starts_with(apart)) && !excused(&v, "p0000005", "n0000001"),
+            "{what}: {v}"
+        );
+    };
+    // The crossing drawn 1e-6 mm off the end.
+    let mut off = line.clone();
+    for q in &mut off.sketch.points {
+        if q.id == id("p0000001") || q.id == id("p0000002") {
+            q.x = Coordinate::new(q.x.mm() + 1e-6).unwrap();
+        }
+    }
+    reported(&off, theirs.as_ref().unwrap(), "a crossing elsewhere");
+    let join = |fc: &FreecadEdited| {
+        fc.constraints
+            .iter()
+            .position(|c| c.kind == "PointOnObject" && c.name.is_empty())
+            .unwrap()
+    };
+    // FreeCAD's new end on the very line whose end is there; the case's `on` gone; and its new
+    // end one point with an end of the crossing's.
+    let own = doctored(&theirs, |fc| {
+        let (join, own) = (join(fc), solved_index(&line, fc, "n0000003"));
+        fc.constraints[join].refs[1] = [own, 0];
+    });
+    reported(&line, &own, "on the line whose end it is");
+    let gone = doctored(&theirs, |fc| {
+        fc.constraints.retain(|c| c.name != "s_k0000001");
+    });
+    reported(&line, &gone, "the case's `on` gone");
+    let joined = doctored(&theirs, |fc| {
+        let mut also = fc.constraints[join(fc)].clone();
+        let crossing = solved_index(&line, fc, "n0000001");
+        also.kind = "Coincident".to_owned();
+        also.refs[1] = [crossing, 1];
+        fc.constraints.push(also);
+    });
+    reported(&line, &joined, "the new end the crossing's too");
+    // The arc's tangency gone from FreeCAD's: reported.
+    let v = verdict(
+        &arc,
+        Some(&doctored(&arcs, |fc| {
+            fc.constraints.retain(|c| c.name != "s_k0000034");
+        })),
+    );
+    assert!(
+        !v.how.is_empty() && !excused(&v, "p0000031", "n0000016"),
+        "{v}"
+    );
+}
+
 /// The extend sweep's case `n` of `seed`, prepared.
 fn swept_extend(seed: u64, n: usize) -> Prepared {
     let case = silico_oracle::generate::sketch_extend_cases(seed, 500)

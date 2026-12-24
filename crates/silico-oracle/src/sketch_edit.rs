@@ -4605,13 +4605,16 @@ fn curve_length(g: &FcGeometry) -> Option<f64> {
 /// held `on` a cutter, `other`, that Silico's isn't, where Silico's end is held by the cutter its
 /// rank takes, `taken`: FreeCAD's constraints of it left uncompared (`theirs`), and Silico's
 /// (`ours`). With `tangency`, Silico's tangency with `taken` is the end's and FreeCAD's that
-/// tangency edge to edge (rank 2); without, Silico's end is `on` `taken` (rank 3 or 4).
+/// tangency edge to edge (rank 2); without, Silico's end is `on` `taken` (rank 3 or 4). With
+/// `held`, `taken` is the cutter's end itself, which the case holds on the curve (rank 1): one
+/// point of Silico's, two of FreeCAD's.
 struct TrimTie {
     theirs: Vec<Key>,
     ours: Vec<Key>,
     taken: String,
     other: String,
     tangency: bool,
+    held: bool,
 }
 
 /// For a trim, a tie between two cutters at one of its new ends (#se-of-cuts-within-1e-7-mm):
@@ -4623,13 +4626,16 @@ struct TrimTie {
 /// each a crossing or a contact, ranks 3 and 4, `edit_241_132`), but not Silico's on a contact
 /// where FreeCAD's is on a crossing, which the rule decides ([`touches`]). Which of a tie of one
 /// rank Silico takes isn't re-derived here: its order is the core's, at float noise
-/// (`sketch_trim`'s tests pin it). None for anything else.
+/// (`sketch_trim`'s tests pin it). Or Silico's new end is a cutter's own, which the case holds on
+/// the curve (rank 1), where FreeCAD's is another there ([`held_end_tie`]). None for anything
+/// else. `apart` has each point of Silico's that FreeCAD has as several, by the curves of each.
 fn trim_tie(
     p: &Prepared,
     before: &Shape,
     after: &Shape,
     ours: &BTreeMap<Key, Vec<usize>>,
     theirs: &BTreeMap<Key, Vec<usize>>,
+    apart: &BTreeMap<String, Vec<Vec<String>>>,
 ) -> Option<TrimTie> {
     let Edit::Trim { curve: trimmed, .. } = &p.edit else {
         return None;
@@ -4663,9 +4669,11 @@ fn trim_tie(
         let [w, x] = &join.refs[..] else {
             return None;
         };
-        if join.kind != "PointOnObject" || ours.contains_key(join) || before.points.contains_key(w)
-        {
+        if join.kind != "PointOnObject" || ours.contains_key(join) {
             return None;
+        }
+        if before.points.contains_key(w) {
+            return held_end_tie(p, before, after, ours, theirs, apart.get(w)?, join);
         }
         let at = *after.points.get(w)?;
         let near =
@@ -4690,6 +4698,7 @@ fn trim_tie(
                 taken: y.clone(),
                 other: x.clone(),
                 tangency: true,
+                held: false,
             })
         });
         tangent.or_else(|| {
@@ -4717,10 +4726,92 @@ fn trim_tie(
                         taken: y.clone(),
                         other: x.clone(),
                         tangency: false,
+                        held: false,
                     })
             })
         })
     })
+}
+
+/// A trim's tie at a cutter's end `w` the case holds on the trimmed curve, by an `on` or a
+/// `tangent_on` (rank 1, #se-of-cuts-within-1e-7-mm): Silico's new end is `w`, its `on` implied and
+/// its tangency the piece's end's, where FreeCAD 1.1.3's tie-break holds a new end of its own,
+/// `join`ed on another curve `x` passing within 1e-7 mm of `w`, and keeps what held `w` on the
+/// curve (`edit_364_89`). `apart` is FreeCAD's two points there, by their curves: the new end is
+/// the piece's alone.
+fn held_end_tie(
+    p: &Prepared,
+    before: &Shape,
+    after: &Shape,
+    ours: &BTreeMap<Key, Vec<usize>>,
+    theirs: &BTreeMap<Key, Vec<usize>>,
+    apart: &[Vec<String>],
+    join: &Key,
+) -> Option<TrimTie> {
+    let Edit::Trim { curve: trimmed, .. } = &p.edit else {
+        return None;
+    };
+    let ([w, x], [a, b]) = (&join.refs[..], apart) else {
+        return None;
+    };
+    let ends_at = |shape: &Shape, curve: &str| {
+        shape
+            .members
+            .get(curve)
+            .is_some_and(|m| [1, 2].iter().any(|pos| m.at.get(pos) == Some(w)))
+    };
+    let piece = [a, b].into_iter().find_map(|curves| match &curves[..] {
+        [one]
+            if (one == trimmed || !before.members.contains_key(one))
+                && !ends_at(before, one)
+                && ends_at(after, one) =>
+        {
+            Some(one)
+        }
+        _ => None,
+    })?;
+    let near = off_curve(before, x, *after.points.get(w)?)? <= LENGTH_TOLERANCE;
+    if x == piece || ends_at(before, x) || !near {
+        return None;
+    }
+    let key = |kind: &str, refs: [String; 2]| Key {
+        kind: kind.to_owned(),
+        refs: refs.to_vec(),
+        driving: true,
+    };
+    let is = |r: &Reference, id: &str| r.element().is_some_and(|e| e.as_str() == id);
+    // What held the end on the curve, FreeCAD's of the piece and Silico's of the piece's end.
+    let (kept, end) = p.sketch.constraints.iter().find_map(|k| match &k.form {
+        Form::On { point, curve } if is(point, w) && is(curve, trimmed) => {
+            Some((key("PointOnObject", [w.clone(), piece.clone()]), None))
+        }
+        Form::TangentOn { a, at, b, .. } if is(at, w) && is(b, trimmed) => {
+            let cutter = a.element()?;
+            let tangent = |piece: String| {
+                let mut refs = [piece, format!("{cutter}@{w}")];
+                refs.sort();
+                key("Tangent", refs)
+            };
+            Some((
+                tangent(piece.clone()),
+                Some(tangent(format!("{piece}@{w}"))),
+            ))
+        }
+        _ => None,
+    })?;
+    let only = |k: &Key, side: &BTreeMap<Key, Vec<usize>>, other: &BTreeMap<Key, Vec<usize>>| {
+        side.contains_key(k) && !other.contains_key(k)
+    };
+    (only(&kept, theirs, ours) && end.as_ref().is_none_or(|end| only(end, ours, theirs))).then(
+        || TrimTie {
+            theirs: vec![join.clone(), kept],
+            ours: end.into_iter().collect(),
+            taken: w.clone(),
+            other: x.clone(),
+            tangency: false,
+            held: true,
+        },
+    )
 }
 
 /// Whether the carriers of `cutter` and `curve` in `shape` touch, tangent, or are one, each
@@ -5257,21 +5348,23 @@ fn compare_edited(
             }
         }
     }
+    let apart = |point: &str, list: &[usize]| {
+        let split: Vec<String> = list
+            .iter()
+            .filter_map(|&n| groups.get(n))
+            .map(|g| {
+                let places: Vec<String> = g.iter().map(|&pl| describe(pl)).collect();
+                format!("[{}]", places.join(", "))
+            })
+            .collect();
+        format!(
+            "Silico's point {point} is one point, which FreeCAD has apart: {} ({NOTE}#se-share-a-point)",
+            details.say(|| split.join(" "))
+        )
+    };
+    groups_of.retain(|point, list| list.len() > 1 && after.points.contains_key(point));
     for (point, list) in &groups_of {
-        if list.len() > 1 && after.points.contains_key(point) {
-            let split: Vec<String> = list
-                .iter()
-                .filter_map(|&n| groups.get(n))
-                .map(|g| {
-                    let places: Vec<String> = g.iter().map(|&pl| describe(pl)).collect();
-                    format!("[{}]", places.join(", "))
-                })
-                .collect();
-            how.push(format!(
-                "Silico's point {point} is one point, which FreeCAD has apart: {} ({NOTE}#se-share-a-point)",
-                details.say(|| split.join(" "))
-            ));
-        }
+        how.push(apart(point, list));
     }
     // Where the edit put things, before either solve: every point but a merge's from
     // apart, which Silico places and FreeCAD's coincidences pull
@@ -5468,17 +5561,40 @@ fn compare_edited(
     }
     // A trim whose new end two cutters cut within 1e-7 mm of (Fable, 2026-10-30 and 2026-12-17,
     // #se-of-cuts-within-1e-7-mm): Silico holds it on the cutter its rank takes, the tangency made
-    // the end's (rank 2) or `on` it (rank 3 or 4); FreeCAD 1.1.3 on another, by a tie-break that's ID
-    // or float noise, a tangency kept edge to edge. That join, and the tangency's form, aren't
-    // compared; everything else is.
-    if let Some(tie) = trim_tie(p, &before, &after, &ours_keys, &theirs_keys) {
+    // the end's (rank 2) or `on` it (rank 3 or 4), or it's the cutter's own end (rank 1); FreeCAD
+    // 1.1.3 on another, by a tie-break that's ID or float noise, a tangency kept edge to edge.
+    // That join, and the tangency's form, aren't compared; everything else is.
+    let curves_apart: BTreeMap<String, Vec<Vec<String>>> = groups_of
+        .iter()
+        .map(|(point, list)| {
+            let curves = list.iter().filter_map(|&n| groups.get(n)).map(|group| {
+                group
+                    .iter()
+                    .map(|&(g, _)| fc_member(g).unwrap_or_else(|| describe((g, 0))))
+                    .collect()
+            });
+            (point.clone(), curves.collect())
+        })
+        .collect();
+    if let Some(tie) = trim_tie(p, &before, &after, &ours_keys, &theirs_keys, &curves_apart) {
+        if tie.held
+            && let Some(list) = groups_of.get(&tie.taken)
+        {
+            let said = apart(&tie.taken, list);
+            how.retain(|h| *h != said);
+        }
         for k in &tie.theirs {
             theirs_keys.remove(k);
         }
         for k in &tie.ours {
             ours_keys.remove(k);
         }
-        excused.push(if tie.tangency {
+        excused.push(if tie.held {
+            format!(
+                "a trimmed end that two cutters cut at one place: Silico's is the cutter's own end {}, which the case holds on the curve, FreeCAD 1.1.3's another there, held on {}, by its tie-break, a stated departure ({NOTE}#se-of-cuts-within-1e-7-mm); that the two are one point, that join, and what held the end aren't compared",
+                tie.taken, tie.other
+            )
+        } else if tie.tangency {
             format!(
                 "a trimmed end that two cutters cut at one place: Silico holds it on {}, which its tangency names, FreeCAD 1.1.3 on {}, by its tie-break, a stated departure ({NOTE}#se-of-cuts-within-1e-7-mm); that join and the tangency's form aren't compared",
                 tie.taken, tie.other
