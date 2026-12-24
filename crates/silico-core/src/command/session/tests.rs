@@ -2471,6 +2471,25 @@ fn a_save_as_claims_its_path_before_it_writes_so_no_session_opens_it_meanwhile()
 }
 
 #[test]
+fn a_session_that_saves_as_another_open_reads_its_file_still_works_on_it() {
+    // #524: an `open` of s1's path has its file open when s1's own save puts a new one there
+    // by a rename, so what it found is no longer what's at the path: s1's document all the
+    // same, by its path. Asked for by another name, that old file is no session's.
+    let f = opened(STORED);
+    let path = std::fs::canonicalize(&f.path).unwrap();
+    let found = std::fs::File::open(&path).unwrap();
+    f.begin();
+    f.edit(&longer());
+    assert!(f.sessions.commit(&f.id).wait().result.unwrap().written);
+    let [found_id, now_id] = [&found, &std::fs::File::open(&path).unwrap()]
+        .map(|file| registry::FileId::of(file).unwrap());
+    assert_ne!(found_id, now_id);
+    let works_on = |asked: &Path| registry::works_on(&f.sessions.registry, f.id, asked, &found);
+    assert!(works_on(&path));
+    assert!(!works_on(&path.with_file_name("old.silico")));
+}
+
+#[test]
 fn a_session_saving_as_is_no_opens_candidate_until_the_save_ends() {
     // #524: s1 (a.silico) saved as b.silico, a document there already, held before it
     // writes: b opened meanwhile is refused, s1 named, but no candidate, since the save may

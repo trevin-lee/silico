@@ -523,8 +523,11 @@ fn open<P: Clients + 'static>(
         if text.len() > MAX_INPUT_LEN {
             return Err(Problems::from(too_long(path)));
         }
-        claim(registry, opened, &resolved, &resolved, id)
-            .map_err(|e| e.opening(path, |holder, found| works_on(registry, holder, found)))?;
+        claim(registry, opened, &resolved, &resolved, id).map_err(|e| {
+            e.opening(path, |holder, found| {
+                works_on(registry, holder, &resolved, found)
+            })
+        })?;
         (resolved, text, None)
     };
     let cache = registry.cache(&file::cache_directory(&resolved));
@@ -709,8 +712,9 @@ pub(super) fn claim<P: Clients + 'static>(
 
 /// Why a file couldn't be claimed for a session ([`claim`]).
 pub(super) enum Unclaimed {
-    /// Another session holds it, or is opening it; and the file, still open, so what it is
-    /// can be compared with what's at that session's path ([`works_on`]).
+    /// Another session holds it, or is opening it; and the file, kept open, so its inode
+    /// isn't given to another before it's compared with what's at that session's path
+    /// ([`works_on`]).
     Held(SessionId, std::fs::File),
     /// What file it is couldn't be read.
     Unreadable(Error),
@@ -766,15 +770,17 @@ impl Unclaimed {
     }
 }
 
-/// Whether going on in session `holder` is working on the file `found`, which it claims
-/// (#524): it claims one file at one path, and that path leads now, inside the workspace, to
-/// `found`, so its next command reads that file and its edits save there. A change made
-/// outside a session leaves its claim behind: its file moved, or another put at its path. And
-/// a Save As claims its target before it writes there: a second path or, an untitled
-/// session's first, a path with no file claimed yet.
-fn works_on<P: Clients + 'static>(
+/// Whether going on in session `holder`, which claims the file `open` found at `asked`
+/// (`found`) or its path, is working on that file (#524). A change made outside a session
+/// leaves its claim behind: its file moved, or another put at its path. So the session claims
+/// one file at one path, and that path is `asked`, whatever's there now (a save since, its
+/// own say), or leads now, inside the workspace, to `found`, where no other session's claim
+/// would refuse its next command. A Save As claims its target before it writes there: a
+/// second path or, an untitled session's first, a path with no file claimed yet.
+pub(super) fn works_on<P: Clients + 'static>(
     registry: &Registry<P>,
     holder: SessionId,
+    asked: &Path,
     found: &std::fs::File,
 ) -> bool {
     let path = {
@@ -785,10 +791,17 @@ fn works_on<P: Clients + 'static>(
             _ => return false,
         }
     };
+    if path == asked {
+        return true;
+    }
     // Looked up with the book let go: it reads the disk.
-    leads_to(registry.workspace.as_ref(), &path)
-        .and_then(|leads| file_at(&leads))
-        .is_some_and(|there| FileId::of(found).is_ok_and(|file| file == there))
+    let Some(leads) = leads_to(registry.workspace.as_ref(), &path) else {
+        return false;
+    };
+    file_at(&leads).is_some_and(|there| {
+        FileId::of(found).is_ok_and(|file| file == there)
+            && held_in(&lock(&registry.book), Some(there), &leads, holder).is_none()
+    })
 }
 
 /// Session `id`'s claim on its file moved to the file at `resolved` now, which the session's
