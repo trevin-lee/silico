@@ -260,13 +260,23 @@ no fork.
   empty elsewhere. It has no other job and stays small.
 - **`silico-app-gpui`** (new): the GPUI app. Phase 0's spike, then the port's home; renamed
   `silico-app` when the egui app is removed.
-- **`silico-ui`** (proposed, the port's first step): the egui app's logic that isn't egui's,
-  moved out so both apps share it while the port runs. The theme's values as plain sRGB (the
-  spike copies the ones it uses into its own `theme`), the shortcut registry, the words, the
-  timeline's steps, selection's rules, the sketch overlay's geometry as data
-  (`sketch::lines`, `sketch::draw`'s shapes before they become egui's), box selection's
+- **`silico-ui`** (new, the port's first step): the egui app's logic that isn't egui's, moved
+  out so both apps share it while the port runs. The theme's values as plain sRGB, the shortcut
+  registry, the words, the timeline's steps, selection's rules, the sketch overlay's geometry
+  as data (`sketch::lines`, `sketch::draw`'s shapes before they become egui's), box selection's
   arithmetic, and the dialogs' states. Much of `silico-app` is already written so (one function
-  turns data into egui's shapes); what isn't is moved as each pane is ported.
+  turns data into egui's shapes); what isn't is moved as each pane is ported. Step 1 moved
+  the parts nothing of egui's touches. The theme's values the GPUI app draws with, each an
+  `[u8; 4]` the egui app's `theme` turns into egui's colour or re-exports and the GPUI app's
+  into GPUI's: Rerun's greys; the surfaces, text, selection, and state colours; the sketch
+  states' colours (the under-defined one is Z's blue, so the axes came too); and the
+  viewport's, the canvas's gradient among them. The words (`words.rs`, with a feature's type
+  and health), which both apps say. And the timeline's steps (`step_of_each`), which the egui
+  app reads and the GPUI app will once its timeline shows a rebuild running (step 4). The
+  rest is woven through egui's types (the shortcut registry is egui's `Key`s and
+  `Modifiers`, the sketch overlay's modules read `sketch::draw`'s egui shapes, selection's
+  rules sit in `selection.rs` with its egui drawing), so each moves with its pane, its egui
+  types replaced as it goes.
 - **`silico-render`**: both apps draw through its frame API, and read the viewport's camera
   controls from it (`navigate`: orbit, pan, and zoom, moved there from the egui app in the
   spike). The rest of the egui app's `navigate` (its fits, named views, Look At, and the
@@ -441,7 +451,8 @@ Each step is one PR, through `/adversarial-review`, with its tests moved and pas
 app keeps working throughout.
 
 1. **`silico-ui`**: the shared logic moved out of `silico-app` (section 5), the egui app on it,
-   no behaviour changed.
+   no behaviour changed: the theme's shared values, the words, and the timeline's steps, and
+   the GPUI app's copies of the values and words gone.
 2. **The shell and the frame loop**: the window, the panes' layout (Fusion's, resizable,
    widths kept), the waker, the warm start, the missing-workers window, Open, New, Save, Save
    As, Revert, Close, and the file dialogs.
@@ -516,9 +527,10 @@ In this PR, with Trevin's agreement (2026-12-20):
 - Invariant 8: `silico-surface` named an FFI crate, and what its `unsafe` covers (AppKit's and
   QuartzCore's calls, `gpui::NativeView::new`, and wgpu's surface on a layer), on Trevin's
   approval of the two-device viewport.
-- *Rendering and UI*: `re_ui`'s styling scoped to the egui app, the GPUI app copying its values.
+- *Rendering and UI*: `re_ui`'s styling scoped to the egui app, the values the GPUI app draws
+  with too in `silico-ui`'s `theme` (the port's step 1; the spike copied them).
 - The licence line: MIT/Apache now names GPUI and gpui-essentials among the crates, and Rerun's
-  notice both apps' themes.
+  notice the egui app's theme and `silico-ui`'s.
 
 ## 12. The spike's evidence
 
