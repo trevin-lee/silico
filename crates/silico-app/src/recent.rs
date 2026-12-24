@@ -68,12 +68,7 @@ impl Recent {
 }
 
 /// The name of the file at `path`, as a tab names it: `path` itself if it names none.
-pub fn name_of(path: &str) -> &str {
-    Path::new(path)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(path)
-}
+pub use silico_ui::files::name_of;
 
 /// What the window asks the list's thread.
 enum Ask {
@@ -594,8 +589,8 @@ pub(crate) mod tests {
         let old = format!("{FILE_NAME}.999.0.new");
         let young = dir.path().join(format!("{FILE_NAME}.999.1.new"));
         let other = "pane-widths.999.0.new";
-        crate::app_data::tests::left_two_hours_ago(dir.path(), &old);
-        crate::app_data::tests::left_two_hours_ago(dir.path(), other);
+        left_two_hours_ago(dir.path(), &old);
+        left_two_hours_ago(dir.path(), other);
         std::fs::write(&young, b"half").unwrap();
         let mut recents = Recents::at(file);
         polled_until(&mut recents, Recents::is_read);
@@ -1008,5 +1003,30 @@ pub(crate) mod tests {
         let mut again = Recents::at(file);
         polled_until(&mut again, Recents::is_read);
         assert!(again.list().is_empty());
+    }
+
+    #[test]
+    fn the_panes_widths_are_kept_beside_the_list() {
+        let recents = Recents::default_file();
+        let widths = crate::pane_widths::KeptLayout::default_file();
+        assert_eq!(recents.is_some(), widths.is_some());
+        if let (Some(recents), Some(widths)) = (recents, widths) {
+            assert_eq!(recents.parent(), widths.parent());
+            assert_eq!(widths.file_name().unwrap(), "pane-widths");
+        }
+    }
+
+    /// `name` in `folder`, as a write that never finished left it two hours ago.
+    fn left_two_hours_ago(folder: &std::path::Path, name: &str) {
+        let file = folder.join(name);
+        std::fs::write(&file, b"x").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(
+                std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60),
+            )
+            .unwrap();
     }
 }

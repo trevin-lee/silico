@@ -133,6 +133,14 @@ struct SketchLines {
     colour: [u8; 4],
 }
 
+/// A document's view while another is shown ([`Viewport::switch`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeptView {
+    camera: Camera,
+    home: Camera,
+    navigated: bool,
+}
+
 /// The device, as it stands.
 enum Device {
     /// Being made, off the UI thread.
@@ -294,6 +302,45 @@ impl Viewport {
     pub fn model_changed(&mut self) {
         self.stale = true;
         self.retry_at = None;
+    }
+
+    /// Another document's model shown from the next paint on, from the view `kept` of it when
+    /// it was last shown, or as it's first read: nothing of the one shown before is left but,
+    /// till that read, the camera the empty pane is drawn with. The view of the one before,
+    /// for when it's shown again; none if it was never read.
+    pub fn switch(&mut self, kept: Option<KeptView>) -> Option<KeptView> {
+        let before = self.home.take().zip(self.camera.clone());
+        let before = before.map(|(home, camera)| KeptView {
+            camera,
+            home,
+            navigated: self.navigated,
+        });
+        self.navigated = false;
+        if let Some(kept) = kept {
+            self.camera = Some(kept.camera);
+            self.home = Some(kept.home);
+            self.navigated = kept.navigated;
+        }
+        if let Device::Ready(gpu) = &mut self.device {
+            for &body in self.bodies.keys() {
+                gpu.forget(body);
+            }
+        }
+        self.bodies.clear();
+        self.waiting.clear();
+        self.sketches.clear();
+        self.lines.clear();
+        self.sketches_stale = false;
+        self.reading = None;
+        self.retry_delay = RETRY_FIRST;
+        self.click = None;
+        self.asked = None;
+        self.selected = None;
+        self.hovered = None;
+        self.read_problem = None;
+        self.dirty = true;
+        self.model_changed();
+        before
     }
 
     /// The timeline listed the features anew: the shown sketches read again at the next
@@ -818,8 +865,9 @@ impl Viewport {
     fn took(&mut self, read: MeshesRead) {
         self.reads += 1;
         let camera = read.camera.camera();
-        // (A camera moved from the read's is one there was a read to move from.)
-        if !self.navigated {
+        if !self.navigated || self.home.is_none() {
+            // (Moved before the document's first read, it was another's that was moved.)
+            self.navigated = false;
             self.camera = Some(camera.clone());
         }
         self.home = Some(camera);
@@ -1076,6 +1124,7 @@ mod tests {
 
     use crate::gpu::Pick;
     use crate::testing::opened;
+    use silico_render::navigate;
 
     /// A viewport on a device that never starts, holding one body of one face, one edge,
     /// and one vertex, its click's picking asked by frame `frame` at `rect`; and the start's
@@ -1379,6 +1428,55 @@ mod tests {
         read(&mut viewport, [200, 100]);
         assert_eq!(viewport.camera(), Some(&moved));
         assert_eq!(viewport.home.as_ref(), Some(&first));
+    }
+
+    #[test]
+    fn a_document_shown_again_has_the_view_it_was_left_at_and_nothing_of_the_others() {
+        let refusing = Arc::new(AtomicBool::new(false));
+        let (_dir, sessions, session) = opened(&refusing);
+        let (_starting, mut viewport) = starting();
+        let read = |viewport: &mut Viewport, size: [u32; 2]| {
+            let reads = viewport.reads;
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while viewport.reads == reads {
+                viewport.paint(&sessions, Some(&session), size, &[], 1.0);
+                assert!(Instant::now() < deadline, "the read was never answered");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let orbit = |viewport: &mut Viewport| {
+            assert!(viewport.navigate(|camera| navigate::orbit(camera, 30.0, 10.0)));
+        };
+        // Never read, it has no view to keep.
+        assert_eq!(viewport.switch(None), None);
+        read(&mut viewport, [200, 100]);
+        let home = viewport.home.clone();
+        orbit(&mut viewport);
+        let left_at = viewport.camera().cloned();
+        viewport.selected = Some(Selected {
+            body: 1,
+            element: Element::Face(1),
+            name: "F".to_owned(),
+        });
+        viewport.retry_delay = RETRY_MOST;
+        let kept = viewport.switch(None);
+        assert!(kept.is_some());
+        assert_eq!(viewport.bodies(), 0);
+        assert_eq!(viewport.selected(), None);
+        assert_eq!(viewport.retry_delay, RETRY_FIRST);
+        assert!(viewport.stale && viewport.dirty && viewport.waiting.is_empty());
+        // Moved before the other's first read, the view is still the read's.
+        assert_eq!(viewport.camera().cloned(), left_at);
+        orbit(&mut viewport);
+        read(&mut viewport, [200, 100]);
+        assert_eq!(viewport.camera().cloned(), home);
+        // The first again: as it was left, kept through its next read, and Home its own.
+        assert!(viewport.switch(kept).is_some());
+        assert_eq!(viewport.camera().cloned(), left_at);
+        read(&mut viewport, [200, 100]);
+        assert_eq!(viewport.camera().cloned(), left_at);
+        viewport.home();
+        assert_eq!(viewport.camera().cloned(), home);
     }
 
     #[test]

@@ -1,6 +1,8 @@
-//! The spike's executable run alone, with no workers beside it: it ends at once, exit 2,
-//! naming each worker it couldn't find, before it opens any window.
+//! The app's executable run alone, with no workers beside it and no screen: it ends at once,
+//! exit 2, naming each worker it couldn't find. (With a screen it says so in a window too,
+//! `Missing`, and waits for it to close: so not on macOS, which always has one.)
 
+#![cfg(not(target_os = "macos"))]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::process::Command;
@@ -16,6 +18,8 @@ fn the_app_without_its_workers_ends_with_exit_2_naming_each_one_missing() {
         "SILICO_SKETCH_WORKER",
         "SILICO_STEP_WORKER",
         "SILICO_RENDER_WORKER",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
     ] {
         run.env_remove(env);
     }

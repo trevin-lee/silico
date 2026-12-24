@@ -1,44 +1,51 @@
-//! Silico's app on GPUI: phase 0's spike (docs/design/gpui-port.md). A window with the 3D
-//! viewport, drawn by silico-render on a wgpu device of its own straight into a view GPUI
-//! shows beneath its content (a native view on macOS), picked on that device and resolved to
-//! names at once; orbited, panned, zoomed, hovered, and clicked through GPUI's own mouse
+//! Silico's app on GPUI, the egui app's port under way (docs/design/gpui-port.md, section 8).
+//! A window laid out as Fusion's ([`window`]): the open documents ([`documents`]), the browser
+//! and the properties at the sides of the 3D viewport, the timeline under them, and a status
+//! bar. The viewport is drawn by silico-render on a wgpu device of its own straight into a view
+//! GPUI shows beneath its content (a native view on macOS), picked on that device and resolved
+//! to names at once; orbited, panned, zoomed, hovered, and clicked through GPUI's own mouse
 //! events, from an element over the view, with a ViewCube's Home, a nav bar's Orbit, and a
-//! right click's menu over it; the timeline, read from `timeline`; and a status line saying
-//! what's selected. One client of the command API, as the egui app, MCP, and the CLI are
-//! (ARCHITECTURE.md, invariant 3), never waiting on a command or the GPU on the UI thread
+//! right click's menu over it. One client of the command API, as the egui app, MCP, and the CLI
+//! are (ARCHITECTURE.md, invariant 3), never waiting on a command or the GPU on the UI thread
 //! (invariant 4).
-//!
-//! It proves the choice of GPUI (gpui-essentials on Zed's gpui 0.3.0); it isn't the port,
-//! which moves the egui app over pane by pane (the design's section 8).
 
+pub mod actions;
+pub mod documents;
 pub mod gpu;
+pub mod missing;
+pub mod split;
 pub mod theme;
 pub mod timeline;
 pub mod viewport;
+mod window;
 
 #[cfg(test)]
 mod testing;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use futures::StreamExt as _;
+use futures::channel::mpsc::UnboundedSender;
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, DispatchPhase, FontWeight, InteractiveElement as _,
     IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
     Pixels, Point, Render, Role, ScrollEvent, SharedString, StatefulInteractiveElement as _,
     Styled as _, Task, Window, anchored, canvas, deferred, div, px,
 };
-use silico_core::command::{Opened, Revision, Running, SessionId, Sessions};
+use silico_core::command::{Revision, SessionId, Sessions};
 use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
 use silico_render::navigate;
+use silico_ui::pane_widths::{Kept, KeptLayout};
 
+use crate::documents::{Answer, Documents, Panel, Suggested};
 use crate::theme::rgba;
 
 pub use gpu::Adapter;
 pub use timeline::Timeline;
-pub use viewport::{Selected, Viewport};
+pub use viewport::{KeptView, Selected, Viewport};
 
 /// How far a primary press may move, in points, and still be a click.
 pub const CLICK_SLOP: f32 = 3.0;
@@ -87,11 +94,21 @@ struct Native {
     shown: gpui::NativeView,
 }
 
-/// The window's root view: the viewport over the status line and the timeline.
+/// The window's root view: the open documents, and the one shown, in its panes.
 pub struct Shell<P: Clients + 'static> {
     sessions: Arc<Sessions<P>>,
-    opening: Option<Running<Opened>>,
-    session: Option<SessionId>,
+    documents: Documents<P>,
+    /// The document the panes show.
+    shown: Option<SessionId>,
+    /// The view each of the others was left at.
+    views: BTreeMap<SessionId, KeptView>,
+    /// The side panes as they're laid out, whether the person has changed them, and where
+    /// they're kept between runs.
+    kept: Kept,
+    laid_out: bool,
+    layout: KeptLayout,
+    /// Asks for a frame, from any thread.
+    wake: UnboundedSender<()>,
     timeline: Timeline,
     /// The revision the timeline and the meshes were last asked for: asked again only once
     /// the session's moves past it, so a read refused is never asked again at every wake.
@@ -113,8 +130,8 @@ pub struct Shell<P: Clients + 'static> {
     menu: Option<Point<Pixels>>,
     #[cfg(target_os = "macos")]
     native: Option<Native>,
-    /// Why the document couldn't be opened, or the window's view made, if it couldn't.
-    problem: Option<String>,
+    /// Why the window's view couldn't be made, if it couldn't.
+    native_problem: Option<String>,
     /// The task that turns the core's wakes (and the device's start) into redraws.
     _wakes: Task<()>,
 }
@@ -136,14 +153,23 @@ impl<P: Clients + 'static> Shell<P> {
                 }
             }
         });
-        let opening = start.path.map(|path| sessions.open(path, false));
+        let mut documents = Documents::new(Arc::clone(&sessions));
+        if let Some(path) = start.path {
+            documents.open(path);
+        }
+        let started = wake.clone();
         let viewport = Viewport::new(start.view, start.adapter, move || {
-            let _ = wake.unbounded_send(());
+            let _ = started.unbounded_send(());
         });
         Shell {
             sessions,
-            opening,
-            session: None,
+            documents,
+            shown: None,
+            views: BTreeMap::new(),
+            kept: Kept::default(),
+            laid_out: false,
+            layout: KeptLayout::unkept(),
+            wake,
             timeline: Timeline::default(),
             asked_revision: None,
             viewport,
@@ -157,14 +183,14 @@ impl<P: Clients + 'static> Shell<P> {
             menu: None,
             #[cfg(target_os = "macos")]
             native: None,
-            problem: None,
+            native_problem: None,
             _wakes: wakes,
         }
     }
 
-    /// The open session, once it's open.
+    /// The session of the document shown, once one is open.
     pub fn session(&self) -> Option<&SessionId> {
-        self.session.as_ref()
+        self.shown.as_ref()
     }
 
     /// The timeline pane's state.
@@ -183,9 +209,12 @@ impl<P: Clients + 'static> Shell<P> {
         &mut self.viewport
     }
 
-    /// Why the document couldn't be opened, or the window's view made, if it couldn't.
+    /// Why the window's view couldn't be made, or else why the last thing asked of the documents
+    /// (an open, a save) was refused, if either was.
     pub fn problem(&self) -> Option<&str> {
-        self.problem.as_deref()
+        self.native_problem
+            .as_deref()
+            .or_else(|| self.documents.problem())
     }
 
     /// Whether the window's view of the viewport (macOS's native view) is seen and is the one
@@ -228,28 +257,136 @@ impl<P: Clients + 'static> Shell<P> {
         cx.notify();
     }
 
-    /// Commands' answers taken, never waiting: the open, and the timeline (the viewport's
-    /// sketches read again from its new listing); and the timeline and the meshes read again
-    /// when the session's revision moves past the one they were last asked for.
-    fn poll(&mut self) {
-        if let Some(running) = self.opening.take() {
-            match running.try_take() {
-                Ok(response) => match response.result {
-                    Ok(opened) => self.session = Some(opened.session),
-                    Err(problems) => {
-                        self.problem = Some(problems.errors().first().map_or_else(
-                            || "The document couldn't be opened.".to_owned(),
-                            |e| e.message().to_owned(),
-                        ));
+    /// The document `shown` in the window's panes, in place of the one there: its view as it
+    /// was left, if it was shown before.
+    fn show(&mut self, shown: Option<SessionId>) {
+        let view = shown.and_then(|id| self.views.remove(&id));
+        let before = self.viewport.switch(view);
+        if let Some((id, view)) = self.shown.zip(before) {
+            self.views.insert(id, view);
+        }
+        let open = self.documents.list();
+        self.views.retain(|id, _| open.iter().any(|d| d.id() == id));
+        self.shown = shown;
+        self.timeline = Timeline::default();
+        self.asked_revision = None;
+        self.drag = None;
+        self.menu = None;
+    }
+
+    /// `f` done to the documents: a menu's, a key's, or a button's command. Not while the
+    /// person is asked something, which comes first.
+    pub(crate) fn command(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Documents<P>)) {
+        if self.documents.asking().is_none() {
+            f(&mut self.documents);
+            cx.notify();
+        }
+    }
+
+    /// The person's answer to what's asked.
+    pub(crate) fn answer(&mut self, answer: Answer, cx: &mut Context<Self>) {
+        self.documents.answer(answer);
+        cx.notify();
+    }
+
+    /// The window asked to close: whether it may now, every document closed. If not, they're
+    /// closed first, asking if any has unsaved edits, and the window with the last.
+    pub fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+        self.command(cx, Documents::ask_quit);
+        self.documents.quit()
+    }
+
+    /// The side panes laid out as `layout` keeps them, once it's read, and what the person
+    /// changes of them kept there.
+    pub fn keep_layout(&mut self, layout: KeptLayout, cx: &mut Context<Self>) {
+        let wake = self.wake.clone();
+        layout.waking(move || {
+            let _ = wake.unbounded_send(());
+        });
+        self.layout = layout;
+        // It may have been read before it was told whom to wake.
+        cx.notify();
+    }
+
+    /// The side panes' widths, and whether the browser is collapsed.
+    pub fn kept(&self) -> Kept {
+        self.kept
+    }
+
+    /// The panes as they're laid out now kept: the person's, whatever the file is then read to
+    /// hold.
+    pub(crate) fn keep(&mut self, cx: &mut Context<Self>) {
+        self.laid_out = true;
+        self.layout.save(self.kept);
+        cx.notify();
+    }
+
+    /// The browser collapsed to its strip, or shown again at its width.
+    pub(crate) fn collapse_browser(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+        self.kept.browser_collapsed = collapsed;
+        self.keep(cx);
+    }
+
+    /// The platform's file dialog opened for `panel`, its answer given to the documents.
+    fn ask_file(&mut self, panel: &Panel, suggested: Suggested, cx: &mut Context<Self>) {
+        const UNANSWERED: &str = "it closed without an answer";
+        let picked = match panel {
+            Panel::Open => {
+                let answer = cx.prompt_for_paths(gpui::PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: None,
+                });
+                cx.background_spawn(async move {
+                    match answer.await {
+                        Ok(Ok(paths)) => Ok(paths.and_then(|paths| paths.into_iter().next())),
+                        Ok(Err(e)) => Err(e.to_string()),
+                        Err(_) => Err(UNANSWERED.to_owned()),
                     }
-                },
-                Err(running) => self.opening = Some(running),
+                })
             }
+            Panel::SaveAs { .. } => {
+                let folder = suggested.folder.or_else(std::env::home_dir);
+                let answer =
+                    cx.prompt_for_new_path(&folder.unwrap_or_default(), Some(&suggested.name));
+                cx.background_spawn(async move {
+                    match answer.await {
+                        Ok(Ok(path)) => Ok(path),
+                        Ok(Err(e)) => Err(e.to_string()),
+                        Err(_) => Err(UNANSWERED.to_owned()),
+                    }
+                })
+            }
+        };
+        cx.spawn(async move |this, cx| {
+            let picked = picked.await;
+            let _ = this.update(cx, |this, cx| {
+                this.documents.picked(picked);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Commands' answers taken, never waiting: the documents', and the timeline of the one
+    /// shown (the viewport's sketches read again from its new listing); and its timeline and
+    /// meshes read again when its revision moves past the one they were last asked for.
+    fn poll(&mut self) {
+        if let Some(kept) = self.layout.poll()
+            && !self.laid_out
+        {
+            self.kept = kept;
+        }
+        self.documents.poll();
+        let shown = self.documents.shown().map(|d| *d.id());
+        if shown != self.shown {
+            self.show(shown);
         }
         if self.timeline.poll() {
             self.viewport.sketches_changed();
         }
-        let Some(session) = &self.session else {
+        let Some(session) = &self.shown else {
             return;
         };
         if self.timeline.busy() {
@@ -273,7 +410,8 @@ impl<P: Clients + 'static> Shell<P> {
     /// Metal; a view that can't be is the shell's problem, and the pane draws nowhere.
     #[cfg(target_os = "macos")]
     fn native(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.adapter != Adapter::Metal || self.native.is_some() || self.problem.is_some() {
+        if self.adapter != Adapter::Metal || self.native.is_some() || self.native_problem.is_some()
+        {
             return;
         }
         let made = silico_surface::MetalView::new().and_then(|view| {
@@ -287,7 +425,7 @@ impl<P: Clients + 'static> Shell<P> {
             }
             Err(e) => {
                 tracing::error!(error = %e, "the viewport's view couldn't be shown");
-                self.problem = Some(format!("The viewport can't show its frames: {e}"));
+                self.native_problem = Some(format!("The viewport can't show its frames: {e}"));
             }
         }
     }
@@ -440,7 +578,7 @@ impl<P: Clients + 'static> Shell<P> {
         let sketches = self.timeline.sketches();
         let again = self.viewport.paint(
             &self.sessions,
-            self.session.as_ref(),
+            self.shown.as_ref(),
             size,
             &sketches,
             scale,
@@ -592,10 +730,16 @@ impl<P: Clients + 'static> Render for Shell<P> {
         self.poll();
         #[cfg(target_os = "macos")]
         self.native(window, cx);
-        #[cfg(not(target_os = "macos"))]
-        let _ = window;
+        if let Some((panel, suggested)) = self.documents.take_panel() {
+            self.ask_file(&panel, suggested, cx);
+        }
+        if self.documents.quit() {
+            window.defer(cx, |window, _| window.remove_window());
+        }
         let shell = cx.entity();
-        let fault = self.viewport.fault().or_else(|| self.problem.clone());
+        let native = self.native_problem.clone();
+        let fault = self.viewport.fault().or(native);
+        let refused = self.documents.problem().map(str::to_owned);
         // Over the window's view, taking every press, move, and scroll from it: the
         // viewport's input reaches this code through GPUI's events on every platform.
         let input = div()
@@ -619,13 +763,13 @@ impl<P: Clients + 'static> Render for Shell<P> {
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 this.scrolled(event, window, cx);
             }));
-        let mut viewport = div()
+        let viewport = div()
             .id("viewport")
             .role(Role::Canvas)
             .aria_label("Viewport")
             .debug_selector(|| "viewport".to_owned())
             .relative()
-            .flex_1()
+            .h_full()
             .w_full()
             .overflow_hidden()
             .bg(rgba(theme::VIEWPORT_BG))
@@ -660,44 +804,21 @@ impl<P: Clients + 'static> Render for Shell<P> {
             )
             .child(input)
             .children(self.overlays(cx));
-        if let Some(fault) = fault {
-            viewport = viewport.child(
-                div()
-                    .id("viewport-fault")
-                    .role(Role::Alert)
-                    .aria_label(SharedString::from(fault.clone()))
-                    .debug_selector(|| "viewport-fault".to_owned())
-                    .absolute()
-                    .top(px(12.0))
-                    .left(px(12.0))
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .rounded(px(4.0))
-                    .bg(rgba(theme::BOTTOM_BAR_BG))
-                    .text_color(rgba(theme::ERROR_TEXT))
-                    .child(SharedString::from(fault)),
-            );
-        }
-        let selected = self
-            .viewport
-            .selected()
-            .map_or_else(|| "Nothing selected".to_owned(), |s| s.name.clone());
-        let status = div()
-            .id("status")
-            .role(Role::Status)
-            .aria_label(SharedString::from(selected.clone()))
-            .debug_selector(|| "status".to_owned())
-            .h(px(24.0))
-            .px(px(8.0))
-            .flex()
-            .items_center()
-            .bg(rgba(theme::BOTTOM_BAR_BG))
-            .border_t_1()
-            .border_color(rgba(theme::PANEL_BORDER))
-            .text_size(px(12.0))
-            .text_color(rgba(theme::TEXT_SUBDUED))
-            .font_family(MONO_FONT)
-            .child(SharedString::from(selected));
+        let faults = [("viewport-fault", fault), ("refused", refused)]
+            .into_iter()
+            .filter_map(|(id, said)| Some(alert(id, said?)));
+        let canvas = viewport.child(
+            div()
+                .absolute()
+                .top(px(12.0))
+                .left(px(12.0))
+                .right(px(88.0))
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(4.0))
+                .children(faults),
+        );
         div()
             .size_full()
             .flex()
@@ -706,10 +827,35 @@ impl<P: Clients + 'static> Render for Shell<P> {
             .font_family(UI_FONT)
             .font_weight(FontWeight::MEDIUM)
             .text_color(rgba(theme::TEXT_ROW))
-            .child(viewport)
-            .child(status)
-            .child(self.timeline.element())
+            .child(self.top_bar(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(self.panes(canvas.into_any_element(), cx)),
+            )
+            .child(self.status_bar())
+            .child(self.asking(cx))
     }
+}
+
+/// Words over the canvas that something failed.
+fn alert(id: &'static str, said: String) -> impl IntoElement {
+    let said = SharedString::from(said);
+    div()
+        .id(id)
+        .role(Role::Alert)
+        .aria_label(said.clone())
+        .debug_selector(move || id.to_owned())
+        .max_w_full()
+        .px(px(8.0))
+        .py(px(4.0))
+        .rounded(px(4.0))
+        .bg(rgba(theme::BOTTOM_BAR_BG))
+        .text_size(px(12.0))
+        .text_color(rgba(theme::ERROR_TEXT))
+        .child(said)
 }
 
 /// The frame's pixel at `at`, a point of the window, the viewport's top-left at `origin`

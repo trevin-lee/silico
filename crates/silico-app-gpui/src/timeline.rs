@@ -95,11 +95,8 @@ impl Timeline {
             .items_center()
             .gap(px(4.0))
             .px(px(8.0))
-            .h(px(36.0))
-            .w_full()
-            .bg(rgba(theme::BOTTOM_BAR_BG))
-            .border_t_1()
-            .border_color(rgba(theme::PANEL_BORDER));
+            .size_full()
+            .bg(rgba(theme::BOTTOM_BAR_BG));
         if let Some(problem) = &self.problem {
             list = list.child(
                 div()

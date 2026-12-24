@@ -97,6 +97,20 @@ pub fn health_words(health: Health) -> &'static str {
     }
 }
 
+/// What Save says of a document that matches its file, `name` (the prototype's `save`).
+pub fn nothing_to_save_words(name: &str) -> String {
+    format!("Nothing to save: {name} matches the file.")
+}
+
+/// What a save says once it has written `name`, the session at `revision` after it, if its
+/// answer says (the prototype's `save`, with its check icon).
+pub fn saved_words(name: &str, revision: Option<u64>) -> String {
+    match revision {
+        Some(revision) => format!("Saved {name} (revision {revision})"),
+        None => format!("Saved {name}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,5 +185,19 @@ mod tests {
         ] {
             assert_eq!(health_words(health), words, "{health:?}");
         }
+    }
+
+    #[test]
+    fn a_save_says_what_it_wrote_or_that_nothing_needed_writing() {
+        // The prototype's `save`: "Saved bracket.silico (revision 7)".
+        assert_eq!(
+            saved_words("bracket.silico", Some(7)),
+            "Saved bracket.silico (revision 7)"
+        );
+        assert_eq!(saved_words("bracket.silico", None), "Saved bracket.silico");
+        assert_eq!(
+            nothing_to_save_words("bracket.silico"),
+            "Nothing to save: bracket.silico matches the file."
+        );
     }
 }
