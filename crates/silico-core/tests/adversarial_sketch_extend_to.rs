@@ -1434,6 +1434,46 @@ fn a_line_sent_within_the_floor_of_its_other_end_is_too_short_before_any_drag() 
 }
 
 #[test]
+fn a_line_whose_end_the_drag_leaves_within_the_floor_is_held() {
+    // a0 from (10, 0) to (0, 0), its end sent to (−5, 0): the drag leaves it 1e-7 mm along,
+    // which the gate counts as where it was, or a hair more, which it doesn't.
+    let before = doc(
+        &[p("p0000000", [10.0, 0.0]), p("p0000001", [0.0, 0.0])],
+        &[line("a0000000", "p0000000", "p0000001")],
+        &[],
+        &[],
+    );
+    let sent = |to: [f64; 2], left: [f64; 2]| {
+        let mut fake = FakeSketches::new();
+        fake.answer_moves(move |begin, _| Ok(frame_at(begin, left)));
+        extend(
+            sketch_of(&before),
+            &id("a0000000"),
+            End::End,
+            By::To(xy(to[0], to[1])),
+            &mut fake,
+        )
+    };
+    let held = |got: Result<Edited, Error>| {
+        let e = got.unwrap_err();
+        assert_eq!(e.code(), ErrorCode::InvalidResult, "{e}");
+        assert_eq!(e.elements(), ["a0000000", "p0000001"], "{e}");
+        assert!(
+            e.message()
+                .ends_with("its constraints hold its end p0000001 where it is"),
+            "{e}"
+        );
+    };
+    held(sent([-5.0, 0.0], [-1e-7, 0.0]));
+    let made = sent([-5.0, 0.0], [-1.000_000_1e-7, 0.0]).unwrap();
+    assert_eq!(at(&made.sketch, "p0000001"), [-5.0, 0.0]);
+    // A point 5e-8 mm from the end asks for no more: made where the drag moves the end at all.
+    let made = sent([-5e-8, 0.0], [-5e-8, 0.0]).unwrap();
+    assert_eq!(at(&made.sketch, "p0000001"), [-5e-8, 0.0]);
+    held(sent([-5e-8, 0.0], [0.0, 0.0]));
+}
+
+#[test]
 fn a_line_ending_at_an_arcs_moving_end_is_not_met() {
     // b0 runs from (−20, −10) to e0, r0's end at (0, 10), crossing r0's circle again at
     // (−10, 0), 90° on; it ends at e0, so it moves with it.

@@ -584,8 +584,16 @@ fn extend_line(
     if now <= FLOOR || !same_way {
         return Err(too_short(curve, "line", now, pulled));
     }
-    let modified = changed(sketch, &edited);
-    if !modified.iter().any(|id| id == moving) {
+    // An end its constraints hold comes back from the drag a rounding off, not always where it
+    // was bit for bit: up to 7.1e-15 mm near the origin, 5.8e-11 mm 500 m out. Written at its
+    // target, it would only be pulled back, and the solve would throw the rest of the sketch
+    // about on the way. Only a point within the floor of the end asks for so small a move.
+    let held = if distance(target, p) > FLOOR {
+        distance(p1, p) <= FLOOR
+    } else {
+        p1 == p
+    };
+    if held {
         return Err(Error::new(
             ErrorCode::InvalidResult,
             format!(
@@ -596,6 +604,7 @@ fn extend_line(
         .with_parameter("by")
         .with_suggestion("remove or change the constraints that hold the line's end"));
     }
+    let modified = changed(sketch, &edited);
     // The drag's frame seeds the rest of the sketch; the end is written where the request
     // named, exactly (PlaneGCS's SQP stops on its step, never checking the pin's residual,
     // so the drag leaves it short). The command's solve then settles it, moving it back only

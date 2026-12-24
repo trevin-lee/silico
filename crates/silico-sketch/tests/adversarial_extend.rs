@@ -289,6 +289,38 @@ fn a_line_whose_end_its_constraints_hold_is_refused_where_the_drag_leaves_it_a_r
 }
 
 #[test]
+fn a_line_whose_end_its_constraints_hold_is_refused_500_m_out() {
+    // The first sketch's rectangle 500 m out, p1 at (400000.123, 300000.457): p2 is at
+    // (400031.883, 300000.457) and nowhere else. Numbers there are 5.8e-11 mm apart, which is
+    // how far the drag leaves p2 off, whatever the increment. A free end there moves by the
+    // least of them (a_free_line_far_out_...).
+    for by in [-11.893, 5.191, 1e-6, 900.0] {
+        held(
+            &doc(
+                &[
+                    point("p0000001", 400_000.123, 300_000.457),
+                    point("p0000002", 400_031.883, 300_000.457),
+                    point("p0000003", 400_031.883, 300_021.561),
+                    point("p0000004", 400_000.123, 300_021.561),
+                ],
+                &[
+                    line("n0000005", "p0000001", "p0000002"),
+                    line("n0000006", "p0000002", "p0000003"),
+                    line("n0000007", "p0000003", "p0000004"),
+                    line("n0000008", "p0000004", "p0000001"),
+                ],
+                "",
+                r#"{"id": "k0000009", "type": "horizontal", "line": "n0000005"}, {"id": "k0000010", "type": "vertical", "line": "n0000006"}, {"id": "k0000011", "type": "length", "line": "n0000005", "value": 31.76, "driving": true}, {"id": "k0000012", "type": "distance_x", "a": "origin", "b": "p0000001", "value": 400000.123, "driving": true}, {"id": "k0000013", "type": "distance_y", "a": "origin", "b": "p0000001", "value": 300000.457, "driving": true}"#,
+            ),
+            "n0000006",
+            End::Start,
+            by,
+            "p0000002",
+        );
+    }
+}
+
+#[test]
 fn extend_a_line_onto_its_neighbours_far_end_names_the_neighbour() {
     // Lines a0 (0, 0)–(10, 0) and b0 (10, 0)–(12, 0) sharing p1, nothing else: a0 on by 2
     // drags p1 onto p2, so b0 would have no length. Either the edit refuses naming b0, or
@@ -502,6 +534,13 @@ fn a_free_line_far_out_extends_its_end_exactly_by_a_nanometre_or_by_500_m() {
         ([999_000.0, 0.0], [999_990.0, 0.0], 5.0, [999_995.0, 0.0]),
         // Vertical, on by a nanometre.
         ([3.0, 1.0], [3.0, 11.0], 1e-6, [3.0, 11.000001]),
+        // The same 500 m out, where numbers are 5.8e-11 mm apart.
+        (
+            [400_000.0, 300_000.0],
+            [400_000.0, 300_010.0],
+            1e-6,
+            [400_000.0, 300_010.000_001],
+        ),
         // A 3-4-5 line from (−600, −800), on by 500 m along it: (3 × 1e5, 4 × 1e5).
         (
             [-600.0, -800.0],
