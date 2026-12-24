@@ -4,12 +4,14 @@
 //! kept piece takes the other's far end, a point the sketch already holds, so no coordinate
 //! moves; a split circle's two arcs become its circle again, its radius its kept arc's.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use silico_protocol::arc_from_points;
 
 use super::split::point_at;
-use super::{Edited, curves, implied_ons, kinds_of, no_member, ordered, own_curve, references_mut};
+use super::{
+    Edited, Judged, curves, implied_ons, kinds_of, no_member, ordered, own_curve, references_mut,
+};
 use crate::document::sketch::{
     Coordinate, Direction, ElementId, ElementKind, Form, Reference, Sketch, SketchCircle,
     SketchConstraint,
@@ -463,7 +465,16 @@ pub fn join(sketch: &Sketch, point: &ElementId) -> Result<Joined, Error> {
     let implied = implied_ons(&mut edited);
     modified.retain(|id| !implied.contains(id));
     removed.extend(implied);
-    own_curve(&edited, "the join", "point", "leave the pieces apart")?;
+    own_curve(
+        &edited,
+        &Judged {
+            edit: "the join",
+            parameter: "point",
+            instead: "leave the pieces apart",
+            made_of: BTreeMap::new(),
+            gated: true,
+        },
+    )?;
     crate::document::refused_by_gate(
         &edited,
         "the join",

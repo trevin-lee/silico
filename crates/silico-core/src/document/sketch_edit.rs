@@ -503,7 +503,16 @@ pub fn merge(sketch: &Sketch, points: &[ElementId]) -> Result<Edited, Error> {
     repointed.extend(tangents_at_shared_ends(&mut edited));
     let implied = implied_ons(&mut edited);
     repointed.retain(|id| !implied.contains(id));
-    own_curve(&edited, "merging them", "points", "merge other points")?;
+    own_curve(
+        &edited,
+        &Judged {
+            edit: "merging them",
+            parameter: "points",
+            instead: "merge other points",
+            made_of: BTreeMap::new(),
+            gated: true,
+        },
+    )?;
     modified.extend(repointed);
     edited.points.retain(|p| !others.contains(&p.id));
     // A merge places points by ID: a curve it leaves with no size (its ends, or an arc's end
@@ -690,18 +699,82 @@ fn own_direction(sketch: &Sketch, curve: &Reference, xy: [f64; 2]) -> Option<[f6
     Some([-(xy[1] - center[1]), xy[0] - center[0]])
 }
 
+/// Whether `sketch` makes `a` and `b` edge tangent, named either way round.
+fn edge_tangent(sketch: &Sketch, a: &Reference, b: &Reference) -> bool {
+    sketch.constraints.iter().any(|c| match &c.form {
+        Form::Tangent { a: x, b: y, .. } => (x == a && y == b) || (x == b && y == a),
+        _ => false,
+    })
+}
+
+/// The curves and axes the sketch holds `point` on in a way that lets a curve ending there be
+/// tangent on them there: by another curve's `tangent_on`, or by a `midpoint` at a line's
+/// middle, each kept beside that curve's own `tangent_on` (the gate's advice for the pair). A
+/// split or a trim that makes `point` an end of a curve edge tangent to one of them makes that
+/// tangency the curve's `tangent_on` there (docs/ports/sketch-edit.md, §3 and §4).
+///
+/// Left out, for [`own_curve`] to refuse: one an `on` holds the point on too, which is one
+/// tangent_on with the tangency, not two (#498: beside it the solve finds the `on` redundant);
+/// and one that shows no direction at the point, as a circle doesn't at its centre, for the
+/// `tangent_on` to take (decision 8).
+fn held_on<'a>(sketch: &'a Sketch, point: &ElementId) -> BTreeSet<&'a Reference> {
+    let Some(xy) = split::point_at(sketch, point) else {
+        return BTreeSet::new();
+    };
+    let mut held = BTreeSet::new();
+    let mut by_an_on = BTreeSet::new();
+    for constraint in &sketch.constraints {
+        if let Some((at, curve)) = constraint.form.hold()
+            && at.element() == Some(point)
+        {
+            match constraint.form {
+                Form::On { .. } => by_an_on.insert(curve),
+                _ => held.insert(curve),
+            };
+        }
+    }
+    held.retain(|curve| {
+        !by_an_on.contains(curve)
+            && own_direction(sketch, curve, xy).is_some_and(|along| along != [0.0, 0.0])
+    });
+    held
+}
+
+/// An edit whose result [`own_curve`] judges, as its refusal says it.
+struct Judged<'a> {
+    /// The refusal's subject: "merging them", "the split".
+    edit: &'a str,
+    /// The request's field it names.
+    parameter: &'a str,
+    /// What else to do.
+    instead: &'a str,
+    /// Each curve and constraint the edit adds as part of the sketch it was given, by its new
+    /// ID: a new piece's curve, a copy's constraint. A refusal names those, which the sketch
+    /// has, not the new IDs, which it never will.
+    made_of: BTreeMap<ElementId, ElementId>,
+    /// Whether the edit asks the gate of its result next (`refused_by_gate`), which refuses
+    /// an edge tangency beside a `tangent_on` in its own words (#290).
+    gated: bool,
+}
+
 /// Refuses an edited sketch in which a constraint holds a curve's own point on it, or
 /// leaves a tangency in a form the gate refuses where the curves meet: what the gate would
-/// refuse of the edit's result, said as the edit's refusal (`edit` its subject, "merging
-/// them"; `parameter` the request's field; `instead` what else to do), naming the
-/// constraint. Before a merge these points were apart, and before a split the point wasn't
-/// the curve's, so the sketch it was given had none of them.
+/// refuse of the edit's result, said as the edit's refusal, naming the constraint. Before a
+/// merge these points were apart, and before a split or a trim the point wasn't the curve's,
+/// so the sketch it was given had none of them.
 ///
 /// A merge has removed an `on` that it makes hold an end on its own line or arc first, as
 /// implied ([`implied_ons`], open item 13b): one of a centre, a `midpoint`, a
 /// `point_line_distance`, or a mirrored `symmetric` would conflict, not repeat, and is
 /// refused here.
-fn own_curve(sketch: &Sketch, edit: &str, parameter: &str, instead: &str) -> Result<(), Error> {
+fn own_curve(sketch: &Sketch, judged: &Judged<'_>) -> Result<(), Error> {
+    let Judged {
+        edit,
+        parameter,
+        instead,
+        made_of,
+        gated,
+    } = judged;
     let points: BTreeMap<&ElementId, Vec<&ElementId>> = curves(sketch)
         .into_iter()
         .map(|(_, id, points)| (id, points))
@@ -720,13 +793,20 @@ fn own_curve(sketch: &Sketch, edit: &str, parameter: &str, instead: &str) -> Res
             _ => false,
         }
     };
+    // A member as the sketch the edit was given has it.
+    let had = |id: &ElementId| made_of.get(id).unwrap_or(id).to_string();
+    let name = |reference: &Reference| match reference.element() {
+        Some(id) => had(id),
+        None => reference.to_string(),
+    };
     let refuse = |constraint: &ElementId, why: String, elements: Vec<String>| {
+        let constraint = had(constraint);
         Err(Error::new(
             ErrorCode::InvalidInput,
             format!("{edit} would make constraint {constraint} {why}"),
         )
-        .with_elements(std::iter::once(constraint.to_string()).chain(elements))
-        .with_parameter(parameter.to_owned())
+        .with_elements(std::iter::once(constraint).chain(elements))
+        .with_parameter((*parameter).to_owned())
         .with_suggestion(format!("remove the constraint first, or {instead}")))
     };
     for constraint in &sketch.constraints {
@@ -737,26 +817,29 @@ fn own_curve(sketch: &Sketch, edit: &str, parameter: &str, instead: &str) -> Res
             | Form::PointLineDistance {
                 point, line: curve, ..
             } if of(point, curve, &points) => {
+                let (point, curve) = (name(point), name(curve));
                 return refuse(
                     id,
                     format!("hold {point}, a point of {curve}, on {curve} itself"),
-                    vec![point.to_string(), curve.to_string()],
+                    vec![point, curve],
                 );
             }
             Form::Symmetric { a, b, about } if of(a, about, &points) || of(b, about, &points) => {
+                let (a, b, about) = (name(a), name(b), name(about));
                 return refuse(
                     id,
                     format!("mirror an end of {about} about {about} itself"),
-                    vec![a.to_string(), b.to_string(), about.to_string()],
+                    vec![a, b, about],
                 );
             }
             Form::TangentOn { a, at, b, .. } if of(at, b, &points) => {
+                let (a, at, b) = (name(a), name(at), name(b));
                 return refuse(
                     id,
                     format!(
                         "hold {a}'s end {at}, a point of {b}, tangent on {b}: where curves meet, a tangency is a tangent_at"
                     ),
-                    vec![a.to_string(), at.to_string(), b.to_string()],
+                    vec![a, at, b],
                 );
             }
             Form::Tangent { a, b, .. } => {
@@ -774,17 +857,20 @@ fn own_curve(sketch: &Sketch, edit: &str, parameter: &str, instead: &str) -> Res
                     _ => None,
                 };
                 if let Some(point) = shared {
+                    let (a, b) = (name(a), name(b));
                     return refuse(
                         id,
                         format!(
                             "an edge tangency of {a} and {b}, which would then share an end, {point}: where curves meet, a tangency is a tangent_at"
                         ),
-                        vec![a.to_string(), b.to_string(), point.to_string()],
+                        vec![a, b, point.to_string()],
                     );
                 }
-                // An end of one held on the other, by an `on` or at the other's middle by a
-                // `midpoint`: the gate takes that as a tangent_on, beside the midpoint. One
-                // beside a tangent_on is the gate's to refuse, in #290's words.
+                // An end of one held on the other, by an `on`, at the other's middle by a
+                // `midpoint`, or by another curve's `tangent_on`: the gate takes that as a
+                // tangent_on, beside the midpoint or the other curve's. A split and a trim make
+                // it one beside those two where they can ([`held_on`]). One a merge or a join
+                // leaves beside a tangent_on is the gate's to refuse, in #290's words.
                 for hold in &sketch.constraints {
                     let (point, curve, held) = match &hold.form {
                         Form::On { point, curve } => {
@@ -795,16 +881,19 @@ fn own_curve(sketch: &Sketch, edit: &str, parameter: &str, instead: &str) -> Res
                             line,
                             "at the other's middle: that's a tangent_on beside the midpoint",
                         ),
+                        Form::TangentOn { at, b, .. } if !gated => {
+                            (at, b, "on the other: that's a tangent_on of its own")
+                        }
                         _ => continue,
                     };
                     if (curve == b && of(point, a, &ends)) || (curve == a && of(point, b, &ends)) {
+                        let (hold, a, b) = (had(&hold.id), name(a), name(b));
                         return refuse(
                             id,
                             format!(
-                                "an edge tangency of {a} and {b} where {hold_id} holds an end of one {held}",
-                                hold_id = hold.id
+                                "an edge tangency of {a} and {b} where {hold} holds an end of one {held}"
                             ),
-                            vec![hold.id.to_string(), a.to_string(), b.to_string()],
+                            vec![hold, a, b],
                         );
                     }
                 }
