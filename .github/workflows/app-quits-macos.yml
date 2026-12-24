@@ -51,15 +51,23 @@ jobs:
           cargo test -p silico-surface --lib
           cargo build -p silico-app --bin silico-app
 
-      # Each has to say it was tried, so a driver that stops short, or leaves one out, fails.
+      # Each alone, the rest tried whatever becomes of one; and each has to say it was, so a
+      # driver that stops short fails.
       - name: Its quits
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/quits"
-          "$RUNNER_TEMP/quit" target/debug/silico-app "$RUNNER_TEMP/quits" | tee "$RUNNER_TEMP/said"
+          failed=0
           for quit in "the window's close button" "Command+Q" "the menu's Quit" "the Dock's Quit" "a logout"; do
-            grep -qxF "ok: $quit" "$RUNNER_TEMP/said" || { echo "$quit wasn't tried" >&2; exit 1; }
+            tried=0
+            "$RUNNER_TEMP/quit" target/debug/silico-app "$RUNNER_TEMP/quits" "$quit" >"$RUNNER_TEMP/said" || tried=$?
+            cat "$RUNNER_TEMP/said"
+            if [ $tried -ne 0 ] || ! grep -qxF "ok: $quit" "$RUNNER_TEMP/said"; then
+              echo "$quit failed, or wasn't tried to its end (exit $tried)" >&2
+              failed=1
+            fi
           done
+          exit $failed
 
       # The mutants of what only these quits run, which Linux's mutants runs can't reach.
       - name: Their mutants, where a pull request changes that code or the driver, or when asked

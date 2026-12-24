@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The mutants of the code only the egui app's quits on macOS run, which cargo-mutants has no
 # Rust test to judge by: each made here, the app built with it, and one way of quitting it
-# tried by the driver (crates/silico-app/tests/quit.swift), which has to fail at that quit. One
-# the driver passes or fails elsewhere, that can't be made, or that doesn't build fails this.
+# tried by the driver (crates/silico-app/tests/quit.swift), which has to fail at that quit, or
+# at the part of it said. One the driver passes or fails elsewhere, that can't be made, or that
+# doesn't build fails this.
 # .github/workflows/app-quits-macos.yml runs it; it goes with the egui app.
 #
 #   bash .github/app-quits-mutants.sh DRIVER FOLDER
@@ -13,7 +14,7 @@ set -euo pipefail
 
 driver=$1 folder=$2 made=0 missed=0
 
-mutant() { # mutant QUIT 'FILE | FUNCTION | DESCRIPTION' FROM TO
+mutant() { # mutant QUIT[, PART,] 'FILE | FUNCTION | DESCRIPTION' FROM TO
   local quit=$1 name=$2 file=${2%% | *} from=$3 to=$4 said
   made=$((made + 1))
   local out=$folder/mutant-$made
@@ -30,7 +31,7 @@ PY
     said="NOT MADE"
   elif ! cargo build --quiet -p silico-app --bin silico-app; then
     said="NOT BUILT"
-  elif "$driver" target/debug/silico-app "$out" "$quit" >"$out/said"; then
+  elif "$driver" target/debug/silico-app "$out" "${quit%%,*}" >"$out/said"; then
     said="MISSED"
   else
     # What it gave up on, without what the window said then.
@@ -61,6 +62,6 @@ mutant "Command+Q" \
 mutant "Command+Q" \
   'crates/silico-surface/src/quit.rs | should_terminate | replace should_terminate -> usize with 1' \
   'if now { NOW } else { CANCEL }' '1'
-mutant "the Dock's Quit" 'crates/silico-surface/src/quit.rs | unhide | replace unhide with ()' \
+mutant "the Dock's Quit, hidden," 'crates/silico-surface/src/quit.rs | unhide | replace unhide with ()' \
   '.unhide(None);' ';'
 exit $missed

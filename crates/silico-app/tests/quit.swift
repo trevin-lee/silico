@@ -112,7 +112,7 @@ final class App {
     /// Whether the window says `words`, alone or among others.
     func says(_ words: String) -> Bool { return texts().contains { $0.contains(words) } }
 
-    /// The last element called `words`, no more: the timeline's after the browser's.
+    /// The last element called `words`, no more.
     func named(_ words: String) -> AXUIElement? {
         return elements().last { said($0).contains(words) }
     }
@@ -168,6 +168,8 @@ final class App {
     /// The pin deleted, which nothing saves.
     func edit() {
         click("Pin")
+        // A frame drawn with it selected, as Delete is of what was selected before its frame.
+        sleep(1)
         key(backspace)
         // The status bar still says "Deleted Pin".
         until("the edit is unsaved") { says("Unsaved") && named("Pin") == nil }
@@ -186,9 +188,11 @@ final class App {
     func cancel(_ quit: String) {
         front()
         key(esc)
-        until("the question is gone") { !says(question) }
+        // The status bar's "Unsaved · 1 edit", so a window that can't be read isn't one with no
+        // question.
+        until("the question is gone") { says("Unsaved ·") && !says(question) }
         sleep(1)
-        if !run.isRunning || !says("Unsaved") {
+        if !run.isRunning || !says("Unsaved ·") {
             fail("\(quit) cancelled ended the app, or dropped the edit")
         }
     }
@@ -213,10 +217,12 @@ final class App {
     }
 }
 
-/// A quit, as a person or macOS asks for it: of the app in front, or (`outside`) from
-/// elsewhere, of one hidden or behind another app too.
+/// A quit, as a person or macOS asks for it: of a window in the Dock too, unless it takes the
+/// window itself (`shown`); of the app in front, or (`outside`) from elsewhere, of one hidden or
+/// behind another app too.
 struct Quit {
     let name: String
+    var shown = false
     var outside = false
     let ask: (App) -> Void
 }
@@ -227,7 +233,7 @@ func code(_ four: String) -> FourCharCode {
 
 let quits = [
     // No quit of macOS's: what each of them is to do.
-    Quit(name: "the window's close button") { app in
+    Quit(name: "the window's close button", shown: true) { app in
         for window in app.windows {
             if let button = attribute(window, "AXCloseButton") {
                 AXUIElementPerformAction(button as! AXUIElement, "AXPress" as CFString)
@@ -288,25 +294,43 @@ for quit in quits where chosen.isEmpty || chosen.contains(quit.name) {
     quit.ask(app)
     app.asks(quit.name)
     app.cancel(quit.name)
-    // Asked again of a window in the Dock, which comes back to ask.
-    app.minimized = true
-    app.until("the window is in the Dock") { app.minimized }
-    quit.ask(app)
-    app.asks("\(quit.name), minimized,")
-    app.until("\(quit.name), minimized, brings the window back") { !app.minimized }
+    if !quit.shown {
+        // Asked again of a window in the Dock, which comes back to ask. A second, for winit to
+        // be told it's there.
+        app.minimized = true
+        app.until("the window is in the Dock") { app.minimized }
+        sleep(1)
+        quit.ask(app)
+        app.asks("\(quit.name), minimized,")
+        app.until("\(quit.name), minimized, brings the window back") {
+            !app.windows.isEmpty && !app.minimized
+        }
+    }
     if quit.outside {
         app.cancel("\(quit.name), minimized,")
         // Of a hidden app, which shows itself to ask.
-        NSRunningApplication(processIdentifier: app.pid)?.hide()
-        app.until("the app is hidden") { app.isHidden }
+        app.until("the app is hidden") {
+            NSRunningApplication(processIdentifier: app.pid)?.hide()
+            return app.isHidden
+        }
+        sleep(1)
         quit.ask(app)
         app.asks("\(quit.name), hidden,")
         app.until("\(quit.name), hidden, shows the app") { !app.isHidden }
         app.cancel("\(quit.name), hidden,")
         // And of one behind another, which comes in front to ask.
-        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?
-            .activate(options: [.activateIgnoringOtherApps])
-        app.until("another app is in front") { !app.isFront }
+        app.until("another app is in front") {
+            if let finder = NSRunningApplication.runningApplications(
+                withBundleIdentifier: "com.apple.finder"
+            ).first {
+                finder.activate(options: [.activateIgnoringOtherApps])
+                AXUIElementSetAttributeValue(
+                    AXUIElementCreateApplication(finder.processIdentifier),
+                    "AXFrontmost" as CFString, kCFBooleanTrue)
+            }
+            return !app.isFront
+        }
+        sleep(1)
         quit.ask(app)
         app.asks("\(quit.name), behind another app,")
         app.until("\(quit.name), behind another app, brings the app in front") { app.isFront }
