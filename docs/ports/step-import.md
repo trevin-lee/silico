@@ -113,7 +113,7 @@ The probe is a small program on Silico's own OCCT build (7.9.3, its recipe and p
 
 ### The same bytes every time
 
-DETERMINISM
+**On Linux, every file read to one result.** Each of the 75 gave one SHA-256 over its nine healed reads (six by the plain reader, three by the assembly-aware one), each read in a new process with its heap moved. MACDET
 
 The settings that made it so are the recipe's (ARCHITECTURE.md) and nothing more. Two were looked into because they could have broken it:
 
@@ -201,7 +201,7 @@ Each read in a process of its own, 6 GB at most, stopped at 20 s.
 | External references, through the assembly-aware reader | It opened a file above the document's directory, one at an absolute path, `/dev/zero`, and `/etc/passwd` (refused as no STEP), and waited forever on a named pipe |
 | The same, through the plain reader | None opened |
 
-And 2,100 files damaged at random (bytes, numbers, references, and types, on 7 real files): 1,069 still gave valid solids, 931 gave none or weren't read, 98 gave an invalid or open one, and two made a surface that OCCT threw on when asked its area. Two more, both of AS1 with one number turned into 1.E300 or 12.99…E642, **crashed OCCT**: a segmentation fault under `BRep_Tool::CurveOnPlane` (`ProjLib_ProjectOnPlane::Load`, `AppParCurves_MultiCurve::Degree`), while the transfer healed one and finished the other. The probe had OCCT's signal handler on, which turned the fault into an exception that OCCT swallowed, so each file read "cleanly" and crashed again when its solids were checked. Silico's workers don't install that handler, so there the first fault ends the worker. 1.E300 is finite, so a check that every real is finite passes it; one on how large a coordinate may be wouldn't. None was still running at 20 s; the slowest took 12.3 s.
+And 2,100 files damaged at random (bytes, numbers, references, and types, on 7 real files): 1,069 still gave valid solids, 931 gave none or weren't read, 98 gave an invalid or open one, and two made a surface that OCCT threw on when asked its area. Two more, both of AS1 with one number turned into 1.E300 or 12.99…e642, **crashed OCCT**: a segmentation fault under `BRep_Tool::CurveOnPlane` (`ProjLib_ProjectOnPlane::Load`, `AppParCurves_MultiCurve::Degree`), while the transfer healed one and finished the other. The probe had OCCT's signal handler on, which turned the fault into an exception that OCCT swallowed, so each file read "cleanly" and crashed again when its solids were checked. Silico's workers don't install that handler, so there the first fault ends the worker. 1.E300 is finite, so a check that every real is finite passes it; one on how large a coordinate may be wouldn't. None was still running at 20 s; the slowest took 12.3 s.
 
 **"Valid" isn't enough.** `BRepCheck_Analyzer` passes a solid whose vertex has a tolerance of 1e15 mm, and one 3e22 mm long. Silico's own limits (a kilometre; a largest tolerance) have to be checked too. And half the damaged files still make a valid solid, so what protects a document from a damaged file is the hash, not the reader.
 
