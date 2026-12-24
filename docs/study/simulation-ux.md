@@ -330,7 +330,38 @@ Each takes SolidWorks' behaviour and Fusion's look unless it says otherwise. The
 
 ## 13. Not covered
 
-Assemblies and contacts, connectors and bolts, shells and beams, symmetry, thermal loads, buckling, fatigue, nonlinear studies, remote loads, bearing loads, torque, prescribed displacements, load cases, comparing studies side by side, shape optimisation, simplifying a model for its study, strain as a result, cutting planes through the results, and stress along a line. Most are in both products; Fusion has no shells, and beams only as bolts [f-elements]. Hinged and sliding fixtures, torque, and a cutting plane are the first a user of one part would miss.
+Assemblies and contacts, connectors other than bolts, shells and beams, symmetry, thermal loads, buckling, fatigue, nonlinear studies, remote loads, bearing loads, torque, prescribed displacements, load cases, comparing studies side by side, shape optimisation, simplifying a model for its study, strain as a result, cutting planes through the results, and stress along a line. Most are in both products; Fusion has no shells, and beams only as bolts [f-elements]. Hinged and sliding fixtures, torque, and a cutting plane are the first a user of one part would miss.
+
+### Bolted joints: wanted, and studied elsewhere
+
+Bolted joints are to be native to Silico (Trevin, 2026-12-24). They're being studied in docs/study/bolted-joints.md, which decides what they ask for and how they're drawn. They need more than one body, and contact between bodies, so they come after this workspace's first release, which only leaves them a place. What this note's reading found of them:
+
+**Fusion's *Bolt Connector*** (Setup tab, Constraints panel) "adds a bolt to your model without having to model it" [f-bolt]. It works in static, modal, buckling, and nonlinear static studies [f-bolt-about]. It asks for, in order [f-bolt]:
+
+| Input | What it takes |
+|---|---|
+| *Location for Bolt Head* | "a circular edge at the end of a hole". The bolt's axis goes through the circle's centre, square to its plane |
+| *Bolt Subtype* | *With Nut* or *Threaded Hole* |
+| *Location for Nut* | An edge or a face "that is perpendicular to the bolt axis"; a face "must contain a hole that is concentric with the bolt axis" |
+| *Location for Threads* | "a cylindrical face that is concentric with the bolt axis" |
+| *Usable Thread Length* | For a threaded hole. With a nut, "the bolt length is determined automatically and cannot be altered" |
+| *Head Washer*, *Nut Washer* | Each optional, with a height |
+| *Pre-load Type* | *Axial*, a force; or *Torque*, a tightening torque with a *Torque Coefficient*, which it "converts ... to an equivalent axial pre-load force". The preload is optional |
+| *Material Properties* | One from the library, or the elastic modulus, Poisson's ratio, and thermal expansion typed in |
+
+- It won't take a wrong pick: "The software prevents you from selecting an invalid face" [f-bolt].
+- Its washers only make the bolt longer. They don't spread the load, and "the visualization of the bolt suggests this effect", which "the actual calculations do not consider" [f-bolt-about].
+- **It leaves a trap to the user.** The contact made by default between the bodies is *Bonded*, and "in most cases the contact between bodies held together by bolts should be Separation" [f-bolt]. Left bonded, the joint is glued, and the bolt carries almost nothing (this note's reading, not the help's words).
+- The page names no bolt diameter, size, or grade, and no check of the bolt's own strength.
+- The bolt is a line (beam) element, the only one Fusion has [f-elements]. Its advice is to take the modelled fasteners out of the study and use connectors instead [f-simplify].
+- For one part alone, Fusion's way is a fixed constraint at each bolt, its reaction compared by hand with the bolt's strength: it "should not be high enough to shear the bolts or to break them in tension" [f-reactions]. The first release can do that much.
+
+**SolidWorks' *Bolt* connector.** Its PropertyManager's page wasn't read for this note, so what it asks for isn't recorded here. The pages that were read say where it sits:
+
+- A connector "simulates the behavior of a mechanism without having to create detailed geometry": "rigid, spring, pin, bolt, elastic support, link, spot weld connectors, and bearing connectors" [sw-fixloads].
+- Contacts are in the study tree's *Connections* folder [sw-tree], and right-clicking *Connections* is one way to the tool that finds free motions, which counts connectors among what holds a body [sw-detect].
+- A bolt's head and nut leave imprints on the faces they press, which split those faces in the mesh [sw-mesh-default].
+- A study can plot a *Pin/Bolt Check* by default [sw-static-default], and its report has the connectors' definitions and forces [sw-report-sections].
 
 ## Sources
 
@@ -393,6 +424,8 @@ Autodesk Fusion help, Simulation:
 
 - [f-adaptive] [Adaptive Mesh Refinement](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-ADAPTIVE-REFINEMENT-CONCEPT.htm)
 - [f-animate-task] [Animate results](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-8185D3C3-D076-4CA4-8303-9E22E4107E98.htm)
+- [f-bolt] [Bolt Connector](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-ADD-BOLT-CONNECTOR.htm)
+- [f-bolt-about] [Bolt connector](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-BOLT-CONSTRAINTS.htm)
 - [f-browser] [Browser](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-6576CDB3-00E5-49CC-B665-B0784D4D66BA.htm)
 - [f-clone] [Clone a simulation study](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-CLONE-SDY_CPT.htm)
 - [f-clone-task] [Clone a simulation study in the same Simulation Model](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-TO-CLONE-SDY-TSK.htm)
@@ -445,6 +478,7 @@ Autodesk Fusion help, Simulation:
 - [f-sf-info] [Additional safety factor information](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-SAFETY-FACTOR-INFO-CONCEPT.htm)
 - [f-sf-light] [Is my design strong enough?](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-SF-TRAFFIC-LIGHT-CPT.htm)
 - [f-sf-limits] [Safety factor thresholds](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-285AE6D7-B5EE-4940-B522-8490089B8A5A.htm)
+- [f-simplify] [Removable features](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-REMOVE-FEATURES.htm)
 - [f-solve] [Solve dialog](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/GUID-B492D744-3DCC-4C8D-A584-8CAFEBFBDA5C.htm)
 - [f-stress] [Stress result](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-STRESS-VIEW-CONCEPT.htm)
 - [f-studies] [Studies](https://help.autodesk.com/cloudhelp/ENU/Fusion-Simulate/files/SIM-STUDIES-CPT.htm)
