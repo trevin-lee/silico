@@ -10,7 +10,7 @@ A bolted joint is one thing: it says which holes a screw goes through and which 
 2. **A screw never changes length by itself.** The joint fails and names the length that fits.
 3. **Screws aren't bodies.** They're seen, weighed, counted, and exported on request, apart from the part's bodies.
 
-**His agreement is needed for one more thing:** a clause each in ARCHITECTURE.md's invariants 6 and 7, since a joint stands beside the timeline and isn't a step of it (section 1.1).
+**His agreement is needed for one more thing:** new words in ARCHITECTURE.md's invariants 6 and 7, since a joint stands beside the timeline and isn't a step of it (section 1.1).
 
 It stands on docs/design/quantities-and-materials.md (#794, *the materials design*) for forces, stresses, and a body's material. *M7.0* is docs/design/m7.0-parameters.md; *D6* and its like are docs/design/m2.1-document-format.md's; *the tool ruling* is Fable's of 2026-12-24 on the MCP tool list; [ecss], [5020b], and [wileman] are the study's sources.
 
@@ -64,7 +64,11 @@ Through two plates, the end is a nut instead:
 - It comes after `features`, in ID order, and is left out when empty, so every document written today keeps its bytes.
 - **"A document holds `features` or `instances`, never both; `joints` may stand beside either."** docs/roadmap/m8-assembly.md (#787) has `joints` in an assembly; a joint is the same object in both. A part takes only `bolted` there, since a part's bodies don't move.
 - `id` is 8 characters, unlike any feature's, material's, or other joint's. `v` is the type's own. `suppressed` and `note` are as a feature's.
-- **Two invariants of ARCHITECTURE.md gain a clause, and need Trevin's agreement before anything is built on them:** 6, that the file stores the timeline *and the joints that stand beside it*; 7, that *a joint is not a feature: it reads finished bodies and makes none*. The assembly plan asks for a sentence in each too, so they're worded once, together.
+- **Two of ARCHITECTURE.md's invariants change, and need Trevin's agreement before anything is built on them.** One wording serves this design, the assembly plan, and the simulation design:
+  - 6: "The file stores the feature timeline (in an assembly, its instances instead), its parameters and materials, and what stands beside the timeline: joints and studies. It never stores B-rep, a mesh, or a study's results: those are rebuildable caches and are never committed. No LFS."
+  - 7, at its end: "An instance, a joint, or a study isn't a feature: it reads finished bodies, makes and changes none, and no feature reads it."
+
+  Both hold here. Drilling and joining in one command (section 6.3) writes ordinary holes and then a joint that names them: the joint reads the holes, and no hole reads the joint.
 
 **1.2 A joint's keys:**
 
@@ -100,7 +104,7 @@ Through two plates, the end is a nut instead:
 
 **1.6 What the gate checks** is the text, and what kind of thing each ID names: types and ranges, each object's own rules (`thread_length` not over `length`, a `preload`'s keys for its `type`), each entry's feature there and a `hole`, `linear_pattern`, `polar_pattern`, or `mirror`, the caps. **It has no rule between two of a joint's own keys, nor between a joint and anything else.** An edit sets one field, so such a rule would lock both. What doesn't fit is the joint's error at the rebuild (section 3), and a change of size is a run of edits, each taken.
 
-Ranges: lengths and diameters above 0 and at most a kilometre, `pitch` under `diameter` ÷ 1.226869 so a root is left, frictions above 0 and at most 1, `scatter` 0 up to but not 1, `torque` and `force` above 0, strengths and moduli as a material's, a load at most 10⁹ N. At most 1,000 joints. The gate's own refusals, each `invalid_input` on the joint, paths from its top:
+Ranges: lengths and diameters above 0 and at most a kilometre, `pitch` under `diameter` ÷ 1.226869 so a root is left, frictions above 0 and at most 1, `scatter` 0 up to but not 1, `torque` and `force` above 0 and at most what their types hold, a load at most 10⁹ N, strengths, moduli, and expansions as a material's, temperatures from −273.15 to 10,000 °C. The pitch is judged in whole nanometres (1,000,000 × `diameter` over 1,226,869 × `pitch`), as the strength judges it (section 4), so no thread the gate takes is one the arithmetic refuses. At most 1,000 joints. The gate's own refusals, each `invalid_input` on the joint, paths from its top:
 
 | Refusal | Parameter | Message, and suggestion |
 |---|---|---|
@@ -140,7 +144,7 @@ Ranges: lengths and diameters above 0 and at most a kilometre, `pitch` under `di
 
 - The seat's inner edge is one whole circle about the axis, and what bears (the washer's `outer_diameter`, else the head's or nut's `bearing_diameter`) lies inside the seat's every other edge.
 - In a counterbore, the washer or the head is no wider than the counterbore.
-- A washer's hole passes the screw. A bearing diameter is more than the seat's inner edge, and than its washer's hole.
+- A washer's hole passes the screw. A bearing diameter is more than the seat's inner edge, and than its washer's hole. A washer is wider than its own hole, and than the seat's inner edge.
 - How far the seat's other edges are is worked out for lines and circles; for any other curve the kernel measures it, once a rebuild (section 5).
 
 ## 3. Fit, and what's said when it fails
@@ -236,7 +240,7 @@ On a tie the face is named. Too narrow a width isn't safe everywhere: it raises 
 - **`stripping`** says whether the screw breaks before its thread, so it needs no load and no `preload`. The thread counted is what's engaged less two pitches, never under 0. It's worked only from both shear strengths; a ratio of 0.7 to the tensile overstates 6061 and 7075 by 9 and 16%.
 - **`not_judged`** is in every answer: `prying`, `bending`, `shear_past_slip`, and `fatigue` always; `temperature` when none is given; `washer_pressure` where there's a washer (no standard we found guarantees one a yield strength, and a hardness isn't one); `nut_corners` in a counterbore; `washers_overlap` where two do; `thread_tolerance` at a tapped end; `plate_over_hole` where a plate has no share of the force under it (below).
 - **Where a number isn't on the safe side,** the read's schema and docs/mcp.md say so:
-  - *Stripping* takes the thread at its nominal size. At the loose end of an ordinary fit (6g in 6H by ISO 965: a screw 7.760 across at least, in a thread whose pitch diameter is 7.348 at most, as [Threadspec](https://threadspec.org/metric/m8/) and [Machining Doctor](https://www.machiningdoctor.com/threadinfo/?tid=1017) both give) an M8's thread in the plate has 0.765 of that area, and [ecss] 7.10.11 works from the limits.
+  - *Stripping* takes the thread at its nominal size. At the loose end of an ordinary fit (6g in 6H by ISO 965: a screw 7.760 across at least, as [Threadspec](https://threadspec.org/metric/m8/) and [Wikipedia](https://en.wikipedia.org/wiki/ISO_965) give it, in a thread whose pitch diameter is 7.348 at most, as [Trojan](https://www.trojansf.co.uk/technical/metric-threads) and [AMES](https://amesweb.info/Screws/metric-internal-thread-dimensions-chart.aspx) do) an M8's thread in the plate has 0.765 of that area, and [ecss] 7.10.11 works from the limits.
   - *Settling* is a table's. [ecss] 6.4.2 says an aluminium thread can double it: at 20 µm the example keeps 5,966.98 N, not 8,380.24.
   - *Pressure* takes the washer's whole face, and a washer bends.
   - *Tightening* grows both stresses with the preload, and isn't a bound: the same torque and top preload can come of a slippery head and a drier thread, 0.960 of yield on joint B where this gives 0.938.
@@ -468,7 +472,7 @@ Listed, and **not made** here. Each lands with its step, approved there.
 3. `commands/`: `add_bolted_joint` and `bolted_joint`, new; `add_feature` (`thread`); `render`, `meshes`, `export`, and `mass_properties` (`hardware`); the sketch edits and the parameters' commands, where they list who names or reads what; `set_field`, `remove_feature`, `suppress_feature`, `move_feature`, `outline`, `diff`, `check`, and `version` (its limits: `joints` 1,000, a joint's screws 1,000).
 4. `tools.json`: the two tools and the widened four.
 5. `tests/golden/`: a joint judged on fit alone, then section 1's document whole, in canonical form; and `tests/determinism/joint-reference.json`, new.
-6. **ARCHITECTURE.md:** invariants 6 and 7's clauses, **which need Trevin's agreement**; invariant 5's list of references gains `joint-reference.json`, as CLAUDE.md's protected list does; a sentence in *Document model*, and one in *Cache*, for a measure that's no kernel step's.
+6. **ARCHITECTURE.md:** invariants 6 and 7 as section 1.1 words them, and `joint-reference.json` in invariant 5's list of references, **which all need Trevin's agreement** (CLAUDE.md's protected list gains the file with its step); a sentence in *Document model*, and one in *Cache*, for a measure that's no kernel step's.
 
 ## 12. Steps
 
