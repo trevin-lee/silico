@@ -334,7 +334,10 @@ struct Asm {
 
     std::string solve() {
         try {
-            asmt->runPreDrag();
+            // SPIKE_KINEMATIC: the solver's own one-shot solve, which FreeCAD used until
+            // f67b854aad.
+            if (getenv("SPIKE_KINEMATIC")) asmt->solve();
+            else asmt->runPreDrag();
             return "ok";
         }
         catch (const std::exception& e) { return std::string("threw: ") + e.what(); }

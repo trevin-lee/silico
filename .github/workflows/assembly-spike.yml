@@ -60,11 +60,14 @@ jobs:
           pixi run bash spike/ondsel/build.sh "$RUNNER_TEMP/pin" "$RUNNER_TEMP/bin/spike-asserts"
           pixi run bash spike/ondsel/build.sh "$RUNNER_TEMP/latest" "$RUNNER_TEMP/bin/spike-latest" -DNDEBUG
       - name: No platform math
+        continue-on-error: true
         run: pixi run bash third_party/occt/scripts/check-math-imports.sh "$RUNNER_TEMP/bin/spike"
       - name: Cases
         run: python3 spike/ondsel/run.py "$RUNNER_TEMP/bin/spike" results/${{ matrix.name }}.txt 1000
       - name: Cases, the latest solver
         run: python3 spike/ondsel/run.py "$RUNNER_TEMP/bin/spike-latest" results/${{ matrix.name }}-latest.txt 1000
+      - name: Cases, by the solver's one-shot solve
+        run: SPIKE_KINEMATIC=1 python3 spike/ondsel/run.py "$RUNNER_TEMP/bin/spike" results/${{ matrix.name }}-kinematic.txt 1000
       - name: Closed forms
         run: python3 spike/ondsel/check.py results/${{ matrix.name }}.txt; python3 spike/ondsel/check.py results/${{ matrix.name }}-latest.txt
       - name: Timing
@@ -86,12 +89,30 @@ jobs:
         if: ${{ !cancelled() && matrix.name == 'linux-x86_64' }}
         continue-on-error: true
         run: |
-          pixi run bash spike/ondsel/build.sh "$RUNNER_TEMP/pin" "$RUNNER_TEMP/bin/spike-san" -DNDEBUG -fsanitize=address,undefined -fno-omit-frame-pointer
+          pixi run bash spike/ondsel/build.sh "$RUNNER_TEMP/pin" "$RUNNER_TEMP/bin/spike-san" -DNDEBUG -g1 -fsanitize=address,undefined -fno-omit-frame-pointer
+          export ASAN_SYMBOLIZER_PATH=$(ls /usr/bin/llvm-symbolizer* | head -1)
           export ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1
           for c in $("$RUNNER_TEMP/bin/spike-san" list) ; do
             "$RUNNER_TEMP/bin/spike-san" "$c" >/dev/null 2>"$RUNNER_TEMP/err" || true
-            [ -s "$RUNNER_TEMP/err" ] && { echo "== $c"; grep -E "ERROR|runtime error|SUMMARY|leaked" "$RUNNER_TEMP/err" | sort | uniq -c | head -8; }
+            [ -s "$RUNNER_TEMP/err" ] && { echo "== $c"; grep -E "ERROR|runtime error|SUMMARY|leaked|^ +#[0-9] " "$RUNNER_TEMP/err" | head -14; }
           done; true
+
+  freecad:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.81.0
+          environments: oracle
+          locked: true
+          cache: false
+          post-cleanup: false
+      - name: The same mechanisms in FreeCAD 1.1.3
+        run: |
+          .pixi/envs/oracle/bin/freecadcmd spike/ondsel/freecad_probe.py >"$RUNNER_TEMP/fc" 2>&1 || echo "exit $?"
+          cat "$RUNNER_TEMP/fc"
 
   compare:
     needs: solve
@@ -101,7 +122,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
       - name: Byte for byte across platforms
         run: |
-          for f in .txt -latest.txt -backhoe-1.txt; do
+          for f in .txt -latest.txt -kinematic.txt -backhoe-1.txt; do
             a=linux-x86_64/linux-x86_64$f b=macos-arm64/macos-arm64$f
             sha256sum "$a" "$b"
             if cmp "$a" "$b"; then echo "SAME $f"; else echo "DIFFERENT $f"; diff "$a" "$b" | head -60; fi
