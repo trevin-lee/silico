@@ -11,7 +11,9 @@ use silico_core::document::{Coordinate, Document, ElementId, Operation, Sketch, 
 use silico_core::extend::{By, Crossing, End, extend, next_crossing};
 use silico_core::fake::FakeSketches;
 use silico_core::{Error, ErrorCode};
-use silico_protocol::{DragBegin, Moved, PointValues, SketchGeometry, SolveStatus};
+use silico_protocol::{
+    DragBegin, Moved, PointValues, SketchGeometry, SketchSystem, SolveStatus, Solved,
+};
 
 use crate::fixture::{arc, circle, document, fields, line, point_debug};
 
@@ -1442,8 +1444,26 @@ struct Stays {
     to: [f64; 2],
     /// Where the drag leaves it.
     left: [f64; 2],
-    /// Where the solve from the target puts it; none, its solve failing.
+    /// Where the solve from the target puts it; none where no algorithm finishes it.
     solved: Option<[f64; 2]>,
+}
+
+/// The sketch [`Stays`] extends: a0 from (10, 0) to its `end`, p0000001, and b0 on from there
+/// to (−8, 0).
+fn run_on(end: [f64; 2]) -> Document {
+    doc(
+        &[
+            p("p0000000", [10.0, 0.0]),
+            p("p0000001", end),
+            p("p0000002", [-8.0, 0.0]),
+        ],
+        &[
+            line("a0000000", "p0000000", "p0000001"),
+            line("b0000000", "p0000001", "p0000002"),
+        ],
+        &[],
+        &[],
+    )
 }
 
 impl Stays {
@@ -1454,20 +1474,7 @@ impl Stays {
             left,
             solved,
         } = self;
-        // b0 runs on from the end to (−8, 0).
-        let before = doc(
-            &[
-                p("p0000000", [10.0, 0.0]),
-                p("p0000001", end),
-                p("p0000002", [-8.0, 0.0]),
-            ],
-            &[
-                line("a0000000", "p0000000", "p0000001"),
-                line("b0000000", "p0000001", "p0000002"),
-            ],
-            &[],
-            &[],
-        );
+        let before = run_on(end);
         let mut fake = FakeSketches::new();
         fake.answer_moves(move |begin, _| Ok(frame_at(begin, left)));
         fake.answer(move |system| {
@@ -1479,7 +1486,10 @@ impl Stays {
                     if [answer.values[x], answer.values[y]] == to {
                         match solved {
                             Some(at) => (answer.values[x], answer.values[y]) = (at[0], at[1]),
-                            None => answer.status = SolveStatus::Failed,
+                            None => {
+                                answer.status = SolveStatus::Failed;
+                                answer.algorithm = None;
+                            }
                         }
                     }
                 }
@@ -1566,8 +1576,9 @@ fn a_line_whose_end_the_drag_moves_past_the_floor_is_extended_wherever_its_solve
 
 #[test]
 fn a_line_sent_within_the_floor_of_its_end_is_extended_where_its_solve_leaves_it_nearer_there() {
-    // So small a move says nothing of its constraints, whether the drag makes it or not.
-    for left in [[0.0, 0.0], [-5e-8, 0.0]] {
+    // So small a move says nothing of its constraints, whether the drag makes it, leaves it, or
+    // takes the end past the floor.
+    for left in [[0.0, 0.0], [-5e-8, 0.0], [-2e-7, 0.0]] {
         let sent = |solved| Stays {
             end: [0.0, 0.0],
             to: [-5e-8, 0.0],
@@ -1590,15 +1601,59 @@ fn a_line_sent_within_the_floor_of_its_end_is_extended_where_its_solve_leaves_it
 }
 
 #[test]
-fn a_line_whose_end_stays_is_refused_though_its_target_would_collapse_its_neighbour() {
-    // At (−8, 0) b0, from the end to there, has no length: no sketch to solve.
-    Stays {
+fn a_line_whose_end_stays_is_refused_naming_the_neighbour_its_target_would_collapse() {
+    // At (−8, 0) b0, from the end to there, has no length, whatever the solve would say: the
+    // refusal is the gate's, as a moved end's is, and names b0.
+    let e = Stays {
         end: [0.0, 0.0],
         to: [-8.0, 0.0],
         left: [0.0, 0.0],
         solved: Some([-8.0, 0.0]),
     }
-    .refused();
+    .extended()
+    .unwrap_err();
+    assert_eq!(
+        (e.code(), e.parameter(), e.suggestion()),
+        (
+            ErrorCode::InvalidInput,
+            Some("by"),
+            Some("extend it by less, or change what moves with its end")
+        ),
+        "{e}"
+    );
+    assert!(e.elements().contains(&"b0000000".to_owned()), "{e}");
+}
+
+#[test]
+fn a_solve_the_worker_fails_for_an_end_that_stays_fails_the_extend_as_its_own_fault() {
+    // Not a refusal: a crash, or a reply that can't be its (geometry that can be built, called
+    // unbuildable), says nothing of the constraints. Named as the edit's, as the move's is.
+    let failed = |answer: fn(&SketchSystem) -> Result<Solved, Error>| {
+        let mut fake = FakeSketches::new();
+        fake.answer_moves(|begin, _| Ok(frame_at(begin, [0.0, 0.0])));
+        fake.answer(answer);
+        let e = extend(
+            sketch_of(&run_on([0.0, 0.0])),
+            &id("a0000000"),
+            End::End,
+            By::To(xy(-5.0, 0.0)),
+            &mut fake,
+        )
+        .unwrap_err();
+        assert_eq!(e.elements(), ["a0000000", "p0000001"], "{e}");
+        assert_eq!(e.parameter(), Some("by"), "{e}");
+        (e.code(), e.message().to_owned())
+    };
+    assert_eq!(
+        failed(|_| Err(Error::new(ErrorCode::WorkerCrashed, "the fake crashed"))),
+        (ErrorCode::WorkerCrashed, "the fake crashed".to_owned())
+    );
+    let (code, message) = failed(|system| {
+        let mut answer = FakeSketches::as_sent(system);
+        answer.status = SolveStatus::SolvedInvalid;
+        Ok(answer)
+    });
+    assert_eq!(code, ErrorCode::ProtocolError, "{message}");
 }
 
 #[test]

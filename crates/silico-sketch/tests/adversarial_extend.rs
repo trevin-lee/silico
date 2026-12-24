@@ -317,6 +317,9 @@ fn a_line_whose_end_its_constraints_hold_is_refused_500_m_out() {
     }
 }
 
+/// p1 on the circle c0 about z0, diameter 20, z0 held at the origin.
+const HELD_CIRCLE: &str = r#"{"id": "k0000000", "type": "on", "point": "p0000001", "curve": "c0000000"}, {"id": "k0000001", "type": "distance_x", "a": "origin", "b": "z0000000", "value": 0, "driving": true}, {"id": "k0000002", "type": "distance_y", "a": "origin", "b": "z0000000", "value": 0, "driving": true}, {"id": "k0000003", "type": "diameter", "curve": "c0000000", "value": 20, "driving": true}"#;
+
 /// The line a0 from `from` to p1, `to`, p1 on the circle c0 about the origin, diameter 20,
 /// its centre held; and the constraints `more`, each after a comma.
 fn on_a_held_circle(from: [f64; 2], to: [f64; 2], more: &str) -> Document {
@@ -328,9 +331,7 @@ fn on_a_held_circle(from: [f64; 2], to: [f64; 2], more: &str) -> Document {
         ],
         &[line("a0000000", "p0000000", "p0000001")],
         &circle("c0000000", "z0000000", 10.0),
-        &format!(
-            r#"{{"id": "k0000000", "type": "on", "point": "p0000001", "curve": "c0000000"}}, {{"id": "k0000001", "type": "distance_x", "a": "origin", "b": "z0000000", "value": 0, "driving": true}}, {{"id": "k0000002", "type": "distance_y", "a": "origin", "b": "z0000000", "value": 0, "driving": true}}, {{"id": "k0000003", "type": "diameter", "curve": "c0000000", "value": 20, "driving": true}}{more}"#
-        ),
+        &format!("{HELD_CIRCLE}{more}"),
     )
 }
 
@@ -652,10 +653,49 @@ fn a_free_line_far_out_extends_its_end_exactly_by_a_nanometre_or_by_500_m() {
 }
 
 #[test]
+fn a_line_whose_drag_stalls_short_of_its_circles_centre_changes_nothing() {
+    // On by 10, to the centre itself, where the solver has no line to measure the circle's
+    // hold on the end by: refused as the extend's, not as a sketch drawn wrong.
+    held(
+        &on_a_held_circle([-20.0, 0.0], [-10.0, 0.0], ""),
+        "a0000000",
+        End::End,
+        mm(10.0),
+        "p0000001",
+    );
+}
+
+#[test]
+fn a_line_whose_drag_stalls_is_refused_where_a_neighbour_left_behind_pulls_its_end_away() {
+    // The limit docs/ports/sketch-edit.md records (#se-a-line-s-end-that-stays). b0 runs 5 mm
+    // on from the end, at 45°, its far end free: every constraint allows a0's end at (10, 0),
+    // b0 following whole. But the drag stalls, leaving b0's far end 20 mm behind, and the
+    // solve closes b0's length from both its ends, sliding a0's round the circle.
+    let far = 5.0 * libm::sqrt(0.5);
+    let before = doc(
+        &[
+            point("p0000000", -20.0, 0.0),
+            point("p0000001", -10.0, 0.0),
+            point("p0000002", far - 10.0, far),
+            point("z0000000", 0.0, 0.0),
+        ],
+        &[
+            line("a0000000", "p0000000", "p0000001"),
+            line("b0000000", "p0000001", "p0000002"),
+        ],
+        &circle("c0000000", "z0000000", 10.0),
+        &format!(
+            r#"{HELD_CIRCLE}, {{"id": "k0000004", "type": "length", "line": "b0000000", "value": 5, "driving": true}}"#
+        ),
+    );
+    held(&before, "a0000000", End::End, mm(20.0), "p0000001");
+}
+
+#[test]
 fn a_free_line_500_m_out_extends_its_end_by_a_nanometre() {
     // Numbers there are 5.8e-11 mm apart, how far the drag leaves a held end off
     // (a_line_whose_end_its_constraints_hold_is_refused_500_m_out). A free one's least
-    // increment moves it far enough not to be taken for one: exactly there, by hand.
+    // increment lands exactly there, by hand.
     let before = doc(
         &[
             point("p0000000", 400_000.0, 300_000.0),
