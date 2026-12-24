@@ -29921,11 +29921,31 @@ fn extend_clicks_again_once_the_read_of_its_first_extend_has_come() {
 fn extend_clicks_again_after_the_core_refuses_its_extend() {
     // The solver holds na000001's end, pa000002, where it is, as a lock would: the fake's
     // move toward the wall at x = 30 leaves every value as it began (a move elsewhere goes
-    // as the fake's moves go). The preview finds the wall, so a click at (8, 0.2) asks the
-    // extend, and the core refuses it, the end unmoved, in its words.
+    // as the fake's moves go), and its solve with the end there fails. The preview finds the
+    // wall, so a click at (8, 0.2) asks the extend, and the core refuses it, the end unmoved,
+    // in its words.
     let f = fixture();
-    f.sketches.answer_moves(|begin, to| {
+    let held = Arc::new(Mutex::new(None::<usize>));
+    let holds = Arc::clone(&held);
+    f.sketches.answer(move |system| {
+        let mut solved = silico_core::fake::FakeSketches::as_sent(system);
+        let x = holds.lock().unwrap().and_then(|x| system.values.get(x));
+        if x.is_some_and(|x: &f64| *x > 20.0) {
+            solved.status = silico_protocol::SolveStatus::Failed;
+        }
+        Ok(solved)
+    });
+    f.sketches.answer_moves(move |begin, to| {
         Ok(if to[0] > 20.0 {
+            let silico_protocol::Dragged::Point(point) = begin.dragged else {
+                panic!("an extend drags a point")
+            };
+            let silico_protocol::SketchGeometry::Point(at) =
+                &begin.system.geometry[point.geometry().0 as usize]
+            else {
+                panic!("a point's geometry is a point")
+            };
+            *held.lock().unwrap() = Some(at.x.0 as usize);
             silico_protocol::Moved {
                 status: silico_protocol::SolveStatus::Success,
                 values: Some(begin.system.values.clone()),
@@ -29941,7 +29961,9 @@ fn extend_clicks_again_after_the_core_refuses_its_extend() {
     settled(&mut h);
     let said = h.state().tabs()[0].message.clone().unwrap_or_default();
     assert!(
-        said.contains("changes nothing: its constraints hold its end pa000002 where it is"),
+        said.contains(
+            "changes nothing: its end pa000002 stays where it is, and its constraints don't keep it at the target"
+        ),
         "{said}"
     );
     assert!(anywhere(&h, &said));

@@ -1433,6 +1433,174 @@ fn a_line_sent_within_the_floor_of_its_other_end_is_too_short_before_any_drag() 
     assert_eq!(fake.drag_calls(), []);
 }
 
+/// A line's end, the drag leaving it where it was, or nearly: whether the extend is made is
+/// the solve's to say.
+struct Stays {
+    /// Where the line's end is, its other end at (10, 0).
+    end: [f64; 2],
+    /// Where it's sent.
+    to: [f64; 2],
+    /// Where the drag leaves it.
+    left: [f64; 2],
+    /// Where the solve from the target puts it; none, its solve failing.
+    solved: Option<[f64; 2]>,
+}
+
+impl Stays {
+    fn extended(self) -> Result<Edited, Error> {
+        let Stays {
+            end,
+            to,
+            left,
+            solved,
+        } = self;
+        // b0 runs on from the end to (−8, 0).
+        let before = doc(
+            &[
+                p("p0000000", [10.0, 0.0]),
+                p("p0000001", end),
+                p("p0000002", [-8.0, 0.0]),
+            ],
+            &[
+                line("a0000000", "p0000000", "p0000001"),
+                line("b0000000", "p0000001", "p0000002"),
+            ],
+            &[],
+            &[],
+        );
+        let mut fake = FakeSketches::new();
+        fake.answer_moves(move |begin, _| Ok(frame_at(begin, left)));
+        fake.answer(move |system| {
+            let mut answer = FakeSketches::as_sent(system);
+            // The first is the origin.
+            for geometry in system.geometry.iter().skip(1) {
+                if let SketchGeometry::Point(PointValues { x, y }) = geometry {
+                    let (x, y) = (x.0 as usize, y.0 as usize);
+                    if [answer.values[x], answer.values[y]] == to {
+                        match solved {
+                            Some(at) => (answer.values[x], answer.values[y]) = (at[0], at[1]),
+                            None => answer.status = SolveStatus::Failed,
+                        }
+                    }
+                }
+            }
+            Ok(answer)
+        });
+        extend(
+            sketch_of(&before),
+            &id("a0000000"),
+            End::End,
+            By::To(xy(to[0], to[1])),
+            &mut fake,
+        )
+    }
+
+    #[track_caller]
+    fn made(self) {
+        let to = self.to;
+        let edited = self.extended().unwrap();
+        assert_eq!(at(&edited.sketch, "p0000001"), to);
+        assert_eq!(edited.modified, [id("p0000001")]);
+    }
+
+    #[track_caller]
+    fn refused(self) {
+        let e = self.extended().unwrap_err();
+        assert_eq!(
+            (e.code(), e.parameter(), e.suggestion()),
+            (
+                ErrorCode::InvalidResult,
+                Some("by"),
+                Some("remove or change the constraints that keep the line's end from the target")
+            ),
+            "{e}"
+        );
+        assert_eq!(e.elements(), ["a0000000", "p0000001"], "{e}");
+        assert!(
+            e.message().ends_with(
+                "changes nothing: its end p0000001 stays where it is, and its constraints don't keep it at the target"
+            ),
+            "{e}"
+        );
+    }
+}
+
+#[test]
+fn a_line_whose_end_the_drag_leaves_is_extended_only_where_the_solve_keeps_it_at_the_target() {
+    let there = |solved| Stays {
+        end: [0.0, 0.0],
+        to: [-5.0, 0.0],
+        left: [0.0, 0.0],
+        solved,
+    };
+    there(Some([-5.0, 0.0])).made();
+    // Kept to the gate's 1e-7 mm; farther off, back where it was, or not solved, it isn't.
+    there(Some([-4.999_999_91, 0.0])).made();
+    there(Some([-4.999_999_89, 0.0])).refused();
+    there(Some([0.0, 0.0])).refused();
+    there(None).refused();
+    // Exactly 1e-7 mm off, the target at the origin so that the numbers hold it.
+    let to_the_origin = |solved| Stays {
+        end: [5.0, 0.0],
+        to: [0.0, 0.0],
+        left: [5.0, 0.0],
+        solved: Some(solved),
+    };
+    to_the_origin([1e-7, 0.0]).made();
+    to_the_origin([1.000_000_1e-7, 0.0]).refused();
+}
+
+#[test]
+fn a_line_whose_end_the_drag_moves_past_the_floor_is_extended_wherever_its_solve_puts_it() {
+    // The drag leaves it 1e-7 mm along, which the gate counts as where it was, or a hair more,
+    // which it doesn't: then the end lands where the edit's solve puts it, and isn't judged.
+    let left = |x| Stays {
+        end: [0.0, 0.0],
+        to: [-5.0, 0.0],
+        left: [x, 0.0],
+        solved: Some([0.0, 0.0]),
+    };
+    left(-1e-7).refused();
+    left(-1.000_000_1e-7).made();
+}
+
+#[test]
+fn a_line_sent_within_the_floor_of_its_end_is_extended_where_its_solve_leaves_it_nearer_there() {
+    // So small a move says nothing of its constraints, whether the drag makes it or not.
+    for left in [[0.0, 0.0], [-5e-8, 0.0]] {
+        let sent = |solved| Stays {
+            end: [0.0, 0.0],
+            to: [-5e-8, 0.0],
+            left,
+            solved: Some(solved),
+        };
+        sent([-5e-8, 0.0]).made();
+        sent([-2.6e-8, 0.0]).made();
+        sent([-2.5e-8, 0.0]).refused();
+        sent([0.0, 0.0]).refused();
+    }
+    // 1e-7 mm on is within it still: brought back, it's refused, though 1e-7 mm of the target.
+    Stays {
+        end: [0.0, 0.0],
+        to: [-1e-7, 0.0],
+        left: [0.0, 0.0],
+        solved: Some([0.0, 0.0]),
+    }
+    .refused();
+}
+
+#[test]
+fn a_line_whose_end_stays_is_refused_though_its_target_would_collapse_its_neighbour() {
+    // At (−8, 0) b0, from the end to there, has no length: no sketch to solve.
+    Stays {
+        end: [0.0, 0.0],
+        to: [-8.0, 0.0],
+        left: [0.0, 0.0],
+        solved: Some([-8.0, 0.0]),
+    }
+    .refused();
+}
+
 #[test]
 fn a_line_ending_at_an_arcs_moving_end_is_not_met() {
     // b0 runs from (−20, −10) to e0, r0's end at (0, 10), crossing r0's circle again at

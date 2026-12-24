@@ -1453,7 +1453,7 @@ fn a_held_lines_refusal_is_the_rule_by_its_code_and_the_line_and_end_it_names() 
     };
     // The result refused, naming the line and its moving end: the held line, in any words.
     for message in [
-        "extending line n0000003 by 1 changes nothing: its constraints hold its end p0000002 where it is",
+        "extending line n0000003 by 1 changes nothing: its end p0000002 stays where it is, and its constraints don't keep it at the target",
         "worded otherwise",
     ] {
         assert_eq!(
