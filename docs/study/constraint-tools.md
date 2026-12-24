@@ -615,7 +615,7 @@ The refusal doesn't contradict SD7. The line between the two is already drawn in
 The places two curves can be tangent *at* are the ends they share, and the ends of one that a constraint holds on the other. Three forms hold a point on a curve: an `on`, a `tangent_on` (its `at` on its `b`), and a `midpoint` (its `point` on its `line`).
 
 - **None:** an edge `tangent {a, b, side}`.
-- **One:** tangent there. A shared end gives `tangent_at {a, b, at, direction}`. An end held on gives `tangent_on {a: the curve that ends there, at, b, direction}`, and replaces each `on` that holds it (C5). Where a `tangent_on` already holds it, that's C6's repeat. Where a `midpoint` holds it, the `tangent_on` is added beside the midpoint, which stays: its point-on-line is then said twice and reads redundant, the plain kind, where an edge `tangent` there would be redundant only at the solution, as the gate refuses it beside an `on`.
+- **One:** tangent there. A shared end gives `tangent_at {a, b, at, direction}`. An end held on gives `tangent_on {a: the curve that ends there, at, b, direction}`, and replaces each `on` that holds it (C5). Where a `tangent_on` already holds it, that's C6's repeat. Where a `midpoint` holds it, the `tangent_on` is added beside the midpoint, which stays: its point-on-line is then said twice, so the solve finds one of the two redundant in part (`constraints_partially_redundant`), wherever the sketch is drawn, where an edge `tangent` there would be redundant only at the solution, as the gate refuses it beside an `on`.
 - **More than one:** refused, unless a point picked with the curves is one of them, and then it's there.
 
 `a` and `b` are in pick order wherever the structure doesn't fix them.
@@ -624,7 +624,7 @@ The places two curves can be tangent *at* are the ends they share, and the ends 
 
 - **A line's side:** the centre's signed distance off the line, as Smart Dimension measures a point's distance from its line (to the left, facing from `from` to `to`, positive): positive `left`, negative `right`. An axis runs toward +x or +y. A distance that rounds to 0 nm is refused: "the centre of circle ce000002 is on line ne000002: which side it's tangent on is unclear; move one off the other first", as Smart Dimension refuses a point on its line. A line of no length is refused too: "line ne000009 has no length, so it has no side for circle ce000001 to be tangent on".
 - **Two rounds:** `outside` where the centres are at least the larger radius apart, else `inside`. This is FreeCAD's rule.
-- **`tangent_on`'s direction:** `same` where `a`, leaving `at`, runs as `b`'s own direction there, the dot product at least 0. This is trim's `drawn` (now in `document/sketch_edit.rs`, beside the leaving-direction helper both use), and the tool calls that function, not a copy.
+- **`tangent_on`'s direction:** `same` where `a`, leaving `at`, runs as `b`'s own direction there, the dot product at least 0. This is `drawn` in `document/sketch_edit.rs`, beside the leaving-direction helper. It was trim's; since 2026-12-24 a trim's tangency takes its `direction` from the edge tangent's `side` (docs/ports/sketch-edit.md, decision 8), and the tools alone read the drawing, having no side.
 - **`tangent_at`'s direction:** `same` where `a` arriving at `at` and `b` leaving it have a dot product of at least 0. It uses the same leaving-direction helper.
 
 **Refused by the tool:**
@@ -816,7 +816,7 @@ The study's separate Fix step, with its form, schema, and oracle case, is gone.
 - **I read the gate as taking a `tangent_on` beside an `on` of the same point and curve** (its tangent rule pairs an edge `tangent` with either). I didn't run it; test 7 proves it. If it's refused, the order becomes remove, then add, with an undo to the revision when the add is refused.
 - **Which member moves** when a relation is added is the solver's choice, and isn't promised.
 - **A pin on an unsolved sketch** is taken at the coordinates the read shows. The same is true of Smart Dimension.
-- **A `tangent_on` beside a `midpoint`** of the same point and line reads redundant. Loud and harmless, and the same whichever was added first. The gate's tangent rule counts a `midpoint` hold as it counts an `on`'s, by the same list (`Form::hold`), since #498: an edge `tangent` beside the midpoint is refused at whichever of the two comes later, and its suggestion is this `tangent_on`, keeping the midpoint, unless a `tangent_on` of the two curves, either way round, already makes them tangent, when it says to remove the tangent.
+- **A `tangent_on` beside a `midpoint`** of the same point and line reads redundant in part. Loud and harmless, and the same whichever was added first. The gate's tangent rule counts a `midpoint` hold as it counts an `on`'s, by the same list (`Form::hold`), since #498: an edge `tangent` beside the midpoint is refused at whichever of the two comes later, and its suggestion is this `tangent_on`, keeping the midpoint, unless a `tangent_on` of the two curves, either way round, already makes them tangent, when it says to remove the tangent.
 
 ## Method
 

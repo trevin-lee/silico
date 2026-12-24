@@ -117,6 +117,18 @@ impl Fixture {
             .clone()
     }
 
+    /// The model's problems, and the codes of its warnings of redundant constraints.
+    fn redundant(&self) -> (Value, Vec<String>) {
+        let checked = self.ran(
+            "check",
+            r#"{"session": "s1", "model": "current", "fresh": false}"#,
+        );
+        let codes = checked["warnings"].as_array().unwrap().iter();
+        let codes = codes.map(|w| w["code"].as_str().unwrap().to_owned());
+        let redundant = codes.filter(|code| code.ends_with("redundant")).collect();
+        (checked["problems"].clone(), redundant)
+    }
+
     /// The sketch `s0000001` as the file on disk holds it.
     fn saved_sketch(&self) -> Value {
         let text = std::fs::read_to_string(self.path()).unwrap();
@@ -304,11 +316,13 @@ fn a_curve_cut_at_a_point_held_on_its_tangent_is_tangent_there_and_solves_no_wor
     // docs/ports/sketch-edit.md, §3 and §4 (#593, #556): split at the contact, or trimmed back
     // to it from either side, the curve's piece ends at ps000001, which another constraint
     // holds on the tangent curve, so the edge tangency becomes that piece's tangent_on there.
-    // The edit's own solve judges it: it must find nothing redundant or in conflict that the
-    // solve before didn't, and the file must hold what the sketch solves to. By hand: the
-    // tangent curve runs along +x at the contact, and a piece that ends there leaves it back
-    // along -x (opposite), one that starts there along +x (same). As drawn, and with the point
-    // a nanometre along and a tenth of one off, as a solve may leave it.
+    // The edit's own solve judges it: it must find nothing wholly redundant or in conflict that
+    // the solve before didn't, and one constraint redundant in part, since the tangent_on and
+    // what holds the point both say it's on the curve; and the file must hold what the sketch
+    // solves to. By hand: the tangent curve runs along +x at the contact, and a piece that ends
+    // there leaves it back along -x (opposite), one that starts there along +x (same). As
+    // drawn, and with the point a nanometre along and a tenth of one off, as a solve may leave
+    // it.
     let documents: [fn([f64; 2]) -> String; 2] = [
         tangent_line_and_an_arc_from_the_contact,
         tangent_arc_and_a_lines_middle_at_the_contact,
@@ -333,19 +347,9 @@ fn a_curve_cut_at_a_point_held_on_its_tangent_is_tangent_there_and_solves_no_wor
                 }
                 let done = f.call(edit, &request.to_string());
                 assert_eq!(done["ok"], true, "{case}: {done}");
-                let checked = f.ran(
-                    "check",
-                    r#"{"session": "s1", "model": "current", "fresh": false}"#,
-                );
-                assert_eq!(checked["problems"], json!([]), "{case}: {checked}");
-                assert!(
-                    checked["warnings"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .all(|w| w["code"] != "constraints_redundant"),
-                    "{case}: {checked}"
-                );
+                let (problems, redundant) = f.redundant();
+                assert_eq!(problems, json!([]), "{case}");
+                assert_eq!(redundant, ["constraints_partially_redundant"], "{case}");
                 f.close();
                 f.open();
                 assert_eq!(f.problems(), json!([]), "{case}: reopened");
@@ -364,4 +368,17 @@ fn a_curve_cut_at_a_point_held_on_its_tangent_is_tangent_there_and_solves_no_wor
             }
         }
     }
+}
+
+#[test]
+fn an_on_left_beside_the_tangent_on_a_cut_would_make_is_wholly_redundant() {
+    // Why a cut at a point an `on` holds on the tangent curve is refused, not converted
+    // (docs/ports/sketch-edit.md, section 3): the line up to the contact, tangent on the circle
+    // there, with the `on` that held its end left in. The tangent_on puts the end on the
+    // circle, so the `on` says nothing more: wholly redundant, not in part.
+    let sketch = r#"{"id": "s0000001", "type": "sketch", "v": 1, "name": "Contact", "plane": "xy", "points": [{"id": "pa000001", "x": 0, "y": 0, "construction": false}, {"id": "pc000001", "x": 20, "y": 5, "construction": false}, {"id": "ps000001", "x": 20, "y": 0, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "ps000001", "construction": false}], "circles": [{"id": "ca000001", "center": "pc000001", "radius": 5, "construction": false}], "arcs": [], "constraints": [{"id": "ko000001", "type": "on", "point": "ps000001", "curve": "ca000001"}, {"id": "kt000001", "type": "tangent_on", "a": "na000001", "at": "ps000001", "b": "ca000001", "direction": "opposite"}]}"#;
+    let f = opened(&document(&[sketch]));
+    let (problems, redundant) = f.redundant();
+    assert_eq!(problems, json!([]));
+    assert_eq!(redundant, ["constraints_redundant"]);
 }
