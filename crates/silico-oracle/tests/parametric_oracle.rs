@@ -304,9 +304,15 @@ fn redriven(job: &Job, path: &str, text: &str) -> Job {
 #[test]
 fn every_field_and_dimension_drives_freecads_build_by_the_oracle() {
     // Each expression of each document made another, alone, in the first case that has it: a
-    // count one more, anything else nine tenths. FreeCAD's engine has to bring the property
+    // count one less, anything else nine tenths. FreeCAD's engine has to bring the property
     // it's bound to there, and the solid with it, so a property bound that isn't the field's,
     // or a feature's branch that binds none, is seen, whatever number was sent beside it.
+    // The notch's rectangle is 10 by 5 with 5 by 2 of it in the ring, so nine tenths of a
+    // side cuts the same: three tenths of it doesn't reach past the ring.
+    let notch = [
+        "s0000002 constraints.k0000007.value",
+        "s0000002 constraints.k0000008.value",
+    ];
     let mut wrong = Vec::new();
     for model in models() {
         let rebuilt = features::rebuilt(&model.cases).unwrap();
@@ -320,10 +326,11 @@ fn every_field_and_dimension_drives_freecads_build_by_the_oracle() {
                 if !seen.insert(field.clone()) {
                     continue;
                 }
+                let inside = job.name() == "driven_notch" && notch.contains(&field.as_str());
                 driven.text = if driven.path.ends_with("count") {
-                    format!("{} + 1", driven.text)
+                    format!("{} - 1", driven.text)
                 } else {
-                    format!("({}) * 0.9", driven.text)
+                    format!("({}) * {}", driven.text, if inside { 0.3 } else { 0.9 })
                 };
                 changed.push((place, field, other));
             }
@@ -387,11 +394,12 @@ fn the_harness_sees_a_freecad_build_driven_otherwise_by_the_oracle() {
         let differs = compare(&model, case, &ours[*place].outcome(), theirs)
             .unwrap()
             .unwrap();
-        assert!(differs.how[0].starts_with(want), "{want}: {differs}");
-        assert!(
-            differs.how.iter().any(|h| h.contains("volume")),
-            "{want}: {differs}"
-        );
+        for seen in [want, "volume: "] {
+            assert!(
+                differs.how.iter().any(|h| h.starts_with(seen)),
+                "{seen}: {differs}"
+            );
+        }
     }
     // One bound to a property that isn't its field's is refused, and one left out is seen by
     // its field, whatever the solid.

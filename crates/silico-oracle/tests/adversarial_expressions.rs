@@ -577,6 +577,9 @@ fn a_field_the_harness_cant_drive_is_refused_by_name_and_never_left_a_number() {
         d["features"][1]["plane"] = json!({"feature": "w0000001", "x": "+x", "reversed": false});
         d["features"][1]["note"] =
             json!("FreeCAD: offset 0 0 0; axis 0 0 1; angle 0; reversed false.");
+        // The box less the pocket, its centre at (4, 4, 1).
+        d["features"][2]["note"] =
+            json!("Expected: volume 968; center 10.1983471074 5.03305785124 -0.549586776859.");
         d["features"].as_array_mut().unwrap().insert(
             1,
             json!({"id": "w0000001", "type": "plane", "v": 1, "name": "Datum",
