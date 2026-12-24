@@ -9,6 +9,8 @@
 //!
 //! Every place is worked by hand: curves touching at the origin, or on the line y = 0.
 
+use proptest::prelude::*;
+use proptest::test_runner::RngSeed;
 use silico_core::document::sketch_edit::{Split, Trim, join, merge, split, trim};
 use silico_core::document::{
     Direction, Document, ElementId, Form, Operation, Reference, Sketch, read, validate,
@@ -847,5 +849,212 @@ fn every_curve_held_tangent_at_the_shared_end_becomes_tangent_there() {
                 );
             }
         }
+    }
+}
+
+// ---- any of them together, in any order
+
+/// One constraint of a random sketch about the contact: which, and two choices.
+type Pick = (u8, bool, bool);
+
+/// The constraint `pick` says, named `name`, over [`touching`]'s curves, an arc n from s about
+/// (0, 2), a quarter turn to (2, 2), and a line d from (8, −6) to (8, 4), which crosses a at
+/// (8, 0) or (8, −4).
+fn constraint(name: &str, (which, first, second): Pick) -> String {
+    let (a, b) = if first {
+        ("a0000000", "y0000000")
+    } else {
+        ("y0000000", "a0000000")
+    };
+    let arm = if first { "m0000000" } else { "n0000000" };
+    let direction = if second { "same" } else { "opposite" };
+    match which {
+        // The side the pair takes: the gate refuses the others, which are left out.
+        0 => tangent(name, a, b, if second { "left" } else { "right" }),
+        1 => tangent(name, a, b, if second { "outside" } else { "inside" }),
+        2 => on(name, "s0000000", "y0000000"),
+        3 => tangent_on(name, arm, "s0000000", "y0000000", direction),
+        4 => tangent_on(name, arm, "s0000000", "a0000000", direction),
+        5 => {
+            format!(r#"{{"id": "{name}", "type": "midpoint", "point": "s0000000", "line": "{a}"}}"#)
+        }
+        6 => format!(
+            r#"{{"id": "{name}", "type": "tangent_at", "a": "m0000000", "b": "n0000000", "at": "s0000000", "direction": "{direction}"}}"#
+        ),
+        7 => {
+            let (a, b) = if first {
+                ("a0000000", "d0000000")
+            } else {
+                ("d0000000", "a0000000")
+            };
+            format!(r#"{{"id": "{name}", "type": "perpendicular", "a": "{a}", "b": "{b}"}}"#)
+        }
+        8 => format!(
+            r#"{{"id": "{name}", "type": "point_line_distance", "point": "s0000000", "line": "{a}", "value": 0, "side": "left", "driving": false}}"#
+        ),
+        _ => tangent(name, a, arm, if second { "outside" } else { "inside" }),
+    }
+}
+
+/// [`touching`]'s curves with n and d beside them, and each of `picks` the gate takes beside
+/// those before it.
+fn any_of(a: Kind, y: Kind, held: bool, picks: &[Pick]) -> Document {
+    let mut document = touching(a, y, true, None, false);
+    let extra = doc(
+        &[
+            point("s0000000", 0.0, 0.0),
+            point("n0000001", 0.0, 2.0),
+            point("n0000002", 2.0, 2.0),
+            point("d0000001", 8.0, -6.0),
+            point("d0000002", 8.0, 4.0),
+        ],
+        &[line("d0000000", "d0000001", "d0000002")],
+        &[],
+        &[arc("n0000000", "n0000001", "s0000000", "n0000002")],
+        &[],
+    );
+    let extra = sketch_of(&extra).clone();
+    let Operation::Sketch(sketch) = &mut document.features[0].operation else {
+        panic!("not a sketch");
+    };
+    sketch.points.extend(extra.points.into_iter().skip(1));
+    sketch.lines.extend(extra.lines);
+    sketch.arcs.extend(extra.arcs);
+    // The constraint list alone changes from here: read with the geometry each time.
+    sketch
+        .constraints
+        .retain(|c| held && c.id == id("h0000000"));
+    let mut kept = document;
+    for (i, pick) in picks.iter().enumerate() {
+        let one = constraint(&format!("k{i:07}"), *pick);
+        // A constraint reads the same in any sketch, so read alone and put in this one.
+        let read = read(document_of_constraint(&one).as_bytes()).unwrap();
+        let mut trial = kept.clone();
+        let Operation::Sketch(sketch) = &mut trial.features[0].operation else {
+            panic!("not a sketch");
+        };
+        sketch
+            .constraints
+            .extend(sketch_of(&read).constraints.iter().cloned());
+        if validate(&trial).is_ok() {
+            kept = trial;
+        }
+    }
+    kept
+}
+
+/// A document of no geometry and this constraint, which reads, though the gate refuses it.
+fn document_of_constraint(constraint: &str) -> String {
+    document(&fields("", "", "", "", constraint))
+}
+
+/// `sketch` with its constraints in ID order, as a save writes them.
+fn sorted(mut sketch: Sketch) -> Sketch {
+    sketch.constraints.sort_by(|a, b| a.id.cmp(&b.id));
+    sketch
+}
+
+/// An edit of a at `parameter`, of `before`: refused in the edit's words, naming only
+/// members of `before` and saying what to do; or its sketch, which the gate takes.
+fn refused_or_gated(
+    before: &Document,
+    edit: &str,
+    parameter: &str,
+    result: Result<Sketch, Error>,
+) -> Result<Option<Sketch>, TestCaseError> {
+    match result {
+        Err(e) => {
+            prop_assert_eq!(e.code(), ErrorCode::InvalidInput, "{:?}", e);
+            prop_assert_eq!(e.parameter(), Some(parameter), "{:?}", e);
+            let ours = format!("the {edit} would make constraint ");
+            prop_assert!(
+                e.message().starts_with(&ours) || e.message().ends_with("on no piece of it"),
+                "{:?}",
+                e
+            );
+            prop_assert!(e.suggestion().is_some(), "{:?}", e);
+            for named in e.elements() {
+                let ours = sketch_of(before)
+                    .elements()
+                    .any(|(id, _)| id.as_str() == named);
+                prop_assert!(ours, "{} isn't the sketch's: {:?}", named, e);
+            }
+            Ok(None)
+        }
+        Ok(sketch) => {
+            let mut after = before.clone();
+            after.features[0].operation = Operation::Sketch(sketch.clone());
+            if let Err(invalid) = validate(&after) {
+                return Err(TestCaseError::fail(format!(
+                    "the gate refuses the {edit}: {:?}\n{sketch:?}",
+                    invalid.errors()
+                )));
+            }
+            Ok(Some(sorted(sketch)))
+        }
+    }
+}
+
+/// An edit's result with as many new IDs as it asks for, up to 12.
+fn with_ids<T>(edit: impl Fn(&[ElementId]) -> Result<T, Error>) -> Result<T, Error> {
+    let ids: Vec<ElementId> = (0..=12).map(|i| id(&format!("w{i:07}"))).collect();
+    for n in 0..ids.len() {
+        match edit(&ids[..n]) {
+            Err(e) if e.parameter() == Some("ids") => {}
+            other => return other,
+        }
+    }
+    panic!("the edit takes more than 12 new IDs")
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 2000,
+        failure_persistence: None,
+        rng_seed: RngSeed::Fixed(0x7a6e),
+        ..ProptestConfig::default()
+    })]
+
+    /// Curves touching at s, any constraints the gate takes among the curves there, said any
+    /// number of times: a split at s and a trim back to it, or to d, from either side is
+    /// refused in its own words, naming the sketch's own members, or gives a sketch the gate
+    /// takes; and either way the constraints' order in the list changes nothing (the port
+    /// note: "Nothing depends on constraint order").
+    #[test]
+    fn any_cut_at_a_contact_is_refused_or_gated_whatever_the_lists_order(
+        pair in 0..PAIRS.len(),
+        held in any::<bool>(),
+        picks in prop::collection::vec((0u8..10, any::<bool>(), any::<bool>()), 0..=8),
+        order in prop::collection::vec(any::<u16>(), 9),
+    ) {
+        let (a, y) = PAIRS[pair];
+        let before = any_of(a, y, held, &picks);
+        let mut shuffled = before.clone();
+        let Operation::Sketch(sketch) = &mut shuffled.features[0].operation else {
+            panic!("not a sketch");
+        };
+        let mut keyed: Vec<_> = order.iter().zip(sketch.constraints.drain(..)).collect();
+        keyed.sort_by_key(|(key, _)| **key);
+        sketch.constraints = keyed.into_iter().map(|(_, c)| c).collect();
+        let curve = id("a0000000");
+        // Along a either side of s, and past d.
+        let y_at = |x: f64| if a == Kind::Line { 0.0 } else { libm::sqrt(100.0 - x * x) - 10.0 };
+        for x in [-6.0, 4.0, 9.0] {
+            let pick = [x, y_at(x)];
+            let [one, other] = [&before, &shuffled].map(|document| {
+                let result = with_ids(|ids| trim(sketch_of(document), &curve, pick, ids));
+                refused_or_gated(document, "trim", "pick", result.map(|t| t.edited.sketch))
+            });
+            prop_assert_eq!(one?, other?, "trimmed at {}", x);
+        }
+        let at: &[[f64; 2]] = match a {
+            Kind::Circle => &[[0.0, 0.0], [0.0, -20.0]],
+            _ => &[[0.0, 0.0]],
+        };
+        let [one, other] = [&before, &shuffled].map(|document| {
+            let result = with_ids(|ids| split(sketch_of(document), &curve, at, ids));
+            refused_or_gated(document, "split", "at.0", result.map(|s| s.edited.sketch))
+        });
+        prop_assert_eq!(one?, other?, "split");
     }
 }
