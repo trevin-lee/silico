@@ -629,5 +629,8 @@
     VP.request();
   };
 
+  // For simulate.js, which draws its own coloured skin among the bodies.
+  VP.addGroup = (g) => scene.add(g); VP.lineMesh = lineMesh; VP.ray = ray;
+
   window.VP = VP;
 })();

@@ -1,0 +1,113 @@
+/* The Simulation workspace (js/simulate.js, js/simpanels.js). Only what styles.css's components
+   don't have; every colour is one of its tokens, but the scale's own ramp (js/simfield.js). */
+
+/* The workspace's name is the toolbar's menu, in Design too. */
+.tb-ws.sim-ws { background: none; border-top: 0; border-left: 0; border-bottom: 0; gap: 4px; align-items: center; padding-bottom: 0; }
+.tb-ws.sim-ws svg { width: 8px; height: 8px; }
+.tb-ws.sim-ws:hover { color: var(--g1000); }
+.tb-tab:disabled { color: var(--g400); }
+span.tb-label:hover { background: none; color: var(--g550); }
+
+/* Run carries the check's state: what stops it, a warning, or nothing. */
+.btn-finish.sim-run.stop { background: var(--g300); color: var(--g800); }
+.btn-finish.sim-run.stop svg { color: var(--red); }
+.btn-finish.sim-run.stop:hover { background: var(--g350); color: var(--g1000); }
+.btn-finish.sim-run.now { background: var(--g300); color: var(--g750); }
+.btn-finish.sim-run.busy { background: #5c001a; color: #ffd1d6; }
+.btn-finish.sim-run.busy:hover { background: #800027; }
+.sim-count { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--red-fill); color: #fff; font-size: 10.5px; line-height: 16px; text-align: center; }
+
+/* The check: one row a thing, its fix at its right. */
+.sim-ck-head { padding: 2px var(--pad) 4px; }
+.sim-check { display: flex; flex-direction: column; gap: 1px; padding: 0 6px; }
+.sim-ck { display: grid; grid-template-columns: 14px 1fr auto; gap: 8px; align-items: start; padding: 5px 6px; border-radius: var(--r-sm); }
+.sim-ck > span { display: grid; place-items: center; height: 16px; color: var(--g550); }
+.sim-ck > .err-text { color: var(--red); } .sim-ck > .warn-text { color: var(--orange); }
+.sim-ck .s { color: var(--g550); font-size: var(--fs-small); }
+.sim-ck.stop, .sim-ck.warn { background: var(--g150); }
+.sim-ck .btn { margin-top: -1px; }
+.sim-check.flash .sim-ck.stop { box-shadow: inset 0 0 0 1px var(--red); }
+.sim-motions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.sim-motions button { height: 18px; padding: 0 6px; border-radius: 3px; background: var(--g250); color: var(--g750); font-size: var(--fs-small); }
+.sim-motions button:hover { background: var(--g350); color: var(--g1000); }
+.sim-motions button.on { background: var(--blue); color: var(--blue-text); }
+.sim-acts { display: flex; align-items: center; gap: 6px; padding: 8px var(--pad); }
+
+/* A run's phases. */
+.sim-phases { padding: 2px var(--pad); }
+.sim-ph { display: grid; grid-template-columns: 14px auto 1fr auto; gap: 2px 8px; align-items: center; min-height: 24px; color: var(--g550); }
+.sim-ph.past { color: var(--g750); } .sim-ph.now { color: var(--g1000); }
+.sim-ph .t { font-variant-numeric: tabular-nums; }
+.sim-ph .progress { grid-column: 2 / -1; width: 100%; margin-bottom: 4px; }
+.sim-dot { width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--g350); justify-self: center; }
+
+/* Dialogs. */
+.sim-kinds { padding: 2px var(--pad) 6px; }
+.sim-kinds .choice.on { border-color: var(--blue); background: var(--blue-fill-a); }
+.sim-kinds .choice:disabled { opacity: .5; }
+.sim-seg button { padding: 0 6px; white-space: nowrap; }
+.sim-from .seg { flex-wrap: wrap; }
+.sim-faces { flex-wrap: wrap; padding: 3px 4px 3px 6px; gap: 4px; }
+.selbox.sim-faces .chip { height: 18px; padding-right: 2px; }
+.selbox.sim-faces .chip.lost { background: #5c001a; color: #ffd1d6; }
+.sim-faces .chip button { display: grid; place-items: center; width: 14px; height: 14px; border-radius: 3px; color: inherit; opacity: .7; }
+.sim-faces .chip button:hover { opacity: 1; background: rgba(255,255,255,.14); }
+.sim-faces .chip button svg { width: 9px; height: 9px; }
+.dlg-status.warn { background: var(--alert-warn-bg); color: var(--alert-warn-text); align-items: flex-start; }
+.dlg-status.err { background: var(--alert-red-bg); color: #ffd1d6; align-items: flex-start; }
+.dlg-status.sim-sum { flex-wrap: wrap; }
+.sim-search { margin: 4px var(--pad); padding-left: 6px; color: var(--g550); }
+.sim-mats { margin: 0 6px 4px; max-height: 228px; overflow: auto; }
+.sim-mats button { display: flex; width: 100%; height: 24px; align-items: center; justify-content: space-between; padding: 0 8px; border-radius: var(--r-sm); color: var(--g750); }
+.sim-mats button:hover { background: var(--g250); color: var(--g1000); }
+.sim-mats button.on { background: var(--blue); color: var(--blue-text); }
+.sim-mats .s { color: var(--g550); font-size: var(--fs-small); } .sim-mats .on .s { color: inherit; }
+.sim-log { margin: 0 var(--pad); padding: 8px; background: var(--g50); border-radius: var(--r-sm); color: var(--g750); white-space: pre-wrap; user-select: text; }
+
+/* Results. */
+.sim-table { width: calc(100% - 2 * var(--pad)); margin: 2px var(--pad) 6px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.sim-table th { font-weight: inherit; color: var(--g550); font-size: var(--fs-small); }
+.sim-table th, .sim-table td { text-align: right; height: 22px; padding: 0 0 0 6px; }
+.sim-table th:first-child, .sim-table td:first-child { text-align: left; padding: 0; color: var(--g750); }
+.sim-table .sum td { border-top: 1px solid var(--g300); color: var(--g1000); }
+.sim-probe { display: grid; grid-template-columns: 16px auto 1fr 20px; gap: 8px; align-items: center; height: 24px; padding: 0 var(--pad); }
+.sim-probe .n { width: 16px; height: 16px; border-radius: 50%; background: var(--g300); color: var(--g1000); font-size: 10.5px; line-height: 16px; text-align: center; }
+.sim-probe .ab-btn { height: 20px; min-width: 20px; }
+
+/* The legend floats where the sketch palette does. */
+.sim-legend .p-title .old-word { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.sim-results { padding: 4px !important; }
+.sim-res { display: flex; align-items: center; gap: 8px; width: 100%; height: 24px; padding: 0 6px; border-radius: var(--r-sm); color: var(--g750); }
+.sim-res:hover:not(:disabled) { background: var(--g250); color: var(--g1000); }
+.sim-res.on { color: var(--g1000); background: var(--g300); }
+.sim-res:disabled { color: var(--g400); }
+.sim-res .dot { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--g500); }
+.sim-res.on .dot { border: 3px solid var(--blue-hi); }
+.sim-res .v { margin-left: auto; font-variant-numeric: tabular-nums; }
+.sim-lg-t { color: var(--g550); font-size: var(--fs-small); margin-bottom: 8px; }
+.sim-bar { position: relative; margin: 6px 0 10px 2px; }
+.sim-bar .bar { position: absolute; left: 0; top: 0; bottom: 0; width: 16px; border-radius: 2px; overflow: hidden; }
+.sim-bar .hatch { position: absolute; left: 0; right: 0; background: repeating-linear-gradient(135deg, #0d0d0d 0 2px, transparent 2px 6px); }
+.sim-bar .tk { position: absolute; left: 16px; height: 1px; width: 5px; background: var(--g500); }
+.sim-bar .tk span { position: absolute; left: 10px; top: -8px; white-space: nowrap; color: var(--g700); font-variant-numeric: tabular-nums; }
+.sim-bar .tk.end span { color: var(--g1000); }
+.sim-bar .ymark { position: absolute; left: -3px; width: 26px; height: 2px; background: var(--g1000); }
+.sim-bar .ymark span { position: absolute; left: 29px; top: -7px; white-space: nowrap; color: var(--g1000); }
+.sim-opt { display: flex; align-items: center; gap: 5px; width: 100%; min-height: 22px; padding: 2px 4px; margin: 0 -4px; border-radius: var(--r-sm); color: var(--g550); text-align: left; font-size: var(--fs-small); }
+.sim-opt b { font-weight: inherit; color: var(--g800); }
+.sim-opt .wrap { color: var(--g800); }
+.sim-opt svg { width: 8px; height: 8px; margin-left: auto; }
+.sim-opt:hover { background: var(--g250); }
+.sim-legend.old .bar { filter: saturate(.4) brightness(.72); }
+/* The prototype's own words on its numbers, in the prototype strip's colours: not part of the app. */
+.sim-fake { padding: 5px 10px 6px; border-top: 1px dashed #6d4bb0; color: #a991e0; background: #1b1430; font-size: 10.5px; line-height: 14px; border-radius: 0 0 var(--r) var(--r); }
+
+/* The prototype strip: more states than it was drawn for, and the kinds of colour sight to look with. */
+#proto .proto-list { max-height: calc(100vh - 60px); overflow: auto; }
+#proto .proto-list button { flex: none; }
+#proto .sim-sight { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+#proto .sim-sight button { padding: 0 6px; font-size: 11px; }
+html[data-sight="protan"] #app { filter: url(#sight-protan); }
+html[data-sight="deutan"] #app { filter: url(#sight-deutan); }
+html[data-sight="tritan"] #app { filter: url(#sight-tritan); }
+html[data-sight="grey"] #app { filter: url(#sight-grey); }

@@ -372,8 +372,9 @@
   function renderToolbar() {
     const d = doc(); const inSketch = !!S.sketch;
     $('#toolbar').classList.toggle('disabled', !d);
+    const simBar = window.SIM && SIM.toolbar(d); if (simBar) { $('#toolbar').innerHTML = simBar; return; }
     const tabs = `<div class="tb-tabs" role="tablist">
-      <span class="tb-ws">Design</span>
+      ${window.SIM && d ? SIM.wsButton('Design') : '<span class="tb-ws">Design</span>'}
       <button class="tb-tab ${!inSketch ? 'active' : ''}" role="tab" data-act="noop">Solid</button>
       ${inSketch ? '<button class="tb-tab ctx active" role="tab">Sketch</button>' : ''}
     </div>`;
@@ -421,7 +422,8 @@
     let body = '';
     if (!d) {
       body = `<div class="hint-block" style="margin-top:4px">No document open.<br><br><b>New</b> ${kbd(['Mod', 'N'])} or <b>Open</b> ${kbd(['Mod', 'O'])}, or pick a recent part on the Home page.</div>`;
-    } else {
+    } else if (window.SIM && SIM.on()) body = SIM.browser(d, row);
+    else {
       const err = d.problems.some((p) => p.severity === 'error');
       const E = S.expanded;
       body += row({ id: 'root', depth: 0, caret: E.root, icon: 'doc', name: d.file.replace('.silico', ''), meta: dirty(d) ? 'unsaved' : '', mark: err ? 'error' : null, markTip: "Click to see what's wrong", act: 'rootRow', selected: S.selRow === 'root' });
@@ -455,6 +457,7 @@
         }
       }
     }
+    if (d && S.expanded.root && window.SIM && !SIM.on()) body += SIM.designRows(d, row);
     $('#browser').innerHTML = `<div class="panel-title"><span>Browser</span><span class="grow"></span><button class="ab-btn" data-act="toggleBrowser" aria-label="Collapse browser" data-tip="Collapse">${icon('chevron')}</button></div><div class="panel-body" role="tree" aria-label="Browser tree">${body}</div>`;
   }
   function sketchDefState(d, id) {
@@ -492,7 +495,8 @@
     return html;
   }
   function renderRight() {
-    const d = doc(); let html;
+    const d = doc(); let html = window.SIM ? SIM.right(d) : null;
+    if (html) { $('#right').innerHTML = html; return; }
     if (S.dialog) html = renderDialog(d);
     else if (!d) html = `<div class="panel-title">Properties</div><div class="panel-body"><div class="hint-block">Properties of what you select appear here. Feature dialogs dock here too.</div></div>`;
     else if (S.sketch && window.SK) html = SK.renderProps();
@@ -745,6 +749,7 @@
     else if (S.hover) { const m = VP.model(); const ref = m && (m.faces.find((f) => f.id === S.hover.id) || m.edges.find((e) => e.id === S.hover.id) || m.verts.find((v) => v.id === S.hover.id)); if (ref) mid = `<span class="st-item">${esc(S.hover.id)} · ${S.hover.kind === 'face' ? (ref.kind === 'plane' ? 'Planar' : 'Cylindrical') : S.hover.kind === 'edge' ? ref.kind : 'vertex'} · ${esc(featName(d, ref.maker))}</span>`; }
     else if (S.sel.length) mid = `<span class="st-item">${S.sel.length} selected</span>`;
     else if (S.pickPlane) mid = '<span class="st-item strong">Pick a plane or a flat face to sketch on</span>';
+    if (window.SIM) mid = SIM.status(d) + mid;
     let right = '';
     if (d) {
       if (d.disk === 'changed') right += `<button class="st-item warn-text" data-act="showConflict">${icon('warn')} Changed on disk</button><span class="st-sep"></span>`;
@@ -783,6 +788,7 @@
       <button class="ab-btn" data-act="home3d" data-tip="Home view" data-tipk="Home" style="background:var(--g200)">${icon('home')}</button>
       <button class="ab-btn" data-act="cubeMenu" data-tip="View cube options" data-tipd="Orthographic or perspective" style="background:var(--g200)">${icon('down')}</button>
     </div>`;
+    if (window.SIM) html += SIM.canvasUI(d);
     $('#canvas-ui').innerHTML = html;
   }
   function renderBanner(d) {
@@ -960,9 +966,9 @@
   ];
   function renderProto() {
     const P = S.proto; const cur = PROTO.find((x) => x[0] === P.current);
-    $('#proto').innerHTML = `<button class="proto-toggle" data-act="protoToggle" aria-expanded="${!P.collapsed}" aria-label="Prototype states">Prototype · ${cur ? cur[0] + ' ' + cur[1] : 'states'} ${P.collapsed ? '▾' : '▴'}</button>
+    $('#proto').innerHTML = `<button class="proto-toggle" data-act="protoToggle" aria-expanded="${!P.collapsed}" aria-label="Prototype states">Prototype · ${cur ? cur[0] + ' ' + cur[1] : (window.SIM && SIM.stateName(P.current)) || 'states'} ${P.collapsed ? '▾' : '▴'}</button>
       ${P.collapsed ? '' : `<div class="proto-list">${PROTO.map(([k, l]) => `<button class="${P.current === k ? 'on' : ''}" data-act="proto" data-k="${k}"><span class="pk">${k}</span>${l}</button>`).join('')}
-      <div class="sep"></div><button class="${S.slow ? 'on' : ''}" data-act="protoSlow" title="Each rebuild step takes 650 ms, so Stop can be tried"><span class="pk">${S.slow ? '✓' : ''}</span>Slow kernel</button>
+      <div class="sep"></div><button class="${S.slow ? 'on' : ''}" data-act="protoSlow" title="Each rebuild step takes 650 ms, so Stop can be tried"><span class="pk">${S.slow ? '✓' : ''}</span>Slow kernel</button>${window.SIM ? SIM.protoRows(P.current) : ''}
       <div class="proto-note">Not part of the app: jumps between the states under review.</div></div>`}`;
   }
 
