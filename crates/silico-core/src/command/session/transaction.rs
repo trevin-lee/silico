@@ -24,7 +24,7 @@ use crate::command::wire::Named;
 use crate::document::json::MAX_INPUT_LEN;
 use crate::document::undo::{After, Pushed, UndoStack};
 use crate::document::{self, Document, FeatureId};
-use crate::file::{self, Workspace};
+use crate::file::{self, CLOSING_DROPS, Workspace};
 use crate::kernel::Kernel;
 use crate::recompute::{self, Model};
 use crate::timeline::Excepted;
@@ -1649,7 +1649,7 @@ impl<C: Kernel + 'static> Session<C> {
                 put_back(&path)
             } else {
                 format!(
-                    "make the file at {} a regular file this user may read, or close the session and open the file where it is now",
+                    "make the file at {} a regular file this user may read, or close the session and open the file where it is now: {CLOSING_DROPS}",
                     shown_path(Path::new(&path))
                 )
             };
@@ -1886,10 +1886,10 @@ pub const NOT_RELOADED: &str =
     "the session reads its file before each command to find changes made outside it";
 
 /// What to do about a session's file at `path` (as `open` was given it) gone or grown too
-/// long, outside a transaction: the session may hold the last copy of its text (#524).
+/// long, outside a transaction.
 pub(super) fn put_back(path: &str) -> String {
     format!(
-        "put the file back at {}, or close the session and open the file where it is now: the session holds its text until it's closed (text, at the revision status gives)",
+        "put the file back at {}, or close the session and open the file where it is now: {CLOSING_DROPS}",
         shown_path(Path::new(path))
     )
 }

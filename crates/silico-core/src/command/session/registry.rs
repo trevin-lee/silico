@@ -113,6 +113,9 @@ pub(super) struct Book<C: Kernel + 'static> {
     /// there, and still the session's document. Saves (the design's section 4) and reloads
     /// (decision 2) that put a new file at the path must claim its new inode too.
     pub(super) paths: BTreeMap<PathBuf, SessionId>,
+    /// The sessions about to write a file at a path they've claimed for it ([`reserve`]: a
+    /// Save As, or an open making a document), until it's theirs or the path is given back.
+    pub(super) writing: BTreeSet<SessionId>,
     /// Each directory's rebuild cache, by its path (`file::cache_directory`), cloned for
     /// each session on a document in it.
     pub(super) caches: BTreeMap<PathBuf, Cache>,
@@ -149,6 +152,7 @@ impl<C: Kernel + 'static> Book<C> {
         let (files, paths) = (self.files.len(), self.paths.len());
         self.files.retain(|_, (holder, _)| *holder != id);
         self.paths.retain(|_, holder| *holder != id);
+        self.writing.remove(&id);
         if (files, paths) != (self.files.len(), self.paths.len()) {
             self.claims = self.claims.wrapping_add(1);
         }
@@ -525,11 +529,7 @@ fn open<P: Clients + 'static>(
         }
         claim(registry, opened, &resolved, &resolved, id).map_err(|e| {
             e.opening(path, |holder, found| {
-                if works_on(registry, holder, &resolved, found) {
-                    Holder::WorksOnIt
-                } else {
-                    Holder::Elsewhere
-                }
+                standing(registry, holder, &resolved, found)
             })
         })?;
         (resolved, text, None)
@@ -629,36 +629,45 @@ fn made<P: Clients + 'static>(
             Unresolved::Unreachable(e) => uncreatable(e),
         })?
         .join(name);
+    let exists = || {
+        Problems::from(
+            Error::new(
+                ErrorCode::InvalidInput,
+                format!("{} already exists", shown_path(path)),
+            )
+            .with_parameter("create")
+            .with_suggestion("open it without create, or give another path"),
+        )
+    };
+    if std::fs::symlink_metadata(&resolved).is_ok() {
+        return Err(exists());
+    }
+    // Claimed before it's made, as a Save As claims where it writes: refused, nothing is
+    // made, so the holder never reads a new, empty file at its path and takes it in place of
+    // the text it holds. Let go with the session, if the open ends in none. Nothing is
+    // there, so the holder is about to write there, or has lost its file from there.
+    reserve(registry, id, &resolved).map_err(|taken| {
+        let standing = if taken.writing {
+            Standing::OnlyClaimsIt
+        } else {
+            Standing::LostIt
+        };
+        already_open(path, taken.holder, standing)
+    })?;
     let text = empty_document()?;
     let made = match create_new(&resolved, &text) {
         Ok(made) => made,
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            return Err(Problems::from(
-                Error::new(
-                    ErrorCode::InvalidInput,
-                    format!("{} already exists", shown_path(path)),
-                )
-                .with_parameter("create")
-                .with_suggestion("open it without create, or give another path"),
-            ));
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(exists()),
         Err(e) => return Err(Problems::from(uncreatable(e))),
     };
-    // Removed again if it can't be claimed (a session holds what was at its path, gone
-    // from disk since), or the open ends in no session.
+    // Removed again if it can't be claimed, or the open ends in no session.
     let unmade = MadeFile {
         path: resolved.clone(),
         text: text.clone(),
         kept: false,
     };
-    // The new file is no session's, so the holder claims its path, where nothing was: a file
-    // it holds is gone from there; with none, or with another path too, it's saving here.
-    claim(registry, made, &resolved, &resolved, id).map_err(|e| {
-        e.opening(path, |holder, _| match its_path(registry, holder) {
-            Some(_) => Holder::LostIt,
-            None => Holder::Elsewhere,
-        })
-    })?;
+    claim(registry, made, &resolved, &resolved, id)
+        .map_err(|e| e.opening(path, |_, _| Standing::OnlyClaimsIt))?;
     Ok((resolved, text, unmade))
 }
 
@@ -706,6 +715,8 @@ pub(super) fn claim<P: Clients + 'static>(
             book.files.retain(|_, (holder, _)| *holder != id);
             book.files.insert(file, (id, opened));
             book.paths.insert(resolved.to_owned(), id);
+            // The document an open made there is its session's now.
+            book.writing.remove(&id);
             if moved || !had_path {
                 book.claims = book.claims.wrapping_add(1);
             }
@@ -718,60 +729,71 @@ pub(super) fn claim<P: Clients + 'static>(
 pub(super) enum Unclaimed {
     /// Another session holds it, or is opening it; and the file, kept open, so its inode
     /// isn't given to another before it's compared with what's at that session's path
-    /// ([`works_on`]).
+    /// ([`standing`]).
     Held(SessionId, std::fs::File),
     /// What file it is couldn't be read.
     Unreadable(Error),
 }
 
 /// What the session an `open` is refused for has to do with the file asked for (#524).
-enum Holder {
-    /// It works on it: what to use in place of the open.
-    WorksOnIt,
-    /// Its file is gone from the path asked for, and it holds the text of it: perhaps the
-    /// last copy, which closing the session would drop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Standing {
+    /// It works on it: what to use in place of the open. With `gone`, the file was removed
+    /// since the open read it, and the session holds its text: perhaps the last copy, which
+    /// closing the session would drop.
+    WorksOnIt { gone: bool },
+    /// Its file was gone from the path before a new document was asked for there, and it
+    /// holds the text of it, as above: a session to close, once that's read.
     LostIt,
-    /// It holds another file, or none, or is about to write one there (a Save As): a session
-    /// to close, not to go on in.
-    Elsewhere,
+    /// It claims the file or its path, but works on another file, or none, or is about to
+    /// write one there (a Save As): a session to close, not to go on in.
+    OnlyClaimsIt,
+}
+
+/// The refusal of an `open` of the file at `given`, as `open` was given it, which session
+/// `holder` holds or claims: what to do as it stands to the file ([`Standing`]), the
+/// refusal's one candidate if it works on it.
+pub(super) fn already_open(given: &Path, holder: SessionId, standing: Standing) -> Problems {
+    let held = Error::new(
+        ErrorCode::InvalidInput,
+        format!("{} is already open in session {holder}", shown_path(given)),
+    )
+    .with_parameter("path");
+    let gone =
+        format!("session {holder}'s file is gone from this path, and {holder} holds its text");
+    Problems::from(match standing {
+        Standing::WorksOnIt { gone: false } => held
+            .with_suggestion(format!(
+                "use session {holder}, which this client opened, or close it first"
+            ))
+            .with_candidates([holder.to_string()]),
+        Standing::WorksOnIt { gone: true } => held
+            .with_cause(gone)
+            .with_suggestion(format!(
+                "use session {holder}, which this client opened"
+            ))
+            .with_candidates([holder.to_string()]),
+        Standing::LostIt => held.with_cause(gone).with_suggestion(format!(
+            "read that text first if it's wanted, with text at the revision status gives, since closing {holder} drops it; then close {holder}, which this client opened, and open again"
+        )),
+        Standing::OnlyClaimsIt => held.with_suggestion(format!(
+            "close session {holder}, which this client opened, then open again: {holder} claims it, but may hold another file, or none"
+        )),
+    })
 }
 
 impl Unclaimed {
-    /// The refusal of `open` of the file at `given`, as `open` was given it: held by
-    /// another session, and what to do as that session `stands` to the file ([`Holder`]),
-    /// the refusal's one candidate if it works on it.
+    /// The refusal of `open` of the file at `given`, as `open` was given it: held by another
+    /// session, as it's `standing` to the file ([`already_open`]), or not told apart.
     fn opening(
         self,
         given: &Path,
-        stands: impl FnOnce(SessionId, &std::fs::File) -> Holder,
+        standing: impl FnOnce(SessionId, &std::fs::File) -> Standing,
     ) -> Problems {
-        Problems::from(match self {
-            Unclaimed::Held(holder, found) => {
-                let held = Error::new(
-                    ErrorCode::InvalidInput,
-                    format!("{} is already open in session {holder}", shown_path(given)),
-                )
-                .with_parameter("path");
-                match stands(holder, &found) {
-                    Holder::WorksOnIt => held
-                        .with_suggestion(format!(
-                            "use session {holder}, which this client opened, or close it first"
-                        ))
-                        .with_candidates([holder.to_string()]),
-                    Holder::LostIt => held
-                        .with_cause(format!(
-                            "session {holder}'s file is gone from this path, and {holder} holds its text"
-                        ))
-                        .with_suggestion(format!(
-                            "read that text first if it's wanted (text, at the revision status gives), since closing {holder} drops it; then close {holder}, which this client opened, and open again"
-                        )),
-                    Holder::Elsewhere => held.with_suggestion(format!(
-                        "close session {holder}, which this client opened, then open again: {holder} claims it, but may hold another file, or none"
-                    )),
-                }
-            }
-            Unclaimed::Unreadable(error) => error.with_parameter("path"),
-        })
+        match self {
+            Unclaimed::Held(holder, found) => already_open(given, holder, standing(holder, &found)),
+            Unclaimed::Unreadable(error) => Problems::from(error.with_parameter("path")),
+        }
     }
 
     /// The refusal of a command whose session found the file at `path` (as `open` was given
@@ -793,26 +815,25 @@ impl Unclaimed {
     }
 }
 
-/// Whether going on in session `holder`, which claims the file `open` found at `asked`
-/// (`found`) or its path, is working on that file (#524). It isn't always: a change made
-/// outside a session leaves its claim behind (its file moved, or another put at its path),
-/// and a Save As claims its target before it writes there. True where the session claims one
-/// file at one path ([`its_path`]), and that path leads now, inside the workspace, to
-/// `asked`, a file there or not, or to `found`, or to no file where none is at `asked` any
-/// more either (gone since `open` read it, the session holding its text), where no other
-/// session's claim would refuse its next command ([`claim`]).
-pub(super) fn works_on<P: Clients + 'static>(
+/// What session `holder`, which claims the file `open` found at `asked` (`found`) or its
+/// path, has to do with that file (#524). Going on in it isn't always working on the file: a
+/// change made outside a session leaves its claim behind (its file moved, or another put at
+/// its path), and a Save As claims its target before it writes there. It works on it where
+/// its path ([`its_path`]) leads now, inside the workspace, to `asked`, a file there or not,
+/// or to `found`, or to no file where none is at `asked` any more either (gone since `open`
+/// read it, the session holding its text), and no other session's claim would refuse its
+/// next command ([`claim`]).
+pub(super) fn standing<P: Clients + 'static>(
     registry: &Registry<P>,
     holder: SessionId,
     asked: &Path,
     found: &std::fs::File,
-) -> bool {
-    let Some(path) = its_path(registry, holder) else {
-        return false;
-    };
+) -> Standing {
     // Looked up with the book let go: it reads the disk.
-    let Some(leads) = leads_to(registry.workspace.as_ref(), &path) else {
-        return false;
+    let Some(leads) =
+        its_path(registry, holder).and_then(|path| leads_to(registry.workspace.as_ref(), &path))
+    else {
+        return Standing::OnlyClaimsIt;
     };
     let there = file_at(&leads);
     // At `asked`, whatever file is there now, or none: the session's own save may have renamed
@@ -822,19 +843,26 @@ pub(super) fn works_on<P: Clients + 'static>(
             Some(there) => FileId::of(found).is_ok_and(|file| file == there),
             None => file_at(asked).is_none(),
         };
-    on_it && held_in(&lock(&registry.book), there, &leads, holder).is_none()
+    if on_it && held_in(&lock(&registry.book), there, &leads, holder).is_none() {
+        Standing::WorksOnIt {
+            gone: there.is_none(),
+        }
+    } else {
+        Standing::OnlyClaimsIt
+    }
 }
 
-/// The path session `id` claims, where it claims one file at one path. None while it saves
-/// as another file, whose path it claims before it writes there: a second path or, an
-/// untitled session's first, a path with no file yet.
+/// The path of the file session `id` works on, by its claims. None while it's about to write
+/// one at another path, or its first ([`Book::writing`]): the write may yet fail.
 fn its_path<P: Clients + 'static>(registry: &Registry<P>, id: SessionId) -> Option<PathBuf> {
     let book = lock(&registry.book);
-    let mut paths = book.paths.iter().filter(|(_, holder)| **holder == id);
-    match (paths.next(), paths.next()) {
-        (Some((path, _)), None) if !book.held_by(id).is_empty() => Some(path.clone()),
-        _ => None,
+    if book.writing.contains(&id) {
+        return None;
     }
+    book.paths
+        .iter()
+        .find(|(_, holder)| **holder == id)
+        .map(|(path, _)| path.clone())
 }
 
 /// Session `id`'s claim on its file moved to the file at `resolved` now, which the session's
@@ -876,22 +904,35 @@ pub(super) fn reclaim<P: Clients + 'static>(
     }
 }
 
-/// The path `target`, where session `id`'s Save As is about to write (M5.4), claimed for
-/// it before the write, so no session opens what it writes as it's written: refused,
-/// naming the session, if another holds or is opening the file there (by any path to it)
-/// or the path. The claim on the session's own file stands until [`moved`] lets it go;
-/// [`unreserve`] takes this one back if the write fails.
+/// Why a path couldn't be claimed before a write ([`reserve`]): the session that holds or is
+/// opening the file there, or claims the path, and whether it's about to write there itself,
+/// or elsewhere ([`Book::writing`]).
+pub(super) struct Taken {
+    pub(super) holder: SessionId,
+    writing: bool,
+}
+
+/// The path `target`, where session `id`'s Save As, or its open making a document, is about
+/// to write (M5.4), claimed for it before the write, so no session opens, or reloads, what it
+/// writes as it's written: refused, naming the session, if another holds or is opening the
+/// file there (by any path to it) or the path. The claim on a Save As's own file stands until
+/// [`moved`] lets it go; [`unreserve`] takes this one back if its write fails. An open's is
+/// [`claim`]'s once it's made, or let go with its session.
 pub(super) fn reserve<P: Clients + 'static>(
     registry: &Registry<P>,
     id: SessionId,
     target: &Path,
-) -> Result<(), SessionId> {
+) -> Result<(), Taken> {
     let there = file_at(target);
     let mut book = lock(&registry.book);
     match held_in(&book, there, target, id) {
-        Some(holder) => Err(holder),
+        Some(holder) => Err(Taken {
+            holder,
+            writing: book.writing.contains(&holder),
+        }),
         None => {
             book.paths.insert(target.to_owned(), id);
+            book.writing.insert(id);
             Ok(())
         }
     }
@@ -946,6 +987,7 @@ pub(super) fn unreserve<P: Clients + 'static>(
     let mut book = lock(&registry.book);
     if book.paths.get(target) == Some(&id) {
         book.paths.remove(target);
+        book.writing.remove(&id);
         book.claims = book.claims.wrapping_add(1);
     }
 }
@@ -972,6 +1014,7 @@ pub(super) fn moved<P: Clients + 'static>(
     let mut book = lock(&registry.book);
     book.paths.retain(|_, holder| *holder != id);
     book.paths.insert(resolved.to_owned(), id);
+    book.writing.remove(&id);
     book.files.retain(|_, (holder, _)| *holder != id);
     match opened {
         Ok((file, opened)) => {

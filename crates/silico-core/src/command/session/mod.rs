@@ -105,7 +105,7 @@ mod types;
 mod undo;
 mod waking;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
@@ -483,6 +483,7 @@ impl<P: Clients + 'static> Sessions<P> {
                     opening: BTreeMap::new(),
                     files: BTreeMap::new(),
                     paths: BTreeMap::new(),
+                    writing: BTreeSet::new(),
                     caches: BTreeMap::new(),
                     threads: Threads::new(),
                     released: Threads::new(),
@@ -1405,7 +1406,7 @@ impl<P: Clients + 'static> Sessions<P> {
             move |session, stop, model, _| {
                 let id = session.id;
                 let reserve = |target: &Path| match registry.upgrade() {
-                    Some(registry) => reserve(&registry, id, target),
+                    Some(registry) => reserve(&registry, id, target).map_err(|taken| taken.holder),
                     // The sessions are being dropped: no claim is kept.
                     None => Ok(()),
                 };

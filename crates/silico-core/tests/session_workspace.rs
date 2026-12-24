@@ -64,7 +64,7 @@ fn outside_now(
                 .to_owned(),
         ),
         Some(
-            "put the document back inside the workspace, or close the session and open one inside it"
+            "put the document back inside the workspace, or close the session and open one inside it: closing drops the text the session holds; to keep it, read it first with text, at the revision status gives"
                 .to_owned(),
         ),
     )
@@ -322,9 +322,19 @@ fn lost_its_file() -> (
         Some("path".to_owned()),
         Some("session s1's file is gone from this path, and s1 holds its text".to_owned()),
         Some(
-            "read that text first if it's wanted (text, at the revision status gives), since closing s1 drops it; then close s1, which this client opened, and open again"
+            "read that text first if it's wanted, with text at the revision status gives, since closing s1 drops it; then close s1, which this client opened, and open again"
                 .to_owned(),
         ),
+    )
+}
+
+/// The refusal of an `open` of a path where there's no file.
+fn no_file() -> (ErrorCode, String, Option<String>, Option<String>) {
+    (
+        ErrorCode::IoFailed,
+        "couldn't be read: No such file or directory (os error 2)".to_owned(),
+        Some("path".to_owned()),
+        Some("check the file's name, and that it's a regular file this user may read".to_owned()),
     )
 }
 
@@ -339,13 +349,24 @@ fn a_new_document_where_a_sessions_file_was_deleted_says_to_read_its_text_before
     let f = fixture();
     let part = f.file("part.silico", BOX);
     let s1 = f.session_of("part.silico");
+    // Rebuilt, so its cache is there, and nothing but the opens below changes the directory.
+    let check = CheckModel::Current { fresh: false };
+    answer(f.sessions.check(&s1, check)).result.unwrap();
     std::fs::remove_file(&part).unwrap();
+    let directory = std::fs::File::open(&f.work).unwrap();
+    directory.set_modified(std::time::UNIX_EPOCH).unwrap();
     let refused = answer(f.sessions.open("part.silico", true));
     assert_eq!(refused.session, None);
     assert_eq!(refused_with_cause(&refused), lost_its_file());
     assert_eq!(field_and_candidates(&refused).1, Vec::<&str>::new());
-    // The new document it made to claim the path is gone again.
-    assert!(!part.exists());
+    // Nothing was made there, not even for an instant: s1's next command could have reloaded
+    // it, the empty document in place of the text s1 holds.
+    let modified = std::fs::metadata(&f.work).unwrap().modified().unwrap();
+    assert_eq!(modified, std::time::UNIX_EPOCH);
+    // Opened as it is, there's no file, and no session to close.
+    let plain = answer(f.sessions.open("part.silico", false));
+    assert_eq!(refusal(&plain), no_file());
+    assert_eq!(field_and_candidates(&plain).1, Vec::<&str>::new());
     assert_eq!(
         refusal(&answer(f.sessions.text(&s1, None))).0,
         ErrorCode::IoFailed
@@ -361,6 +382,9 @@ fn a_new_document_where_a_sessions_file_was_deleted_says_to_read_its_text_before
     let new = made.session.unwrap().id;
     let text = answer(f.sessions.text(&new, None)).result.unwrap().text;
     assert_eq!(text, NEW);
+    // Made, it's its session's: opened again, that's what to go on in.
+    let again = answer(f.sessions.open("part.silico", false));
+    assert_eq!(field_and_candidates(&again).1, [new.to_string()]);
 }
 
 #[test]
@@ -386,7 +410,15 @@ fn a_new_document_where_a_transactions_file_was_deleted_says_so_and_its_text_sav
     );
     let held = held.result.unwrap().text;
     assert!(held.contains("\"length\": 41,"), "{held}");
-    assert!(answer(f.sessions.close(&s1)).result.is_err());
+    assert_eq!(
+        refusal(&answer(f.sessions.close(&s1))),
+        (
+            ErrorCode::InvalidInput,
+            "a transaction is open in session s1".to_owned(),
+            Some("session".to_owned()),
+            Some("commit or roll back the transaction, then close the session".to_owned()),
+        )
+    );
     let saved = answer(f.sessions.save_as(&s1, "kept.silico", false));
     assert!(saved.result.unwrap().written);
     let kept = std::fs::read_to_string(f.work.join("kept.silico")).unwrap();
@@ -396,7 +428,7 @@ fn a_new_document_where_a_transactions_file_was_deleted_says_so_and_its_text_sav
 }
 
 #[test]
-fn an_open_as_its_sessions_file_is_removed_and_written_anew_never_says_to_close_the_session() {
+fn an_open_as_its_sessions_file_is_removed_and_written_anew_offers_the_session_or_names_none() {
     use std::sync::atomic::{AtomicBool, Ordering};
     // #524: a program that saves by removing the file first. An open finds no file, naming
     // no session, or finds one and gives s1, whatever's there by the time it's asked after;
@@ -424,10 +456,24 @@ fn an_open_as_its_sessions_file_is_removed_and_written_anew_never_says_to_close_
     });
     let mut offered = 0;
     for (n, refused) in refused.iter().enumerate() {
+        let (_, _, _, cause, suggestion) = refused_with_cause(refused);
+        let candidates = field_and_candidates(refused).1;
         if refusal(refused).0 == ErrorCode::IoFailed {
+            assert_eq!(
+                (refusal(refused), candidates),
+                (no_file(), vec![]),
+                "open {n}"
+            );
             continue;
         }
-        assert_eq!(field_and_candidates(refused).1, ["s1"], "open {n}");
+        assert_eq!(candidates, ["s1"], "open {n}");
+        // Its close offered only while a file is there.
+        let gone = cause.is_some();
+        assert_eq!(
+            !gone,
+            suggestion.unwrap().ends_with("or close it first"),
+            "open {n}"
+        );
         offered += 1;
     }
     assert!(offered > 0);
@@ -493,21 +539,13 @@ fn an_open_while_its_sessions_path_is_saved_over_gives_the_session_every_time() 
         done.store(true, Ordering::Relaxed);
         refused
     });
-    let mut offered = 0;
     for (n, refused) in refused.iter().enumerate() {
-        // macOS may find nothing at a path as a file is renamed over it (Go's issue 33041),
-        // and the open is then of no file, naming no session. Linux never does.
-        if cfg!(target_os = "macos") && refusal(refused).0 == ErrorCode::IoFailed {
-            continue;
-        }
         assert_eq!(
             field_and_candidates(refused),
             (Some("path"), vec!["s1"]),
             "open {n}"
         );
-        offered += 1;
     }
-    assert!(offered >= 100, "{offered} of 200");
 }
 
 #[test]

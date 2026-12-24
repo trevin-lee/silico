@@ -141,7 +141,7 @@ const REREAD: &str =
 /// What to do about a file at `path` the session couldn't take as it is now.
 fn put_back(path: &Path) -> String {
     format!(
-        "put the file back at {}, or close the session and open the file where it is now: the session holds its text until it's closed (text, at the revision status gives)",
+        "put the file back at {}, or close the session and open the file where it is now: closing drops the text the session holds; to keep it, read it first with text, at the revision status gives",
         quoted(path)
     )
 }
@@ -1050,7 +1050,7 @@ fn outside_a_transaction_an_unreadable_file_refuses_the_command_saying_how_to_go
             Some("path".to_owned()),
             Some(REREAD.to_owned()),
             Some(format!(
-                "make the file at {} a regular file this user may read, or close the session and open the file where it is now",
+                "make the file at {} a regular file this user may read, or close the session and open the file where it is now: closing drops the text the session holds; to keep it, read it first with text, at the revision status gives",
                 quoted(&f.path)
             )),
         )
