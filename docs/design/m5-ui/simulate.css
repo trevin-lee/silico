@@ -46,7 +46,8 @@ span.tb-label:hover { background: none; color: var(--g550); }
 .sim-kinds .choice.on { border-color: var(--blue); background: var(--blue-fill-a); }
 .sim-kinds .choice:disabled { opacity: .5; }
 .sim-seg button { padding: 0 6px; white-space: nowrap; }
-.sim-from .seg { flex-wrap: wrap; }
+.sim-pick { justify-content: space-between; padding-right: 8px; color: var(--g800); text-align: left; }
+.sim-pick svg { width: 8px; height: 8px; color: var(--g550); }
 .sim-faces { flex-wrap: wrap; padding: 3px 4px 3px 6px; gap: 4px; }
 .selbox.sim-faces .chip { height: 18px; padding-right: 2px; }
 .selbox.sim-faces .chip.lost { background: #5c001a; color: #ffd1d6; }
@@ -78,6 +79,7 @@ span.tb-label:hover { background: none; color: var(--g550); }
 
 /* The legend floats where the sketch palette does. */
 .sim-legend .p-title .old-word { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.sim-legend.slim { width: 148px; } .sim-legend.slim .sim-opt:has(b) { flex-wrap: wrap; } .sim-legend.slim .p-title .old-word { font-size: var(--fs-small); }
 .sim-results { padding: 4px !important; }
 .sim-res { display: flex; align-items: center; gap: 8px; width: 100%; height: 24px; padding: 0 6px; border-radius: var(--r-sm); color: var(--g750); }
 .sim-res:hover:not(:disabled) { background: var(--g250); color: var(--g1000); }

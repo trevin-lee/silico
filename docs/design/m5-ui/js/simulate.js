@@ -184,7 +184,7 @@
   function openDialog(type, id) {
     const d = doc(); if (!d) return; if (S.dialog) A.cancelDialog();
     const st = active(d); if (type !== 'study' && type !== 'material' && !st) { A.toast('Make a study first.'); return; }
-    const D = { sim: true, type, id: id || null, openSnap: A.snap(d), openRev: d.rev, text: {}, bad: {}, isNew: !id };
+    const D = { sim: true, type, id: id || null, meshWas: V.mesh, openSnap: A.snap(d), openRev: d.rev, text: {}, bad: {}, isNew: !id };
     const picked = S.sel.filter((s) => s.kind === 'face').map((s) => { const f = (body(d) || { faces: [] }).faces.find((x) => x.id === s.id); return f && f.stable; }).filter(Boolean);
     if (type === 'study') { ensure(d); D.name = nextName(studies(d), 'Static'); D.copy = ''; }
     if (type === 'material') { ensure(d); D.mat = d.p.sim.mat ? { ...d.p.sim.mat } : null; }
@@ -201,7 +201,7 @@
       }
       const x = find(d, D.id).x; D.name = x.name; if (x.size != null) D.text.size = String(x.size);
     }
-    V.tab = 'setup'; V.mesh = type === 'mesh' ? V.mesh : false; S.dialog = D; S.selRow = null; S.selFeature = null; S.sel = []; S.hover = null; showFaces(d); A.render();
+    V.tab = 'setup'; V.mesh = type === 'mesh' ? V.mesh : false; S.dialog = D; S.selRow = S.selFeature = null; S.sel = []; S.hover = null; showFaces(d); A.render();
     const inp = document.querySelector('#right [data-key="sim-size"]'); if (inp && type !== 'mesh') { inp.focus(); inp.select(); }
   }
   // The faces the open dialog (or the selected row) holds, lit in the canvas as a selection is.
@@ -224,7 +224,7 @@
     S.dialog = null; if (A.snap(d) !== D.openSnap) { d.undo.push({ s: D.openSnap, rev: D.openRev, label, sim: true }); d.redo = []; d.rev++; d.modelRev = d.rev; }
     VP.setHighlight({ sel: [], hover: null }); A.render(); A.toast(`${label}. ${A.KEYNAME.Mod}Z undoes it as one step.`, 'check');
   }
-  function cancelDialog() { const D = S.dialog, d = doc(); S.dialog = null; if (A.snap(d) !== D.openSnap) { A.restore(d, D.openSnap); d.rev++; d.modelRev = d.rev; } VP.setHighlight({ sel: [], hover: null }); A.render(); }
+  function cancelDialog() { const D = S.dialog, d = doc(); S.dialog = null; if (D.type === 'mesh') V.mesh = D.meshWas; if (A.snap(d) !== D.openSnap) { A.restore(d, D.openSnap); d.rev++; d.modelRev = d.rev; } VP.setHighlight({ sel: [], hover: null }); A.render(); }
   // Why OK is off, or null.
   function blocked(d, D) {
     if (D.type === 'material') return D.mat ? null : 'Pick a material.';
@@ -234,7 +234,7 @@
   const ok0 = A.okDialog, cancel0 = A.cancelDialog; A.okDialog = () => (ours() ? okDialog() : ok0()); A.cancelDialog = () => (ours() ? cancelDialog() : cancel0());
   // Undoing a study's edit rebuilds no feature.
   const undo0 = A.undo, redo0 = A.redo;
-  const step = (from, to, word) => { const d = doc(); const u = d[from].pop(); d[to].push({ s: A.snap(d), rev: d.rev, label: u.label, sim: true }); A.restore(d, u.s); d.rev++; d.modelRev = d.rev; if (S.selRow && S.selRow.startsWith('sim-')) S.selRow = null; A.render(); A.toast(word + ': ' + u.label); };
+  const step = (from, to, word) => { const d = doc(); const u = d[from].pop(); d[to].push({ s: A.snap(d), rev: d.rev, label: u.label, sim: true }); A.restore(d, u.s); d.rev++; d.modelRev = d.rev; if (S.selRow && S.selRow.startsWith('sim-')) S.selRow = S.selFeature = null; A.render(); A.toast(word + ': ' + u.label); };
   A.undo = () => { const d = doc(); const u = d && d.undo[d.undo.length - 1]; if (ours()) cancelDialog(); else if (!S.dialog && u && u.sim) step('undo', 'redo', 'Undid'); else undo0(); };
   A.redo = () => { const d = doc(); const u = d && d.redo[d.redo.length - 1]; if (!S.dialog && u && u.sim) step('redo', 'undo', 'Redid'); else redo0(); };
 
@@ -262,11 +262,11 @@
   function run() {
     const d = doc(), st = active(d); if (!st) { openDialog('study'); return; } if (job) { A.toast(job.name + ' is still running.'); return; }
     if (S.dialog) { A.toast('Finish or cancel the dialog first.'); return; }
-    const R = check(d, st); if (stops(R)) { S.selRow = null; S.sel = []; VP.setHighlight({ sel: [] }); V.tab = 'setup'; V.flash = performance.now(); A.render(); A.toast(`${st.name} can't run yet: ${R.find((r) => r.state === 'stop').text}.`, 'error', 'err'); return; }
+    const R = check(d, st); if (stops(R)) { S.selRow = S.selFeature = null; S.sel = []; VP.setHighlight({ sel: [] }); V.tab = 'setup'; V.flash = performance.now(); A.render(); A.toast(`${st.name} can't run yet: ${R.find((r) => r.state === 'stop').text}.`, 'error', 'err'); return; }
     FAILS.delete(slot(d, st)); const fresh = MESHED.has(meshKey(d, st));
     job = Object.assign(begin(d, st), { at: fresh ? 1 : 0, skipped: fresh });
     job.fail = job.h >= 12 ? 'mesh' : job.n.gb > 24 ? 'solver' : null; job.slow = S.slow ? 4 : job.fail === 'solver' ? 1.6 : 1;
-    V.tab = V.tab === 'results' && lastRun(d, st) ? 'results' : 'setup'; S.selRow = null; S.sel = []; VP.setHighlight({ sel: [] }); V.mesh = false; tick(); A.render();
+    V.tab = V.tab === 'results' && lastRun(d, st) ? 'results' : 'setup'; S.selRow = S.selFeature = null; S.sel = []; VP.setHighlight({ sel: [] }); V.mesh = false; tick(); A.render();
   }
   let timer = 0, phaseT0 = 0;
   function tick() {
@@ -295,7 +295,7 @@
   function finish() {
     const j = job; job = null; const run = keep(j);
     const here = doc() === j.d && on(); const free = here && !S.dialog && !S.menu && !S.modal;
-    if (free) { V.tab = 'results'; S.sel = []; S.selRow = null; V.show = V.show || 'stress'; V.probes = []; }
+    if (free) { V.tab = 'results'; S.sel = []; S.selRow = S.selFeature = null; V.show = V.show || 'stress'; V.probes = []; }
     A.render(); A.toast(`${j.name} is done in ${fmt(run.seconds, 1)} s.${here ? '' : ' Its results are in the Simulation workspace.'}`, 'check');
   }
   // Whether the study is the one case the sample numbers were worked for: held by its back, pushed straight up or down on its base.
@@ -380,6 +380,7 @@
     const sk = F.skin(geo, h); const pos = [], nor = []; for (const f of sk.faces) for (const t of f.tris) { const [a, b, c] = t.map((i) => f.map(...f.pts[i])); const n = b.clone().sub(a).cross(c.clone().sub(a)).normalize(); for (const p of [a, b, c]) { pos.push(p.x, p.y, p.z); nor.push(n.x, n.y, n.z); } }
     const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3)); g.setAttribute('aS', new T.Float32BufferAttribute(new Float32Array(pos.length / 3), 1));
     G.add(new T.Mesh(g, new T.ShaderMaterial({ vertexShader: surfVS, fragmentShader: greyFS, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, uniforms: { uColor: { value: new T.Color('#b9c0ca') }, uA: { value: 1 } } })), new T.LineSegments(wires(sk.faces), new T.LineBasicMaterial({ color: '#3a4048' })));
+    for (const e of Geo.buildBracket(geo).edges) { const l = VP.lineMesh(e.pts, '#101010', 1.4, 1); l.renderOrder = 2; G.add(l); }
     drawn = { kind: 'mesh' };
   }
   function tint(faces, colour, a) { for (const f of faces) { const g = f.geom.clone(); g.setAttribute('aS', new T.Float32BufferAttribute(new Float32Array(g.attributes.position.count), 1)); const m = new T.Mesh(g, new T.ShaderMaterial({ vertexShader: surfVS, fragmentShader: greyFS, side: T.DoubleSide, transparent: true, uniforms: { uColor: { value: new T.Color(colour) }, uA: { value: a } }, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -1 })); m.renderOrder = 2; G.add(m); } }
@@ -422,7 +423,7 @@
       const ix = f.geom.index; const hit = (a, b) => { for (let i = 0; i < ix.count; i += 3) { const [A0, B0, C0] = [0, 1, 2].map((k) => Q[ix.getX(i + k)]); const s1 = (B0[0] - A0[0]) * (b - A0[1]) - (B0[1] - A0[1]) * (a - A0[0]), s2 = (C0[0] - B0[0]) * (b - B0[1]) - (C0[1] - B0[1]) * (a - B0[0]), s3 = (A0[0] - C0[0]) * (b - C0[1]) - (A0[1] - C0[1]) * (a - C0[0]); if ((s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0)) return true; } return false; };
       const nu = Math.max(1, Math.min(4, Math.round((u1 - u0) / 13))), nv = Math.max(1, Math.min(4, Math.round((v1 - v0) / 13)));
       for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const a = u0 + (i + 0.5) * (u1 - u0) / nu, b = v0 + (j + 0.5) * (v1 - v0) / nv; if (hit(a, b)) out.push({ p: fr.o.clone().addScaledVector(fr.U, a).addScaledVector(fr.V, b), n: V3(...f.normal) }); }
-    } else { const nn = f.geom.attributes.normal; for (let i = 0; i < p.count; i += Math.max(1, Math.floor(p.count / 8))) out.push({ p: V3(p.getX(i), p.getY(i), p.getZ(i)), n: V3(nn.getX(i), nn.getY(i), nn.getZ(i)).multiplyScalar(f.radius === F.HOLE ? -1 : 1) }); }
+    } else { const nn = f.geom.attributes.normal; for (let i = 0; i < p.count; i += Math.max(1, Math.floor(p.count / 5))) out.push({ p: V3(p.getX(i), p.getY(i), p.getZ(i)), n: V3(nn.getX(i), nn.getY(i), nn.getZ(i)).multiplyScalar(f.radius === F.HOLE ? -1 : 1) }); }
     return out;
   }
   const seeMemo = new Map();
@@ -470,7 +471,7 @@
       }
       s += names.map((f) => f()).join('');
     }
-    if (V.free && drawn.kind === 'ghost') { const c = centre(g), ax = V3(...Object.values(AXES)[V.free.axis]); if (V.free.kind === 't') { const half = g.bbox[V.free.axis] / 2 + 14; const e = [c.clone().addScaledVector(ax, half), c.clone().addScaledVector(ax, -half)], q = e.map((p) => VP.project(p)); const l = `M${q[0].x} ${q[0].y}L${q[1].x} ${q[1].y}`; s += `<path d="${l}" ${HALO}/><path d="${l}" stroke="#fff" stroke-width="2" stroke-dasharray="1 5" stroke-linecap="round"/>` + arrow(e[0], ax, 16, {}) + arrow(e[1], ax.clone().negate(), 16, {}); } else { const [u, v] = V.free.axis === 0 ? [V3(0, 1, 0), V3(0, 0, 1)] : V.free.axis === 1 ? [V3(0, 0, 1), V3(1, 0, 0)] : [V3(1, 0, 0), V3(0, 1, 0)]; const pt = (t) => VP.project(c.clone().addScaledVector(u, 36 * Math.cos(t)).addScaledVector(v, 36 * Math.sin(t))); let path = ''; for (let i = 0; i <= 24; i++) { const q = pt(-0.7 + i * 0.09); path += (i ? 'L' : 'M') + q.x.toFixed(1) + ' ' + q.y.toFixed(1); } const e = -0.7 + 24 * 0.09; const tipP = c.clone().addScaledVector(u, 36 * Math.cos(e + 0.12)).addScaledVector(v, 36 * Math.sin(e + 0.12)); const w = u.clone().multiplyScalar(-Math.sin(e)).addScaledVector(v, Math.cos(e)); s += `<path d="${path}" ${HALO}/><path d="${path}" stroke="#fff" stroke-width="2" fill="none"/>` + arrow(tipP, w, 12, {}); } const q = VP.project(V3(g.bbox[0] / 2, g.bbox[1] / 2, g.bbox[2])); s += tag(q.x - 78, q.y - 96, [V.free.label, 'Nothing stops this motion'], { stroke: '#ff3865' }); }
+    if (V.free && drawn.kind === 'ghost') { const c = centre(g), ax = V3(...Object.values(AXES)[V.free.axis]); if (V.free.kind === 't') { const half = g.bbox[V.free.axis] / 2 + 14; const e = [c.clone().addScaledVector(ax, half), c.clone().addScaledVector(ax, -half)], q = e.map((p) => VP.project(p)); const l = `M${q[0].x} ${q[0].y}L${q[1].x} ${q[1].y}`; s += `<path d="${l}" ${HALO}/><path d="${l}" stroke="#fff" stroke-width="2" stroke-dasharray="1 5" stroke-linecap="round"/>` + arrow(e[0], ax, 16, {}) + arrow(e[1], ax.clone().negate(), 16, {}); } else { const [u, v] = V.free.axis === 0 ? [V3(0, 1, 0), V3(0, 0, 1)] : V.free.axis === 1 ? [V3(0, 0, 1), V3(1, 0, 0)] : [V3(1, 0, 0), V3(0, 1, 0)]; const pt = (t) => VP.project(c.clone().addScaledVector(u, 22 * Math.cos(t)).addScaledVector(v, 22 * Math.sin(t))); let path = ''; for (let i = 0; i <= 24; i++) { const q = pt(-0.7 + i * 0.09); path += (i ? 'L' : 'M') + q.x.toFixed(1) + ' ' + q.y.toFixed(1); } const e = -0.7 + 24 * 0.09; const tipP = c.clone().addScaledVector(u, 22 * Math.cos(e + 0.12)).addScaledVector(v, 22 * Math.sin(e + 0.12)); const w = u.clone().multiplyScalar(-Math.sin(e)).addScaledVector(v, Math.cos(e)); s += `<path d="${path}" ${HALO}/><path d="${path}" stroke="#fff" stroke-width="2" fill="none"/>` + arrow(tipP, w, 12, {}); } const q = VP.project(V3(g.bbox[0] / 2, g.bbox[1] / 2, g.bbox[2])); s += tag(q.x - 78, q.y - 96, [V.free.label, 'Nothing stops this motion'], { stroke: '#ff3865' }); }
     if (run) {
       const what = shown(d, st); const f = Math.abs(run.force); const label = (p, text, dx, dy, o) => { const q = VP.project(at(p)), { w } = boxOf(text); return tag(q.x + dx - (dx < 0 ? w : 0), q.y + dy, text, { ...o, at: q }) + `<circle cx="${q.x}" cy="${q.y}" r="4" fill="#fff" stroke="#0d0d0d" stroke-width="1.5"/>`; };
       if (V.high) { const [p, text] = what === 'move' ? [run.s.far.p, `Largest ${RES.move.key(run)}`] : what === 'factor' ? [run.s.top.p, `Smallest factor ${factorWords(run.factor)}`] : [run.s.top.p, `Highest ${MPa(run.max)}`]; const doubt = what !== 'move' && run.where.doubt; s += label(p, doubt ? [text, doubt === 'corner' ? 'On a sharp inner corner: may keep' : "At the fixture's edge: may keep", 'rising with a finer mesh'] : text, -44, -96, { stroke: doubt ? '#ff7a0c' : '#827f7f', sub: '#ffd28a' }); }
