@@ -87,7 +87,7 @@ fn refused_or_gated(before: &Document, curve: &str, at: &[[f64; 2]]) -> Option<S
                 Vec::<String>::new(),
                 "the split returned a sketch the gate refuses"
             );
-            tangent_there_only_where_held(sketch_of(before), &done.edited.sketch);
+            tangent_there_only_where_held(sketch_of(before), &done.edited.sketch, false);
             Some(done)
         }
     }
@@ -1295,6 +1295,7 @@ proptest! {
             }
             Ok(done) => {
                 prop_assert_eq!(gate(&before, &done.edited.sketch), Vec::<String>::new(), "at {:?}", at);
+                tangent_there_only_where_held(sketch_of(&before), &done.edited.sketch, false);
             }
         }
     }

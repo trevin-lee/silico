@@ -1607,7 +1607,7 @@ proptest! {
             }
             Ok(done) => {
                 prop_assert_eq!(gate(&before, &done.edited.sketch), Vec::<String>::new(), "pick {:?}", pick);
-                tangent_there_only_where_held(sketch, &done.edited.sketch);
+                tangent_there_only_where_held(sketch, &done.edited.sketch, true);
                 for p in &sketch.points {
                     if let Some(kept) = done.edited.sketch.points.iter().find(|q| q.id == p.id) {
                         prop_assert_eq!(kept, p);

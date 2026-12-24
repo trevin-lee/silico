@@ -905,6 +905,53 @@ fn a_tangency_stays_edge_to_edge_where_its_curve_is_held_at_another_point() {
 }
 
 #[test]
+fn only_the_tangency_with_the_curve_the_point_is_held_on_becomes_an_ends() {
+    // Line a touches circle y at s, which m holds on y, and circle c, about (10, −5), radius
+    // 5, at (10, 0), on its right. Cut at s, y's is an end's: opposite where a's piece ends
+    // there, leaving it along −x against y, and same where it starts. c's stays edge to edge,
+    // on the piece past s, or goes with it.
+    let mut before = touching(Kind::Line, Kind::Circle, true, Some(&held_by_m()), false);
+    insert(
+        &mut before,
+        3,
+        &tangent("k0000002", "a0000000", "c0000000", "right"),
+    );
+    let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+        panic!("not a sketch");
+    };
+    let mut centre = sketch.points[0].clone();
+    centre.id = id("r0000000");
+    centre.x = Coordinate::new(10.0).unwrap();
+    centre.y = Coordinate::new(-5.0).unwrap();
+    sketch.points.push(centre);
+    // y's radius is 5 too.
+    let mut c = sketch.circles[0].clone();
+    c.id = id("c0000000");
+    c.center = id("r0000000");
+    sketch.circles.push(c);
+    gated(&before, sketch_of(&before));
+    let edge = |a: &str| Form::Tangent {
+        a: element(a),
+        b: element("c0000000"),
+        side: TangentSide::Right,
+    };
+    let done = split_at(&before, &[[0.0, 0.0]], &["w0000000", "w0000001"]).unwrap();
+    gated(&before, &done.edited.sketch);
+    assert_eq!(
+        form(&done.edited.sketch, "k0000000"),
+        &tangent_there("a0000000", "s0000000", "y0000000", Direction::Opposite)
+    );
+    assert_eq!(form(&done.edited.sketch, "k0000002"), &edge("w0000000"));
+    let done = trim_at(&before, [-5.0, 0.0], &[]).unwrap();
+    gated(&before, &done.edited.sketch);
+    assert_eq!(
+        form(&done.edited.sketch, "k0000000"),
+        &tangent_there("a0000000", "s0000000", "y0000000", Direction::Same)
+    );
+    assert_eq!(form(&done.edited.sketch, "k0000002"), &edge("a0000000"));
+}
+
+#[test]
 fn a_circle_split_at_two_held_points_is_tangent_at_the_one_its_tangent_is_held_at() {
     // Split at j3, (0, −20), held on circle a alone, and at s, which m holds on line y too. a
     // runs up to s and leaves it back along +x, as y runs: same, at s, not at j3.
@@ -1472,7 +1519,7 @@ fn refused_or_gated(
                     invalid.errors()
                 )));
             }
-            tangent_there_only_where_held(sketch_of(before), &sketch);
+            tangent_there_only_where_held(sketch_of(before), &sketch, edit == "trim");
             Ok(Some(sorted(sketch)))
         }
     }
