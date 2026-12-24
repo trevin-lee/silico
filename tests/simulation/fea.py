@@ -220,7 +220,7 @@ class Run:
 
 def environment(threads, **more):
     """Only what ccx reads: how many threads, and nothing of the caller's that would change it."""
-    kept = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "TMPDIR", "DYLD_LIBRARY_PATH", "LD_LIBRARY_PATH", "PASTIX_ORDERING")}
+    kept = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "TMPDIR", "DYLD_LIBRARY_PATH", "LD_LIBRARY_PATH")}
     kept.update(OMP_NUM_THREADS=str(threads), OPENBLAS_NUM_THREADS="1", LC_ALL="C")
     kept.update({k: str(v) for k, v in more.items()})
     return kept

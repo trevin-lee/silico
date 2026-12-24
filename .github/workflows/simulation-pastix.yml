@@ -23,20 +23,28 @@ jobs:
           set -euxo pipefail
           mkdir "$RUNNER_TEMP/pastix" && cd "$RUNNER_TEMP/pastix"
           pixi init .
-          pixi add libpastix==6.4.0 'libscotch=*=int32_*' 'arpack=*=nompi_*' spooles 'gcc==15.3.0' 'gfortran==15.3.0' cmake ninja pkg-config
-          pixi list
+          pixi search 'libpastix==6.4.0' --platform linux-64 || true
           env=$PWD/.pixi/envs/default
-          grep -n "INT64\|INTSIZE" "$env"/include/pastix/config.h "$env"/include/spm/config.h "$env"/include/*/config.h | sort -u || true
+          # Its first builds can't order a matrix at all; take the newest that has Scotch's
+          # ordering, with 64-bit integers if there is one.
+          found=
+          for build in 9 8 7 6 5 4 3 2; do for size in 64 32; do
+            [ -n "$found" ] && continue
+            pixi add "libpastix==6.4.0=*_$build" "libscotch=*=int${size}_*" 'arpack=*=nompi_*' 'gcc==15.3.0' 'gfortran==15.3.0' cmake ninja pkg-config || continue
+            ! grep -q "^#define PASTIX_ORDERING_SCOTCH" "$env/include/pastix/config.h" || found="$build $size"
+          done; done
+          [ -n "$found" ]
+          pixi list
+          grep -n "INT64\|ORDERING" "$env"/include/pastix/config.h "$env"/include/spm/config.h || true
+          int64=$(grep -q "^#define PASTIX_INT64" "$env/include/pastix/config.h" && echo ON || echo OFF)
           git clone -q --depth 1 --branch v2.24 https://github.com/Dhondtguido/CalculiX ccx
           pixi run cmake -S ccx -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_Fortran_COMPILER=gfortran \
-            -DPASTIX=ON -DSPOOLES=OFF -DCALCULIX_INT64=ON -DCMAKE_PREFIX_PATH="$env" -DCMAKE_C_FLAGS="-w -fpermissive -I$env/include -I$env/include/pastix -I$env/include/spm" \
+            -DPASTIX=ON -DSPOOLES=OFF -DCALCULIX_INT64=$int64 -DCMAKE_PREFIX_PATH="$env" -DCMAKE_C_FLAGS="-w -fpermissive -I$env/include -I$env/include/pastix -I$env/include/spm" \
             -DCMAKE_Fortran_FLAGS="-w -fallow-argument-mismatch"
           pixi run cmake --build build
           ldd build/CalculiX
           echo "CCX=$PWD/build/CalculiX" >>"$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$env/lib" >>"$GITHUB_ENV"
-          # METIS's ordering: ccx asks for Scotch's unless told, and this PaStiX has none.
-          echo "PASTIX_ORDERING=1" >>"$GITHUB_ENV"
       - name: Solves
         run: |
           sudo swapoff -a
