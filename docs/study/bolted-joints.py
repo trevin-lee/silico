@@ -381,7 +381,8 @@ class Strip(Joint):
     """One of two equal steel plates `thick`, `wide` across, reaching `back` past the screw's axis
     and `front` past a load `off` it, a line across the plate, or with `less`, a couple: the load
     there, and as much the other way that far off. The plane it presses on is the face the two
-    share, by symmetry."""
+    share, by symmetry. The head bears on its washer past the hole alone; where it bears all along,
+    as the ring's sides would let it, the plates press up to a tenth nearer."""
 
     @staticmethod
     def strains(n, dx, dz, x, wide):
@@ -449,19 +450,23 @@ class Strip(Joint):
         return force
 
 
-def formula(layers, head=HEAD, wide=None, screw=STEEL, diameter=10.0, root_area=52.3):
-    """[ecss]'s give of the screw, its two heads' part of that, its thread's, and the plates'."""
+def formula(layers, head=HEAD, screw=STEEL, diameter=10.0, root_area=52.3, tapped=None):
+    """[ecss]'s give of the screw, its two heads' part of that, its thread's, and the plates'. With
+    a `tapped` plate one cone runs to it, and it gives for a nut."""
     grip = sum(layer[2] for layer in layers)
-    across = wide or 2 * max(layer[1] for layer in layers)
-    slope = 0.362 + 0.032 * log(grip / (2 * head) / 2) + 0.153 * log(across / (2 * head))
+    x, y = grip / (2 * head), max(layer[1] for layer in layers) / head
+    slope = 0.362 + 0.032 * log(x / 2) + 0.153 * log(y)
+    if tapped:
+        slope = 0.348 + 0.013 * log(x) + 0.193 * log(y)
     plates, below, slices = 0.0, 0.0, 4000
     for inner, outer, thickness, modulus in layers:
         for i in range(slices):
             z = below + thickness * (i + 0.5) / slices
-            spread = min(2 * head + 2 * slope * min(z, grip - z), 2 * outer)
+            spread = min(2 * head + 2 * slope * (z if tapped else min(z, grip - z)), 2 * outer)
             plates += thickness / slices / (modulus * pi / 4 * (spread**2 - 4 * inner**2))
         below += thickness
-    heads = 0.8 * diameter / (pi / 4 * diameter**2 * screw)
+    far = 0.33 / tapped[2] if tapped else 0.4 / screw
+    heads = (0.4 / screw + far) * diameter / (pi / 4 * diameter**2)
     thread = 0.5 * diameter / (root_area * screw)
     return grip / (root_area * screw) + heads + thread, heads, thread, plates
 
@@ -496,8 +501,9 @@ def joint_b():
     print("\nJoint B, by where its load comes in: the screw's share at 8, 16, 24, 32, and 36 kN")
     loads = [8e3, 16e3, 24e3, 32e3, 36e3]
     for tied in (False, True):
-        joint = Round(pair(12.0, STEEL, 20.0), size=0.9, tied=tied)
-        for where in ("under", "washers", "heads"):
+        plates = (10.0, 20.0)
+        joint = Round(pair(12.0, STEEL, 20.0), [plates], size=0.9, tied=tied)
+        for where in ("under", "washers", "heads", plates):
             tight, answers = joint.pulled(loads[:1] if tied else loads, joint.apart(where))
             shares = [(a.screw - PRELOAD) / load for a, load in zip(answers, loads)]
             line(
@@ -514,6 +520,18 @@ def joint_b():
                         for a in [tight, *answers]
                     ),
                 )
+
+
+def five_mm():
+    print(
+        "\nTwo 5 mm plates 80 across, loaded on their faces from 20 to 40 out, steel and aluminium:"
+        " the screw's force at 0.5, 0.75, and 1 of the preload"
+    )
+    for modulus in (STEEL, ALUMINIUM):
+        joint = Round(pair(5.0, modulus, 40.0), [(20.0, 40.0)])
+        loads = [f * PRELOAD for f in (0.25, 0.5, 0.75, 1.0)]
+        _, answers = joint.pulled(loads, joint.apart((20.0, 40.0)))
+        line(int(modulus), *(f"{a.screw:.0f}" for a in answers[1:]))
 
 
 def under_the_heads():
@@ -651,7 +669,7 @@ def crossings(
     name, modulus, layers, rings, screw_is=(10.0, 52.3), size=1.4, head=HEAD, nut=HEAD, **how
 ):
     screw, _, thread, plates = formula(
-        layers, head=head, diameter=screw_is[0], root_area=screw_is[1]
+        layers, head=head, diameter=screw_is[0], root_area=screw_is[1], tapped=how.get("tapped")
     )
     joint = Round(layers, rings, size=size, head=head, nut=nut, thread=thread, **how)
     cells = []
@@ -663,21 +681,44 @@ def crossings(
 
 def bracket():
     print(
-        "\nA bracket loaded at one side: the screw's force over the preload at 0.1, 0.25, 0.5, 0.75,"
-        " and 1 of it, and where the plates press at the last"
+        "\nA bracket loaded at one side, thick and its load's way off: the screw's force over the"
+        " preload at 0.1, 0.25, 0.5, 0.75, and 1 of it; and how far from the axis the plates press"
+        " by the balance, from 0.25"
     )
+    loads = [f * PRELOAD for f in (0.1, 0.25, 0.5, 0.75, 1.0)]
     for thick in (5.0, 10.0, 15.0):
         for off in (20.0, 40.0):
             joint = Strip(thick, off)
-            _, answers = joint.pulled(
-                [f * PRELOAD for f in (0.1, 0.25, 0.5, 0.75, 1.0)], joint.apart
-            )
+            _, answers = joint.pulled(loads, joint.apart)
+            presses = [load * off / (a.screw - load) for load, a in zip(loads, answers)]
             line(
                 thick,
                 off,
                 *(f"{a.screw / PRELOAD:.3f}" for a in answers),
-                "{:.1f} to {:.1f}".format(*answers[-1].touches(0)),
+                *(f"{at:.1f}" for at in presses[1:]),
             )
+
+
+def moments():
+    print(
+        "\nA moment alone, thick, reaching behind the screw: the screw's force over the preload where"
+        " the moment over the lesser of 1.5 thicknesses and the edge is 0.25, 0.5, 0.75, 1, 1.5, and"
+        " 2 of it; by the rule; and how far from the axis the plates press at the last"
+    )
+    pulls = (0.25, 0.5, 0.75, 1.0, 1.5, 2.0)
+    for thick, back in ((5.0, 20.0), (10.0, 20.0), (15.0, 20.0), (10.0, 60.0)):
+        heel = min(20.0, 1.5 * thick)
+        plates = [(5.5, 20.0, thick, STEEL)] * 2
+        screw, _, _, give = formula([(*WASHER, STEEL), *plates, (*WASHER, STEEL)])
+        joint = Strip(thick, 40.0, back=back, less=20.0)
+        _, answers = joint.pulled([f * PRELOAD * heel / 20.0 for f in pulls], joint.apart)
+        line(
+            thick,
+            back,
+            " ".join(f"{a.screw / PRELOAD:.3f}" for a in answers),
+            " ".join(f"{max(1 + give / (screw + give) * f, f):.3f}" for f in pulls),
+            f"{pulls[-1] * PRELOAD * heel / answers[-1].screw:.1f}",
+        )
 
 
 def heels():
@@ -716,7 +757,8 @@ def levers():
     print(
         "\nThe lever's rule against the same brackets, and against a moment alone, for an entry of 1 and of a half:"
         " the least pull, over the preload, from which the screw has more than the rule gives; how many times as much"
-        " it has at a pull of 0.6, at most under a pull of 1, and at most; and the least, by a pull of 3"
+        " it has at a pull of 0.6, at most under a pull of 1, and at most; and, whatever the entry, the"
+        " least, and at pulls of 2 and 3"
     )
     pulls = [0.02 * i for i in range(5, 60)] + [1.2 + 0.2 * i for i in range(10)]
     for thick, wide, back, off in (
@@ -767,7 +809,15 @@ def levers():
             cells.append(
                 f"{first:.2f}, {at:.3f}, {under:.3f}, {max(over)[0]:.3f}" if first else "never"
             )
-        line(thick, wide, back, off or "a moment", *cells, f"{min(over)[0]:.3f}")
+        past = [next(ratio for ratio, pull in over if abs(pull - at) < 1e-6) for at in (2.0, 3.0)]
+        line(
+            thick,
+            wide,
+            back,
+            off or "a moment",
+            *cells,
+            ", ".join(f"{ratio:.3f}" for ratio in (min(over)[0], *past)),
+        )
 
 
 def eases():
@@ -802,10 +852,12 @@ def eases():
 if __name__ == "__main__":
     for table in (
         joint_b,
+        five_mm,
         under_the_heads,
         counterbored,
         bracket,
         heels,
+        moments,
         levers,
         eases,
         thin_plates,
