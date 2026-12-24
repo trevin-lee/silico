@@ -5046,9 +5046,8 @@ fn the_nightly_sweeps_held_short_extends_are_made_and_compared_under_the_far_see
     for (seed, index, end, short, needs) in [
         (185, 300, "p0000002", 2.919, false),
         (225, 186, "p0000014", 0.387, true),
-        // The nightly sweeps of 2026-12-07 to 2026-12-17: FreeCAD's drag 4.263, 0.890, and
-        // 3.641 mm short, its solve's free places varying with its process (SETTLES_OTHERWISE).
-        (239, 445, "p0000002", 4.263, false),
+        // The nightly sweeps of 2026-12-07 to 2026-12-17: FreeCAD's drag 0.890 and 3.641 mm
+        // short, its solve's free places varying with its process (SETTLES_OTHERWISE).
         (242, 354, "p0000002", 0.890, false),
         (247, 150, "p0000002", 3.641, false),
     ] {
@@ -5155,6 +5154,44 @@ fn the_nightly_sweeps_held_short_extends_are_made_and_compared_under_the_far_see
             );
         }
     }
+}
+
+#[test]
+fn the_nightly_sweeps_extend_whose_end_stays_is_refused_as_freecad_leaves_it() {
+    // `extend_239_445` (the nightly sweep of seed 239): n0000006's end p0000002 by -4.263 mm,
+    // which its constraints hold. FreeCAD's drag leaves it where it was, to the gate's 1e-7
+    // mm, the whole 4.263 mm short, and reports success. Silico's drag brought it back a few
+    // units in the last place off, so Silico took it as moved, wrote it at the target, and
+    // made an extend whose solve threw the rest of the sketch about; the harness once listed
+    // that as its own limit. It's refused (#se-a-line-s-end-that-stays), naming the line and
+    // the end.
+    let case = silico_oracle::generate::sketch_extend_cases(239, 500)
+        .unwrap()
+        .swap_remove(445);
+    assert_eq!(case.name, "extend_239_445");
+    let mut worker = SketchWorker::start().unwrap();
+    let prepared = vec![prepare(&case, &mut worker).unwrap()];
+    let p = &prepared[0];
+    let SilicoSide::Refused(refused) = &p.silico else {
+        panic!("{:?}", p.silico)
+    };
+    assert_eq!(refused.elements, ["n0000006", "p0000002"], "{refused:?}");
+    assert_eq!(rule(p), Some(Rule::ExtendHeld), "{refused:?}");
+    let drawn = p
+        .sketch
+        .points
+        .iter()
+        .find(|q| q.id.as_str() == "p0000002")
+        .map(|q| [q.x.mm(), q.y.mm()])
+        .unwrap();
+    let theirs = freecad_outcomes(&prepared).unwrap();
+    let Some(Theirs::Edited(fc)) = &theirs[0] else {
+        panic!("{:?}", theirs[0]);
+    };
+    let [x, y] = fc.dragged_end.unwrap();
+    let left = libm::hypot(x - drawn[0], y - drawn[1]);
+    assert!(left <= 1e-7, "{left}");
+    agrees(&verdict(p, theirs[0].as_ref()));
 }
 
 #[test]
