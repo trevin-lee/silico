@@ -468,34 +468,6 @@ fn a_save_as_where_a_sessions_file_was_deleted_says_to_read_its_text_before_clos
 }
 
 #[test]
-fn a_new_document_is_its_sessions_from_before_its_file_is_there() {
-    // A path opened again and again as a new document is made there: no open finds its file
-    // before its session has claimed it, so none takes it, perhaps part written, and has it
-    // removed as the new document's own open is refused.
-    let f = fixture();
-    for n in 0..50 {
-        let name = format!("new{n}.silico");
-        let (made, met) = std::thread::scope(|scope| {
-            let met = scope.spawn(|| {
-                // Bounded, so a document that isn't made can't leave the scope waiting for ever.
-                (0..1_000_000)
-                    .map(|_| answer(f.sessions.open(name.as_str(), false)))
-                    .find(|met| met.result.is_ok() || refusal(met).0 != ErrorCode::IoFailed)
-            });
-            let made = answer(f.sessions.open(name.as_str(), true));
-            (made, met.join().unwrap().unwrap())
-        });
-        assert!(made.result.is_ok(), "{n}: {made:?}");
-        let new = made.session.unwrap().id;
-        assert_eq!(
-            refusal(&met).1,
-            format!("\"{name}\" is already open in session {new}")
-        );
-        answer(f.sessions.close(&new)).result.unwrap();
-    }
-}
-
-#[test]
 fn an_open_as_its_sessions_file_is_removed_and_written_anew_offers_the_session_or_names_none() {
     use std::sync::atomic::{AtomicBool, Ordering};
     // #524: a program that saves by removing the file first. An open finds no file, naming

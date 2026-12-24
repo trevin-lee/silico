@@ -3336,6 +3336,32 @@ fn a_command_cancelled_before_it_kept_its_work_answers_cancelled_whatever_it_giv
 }
 
 #[test]
+fn a_new_document_is_claimed_before_its_file_is_there_so_no_other_open_takes_it() {
+    // Held with its file made and not its session's yet: another open of the path finds the
+    // file, and is refused it, naming the session making it, no candidate until it has.
+    // Taken, the file would be removed from under the session that had it, as the new
+    // document's own open was refused.
+    let f = opened(BOX);
+    let path = f.path.with_file_name("new.silico");
+    let (started, was_started) = mpsc::channel();
+    let (through, wait) = mpsc::channel();
+    f.sessions.registry.making.shut(started, wait);
+    let making = f.sessions.open(&path, true);
+    was_started.recv_timeout(WAIT).unwrap();
+    assert!(path.exists());
+    let problems = f.sessions.open(&path, false).wait().result.unwrap_err();
+    let error = &problems.errors()[0];
+    assert_eq!(
+        error.message(),
+        format!("{} is already open in session s2", shown_path(&path))
+    );
+    assert_eq!(error.candidates(), Vec::<String>::new());
+    through.send(()).unwrap();
+    assert_eq!(making.wait().session.unwrap().id, SessionId(2));
+    assert!(path.exists());
+}
+
+#[test]
 fn an_open_cancelled_before_it_opens_leaves_no_session_and_no_file_it_made() {
     let dir = tempfile::tempdir().unwrap();
     let secret = dir.path().join("secret");

@@ -500,6 +500,8 @@ impl<P: Clients + 'static> Sessions<P> {
                 disk_interval: DISK_CHECK_INTERVAL,
                 undo_bytes: crate::document::undo::UNDO_BYTES,
                 disk_stand_in: None,
+                #[cfg(test)]
+                making: Gate::default(),
                 waker: Arc::default(),
             }),
         }

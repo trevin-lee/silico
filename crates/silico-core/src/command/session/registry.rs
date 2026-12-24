@@ -71,6 +71,10 @@ pub(super) struct Registry<P: Clients + 'static> {
     /// session's own read and the system's clock, but in tests
     /// ([`Sessions::watching_disk`](super::Sessions::watching_disk)).
     pub(super) disk_stand_in: Option<(crate::disk::Reader, crate::disk::Clock)>,
+    /// In this crate's tests only: where an open making a document waits, its file made and
+    /// not its session's yet, once a test has shut it.
+    #[cfg(test)]
+    pub(super) making: super::Gate,
     /// The client's waker, every session's ([`Sessions::on_change`](super::Sessions::on_change)).
     pub(super) waker: Arc<Waker>,
 }
@@ -666,6 +670,8 @@ fn made<P: Clients + 'static>(
         text: text.clone(),
         kept: false,
     };
+    #[cfg(test)]
+    registry.making.pass();
     claim(registry, made, &resolved, &resolved, id)
         .map_err(|e| e.opening(path, |_, _| Standing::OnlyClaims))?;
     Ok((resolved, text, unmade))
