@@ -863,7 +863,7 @@ fn own_curve(sketch: &Sketch, refusal: &Refusal<'_>) -> Result<(), Error> {
                     let (a, b) = (name(a), name(b));
                     return refuse(
                         id,
-                        &Reference::Element(point.clone()),
+                        &Reference::Element((*point).clone()),
                         format!(
                             "an edge tangency of {a} and {b}, which would then share an end, {point}: where curves meet, a tangency is a tangent_at"
                         ),
