@@ -87,6 +87,9 @@ lyon_tessellation = "1.0.23"
 # used, zenity if it isn't there), never GTK. Its async API only, so the UI thread never
 # waits on one. Wayland's window identifiers off: no dialog is given a parent window.
 rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
+# The app's menu bar on macOS, whose Quit asks about unsaved edits, as winit's doesn't
+# (`silico_app::mac_menu`). Its default features, a GTK menu on Linux, off.
+muda = { version = "0.21.2", default-features = false }
 # The platform's folder for an app's own data (the app's list of recent documents), the
 # version Rerun already brings.
 directories = "6.0"

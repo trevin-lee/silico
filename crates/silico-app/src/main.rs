@@ -73,6 +73,10 @@ fn main() -> ExitCode {
         app_options(silico_app::bar::TITLE_BAR_IS_APP_BAR),
         Box::new(move |creation| {
             theme::apply(&creation.egui_ctx);
+            #[cfg(target_os = "macos")]
+            if let Err(e) = silico_app::mac_menu::show(&creation.egui_ctx) {
+                tracing::error!("Command+Q won't ask about unsaved edits: {e}");
+            }
             // Open and Browse… open the platform's own file dialogs, on this window.
             let app = App::new(sessions)
                 .browsing(Box::new(silico_app::browse::Native::on(creation)))
