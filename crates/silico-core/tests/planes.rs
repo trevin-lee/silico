@@ -9,7 +9,10 @@
 //! every message are written out by hand from the note and the format's rules
 //! (docs/design/m2.1-document-format.md, D7).
 
-use super::model::WAIT;
+use super::fake_rebuild::{engine, published};
+use super::plane_docs::{
+    FRONT, TOP, copies_asked, mirror, offset, on_plane, pad_of_rectangle, plane, sketch_on, strs,
+};
 use super::sweeps;
 
 use silico_core::ErrorCode;
@@ -18,15 +21,9 @@ use silico_core::document::{
     Angle, AxisToken, ElementName, FeaturePlane, Length, Operation, OriginOrName, OriginPlane,
     Plane, PlaneMethod, PlaneReference, Proportion, chain, read, suppression, write, write_feature,
 };
-use silico_core::fake::{FakeKernel, FakeSketches};
-use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
+use silico_core::recompute::FeatureOutcome;
 use silico_core::timeline::{Excepted, Health, timeline};
 use sweeps::*;
-
-/// The top of the pad, as M3.6's S4 names it (the note's example).
-const TOP: &str = "p0000001.pad.Face(G s0000001.sketch.Face1)";
-/// The pad's top edge over the outline's front line, `na000001`, from (0, 0) to (20, 0).
-const FRONT: &str = "p0000001.pad.Edge(G s0000001.sketch.Edge.na000001)";
 
 /// The note's three planes (section 7.1), as it writes them.
 const LID: &str = r#"{
@@ -67,59 +64,15 @@ const CORNERS: &str = r#"{
   "reversed": true
 }"#;
 
-/// The 20 × 10 rectangle `s0000001` on xy and its pad `p0000001`, 10 high.
-fn pad_of_rectangle() -> [String; 2] {
-    [
-        rectangles("s0000001", "xy", &[[0.0, 0.0, 20.0, 10.0]]),
-        pad("p0000001", None, "s0000001", TEN),
-    ]
-}
-
 /// A feature's text on one line, as `sweeps::document` takes it.
 fn flat(feature: &str) -> String {
     feature.lines().map(str::trim).collect::<Vec<_>>().join(" ")
-}
-
-/// A plane `id` offset `distance` from `from`, on one line.
-fn offset(id: &str, from: &str, distance: &str) -> String {
-    format!(
-        r#"{{"id": "{id}", "type": "plane", "v": 1, "name": "Plane", "method": {{"type": "offset", "from": "{from}", "distance": {distance}}}, "reversed": false}}"#
-    )
-}
-
-/// A plane `id` of `method`'s object, on one line.
-fn plane(id: &str, method: &str) -> String {
-    format!(
-        r#"{{"id": "{id}", "type": "plane", "v": 1, "name": "Plane", "method": {method}, "reversed": false}}"#
-    )
-}
-
-/// A plane feature's sketch plane object, as the file writes it.
-fn on_plane(feature: &str, x: &str, reversed: bool) -> String {
-    format!(r#"{{"feature": "{feature}", "x": "{x}", "reversed": {reversed}}}"#)
-}
-
-/// A 4 × 2 rectangle sketch `id` on the plane object `plane`.
-fn sketch_on(id: &str, plane: &str) -> String {
-    rectangle(id, "xy", [1.0, 1.0], 4.0, 2.0)
-        .replace(r#""plane": "xy""#, &format!(r#""plane": {plane}"#))
-}
-
-/// A mirror `id` of the solid `base` about `plane`.
-fn mirror(id: &str, base: &str, plane: &str) -> String {
-    format!(
-        r#"{{"id": "{id}", "type": "mirror", "v": 1, "name": "Mirror", "base": "{base}", "copies": {{"type": "solid"}}, "plane": "{plane}"}}"#
-    )
 }
 
 /// `text` with `from` replaced by `to`, where `from` is written exactly once.
 fn edited(text: &str, from: &str, to: &str) -> String {
     assert_eq!(text.matches(from).count(), 1, "{from} in {text}");
     text.replacen(from, to, 1)
-}
-
-fn strs(features: &[String]) -> Vec<&str> {
-    features.iter().map(String::as_str).collect()
 }
 
 /// The pad, the note's planes after it, a sketch on the lid plane, a pad of that sketch, and
@@ -426,6 +379,87 @@ fn each_malformed_plane_is_refused_by_the_reader_naming_its_parameter() {
         ),
         "{error:?}"
     );
+}
+
+#[test]
+fn an_element_name_that_is_no_string_or_empty_is_refused_alike_alone_in_a_list_and_as_a_sketchs_face()
+ {
+    // The three places a name is read by itself: a method's `edge`, one of its `points`, and
+    // a sketch plane's `face`, which asks for a face's name. Each says what it was, or that
+    // it's empty, at the value's own field, and what to write.
+    let edge = |name: &str| {
+        plane(
+            "w0000001",
+            &format!(r#"{{"type": "normal_to_edge", "edge": {name}, "at": 0.5}}"#),
+        )
+    };
+    let points = |name: &str| {
+        let corner = "b0000001.box.Vertex1";
+        plane(
+            "w0000001",
+            &format!(r#"{{"type": "three_points", "points": ["{corner}", {name}, "{corner}"]}}"#),
+        )
+    };
+    let face = |name: &str| {
+        sketch_on(
+            "s0000001",
+            &format!(r#"{{"face": {name}, "x": "+x", "reversed": false}}"#),
+        )
+    };
+    let element = "write the element's name, as Silico names it (feature.type.Kind(...))";
+    let on_a_face = "write the face's name, as Silico names it (feature.type.Face...), of a feature before this sketch";
+    for (text, feature, parameter, message, suggestion) in [
+        (
+            edge("7"),
+            "w0000001",
+            "method.edge",
+            "method.edge is a number, not an element's name, a string",
+            "write method.edge as an element's name, a string",
+        ),
+        (
+            edge(r#""""#),
+            "w0000001",
+            "method.edge",
+            "method.edge is empty",
+            element,
+        ),
+        (
+            points("null"),
+            "w0000001",
+            "method.points.1",
+            "method.points.1 is null, not an element's name, a string",
+            "write method.points.1 as an element's name, a string",
+        ),
+        (
+            points(r#""""#),
+            "w0000001",
+            "method.points.1",
+            "method.points.1 is empty",
+            element,
+        ),
+        (
+            face("[]"),
+            "s0000001",
+            "plane.face",
+            "plane.face is an array, not a face's name, a string",
+            "write plane.face as a face's name, a string",
+        ),
+        (
+            face(r#""""#),
+            "s0000001",
+            "plane.face",
+            "plane.face is empty",
+            on_a_face,
+        ),
+    ] {
+        let error = read(document_of(&[&text]).as_bytes()).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::InvalidInput, "{text}");
+        assert_eq!(error.feature(), Some(feature), "{text}");
+        assert_eq!(error.parameter(), Some(parameter), "{text}");
+        let said = error.message().split(", at line ").next();
+        assert_eq!(said, Some(message), "{text}");
+        assert_eq!(error.suggestion(), Some(suggestion), "{text}");
+    }
 }
 
 /// The one problem of `features`, refused as `assert_refused` checks.
@@ -899,14 +933,6 @@ fn the_outline_says_each_planes_method_and_values_and_its_names_a_line_each() {
     );
 }
 
-fn published(engine: &Recompute<FakeKernel>, features: &[&str]) -> std::sync::Arc<Model> {
-    match engine.start(checked_document(features)).wait_timeout(WAIT) {
-        Ok(Ok(RunOutcome::Published(model))) => model,
-        Ok(other) => panic!("not published: {other:?}"),
-        Err(_) => panic!("the recompute didn't finish"),
-    }
-}
-
 #[test]
 fn each_plane_is_placed_or_refused_in_the_rebuild_and_what_uses_one_is_built_on_it() {
     // On the fake, whose faces are typed no plane, whose edges no curve, and whose vertices
@@ -915,7 +941,7 @@ fn each_plane_is_placed_or_refused_in_the_rebuild_and_what_uses_one_is_built_on_
     // live solids' planar faces (none); the section's edge is neither straight nor
     // circular; the corners lie on one line. A sketch on the lid sits on its frame, and its
     // pad and a mirror about the lid build.
-    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let engine = engine();
     let mut features = planed();
     features.push(box_at("b0000001", [50.0, 0.0, 0.0], 1.0, 1.0, 1.0));
     let model = published(&engine, &strs(&features));
@@ -1005,26 +1031,13 @@ fn each_plane_is_placed_or_refused_in_the_rebuild_and_what_uses_one_is_built_on_
     }
 }
 
-/// The calls the fake was asked to copy, each one's placements.
-fn copies_asked(engine: &Recompute<FakeKernel>) -> Vec<Vec<silico_protocol::Placement>> {
-    engine
-        .kernel()
-        .asked()
-        .into_iter()
-        .filter_map(|call| match call.op {
-            silico_core::kernel::Op::Copies { placements, .. } => Some(placements),
-            _ => None,
-        })
-        .collect()
-}
-
 #[test]
 fn a_mirror_about_a_plane_mirrors_about_it_and_its_key_moves_with_the_plane_alone() {
     // The pad mirrored whole about a plane 20 from yz: one copy, reflected in x = 20.
     // Flipping the plane mirrors the same way (n −X and d −20 make the same origin), and is
     // a new key; its distance changed to 19 moves the key and the mirror; a box added after
     // moves neither, so no copy is asked again, nor for the same document again.
-    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let engine = engine();
     let [sketch, padded] = pad_of_rectangle();
     let side = |distance: &str, reversed: bool| {
         edited(
@@ -1077,7 +1090,7 @@ fn planes_on_planes_are_placed_as_planned_and_a_sketch_follows_its_plane_as_flip
     // 10 from a plane 20 from xy is z = 30; with the first flipped, the first stays at z = 20
     // (n −Z, d −20) and the second, 10 along it as flipped, is the plane z = 10 (section
     // 7.8). A sketch on the second sits on its frame: its origin n·d, its x +X, its y n × x.
-    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let engine = engine();
     for (reversed, normal, offsets, y) in [
         (false, [0.0, 0.0, 1.0], (20.0, 30.0), [0.0, 1.0, 0.0]),
         (true, [0.0, 0.0, -1.0], (-20.0, -10.0), [0.0, -1.0, 0.0]),
@@ -1115,7 +1128,7 @@ fn planes_on_planes_are_placed_as_planned_and_a_sketch_follows_its_plane_as_flip
 
 #[test]
 fn a_sketchs_x_along_its_planes_normal_is_broken_on_plane_x_with_the_tokens_that_work() {
-    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let engine = engine();
     let features = [
         offset("w0000001", "xy", "20"),
         sketch_on("s0000001", &on_plane("w0000001", "-z", false)),
@@ -1148,7 +1161,7 @@ fn a_sketchs_x_along_its_planes_normal_is_broken_on_plane_x_with_the_tokens_that
 fn what_uses_a_plane_that_didnt_place_is_blocked_on_it_down_the_chain() {
     // The ramp, whose face the fake types no plane, is broken; a plane on it, a sketch on
     // that, its pad, and a mirror about the ramp are each blocked on the ramp.
-    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let engine = engine();
     let [sketch, padded] = pad_of_rectangle();
     let features = [
         sketch,
@@ -1191,7 +1204,7 @@ fn a_plane_blocked_through_the_solid_its_face_was_looked_in_is_an_error_and_so_i
     // only in the fillet, so it's blocked on the fillet, and so are the sketch on it and
     // that sketch's pad. The plane names no feature, only a face: its error comes through
     // the fillet it was looked in (`Model::blocked_through`), as a sketch on a face's does.
-    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let engine = engine();
     let fillet = r#"{"id": "f0000001", "type": "fillet", "v": 1, "name": "F", "base": "b0000001", "edges": ["b0000001.box.Edge40"], "radius": 1}"#;
     let features = [
         box_at("b0000001", [0.0, 0.0, 0.0], 10.0, 10.0, 10.0),
@@ -1240,7 +1253,7 @@ fn a_feature_whose_base_and_plane_both_failed_is_blocked_on_its_base_first() {
     // it names. A mirror, the one feature with both a base and a plane, of a broken fillet
     // (an edge the box hasn't) about a broken plane (a face the second box hasn't) is
     // blocked on the fillet, its base, not the plane.
-    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let engine = engine();
     let fillet = r#"{"id": "f0000001", "type": "fillet", "v": 1, "name": "F", "base": "b0000001", "edges": ["b0000001.box.Edge40"], "radius": 1}"#;
     let features = [
         box_at("b0000001", [0.0, 0.0, 0.0], 10.0, 10.0, 10.0),
@@ -1297,7 +1310,7 @@ fn a_planes_hinge_edge_or_point_that_names_nothing_is_broken_on_its_own_field_wi
     // hinge, an edge, and a point that name Edge99 or Vertex99, which the box hasn't. Each
     // is `reference_broken` on its own field, in its kind's words, its candidates the
     // nearest of that kind by number (M2.8's rule for a numbered name: Edge12, Vertex8).
-    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let engine = engine();
     let features = [
         box_at("b0000001", [0.0, 0.0, 0.0], 10.0, 10.0, 10.0),
         plane(
@@ -1364,7 +1377,7 @@ fn a_sketch_on_a_plane_whose_profile_lands_past_a_kilometre_is_refused_and_its_p
     // 1413505.04…): past 1e6 mm on z, as far as a sketch's points may be
     // (`face_plane::beyond_reach`), so the sketch fails and its pad is blocked on it. The
     // same rectangle from (0, 0) lands within, and builds.
-    let engine = Recompute::new(FakeKernel::new(2).unwrap()).with_sketches(FakeSketches::new());
+    let engine = engine();
     let far = |from: f64| {
         [
             plane(
