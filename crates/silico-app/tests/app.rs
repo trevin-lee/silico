@@ -4428,11 +4428,11 @@ fn a_quit_between_frames_is_told_of_an_edit_from_the_frame_that_sends_it_till_it
     let f = fixture();
     let (mut h, _path) = f.opened("example.silico", EXAMPLE);
     let holds = h.state().holds_unsaved();
-    step_until(&mut h, "its features", |h| shows(h, "Timeline", "Pin"));
+    step_until(&mut h, "its features", |h| shows(h, "Timeline", "Hole"));
     assert!(!holds.load(Ordering::Relaxed));
     // Deleted: told by the very frame that takes the key, before the core has answered. The
     // key's press alone, as its release would draw a frame more.
-    select(&mut h, "Pin");
+    select(&mut h, "Hole");
     let frames = h.state().frames();
     h.event(eframe::egui::Event::Key {
         key: eframe::egui::Key::Delete,
@@ -4444,7 +4444,7 @@ fn a_quit_between_frames_is_told_of_an_edit_from_the_frame_that_sends_it_till_it
     step(&mut h);
     assert_eq!(h.state().frames(), frames + 1);
     assert!(holds.load(Ordering::Relaxed));
-    step_until(&mut h, "deleted", |h| !shows(h, "Timeline", "Pin"));
+    step_until(&mut h, "deleted", |h| !shows(h, "Timeline", "Hole"));
     assert!(holds.load(Ordering::Relaxed));
     h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::S);
     step_until(&mut h, "saved", |h| !h.state().tabs()[0].unsaved());
