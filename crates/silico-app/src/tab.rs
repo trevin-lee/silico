@@ -22,6 +22,9 @@ use silico_core::extend::End;
 use silico_core::kernel::Clients;
 use silico_core::sketch_tools::{AddToken, OfferChoice, OfferRequest, RelateEdit, RelationTool};
 use silico_core::timeline::{Entry, Health};
+use silico_ui::words::{nothing_to_save_words, saved_words};
+
+pub use silico_ui::words::said;
 
 use crate::changes::{self, Changes};
 use crate::dialog::{Dialog, Kind, Standing, feature_node, quoted};
@@ -788,20 +791,6 @@ pub fn stepped_words(undo: bool, label: Option<&str>) -> String {
     match label {
         Some(label) => format!("{verb}: {label}"),
         None => format!("{verb} one step"),
-    }
-}
-
-/// What Save says of a document that matches its file, `name` (the prototype's `save`).
-pub fn nothing_to_save_words(name: &str) -> String {
-    format!("Nothing to save: {name} matches the file.")
-}
-
-/// What a save says once it has written `name`, the session at `revision` after it, if its
-/// answer says (the prototype's `save`, with its check icon).
-pub fn saved_words(name: &str, revision: Option<u64>) -> String {
-    match revision {
-        Some(revision) => format!("Saved {name} (revision {revision})"),
-        None => format!("Saved {name}"),
     }
 }
 
@@ -2006,17 +1995,6 @@ fn in_timeline_order(features: &mut [FeatureId], entries: &[Entry]) {
             .position(|entry| entry.id == *feature)
             .unwrap_or(usize::MAX)
     });
-}
-
-/// What a refusal says to the person: its first error's message and suggestion.
-pub fn said(problems: &Problems) -> String {
-    problems.errors().first().map_or_else(
-        || "refused".to_owned(),
-        |error| match error.suggestion() {
-            Some(suggestion) => format!("{} ({suggestion})", error.message()),
-            None => error.message().to_owned(),
-        },
-    )
 }
 
 impl Tab {

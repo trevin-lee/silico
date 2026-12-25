@@ -9,7 +9,7 @@ use silico_core::kernel::Clients;
 
 #[path = "../tests/common/fake.rs"]
 mod fake;
-pub use fake::BLOCK;
+pub use fake::{BLOCK, edit, replace, sessions};
 
 /// The block opened in a session on the fake kernel, its meshing refused while
 /// `refusing` is set; and its directory, held so it stays.
