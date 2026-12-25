@@ -537,7 +537,7 @@ fn loads_whose_work_cancels_dont_excuse_rounding() {
 /// and so neither is more than the other.
 #[test]
 fn rounding_past_what_a_double_holds_is_refused() {
-    let huge = [1e200, 0.0, 0.0];
+    let huge = [1e120, 0.0, 0.0];
     let (mut case, worked) = made(huge, huge, [0.0; 3]);
     case.forces[0] = huge;
     let mut movements = vec![[0.0; 3]; case.mesh.nodes().len()];
