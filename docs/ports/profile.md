@@ -165,6 +165,32 @@ FreeCAD's result depends on which point comes first in a wire, on where a circle
 - **Each curve is built in its loop's walk**, a line walked against its drawing from its end, a hole's circle and an arc walked clockwise (in a hole, or concave in an outer loop) about −n, where FreeCAD builds each curve as drawn and reverses wires, never curves (`FaceMakerBullseye`). So an edge a pad makes from such a curve runs the other way in FreeCAD, which a pattern along it shows (docs/ports/patterns.md, decision 3, *Edges*; Fable, 2026-11-24).
 - **No fix-up.** No ShapeFix on wires or faces. A face OCCT calls invalid is an `invalid_result`, not a warning.
 
+### What that changes in the B-rep
+
+Both sides build the same solid, but not the same B-rep, and OCCT's booleans can depend on the B-rep where a face or an edge comes near a seam (docs/ports/booleans.md). So these are differences of their own, read in the source at 1.1.3 (2026-12-24):
+
+| | FreeCAD 1.1.3 | Silico |
+|---|---|---|
+| **The face's plane** | Fitted. No plane is given (`FeatureSketchBased.cpp:310`), so Bullseye fits one to a compound of the wires (`FaceMakerBullseye.cpp:94-104`). Its origin is the curves' centre, weighted by length, and its normal comes from the fit, whatever way the sketch faces (OCCT `BRepLib_FindSurface.cxx:420-534`; the wire's own direction counts only when a wire is given, `:541`). `gp_Ax3` then picks its x. | The sketch's: its origin, normal, and x (`make_faces`, `cpp/bridge.cpp`) |
+| on XY | normal +Z, x +X, at the profile's centre | normal +Z, x +X, at the origin |
+| on XZ | normal +Y (measured, above), x +Z (from `gp_Ax3`'s rule, not measured) | normal −Y, x +X |
+| **The outer wire's direction** | Counter-clockwise about the fitted normal (`FaceMakerBullseye.cpp:190-192`), so on XZ the other way round from Silico's | Counter-clockwise about the sketch's normal |
+| **The first curve** | The first in the sketch, then, over and over, the first left that joins what's there (`TopoShapeExpansion.cpp:3171-3213`) | The one with the smallest ID, then along the loop (`profile::walk`) |
+| **Each curve's direction** | As drawn | As walked |
+| **Where it's drawn** | In the sketch's plane, then placed by a location | Where it lies |
+| **The sweep** | On the profile itself (`TopoShapeExpansion.cpp:4449`, `:4673`); a two-sided pad's or pocket's profile is copied and moved to the far end, and swept back (`FeatureExtrude.cpp:607-640`) | On a copy (`Copy` true), and a two-sided one from the near end forward (docs/ports/sketch-features.md) |
+
+- **IDs are random, so the first curve is too.** Two drawings of one sketch can give OCCT the same loop from different starts. One file always gives the same start.
+- **FreeCAD's first curve can't be matched.** A sketch's lists are kept sorted by ID, so the order its curves were drawn in isn't stored. A rule on their geometry could replace the ID, and would be Silico's own.
+
+**What matching FreeCAD's plane, direction, or sweep would change:**
+- **Results:** the same solids, to rounding, but other borderline booleans going right or wrong.
+- **Names:** an element's name comes from its history, so it stays. The pieces a later boolean splits are told apart by their order in OCCT's list (docs/design/m2.7-naming.md), so two pieces of one element could swap names.
+- **References and stored fingerprints:** a reference to such a piece could then mean the other one, and a file whose result moved would report drift.
+- **Protected files:** `tests/determinism/oracle-reference.json` is likely to move, and any proof file with a split piece could.
+
+Nothing here has been changed to match.
+
 ## What the core computes
 
 The input is the sketch and its `SketchSolution` (points by ID, circles' radii). Construction geometry is left out, and so is any point that no profile curve ends at. An arc's radius is its centre's distance to its start, as M3.3's translation takes it. Its end lies on that circle to the solve's convergence (about 1e-10), far inside 1e-7.
