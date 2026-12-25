@@ -17,6 +17,8 @@ on:
       - crates/silico-app/src/**
       - crates/silico-app/tests/quit.swift
       - crates/silico-surface/**
+      # The words and the theme both apps share.
+      - crates/silico-ui/**
       - .github/app-quits-mutants.sh
       - .github/workflows/app-quits-macos.yml
   workflow_dispatch:

@@ -6,8 +6,9 @@
 //
 //     swiftc -o quit crates/silico-app/tests/quit.swift
 //     ./quit target/debug/silico-app FOLDER [QUIT...]
+//     ./quit --names
 //
-// Each quit named in `quits` below, or those named QUIT alone.
+// Each quit named in `quits` below, or those named QUIT alone; or their names, one a line.
 
 import AppKit
 import ApplicationServices

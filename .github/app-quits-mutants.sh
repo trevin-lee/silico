@@ -49,11 +49,13 @@ PY
 }
 
 unasked="Command+Q ended the app with nothing asked"
-goes_on="waited till Command+Q ends the app"
+# By the Dock's Quit: a Command+Q the runner lost would read the same.
+goes_on="waited till the Dock's Quit ends the app"
 mutant "Command+Q" "$unasked" \
   'crates/silico-app/src/mac_quit.rs | ask_first | replace ask_first -> Result<(), QuitError> with Ok(())' \
   'let ctx = ctx.clone();' 'if true { return Ok(()); } let ctx = ctx.clone();'
-mutant "Command+Q" "$goes_on" 'crates/silico-app/src/mac_quit.rs | ask_first | delete !' \
+mutant "the Dock's Quit" "$goes_on" \
+  'crates/silico-app/src/mac_quit.rs | ask_first | delete !' \
   '        !unsaved' '        unsaved'
 mutant "Command+Q" "$unasked" \
   'crates/silico-surface/src/quit.rs | QuitRequests::catch_in | delete !' \
@@ -61,13 +63,13 @@ mutant "Command+Q" "$unasked" \
 mutant "Command+Q" "$unasked" \
   'crates/silico-surface/src/quit.rs | QuitRequests::ask | replace QuitRequests::ask with ()' \
   'MAY_END.set(Some(Rc::new(may_end)));' 'let _ = may_end;'
-mutant "Command+Q" "$goes_on" \
+mutant "the Dock's Quit" "$goes_on" \
   'crates/silico-surface/src/quit.rs | should_terminate | replace should_terminate -> usize with 0' \
   'if now { NOW } else { CANCEL }' '0'
 mutant "Command+Q" "$unasked" \
   'crates/silico-surface/src/quit.rs | should_terminate | replace should_terminate -> usize with 1' \
   'if now { NOW } else { CANCEL }' '1'
-mutant "the Dock's Quit" "the Dock's Quit, hidden," \
+mutant "the Dock's Quit" "waited till the Dock's Quit, hidden," \
   'crates/silico-surface/src/quit.rs | unhide | replace unhide with ()' \
   '.unhide(None);' ';'
 exit $missed
