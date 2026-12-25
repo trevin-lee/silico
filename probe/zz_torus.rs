@@ -84,3 +84,21 @@ fn zz_tori() {
     worst.sort_by(|a, b| b.0.total_cmp(&a.0));
     for (_, line) in worst.iter().take(12) { println!("P {line}"); }
 }
+
+/// A drill's point 20 across, of 118 degrees, and a line across its axis 10 off it, 3.9914 past
+/// its tip: 8.571673 from its side by hand, by OCCT asked of the whole line.
+#[test]
+fn zz_drills_point() {
+    let height = 10.0 / libm::tan(59f64.to_radians());
+    let cone = make(&Primitive::Cone { radius1: 10.0, radius2: 0.0, height }).unwrap();
+    let about = describe_whole(&cone).unwrap();
+    println!("P point's face 1: {:?}", about.faces[0].surface);
+    let up = 10.0;
+    let read: Vec<f64> = (0..24).map(|n| {
+        let turn = f64::from(n) * TAU / 24.0;
+        let (c, s) = (libm::cos(turn), libm::sin(turn));
+        let at = |along: f64| [10.0 * c - along * s, 10.0 * s + along * c, up];
+        raw(&cone, at(-20.0), at(20.0))
+    }).collect();
+    println!("P drill's point, up {up}: {read:?}");
+}
