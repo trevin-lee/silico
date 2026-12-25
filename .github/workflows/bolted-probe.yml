@@ -50,7 +50,8 @@ jobs:
           T=crates/silico-kernel/tests
           cat probe/zz_holes.rs >>$T/adversarial_bolted_holes.rs
           cp probe/zz_torus.rs $T/zz_torus.rs
-          printf 'mod zz_torus;\n' >>$T/all_geometry.rs
+          cp probe/zz_distance.rs $T/zz_distance.rs
+          printf 'mod zz_torus;\nmod zz_distance;\n' >>$T/all_geometry.rs
           pixi run -- cargo test -p silico-core -p silico-protocol -p silico-kernel --test all_geometry zz_ -- --nocapture --test-threads 4 >"$RUNNER_TEMP/zz" 2>&1 || true
           grep -a '^error' -A 12 "$RUNNER_TEMP/zz" | head -200 || true
           grep -a '^P \|test result\|panicked at crates' "$RUNNER_TEMP/zz" | cut -c1-2600 | sort | uniq -c | sort -rn | head -150
