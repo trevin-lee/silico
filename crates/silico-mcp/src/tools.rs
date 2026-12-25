@@ -1,6 +1,7 @@
 //! The tool list (docs/design/m4.9-mcp.md, *Tools*): one tool per command, in
 //! `wire::COMMANDS`'s order, each with the command's name, a title, a description written
-//! for agents, MCP's annotations, its request's snapshot as its `inputSchema`, and an
+//! for agents, MCP's annotations, its request's snapshot as its `inputSchema` but for its
+//! root's `title` and `description` ([`input_schema`]), and an
 //! `outputSchema` built from the envelope's snapshot and its result's ([`output_schema`]),
 //! since MCP checks `structuredContent`, the whole envelope, against it.
 
@@ -37,6 +38,13 @@ pub fn tool(command: Command, envelope: &Value, snapshot: &Value) -> Result<Valu
     let result = snapshot
         .get("result")
         .ok_or_else(|| Error::bug(format!("{name}'s snapshot has no result")))?;
+    let input = input_schema(request).map_err(|e| {
+        Error::new(
+            e.code(),
+            format!("{name}'s input schema couldn't be built: {}", e.message()),
+        )
+        .with_suggestion(SILICO_BUG)
+    })?;
     let output = output_schema(envelope, result).map_err(|e| {
         Error::new(
             e.code(),
@@ -61,10 +69,24 @@ pub fn tool(command: Command, envelope: &Value, snapshot: &Value) -> Result<Valu
         "name": name,
         "title": title,
         "description": description,
-        "inputSchema": request,
+        "inputSchema": input,
         "outputSchema": output,
         "annotations": annotations,
     }))
+}
+
+/// The `inputSchema` of a command whose request's snapshot is `request`: the snapshot
+/// without its root's `title`, a Rust type's name, and `description`, which says again what
+/// the tool's own does. They'd be in every agent's context for nothing (docs/design/
+/// m4.9-mcp.md, *Size*); `schema` still gives the snapshot whole.
+fn input_schema(request: &Value) -> Result<Value, Error> {
+    let mut input = request
+        .as_object()
+        .cloned()
+        .ok_or_else(|| Error::bug("the request's schema isn't an object"))?;
+    input.remove("title");
+    input.remove("description");
+    Ok(Value::Object(input))
 }
 
 /// The `outputSchema` of a command whose result's snapshot is `result`: a root of type
@@ -162,7 +184,8 @@ fn effect(command: Command) -> Effect {
         | Command::Pattern
         | Command::HoleSizes
         | Command::Plane
-        | Command::Draft => Effect::Reads,
+        | Command::Draft
+        | Command::Parameters => Effect::Reads,
         // An edit outside a transaction saves at once; commit and format save the file.
         Command::Commit
         | Command::Format
@@ -180,7 +203,11 @@ fn effect(command: Command) -> Effect {
         | Command::SketchUnjoin
         | Command::SketchMerge
         | Command::SketchExtend
-        | Command::SketchJoin => Effect::Changes { destructive: true },
+        | Command::SketchJoin
+        | Command::AddParameter
+        | Command::SetParameter
+        | Command::RenameParameter
+        | Command::RemoveParameter => Effect::Changes { destructive: true },
         // A drag is held by the server, and its moves change no file.
         Command::DragBegin | Command::DragMove => Effect::Changes { destructive: false },
         // `replace: true` writes over a file at `to`, or at `path`.
@@ -277,7 +304,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::Cancel => (
             "Cancel a command",
-            "Stop the command named, if it's running in the session, or, named `rebuild`, the session's rebuild while `status` says it's running, with the command waiting on it. The command stopped answers too: `cancelled` if it left no trace, or its real result if it had already done its work.",
+            "Stop the command named, if it's running in the session (its queued command, and every read of the published model of that name), or, named `rebuild`, the session's rebuild while `status` says it's running, answered at once. A rebuild and the command waiting on it stop together, whichever is named. The command stopped answers too: `cancelled` if it left no trace, or its real result if it had already done its work. Refused, naming what is running, if what's named isn't, so a cancel that comes late never stops the command after it.",
         ),
         Command::Begin => (
             "Begin a transaction",
@@ -293,15 +320,15 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::Undo => (
             "Undo",
-            "Inside a transaction, undo its last edit not undone, or with `to` (an earlier revision the session was at in it), every edit after that revision: its state restored byte for byte, at a new revision. Each edit is one step: to undo a run of edits as one, undo `to` the revision the run began at. The result says the edits left to undo and redo, and `dropped`, how many more edits the undo stack's bound (`version`'s `undo_bytes`) put out of reach; `rollback` still returns to the transaction's start. Outside a transaction each edit was saved as it was made, so there's nothing to undo. Give the revision the session's last answer says.",
+            "Inside a transaction, undo its last edit not undone, or with `to` (an earlier revision the session was at in it), every edit after that revision: its state restored byte for byte, at a new revision. Each edit is one step: to undo a run of edits as one, undo `to` the revision the run began at. The result says the edits left to undo and redo, and `dropped`, how many more edits the undo stack's bound (`version`'s `undo_bytes`) put out of reach; `rollback` still returns to the transaction's start. Outside a transaction each edit was saved as it was made, so there's nothing to undo. It never touches the file. Give the revision the session's last answer says.",
         ),
         Command::Redo => (
             "Redo",
-            "Inside a transaction, redo the last edit undone, or with `to` (a later revision the session was at in it), every edit undone up to that revision: its state restored byte for byte, at a new revision. An edit after an undo drops what was undone, which can't be redone. Give the revision the session's last answer says.",
+            "Inside a transaction, redo the last edit undone, or with `to` (a later revision the session was at in it), every edit undone up to that revision: its state restored byte for byte, at a new revision. An edit after an undo drops what was undone, which can't be redone. It never touches the file. Give the revision the session's last answer says.",
         ),
         Command::Format => (
             "Format",
-            "Save the document in canonical form with every feature's fingerprint as rebuilt, as `silico fmt` does, accepting the drift of the features named. Refused inside a transaction.",
+            "Save the document in canonical form with every feature's fingerprint as rebuilt, as `silico fmt` does, accepting the drift of the features named. Inside a transaction it writes no file: what it would write becomes the transaction's document, one edit `undo` can undo, which the transaction's `commit` saves.",
         ),
         Command::AddFeature => (
             "Add a feature",
@@ -337,15 +364,15 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::DragBegin => (
             "Begin a drag",
-            "Begin dragging one sketch's point (`point`), or a curve's edge (`curve`, and `press`, where on it the press landed, in the sketch's coordinates), the other null: a line's edge moves the line whole, a circle's or an arc's sizes it through the cursor. Every point dragged is pinned below every constraint, so dimensions hold. The result lists the points of the part that moves. One drag is open in a session at once; it ends at `drag_end`, at any edit, undo, or reload of the session, or if its worker fails. A sketch whose constraints conflict can't be dragged. An untitled session (opened with `path: null`) drags only inside a transaction: outside one, `drag_end` would save an edit it has no file for, so `drag_begin` is refused.",
+            "Begin dragging one sketch's point (`point`), or a curve's edge (`curve`, and `press`, where on it the press landed, in the sketch's coordinates), the other null: a line's edge moves the line whole, a circle's or an arc's sizes it through the cursor. Every point dragged is pinned below every constraint, so dimensions hold. The result lists the points of the part that moves. It queues behind the session's commands before it, and drags the sketch as the session holds it when it runs. One drag is open in a session at once; it ends at `drag_end`, at any edit, undo, or reload of the session, or if its worker fails. A sketch whose constraints conflict can't be dragged. An untitled session (opened with `path: null`) drags only inside a transaction: outside one, `drag_end` would save an edit it has no file for, so `drag_begin` is refused.",
         ),
         Command::DragMove => (
             "Move a drag",
-            "Move the open drag's cursor to `to`, in the sketch's coordinates, and get the frame: the part's points and free radii where the solve put them (`solved`), or none (`failed`, `invalid`, or `dropped` when a newer move replaced it before it was solved). Send moves only once `drag_begin` has answered. A frame changes nothing: only `drag_end` edits the document.",
+            "Move the open drag's cursor to `to`, in the sketch's coordinates, and get the frame: the part's points and free radii where the solve put them (`solved`), or none (`failed`, `invalid`, or `dropped` when a newer move replaced it before it was solved). It runs beside the session's queue. Send moves only once `drag_begin` has answered. A frame changes nothing: only `drag_end` edits the document.",
         ),
         Command::DragEnd => (
             "End a drag",
-            "End the open drag: with `to`, the sketch moved there from where the drag began and solved as a whole, its points saved as one edit (`kept: cursor`); with `to: null`, or if the move or the solve fails, the sketch is left as it began (`kept: begin`), with no edit. Refused, the sketch as it was, if its solve then flags a redundant constraint the solve before the drag didn't: a problem the sketch had already isn't the drag's.",
+            "End the open drag: with `to`, the sketch moved there from where the drag began and solved as a whole, its points saved as one edit (`kept: cursor`); with `to: null`, or if the move or the solve fails, the sketch is left as it began (`kept: begin`), with no edit. Refused, the sketch as it was, if its solve then flags a redundant constraint the solve before the drag didn't: a problem the sketch had already isn't the drag's. It queues behind the session's commands before it.",
         ),
         Command::SketchSplit => (
             "Split a sketch curve",
@@ -361,7 +388,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::SketchExtend => (
             "Extend a sketch curve",
-            "Extend one line's or arc's `start` or `end`: `by` a length (a line's, in mm) or an angle (an arc's, in degrees), positive to lengthen; to a point on its line or circle; or to the next curve it meets past the end, which the core finds. A line's end moves through the solver's drag, so its constraints win and curves sharing the end follow; the end is then written exactly where named and the sketch solved from there, so an end its constraints leave free stays there exactly, and one they hold off that place lands where that solve puts it, not refused: read it back with `sketch`. Nothing is added to hold it there: to join it to the curve it meets, merge the two points (`sketch_merge`). Refused if the sketch's solve is then worse than before it (a new conflict or redundancy, or no solution): a conflict the sketch had already isn't the edit's, but a line's end moves only in a sketch whose constraints agree; in one that conflicts it's refused `over_constrained`, naming the conflict, as a drag is. Give the revision the edit was made against.",
+            "Extend one line's or arc's `start` or `end`: `by` a length (a line's, in mm) or an angle (an arc's, in degrees), positive to lengthen; to a point on its line or circle; or to the next curve it meets past the end, which the core finds. A line's end moves through the solver's drag, so its constraints win and curves sharing the end follow; the end is then written exactly where named and the sketch solved from there, so an end its constraints leave free stays there exactly, and one they pull off that place lands where that solve puts it, not refused: read it back with `sketch`. An end the drag leaves where it was is refused unless that solve keeps it at the place named. Nothing is added to hold it there: to join it to the curve it meets, merge the two points (`sketch_merge`). Refused if the sketch's solve is then worse than before it (a new conflict or redundancy, or no solution): a conflict the sketch had already isn't the edit's, but a line's end moves only in a sketch whose constraints agree; in one that conflicts it's refused `over_constrained`, naming the conflict, as a drag is. Give the revision the edit was made against.",
         ),
         Command::SketchMerge => (
             "Merge sketch points",
@@ -393,7 +420,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::CacheClear => (
             "Clear the cache",
-            "Remove every entry of the rebuild cache beside the session's document (`.silico-cache/`), and only the files the cache made. The cache is the directory's, shared by every document in it; an entry removed is only a miss, made again by the next rebuild. To rebuild without the cache once, `check` with `fresh: true` instead.",
+            "Remove every entry of the rebuild cache beside the session's document (`.silico-cache/`), and only the files the cache made. The cache is the directory's, shared by every document in it; an entry removed is only a miss, made again by the next rebuild. To rebuild without the cache once, `check` with `fresh: true` instead. An untitled session (opened with `path: null`) keeps no cache until its first save: its clear is refused, naming `session`.",
         ),
         Command::Elements => (
             "List elements",
@@ -439,13 +466,33 @@ fn words(command: Command) -> (&'static str, String) {
             "Read a draft",
             "A draft as the model built it: its `angle` and `reversed` as stored; its neutral plane as the rebuild resolved it (`neutral`: a `point` on it and its unit `normal`, the pull, as sent to the kernel); and every face it lists or drafted, in its base's face order, each by its `name` with its `state`: `named` (listed and drafted), `tangent` (drafted though not listed: OCCT drafts every face tangent to a listed one, and theirs), `unchanged` (listed, but already at the angle from the pull, so given no new surface), or `null` where the draft didn't build; and the draft's problems.",
         ),
+        Command::Parameters => (
+            "Read the parameters",
+            "The document's parameters, the named values its expressions read, in the document's order: each one's `name`, `kind` (`length`, `angle`, or `number`), and `value` worked out (millimetres or degrees); its `expression` where it holds one, or null; its `note`; `readers`, the first 100 places that read it directly (`readers_total` counts them all), a feature's field by its path (`extent.length`, which `set_field` sets) or another parameter's value; and its `problem`, or null. Read it before changing a value, to see what will follow. A document the gate refuses is answered too, so its parameters can be mended (`replace_text`). `model: \"current\"` reads the document as it is now, waiting for no rebuild; `published` reads the newest rebuilt model's document, which may be older.",
+        ),
+        Command::AddParameter => (
+            "Add a parameter",
+            "Add a named value, for expressions to read: `parameter` is `{\"name\": \"width\", \"kind\": \"length\", \"value\": 40}`, its `kind` `length` (millimetres), `angle` (degrees), or `number` (no unit), its `value` a number or an expression of other parameters (`\"=width / 2\"`), and a `note` if it needs one; `before` another by name, or null for the end. Then drive a dimension by it: give the expression as the value of a feature's length, angle, or count, or of a sketch's driving dimension, with `set_field`, or as you add it (`\"=width\"`, `\"=(width - pitch) / 2\"`). Give the revision the edit was made against.",
+        ),
+        Command::SetParameter => (
+            "Set a parameter",
+            "Set one parameter's `value` (a number, or an expression starting with `=`) or its `note` (null removes it), by its name: every field and parameter that reads it follows, and the model is rebuilt from them. `readers` lists the first 100 that read it directly, `readers_total` counting them all. Refused whole if any of them can't take its new value, each naming the field and why. A number replaces an expression, exactly as given. Its `kind` can't be set, and `rename_parameter` changes its name. Give the revision the edit was made against.",
+        ),
+        Command::RenameParameter => (
+            "Rename a parameter",
+            "Rename one parameter, and rewrite its name in every expression that reads it, as one edit; the first 100 places rewritten are in `rewritten`, `rewritten_total` counting them all. No value changes, so no fingerprint is rewritten. Refused, naming `to`, for a name that's reserved (a unit, a function, `pi`), or another parameter's in any case. Give the revision the edit was made against.",
+        ),
+        Command::RemoveParameter => (
+            "Remove a parameter",
+            "Remove one parameter that nothing reads; it's returned, with its `index`. Refused while any expression reads it, naming every place that does: write each of those without it first, as a number or another expression. To put it back, give `add_parameter` the returned parameter, `before` the one that followed it. Give the revision the edit was made against.",
+        ),
         Command::Sketch => (
             "Read a sketch",
             "A sketch as the model solved it: its plane in 3D, its state (under, fully, or over defined, no solution, or invalid) and degrees of freedom, each point, curve, and constraint as the document writes it, at its solved values, with its own state, the regions its profile makes or why it makes none, and why it wasn't solved.",
         ),
         Command::Meshes => (
             "Display meshes",
-            "The display meshes of the model's bodies for a view (a named view or a camera, and its size in pixels), as the app's viewport draws them: each body, or each feature named in `features`, at the largest power of two no coarser than half a pixel, from the meshes `render` makes. Each body's positions, normals, and triangles, its edges' polylines, each face and edge by its name, its `key`, and the half pixels its level `serves`. Pass back in `held` the `key` and `deflection` of each mesh already read: a body held is named, but its geometry isn't given again. To look at the model, `render` is cheaper.",
+            "The display meshes of the model's bodies for a view (a named view or a camera, and its size in pixels), as the app's viewport draws them: each body, or each feature named in `features`, at the largest power of two no coarser than half a pixel, from the meshes `render` makes. Each body's positions, normals, and triangles, its edges' polylines, each face and edge by its name, its `key`, and the half pixels its level `serves`. Pass back in `held` the `key` and `deflection` of each mesh already read: a body held is named, but its geometry isn't given again. Every body asked is meshed, never culled to the view. To look at the model, `render` is cheaper.",
         ),
         Command::Render => (
             "Render",
@@ -479,7 +526,11 @@ fn words(command: Command) -> (&'static str, String) {
         | Command::SketchUnjoin
         | Command::SketchMerge
         | Command::SketchExtend
-        | Command::SketchJoin => &[IN_A_TRANSACTION, READ_CURRENT],
+        | Command::SketchJoin
+        | Command::AddParameter
+        | Command::SetParameter
+        | Command::RenameParameter
+        | Command::RemoveParameter => &[IN_A_TRANSACTION, READ_CURRENT],
         Command::Check
         | Command::MassProperties
         | Command::Render
@@ -508,7 +559,8 @@ fn words(command: Command) -> (&'static str, String) {
         | Command::CacheClear
         | Command::Export
         | Command::DragBegin
-        | Command::DragMove => &[],
+        | Command::DragMove
+        | Command::Parameters => &[],
     };
     let mut description = what.to_owned();
     for tip in tips {

@@ -1,8 +1,10 @@
-//! Words the app's messages and labels share.
+//! Words the apps' messages and labels share.
+
+use silico_core::timeline::Health;
 
 /// `names` as a list in words, joined by `conjunction` ("and" or "or"): "A", "A and B",
 /// "A, B, and C", with the serial comma, as the core's and the kernel's lists have it.
-pub(crate) fn listed<S: AsRef<str>>(names: &[S], conjunction: &str) -> String {
+pub fn listed<S: AsRef<str>>(names: &[S], conjunction: &str) -> String {
     match names {
         [] => String::new(),
         [one] => one.as_ref().to_owned(),
@@ -15,7 +17,7 @@ pub(crate) fn listed<S: AsRef<str>>(names: &[S], conjunction: &str) -> String {
 }
 
 /// [`listed`], naming at most `most` of `names` and counting the rest: "A, B, and 3 others".
-pub(crate) fn listed_at_most<S: AsRef<str>>(names: &[S], conjunction: &str, most: usize) -> String {
+pub fn listed_at_most<S: AsRef<str>>(names: &[S], conjunction: &str, most: usize) -> String {
     match names.len().checked_sub(most) {
         Some(rest) if rest > 0 => {
             let mut shown: Vec<String> = names
@@ -32,7 +34,7 @@ pub(crate) fn listed_at_most<S: AsRef<str>>(names: &[S], conjunction: &str, most
 
 /// `words` with its first character a capital (as Unicode capitalises it, which may be more
 /// than one character), the rest as they are: `top front right` is "Top front right".
-pub(crate) fn capitalised(words: &str) -> String {
+pub fn capitalised(words: &str) -> String {
     let mut chars = words.chars();
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()
@@ -41,26 +43,63 @@ pub(crate) fn capitalised(words: &str) -> String {
 
 /// A named view's words, as the ViewCube labels it and the view label names a face:
 /// `top_front_right` is "Top front right", `front` "Front".
-pub(crate) fn view_words(view: silico_core::views::NamedView) -> String {
+pub fn view_words(view: silico_core::views::NamedView) -> String {
     capitalised(&view.name().replace('_', " "))
 }
 
 /// The projections in words, as the view label, the ViewCube's menu, and Display settings say
 /// them.
-pub(crate) const ORTHOGRAPHIC: &str = "Orthographic";
-pub(crate) const PERSPECTIVE: &str = "Perspective";
+pub const ORTHOGRAPHIC: &str = "Orthographic";
+pub const PERSPECTIVE: &str = "Perspective";
 
 /// `projection` in words: [`ORTHOGRAPHIC`] or [`PERSPECTIVE`].
-pub(crate) fn projection_words(projection: &silico_protocol::Projection) -> &'static str {
+pub fn projection_words(projection: &silico_protocol::Projection) -> &'static str {
     match projection {
         silico_protocol::Projection::Orthographic { .. } => ORTHOGRAPHIC,
         silico_protocol::Projection::Perspective { .. } => PERSPECTIVE,
     }
 }
 
+/// A feature's type in words, as the prototype says it (`FEATURE_KIND` in `js/app.js`) for
+/// the types it lists (the primitives a file holds among them), and as the toolbar's
+/// commands name the rest (Revolve, Groove, and Union, Subtract, and Intersect for the
+/// booleans); the type as written for one neither names.
+pub fn kind_words(kind: &str) -> &str {
+    match kind {
+        "sketch" => "Sketch",
+        "pad" => "Pad",
+        "pocket" => "Pocket",
+        "fillet" => "Fillet",
+        "chamfer" => "Chamfer",
+        "revolve" => "Revolve",
+        "groove" => "Groove",
+        "box" => "Box",
+        "cylinder" => "Cylinder",
+        "sphere" => "Sphere",
+        "cone" => "Cone",
+        "torus" => "Torus",
+        "fuse" => "Union",
+        "cut" => "Subtract",
+        "common" => "Intersect",
+        other => other,
+    }
+}
+
+/// A feature's health in words, as its timeline item says it once no rebuild is running
+/// (`crate::timeline::Step::words`): a feature not built is "Not built".
+pub fn health_words(health: Health) -> &'static str {
+    match health {
+        Health::Healthy => "Healthy",
+        Health::Warning => "Warning",
+        Health::Error => "Error",
+        Health::Suppressed => "Suppressed",
+        Health::Unknown => "Not built",
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{listed, listed_at_most, view_words};
+    use super::*;
     use silico_core::views::NamedView;
 
     #[test]
@@ -93,5 +132,44 @@ mod tests {
         );
         assert_eq!(listed_at_most(&seven[..5], "and", 5), "A, B, C, D, and E");
         assert_eq!(listed_at_most(&seven[..2], "and", 1), "A and 1 other");
+    }
+
+    #[test]
+    fn a_features_type_is_said_as_the_prototype_says_it() {
+        // `FEATURE_KIND` in js/app.js (the primitives among them); the toolbar's names for
+        // the rest.
+        for (kind, words) in [
+            ("sketch", "Sketch"),
+            ("pad", "Pad"),
+            ("pocket", "Pocket"),
+            ("fillet", "Fillet"),
+            ("chamfer", "Chamfer"),
+            ("revolve", "Revolve"),
+            ("groove", "Groove"),
+            ("box", "Box"),
+            ("cylinder", "Cylinder"),
+            ("sphere", "Sphere"),
+            ("cone", "Cone"),
+            ("torus", "Torus"),
+            ("fuse", "Union"),
+            ("cut", "Subtract"),
+            ("common", "Intersect"),
+            ("helix", "helix"),
+        ] {
+            assert_eq!(kind_words(kind), words, "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_health_is_said_as_the_timelines_items_say_it() {
+        for (health, words) in [
+            (Health::Healthy, "Healthy"),
+            (Health::Warning, "Warning"),
+            (Health::Error, "Error"),
+            (Health::Suppressed, "Suppressed"),
+            (Health::Unknown, "Not built"),
+        ] {
+            assert_eq!(health_words(health), words, "{health:?}");
+        }
     }
 }

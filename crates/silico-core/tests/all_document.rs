@@ -98,6 +98,8 @@ mod adversarial_measures;
 mod adversarial_meshes_read;
 #[path = "adversarial_meshes_wire.rs"]
 mod adversarial_meshes_wire;
+#[path = "adversarial_parameter_commands.rs"]
+mod adversarial_parameter_commands;
 #[path = "adversarial_parameters.rs"]
 mod adversarial_parameters;
 #[path = "adversarial_path_sweep_gate.rs"]
@@ -192,6 +194,8 @@ mod measures;
 mod meshes_read;
 #[path = "meshes_read_worker_faults.rs"]
 mod meshes_read_worker_faults;
+#[path = "parameter_commands.rs"]
+mod parameter_commands;
 #[path = "parameters.rs"]
 mod parameters;
 #[path = "parameters_gate.rs"]

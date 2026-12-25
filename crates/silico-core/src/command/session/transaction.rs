@@ -12,9 +12,9 @@ use std::sync::{Arc, OnceLock};
 
 use super::cancel::Ticket;
 use super::rebuilds::{Kept, Rebuilds};
-use super::registry::Unclaimed;
 #[cfg(doc)]
 use super::registry::claim;
+use super::registry::{Taken, Unclaimed, gone_from};
 use super::{
     Begun, Committed, FoundOutside, Gated, ModelChoice, ModelRead, Problems, Published,
     Reformatted, Revision, RolledBack, Session, SessionId, Transaction, shown_path,
@@ -24,7 +24,7 @@ use crate::command::wire::Named;
 use crate::document::json::MAX_INPUT_LEN;
 use crate::document::undo::{After, Pushed, UndoStack};
 use crate::document::{self, Document, FeatureId};
-use crate::file::{self, Workspace};
+use crate::file::{self, CLOSING_DROPS, Workspace};
 use crate::kernel::Kernel;
 use crate::recompute::{self, Model};
 use crate::timeline::Excepted;
@@ -141,7 +141,8 @@ pub(super) struct Snapshot {
 }
 
 /// What `format` put into a transaction's document: each feature it wrote another value
-/// for (a sketch's solve), as it wrote it, which reaches nothing while the feature still
+/// for (a sketch's solve), as it wrote it, each expression as its value then
+/// ([`document::written_features`]), which reaches nothing while the feature still
 /// holds it, as `format` reaches nothing outside a transaction; and whether it wrote at all,
 /// after which a commit compares the document's bytes, so a file not in canonical form is
 /// written in it, as `format` writes it outside one.
@@ -256,8 +257,8 @@ pub(super) struct SaveTo<'a> {
     pub(super) given: String,
     pub(super) replace: bool,
     pub(super) held: Vec<PathBuf>,
-    pub(super) holder: &'a dyn Fn(&Path) -> Option<SessionId>,
-    pub(super) reserve: &'a dyn Fn(&Path) -> Result<(), SessionId>,
+    pub(super) holder: &'a dyn Fn(&Path) -> Option<Taken>,
+    pub(super) reserve: &'a dyn Fn(&Path) -> Result<(), Taken>,
     pub(super) unreserve: &'a dyn Fn(&Path),
 }
 
@@ -310,8 +311,8 @@ impl SaveTo<'_> {
             .with_parameter("path")
             .with_suggestion(file::OWN_FILE_ADVICE));
         }
-        if let Some(holder) = (self.holder)(&target) {
-            return Err(held_elsewhere(&self.given, holder));
+        if let Some(taken) = (self.holder)(&target) {
+            return Err(held_elsewhere(&self.given, &taken));
         }
         if there.is_ok() && !self.replace {
             return Err(file::exists(given, "path"));
@@ -338,19 +339,27 @@ fn left_part_written(path: &str, old: &Path) -> Error {
     )
 }
 
-/// The refusal of a Save As to `given`, a file session `holder` holds or is opening.
-fn held_elsewhere(given: &str, holder: SessionId) -> Error {
-    Error::new(
+/// The refusal of a Save As to `given`, a file another session holds or is opening: with
+/// none there any more, that session may hold the last copy of its text (#524).
+fn held_elsewhere(given: &str, taken: &Taken) -> Error {
+    let holder = taken.holder;
+    let held = Error::new(
         ErrorCode::InvalidInput,
         format!(
             "{} is open in session {holder}",
             shown_path(Path::new(given))
         ),
     )
-    .with_parameter("path")
-    .with_suggestion(format!(
-        "give another path, or close session {holder} first"
-    ))
+    .with_parameter("path");
+    if taken.gone {
+        held.with_cause(gone_from(holder)).with_suggestion(format!(
+            "give another path; or, to save here, read session {holder}'s text first if it's wanted, with text at the revision its status gives, since closing {holder} drops it, then close {holder} and commit again"
+        ))
+    } else {
+        held.with_suggestion(format!(
+            "give another path, or close session {holder} first"
+        ))
+    }
 }
 
 /// The refusal of a `commit` with no path in session `id`, which is untitled (opened with
@@ -1350,15 +1359,7 @@ impl<C: Kernel + 'static> Session<C> {
                 // What it wrote other values for, as it wrote them: reaching nothing.
                 let written: BTreeMap<FeatureId, document::Feature> =
                     match candidate.gated().document() {
-                        Ok(now) => document::changed_features(document, now)
-                            .into_iter()
-                            .filter_map(|id| {
-                                now.features
-                                    .iter()
-                                    .find(|feature| feature.id == id)
-                                    .map(|feature| (id, feature.clone()))
-                            })
-                            .collect(),
+                        Ok(now) => document::written_features(document, now),
                         Err(_) => BTreeMap::new(),
                     };
                 self.hold_then(stop, candidate, true, |held| {
@@ -1671,7 +1672,7 @@ impl<C: Kernel + 'static> Session<C> {
                 put_back(&path)
             } else {
                 format!(
-                    "make the file at {} a regular file this user may read, or close the session and open the file where it is now",
+                    "make the file at {} a regular file this user may read, or close the session and open the file where it is now: {CLOSING_DROPS}",
                     shown_path(Path::new(&path))
                 )
             };
@@ -1776,7 +1777,7 @@ impl<C: Kernel + 'static> Session<C> {
     ) -> Result<PathBuf, Problems> {
         stop.settle()?;
         let target = to.target(self.workspace.as_ref(), own)?;
-        (to.reserve)(&target).map_err(|holder| held_elsewhere(&to.given, holder))?;
+        (to.reserve)(&target).map_err(|taken| held_elsewhere(&to.given, &taken))?;
         #[cfg(test)]
         self.writing.pass();
         // Written only where it was checked and claimed: a link put on its way since is
@@ -1912,7 +1913,7 @@ pub const NOT_RELOADED: &str =
 /// long, outside a transaction.
 pub(super) fn put_back(path: &str) -> String {
     format!(
-        "put the file back at {}, or close the session and open the file where it is now",
+        "put the file back at {}, or close the session and open the file where it is now: {CLOSING_DROPS}",
         shown_path(Path::new(path))
     )
 }

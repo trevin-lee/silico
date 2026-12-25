@@ -41,6 +41,10 @@ use super::wire::hole_sizes::{HoleSizes, HoleSizesRequest};
 use super::wire::logs::ReadLogsRequest;
 use super::wire::measure::{MassPropertiesRequest, PairRequest};
 use super::wire::meshes::MeshesRequest;
+use super::wire::parameters::{
+    AddParameterRequest, ParametersRequest, RemoveParameterRequest, RenameParameterRequest,
+    SetParameterRequest,
+};
 use super::wire::pattern::PatternRequest;
 use super::wire::plane::PlaneRequest;
 use super::wire::reads::{CheckRequest, DiffRequest, TextRequest, TimelineRequest};
@@ -115,6 +119,11 @@ pub enum Command {
     HoleSizes,
     Plane,
     Draft,
+    Parameters,
+    AddParameter,
+    SetParameter,
+    RenameParameter,
+    RemoveParameter,
 }
 
 impl Command {
@@ -122,8 +131,9 @@ impl Command {
     /// 7), then `diff` (Fable's decision of 2026-11-04), then `pattern` (M6.5), then
     /// `hole_sizes` (docs/ports/hole.md, decision 4), then `plane`
     /// (docs/ports/construction-planes.md, decision 7), then `draft` (M6.16,
-    /// docs/ports/draft.md, decision 4).
-    pub const ALL: [Command; 49] = [
+    /// docs/ports/draft.md, decision 4), then the parameters' five (M7.5,
+    /// docs/design/m7.0-parameters.md, section 8).
+    pub const ALL: [Command; 54] = [
         Command::Version,
         Command::Open,
         Command::Close,
@@ -173,6 +183,11 @@ impl Command {
         Command::HoleSizes,
         Command::Plane,
         Command::Draft,
+        Command::Parameters,
+        Command::AddParameter,
+        Command::SetParameter,
+        Command::RenameParameter,
+        Command::RemoveParameter,
     ];
 
     /// The command's name, as requests and tools give it.
@@ -227,6 +242,11 @@ impl Command {
             Command::HoleSizes => "hole_sizes",
             Command::Plane => "plane",
             Command::Draft => "draft",
+            Command::Parameters => "parameters",
+            Command::AddParameter => "add_parameter",
+            Command::SetParameter => "set_parameter",
+            Command::RenameParameter => "rename_parameter",
+            Command::RemoveParameter => "remove_parameter",
         }
     }
 
@@ -293,7 +313,12 @@ impl Command {
             | Command::Diff
             | Command::Pattern
             | Command::Plane
-            | Command::Draft => false,
+            | Command::Draft
+            | Command::Parameters
+            | Command::AddParameter
+            | Command::SetParameter
+            | Command::RenameParameter
+            | Command::RemoveParameter => false,
         }
     }
 }
@@ -826,6 +851,21 @@ impl<P: Clients + 'static> Sessions<P> {
             }),
             Command::Draft => typed(named, DraftRequest::read(request), |r| {
                 self.draft(&r.session, r.model, r.draft)
+            }),
+            Command::Parameters => typed(named, ParametersRequest::read(request), |r| {
+                self.parameters(&r.session, r.model)
+            }),
+            Command::AddParameter => typed(named, AddParameterRequest::read(request), |r| {
+                self.add_parameter(&r.session, r.revision, r.parameter, r.before)
+            }),
+            Command::SetParameter => typed(named, SetParameterRequest::read(request), |r| {
+                self.set_parameter(&r.session, r.revision, r.parameter, r.field, r.value)
+            }),
+            Command::RenameParameter => typed(named, RenameParameterRequest::read(request), |r| {
+                self.rename_parameter(&r.session, r.revision, r.parameter, r.to)
+            }),
+            Command::RemoveParameter => typed(named, RemoveParameterRequest::read(request), |r| {
+                self.remove_parameter(&r.session, r.revision, r.parameter)
             }),
         }
     }
