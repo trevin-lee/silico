@@ -6,7 +6,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use silico_core::simulation_worker::{
-    CCX_ENV, SIMULATION_WORKER_ENV, SimulationWorkers, SolveLimits, worker_path,
+    CCX_ENV, SIMULATION_WORKER_ENV, SimulationWorkers, SolveLimits, Solver, StopSolve, worker_path,
 };
 use silico_core::{Error, ErrorCode};
 use silico_protocol::{Blob, MemoryWatch};
@@ -151,6 +151,26 @@ fn a_solve_says_how_long_its_solver_ran() {
         "{} of {most}",
         output.millis
     );
+}
+
+/// As a study's solver, it's asked for its results alone, and hands on what stops it.
+#[test]
+fn a_studys_solver_gives_its_results_and_can_be_stopped() {
+    let bench = Bench::new();
+    let workers = bench.workers(AMPLE);
+    let solve = |deck: &str, started: &dyn Fn(StopSolve)| {
+        let deck = Blob::inline(deck.as_bytes().to_vec());
+        workers.solve_deck(deck, BRACKET, started)
+    };
+    let output = solve("write job.dat no\nwrite job.frd yes", &|_| {}).unwrap();
+    assert_eq!(output.files, [Some(Blob::inline(b"yes".to_vec()))]);
+
+    // It would sleep past any test, and `AMPLE` allows it to.
+    let begun = Instant::now();
+    let error = solve("sleep", &|stop| stop()).unwrap_err();
+    assert_eq!(error.code(), ErrorCode::WorkerCrashed, "{error}");
+    assert!(begun.elapsed() < AMPLE.time, "{:?}", begun.elapsed());
+    bench.assert_nothing_left();
 }
 
 #[test]
