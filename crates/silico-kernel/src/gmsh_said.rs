@@ -28,6 +28,15 @@ pub struct Said {
     pub in_faces: bool,
 }
 
+/// What to tell of a mesh Gmsh failed at, each number in it the solid's own.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Fault {
+    /// The faces it was at fault on, in increasing order.
+    pub faces: Vec<u32>,
+    /// What it threw.
+    pub words: String,
+}
+
 /// A surface or a curve that words name: `surface 9`, or `curve 14`.
 struct Named {
     curve: bool,
@@ -57,11 +66,19 @@ impl Whose {
         whose
     }
 
+    /// What `said` comes to for the solid.
+    pub fn fault(&self, said: &Said) -> Fault {
+        Fault {
+            faces: self.at_fault(said),
+            words: self.reworded(&said.thrown),
+        }
+    }
+
     /// The solid's faces Gmsh was at fault on, in increasing order: a face for a surface it names,
     /// and those a curve joins. Those are in what it threw, or in the first of its errors that
     /// names any; with those the facets that cross are on; or, where there are none and it failed
     /// at the faces, the one it had last said it was meshing.
-    pub fn at_fault(&self, said: &Said) -> Vec<u32> {
+    fn at_fault(&self, said: &Said) -> Vec<u32> {
         let errors = said
             .log
             .iter()
@@ -98,7 +115,7 @@ impl Whose {
     }
 
     /// Gmsh's `words` with the solid's own number for each surface and curve they name.
-    pub fn reworded(&self, words: &str) -> String {
+    fn reworded(&self, words: &str) -> String {
         let mut said = words.to_owned();
         for Named { curve, number, at } in named(words).into_iter().rev() {
             let own = if curve {
@@ -173,7 +190,7 @@ mod tests {
 
     #[test]
     fn the_faces_at_fault_are_those_named_and_those_a_named_curve_joins() {
-        // As Gmsh words each (its meshGRegionBoundaryRecovery, meshGFace, and meshGEdge).
+        // As its meshGRegionBoundaryRecovery and meshGFace word each.
         for (thrown, faces) in [
             (
                 "Invalid boundary mesh (overlapping facets) on surface 6 surface 8",
@@ -185,18 +202,18 @@ mod tests {
                 vec![1, 2, 3],
             ),
             (
-                "Impossible to recover edge 3 4 (error tag 6) on curve 9 (on surface 3)",
+                "Invalid boundary mesh (overlapping segments) on curve 9 surface 3",
                 vec![1, 3, 4],
             ),
-            (
-                "Surface 6 contains 3 elements which are not triangles",
-                vec![2],
-            ),
+            ("Impossible to mesh periodic surface 6", vec![2]),
             // A piece of a cut face, and a curve it was cut along, are the face's.
-            ("No elements in surface 4", vec![1]),
-            ("Meshing of curve 3 failed", vec![1]),
+            ("Impossible to mesh periodic surface 4", vec![1]),
+            (
+                "Invalid boundary mesh (overlapping segments) on curve 3 curve 3",
+                vec![1],
+            ),
         ] {
-            assert_eq!(cut().at_fault(&said(thrown, &[])), faces, "{thrown}");
+            assert_eq!(cut().fault(&said(thrown, &[])).faces, faces, "{thrown}");
         }
     }
 
@@ -213,8 +230,8 @@ mod tests {
             "surface 77",
             "curve 99999999999999999999",
         ] {
-            assert!(cut().at_fault(&said(words, &[])).is_empty(), "{words}");
-            assert_eq!(cut().reworded(words), words);
+            let fault = cut().fault(&said(words, &[]));
+            assert_eq!((fault.faces, fault.words), (vec![], words.to_owned()));
         }
     }
 
@@ -222,22 +239,23 @@ mod tests {
     fn where_what_it_threw_names_none_its_first_error_that_does_is_read() {
         let log = [
             "Info: Meshing surface 8 (Plane, Delaunay)",
-            "Error: No nodes to embed",
-            "Warning: something of surface 8",
-            "Error: Self intersecting surface mesh on surface 7",
-            "Error: Another of surface 6",
+            "Error: One that names none",
+            "Warning: Of surface 8, and no error",
+            "Error: Impossible to mesh periodic surface 7",
+            "Error: Impossible to mesh periodic surface 6",
         ];
-        assert_eq!(cut().at_fault(&said("No nodes to embed", &log)), [3]);
-        assert_eq!(cut().at_fault(&said("on surface 6", &log)), [2]);
+        let faces = |thrown| cut().fault(&said(thrown, &log)).faces;
+        assert_eq!(faces("One that names none"), [3]);
+        assert_eq!(faces("Impossible to mesh periodic surface 6"), [2]);
     }
 
     #[test]
     fn facets_that_cross_are_on_faces_it_may_not_name() {
         let mut crossing = said("facets intersect at some point on surface 6", &[]);
         crossing.crossed = vec![8, 6, 5, 77];
-        assert_eq!(cut().at_fault(&crossing), [1, 2, 4]);
+        assert_eq!(cut().fault(&crossing).faces, [1, 2, 4]);
         crossing.thrown.clear();
-        assert_eq!(cut().at_fault(&crossing), [1, 2, 4]);
+        assert_eq!(cut().fault(&crossing).faces, [1, 2, 4]);
     }
 
     #[test]
@@ -251,11 +269,11 @@ mod tests {
             ],
         );
         // At the edges or in the volume, the faces are done, or not begun.
-        assert!(cut().at_fault(&nameless).is_empty());
+        assert!(cut().fault(&nameless).faces.is_empty());
         nameless.in_faces = true;
-        assert_eq!(cut().at_fault(&nameless), [3]);
-        nameless.thrown = "on surface 1".to_owned();
-        assert_eq!(cut().at_fault(&nameless), [1]);
+        assert_eq!(cut().fault(&nameless).faces, [3]);
+        nameless.thrown = "Impossible to mesh periodic surface 1".to_owned();
+        assert_eq!(cut().fault(&nameless).faces, [1]);
     }
 
     #[test]
@@ -266,13 +284,14 @@ mod tests {
                 "Invalid boundary mesh (segment-facet intersection) on surface 4 curve 3, intersection (8,9,7)",
             ),
             (
-                "Unable to recover the edge 8 (9/7) on curve 4 (on surface 2)",
-                "Unable to recover the edge 8 (9/7) on a line it was cut along (on surface 1)",
+                "Invalid boundary mesh (overlapping segments) on curve 4 surface 2",
+                "Invalid boundary mesh (overlapping segments) on a line it was cut along surface 1",
             ),
+            // None of Gmsh's: what else a word beside a number could be.
             ("Surface 6: 8 of curve 2 é", "Surface 2: 8 of curve 2 é"),
             ("surface 77 and surface 7", "surface 77 and surface 3"),
         ] {
-            assert_eq!(cut().reworded(words), own);
+            assert_eq!(cut().fault(&said(words, &[])).words, own);
         }
     }
 }

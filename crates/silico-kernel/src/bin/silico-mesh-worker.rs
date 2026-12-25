@@ -185,9 +185,8 @@ fn mesh(asked: &MeshSolid, most_nodes: u64) -> Result<SolidMesh, Failure> {
             faces: made.uncut().to_vec(),
         },
         ffi::MeshEnd::Failed => {
-            let whose = whose(made)?;
             let said = Said {
-                thrown: words.clone(),
+                thrown: std::mem::take(&mut words),
                 log: made
                     .log()
                     .iter()
@@ -196,10 +195,9 @@ fn mesh(asked: &MeshSolid, most_nodes: u64) -> Result<SolidMesh, Failure> {
                 crossed: made.crossed().to_vec(),
                 in_faces: made.in_faces(),
             };
-            words = whose.reworded(&words);
-            Refusal::MeshFailed {
-                faces: whose.at_fault(&said),
-            }
+            let fault = whose(made)?.fault(&said);
+            words = fault.words;
+            Refusal::MeshFailed { faces: fault.faces }
         }
         _ => return Err(internal(&words)),
     };

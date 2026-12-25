@@ -103,7 +103,7 @@ fn a_circle_has_as_many_elements_round_it_as_are_asked_for() {
 fn a_curve_tighter_than_the_least_size_is_followed_only_to_it() {
     // A circle r 0.5, 3.14 mm round: 12 elements of 0.26 mm where the least is 0.2, and 7 where
     // it's 1, which are 0.45 mm. That's the fewest Gmsh puts round a circle, however small
-    // (`Mesh.MinimumCircleNodes`, in its help).
+    // (`Mesh.MinimumCircleNodes`, in its source).
     let shape = cylinder(0.5, 20.0);
     let edges = describe_whole(&shape).unwrap().edges;
     let round = |least| {
@@ -325,8 +325,7 @@ fn a_real_part_is_meshed_whole_each_node_on_its_own_face() {
 fn a_real_corner_with_an_edge_far_shorter_than_its_elements_is_meshed_whole() {
     // A corner of NIST's CTC 02, as it's stored (the fixtures' README), with an edge 87 nm long. The
     // elements there are all but flat, and Netgen's optimizer, in Gmsh, turned others inside out to
-    // be rid of them (Gmsh's patch 0003). Unpatched, the worker crashed at each of these sizes or
-    // went round for good.
+    // be rid of them (Gmsh's patch 0003). Unpatched, the worker crashed at each of these sizes.
     let sent = with_crc(text("nist_ctc_02_corner.bin"));
     let shape = from_brep(&sent).unwrap();
     let edges = describe_whole(&shape).unwrap().edges;
@@ -1100,10 +1099,7 @@ fn a_mesh_that_takes_too_long_is_stopped_at_its_time() {
     );
     assert_eq!(
         error.suggestion(),
-        Some(
-            "try a larger mesh.size, which usually takes less time; if that runs out of time too, \
-             the size isn't the cause: simplify the body"
-        )
+        Some("try a smaller or a larger mesh.size; if neither does it, simplify the body")
     );
 }
 
@@ -1131,6 +1127,8 @@ fn a_mesh_its_caller_stops_ends_then_and_not_before() {
             took >= after && took < after + Duration::from_secs(20),
             "{took:?}"
         );
+        let killed = [ErrorCode::ResourceExhausted, ErrorCode::WorkerCrashed];
+        assert!(killed.contains(&error.code()), "{error}");
         if after > Duration::ZERO {
             assert_eq!(error.code(), ErrorCode::ResourceExhausted, "{error}");
             let cause = error.cause().unwrap();

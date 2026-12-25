@@ -240,8 +240,8 @@ impl Meshing<'_> {
                 .with_message(format!("{study}: the mesher ran out of memory"))
                 .with_parameter("mesh.size")
                 .with_suggestion(LESS_MEMORY),
-            // Its own time, not a worker's that never started. A larger size is one thing to
-            // try: a mesher that never ends does it at some shapes whatever the size.
+            // Its own time, not a worker's that never started. A larger size is mostly sooner
+            // done, but a wire far thinner than its elements needs a smaller one (the design's 5.3).
             (_, ErrorCode::WorkerTimeout, Some(Advice::SimplifyOrWait)) => error
                 .with_message(format!(
                     "{study}: the mesher hadn't finished a mesh at {size} mm after {}, and was \
@@ -249,8 +249,7 @@ impl Meshing<'_> {
                     seconds(time)
                 ))
                 .reworded(
-                    "try a larger mesh.size, which usually takes less time; if that runs out of \
-                     time too, the size isn't the cause: simplify the body",
+                    "try a smaller or a larger mesh.size; if neither does it, simplify the body",
                 ),
             (
                 _,
@@ -515,8 +514,7 @@ mod tests {
                 ErrorCode::WorkerTimeout,
                 Advice::SimplifyOrWait,
                 "the mesher hadn't finished a mesh at 5 mm after 900 s, and was stopped",
-                "try a larger mesh.size, which usually takes less time; if that runs out of time \
-                 too, the size isn't the cause: simplify the body",
+                "try a smaller or a larger mesh.size; if neither does it, simplify the body",
             ),
             (
                 ErrorCode::WorkerCrashed,

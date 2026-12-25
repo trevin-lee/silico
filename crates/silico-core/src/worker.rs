@@ -718,8 +718,8 @@ impl Worker {
                 self.answers += 1;
                 match response.result {
                     Ok(reply) => Ok(reply),
-                    // Checked before it's described, so a refusal the request can't explain
-                    // (a broken worker's) costs no more than the request does.
+                    // Checked before it's described, so one the request can't explain (a broken
+                    // worker's) isn't.
                     Err(failure) => match refusal_fits(&failure.refusal, listed.as_deref()) {
                         Ok(()) => {
                             let error =
