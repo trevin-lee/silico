@@ -130,12 +130,20 @@ def turned(angle):
     a = (angle + 180) % 360 - 180; c, n = math.cos(math.radians(a)), math.sin(math.radians(a)); axis = ('+x' if c > 0 else '-x') if abs(c) >= abs(n) - 1e-9 else ('+y' if n > 0 else '-y')
     how = {"type": "angle", "from": "yz", "hinge": "z", "angle": 90} if a == -180 else {"type": "angle", "from": "xz", "hinge": "z", "angle": round(a, 9)}
     return {"id": "w0000001", "type": "plane", "v": 1, "name": "Turned", "method": how, "reversed": False}, {"feature": "w0000001", "x": axis, "reversed": False}
+# How a tool's corners were placed. "in full": each where the geometry has it, to the last digits.
+# "dimensions to N": a square tool's sides at distances rounded to N decimals, its corners solved in
+# full. "corners to N": each corner's own coordinates rounded, as a hand or an agent writes them; Silico
+# itself never rounds one (document/sketch.rs, `Coordinate`).
+def corner(raw, typed, by, square, angle, places):
+    held_ = by.startswith('full') or max(math.dist(a, b) for a, b in zip(raw, typed)) <= 1e-12 * max(1.0, max(math.hypot(*a) for a in raw))
+    if by == 'tool' and angle % 90: return 'corners to 6' if held_ or places == 6 else 'corners to %d, then to 6' % places
+    return 'in full' if held_ else ('dimensions to %d' if square else 'corners to %d') % places
 TWO = (('pad', 'through'), ('pad', 'low'), ('pad', 'flush'), ('pocket', 'through'), ('pocket', 'floor')); ONE = (('pad', 'one up'), ('pocket', 'one down'), ('pocket', 'one top'), ('pocket', 'one top all'), ('pad', 'one flush'))
 def ordinary(name, part, tool, raw, kind, z, places, by, angle, whole):
-    h = part.hi; pts = [(round(x, places) + 0.0, round(y, places) + 0.0) for x, y in raw] if by != 'full' else [(x + 0.0, y + 0.0) for x, y in raw]
+    h = part.hi; pts = [(round(x, places) + 0.0, round(y, places) + 0.0) for x, y in raw] if not by.startswith('full') else [(x + 0.0, y + 0.0) for x, y in raw]
     if len(set(pts)) < len(pts): return None
     profile = json.loads(json.dumps(part.profile)); lead = []; plain = pts
-    if by == 'part' and angle % 360: plane, profile['plane'] = turned(angle); lead = [plane]
+    if by in ('part', 'full part') and angle % 360: plane, profile['plane'] = turned(angle); lead = [plane]
     if by == 'exact':
         t = -angle
         while t <= -180: t += 360
@@ -144,7 +152,7 @@ def ordinary(name, part, tool, raw, kind, z, places, by, angle, whole):
         if by == 'tool' and angle: pts = turn(pts, -math.radians(angle))
         if by == 'full' and angle: c, n = math.cos(math.radians(angle)), -math.sin(math.radians(angle)); pts = [(x * c - y * n + 0.0, x * n + y * c + 0.0) for x, y in pts]
         if len(set(pts)) < len(pts): return None
-        tool_sketch = polygon("s0000002", "Tool profile", pts, by == 'full')
+        tool_sketch = polygon("s0000002", "Tool profile", pts, by.startswith('full'))
     if z.startswith('one'):
         at = {'one top': h, 'one top all': h, 'one flush': -h}.get(z, 0); length = nm({'one up': 1.5 * h, 'one down': 1.5 * h, 'one top': h / 2, 'one flush': 2 * h}.get(z, 3 * h)); za, zb = (at, at + length) if kind == 'pad' else (at - length, at)
         ext = {"type": "through_all", "reversed": False} if z == 'one top all' else {"type": "one_side", "length": length, "reversed": False}
@@ -153,7 +161,7 @@ def ordinary(name, part, tool, raw, kind, z, places, by, angle, whole):
         up, down = {'through': (1.5 * h, 1.5 * h), 'low': (1.5 * h, h / 7), 'floor': (1.5 * h, h / 7), 'flush': (h, h)}[z]; up, down = nm(up), nm(down); za, zb = -down, up; first, second = (up, down) if kind == 'pad' else (down, up); ext = {"type": "two_sides", "length": first, "length2": second}
     by_hand = plain if by == 'exact' else pts; common = natural.inside(part, by_hand, za, zb); solid = natural.area(by_hand) * (zb - za); change = solid - common if kind == 'pad' else common
     d = doc(*lead, profile, {"id": "r0000001", "type": "revolve", "v": 1, "name": "Part", "sketch": "s0000001", "axis": "y_axis", "extent": {"type": "one_side", "angle": 360, "reversed": False}}, tool_sketch, feature(kind, ext, "r0000001"))
-    return name, d, change, whole, {'fam': re.split(r'\d*[-]', tool)[0] or tool, 'tool': tool, 'square': bool(SQUARE.match(tool)), 'by': by, 'angle': angle, 'size': 2 * widest(part), 'z': z, 'kind': kind, 'places': places, 'surface': 2 * natural.area(by_hand) + (zb - za) * sum(math.dist(a, b) for a, b in zip(by_hand, by_hand[1:] + by_hand[:1])) if z != 'one top all' else 0}
+    return name, d, change, whole, {'fam': re.split(r'\d*[-]', tool)[0] or tool, 'tool': tool, 'square': bool(SQUARE.match(tool)), 'corner': corner(raw, plain, by, bool(SQUARE.match(tool)), angle, places), 'by': by, 'angle': angle, 'size': 2 * widest(part), 'z': z, 'kind': kind, 'places': places, 'surface': 2 * natural.area(by_hand) + (zb - za) * sum(math.dist(a, b) for a, b in zip(by_hand, by_hand[1:] + by_hand[:1])) if z != 'one top all' else 0}
 def whole_of(part): R = widest(part); return natural.inside(part, [(-9 * R, -9 * R), (9 * R, -9 * R), (9 * R, 9 * R), (-9 * R, 9 * R)], part.lo, part.hi)
 # --- One design judged: today's answer, what each line would say, and what each check would.
 CAP = 1e6  # microseconds a check may take before it says nothing
@@ -163,7 +171,7 @@ def checks(b): return {'P': 0 < b.get('few_sure', 0) and b['few_first'] <= CAP, 
                          'ms': [round(b.get(k, 0) / 1000, 2) for k in ('first_us', 'ready_us', 'few_us', 'own_us', 'again_us', 'judge_us')], 'where': [b.get('few_' + a, b.get('own_' + a)) for a in 'xyz'], 'own_where': [b.get('own_' + a) for a in 'xyz']}
 def judged(item, hand=1e-6, far=True, told=True):
     name, d, change, whole, note = item; f = D + name + ('' if far else '-near') + '.silico'; json.dump(d, open(f, 'w')); codes, said, bs = run(f, far, told)
-    out = {'name': name, 'file': f, 'far': far, 'note': note, 'change': change, 'whole': whole, 'said': why(said) if codes else ''}
+    out = {'name': name, 'corner': note.get('corner', '-'), 'file': f, 'far': far, 'note': note, 'change': change, 'whole': whole, 'said': why(said) if codes else ''}
     if not bs: out['is'] = 'no boolean'; return out
     b = bs[-1]; up = b['op'] == 1; got = (b['v'] - b['base_v']) * (1 if up else -1); f0 = b['fuzzy']; out.update(got=got, fuzzy=f0, solids=b['solids'], new_area=b['new_area'], new_faces=b['new_faces'], both_faces=b['both_faces'], tool_area=b['tool_area'], area=b['area'], v=b['v'], base_v=b['base_v'], up=up, **checks(b))
     after = max(whole + (change if up else -change), 0.0); slack = 2e-9 * whole + hand * whole; right = min(0.05 * change + slack, max(1e-6 * max(after, whole), 3 * f0 * b['area']) + slack); e = abs(got - change)
@@ -199,7 +207,7 @@ def alarms(label, outs):
         say('FALSE ALARMS', label, {'P': 'the points', 'own': "the result's own points", 'C': 'the run with no fuzzy value'}[w], len(bad), 'of', len(good), 'good, on a rounded turned wall', len(looked), 'one in', round(len(looked) / len(bad)) if bad else 'none', '| of them right to a millionth of the part', len(close))
         for o in bad[:60]: say('FALSE ALARM', w, label, words(o), 'at', o['own_where' if w == 'own' else 'where'])
 def rows(label, outs):
-    k = ('name', 'is', 'said', 'change', 'whole', 'got', 'fuzzy', 'solids', 'new_faces', 'both_faces', 'new_area', 'tool_area', 'area', 'general', 'raw', 'few_sure', 'own_raw', 'own_sure', 'P', 'own', 'C', 'v0', 'hung', 'ms'); t = base64.b64encode(zlib.compress(json.dumps([k] + [[o.get(a) for a in k] for o in outs]).encode(), 9)).decode()
+    k = ('name', 'corner', 'is', 'said', 'change', 'whole', 'got', 'fuzzy', 'solids', 'new_faces', 'both_faces', 'new_area', 'tool_area', 'area', 'general', 'raw', 'few_sure', 'own_raw', 'own_sure', 'P', 'own', 'C', 'v0', 'hung', 'ms'); t = base64.b64encode(zlib.compress(json.dumps([k] + [[o.get(a) for a in k] for o in outs]).encode(), 9)).decode()
     for i in range(0, len(t), 15000): print('ROWS', label.replace(' ', '_'), i // 15000, t[i:i + 15000], flush=True)
 def report(label, outs):
     say('SET', label, len(outs), dict(C(o['is'] for o in outs)), '%.0f s in' % (time.time() - START))
@@ -213,16 +221,24 @@ def report(label, outs):
         for o in [o for o in left if not o['lines'][i]][:200 if i else 25]: say('MISSED line', i + 1, label, words(o))
     if right: say('NEAREST', label, 'right ones by change over line 2:', [('%.3g' % (o['got'] / (0.1 * o['fuzzy'] * o['new_area'])), o['name']) for o in sorted((o for o in right if o['new_area']), key=lambda o: o['got'] / o['new_area'] / o['fuzzy'])[:6]])
     if left: say('LEFT', label, C((o['note'].get('fam'), int(o['new_faces'])) for o in left).most_common(30))
-    tells(label, outs); alarms(label, outs); times(label, outs)
+    tells(label, outs); hows = sorted({o['corner'] for o in outs}); [tells(label + ' | corners: ' + c, [o for o in outs if o['corner'] == c]) for c in hows if len(hows) > 1]; alarms(label, outs); times(label, outs)
     for o in off + left: say('WRONG', label, o['is'], words(o))
     for o in [o for o in outs if o['is'] == 'refused' and o.get('made right') and o['said'] == 'changes nothing'][:40]: say('REFUSED THOUGH MADE RIGHT', label, words(o))
     if DRIFT: say('DRIFT', label, len(DRIFT), DRIFT[:3]); DRIFT.clear()
+# How often a design goes wrong, by how its corners were placed; the ones meant to change nothing left out.
+EVERY = []
+def columns(label, outs, given=None):
+    x = given or [(label, o['corner'], o['note'].get('square', False), o['is'], o['change'] > 1.002e-6 * o['whole'], o.get('P', False), o.get('C', False)) for o in outs]
+    for square in (True, False):
+        for c in sorted({a[1] for a in x if a[2] == square}):
+            y = [a for a in x if a[1] == c and a[2] == square and a[4]]; bad = [a for a in y if a[3] in SAID]
+            if y: say('COLUMNS', label, '|', 'square features' if square else 'the others', '| corners', c, '|', len(y), 'right', sum(a[3] == 'right' for a in y), 'silently wrong', len(bad), '(%.2f%%)' % (100 * len(bad) / len(y)), 'refused', sum(a[3] in ('refused', 'no boolean') for a in y), '| of the wrong: points tell', sum(a[5] for a in bad), 'C', sum(a[6] for a in bad), 'neither', sum(not a[5] and not a[6] for a in bad))
 def tidy(outs, keep=()):
     for o in outs:
         if o['name'] not in keep and os.path.exists(o['file']): os.remove(o['file'])
 def go(label, items, hand=1e-6, far=True, told=True, quiet=False):
     with ThreadPoolExecutor(N) as pool: outs = list(pool.map(lambda x: judged(x, hand, far, told), [x for x in items if x]))
-    rows(label, outs)
+    rows(label, outs); columns(label, outs); EVERY.extend((label, o['corner'], o['note'].get('square', False), o['is'], o['change'] > 1.002e-6 * o['whole'], o.get('P', False), o.get('C', False)) for o in outs) if far and not label.startswith('known') else None
     if not quiet: report(label, outs)
     return outs
 # --- FreeCAD on a list of results: its own answer to the same document. A batch that loses one is asked for it again.
@@ -249,9 +265,9 @@ def freecad(outs, label, script='probe/fcnothing.py', mark='FCN '):
 def theirs(o, fc):
     z = fc.get(o['name'], {}).get('got')
     if not z: return 'no answer'
-    g = (z['v'] - z['base']) * (1 if fc[o['name']]['pad'] else -1); told = 0.05 * o['change'] + 4e-9 * o['whole'] + z['slack']; s = '' if z['solids'] == 1 else ' in %d solids' % z['solids']
+    g = (z['v'] - z['base']) * (1 if fc[o['name']]['pad'] else -1); told = 0.05 * o['change'] + 4e-9 * o['whole'] + z['slack']; s = ('' if z['solids'] == 1 else ' in %d solids' % z['solids']) + ('' if z['valid'] else ', an invalid shape'); e = abs(g - o['change']); near = 2e-5 * (o['whole'] + (o['change'] if fc[o['name']]['pad'] else 0)) + z['slack']  # FreeCAD measures a volume more coarsely
     if o['change'] <= 2e-9 * o['whole']: return ('unchanged, as it should be' if abs(g) <= told + 1e-6 * o['whole'] else 'changed, though nothing should') + s
-    return ('left unchanged' if abs(g) <= 0.1 * o['change'] else 'right' if abs(g - o['change']) <= told else "Silico's wrong number" if 'v' in o and abs(z['v'] - o['v']) <= 1e-3 * o['v'] else 'another wrong number') + s
+    return ('left unchanged' if abs(g) <= 0.1 * o['change'] else 'right' if e <= min(told, near) else "Silico's wrong number" if 'v' in o and abs(z['v'] - o['v']) <= 1e-3 * o['v'] else 'another wrong number') + s
 def wrong_in_freecad(label, outs):
     x = [o for o in outs if 'P' in o and (o['is'] in SAID or o['is'] == 'right' and o['lines'][2])][:1500]
     if not x: return
@@ -273,14 +289,17 @@ def thin(label, outs):
 def finish(label, outs): wrong_in_freecad(label, outs); thin(label, outs); tidy(outs)
 # --- 1. The ordinary designs as drawn, as Silico sweeps now and FreeCAD's way, by name.
 W = json.load(open('probe/natural-want.json')); KNOWN = json.load(open('probe/silent-names.json'))
+RAW = {(k, t.replace('-', '_')): r for k, x in PARTS.items() for t, r in natural.tools(x).items()}
+def placed(n, d, by, angle):
+    z = n.split('_'); t = '_'.join(z[1:-2]); sk = [f for f in d['features'] if f['id'] == 's0000002'][0]; return corner(RAW[z[0], t], [(p['x'], p['y']) for p in sk['points']], by, bool(SQUARE.match(t.replace('_', '-'))), angle, int(n.rsplit('-', 1)[1]))
 def old(by, n):
-    d = json.load(open('probe/natural/%s.silico' % n)); w = W[n]; t = '-'.join(n.split('_')[1:-2])
+    d = json.load(open('probe/natural/%s.silico' % n)); w = W[n]; t = '-'.join(n.split('_')[1:-2]); how = placed(n, d, by, 0 if by == 'as drawn' else 37.7)
     if by == 'part':
         s = d['features'][0]; s['plane'] = {'feature': 'w0000001', 'x': '+x', 'reversed': False}; d['features'].insert(0, {'id': 'w0000001', 'type': 'plane', 'v': 1, 'name': 'Turned', 'method': {'type': 'angle', 'from': 'xz', 'hinge': 'z', 'angle': 37.7}, 'reversed': False})
     elif by == 'tool':
         s = [f for f in d['features'] if f['id'] == 's0000002'][0]
         for p, (a, b) in zip(s['points'], turn([(p['x'], p['y']) for p in s['points']], math.radians(-37.7))): p['x'], p['y'] = a, b
-    return ('old-%s-%s' % (by.replace(' ', ''), n), d, abs(w['want'] - w['base']), w['base'], {'fam': n.split('_')[1], 'square': bool(SQUARE.match(t)), 'by': by, 'angle': 0 if by == 'as drawn' else 37.7, 'z': n.split('_')[-1].split('-')[0], 'kind': n.split('_')[-2]})
+    return ('old-%s-%s' % (by.replace(' ', ''), n), d, abs(w['want'] - w['base']), w['base'], {'fam': n.split('_')[1], 'square': bool(SQUARE.match(t)), 'corner': how, 'by': by, 'angle': 0 if by == 'as drawn' else 37.7, 'z': n.split('_')[-1].split('-')[0], 'kind': n.split('_')[-2]})
 DRAWN = {s: json.load(open('probe/drawn/%s-want.json' % s)) for s in ('chosen', 'heldout')}
 def close(s, f, far=True):
     n = os.path.basename(f)[:-7]; w = DRAWN[s][n]; w = w if isinstance(w, dict) else {'want': w[0]}; g = D + s + '-' + n + '.silico'; json.dump(json.load(open(f)), open(g, 'w')); codes, said, x = run(g, far); o = {'name': s + '-' + n, 'file': g, 'far': far, 'said': why(said) if codes else '', 'change': 0, 'whole': 1, 'got': 0}
@@ -288,7 +307,7 @@ def close(s, f, far=True):
     b = x[-1]; v = w['want']; m = max(v, 1e-9 * w.get('base', v)); e = abs(b['v'] - v) / m; o.update(checks(b), change=v, got=b['v'], v=b['v'], fuzzy=b['fuzzy'], solids=b['solids'], whole=max(v, 1e-9), lines=[False, False, b['new_faces'] == 0], new_faces=b['new_faces'], both_faces=b['both_faces'], new_area=b['new_area'], tool_area=b['tool_area'], note={'fam': n.rsplit('-', 1)[0]}, up=b['op'] == 1, base_v=b['base_v'])
     o['is'] = 'refused' if codes & {'kernel_failed', 'invalid_result'} else 'right' if e < 1e-6 or e < 1e-3 and abs(b['v'] - v) <= 3 * b['fuzzy'] * b['area'] else SAID[2] if e < 1e-3 else 'SILENT'; return o
 def told_of(o): return '%s | right volume %.9g Silico %s in %s solids | %s %s | points: %s wrong, %s sure, %s | C: %s, without the setting %s | no face from the feature: %s (%s new) | the result\'s own points: %s sure' % (o['name'], o['change'] if o['name'].startswith(('chosen', 'heldout')) else o['whole'] + (o['change'] if o.get('up') else -o['change']), '%.9g' % o['v'] if 'v' in o else '-', o.get('solids', 0), o['is'], o['said'], o.get('raw'), o.get('few_sure'), 'TELL' if o.get('P') else 'silent', 'TELLS' if o.get('C') else 'silent', o.get('v0'), 'YES' if o.get('new_faces') == 0 else 'no', o.get('new_faces'), o.get('own_sure'))
-names = sorted(W) if not SMOKE else [n for n in sorted(W) if n.startswith(('small_tab', 'cylinder_tab', 'barrel_rib30_left', 'barrel_slant135_out_rim'))]
+names = sorted(W) if not SMOKE else [n for n in sorted(W) if n.startswith(('small_tab', 'cylinder_tab', 'barrel_rib30_left', 'barrel_slant135_out_rim', 'small_rib135_centred', 'roundb_3gon_corners_wide_corner0'))]
 near = go('as drawn, as swept now', [old('as drawn', n) for n in names], far=False, told=False, quiet=True); far = go('as drawn', [old('as drawn', n) for n in names])
 say('OLD', len(near), 'as swept now', dict(C(o['is'] for o in near)), "FreeCAD's way", dict(C(o['is'] for o in far)), 'both', sorted(C((a['is'], b['is']) for a, b in zip(near, far) if a['is'] != b['is']).items()))
 no = lambda o: o['is'] in ('refused', 'no boolean'); ask = [b for a, b in zip(near, far) if no(a) or no(b) or a['change'] <= 2e-9 * a['whole'] or a['is'] in SAID or b['is'] in SAID or a['is'] != b['is']]; fc = freecad(ask, 'as drawn: refused, wrong, or meant to change nothing')
@@ -298,11 +317,20 @@ for which, outs in (('as swept now', near), ("FreeCAD's way", far)):
         if no(o): table[('truly changes nothing' if o['change'] <= 2e-9 * o['whole'] else 'should change under 0.1% of the part' if o['change'] <= 1e-3 * o['whole'] else 'should change it', o['said'], re.sub(r'\d+ solids', 'several solids', theirs(o, fc)))].append(o['name'][len('old-asdrawn-'):])
     say('WHY REFUSED', which, sum(map(len, table.values())), 'truly changes nothing', sum(len(v) for k, v in table.items() if k[0] == 'truly changes nothing'), 'of', sum(o['change'] <= 2e-9 * o['whole'] for o in outs), "let through though it changes nothing", [o['name'] for o in outs if o['change'] <= 2e-9 * o['whole'] and not no(o)][:20])
     for k, v in sorted(table.items(), key=lambda x: -len(x[1])): say('WHY REFUSED', which, len(v), k, C(n.split('_')[0] for n in v).most_common(6), C(re.sub(r'\d+', '', n.split('_')[1]) + ' ' + n.split('_')[-2] for n in v).most_common(6))
-    gap = sorted(n for k, v in table.items() if k[0] != 'truly changes nothing' and k[2] == 'right' for n in v); say('THE GAP', which, 'refused by Silico, should change the part, right in one solid in FreeCAD', len(gap), gap)
+    gap = sorted(n for k, v in table.items() if k[0] != 'truly changes nothing' and k[2] in ('right', 'right, an invalid shape') for n in v); say('THE GAP', which, 'refused by Silico, should change the part, right in one solid in FreeCAD', len(gap), 'of them an invalid shape in FreeCAD', sum(len(v) for k, v in table.items() if k[0] != 'truly changes nothing' and k[2] == 'right, an invalid shape'), gap)
 both = dict(zip([o['name'] for o in far], zip(near, far)))
 for n in (gap if len(gap) <= 12 else random.Random(5).sample(gap, 12)):
     a, b = both['old-asdrawn-' + n]; c = [run(b['file'], w, False, False) for w in (False, True)]; z = fc['old-asdrawn-' + n]['got']
     say('GAP ROW', n, 'by hand %.6g of %.6g' % (a['change'], a['whole']), '| Silico now', a['said'] or a['is'], a.get('got'), a.get('solids'), "| FreeCAD's way", b['said'] or b['is'], b.get('got'), b.get('solids'), '| no fuzzy value, now and its way', [(sorted(x[0]), x[2] and (x[2][-1]['v'], x[2][-1]['solids'])) for x in c], '| FreeCAD', json.dumps(z))
+# Whose part and whose tool make the difference: both programs' own shapes, crossed in FreeCAD's boolean.
+G = [both['old-asdrawn-' + n][1] for n in gap]; [run(b['file'], True, False, dump=b['file'][:-7]) for b in G]; crossed = freecad(G, 'the gap, crossed', 'probe/fcgap.py', 'FCG '); tally = collections.defaultdict(C)
+for b in G:
+    x = crossed.get(b['name'], {})
+    for k, v in x.items():
+        if k.startswith('part'): right_v = b['whole'] + (b['change'] if '_pad_' in b['name'] else -b['change']); tally[k]['right, one solid' if v[1] == 1 and abs(v[0] - right_v) <= 2e-5 * max(right_v, b['whole']) else 'right, several solids' if abs(v[0] - right_v) <= 2e-5 * max(right_v, b['whole']) else 'wrong or none'] += 1
+    say('GAP CROSSED', b['name'][len('old-asdrawn-'):], json.dumps(x))
+    for e in ('base', 'tool', 'result'): p = b['file'][:-7] + '-%s.bin' % e; os.path.exists(p) and os.remove(p)
+say('GAP CROSSED, ALL', len(G), {k: dict(v) for k, v in tally.items()})
 moved = [(a, b) for a, b in zip(near, far) if a['is'] != b['is'] and 'v' in a and 'v' in b and fc.get(b['name'], {}).get('got')]; same = lambda o: abs(fc[o['name']]['got']['v'] - o['v']) <= 1e-3 * max(o['v'], 1e-9)
 say('MOVED', len(moved), "FreeCAD's volume to 0.1%: only as swept now", sum(same(a) and not same(b) for a, b in moved), 'only its way', sum(same(b) and not same(a) for a, b in moved), 'both', sum(same(a) and same(b) for a, b in moved), 'neither', sum(not same(a) and not same(b) for a, b in moved)); 
 for a, b in moved:
@@ -335,30 +363,34 @@ say('HELD CORNERS', dict(C(o['is'] for o in every if o['note']['by'] == 'exact')
 assert sum(o['is'] == 'right' for o in every) >= 10 and sum(o['is'] == 'right' for o in far) >= 10 and any(o['C'] or o['P'] for o in far if 'P' in o) and fc, 'the run found nothing to judge'
 # --- 3. The ordinary designs turned, FreeCAD's way; those with one-sided tools; and the ones known silent as swept now.
 for by in ('tool', 'part'): outs = go('ordinary, %s turned' % by, [old(by, n) for n in names]); tells('squares among the ordinary, %s turned' % by, [o for o in outs if o['note']['square']]); finish('ordinary, %s turned' % by, outs)
-for angle in (0, 37.7):  # added after the smoke run, not registered: the same tools, their corners in full
+for by, angle in (('full', 0), ('full', 37.7), ('full part', 37.7)):  # added after the smoke run, not registered: the same tools, their corners in full
     items = []
     for k, part in (parts if SMOKE else PARTS).items():
         whole = whole_of(part)
         for tool, raw in natural.tools(part).items():
-            if not SMOKE or tool in ('tab-rim', 'rib30-left-rim', 'slant135-out-rim', '6gon-flats-rim-flat0', 'rib90-left-wide'): items += [ordinary('full-%s-%s-%s-%s-%s' % (k, tool, kind, z, angle), part, tool, raw, kind, z, 6, 'full', angle, whole) for kind, z in TWO]
-    outs = go('ordinary, corners in full, %s degrees' % angle, items); tells('squares among the ordinary, corners in full, %s degrees' % angle, [o for o in outs if o['note']['square']]); finish('ordinary, corners in full, %s degrees' % angle, outs)
+            if not SMOKE or tool in ('tab-rim', 'rib30-left-rim', 'slant135-out-rim', '6gon-flats-rim-flat0', 'rib90-left-wide'): items += [ordinary('%s-%s-%s-%s-%s-%s' % (by.replace(' ', ''), k, tool, kind, z, angle), part, tool, raw, kind, z, 6, by, angle, whole) for kind, z in TWO]
+    outs = go('ordinary, corners in full, %s %s degrees' % (by, angle), items); tells('squares among the ordinary, corners in full, %s %s degrees' % (by, angle), [o for o in outs if o['note']['square']]); finish('ordinary, corners in full, %s %s degrees' % (by, angle), outs)
 W1 = json.load(open('probe/natural1-want.json'))
-def one_sided(n): w = W1[n]; t = '-'.join(n.split('_')[1:-2]); return 'one-' + n, json.load(open('probe/natural1/%s.silico' % n)), abs(w['want'] - w['base']), w['base'], {'fam': n.split('_')[1], 'square': bool(SQUARE.match(t)), 'by': 'as drawn', 'angle': 0, 'z': n.split('_')[-1].split('-')[0], 'kind': n.split('_')[-2]}
+def one_sided(n): w = W1[n]; t = '-'.join(n.split('_')[1:-2]); d = json.load(open('probe/natural1/%s.silico' % n)); return 'one-' + n, d, abs(w['want'] - w['base']), w['base'], {'fam': n.split('_')[1], 'square': bool(SQUARE.match(t)), 'corner': placed(n, d, 'as drawn', 0), 'by': 'as drawn', 'angle': 0, 'z': n.split('_')[-1].split('-')[0], 'kind': n.split('_')[-2]}
 outs = go('one-sided, as drawn', [one_sided(n) for n in sorted(W1) if not SMOKE or n.startswith('small_tab')]); tells('squares, one-sided, as drawn', [o for o in outs if o['note']['square']]); finish('one-sided, as drawn', outs)
 for by in KNOWN: outs = go('known silent as swept now, ' + by, [old(by, n) for n in (KNOWN[by][:6] if SMOKE else KNOWN[by])], far=False); thin('known silent as swept now, ' + by, outs); tidy(outs)
 # --- 4. Fresh designs: real shallow features, and new parts.
 R = random.Random(20261225); outs = go('shallow', [shallow(R, i) for i in range(120 if SMOKE else 9000)], 0)
 for fam in sorted({o['note']['fam'] for o in outs}): x = [o for o in outs if o['note']['fam'] == fam]; say('FAMILY', fam, len(x), dict(C(o['is'] for o in x)), 'deeper than the setting', dict(C(o['is'] for o in x if o['note']['depth'] > o.get('fuzzy', 0))))
-finish('shallow', outs); R = random.Random(20261226); new = {by: [] for by in ('as drawn', 'tool', 'part', 'exact')}; ANGLES = (7.5, 15, 22.5, 30, 45, 60, 75, 90, 120, 135, 180)
+finish('shallow', outs); R = random.Random(20261226); R2 = random.Random(20261227); new = {by: [] for by in ('as drawn', 'tool', 'part', 'exact')}; whole_new = []; ANGLES = (7.5, 15, 22.5, 30, 45, 60, 75, 90, 120, 135, 180)
 for i in range(2 if SMOKE else 70):
     form, part = new_part(R); whole = whole_of(part); tools = natural.tools(part); sq = [t for t in tools if SQUARE.match(t)]
     for by in new:
         for j in range(6 if SMOKE else 90):
             tool = R.choice(sq) if j % 3 == 0 else R.choice(list(tools)); kind, z = R.choice(TWO + ONE); angle = 0 if by == 'as drawn' else R.choice(ANGLES + (round(R.uniform(0, 360), 1),) * 5)
             new[by].append(ordinary('new-%s-%02d%s-%s-%02d' % (by.replace(' ', ''), i, form, tool, j), part, tool, tools[tool], kind, z, R.choice((3, 4, 6, 6)), by, angle, whole))
+    for j in range(6 if SMOKE else 90):  # added, not registered: the same parts, corners in full
+        tool = R2.choice(sq) if j % 3 == 0 else R2.choice(list(tools)); kind, z = R2.choice(TWO + ONE); whole_new.append(ordinary('new-full-%02d%s-%s-%02d' % (i, form, tool, j), part, tool, tools[tool], kind, z, 6, 'full', R2.choice((0,) * 5 + ANGLES + (round(R2.uniform(0, 360), 1),) * 5), whole))
 fresh = []
 for by in new: outs = go('new parts, ' + by, new[by]); fresh += outs; tells('squares, new parts, ' + by, [o for o in outs if o['note']['square']]); finish('new parts, ' + by, outs)
 fresh = [o for o in fresh if 'P' in o]; tells('new parts, all', fresh); alarms('NEW PARTS, ALL', fresh); times('NEW PARTS, ALL', fresh)
+outs = go('new parts, corners in full', whole_new); tells('squares, new parts, corners in full', [o for o in outs if o['note']['square']]); finish('new parts, corners in full', outs)
+for label, w in (('ORDINARY ONES, ALL', ('as drawn', 'ordinary', 'one-sided')), ('SQUARES AND WEDGES, ALL', ('squares',)), ('NEW PARTS, ALL', ('new parts',)), ('ALL', ('as drawn', 'ordinary', 'one-sided', 'squares', 'new parts'))): x = [a for a in EVERY if a[0].startswith(w)]; x and columns(label, [], x)
 # --- 5. The repository's own documents, each agreeing with FreeCAD: no check may tell of one.
 files = sorted(glob.glob('tests/oracle/*.silico') + glob.glob('tests/golden/*.silico'))
 with ThreadPoolExecutor(N) as pool: docs = list(pool.map(lambda f: (f, run(f)), files))

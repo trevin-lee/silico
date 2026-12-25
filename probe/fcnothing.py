@@ -1,7 +1,7 @@
 # nothing.py's designs in FreeCAD 1.1.3's PartDesign, each feature as FreeCAD makes it: the base's volume and the result's.
 import json, math, os, FreeCAD, Part, Sketcher
 V = FreeCAD.Vector
-def build(d):
+def build(d, own=None):
     doc = FreeCAD.newDocument('k'); body = doc.addObject('PartDesign::Body', 'Body'); planes = {f.Role: f for f in body.Origin.OriginFeatures}; sketches = {}; made = []; put = {}
     for f in d['features']:
         if f['type'] == 'plane': put[f['id']] = f['method']; continue
@@ -27,7 +27,9 @@ def build(d):
                 if e['type'] == 'through_all': o.Type = 'ThroughAll'
                 else: o.Length = e['length']
         o.Refine = False; made.append(o)
-    doc.recompute(); base, last = made[0], made[-1]; out = Part.Shape(base.Shape), Part.Shape(last.Shape), last.FuzzyTolerance if hasattr(last, 'FuzzyTolerance') else 0.0, last.getStatusString(); FreeCAD.closeDocument('k'); return out
+    doc.recompute(); base, last = made[0], made[-1]; out = Part.Shape(base.Shape), Part.Shape(last.Shape), last.FuzzyTolerance if hasattr(last, 'FuzzyTolerance') else 0.0, last.getStatusString()
+    if own is not None: own['base'] = out[0]; own['tool'] = Part.Shape(last.AddSubShape), FreeCAD.Placement(last.Placement)
+    FreeCAD.closeDocument('k'); return out
 for name, path in json.load(open(os.environ['FCA'])):
     d = json.load(open(path + '.silico')); out = {'name': name, 'pad': d['features'][-1]['type'] == 'pad'}
     try:
