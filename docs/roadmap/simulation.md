@@ -1,6 +1,6 @@
 # Simulation
 
-**Status: proposed (2026-12-24). Only SIM.5 and the core's side of SIM.3 are built, which no command reaches, and it has no milestone number.** The maintainer pulled it forward from ROADMAP.md's stage 3 on 2026-12-24, to run beside the milestones under way: studies, then a design, then his approval of the prototype, then the app, with static stress first. Its design is docs/design/simulation.md (*the design*), decided by Fable on 2026-12-24 with the maintainer's veto open. Its sources:
+**Status: proposed (2026-12-24). Only SIM.5, the core's side of SIM.3, and SIM.4's checks of a mesh, straightening, and sizes are built, which no command reaches, and it has no milestone number.** The maintainer pulled it forward from ROADMAP.md's stage 3 on 2026-12-24, to run beside the milestones under way: studies, then a design, then his approval of the prototype, then the app, with static stress first. Its design is docs/design/simulation.md (*the design*), decided by Fable on 2026-12-24 with the maintainer's veto open. Its sources:
 
 - **docs/ports/fem.md** (#777): what FreeCAD 1.1.3's FEM module does with CalculiX, its fixes by hash, the tests to port, and 22 questions, which the design's section 20 answers.
 - **docs/study/simulation-ux.md** (#772): what SolidWorks Simulation and Fusion do.
