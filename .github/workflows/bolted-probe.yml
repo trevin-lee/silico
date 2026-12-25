@@ -1,0 +1,56 @@
+# Temporary, on a branch that's never merged: BJ.2's code built and tested before its reviewers
+# read it, and holes made at random, many of them.
+name: bolted probe
+on:
+  push:
+    branches: [spike/bolted-stack]
+permissions:
+  contents: read
+env:
+  NEXTEST_PROFILE: ci
+  CARGO_INCREMENTAL: "0"
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: ./.github/actions/prepare
+        with:
+          rust-key: gate-lint
+      - name: fmt and clippy
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          pixi run -- cargo fmt --check || echo "FMT failed"
+          pixi run -- cargo clippy --keep-going -p silico-core -p silico-protocol -p silico-kernel --all-targets --all-features -- -D warnings
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: ./.github/actions/prepare
+        with:
+          rust-key: gate
+      - name: The joints' tests
+        id: joints
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        env:
+          PROPTEST_RNG_SEED: "20261021"
+        run: |
+          pixi run -- cargo nextest run -p silico-core -p silico-protocol -p silico-kernel \
+            -E 'test(/bolted|nearest|joined|lines|frames|refusal|settled|barrel|^determinism/) & !test(/planegcs|bspline|every_face_that_cant_be_meshed/)' \
+            --no-fail-fast --status-level fail --final-status-level slow
+          md5sum tests/determinism/joint-reference.json
+      - name: Holes at random, and tori
+        if: ${{ !cancelled() }}
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        env:
+          ZZ_SECS: "600"
+        run: |
+          T=crates/silico-kernel/tests
+          cat probe/zz_holes.rs >>$T/adversarial_bolted_holes.rs
+          cp probe/zz_torus.rs $T/zz_torus.rs
+          printf 'mod zz_torus;\n' >>$T/all_geometry.rs
+          pixi run -- cargo test -p silico-core -p silico-protocol -p silico-kernel --test all_geometry zz_ -- --nocapture --test-threads 4 >"$RUNNER_TEMP/zz" 2>&1 || true
+          grep -a '^error' -A 12 "$RUNNER_TEMP/zz" | head -200 || true
+          grep -a '^P \|test result\|panicked at crates' "$RUNNER_TEMP/zz" | cut -c1-2600 | sort | uniq -c | sort -rn | head -150
