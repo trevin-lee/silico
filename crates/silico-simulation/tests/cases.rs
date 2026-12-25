@@ -379,8 +379,8 @@ fn elastic(case: &Case) -> Elastic {
 /// Prints what rounding did to a solve (section 7.4).
 fn say_balance(name: &str, balance: &Balance) {
     say(&format!(
-        "  {name}: the worst force off by {:.2} roundings and the worst hold by {:.2}; rounding is worth {:.1e} N of {:.4e}",
-        balance.missed, balance.slipped, balance.rounding, balance.loaded
+        "  {name}: the worst force off by {:.2} roundings and the worst hold by {:.2}; rounding moves {:.1e} of the {:.4e} N mm its loads do",
+        balance.missed, balance.slipped, balance.rounding, balance.work
     ));
 }
 

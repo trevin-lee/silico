@@ -11,7 +11,7 @@ use super::{Deck, Fault, Missed, free, within};
 /// How much a rounding is of the number it rounds, at the most: one part in 2⁵².
 const ROUNDING: f64 = f64::EPSILON;
 
-/// The most of the load that rounding may be worth in a solve that counts. At it a strip's
+/// The most of its loads' work that rounding may move in a solve that counts. At it a strip's
 /// movement is good to about three digits.
 pub(super) const MOST_ROUNDING: f64 = 1e-3;
 
@@ -25,8 +25,10 @@ const LEAST_MISS: f64 = 1e-12;
 /// What a solve that counts came to.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Balance {
-    /// What rounding is worth over the whole part, in newtons.
+    /// How far rounding may move the work the loads do, in newton millimetres.
     pub rounding: f64,
+    /// That work: each load times how far what it's on moves along it.
+    pub work: f64,
     /// The load on what's free to move, in newtons: the sum of each node's.
     pub loaded: f64,
     /// The force that misses its load by the most, as a multiple of what rounding is worth
@@ -47,7 +49,7 @@ pub(super) fn balance(
 ) -> Result<Balance, Fault> {
     let _span = tracing::debug_span!("balance", nodes = movements.len()).entered();
     let mut rows = deck.rows.iter().peekable();
-    let (mut squares, mut loaded) = (0.0, 0.0);
+    let (mut squares, mut work, mut loaded) = (0.0, 0.0, 0.0);
     let mut roughest = (0, 0.0);
     let mut sums = Vec::with_capacity(movements.len() * 3);
     let mut holds = Misses::default();
@@ -60,12 +62,16 @@ pub(super) fn balance(
         let mut load_squared = 0.0;
         for along in free(&held) {
             let sizes = along.map(f64::abs);
-            let rough = dot(sizes, worked.moving[node]);
+            // A force off by a little moves the loads' work by that times its node's movement. So
+            // a thin limb's rounding counts for what it does, whatever is on a stout part.
+            let far = dot(along, *moved);
+            let rough = dot(sizes, worked.moving[node]) * far.abs();
             squares += rough * rough;
             if rough > roughest.1 {
                 roughest = (node, rough);
             }
             let load = dot(along, force);
+            work += load * far;
             load_squared += load * load;
             let missed = std::array::from_fn(|axis| worked.internal[node][axis] - force[axis]);
             let size: [f64; 3] = std::array::from_fn(|axis| {
@@ -87,8 +93,9 @@ pub(super) fn balance(
         }
     }
     let rounding = ROUNDING * f64::sqrt(squares);
-    if !within(rounding, MOST_ROUNDING * loaded) {
-        return Err(swallowed(deck, movements, rounding, loaded, roughest.0));
+    // Work under 0 is a movement the other way, which the balance finds.
+    if !within(rounding, MOST_ROUNDING * f64::abs(work)) {
+        return Err(swallowed(deck, movements, rounding, work, roughest.0));
     }
     let usual = usual(deck, &sums);
     // A solver carries the loads through every node it works out, so a force has some of their
@@ -117,6 +124,7 @@ pub(super) fn balance(
     }
     Ok(Balance {
         rounding,
+        work,
         loaded,
         missed: loads.worst.times,
         slipped: holds.worst.times,
@@ -192,7 +200,7 @@ fn swallowed(
     deck: &Deck,
     movements: &[[f64; 3]],
     rounding: f64,
-    loaded: f64,
+    work: f64,
     roughest: usize,
 ) -> Fault {
     let mut farthest = (0, 0.0);
@@ -205,7 +213,7 @@ fn swallowed(
     let nodes = deck.mesh.nodes();
     Fault::Swallowed {
         rounding,
-        loaded,
+        work,
         moved: farthest.1,
         moved_at: nodes[farthest.0],
         roughest_at: nodes[roughest],

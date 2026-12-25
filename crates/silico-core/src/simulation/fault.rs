@@ -21,11 +21,11 @@ pub enum Fault {
     /// An element of the deck's mesh is folded, counted from 0. A mesh is checked for that
     /// before it's solved.
     Folded { element: usize },
-    /// Rounding is worth too much of the load for any solver's answer to count.
+    /// Rounding may move too much of the answer for any solver's to count.
     Swallowed {
-        /// What it's worth, and the load on what's free to move, in newtons.
+        /// How far it may move the work the loads do, and that work, in newton millimetres.
         rounding: f64,
-        loaded: f64,
+        work: f64,
         /// The greatest movement, in millimetres, and where that is.
         moved: f64,
         moved_at: [f64; 3],
@@ -81,22 +81,21 @@ impl Fault {
             }
             Fault::Swallowed {
                 rounding,
-                loaded,
+                work,
                 moved,
                 moved_at,
                 roughest_at,
             } => Error::new(
                 ErrorCode::InvalidResult,
                 format!(
-                    "{study}: the arithmetic can't carry this solve: its rounding {} the {} N loaded, and a result may carry {}",
-                    // Nothing loaded, or a movement so large that its forces overflow.
-                    match rounding / loaded {
+                    "{study}: the arithmetic can't carry this solve: its rounding {} the work its loads do, and a result may carry {}",
+                    // Loads that do none, or a movement so large that its forces overflow.
+                    match rounding / work.abs() {
                         part if part.is_finite() => {
                             format!("comes to {} of", past(part, MOST_ROUNDING))
                         }
                         _ => "outweighs".to_string(),
                     },
-                    format_significant(*loaded),
                     format_number(MOST_ROUNDING)
                 ),
             )
