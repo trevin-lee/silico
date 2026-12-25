@@ -359,20 +359,28 @@ fn each_bound_is_kept_at_its_value_and_not_past_it() {
 }
 
 /// A solver works each force from those about it, so where a node has next to no rounding of its
-/// own, a miss is judged by the mean over an element there. This one has 27 free directions, one
-/// of its ten nodes being held every way, and their sizes come to 8 × 27: 214 at the first node, 1
-/// at the second, and 1 at the third, 2⁻¹⁰ of which is the load. The first is judged by its own,
-/// the second by the mean, which is less over each other element it's in, and one two cells along,
-/// which has 1 as well and no element with those, by its own.
+/// own, a miss is judged by the mean over an element there. This one has 26 free directions, one
+/// of its ten nodes being held every way and another on a roller, and their sizes come to 8 × 26:
+/// 206 at the first node, 1 at the second, and 1 at the third, 2⁻¹⁰ of which is the load. The
+/// first is judged by its own, the second and a corner that has none by the mean, which is less
+/// over each other element they're in, and one two cells along, which has 1 as well and no element
+/// with those, by its own.
 #[test]
 fn a_force_with_little_rounding_of_its_own_has_whats_usual_about_it() {
-    let [first, second, third, held, far] =
-        [[0, 0, 0], [2, 1, 1], [1, 0, 1], [2, 0, 0], [6, 1, 1]].map(half_cells);
+    let [first, second, third, corner, held, far] = [
+        [0, 0, 0],
+        [2, 1, 1],
+        [1, 0, 1],
+        [2, 2, 2],
+        [2, 0, 0],
+        [6, 1, 1],
+    ]
+    .map(half_cells);
     let judged = |node: usize, miss: f64| {
-        let (mut case, mut worked) = made([0.0; 3], [214.0, 0.0, 0.0], [0.0; 3]);
+        let (mut case, mut worked) = made([0.0; 3], [206.0, 0.0, 0.0], [0.0; 3]);
         let has = case.mesh.elements()[3].map(|node| node as usize);
         assert!(
-            [first, second, third, held]
+            [first, second, third, corner, held]
                 .iter()
                 .all(|node| has.contains(node))
         );
@@ -382,14 +390,19 @@ fn a_force_with_little_rounding_of_its_own_has_whats_usual_about_it() {
         worked.moving[third] = [0.0, 0.0, 1.0 - load];
         case.forces[third] = [0.0, 0.0, load];
         worked.internal[third] = case.forces[third];
-        case.held = [(held as u32, Held::All)].into();
+        case.held = [
+            (held as u32, Held::All),
+            (third as u32, Held::One([1.0, 0.0, 0.0])),
+        ]
+        .into();
         worked.moving[held] = [1e6; 3];
+        worked.moving[third][0] = 1e6;
         let along = usize::from(node != first);
         worked.internal[node][along] = miss * EPSILON;
         let still = vec![[0.0; 3]; case.mesh.nodes().len()];
         balance(&case.deck(), &still, &worked)
     };
-    for (node, size) in [(first, 214.0), (second, 8.0), (far, 1.0)] {
+    for (node, size) in [(first, 206.0), (second, 8.0), (corner, 8.0), (far, 1.0)] {
         assert_eq!(judged(node, 16.0 * size).unwrap().missed, 16.0);
         assert_eq!(
             judged(node, 16.5 * size).unwrap_err(),

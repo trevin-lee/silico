@@ -135,7 +135,8 @@ fn a_load_that_nothing_free_feels_moves_nothing() {
 /// Pushed evenly on rollers, with a ratio of 0, a body doesn't move at its base, nor any way but
 /// down. So there a node's own force has next to no rounding, and still has some of the solver's
 /// (section 7.4): against its own alone the worst miss is 2.1 times it here, and 15 times on a
-/// cube of 91,125 nodes.
+/// cube of 91,125 nodes. Its neighbours' share or the loads' is enough here; silico-core's own
+/// tests hold each to its value.
 #[test]
 fn a_base_that_doesnt_move_balances_as_the_rest_does() {
     let fixtures = json!([{"type": "roller", "faces": ["x0"]}, {"type": "roller", "faces": ["y0"]}, {"type": "roller", "faces": ["z0"]}]);
