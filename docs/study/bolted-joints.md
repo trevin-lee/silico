@@ -272,7 +272,7 @@ What's published on cost and accuracy: [kim] has the solid screw nearest to its 
 
 ### Joints meshed
 
-CalculiX's joint B took a share this note hadn't foreseen, so we meshed joints of our own, to learn where formulas 6 to 8 hold and which way they fail. The script is [bolted-joints.py](bolted-joints.py), which prints every table here, and has CalculiX's brackets in it to print beside its own. It's two small elastic models with dry contact between the parts and an M10 pulled up to B's 33,558 N. In these tables, but the counterbores', the formula's cone starts from the head's 15.33 at both ends; the design starts it from the lesser, a nut's 14.6, which gives the screw 0.009 to 0.023 more of a load:
+CalculiX's joint B took a share this note hadn't foreseen, so we meshed joints of our own, to learn where formulas 6 to 8 hold and which way they fail. The script is [bolted-joints.py](bolted-joints.py), which prints every table here but one row, and has CalculiX's brackets in it to print beside its own. It's two small elastic models with dry contact between the parts and an M10 pulled up to B's 33,558 N. In these tables, but the counterbores', the formula's cone starts from the head's 15.33 at both ends; the design starts it from the lesser, a nut's 14.6, which gives the screw 0.009 to 0.023 more of a load:
 
 - **One all round:** the joint and its load the same all round the axis.
 - **One cut along a bracket:** two equal steel plates and the screw, seen from the side, in plane stress, each part as wide as it is at each place. It has the screw's bending right, and nothing of how the force spreads across the plate.
@@ -297,6 +297,8 @@ The screw's force agrees to 0.6%, but for the load on the washers from 24,000 N 
 | Its share | 0.234 | 0.422 | 0.539 |
 | Its share with every force a tenth | 0.225 | 0.401 | 0.513 |
 | Ours | 0.209 | 0.377 | 0.481 |
+
+Ours is on elements of 0.6 mm, a sixth of that at the edges the parts press on. The script's are 1.2 throughout, wider than the ring the plates press on there, and give 0.209, 0.347, and 0.479.
 
 At 0.095 of the preload, just under the line below, its screw has 33,132 N, 921 less than the formula with n = 1 gives; ours has 33,053. At 0.2, twice the line, it's still 1,189 less.
 
