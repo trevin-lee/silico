@@ -952,6 +952,13 @@ fn a_curve_that_gets_nowhere_is_a_point_and_one_that_isnt_there_is_occts_to_refu
         trouble(&still, edge, [0.0, 0.0, 5.0]),
         SidesTrouble::Degenerate
     );
+    // The same edge, all 30 mm of it, only marked a point: it's one because the shape says so.
+    let marked = whole.replacen(on_it, "Ed\n 1e-07 1 1 1\n1  1 0 0 30\n", 1);
+    let marked = from_text_brep(marked.as_bytes()).unwrap();
+    assert_eq!(
+        trouble(&marked, edge, [0.0, 0.0, 15.0]),
+        SidesTrouble::Degenerate
+    );
     let bare = whole.replacen(on_it, "Ed\n 1e-07 1 1 0\n", 1);
     let bare = from_text_brep(bare.as_bytes()).unwrap();
     let e = edge_sides(&bare, edge, [0.0, 0.0, 15.0]).unwrap_err();
