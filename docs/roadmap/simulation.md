@@ -4,7 +4,7 @@
 
 - **docs/ports/fem.md** (#777): what FreeCAD 1.1.3's FEM module does with CalculiX, its fixes by hash, the tests to port, and 22 questions, which the design's section 20 answers.
 - **docs/study/simulation-ux.md** (#772): what SolidWorks Simulation and Fusion do.
-- **docs/study/simulation-solver.md** (#807) and the **mesher study** (branch docs/simulation-mesher), which is still measuring. The design marks each number that waits on them, **W1** to **W18**, in its section 18.
+- **docs/study/simulation-solver.md** (#807) and **docs/study/simulation-mesher.md**, which chose Gmsh. The design marks each number that waits on them, or did, **W1** to **W18**, in its section 18.
 - **The prototype** (#782), under the maintainer's review.
 - **docs/design/quantities-and-materials.md** (#794) for forces, stresses, and a body's material, steps QM.1 to QM.5; **docs/design/bolted-joints.md** (#799), whose simulation levels come after this plan.
 
@@ -76,7 +76,7 @@ Each is one branch and one PR. A capability lands as a command, with its contrac
 - **`meshes`** packs triangles with named faces and has `held`; `study_shape` is the same with values.
 - **The cache's directory handles, seals, and eviction** serve a second directory. Its scan walks two-digit directories alone, so neither sees the other's.
 - **`cancel`, `status`, and published reads** have the forms that runs widen.
-- **The tool list is full.** With M7.5's open pull requests it's 11 bytes under 180,000. Every tool here waits for that and for the first trim. The drafts come to 12,319 bytes of simulation's 20,000 (the design, 12.7).
+- **The tool list is near its ceiling.** Its first trim (#828) left it at 171,170 bytes of 172,000, and each tool here raises the ceiling by its own bytes, to 180,000 at most without the maintainer. The drafts come to 12,319 bytes of simulation's 20,000 (the design, 12.7), 3,489 past that cap unless more is trimmed.
 - **tests/simulation/** (#807) has its decks, its hand answers, and a reader of `ccx`'s doubles in Python, which SIM.3's can be checked against.
 
 ## Risks

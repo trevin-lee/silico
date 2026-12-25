@@ -424,6 +424,35 @@ enum Asking {
     Revert(SessionId),
 }
 
+/// How long a close waits for its tabs' changes to be answered before it asks all the same,
+/// in seconds (Fable, 2026-12-24, #802): most are by then, so the question comes ready to
+/// answer.
+const CLOSE_WAIT: f64 = 0.25;
+
+/// Which close is asked for, or held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// The tab's of that session.
+    Tab(SessionId),
+    /// The window's, which closes every tab.
+    Window,
+}
+
+impl Held {
+    /// Whether it closes the tab of session `id`.
+    fn closes(self, id: SessionId) -> bool {
+        self == Held::Window || self == Held::Tab(id)
+    }
+
+    /// The question it asks.
+    fn question(self) -> Asking {
+        match self {
+            Held::Tab(id) => Asking::Close(id),
+            Held::Window => Asking::Quit,
+        }
+    }
+}
+
 /// What's on top of the window (#487): nothing, or the modal open there. In the order they
 /// stack, the lowest first, each drawn under any after it: what's drawn at a level takes
 /// input only while nothing after it is open, and everything under the one on top is inert
@@ -669,6 +698,14 @@ pub struct App<P: Clients + 'static> {
     /// The closes of sessions whose opens answered while a quit closed the tabs (`take_open`),
     /// never tabs: the window closes once they've answered too.
     late_closes: Vec<Running<Closed>>,
+    /// The close asked for and not yet gone on with, if one is, its tabs' changes not all
+    /// answered or its question up, and since when ([`resume_close`](App::resume_close)). It
+    /// goes with `asking`: while that's a close's question, this is that close, and the time
+    /// is no longer read.
+    held_close: Option<(Held, f64)>,
+    /// How high its question's line of what it waits for was drawn, if it was: its room kept
+    /// once the line has gone, so no button moves.
+    close_line: f32,
     /// The side panes' widths, as dragged, and where they're kept, if anywhere.
     columns: crate::columns::Columns,
     /// The warm start's state, if the app warms its workers.
@@ -689,6 +726,7 @@ pub struct App<P: Clients + 'static> {
     toasts: Toasts,
     /// egui's clock at the start of the frame being drawn: when a toast said by a call
     /// given no context (an open refused while quitting, [`open`](Self::open)) is shown.
+    /// Infinite while the window is hidden, for the next frame drawn.
     frame_time: f64,
 }
 
@@ -794,6 +832,8 @@ impl<P: Clients + 'static> App<P> {
             thumbs: None,
             held_opens: Vec::new(),
             late_closes: Vec::new(),
+            held_close: None,
+            close_line: 0.0,
             columns: crate::columns::Columns::new(),
             warm: None,
             silico: "silico".to_owned(),
@@ -1615,11 +1655,11 @@ impl<P: Clients + 'static> App<P> {
         if let Some(keys) = self.document_keys.take() {
             self.act_document_keys(ui, keys);
         }
+        // Before its question is drawn, so that's never drawn with a refusal in.
+        self.resume_close(ui.ctx());
         self.ask(ui, &mut next_frame);
         next_frame |= self.next_quit_save(ui.ctx());
-        if self.quitting && self.tabs.is_empty() && self.late_closes.is_empty() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-        }
+        self.end_quit(ui.ctx());
         self.refuse_close(ui.ctx());
         // A modal opened or closed after the window was drawn (a click's, a quit's): the
         // window drawn again at once, inert under it or taking input again.
@@ -1635,25 +1675,29 @@ impl<P: Clients + 'static> App<P> {
         ui.ctx().request_repaint_after(IDLE_FRAME);
     }
 
-    /// The window's close refused, if it's asked to while a tab holds edits, which it never
-    /// drops unasked: the person is asked, unless a quit is already closing the tabs, which
-    /// closes the window once every one has gone. Whether it was refused.
+    /// The window closed, once a quit has closed every tab.
+    fn end_quit(&self, ctx: &egui::Context) {
+        if self.quitting && self.tabs.is_empty() && self.late_closes.is_empty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    /// The window's close refused, if it's asked to while a tab holds edits, text typed in a
+    /// field, or a Restore still reading, which it never drops unasked: the person is asked, at
+    /// once or once it's been held ([`hold_close`](Self::hold_close)), unless a quit is already
+    /// closing the tabs, which closes the window once every one has gone. Whether it was
+    /// refused.
     fn refuse_close(&mut self, ctx: &egui::Context) -> bool {
-        if !ctx.input(|input| input.viewport().close_requested())
-            || !self.tabs.iter().any(Tab::unsaved)
-        {
+        if !ctx.input(|input| input.viewport().close_requested()) {
+            return false;
+        }
+        let stays = !self.quitting && self.hold_close(Held::Window);
+        if !stays && !self.tabs.iter().any(Tab::unsaved) {
             return false;
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-        if !self.quitting {
-            // An export dialog it replaces is cancelled, as its Cancel would.
-            if let Some(Asking::Export(id)) = self.asking
-                && let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id)
-            {
-                tab.stop_export();
-            }
-            self.export = None;
-            self.asking = Some(Asking::Quit);
+        if !self.quitting && !stays {
+            self.ask_close(Held::Window);
         }
         true
     }
@@ -2822,13 +2866,154 @@ impl<P: Clients + 'static> App<P> {
         }
     }
 
-    /// Close the tab of session `id`: asking first if it holds edits (decision 1).
+    /// Whether `close`, just asked for, is held, or called off: text typed in a field of a
+    /// tab it closes is sent first, so it's asked about as any edit is, never dropped; and
+    /// while a change is still to answer, [`resume_close`](Self::resume_close) goes on with
+    /// it. The window's, held, takes every tab's, so a tab's asked for meanwhile is its.
+    fn hold_close(&mut self, close: Held) -> bool {
+        let held = self.held_close.map(|(held, _)| held);
+        if held == Some(Held::Window) && close != Held::Window {
+            return true;
+        }
+        for tab in self.tabs.iter_mut().filter(|tab| close.closes(tab.id)) {
+            tab.send_typed(&self.sessions);
+        }
+        if self.call_off_if_refused(close) {
+            return true;
+        }
+        let waits = self.unanswered(close);
+        // Asked again, its wait isn't started over.
+        if waits && held != Some(close) {
+            self.held_close = Some((close, self.frame_time));
+        }
+        waits
+    }
+
+    /// Whether a change of a tab `close` closes is still to answer.
+    fn unanswered(&self, close: Held) -> bool {
+        let mut closing = self.tabs.iter().filter(|tab| close.closes(tab.id));
+        closing.any(Tab::holds_close)
+    }
+
+    /// `close` called off if a change of a tab it closes was refused: that tab shown, saying
+    /// why, and the close's question gone, if one is up. Whether it was.
+    fn call_off_if_refused(&mut self, close: Held) -> bool {
+        let mut closing = self.tabs.iter().filter(|tab| close.closes(tab.id));
+        let Some(id) = closing.find(|tab| tab.refuses_close()).map(|tab| tab.id) else {
+            return false;
+        };
+        self.held_close = None;
+        self.active = Some(id);
+        self.home = false;
+        if let Some(Asking::Close(_) | Asking::Quit) = self.asking {
+            self.asking = None;
+        }
+        true
+    }
+
+    /// `close`'s question asked, the close held till it's answered. An export dialog it
+    /// replaces is cancelled, as its Cancel would.
+    fn ask_close(&mut self, close: Held) {
+        if let Some(Asking::Export(id)) = self.asking
+            && let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id)
+        {
+            tab.stop_export();
+        }
+        self.export = None;
+        self.asking = Some(close.question());
+        self.held_close = Some((close, self.frame_time));
+        self.close_line = 0.0;
+    }
+
+    /// The close held gone on with (Fable, 2026-12-24, #802): called off by a change refused;
+    /// asked about once it has waited [`CLOSE_WAIT`] for its tabs' changes, its Save off, and
+    /// what it waits for said, till they're answered; and, once they all are, asked for again,
+    /// or left to its question, if that's up and anything is unsaved.
+    fn resume_close(&mut self, ctx: &egui::Context) {
+        let Some((close, since)) = self.held_close else {
+            return;
+        };
+        let asked = self.asking == Some(close.question());
+        // A tab's never asked over a question the person has opened meanwhile.
+        let over = !asked && self.asking.is_some() && close != Held::Window;
+        if over || self.call_off_if_refused(close) {
+            return;
+        }
+        if self.unanswered(close) {
+            // Only a frame drawn asks: a close held while the window is hidden waits from the
+            // first that shows it.
+            if asked || self.frame_time.is_infinite() {
+                return;
+            }
+            let since = since.min(self.frame_time);
+            self.held_close = Some((close, since));
+            let left = CLOSE_WAIT - (self.frame_time - since);
+            if left <= 0.0 {
+                self.ask_close(close);
+            } else {
+                ctx.request_repaint_after_secs(left as f32);
+            }
+            return;
+        }
+        let mut closing = self.tabs.iter().filter(|tab| close.closes(tab.id));
+        // Whether they leave anything unsaved is known once a `status` read after them says.
+        if !closing.clone().all(Tab::synced) {
+            ctx.request_repaint();
+            return;
+        }
+        if asked && closing.any(Tab::unsaved) {
+            return;
+        }
+        self.held_close = None;
+        if asked {
+            self.asking = None;
+        }
+        match close {
+            Held::Tab(id) => self.close(id),
+            Held::Window => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        }
+    }
+
+    /// What the question of `close` says it waits for, while a change of a tab it closes is
+    /// still to answer (Fable's words, 2026-12-24, #802).
+    fn close_waits_for(&self, close: Held) -> Option<String> {
+        let waiting = |tab: &&Tab| close.closes(tab.id) && tab.holds_close();
+        let tabs: Vec<&Tab> = self.tabs.iter().filter(waiting).collect();
+        let on = match (close, tabs.as_slice()) {
+            (_, []) => return None,
+            (Held::Tab(_), [tab, ..]) => tab.change_on(),
+            (Held::Window, [tab]) => Some(tab.name().to_owned()),
+            (Held::Window, tabs) => {
+                let names: Vec<&str> = tabs.iter().map(|tab| tab.name()).collect();
+                return Some(format!(
+                    "Changes to {} aren't finished yet. Save all waits for them; Don't save \
+                     stops them.",
+                    names.join(", ")
+                ));
+            }
+        };
+        let on = on.map(|on| format!(" to {on}")).unwrap_or_default();
+        let save = match close {
+            Held::Tab(_) => "Save",
+            Held::Window => "Save all",
+        };
+        Some(format!(
+            "A change{on} isn't finished yet. {save} waits for it; Don't save stops it."
+        ))
+    }
+
+    /// Close the tab of session `id`, held while a change of it is still to answer, text typed
+    /// in it among them ([`hold_close`](Self::hold_close)): asking first if it holds edits
+    /// (decision 1).
     fn close(&mut self, id: SessionId) {
+        if self.hold_close(Held::Tab(id)) {
+            return;
+        }
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
             return;
         };
         if tab.unsaved() {
-            self.asking = Some(Asking::Close(id));
+            self.ask_close(Held::Tab(id));
         } else {
             tab.close(&self.sessions);
         }
@@ -4079,6 +4264,7 @@ impl<P: Clients + 'static> App<P> {
                 }
             }
             Asking::Close(id) => {
+                let waits = self.close_waits_for(Held::Tab(id));
                 let name = self
                     .tabs
                     .iter()
@@ -4095,13 +4281,14 @@ impl<P: Clients + 'static> App<P> {
                         "It has unsaved edits. Closing without saving drops them.",
                         theme::MODAL_TEXT,
                     );
+                    waits_line(ui, waits.as_deref(), &mut self.close_line);
                 });
                 let ([drop], [cancel, save]) = modal::foot(
                     ui,
                     [Button::new("Don't save", Kind::Danger)],
                     [
                         Button::new("Cancel", Kind::Secondary),
-                        Button::new("Save", Kind::Primary),
+                        Button::new("Save", Kind::Primary).enabled(waits.is_none()),
                     ],
                 );
                 let sessions = &self.sessions;
@@ -4127,10 +4314,11 @@ impl<P: Clients + 'static> App<P> {
                 }
             }
             Asking::Quit => {
+                let waits = self.close_waits_for(Held::Window);
                 let names: Vec<&str> = self
                     .tabs
                     .iter()
-                    .filter(|tab| tab.unsaved())
+                    .filter(|tab| tab.unsaved() || tab.holds_close())
                     .map(Tab::name)
                     .collect();
                 modal::head(ui, Some(Icon::Save), "Save changes before quitting?");
@@ -4143,13 +4331,14 @@ impl<P: Clients + 'static> App<P> {
                         ),
                         theme::MODAL_TEXT,
                     );
+                    waits_line(ui, waits.as_deref(), &mut self.close_line);
                 });
                 let ([drop], [cancel, save]) = modal::foot(
                     ui,
                     [Button::new("Don't save", Kind::Danger)],
                     [
                         Button::new("Cancel", Kind::Secondary),
-                        Button::new("Save all", Kind::Primary),
+                        Button::new("Save all", Kind::Primary).enabled(waits.is_none()),
                     ],
                 );
                 let sessions = &self.sessions;
@@ -4207,6 +4396,8 @@ impl<P: Clients + 'static> App<P> {
         if done {
             match self.asking {
                 Some(Asking::Export(_)) => self.export = None,
+                // Answered, or called off: it waits no more.
+                Some(Asking::Close(_) | Asking::Quit) => self.held_close = None,
                 Some(Asking::Changes(id) | Asking::Reload(id)) => {
                     if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
                         tab.hide_changes();
@@ -4228,23 +4419,42 @@ impl<P: Clients + 'static> App<P> {
     }
 }
 
+/// A close's question's line of what it waits for, `waits`, if anything: once that's
+/// answered, the room it was drawn in, `height`, kept.
+fn waits_line(ui: &mut Ui, waits: Option<&str>, height: &mut f32) {
+    match waits {
+        Some(waits) => *height = modal::text(ui, waits, theme::MODAL_TEXT).rect.height(),
+        None => ui.add_space(*height),
+    }
+}
+
 impl<P: Clients + 'static> eframe::App for App<P> {
     /// Before each frame, and alone, with no frame drawn, while the window is minimized or
-    /// covered whole. A close asked then (a taskbar's Close, say) would end the app with
-    /// nothing asked, as eframe closes a window whose app doesn't refuse: refused here, and
-    /// the window brought back, whose next frame asks. A window that's seen has its close
-    /// judged at its frame's end (`after_drawing`), after the edits made in that frame.
+    /// covered whole, where the platform says so (Wayland doesn't, and calls neither): then at
+    /// each wake of the core's or a file dialog's. What has been answered is taken here, so a
+    /// save asked before the window was hidden is sent once the edits before it are in, and a
+    /// quit goes on to its end. The window is brought back once a quit stops or comes to need
+    /// an answer, and when it's told to close (by a taskbar's Close, say) with edits unsaved,
+    /// text typed and not sent, or a change still to answer, which eframe would do with
+    /// nothing asked: refused here, for a frame drawn to ask, unless a quit is closing the tabs
+    /// already. A window that's seen has its close judged at its frame's end (`after_drawing`),
+    /// after the edits made in that frame.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let closed_hidden = ctx.input(|input| {
-            input.viewport().visible() == Some(false) && input.viewport().close_requested()
-        });
-        if !closed_hidden {
+        if ctx.input(|input| input.viewport().visible()) != Some(false) {
             return;
         }
-        // No frame since it was hidden has taken what has been answered: a save, perhaps,
-        // which leaves nothing to ask about.
+        let quitting = self.quitting;
+        // What's said now is shown from the next frame drawn (`Toasts::show`).
+        self.frame_time = f64::INFINITY;
+        self.take_browsed();
+        let (asking, browsing) = (self.asking.is_some(), self.browsing.is_some());
         self.poll(self.frame_time);
-        if self.refuse_close(ctx) {
+        self.resume_close(ctx);
+        self.next_quit_save(ctx);
+        self.end_quit(ctx);
+        let asks = !asking && self.asking.is_some() || !browsing && self.browsing.is_some();
+        let held_up = quitting && (!self.quitting || asks);
+        if self.refuse_close(ctx) || held_up {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }

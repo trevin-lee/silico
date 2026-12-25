@@ -186,6 +186,17 @@ impl Drag {
         true
     }
 
+    /// Stopped, its edit to be dropped (a close's Don't save): its begin or its end cancelled,
+    /// and an end not sent yet sent with no cursor, which stops a move out too.
+    pub fn stop(&mut self) {
+        self.released = Some(Release::Cancel);
+        match &self.phase {
+            Phase::Beginning(running) => running.cancel(),
+            Phase::Ending(running) => running.cancel(),
+            Phase::Pressed | Phase::Open { .. } | Phase::Ended { .. } | Phase::Over => false,
+        };
+    }
+
     /// Whether its begin waits to be sent: it has moved, and wasn't cancelled before.
     pub fn wants_begin(&self) -> bool {
         matches!(self.phase, Phase::Pressed) && self.moved && self.released != Some(Release::Cancel)

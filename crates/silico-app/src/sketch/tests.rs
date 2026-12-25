@@ -3311,6 +3311,32 @@ fn smart_dimensions_hover_after_its_modify_box_keeps_the_pointers_allowance() {
 }
 
 #[test]
+fn a_new_dimensions_typed_text_is_unsent_till_its_box_is_let_go() {
+    // The line (10, 10) to (50, 10) picked at (30, 10), its length placed at (30, 25).
+    let mut mode = mode_at(one_line([10.0, 10.0], [50.0, 10.0]));
+    let mut dragged = None;
+    mode.tools.choose(Some(tools::Choice::Dimension));
+    frame_of(
+        &mut mode,
+        &mut dragged,
+        &press(hand([30.0, 10.0]).unwrap(), false),
+    );
+    frame_of(
+        &mut mode,
+        &mut dragged,
+        &press(hand([30.0, 25.0]).unwrap(), false),
+    );
+    assert!(mode.modify_view().is_some());
+    assert!(!mode.unsent());
+    mode.modify(ModifyAction::Typed("25".to_owned()));
+    assert!(mode.unsent());
+    mode.drop_box();
+    assert!(!mode.unsent());
+    mode.modify(ModifyAction::Accept);
+    assert!(added_forms(&mut mode).is_empty());
+}
+
+#[test]
 fn the_palette_says_a_refused_read_of_the_tabs_revision_and_waits_on_an_older_ones() {
     let r = |n| silico_core::command::Revision::from_number(n).unwrap();
     let refused = Problems::from(silico_core::Error::new(
@@ -5492,7 +5518,9 @@ fn a_double_click_on_a_dimension_opens_its_box_with_its_value_whose_text_is_aske
     mode.value_answered(Revision::OPENED, Err("refused".to_owned()));
     let edit = mode.edit_box.as_ref().unwrap();
     assert_eq!((edit.said.as_deref(), edit.sent), (Some("refused"), false));
+    assert!(mode.unsent());
     mode.modify(ModifyAction::Accept);
+    assert!(!mode.unsent());
     mode.take_asks();
     mode.value_answered(Revision::OPENED.next().unwrap(), Ok(false));
     assert!(mode.edit_box.is_none() && mode.edited.is_none());
@@ -6309,6 +6337,7 @@ fn edit_box(constraint: &str, text: &str, sent: bool) -> EditBox {
         unit: "mm",
         at: [20.0, -2.6],
         opened: 1,
+        was: String::new(),
         sent,
         said: None,
     }

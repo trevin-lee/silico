@@ -22,7 +22,7 @@ A study says how one body is held and loaded, and answers how far it moves and h
 
 **Some numbers here aren't measured.** Each is marked **W** and a number, and section 18 says what it waits for and what it could change. No rule waits on one, only its constant, unless its row says so.
 
-The sources: docs/ports/fem.md (*the port note*, and its question numbers); docs/study/simulation-ux.md (*the UX study*, U1 to U14); the prototype's SIMULATION.md (#782); docs/study/simulation-solver.md (#807, *the solver study*) and the mesher study (branch docs/simulation-mesher), neither finished; docs/design/quantities-and-materials.md (#794, *the materials design*), which owns forces, stresses, and materials; docs/design/bolted-joints.md (#799, *the joint design*); docs/roadmap/m8-assembly.md (#787); and *the tool ruling*, Fable's of 2026-12-24 on the MCP tool list.
+The sources: docs/ports/fem.md (*the port note*, and its question numbers); docs/study/simulation-ux.md (*the UX study*, U1 to U14); the prototype's SIMULATION.md (#782); docs/study/simulation-solver.md (#807, *the solver study*), not merged yet; docs/study/simulation-mesher.md (*the mesher study*); docs/design/quantities-and-materials.md (#794, *the materials design*), which owns forces, stresses, and materials; docs/design/bolted-joints.md (#799, *the joint design*); docs/roadmap/m8-assembly.md (#787); and *the tool ruling*, Fable's of 2026-12-24 on the MCP tool list.
 
 **The running example** is M4.9's bracket (crates/silico-cli/tests/bracket/spec.md) in EN AW-6082-T6, 70,000 MPa and 0.3, held by its back and pushed down by 500 N on the flat top of its base. The base is 60 × 40 × 5, the upright 5 thick and 50 high, the inside corner filleted at 5.
 
@@ -280,9 +280,9 @@ Two workers are new. Each is started for one job and stopped after it, as the ST
 | | Value now | |
 |---|---|---|
 | `size` | the document's | the greatest element, mm |
-| `least` | `size` ÷ 5 (**W2**) | without one, Netgen makes 813,000 nodes of a NIST part by following every small fillet |
+| `least` | `size` ÷ 5 (**W2**) | without one, Gmsh crashed on four of NIST's 29 files, failed on 12 more, and tore four; with it, it meshed all 29 |
 | `per_turn` | 12 (**W2**) | elements round a full turn of a curve |
-| `growth` | 0.3 (**W2**) | how much larger an element may be for each mm away from a small one, in mm |
+| `growth` | 0.3 (**W2**) | how much larger an element may be for each mm away from a small one, in mm. Gmsh limits it along edges alone, by `Mesh.SmoothRatio`: SIM.4 measures how it can keep to it in faces and the volume |
 
 **Choose them as if they were format.** Once documents hold `mesh.size` alone, these are what those documents mean.
 
@@ -294,9 +294,17 @@ Two workers are new. Each is started for one job and stopped after it, as the ST
 
 The user wrote a size, not a mesh, so this fixes up no value of theirs. **It's always in the read:** how many elements, on which faces, and the farthest any node moved.
 
-**5.3 Two bounds,** each a key of `version`'s limits: `study_nodes`, 1,000,000 nodes counted and never estimated, and `mesh_seconds`, 900 (**W8**). The first is a constant of the protocol's, which the worker reads too: where the skin alone has more, it stops there. The second is also what ends Netgen's hang on NIST's FTC 07.
+**5.3 Two bounds,** each a key of `version`'s limits: `study_nodes`, 1,000,000 nodes counted and never estimated, and `mesh_seconds`, 900 (**W8**). The first is a constant of the protocol's, which the worker reads too: where the skin alone has more, it stops there. The second is also what ends a mesh that never stops: Gmsh's of a sweep that touches its axis was still going at 300 s.
 
-**The mesher isn't chosen** (**W1**). Netgen 6.2.2602 meshed 22 of 24 test shapes to Gmsh 4.15.2's 18, but straightening has since mended every bad element of either's, and Gmsh is about nine times faster. The mesher study's full run, over 327 shapes, decides. Nothing in this section is one mesher's own: each has the four numbers, a facet's face, and an edge's number, and each gave the same bytes on Linux and macOS under the recipe (run 51653635016). **That neither varies from run to run isn't measured yet** (**W16**).
+**The mesher is Gmsh 4.15.2** (**W1**, docs/study/simulation-mesher.md), linked into the worker by the recipe, on one thread, its own copy of Netgen's optimizer on.
+
+- **It meshes real parts.** At the automatic size it gave a sound mesh of 325 of 327 test shapes, all 29 of NIST's files among them, and at twice it, of 28 of the 29. Netgen 6.2.2602 gave 322, 28, and 12. Gmsh's 29th came back torn, with no error: 4.1's check is what finds it.
+- **A solid with a whole torus face,** which it refuses, is meshed on a copy with its closed faces cut in two. The worker sees that in the shape, before the first try and not after a refusal, so the request is still all a mesh depends on. SIM.4 tries it as a rule.
+- **Its elements** are nearly as well shaped as Netgen's at the same `least`. It makes twice the nodes, in about the same time.
+- **It gives the same bytes** on Linux and macOS, for every shape both meshed from the same size, and run after run with other meshes beside it (**W16**, runs 51671814253 and 51726020340).
+- **Two of its directories aren't free software,** and the build leaves them out: `contrib/blossom`, "granted only for use within the Gmsh system", and `contrib/untangle`, "freely available for non-commercial purposes".
+
+Nothing in this section is one mesher's own but how `growth` is kept to.
 
 ## 6. The deck
 
@@ -691,7 +699,7 @@ An old result, by the key of 11.4:
 - **`render`** is held at its own bytes by the ruling, so it asks for these by name.
 - **In the server's `instructions`** (193 characters): "To find a body's stress under load, add_study with its fixtures and loads, then run_study, asked again while it answers running; study gives the numbers and says when an edit has outdated them."
 - **The schemas' own references** cost what they cost where they're used: `cancel`'s has no `FeatureId` to point at, 205 bytes more than counted. `remove_feature`'s description is 1,002 characters of its 1,024, so it's shortened before it gains a sentence, as the materials design says too.
-- **Not before** M7.5's tools and the first trim have merged: with M7.5's open pull requests the list is 11 bytes under its ceiling.
+- **Once** M7.5's tools and the first trim have merged (#774, #828): the list is 171,186 bytes of a ceiling of 172,000 ([m4.9-mcp.md](m4.9-mcp.md), *Size*), so this raises the ceiling by its own bytes, to 180,000 at most without the maintainer.
 
 **12.8 The CLI.** `silico study [--study=ID] [--json] FILE...` runs each study, or the one named, and prints its numbers. A kept current result is printed as `kept`, with nothing run. Exit 0: every study gave a result, warnings or not, since Silico gives no verdict. Exit 1: a study can't run, or failed for the document's reasons. Exit 2: it couldn't be run (usage, a missing worker, a crash, a time limit, memory). `--json` gives a line a study. A file with no studies is exit 0, saying so on stderr.
 
@@ -739,7 +747,7 @@ Contacts and bolted joints come with their own designs. This says what the first
 
 **The solver: built from source under the recipe, on one thread, it gives the same bytes on Linux x86-64 and macOS ARM.** Every movement and stress of three static models as doubles, and a frequency model's eigenvalues, shapes, and matrices, are alike, run after run (runs 51648042036 and 51666150753). That's four models: strong evidence, and no proof (**W4**). conda-forge's package, the same program built otherwise, differs between the two by up to 1.3 × 10⁻¹¹ of the greatest stress.
 
-**The mesh:** the same bytes on both under the recipe, for each of the 9 or 10 shapes compared (run 51653635016). That a mesher repeats from run to run is being measured (**W16**).
+**The mesh:** the same bytes on both under the recipe, on one thread, for all 316 shapes that both meshed from the same size, and from run to run with other meshes beside it (run 51726020340, **W16**). One shape's sizes were a last bit apart, by each platform's own `pow`, and its meshes differed: the automatic size has to come from `libm` and be rounded, as 1.5 has it.
 
 Everything a result holds is the core's own arithmetic on one array from `ccx`. So if `U` is the same to the bit on both, the whole result is.
 
@@ -753,7 +761,7 @@ Everything a result holds is the core's own arithmetic on one array from `ccx`. 
   - **Every platform added later has to give `ccx`'s bits too,** Windows among them.
 - **(b) The mesh inside, the solve outside,** with a sentence like the render worker's: *a study's solve is outside this: nothing the solver returns goes into a document, a name, a key, or a value compared by bytes.*
 
-**The recommendation is (a),** for static and frequency studies. Contact stays outside it until it's tried on this build: its elements change state on a last bit, which moved a stress by 10⁻⁵ between platforms in the package's. If W16 finds a mesher that doesn't repeat, that mesher isn't chosen.
+**The recommendation is (a),** for static and frequency studies. Contact stays outside it until it's tried on this build: its elements change state on a last bit, which moved a stress by 10⁻⁵ between platforms in the package's. The mesher chosen repeats (W16).
 
 **The design obeys (b)'s sentence whichever he takes,** so nothing built before his answer has to change: results never enter the document, a key holds the inputs and the programs and never an answer, and expected values are compared within a stated bound.
 
@@ -874,9 +882,9 @@ Designs whose words change with a step, none of them protected: docs/design/m4.1
 
 | | What waits | Now | Who, or which step, gives it | If it comes out otherwise |
 |---|---|---|---|---|
-| **W1** | The mesher | open: Netgen 6.2.2602 or Gmsh 4.15.2 | the mesher study's full run, 51671814253 | the worker's inside, not the design |
-| **W2** | `least`, `per_turn`, `growth` | size ÷ 5, 12, 0.3 | the same: 1/5 and 1/20 are being tried | three constants; free until a release |
-| **W3** | The automatic size's rule | ∛V ÷ 10, √A ÷ 50 | the same. The mesher study calls it SolidWorks Simulation's; the UX study found only that its size is "based on the model volume and surface area", so until a page is cited it's Silico's own | the two constants, before the first release |
+| **W1** | The mesher | **settled:** Gmsh 4.15.2 | docs/study/simulation-mesher.md | Netgen behind the same request, which refused more real parts, and which no one `least` mended |
+| **W2** | `least`, `per_turn`, `growth` | **settled:** size ÷ 5 and 12. `growth`, 0.3, isn't: nobody has measured how Gmsh can keep to it | the same, and SIM.4 for `growth` | three constants; free until a release. If Gmsh can't keep to a `growth`, the request and the read lose it |
+| **W3** | The automatic size's rule | ∛V ÷ 10, √A ÷ 50, the larger. **Its source is a reseller's page,** not SolidWorks' own: GoEngineer's ([SOLIDWORKS Default Mesh Size](https://www.goengineer.com/blog/what-determines-default-mesh-size-solidworks-simulation)), which gives the constants in an image of the formula. SolidWorks' help says only that its size is "based on the model volume and surface area" (the UX study) | SIM.4, on how large the meshes come out: by this rule Gmsh made over 100,000 nodes of 28 of NIST's 29 files, and over 500,000 of six | the two constants, before the first release |
 | **W4** | The solver's bits, Linux against macOS, over many shapes | alike on four models | the reference file's step | invariant 5 falls back to (b); nothing else |
 | **W5** | The balance's 16 and 10⁻³ | an emulation's: the worst miss 1.9 × R | the step that runs the answers by hand, over section 16.1's thin parts, on both platforms, and its 200,000 nodes, on Linux | the 16: the least power of two at least eight times the worst sound miss over R. The 10⁻³ stands if every case the tests name as refused is wrong in movement by more than that, and every one named sound by less |
 | **W6** | The holding angle, 10⁻⁶ rad | reasoned, not measured. Three or more normals within twice that of each other can be taken in more than one way, by the document's order | the same step: a block on two rollers 10⁻³ to 10⁻⁸ rad apart | the constant; it's in no file |
@@ -885,11 +893,11 @@ Designs whose words change with a step, none of them protected: docs/design/m4.1
 | **W9** | That the core's stresses balance `ccx`'s own system to rounding | read in its source, and in an emulation | the first golden case | the step stops: the rounding R lacks, or the element that differs, is found first |
 | **W10** | That `ccx` reads each number form to the double Rust does; that an `*EQUATION` holds a slant as section 6 writes it | read in its source | the solver step's golden cases, on both platforms | another form; `*TRANSFORM`, with the forces at its nodes turned too, which is measured to work |
 | **W11** | That unused sets draw no warning | FreeCAD's decks have them | the same | the sets become `**` lines |
-| **W12** | The mesher's edge numbers against the kernel's | a size asked for on one edge by number landed on it, with both meshers | the mesh worker's step | the edge found from the two faces it joins, the faces named where two edges join them |
+| **W12** | The mesher's edge numbers against the kernel's | **they agree:** in all 3,813 meshes checked, on both platforms, every piece lay on the edge it named, parts among them where two faces meet along two edges (NIST CTC 01 and CTC 03; run 51726020340) | the mesh worker's step, on the worker itself. **Still open:** the core can't tell when a piece has the number of another edge that joins the same two faces, so only a test on a part that has two such edges finds it | the edge found from the two faces it joins, the faces named where two edges join them |
 | **W13** | `mesh_coarse`'s constant | none | the answers by hand, at several sizes | the code is never added |
 | **W14** | A frequency's shapes as doubles in the results file | measured for a static step; a restart file's shapes repeat to the bit | the frequencies' step | seven digits |
 | **W15** | 45 s and 600 s | one figure: some clients give up at 60 s | the live agent's run | words; 600 can go up |
-| **W16** | That a mesh is the same from run to run, and whatever else the machine is doing | not measured; one thread | the mesher study's full run | a mesher that doesn't repeat isn't chosen |
+| **W16** | That a mesh is the same from run to run, and whatever else the machine is doing | **settled:** it is, on one thread, for all 317 shapes meshed twice on Linux, four at once, and for the 316 both platforms meshed from the same size, at the automatic size | the mesher study | the mesher is mended, or Netgen takes its place |
 | **W17** | What puts a peak at an edge: 1°, 91°, and an element's reach | reasoned; one emulated block for the 91° | the answers by hand, at several sizes | three constants, in no file; a warning may come or go |
 | **W18** | Each case's bound in `cases.json` | none written yet | the step that adds the case: ten times the worst sound miss for an exact one, and never over three times the finer mesh's error for a smooth one | a case that needs more isn't sound: find why |
 
