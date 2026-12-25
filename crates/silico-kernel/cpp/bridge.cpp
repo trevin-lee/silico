@@ -2614,6 +2614,13 @@ std::unique_ptr<Shape> boolean(BooleanOp op, const Shape &base, const Shape &too
                                rust::Vec<HistoryEntry> &history,
                                rust::Vec<rust::String> &warnings,
                                rust::Vec<SkippedElement> &skipped) {
+  if (const char *dump = std::getenv("SILICO_DUMP")) {
+    const std::string b = brep_bytes(base.shape), t = brep_bytes(tool.shape);
+    std::ofstream(std::string(dump) + "-base.bin", std::ios::binary | std::ios::trunc)
+        .write(b.data(), static_cast<std::streamsize>(b.size()));
+    std::ofstream(std::string(dump) + "-tool.bin", std::ios::binary | std::ios::trunc)
+        .write(t.data(), static_cast<std::streamsize>(t.size()));
+  }
   std::unique_ptr<BRepAlgoAPI_BooleanOperation> maker = boolean_maker(op);
   NCollection_List<TopoDS_Shape> arguments;
   arguments.Append(base.shape);

@@ -1,12 +1,12 @@
 # Temporary, on a probe branch only, never merged.
-name: probe-seam-2
+name: probe-far-end
 on:
   push:
-    branches: [probe/explore-seam-2]
+    branches: [probe/explore-far-end]
 permissions:
   contents: read
 concurrency:
-  group: probe-explore-seam-2
+  group: probe-explore-far-end
 env:
   CARGO_INCREMENTAL: "0"
 jobs:
@@ -18,8 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: the corner search on every design and the seam turned, script: probe/sixth.sh }
-          - { name: the whole test suite with the corner search changed, script: probe/suite.sh }
+          - { name: a two-sided tool swept as FreeCAD sweeps it, script: probe/seventh.sh }
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:

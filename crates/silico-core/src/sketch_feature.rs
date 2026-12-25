@@ -1453,6 +1453,10 @@ pub fn prism(extent: Extent, normal: [f64; 3]) -> Option<Prism> {
                 end("length", length, length.mm(), d, 1.0),
                 end("length2", length2, length2.mm(), against, 1.0),
             ];
+            // PROBE: as FreeCAD 1.1.3 sweeps it, from +length back along -direction.
+            if std::env::var_os("SILICO_PROBE_FAR").is_some() {
+                return Some(swept(against, length.mm(), total.mm(), ends));
+            }
             swept(d, length2.mm(), total.mm(), ends)
         }
         Extent::Pocket(PocketExtent::ThroughAll { reversed }) => Prism {
