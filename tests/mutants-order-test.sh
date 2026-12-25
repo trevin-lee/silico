@@ -107,6 +107,12 @@ silico-app slow_app
 silico-core shared_slow
 silico-core::all_document slow_core" "$(order "$tmp/slow.txt" silico-oracle)"
 
+# Each tier sets the order and nothing else: a retry or a timeout set here would count load's
+# failures as catches.
+more=$(order_of "$tmp/slow.txt" silico-core |
+  sed -E "/^\$/d; /^\[\[profile\.silico-mutants\.overrides\]\]\$/d; /^filter = '.*'\$/d; /^priority = -?[0-9]+\$/d")
+expect "what order_of sets but the order" "" "$more"
+
 # silico-app's harness is its own tests where silico-app is mutated.
 expect "silico-app's and silico-core's mutants" "silico-app quick
 silico-app::app draws

@@ -116,15 +116,16 @@ explore_filter="not ($skipped)"
 # The order of each mutant's tests, for the packages the run mutates: nextest stops at the first
 # test that fails, so a caught mutant costs the tests run before the one that catches it. In
 # nextest's own order, by package and binary, a silico-oracle mutant waited some 11 minutes on
-# silico-app's, silico-cli's, and silico-kernel's tests, which caught 3 of 149, before
+# silico-app's, silico-cli's, and silico-kernel's tests, which caught none of 149, before
 # silico-oracle's own, which take 2 (runs 51171476214 and 51209790943, 2026-12-22 and 23); and
 # 4% of silico-core's tests take nearly nine tenths of its time (run 51246496885). So: the
 # mutated packages' quick tests, the others', silico-app's harness's (some 1,200 that draw its
 # window), then the slow ones (.github/mutants-slow.txt), the mutated packages' first. Every
-# test still runs unless one fails, so the order changes what a run costs, never which mutants
-# it catches: two shards run again in this order (run 51697283065, 2026-12-25) gave their 34
-# mutants the outcomes they had, in 36 minutes, not 151, and in 114, not 284. nextest takes each
-# setting from the first override that matches, a profile's own before the default's.
+# test still runs unless one fails, so the order changes what a run costs, not which mutants it
+# catches (but for a test that hangs near the limit, below): two shards run again in this order
+# (run 51697283065, 2026-12-25) gave their 34 mutants the outcomes they had, in 36 minutes, not
+# 151, and in 114, not 284. nextest takes each setting from the first override that matches, a
+# profile's own before the default's.
 #
 #   order_of SLOW PACKAGE...    prints the overrides, for SLOW, a file of tests' names
 order_of() {
@@ -221,8 +222,9 @@ trap 'rm -f "$nextest_config"' EXIT
 # plan narrows each run's tests to the packages that can see its mutants where it can
 # (.github/mutants-tests.py). (At 300 s, every test had passed so far in 10 of
 # run 39630661896's 11 timeouts.) A hung test, retried twice on CI, takes 15 minutes from
-# when it starts, at most about 5 into the run: nextest ends it first, and its failure
-# catches the mutant. A run past its limit times out, and a timeout is triaged as missed.
+# when it starts: nextest ends it first, and its failure catches the mutant, unless it starts
+# in the limit's last 15 minutes, as only the last of the slow tests do (order_of, above). A
+# run past its limit times out, and a timeout is triaged as missed.
 #
 # A mutant that runs every workspace test (no --test-package: silico-protocol's, and the
 # worker binaries' code, .github/mutants-tests.py) gets 60 minutes, not 30: run 50976422174's
