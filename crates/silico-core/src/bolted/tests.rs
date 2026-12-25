@@ -1,8 +1,8 @@
 //! The joints docs/study/bolted-joints.md works by hand in its section 3, A to D, the
-//! branches docs/design/bolted-joints.md works in its section 4.6, and what loads tip and thin
-//! plates do in its section 10. Their expected numbers are theirs, to the figures they show: A
-//! and D are published, and all were worked by scripts apart from this code. A test with a
-//! number of its own says how that's worked.
+//! branches docs/design/bolted-joints.md works in its section 4.6, and, from its section 10,
+//! loads that tip a joint and plates thin enough to bend. Their expected numbers are theirs,
+//! to the figures they show: A and D are published, and all were worked by scripts apart from
+//! this code. A test with a number of its own says how that's worked.
 
 use proptest::prelude::*;
 
@@ -824,7 +824,7 @@ fn a_check_says_what_it_assumes() {
     };
     let (untipped, untwisted, flat) = ("no_moment", "no_twist", "plates_flat");
     // Along, across, and how hard it tips: what the screw's checks say, and what slip does.
-    let cases: [([f64; 3], Vec<&str>, Vec<&str>); 6] = [
+    let cases: [([f64; 3], Vec<&str>, Vec<&str>); 7] = [
         (
             [8000.0, 2000.0, 0.0],
             vec![untipped, flat],
@@ -835,6 +835,7 @@ fn a_check_says_what_it_assumes() {
         ([0.0, 2000.0, 0.0], vec![untipped], vec![untwisted]),
         ([0.0, 0.0, 36_000.0], vec![flat], vec![flat]),
         ([0.0, 0.0, 0.0], vec![], vec![]),
+        ([0.0, 2000.0, 1000.0], vec![flat], vec![untwisted, flat]),
     ];
     let mut joint = joint_b();
     let load = joint.loads[0].clone();
@@ -869,6 +870,8 @@ fn a_check_says_what_it_assumes() {
         panic!("no load is one case")
     };
     assert_eq!((under.load, under.heel, under.pull), (None, None, 0.0));
+    // The preload's most, 19,903.7, and the 1,723.07 that heat adds.
+    reads(under.screw_most.clone().unwrap(), "21626.8");
     assert!(said(&bare).iter().all(|(_, _, assumes)| assumes.is_empty()));
 }
 
@@ -920,6 +923,21 @@ fn a_load_with_no_preload_has_checks_that_want_one() {
         .iter()
         .flat_map(|kind| [(*kind, Some(0)), (*kind, Some(1))]);
     assert_eq!(said(&joint), (vec![], wanting.collect()));
+    // They're the ones it would have with a preload.
+    for with in [joint_b(), joint_c()] {
+        let of_loads = |checks: Vec<Check>| -> Vec<_> {
+            let of_loads = checks.iter().filter(|check| check.load.is_some());
+            let mut kinds: Vec<_> = of_loads.map(|check| (check.kind, check.load)).collect();
+            kinds.sort();
+            kinds
+        };
+        let without = Joint {
+            preload: None,
+            ..with.clone()
+        };
+        let [with, without] = [with, without].map(|joint| strength(&joint).unwrap().checks);
+        assert_eq!(of_loads(without), of_loads(with));
+    }
 }
 
 /// Where a modulus is missing 5% settles, more than which every joint worked loses, so what's
@@ -957,6 +975,16 @@ fn a_check_of_whats_left_says_its_settling_is_guessed() {
         Assumes::SettlingGuessed,
     ];
     assert_eq!(assumes, expected.iter().collect::<Vec<_>>());
+    // What a moment alone pulls is judged against it too, and a load across alone isn't.
+    let mut hung = joint.clone();
+    hung.loads[0].axial = 0.0;
+    hung.loads[0].moment = 144_000.0;
+    assert_eq!(guessed(&hung), ["separation", "slip"]);
+    hung.loads[0].shear = 0.0;
+    assert_eq!(guessed(&hung), ["separation"]);
+    hung.loads[0].moment = 0.0;
+    hung.loads[0].shear = 2000.0;
+    assert_eq!(guessed(&hung), ["slip"]);
     // Nothing across it is nothing to slip, and nothing left known is nothing to qualify.
     joint.loads[0].shear = 0.0;
     assert_eq!(guessed(&joint), ["separation"]);
@@ -1738,6 +1766,12 @@ fn a_load_the_screw_feels_none_of_needs_no_share() {
     assert!(clamp.under[0].screw_most.is_err());
     assert_eq!(clamp.under[1].screw_most, Ok(clamp.most));
     assert_eq!(clamp.under[2].screw_most, Ok(clamp.most));
+    // But what a moment pulls is shared, wherever the load along the screw comes in.
+    joint.loads = vec![Load {
+        moment: 1000.0,
+        ..load(0.0, 0.0)
+    }];
+    assert!(clamped(&joint).0.under[0].screw_most.is_err());
     joint.loads.clear();
     let (clamp, checks) = clamped(&joint);
     assert_eq!(clamp.under.len(), 1);

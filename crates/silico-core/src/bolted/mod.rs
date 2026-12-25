@@ -6,8 +6,10 @@
 //!
 //! No document is read here and no kernel asked: a joint's lengths and its plates' width
 //! are its caller's, as the model has them, and so are the words for what's said. A number
-//! that needs a strength, a modulus, or an expansion left out isn't guessed: it's the
-//! [`Needs`] that say which, and every other number stands.
+//! that needs a strength, a modulus, an expansion, or a preload left out isn't guessed: it's
+//! the [`Needs`] that say which, and every other number stands. Settling alone is, at 5% of the
+//! preload where a modulus is missing, and each check that rests on it says so
+//! ([`Assumes::SettlingGuessed`]).
 //!
 //! Forces are in newtons, lengths in millimetres, stresses in megapascals, so a give is in
 //! mm/N. Lengths are whole nanometres until the one division that makes each a float, each
@@ -122,7 +124,7 @@ pub enum End {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preload {
     /// How wide the plates are about the screw: as far as the force can spread in them, and
-    /// no wider than a tapped plate's face is.
+    /// no wider than twice the way from the axis to the nearest edge of a tapped plate's face.
     pub width: Length,
     /// The least way from the screw's axis to an edge of any part it goes through: the plates
     /// can press on each other no farther out.
@@ -341,8 +343,10 @@ pub struct Under {
     /// What it comes to on the screw's axis, N: the load along it, and its moment over the
     /// heel, since the screw then holds the heel's press too.
     pub pull: f64,
-    /// The most the screw carries, N, where the plates stay flat: `may_pry` says where they
-    /// may not.
+    /// The most the screw carries, N, where the plates stay flat. `may_pry` says where thin
+    /// ones may not; thick ones bend too as a moment parts them, and then the screw has had up
+    /// to 18% more than this at a pull of the preload (docs/study/bolted-joints.md, from
+    /// meshes), of which [`Assumes::PlatesFlat`] is all that's said.
     pub screw_most: Known,
     /// The plates it's on that may bend under it and lever on the screw, which then carries
     /// more than `screw_most`: each thinner through its body at the hole than the screw's
@@ -676,7 +680,8 @@ impl Joint {
     }
 
     /// Whether these formulas read the joint: each number in its range, the shank no longer
-    /// than the grip, and each end wider than the hole it's over.
+    /// than the grip, each end wider than the hole it's over, a nut there if one is turned, and
+    /// each load on plates it could pull apart.
     fn check(&self) -> Result<(), Unfit> {
         let screw = &self.screw;
         let its = Whose::Part(Part::Screw);
@@ -950,8 +955,8 @@ const SETTLING_UNCOUNTED: f64 = 0.05;
 /// the thickness of the thinner, where their edge isn't nearer, twice: 1.5. Past that they bend
 /// away. Drawn from plates meshed (docs/study/bolted-joints.md), 2 to 20 mm thick under an
 /// M10 and pulled at one side, which pressed 1.4 to 2.7 times as far out as they're thick, one
-/// of the fourteen under this; and 1.3 to 1.5 times under a moment alone of twice what parts
-/// them. It's not a derivation, and not a standard's.
+/// of the fourteen under this; and 1.3 to 1.5 times, in plates of 5 and 10 mm, under a moment
+/// alone of twice what parts them. It's not a derivation, and not a standard's.
 const HEEL_TWICE: i128 = 3;
 /// A plate thinner than its screw's diameter is taken to bend under a pull of more than the
 /// most preload over this, times its thickness over the diameter: a fifth of the most preload
@@ -1037,7 +1042,8 @@ impl Tightened<'_> {
         // The plates between where the load comes in carry it to the faces that meet; the
         // lever's part is at those faces, and all of the plates carry it.
         let entering = load.entry * load.axial + lever;
-        // The share matters only to a load with some of the plates between where it comes in.
+        // The share matters only to a load with some of the plates between where it comes in,
+        // or that levers on them.
         let carried = if entering > 0.0 {
             both(&self.unloaded, &self.share).map(|(unloaded, share)| unloaded + share * entering)
         } else {

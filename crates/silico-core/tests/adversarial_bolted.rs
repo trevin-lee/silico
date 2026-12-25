@@ -476,8 +476,8 @@ fn a_joint_the_formulas_cannot_read_is_refused_and_the_last_one_they_can_is_not(
     *seat = len(14.6);
     assert_eq!(strength(&nut), Err(Unfit::Seat(Part::Nut)));
 
-    // A wide cover on a narrow tapped post is one they can: the width is the clamped plates'
-    // alone, and the edge the post's.
+    // An edge nearer than half the width is one they can read: a neighbouring screw's hole
+    // counts for the one and not the other, so neither is held to the other here.
     let mut post = joint();
     preload(&mut post).width = len(60.0);
     preload(&mut post).edge = len(8.0);
@@ -513,6 +513,9 @@ fn a_joint_the_formulas_cannot_read_is_refused_and_the_last_one_they_can_is_not(
         off.loads[1].on = on;
         assert!(strength(&off).is_ok());
     }
+    // Past the last: at a nut, one of two is refused whatever it is.
+    off.loads[1].on = vec![2];
+    assert_eq!(strength(&off), Err(Unfit::On(1)));
     pulled.plates.truncate(1);
     for load in &mut pulled.loads {
         load.on = vec![0];
