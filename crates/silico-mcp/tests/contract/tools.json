@@ -10,8 +10,6 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`version`'s request: it has no fields. It takes no session, so its response's `session`\nis null.",
-        "title": "VersionRequest",
         "type": "object"
       },
       "name": "version",
@@ -606,7 +604,6 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`open`'s request: open a document's file as a session, or make a new, empty one, at a\npath or, with `path` null, untitled. A document the gate refuses still opens, its\nproblems in the result, so it can be mended with `replace_text`.",
         "properties": {
           "create": {
             "description": "Whether to make a new, empty document at the path: refused if anything is there.\nMust be true when `path` is null.",
@@ -624,7 +621,6 @@
           "create",
           "path"
         ],
-        "title": "OpenRequest",
         "type": "object"
       },
       "name": "open",
@@ -1056,7 +1052,6 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`close`'s request: close the session. Refused while a transaction is open: commit or\nroll back first.",
         "properties": {
           "session": {
             "description": "The session's ID, as `open` gave it.",
@@ -1067,7 +1062,6 @@
         "required": [
           "session"
         ],
-        "title": "CloseRequest",
         "type": "object"
       },
       "name": "close",
@@ -1444,7 +1438,6 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`status`'s request: what the session holds, answered at once, even while another of its\ncommands runs. It never reads the file.",
         "properties": {
           "session": {
             "description": "The session's ID, as `open` gave it.",
@@ -1455,7 +1448,6 @@
         "required": [
           "session"
         ],
-        "title": "StatusRequest",
         "type": "object"
       },
       "name": "status",
@@ -2255,7 +2247,7 @@
         "readOnlyHint": false,
         "title": "Cancel a command"
       },
-      "description": "Stop the command named, if it's running in the session, or, named `rebuild`, the session's rebuild while `status` says it's running, with the command waiting on it. The command stopped answers too: `cancelled` if it left no trace, or its real result if it had already done its work.",
+      "description": "Stop the command named, if it's running in the session (its queued command, and every read of the published model of that name), or, named `rebuild`, the session's rebuild while `status` says it's running, answered at once. A rebuild and the command waiting on it stop together, whichever is named. The command stopped answers too: `cancelled` if it left no trace, or its real result if it had already done its work. Refused, naming what is running, if what's named isn't, so a cancel that comes late never stops the command after it.",
       "inputSchema": {
         "$defs": {
           "SessionCommand": {
@@ -2315,7 +2307,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`cancel`'s request: stop the command named, if it's running in the session (its queued\ncommand, and every read of the published model of that name), or, named `rebuild`, the\nsession's rebuild running, answered at once. A rebuild and the command waiting on it stop\ntogether, whichever is named. The command stopped answers too: `cancelled` if it left\nno trace, or its real result if it had done its work. Refused, naming what is running,\nif what's named isn't, so a cancel that comes late never stops the command after it.",
         "properties": {
           "command": {
             "$ref": "#/$defs/SessionCommand",
@@ -2331,7 +2322,6 @@
           "command",
           "session"
         ],
-        "title": "CancelRequest",
         "type": "object"
       },
       "name": "cancel",
@@ -2777,7 +2767,6 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`begin`'s request: open a transaction in the session. Inside it, edits change only what\nthe session holds, until `commit` saves them or `rollback` undoes them all.",
         "properties": {
           "session": {
             "description": "The session's ID, as `open` gave it.",
@@ -2788,7 +2777,6 @@
         "required": [
           "session"
         ],
-        "title": "BeginRequest",
         "type": "object"
       },
       "name": "begin",
@@ -3176,7 +3164,6 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`commit`'s request: end the session's transaction, saving its document to its own\nfile, or, given a path, to the file there (Save As), which the session then holds.",
         "properties": {
           "path": {
             "description": "null to save to the session's own file. A path (relative to the workspace's root\nunder `silico serve`) to save to that file instead, written even if nothing changed:\nit must end in .silico, can't be the session's own file or one another session\nholds, and the session holds it from then on, letting its old file go. An untitled\nsession (opened with `path` null) has no file of its own: its commit must give a\npath, its first save, after which it holds that file as if it had been opened there.",
@@ -3200,7 +3187,6 @@
           "replace",
           "session"
         ],
-        "title": "CommitRequest",
         "type": "object"
       },
       "name": "commit",
@@ -3628,7 +3614,6 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`rollback`'s request: end the session's transaction, undoing every edit made in it.",
         "properties": {
           "session": {
             "description": "The session's ID, as `open` gave it.",
@@ -3639,7 +3624,6 @@
         "required": [
           "session"
         ],
-        "title": "RollbackRequest",
         "type": "object"
       },
       "name": "rollback",
@@ -4023,7 +4007,7 @@
         "readOnlyHint": false,
         "title": "Format"
       },
-      "description": "Save the document in canonical form with every feature's fingerprint as rebuilt, as `silico fmt` does, accepting the drift of the features named. Refused inside a transaction.",
+      "description": "Save the document in canonical form with every feature's fingerprint as rebuilt, as `silico fmt` does, accepting the drift of the features named. Inside a transaction it writes no file: what it would write becomes the transaction's document, one edit `undo` can undo, which the transaction's `commit` saves.",
       "inputSchema": {
         "$defs": {
           "FeatureId": {
@@ -4034,7 +4018,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`format`'s request: save the document in canonical form with every feature's\nfingerprint as rebuilt, as `silico fmt` does, accepting the drift of the features named.\nInside a transaction it writes no file: what it would write becomes the transaction's\ndocument, one edit `undo` can undo, which the transaction's `commit` saves.",
         "properties": {
           "features": {
             "description": "The features whose drift to accept, by ID, or null for every feature's. Any other\ndrifted feature keeps its stored fingerprint and is a problem.",
@@ -4061,7 +4044,6 @@
           "session",
           "write"
         ],
-        "title": "FormatRequest",
         "type": "object"
       },
       "name": "format",
@@ -7149,7 +7131,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`add_feature`'s request: add a feature to the session's timeline, at the end or before\nanother.",
         "properties": {
           "before": {
             "anyOf": [
@@ -7182,7 +7163,6 @@
           "revision",
           "session"
         ],
-        "title": "AddFeatureRequest",
         "type": "object"
       },
       "name": "add_feature",
@@ -10339,7 +10319,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`set_field`'s request: set one field of one feature.",
         "properties": {
           "feature": {
             "$ref": "#/$defs/FeatureId",
@@ -10371,7 +10350,6 @@
           "session",
           "value"
         ],
-        "title": "SetFieldRequest",
         "type": "object"
       },
       "name": "set_field",
@@ -10855,7 +10833,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`remove_feature`'s request: remove one feature, the feature that consumed it taking its\nbase.",
         "properties": {
           "feature": {
             "$ref": "#/$defs/FeatureId",
@@ -10877,7 +10854,6 @@
           "revision",
           "session"
         ],
-        "title": "RemoveFeatureRequest",
         "type": "object"
       },
       "name": "remove_feature",
@@ -14024,7 +14000,6 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`replace_text`'s request: replace the document's whole text, read and checked as\n`silico check` reads a file.",
         "properties": {
           "revision": {
             "description": "The session's revision the edit was made against: an edit against another is\nrefused as a `conflict`.",
@@ -14046,7 +14021,6 @@
           "session",
           "text"
         ],
-        "title": "ReplaceTextRequest",
         "type": "object"
       },
       "name": "replace_text",
@@ -14520,7 +14494,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`text`'s request: the document's text as the session holds it, or one feature's.",
         "properties": {
           "feature": {
             "anyOf": [
@@ -14562,7 +14535,6 @@
           "revision",
           "session"
         ],
-        "title": "TextRequest",
         "type": "object"
       },
       "name": "text",
@@ -14948,7 +14920,6 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`outline`'s request: the document's outline, one line a feature, as `silico show`\nprints it. The document's parameters come first, a line each.",
         "properties": {
           "session": {
             "description": "The session's ID, as `open` gave it.",
@@ -14959,7 +14930,6 @@
         "required": [
           "session"
         ],
-        "title": "OutlineRequest",
         "type": "object"
       },
       "name": "outline",
@@ -15362,7 +15332,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`check`'s request: the document's problems and warnings, from the model named.",
         "properties": {
           "fresh": {
             "description": "Whether to rebuild the current revision with every step built anew, reading nothing\nkept, in memory or in the rebuild cache (still keeping what it builds, so later\nrebuilds hit it), as a forced rebuild does: it tries again a kernel fault the\nrevision keeps. Usually false. True only with model current: a read of the published\nmodel never rebuilds.",
@@ -15382,7 +15351,6 @@
           "model",
           "session"
         ],
-        "title": "CheckRequest",
         "type": "object"
       },
       "name": "check",
@@ -15885,11 +15853,10 @@
         "readOnlyHint": false,
         "title": "Clear the cache"
       },
-      "description": "Remove every entry of the rebuild cache beside the session's document (`.silico-cache/`), and only the files the cache made. The cache is the directory's, shared by every document in it; an entry removed is only a miss, made again by the next rebuild. To rebuild without the cache once, `check` with `fresh: true` instead.",
+      "description": "Remove every entry of the rebuild cache beside the session's document (`.silico-cache/`), and only the files the cache made. The cache is the directory's, shared by every document in it; an entry removed is only a miss, made again by the next rebuild. To rebuild without the cache once, `check` with `fresh: true` instead. An untitled session (opened with `path: null`) keeps no cache until its first save: its clear is refused, naming `session`.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`cache_clear`'s request: remove every entry of the rebuild cache beside the session's\ndocument. The cache is the directory's, shared by every document in it, and an entry\nremoved is only a miss: the next rebuild of each step makes it again. An untitled\nsession (opened with `path` null) keeps no cache until its first save gives it the one\nbeside its file: its clear is refused, naming `session`.",
         "properties": {
           "session": {
             "description": "The session's ID, as `open` gave it.",
@@ -15900,7 +15867,6 @@
         "required": [
           "session"
         ],
-        "title": "CacheClearRequest",
         "type": "object"
       },
       "name": "cache_clear",
@@ -16339,7 +16305,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`elements`' request: a page of the model's elements, of one feature's solid or of\nevery body.",
         "properties": {
           "after": {
             "anyOf": [
@@ -16385,7 +16350,6 @@
           "model",
           "session"
         ],
-        "title": "ElementsRequest",
         "type": "object"
       },
       "name": "elements",
@@ -17324,7 +17288,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`query`'s request: the model's elements of a kind that match a filter, such as \"the\nlargest planar face facing +Z\".",
         "properties": {
           "facing": {
             "anyOf": [
@@ -17415,7 +17378,6 @@
           "stable",
           "type"
         ],
-        "title": "QueryRequest",
         "type": "object"
       },
       "name": "query",
@@ -18196,7 +18158,6 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`schema`'s request: the document's JSON Schema, or a command's.",
         "properties": {
           "of": {
             "description": "`document`, or a command's name (`elements`, `query`, ...): a name that's neither is\nrefused, with every name `schema` describes as candidates.",
@@ -18206,7 +18167,6 @@
         "required": [
           "of"
         ],
-        "title": "SchemaRequest",
         "type": "object"
       },
       "name": "schema",
@@ -18615,7 +18575,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`mass_properties`' request: the mass properties of one feature's solid, or of every\nbody.",
         "properties": {
           "feature": {
             "anyOf": [
@@ -18642,7 +18601,6 @@
           "model",
           "session"
         ],
-        "title": "MassPropertiesRequest",
         "type": "object"
       },
       "name": "mass_properties",
@@ -19100,7 +19058,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`distance`'s request: the least distance between two elements, and their centres',\nnormal, and centre-to-element distances where they have them.",
         "properties": {
           "elements": {
             "description": "The two elements, by name (as `elements` and `query` give them; an unstable name is\ntaken). The same name twice is 0 apart.",
@@ -19137,7 +19094,6 @@
           "model",
           "session"
         ],
-        "title": "DistanceRequest",
         "type": "object"
       },
       "name": "distance",
@@ -19605,7 +19561,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`angle`'s request: the angle between two elements, each a straight edge or a planar face.",
         "properties": {
           "elements": {
             "description": "The two elements, by name: each a straight edge or a planar face.",
@@ -19642,7 +19597,6 @@
           "model",
           "session"
         ],
-        "title": "AngleRequest",
         "type": "object"
       },
       "name": "angle",
@@ -20173,7 +20127,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`render`'s request: a PNG of the model's bodies from a named view or a camera (one,\nthe other null), with elements highlighted, and where to write it.",
         "properties": {
           "camera": {
             "anyOf": [
@@ -20248,7 +20201,6 @@
           "view",
           "width"
         ],
-        "title": "RenderRequest",
         "type": "object"
       },
       "name": "render",
@@ -20763,7 +20715,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`read_logs`' request: the session's recent log events, of a level and every level more\nsevere, of one feature or all, after a cursor.",
         "properties": {
           "after": {
             "description": "Read the events after this one: the last read's `next`; or null, from the oldest\nkept. Refused if it's past the session's newest event.",
@@ -20807,7 +20758,6 @@
           "limit",
           "session"
         ],
-        "title": "ReadLogsRequest",
         "type": "object"
       },
       "name": "read_logs",
@@ -21294,7 +21244,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`export`'s request: the current model's bodies, or the features named, written as a\nfile, each solid meshed at the tolerance.",
         "properties": {
           "features": {
             "description": "The features whose solids to write, each by its ID, in the file's order; or null,\nfor every body.",
@@ -21342,7 +21291,6 @@
           "session",
           "tolerance"
         ],
-        "title": "ExportRequest",
         "type": "object"
       },
       "name": "export",
@@ -21816,7 +21764,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`move_feature`'s request: move one feature to another place in the timeline, rewiring the\nchains it leaves and joins.",
         "properties": {
           "before": {
             "anyOf": [
@@ -21850,7 +21797,6 @@
           "revision",
           "session"
         ],
-        "title": "MoveFeatureRequest",
         "type": "object"
       },
       "name": "move_feature",
@@ -22386,7 +22332,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`suppress_feature`'s request: suppress a feature with its dependents, or unsuppress it\nwith what it needs.",
         "properties": {
           "feature": {
             "$ref": "#/$defs/FeatureId",
@@ -22413,7 +22358,6 @@
           "session",
           "suppressed"
         ],
-        "title": "SuppressFeatureRequest",
         "type": "object"
       },
       "name": "suppress_feature",
@@ -22904,7 +22848,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`timeline`'s request: the document's features as the browser and the timeline draw them,\neach with its health, from the model named.",
         "properties": {
           "model": {
             "$ref": "#/$defs/ModelChoice"
@@ -22919,7 +22862,6 @@
           "model",
           "session"
         ],
-        "title": "TimelineRequest",
         "type": "object"
       },
       "name": "timeline",
@@ -23406,7 +23348,7 @@
         "readOnlyHint": false,
         "title": "Begin a drag"
       },
-      "description": "Begin dragging one sketch's point (`point`), or a curve's edge (`curve`, and `press`, where on it the press landed, in the sketch's coordinates), the other null: a line's edge moves the line whole, a circle's or an arc's sizes it through the cursor. Every point dragged is pinned below every constraint, so dimensions hold. The result lists the points of the part that moves. One drag is open in a session at once; it ends at `drag_end`, at any edit, undo, or reload of the session, or if its worker fails. A sketch whose constraints conflict can't be dragged. An untitled session (opened with `path: null`) drags only inside a transaction: outside one, `drag_end` would save an edit it has no file for, so `drag_begin` is refused.",
+      "description": "Begin dragging one sketch's point (`point`), or a curve's edge (`curve`, and `press`, where on it the press landed, in the sketch's coordinates), the other null: a line's edge moves the line whole, a circle's or an arc's sizes it through the cursor. Every point dragged is pinned below every constraint, so dimensions hold. The result lists the points of the part that moves. It queues behind the session's commands before it, and drags the sketch as the session holds it when it runs. One drag is open in a session at once; it ends at `drag_end`, at any edit, undo, or reload of the session, or if its worker fails. A sketch whose constraints conflict can't be dragged. An untitled session (opened with `path: null`) drags only inside a transaction: outside one, `drag_end` would save an edit it has no file for, so `drag_begin` is refused.",
       "inputSchema": {
         "$defs": {
           "Coordinate": {
@@ -23426,7 +23368,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`drag_begin`'s request: begin a drag of a sketch's point, or of a curve's edge, on a\nsketch worker of its own. It queues behind the session's commands before it, and drags\nthe sketch as the session holds it when it runs. One drag is open in a session at once.",
         "properties": {
           "curve": {
             "anyOf": [
@@ -23479,7 +23420,6 @@
           "session",
           "sketch"
         ],
-        "title": "DragBeginRequest",
         "type": "object"
       },
       "name": "drag_begin",
@@ -23926,7 +23866,7 @@
         "readOnlyHint": false,
         "title": "Move a drag"
       },
-      "description": "Move the open drag's cursor to `to`, in the sketch's coordinates, and get the frame: the part's points and free radii where the solve put them (`solved`), or none (`failed`, `invalid`, or `dropped` when a newer move replaced it before it was solved). Send moves only once `drag_begin` has answered. A frame changes nothing: only `drag_end` edits the document.",
+      "description": "Move the open drag's cursor to `to`, in the sketch's coordinates, and get the frame: the part's points and free radii where the solve put them (`solved`), or none (`failed`, `invalid`, or `dropped` when a newer move replaced it before it was solved). It runs beside the session's queue. Send moves only once `drag_begin` has answered. A frame changes nothing: only `drag_end` edits the document.",
       "inputSchema": {
         "$defs": {
           "Coordinate": {
@@ -23936,7 +23876,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`drag_move`'s request: move the drag's cursor. It runs beside the session's queue, and\nonly the newest move is solved: one replaced before it's solved answers `dropped`. Send\nmoves only once `drag_begin` has answered.",
         "properties": {
           "session": {
             "description": "The session's ID, as `open` gave it.",
@@ -23957,7 +23896,6 @@
           "session",
           "to"
         ],
-        "title": "DragMoveRequest",
         "type": "object"
       },
       "name": "drag_move",
@@ -24424,7 +24362,7 @@
         "readOnlyHint": false,
         "title": "End a drag"
       },
-      "description": "End the open drag: with `to`, the sketch moved there from where the drag began and solved as a whole, its points saved as one edit (`kept: cursor`); with `to: null`, or if the move or the solve fails, the sketch is left as it began (`kept: begin`), with no edit. Refused, the sketch as it was, if its solve then flags a redundant constraint the solve before the drag didn't: a problem the sketch had already isn't the drag's. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "description": "End the open drag: with `to`, the sketch moved there from where the drag began and solved as a whole, its points saved as one edit (`kept: cursor`); with `to: null`, or if the move or the solve fails, the sketch is left as it began (`kept: begin`), with no edit. Refused, the sketch as it was, if its solve then flags a redundant constraint the solve before the drag didn't: a problem the sketch had already isn't the drag's. It queues behind the session's commands before it. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
       "inputSchema": {
         "$defs": {
           "Coordinate": {
@@ -24434,7 +24372,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`drag_end`'s request: end the drag at the final cursor, one edit at a new revision\n(undoable inside a transaction, saved outside one), or with `to` null, with no edit\n(Esc). It queues behind the session's commands before it.",
         "properties": {
           "session": {
             "description": "The session's ID, as `open` gave it.",
@@ -24458,7 +24395,6 @@
           "session",
           "to"
         ],
-        "title": "DragEndRequest",
         "type": "object"
       },
       "name": "drag_end",
@@ -24924,7 +24860,7 @@
         "readOnlyHint": true,
         "title": "Display meshes"
       },
-      "description": "The display meshes of the model's bodies for a view (a named view or a camera, and its size in pixels), as the app's viewport draws them: each body, or each feature named in `features`, at the largest power of two no coarser than half a pixel, from the meshes `render` makes. Each body's positions, normals, and triangles, its edges' polylines, each face and edge by its name, its `key`, and the half pixels its level `serves`. Pass back in `held` the `key` and `deflection` of each mesh already read: a body held is named, but its geometry isn't given again. To look at the model, `render` is cheaper. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "description": "The display meshes of the model's bodies for a view (a named view or a camera, and its size in pixels), as the app's viewport draws them: each body, or each feature named in `features`, at the largest power of two no coarser than half a pixel, from the meshes `render` makes. Each body's positions, normals, and triangles, its edges' polylines, each face and edge by its name, its `key`, and the half pixels its level `serves`. Pass back in `held` the `key` and `deflection` of each mesh already read: a body held is named, but its geometry isn't given again. Every body asked is meshed, never culled to the view. To look at the model, `render` is cheaper. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
       "inputSchema": {
         "$defs": {
           "Angle": {
@@ -25086,7 +25022,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`meshes`' request: the display meshes of the model's bodies for a view, from a named\nview or a camera (one, the other null), each body at the largest power of two no coarser\nthan half a pixel, as `render` meshes it. Every body asked is meshed, never culled to the\nview.",
         "properties": {
           "camera": {
             "anyOf": [
@@ -25158,7 +25093,6 @@
           "view",
           "width"
         ],
-        "title": "MeshesRequest",
         "type": "object"
       },
       "name": "meshes",
@@ -25899,7 +25833,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`sketch`'s request: a sketch as the model named solved it.",
         "properties": {
           "model": {
             "$ref": "#/$defs/ModelChoice"
@@ -25919,7 +25852,6 @@
           "session",
           "sketch"
         ],
-        "title": "SketchRequest",
         "type": "object"
       },
       "name": "sketch",
@@ -28172,7 +28104,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`sketch_add`'s request: add members to a sketch, as the document writes them, each with a\nfresh random 8-character ID, never one a removal freed: a name a feature stores of the\nremoved member would find the new one.",
         "properties": {
           "arcs": {
             "description": "The arcs to add.",
@@ -28234,7 +28165,6 @@
           "session",
           "sketch"
         ],
-        "title": "SketchAddRequest",
         "type": "object"
       },
       "name": "sketch_add",
@@ -28734,7 +28664,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`sketch_remove`'s request: remove members from a sketch, by ID.",
         "properties": {
           "members": {
             "description": "The members to remove, judged as a set (a member named twice is taken once): a\nconstraint; a curve, with each of its points no other curve uses and every\nconstraint naming what goes; a point only if no curve uses it after the edit, so a\npoint and the curves that use it go together.",
@@ -28764,7 +28693,6 @@
           "session",
           "sketch"
         ],
-        "title": "SketchRemoveRequest",
         "type": "object"
       },
       "name": "sketch_remove",
@@ -29268,7 +29196,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`sketch_split`'s request: split one curve of a sketch at a position on it.",
         "properties": {
           "at": {
             "description": "Where to split it, in the sketch's coordinates: one position for a line or an arc,\ntwo for a circle. Each within 1e-7 mm of the curve, where the new point goes at its\nprojection, and farther than 1e-7 mm from an end; a point the sketch holds on the\ncurve there is shared instead.",
@@ -29319,7 +29246,6 @@
           "session",
           "sketch"
         ],
-        "title": "SketchSplitRequest",
         "type": "object"
       },
       "name": "sketch_split",
@@ -29839,7 +29765,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`sketch_trim`'s request: trim one curve of a sketch back to its neighbours where it was\npicked.",
         "properties": {
           "curve": {
             "$ref": "#/$defs/ElementId",
@@ -29887,7 +29812,6 @@
           "session",
           "sketch"
         ],
-        "title": "SketchTrimRequest",
         "type": "object"
       },
       "name": "sketch_trim",
@@ -30403,7 +30327,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`sketch_unjoin`'s request: pull one curve's use of a shared point apart.",
         "properties": {
           "curve": {
             "$ref": "#/$defs/ElementId",
@@ -30446,7 +30369,6 @@
           "session",
           "sketch"
         ],
-        "title": "SketchUnjoinRequest",
         "type": "object"
       },
       "name": "sketch_unjoin",
@@ -30946,7 +30868,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`sketch_merge`'s request: make several points of a sketch one.",
         "properties": {
           "points": {
             "description": "The points to make one, two or more, by ID: the first survives at its own\ncoordinates, the sketch's solve starting from there, and the others' curves and\nconstraints are re-pointed to it.",
@@ -30976,7 +30897,6 @@
           "session",
           "sketch"
         ],
-        "title": "SketchMergeRequest",
         "type": "object"
       },
       "name": "sketch_merge",
@@ -31574,7 +31494,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`sketch_extend`'s request: extend a line's or an arc's end, its other end staying.",
         "properties": {
           "by": {
             "$ref": "#/$defs/ExtendBy",
@@ -31611,7 +31530,6 @@
           "session",
           "sketch"
         ],
-        "title": "SketchExtendRequest",
         "type": "object"
       },
       "name": "sketch_extend",
@@ -32111,7 +32029,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`sketch_join`'s request: join the two pieces a split left at a point into one curve.",
         "properties": {
           "point": {
             "$ref": "#/$defs/ElementId",
@@ -32138,7 +32055,6 @@
           "session",
           "sketch"
         ],
-        "title": "SketchJoinRequest",
         "type": "object"
       },
       "name": "sketch_join",
@@ -32630,11 +32546,10 @@
         "readOnlyHint": false,
         "title": "Undo"
       },
-      "description": "Inside a transaction, undo its last edit not undone, or with `to` (an earlier revision the session was at in it), every edit after that revision: its state restored byte for byte, at a new revision. Each edit is one step: to undo a run of edits as one, undo `to` the revision the run began at. The result says the edits left to undo and redo, and `dropped`, how many more edits the undo stack's bound (`version`'s `undo_bytes`) put out of reach; `rollback` still returns to the transaction's start. Outside a transaction each edit was saved as it was made, so there's nothing to undo. Give the revision the session's last answer says. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "description": "Inside a transaction, undo its last edit not undone, or with `to` (an earlier revision the session was at in it), every edit after that revision: its state restored byte for byte, at a new revision. Each edit is one step: to undo a run of edits as one, undo `to` the revision the run began at. The result says the edits left to undo and redo, and `dropped`, how many more edits the undo stack's bound (`version`'s `undo_bytes`) put out of reach; `rollback` still returns to the transaction's start. Outside a transaction each edit was saved as it was made, so there's nothing to undo. It never touches the file. Give the revision the session's last answer says. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`undo`'s request: inside a transaction, the state before its last edit not undone\nrestored, or with `to`, the state at that revision, undoing every edit after it; at a new\nrevision, whose state equals that one, byte for byte. Never touches the file.",
         "properties": {
           "revision": {
             "description": "The session's revision the undo was made against: one against another is refused\nas a `conflict`.",
@@ -32660,7 +32575,6 @@
           "session",
           "to"
         ],
-        "title": "UndoRequest",
         "type": "object"
       },
       "name": "undo",
@@ -33062,11 +32976,10 @@
         "readOnlyHint": false,
         "title": "Redo"
       },
-      "description": "Inside a transaction, redo the last edit undone, or with `to` (a later revision the session was at in it), every edit undone up to that revision: its state restored byte for byte, at a new revision. An edit after an undo drops what was undone, which can't be redone. Give the revision the session's last answer says. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "description": "Inside a transaction, redo the last edit undone, or with `to` (a later revision the session was at in it), every edit undone up to that revision: its state restored byte for byte, at a new revision. An edit after an undo drops what was undone, which can't be redone. It never touches the file. Give the revision the session's last answer says. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`redo`'s request: inside a transaction, the state after its last edit undone restored,\nor with `to`, the state at that revision, redoing every edit up to it; at a new revision,\nwhose state equals that one, byte for byte. Never touches the file.",
         "properties": {
           "revision": {
             "description": "The session's revision the redo was made against: one against another is refused\nas a `conflict`.",
@@ -33092,7 +33005,6 @@
           "session",
           "to"
         ],
-        "title": "RedoRequest",
         "type": "object"
       },
       "name": "redo",
@@ -33497,7 +33409,6 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`diff`'s request: what changed between two revisions the session holds.",
         "properties": {
           "from": {
             "anyOf": [
@@ -33546,7 +33457,6 @@
           "session",
           "to"
         ],
-        "title": "DiffRequest",
         "type": "object"
       },
       "name": "diff",
@@ -34079,7 +33989,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`pattern`'s request: a pattern as the model named built it.",
         "properties": {
           "model": {
             "$ref": "#/$defs/ModelChoice"
@@ -34099,7 +34008,6 @@
           "pattern",
           "session"
         ],
-        "title": "PatternRequest",
         "type": "object"
       },
       "name": "pattern",
@@ -34767,8 +34675,6 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`hole_sizes`'s request: it has no fields. It takes no session, so its response's\n`session` is null.",
-        "title": "HoleSizesRequest",
         "type": "object"
       },
       "name": "hole_sizes",
@@ -35506,7 +35412,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`plane`'s request: a construction plane as the model named placed it.",
         "properties": {
           "model": {
             "$ref": "#/$defs/ModelChoice"
@@ -35526,7 +35431,6 @@
           "plane",
           "session"
         ],
-        "title": "PlaneRequest",
         "type": "object"
       },
       "name": "plane",
@@ -36034,7 +35938,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`draft`'s request: a draft as the model named built it.",
         "properties": {
           "draft": {
             "$ref": "#/$defs/FeatureId",
@@ -36054,7 +35957,6 @@
           "model",
           "session"
         ],
-        "title": "DraftRequest",
         "type": "object"
       },
       "name": "draft",
@@ -36579,7 +36481,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`parameters`' request: the document's parameters, as the model named holds them.",
         "properties": {
           "model": {
             "$ref": "#/$defs/ModelChoice",
@@ -36595,7 +36496,6 @@
           "model",
           "session"
         ],
-        "title": "ParametersRequest",
         "type": "object"
       },
       "name": "parameters",
@@ -37159,7 +37059,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`add_parameter`'s request: add a parameter to the document, at the end or before another.",
         "properties": {
           "before": {
             "description": "The parameter to add it before, by name, or null for the end. The order is for people\nalone: a value may read a parameter listed after it.",
@@ -37188,7 +37087,6 @@
           "revision",
           "session"
         ],
-        "title": "AddParameterRequest",
         "type": "object"
       },
       "name": "add_parameter",
@@ -37722,7 +37620,6 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`set_parameter`'s request: set a parameter's value or its note.",
         "properties": {
           "field": {
             "$ref": "#/$defs/SettableField"
@@ -37753,7 +37650,6 @@
           "session",
           "value"
         ],
-        "title": "SetParameterRequest",
         "type": "object"
       },
       "name": "set_parameter",
@@ -38277,7 +38173,6 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`rename_parameter`'s request: rename a parameter, in every expression that reads it too.",
         "properties": {
           "parameter": {
             "description": "The parameter, by its name, exactly as the document writes it.",
@@ -38304,7 +38199,6 @@
           "session",
           "to"
         ],
-        "title": "RenameParameterRequest",
         "type": "object"
       },
       "name": "rename_parameter",
@@ -38808,7 +38702,6 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "`remove_parameter`'s request: remove a parameter nothing reads.",
         "properties": {
           "parameter": {
             "description": "The parameter, by its name, exactly as the document writes it. Refused while any\nexpression reads it, each one named.",
@@ -38830,7 +38723,6 @@
           "revision",
           "session"
         ],
-        "title": "RemoveParameterRequest",
         "type": "object"
       },
       "name": "remove_parameter",
