@@ -62,11 +62,8 @@ fn sides_of(found: &ffi::EdgeAt) -> Result<EdgeSides, SidesTrouble> {
     if found.degenerate {
         return Err(SidesTrouble::Degenerate);
     }
-    let [a, b] = &found.uses[..] else {
-        return Err(SidesTrouble::NotTwo {
-            sides: u32::try_from(found.uses.len()).unwrap_or(u32::MAX),
-        });
-    };
+    // Before the edge's own sides: a point numbered for the wrong edge is told as that,
+    // whatever that edge is.
     let on = found.distance <= found.tolerance
         || found.vertices.iter().any(|v| v.distance <= v.tolerance);
     if !on {
@@ -80,9 +77,11 @@ fn sides_of(found: &ffi::EdgeAt) -> Result<EdgeSides, SidesTrouble> {
             vertex_tolerance: nearest.map_or(found.tolerance, |v| v.tolerance),
         });
     }
-    if !found.has_direction {
-        return Err(SidesTrouble::NoDirection);
-    }
+    let [a, b] = &found.uses[..] else {
+        return Err(SidesTrouble::NotTwo {
+            sides: u32::try_from(found.uses.len()).unwrap_or(u32::MAX),
+        });
+    };
     let turned = |v: [f64; 3], back: bool| if back { v.map(|c| -c) } else { v };
     let side = |used: &ffi::EdgeUse| {
         if !used.has_normal {
@@ -143,7 +142,6 @@ mod tests {
             distance: 0.0,
             tolerance: 1e-7,
             vertices: vec![vertex(0.75, 0.01), vertex(0.25, 0.02)],
-            has_direction: true,
             direction: point3([0.0, 1.0, 0.0]),
             uses: vec![
                 used(2, true, false, [1.0, 0.0, 0.0]),
@@ -195,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn a_point_is_on_the_edge_to_its_tolerance_or_to_its_vertexs_of_that_vertex() {
+    fn a_point_is_on_the_edge_within_its_tolerance_or_a_vertexs() {
         let at = |distance: f64, first: f64, last: f64| {
             let mut found = corner();
             found.distance = distance;
@@ -247,7 +245,7 @@ mod tests {
     }
 
     #[test]
-    fn an_edge_without_two_sides_at_the_point_is_told_why_the_edges_reason_first() {
+    fn an_edge_without_two_sides_at_the_point_is_told_why_the_points_place_first() {
         // Each wrong in turn, all the rest still wrong with it.
         let mut found = corner();
         found.uses[0].has_normal = false;
@@ -256,8 +254,13 @@ mod tests {
         assert_eq!(trouble(&found), SidesTrouble::NoNormal { face: 2 });
         found.uses[0].has_normal = true;
         assert_eq!(trouble(&found), SidesTrouble::NoNormal { face: 6 });
-        found.has_direction = false;
-        assert_eq!(trouble(&found), SidesTrouble::NoDirection);
+        found.uses.push(used(7, false, false, [0.0, 0.0, 1.0]));
+        assert_eq!(trouble(&found), SidesTrouble::NotTwo { sides: 3 });
+        found.uses.truncate(1);
+        assert_eq!(trouble(&found), SidesTrouble::NotTwo { sides: 1 });
+        found.uses.clear();
+        assert_eq!(trouble(&found), SidesTrouble::NotTwo { sides: 0 });
+        // Off it, whatever it is: a mesh's piece numbered for the wrong edge.
         found.distance = 5.0;
         assert_eq!(
             trouble(&found),
@@ -267,12 +270,6 @@ mod tests {
                 vertex_tolerance: 0.02,
             }
         );
-        found.uses.push(used(7, false, false, [0.0, 0.0, 1.0]));
-        assert_eq!(trouble(&found), SidesTrouble::NotTwo { sides: 3 });
-        found.uses.truncate(1);
-        assert_eq!(trouble(&found), SidesTrouble::NotTwo { sides: 1 });
-        found.uses.clear();
-        assert_eq!(trouble(&found), SidesTrouble::NotTwo { sides: 0 });
         found.degenerate = true;
         assert_eq!(trouble(&found), SidesTrouble::Degenerate);
     }

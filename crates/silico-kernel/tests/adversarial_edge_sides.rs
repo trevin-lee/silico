@@ -2,10 +2,10 @@
 //! (`silico_kernel::edge_sides`, `Op::EdgeSides`): edges past the shape's last and of an empty
 //! compound, points not finite, at the bound, and at a circle's centre, garbage shapes, the
 //! fake against a worker, a body a micrometre and a kilometre across and one far from the
-//! origin, an edge OCCT leaves inside a face, a cusp, curves that stop dead at their ends, a
-//! smooth fillet OCCT approximates, every edge of a real part against OCCT's own classifier,
-//! the same request in fresh workers, and properties over wedges and cones placed anywhere.
-//! Every expected value is by hand, named where it's used.
+//! origin, an edge OCCT leaves inside a face, a cusp, curves that stop dead, a patch whose
+//! sides are tangent at its corner, a smooth fillet OCCT approximates, every edge of a real
+//! part against OCCT's own classifier, the same request in fresh workers, and properties over
+//! wedges and cones placed anywhere. Every expected value is by hand, named where it's used.
 
 use super::brep_fixture::text;
 use super::cube_elements::{cube, edge_at, edge_where, trouble};
@@ -344,11 +344,20 @@ fn curved(shape: &Shape) -> u32 {
 }
 
 #[test]
-fn a_curve_that_starts_or_stops_dead_has_its_way_on_and_its_wall_the_normal_it_tends_to() {
-    // Two poles at one end: the curve's speed is nothing there, its second derivative not.
-    // Its wall's normal is nothing there too, and −y all along beside it.
-    for (poles, dead) in [([0.0, 0.0, 10.0], 0.0), ([0.0, 10.0, 10.0], 10.0)] {
-        let shape = on_bezier(&poles);
+fn a_curve_that_stops_dead_has_its_way_on_and_its_wall_the_normal_it_tends_to() {
+    // Two poles at one end: the curve's speed is nothing there. Four, and three derivatives
+    // are; the second a nanometre back, and its speed there is back too, and nothing over the
+    // whole of it; and the poles crossed, and it stops at its middle and goes on, its speed
+    // 120 (t − ½)². Its wall's normal is nothing at each, and −y all along beside it.
+    for (poles, dead) in [
+        (&[0.0, 0.0, 10.0][..], 0.0),
+        (&[0.0, 10.0, 10.0], 10.0),
+        (&[0.0, 0.0, 0.0, 0.0, 10.0], 0.0),
+        (&[0.0, 10.0, 10.0, 10.0, 10.0], 10.0),
+        (&[0.0, -1e-9, 10.0], 0.0),
+        (&[0.0, 10.0, 0.0, 10.0], 5.0),
+    ] {
+        let shape = on_bezier(poles);
         let edge = curved(&shape);
         for x in [dead, 10.0 - dead, 2.5] {
             let sides = edge_sides(&shape, edge, [x, 0.0, 0.0]).unwrap();
@@ -366,23 +375,54 @@ fn a_revolved_curve_that_starts_dead_has_the_normal_its_wall_tends_to() {
     // A quarter of a rod of radius 5 about z, its side a Bézier curve with two poles at z = 0:
     // along it, not round it, is where its surface goes nowhere there. Out along x all the
     // way up, and beside it the flat, out along −y.
+    // Or the second a nanometre below the first, so that it starts down.
+    for low in ["0", "-1e-9"] {
+        let brep = freecad_text(&format!(
+            "side = Part.BezierCurve()\n\
+             side.setPoles([V(5, 0, 0), V(5, 0, {low}), V(5, 0, 10)])\n\
+             rest = [Part.makeLine(V(5, 0, 10), V(0, 0, 10)), Part.makeLine(V(0, 0, 10), V(0, 0, 0)), Part.makeLine(V(0, 0, 0), V(5, 0, 0))]\n\
+             shape = Part.Face(Part.Wire([side.toShape()] + rest)).revolve(V(0, 0, 0), V(0, 0, 1), 90)",
+        ));
+        let shape = from_text_brep(brep.as_bytes()).unwrap();
+        let edge = edge_where(&shape, |e| {
+            matches!(e.curve, EdgeCurve::Bezier { .. }) && e.middle[1].abs() < 1e-9
+        });
+        let (x, y) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        for z in [0.0, 2.5, 10.0] {
+            let sides = edge_sides(&shape, edge, [5.0, 0.0, z]).unwrap();
+            assert!(has(&sides, x, y, 1e-9), "{low} at {z}: {sides:?}");
+            let back = [x, y].map(|v| v.map(|c| -c));
+            assert!(
+                has(&sides, back[1], back[0], 1e-9),
+                "{low} at {z}: {sides:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_patchs_corner_where_its_two_sides_are_tangent_has_the_normal_beside_it() {
+    // A flat leaf, x = 10 (u + v) and y = 10 (v² − u²), its sides (10u, −10u²) and (10v, 10v²)
+    // both along x where they meet at the origin: Du × Dv is 200 (u + v) up z, nothing at that
+    // corner alone. Up 4: along its lower side the wall there is out along −y, and the leaf
+    // down, so a right angle.
     let brep = freecad_text(
-        "side = Part.BezierCurve()\n\
-         side.setPoles([V(5, 0, 0), V(5, 0, 0), V(5, 0, 10)])\n\
-         rest = [Part.makeLine(V(5, 0, 10), V(0, 0, 10)), Part.makeLine(V(0, 0, 10), V(0, 0, 0)), Part.makeLine(V(0, 0, 0), V(5, 0, 0))]\n\
-         shape = Part.Face(Part.Wire([side.toShape()] + rest)).revolve(V(0, 0, 0), V(0, 0, 1), 90)",
+        "leaf = Part.BezierSurface()\n\
+         leaf.increase(2, 2)\n\
+         for i in range(3):\n\
+         \x20   for j in range(3):\n\
+         \x20       leaf.setPole(i + 1, j + 1, V(5 * (i + j), 10 * ((j == 2) - (i == 2)), 0))\n\
+         shape = leaf.toShape().extrude(V(0, 0, 4))",
     );
     let shape = from_text_brep(brep.as_bytes()).unwrap();
-    let edge = edge_where(&shape, |e| {
-        matches!(e.curve, EdgeCurve::Bezier { .. }) && e.middle[1].abs() < 1e-9
-    });
-    let (x, y) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-    for z in [0.0, 2.5, 10.0] {
-        let sides = edge_sides(&shape, edge, [5.0, 0.0, z]).unwrap();
-        assert!(has(&sides, x, y, 1e-9), "{z}: {sides:?}");
-        let back = [x, y].map(|v| v.map(|c| -c));
-        assert!(has(&sides, back[1], back[0], 1e-9), "{z}: {sides:?}");
-    }
+    // Its middle, u = ½, is at (5, −2.5).
+    let side = edge_at(&shape, [5.0, -2.5, 0.0]);
+    let sides = edge_sides(&shape, side, [0.0; 3]).unwrap();
+    let (y, z) = ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    assert!(has(&sides, y.map(|c| -c), z, 1e-6), "{sides:?}");
+    assert!(has(&sides, z.map(|c| -c), y, 1e-6), "{sides:?}");
+    let angle = inside_angle(&sides).unwrap();
+    assert!((angle - 90.0).abs() < 1e-6, "{angle}");
 }
 
 #[test]
@@ -407,15 +447,9 @@ fn a_face_that_closes_on_itself_at_a_corner_has_the_corners_angle() {
 }
 
 #[test]
-fn an_edge_with_no_direction_at_the_point_or_a_face_with_no_normal_is_refused() {
-    // Four poles at the start: the curve's first three derivatives are nothing there.
-    let shape = on_bezier(&[0.0, 0.0, 0.0, 0.0, 10.0]);
-    let edge = curved(&shape);
-    assert_eq!(trouble(&shape, edge, [0.0; 3]), SidesTrouble::NoDirection);
-    let sides = edge_sides(&shape, edge, [10.0, 0.0, 0.0]).unwrap();
-    assert_eq!(inside_angle(&sides).map(f64::round), Some(90.0));
-    // The wall over that start: its surface runs only up z all along the upright edge, so
-    // it has no normal anywhere on it, nor any it tends to along it.
+fn a_face_with_no_normal_all_along_an_edge_is_refused_naming_it() {
+    // The wall over a curve that starts dead: its surface runs only up z all along the upright
+    // edge there, so it has no normal anywhere on it, nor any it tends to along it.
     for poles in [&[0.0, 0.0, 10.0][..], &[0.0, 0.0, 0.0, 0.0, 10.0]] {
         let shape = on_bezier(poles);
         let upright = edge_at(&shape, [0.0, 0.0, 2.0]);
@@ -512,41 +546,74 @@ fn an_inner_edge_occt_approximates_and_the_fillet_on_it_are_within_a_millionth_o
     assert!(smooth >= 6, "{smooth}");
 }
 
-#[test]
-fn halfway_between_a_real_parts_faces_is_inside_it_and_the_other_way_outside() {
-    // NIST's CTC 01, 322 edges: at each edge's middle, a hundredth of a millimetre along the
-    // line halfway through the angle inside, from one face's way in, is in the body by OCCT's
-    // classifier, which knows nothing of the sides; and as far the other way is out of it.
-    let part = from_text_brep(&text("nist_ctc_01_asme1_ap242-e1.brep")).unwrap();
-    let edges = describe_whole(&part).unwrap().edges;
-    assert_eq!(edges.len(), 322);
-    let (mut inner, mut outer) = (0, 0);
-    for (number, e) in (1..).zip(&edges) {
-        // Its holes end in drill points, whose tips are edges with no sides.
+/// How many edges of `shape` are inner, outer, smooth, and points, each other one asked about
+/// at its middle: a hundredth of a millimetre along the line halfway through the angle inside,
+/// from one face's way in, is in the body by OCCT's classifier, which knows nothing of the
+/// sides, and as far the other way is out of it. And the angles of the inner ones.
+fn halfway(shape: &Shape) -> ([u32; 4], Vec<f64>) {
+    let (mut counts, mut angles) = ([0; 4], Vec::new());
+    for (number, e) in (1..).zip(&describe_whole(shape).unwrap().edges) {
         if e.curve == EdgeCurve::Degenerated {
-            assert_eq!(trouble(&part, number, e.middle), SidesTrouble::Degenerate);
+            assert_eq!(trouble(shape, number, e.middle), SidesTrouble::Degenerate);
+            counts[3] += 1;
             continue;
         }
-        let sides = edge_sides(&part, number, e.middle)
+        let sides = edge_sides(shape, number, e.middle)
             .unwrap_or_else(|e| panic!("Edge{number}: {e} ({:?})", e.refusal()));
         let angle = inside_angle(&sides).unwrap();
         // Turned from the first's way in through the body, away from its outward normal.
         let half = angle * PI / 360.0;
         let [first, _] = &sides.sides;
-        let halfway =
+        let along =
             [0, 1, 2].map(|k| libm::cos(half) * first.into[k] - libm::sin(half) * first.normal[k]);
-        let step = |by: f64| [0, 1, 2].map(|k| sides.at[k] + by * halfway[k]);
-        let place = |by| classify(&part, step(by)).unwrap();
+        let step = |by: f64| [0, 1, 2].map(|k| sides.at[k] + by * along[k]);
+        let place = |by| classify(shape, step(by)).unwrap();
         assert_eq!(place(0.01), PointPlace::Inside, "Edge{number}: {angle}°");
         assert_eq!(place(-0.01), PointPlace::Outside, "Edge{number}: {angle}°");
         if angle > 181.0 {
-            inner += 1;
+            counts[0] += 1;
+            angles.push(angle);
         } else if angle < 179.0 {
-            outer += 1;
+            counts[1] += 1;
+        } else {
+            counts[2] += 1;
         }
     }
-    // It has pockets and bosses, so both kinds.
-    assert!(inner > 10 && outer > 10, "{inner} inner, {outer} outer");
+    (counts, angles)
+}
+
+#[test]
+fn halfway_between_a_bodys_faces_is_inside_it_and_the_other_way_outside() {
+    // NIST's CTC 01, 322 edges, each counted from the file's own planes, cylinders, cones, and
+    // curves, without OCCT. Its only inner ones are where two drilled holes, each in halves,
+    // meet their 118° points: 59° off the axis, so 180 − 59 = 121° in the hole, and 239° in
+    // the body. Each half's tip is a point.
+    let part = from_text_brep(&text("nist_ctc_01_asme1_ap242-e1.brep")).unwrap();
+    let (counts, angles) = halfway(&part);
+    assert_eq!(counts, [4, 216, 98, 4]);
+    for angle in angles {
+        assert!((angle - 239.0).abs() < 1e-6, "{angle}");
+    }
+    // An L's 18 edges, one of them inner.
+    let corners = [
+        [0.0, 0.0],
+        [20.0, 0.0],
+        [20.0, 5.0],
+        [5.0, 5.0],
+        [5.0, 20.0],
+        [0.0, 20.0],
+    ];
+    let points = corners.iter().map(|&[x, y]| [x, y, 0.0]).collect();
+    let bracket = extrude(&Profile { points }, 30.0, None).unwrap().shape;
+    assert_eq!(halfway(&bracket), ([1, 17, 0, 0], vec![270.0]));
+    // Two rods' meeting is inner all along, its angle from 233.13° (360 − arccos −0.6) where
+    // they're level to 270° at the top, on an edge OCCT approximates.
+    let joined = branched();
+    let (counts, angles) = halfway(&joined);
+    assert_eq!(counts[0] as usize, free_curves(&joined).len());
+    for angle in angles {
+        assert!((233.13..=270.0 + 1e-6).contains(&angle), "{angle}");
+    }
 }
 
 // ---- The same request again ----

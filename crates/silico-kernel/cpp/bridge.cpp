@@ -12,6 +12,7 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <algorithm>
+#include <utility>
 #include <limits>
 #include <Geom_Curve.hxx>
 #include <Geom2d_Curve.hxx>
@@ -57,7 +58,6 @@
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <GeomAbs_JoinType.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
-#include <BRepLProp_CLProps.hxx>
 #include <Extrema_ExtPC.hxx>
 #include <Extrema_POnCurv.hxx>
 #include <BRepGProp.hxx>
@@ -670,64 +670,94 @@ double nearest_parameter(const BRepAdaptor_Curve &curve, const gp_Pnt &point) {
   return nearest;
 }
 
-// Whether `cross`, a cross product or a sum of them, is nothing beside `scale`, the product
-// of the lengths of the vectors it's of (or the sum of those products): one of them is
-// nothing, or they're nearer parallel than OCCT tells two directions apart.
-bool vanishes(const gp_Vec &cross, double scale) {
-  return !(cross.Magnitude() > Precision::Angular() * scale);
+// What `at(w)` is at an edge's parameter `u`, or, where that's nothing, what it tends to there
+// from the side of `far`, one of the edge's ends: its value at the first of the points a
+// billionth of the way to `far`, twice that, and so on, where it's something. False if it's
+// nothing as far as that end.
+//
+// It's read off the curve or the surface itself, not off their derivatives where it's nothing:
+// what's left of those there is rounding, or, for a tip drawn a hair past its axis, points
+// the wrong way.
+template <typename At, typename Nothing>
+bool tends_to(const At &at, const Nothing &nothing, double u, double far, gp_Vec &value) {
+  value = at(u);
+  for (double part = 0x1p-30; nothing(value); part *= 2.0) {
+    if (part > 1.0) {
+      return false;
+    }
+    value = at(u + part * (far - u));
+  }
+  return true;
+}
+
+// Whether a rate gets nowhere: going at it over the whole `range` of its parameter goes no
+// farther than `reach` mm.
+auto gets_nowhere(double range, double reach) {
+  return [=](const gp_Vec &rate) { return !(rate.Magnitude() * range > reach); };
 }
 
 // The normal of `face`'s surface (Du × Dv, whichever way the face is turned) at the parameter
 // `u` of `edge`, into `normal`; false if it has none. `edge` is turned as the face has it: a
 // seam has two curves on its face's surface, one for each way, and that's how OCCT tells
-// which is asked for. Where the surface closes to a point (a cone's tip, a sphere's pole) or
-// its two directions fall into line, the normal is the one it tends to along the edge, from
-// the side of `u` where `onward` says most of the edge is.
-bool surface_normal(const TopoDS_Face &face, const TopoDS_Edge &edge, double u, bool onward,
+// which is asked for. Where the surface closes to a point (a cone's tip, a sphere's pole), or
+// its two directions fall into line, the normal is the one it tends to along the edge from
+// the side of `far`.
+bool surface_normal(const TopoDS_Face &face, const TopoDS_Edge &edge, double u, double far,
                     gp_Dir &normal) {
   const BRepAdaptor_Surface surface(face, false);
   // A plane's is the same everywhere, and an edge needs no curve of its own on one.
-  gp_Pnt2d at(0.0, 0.0);
-  gp_Vec2d along(0.0, 0.0);
+  Handle(Geom2d_Curve) curve;
   if (surface.GetType() != GeomAbs_Plane) {
     double first = 0.0;
     double last = 0.0;
-    const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, face, first, last);
+    curve = BRep_Tool::CurveOnSurface(edge, face, first, last);
     if (curve.IsNull()) {
       throw Standard_Failure("an edge with no curve on its face's surface");
     }
-    curve->D1(u, at, along);
   }
-  gp_Pnt point;
-  gp_Vec du, dv;
-  surface.D1(at.X(), at.Y(), point, du, dv);
-  gp_Vec across = du.Crossed(dv);
-  // Whether the surface closes to a point here: going the whole way over it in one of its
-  // parameters, at the rate it has here, goes no farther than OCCT tells two points apart,
-  // or, where that way is a loop, than round a circle of that radius (2π of it, and a little
-  // for rounding). A revolved tip can be drawn that far past its axis, where Du × Dv is of
-  // the cone's other half, inside out.
-  auto closes = [](const gp_Vec &rate, double range, bool loop) {
-    return rate.Magnitude() * range <= (loop ? 7.0 : 1.0) * Precision::Confusion();
+  // Du and Dv at the edge's parameter `w`.
+  auto rates = [&](double w) {
+    gp_Pnt2d at(0.0, 0.0);
+    if (!curve.IsNull()) {
+      curve->D0(w, at);
+    }
+    gp_Pnt point;
+    std::pair<gp_Vec, gp_Vec> out;
+    surface.D1(at.X(), at.Y(), point, out.first, out.second);
+    return out;
   };
-  if (closes(du, surface.LastUParameter() - surface.FirstUParameter(), surface.IsUClosed()) ||
-      closes(dv, surface.LastVParameter() - surface.FirstVParameter(), surface.IsVClosed()) ||
-      vanishes(across, du.Magnitude() * dv.Magnitude())) {
-    // Du × Dv is nothing here, and beside here it grows as its derivative along the edge.
-    gp_Vec duu, dvv, duv;
-    surface.D2(at.X(), at.Y(), point, du, dv, duu, dvv, duv);
-    const gp_Vec du_along = duu * along.X() + duv * along.Y();
-    const gp_Vec dv_along = duv * along.X() + dvv * along.Y();
-    across = du_along.Crossed(dv) + du.Crossed(dv_along);
-    if (vanishes(across,
-                 du_along.Magnitude() * dv.Magnitude() + du.Magnitude() * dv_along.Magnitude())) {
+  // A surface closes to a point where one of its two gets nowhere: no farther than round a
+  // circle as small as OCCT tells two points apart (2π × 1e-7 mm, and a little for rounding).
+  // A profile may cross its axis by that much, and past it Du is of the surface's other half,
+  // and Du × Dv inside out. Where it's opened wider, it's the body's own.
+  const double reach = 7.0 * Precision::Confusion();
+  gp_Vec du, dv;
+  if (!tends_to([&](double w) { return rates(w).first; },
+                gets_nowhere(surface.LastUParameter() - surface.FirstUParameter(), reach), u, far,
+                du) ||
+      !tends_to([&](double w) { return rates(w).second; },
+                gets_nowhere(surface.LastVParameter() - surface.FirstVParameter(), reach), u, far,
+                dv)) {
+    return false;
+  }
+  // The two in line, to a ten-millionth: far over what a coordinate's rounding turns one by.
+  auto in_line = [](const gp_Vec &across) { return !(across.Magnitude() > 1e-7); };
+  auto across = [](const gp_Vec &a, const gp_Vec &b) {
+    const double size = a.Magnitude() * b.Magnitude();
+    return size > 0.0 ? a.Crossed(b) / size : gp_Vec(0.0, 0.0, 0.0);
+  };
+  gp_Vec out = across(du, dv);
+  if (in_line(out)) {
+    // A patch's corner whose two sides are tangent, say: its normal beside it, along the edge.
+    auto beside = [&](double w) {
+      const std::pair<gp_Vec, gp_Vec> both = rates(w);
+      return across(both.first, both.second);
+    };
+    if (!tends_to(beside, in_line, u, far, out)) {
       return false;
     }
-    if (!onward) {
-      across.Reverse();
-    }
   }
-  normal = gp_Dir(across);
+  normal = gp_Dir(out);
   return true;
 }
 
@@ -790,6 +820,21 @@ EdgeAt edge_at(const Shape &shape, uint32_t index, const Point3 &point) {
   const double last = curve.LastParameter();
   const gp_Pnt asked(point.x, point.y, point.z);
   const double u = nearest_parameter(curve, asked);
+  // The end most of the edge is toward, from which what's nothing at the point is told.
+  const double far = last - u >= u - first ? last : first;
+  // The curve's direction. One that gets nowhere all the way there is a point.
+  auto rate = [&](double w) {
+    gp_Pnt here;
+    gp_Vec out_of_here;
+    curve.D1(w, here, out_of_here);
+    return out_of_here;
+  };
+  gp_Vec direction;
+  if (!tends_to(rate, gets_nowhere(last - first, Precision::Confusion()), u, far, direction)) {
+    out.degenerate = true;
+    return out;
+  }
+  out.direction = point3(gp_Dir(direction).XYZ());
   const gp_Pnt at = curve.Value(u);
   out.at = point3(at.XYZ());
   out.distance = at.Distance(asked);
@@ -799,27 +844,16 @@ EdgeAt edge_at(const Shape &shape, uint32_t index, const Point3 &point) {
     out.vertices.push_back(
         NearVertex{BRep_Tool::Pnt(vertex).Distance(asked), BRep_Tool::Tolerance(vertex)});
   }
-  // The curve's direction: its first derivative, or, where that's nothing (it would take the
-  // point under Precision::Confusion() along the whole edge), the next that isn't, turned the
-  // way the curve goes.
-  BRepLProp_CLProps local(curve, u, 1, Precision::Confusion() / (last - first));
-  out.has_direction = local.IsTangentDefined();
-  if (out.has_direction) {
-    gp_Dir direction;
-    local.Tangent(direction);
-    out.direction = point3(direction.XYZ());
-  }
   ShapeMap faces;
   TopExp::MapShapes(shape.shape, TopAbs_FACE, faces);
   out.uses = edge_uses(faces, edge);
-  const bool onward = last - u >= u - first;
   for (EdgeUse &use : out.uses) {
     const TopoDS_Face face =
         TopoDS::Face(faces(static_cast<int>(use.face)).Oriented(TopAbs_FORWARD));
     const TopoDS_Edge way =
         TopoDS::Edge(edge.Oriented(use.against ? TopAbs_REVERSED : TopAbs_FORWARD));
     gp_Dir normal;
-    use.has_normal = surface_normal(face, way, u, onward, normal);
+    use.has_normal = surface_normal(face, way, u, far, normal);
     if (use.has_normal) {
       use.normal = point3(normal.XYZ());
     }

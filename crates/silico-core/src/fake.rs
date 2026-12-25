@@ -1332,6 +1332,19 @@ fn edge_sides(faces: &[Vec<u32>], count: u32, edge: u32, point: [f64; 3]) -> Res
             count,
         });
     }
+    let at = [f64::from(edge), point[1].clamp(0.0, 1.0), 0.0];
+    let off = sub(point, at);
+    let distance = dot(off, off).sqrt();
+    if distance > LENGTH_TOLERANCE {
+        return refused(Refusal::EdgeSidesRefused {
+            edge,
+            trouble: SidesTrouble::Off {
+                distance,
+                tolerance: LENGTH_TOLERANCE,
+                vertex_tolerance: LENGTH_TOLERANCE,
+            },
+        });
+    }
     let on: Vec<u32> = (1u32..)
         .zip(faces)
         .filter(|(_, edges)| edges.contains(&edge))
@@ -1351,19 +1364,6 @@ fn edge_sides(faces: &[Vec<u32>], count: u32, edge: u32, point: [f64; 3]) -> Res
             });
         }
     };
-    let at = [f64::from(edge), point[1].clamp(0.0, 1.0), 0.0];
-    let off = sub(point, at);
-    let distance = dot(off, off).sqrt();
-    if distance > LENGTH_TOLERANCE {
-        return refused(Refusal::EdgeSidesRefused {
-            edge,
-            trouble: SidesTrouble::Off {
-                distance,
-                tolerance: LENGTH_TOLERANCE,
-                vertex_tolerance: LENGTH_TOLERANCE,
-            },
-        });
-    }
     Ok(Reply::EdgeSides(EdgeSides { at, sides }))
 }
 
@@ -5022,7 +5022,7 @@ mod tests {
             assert_eq!(crate::simulation::inside_angle(&sides), Some(angle));
         }
         // An edge on none or on three, one past the last, and a point off the edge past its
-        // end, by 3-4-5, are refused; just within its tolerance of its end isn't.
+        // end, by 3-4-5 (off one that's on three too), are refused.
         for (edge, point, message) in [
             (
                 1,
@@ -5038,6 +5038,11 @@ mod tests {
                 5,
                 [5.0, 0.0, 0.0],
                 "edge, edge 5, doesn't exist: its shape has edges 1 to 4",
+            ),
+            (
+                4,
+                [4.0, 4.0, 4.0],
+                "the point is 5 mm from Edge4, and a point is on it within 1e-7 mm",
             ),
             (
                 0,
@@ -5059,7 +5064,7 @@ mod tests {
             assert_eq!(e.message(), message);
             assert_eq!(e.code(), ErrorCode::InvalidInput);
         }
-        // To its tolerance of its end, and to its tolerance beside it.
+        // Just past its end, and just to the side of it, are on it.
         assert_eq!(sides(3, [3.0, -9e-8, 0.0]).at, [3.0, 0.0, 0.0]);
         assert_eq!(sides(3, [3.0, 0.5, 1e-7]).at, [3.0, 0.5, 0.0]);
     }

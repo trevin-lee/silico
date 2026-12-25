@@ -157,7 +157,7 @@ DistanceOut point_distance(const Shape &shape, Kind kind, uint32_t index, const 
 // point nearest `point`: how far off that is, its direction there, and each use the shape's
 // faces make of it with the face's normal there, by the face's own surface. Facts alone, for
 // Rust to tell its two sides from. Only `edges` is set if `index` isn't an edge's, and only
-// `degenerate` with it if it's an edge with no curve.
+// `degenerate` with it if the edge is a point.
 EdgeAt edge_at(const Shape &shape, uint32_t index, const Point3 &point);
 
 // A triangle mesh of a shape's faces and polylines along its edges, for display, and each

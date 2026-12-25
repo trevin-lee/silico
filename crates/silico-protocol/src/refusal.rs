@@ -590,9 +590,7 @@ impl Refusal {
             Refusal::LoopMisplaced { .. } => Some("path"),
             Refusal::EdgeSidesRefused { trouble, .. } => Some(match trouble {
                 SidesTrouble::Degenerate | SidesTrouble::NotTwo { .. } => "edge",
-                SidesTrouble::Off { .. }
-                | SidesTrouble::NoDirection
-                | SidesTrouble::NoNormal { .. } => "point",
+                SidesTrouble::Off { .. } | SidesTrouble::NoNormal { .. } => "point",
             }),
             _ => None,
         }
@@ -1441,7 +1439,6 @@ fn sides_refused(
 ) -> (String, Option<String>) {
     let edge = name(ElementRef::edge(edge));
     let another_edge = "ask about an edge where two faces of a solid meet";
-    let another_point = "ask at another point of the edge";
     let (message, suggestion) = match trouble {
         SidesTrouble::Degenerate => (
             format!(
@@ -1482,16 +1479,12 @@ fn sides_refused(
             ),
             "ask at a point on the edge",
         ),
-        SidesTrouble::NoDirection => (
-            format!("{edge} has no direction at the point"),
-            another_point,
-        ),
         SidesTrouble::NoNormal { face } => (
             format!(
                 "{} has no normal at the point, nor one it tends to along {edge}",
                 name(ElementRef::face(*face))
             ),
-            another_point,
+            "ask at another point of the edge",
         ),
     };
     (message, Some(suggestion.to_owned()))
@@ -1780,13 +1773,6 @@ mod tests {
                 },
                 "the point is 0.011 mm from Edge7, and a point is on it within 1e-7 mm, or within 0.01 mm of its nearest vertex",
                 "ask at a point on the edge",
-                "point",
-                vec![edge],
-            ),
-            (
-                SidesTrouble::NoDirection,
-                "Edge7 has no direction at the point",
-                "ask at another point of the edge",
                 "point",
                 vec![edge],
             ),

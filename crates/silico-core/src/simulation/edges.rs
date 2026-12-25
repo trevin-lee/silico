@@ -26,13 +26,13 @@ const TOO_NEAR: f64 = 0.1;
 /// The angle is turned from one face's way in to the other's, through the body. Its sine is
 /// what the second's way in has against the first's outward normal, and its cosine what the two
 /// ways in share. Each is also what the other face gives, so both are added: the answer is the
-/// same whichever face comes first.
+/// same whichever face comes first. Both signs are changed and a half turn added, so that it
+/// runs from nothing to a whole turn.
 pub fn inside_angle(edge: &EdgeSides) -> Option<f64> {
     let [a, b] = &edge.sides;
-    let sine = -(dot(a.normal, b.into) + dot(b.normal, a.into));
-    let cosine = dot(a.into, b.into) - dot(a.normal, b.normal);
-    let turned = libm::atan2(sine, cosine).to_degrees();
-    let angle = if turned < 0.0 { turned + 360.0 } else { turned };
+    let less_sine = dot(a.normal, b.into) + dot(b.normal, a.into);
+    let less_cosine = dot(a.normal, b.normal) - dot(a.into, b.into);
+    let angle = 180.0 + libm::atan2(less_sine, less_cosine).to_degrees();
     (TOO_NEAR..=360.0 - TOO_NEAR)
         .contains(&angle)
         .then_some(angle)

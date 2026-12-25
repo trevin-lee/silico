@@ -560,10 +560,10 @@ mod ffi {
     }
 
     /// What an edge has at its point nearest one asked about (`edge_at`). `edges`, how many
-    /// the shape has; `degenerate`, whether it's a point where a surface closes; `at`, its
-    /// point, `distance` from the one asked about, and the edge's `tolerance`, never under
-    /// OCCT's 1e-7; its `vertices`; its unit `direction` there along its own curve, if it
-    /// has one; and its `uses`.
+    /// the shape has; `degenerate`, whether it's a point (where a surface closes, or a curve
+    /// that gets nowhere); `at`, its point, `distance` from the one asked about, and the
+    /// edge's `tolerance`, never under OCCT's 1e-7; its `vertices`; its unit `direction` there
+    /// along its own curve; and its `uses`.
     struct EdgeAt {
         edges: u32,
         degenerate: bool,
@@ -571,7 +571,6 @@ mod ffi {
         distance: f64,
         tolerance: f64,
         vertices: Vec<NearVertex>,
-        has_direction: bool,
         direction: Point3,
         uses: Vec<EdgeUse>,
     }

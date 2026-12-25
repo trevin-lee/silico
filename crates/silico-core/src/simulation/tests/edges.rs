@@ -111,5 +111,6 @@ fn why_an_edge_has_no_sides_is_data_and_no_other_errors_reason_is_taken_for_it()
         edge: 5,
         trouble: SidesTrouble::Degenerate,
     };
-    assert_eq!(sides_trouble(&failed("Fillet", edge)), None);
+    // A draft's failure is kept too, so the operation is what tells them apart.
+    assert_eq!(sides_trouble(&failed("Draft", edge)), None);
 }

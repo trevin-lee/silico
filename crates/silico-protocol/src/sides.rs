@@ -32,21 +32,20 @@ pub struct EdgeSide {
 /// Why an edge's sides can't be given at a point.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum SidesTrouble {
-    /// The edge is a point where a surface closes (a sphere's pole, a cone's tip): it has no
-    /// direction, so nothing is a side of it.
+    /// The edge is a point, as where a surface closes (a sphere's pole, a cone's tip): it has
+    /// no direction, so nothing is a side of it.
     Degenerate,
     /// The edge has `sides` sides, not two: none on no face, one where the shape is open, or
     /// more where solids touch along it. A face that closes on itself there is two of them.
     NotTwo { sides: u32 },
-    /// The point is `distance` mm from the edge, and it's on it within `tolerance` alone, or
-    /// within `vertex_tolerance` of the vertex it's nearest.
+    /// The point is `distance` mm from the edge, too far to be on it. One is on it within
+    /// `tolerance` of it, or within `vertex_tolerance` of the vertex the point is nearest
+    /// (`tolerance` again, for an edge with no vertices).
     Off {
         distance: f64,
         tolerance: f64,
         vertex_tolerance: f64,
     },
-    /// The edge's curve has no direction at the point.
-    NoDirection,
     /// `face` has no normal at the point, nor one it tends to along the edge.
     NoNormal { face: u32 },
 }
