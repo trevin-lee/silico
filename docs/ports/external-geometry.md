@@ -75,7 +75,7 @@ This is the part not to port.
 
 ### 1.8 Run
 
-Hosted runs of 1.1.3 on 2026-12-25 (51754792029 and 51759694898), from a branch that's since gone.
+Hosted runs of 1.1.3 on 2026-12-25 (51754792029, 51759694898, and 51765599561), from a branch that's since gone.
 
 **An edge that moves.** A block 40 wide, and a sketch on its top held to its right edge. The width is then edited once:
 
@@ -86,7 +86,7 @@ Hosted runs of 1.1.3 on 2026-12-25 (51754792029 and 51759694898), from a branch 
 
 A circle tangent to the edge does the same, and so does the side of a rectangle 5 inside it. Every narrowing by more than the 5 puts the sketch on the other side of the edge, and FreeCAD calls each one valid. Taken down a millimetre at a time, 20 gives 15.
 
-**A corner that moves.** The same block, and a sketch held to its top corner at (40, 0, 10): a point 5 from it, one a `DistanceX` of 5 from it, one 5 from it on the edge, and a tab starting on it. **None of them moved, at any width.** The tab stays at 40 to 50 while the block goes to 100 or 20, and the sketch is up to date and valid. Why isn't known: the import reads as if a corner follows (SO:9249, 9360).
+**A corner that moves.** The same block, and a sketch held to its top corner at (40, 0, 10): a point 5 from it, one a `DistanceX` of 5 from it, one 5 from it on the edge, and a tab starting on it. **None of them moved, at any width.** The tab stays at 40 to 50 while the block goes to 100 or 20, and the sketch is up to date and valid. It's section 1.7 with nothing deleted: the first edit of the width gives the pad's corners new mapped names (`#19:2;:U;XTR…` becomes `#21:1;:U2;XTR…`), so the link is lost and the old place kept. The bottom corners do the same, and an edge held beside one keeps its link. From 50 to 60 the new names stay; whether a corner picked after that first edit follows wasn't tried. A corner of a plain `Part::Box` follows. Silico names a pad's corner by its sketch point's ID, which a dimension doesn't change.
 
 **An edge that goes.** A circle's centre on a round pocket's rim, the pocket then made square: the link is gone from `ExternalGeometry`, the circle is still at the old centre, both constraints are still there, and the sketch is valid (section 1.7).
 
@@ -590,7 +590,7 @@ Expected values are by hand; none comes from Silico.
 
 **FreeCAD's tests** as section 3 has them.
 
-**The oracle** (protected; the maintainer adds its cases). FreeCAD 1.1.3 builds the same block, its sketch's externals added by geometry, as the harness already finds edges, and both are compared in volume, area, centre, box, and counts, at 40 and rebuilt at 50. Widths where FreeCAD's own start puts the hole on the wrong side can't be oracle cases, and are held by hand. Nor can a corner on a vertex, edited, while FreeCAD's sketch doesn't follow one (section 1.8): build it at each width instead.
+**The oracle** (protected; the maintainer adds its cases). FreeCAD 1.1.3 builds the same block, its sketch's externals added by geometry, as the harness already finds edges, and both are compared in volume, area, centre, box, and counts, at 40 and rebuilt at 50. Widths where FreeCAD's own start puts the hole on the wrong side can't be oracle cases, and are held by hand. Nor can a sketch held to a pad's corner through an edit, since FreeCAD loses the link (section 1.8): build it at each width instead.
 
 ## Proposed steps
 
