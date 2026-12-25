@@ -192,7 +192,7 @@ Both sides build the same solid, but not the same B-rep, and OCCT's booleans can
 
 **Making it in the sketch's plane and then placing it gains nothing** (measured 2026-12-24, on 15,140 pads and pockets on twelve turned parts drawn on XZ, each joined in FreeCAD 1.1.3 at its automatic fuzzy value). Placed by an exact quarter turn, not one result changes. Placed as FreeCAD does, whose placement is a quaternion and so a quarter turn out in its last digit, 65 wrong results come right and 77 right ones go wrong. Silico's own part turned a third about (1, 1, 1) and back, which changes its last digits alone, gives 44 and 66. So what differs is rounding, at booleans OCCT decides within its last digits, and there's nothing to match.
 
-**Sweeping a two-sided profile from the far end agrees with FreeCAD more often** (measured 2026-12-25, run 51729385207, on 24,141 pads and pockets on turned parts; wrong is off by more than 0.1% with nothing said). One-sided, reversed, symmetric, and through-all sweeps already start where FreeCAD's do.
+**Sweeping a two-sided profile from the far end agrees with FreeCAD more often** (measured 2026-12-24, run 51729385207, on 24,141 pads and pockets on turned parts; wrong is off by more than 0.1% with nothing said). One-sided, reversed, symmetric, and through-all sweeps already start where FreeCAD's do.
 
 | | From the near end, as now | From the far end, as FreeCAD |
 |---|---|---|
@@ -202,7 +202,7 @@ Both sides build the same solid, but not the same B-rep, and OCCT's booleans can
 | Refused, of those | 2,682 | 2,718 |
 | Within 0.1% of FreeCAD's volume, of the 15,039 it answered | 14,337 | 14,491 |
 
-Of the 211 ordinary designs whose result changes, FreeCAD's matches 35 swept as now and 184 swept its way. It isn't all gain: 16 of them become silently wrong, 12 of those right today. The oracle's 604 cases agree with FreeCAD either way, and no file in `tests/oracle/` or `tests/golden/` reports drift or a broken reference.
+Of the 211 ordinary designs whose verdict changes, FreeCAD's volume matches 35 swept as now and 184 swept its way, some of them both ways. It isn't all gain: 16 of them become silently wrong, 12 of those right today. The oracle's 604 cases agree with FreeCAD either way, and no file in `tests/oracle/` or `tests/golden/` reports drift or a broken reference.
 
 Nothing here has been changed to match.
 
