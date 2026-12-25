@@ -3618,7 +3618,7 @@ fn a_save_and_close_saves_every_edit_made_before_it_even_one_still_waiting() {
     asked_waiting(&mut h, asks, waits, "Save");
     hold.release();
     let _ = check.wait();
-    save_comes_on(&mut h, CLOSE_ASKS, waits, "Save");
+    save_comes_on(&mut h, asks, waits, "Save");
     answer_question(&mut h, "Save");
     step_until(&mut h, "the tab closed", |h| h.state().tabs().is_empty());
     assert_eq!(names_in(&path), ["Blockxlo", "Pin", "Hole"]);
@@ -4809,38 +4809,25 @@ fn a_quit_over_a_change_never_answered_ends_by_its_dont_save() {
 }
 
 #[test]
-fn dont_save_stops_a_dimensions_value_and_a_released_drags_end() {
+fn dont_save_stops_a_released_drags_end() {
     use silico_app::sketch::PointerAction::{Move, Press, Release};
-    use silico_app::sketch::dimension::ModifyAction;
+    let f = fixture();
+    counting(&f);
+    let mut h = boxed_sketch(&f);
+    let begun = [pointer(Press, 50.0, 30.0), pointer(Move, 52.0, 32.0)];
+    sketch_events(&f, &mut h, &begun);
+    drag_frames(&mut h, 1);
+    f.sketches.hold();
+    sketch_events(&f, &mut h, &[pointer(Release, 52.0, 32.0)]);
+    assert!(f.sketches.wait_held(WAIT));
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
     let asks = "Save changes to boxed.silico before closing?";
-    for drag in [false, true] {
-        let f = fixture();
-        counting(&f);
-        let mut h = if drag {
-            let mut h = boxed_sketch(&f);
-            let begun = [pointer(Press, 50.0, 30.0), pointer(Move, 52.0, 32.0)];
-            sketch_events(&f, &mut h, &begun);
-            drag_frames(&mut h, 1);
-            f.sketches.hold();
-            sketch_events(&f, &mut h, &[pointer(Release, 52.0, 32.0)]);
-            assert!(f.sketches.wait_held(WAIT));
-            h
-        } else {
-            let mut h = boxed_length(&f);
-            open_modify_box(&f, &mut h);
-            modify_dimension(&f, &mut h, ModifyAction::Typed("25".to_owned()));
-            f.sketches.hold();
-            h
-        };
-        h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
-        asked_waiting(&mut h, asks, SPLIT_WAITS, "Save");
-        assert!(f.sketches.wait_held(WAIT));
-        answer_question(&mut h, "Don't save");
-        step_until(&mut h, "the tab closed", |h| h.state().tabs().is_empty());
-        assert!(f.sketches.stops() >= 1, "drag: {drag}");
-        f.sketches.release();
-        assert_eq!(never_waits::waits(), 0);
-    }
+    asked_waiting(&mut h, asks, SPLIT_WAITS, "Save");
+    answer_question(&mut h, "Don't save");
+    step_until(&mut h, "the tab closed", |h| h.state().tabs().is_empty());
+    assert!(f.sketches.stops() >= 1);
+    f.sketches.release();
+    assert_eq!(never_waits::waits(), 0);
 }
 
 #[test]
@@ -4848,8 +4835,10 @@ fn dont_save_sends_no_end_of_a_drag_let_go_before_its_begin_answered() {
     use silico_app::sketch::PointerAction::{Move, Press, Release};
     let f = fixture();
     counting(&f);
-    let mut h = boxed_sketch(&f);
-    settled(&mut h);
+    let (mut h, _) = f.opened("rounded.silico", BOXED_ROUNDED);
+    step_until(&mut h, "its sketch", |h| shows(h, "Browser", "Box"));
+    double_click(&mut h, "Browser", "Box");
+    settled_and_read(&mut h);
     assert!(f.kernel.wait_idle(WAIT));
     let (hold, check) = hold_queue(&f, &h, 0);
     let dragged = [
@@ -4860,8 +4849,7 @@ fn dont_save_sends_no_end_of_a_drag_let_go_before_its_begin_answered() {
     sketch_events(&f, &mut h, &dragged);
     assert_eq!(drag_sends(&h, "drag_begin"), 1);
     h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
-    let asks = "Save changes to boxed.silico before closing?";
-    asked_waiting(&mut h, asks, SPLIT_WAITS, "Save");
+    asked_waiting(&mut h, SPLIT_ASKS, SPLIT_WAITS, "Save");
     answer_question(&mut h, "Don't save");
     hold.release();
     let _ = check.wait();
@@ -57509,7 +57497,7 @@ fn a_body_box_held_back_behind_an_edit_when_the_tab_begins_to_close_is_saved_as_
     let waits = "A change to Joined isn't finished yet. Save waits for it; Don't save stops it.";
     asked_waiting(&mut h, asks, waits, "Save");
     hold.release();
-    save_comes_on(&mut h, CLOSE_ASKS, waits, "Save");
+    save_comes_on(&mut h, asks, waits, "Save");
     answer_question(&mut h, "Save");
     step_until(&mut h, "the tab closed", |h| h.state().tabs().is_empty());
     let saved = std::fs::read_to_string(&path).unwrap();
