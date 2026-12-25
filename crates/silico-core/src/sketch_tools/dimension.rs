@@ -505,6 +505,12 @@ impl SmartDimension {
         &self.preview
     }
 
+    /// The Modify box's text, if it's open and the person has typed in it.
+    pub fn typed(&self) -> Option<&str> {
+        let modify = self.modify.as_ref().filter(|modify| modify.touched)?;
+        Some(&modify.text)
+    }
+
     /// Whether something is under way: a pick held, a press down, the Modify box open, or a
     /// dimension placed that isn't settled: no read of its add's revision yet, or an offer
     /// open ([`open_offer`](Self::open_offer)). While that lasts no other dimension is
