@@ -20,8 +20,9 @@ pixi run test-gmsh-contents   # proves the check of what's in it rejects what is
 |---|---|
 | [0001](patches/0001-no-step-or-iges.patch) | Gmsh is built without its STEP and IGES readers and writers, which it has no option for. Silico hands it a shape in memory. OCCT's IGES toolkit isn't in Silico's build, and its STEP toolkits belong to `silico-step-worker` alone |
 | [0002](patches/0002-obj-reader-optional.patch) | Its option for tinyobjloader, off here, leaves the OBJ reader out. Gmsh drops the header alone, and doesn't compile |
+| [0003](patches/0003-one-ring-round-an-edge.patch) | Netgen's optimizer, of which Gmsh keeps a copy, leaves an edge alone whose tetrahedra don't make one ring round it. It took them to, and where they didn't it read a point's number it had never set: a crash, or another mesh from run to run |
 
-They aren't of the kind OCCT's patch policy allows (third_party/occt/README.md), and change no mesh: the files they touch read and write formats. Drop the first if Gmsh gains such an option, and the second once its own works.
+They aren't of the kind OCCT's patch policy allows (third_party/occt/README.md). The first two change no mesh: the files they touch read and write formats. Nor does the third change one that Gmsh made without reading what it hadn't set. Drop the first if Gmsh gains such an option, the second once its own works, and the third once its copy of Netgen checks.
 
 ## Licences
 
