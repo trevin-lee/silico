@@ -148,9 +148,18 @@ Eight shapes (the study's five, the torus, and two of NIST's), each meshed ten t
 - **Gmsh's own high-order optimizer isn't repeatable:** middles moved by up to 6 × 10⁻⁷ mm from run to run.
 - **The torus Gmsh refuses isn't refused alike:** what it had made by then differs run to run (5,132 to 5,683 nodes).
 
-**Over all 327 shapes,** Linux against macOS, one run each: Gmsh the same on 309 of the 310 it meshed on both, with sizing by curvature 295 of 296, and with a least size too 316 of 317. The one that differs is each time the same helix (`helices.x0000016`, 11,656 nodes and 11,524), and it's stable on each platform. Netgen, and Gmsh with Netgen's optimizer, are in run 51726020340.
+**Over all 327 shapes,** Linux against macOS, one run each, the recipe's builds, counting the shapes both platforms meshed from the same size:
 
-**Likely causes, read in Gmsh's source and not proved:** `edges_sort` (`src/mesh/meshGFaceBDS.cpp`) treats lengths within 10⁻¹⁰ as equal, which isn't an order, so `std::sort` answers as each platform's library happens to; and sets and maps keyed by pointer, whose order is the memory's (`meshGFace.cpp`, `meshGFaceOptimize.cpp`, the high-order optimizer).
+| Way | The same bytes |
+|---|---|
+| Gmsh as it comes | 309 of 309 |
+| Gmsh, 12 elements a turn | 295 of 295 |
+| Gmsh, 12 a turn, nothing under a fifth of the size | 316 of 316 |
+TODO-EVERYWHERE
+
+**One shape was asked for another size on each platform, and its meshes differ:** `helices.x0000016`, 11,656 nodes on Linux and 11,524 on macOS. That was this study's fault, not Gmsh's. Its script took the size's cube root with each platform's own `pow`, and on this one shape of 327 the two answers were a last bit apart: 1.3887202166693315 mm and 1.3887202166693318. So one last bit in a size is enough for another mesh. The design is safe from it: it has the core work the automatic size out on `libm` and round it to the nanometre (docs/design/simulation.md, 1.2).
+
+**What could still differ, read in Gmsh's source and never seen to:** `edges_sort` (`src/mesh/meshGFaceBDS.cpp`) treats lengths within 10⁻¹⁰ as equal, which isn't an order, so `std::sort` may answer as each platform's library happens to; and sets and maps are keyed by pointer (`meshGFace.cpp`, `meshGFaceOptimize.cpp`, the high-order optimizer), so their order is the memory's. The second fits the torus and the high-order optimizer, neither of which the choice uses.
 
 ## 4. Sizing
 
