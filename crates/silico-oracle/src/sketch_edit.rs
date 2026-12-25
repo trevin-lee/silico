@@ -3772,7 +3772,7 @@ const SOLVE_VARIES: &[&str] = &[
 ];
 
 /// The sweep's line extends whose constraints hold the moving end off the target, so both
-/// drags stop short (FreeCAD's 7.585, 0.657, 1.000, 2.919, 0.387, 3.641, 0.890, and 4.263 mm)
+/// drags stop short (FreeCAD's 7.585, 0.657, 1.000, 2.919, 0.387, 3.641, and 0.890 mm)
 /// and both solves start from an end written far from where the constraints allow
 /// (#se-extend-built). A held drag pins only its moving end, and the solve from far off has far
 /// to go, so what the constraints leave free lands where each solver's path takes it, which
@@ -3796,8 +3796,9 @@ const SOLVE_VARIES: &[&str] = &[
 /// (16.577215626, -18.784683059) in every run, FreeCAD's otherwise at (16.742127913,
 /// -18.489914101), both on the 29.435 mm circle its driving length leaves it); `extend_242_354`
 /// apart in its night's sweep and 3 reruns on a hosted runner, agreeing in 5 of 5 runs alone
-/// as it is and apart in 3 of 20 tuned; `extend_239_445` apart in its night's 3 runs and 5 of 5
-/// alone as it is, and 11 of 20 tuned. A harness limit, taken only where FreeCAD's own drag
+/// as it is and apart in 3 of 20 tuned. (`extend_239_445`, once listed here, was no limit:
+/// both drags leave its end where it was, the whole 4.263 mm short, and Silico refuses it now,
+/// #se-a-line-s-end-that-stays.) A harness limit, taken only where FreeCAD's own drag
 /// left the end farther than [`DRAG_SHORT`] from the target ([`settles_otherwise`]): before the
 /// solve the places and radii the drag moved aren't compared, but for the moving end, written
 /// at the target on both sides; after it only the points neither solve moved are, by place;
@@ -3808,7 +3809,6 @@ const SETTLES_OTHERWISE: &[&str] = &[
     "extend_84_412",
     "extend_185_300",
     "extend_225_186",
-    "extend_239_445",
     "extend_242_354",
     "extend_247_150",
 ];

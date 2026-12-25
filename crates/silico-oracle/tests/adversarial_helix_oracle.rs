@@ -575,8 +575,8 @@ fn the_harness_catches_a_freecad_helix_about_the_axis_turned_round_or_in_another
 #[test]
 fn a_helix_cut_from_a_torus_is_held_to_a_tolerance_both_sides_meet() {
     // `tolerance` returns HELIX (1e-5) for any chain with a helix, before it looks for a
-    // torus boolean, whose FreeCAD-way measures differ between the two OCCT builds by up to
-    // 3e-4 (Tolerance::TORUS_BOOLEAN). A square 9.5 to 10.5, -0.5 to 0.5 in a torus R 10 r 2,
+    // curved boolean; a torus's, measured FreeCAD's way, can differ between the two OCCT builds
+    // by 1e-4 (#538), and nothing measures a chain's again. A square 9.5 to 10.5, -0.5 to 0.5 in a torus R 10 r 2,
     // cut a half turn at pitch 5: Silico and FreeCAD compared alone (the volume isn't by
     // hand), at the tolerance the case is given.
     let torus = r#"{"id": "b0000001", "type": "torus", "v": 1, "name": "ring", "position": [0, 0, 0], "radius1": 10, "radius2": 2, "note": "A ring."}"#;

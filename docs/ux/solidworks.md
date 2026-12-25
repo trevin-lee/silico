@@ -449,6 +449,50 @@ Read from the 2027 help on 2026-12-14, for M7's parameters. The pages render in 
 - **Design tables and text files** are out of scope: a design table's equations begin `'=`, a global variable's column is `$VALUE@name@EQUATIONS` and takes "only constant decimal values" ([Design Tables and Equations](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_equations_and_design_tables.htm), [Global Variables in Configurations](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_DT_Global_Variables.htm)); equations can be exported to, imported from, or linked to a text file ([Share Equations Among Models](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_sharing_equations_among_models.htm)).
 - **The help doesn't say** what the model does when an equation can't be evaluated (beyond the dialog's red text and What's Wrong), what a number with no unit means, whether a unit that doesn't fit is refused, how global variables may be named, or whether renaming one rewrites its equations.
 
+## 9. Assemblies and mates
+
+Read from the 2027 help on 2026-12-24, for docs/roadmap/m8-assembly.md. The pages render in JavaScript, so each was read from the topic text the page's own data carries; every page cited is a 2027 one unless its line says otherwise.
+
+### Components
+
+- **The first is fixed.** "By default, the first part in an assembly is fixed; however, you can float it at any time." The help asks for "at least one assembly component that is either fixed, or mated to the assembly planes or origin. This component gives a frame of reference for all other mates" ([Fixing the Position of a Component](https://help.solidworks.com/2027/english/SolidWorks/sldworks/t_fixing_the_position_of_a_component.htm)).
+- **A component's state is a prefix on its name:** `(+)` over defined, `(-)` under defined, `(f)` fixed, `(?)` not solved, and none for fully defined. A component used more than once takes a suffix `<n>`, counted up for each ([The FeatureManager Design Tree in an Assembly](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_featuremanager_design_tree_assembly.htm)).
+- **Dragging:** "You cannot move a component whose position is fixed or fully defined", and "You can only move a component within the degrees of freedom allowed by its mating relationships" ([Moving Components](https://help.solidworks.com/2027/english/SolidWorks/sldworks/t_Moving_a_Component_SWassy.htm)). A tooltip says when a part won't move because it's fixed or fully defined ([Mates: Frequently Asked Questions](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_FAQ_Mates.htm)). A component can also be moved by a triad, along an axis or an entity, by a delta, or to a coordinate.
+- **A sub-assembly is rigid unless made flexible.** A flexible one's mates "are solved simultaneously with the mates of the parent assembly"; one instance may be rigid and another flexible, each at its own positions ([Flexible Subassemblies](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_Flexible_Sub-Assemblies.htm)).
+
+### Mates
+
+- **The kinds** ([Types of Mates](https://help.solidworks.com/2027/english/SolidWorks/sldworks/r_Types_of_Mates_SWassy.htm)): *standard*, angle, coincident, concentric, distance, lock, parallel, perpendicular, and tangent; *advanced*, limit, linear/linear coupler, path, profile center, symmetry, and width; *mechanical*, cam-follower, gear, hinge, rack and pinion, screw, slot, and universal joint.
+- **A hinge** "limits the movement between two components to one rotational degree of freedom. It has the same effect as adding a concentric mate plus a coincident mate", and its angle can be limited ([Mechanical Mates](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_Mechanical_Mates.htm)).
+- **Order doesn't matter.** "Mates are solved together as a system. The order in which you add mates does not matter; all mates are solved at the same time. You can suppress mates just as you can suppress features" ([Mates](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_Mates_Overview_Assemblies.htm)).
+- **Alignment is the user's.** Aligned: the faces' normals point the same way. Anti-aligned: opposite ways. For a cylinder the axis's direction is one "you cannot see or determine" ([Mate Alignment](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_Mate_Alignment_SWassy.htm)).
+- **Limits** are mates of their own: a distance or an angle with a starting, a maximum, and a minimum value ([Limit Mates](https://help.solidworks.com/2027/english/SolidWorks/sldworks/t_Limit_Mates_SWassy.htm)); "Use limit mates sparingly because they take longer to solve".
+- **Where a part starts matters.** "Drag components into the approximate correct location and orientation before adding mates because this gives the mate solver application a better chance of snapping components into the right location." The page also says to mate to one or two fixed components, not in long chains; to avoid loops of mates; and to fix errors as they occur ([Best Practices for Mates](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_Best_Practices_for_Mates_SWassy.htm)).
+- **Holes not the same distance apart** can be mated by *misalignment options*: the first mate solved exactly, or the second, or the offset shared between both, up to an allowed tolerance beyond which they over define the assembly ([Allowing Misaligned Concentric Mates](https://help.solidworks.com/2027/english/SolidWorks/sldworks/t_allowing_misaligned_concentric_mates.htm)).
+- **Positioning only:** a mate can place a component once and not be kept ([FAQ](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_FAQ_Mates.htm)).
+
+### Over-definition and errors
+
+- **Redundant mates are allowed, but distances and angles aren't.** SolidWorks "allows some redundant mates (all except distance and angle)". Two distance mates that agree still over define: "Even though the mates are geometrically consistent (none of them are being violated), the model is still over defined" ([Best Practices for Mates](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_Best_Practices_for_Mates_SWassy.htm)). The reason given is that a dimension can be edited later, and would then conflict ([FAQ](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_FAQ_Mates.htm)).
+- **Red and yellow:** red, "The mate is being violated. The parts are not in the positions specified by the mate", or it's dangling; yellow, "The mate is satisfied, but another mate (usually red) is trying to move the parts in a way that would violate this mate", or it's a redundant distance mate. Red is to be looked into first ([FAQ](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_FAQ_Mates.htm)).
+- **The messages** ([Mate Errors](https://help.solidworks.com/2027/english/SolidWorks/sldworks/r_Mate_Errors_SWassy.htm)): "This mate is over defining the assembly. Consider deleting some of the over defining mates."; "This mate cannot be solved. Consider:" deleting it, or "Moving the assembly closer to the required solution with dragging"; "One of the entities of this mate is suppressed, invalid, or no longer present."; and one that measures, "Cylinders are not concentric. Distance between centers is n mm."
+- **MateXpert** lists the mates that conflict together, and for the problem mate says that its faces aren't coincident and how far apart they are ([Conflicting Mates](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_Conflicting_Mates_SWassy.htm)).
+- **A mate whose part is suppressed** is greyed out, and comes back with the part; it isn't an error ([Mate Errors](https://help.solidworks.com/2027/english/SolidWorks/sldworks/r_Mate_Errors_SWassy.htm)).
+- **Auto Repair guesses.** It re-points a mate whose face is gone to another "in the same location and orientation"; for a concentric mate, to a face on the same axis with another diameter; for a parallel mate, to any plane of the same orientation ([Repairing a Missing Mate Reference](https://help.solidworks.com/2027/english/SolidWorks/sldworks/r_auto_repair_mates.htm)).
+
+### Finding parts on disk
+
+- An assembly holds a path to each part. When one isn't there, SolidWorks looks in nine places in turn, beginning with "any open document with the same name", then listed folders, then the assembly's own folder and those above, before the part's last saved path; what it finds is written into the assembly at its next save ([Search Routine for Referenced Documents, 2025](https://help.solidworks.com/2025/english/SolidWorks/sldworks/c_Search_Routine_for_Referenced_Documents.htm)). So a part of the same name elsewhere can be taken in place of the one meant.
+
+### Collisions and interference
+
+- **Collision Detection** runs while a component is dragged: against all components or chosen ones, for the dragged part or every part its mates move, optionally stopping at the first touch, highlighting the faces that meet ([Collision Detection](https://help.solidworks.com/2027/english/SolidWorks/sldworks/t_Collision_Detection_SWassy_probs.htm)).
+- **It samples.** Physical Dynamics, its option that pushes other parts, checks every 0.02 mm at its most sensitive and every 20 mm at its least ([Physical Dynamics](https://help.solidworks.com/2027/english/SolidWorks/sldworks/t_Physical_Dynamics_SWassy.htm)).
+- **Dynamic Clearance** shows the least distance between chosen parts through a drag, and the least found, and can stop at one ([Dynamic Clearance](https://help.solidworks.com/2027/english/SolidWorks/sldworks/t_Dynamic_Clearance_SWassy_probs.htm)).
+- **Interference Detection** is for parts standing still: each interference as a volume, with ones under a size, press fits, and threads left out if asked, and coincident faces told apart from overlap ([Interference Detection](https://help.solidworks.com/2027/english/SolidWorks/sldworks/c_Interference_Detection.htm)).
+
+The help doesn't say how many redundant mates are found, by what tolerance a mate is violated, what a failed solve does to the parts' positions, or which of a mechanism's positions a rebuild picks.
+
 ## Not covered
 
 What this note looked for and couldn't source from the help:
@@ -476,6 +520,7 @@ What this note looked for and couldn't source from the help:
 - The export dialog (M5.12), what happens to a selection when a rebuild removes its entity (M5.7), and the pick tolerance.
 - Whether a sketch a feature absorbs is hidden (only from unofficial sources: §4, *Sketch visibility*).
 - Equations (§8): naming rules for global variables; a full precedence table; what a number without a unit means, and whether a unit that doesn't fit is refused; what the model does when an equation can't be evaluated; whether dragging (with *Override dimensions on drag/move* or without) can move geometry an equation drives; whether renaming a global variable rewrites the equations that use it; and the dialog's *Automatically rebuild* option, found only in unofficial sources and on no 2027 page read.
+- Assemblies (§9): by what tolerance a mate counts as violated, what a failed solve does to the parts, and which of a mechanism's positions a rebuild picks; sub-assemblies beyond rigid and flexible, component patterns, in-context features, configurations, and exploded views weren't read.
 - Relations added by hand: which entity moves; which point a merge keeps; whether a relation already present is offered again; what Symmetric holds of two lines' ends or two arcs' radii; what Midpoint does with two lines; what the context toolbar offers for each selection.
 
 The draft M5 plan's corner rectangle (M5.11) and suppression (M5.1) follow §4 and §5 above.

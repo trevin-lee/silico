@@ -540,7 +540,7 @@ pub struct FeaturePlaneRequestSchema {
 /// `property`, a member a new feature may leave out, taking `null` too, which the document's
 /// reader takes as the member left out: described as `said`, if given, or else by its own
 /// description and that null is the same as left out.
-fn null_left_out(property: &mut serde_json::Value, said: Option<&str>) {
+pub(super) fn null_left_out(property: &mut serde_json::Value, said: Option<&str>) {
     let mut given = property.take();
     let description = given
         .as_object_mut()

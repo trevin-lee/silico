@@ -1,0 +1,1 @@
+{"code": "invalid_input", "message": "\"=(width - pitch) / 2\" reads pitch", "feature": null, "elements": [], "elements_total": 0, "parameter": "parameters.hole_y.value", "cause": null, "suggestion": null, "candidates": [], "ranking": [], "advice": null}
