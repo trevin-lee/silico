@@ -211,6 +211,8 @@ mod tests {
         assert_eq!(options.window_bounds, Some(WindowBounds::Windowed(bounds)));
         // 200 and 232 beside the canvas's 340.
         assert_eq!(options.window_min_size, Some(size(px(772.0), px(336.0))));
+        let title = options.titlebar.and_then(|bar| bar.title);
+        assert_eq!(title.as_deref(), Some("Silico"));
     }
 
     #[test]

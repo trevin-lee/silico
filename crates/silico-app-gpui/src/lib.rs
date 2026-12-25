@@ -233,6 +233,12 @@ impl<P: Clients + 'static> Shell<P> {
         &mut self.viewport
     }
 
+    /// How many of the documents not shown have the view they were left at kept.
+    #[doc(hidden)]
+    pub fn kept_views(&self) -> usize {
+        self.views.len()
+    }
+
     /// Why the window's view couldn't be made, or else why the last thing asked of the documents
     /// (an open, a save) was refused, if either was.
     pub fn problem(&self) -> Option<&str> {

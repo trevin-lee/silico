@@ -539,6 +539,17 @@ fn says(vcx: &mut VisualTestContext, words: &str) -> bool {
     tree.is_some_and(|tree| tree.contains(words))
 }
 
+/// Whether the button labelled `label` says it's the one selected; none if it says nothing of
+/// it, or there's no such button.
+fn selected(vcx: &mut VisualTestContext, label: &str) -> Option<bool> {
+    let tree = vcx.update(|window, _| window.debug_a11y_tree_json())?;
+    let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+    let button = tree["nodes"].as_object()?.values().find(|n| {
+        n["aria"]["role"].as_str() == Some("Button") && n["aria"]["label"].as_str() == Some(label)
+    })?;
+    button["aria"]["selected"].as_bool()
+}
+
 /// Waited till `file` holds `text`.
 fn kept_as(file: &std::path::Path, text: &str) {
     let started = Instant::now();
@@ -751,7 +762,14 @@ fn a_document_is_made_edited_saved_and_closed_by_the_keys_and_the_dialogs() {
                 read(vcx, &shell, |s, _| s.viewport().camera().cloned()),
                 moved
             );
+            // Each document's button says whether it's the one shown.
+            let chosen = |vcx: &mut VisualTestContext| {
+                ["part.silico", "two.silico"].map(|name| selected(vcx, name))
+            };
+            assert_eq!(chosen(vcx), [Some(true), Some(false)]);
             press(vcx, &shell, "document-s2");
+            assert_eq!(chosen(vcx), [Some(false), Some(true)]);
+            assert_eq!(read(vcx, &shell, |s, _| s.kept_views()), 1);
             assert_eq!(
                 read(vcx, &shell, |s, _| s.viewport().camera().cloned()),
                 moved
@@ -764,6 +782,18 @@ fn a_document_is_made_edited_saved_and_closed_by_the_keys_and_the_dialogs() {
             });
             step(vcx, &shell);
             assert!(drawn(vcx, "document-s2").is_none());
+            // The view of the one that's gone with it, and the other's in the viewport.
+            assert_eq!(read(vcx, &shell, |s, _| s.kept_views()), 0);
+
+            // Save As, by its button, asks for a file; cancelled, nothing is said.
+            press(vcx, &shell, "file-save-as");
+            assert!(vcx.did_prompt_for_new_path());
+            vcx.simulate_new_path_selection(|_| None);
+            step(vcx, &shell);
+            assert_eq!(
+                read(vcx, &shell, |s, _| s.problem().map(str::to_owned)),
+                None
+            );
             close(cx, shell);
         },
     );
@@ -834,6 +864,26 @@ fn the_window_closes_once_the_person_has_answered_for_its_unsaved_edits() {
             }
             let text = std::fs::read_to_string(&path).unwrap();
             assert!(text.contains("\"length\": 41"), "{text}");
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn a_window_with_nothing_open_may_close_at_once_and_isnt_closed_twice() {
+    on_lavapipe(
+        "a_window_with_nothing_open_may_close_at_once_and_isnt_closed_twice",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = window(&mut cx, &sessions, untitled());
+            step(vcx, &shell);
+            // Its close is let through, and the platform's to do: the shell doesn't close it
+            // too. (GPUI's test platform only asks: a window still here is one the shell left.)
+            assert!(vcx.simulate_close());
+            step(vcx, &shell);
+            assert_eq!(vcx.windows().len(), 1);
             close(cx, shell);
         },
     );

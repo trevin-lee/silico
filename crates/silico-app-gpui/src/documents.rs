@@ -1094,6 +1094,9 @@ mod tests {
         });
         assert_eq!(documents.asking(), None);
         assert_eq!(documents.shown().unwrap().name(), "Untitled 2");
+        // One that has closed can't be shown: the one shown stays.
+        documents.show(&first);
+        assert_eq!(documents.shown().unwrap().name(), "Untitled 2");
     }
 
     #[test]
@@ -1189,6 +1192,77 @@ mod tests {
         assert!(!format!("{text:?}").contains("41"));
         assert_eq!(documents.list().len(), 1);
         assert!(holds(&dir, "a.silico", 40));
+    }
+
+    #[test]
+    fn a_revert_of_edits_already_gone_does_nothing_and_says_nothing() {
+        let (dir, sessions) = blocks(&["a.silico"]);
+        let mut documents = Documents::new(Arc::clone(&sessions));
+        documents.open(dir.path().join("a.silico"));
+        until(&mut documents, "it's open", |d| d.shown().is_some());
+        let id = edited(&mut documents, 41);
+        documents.revert();
+        assert_eq!(documents.asking(), Some(&Asking::Revert(id)));
+        // Dropped by another client while the person was asked.
+        sessions.rollback(&id).wait().result.unwrap();
+        documents.answer(Answer::Go);
+        documents.poll();
+        // Nothing is left to roll back, which would be refused: nothing is sent.
+        let document = &documents.list()[0];
+        assert!(document.work.is_none() && document.asks.is_empty());
+        assert_eq!(documents.problem(), None);
+        assert!(documents.unsaved().is_empty());
+    }
+
+    #[test]
+    fn a_close_that_saves_an_untitled_part_uses_the_dialog_its_save_opened() {
+        let (dir, sessions) = blocks(&[]);
+        let mut documents = Documents::new(sessions);
+        let session = part(&mut documents, 42);
+        documents.save();
+        documents.close();
+        documents.answer(Answer::Save);
+        assert_eq!(documents.note(), None);
+        let (panel, _) = documents.take_panel().unwrap();
+        assert_eq!(
+            panel,
+            Panel::SaveAs {
+                session,
+                close: true
+            }
+        );
+        documents.picked(Ok(Some(dir.path().join("part"))));
+        until(&mut documents, "it's closed", |d| d.list().is_empty());
+        assert_eq!(documents.take_panel(), None);
+        assert!(holds(&dir, "part.silico", 42));
+    }
+
+    #[test]
+    fn a_save_while_anothers_dialog_is_open_is_refused_and_leaves_that_dialog_as_it_was() {
+        let (dir, sessions) = blocks(&[]);
+        let mut documents = Documents::new(sessions);
+        let first = part(&mut documents, 41);
+        let second = part(&mut documents, 42);
+        documents.show(&first);
+        documents.save();
+        documents.show(&second);
+        documents.close();
+        documents.answer(Answer::Save);
+        assert_eq!(documents.note(), Some("A file dialog is already open"));
+        let (panel, _) = documents.take_panel().unwrap();
+        assert_eq!(
+            panel,
+            Panel::SaveAs {
+                session: first,
+                close: false
+            }
+        );
+        documents.picked(Ok(Some(dir.path().join("part"))));
+        until(&mut documents, "the first is saved", |d| {
+            names(d) == ["part.silico", "Untitled 2"] && d.unsaved() == ["Untitled 2"]
+        });
+        assert!(documents.list().iter().all(|d| !d.closing()));
+        assert!(holds(&dir, "part.silico", 41));
     }
 
     #[test]
@@ -1344,8 +1418,15 @@ mod tests {
         documents.open(dir.path().join("a.silico"));
         until(&mut documents, "it's open", |d| d.shown().is_some());
         edited(&mut documents, 41);
+        // An untitled part's too, and no file is asked for it.
+        part(&mut documents, 42);
         documents.ask_quit();
         documents.answer(Answer::Go);
+        // At once: nothing is left to save.
+        assert!(documents.quit());
+        documents.poll();
+        assert!(documents.quit());
+        assert_eq!(documents.take_panel(), None);
         until(&mut documents, "the quit is done", Documents::quit);
         assert!(holds(&dir, "a.silico", 40));
         let mut documents = Documents::new(sessions);
@@ -1477,9 +1558,45 @@ mod tests {
         documents.ask_quit();
         documents.answer(Answer::Save);
         assert!(!documents.quit());
+        // That save closes it.
+        documents.poll();
+        assert!(documents.list()[0].closing());
         until(&mut documents, "the quit is done", Documents::quit);
         assert_eq!(documents.take_panel(), None);
         assert!(holds(&dir, "part.silico", 42));
+    }
+
+    #[test]
+    fn a_quit_asks_a_file_for_each_untitled_part_one_dialog_at_a_time() {
+        let (dir, sessions) = blocks(&[]);
+        let mut documents = Documents::new(sessions);
+        let parts = [part(&mut documents, 41), part(&mut documents, 42)];
+        documents.ask_quit();
+        documents.answer(Answer::Save);
+        for (session, name) in parts.into_iter().zip(["one", "two"]) {
+            until(&mut documents, "its dialog is asked for", |d| {
+                d.dialog.is_some()
+            });
+            let (panel, _) = documents.take_panel().unwrap();
+            assert_eq!(
+                panel,
+                Panel::SaveAs {
+                    session,
+                    close: true
+                }
+            );
+            // While it's open, the next waits.
+            documents.poll();
+            assert_eq!(documents.take_panel(), None);
+            assert_eq!(
+                documents.note(),
+                Some("The window closes once the documents are saved")
+            );
+            documents.picked(Ok(Some(dir.path().join(name))));
+        }
+        until(&mut documents, "the quit is done", Documents::quit);
+        assert_eq!(documents.asking(), None);
+        assert!(holds(&dir, "one.silico", 41) && holds(&dir, "two.silico", 42));
     }
 
     #[test]
