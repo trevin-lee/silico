@@ -21,6 +21,7 @@ Every milestone ends with `/adversarial-review --milestone`, and the council mus
 | STEP import, and several bodies in one part | [docs/roadmap/import-and-bodies.md](docs/roadmap/import-and-bodies.md) | Proposed (2026-12-24): its place in the order is the maintainer's to decide |
 | Simulation | [docs/roadmap/simulation.md](docs/roadmap/simulation.md) | Proposed (2026-12-24), pulled forward from stage 3 by the maintainer to run beside the milestones; designed in [docs/design/simulation.md](docs/design/simulation.md), and waiting on his answers to its invariants and format |
 | FreeCAD file import | [docs/roadmap/freecad-import.md](docs/roadmap/freecad-import.md) | Outline, detailed when its prerequisites exist |
+| Sketches held to the model's edges | [docs/ports/external-geometry.md](docs/ports/external-geometry.md#proposed-steps) | Proposed (2026-12-25): its place in the order is the maintainer's to decide |
 
 **How to work through a plan:**
 - **One step is one branch and one PR**, sized so the council can review it in one round.
