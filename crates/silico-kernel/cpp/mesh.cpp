@@ -366,8 +366,9 @@ struct Progress {
   Numbers numbers;
 };
 
-// Gmsh started, with every setting but its elements' order. It's left as it is after: a process meshes one solid, and taking a mesh of a million nodes apart takes a second.
-// Another in the same process starts as the first did.
+// Gmsh started, with every setting but its elements' order. It's left as it is after, since a
+// process meshes one solid, and taking a mesh of a million nodes apart takes a second. Another in
+// the same process starts as the first did.
 void start_gmsh(const MeshHow &how) {
   silico_srand(1);
   if (gmsh::isInitialized() != 0) {

@@ -76,7 +76,7 @@ Evidence, in `tests/determinism/`: with OCCT 7.9.3, PR #1600, and the full shim,
 |---|---|
 | `silico-core` | Document model, feature DAG, recompute, topological naming, cache, serialization, command API |
 | `silico-protocol` | IPC message types shared by the core and workers. Few dependencies. |
-| `silico-kernel` | Thin C++ shim over OCCT plus the worker binaries: the kernel worker, and the STEP worker (OCCT's STEP writer, `TKDESTEP`, linked into it alone; started for each export, M4.8). The only crate that links OCCT. |
+| `silico-kernel` | Thin C++ shim over OCCT plus the worker binaries: the kernel worker, the STEP worker (OCCT's STEP writer, `TKDESTEP`, linked into it alone; started for each export, M4.8), and the mesh worker (Gmsh, linked into it alone; started for each mesh, docs/design/simulation.md). The only crate that links OCCT or Gmsh. |
 | `silico-sketch` | PlaneGCS binding and sketch worker |
 | `silico-worker` | What every worker process is: the inherited socket, the request loop, and logging, shared by every worker; the floating-point trap checks, by those whose output is a result |
 | `silico-assembly` | OndselSolver binding and assembly worker (planned, not yet a crate) |
