@@ -16,15 +16,19 @@ pub struct Small {
     /// A triangle's three; a piece's two ends, the second given twice.
     corners: [Point; 3],
     size: f64,
+    /// The edge a piece is of.
+    edge: Option<u32>,
 }
 
 impl Small {
-    /// An edge's piece, as large as it's long. None counts for less than `least`: an edge can be
-    /// shorter than the least size, and the elements beside it are to be no smaller than that.
-    pub fn piece([from, to]: [Point; 2], least: f64) -> Self {
+    /// A piece of this edge, as large as it's long. None counts for less than `least`: an edge
+    /// can be shorter than the least size, and the elements beside it are to be no smaller than
+    /// that.
+    pub fn piece(edge: u32, [from, to]: [Point; 2], least: f64) -> Self {
         Self {
             corners: [from, to, to],
             size: norm(sub(to, from)).max(least),
+            edge: Some(edge),
         }
     }
 
@@ -35,6 +39,7 @@ impl Small {
         Self {
             corners,
             size: (sides / 3.0).max(least),
+            edge: None,
         }
     }
 
@@ -75,12 +80,14 @@ fn off_side(p: Point, from: Point, to: Point) -> f64 {
     norm(sub(away, along.map(|x| part * x)))
 }
 
-/// The box some of the small elements are all in, and the least size among them.
+/// The box some of the small elements are all in, the least size among them, and the edge
+/// they're all pieces of, if it's one.
 #[derive(Debug, Clone, Copy)]
 struct Bounds {
     low: Point,
     high: Point,
     least: f64,
+    edge: Option<u32>,
 }
 
 impl Bounds {
@@ -91,6 +98,7 @@ impl Bounds {
             low: each(f64::min),
             high: each(f64::max),
             least: small.size,
+            edge: small.edge,
         }
     }
 
@@ -99,6 +107,7 @@ impl Bounds {
             low: [0, 1, 2].map(|k| self.low[k].min(other.low[k])),
             high: [0, 1, 2].map(|k| self.high[k].max(other.high[k])),
             least: self.least.min(other.least),
+            edge: self.edge.filter(|_| self.edge == other.edge),
         }
     }
 
@@ -166,13 +175,21 @@ impl Growth {
     /// The size an element at `p` may have: the least, over every small one, of its size and
     /// `growth` for each mm to it; or `most`, if that's less.
     pub fn at(&self, p: Point, most: f64) -> f64 {
-        self.found(p, most).least
+        self.found(p, most, None).least
     }
 
-    fn found(&self, p: Point, most: f64) -> Found {
+    /// The same for a piece of `edge` being made again, which its own pieces from before don't
+    /// hold back: Gmsh keeps an edge to the growth along itself, and each piece is a little less
+    /// than what was asked for there, being a whole one of so many, and straight.
+    pub fn along(&self, edge: u32, p: Point, most: f64) -> f64 {
+        self.found(p, most, Some(edge)).least
+    }
+
+    fn found(&self, p: Point, most: f64, but: Option<u32>) -> Found {
         let mut found = Found {
             least: most,
-            measured: 0,
+            looked_at: 0,
+            but,
         };
         if !self.parts.is_empty() {
             self.look(0, p, &mut found);
@@ -183,10 +200,15 @@ impl Growth {
     /// Looks for less at `p` in the part numbered `at`.
     fn look(&self, at: usize, p: Point, found: &mut Found) {
         let part = &self.parts[at];
+        if found.passes_over(part.bounds.edge) {
+            return;
+        }
         let Some(second) = part.second else {
             for small in &self.small[part.first..][..part.count] {
-                found.measured += 1;
-                found.least = found.least.min(small.allows(p, self.growth));
+                found.looked_at += 1;
+                if !found.passes_over(small.edge) {
+                    found.least = found.least.min(small.allows(p, self.growth));
+                }
             }
             return;
         };
@@ -209,8 +231,16 @@ impl Growth {
 /// What looking through the small elements has come to.
 struct Found {
     least: f64,
-    /// How many of them it measured to, which is what a look costs.
-    measured: usize,
+    /// How many of them it came to, which is what a look costs.
+    looked_at: usize,
+    /// The edge whose pieces don't count, if one's don't.
+    but: Option<u32>,
+}
+
+impl Found {
+    fn passes_over(&self, edge: Option<u32>) -> bool {
+        self.but.is_some() && self.but == edge
+    }
 }
 
 /// Puts `small`, which is in the list from `first` on, in halves, and each of those, and adds
@@ -247,7 +277,7 @@ mod tests {
 
     /// A piece along the X axis from the origin, `length` long.
     fn along_x(length: f64, least: f64) -> Small {
-        Small::piece([[0.0; 3], [length, 0.0, 0.0]], least)
+        Small::piece(1, [[0.0; 3], [length, 0.0, 0.0]], least)
     }
 
     #[test]
@@ -255,7 +285,7 @@ mod tests {
         // By hand. A piece from the origin to (3, 4, 0), 5 long, and a growth of 0.5: 5 on it;
         // 2 off its side, 6; 12 over its far end, 11; 5 before its near end, 7.5.
         let beside = Growth::new(
-            [Small::piece([[0.0; 3], [3.0, 4.0, 0.0]], 1.0)].into_iter(),
+            [Small::piece(1, [[0.0; 3], [3.0, 4.0, 0.0]], 1.0)].into_iter(),
             20.0,
             0.5,
         );
@@ -302,6 +332,31 @@ mod tests {
         assert_eq!(Growth::default().at([0.0; 3], 9.0), 9.0);
     }
 
+    #[test]
+    fn an_edges_own_pieces_dont_hold_it_back_and_anothers_do() {
+        // Edge 1 along X in 100 pieces of 1 mm, and one piece of edge 2, 4 mm long, across it 10
+        // mm past its end. 2 mm up from edge 1's middle, by hand: beside its own pieces 1 + 0.5
+        // × 2; along it, only the other's, 60 mm off, 4 + 0.5 × √(60² + 2²).
+        let own = |i: u32| {
+            let [from, to] = [i, i + 1].map(|x| [f64::from(x), 0.0, 0.0]);
+            Small::piece(1, [from, to], 0.5)
+        };
+        let other = Small::piece(2, [[110.0, -2.0, 0.0], [110.0, 2.0, 0.0]], 0.5);
+        let beside = Growth::new((0..100).map(own).chain([other]), 1e3, 0.5);
+        let up = [50.0, 0.0, 2.0];
+        assert!((beside.at(up, 1e3) - 2.0).abs() < 1e-14);
+        assert!((beside.along(2, up, 1e3) - 2.0).abs() < 1e-14);
+        let far = 4.0 + 0.5 * libm::hypot(60.0, 2.0);
+        assert!((beside.along(1, up, 1e3) - far).abs() < 1e-12);
+        assert_eq!(beside.along(1, up, 9.0), 9.0, "never more than was asked");
+        // Its own are passed over many at a time: only the few kept with the other's are come to.
+        assert!(beside.found(up, 1e3, Some(1)).looked_at <= FEW);
+        // A skin's triangles are of no edge, and hold back any.
+        let flat = Small::triangle([[0.0; 3], [3.0, 0.0, 0.0], [0.0, 4.0, 0.0]], 1.0);
+        let beside = Growth::new([flat].into_iter(), 20.0, 0.25);
+        assert_eq!(beside.along(1, [0.0; 3], 20.0), 4.0);
+    }
+
     /// A number that's sometimes one of a few, so that places, boxes, and distances tie.
     fn coordinate() -> impl Strategy<Value = f64> {
         prop_oneof![
@@ -318,9 +373,10 @@ mod tests {
     /// A piece, a triangle, or a triangle as good as flat.
     fn small() -> impl Strategy<Value = Small> {
         let least = prop_oneof![Just(1.0), Just(0.001)];
-        (0..3, [point(), point(), point()], least).prop_map(|(kind, [a, b, c], least)| match kind {
-            0 => Small::piece([a, b], least),
-            1 => Small::triangle([a, b, c], least),
+        let parts = (0..4, 0..3u32, [point(), point(), point()], least);
+        parts.prop_map(|(kind, edge, [a, b, c], least)| match kind {
+            0 | 1 => Small::piece(edge, [a, b], least),
+            2 => Small::triangle([a, b, c], least),
             _ => {
                 let near = [0, 1, 2].map(|k| (a[k] + b[k]) / 2.0 + c[k] * 1e-9);
                 Small::triangle([a, b, near], least)
@@ -342,12 +398,20 @@ mod tests {
             let other = Growth::new(shuffled.into_iter(), SIZE, growth);
             for p in points {
                 // Every one looked at, with no tree.
-                let least = given
-                    .iter()
-                    .map(|small| small.allows(p, growth))
-                    .fold(most, f64::min);
-                prop_assert_eq!(one.at(p, most).to_bits(), least.to_bits());
-                prop_assert_eq!(other.at(p, most).to_bits(), least.to_bits());
+                let least = |but: Option<u32>| {
+                    given
+                        .iter()
+                        .filter(|small| but.is_none() || small.edge != but)
+                        .map(|small| small.allows(p, growth))
+                        .fold(most, f64::min)
+                        .to_bits()
+                };
+                prop_assert_eq!(one.at(p, most).to_bits(), least(None));
+                prop_assert_eq!(other.at(p, most).to_bits(), least(None));
+                for edge in 0..3 {
+                    prop_assert_eq!(one.along(edge, p, most).to_bits(), least(Some(edge)));
+                    prop_assert_eq!(other.along(edge, p, most).to_bits(), least(Some(edge)));
+                }
             }
         }
 
@@ -389,7 +453,7 @@ mod tests {
                     [there, [there[0], -up, up], [-up, -up, 0.0]]
                 })
             });
-            points.map(|p| beside.found(p, 8.0).measured).max().unwrap()
+            points.map(|p| beside.found(p, 8.0, None).looked_at).max().unwrap()
         };
         let [few, most] = [32, 512].map(dearest);
         assert!(few <= 64 && most <= 64, "{few}, then {most}");

@@ -379,31 +379,33 @@ void read_mesh(const Numbers &numbers, MeshOut &out) {
   numbered(1, LINE3, 3, 0, numbers.edge, out.pieces_); // none for an edge the solid hasn't
 }
 
-// Where the corners are of each of the edges' pieces (`dimension` 1) or the skin's triangles (2)
-// made so far, one after another.
-std::vector<double> corners_made(int dimension) {
+// What's made so far of the edges (`dimension` 1) or of the skin (2): where the corners are of each
+// piece or triangle, one after another, and Gmsh's number for the edge or face each is of.
+struct Made {
+  std::vector<double> corners;
+  std::vector<uint32_t> of;
+};
+
+Made made_so_far(int dimension) {
   std::vector<std::size_t> tags;
   std::vector<double> at, parameters;
   gmsh::model::mesh::getNodes(tags, at, parameters, -1, -1, false, false);
   const auto last = std::max_element(tags.begin(), tags.end());
-  std::vector<std::size_t> place(tags.empty() ? 0 : *last + 1);
+  std::vector<uint32_t> place(tags.empty() ? 0 : *last + 1);
   for (std::size_t i = 0; i < tags.size(); i++) {
-    place[tags[i]] = 3 * i;
+    place[tags[i]] = uint32_t(i);
   }
-  std::vector<int> kinds;
-  std::vector<std::vector<std::size_t>> elements, nodes;
-  gmsh::model::mesh::getElements(kinds, elements, nodes, dimension);
-  std::vector<double> corners;
-  for (std::size_t k = 0; k < kinds.size(); k++) {
-    if (kinds[k] != (dimension == 1 ? LINE2 : TRIANGLE3)) {
-      throw Fault{"Gmsh made an element of another kind than it was asked for"};
-    }
-    for (std::size_t node : nodes[k]) {
-      const double *corner = &at[place.at(node)];
-      corners.insert(corners.end(), corner, corner + 3);
-    }
-  }
-  return corners;
+  Made made;
+  read_elements(dimension, dimension == 1 ? LINE2 : TRIANGLE3, place,
+                [&](int tag, const std::vector<uint32_t> &nodes) {
+                  for (uint32_t node : nodes) {
+                    made.corners.insert(made.corners.end(), &at[3 * size_t(node)],
+                                        &at[3 * size_t(node)] + 3);
+                  }
+                  made.of.insert(made.of.end(), nodes.size() / size_t(dimension + 1),
+                                 uint32_t(tag));
+                });
+  return made;
 }
 
 // ---- The mesh ---------------------------------------------------------------------------
@@ -436,7 +438,8 @@ void start_gmsh(const MeshHow &how) {
       {"Mesh.Algorithm3D", 1},
       {"Mesh.MeshSizeMax", how.size},
       {"Mesh.MeshSizeMin", how.least},
-      {"Mesh.MeshSizeFromCurvature", how.per_turn},
+      // Gmsh keeps it as an int.
+      {"Mesh.MeshSizeFromCurvature", std::min<double>(how.per_turn, INT32_MAX)},
       // Along an edge, for which Gmsh takes its root as the slope. In faces and in the volume it
       // would spread the sizes at the rim, whatever the growth: `beside` answers for those.
       {"Mesh.SmoothRatio", (1 + how.growth) * (1 + how.growth)},
@@ -465,12 +468,16 @@ void mesh(const TopoDS_Shape &solid, const MeshHow &how, Beside &beside, Progres
   }
   start_gmsh(how);
   progress.numbers = import(given);
+  // Each vertex is given the size asked for: at one with none, Gmsh takes a tenth of the solid's.
+  Tags vertices;
+  gmsh::model::getEntities(vertices, 0);
+  gmsh::model::mesh::setSize(vertices, how.size);
   // Asked for the size at each point where Gmsh thinks of putting a node: what Gmsh had worked
   // out, or less, beside what's small. It's also what stops a mesh: the corners alone past the
   // cap are a mesh several times past it, and one far past it would take all the memory there
   // is before it was done.
   std::size_t cleared = 0; // the corners of a mesh thrown away, whose numbers Gmsh goes on from
-  gmsh::model::mesh::setSizeCallback([&](int, int, double x, double y, double z, double size) {
+  const auto size_at = [&](int dimension, int tag, double x, double y, double z, double size) {
     std::size_t corners = 0;
     gmsh::model::mesh::getMaxNodeTag(corners);
     corners -= std::min(corners, cleared);
@@ -478,15 +485,20 @@ void mesh(const TopoDS_Shape &solid, const MeshHow &how, Beside &beside, Progres
       progress.stopped_at = corners;
       throw Stopped();
     }
-    return beside.size_at(x, y, z, size);
-  });
+    if (progress.dimension > 1) {
+      return beside.size_at(x, y, z, size);
+    }
+    // At an edge's end Gmsh asks for the vertex and for the edge, and takes the less.
+    return dimension == 1 ? beside.size_along(uint32_t(tag), x, y, z, size) : size;
+  };
+  gmsh::model::mesh::setSizeCallback(size_at);
   // Corners first: the middles are put in once, when the whole mesh is made.
   gmsh::option::setNumber("Mesh.ElementOrder", 1);
   progress.dimension = 1;
   gmsh::model::mesh::generate(1);
   const auto edges_made = [&beside] {
-    const std::vector<double> ends = corners_made(1);
-    beside.edges_made({ends.data(), ends.size()});
+    const Made made = made_so_far(1);
+    beside.edges_made({made.corners.data(), made.corners.size()}, {made.of.data(), made.of.size()});
   };
   // Each edge was made without a thought for the others, so they're all made again.
   edges_made();
@@ -497,8 +509,8 @@ void mesh(const TopoDS_Shape &solid, const MeshHow &how, Beside &beside, Progres
   progress.dimension = 2;
   gmsh::model::mesh::generate(2);
   progress.dimension = 3;
-  const std::vector<double> skin_corners = corners_made(2);
-  beside.skin_made({skin_corners.data(), skin_corners.size()});
+  const Made skin_made = made_so_far(2);
+  beside.skin_made({skin_made.corners.data(), skin_made.corners.size()});
   // A closed skin has three sides to every two triangles, and each side a middle.
   if (const uint64_t skin = count_nodes() + count_triangles() * 3 / 2; skin > how.most_nodes) {
     return stop(MeshEnd::Stopped, skin);

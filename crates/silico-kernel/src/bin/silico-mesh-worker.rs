@@ -49,12 +49,14 @@ mod ffi {
 
     extern "Rust" {
         type Beside;
-        /// Told of the edges' pieces: the two ends of each.
-        fn edges_made(self: &mut Beside, ends: &[f64]);
+        /// Told of the edges' pieces: the two ends of each, and its edge, by Gmsh's number.
+        fn edges_made(self: &mut Beside, ends: &[f64], edges: &[u32]);
         /// Told of the skin's triangles: the three corners of each.
         fn skin_made(self: &mut Beside, corners: &[f64]);
         /// The size an element there may have, `most` at the most.
         fn size_at(self: &Beside, x: f64, y: f64, z: f64, most: f64) -> f64;
+        /// The same along this edge, for its own pieces to be made to.
+        fn size_along(self: &Beside, edge: u32, x: f64, y: f64, z: f64, most: f64) -> f64;
     }
 
     unsafe extern "C++" {
@@ -85,10 +87,11 @@ struct Beside {
 }
 
 impl Beside {
-    fn edges_made(&mut self, ends: &[f64]) {
+    fn edges_made(&mut self, ends: &[f64], edges: &[u32]) {
         let (ends, _) = ends.as_chunks::<3>().0.as_chunks::<2>();
         let least = self.how.least;
-        self.grow_from(ends.iter().map(|&ends| Small::piece(ends, least)));
+        let pieces = ends.iter().zip(edges);
+        self.grow_from(pieces.map(|(&ends, &edge)| Small::piece(edge, ends, least)));
     }
 
     fn skin_made(&mut self, corners: &[f64]) {
@@ -103,6 +106,10 @@ impl Beside {
 
     fn size_at(&self, x: f64, y: f64, z: f64, most: f64) -> f64 {
         self.made.at([x, y, z], most)
+    }
+
+    fn size_along(&self, edge: u32, x: f64, y: f64, z: f64, most: f64) -> f64 {
+        self.made.along(edge, [x, y, z], most)
     }
 }
 

@@ -317,11 +317,18 @@ fn a_bracket_a_plate_and_an_enclosure_are_meshed_each_node_on_its_own_face() {
 
 #[test]
 fn a_real_part_is_meshed_whole_each_node_on_its_own_face() {
-    // NIST's CTC 01 (the fixtures' README).
-    let shape = from_text_brep(&text("nist_ctc_01_asme1_ap242-e1.brep")).unwrap();
+    let shape = ctc_01();
     let made = made(&shape, sizes(48.931_8, 9.786_36)).unwrap();
     assert_on_their_own("CTC 01", &shape, &made, 40);
     checked(&shape, made).unwrap();
+}
+
+/// NIST's CTC 01 (the fixtures' README): its one solid, without the point the file has beside it.
+/// The text's last words say which of its shapes is the whole, numbered from its last.
+fn ctc_01() -> Shape {
+    let text = String::from_utf8(text("nist_ctc_01_asme1_ap242-e1.brep")).unwrap();
+    let before = text.strip_suffix("+1 0 ").unwrap();
+    from_text_brep(format!("{before}+4 0 ").as_bytes()).unwrap()
 }
 
 // ---- The cut ----------------------------------------------------------------------------
@@ -546,14 +553,15 @@ fn a_mesher_refused_memory_says_so_and_not_that_the_body_is_at_fault() {
     let small = data(&cube(10.0));
     assert!(mesher.mesh(&small, sizes(3.0, 0.6), STUDY, &|_| ()).is_ok());
     let (shape, sizes) = long();
-    let Err(NoMesh::Failed(error)) = mesher.mesh(&shape, sizes, STUDY, &|_| ()) else {
-        panic!("meshed, or the body blamed");
-    };
-    assert_eq!(
-        error.message(),
-        "y0000001 \"Bracket under load\": the mesher ran out of memory",
-        "{error}"
-    );
+    match mesher.mesh(&shape, sizes, STUDY, &|_| ()) {
+        Err(NoMesh::Failed(error)) => assert_eq!(
+            error.message(),
+            "y0000001 \"Bracket under load\": the mesher ran out of memory",
+            "{error}"
+        ),
+        Err(blamed) => panic!("{blamed:?}"),
+        Ok(mesh) => panic!("meshed, with {} nodes", mesh.mesh().nodes().len()),
+    }
 }
 
 // ---- The same mesh ----------------------------------------------------------------------
@@ -617,13 +625,12 @@ fn a_mesh_is_the_same_in_any_worker_and_after_any_other() {
 fn a_mesh_is_the_same_to_the_bit_on_every_platform() {
     // The goldens: the same on macOS arm64 and Linux x86-64, as this build makes them. A change
     // to Gmsh, to the recipe, or to a setting changes them, and every study's results with them.
-    let real = from_text_brep(&text("nist_ctc_01_asme1_ap242-e1.brep")).unwrap();
     for (what, shape, size, sha256) in [
         ("a cylinder", cylinder(5.0, 20.0), 3.0, CYLINDER),
         ("a torus", torus(10.0, 3.0), 3.0, TORUS),
         ("a swept torus", far_side_torus(), 1.2, SWEPT_TORUS),
         ("a helix on a rod", helix_on_a_rod(), 1.388_72, HELIX),
-        ("NIST's CTC 01", real, 48.931_8, CTC_01),
+        ("NIST's CTC 01", ctc_01(), 48.931_8, CTC_01),
     ] {
         let mesh = answer(&mut worker(), asked(&shape, size));
         assert_eq!(hashed(&mesh), sha256, "{what}");
@@ -686,17 +693,20 @@ fn it_answers_for_a_solids_mesh_alone_and_no_other_worker_does() {
 fn it_refuses_sizes_no_mesh_can_have_itself() {
     // The core checks them before it asks; this asks without it.
     let mut worker = worker();
-    let changes: [(&str, fn(&mut MeshSolid)); 4] = [
-        ("size", |m| m.size = 0.0),
-        ("least", |m| m.least = m.size * 2.0),
-        ("per_turn", |m| m.per_turn = 2),
-        ("growth", |m| m.growth = 0.0),
-    ];
-    for (parameter, change) in changes {
-        let Op::MeshSolid(mut request) = asked(&cube(10.0), 5.0) else {
-            unreachable!()
-        };
+    let Op::MeshSolid(sound) = asked(&cube(10.0), 5.0) else {
+        unreachable!()
+    };
+    let wrong = |change: fn(&mut MeshSolid)| {
+        let mut request = sound.clone();
         change(&mut request);
+        request
+    };
+    for (parameter, request) in [
+        ("size", wrong(|m| m.size = 0.0)),
+        ("least", wrong(|m| m.least = m.size * 2.0)),
+        ("per_turn", wrong(|m| m.per_turn = 2)),
+        ("growth", wrong(|m| m.growth = 0.0)),
+    ] {
         let error = worker
             .call(Generation(1), Op::MeshSolid(request), WAIT)
             .unwrap_err();
