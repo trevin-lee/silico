@@ -611,10 +611,11 @@ fn no_tools_schema_gives_a_format() {
 /// 180,000 without the maintainer (Fable's ruling of 2026-12-24).
 const TOOL_LIST_CEILING: usize = 172_000;
 
-#[test]
-fn the_tool_list_in_an_agents_context_stays_under_its_ceiling() {
+/// Each tool's bytes in an agent's context, with its name: its `name`, `description`, and
+/// `inputSchema` as one compact JSON object.
+fn sizes() -> Vec<(usize, String)> {
     let list = tools::list().unwrap();
-    let mut sizes: Vec<(usize, &str)> = list["tools"]
+    list["tools"]
         .as_array()
         .unwrap()
         .iter()
@@ -624,14 +625,19 @@ fn the_tool_list_in_an_agents_context_stays_under_its_ceiling() {
                 "description": tool["description"],
                 "inputSchema": tool["inputSchema"],
             });
-            let name = tool["name"].as_str().unwrap();
+            let name = tool["name"].as_str().unwrap().to_owned();
             (serde_json::to_string(&seen).unwrap().len(), name)
         })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn the_tool_list_in_an_agents_context_stays_under_its_ceiling() {
+    let mut sizes = sizes();
     assert_eq!(sizes.len(), TOOLS.len());
     let total: usize = sizes.iter().map(|(bytes, _)| bytes).sum();
     if total > TOOL_LIST_CEILING {
-        sizes.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+        sizes.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         let each: Vec<String> = sizes
             .iter()
             .map(|(bytes, name)| format!("{bytes:>8}  {name}"))
@@ -642,5 +648,42 @@ fn the_tool_list_in_an_agents_context_stays_under_its_ceiling() {
              in all",
             each.join("\n")
         );
+    }
+}
+
+/// The most bytes one tool may put in an agent's context, its `name`, `description`, and
+/// `inputSchema` as one compact JSON object: what a client that defers tools pays to load
+/// one (Fable's ruling of 2026-12-24, item 3).
+const TOOL_CEILING: usize = 4_096;
+
+/// The tools past [`TOOL_CEILING`], each held to its own bytes that day: a ratchet, lowered
+/// as it's trimmed, and raised only by a reviewed edit.
+const LARGER_TOOLS: [(&str, usize); 7] = [
+    ("add_feature", 52_016),
+    ("sketch_add", 14_335),
+    ("meshes", 5_749),
+    ("sketch_extend", 5_281),
+    ("query", 5_118),
+    ("render", 4_707),
+    ("add_parameter", 4_678),
+];
+
+#[test]
+fn each_tool_stays_under_its_own_ceiling_and_its_description_whole_in_claude_code() {
+    let sizes = sizes();
+    for (name, _) in LARGER_TOOLS {
+        assert!(sizes.iter().any(|(_, tool)| tool == name), "no tool {name}");
+    }
+    for (bytes, name) in &sizes {
+        let ceiling = LARGER_TOOLS
+            .iter()
+            .find(|(larger, _)| larger == name)
+            .map_or(TOOL_CEILING, |(_, own)| *own);
+        assert!(*bytes <= ceiling, "{name}: {bytes} bytes, over {ceiling}");
+    }
+    // Claude Code cuts a tool's description, listed up front, at 4,096 characters.
+    for tool in tools::list().unwrap()["tools"].as_array().unwrap() {
+        let characters = tool["description"].as_str().unwrap().encode_utf16().count();
+        assert!(characters <= 4_096, "{}: {characters}", tool["name"]);
     }
 }
