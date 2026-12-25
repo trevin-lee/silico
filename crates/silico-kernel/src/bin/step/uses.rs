@@ -9,7 +9,8 @@
 //!   put them ([`super::places`]);
 //! - **shown** ([`Fate::Shown`]): only a drawing or a style makes it, or it says something else
 //!   of two parts, and it puts nothing anywhere;
-//! - **bare** ([`Fate::Bare`]): nothing under it has a solid;
+//! - **bare** ([`Fate::Bare`]): nothing under it has a solid OCCT knows, and one it doesn't is
+//!   named itself ([`Stated::items`]);
 //! - **left out** ([`Fate::Left`]), and named in [`StepRead::left_out`](silico_protocol::StepRead):
 //!   OCCT passes it by, or it isn't written as its kind is, so that what it says isn't known.
 //!
@@ -18,9 +19,12 @@
 //! [`stated`] finds the uses by a plain scan of the file's text, with none of what OCCT made of
 //! it: a use is known by how it's spelled or by what it refers to, so one that's misspelt, or of
 //! a kind OCCT passes by, is found too. The reader's own account of them comes from OCCT's model
-//! and the walk that places them. [`account`] holds the two to be the same.
+//! and the walk that places them. [`account`] holds the two to be the same. What OCCT reads as
+//! something else and says nothing of, so that the two would hold to one wrong reading, refuses
+//! the file first ([`misread`]).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use silico_protocol::StepUses;
 
@@ -91,15 +95,37 @@ pub(super) fn account(
 }
 
 /// One of the file's statements, `#12=KIND(…);`: its number, its kind, or each of its kinds
-/// where it's of several at once (`#12=(ONE(…) TWO(…));`), the entities it refers to itself, not
-/// those in a list, and the first number in it, its own or one it refers to in a list or out of
-/// it, that no entity can have.
+/// where it's of several at once (`#12=(ONE(…) TWO(…));`), the entities it refers to itself, those
+/// it lists, and the first thing OCCT would misread in it.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Statement<'a> {
     number: u32,
     kinds: Vec<&'a str>,
     refers_to: Vec<u32>,
-    past: Option<&'a str>,
+    lists: Vec<u32>,
+    misread: Option<Misread<'a>>,
+}
+
+/// What OCCT reads as something else, and says nothing of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Misread<'a> {
+    /// A number no entity can have, a statement's own or one it refers to: 0, whose statement it
+    /// passes by, or one past 2³¹ − 1, which it takes for another, the remainder in 32 bits.
+    Number(&'a str),
+    /// A scope: where a file has one, it lets two entities have one number.
+    Scope,
+    /// A comment between a text and what follows it, which it takes for more of the text.
+    Comment,
+}
+
+impl fmt::Display for Misread<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Misread::Number(number) => write!(f, "no entity's number is {number}"),
+            Misread::Scope => write!(f, "it has a &SCOPE, which STEP no longer does"),
+            Misread::Comment => write!(f, "it has a comment right after a text"),
+        }
+    }
 }
 
 impl Statement<'_> {
@@ -116,7 +142,58 @@ impl Statement<'_> {
         };
         self.kinds.iter().any(is_one) && !self.is_any(&["DRAUGHTING_MODEL"])
     }
+
+    /// Whether, an item, it's of a kind that's no solid, or triangles, which are counted by
+    /// themselves.
+    fn is_no_solid(&self) -> bool {
+        let ends = ["_CURVE", "_SHELL", "_SURFACE"];
+        let is_one = |kind: &&str| {
+            ends.iter().any(|end| kind.ends_with(end)) || kind.starts_with("TESSELLATED_")
+        };
+        self.is_any(&NO_SOLIDS) || self.kinds.iter().any(is_one)
+    }
 }
+
+/// The kinds of item, but those [`Statement::is_no_solid`] knows by how they begin or end, that
+/// are no solid: frames, points, curves, surfaces, what's made of those and encloses nothing, and
+/// measures. An item of any other kind may be one.
+const NO_SOLIDS: [&str; 35] = [
+    "ADVANCED_FACE",
+    "AXIS1_PLACEMENT",
+    "AXIS2_PLACEMENT_2D",
+    "AXIS2_PLACEMENT_3D",
+    "BOOLEAN_REPRESENTATION_ITEM",
+    "B_SPLINE_CURVE_WITH_KNOTS",
+    "B_SPLINE_SURFACE_WITH_KNOTS",
+    "CARTESIAN_POINT",
+    "CIRCLE",
+    "CONNECTED_EDGE_SET",
+    "CONNECTED_FACE_SET",
+    "COORDINATES_LIST",
+    "DESCRIPTIVE_REPRESENTATION_ITEM",
+    "DIRECTION",
+    "EDGE_BASED_WIREFRAME_MODEL",
+    "ELLIPSE",
+    "FACE_BASED_SURFACE_MODEL",
+    "GEOMETRIC_CURVE_SET",
+    "GEOMETRIC_SET",
+    "HYPERBOLA",
+    "INTEGER_REPRESENTATION_ITEM",
+    "LINE",
+    "MEASURE_REPRESENTATION_ITEM",
+    "OFFSET_CURVE_3D",
+    "PARABOLA",
+    "PLANE",
+    "POLYLINE",
+    "REAL_REPRESENTATION_ITEM",
+    "SHELL_BASED_SURFACE_MODEL",
+    "SHELL_BASED_WIREFRAME_MODEL",
+    "SURFACE_OF_LINEAR_EXTRUSION",
+    "SURFACE_OF_REVOLUTION",
+    "VALUE_REPRESENTATION_ITEM",
+    "VECTOR",
+    "VERTEX_POINT",
+];
 
 /// The kinds of statement that are a use of a shape by what they're called: of a part in
 /// another (a `PRODUCT_DEFINITION_RELATIONSHIP` and all it's the general kind of), of a shape an
@@ -138,17 +215,16 @@ const USES: [&str; 13] = [
     "SUPPLIED_PART_RELATIONSHIP",
 ];
 
-/// The first number in `file`, if it begins as a STEP file does, that no entity can have: 0,
-/// whose statement OCCT passes by, or one past 2³¹ − 1, which OCCT takes for another, the
-/// remainder in 32 bits. In both it says nothing.
-pub(super) fn past_any(file: &[u8]) -> Option<String> {
-    let mut past = None;
+/// The first thing in `file`, if it begins as a STEP file does, that OCCT would read as something
+/// else and say nothing of.
+pub(super) fn misread(file: &[u8]) -> Option<String> {
+    let mut first = None;
     if is_step(file) {
         statements(file, |one| {
-            past = past.take().or_else(|| one.past.map(str::to_owned));
+            first = first.take().or(one.misread);
         });
     }
-    past
+    first.map(|one| one.to_string())
 }
 
 /// Whether `file` begins as OCCT takes a STEP file to: past its comments, by `ISO`, digits, and
@@ -168,12 +244,28 @@ fn is_step(file: &[u8]) -> bool {
     name == b"STEP" || iso.is_some_and(|number| number.iter().all(is_of_a_number))
 }
 
-/// The uses of a shape `file` states, by its text alone, each by its number: a statement of one of
-/// [`USES`]; one of any other kind that refers to what only a use does, a map, a transformation
-/// between frames, two parts, or two shapes; and a map nothing refers to, whose item is gone.
-pub(super) fn stated(file: &[u8]) -> BTreeSet<u32> {
+/// What `file` states, by its text alone, each by its number.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Stated {
+    /// The uses of a shape: a statement of one of [`USES`]; one of any other kind that refers to
+    /// what only a use does, a map, a transformation between frames, two parts, or two shapes; and
+    /// a map nothing refers to, whose item is gone.
+    pub(super) uses: BTreeSet<u32>,
+    /// The items of its shapes that are a solid, or may be one: what's neither a use nor of a kind
+    /// that's no solid. Those are more than the solids OCCT knows. It passes by an item of a kind
+    /// it doesn't know, as `SWEPT_DISK_SOLID` is, or one misspelt, and says nothing of one it
+    /// knows and makes nothing of, as `BLOCK` is.
+    pub(super) items: BTreeSet<u32>,
+}
+
+/// What `file` states ([`Stated`]).
+pub(super) fn stated(file: &[u8]) -> Stated {
     let [mut maps, mut moves, mut parts, mut shapes] = [const { BTreeSet::new() }; 4];
+    let mut listed: BTreeSet<u32> = BTreeSet::new();
     statements(file, |one| {
+        if one.is_a_shape() {
+            listed.extend(&one.lists);
+        }
         let of = if one.is_any(&["REPRESENTATION_MAP", "CAMERA_USAGE"]) {
             &mut maps
         } else if one.is_any(&["ITEM_DEFINED_TRANSFORMATION"]) {
@@ -190,18 +282,20 @@ pub(super) fn stated(file: &[u8]) -> BTreeSet<u32> {
         };
         of.insert(one.number);
     });
-    let mut uses = BTreeSet::new();
+    let mut all = Stated::default();
     let mut gone_by = BTreeSet::new();
     statements(file, |one| {
         let to = |some: &BTreeSet<u32>| one.refers_to.iter().filter(|at| some.contains(at)).count();
         gone_by.extend(one.refers_to.iter().filter(|at| maps.contains(at)));
         if one.is_any(&USES) || to(&maps) > 0 || to(&moves) > 0 || to(&parts) > 1 || to(&shapes) > 1
         {
-            uses.insert(one.number);
+            all.uses.insert(one.number);
+        } else if listed.contains(&one.number) && !one.is_no_solid() {
+            all.items.insert(one.number);
         }
     });
-    uses.extend(maps.difference(&gone_by));
-    uses
+    all.uses.extend(maps.difference(&gone_by));
+    all
 }
 
 /// Gives `each` of the statements of `file`, an exchange structure of ISO 10303-21, in order.
@@ -218,7 +312,13 @@ fn statements<'a>(file: &'a [u8], mut each: impl FnMut(&Statement<'a>)) {
     while let Some(&byte) = file.get(at) {
         at += 1;
         match byte {
-            b'\'' => at = past_the_text(file, at),
+            b'\'' => {
+                let is_commented;
+                (at, is_commented) = past_the_text(file, at);
+                if is_commented {
+                    one.misread = one.misread.or(Some(Misread::Comment));
+                }
+            }
             b'/' if file.get(at) == Some(&b'*') => {
                 at += 1 + past_the_comment(file.get(at + 1..).unwrap_or_default());
             }
@@ -231,17 +331,29 @@ fn statements<'a>(file: &'a [u8], mut each: impl FnMut(&Statement<'a>)) {
                         .saturating_add(u32::from(digit - b'0'))
                 });
                 at = end;
+                let itself = if several { 2 } else { 1 };
                 if depth == 0 {
+                    // One not ended yet is a scope's, and this one the first in it.
                     one = Statement {
                         number,
+                        misread: one.misread,
                         ..Statement::default()
                     };
                     several = false;
-                } else if depth == if several { 2 } else { 1 } {
+                } else if depth == itself {
                     one.refers_to.push(number);
+                } else if depth == itself + 1 {
+                    one.lists.push(number);
                 }
                 if !digits.is_empty() && !(1..=i32::MAX as u32).contains(&number) {
-                    one.past = one.past.or(std::str::from_utf8(digits).ok());
+                    let digits = std::str::from_utf8(digits).ok();
+                    one.misread = one.misread.or(digits.map(Misread::Number));
+                }
+            }
+            b'&' => {
+                let word = file.get(at..run(at, is_of_a_word)).unwrap_or_default();
+                if word.to_ascii_uppercase().starts_with(b"SCOPE") {
+                    one.misread = one.misread.or(Some(Misread::Scope));
                 }
             }
             b'(' => {
@@ -250,7 +362,7 @@ fn statements<'a>(file: &'a [u8], mut each: impl FnMut(&Statement<'a>)) {
             }
             b')' => depth = depth.saturating_sub(1),
             b';' => {
-                if one.number != 0 || one.past.is_some() {
+                if one.number != 0 || one.misread.is_some() {
                     each(&one);
                 }
                 one = Statement::default();
@@ -275,21 +387,23 @@ fn past_the_comment(rest: &[u8]) -> usize {
     end.map_or(rest.len(), |end| end + 2)
 }
 
-/// Past the text that `from` is in: past the first apostrophe before a comma or a closing
-/// parenthesis. (An apostrophe in a text is written as two, but some write one: `'5' long'`.)
-fn past_the_text(file: &[u8], from: usize) -> usize {
+/// Past the text that `from` is in, past the first apostrophe before a comma or a closing
+/// parenthesis, as OCCT has it (an apostrophe in a text is written as two, but some write one:
+/// `'5' long'`); and whether it passed one before a comment, which may be where the text ends.
+fn past_the_text(file: &[u8], from: usize) -> (usize, bool) {
     let mut at = from;
+    let mut is_commented = false;
     while let Some(&byte) = file.get(at) {
         at += 1;
         if byte == b'\'' {
-            let rest = file.get(at..).unwrap_or_default();
-            let next = rest.iter().find(|byte| !byte.is_ascii_whitespace());
-            if matches!(next, Some(b',' | b')')) {
+            let rest = file.get(at..).unwrap_or_default().trim_ascii_start();
+            if matches!(rest.first(), Some(b',' | b')')) {
                 break;
             }
+            is_commented |= rest.starts_with(b"/*");
         }
     }
-    at
+    (at, is_commented)
 }
 
 fn is_of_a_word(byte: &u8) -> bool {
@@ -375,9 +489,31 @@ mod tests {
         );
     }
 
+    /// Each of the statements of `file`: its number, and the entities it lists.
+    fn lists(file: &str) -> Vec<(u32, Vec<u32>)> {
+        let mut all = Vec::new();
+        statements(file.as_bytes(), |one| {
+            all.push((one.number, one.lists.clone()))
+        });
+        all
+    }
+
     #[test]
-    fn a_number_no_entity_can_have_is_found_wherever_it_is_and_only_in_a_step_file() {
-        let past = |data: &str| past_any(format!(" \nISO-10303-21;DATA;{data}").as_bytes());
+    fn what_a_statement_lists_is_what_it_holds_in_a_list_of_its_own() {
+        for (file, lists_it) in [
+            ("#1=X('',(#2,#3),#4);", &[2, 3][..]),
+            ("#1=X((#2),#3,(#4,(#5)));", &[2, 4]),
+            ("#1=( ONE('',(#2),#3) TWO() THREE((#4,(#5)),#6) );", &[2, 4]),
+            ("#1=X(#2);", &[]),
+            ("#1=( ONE(#2) );", &[]),
+        ] {
+            assert_eq!(lists(file), [(1, lists_it.to_vec())], "{file}");
+        }
+    }
+
+    #[test]
+    fn what_occt_would_misread_is_found_wherever_it_is_and_only_in_a_step_file() {
+        let wrong = |data: &str| misread(format!(" \nISO-10303-21;DATA;{data}").as_bytes());
         for (data, number) in [
             ("#0=X();", "0"),
             ("#1=X();#00=X();#0=X();", "00"),
@@ -386,15 +522,37 @@ mod tests {
             ("#1=X(LENGTH(#4294967396));", "4294967396"),
             ("#99999999999999999999=X(#0);", "99999999999999999999"),
         ] {
-            assert_eq!(past(data).as_deref(), Some(number), "{data}");
+            let says = format!("no entity's number is {number}");
+            assert_eq!(wrong(data), Some(says), "{data}");
+        }
+        // A scope, whatever's in it, and with what's in it, the first of the two.
+        for data in [
+            "#1=&SCOPE #2=X();ENDSCOPE Y();",
+            "#1 = &scope\n#2=X(#0);\nENDSCOPE Y();",
+            "#1=&SCOPE\n#0=X();ENDSCOPE Y();",
+            "#3=X();#1=& SCOPE Y();#2=&SCOPE/**/#4=X();ENDSCOPE Y();",
+        ] {
+            let says = "it has a &SCOPE, which STEP no longer does";
+            assert_eq!(wrong(data).as_deref(), Some(says), "{data}");
+        }
+        // A comment where a text may end, however far on it's taken to go.
+        for data in [
+            "#1=X('a'/*b*/,#2);#2=X('c');",
+            "#1=X('a' \n /**/ );#2=X('b');",
+            "#1=X(('a','b'/* ' */),'c');",
+        ] {
+            let says = "it has a comment right after a text";
+            assert_eq!(wrong(data).as_deref(), Some(says), "{data}");
         }
         for data in [
             "#1=X(#2147483647);#002147483647=X();",
             "#1=X('#0');/*#0=X();*/",
             "#=X(#);",
             "",
+            "#1=X('&SCOPE','a/*b*/',/*c*/'d',/*&SCOPE*/#2)/*e*/;/*f*/",
+            "#1=SCOPE(&X,ENDSCOPE);",
         ] {
-            assert_eq!(past(data), None, "{data}");
+            assert_eq!(wrong(data), None, "{data}");
         }
         // However it begins that OCCT takes for a STEP file, and no other.
         for (begins, is_step) in [
@@ -409,8 +567,8 @@ mod tests {
             ("STEPS;", false),
             ("", false),
         ] {
-            let past = past_any(format!("{begins}#0=X();").as_bytes());
-            assert_eq!(past.is_some(), is_step, "{begins}");
+            let wrong = misread(format!("{begins}#0=X();").as_bytes());
+            assert_eq!(wrong.is_some(), is_step, "{begins}");
         }
     }
 
@@ -433,7 +591,7 @@ mod tests {
             // Each map gone by, so that neither is a use of its own, and the transformation,
             // which is one whatever goes by it.
             let gone_by = "#50=MAPPED_ITEM('',#1,#90);#51=MAPPED_ITEM('',#2,#90);";
-            let mut uses = stated(format!("{HELD}{gone_by}{more}").as_bytes());
+            let mut uses = stated(format!("{HELD}{gone_by}{more}").as_bytes()).uses;
             assert!(uses.remove(&3) && uses.remove(&50) && uses.remove(&51));
             uses.into_iter().collect::<Vec<_>>()
         };
@@ -480,7 +638,7 @@ mod tests {
 
     #[test]
     fn a_map_nothing_goes_by_is_a_use_itself() {
-        assert_eq!(stated(HELD.as_bytes()), BTreeSet::from([1, 2, 3]));
+        assert_eq!(stated(HELD.as_bytes()).uses, BTreeSet::from([1, 2, 3]));
         // It's gone by where it's referred to itself, by whatever does, and not in a list.
         for (more, uses) in [
             ("#60=MAPPED_ITEM('',#1,#90);", &[2, 3, 60][..]),
@@ -489,7 +647,57 @@ mod tests {
             ("#60=XCAMERA_IMAGE('',#2,#90);", &[1, 3, 60]),
         ] {
             let uses = uses.iter().copied().collect();
-            assert_eq!(stated(format!("{HELD}{more}").as_bytes()), uses, "{more}");
+            let stated = stated(format!("{HELD}{more}").as_bytes());
+            assert_eq!(stated.uses, uses, "{more}");
+        }
+    }
+
+    #[test]
+    fn an_item_of_a_shape_is_a_solid_unless_its_a_use_or_of_a_kind_that_isnt_one() {
+        let items = |file: &str| {
+            stated(file.as_bytes())
+                .items
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        for may_be_one in [
+            "MANIFOLD_SOLID_BREP('',#9)",
+            "SWEPT_DISK_SOLID('',#9,5.,$,0.,100.)",
+            "BLOCK('',#9,1.,2.,3.)",
+            "XBLOCK('',#9,1.,2.,3.)",
+            "( BLOCK(#9,1.,2.,3.) GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') )",
+            "TACTILE_ITEM('')",
+        ] {
+            let is = |shape: &str| items(&format!("#1={may_be_one};#2={shape};"));
+            for shape in [
+                "SHAPE_REPRESENTATION('',(#1),#9)",
+                "XSHAPE_REPRESENTATION('',(#8,#1),#9)",
+                "( REPRESENTATION('',(#1),#9) SHAPE_REPRESENTATION() )",
+            ] {
+                assert_eq!(is(shape), [1], "{may_be_one}, {shape}");
+            }
+            for no_shape in [
+                "DRAUGHTING_MODEL('',(#1),#9)",
+                "( DRAUGHTING_MODEL() REPRESENTATION('',(#1),#9) SHAPE_REPRESENTATION() )",
+                "REPRESENTATION('',(#1),#9)",
+                "SHAPE_REPRESENTATION('',(),#1)",
+            ] {
+                assert_eq!(is(no_shape), [0; 0], "{may_be_one}, {no_shape}");
+            }
+        }
+        for is_none in [
+            "MAPPED_ITEM('',#8,#9)",
+            "XMAPPED_ITEM('',#3,#9)",
+            "AXIS2_PLACEMENT_3D('',#9,$,$)",
+            "TRIMMED_CURVE('',#9,(),(),.T.,.PARAMETER.)",
+            "( BOUNDED_CURVE() B_SPLINE_CURVE(3,(#9),.U.,.F.,.F.) CURVE() )",
+            "OPEN_SHELL('',(#9))",
+            "TESSELLATED_SOLID('',(#9),$)",
+            "( MEASURE_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') )",
+        ] {
+            let map = "#3=REPRESENTATION_MAP(#9,#7);";
+            let file = format!("#1={is_none};#2=SHAPE_REPRESENTATION('',(#1),#9);{map}");
+            assert_eq!(items(&file), [0; 0], "{is_none}");
         }
     }
 

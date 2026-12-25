@@ -1,6 +1,7 @@
 //! The tool list (docs/design/m4.9-mcp.md, *Tools*): one tool per command, in
 //! `wire::COMMANDS`'s order, each with the command's name, a title, a description written
-//! for agents, MCP's annotations, its request's snapshot as its `inputSchema`, and an
+//! for agents, MCP's annotations, its request's snapshot as its `inputSchema` but for its
+//! root's `title` and `description` ([`input_schema`]), and an
 //! `outputSchema` built from the envelope's snapshot and its result's ([`output_schema`]),
 //! since MCP checks `structuredContent`, the whole envelope, against it.
 
@@ -37,6 +38,13 @@ pub fn tool(command: Command, envelope: &Value, snapshot: &Value) -> Result<Valu
     let result = snapshot
         .get("result")
         .ok_or_else(|| Error::bug(format!("{name}'s snapshot has no result")))?;
+    let input = input_schema(request).map_err(|e| {
+        Error::new(
+            e.code(),
+            format!("{name}'s input schema couldn't be built: {}", e.message()),
+        )
+        .with_suggestion(SILICO_BUG)
+    })?;
     let output = output_schema(envelope, result).map_err(|e| {
         Error::new(
             e.code(),
@@ -61,10 +69,24 @@ pub fn tool(command: Command, envelope: &Value, snapshot: &Value) -> Result<Valu
         "name": name,
         "title": title,
         "description": description,
-        "inputSchema": request,
+        "inputSchema": input,
         "outputSchema": output,
         "annotations": annotations,
     }))
+}
+
+/// The `inputSchema` of a command whose request's snapshot is `request`: the snapshot
+/// without its root's `title`, a Rust type's name, and `description`, which says again what
+/// the tool's own does. They'd be in every agent's context for nothing (docs/design/
+/// m4.9-mcp.md, *Size*); `schema` still gives the snapshot whole.
+fn input_schema(request: &Value) -> Result<Value, Error> {
+    let mut input = request
+        .as_object()
+        .cloned()
+        .ok_or_else(|| Error::bug("the request's schema isn't an object"))?;
+    input.remove("title");
+    input.remove("description");
+    Ok(Value::Object(input))
 }
 
 /// The `outputSchema` of a command whose result's snapshot is `result`: a root of type
@@ -282,7 +304,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::Cancel => (
             "Cancel a command",
-            "Stop the command named, if it's running in the session, or, named `rebuild`, the session's rebuild while `status` says it's running, with the command waiting on it. The command stopped answers too: `cancelled` if it left no trace, or its real result if it had already done its work.",
+            "Stop the command named, if it's running in the session (its queued command, and every read of the published model of that name), or, named `rebuild`, the session's rebuild while `status` says it's running, answered at once. A rebuild and the command waiting on it stop together, whichever is named. The command stopped answers too: `cancelled` if it left no trace, or its real result if it had already done its work. Refused, naming what is running, if what's named isn't, so a cancel that comes late never stops the command after it.",
         ),
         Command::Begin => (
             "Begin a transaction",
@@ -298,15 +320,15 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::Undo => (
             "Undo",
-            "Inside a transaction, undo its last edit not undone, or with `to` (an earlier revision the session was at in it), every edit after that revision: its state restored byte for byte, at a new revision. Each edit is one step: to undo a run of edits as one, undo `to` the revision the run began at. The result says the edits left to undo and redo, and `dropped`, how many more edits the undo stack's bound (`version`'s `undo_bytes`) put out of reach; `rollback` still returns to the transaction's start. Outside a transaction each edit was saved as it was made, so there's nothing to undo. Give the revision the session's last answer says.",
+            "Inside a transaction, undo its last edit not undone, or with `to` (an earlier revision the session was at in it), every edit after that revision: its state restored byte for byte, at a new revision. Each edit is one step: to undo a run of edits as one, undo `to` the revision the run began at. The result says the edits left to undo and redo, and `dropped`, how many more edits the undo stack's bound (`version`'s `undo_bytes`) put out of reach; `rollback` still returns to the transaction's start. Outside a transaction each edit was saved as it was made, so there's nothing to undo. It never touches the file. Give the revision the session's last answer says.",
         ),
         Command::Redo => (
             "Redo",
-            "Inside a transaction, redo the last edit undone, or with `to` (a later revision the session was at in it), every edit undone up to that revision: its state restored byte for byte, at a new revision. An edit after an undo drops what was undone, which can't be redone. Give the revision the session's last answer says.",
+            "Inside a transaction, redo the last edit undone, or with `to` (a later revision the session was at in it), every edit undone up to that revision: its state restored byte for byte, at a new revision. An edit after an undo drops what was undone, which can't be redone. It never touches the file. Give the revision the session's last answer says.",
         ),
         Command::Format => (
             "Format",
-            "Save the document in canonical form with every feature's fingerprint as rebuilt, as `silico fmt` does, accepting the drift of the features named. Refused inside a transaction.",
+            "Save the document in canonical form with every feature's fingerprint as rebuilt, as `silico fmt` does, accepting the drift of the features named. Inside a transaction it writes no file: what it would write becomes the transaction's document, one edit `undo` can undo, which the transaction's `commit` saves.",
         ),
         Command::AddFeature => (
             "Add a feature",
@@ -342,15 +364,15 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::DragBegin => (
             "Begin a drag",
-            "Begin dragging one sketch's point (`point`), or a curve's edge (`curve`, and `press`, where on it the press landed, in the sketch's coordinates), the other null: a line's edge moves the line whole, a circle's or an arc's sizes it through the cursor. Every point dragged is pinned below every constraint, so dimensions hold. The result lists the points of the part that moves. One drag is open in a session at once; it ends at `drag_end`, at any edit, undo, or reload of the session, or if its worker fails. A sketch whose constraints conflict can't be dragged. An untitled session (opened with `path: null`) drags only inside a transaction: outside one, `drag_end` would save an edit it has no file for, so `drag_begin` is refused.",
+            "Begin dragging one sketch's point (`point`), or a curve's edge (`curve`, and `press`, where on it the press landed, in the sketch's coordinates), the other null: a line's edge moves the line whole, a circle's or an arc's sizes it through the cursor. Every point dragged is pinned below every constraint, so dimensions hold. The result lists the points of the part that moves. It queues behind the session's commands before it, and drags the sketch as the session holds it when it runs. One drag is open in a session at once; it ends at `drag_end`, at any edit, undo, or reload of the session, or if its worker fails. A sketch whose constraints conflict can't be dragged. An untitled session (opened with `path: null`) drags only inside a transaction: outside one, `drag_end` would save an edit it has no file for, so `drag_begin` is refused.",
         ),
         Command::DragMove => (
             "Move a drag",
-            "Move the open drag's cursor to `to`, in the sketch's coordinates, and get the frame: the part's points and free radii where the solve put them (`solved`), or none (`failed`, `invalid`, or `dropped` when a newer move replaced it before it was solved). Send moves only once `drag_begin` has answered. A frame changes nothing: only `drag_end` edits the document.",
+            "Move the open drag's cursor to `to`, in the sketch's coordinates, and get the frame: the part's points and free radii where the solve put them (`solved`), or none (`failed`, `invalid`, or `dropped` when a newer move replaced it before it was solved). It runs beside the session's queue. Send moves only once `drag_begin` has answered. A frame changes nothing: only `drag_end` edits the document.",
         ),
         Command::DragEnd => (
             "End a drag",
-            "End the open drag: with `to`, the sketch moved there from where the drag began and solved as a whole, its points saved as one edit (`kept: cursor`); with `to: null`, or if the move or the solve fails, the sketch is left as it began (`kept: begin`), with no edit. Refused, the sketch as it was, if its solve then flags a redundant constraint the solve before the drag didn't: a problem the sketch had already isn't the drag's.",
+            "End the open drag: with `to`, the sketch moved there from where the drag began and solved as a whole, its points saved as one edit (`kept: cursor`); with `to: null`, or if the move or the solve fails, the sketch is left as it began (`kept: begin`), with no edit. Refused, the sketch as it was, if its solve then flags a redundant constraint the solve before the drag didn't: a problem the sketch had already isn't the drag's. It queues behind the session's commands before it.",
         ),
         Command::SketchSplit => (
             "Split a sketch curve",
@@ -398,7 +420,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::CacheClear => (
             "Clear the cache",
-            "Remove every entry of the rebuild cache beside the session's document (`.silico-cache/`), and only the files the cache made. The cache is the directory's, shared by every document in it; an entry removed is only a miss, made again by the next rebuild. To rebuild without the cache once, `check` with `fresh: true` instead.",
+            "Remove every entry of the rebuild cache beside the session's document (`.silico-cache/`), and only the files the cache made. The cache is the directory's, shared by every document in it; an entry removed is only a miss, made again by the next rebuild. To rebuild without the cache once, `check` with `fresh: true` instead. An untitled session (opened with `path: null`) keeps no cache until its first save: its clear is refused, naming `session`.",
         ),
         Command::Elements => (
             "List elements",
@@ -470,7 +492,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::Meshes => (
             "Display meshes",
-            "The display meshes of the model's bodies for a view (a named view or a camera, and its size in pixels), as the app's viewport draws them: each body, or each feature named in `features`, at the largest power of two no coarser than half a pixel, from the meshes `render` makes. Each body's positions, normals, and triangles, its edges' polylines, each face and edge by its name, its `key`, and the half pixels its level `serves`. Pass back in `held` the `key` and `deflection` of each mesh already read: a body held is named, but its geometry isn't given again. To look at the model, `render` is cheaper.",
+            "The display meshes of the model's bodies for a view (a named view or a camera, and its size in pixels), as the app's viewport draws them: each body, or each feature named in `features`, at the largest power of two no coarser than half a pixel, from the meshes `render` makes. Each body's positions, normals, and triangles, its edges' polylines, each face and edge by its name, its `key`, and the half pixels its level `serves`. Pass back in `held` the `key` and `deflection` of each mesh already read: a body held is named, but its geometry isn't given again. Every body asked is meshed, never culled to the view. To look at the model, `render` is cheaper.",
         ),
         Command::Render => (
             "Render",

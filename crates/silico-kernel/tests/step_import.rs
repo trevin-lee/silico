@@ -37,7 +37,7 @@ fn read(file: Vec<u8>) -> StepRead {
 fn sound(shape: &StepShape) -> &ReadSolid {
     match &shape.came {
         StepCame::Solid(read) => read,
-        other => panic!("solid #{:?} came as {other:?}", shape.entity),
+        other => panic!("solid #{} came as {other:?}", shape.entity),
     }
 }
 
@@ -55,7 +55,7 @@ fn solids(read: &StepRead) -> Vec<(u32, &str, f64, [f64; 3])> {
             let summary = &sound(shape).summary;
             assert_eq!(*far, None);
             (
-                shape.entity.unwrap(),
+                shape.entity,
                 shape.product.as_str(),
                 summary.volume,
                 there(*place, summary.center),
@@ -119,7 +119,7 @@ fn a_box_is_one_solid_with_its_product_and_its_elements_described() {
         (0, 0, 0)
     );
     let shape = &read.shapes[0];
-    assert_eq!(shape.entity, Some(block));
+    assert_eq!(shape.entity, block);
     assert_eq!(shape.product, "Base plate");
     let solid = sound(shape);
     close(solid.summary.volume, 6000.0);
@@ -563,8 +563,8 @@ fn cubes(change: impl FnOnce(&mut StepText, Vec<u32>) -> u32) -> (Vec<u8>, [u32;
 #[track_caller]
 fn between(read: &StepRead, stated: [u32; 3]) -> &StepCame {
     let came: Vec<&StepShape> = read.placed().map(|(_, shape)| shape).collect();
-    let entities: Vec<Option<u32>> = came.iter().map(|shape| shape.entity).collect();
-    assert_eq!(entities, stated.map(Some), "{read:?}");
+    let entities: Vec<u32> = came.iter().map(|shape| shape.entity).collect();
+    assert_eq!(entities, stated, "{read:?}");
     close(sound(came[0]).summary.volume, 1000.0);
     close(sound(came[2]).summary.volume, 27000.0);
     assert_eq!((read.loose, read.left_out.total), (NOTHING, 0));
@@ -688,11 +688,10 @@ fn a_solid_that_fails_fails_at_every_place_its_assembly_puts_it() {
         file.place(root, part, to);
     }
     let read = read(file.bytes());
-    let came: Vec<(Option<u32>, bool)> = read
+    let came: Vec<(u32, bool)> = read
         .placed()
         .map(|(_, shape)| (shape.entity, matches!(shape.came, StepCame::Solid(_))))
         .collect();
-    let (bad, good) = (Some(bad), Some(good));
     assert_eq!(
         came,
         [(bad, false), (good, true), (bad, false), (good, true)]

@@ -1230,7 +1230,7 @@ fn step_read(file: &[u8]) -> Result<Reply, Error> {
                 }
             };
             Ok(silico_protocol::StepShape {
-                entity: Some(entity),
+                entity,
                 product: product.to_owned(),
                 came: silico_protocol::StepCame::Solid(Box::new(silico_protocol::ReadSolid {
                     shape: made.shape(),

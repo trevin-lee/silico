@@ -63,12 +63,12 @@ fn a_files_solids_come_in_its_order_each_with_its_product_and_measures() {
     assert_eq!(
         [solids[0], solids[2]],
         [
-            (Some(2), "plate", 6000.0, [6, 12, 8]),
-            (Some(4), "pin", 125.0, [6, 12, 8])
+            (2, "plate", 6000.0, [6, 12, 8]),
+            (4, "pin", 125.0, [6, 12, 8])
         ]
     );
     let (entity, product, volume, counts) = solids[1];
-    assert_eq!((entity, product, counts), (Some(3), "pin", [3, 3, 2]));
+    assert_eq!((entity, product, counts), (3, "pin", [3, 3, 2]));
     assert!((volume - 1000.0 * std::f64::consts::PI).abs() < 1e-9 * volume);
     assert_eq!(solids.len(), 3);
     assert_eq!(read.loose, LooseShapes::default());
@@ -218,7 +218,7 @@ fn a_reply_that_contradicts_itself_is_the_workers_fault() {
         (
             StepRead {
                 shapes: vec![StepShape {
-                    entity: Some(1),
+                    entity: 1,
                     product: String::new(),
                     came: StepCame::Faulty(SolidFault::Invalid),
                 }],

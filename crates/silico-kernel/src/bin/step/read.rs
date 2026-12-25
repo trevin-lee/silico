@@ -36,11 +36,9 @@ use uses::Fate;
 /// refused ([`Refusal::StepNotRead`]) if it isn't STEP, or is a file Silico won't read.
 pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
     check_step_file(file.len()).map_err(super::invalid)?;
-    if let Some(number) = uses::past_any(file) {
+    if let Some(what) = uses::misread(file) {
         return Err(Failure::new(Refusal::StepNotRead {
-            fault: StepFault::Damaged {
-                what: format!("no entity's number is {number}"),
-            },
+            fault: StepFault::Damaged { what },
         }));
     }
     // What holds what in it is listed only so far as it comes to more places than an assembly
@@ -154,9 +152,9 @@ fn facts(
 }
 
 /// What became of the uses of a shape that `file` states, counted, and the numbers of those left
-/// out, one that isn't written as its kind is among them; refused if the file's text states one
-/// that `stands` has no account of, or it goes by one that the text doesn't state ([`uses`], the
-/// rule).
+/// out, one that isn't written as its kind is among them, and of the items of its shapes that may
+/// be a solid and aren't one OCCT knows; refused if the file's text states a use that `stands` has
+/// no account of, or it goes by one that the text doesn't state ([`uses`], the rule).
 fn account(
     file: &[u8],
     mut reading: Pin<&mut ffi::StepReading>,
@@ -174,15 +172,21 @@ fn account(
         .map(|(entity, fate)| {
             let number = reading.number(entity).map_err(thrown)?;
             // What one not written as its kind is says isn't known, whatever it was taken for.
-            let is_lost = misread.contains(&entity) && stated.contains(&number);
+            let is_lost = misread.contains(&entity) && stated.uses.contains(&number);
             Ok((number, if is_lost { Fate::Left } else { fate }))
         })
         .collect::<Result<BTreeMap<u32, Fate>, Failure>>()?;
-    uses::account(&stated, &accounted).map_err(|entity| {
+    let (uses, mut left) = uses::account(&stated.uses, &accounted).map_err(|entity| {
         Failure::new(Refusal::StepNotRead {
             fault: StepFault::Unaccounted { entity },
         })
-    })
+    })?;
+    let solids = reading.stated().map_err(thrown)?.into_iter();
+    let solids = solids
+        .map(|entity| reading.number(entity).map_err(thrown))
+        .collect::<Result<BTreeSet<u32>, Failure>>()?;
+    left.extend(stated.items.difference(&solids));
+    Ok((uses, left))
 }
 
 /// The solids that came to not every place the file gives them; or what keeps those transferred
@@ -226,10 +230,7 @@ fn place(reading: &ffi::StepReading, n: u32) -> Result<StepPlace, Failure> {
 
 /// What came of the `n`th shape: the solid, or why it isn't sound.
 fn shape(reading: &ffi::StepReading, n: u32) -> Result<StepShape, Failure> {
-    let entity = match reading.entity(n).map_err(thrown)? {
-        0 => None,
-        index => Some(reading.number(index).map_err(thrown)?),
-    };
+    let entity = reading.entity(n).map_err(thrown)?;
     let ffi::StepProduct { name, id } = reading.product(n).map_err(thrown)?;
     let came = if reading.came(n).map_err(thrown)? {
         solid(reading, n)?
@@ -237,7 +238,7 @@ fn shape(reading: &ffi::StepReading, n: u32) -> Result<StepShape, Failure> {
         StepCame::Otherwise(counts(&reading.came_as(n).map_err(thrown)?))
     };
     Ok(StepShape {
-        entity,
+        entity: reading.number(entity).map_err(thrown)?,
         product: if name.trim().is_empty() { id } else { name },
         came,
     })

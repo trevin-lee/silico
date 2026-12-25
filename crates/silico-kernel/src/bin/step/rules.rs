@@ -21,10 +21,10 @@ const ONE_UNIT: f64 = 1e-9;
 /// reads. Of an entity: all but what leaves a solid whole, a name that isn't text, a whole
 /// number written as another, and a unit's dimensions and what kind of curve or surface a
 /// B-spline's is or its knots are, which OCCT makes nothing of; and what is looked for itself, a
-/// representation's context and the units among a context's ([`Assembly::units_fault`]). An
-/// item OCCT doesn't know in a plain `SHAPE_REPRESENTATION` may be a drawing's, so it's let by
-/// (a solid or a mapped shape lost so is counted); a solid's own kinds of representation hold no
-/// such thing, and none holds nothing at all.
+/// representation's context and the units among a context's ([`Reached::units_fault`]). An
+/// item OCCT doesn't know in a plain `SHAPE_REPRESENTATION` may be a drawing's, so it's let by, and
+/// named ([`super::uses::Stated::items`]); a solid's own kinds of representation hold no such
+/// thing, and none holds nothing at all.
 pub(super) fn note_fault(note: &StepNote) -> Option<StepFault> {
     let StepNote {
         entity,
@@ -313,8 +313,8 @@ impl Assembly {
 
 impl Reached {
     /// The first of the file's `units` a solid would be read wrong by, if any: a length unit
-    /// that's missing or no size of one, for a representation of solids or one that measures a
-    /// placement one stands by; such an angle unit, where `angle_in` finds an entity of the
+    /// that's missing, or one of two, or not of metres, or no size of one, for a representation of
+    /// solids or one that measures a placement one stands by; such an angle unit, where `angle_in` finds an entity of the
     /// representation that states an angle (0 for none); or, of what the solids of two are both
     /// made of (`shared`), two units of length, or of angle where one is stated in it, since OCCT
     /// keeps it as it read it first.
@@ -338,13 +338,16 @@ impl Reached {
             if one.length == 0.0 {
                 return Ok(Some(StepFault::NoLengthUnit { entity }));
             }
+            if !one.length_is_clear {
+                return Ok(Some(StepFault::UnclearUnit { entity }));
+            }
             if !within(one.length, STEP_LENGTH_UNITS) {
                 return Ok(Some(StepFault::LengthUnit {
                     entity,
                     millimetres: one.length,
                 }));
             }
-            if !reads || within(one.angle, STEP_ANGLE_UNITS) {
+            if !reads || (one.angle_is_clear && within(one.angle, STEP_ANGLE_UNITS)) {
                 continue;
             }
             let angle = angle_in(entity)?;
@@ -353,6 +356,8 @@ impl Reached {
             }
             return Ok(Some(if one.angle == 0.0 {
                 StepFault::NoAngleUnit { entity, angle }
+            } else if !one.angle_is_clear {
+                StepFault::UnclearUnit { entity }
             } else {
                 StepFault::AngleUnit {
                     entity,
@@ -400,6 +405,7 @@ pub(super) fn by_number<E>(
         | StepFault::FarPoint { entity, .. }
         | StepFault::HoldsItself { entity }
         | StepFault::NoLengthUnit { entity }
+        | StepFault::UnclearUnit { entity }
         | StepFault::LengthUnit { entity, .. }
         | StepFault::AngleUnit { entity, .. }
         | StepFault::Scales { entity, .. }
@@ -658,6 +664,8 @@ mod tests {
         representation: 0,
         length: 1.0,
         angle: 1.0,
+        length_is_clear: true,
+        angle_is_clear: true,
     };
 
     /// The fault of `units`, of an assembly linked so whose every top is a part nothing uses,
@@ -698,6 +706,7 @@ mod tests {
                 representation,
                 length,
                 angle,
+                ..MM
             };
             let two = [of(10, 25.4, 1.0), of(20, length, angle)];
             units_of(&holds, &two, &[shared], stated)
@@ -779,6 +788,53 @@ mod tests {
     }
 
     #[test]
+    fn a_unit_that_isnt_clear_is_refused_where_something_is_measured_in_it() {
+        // 10 holds the solid 90 and 20 holds 91; 30 holds nothing; and 10 states an angle.
+        let holds = [link(10, 90), link(20, 91)];
+        let of = |unclear: StepUnits| units(&holds, &[unclear], &[(10, 33)]);
+        let refused = |entity: u32| Some(StepFault::UnclearUnit { entity });
+        for (representation, length, angle) in [
+            (10, refused(10), refused(10)),
+            (20, refused(20), None),
+            (30, None, None),
+        ] {
+            let one = StepUnits {
+                representation,
+                ..MM
+            };
+            let of_length = StepUnits {
+                length_is_clear: false,
+                ..one
+            };
+            let of_angle = StepUnits {
+                angle_is_clear: false,
+                ..one
+            };
+            assert_eq!((of(of_length), of(of_angle)), (length, angle));
+        }
+        // It's said of one that's missing that it is, whatever else was given.
+        let none = StepUnits {
+            representation: 10,
+            length: 0.0,
+            angle: 0.0,
+            length_is_clear: false,
+            angle_is_clear: false,
+        };
+        assert_eq!(of(none), Some(StepFault::NoLengthUnit { entity: 10 }));
+        assert_eq!(
+            of(StepUnits {
+                length: 1.0,
+                length_is_clear: true,
+                ..none
+            }),
+            Some(StepFault::NoAngleUnit {
+                entity: 10,
+                angle: 33
+            })
+        );
+    }
+
+    #[test]
     fn a_representation_a_mapped_item_reaches_a_solid_through_needs_its_unit_too() {
         // 10 maps 20, which holds the solid.
         let bare = StepUnits {
@@ -800,6 +856,7 @@ mod tests {
                 representation,
                 length: 0.0,
                 angle: 0.0,
+                ..MM
             };
             // It takes no angle, whatever it holds.
             units(&links, &[bare], &[(11, 5), (13, 5)])
@@ -1050,6 +1107,7 @@ mod tests {
                 StepFault::FarPoint { entity, value: 2e9 },
                 StepFault::HoldsItself { entity },
                 StepFault::NoLengthUnit { entity },
+                StepFault::UnclearUnit { entity },
                 StepFault::LengthUnit {
                     entity,
                     millimetres: 1e9,

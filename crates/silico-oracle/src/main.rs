@@ -36,8 +36,9 @@
 //!   and moved; Silico also meshes each, and reads each file by its own STEP worker, held to
 //!   FreeCAD's solids and to the volume the file states (`pixi run corpus` fetches them first).
 //!
-//! Prints each case that differs, and exits 1 if any does. Needs the kernel worker beside
-//! it (`pixi run oracle` and `pixi run oracle-sweep` build it), the sketch worker for sketch
+//! Prints each case that differs, and exits 1 if any does. Needs the kernel worker and
+//! `silico-brep-convert`, which reads FreeCAD's shapes, beside it (`pixi run oracle` and
+//! `pixi run oracle-sweep` build them), the sketch worker for sketch
 //! and sketch-edit cases (`pixi run oracle` and `pixi run oracle-sketch-edit-sweep` build it),
 //! and the FreeCAD oracle (`pixi install -e oracle`).
 

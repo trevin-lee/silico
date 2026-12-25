@@ -1,6 +1,6 @@
 # Design: simulation
 
-**Status: a design, for review. It changes the document's format, so every choice marked FORMAT is for the maintainer's veto;** Fable decided them on 2026-12-24 (section 19). Nothing here is built, and nothing here is in the app: the workspace waits for the prototype (#782) the maintainer approves. The steps are in docs/roadmap/simulation.md.
+**Status: a design, for review. It changes the document's format, so every choice marked FORMAT is for the maintainer's veto;** Fable decided them on 2026-12-24 (section 19). Only a static deck and the judgement of its answer (section 6, and 7.1 to 7.4) are built, in the core, where no command reaches them. Nothing here is in the app: the workspace waits for the prototype (#782) the maintainer approves. The steps are in docs/roadmap/simulation.md.
 
 A study says how one body is held and loaded, and answers how far it moves and how hard it's stressed: a linear static stress study first, then its natural frequencies. CalculiX's solver, `ccx`, does the solving, as FreeCAD's module has it do. Contacts and bolted joints come later, and section 14 says where they fit.
 
@@ -16,13 +16,13 @@ A study says how one body is held and loaded, and answers how far it moves and h
 
 2. **Invariant 5: whether a study's mesh and its solve must be the same to the bit on every platform** (section 15, which says what each answer costs). The recommendation is yes. **This design holds if the answer is no,** and a yes takes nothing back from it.
 3. **Invariants 1, 2, and 8** each gain a few words, his to agree though none is a question of direction:
-   - 1: the mesher and CalculiX join the list of what runs only in worker processes.
+   - 1: *OCCT, PlaneGCS, the mesher, and OndselSolver run only in worker processes, and CalculiX only as a program a worker starts.*
    - 2: a sentence for these workers, as the render worker has one: *the simulation worker takes a deck and gives back what the solver wrote; the mesh worker takes a shape and sizes and gives a mesh; the core has decided every name, load, and judgement.*
-   - 8: `ccx`'s memory has to be read, and this machine's. On macOS neither is in the standard library nor in a crate Silico uses, so it's a system call of Silico's own, in the simulation worker's crate, or a new dependency (section 4.2).
+   - 8: `ccx`'s memory has to be read, and this machine's. On macOS neither is in the standard library. A crate GPUI and `silico-view` bring already, `sysinfo`, reads the machine's; none reads what a process holds as macOS counts it. So it's a system call of Silico's own, in the simulation worker's crate, a new dependency, or macOS's own `footprint` program, run for each sample (section 4.2).
 
 **Some numbers here aren't measured.** Each is marked **W** and a number, and section 18 says what it waits for and what it could change. No rule waits on one, only its constant, unless its row says so.
 
-The sources: docs/ports/fem.md (*the port note*, and its question numbers); docs/study/simulation-ux.md (*the UX study*, U1 to U14); the prototype's SIMULATION.md (#782); docs/study/simulation-solver.md (#807, *the solver study*) and the mesher study (branch docs/simulation-mesher), neither finished; docs/design/quantities-and-materials.md (#794, *the materials design*), which owns forces, stresses, and materials; docs/design/bolted-joints.md (#799, *the joint design*); docs/roadmap/m8-assembly.md (#787); and *the tool ruling*, Fable's of 2026-12-24 on the MCP tool list.
+The sources: docs/ports/fem.md (*the port note*, and its question numbers); docs/study/simulation-ux.md (*the UX study*, U1 to U14); the prototype's SIMULATION.md (#782); docs/study/simulation-solver.md (#807, *the solver study*), not merged yet; docs/study/simulation-mesher.md (*the mesher study*); docs/design/quantities-and-materials.md (#794, *the materials design*), which owns forces, stresses, and materials; docs/design/bolted-joints.md (#799, *the joint design*); docs/roadmap/m8-assembly.md (#787); and *the tool ruling*, Fable's of 2026-12-24 on the MCP tool list.
 
 **The running example** is M4.9's bracket (crates/silico-cli/tests/bracket/spec.md) in EN AW-6082-T6, 70,000 MPa and 0.3, held by its back and pushed down by 500 N on the flat top of its base. The base is 60 × 40 × 5, the upright 5 thick and 50 high, the inside corner filleted at 5.
 
@@ -262,7 +262,7 @@ Two workers are new. Each is started for one job and stopped after it, as the ST
 - **The environment** is cleared, then `OMP_NUM_THREADS`, `CCX_NPROC_EQUATION_SOLVER`, `CCX_NPROC_STIFFNESS`, `CCX_NPROC_RESULTS`, and `OPENBLAS_NUM_THREADS` are each 1.
 - **Killing.** `ccx` outlives a parent killed by its process ID, which is how `worker.rs` kills today. So the core starts this worker in a process group of its own and kills the group, which took `ccx` with it in 4 to 26 ms (measured). It signals the group before it reaps the worker, since an ID that's been reaped may be someone else's.
 - **Its socket.** A worker's socket reaches it open across an exec, and no worker has started a program before. `ccx` would inherit it and hold it open, so a worker that crashed would look alive until `solve_seconds` ran out. The worker therefore closes it to what it starts, and watches it during the solve, which the shared request loop doesn't do today. When it closes, the core has gone: the worker kills `ccx`, removes the directory, and ends.
-- **Memory.** The worker samples what `ccx` holds every 250 ms, **compressed and swapped pages counted:** the physical footprint on macOS, and the resident and swapped memory together on Linux. Resident memory alone stops growing once a process swaps. Past the bound it kills the group and reports the figure, the bound, and the time. The share was the core's, so the worker decides nothing. On macOS both numbers, the footprint and the machine's memory, take a system call that safe Rust doesn't have here: **invariant 8's words, or a dependency, are the maintainer's.** The recommendation is the call, in `silico-simulation` alone, named in the invariant as `silico-worker`'s is.
+- **Memory.** The worker samples what `ccx` holds every 250 ms, **compressed and swapped pages counted:** the physical footprint on macOS, and the resident and swapped memory together on Linux. Resident memory alone stops growing once a process swaps. Past the bound it kills the group and reports the figure, the bound, and the time. The share was the core's, so the worker decides nothing. On macOS the footprint takes a system call that safe Rust doesn't have here: **invariant 8's words, a dependency, or running macOS's `footprint` program, are the maintainer's.** The machine's memory can come from `sysinfo`. The recommendation is the call, in `silico-simulation` alone, named in the invariant as `silico-worker`'s is.
 - **Floating-point traps:** `ccx` starts with the worker's, which are off, and turns none on (a check of its imports holds that, as OCCT's does).
 
 **4.3 All of them or none.** `silico serve` and `silico study` start only with all six workers and `ccx` beside them, naming each one missing and where it looked, as they do with four today: an installation without one is broken. The app does too once it has the workspace, which is the GPUI app and never the egui one. It has a cost: from then on every test that starts `silico serve` needs `ccx` built in its lane.
@@ -278,9 +278,9 @@ Two workers are new. Each is started for one job and stopped after it, as the ST
 | | Value now | |
 |---|---|---|
 | `size` | the document's | the greatest element, mm |
-| `least` | `size` ÷ 5 (**W2**) | without one, Netgen makes 813,000 nodes of a NIST part by following every small fillet |
+| `least` | `size` ÷ 5 (**W2**) | without one, Gmsh crashed on four of NIST's 29 files, failed on 12 more, and tore four; with it, it meshed all 29 |
 | `per_turn` | 12 (**W2**) | elements round a full turn of a curve |
-| `growth` | 0.3 (**W2**) | how much larger an element may be for each mm away from a small one, in mm |
+| `growth` | 0.3 (**W2**) | how much larger an element may be for each mm away from a small one, in mm. Gmsh limits it along edges alone, by `Mesh.SmoothRatio`: SIM.4 measures how it can keep to it in faces and the volume |
 
 **Choose them as if they were format.** Once documents hold `mesh.size` alone, these are what those documents mean.
 
@@ -292,9 +292,17 @@ Two workers are new. Each is started for one job and stopped after it, as the ST
 
 The user wrote a size, not a mesh, so this fixes up no value of theirs. **It's always in the read:** how many elements, on which faces, and the farthest any node moved.
 
-**5.3 Two bounds,** each a key of `version`'s limits: `study_nodes`, 1,000,000 nodes counted and never estimated, and `mesh_seconds`, 900 (**W8**). The first is a constant of the protocol's, which the worker reads too: where the skin alone has more, it stops there. The second is also what ends Netgen's hang on NIST's FTC 07.
+**5.3 Two bounds,** each a key of `version`'s limits: `study_nodes`, 1,000,000 nodes counted and never estimated, and `mesh_seconds`, 900 (**W8**). The first is a constant of the protocol's, which the worker reads too: where the skin alone has more, it stops there. The second is also what ends a mesh that never stops: Gmsh's of a sweep that touches its axis was still going at 300 s.
 
-**The mesher isn't chosen** (**W1**). Netgen 6.2.2602 meshed 22 of 24 test shapes to Gmsh 4.15.2's 18, but straightening has since mended every bad element of either's, and Gmsh is about nine times faster. The mesher study's full run, over 327 shapes, decides. Nothing in this section is one mesher's own: each has the four numbers, a facet's face, and an edge's number, and each gave the same bytes on Linux and macOS under the recipe (run 51653635016). **That neither varies from run to run isn't measured yet** (**W16**).
+**The mesher is Gmsh 4.15.2** (**W1**, docs/study/simulation-mesher.md), linked into the worker by the recipe, on one thread, its own copy of Netgen's optimizer on.
+
+- **It meshes real parts.** At the automatic size it gave a sound mesh of 325 of 327 test shapes, all 29 of NIST's files among them, and at twice it, of 28 of the 29. Netgen 6.2.2602 gave 322, 28, and 12. Gmsh's 29th came back torn, with no error: 4.1's check is what finds it.
+- **A solid with a whole torus face,** which it refuses, is meshed on a copy with its closed faces cut in two. The worker sees that in the shape, before the first try and not after a refusal, so the request is still all a mesh depends on. SIM.4 tries it as a rule.
+- **Its elements** are nearly as well shaped as Netgen's at the same `least`. It makes twice the nodes, in about the same time.
+- **It gives the same bytes** on Linux and macOS, for every shape both meshed from the same size, and run after run with other meshes beside it (**W16**, runs 51671814253 and 51726020340).
+- **Two of its directories aren't free software,** and the build leaves them out: `contrib/blossom`, "granted only for use within the Gmsh system", and `contrib/untangle`, "freely available for non-commercial purposes".
+
+Nothing in this section is one mesher's own but how `growth` is kept to.
 
 ## 6. The deck
 
@@ -332,7 +340,7 @@ U
 ```
 
 - **Nodes and elements** in the mesh's order, from 1. `*BOUNDARY` and `*CLOAD` sorted by node, then component. A component that's exactly 0 isn't written; there's no threshold.
-- **Set names are fixed words.** `E1` and `M1` are body 1's, so a second body will add sets of its own and leave these as they are. `H<n>` and `L<n>` are the study's *n*-th fixture and load in the document's order; gravity, which is on every node, has no set. They're declared for whoever opens the deck and used by nothing, since a node on two fixtures has one row (**W11**). A set's lines hold 16 numbers each, `ccx`'s most.
+- **Set names are fixed words.** `E1` and `M1` are body 1's, so a second body will add sets of its own and leave these as they are. `H<n>` and `L<n>` are the study's *n*-th fixture and load in the document's order; gravity, which is on every node, has no set. They're declared for whoever opens the deck and used by nothing, since a node on two fixtures has one row (**W11**). A set's lines hold 16 numbers each, `ccx`'s most. A set with no node, a fixture's node that nothing holds, or a `fixed` one's that isn't held every way, is a bug and never written: the part would be solved without it, and balance.
 - **A roller at a slant** is written in the global axes, from the directions a node is held in by 2.3:
   - Held in one, n: the component where n is greatest is given by the other two, `n₁u₁ + n₂u₂ + n₃u₃ = 0`, an `*EQUATION` with that component first.
   - Held in two: what's left free is t, square to both. The component where t is greatest is free, and each of the others follows it, `uᵢ − (tᵢ ÷ tₖ) uₖ = 0`, an `*EQUATION` with uᵢ first.
@@ -340,7 +348,7 @@ U
 
   `*TRANSFORM`, FreeCAD's way, would also turn the axes the node's loads are read in, with no warning (measured, run 51674156077): a loaded face that shares an edge with a slanted roller would need its forces turned too (**W10**).
 - **A static deck holds no density,** since gravity is nodal forces. A frequency deck has `*DENSITY`, the document's decimal with its exponent moved by 12: 2,700 kg/m³ is `2.7e-9`. Where the fixtures leave a motion free it's moved by *k* more (section 9), and a line of fixed words says so: `** Density is 1e5 times the material's: this deck's eigenvalues are 1e-5 of the part's`. Its step is `*FREQUENCY, SOLVER=SPOOLES` and the count alone. FreeCAD writes limits of 0 and 10⁶ Hz beside it, and a low limit of 0 leaves out every eigenvalue under 0, which are some of the free motions section 9 counts (read in `writeev.f`).
-- **Numbers.** `ccx` reads 20 characters and drops the rest without a word: `1.234567890123456e-05`, 21 characters, was read as 1.23 (measured). So each double is written as the shortest decimal that reads back as it. Where that's over 20 characters, plain or with an exponent, it's rounded to the most digits that fit, **and the core takes the double that text reads as,** so the two never differ. The narrowest case is FreeCAD's, `-1.234567890123e-102`, exactly 20 (**W10**). The modulus, Poisson's ratio, and the density are the document's own decimals, not doubles.
+- **Numbers.** `ccx` reads 20 characters and drops the rest without a word: `1.234567890123456e-05`, 21 characters, was read as 1.23 (measured). It does that to a load, a coefficient, and a material's number, and stops on a node's place that long (read in `nodes.f`). So each double is written as the shortest decimal that reads back as it. Where that's over 20 characters, plain or with an exponent, it's rounded to the most digits that fit, **and the core takes the double that text reads as,** so the two never differ. The narrowest case is FreeCAD's, `-1.234567890123e-102`, exactly 20 (**W10**). The modulus, Poisson's ratio, and the density are the document's own decimals, not doubles.
 - ASCII, `\n`, a last newline, and `*END STEP`: a deck cut short exits 0 with no results. No time and no version, where FreeCAD's holds the time.
 
 **A user can read it.** `export` with `format` `inp` writes the deck byte for byte, and its answer says which set is which fixture or load (section 12). The deck's form is no contract.
@@ -355,7 +363,7 @@ U
 
 It asks less of a worker and decides more in the core, so invariant 2 holds. The solve itself stays `ccx`'s: the core assembles no matrix and solves none. **The arithmetic is written from the formulas here, never from `ccx`'s Fortran,** which would join GPL code to Silico's.
 
-**7.2 What the file must be:** `ccx` exited 0 and said it finished; it printed no `*ERROR` and **no `*WARNING`,** since none of the solver study's linear or modal decks gave one (run 51666150508); the end mark is there, which a full disk leaves out with exit 0; the node block is the core's own, bit for bit; every node has its movement once; and every value is finite.
+**7.2 What the file must be:** `ccx` exited 0 and said it finished; it printed no `*ERROR` and **no `*WARNING`,** since none of the solver study's linear or modal decks gave one (run 51666150508); the end mark is there, which a full disk leaves out with exit 0; the node block is the core's own, bit for bit; every node has its movement once; and every value is finite. `ccx` does warn where every node is held every way, as a small block's are with all its faces fixed, since that leaves it nothing to solve (read in `mastruct.c`). Nothing can move then, so the core answers it with zeros and sends no deck.
 
 **7.3 The arithmetic,** in one fixed order, with no `mul_add` and no `powi`:
 
@@ -510,7 +518,7 @@ The body that didn't build is `stops`' own row too: the first failed feature's e
 | `ccx`'s own exits for memory, 16 or 255 with `ALLOCATE failure`, or a kill nobody sent | `resource_exhausted` | `mesh.size` | no |
 | Past `mesh_seconds` or `solve_seconds` | `worker_timeout` | null | no |
 | The mesher, the worker, or `ccx` crashed | `worker_crashed` | null | no |
-| `ccx` printed `*ERROR` or `*WARNING` on a deck Silico wrote | `internal`, its line the cause | null | yes |
+| `ccx` printed `*ERROR` or `*WARNING` on a deck Silico wrote | `internal`, its line and those after it, down to a blank one, the cause | null | yes |
 | A solve that rounding swallows (7.4's first): `{study}: the arithmetic can't carry this solve: its rounding comes to 0.017 of the 10 N loaded, and a result may carry 0.001`; `p0000001 is too thin for its length, or too loosely held, for a solid study in 16 digits: thicken it, shorten what overhangs, or hold it nearer the load`. The cause has the greatest movement, and the place where the rounding is greatest | `invalid_result` | null | yes |
 | One that doesn't balance (7.4's second and third): `{study}: the solver's answer doesn't balance the loads: 3 components miss by more than rounding, the worst by 41 times it`; `this is a fault in Silico or its solver, not in the study: report it with the deck, which export writes`. The cause has the node, the component, the miss, and its R | `invalid_result` | null | yes |
 | A singular matrix (255, and `spooles.out`); a file cut short; a value not finite; a shape whose mass isn't 1, or whose q is under 0 by more than rounding. The figure and its limit in the cause, and the same suggestion as the row above | `invalid_result` | null | yes |
@@ -735,7 +743,7 @@ Contacts and bolted joints come with their own designs. This says what the first
 
 **The solver: built from source under the recipe, on one thread, it gives the same bytes on Linux x86-64 and macOS ARM.** Every movement and stress of three static models as doubles, and a frequency model's eigenvalues, shapes, and matrices, are alike, run after run (runs 51648042036 and 51666150753). That's four models: strong evidence, and no proof (**W4**). conda-forge's package, the same program built otherwise, differs between the two by up to 1.3 × 10⁻¹¹ of the greatest stress.
 
-**The mesh:** the same bytes on both under the recipe, for each of the 9 or 10 shapes compared (run 51653635016). That a mesher repeats from run to run is being measured (**W16**).
+**The mesh:** the same bytes on both under the recipe, on one thread, for all 316 shapes that both meshed from the same size, and from run to run with other meshes beside it (run 51726020340, **W16**). One shape's sizes were a last bit apart, by each platform's own `pow`, and its meshes differed: the automatic size has to come from `libm` and be rounded, as 1.5 has it.
 
 Everything a result holds is the core's own arithmetic on one array from `ccx`. So if `U` is the same to the bit on both, the whole result is.
 
@@ -749,7 +757,7 @@ Everything a result holds is the core's own arithmetic on one array from `ccx`. 
   - **Every platform added later has to give `ccx`'s bits too,** Windows among them.
 - **(b) The mesh inside, the solve outside,** with a sentence like the render worker's: *a study's solve is outside this: nothing the solver returns goes into a document, a name, a key, or a value compared by bytes.*
 
-**The recommendation is (a),** for static and frequency studies. Contact stays outside it until it's tried on this build: its elements change state on a last bit, which moved a stress by 10⁻⁵ between platforms in the package's. If W16 finds a mesher that doesn't repeat, that mesher isn't chosen.
+**The recommendation is (a),** for static and frequency studies. Contact stays outside it until it's tried on this build: its elements change state on a last bit, which moved a stress by 10⁻⁵ between platforms in the package's. The mesher chosen repeats (W16).
 
 **The design obeys (b)'s sentence whichever he takes,** so nothing built before his answer has to change: results never enter the document, a key holds the inputs and the programs and never an answer, and expected values are compared within a stated bound.
 
@@ -870,9 +878,9 @@ Designs whose words change with a step, none of them protected: docs/design/m4.1
 
 | | What waits | Now | Who, or which step, gives it | If it comes out otherwise |
 |---|---|---|---|---|
-| **W1** | The mesher | open: Netgen 6.2.2602 or Gmsh 4.15.2 | the mesher study's full run, 51671814253 | the worker's inside, not the design |
-| **W2** | `least`, `per_turn`, `growth` | size ÷ 5, 12, 0.3 | the same: 1/5 and 1/20 are being tried | three constants; free until a release |
-| **W3** | The automatic size's rule | ∛V ÷ 10, √A ÷ 50 | the same. The mesher study calls it SolidWorks Simulation's; the UX study found only that its size is "based on the model volume and surface area", so until a page is cited it's Silico's own | the two constants, before the first release |
+| **W1** | The mesher | **settled:** Gmsh 4.15.2 | docs/study/simulation-mesher.md | Netgen behind the same request, which refused more real parts, and which no one `least` mended |
+| **W2** | `least`, `per_turn`, `growth` | **settled:** size ÷ 5 and 12. `growth`, 0.3, isn't: nobody has measured how Gmsh can keep to it | the same, and SIM.4 for `growth` | three constants; free until a release. If Gmsh can't keep to a `growth`, the request and the read lose it |
+| **W3** | The automatic size's rule | ∛V ÷ 10, √A ÷ 50, the larger. **Its source is a reseller's page,** not SolidWorks' own: GoEngineer's ([SOLIDWORKS Default Mesh Size](https://www.goengineer.com/blog/what-determines-default-mesh-size-solidworks-simulation)), which gives the constants in an image of the formula. SolidWorks' help says only that its size is "based on the model volume and surface area" (the UX study) | SIM.4, on how large the meshes come out: by this rule Gmsh made over 100,000 nodes of 28 of NIST's 29 files, and over 500,000 of six | the two constants, before the first release |
 | **W4** | The solver's bits, Linux against macOS, over many shapes | alike on four models | the reference file's step | invariant 5 falls back to (b); nothing else |
 | **W5** | The balance's 16 and 10⁻³ | an emulation's: the worst miss 1.9 × R | the step that runs the answers by hand, over section 16.1's thin parts, on both platforms, and its 200,000 nodes, on Linux | the 16: the least power of two at least eight times the worst sound miss over R. The 10⁻³ stands if every case the tests name as refused is wrong in movement by more than that, and every one named sound by less |
 | **W6** | The holding angle, 10⁻⁶ rad | reasoned, not measured. Three or more normals within twice that of each other can be taken in more than one way, by the document's order | the same step: a block on two rollers 10⁻³ to 10⁻⁸ rad apart | the constant; it's in no file |
@@ -881,11 +889,11 @@ Designs whose words change with a step, none of them protected: docs/design/m4.1
 | **W9** | That the core's stresses balance `ccx`'s own system to rounding | read in its source, and in an emulation | the first golden case | the step stops: the rounding R lacks, or the element that differs, is found first |
 | **W10** | That `ccx` reads each number form to the double Rust does; that an `*EQUATION` holds a slant as section 6 writes it | read in its source | the solver step's golden cases, on both platforms | another form; `*TRANSFORM`, with the forces at its nodes turned too, which is measured to work |
 | **W11** | That unused sets draw no warning | FreeCAD's decks have them | the same | the sets become `**` lines |
-| **W12** | The mesher's edge numbers against the kernel's | a size asked for on one edge by number landed on it, with both meshers | the mesh worker's step | the edge found from the two faces it joins, the faces named where two edges join them |
+| **W12** | The mesher's edge numbers against the kernel's | **they agree:** in all 3,813 meshes checked, on both platforms, every piece lay on the edge it named, parts among them where two faces meet along two edges (NIST CTC 01 and CTC 03; run 51726020340) | the mesh worker's step, on the worker itself. **Still open:** the core can't tell when a piece has the number of another edge that joins the same two faces, so only a test on a part that has two such edges finds it | the edge found from the two faces it joins, the faces named where two edges join them |
 | **W13** | `mesh_coarse`'s constant | none | the answers by hand, at several sizes | the code is never added |
 | **W14** | A frequency's shapes as doubles in the results file | measured for a static step; a restart file's shapes repeat to the bit | the frequencies' step | seven digits |
 | **W15** | 45 s and 600 s | one figure: some clients give up at 60 s | the live agent's run | words; 600 can go up |
-| **W16** | That a mesh is the same from run to run, and whatever else the machine is doing | not measured; one thread | the mesher study's full run | a mesher that doesn't repeat isn't chosen |
+| **W16** | That a mesh is the same from run to run, and whatever else the machine is doing | **settled:** it is, on one thread, for all 317 shapes meshed twice on Linux, four at once, and for the 316 both platforms meshed from the same size, at the automatic size | the mesher study | the mesher is mended, or Netgen takes its place |
 | **W17** | What puts a peak at an edge: 1°, 91°, and an element's reach | reasoned; one emulated block for the 91° | the answers by hand, at several sizes | three constants, in no file; a warning may come or go |
 | **W18** | Each case's bound in `cases.json` | none written yet | the step that adds the case: ten times the worst sound miss for an exact one, and never over three times the finer mesh's error for a smooth one | a case that needs more isn't sound: find why |
 

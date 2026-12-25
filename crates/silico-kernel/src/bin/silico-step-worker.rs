@@ -128,12 +128,14 @@ mod ffi {
     }
 
     /// A representation's units, a length's in millimetres and an angle's in radians, each 0 if
-    /// it has none.
+    /// it has none; and whether each is clear: that there's one, and of metres, or of radians.
     #[derive(Debug, Clone, Copy)]
     struct StepUnits {
         representation: u32,
         length: f64,
         angle: f64,
+        length_is_clear: bool,
+        angle_is_clear: bool,
     }
 
     /// An entity, and the two of others it's between: a relationship and what it ties, or what

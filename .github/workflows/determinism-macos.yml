@@ -2,7 +2,8 @@
 # 7 GB), as the gate checks them on Linux x86: the OCCT stress test (`pixi run stress`, ten
 # runs, each byte for byte stress-reference.json, its helices, sweeps, lofts, drafts, and STEP
 # files by hand) and the Rust tests that hold to a committed reference (the golden models,
-# sketch-stress-reference.json, oracle-reference.json, and expression-reference.json).
+# sketch-stress-reference.json, oracle-reference.json, and expression-reference.json),
+# with the simulation's golden decks and the arithmetic that reads their answers.
 # tests/determinism/README.md asks for the stress run on every OCCT, patch, and toolchain
 # change; this runs it, and the rest, on the other platform the references were written on,
 # for a pull request or a push to main that changes what they depend on, or on dispatch.
@@ -33,6 +34,7 @@ on:
       - tests/determinism/**
       - tests/golden/**
       - tests/oracle/**
+      - crates/silico-core/src/simulation/**
       - crates/silico-core/tests/fixtures/histories/**
       - crates/silico-kernel/tests/step_export.rs
       - .github/workflows/determinism-macos.yml
@@ -56,6 +58,7 @@ on:
       - tests/determinism/**
       - tests/golden/**
       - tests/oracle/**
+      - crates/silico-core/src/simulation/**
       - crates/silico-core/tests/fixtures/histories/**
       - crates/silico-kernel/tests/step_export.rs
       - .github/workflows/determinism-macos.yml
@@ -163,10 +166,13 @@ jobs:
           done
           # shellcheck disable=SC2086
           pixi run cargo nextest run --no-fail-fast --no-tests=fail $SELECTION -E "$FILTER"
-      - name: The expression reference
+      - name: The expression reference, and the simulation's decks and arithmetic
         run: |
           set -euo pipefail
-          pixi run cargo nextest list -p silico-core --lib -E 'test(/^expr::reference::/)' --message-format oneline >"$RUNNER_TEMP/listed"
+          filter='test(/^expr::reference::/) | test(/^simulation::tests::/)'
+          pixi run cargo nextest list -p silico-core --lib -E "$filter" --message-format oneline >"$RUNNER_TEMP/listed"
           cat "$RUNNER_TEMP/listed"
-          grep -qF 'silico-core expr::reference::' "$RUNNER_TEMP/listed" || { echo "no expression reference test selected" >&2; exit 1; }
-          pixi run cargo nextest run --no-fail-fast --no-tests=fail -p silico-core --lib -E 'test(/^expr::reference::/)'
+          for group in expr::reference:: simulation::tests::golden:: simulation::tests::judged::; do
+            grep -qF "silico-core $group" "$RUNNER_TEMP/listed" || { echo "no test selected for $group" >&2; exit 1; }
+          done
+          pixi run cargo nextest run --no-fail-fast --no-tests=fail -p silico-core --lib -E "$filter"

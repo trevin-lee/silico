@@ -390,7 +390,8 @@ impl Stands {
     /// Those of the file's `solids` that came to not every place it gives them, `came` being each
     /// that came and where, or that it gives none and that came nowhere. One it doesn't say the
     /// place of isn't among them: the use that doesn't say is left out ([`Self::uses`]). Refused
-    /// if one came where the file doesn't put it, or more often than it does.
+    /// if one came where the file doesn't put it, or more often than it does, or if one came of
+    /// something the file doesn't call a solid, which nothing says the place of.
     pub(super) fn left(
         &self,
         solids: &[u32],
@@ -399,6 +400,10 @@ impl Stands {
         let mut there: BTreeMap<u32, Vec<&StepPlace>> = BTreeMap::new();
         for (solid, place) in came {
             there.entry(*solid).or_default().push(place);
+        }
+        let known: BTreeSet<u32> = solids.iter().copied().collect();
+        if there.keys().any(|came| !known.contains(came)) {
+            return Err(StepFault::Unnumbered);
         }
         let mut left = BTreeSet::new();
         for &entity in solids {
@@ -1000,6 +1005,11 @@ mod tests {
             let fault = misplaced(90, StepPlace::HERE, None);
             assert_eq!(all.left(&[90, 92], &came), Err(fault));
             assert_eq!(all.left(&[92], &[]), named(&[92]));
+            // One that came of no solid the file states, wherever, of an entity or of none.
+            for of in [0, 90] {
+                let came = [(of, StepPlace::HERE)];
+                assert_eq!(all.left(&[92], &came), Err(StepFault::Unnumbered));
+            }
         }
     }
 
