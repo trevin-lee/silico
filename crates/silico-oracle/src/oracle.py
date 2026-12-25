@@ -1814,7 +1814,11 @@ for case in cases:
         elif "parametric" in case:
             outcome = json.dumps({"parametric": parametric(doc, case["parametric"])}, allow_nan=False)
         else:
-            outcome = json.dumps({"built": measure(build(doc, case["shape"]))}, allow_nan=False)
+            shape = build(doc, case["shape"])
+            if case.get("brep"):
+                # For Silico's kernel to measure precisely (silico-oracle's precise.rs).
+                shape.exportBrep(case["brep"])
+            outcome = json.dumps({"built": measure(shape)}, allow_nan=False)
     except Exception as e:
         outcome = json.dumps({"failed": str(e) or type(e).__name__})
     FreeCAD.closeDocument(doc.Name)
