@@ -58203,7 +58203,7 @@ fn a_name_typed_in_the_timeline_takes_no_key_once_a_question_comes_and_goes_as_t
     // typed.
     close_window(&mut h);
     h.event(eframe::egui::Event::Text("Z".to_owned()));
-    step(&mut h);
+    held_close_given_back(&mut h);
     assert!(
         rename_field(&h, "Block").is_none() && rename_field(&h, "Base").is_none(),
         "the rename field left once its name is sent"
