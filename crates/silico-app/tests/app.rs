@@ -6015,9 +6015,9 @@ fn a_close_while_a_redo_waits_asks_first() {
     assert_eq!(never_waits::waits(), 0);
 }
 
-/// Pin renamed (one edit to undo), then Ctrl+Z in two frames running, the session busy (a
-/// key held down): Undo is off while a step is under way, so the second asks nothing. The
-/// edit's revision, and what holds the session.
+/// Pin renamed (one edit to undo), then Ctrl+Z pressed twice with the session busy (a key
+/// held down): Undo is off while a step is under way, so the second asks nothing and isn't
+/// told there's nothing to undo. The edit's revision, and what holds the session.
 fn ctrl_z_held_down(f: &Fixture) -> (AppHarness, PathBuf, u64, SessionHeld) {
     let (mut h, path) = f.opened("example.silico", EXAMPLE);
     step_until(&mut h, "its features", |h| shows(h, "Timeline", "Pin"));
@@ -6031,16 +6031,19 @@ fn ctrl_z_held_down(f: &Fixture) -> (AppHarness, PathBuf, u64, SessionHeld) {
     for _ in 0..2 {
         h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::Z);
         step(&mut h);
+        assert!(!toast_shown(&h, silico_app::tab::NOTHING_TO_UNDO));
     }
     assert!(!offered(&h, "Undo"));
     (h, path, edited, (Box::new(move || hold.release()), check))
 }
 
-/// Undo off from here on, the edit at revision `edited` undone once and nothing said.
+/// Undo off from here on, the edit at revision `edited` undone once: nothing refused, and
+/// no "Nothing to undo" said.
 fn undone_once_unsaid(h: &mut AppHarness, path: &Path, edited: u64) {
     for _ in 0..20 {
         step(h);
         assert!(!offered(h, "Undo"), "Undo offered with nothing to undo");
+        assert!(!toast_shown(h, silico_app::tab::NOTHING_TO_UNDO));
     }
     assert!(!anywhere(h, "example.silico *") && offered(h, "Redo"));
     assert_eq!(h.state().tabs()[0].message, None);
@@ -6052,21 +6055,23 @@ fn undone_once_unsaid(h: &mut AppHarness, path: &Path, edited: u64) {
 
 #[test]
 fn ctrl_z_held_down_undoes_once_and_says_nothing() {
-    // Two Ctrl+Z before the first answers: one undo, and no "nothing to undo" is said.
+    // Two Ctrl+Z before the first answers: one undo, and no "Nothing to undo" is said.
     let f = fixture();
     let (mut h, path, edited, (release, check)) = ctrl_z_held_down(&f);
     release();
     let _ = check.wait();
-    // From the frame the undo's answer is taken, Undo is off: the one edit undone. But for
-    // that frame alone where it read its status before the undo ran, so the status still
-    // counts the edit: whether it did is a matter of timing here, held in the next test.
+    // Undo is off from the frame that takes the undo's answer, the one edit undone, with one
+    // exception: if that frame read its status before the undo ran, the status still counts
+    // the edit, and Undo stays on until the next frame. Timing decides which happens here;
+    // the next test forces the exception.
     let deadline = Instant::now() + WAIT;
     let mut moved = false;
     while !(!anywhere(&h, "example.silico *") && offered(&h, "Redo")) {
         step(&mut h);
         let tab = &h.state().tabs()[0];
         if tab.revision.number() > edited {
-            let ahead = !moved && tab.transaction().is_some_and(|counts| counts.undo > 0);
+            let status = tab.status.as_ref().unwrap();
+            let ahead = !moved && status.rebuild.revision.number() == edited;
             assert!(
                 ahead || !offered(&h, "Undo"),
                 "Undo offered with nothing to undo"
