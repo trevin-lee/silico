@@ -3333,7 +3333,7 @@ fn a_new_dimensions_typed_text_is_unsent_till_its_box_is_let_go() {
     mode.drop_box();
     assert!(!mode.unsent());
     mode.modify(ModifyAction::Accept);
-    assert!(mode.take_asks().is_empty());
+    assert!(added_forms(&mut mode).is_empty());
 }
 
 #[test]

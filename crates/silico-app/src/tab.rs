@@ -4119,7 +4119,7 @@ impl Tab {
                         self.toasts.extend(toast);
                     }
                     let result = response.result.map(|_| ());
-                    let closes = then_close || (result.is_err() && self.call_off_revert());
+                    let closes = (result.is_err() && self.call_off_revert()) || then_close;
                     self.ended(result, closes, close);
                     None
                 }

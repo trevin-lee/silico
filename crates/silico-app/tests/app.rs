@@ -4952,6 +4952,82 @@ fn dont_save_lets_a_save_asked_before_it_write_only_what_had_been_answered() {
 }
 
 #[test]
+fn dont_save_stops_a_dimension_set_before_a_save_still_waiting() {
+    use silico_app::sketch::dimension::ModifyAction;
+    let f = fixture();
+    counting(&f);
+    let (mut h, path) = f.opened("a.silico", EXAMPLE);
+    let (id, right, _) = fully_defined(&f, &mut h);
+    h.key_press(eframe::egui::Key::Escape);
+    step(&mut h);
+    let placed = lengths(&sketch_of_text(&f, &h, &id));
+    let of_right = placed.iter().find(|length| length.1 == right).unwrap();
+    assert_eq!(of_right.2, "20");
+    sketch_events(&f, &mut h, &[]);
+    let at = label_of_dimension(&h, &of_right.0);
+    sketch_events(&f, &mut h, &double_clicked_at(at));
+    assert!(f.kernel.wait_idle(WAIT));
+    let (hold, check) = hold_queue(&f, &h, 0);
+    modify_dimension(&f, &mut h, ModifyAction::Typed("25".to_owned()));
+    modify_dimension(&f, &mut h, ModifyAction::Accept);
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::S);
+    step(&mut h);
+    assert_eq!(h.state().tabs()[0].saves, 0);
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
+    let waits = "A change to Sketch1 isn't finished yet. Save waits for it; Don't save stops it.";
+    asked_waiting(&mut h, CLOSE_ASKS, waits, "Save");
+    answer_question(&mut h, "Don't save");
+    hold.release();
+    let _ = check.wait();
+    step_until(&mut h, "the tab closed", |h| h.state().tabs().is_empty());
+    // The sketch as it was answered, its right side still 20.
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(lengths(&sketch_in(&saved, &id)), placed);
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn an_edit_behind_a_drags_end_already_answered_isnt_sent_as_the_part_is_reverted() {
+    use silico_app::sketch::PointerAction::{Move, Press, Release};
+    for then_close in [false, true] {
+        let f = fixture();
+        counting(&f);
+        let mut h = boxed_sketch(&f);
+        let begun = [pointer(Press, 50.0, 30.0), pointer(Move, 52.0, 32.0)];
+        sketch_events(&f, &mut h, &begun);
+        drag_frames(&mut h, 1);
+        f.sketches.hold();
+        sketch_events(&f, &mut h, &[pointer(Release, 52.0, 32.0)]);
+        assert!(f.sketches.wait_held(WAIT));
+        let sessions = Arc::clone(&f.sessions);
+        let edits =
+            |tab: &silico_app::tab::Tab| tab.sent.iter().any(|sent| matches!(sent, Sent::Edit(_)));
+        {
+            let _marked = never_waits::marked();
+            let tab = &mut h.state_mut().tabs_mut()[0];
+            let sketch = silico_core::document::FeatureId::new("s0000001").unwrap();
+            tab.rename(&sessions, sketch, "Case");
+            assert!(!edits(tab), "sent ahead of the drag's end");
+        }
+        f.sketches.release();
+        answered(&f, &h, 0);
+        {
+            let _marked = never_waits::marked();
+            let tab = &mut h.state_mut().tabs_mut()[0];
+            tab.revert(&sessions, then_close);
+            assert!(tab.drag.as_ref().is_none_or(|drag| !drag.in_flight()));
+            assert!(!edits(tab), "{then_close}: {:?}", tab.sent);
+            assert_eq!(tab.sent.last(), Some(&Sent::Rollback));
+        }
+        step_until(&mut h, "reverted", |h| match h.state().tabs() {
+            [tab] => !then_close && !tab.transaction,
+            _ => then_close,
+        });
+        assert_eq!(never_waits::waits(), 0);
+    }
+}
+
+#[test]
 fn dont_save_lets_a_save_asked_after_sketch_modes_cancel_write_none_of_its_edits() {
     let f = fixture();
     let (mut h, path) = split_held(&f);
@@ -5018,6 +5094,35 @@ fn dont_save_behind_a_save_that_is_refused_keeps_the_tab_and_its_edits() {
         );
         assert_eq!(never_waits::waits(), 0);
     }
+}
+
+#[test]
+fn dont_save_behind_a_closes_own_save_that_is_refused_keeps_the_tab_and_its_edits() {
+    let f = fixture();
+    let (mut h, path) = f.opened("a.silico", EXAMPLE);
+    pin_renamed(&mut h, "a.silico");
+    settled(&mut h);
+    assert!(f.kernel.wait_idle(WAIT));
+    let (hold, check) = hold_queue(&f, &h, 0);
+    // The question's Save, still waiting its turn as the tab is closed again.
+    for answer in ["Save", "Don't save"] {
+        h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
+        step_until(&mut h, "the question", |h| anywhere(h, CLOSE_ASKS));
+        answer_question(&mut h, answer);
+        step_until(&mut h, "the save sent", |h| h.state().tabs()[0].saves == 1);
+    }
+    let theirs = written_by_another(&path);
+    hold.release();
+    let _ = check.wait();
+    step_until(&mut h, "refused", |h| {
+        assert_eq!(tab_names(h), ["a.silico"]);
+        h.state().tabs()[0].message.is_some()
+    });
+    no_close_asked(&mut h);
+    assert_eq!(tab_names(&h), ["a.silico"]);
+    assert!(h.state().tabs()[0].unsaved(), "Pin's name dropped");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs);
+    assert_eq!(never_waits::waits(), 0);
 }
 
 #[test]
@@ -29776,7 +29881,12 @@ fn hand_camera_at(h: &mut AppHarness, at: usize) {
 
 /// The sketch `id` as the session's document holds it.
 fn sketch_of_text(f: &Fixture, h: &AppHarness, id: &str) -> silico_core::document::Sketch {
-    let document = silico_core::document::read(text_of(&f.sessions, h).as_bytes()).unwrap();
+    sketch_in(&text_of(&f.sessions, h), id)
+}
+
+/// The sketch `id` of the document `text`.
+fn sketch_in(text: &str, id: &str) -> silico_core::document::Sketch {
+    let document = silico_core::document::read(text.as_bytes()).unwrap();
     document
         .features
         .into_iter()
