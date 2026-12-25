@@ -1,6 +1,6 @@
 # Design: simulation
 
-**Status: a design, for review. It changes the document's format, so every choice marked FORMAT is for the maintainer's veto;** Fable decided them on 2026-12-24 (section 19). Only a static deck and the judgement of its answer (section 6, and 7.1 to 7.4) are built, in the core, where no command reaches them. Nothing here is in the app: the workspace waits for the prototype (#782) the maintainer approves. The steps are in docs/roadmap/simulation.md.
+**Status: a design, for review. It changes the document's format, so every choice marked FORMAT is for the maintainer's veto;** Fable decided them on 2026-12-24 (section 19). Only the arithmetic of a static study is built, in the core, where no command reaches it: what its loads and fixtures are on a mesh, which motions they leave free, its deck, the judgement of its answer, and its reactions (sections 2 and 6, and 7.1 to 7.5). Nothing here is in the app: the workspace waits for the prototype (#782) the maintainer approves. The steps are in docs/roadmap/simulation.md.
 
 A study says how one body is held and loaded, and answers how far it moves and how hard it's stressed: a linear static stress study first, then its natural frequencies. CalculiX's solver, `ccx`, does the solving, as FreeCAD's module has it do. Contacts and bolted joints come later, and section 14 says where they fit.
 
@@ -214,9 +214,9 @@ FreeCAD and SolidWorks both let the edit through and leave the load dangling. A 
   {"body": "p0000001", "motion": "turn", "axis": "x", "direction": [1, 0, 0], "point": [18.019555, 20, 13.014015]}
   ```
 
-  `direction` is a unit vector whose first component that isn't 0 is positive. `axis` is given within 10⁻⁶ rad of one. `point` is the body's centre of mass. Where two slides are free: first each global axis in their plane, in x, y, z order; then the first of x, y, z that isn't along n, less its part along n; then n crossed with that. Slides come before turns.
+  `direction` is a unit vector whose first component over 10⁻⁶ in size is positive, so a rounding never settles its sign. `axis` is given within 10⁻⁶ rad of one. `point` is the body's centre of mass. Where two slides are free: first each global axis in their plane, in x, y, z order; then the first of x, y, z that isn't along n, less its part along n; then n crossed with that. Slides come before turns.
 - **A free motion refuses the run,** even where the loads cancel. `ccx` "finishes" such a solve: with 10¹⁰ mm of movement beside stresses that look ordinary, or with the right stresses and a made-up movement (the solver study, 4). There are no soft springs: an answer that rests on a spring nobody asked for isn't exact.
-- **Two rollers closer than the limit are told so,** in the `cause` of the free motion's row (10.3): *Roller 1's {face} and Roller 2's {face} are 0.000003° from parallel, too close to hold p0000001 between them*. It's said of the face whose normal came nearest to adding a direction, where that angle as shown isn't 0.000000°.
+- **Two rollers closer than the limit are told so,** in the `cause` of the free motion's row (10.3): *Roller 1's {face} and Roller 2's {face} are 0.000003° from parallel, too close to hold p0000001 between them*. It's said of the face whose normal came nearest to adding a direction, where that angle as shown isn't 0.000000°. A third roller's face can be far from each of two and still add nothing: *Roller 3's {face} is 0.000003° from parallel to the line that Roller 1's {face} and Roller 2's {face} leave free, too close to hold p0000001 along it*.
 - If any fixture has an error of its own, nothing is said of motions: the fixture's error is the cause.
 
 ## 3. What stops a run, and what only warns
@@ -389,7 +389,7 @@ A solve of zeros under loads that are all held passes all three, with no 0 ÷ 0.
 
 **If `ccx`'s first sound golden case misses by more than 16 × R** (**W9**), the step stops and finds which rounding R lacks, or where the core's element isn't `ccx`'s. The limit isn't widened to pass. There's no way back by `ccx`'s printed stresses: at seven digits they make a thin part miss by thousands of times more.
 
-**7.5 Reactions.** A held node's reaction is its internal force less the load there, along the directions it's held in. A node on several fixtures is shared: equally between the `fixed` ones that hold it; else its reaction is written along its rollers' normals (the smallest such sum, by least squares, where there are more normals than directions), each part shared equally by the rollers with that normal. Two within 10⁻⁶ rad, either way round, are one normal here, the first in the document's order.
+**7.5 Reactions.** A held node's reaction is its internal force less the load there, along the directions it's held in. A node on several fixtures is shared: equally between the `fixed` ones that hold it; else its reaction is written along its rollers' normals (the smallest such sum, by least squares, where there are more normals than directions), each part shared equally by the rollers with that normal. Two within 10⁻⁶ rad, either way round, are one normal here, the first in the document's order, unless the later one holds a direction by 2.3 that those before it don't. Each part is taken along what's held, so the parts add up to the node's reaction.
 
 **Every moment is about one point,** given as `about`: the origin, unless the read asks for another. So the rows add, and the last, `unbalanced`, is what's left, **shown as computed:** 3.1e-9 N where a sum should be 0, never put to 0. The x and y of a force that acts along z read the same way. FreeCAD shows no reactions.
 
