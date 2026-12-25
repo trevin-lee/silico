@@ -47,7 +47,7 @@ pub enum Typed {
     None,
     /// Sent, its answer awaited.
     Sent,
-    /// Refused, as the tab or the box says, since the person's last close.
+    /// Refused, as the tab's message or the box says, till the next close.
     Refused,
 }
 
