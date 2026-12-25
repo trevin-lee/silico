@@ -20,6 +20,8 @@
 pub mod bolted;
 pub mod cache;
 pub mod command;
+#[cfg(test)]
+mod determinism;
 pub mod disk;
 pub mod document;
 mod draft;

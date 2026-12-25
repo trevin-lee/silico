@@ -13,13 +13,9 @@
 
 use std::collections::BTreeMap;
 
-use super::tests::{Rng, generated};
+use super::tests::generated;
 use super::*;
-
-const REFERENCE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/determinism/expression-reference.json"
-);
+use crate::determinism::{Rng, hold};
 
 /// A literal of 1 to `digits` significant digits, its last digit at 10^`low` to 10^`high`
 /// at most, its plain decimal inside the language's bounds; negative when `signed` says.
@@ -244,32 +240,13 @@ fn generated_expressions_evaluate_to_the_references_bits() {
         "{{\n{}\n}}\n",
         lines.values().cloned().collect::<Vec<_>>().join(",\n")
     );
-    if std::env::var_os("SILICO_WRITE_EXPRESSION_REFERENCE").is_some() {
-        std::fs::write(REFERENCE, &text).unwrap();
-        return;
-    }
     assert!(
         valued > 1100 && refused > 300,
         "{valued} valued, {refused} refused"
     );
-
-    let reference = std::fs::read_to_string(REFERENCE).unwrap();
-    if reference != text {
-        let want: Vec<&str> = reference.lines().collect();
-        let got: Vec<&str> = text.lines().collect();
-        let differing =
-            want.iter().zip(&got).filter(|(w, g)| w != g).count() + want.len().abs_diff(got.len());
-        let first: Vec<String> = want
-            .iter()
-            .zip(&got)
-            .filter(|(w, g)| w != g)
-            .take(5)
-            .map(|(w, g)| format!("reference {w}\n     this {g}"))
-            .collect();
-        panic!(
-            "{differing} of {} lines differ from {REFERENCE} (first 5):\n{}",
-            want.len(),
-            first.join("\n")
-        );
-    }
+    hold(
+        "expression-reference.json",
+        "SILICO_WRITE_EXPRESSION_REFERENCE",
+        &text,
+    );
 }
