@@ -55,10 +55,13 @@ for l in lines:
 for k in kinds: say('KIND', k[1], rows.get(k[1], {}).get('kind'))
 say('FREECAD ran', len(rows), 'of', len(picked) + len(kinds), '%.0f s in' % (time.time() - START)); json.dump(rows, open(D + 'rows.json', 'w'))
 WAYS = ['pd', 'pd_far', 'pd_walk', 'pd_walk_far', 'ff', 'fs', 'sf', 'ss', 's_far', 'f_far', 'ss_none']
-right = lambda d, w: d.get(w) and abs(d[w][0] - d['want']) <= 1e-6 * d['want']
+LINE = 1e-3  # right is within 0.1%, as Silico's results are judged
+right = lambda d, w: d.get(w) and abs(d[w][0] - d['want']) <= LINE * d['want']
+fine = lambda d, w: d.get(w) and abs(d[w][0] - d['want']) <= 1e-6 * d['want']
 same = lambda a, b: a and b and abs(a[0] - b[0]) <= 1e-6 * max(abs(a[0]), 1e-9)
 for s, ks in sets.items():
     ds = [rows[k[1]] for k in ks if k[1] in rows]; say('RIGHT', s, len(ds), {w: sum(bool(right(d, w)) for d in ds) for w in WAYS})
+    say('RIGHT to a millionth', s, {w: sum(bool(fine(d, w)) for d in ds) for w in WAYS}); say('RIGHT in several solids', s, {w: sum(bool(right(d, w)) and d[w][1] > 1 for d in ds) for w in WAYS}); say('FREECAD', s, 'right', sum(bool(right(d, 'pd')) for d in ds), 'as Silico', sum(bool(not right(d, 'pd') and same(d.get('pd'), d.get('ss'))) for d in ds), 'wrong by another', sum(bool(d.get('pd') and not right(d, 'pd') and not same(d.get('pd'), d.get('ss'))) for d in ds), 'of them several solids', sum(bool(d.get('pd') and not right(d, 'pd') and not same(d.get('pd'), d.get('ss')) and d['pd'][1] > 1) for d in ds))
     say('LIKE FREECAD', s, {w: sum(bool(same(d.get('pd'), d.get(w))) for d in ds) for w in WAYS}); say('LIKE SILICO', s, {w: sum(bool(same(d.get('ss'), d.get(w))) for d in ds) for w in WAYS})
     say('SAME SHAPES', s, collections.Counter(tuple(sorted(a for a, b in d['sig'].items() if b)) for d in ds).most_common(8))
 for k in sets['silent']:

@@ -2,7 +2,7 @@
 # end or its profile's curves given in walking order; then FreeCAD's and Silico's own shapes
 # crossed in one boolean at FreeCAD's automatic setting.
 import json, math, os, FreeCAD, Part, Sketcher
-V = FreeCAD.Vector; D = '/dev/shm/seventh/'
+V = FreeCAD.Vector; D = '/dev/shm/seventh/'; LINE = 1e-3  # right is within 0.1%, as Silico's results are judged
 def curves(f, walk):
     at = {p['id']: V(p['x'], p['y'], 0) for p in f['points']}; out = []
     for l in f['lines']: out.append((l['from'], l['to'], Part.LineSegment(at[l['from']], at[l['to']])))
@@ -80,7 +80,7 @@ def grid(d, base, how, want):
                         if own and f.Area < 0: raise ValueError('a face inside out')
                         f = f.copy(); f.translate(V(0, 0, hi if far else lo)); t = f.extrude(V(0, 0, lo - hi if far else hi - lo))
                         if t.Volume < 0: t.reverse()
-                        z = getattr(base, how)(t, -1.0); got += 'R' if abs(z.Volume - want) <= 1e-6 * want else 'x'
+                        z = getattr(base, how)(t, -1.0); got += 'R' if abs(z.Volume - want) <= LINE * want else 'x'
                     except Exception as x: got += '!'; out.setdefault('why', repr(x)[:120])
                 out[('sketch plane' if own else 'found plane') + (', from the far end' if far else ', from the near end') + (', clockwise' if back else '')] = got
     return out
@@ -105,7 +105,7 @@ def based(d, tool, how, want):
                     a = Part.Face(pl, [w]) if own else Part.makeFace(w, 'Part::FaceMakerBullseye')
                     b = a.revolve(V(0, 0, 0), V(0, 0, 1), 360)
                     if b.Volume < 0: b.reverse()
-                    z = getattr(b, how)(tool, -1.0); got += 'R' if abs(z.Volume - want) <= 1e-6 * want else 'x'
+                    z = getattr(b, how)(tool, -1.0); got += 'R' if abs(z.Volume - want) <= LINE * want else 'x'
                     n = a.normalAt(0, 0); out.setdefault('faces', {})['own' if own else 'found'] = [r(n.x), r(n.y), r(n.z)]
                 except Exception as x: got += '!'; out.setdefault('why', repr(x)[:120])
             out[('sketch plane' if own else 'found plane') + (', drawn then placed' if late else ', drawn in place')] = got
