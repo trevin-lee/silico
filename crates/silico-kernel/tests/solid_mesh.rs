@@ -37,7 +37,7 @@ use silico_kernel::{
 use silico_protocol::vec3::{cross, dot, norm, sub};
 use silico_protocol::{
     Blob, EdgeCurve, EdgeDescription, FaceDescription, Generation, Hand, MeshSolid, Op, Reply,
-    ShapeData, SolidMesh, Surface, SweepOrientation, ThickJoin,
+    ShapeData, SolidMesh, Surface, SweepOrientation, SweepPath, ThickJoin,
 };
 
 const WORKER: &str = env!("CARGO_BIN_EXE_silico-mesh-worker");
@@ -896,6 +896,53 @@ fn far_side_torus() -> Shape {
 }
 
 #[test]
+fn a_face_the_mesher_gets_wrong_is_made_again() {
+    // The square 4 with a hole r 0.5 in it, swept a quarter round the circle r 20, at 6.25 mm: of
+    // some 300 bodies at five sizes each the only mesh that needs a face's edges cut in two before
+    // the face is right (docs/study/simulation-mesher.md, section 2).
+    let hole = reversed(vec![circle([1.0, 0.0], 0.5)]);
+    let square = super::sweep_curves::rectangle(-2.0, -2.0, 4.0, 4.0);
+    let square = face(SketchPlane::Xy, square, vec![hole]);
+    let swept = sweep_along(
+        &square,
+        &quarter_toward_minus_x(20.0),
+        SweepOrientation::Follow,
+        0.0,
+    );
+    let sound = meshed(&swept.unwrap().shape, sizes(6.249608, 1.249922)).unwrap();
+    // By Pappus: 16 x 20 less the hole's pi/4 x 21, by pi/2. An edge of 6.25 mm left straight on
+    // the wall r 22 is 0.22 mm off it, two thirds of that over its length, by the wall's 44 pi.
+    let by_hand = (320.0 - 5.25 * PI) * FRAC_PI_2;
+    assert_close("volume", volume(sound.mesh()), by_hand, 0.045);
+}
+
+#[test]
+fn a_face_the_mesher_never_gets_right_is_refused_and_not_tried_for_good() {
+    // The circle r 3 swept a quarter turn about an axis 3 from its centre, which it touches: its
+    // wall is nothing wide there, and no cutting of its edges makes it right.
+    let disc = face(SketchPlane::Xy, vec![circle([0.0, 0.0], 3.0)], Vec::new());
+    let swept = sweep_along(
+        &disc,
+        &quarter_toward_minus_x(3.0),
+        SweepOrientation::Follow,
+        0.0,
+    );
+    let shape = data(&swept.unwrap().shape);
+    let mesher = mesher().within(Duration::from_secs(60));
+    let refused = mesher.mesh(&shape, sizes(2.043, 0.4086), STUDY, &|_| ());
+    assert!(matches!(refused, Err(NoMesh::Unsound(_))), "{refused:?}");
+}
+
+/// The quarter arc of radius `r` on XZ from the origin, rising and turning toward −x about
+/// `(−r, 0, 0)`, to `(−r, 0, r)`.
+fn quarter_toward_minus_x(r: f64) -> SweepPath {
+    path(
+        SketchPlane::Xz,
+        vec![arc([-r, 0.0], r, 0.0, FRAC_PI_2, [0.0, 0.0], [-r, r])],
+    )
+}
+
+#[test]
 fn a_hollow_torus_in_a_block_keeps_every_faces_number() {
     let shape = hollowed_block();
     let faces = describe_whole(&shape).unwrap().faces;
@@ -1105,8 +1152,8 @@ fn a_mesh_that_takes_too_long_is_stopped_at_its_time() {
 
 #[test]
 fn a_mesh_its_caller_stops_ends_then_and_not_before() {
-    // As it starts, and 2 s into it: killed as it was reading the request, or as it was meshing
-    // it, which is what a system short of memory does too, so it's told so.
+    // As it starts, and 2 s into it: killed before it's read the request, or as it was meshing it,
+    // which is what a system short of memory does too, so it's told so.
     let at_once = |stop: StopMesh| stop();
     let later = |stop: StopMesh| {
         std::thread::spawn(move || {
@@ -1127,12 +1174,10 @@ fn a_mesh_its_caller_stops_ends_then_and_not_before() {
             took >= after && took < after + Duration::from_secs(20),
             "{took:?}"
         );
-        let killed = [ErrorCode::ResourceExhausted, ErrorCode::WorkerCrashed];
-        assert!(killed.contains(&error.code()), "{error}");
+        let cause = error.cause().unwrap();
+        assert!(cause.contains("signal 9 (SIGKILL)"), "{error}");
         if after > Duration::ZERO {
             assert_eq!(error.code(), ErrorCode::ResourceExhausted, "{error}");
-            let cause = error.cause().unwrap();
-            assert!(cause.contains("signal 9 (SIGKILL)"), "{error}");
         }
     }
 }

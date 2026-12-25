@@ -167,10 +167,21 @@ So the worker's Gmsh has the last, and no other patch for it (third_party/gmsh).
 
 ### What never ends
 
-Three meshes of Silico's shapes were still being made after 300 s, patched or not (run 51844700876): a sweep that touches its axis (`sweeps.e0000019`), at its default size, though at eight times it's meshed; and, at eight times theirs, a rod 0.5 mm across and 500 long, and a wire 2 mm across wound in thirty turns (`helices.x0000008`). Those two are then asked for elements some nine times as wide as they are.
+Three meshes of Silico's shapes were still being made after 300 s, patched or not (run 51844700876), as Gmsh comes: a sweep that touches its axis (`sweeps.e0000019`), at its default size, though at eight times it's meshed; and, at eight times theirs, a rod 0.5 mm across and 500 long, and a wire 2 mm across wound in thirty turns (`helices.x0000008`). Those two are then asked for elements some nine times as wide as they are. The worker's Gmsh now refuses the first two, in one and three minutes.
 
 - **No loop runs on.** Gmsh takes a curved face's mesh as right where all its triangles look the same way. Where some don't, it makes the face again by another method, and where that fails too, again with each of the face's edges cut in two. On these no try is right: the rod's wall had 992 triangles, then 1,404, 1,856, and on to 24,858 at the eighth, and at each all but one or two looked one way. Each try takes longer than the last.
-- **Without the other method** (`Mesh.AlgorithmSwitchOnFailure` 0) all three are refused within 1.5 s, their faces named. But so are six meshes that are sound with it: CTC 02's AP203 file and one of CTC 05's at the default size and twice it, another of CTC 05's at twice it, and a sweep of Silico's at eight times its own. So it stays on, and the limit on time is what ends them.
+- **Without the other method** (`Mesh.AlgorithmSwitchOnFailure` 0) all three are refused within 1.5 s, their faces named. But so are six meshes that are sound with it: CTC 02's AP203 file and one of CTC 05's at the default size and twice it, another of CTC 05's at twice it, and a sweep of Silico's at eight times its own. So it stays on.
+- **The tries are what's bounded.** `Mesh.MaxRetries` is how many times Gmsh cuts the edges in two, ten if it's not said. With it counted over the 1,581 meshes above (run 51855925383), only one sound mesh uses any: the sweep of a square with a hole in it at eight times its size (`sweeps.e0000022`, 6.249608 mm, 3,012 nodes), which uses one. At one and at ten the same 1,569 are sound, with the same bytes. So the worker sets one, the fewest that loses nothing:
+
+| `Mesh.MaxRetries` | The sweep that touches its axis | The rod, at eight times its size | The wire, at eight times its size |
+|---|---|---|---|
+| 0 | refused in 0.3 s, a face named | refused in 3 s, a face named | refused in 13 s, a face named |
+| 1 | refused in 52 s, a face named | refused in 166 and 190 s, no face named | past 300 s |
+| 2, 3, 4 | past 300 s | past 300 s | past 300 s |
+
+- **Of the three, the wire is left to the limit on time.** At its default size it's meshed.
+- **Why the rod's refusal names no face.** Out of tries, Gmsh leaves the face as it is and says nothing: there's no error to read, and the volume is then empty. What it does say is only which face it starts on, in its log, and a face it got right the second way has the same lines.
+- **It's the point the sweep touches its axis at that does it.** With the axis 0.1 µm clear of the circle, or more, it was meshed at half, one, two, and four times its size; touching, at none of them (at three tries each). Whether touching stops it hangs on the size: with one try it was refused at 0.51, 1, 1.5, 2.04, and 3.5 mm, in 52 s down to 10, and meshed at 0.75, 2.5, 3, and 4.09, in under half a second.
 
 ### What each refuses, and cutting closed faces
 
@@ -221,7 +232,7 @@ SIM.4 looked at where the worst-shaped elements are, and what they do to the str
 - two rods with a helix cut from them, where the first turn of the groove leaves a wall that opens at 1.7°;
 - a sweep whose walls meet its end's plane at 0°.
 
-Of the 28 NIST files it meshed then, one has any, CTC 05's AP242 file: two of its 74,615 elements. Five have some under 0.01. **There the body doesn't run out thin.** In each of the five looked at, one facet of the skin has its three corners all but in a line, and the elements on it are flat for that. The nodes on CTC 05's two, solved as below, were off by 0.03%, 0.02%, and 0.25% at worst, and those on its others by 0.19%, 0.2%, and 6.4%. The 2 × 40 cone has them too under 0.6 times the default, in the last 0.7 mm to its point. CTC 02's AP203 file, meshed since, has an edge 87 nm long, and must have some as flat as that beside it. They weren't looked at.
+Of the 28 NIST files it meshed then, one has any, CTC 05's AP242 file: two of its 74,615 elements. Five have some under 0.01. **There the body doesn't run out thin.** In each of the five looked at, one facet of the skin has its three corners all but in a line, and the elements on it are flat for that. The nodes on CTC 05's two, solved as below, were off by 0.03%, 0.02%, and 0.25% at worst, and those on its others by 0.19%, 0.2%, and 6.4%. The 2 × 40 cone has them too under 0.6 times the default, in the last 0.7 mm to its point. CTC 02's AP203 file, meshed since, has four under 0.001 of its 148,851, and 29 under 0.01: the four are at an edge 87 nm long, and their stress wasn't worked out.
 
 **What they do to the stress.** The forces of three stresses worked by hand were put on each mesh and solved: pure bending; one that goes as the square of the distance from the middle, so it changes slowly too; and one that goes through a whole wave in eight elements. The worst errors at the nodes, as shares of the highest stress, of elements under 0.01 and of those over 0.4:
 
@@ -360,7 +371,7 @@ Each row is one process under a time limit. Linux and macOS agreed on every outc
 - **Gmsh crashes too** (signal 11), on four of NIST's files on each platform, not all the same four, when it's given sizing by curvature and no least size. With a least size it didn't, on any shape at any size tried. Always send one.
 - **Cut a whole torus before the first try,** on a copy (section 2). The faces' numbers stay the solid's own. Cutting is no cure for running out of time: the one shape that did at the default size did again once cut.
 - **Netgen's process crashed on macOS after each "Meshing failed!"**, in both builds, as its Python ended. The error had been given by then, so a worker would have answered. It's a reason to end the worker after a failure, not go on with it.
-- **Neither has a limit on time.** Gmsh ran past 300 s on a sweep that touches its axis, on NIST CTC 04 at the finest sizes, and at one size each on a loft to a point and a cone; the worker's does on three (section 2). Netgen can loop, on NIST FTC 07 past 300 s, once it goes on to the volume with faces it couldn't mesh: it prints "NOT ALL FACES HAVE BEEN MESHED" and carries on.
+- **Neither has a limit on time.** Gmsh ran past 300 s on a sweep that touches its axis, on NIST CTC 04 at the finest sizes, and at one size each on a loft to a point and a cone; the worker's does on a coiled wire asked for elements nine times as wide as it is (section 2). Netgen can loop, on NIST FTC 07 past 300 s, once it goes on to the volume with faces it couldn't mesh: it prints "NOT ALL FACES HAVE BEEN MESHED" and carries on.
 - **The worker's Gmsh doesn't end on the prism whose base crosses itself:** it was still running after 60 s at 1, 2, and 5 mm, and only the worker's own time stops it. The rebuild is what keeps such a solid away, since the kernel refuses a result OCCT finds invalid. A solid from elsewhere, an import's, has to be checked before it's meshed.
 - **Stopping after the skin helps with either.** Gmsh makes the edges, the skin, and the volume in three calls, so the nodes can be counted before the volume. In Netgen it ends the loop: `GenerateMesh` takes a first and a last step. Run to the end of the skin, checked, and then run on, it gave the same bytes as in one go. The check is that every face has triangles and every edge of the skin has two. It names the faces at fault in a second or so, before the volume can loop.
 

@@ -322,6 +322,10 @@ void start_gmsh(const MeshHow &how) {
       // would spread the sizes at the rim, whatever the growth: `beside` answers for those.
       {"Mesh.SmoothRatio", (1 + how.growth) * (1 + how.growth)},
       {"Mesh.MeshSizeExtendFromBoundary", 0},
+      // A face it got wrong is made again with each of its edges cut in two, this many times at
+      // most: on a few it's never right, and it would go on for the ten Gmsh allows. One, since a
+      // sweep of a square with a hole in it needs one where its elements are wider than it is.
+      {"Mesh.MaxRetries", 1},
       {"Mesh.Optimize", 1},
       {"Mesh.OptimizeNetgen", 1},
       {"Mesh.SecondOrderLinear", 0}, // middles on the curved faces
