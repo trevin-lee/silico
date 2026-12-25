@@ -332,7 +332,7 @@ CORNER = [roller("x0"), roller("y0"), roller("z0")]
 HOOKE = "Hooke's law: a uniform stress satisfies every equation and every face"
 
 
-def pulled(poisson, load, turn=lambda v: [D(x) for x in v]):
+def pulled(poisson, load, bound, turn=lambda v: [D(x) for x in v]):
     """A bar in even tension: sigma = F / A, u = sigma L / E, and each side in by nu sigma h / E."""
     material = {"density": None, "elastic_modulus": 210000, "poisson_ratio": D(poisson)}
     stress = D(10000) / 100
@@ -341,18 +341,18 @@ def pulled(poisson, load, turn=lambda v: [D(x) for x in v]):
     tensor = [stress * a[i] * a[j] for i, j in ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (2, 0))]
     far, corner = turn((along, side, side)), turn((100, 10, 10))
     out = [
-        says("von_mises", EVERY, stress, "MPa", "F / A", HOOKE, "1e-2"),
-        says("stress", EVERY, tensor, "MPa", "F / A along the bar alone, sigma a a^T", HOOKE, "1e-2"),
-        says("movement_along", on("x1"), along, "mm", "sigma L / E", HOOKE, "1e-2", along=a),
-        says("movement_along", on("y1"), side, "mm", "-nu sigma h / E", HOOKE, "1e-2", along=turn((0, 1, 0))),
-        says("movement_along", on("z1"), side, "mm", "-nu sigma h / E", HOOKE, "1e-2", along=turn((0, 0, 1))),
-        says("movement", {"at": corner}, far, "mm", "the three, together", HOOKE, "1e-2"),
-        says("greatest_movement", {"at": corner}, length(far), "mm", "the root of the sum of the three's squares", HOOKE, "1e-2"),
-        *rests(held("x0"), [(turn((100, 5, 5)), times(10000, a))], "1e-2"),
+        says("von_mises", EVERY, stress, "MPa", "F / A", HOOKE, bound),
+        says("stress", EVERY, tensor, "MPa", "F / A along the bar alone, sigma a a^T", HOOKE, bound),
+        says("movement_along", on("x1"), along, "mm", "sigma L / E", HOOKE, bound, along=a),
+        says("movement_along", on("y1"), side, "mm", "-nu sigma h / E", HOOKE, bound, along=turn((0, 1, 0))),
+        says("movement_along", on("z1"), side, "mm", "-nu sigma h / E", HOOKE, bound, along=turn((0, 0, 1))),
+        says("movement", {"at": corner}, far, "mm", "the three, together", HOOKE, bound),
+        says("greatest_movement", {"at": corner}, length(far), "mm", "the root of the sum of the three's squares", HOOKE, bound),
+        *rests(held("x0"), [(turn((100, 5, 5)), times(10000, a))], bound),
     ]
     push, arm = (10000, "the pull"), (50, "the pull, 5 mm from the bar's side")
     for name in ("y0", "z0"):
-        out += rests(held(name), [((0, 0, 0), (0, 0, 0))], "1e-2", (push, arm))
+        out += rests(held(name), [((0, 0, 0), (0, 0, 0))], bound, (push, arm))
     loads = [force(10000, ["x1"], "normal", True)] if load == "force" else [{"type": "pressure", "pressure": 100, "faces": ["x1"], "reversed": True}]
     return material, loads, out
 
@@ -364,11 +364,11 @@ def cases():
         made.append({"name": name, "row": row, "kind": kind, "shape": shape_, "material": material, "fixtures": fixtures, "loads": loads, **more, "expected": expected, "note": note})
 
     # The bar.
-    for name, poisson, load in (("bar_force", "0.3", "force"), ("bar_pressure", "0.3", "pressure"), ("bar_poisson_0_49", "0.49", "force"), ("bar_poisson_below_0", "-0.3", "force")):
-        material, loads, out = pulled(poisson, load)
+    for name, poisson, load, bound in (("bar_force", "0.3", "force", "2e-11"), ("bar_pressure", "0.3", "pressure", "2e-11"), ("bar_poisson_0_49", "0.49", "force", "5e-11"), ("bar_poisson_below_0", "-0.3", "force", "5e-12")):
+        material, loads, out = pulled(poisson, load, bound)
         note = "Even tension. The greatest movement is the length of all three parts at the far corner, not the 0.0476190 along the bar."
         case(name, "the bar" + ("" if poisson == "0.3" else " at other Poisson's ratios"), EXACT, "bar", material, CORNER, loads, out, note)
-    material, loads, out = pulled("0.3", "force", turned)
+    material, loads, out = pulled("0.3", "force", "1e-11", turned)
     note = "The bar turned 30 degrees about (1, 2, 2) / 3 through the origin, by the right hand, so every normal has three parts. Its two side rollers push on nothing."
     case("bar_turned", "the first, turned", EXACT, "bar_turned", material, CORNER, loads, out, note)
 
@@ -377,19 +377,19 @@ def cases():
     pull = D(8000) * D(10) ** -9 * 125000
     moved = lambda x: pull * (100 * D(x) - D(x) ** 2 / 2) / 210000
     hangs = "statics of what hangs past x; exact with nu = 0"
-    out = [says("von_mises", {"at": [x, 5, 10]}, pull * (100 - x), "MPa", "rho g (L - x)", hangs, "1e-2") for x in (25, 50)]
+    out = [says("von_mises", {"at": [x, 5, 10]}, pull * (100 - x), "MPa", "rho g (L - x)", hangs, "2e-12") for x in (25, 50)]
     out += [
-        says("highest_stress", on("x0"), pull * 100, "MPa", "rho g L", hangs, "1e-2"),
-        says("movement_along", {"at": [50, 5, 10]}, moved(50), "mm", "rho g (L x - x^2 / 2) / E", "the stress over E, summed from the held end", "1e-2", along=[1, 0, 0]),
-        says("greatest_movement", on("x1"), moved(100), "mm", "rho g L^2 / 2E", "the same", "1e-2"),
-        *rests(held("x0"), [((50, 5, 5), (pull * 10000, 0, 0))], "1e-2"),
+        says("highest_stress", on("x0"), pull * 100, "MPa", "rho g L", hangs, "2e-12"),
+        says("movement_along", {"at": [50, 5, 10]}, moved(50), "mm", "rho g (L x - x^2 / 2) / E", "the stress over E, summed from the held end", "2e-12", along=[1, 0, 0]),
+        says("greatest_movement", on("x1"), moved(100), "mm", "rho g L^2 / 2E", "the same", "2e-12"),
+        *rests(held("x0"), [((50, 5, 5), (pull * 10000, 0, 0))], "2e-12"),
     ]
     loads = [{"type": "gravity", "acceleration": 125000, "along": "x", "reversed": False}]
     case("bar_hung", "the same at nu 0 and 8,000 kg/m3", EXACT, "bar", material, CORNER, loads, out, "The movement is a quadratic, which a straight-sided C3D10 holds exactly, and the stress a line.")
 
     weight = D(7850) * D(10) ** -9 * 10000 * G
     loads = [{"type": "gravity", "acceleration": G, "along": "z", "reversed": True}]
-    out = rests(held("x0"), [((50, 5, 5), (0, 0, -weight))], "1e-2")
+    out = rests(held("x0"), [((50, 5, 5), (0, 0, -weight))], "5e-10")
     case("bar_weight", "the bar under gravity", EXACT, "bar", STEEL, [fixed("x0")], loads, out, "Held by one end, and its weight along -z, so its moment tells too. At a fixed end its stress has no such answer: only the reaction is exact.")
 
     # The stepped block.
@@ -399,7 +399,7 @@ def cases():
         pushes_, turns = reaction(forces)
         rows.append({"name": name, "load": load, "force": pushes_, "moment": turns, "moment_about": reaction(forces, ABOUT)[1], "of": [size, size * 72 / 1000]})
     in_turn = {
-        "about": list(ABOUT), "formula": "-(F, c x F), c the centroid of the face or the body", "source": "statics", "bound": D("1e-2"),
+        "about": list(ABOUT), "formula": "-(F, c x F), c the centroid of the face or the body", "source": "statics", "bound": D("2e-13"),
         "of": "each bound is a share of the load, all its faces' together, and for a moment of that at the end of 72 mm, the block's longest side", "rows": rows,
     }
     note = "Fixed on its bottom, one load at a time. The moments are about the origin, and `moment_about` about `about`. All four lower sides share an edge with the held face, so part of a load on one goes straight into the fixture. Exact on any mesh, a flat, straight-edged face's nodal forces keeping its load's force and moment: so a coarse one, for 180 solves."
@@ -410,10 +410,10 @@ def cases():
     share = [700 * side / (side + top), 700 * top / (side + top)]
     pushed, turns = reaction([((0, 0, 15), (share[0], 0, 0)), ((0, 0, 30), (share[1], 0, 0))])
     out = [
-        says("share", {"face": "side"}, [share[0], 0, 0], "N", "F x 2 pi r h / (2 pi r h + pi r^2) = F x 2h / (2h + r)", "the areas by hand", "1e-2"),
-        says("share", {"face": "top"}, [share[1], 0, 0], "N", "F x r / (2h + r)", "the areas by hand", "1e-2"),
-        says("force", held("bottom"), pushed, "N", "the load, turned round", "statics", "1e-2"),
-        says("moment", held("bottom"), turns, "N m", "-(600 x 15 + 100 x 30) about y", "statics", "1e-2", kind=SMOOTH, floor="0.000005"),
+        says("share", {"face": "side"}, [share[0], 0, 0], "N", "F x 2 pi r h / (2 pi r h + pi r^2) = F x 2h / (2h + r)", "the areas by hand", "1e-14"),
+        says("share", {"face": "top"}, [share[1], 0, 0], "N", "F x r / (2h + r)", "the areas by hand", "1e-14"),
+        says("force", held("bottom"), pushed, "N", "the load, turned round", "statics", "2e-12"),
+        says("moment", held("bottom"), turns, "N m", "-(600 x 15 + 100 x 30) about y", "statics", "5e-6", kind=SMOOTH, floor="0.000005"),
     ]
     note = "The shares and the reaction's force are exact on any mesh. The moment isn't: where a curved face's weights act is the mesh's (the design's 2.1). Shared half and half it would be -15.75 N m."
     case("cylinder_total", "`total` over a cylinder's side and a flat face", EXACT, "cylinder", STEEL, [fixed("bottom")], [force(700, ["side", "top"], "x", share="total")], out, note)
@@ -427,14 +427,14 @@ def cases():
     beam = "Timoshenko's beam, k = 5/6"
     down = [force(1000, ["x1"], "z", True)]
     out = [
-        says("movement_along", {"at": [100, 5, 5]}, -tip, "mm", "-(P L^3 / 3EI + P L / kGA)", beam, "1e-2", along=[0, 0, 1]),
-        says("greatest_movement", {"on": [["x1", "z0"], ["x1", "z1"]]}, (tip**2 + (slope * 5) ** 2).sqrt(), "mm", "the root of the tip's square and of (P L^2 / 2EI) h / 2 squared, along x", beam, "1e-2"),
-        *rests(held("x0"), [((100, 5, 5), (0, 0, -1000))], "1e-2", kind=EXACT),
+        says("movement_along", {"at": [100, 5, 5]}, -tip, "mm", "-(P L^3 / 3EI + P L / kGA)", beam, "2e-4", along=[0, 0, 1]),
+        says("greatest_movement", {"on": [["x1", "z0"], ["x1", "z1"]]}, (tip**2 + (slope * 5) ** 2).sqrt(), "mm", "the root of the tip's square and of (P L^2 / 2EI) h / 2 squared, along x", beam, "2e-4"),
+        *rests(held("x0"), [((100, 5, 5), (0, 0, -1000))], "5e-10", kind=EXACT),
     ]
     note = "The solid, by spectral elements that aren't in this folder, moves 1.916111 at the end face's middle (0.004% under), 1.916372 along its two edges (0.009% over), and 1.921705 in all there."
     case("cantilever_tip", "a cantilever", THEORY, "bar", material, [fixed("x0")], down, out, note)
-    out = [says("stress_along", {"at": [x, 5, 10]}, at(x), "MPa", "P (L - x) c / I", "beam theory; exact away from both ends", "1e-2", floor="0.00001", along=[1, 0, 0]) for x in (10, 50)]
-    out += [says("von_mises", {"at": [10, 5, 10]}, at(10), "MPa", "the same: nothing else acts on the top", "beam theory", "1e-2", floor="0.00001")]
+    out = [says("stress_along", {"at": [x, 5, 10]}, at(x), "MPa", "P (L - x) c / I", "beam theory; exact away from both ends", bound, floor="0.00001", along=[1, 0, 0]) for x, bound in ((10, "7e-5"), (50, "1e-5"))]
+    out += [says("von_mises", {"at": [10, 5, 10]}, at(10), "MPa", "the same: nothing else acts on the top", "beam theory", "6e-5", floor="0.00001")]
     note = "With nu = 0 the wall stops nothing from thinning, and what it does to the shear dies out as e^(-3.7488 x / c), 0.00055 of itself one depth away. Spectral elements that aren't in this folder have 539.9955 there, 0.0008% under."
     case("cantilever_one_depth", "the same, one depth from the root", SMOOTH, "bar", material, [fixed("x0")], down, out, note)
 
@@ -450,19 +450,19 @@ def cases():
     bore, outside = on("bore"), on("outside")
     side = (p * a * 20, "the pressure's push on either cut")
     out = [
-        says("hoop_stress", bore, hoop(a), "MPa", "p (b^2 + a^2) / (b^2 - a^2)", lame, "1e-2", **six),
-        says("radial_stress", bore, radial(a), "MPa", "-p", lame, "1e-2", **six),
-        says("von_mises", bore, mises(a), "MPa", "sqrt(((s_t - s_r)^2 + s_r^2 + s_t^2) / 2)", lame, "1e-2", **six),
-        says("highest_stress", bore, mises(a), "MPa", "the same: it falls all the way out", lame, "1e-2", **six),
-        says("hoop_stress", outside, hoop(b), "MPa", "2 p a^2 / (b^2 - a^2)", lame, "1e-2", **six),
-        says("movement_outward", bore, out_by(a), "mm", "(a / E) (s_t - nu s_r)", lame, "1e-2", **six),
-        says("movement_outward", outside, out_by(b), "mm", "(b / E) s_t", lame, "1e-2", **six),
-        says("movement_along", on("z1"), -shorter, "mm", "-nu (s_r + s_t) L / E", lame, "1e-2", along=[0, 0, 1], **six),
-        says("greatest_movement", on("bore", "z1"), (out_by(a) ** 2 + shorter**2).sqrt(), "mm", "the root of the outward's and z's squares", lame, "1e-2", **six),
-        says("force", held("x0"), [-p * a * 20, 0, 0], "N", "-p a L, the pressure on the bore as seen along x", "statics; exact on any mesh, as the bore's four edges lie in the planes they should", "1e-2", kind=EXACT),
-        says("force", held("y0"), [0, -p * a * 20, 0], "N", "-p a L", "statics", "1e-2", kind=EXACT),
-        says("force", held("z0"), [0, 0, 0], "N", "nothing acts along z", "statics", "1e-2", of=side, kind=EXACT),
-        says("moment", "every fixture", [p * a * 200 / 1000, -p * a * 200 / 1000, 0], "N m", "(p a L^2 / 2, -p a L^2 / 2, 0): the push passes through the axis at half the height", "statics", "1e-2", **six),
+        says("hoop_stress", bore, hoop(a), "MPa", "p (b^2 + a^2) / (b^2 - a^2)", lame, "0.0019", **six),
+        says("radial_stress", bore, radial(a), "MPa", "-p", lame, "0.009", **six),
+        says("von_mises", bore, mises(a), "MPa", "sqrt(((s_t - s_r)^2 + s_r^2 + s_t^2) / 2)", lame, "0.0029", **six),
+        says("highest_stress", bore, mises(a), "MPa", "the same: it falls all the way out", lame, "4.5e-4", **six),
+        says("hoop_stress", outside, hoop(b), "MPa", "2 p a^2 / (b^2 - a^2)", lame, "4.6e-4", **six),
+        says("movement_outward", bore, out_by(a), "mm", "(a / E) (s_t - nu s_r)", lame, "4e-5", **six),
+        says("movement_outward", outside, out_by(b), "mm", "(b / E) s_t", lame, "1e-5", **six),
+        says("movement_along", on("z1"), -shorter, "mm", "-nu (s_r + s_t) L / E", lame, "1.4e-4", along=[0, 0, 1], **six),
+        says("greatest_movement", on("bore", "z1"), (out_by(a) ** 2 + shorter**2).sqrt(), "mm", "the root of the outward's and z's squares", lame, "7e-6", **six),
+        says("force", held("x0"), [-p * a * 20, 0, 0], "N", "-p a L, the pressure on the bore as seen along x", "statics; exact on any mesh, as the bore's four edges lie in the planes they should", "2e-13", kind=EXACT),
+        says("force", held("y0"), [0, -p * a * 20, 0], "N", "-p a L", "statics", "2e-13", kind=EXACT),
+        says("force", held("z0"), [0, 0, 0], "N", "nothing acts along z", "statics", "2e-13", of=side, kind=EXACT),
+        says("moment", "every fixture", [p * a * 200 / 1000, -p * a * 200 / 1000, 0], "N m", "(p a L^2 / 2, -p a L^2 / 2, 0): the push passes through the axis at half the height", "statics", "5e-6", **six),
     ]
     note = "A quarter, on rollers on its two cuts and one end. With a roller on both ends it would be another answer (plane strain)."
     case("pipe", "a thick cylinder", SMOOTH, "pipe_quarter", {**material, "poisson_ratio": poisson}, CORNER, [{"type": "pressure", "pressure": 1, "faces": ["bore"], "reversed": False}], out, note)
@@ -474,18 +474,18 @@ def cases():
 
     # Thin parts, and what holds one.
     thin = [
-        ("thin_block", "block", 1000, [fixed("x0")], "x1", "the stout one the others are set against", None),
-        ("thin_strip_1", "strip_1", D("0.1"), [fixed("x0")], "x1", "300 times as long as deep", None),
-        ("thin_strip_1_far", "strip_1_far", D("0.1"), [fixed("x0")], "x1", "the same, its corner at (1000, 1000, 1000)", None),
-        ("thin_strip_thinnest", "strip_thinnest", D("0.01"), [fixed("x0")], "x1", "1,000 times as long as deep, so its reactions are good to fewer digits", None),
-        ("thin_bar_sleeved", "bar_sleeved", 100, [fixed("x0", "y0", "y1", "z0", "z1")], "end", "held on every side for 250 of its 300", None),
-        ("thin_plate_200000_nodes", "plate_fine", 100, [fixed("x0")], "x1", "of at least 200,000 nodes, at this size. A plate and not a block, since a block of so many needs more memory than half a hosted runner's 16 GB", 2),
-        ("thin_strip_refused", "strip_too_thin", D("0.001"), [fixed("x0")], "x1", "2,500 times as long as deep: rounding is worth more than a thousandth of its load, so there's no reaction to say", None),
+        ("thin_block", "block", 1000, [fixed("x0")], "x1", "the stout one the others are set against", None, "5e-12"),
+        ("thin_strip_1", "strip_1", D("0.1"), [fixed("x0")], "x1", "300 times as long as deep", None, "1e-5"),
+        ("thin_strip_1_far", "strip_1_far", D("0.1"), [fixed("x0")], "x1", "the same, its corner at (1000, 1000, 1000)", None, "1e-5"),
+        ("thin_strip_thinnest", "strip_thinnest", D("0.01"), [fixed("x0")], "x1", "1,000 times as long as deep, so its reactions are good to fewer digits", None, "2e-4"),
+        ("thin_bar_sleeved", "bar_sleeved", 100, [fixed("x0", "y0", "y1", "z0", "z1")], "end", "held on every side for 250 of its 300", None, "2e-12"),
+        ("thin_plate_200000_nodes", "plate_fine", 100, [fixed("x0")], "x1", "of at least 200,000 nodes, at this size. A plate and not a block, since a block of so many needs more memory than half a hosted runner's 16 GB", 2, "1e-7"),
+        ("thin_strip_refused", "strip_too_thin", D("0.001"), [fixed("x0")], "x1", "2,500 times as long as deep: rounding is worth more than a thousandth of its load, so there's no reaction to say", None, None),
     ]
-    for name, shape_, newtons, fixtures, end, what, size in thin:
+    for name, shape_, newtons, fixtures, end, what, size, bound in thin:
         centre = SHAPES[shape_]["faces"][end]["centre"]
         refused = name.endswith("refused")
-        out = [] if refused else rests("every fixture", [(centre, (0, 0, -D(newtons)))], "1e-2")
+        out = [] if refused else rests("every fixture", [(centre, (0, 0, -D(newtons)))], bound)
         more = {"size": size} if size else {}
         more.update({"refused": "the arithmetic can't carry this solve"} if refused else {})
         case(name, "what rounding does to a thin part", EXACT, shape_, {**material, "poisson_ratio": D("0.3")}, fixtures, [force(newtons, [end], "z", True)], out, "One end fixed and the other pushed down: " + what + ".", **more)
@@ -527,7 +527,7 @@ ABOUT_FILE = {
     "where": "`every node`: the worst of them all. `on`: every node on all the faces of any one list, or, of a greatest value, that its place is such a node. `at`: at this point of the skin, by the shape functions of the facet it's in, or, of a greatest value, its place. `fixture`: the one that holds this face.",
     "kind": "How a case is judged (section 16), and any row of it that has none of its own. exact: on one mesh. theory and published: on one mesh too, within the source's own error and the mesh's. smooth: at the case's size and at half of it, the finer within `bound`, and its error at most half the coarser's unless the coarser is within ten times `floor`.",
     "floor": "The reference's own relative error, or that of the six digits a result is shown to.",
-    "bound": "The most a value may miss by, as a share of its own largest part, or of `of` where that's given, a size stated by hand with why. An exact one's is ten times the worst miss of a sound solve, on Linux and macOS both.",
+    "bound": "The most a value may miss by, as a share of its own largest part, or of `of` where that's given, a size stated by hand with why. An exact one's is ten times the worst miss of a sound solve, on Linux and macOS both, its first digit up to 1, 2, or 5. A smooth one's is at most three times the finer mesh's error, or its floor where that's greater. A theory's or a published one's is the source's own error and the mesh's.",
 }
 
 
