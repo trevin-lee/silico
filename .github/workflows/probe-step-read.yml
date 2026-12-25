@@ -1,0 +1,50 @@
+# Temporary: the STEP reader's tests, its deliberately wrong versions, and the stress test, on
+# the branch probe/step-read-uses alone, deleted with it.
+name: probe step read
+on:
+  push:
+    branches: [probe/step-read-uses]
+concurrency:
+  group: probe-step-read
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: "0"
+jobs:
+  probe:
+    name: part ${{ matrix.part }} of 2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: ./.github/actions/prepare
+        id: prepare
+        with:
+          rust-key: gate
+      - name: Lint
+        if: ${{ matrix.part == 1 }}
+        run: |
+          cd "$SILICO_GATE_TREE"
+          pixi run -- cargo fmt --all -- --check
+          pixi run -- cargo clippy --keep-going -p silico-protocol -p silico-core -p silico-kernel -p silico-oracle --all-targets -- -D warnings
+      - name: Tests
+        if: ${{ !cancelled() && matrix.part == 1 && steps.prepare.outcome == 'success' }}
+        run: |
+          cd "$SILICO_GATE_TREE"
+          pixi run -- cargo nextest run -p silico-kernel -p silico-protocol -p silico-core -p silico-oracle --no-fail-fast -E 'test(/step/) | binary(silico-step-worker)'
+      - name: Stress
+        if: ${{ !cancelled() && matrix.part == 2 && steps.prepare.outcome == 'success' }}
+        run: |
+          cd "$SILICO_GATE_TREE"
+          STRESS_RUNS=3 pixi run stress
+          sha256sum target/occt/stress/run*.json tests/determinism/stress-reference.json
+      - name: Wrong versions
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          cd "$SILICO_GATE_TREE"
+          python3 -I probe/evil.py ${{ matrix.part }}/2
