@@ -53,7 +53,7 @@ class Joint:
     """The joint's mesh, body by body: node numbers are shared inside a body alone, so the
     plates and the bolt meet only through ties or contact."""
 
-    def __init__(self, plate, grip, head, thick, around=4, layers=4, kind="C3D10", cut="wedges", shank=SHANK, hole=HOLE, nut=None, washer=None, bracket=None, counterbore=None, sharp=0, ringed=None):
+    def __init__(self, plate, grip, head, thick, around=4, layers=4, kind="C3D10", cut="wedges", shank=SHANK, hole=HOLE, nut=None, washer=None, bracket=None, counterbore=None, sharp=0, ringed=None, relief=None):
         # Radii: the `plate`'s, the `head`'s, the `nut`'s at the other end (or as the head's),
         # the `shank`'s, and the `hole`'s. `washer`, if any, is (bore, outside, thickness), one
         # under each head and inside the `grip`; the plates share the rest of it evenly.
@@ -71,6 +71,8 @@ class Joint:
         # the head's edge too, and `sharp` divides that plate's rings there, at its hole, and at the
         # counterbore's foot.
         # `ringed` puts a circle of nodes at that radius of the plates, for a load that starts there.
+        # `relief` (radius, depth) cuts the first plate back where it meets the second, from its hole
+        # out to that radius, less than the washer's.
         # `sharp` halves the ring of elements beside each edge that bears when a joint pries (the
         # hole's, the head's and nut's, the washers') that many times: what presses there is a
         # ring a few tenths of a millimetre wide.
@@ -99,6 +101,8 @@ class Joint:
             collar = self.ring([shank, self.bore, *self.edged(self.grade(self.bore, out, size), out)[1:]], around)
             self.stack("bolt", collar, rows(low, low + thick, heads))
         radii = self.edged(self.grade(hole, seat, size), hole, seat)
+        if relief:
+            radii = self.edged(self.grade(hole, relief[0], size), hole, relief[0]) + self.edged(self.grade(relief[0], seat, size), relief[0], seat)[1:]
         if bracket:
             wall = self.ring(radii, around) + self.square(seat, *bracket, around, size)
         elif plate > seat:
@@ -119,7 +123,11 @@ class Joint:
             self.stack("lower", wall_low, rows(0, split, layers))
             self.stack("upper", wall, rows(split, grip - under, layers))
         else:
-            self.stack("lower", wall, rows(under, half, layers))
+            deep = half - relief[1] if relief else half
+            self.stack("lower", wall, rows(under, deep, layers))
+            if relief:
+                left = [cell for cell in wall if min(math.hypot(*p) for p in cell) > relief[0] - 1e-9]
+                self.stack("lower", left, rows(deep, half, 2))
             self.stack("upper", wall, rows(half, grip - under, layers))
         for body, out, low in (("washer", head, 0), ("nut washer", self.nut, grip - under)):
             if body.split()[0].replace("washer", "head") in self.ends:
@@ -840,6 +848,18 @@ def pry(ccx, threads, only=""):
             if re.search(only, name) and mesh in on:
                 joint = Joint(40.0, 2 + left + whole, 7.665, 10.0, counterbore=(deep, left, 20.0, foot), **made)
                 good &= solve(ccx, name, joint, preload, services, load_to=(20.0, 40.0), foreseen=by_model, **how)
+        name = f"counterbored to 4, 23 across, 10 thick, aluminium: {mesh}"
+        if re.search(only, name) and mesh in finer:
+            joint = Joint(40.0, 2 + 4.0 + 10.0, 7.665, 10.0, counterbore=(11.4975, 4.0, 20.0, True), **made)
+            good &= solve(ccx, name, joint, preload, services, load_to=(20.0, 40.0), plates=70000.0, foreseen=[33173.0, 32948.0, 34111.0, 37599.0, 42792.0], **how)
+        # Joint B with a relief where its plates meet, and without, under a load where the formula
+        # has it and one on the plates themselves.
+        for what, relief, under, out in (("whole", None, (0.196, 0.1961, 0.1964), (-0.0053, 0.0039, 0.0205)), ("relieved", (9.0, 2.0), (0.2226, 0.2226, 0.2229), (-0.0142, -0.0091, -0.0001))):
+            for place, load_to, shares in (("under its head", "under", under), ("on its plates", (14.0, 20.0), out)):
+                name = f"joint B {what}, load {place}: {mesh}"
+                if re.search(only, name) and mesh == "C3D8I, edges":
+                    joint, pulls = Joint(20.0, 28.0, 7.665, 10.0, ringed=14.0, relief=relief, **made), services[1:4]
+                    good &= solve(ccx, name, joint, preload, pulls, load_to=load_to, foreseen=[preload + share * pull for share, pull in zip(shares, pulls)], **how)
         name = f"round, 5 thick, small loads: {mesh}"
         if re.search(only, name) and mesh == "C3D8I, edges":
             joint, small = Joint(40.0, 14.0, 7.665, 10.0, ringed=20.0, **made), [round(preload * part, 1) for part in (0.05, 0.095, 0.15, 0.2)]
