@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command};
 
 use rustix::process::{Pid, Signal, kill_process};
-use silico_core::ErrorCode;
+use silico_core::{Error, ErrorCode};
 
 use crate::bench::{AMPLE, Bench, runs, within_wait};
 use crate::wait::promptly;
@@ -19,25 +19,30 @@ fn send(pid: &str, signal: Signal) {
 /// closed, or printing to a pipe nobody reads now, which it ignores.
 const BUSY: [&str; 3] = ["sleep", "close\nsleep", "babble"];
 
+/// What the core says of a solve whose worker got `signal` while its solver did `busy`. The
+/// solve's time is ten times what this waits, so a worker that looks alive while the solver
+/// holds its socket fails here.
+fn solve_of_a_worker_sent(signal: Signal, busy: &'static str) -> Error {
+    promptly("the solve of a worker sent a signal", move || {
+        let bench = Bench::new();
+        let deck = format!("pid {}\n{busy}", bench.pid_file().display());
+        let pid_file = bench.pid_file();
+        bench
+            .run(&deck, &["job.frd"], AMPLE, &|worker| {
+                let pid_file = pid_file.clone();
+                std::thread::spawn(move || {
+                    within_wait("the solver started", || pid_file.exists());
+                    send(&worker.pid().to_string(), signal);
+                });
+            })
+            .unwrap_err()
+    })
+}
+
 #[test]
 fn a_worker_killed_under_its_solver_is_a_crash_at_once() {
     for busy in BUSY {
-        // The solve's time is ten times what this waits, so a worker that looks alive while
-        // the solver holds its socket fails here.
-        let error = promptly("the solve of a killed worker", move || {
-            let bench = Bench::new();
-            let deck = format!("pid {}\n{busy}", bench.pid_file().display());
-            let pid_file = bench.pid_file();
-            bench
-                .run(&deck, &["job.frd"], AMPLE, &|worker| {
-                    let pid_file = pid_file.clone();
-                    std::thread::spawn(move || {
-                        within_wait("the solver started", || pid_file.exists());
-                        send(&worker.pid().to_string(), Signal::KILL);
-                    });
-                })
-                .unwrap_err()
-        });
+        let error = solve_of_a_worker_sent(Signal::KILL, busy);
         assert_eq!(error.code(), ErrorCode::WorkerCrashed, "{error}");
         assert_eq!(error.parameter(), None, "{error}");
         assert_eq!(
@@ -53,36 +58,35 @@ fn a_worker_killed_under_its_solver_is_a_crash_at_once() {
 }
 
 #[test]
-fn a_worker_asked_to_end_ends_its_solver_first() {
-    for busy in BUSY {
-        let error = promptly("the solve of a worker asked to end", move || {
-            let bench = Bench::new();
-            let deck = format!("pid {}\n{busy}", bench.pid_file().display());
-            let pid_file = bench.pid_file();
-            bench
-                .run(&deck, &["job.frd"], AMPLE, &|worker| {
-                    let pid_file = pid_file.clone();
-                    std::thread::spawn(move || {
-                        within_wait("the solver started", || pid_file.exists());
-                        send(&worker.pid().to_string(), Signal::TERM);
-                    });
-                })
-                .unwrap_err()
-        });
-        // As if it hadn't been caught, so the advice is what a stop from outside gets.
-        assert_eq!(error.code(), ErrorCode::WorkerCrashed, "{error}");
-        let cause = error.cause().unwrap();
-        assert!(
-            cause.starts_with("it was killed by signal 15 (SIGTERM)"),
-            "{cause}"
-        );
-        assert!(
-            error
-                .suggestion()
-                .unwrap()
-                .starts_with("try the request again: "),
-            "{error}"
-        );
+fn a_worker_asked_to_end_is_a_crash_by_what_asked_it() {
+    // As if it hadn't been caught, so the advice is what a stop from outside gets.
+    let error = solve_of_a_worker_sent(Signal::TERM, "sleep");
+    assert_eq!(error.code(), ErrorCode::WorkerCrashed, "{error}");
+    let cause = error.cause().unwrap();
+    assert!(
+        cause.starts_with("it was killed by signal 15 (SIGTERM)"),
+        "{cause}"
+    );
+    let suggestion = error.suggestion().unwrap();
+    assert!(
+        suggestion.starts_with("try the request again: "),
+        "{suggestion}"
+    );
+}
+
+#[test]
+fn a_worker_asked_to_end_leaves_nothing_by_itself() {
+    for (busy, signal) in BUSY
+        .into_iter()
+        .zip([Signal::TERM, Signal::INT, Signal::HUP])
+    {
+        // Its core stopped, so what's killed and removed is the worker's doing.
+        let (bench, mut core, worker, solver) = doomed(busy);
+        send(&core.id().to_string(), Signal::STOP);
+        send(&worker, signal);
+        assert_ended(&bench, &worker, &solver);
+        core.kill().unwrap();
+        core.wait().unwrap();
     }
 }
 

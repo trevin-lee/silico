@@ -6,7 +6,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use silico_core::simulation_worker::{
-    CCX_ENV, SIMULATION_WORKER_ENV, SimulationWorkers, SolveLimits,
+    CCX_ENV, SIMULATION_WORKER_ENV, SimulationWorkers, SolveLimits, worker_path,
 };
 use silico_core::{Error, ErrorCode};
 use silico_protocol::{Blob, MemoryWatch};
@@ -118,7 +118,7 @@ fn the_worker_and_the_solver_are_those_the_environment_names() {
     }
     // This test again, in a process whose environment can be set.
     let bench = Bench::new();
-    let status = Command::new(std::env::current_exe().unwrap())
+    let out = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "solve::the_worker_and_the_solver_are_those_the_environment_names",
@@ -126,9 +126,17 @@ fn the_worker_and_the_solver_are_those_the_environment_names() {
         .env(FOUND, bench.solves())
         .env(SIMULATION_WORKER_ENV, WORKER)
         .env(CCX_ENV, PROGRAM)
-        .status()
+        .output()
         .unwrap();
-    assert!(status.success());
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && said.contains("1 passed"), "{said}");
+}
+
+#[test]
+fn the_worker_is_looked_for_by_its_name_beside_silico() {
+    let whole = |path: &Path| path.canonicalize().unwrap();
+    let found = worker_path().unwrap();
+    assert_eq!(whole(&found), whole(Path::new(WORKER)));
 }
 
 #[test]
@@ -173,8 +181,8 @@ fn a_solver_that_never_ends_is_stopped_at_its_time() {
         let mut said = "4.0 s";
         if !bench.pid_file().exists() {
             // A machine so loaded that the time went before the solver had started.
-            error = within(Duration::from_secs(40));
-            said = "40 s";
+            error = within(Duration::from_secs(30));
+            said = "30 s";
         }
         assert_error(
             &error,

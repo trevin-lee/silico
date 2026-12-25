@@ -43,9 +43,9 @@ const ASK_EVERY: Duration = Duration::from_millis(10);
 
 /// Why there's nothing to answer with.
 pub(crate) enum Unsolved {
-    /// Nobody waits for an answer. The program is dead and reaped.
+    /// Nobody waits for an answer.
     CoreGone,
-    /// This process was asked to end, by this signal. The program is dead and reaped.
+    /// This process was asked to end, by this signal.
     Asked(i32),
     Failed(Failure),
 }
@@ -58,7 +58,7 @@ impl From<Failure> for Unsolved {
 
 /// Runs `deck` in its directory, a new one, and gives what became of it. The program is killed
 /// when the core at the other end of `core` goes, or once `asked` holds the signal that asked
-/// this process to end.
+/// this process to end; however this returns, it's dead and reaped.
 pub(crate) fn solve(
     deck: SolveDeck,
     core: &UnixStream,
@@ -77,7 +77,8 @@ pub(crate) fn solve(
         .map_err(|e| failed(format!("writing {input}"), &e))?;
     // It can be hundreds of megabytes, and the solver reads its file.
     drop(deck);
-    let mut memory = Watch::new(memory_share).map_err(internal)?;
+    let mut memory = Watch::new(memory_share)
+        .map_err(|e| failed("reading the machine's memory".to_owned(), &e))?;
     let started = Instant::now();
     let mut running = Running(start(Path::new(&program), directory)?);
     let mut printed = Stream::of(running.0.stdout.take().map(OwnedFd::from));
@@ -140,7 +141,8 @@ fn start(program: &Path, directory: &Path) -> Result<Child, Failure> {
 }
 
 /// Waits for the program to end, reading what it prints, sampling what it holds, and watching
-/// for the core to go or this process to be asked to end.
+/// for the core to go or this process to be asked to end. Where it fails the program may still
+/// run: [`Running`] kills it.
 fn watch(
     child: &mut Child,
     core: &UnixStream,
@@ -161,13 +163,14 @@ fn watch(
         // Seen within a sample's time, since a signal needn't wake the wait below.
         let signal = asked.load(Ordering::SeqCst);
         if signal != 0 {
-            let _ = child.kill();
-            let _ = child.wait();
             return Err(Unsolved::Asked(i32::try_from(signal).unwrap_or(i32::MAX)));
         }
         if Instant::now() >= sample_at {
             // It hasn't been reaped, so its number is still its own.
-            if let Some(held) = memory.sample(child.id()).map_err(internal)? {
+            let sampled = memory.sample(child.id());
+            let sampled =
+                sampled.map_err(|e| failed("reading what the solver holds".to_owned(), &e))?;
+            if let Some(held) = sampled {
                 // It alone: this worker is in its group, and has the figure to report. The core
                 // kills the group next.
                 let _ = child.kill();
@@ -185,8 +188,6 @@ fn watch(
         // The core sends nothing while it waits for this answer, so what's there to read is the
         // end of its socket.
         if core_spoke {
-            let _ = child.kill();
-            let _ = child.wait();
             return Err(Unsolved::CoreGone);
         }
         for (stream, ready) in streams.iter_mut().zip([first, second]) {

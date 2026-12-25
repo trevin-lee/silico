@@ -8,6 +8,7 @@ on:
   pull_request:
     paths:
       - Cargo.toml
+      - Cargo.lock
       - rust-toolchain.toml
       - crates/silico-simulation/**
       - crates/silico-worker/**
@@ -24,6 +25,7 @@ on:
     branches: [main]
     paths:
       - Cargo.toml
+      - Cargo.lock
       - rust-toolchain.toml
       - crates/silico-simulation/**
       - crates/silico-worker/**

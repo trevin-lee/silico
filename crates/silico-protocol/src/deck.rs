@@ -25,7 +25,8 @@ pub struct SolveDeck {
     /// The deck, written as `job.inp`.
     pub deck: Blob,
     /// Where the program runs: a new, empty directory of the user's alone. The core makes it
-    /// and removes it. The worker removes it only where the core has gone.
+    /// and removes it. The worker removes it only where the core has gone, or may have: where the
+    /// worker is asked to end.
     pub directory: OsString,
     /// The program: `ccx`, beside Silico's workers.
     pub program: OsString,

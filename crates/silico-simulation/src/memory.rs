@@ -1,6 +1,7 @@
 //! What the solver holds, sampled while it runs against its share of the machine's memory
 //! (docs/design/simulation.md, sections 4.2 and 7.6).
 
+use std::io;
 use std::time::Duration;
 
 use silico_protocol::MemoryWatch;
@@ -17,7 +18,7 @@ pub(crate) struct Watch {
 
 impl Watch {
     /// Holds a program to `share` of this machine's memory.
-    pub fn new(share: f64) -> Result<Self, String> {
+    pub fn new(share: f64) -> io::Result<Self> {
         Ok(Self {
             bound: machine()?.map(|machine| share_of(machine, share)),
             most: None,
@@ -25,7 +26,7 @@ impl Watch {
     }
 
     /// Samples what process `pid` holds, and gives it if it's more than the bound.
-    pub fn sample(&mut self, pid: u32) -> Result<Option<u64>, String> {
+    pub fn sample(&mut self, pid: u32) -> io::Result<Option<u64>> {
         let Some(bound) = self.bound else {
             return Ok(None);
         };
@@ -57,7 +58,7 @@ fn share_of(machine: u64, share: f64) -> u64 {
 
 /// This machine's memory, in bytes, or none on a platform where neither it nor what a process
 /// holds is read.
-fn machine() -> Result<Option<u64>, String> {
+fn machine() -> io::Result<Option<u64>> {
     // SEAM: on macOS, a process's memory (its physical footprint, compressed and swapped pages
     // among it) and the machine's. Neither is in the standard library. How they're read (a
     // system call of Silico's own, a new dependency, or macOS's `footprint` program) is the
@@ -66,26 +67,25 @@ fn machine() -> Result<Option<u64>, String> {
     if cfg!(not(target_os = "linux")) {
         return Ok(None);
     }
-    let info = std::fs::read_to_string("/proc/meminfo")
-        .map_err(|e| format!("/proc/meminfo couldn't be read: {e}"))?;
+    let info = std::fs::read_to_string("/proc/meminfo")?;
     match kilobytes(&info, "MemTotal")? {
         Some(bytes) => Ok(Some(bytes)),
-        None => Err("/proc/meminfo has no MemTotal".to_owned()),
+        None => Err(unread("/proc/meminfo has no MemTotal".to_owned())),
     }
 }
 
 /// What process `pid` holds, in bytes, or none if it has ended. Linux's alone: elsewhere
 /// there's no bound to hold it to ([`machine`]).
-fn held(pid: u32) -> Result<Option<u64>, String> {
-    let gone = |e: &std::io::Error| {
-        e.kind() == std::io::ErrorKind::NotFound
+fn held(pid: u32) -> io::Result<Option<u64>> {
+    let gone = |e: &io::Error| {
+        e.kind() == io::ErrorKind::NotFound
             || e.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error())
     };
     match std::fs::read(format!("/proc/{pid}/status")) {
         // Its first line is the program's name cut to 15 bytes, perhaps through a character.
         Ok(status) => held_in(&String::from_utf8_lossy(&status)),
         Err(e) if gone(&e) => Ok(None),
-        Err(e) => Err(format!("/proc/{pid}/status couldn't be read: {e}")),
+        Err(e) => Err(e),
     }
 }
 
@@ -93,7 +93,7 @@ fn held(pid: u32) -> Result<Option<u64>, String> {
 /// together, since the resident ones alone stop growing once it swaps. None of a process that
 /// has ended and waits to be reaped, whose status has no memory in it. A kernel built without
 /// swap has no line for it, and nothing is swapped there.
-fn held_in(status: &str) -> Result<Option<u64>, String> {
+fn held_in(status: &str) -> io::Result<Option<u64>> {
     let Some(resident) = kilobytes(status, "VmRSS")? else {
         return Ok(None);
     };
@@ -103,7 +103,7 @@ fn held_in(status: &str) -> Result<Option<u64>, String> {
 
 /// The bytes on the line `name:  1234 kB` of one of `/proc`'s files, or none if it has no such
 /// line. One that isn't a number of kilobytes is refused, never read as 0.
-fn kilobytes(text: &str, name: &str) -> Result<Option<u64>, String> {
+fn kilobytes(text: &str, name: &str) -> io::Result<Option<u64>> {
     let mut lines = text.lines();
     let Some(value) = lines.find_map(|line| line.strip_prefix(name)?.strip_prefix(':')) else {
         return Ok(None);
@@ -113,7 +113,15 @@ fn kilobytes(text: &str, name: &str) -> Result<Option<u64>, String> {
         .and_then(|count| count.trim().parse::<u64>().ok())
         .and_then(|count| count.checked_mul(1024))
         .map(Some)
-        .ok_or_else(|| format!("{name} isn't a number of kilobytes: {:?}", value.trim()))
+        .ok_or_else(|| {
+            let value = value.trim();
+            unread(format!("{name} isn't a number of kilobytes: {value:?}"))
+        })
+}
+
+/// Words of `/proc`'s that say nothing here: no number of the system's, so a bug.
+fn unread(why: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, why)
 }
 
 #[cfg(test)]
@@ -127,15 +135,13 @@ mod tests {
     #[test]
     fn a_process_holds_its_resident_and_its_swapped_memory() {
         // 350,000 KiB by hand.
-        assert_eq!(held_in(RUNNING), Ok(Some(358_400_000)));
+        assert_eq!(held_in(RUNNING).unwrap(), Some(358_400_000));
         // No swap in the kernel.
         let unswapped = RUNNING.replace("VmSwap:\t   50000 kB\n", "");
-        assert_eq!(held_in(&unswapped), Ok(Some(307_200_000)));
+        assert_eq!(held_in(&unswapped).unwrap(), Some(307_200_000));
         // Ended, and not yet reaped.
-        assert_eq!(
-            held_in("Name:\tccx\nState:\tZ (zombie)\nThreads:\t1\n"),
-            Ok(None)
-        );
+        let zombie = "Name:\tccx\nState:\tZ (zombie)\nThreads:\t1\n";
+        assert_eq!(held_in(zombie).unwrap(), None);
     }
 
     #[test]
@@ -149,16 +155,18 @@ mod tests {
             ("VmRSS:\t18014398509481984 kB", "18014398509481984 kB"),
         ] {
             assert_eq!(
-                held_in(line),
-                Err(format!("VmRSS isn't a number of kilobytes: {value:?}"))
+                held_in(line).unwrap_err().to_string(),
+                format!("VmRSS isn't a number of kilobytes: {value:?}")
             );
         }
         assert_eq!(
-            held_in("VmRSS:\t1 kB\nVmSwap:\tnone\n"),
-            Err("VmSwap isn't a number of kilobytes: \"none\"".to_owned())
+            held_in("VmRSS:\t1 kB\nVmSwap:\tnone\n")
+                .unwrap_err()
+                .to_string(),
+            "VmSwap isn't a number of kilobytes: \"none\""
         );
         // A name another line's begins with isn't taken for it.
-        assert_eq!(kilobytes("VmRSSx:\t1 kB\n", "VmRSS"), Ok(None));
+        assert_eq!(kilobytes("VmRSSx:\t1 kB\n", "VmRSS").unwrap(), None);
     }
 
     #[test]
@@ -193,7 +201,7 @@ mod tests {
     fn this_test_is_held_to_its_share_and_measured() {
         let pid = std::process::id();
         let mut all = Watch::new(1.0).unwrap();
-        assert_eq!(all.sample(pid), Ok(None));
+        assert_eq!(all.sample(pid).unwrap(), None);
         let MemoryWatch::Watched {
             bound,
             most: Some(most),
@@ -219,16 +227,16 @@ mod tests {
         {
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert_eq!(under.sample(child.id()), Ok(None));
+        assert_eq!(under.sample(child.id()).unwrap(), None);
         child.wait().unwrap();
-        assert_eq!(held(u32::MAX), Ok(None));
+        assert_eq!(held(u32::MAX).unwrap(), None);
     }
 
     #[test]
     #[cfg(not(target_os = "linux"))]
     fn nothing_is_measured_here_and_the_report_says_so() {
         let mut watch = Watch::new(0.5).unwrap();
-        assert_eq!(watch.sample(std::process::id()), Ok(None));
+        assert_eq!(watch.sample(std::process::id()).unwrap(), None);
         assert_eq!(watch.report(), MemoryWatch::NotMeasured);
     }
 }
