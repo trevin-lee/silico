@@ -953,10 +953,13 @@ mod tests {
         let all = used.stands().unwrap();
         assert_eq!(all.left(&[91], &[(91, there)]), Ok(0));
         assert_eq!(all.left(&[91], &[]), Ok(1));
-        // In nothing that's come to, it's a copy that never comes.
-        used.roots.clear();
+        // In nothing that's come to, it's a copy that never comes, whatever comes by a part of
+        // its own.
         used.links.remove(1);
-        assert_eq!(used.stands().unwrap().left(&[91], &[]), Ok(1));
+        used.links.push(link(StepWay::Own, 3, 13));
+        used.roots = vec![3];
+        let came = [(91, StepPlace::HERE)];
+        assert_eq!(used.stands().unwrap().left(&[91], &came), Ok(1));
     }
 
     #[test]

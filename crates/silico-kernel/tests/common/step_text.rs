@@ -549,6 +549,32 @@ impl StepText {
         self.solid(&faces)
     }
 
+    /// A cone about z, `radius` wide at z = 0 and as high, its apex a loop of one vertex;
+    /// `half_angle` is 45° as the file's units write it.
+    pub fn cone(&mut self, radius: f64, half_angle: f64) -> Id {
+        let (up, down, x) = ([0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
+        let rim = self.vertex([radius, 0.0, 0.0]);
+        let frame = self.placement([0.0; 3], up, x);
+        let circle = self.add(format!("CIRCLE('',#{frame},{})", real(radius)));
+        let edge = self.add(format!("EDGE_CURVE('',#{rim},#{rim},#{circle},.T.)"));
+        let frame = self.placement([0.0; 3], down, x);
+        let under = self.add(format!("PLANE('',#{frame})"));
+        // It widens along its axis, so its axis points down.
+        let side = self.add(format!(
+            "CONICAL_SURFACE('',#{frame},{},{})",
+            real(radius),
+            real(half_angle)
+        ));
+        let under = self.face(under, &[vec![(edge, false)]]);
+        let side = self.face(side, &[vec![(edge, true)]]);
+        let apex = self.vertex([0.0, 0.0, radius]);
+        let around = self.add(format!("VERTEX_LOOP('',#{apex})"));
+        let bound = self.add(format!("FACE_BOUND('',#{around},.T.)"));
+        let bounded = self.entity(side).replacen("),", &format!(",#{bound}),"), 1);
+        self.replace(side, bounded);
+        self.solid(&[under, side])
+    }
+
     /// A shape representation of `items`, of the kind `kind`
     /// (`ADVANCED_BREP_SHAPE_REPRESENTATION`).
     pub fn representation(&mut self, kind: &str, items: &[Id]) -> Id {

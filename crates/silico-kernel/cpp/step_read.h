@@ -20,6 +20,7 @@
 #include <Interface_Check.hxx>
 #include <Interface_EntityIterator.hxx>
 #include <Interface_Graph.hxx>
+#include <Interface_UndefinedContent.hxx>
 #include <STEPConstruct_UnitContext.hxx>
 #include <STEPControl_Reader.hxx>
 #include <ShapeFix.hxx>
@@ -73,6 +74,7 @@
 #include <StepShape_SolidModel.hxx>
 #include <StepShape_TopologicalRepresentationItem.hxx>
 #include <StepShape_Vertex.hxx>
+#include <StepShape_VertexLoop.hxx>
 #include <StepVisual_CameraUsage.hxx>
 #include <StepVisual_TessellatedShell.hxx>
 #include <StepVisual_TessellatedSolid.hxx>
@@ -398,8 +400,8 @@ public:
   // What solids of two of `representations` with different contexts are both made of: a solid,
   // or what bounds one down to its edges' curves, each time one comes to it that another did
   // first. OCCT keeps the solid and the curves as it read them for the first, in its units; a
-  // vertex and a loop of points it reads again for each solid. What's under one come to again
-  // isn't gone through again.
+  // vertex, a loop of one, and a loop of points it reads again for each solid. What's under one
+  // come to again isn't gone through again.
   std::vector<Between> shared(const std::vector<int> &representations) const {
     std::vector<Between> all;
     std::vector<int> of(index(model()->NbEntities()) + 1);
@@ -430,6 +432,7 @@ public:
           const Handle(Standard_Transient) & under = held.Value();
           if ((under->IsKind(STANDARD_TYPE(StepShape_TopologicalRepresentationItem)) &&
                !under->IsKind(STANDARD_TYPE(StepShape_Vertex)) &&
+               !under->IsKind(STANDARD_TYPE(StepShape_VertexLoop)) &&
                !under->IsKind(STANDARD_TYPE(StepShape_PolyLoop))) ||
               under->IsKind(STANDARD_TYPE(StepGeom_Curve))) {
             next.push_back(at(under));
@@ -859,6 +862,23 @@ private:
     return false;
   }
 
+  // The parts' definitions that `one`, of a kind OCCT doesn't know, refers to itself, and in no
+  // list, as a use does its assembly's and its part's.
+  std::vector<int> parts_in(const Handle(Standard_Transient) & one) const {
+    std::vector<int> all;
+    for (auto kind = Handle(StepData_UndefinedEntity)::DownCast(one); !kind.IsNull();
+         kind = kind->Next()) {
+      const Handle(Interface_UndefinedContent) said = kind->UndefinedContent();
+      for (int k = 1; k <= said->NbParams(); ++k) {
+        if (said->IsParamEntity(k) &&
+            said->ParamEntity(k)->IsKind(STANDARD_TYPE(StepBasic_ProductDefinition))) {
+          all.push_back(at(said->ParamEntity(k)));
+        }
+      }
+    }
+    return all;
+  }
+
   // Whether nothing OCCT knows refers to `one`.
   bool only_unknown_hold(const Handle(Standard_Transient) & one) const {
     for (Interface_EntityIterator by = graph().Sharings(one); by.More(); by.Next()) {
@@ -887,13 +907,15 @@ private:
   }
 
   // The parts whose shapes representations are, by a definition of the part's shape, and no
-  // other property's: each representation's first; and each part with each of its own; and each
-  // with a part whose shape items of its shape map, and how many do, an assembly's way to place
-  // one without its uses'.
+  // other property's: each representation's first; and each part with each of its own. And each
+  // with a part that items in its shapes map a shape of, and how many do, an assembly's way to
+  // place one without its uses'; a shape of an aspect of a part, or tied to its own, one of its
+  // shapes there. And the parts used by what OCCT goes by.
   struct Parts {
     std::map<int, int> first;
     std::set<std::pair<int, int>> shapes;
     std::map<std::pair<int, int>, int> mapped;
+    std::set<int> used;
 
     int of(int representation) const {
       const auto found = first.find(representation);
@@ -902,32 +924,59 @@ private:
     int has(int part, int representation) const {
       return shapes.count({part, representation}) != 0 ? 1 : 0;
     }
-    // Takes one of the items of `part`'s shape that map `other`'s, if one's left.
+    // Takes one of the items in `part`'s shapes that map one of `other`'s, if one's left.
     bool take(int part, int other) {
       const auto found = mapped.find({part, other});
       return found != mapped.end() && found->second-- > 0;
     }
   };
-  Parts parts() const {
+  Parts parts() {
     Parts all;
+    std::map<int, int> aspects;
     for (int i = 1; i <= model()->NbEntities(); ++i) {
+      if (const auto use = entity<StepRepr_NextAssemblyUsageOccurrence>(i); !use.IsNull()) {
+        all.used.insert(at(use->RelatedProductDefinition()));
+      }
       const auto shape = entity<StepShape_ShapeDefinitionRepresentation>(i);
       const int rep = shape.IsNull() ? 0 : at(shape->UsedRepresentation());
-      if (const int part = rep == 0 ? 0 : part_of(shape->Definition().PropertyDefinition());
-          part != 0) {
+      if (rep == 0) {
+        continue;
+      }
+      const auto property = shape->Definition().PropertyDefinition();
+      if (const int part = part_of(property); part != 0) {
         all.first.emplace(rep, part);
         all.shapes.emplace(part, rep);
+      } else if (const auto aspect = aspect_of(property); !aspect.IsNull()) {
+        aspects.emplace(rep, part_of(aspect->OfShape()));
       }
     }
-    for (const auto &[i, part] : all.first) {
-      const auto rep = entity<StepRepr_Representation>(i);
-      std::set<int> items;
-      for (int k = 1; !rep->Items().IsNull() && k <= rep->NbItems(); ++k) {
+    // The part each representation is a shape of, its own before another's, each asked once.
+    std::map<int, int> with = all.first;
+    with.insert(aspects.begin(), aspects.end());
+    auto part_with = [&](const Handle(StepRepr_Representation) & rep) {
+      const auto [found, is_new] = with.emplace(at(rep), 0);
+      if (is_new) {
+        for (const Tied &tied : tied_to(rep)) {
+          if (found->second == 0) {
+            found->second = all.of(tied.shape);
+          }
+        }
+      }
+      return found->second;
+    };
+    std::set<std::pair<int, int>> items;
+    for (int i = 1; i <= model()->NbEntities(); ++i) {
+      const auto rep = entity<StepShape_ShapeRepresentation>(i);
+      for (int k = 1; !rep.IsNull() && !rep->Items().IsNull() && k <= rep->NbItems(); ++k) {
         const auto item = Handle(StepRepr_MappedItem)::DownCast(rep->ItemsValue(k));
         const auto shape =
             item.IsNull() ? Handle(StepShape_ShapeRepresentation)() : mapped(item->MappingSource());
+        if (shape.IsNull()) {
+          continue;
+        }
+        const int part = part_with(rep), other = part_with(shape);
         // One listed twice is one copy, brought twice.
-        if (const int other = all.of(at(shape)); other != 0 && items.insert(at(item)).second) {
+        if (part != 0 && other != 0 && items.emplace(part, at(item)).second) {
           ++all.mapped[{part, other}];
         }
       }
@@ -935,10 +984,15 @@ private:
     return all;
   }
 
-  // The part whose shape `property` is, or 0.
+  // The part whose shape `property` is, or 0; and the aspect of a part's whose it is, or none.
   int part_of(const Handle(StepRepr_PropertyDefinition) & property) const {
     const auto shape = Handle(StepRepr_ProductDefinitionShape)::DownCast(property);
     return shape.IsNull() ? 0 : at(shape->Definition().ProductDefinition());
+  }
+  static Handle(StepRepr_ShapeAspect) aspect_of(const Handle(StepRepr_PropertyDefinition) &
+                                                property) {
+    return property.IsNull() ? Handle(StepRepr_ShapeAspect)()
+                             : property->Definition().ShapeAspect();
   }
 
   // The shapes OCCT brings with one it comes to by a part or a mapped item, and what ties each:
@@ -979,6 +1033,9 @@ private:
         link_items(rep, most);
       } else {
         link_unheld(model()->Value(i));
+        if (const auto between = parts_in(model()->Value(i)); between.size() == 2) {
+          link_unfollowed(between[0], between[1]);
+        }
       }
     }
     for (size_t k = 0; k < links_.size(); ++k) {
@@ -1061,8 +1118,10 @@ private:
       }
     }
     if (places.empty()) {
-      // Not said here where, nor by an item of the assembly's shape that no other use took.
-      if (followed && !parts_.take(in, used)) {
+      if (!followed) {
+        link_unfollowed(in, used);
+      } else if (!parts_.take(in, used)) {
+        // Not said here where, nor by an item in the assembly's shapes that no other use took.
         link({in, used, Way::Nowhere, 0, 0, 0, false, {at(use)}});
       }
     } else if (followed && came == 0) {
@@ -1084,6 +1143,15 @@ private:
     }
   }
 
+  // A part that items in the shapes of `in` map, said to be used in it by nothing OCCT goes by: a
+  // use of another kind, or one misspelt. OCCT takes it for a part nothing uses, unless something
+  // else does, and brings it where it was drawn besides, which is nowhere the file puts it.
+  void link_unfollowed(int in, int used) {
+    if (parts_.mapped.count({in, used}) != 0 && parts_.used.count(used) == 0) {
+      link({in, used, Way::Nowhere, 0, 0, 0, false, {}});
+    }
+  }
+
   // A part's shape, or one of an aspect of it.
   void link_shape(const Handle(StepShape_ShapeDefinitionRepresentation) & shape) {
     const auto rep = Handle(StepShape_ShapeRepresentation)::DownCast(shape->UsedRepresentation());
@@ -1095,8 +1163,7 @@ private:
       const Link one{part, at(rep), Way::Own, 0, 0, 0, false, {at(shape), at(property)}};
       link(one);
       link_tied(one, rep);
-    } else if (const auto aspect = property->Definition().ShapeAspect();
-               !aspect.IsNull() && holds_solids(rep)) {
+    } else if (const auto aspect = aspect_of(property); !aspect.IsNull() && holds_solids(rep)) {
       link({part_of(aspect->OfShape()), at(rep), Way::Within, 0, 0, 0, false,
             {at(shape), at(property), at(aspect)}});
     }
@@ -1125,29 +1192,21 @@ private:
 
   // A shape that's mapped, and by nothing OCCT makes a copy of: by an item that nothing holds,
   // or that only a plain `REPRESENTATION` or an entity OCCT doesn't know does; by an entity it
-  // doesn't know in an item's place; or for no item at all. A camera's map is a drawing's, and
-  // so is an item of a drawing of a kind OCCT doesn't know (a saved view that's a shape
-  // representation too, which NIST's files have). One that only a style holds, which Autodesk's
-  // files have, says how something looks and places nothing.
+  // doesn't know in an item's place, whatever shape holds it; or for no item at all. A camera's
+  // map is a drawing's, and so is what only a drawing holds. One that only a style holds, which
+  // Autodesk's files have, says how something looks and places nothing.
   void link_unheld(const Handle(Standard_Transient) & one) {
     Handle(StepRepr_RepresentationMap) map;
     if (const auto item = Handle(StepRepr_MappedItem)::DownCast(one); !item.IsNull()) {
-      bool held = false, alone = true, lost = false;
-      for (Interface_EntityIterator by = graph().Sharings(item); by.More() && !held; by.Next()) {
-        const Handle(Standard_Transient) & holder = by.Value();
-        const bool plain = holder->DynamicType() == STANDARD_TYPE(StepRepr_Representation);
-        const bool drawn = is_unknown_drawing(holder);
-        held = drawn || (holder->IsKind(STANDARD_TYPE(StepRepr_Representation)) && !plain);
-        lost |= plain || is_unknown(holder);
-        alone = false;
-      }
-      if (!held && (alone || lost)) {
+      const Held by = held_by(item);
+      if (by.astray() && !by.shape) {
         map = item->MappingSource();
       }
     } else if (is_unknown(one)) {
-      // Whatever lists it has nothing in its place, so what that is can't be asked.
-      for (Interface_EntityIterator held = graph().Shareds(one); held.More() && map.IsNull();
-           held.Next()) {
+      const Held by = held_by(one);
+      const bool lost = by.astray() || by.shape;
+      for (Interface_EntityIterator held = graph().Shareds(one);
+           lost && held.More() && map.IsNull(); held.Next()) {
         map = Handle(StepRepr_RepresentationMap)::DownCast(held.Value());
       }
     } else if (!shared_by(one, STANDARD_TYPE(StepRepr_MappedItem)) &&
@@ -1157,6 +1216,34 @@ private:
     if (!map.IsNull() && !map->IsKind(STANDARD_TYPE(StepVisual_CameraUsage))) {
       link({at(one), at(mapped(map)), Way::Nowhere, 0, 0, 0, false, {}});
     }
+  }
+
+  // What holds an item: a shape; a drawing or another way to show one, a saved view that's a
+  // shape too, and so of a kind OCCT doesn't know, among them (NIST's files have those); what
+  // OCCT makes nothing of, a plain `REPRESENTATION` or another entity it doesn't know; or nothing.
+  struct Held {
+    bool nothing = true, shape = false, drawing = false, lost = false;
+
+    // What a drawing holds is its own, whatever else says something of it.
+    bool astray() const { return nothing || (lost && !drawing); }
+  };
+  Held held_by(const Handle(Standard_Transient) & item) const {
+    Held by;
+    for (Interface_EntityIterator of = graph().Sharings(item); of.More(); of.Next()) {
+      const Handle(Standard_Transient) & holder = of.Value();
+      by.nothing = false;
+      if (is_unknown_drawing(holder)) {
+        by.drawing = true;
+      } else if (is_unknown(holder) ||
+                 holder->DynamicType() == STANDARD_TYPE(StepRepr_Representation)) {
+        by.lost = true;
+      } else if (holder->IsKind(STANDARD_TYPE(StepShape_ShapeRepresentation))) {
+        by.shape = true;
+      } else if (holder->IsKind(STANDARD_TYPE(StepRepr_Representation))) {
+        by.drawing = true;
+      }
+    }
+    return by;
   }
 
   // The shape `map` maps, if it's one.
