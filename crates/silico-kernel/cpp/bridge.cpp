@@ -2012,6 +2012,8 @@ struct ProbePoint {
   int side;
   int of;
   bool few;
+  // How far off its element's tolerance lets the point be.
+  double tol = 0;
 };
 void probe_points(const TopoDS_Shape &shape, int side, int of, std::vector<ProbePoint> &points) {
   NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> vertices, edges, faces;
@@ -2019,7 +2021,8 @@ void probe_points(const TopoDS_Shape &shape, int side, int of, std::vector<Probe
   TopExp::MapShapes(shape, TopAbs_EDGE, edges);
   TopExp::MapShapes(shape, TopAbs_FACE, faces);
   for (int i = 1; i <= vertices.Extent(); ++i) {
-    points.push_back({BRep_Tool::Pnt(TopoDS::Vertex(vertices(i))), side, of, true});
+    points.push_back({BRep_Tool::Pnt(TopoDS::Vertex(vertices(i))), side, of, true,
+                      BRep_Tool::Tolerance(TopoDS::Vertex(vertices(i)))});
   }
   for (int i = 1; i <= edges.Extent(); ++i) {
     const TopoDS_Edge &edge = TopoDS::Edge(edges(i));
@@ -2029,7 +2032,7 @@ void probe_points(const TopoDS_Shape &shape, int side, int of, std::vector<Probe
     const BRepAdaptor_Curve curve(edge);
     const double a = curve.FirstParameter(), b = curve.LastParameter();
     for (const double part : {0.5, 0.25, 0.75}) {
-      points.push_back({curve.Value(a + (b - a) * part), side, of, part == 0.5});
+      points.push_back({curve.Value(a + (b - a) * part), side, of, part == 0.5, BRep_Tool::Tolerance(edge)});
     }
   }
   for (int i = 1; i <= faces.Extent(); ++i) {
@@ -2043,7 +2046,7 @@ void probe_points(const TopoDS_Shape &shape, int side, int of, std::vector<Probe
       for (const double pv : {0.5, 0.2, 0.8}) {
         const gp_Pnt2d uv(u0 + (u1 - u0) * pu, v0 + (v1 - v0) * pv);
         if (inside.Perform(uv) == TopAbs_IN) {
-          points.push_back({surface.Value(uv.X(), uv.Y()), side, of, first});
+          points.push_back({surface.Value(uv.X(), uv.Y()), side, of, first, BRep_Tool::Tolerance(face)});
           first = false;
         }
       }
@@ -2193,7 +2196,7 @@ ProbeStages probe_stages(const BRepAlgoAPI_BooleanOperation &maker,
   return stages;
 }
 // The result alone, for designs run again another way.
-void probe_light(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<TopoDS_Shape> &arguments,
+int probe_light(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<TopoDS_Shape> &arguments,
                  const NCollection_List<TopoDS_Shape> &tools, double first, const char *to) {
   GProp_GProps surface;
   BRepGProp::SurfaceProperties(maker.Shape(), surface);
@@ -2245,7 +2248,311 @@ void probe_light(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<Top
       << at.curves << " length " << at.length << " edges " << at.edges << " pieces " << at.pieces
       << " lost " << at.area << " base_v " << base_volume << " tool_area " << tool_area
       << " new_area " << new_area << " new_faces " << new_faces << " both_area " << both_area
-      << " both_faces " << both_faces << " faces " << results.Extent() << "\n";
+      << " both_faces " << both_faces << " faces " << results.Extent();
+  // The operands' faces that aren't a plane, a cylinder, a cone, or a ball: the rounded turned
+  // walls the checks look at.
+  int general = 0;
+  for (const NCollection_List<TopoDS_Shape> *list : {&arguments, &tools}) {
+    for (const TopoDS_Shape &shape : *list) {
+      for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) {
+        const GeomAbs_SurfaceType type = BRepAdaptor_Surface(TopoDS::Face(f.Current())).GetType();
+        general += type != GeomAbs_Plane && type != GeomAbs_Cylinder && type != GeomAbs_Cone &&
+                   type != GeomAbs_Sphere;
+      }
+    }
+  }
+  out << " general " << general << "\n";
+  return general;
+}
+// The faces of a shape as one compound: a distance to the solid itself is 0 from inside it.
+TopoDS_Shape probe_skin(const TopoDS_Shape &shape) {
+  BRep_Builder builder;
+  TopoDS_Compound skin;
+  builder.MakeCompound(skin);
+  NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> faces;
+  TopExp::MapShapes(shape, TopAbs_FACE, faces);
+  for (int i = 1; i <= faces.Extent(); ++i) {
+    builder.Add(skin, faces(i));
+  }
+  return skin;
+}
+double probe_distance(const gp_Pnt &at, const TopoDS_Shape &skin) {
+  const TopoDS_Vertex vertex = BRepBuilderAPI_MakeVertex(at);
+  BRepExtrema_DistShapeShape extrema;
+  extrema.SetMultiThread(Standard_False);
+  extrema.LoadS1(vertex);
+  extrema.LoadS2(skin);
+  extrema.Perform();
+  return extrema.IsDone() ? extrema.Value() : -1.0;
+}
+// A solid as points are asked of it: OCCT's classifier, and its faces to measure to.
+struct ProbeSolid {
+  explicit ProbeSolid(const TopoDS_Shape &shape) : solid(shape), skin(probe_skin(shape)) {}
+  BRepClass3d_SolidClassifier solid;
+  TopoDS_Shape skin;
+  TopAbs_State quick(const gp_Pnt &at, double within) {
+    solid.Perform(at, within);
+    return solid.State();
+  }
+  // Where the point is, once the measured distance to the solid's faces agrees, and for one
+  // off them, three points beside it do too. Unknown, else.
+  TopAbs_State certain(const gp_Pnt &at, double within) {
+    const TopAbs_State state = quick(at, within);
+    const double away = probe_distance(at, skin);
+    if (state == TopAbs_ON) {
+      return away >= 0 && away <= within ? TopAbs_ON : TopAbs_UNKNOWN;
+    }
+    if ((state != TopAbs_IN && state != TopAbs_OUT) || away <= within) {
+      return TopAbs_UNKNOWN;
+    }
+    const double h = 0.4 * within;
+    for (const gp_Vec &by : {gp_Vec(h, 0.3 * h, -0.5 * h), gp_Vec(-0.4 * h, h, 0.2 * h),
+                             gp_Vec(0.1 * h, -0.6 * h, h)}) {
+      if (quick(at.Translated(by), 0.1 * within) != state) {
+        return TopAbs_UNKNOWN;
+      }
+    }
+    return state;
+  }
+};
+// What a set of points told: how many were asked, how many the classifier alone calls wrong,
+// how many of those hold once measured, and the time to the first of these and in all.
+struct ProbeTold {
+  int asked = 0, left_out = 0, raw = 0, sure = 0;
+  double first_us = -1, us = 0;
+  gp_Pnt at;
+};
+// The few points of each operand, as probe_places asks them, each wrong one measured.
+ProbeTold probe_few(BOPAlgo_Operation op, const std::vector<ProbePoint> &points,
+                    std::deque<ProbeSolid> (&sides)[2], ProbeSolid &whole, double reach) {
+  ProbeTold told;
+  const double from = probe_now(), margin = 10 * reach, slack = 3 * reach;
+  for (const ProbePoint &point : points) {
+    if (!point.few) {
+      continue;
+    }
+    if (probe_now() - from > 60e6) {
+      break;
+    }
+    bool near = false, in = false;
+    for (int side = 0; side < 2 && !near; ++side) {
+      for (int i = 0; i < int(sides[side].size()) && !near; ++i) {
+        if (side == point.side && i == point.of) {
+          continue;
+        }
+        const TopAbs_State state = sides[side][i].quick(point.at, margin);
+        if (state == TopAbs_IN && side != point.side) {
+          in = true;
+        } else if (state != TopAbs_OUT) {
+          near = true;
+        }
+      }
+    }
+    if (near) {
+      ++told.left_out;
+      continue;
+    }
+    TopAbs_State want = TopAbs_ON;
+    if (op == BOPAlgo_FUSE) {
+      want = in ? TopAbs_IN : TopAbs_ON;
+    } else if (op == BOPAlgo_COMMON || point.side == 1) {
+      want = in ? TopAbs_ON : TopAbs_OUT;
+    } else {
+      want = in ? TopAbs_OUT : TopAbs_ON;
+    }
+    ++told.asked;
+    const TopAbs_State got = whole.quick(point.at, slack);
+    if (got == want || got == TopAbs_UNKNOWN) {
+      continue;
+    }
+    ++told.raw;
+    // Measured: where it is among the operands, then in the result.
+    bool sure = true;
+    for (int side = 0; side < 2 && sure; ++side) {
+      bool inside = false, all_out = true;
+      for (int i = 0; i < int(sides[side].size()) && sure; ++i) {
+        if (side == point.side && i == point.of) {
+          continue;
+        }
+        const TopAbs_State state = sides[side][i].certain(point.at, margin);
+        inside = inside || state == TopAbs_IN;
+        all_out = all_out && state == TopAbs_OUT;
+        sure = state == TopAbs_IN || state == TopAbs_OUT;
+      }
+      sure = sure && (side == point.side ? all_out : inside == in);
+    }
+    if (sure) {
+      if (got == TopAbs_ON) {
+        sure = whole.certain(point.at, slack) == TopAbs_ON;
+      } else {
+        const TopAbs_State state = whole.certain(point.at, margin);
+        sure = state != want && (state == TopAbs_IN || state == TopAbs_OUT);
+      }
+    }
+    if (sure) {
+      if (told.sure == 0) {
+        told.first_us = probe_now() - from;
+        told.at = point.at;
+      }
+      ++told.sure;
+    }
+  }
+  told.us = probe_now() - from;
+  return told;
+}
+// The other way round: the few points of the result's own boundary, each of which must lie
+// where the operands put one.
+ProbeTold probe_own(BOPAlgo_Operation op, const std::vector<ProbePoint> &points,
+                    std::deque<ProbeSolid> (&sides)[2], double reach) {
+  ProbeTold told;
+  const double from = probe_now();
+  auto place = [&sides](int side, const gp_Pnt &at, double margin, bool certain) {
+    bool on = false, unknown = false;
+    for (ProbeSolid &solid : sides[side]) {
+      const TopAbs_State state = certain ? solid.certain(at, margin) : solid.quick(at, margin);
+      if (state == TopAbs_IN) {
+        return TopAbs_IN;
+      }
+      on = on || state == TopAbs_ON;
+      unknown = unknown || state == TopAbs_UNKNOWN;
+    }
+    return unknown ? TopAbs_UNKNOWN : on ? TopAbs_ON : TopAbs_OUT;
+  };
+  auto wrong = [op](TopAbs_State a, TopAbs_State b) {
+    if (op == BOPAlgo_FUSE) {
+      return a == TopAbs_IN || b == TopAbs_IN || (a == TopAbs_OUT && b == TopAbs_OUT);
+    }
+    if (op == BOPAlgo_COMMON) {
+      return a == TopAbs_OUT || b == TopAbs_OUT || (a == TopAbs_IN && b == TopAbs_IN);
+    }
+    return a == TopAbs_OUT || b == TopAbs_IN || (a == TopAbs_IN && b == TopAbs_OUT);
+  };
+  for (const ProbePoint &point : points) {
+    if (!point.few) {
+      continue;
+    }
+    if (probe_now() - from > 60e6) {
+      break;
+    }
+    const double margin = std::max(10 * reach, 3 * point.tol);
+    ++told.asked;
+    if (!wrong(place(0, point.at, margin, false), place(1, point.at, margin, false))) {
+      continue;
+    }
+    ++told.raw;
+    if (wrong(place(0, point.at, margin, true), place(1, point.at, margin, true))) {
+      if (told.sure == 0) {
+        told.first_us = probe_now() - from;
+        told.at = point.at;
+      }
+      ++told.sure;
+    }
+  }
+  told.us = probe_now() - from;
+  return told;
+}
+// Each check of a boolean on a turned wall OCCT has no formula for, side by side: the points
+// of the operands, the result's own, and the run with no fuzzy value and points asked of both
+// where the two volumes differ. The result's own line is written before any of it, so a run
+// that never comes back still leaves it, and shows which check it was in.
+void probe_told(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<TopoDS_Shape> &arguments,
+                const NCollection_List<TopoDS_Shape> &tools, const char *to) {
+  auto mark = [to](const std::string &text) { std::ofstream(to, std::ios::app) << text << "\n"; };
+  if (tools.Extent() > 60) {
+    mark("SKIPPED tools " + std::to_string(tools.Extent()));
+    return;
+  }
+  const double reach = maker.FuzzyValue() + 2e-7;
+  std::vector<ProbePoint> points, own;
+  std::vector<TopoDS_Shape> each[2];
+  try {
+    double t = probe_now();
+    std::deque<ProbeSolid> sides[2];
+    for (const TopoDS_Shape &shape : arguments) {
+      each[0].push_back(shape);
+      sides[0].emplace_back(shape);
+    }
+    for (const TopoDS_Shape &shape : tools) {
+      each[1].push_back(shape);
+      sides[1].emplace_back(shape);
+    }
+    for (int side = 0; side < 2; ++side) {
+      for (int i = 0; i < int(each[side].size()); ++i) {
+        probe_points(each[side][i], side, i, points);
+      }
+    }
+    ProbeSolid whole(maker.Shape());
+    const double ready = probe_now() - t;
+    const ProbeTold few = probe_few(maker.Operation(), points, sides, whole, reach);
+    t = probe_now();
+    probe_points(maker.Shape(), 0, 0, own);
+    const double sampled = probe_now() - t;
+    const ProbeTold mine = probe_own(maker.Operation(), own, sides, reach);
+    std::ostringstream line;
+    line.precision(9);
+    line << "TOLD ready_us " << ready << " few_asked " << few.asked << " few_left " << few.left_out
+         << " few_raw " << few.raw << " few_sure " << few.sure << " few_first " << few.first_us
+         << " few_us " << few.us << " few_x " << few.at.X() << " few_y " << few.at.Y() << " few_z "
+         << few.at.Z() << " own_asked " << mine.asked << " own_raw " << mine.raw << " own_sure "
+         << mine.sure << " own_first " << mine.first_us << " own_us " << mine.us + sampled << " own_x "
+         << mine.at.X() << " own_y " << mine.at.Y() << " own_z " << mine.at.Z();
+    mark(line.str());
+  } catch (const Standard_Failure &) {
+    mark("TOLD threw 1");
+  }
+  double t = probe_now();
+  std::unique_ptr<BRepAlgoAPI_BooleanOperation> second;
+  switch (maker.Operation()) {
+  case BOPAlgo_FUSE: second = std::make_unique<BRepAlgoAPI_Fuse>(); break;
+  case BOPAlgo_COMMON: second = std::make_unique<BRepAlgoAPI_Common>(); break;
+  default: second = std::make_unique<BRepAlgoAPI_Cut>(); break;
+  }
+  bool built = false;
+  try {
+    second->SetArguments(arguments);
+    second->SetTools(tools);
+    second->SetFuzzyValue(0.0);
+    second->SetNonDestructive(true);
+    second->SetRunParallel(false);
+    second->Build();
+    built = second->IsDone() && !second->HasErrors();
+  } catch (const Standard_Failure &) {
+    built = false;
+  }
+  const double again = probe_now() - t;
+  t = probe_now();
+  double v = 0, v0 = 0, of_tools = 0, slack = 0;
+  int solids0 = 0;
+  ProbeCount one, two;
+  try {
+    v = probe_volume(maker.Shape());
+    v0 = built ? probe_volume(second->Shape()) : 0.0;
+    for (const TopoDS_Shape &shape : tools) {
+      of_tools += probe_volume(shape);
+    }
+    GProp_GProps surface;
+    BRepGProp::SurfaceProperties(maker.Shape(), surface);
+    slack = maker.FuzzyValue() * surface.Mass() + 2e-9 * (std::abs(v) + std::abs(of_tools));
+    if (built) {
+      for (TopExp_Explorer e(second->Shape(), TopAbs_SOLID); e.More(); e.Next()) {
+        ++solids0;
+      }
+      if (std::abs(v - v0) > slack) {
+        one = probe_places(maker.Operation(), points, false, each[0], each[1], maker.Shape(),
+                           10 * reach, 3 * reach);
+        two = probe_places(maker.Operation(), points, false, each[0], each[1], second->Shape(),
+                           10 * reach, 3 * reach);
+      }
+    }
+  } catch (const Standard_Failure &) {
+    built = false;
+  }
+  std::ostringstream line;
+  line.precision(17);
+  line << "AGAIN built " << int(built) << " v0 " << v0 << " slack " << slack << " solids0 " << solids0
+       << " wrong " << one.wrong << " wrong0 " << two.wrong << " again_us " << again << " judge_us "
+       << probe_now() - t;
+  mark(line.str());
 }
 void probe_check(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<TopoDS_Shape> &arguments,
                  const NCollection_List<TopoDS_Shape> &tools, double first) {
@@ -2743,7 +3050,12 @@ void run_boolean(BRepAlgoAPI_BooleanOperation &maker,
     throw Standard_Failure(
         (message.empty() ? std::string("the boolean couldn't be built") : message).c_str());
   }
-  if (const char *probe = std::getenv("SILICO_PROBE"); probe && std::strstr(probe, "built=")) {
+  if (const char *probe = std::getenv("SILICO_PROBE"); probe && std::strstr(probe, "told=")) {
+    const char *to = std::strstr(probe, "told=") + 5;
+    if (probe_light(maker, arguments, tools, probe_first, to) > 0) {
+      probe_told(maker, arguments, tools, to);
+    }
+  } else if (probe && std::strstr(probe, "built=")) {
     probe_as_built(maker, arguments, tools, probe_first, std::strstr(probe, "built=") + 6);
   } else if (probe && std::strstr(probe, "light=")) {
     probe_light(maker, arguments, tools, probe_first, std::strstr(probe, "light=") + 6);
@@ -2811,6 +3123,9 @@ std::unique_ptr<Shape> boolean(BooleanOp op, const Shape &base, const Shape &too
   }
   run_boolean(*maker, arguments, tools, {&base.shape, &tool.shape}, warnings, skipped);
   const TopoDS_Shape result = maker->Shape();
+  if (const char *dump = std::getenv("SILICO_DUMP")) {
+    probe_dump(result, std::string(dump) + "-result.bin");
+  }
   const ResultMaps maps(result);
   capture_history(*maker, 0, base.shape, maps, history);
   capture_history(*maker, 1, tool.shape, maps, history);
