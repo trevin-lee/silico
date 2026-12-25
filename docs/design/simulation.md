@@ -407,7 +407,7 @@ A solve of zeros under loads that are all held passes all three, with no 0 ÷ 0.
 
 ## 8. What a result says
 
-- **The highest von Mises stress** and the greatest movement, each with its place: the point, the face, and the edge where it's on one. Beside the stress, the least and greatest of the elements that meet there.
+- **The highest von Mises stress** and the greatest movement, over every node, each with its place: the point, and the face, and the edge where it's on one, or that it's inside the body. Beside the stress, the least and greatest of the elements that meet there.
 - **The least safety factor,** yield over von Mises, and what it's measured against. It's worked out at the read from the document's yield strength as it is then, never kept. Without one it's null, with `safety_factor_problem`, as `mass` is without a density; the read says so before a run too, so a view can draw its row. Where the stress as shown is 0 it's null as well, `the body is under no stress`. No verdict and no target (U12), and never a default strength.
 - **The reactions beside the loads** they balance.
 - **At `points`:** each place asked for is answered at the nearest point of the skin, by the facets cut into their four flat triangles, the lowest facet where two tie, with its distance, its face, and the values the facet's own shape functions give there: of the movement, and of the averaged stress tensor, whose von Mises stress is then taken. A place far from the body is answered too, and its distance says so.
@@ -568,7 +568,7 @@ A new `ccx` or mesh worker therefore leaves every result outdated, with its numb
 
 **11.3 Where they're kept.** In `.silico-cache/studies/`, **never committed** (invariant 6), sealed with the user's secret as a step's result is, under a bound of their own of 2 GiB (`study_result_bytes`), so a rebuild's cheap entries can't push out a result that took minutes. The least recently used goes first, but a study's latest goes last.
 
-- An entry holds all a read needs: the skin, with the movement, the averaged stress tensor, and the elements' least and greatest at each of its nodes; every node's force; the document's text as it was run, the key of each step the run read, and the four builds' identities. The last two are what `changed` and `builds` are worked out from, since a key can't be read back.
+- An entry holds all a read needs: the skin, with the movement, the averaged stress tensor, and the elements' least and greatest at each of its nodes; the highest stress and the greatest movement with their places, which can be inside; every node's force; the document's text as it was run, the key of each step the run read, and the four builds' identities. The last two are what `changed` and `builds` are worked out from, since a key can't be read back.
 - A study's latest result is found by the document's file name and the study's ID, so an outdated one is still there when the file is opened again. A renamed file loses only those.
 - In memory instead, under the same bound and order: an untitled document's, until its first save; and any document's where the cache keeps nothing (no secret, or a cache directory that's a link or leads out of the workspace). `cache_clear` removes none: they aren't the rebuild's.
 - On another machine, or once the cache is deleted, a study reads as never run: `none`. Nothing in the file says otherwise.
@@ -794,22 +794,22 @@ Every expected value is from outside the code: a hand calculation, a published b
 
 | Case | Expected | Kind |
 |---|---|---|
-| A bar 100 × 10 × 10, E 210,000, ν 0.3, its end and two sides that meet on rollers; pulled by 10,000 N, then by 100 MPa | 100 MPa everywhere, +; 0.0476190 mm; each free side in by 0.00142857 mm. With a yield of 250, a safety factor of 2.5; set to 200 with nothing run, 2, and the result still `current` | exact |
+| A bar 100 × 10 × 10, E 210,000, ν 0.3, its end and two sides that meet on rollers; pulled by 10,000 N, then by 100 MPa | 100 MPa everywhere, +; 0.0476190 mm along the pull; each free side in by 0.00142857 mm; so 0.0476619 mm in all at the far corner, the greatest movement a result shows. With a yield of 250, a safety factor of 2.5; set to 200 with nothing run, 2, and the result still `current` | exact |
 | The same at ν 0.49, then −0.3 | 100 MPa; each free side in by 0.00233333 mm, then out by 0.00142857 | exact |
 | The same at ν 0 and 8,000 kg/m³, 125,000 m/s² along it | 100 − x MPa; 100 at the held end; 0.0238095 mm; reaction 10,000 N | exact |
 | The first, turned 30° about (1, 2, 2) ÷ 3, so that every normal has three components | the same, by rollers at a slant; reaction by statics | exact |
 | A stepped block, no two faces alike, fixed on one; each load kind on each other face in turn; a force in each of `along`'s forms (`normal`, an axis, a named face, a plane, a plane itself `reversed`), each with the load's `reversed` false and true; then `each` and `total` on two, a pressure beside the held face, and gravity | the reaction's force **and moment about a stated point,** by statics. `normal` on a face and `along` that same face come out opposite | exact |
-| `total` over a cylinder's side and a flat face | each one's share, by areas worked by hand | exact |
-| The bar under gravity, 7,850 kg/m³ and 9.80665 m/s², ν 0.3 | a reaction of 0.769822 N | exact |
-| A cantilever 100 × 10 × 10, 1,000 N, ν 0 | tip 1.91619 mm, bending and shear, within 0.02%: a beam's answer, which the solid settles 0.004% under. Its greatest movement is on its end face, down | theory |
-| The same, one depth from the root | 540 MPa, floor 0.02% | smooth |
-| The same at ν 0.3, the stress at its held edge | no value: `stress_at_fixture` | singular |
-| A thick cylinder, radii 30 and 50, 20 long, 1 MPa inside, E 210,000, ν 0.3, as a quarter on three rollers, one end free | at the bore: hoop stress 2.125 MPa, von Mises 2.76417, and 3.46429 × 10⁻⁴ mm outward, floor 0.005%. Its highest stress is on the bore's face, at r = 30 | smooth |
+| `total` over a cylinder's side and a flat face | each one's share, by areas worked by hand, and the reaction's force. Its moment converges with the mesh (2.1) | exact; the moment, smooth |
+| The bar under gravity across it, fixed at one end, 7,850 kg/m³ and 9.80665 m/s², ν 0.3 | a reaction of 0.769822 N, and its moment | exact |
+| A cantilever 100 × 10 × 10, 1,000 N, E 210,000, ν 0 | 1.91619 mm down at the middle of its end face, bending and shear, within 0.02%: a beam's answer, which the solid settles 0.004% under. The end turns too, so its greatest movement, 1.92151 mm, is on that face's top edge or its bottom one, which tie | theory |
+| The same, one depth from the root | 540 MPa, floor 0.001%: the solid is 0.0008% under it | smooth |
+| The same at ν 0.3, the stress at its held edge | no value: `stress_at_fixture`. Its rise nears 22% as the mesh is refined, from below, so only from the default size down is it over 10% | singular |
+| A thick cylinder, radii 30 and 50, 20 long, 1 MPa inside, E 210,000, ν 0.3, as a quarter on three rollers, one end free | at the bore: hoop stress 2.125 MPa, von Mises 2.76417, and 3.46429 × 10⁻⁴ mm outward, floor 0.0005%, the digits': the answer is the solid's own. Its highest stress is on the bore's face, at r = 30 | smooth |
 | A stress with three distinct shears, from movements set by hand | each in its own place | exact |
 | Bending on two elements, by hand | each corner its own | exact |
-| NAFEMS LE10, beneath the document, since its fixtures aren't faces held flat. Its solid is a B-rep FreeCAD makes, no kernel request of Silico's drawing an ellipse, its outer face split at half its height so that the line it's held along is an edge | −5.38 MPa, within 2.5% | published |
+| NAFEMS LE10, its deck, solve, and stress alone, since no study can hold a curved face along x and y, or a line. Until the mesher's client is in, on a mesh made in rows, which needs no solid. The mesher needs one: a B-rep FreeCAD makes, no kernel request of Silico's drawing an ellipse, its outer face split at half its height so that the line it's held along is an edge | −5.38 MPa, within 2.5% | published |
 
-**What rounding does to a thin part** (7.4), with each one's side of the line: a block 60 × 40 × 30; strips 300 × 20 × 1 and 300 × 12 × 0.3; the first strip moved to (1,000, 1,000, 1,000); a bar held all round for most of its length; and one mesh of at least 200,000 nodes: all sound, each reaction by statics. A strip 500 × 10 × 0.2: refused, as too thin for its length.
+**What rounding does to a thin part** (7.4), with each one's side of the line: each held at one end and pushed down at the other: a block 60 × 40 × 30; strips 300 × 20 × 1 and 300 × 12 × 0.3; the first strip moved to (1,000, 1,000, 1,000); a bar held all round for most of its length; and a plate 200 × 200 × 4 at 2 mm, over 200,000 nodes, since a block of so many would need more memory than half a hosted runner's: all sound, each reaction by statics. A strip 500 × 10 × 0.2: refused, as too thin for its length.
 
 For frequencies, a bar 1,000 long with a section 10 × 10, and others. The bar's bending modes would come first (8.33 Hz, 52.2, and on), so rollers on its sides take them away:
 
@@ -823,7 +823,7 @@ For frequencies, a bar 1,000 long with a section 10 × 10, and others. The bar's
 | **A rubber strip** 400 × 20 × 1, 1 MPa and 1,100 kg/m³, ν 0 so that a beam's formula is the solid's, held at one end, one mode asked for | 0.03044 Hz, within 1%, and never its second, 0.1908: `ccx` finds the modes nearest 0.16 Hz (section 9) | theory |
 | A cantilever 100 × 10 × 10, 7,850 kg/m³, ν 0.3, fixed | 828.94 Hz, Timoshenko's, within 1%; modes 1 and 2 a pair, each in the other's `near` | theory |
 
-**Where they run.** The gate is Linux alone, on hosted runners. The exact cases and the golden decks' recordings run there with the real `ccx`; the two-size cases, the large mesh, and the oracle run where the stress test and the oracle do, **and never once for every mutant.** On macOS the determinism lane runs the exact cases, the thin parts, and the reference; its path filters gain the new crate, `ccx`'s recipe, and `tests/simulation/`. Its hosted Mac has 7 GB, so the large mesh is Linux's.
+**Where they run.** With the real `ccx`, in the CalculiX lane (.github/workflows/calculix.yml), on Linux and macOS, for a pull request or a push to main that changes what they rest on. The gate has no `ccx`, and leaves them out, until SIM.9 makes that lane required or the gate builds one. The oracle runs where the other oracles do. **None runs once for every mutant.** A hosted Mac has 7 GB, so the large mesh is Linux's alone. The reference file (section 15), once there's one, is the determinism lane's, whose path filters then gain the new crate, `ccx`'s recipe, and `tests/simulation/`.
 
 **16.2 FreeCAD as the oracle,** on **Silico's own mesh** given to headless FreeCAD 1.1.3, so the mesh isn't what's compared. FreeCAD puts its own constraints on the same faces and writes its own deck. First the two decks are compared as what they mean: the held nodes and directions as sets; each node's load, FreeCAD's `*DLOAD` rows turned into nodal forces by the harness; the material's numbers. Then the answers, to 2 × 10⁻⁵ of the largest value on flat faces with straight edges: FreeCAD's rounded constants are off by up to 10⁻⁵ at a corner, and its six-digit file by 5 × 10⁻⁶ more. **FreeCAD's deck is solved by conda-forge's `ccx`,** a build that isn't Silico's. The oracle's environment has none today, so `pixi.lock` gains it.
 
