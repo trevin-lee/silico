@@ -1,18 +1,21 @@
 """The failed tests of a proptest exploration round's JUnit report (tests/proptest-explore.sh),
 sorted and written as issues for .github/proptest-report.sh to open or comment on.
 
-    python3 -I tests/proptest-failures.py list ROUND.xml
+    python3 -I tests/proptest-failures.py list ROUND.xml [cut-off]
         One line for each failed test: its kind ("property" when its output gives proptest's
         shrunk input, "other" when not: a timeout, a crash, or a test that isn't a property's),
         its binary ID, its name, and cargo's arguments for it, tab-separated.
     python3 -I tests/proptest-failures.py failed-again RERUN.xml BINARY TEST
         Exits 0 if TEST, run again alone, failed again giving an input; 1 if not.
-    python3 -I tests/proptest-failures.py render ROUND.xml SEED COMMIT OUTPUT RERUNS
+    python3 -I tests/proptest-failures.py render ROUND.xml SEED COMMIT OUTPUT RERUNS [cut-off]
         The issues, in OUTPUT/failures/<name>/title and body.md, and a line for each failed
         test in OUTPUT/failures.md. RERUNS holds a line for each property failure run again
         alone: its binary ID, its name, and what that run found (again: failed again, giving an
         input; passed; no-input: failed with none, a timeout, as load can make; unrun: out of
         time), tab-separated. RUN_URL, if set, is the run's link.
+
+"cut-off" says the round was stopped at the exploration's end, so a test SIGTERM ended is one
+that was still running, not a failure (`stopped`).
 
 An issue of its own, titled "Proptest exploration failed: <binary> <test>" so a later failure
 of the same test finds it, only for a property that failed again alone, and for at most
@@ -112,15 +115,27 @@ def selector(binary_id):
     return crate, f"--test {binary}"
 
 
-def failures(report):
+def stopped(case, failure):
+    """Whether SIGTERM ended the test: in a round cut off, `timeout`'s, which nextest passes to
+    each test still running. One nextest ends itself, past its own limit, is a "test timeout".
+    One that was tried again wasn't the cut's, and one that panicked first, as a property does
+    while it shrinks, isn't left out: nextest's message then counts the errors, not the signal."""
+    return (
+        failure.get("type", "").startswith("test abort")
+        and "SIGTERM" in failure.get("message", "")
+        and case.find("rerunFailure") is None
+    )
+
+
+def failures(report, cut_off=False):
     """Each failed test of a JUnit report, in its order: (binary ID, name, nextest's word for
-    how it failed, its first attempt's output)."""
+    how it failed, its first attempt's output). None still running when its round was cut off."""
     found = []
     for case in ET.parse(report).getroot().iter("testcase"):
         failure = case.find("failure")
         if failure is None:
             failure = case.find("error")
-        if failure is None:
+        if failure is None or (cut_off and stopped(case, failure)):
             continue
         output = "\n".join(
             part.text or "" for part in (case.find("system-out"), case.find("system-err")) if part is not None
@@ -156,8 +171,8 @@ def write_issue(out, name, title, body):
         f.write(body)
 
 
-def list_failures(report):
-    for binary_id, test, _, output in failures(report):
+def list_failures(report, cut_off):
+    for binary_id, test, _, output in failures(report, cut_off):
         kind = "property" if shrunk(output)[0] is not None else "other"
         crate, flag = selector(binary_id)
         print(f"{kind}\t{binary_id}\t{test}\t-p {crate} {flag}")
@@ -178,7 +193,7 @@ RERUN_WORDS = {
 }
 
 
-def render(report, seed, commit, out, reruns_path):
+def render(report, seed, commit, out, reruns_path, cut_off):
     run_url = os.environ.get("RUN_URL", "")
     where = f": {run_url}." if run_url else "."
     reruns = {}
@@ -187,7 +202,7 @@ def render(report, seed, commit, out, reruns_path):
             parts = line.rstrip("\n").split("\t")
             if len(parts) == 3:
                 reruns[(parts[0], parts[1])] = parts[2]
-    failed = failures(report)
+    failed = failures(report, cut_off)
     properties = [f for f in failed if shrunk(f[3])[0] is not None]
     many = len(properties) > MOST_ISSUES
 
@@ -267,16 +282,19 @@ Each command runs one again at its seed. Every run with such failures comments h
 
 def main():
     args = sys.argv[1:]
+    cut_off = args[-1:] == ["cut-off"]
+    if cut_off:
+        args.pop()
     if args[:1] == ["list"] and len(args) == 2:
-        list_failures(args[1])
+        list_failures(args[1], cut_off)
     elif args[:1] == ["failed-again"] and len(args) == 4:
         sys.exit(failed_again(*args[1:]))
     elif args[:1] == ["render"] and len(args) == 6:
-        render(*args[1:])
+        render(*args[1:], cut_off)
     else:
         sys.exit(
-            "usage: proptest-failures.py list ROUND.xml | failed-again RERUN.xml BINARY TEST"
-            " | render ROUND.xml SEED COMMIT OUTPUT RERUNS"
+            "usage: proptest-failures.py list ROUND.xml [cut-off] | failed-again RERUN.xml BINARY TEST"
+            " | render ROUND.xml SEED COMMIT OUTPUT RERUNS [cut-off]"
         )
 
 
