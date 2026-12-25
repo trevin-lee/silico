@@ -44,7 +44,7 @@ Steps on different sides of the road can run at once: SIM.2, SIM.3, and SIM.4 be
 
 ## Steps
 
-Each is one branch and one PR. A capability lands as a command, with its contract and its MCP tool, before any UI uses it.
+Each is one branch and one PR. A capability lands as a command, with its contract and its MCP tool, before any UI uses it. A step that has the core write a card, an option, or a kind of step no deck had before adds a deck with it to those `tests/simulation/math_calls.py` solves, and passes with nothing new known to it, or stops for the design's section 15.
 
 | Step | Needs | Builds | Done when |
 |---|---|---|---|
@@ -83,7 +83,8 @@ Each is one branch and one PR. A capability lands as a command, with its contrac
 
 | Risk | What would show it | Then |
 |---|---|---|
-| **The solver differs between platforms** on some model beyond the four that agree | W4, SIM.6's reference | Invariant 5's (b), as the design is written to hold; expected values within a bound |
+| **The solver differs between platforms** on some model beyond the 54 studies that agree | W4, SIM.6's reference | The shim linked in and the two compared again, to tell the platform's math from the build (the design, W4); then the shim with its licence, or invariant 5's (b), as the design is written to hold |
+| **A later kind of study's solve calls the platform's math** | `math_calls.py`, in the PR that would offer it | The maintainer's: the shim linked into `ccx`, with its file's licence, or that kind outside invariant 5. Contact is such a kind |
 | **The core's stresses don't balance `ccx`'s system** | W9, SIM.6's first case | The step stops until it's known why. Nothing falls back to `ccx`'s own printed stresses: at seven digits a thin part's can't be checked |
 | **`ccx` finds the wrong modes of a thin or a soft part** | W7, SIM.14 | Asked again for more, or refused. If the constants can't be met, the maintainer chooses: fewer digits, or a patch that gives `ccx` its shift |
 | **The mesher refuses real parts,** or folds more elements than straightening can mend | Its full run on some 320 shapes; SIM.4 on NIST's | The other mesher, behind the same request; or a pass of the skin first, which names the face |
@@ -94,16 +95,16 @@ Each is one branch and one PR. A capability lands as a command, with its contrac
 ## For the maintainer
 
 1. **Invariants 6 and 7:** a study stands beside the timeline. The words are in the design's opening and in the board's report `beside-the-timeline`. SIM.7 waits for them.
-2. **Invariant 5:** whether the mesh and the solve must repeat to the bit on every platform. **Yes is recommended,** for static and frequency studies: built from source, `ccx` gave the same bytes on Linux and macOS on all four models tried. The design's section 15 says what yes costs. SIM.6 needs the answer, and either is planned for.
+2. **Invariant 5:** whether the mesh and the solve must repeat to the bit on every platform. **Yes is recommended,** for static and frequency studies: built from source, `ccx` gave the same bytes on Linux and macOS on all 54 studies tried, on each platform's own math library. A yes brings words for the recipe: its Fortran compiler, and `ccx` outside its fourth rule, with what holds in the rule's place (the design, 15). The design's section 15 says what yes costs. SIM.6 needs the answer, and either is planned for.
 3. **Invariants 1, 2, and 8,** a few words each, in the design's opening: the mesher and CalculiX in what runs only in workers; what these two workers take and give; and, before SIM.2, **how a process's memory is read on macOS,** by a system call of Silico's own (`unsafe`, in the simulation worker's crate), by a new dependency, or by running macOS's `footprint` program.
-4. **The `libm` shim's licence,** before SIM.1. Its one file is AGPL-3.0-or-later, and can't be linked into `ccx` as it stands. It's Silico's own, so he can grant it under a licence the GPL's version 2 takes, MIT say.
+4. **`third_party/calculix`'s licence,** before a linked `ccx` is given to anyone. Silico's two patches and build scripts there are AGPL-3.0-or-later as the repository is, and the GPL's version 2 counts them as the program's source, so he grants that directory under GPL-2.0-or-later (a reading, not legal advice). The `libm` shim is no longer linked into `ccx` (Fable, 2026-12-24, his veto open), so its file needs no grant unless a later kind of study brings it back.
 5. **The format** (the design, section 1), before SIM.7.
 6. **The prototype,** before SIM.16. Its button changes to *Roller*.
 7. **Shipping CalculiX:** GPL code, as a program of its own beside Silico's, with its source, and nothing of Silico's AGPL code in it. A line from its author on *version 2 or later* would settle a doubt; a draft for the maintainer to send is offered in the solver study.
 8. **A study's highest stress in the document,** as a fingerprint is, so a reviewer sees it move. The design leaves it out until 2 is answered. After the first release it costs a format version.
-9. **To know:** SIM.1 adds a Fortran compiler to the deterministic recipe, and the steps after it two workers to ARCHITECTURE.md's process model.
+9. **To know:** SIM.1 builds `ccx` with a pinned Fortran compiler, which joins the recipe's words with 2, and the steps after it two workers to ARCHITECTURE.md's process model.
 10. **Protected files:** the design's section 17, each with its step.
 
 ## Decided
 
-Fable, 2026-12-24, in seven sets, the maintainer's veto open on each: the document; what a study means and its errors; the mesh, the deck, and the solve; runs, results, and tools; frequencies, connections, and tests; and, on measurements that came after, the stresses' source; and, after the review, when a solve balances and when a set of frequencies is the lowest. They're in the design's section 19, each with what undoes it, beside the sixteen points settled in writing it.
+Fable, 2026-12-24, in eight sets, the maintainer's veto open on each: the document; what a study means and its errors; the mesh, the deck, and the solve; runs, results, and tools; frequencies, connections, and tests; and, on measurements that came after, the stresses' source; and, after the review, when a solve balances and when a set of frequencies is the lowest; and, on run 51704458497, `ccx` built without the `libm` shim (2026-12-24). They're in the design's section 19, each with what undoes it, beside the sixteen points settled in writing it.
