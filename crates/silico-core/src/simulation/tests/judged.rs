@@ -353,18 +353,21 @@ fn each_bound_is_kept_at_its_value_and_not_past_it() {
 }
 
 /// A load and a hold that both miss are two misses, and the one that's told is the worse,
-/// whichever it is. Rounding is worth 4 × 2⁻⁵² N at the load, so 400 and 65 of those are 100
-/// and 16.25 times it. At the hold it's worth 2 × 2⁻⁵² along x − y, which is √2 times a unit,
-/// so 40 and 100 are 20 and 50 times it, and the node is off by that over √2.
+/// whichever it is. The worse is more times what rounding is worth where it is, not the larger
+/// number: that's 4 × 2⁻⁵² N at the load, so 400 and 65 of those are 100 and 16.25 times it.
+/// At the hold it's 2 × 2⁻⁵² along x − y, which is √2 times a unit, so 40 is 20 times it, and
+/// the node is off by 40 ÷ √2. The largest number of all is a miss of twice its rounding.
 #[test]
 fn a_load_and_a_hold_that_both_miss_are_counted_and_the_worse_is_told() {
     let judged = |miss: f64, slip: f64| {
-        let (mut case, worked) = made(
+        let (mut case, mut worked) = made(
             [1.0 + miss * EPSILON, 0.0, 0.0],
             [1.0, 0.0, 0.0],
             [2.0, 0.0, 0.0],
         );
         case.forces[0] = [1.0, 0.0, 0.0];
+        worked.moving[2] = [1000.0, 0.0, 0.0];
+        worked.internal[2] = [2000.0 * EPSILON, 0.0, 0.0];
         case.held = [(1, Held::One([1.0, -1.0, 0.0]))].into();
         let mut movements = vec![[0.0; 3]; case.mesh.nodes().len()];
         movements[1] = [1.0 + slip * EPSILON, 1.0, 0.0];
@@ -380,8 +383,8 @@ fn a_load_and_a_hold_that_both_miss_are_counted_and_the_worse_is_told() {
         }
     };
     assert_eq!(judged(400.0, 40.0), (2, Missed::Load, 0, 400.0 * EPSILON));
-    let slip = 100.0 * EPSILON / 2.0_f64.sqrt();
-    assert_eq!(judged(65.0, 100.0), (2, Missed::Hold, 1, slip));
+    let slip = 40.0 * EPSILON / 2.0_f64.sqrt();
+    assert_eq!(judged(65.0, 40.0), (2, Missed::Hold, 1, slip));
 }
 
 /// A node on two slanted rollers has a row like (1, 1, 0). One that moves a millionth of a

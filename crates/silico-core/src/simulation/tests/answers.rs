@@ -276,8 +276,8 @@ fn an_answer_has_to_have_finished_and_said_so() {
         ),
     ] {
         // A blank line may hold spaces, as `boundarys.f` writes one.
-        let said = format!("one\n\n{complaint}   \n *ERROR later\n{SAID}");
-        for exit in [0, 201] {
+        for (exit, blank) in [(0, ""), (201, ""), (0, "   "), (201, "   ")] {
+            let said = format!("one\n\n{complaint}{blank}\n *ERROR later\n{SAID}");
             assert_eq!(
                 judged(exit, &said, Some(&whole)),
                 Fault::Refused {

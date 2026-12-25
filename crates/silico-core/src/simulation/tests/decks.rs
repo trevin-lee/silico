@@ -494,6 +494,10 @@ fn a_fixture_or_a_load_that_lost_its_nodes_is_a_bug() {
         refused(&|case| case.fixtures.push(roller(&[2, 3, 4]))),
         "fixture 2 of a study has node 4, and nothing holds it"
     );
+    assert_eq!(
+        refused(&|case| case.held.retain(|&node, _| node != 1)),
+        "fixture 1 of a study has node 2, and nothing holds it"
+    );
     // A fixed face's node is held every way, whatever else is there (section 2.3): FreeCAD
     // holds its set along 1, 2, and 3. Held as a roller holds it, it would balance too.
     let x = [1.0, 0.0, 0.0];
