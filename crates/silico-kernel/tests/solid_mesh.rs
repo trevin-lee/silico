@@ -492,7 +492,8 @@ fn lengths(edges: &[EdgeDescription]) -> Vec<f64> {
 fn a_wall_is_cut_near_its_sharp_point_and_nothing_else_of_its_solid_moves() {
     // By hand, for a cone r 5 and 12 high, 13 along its slope: `s` from its point, it's
     // 2π·5s/13 round, and has 5πs²/13 of area to there. It's cut where it's four of the least
-    // round, so 1/2 for a quarter of it, or half way to its base if that's nearer its point.
+    // round, so 1/2 for a quarter of it, or half way to its base if that's nearer its point. How
+    // long it is round is told by 360 straight steps, 1.3e-5 short of the circle.
     let [r, slope] = [5.0, 13.0];
     let round = |s: f64| 2.0 * PI * r * s / slope;
     let upside_down = Primitive::Cone {
@@ -514,7 +515,7 @@ fn a_wall_is_cut_near_its_sharp_point_and_nothing_else_of_its_solid_moves() {
             1e-6,
         ),
     ] {
-        for (least, s) in [(0.5, 13.0 / (5.0 * PI)), (5.0, 6.5)] {
+        for (least, s, near) in [(0.5, 13.0 / (5.0 * PI), 3e-5), (5.0, 6.5, within)] {
             let what = format!("{what}, {least}");
             let cut = cut_up(&what, &shape, least, within);
             assert_eq!(cut.faces.len(), 1, "{what}");
@@ -522,21 +523,21 @@ fn a_wall_is_cut_near_its_sharp_point_and_nothing_else_of_its_solid_moves() {
             areas.sort_by(f64::total_cmp);
             assert_eq!(areas.len(), 5, "{what}");
             for quarter in &areas[..4] {
-                assert_close(&what, *quarter, PI * r * s * s / slope / 4.0, within);
+                assert_close(&what, *quarter, PI * r * s * s / slope / 4.0, near);
             }
             // The line where it closes on itself, in two; and four arcs and three lines more.
             let seams: Vec<_> = cut.edges.values().map(|e| lengths(e)).collect();
             let seams: Vec<_> = seams.into_iter().filter(|e| !e.is_empty()).collect();
             assert_eq!(seams.len(), 1, "{what}: {:?}", cut.edges);
             for (is, by_hand) in seams[0].iter().zip([s.min(slope - s), s.max(slope - s)]) {
-                assert_close(&what, *is, by_hand, within);
+                assert_close(&what, *is, by_hand, near);
             }
             let mut by_hand = [[round(s) / 4.0; 4].as_slice(), &[s; 3]].concat();
             by_hand.sort_by(f64::total_cmp);
             let made = lengths(&cut.made);
             assert_eq!(made.len(), 7, "{what}: {made:?}");
             for (is, by_hand) in made.iter().zip(by_hand) {
-                assert_close(&what, *is, by_hand, within);
+                assert_close(&what, *is, by_hand, near);
             }
         }
     }
@@ -991,6 +992,7 @@ fn a_mesh_is_the_same_to_the_bit_on_every_platform() {
     let goldens = [
         ("a cylinder", cylinder(5.0, 20.0), 3.0, CYLINDER),
         ("a torus", torus(10.0, 3.0), 3.0, TORUS),
+        ("a cone", cone(5.0, 12.0), 1.36, CONE),
         ("a swept torus", far_side_torus(), 1.2, SWEPT_TORUS),
         ("a helix on a rod", helix_on_a_rod(), 1.388_72, HELIX),
         ("NIST's CTC 01", ctc_01(), 48.931_8, CTC_01),
@@ -1007,6 +1009,7 @@ fn a_mesh_is_the_same_to_the_bit_on_every_platform() {
 
 const CYLINDER: &str = "7cd8ce77eec3263f19ddacdde80b8d21bf39d50927450a8c2afc8057abe0e158";
 const TORUS: &str = "a115c129336833d8430d51134828332b39522e5edfa5518e7a5413f18f828ef0";
+const CONE: &str = "";
 const SWEPT_TORUS: &str = "bfbe0ee33d858fb03d35e10bbc72896da08978ff3d7c7f1087c1345febd949d2";
 const HELIX: &str = "b11b48189ed90d43f0aecccff320669cda4cc5086241a80ae16fb02edf62a931";
 const CTC_01: &str = "1b8badd1f994bc6755cc88c444748dcbeb3c3ac92b2828ee31c2d224f35b55ca";
