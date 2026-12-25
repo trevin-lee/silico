@@ -1076,6 +1076,10 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
             operation: Operation::Draft,
             solids: 0,
         })),
+        Err(Failure::new(Refusal::NearestNotSettled {
+            face: u32::MAX,
+            points: 0,
+        })),
         Ok(Reply::StepFile(Box::new(StepFile {
             step: Blob::inline(b"ISO-10303-21;\n".to_vec()),
             left_out: vec![vec![], vec![5, u32::MAX]],

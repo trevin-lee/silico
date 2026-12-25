@@ -18,11 +18,13 @@ use silico_core::kernel::{Blob, Kernel, KernelRequest, KernelWorker, ShapeData};
 use silico_core::pool::Outcome;
 use silico_core::worker::Worker;
 use silico_kernel::{
-    Primitive, Shape, make, make_faces, nearest_faces, revolution, to_brep, translate,
+    LoftPart, Primitive, Shape, describe_whole, distance, loft, make, make_faces, nearest_faces,
+    revolution, to_brep, translate,
 };
+use silico_protocol::vec3::{norm, sub};
 use silico_protocol::{
-    Axis, AxisLine, Curve, FaceRegions, Generation, Nearest, Op, Refusal, Region, Reply,
-    SketchPlane, Surface,
+    Axis, AxisLine, Curve, ElementRef, FaceDescription, FaceFrame, FaceRegions, Generation,
+    Nearest, Op, Refusal, Region, Reply, SketchPlane, Surface,
 };
 
 fn line(from: [f64; 3], to: [f64; 3], except: &[u32]) -> AxisLine {
@@ -109,6 +111,58 @@ fn of_sides_as_near_it_s_the_first_by_number() {
     }
     assert_eq!(ask(20.0 - 2e-6).face, sides[0]);
     assert_eq!(ask(20.0 + 2e-6).face, sides[1]);
+}
+
+#[test]
+fn of_a_lofts_sides_as_near_it_s_the_first_by_number() {
+    // Squares 100, 84, and 100 across, 20 apart, joined smoothly: four sides, none of them
+    // elementary, each 42 off the squares' axis at the middle one. However they're turned,
+    // which changes the last bits of each side's box and of its distances, the first left is
+    // named. The line goes farther up from the middle than down.
+    for turn in [0.0, 0.3, 0.6, 1.1] {
+        let square = |z: f64, half: f64| {
+            let corner = |n: u32| {
+                let angle = turn + FRAC_PI_4 + f64::from(n) * PI / 2.0;
+                let far = half * 2f64.sqrt();
+                [far * libm::cos(angle), far * libm::sin(angle)]
+            };
+            let sides = (0..4).map(|n| Curve::Line {
+                start: corner(n),
+                end: corner((n + 1) % 4),
+            });
+            let frame = FaceFrame {
+                origin: [0.0, 0.0, z],
+                x: [1.0, 0.0, 0.0],
+                y: [0.0, 1.0, 0.0],
+            };
+            let region = Region {
+                outer: sides.collect(),
+                holes: vec![],
+            };
+            let regions = FaceRegions {
+                plane: SketchPlane::Face(frame),
+                regions: vec![region],
+            };
+            make_faces(&regions).unwrap().shape
+        };
+        let squares = [square(-20.0, 50.0), square(0.0, 42.0), square(20.0, 50.0)];
+        let squares = squares.each_ref().map(LoftPart::Face);
+        let shape = loft(&squares, false, false).unwrap().shape;
+        let faces = describe_whole(&shape).unwrap().faces;
+        let is_end = |face: &FaceDescription| matches!(face.surface, Surface::Plane { .. });
+        let numbered = (1u32..).zip(&faces);
+        let (ends, sides): (Vec<_>, Vec<_>) = numbered.partition(|(_, face)| is_end(face));
+        let [mut except, sides] = [ends, sides]
+            .map(|of| -> Vec<u32> { of.into_iter().map(|(number, _)| number).collect() });
+        assert_eq!((except.len(), sides.len()), (2, 4), "{faces:#?}");
+        for side in sides {
+            let found = nearest(&shape, line([0.0, 0.0, -12.0], [0.0, 0.0, 17.0], &except));
+            assert_eq!(found.face, side, "turned {turn}, but {except:?}");
+            let short = 42.0 - found.distance;
+            assert!((-1e-6..=1e-3).contains(&short), "{found:?}");
+            except.push(side);
+        }
+    }
 }
 
 #[test]
@@ -211,16 +265,10 @@ fn a_face_is_passed_over_only_where_it_cannot_be_the_nearest() {
     }
 }
 
-#[test]
-fn a_surface_occt_boxes_by_samples_is_measured_whatever_its_box_says() {
-    // A barrel 40 in radius at its middle, its side an arc of radius 30 about a point 10 off
-    // its axis, so its circle reaches the axis and OCCT keeps the side as a surface of
-    // revolution. OCCT boxes that by 33 places round it: turned half a 32nd, the place nearest
-    // the line falls midway between two of them, and the box ends at 40 cos(π/32) = 39.807.
-    // Hollowed out of a block whose side, 20.1 from the line, comes before 20.193, but not
-    // before the barrel's 20. The line points at the barrel, so its end is the nearest of it:
-    // beside a surface of revolution OCCT can miss a nearer place between a line's ends
-    // (docs/ports/measure.md).
+/// A barrel about z, 40 in radius at its middle, z = 0, its side an arc of radius 30 about a
+/// point 10 off its axis: that circle reaches the axis, so OCCT keeps the side as a surface of
+/// revolution. It's drawn turned by `start` about z, and goes all the way round from there.
+fn barrel(start: f64) -> Shape {
     let end = 30.0 * libm::cos(FRAC_PI_4);
     let (low, high) = ([10.0 + end, -end], [10.0 + end, end]);
     let straight = |start, end| Curve::Line { start, end };
@@ -248,14 +296,86 @@ fn a_surface_occt_boxes_by_samples_is_measured_whatever_its_box_says() {
         direction: [0.0, 0.0, 1.0],
     };
     let faces = make_faces(&regions).unwrap().shape;
-    let barrel = revolution(&faces, &axis, PI / 32.0, TAU).unwrap().shape;
-    let block = Part::block([-50.0; 3], [131.1, 100.0, 100.0]).less(&barrel);
+    revolution(&faces, &axis, start, TAU).unwrap().shape
+}
+
+#[test]
+fn a_surface_occt_boxes_by_samples_is_measured_whatever_its_box_says() {
+    // OCCT boxes the barrel's side by 33 places round it: turned half a 32nd, the place nearest
+    // the line falls midway between two of them, and the box ends at 40 cos(π/32) = 39.807.
+    // Hollowed out of a block whose side, 20.1 from the line, comes before 20.193, but not
+    // before the barrel's 20.
+    let block = Part::block([-50.0; 3], [131.1, 100.0, 100.0]).less(&barrel(PI / 32.0));
     let side = block.face(|face| matches!(face.surface, Surface::Revolution));
     let line = line([60.0, 0.0, 0.0], [61.0, 0.0, 0.0], &[]);
     let found = nearest(&block.shape, line);
     assert_eq!(found.face, side);
     assert!((found.distance - 20.0).abs() < 1e-7, "{found:?}");
     assert_at(found.at, [40.0, 0.0, 0.0]);
+}
+
+/// A barrel's side, by its number.
+fn side_of(barrel: &Shape) -> u32 {
+    let about = describe_whole(barrel).unwrap();
+    let is_side = |(_, face): &(u32, &FaceDescription)| matches!(face.surface, Surface::Revolution);
+    (1u32..).zip(&about.faces).find(is_side).unwrap().0
+}
+
+#[test]
+fn a_barrels_side_is_never_said_to_be_farther_than_it_is_from_a_line_along_it() {
+    // Lines along the barrel's axis, 60 off it, each past the barrel's middle: 20 off its side
+    // there, wherever round it.
+    let barrel = barrel(PI / 32.0);
+    let side = side_of(&barrel);
+    let count = u32::try_from(describe_whole(&barrel).unwrap().faces.len()).unwrap();
+    let others: Vec<u32> = (1..=count).filter(|&face| face != side).collect();
+    for (half, up) in [(5.0, 1.5), (0.5, 0.45), (20.0, 0.0)] {
+        let turns = || (0..63).map(|n| 0.1 * f64::from(n));
+        let lines = turns().map(|turn| {
+            let (x, y) = (60.0 * libm::cos(turn), 60.0 * libm::sin(turn));
+            line([x, y, up - half], [x, y, up + half], &others)
+        });
+        let lines: Vec<AxisLine> = lines.collect();
+        let found = nearest_faces(&barrel, &lines).unwrap();
+        for (turn, near) in turns().zip(found) {
+            let near = near.unwrap();
+            // No more than a rounding farther, and a thousandth nearer at most.
+            let short = 20.0 - near.distance;
+            assert!((-1e-9..=1e-3).contains(&short), "{half} {turn}: {near:?}");
+            // Where it's met is a thousandth farther at most: 0.316 along the line, and so 0.6
+            // of that along the arc.
+            let middle = [40.0 * libm::cos(turn), 40.0 * libm::sin(turn), 0.0];
+            assert!(norm(sub(near.at, middle)) < 0.2, "{half} {turn}: {near:?}");
+        }
+    }
+}
+
+#[test]
+fn occt_asked_of_the_whole_line_says_the_barrel_is_farther_than_it_is() {
+    // Why the side isn't measured from the line itself. This line, from 3.5 below the barrel's
+    // middle to 6.5 above, is 20 off it, and OCCT gives the way from its foot instead: √(50² +
+    // 3.5²) − 30. Should OCCT come to find it, this fails, and the faces measured from points
+    // of the line can be measured from the line again.
+    let barrel = barrel(PI / 32.0);
+    let side = side_of(&barrel);
+    let (x, y) = (60.0 * libm::cos(3.1), 60.0 * libm::sin(3.1));
+    let (from, to) = ([x, y, -3.5], [x, y, 6.5]);
+    let post = Primitive::Box {
+        dx: 1.0,
+        dy: 1.0,
+        dz: 10.0,
+    };
+    let post = translate(&make(&post).unwrap(), from).unwrap().shape;
+    let about = describe_whole(&post).unwrap();
+    let same = |a: [f64; 3], b: [f64; 3]| norm(sub(a, b)) < 1e-9;
+    let mut edges = (1u32..).zip(&about.edges);
+    let edge = edges.find(|(_, edge)| {
+        let ends = [edge.start, edge.end];
+        ends.iter().any(|&end| same(end, from)) && ends.iter().any(|&end| same(end, to))
+    });
+    let (edge, side) = (ElementRef::edge(edge.unwrap().0), ElementRef::face(side));
+    let found = distance(&post, edge, Some(&barrel), side).unwrap();
+    assert_near(found.distance, 2512.25f64.sqrt() - 30.0, "from its foot");
 }
 
 #[test]

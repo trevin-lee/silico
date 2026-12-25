@@ -559,10 +559,10 @@ mod ffi {
         pairs: Vec<Point3>,
     }
 
-    /// A face measured to a line (`BoxedFaces::near`): its number, whether OCCT found the
-    /// distance, its value, and each pair of points where OCCT found it met, two points a
+    /// A face measured from a line or a point (`BoxedFaces`): its number, whether OCCT found
+    /// the distance, its value, and each pair of points where OCCT found it met, two points a
     /// pair (on the line, then on the face), in OCCT's order.
-    struct LineToFace {
+    struct FaceMet {
         face: u32,
         done: bool,
         value: f64,
@@ -792,13 +792,16 @@ mod ffi {
         type BoxedFaces;
         fn boxed_faces(shape: &Shape) -> Result<UniquePtr<BoxedFaces>>;
         fn count(self: &BoxedFaces) -> u32;
+        fn others(self: &BoxedFaces) -> Result<Vec<u32>>;
         fn near(
             self: &BoxedFaces,
             from: &Point3,
             to: &Point3,
             except: &[u32],
             margin: f64,
-        ) -> Result<Vec<LineToFace>>;
+        ) -> Result<Vec<FaceMet>>;
+        fn at_least(self: &BoxedFaces, face: u32, from: &Point3, to: &Point3) -> Result<f64>;
+        fn measured(self: &BoxedFaces, face: u32, at: &Point3) -> Result<FaceMet>;
         fn is_valid_where_changed(input: &Shape, result: &Shape) -> Result<bool>;
         fn is_valid_where_changed_from_two(
             first: &Shape,
@@ -895,6 +898,7 @@ mod along;
 mod draft;
 mod dressing;
 mod loft;
+mod nearest;
 mod thick;
 pub mod worker;
 
@@ -902,6 +906,7 @@ pub use along::sweep_along;
 pub use draft::{Drafted, draft};
 pub use dressing::{chamfer, fillet};
 pub use loft::{LoftPart, loft};
+pub use nearest::nearest_faces;
 pub use thick::thick_solid;
 
 /// An operation refused or failed: why, as data (a protocol [`Refusal`]), and OCCT's own
@@ -1553,59 +1558,6 @@ pub fn point_distance(
         }));
     }
     measured(out)
-}
-
-/// The nearest face of `shape` to each of `lines`, in turn, as bounded: an edge made of the
-/// line, and OCCT's `BRepExtrema_DistShapeShape` from it to each face but those it leaves
-/// out, on one thread; the nearest by [`nearest_of`](silico_protocol::nearest_of), and where
-/// on it, chosen as [`distance`] chooses. A face whose box is more than a nanometre farther
-/// than a face already measured isn't measured, and can't be the nearest. None for a line that
-/// leaves out every face. Refused, naming the line, by
-/// [`check_lines`](silico_protocol::check_lines), and if OCCT finds no distance to a face it
-/// measures.
-pub fn nearest_faces(
-    shape: &Shape,
-    lines: &[silico_protocol::AxisLine],
-) -> Result<Vec<Option<silico_protocol::Nearest>>, KernelError> {
-    let faces = ffi::boxed_faces(shape.get()?)?;
-    let boxed = faces
-        .as_ref()
-        .ok_or_else(|| KernelError::new(Refusal::NoShape))?;
-    silico_protocol::check_lines(lines, Some(boxed.count())).map_err(KernelError::new)?;
-    let mut nearest = Vec::with_capacity(lines.len());
-    for (n, line) in lines.iter().enumerate() {
-        nearest.push(nearest_face(boxed, line).map_err(|error| error.at_line(n))?);
-    }
-    Ok(nearest)
-}
-
-/// [`nearest_faces`]'s answer to one line.
-fn nearest_face(
-    faces: &ffi::BoxedFaces,
-    line: &silico_protocol::AxisLine,
-) -> Result<Option<silico_protocol::Nearest>, KernelError> {
-    /// A nanometre, in millimetres: what `nearest_of` tells two distances apart by.
-    const NANOMETRE: f64 = 1e-6;
-    let near = faces.near(
-        &point3(line.from),
-        &point3(line.to),
-        &line.except,
-        NANOMETRE,
-    )?;
-    let mut measured = Vec::with_capacity(near.len());
-    for out in &near {
-        measured.push((out.face, met_at(out.done, out.value, &out.pairs)?));
-    }
-    let ways = measured.iter().map(|(face, met)| (*face, met.distance));
-    let Some((nearest, distance)) = silico_protocol::nearest_of(ways) else {
-        return Ok(None);
-    };
-    let met = measured.iter().find(|(face, _)| *face == nearest);
-    Ok(met.map(|(face, met)| silico_protocol::Nearest {
-        face: *face,
-        distance,
-        at: met.to,
-    }))
 }
 
 /// The bridge's kind for an element: a solid is refused before the bridge is asked, and the

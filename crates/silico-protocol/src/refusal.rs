@@ -256,6 +256,10 @@ pub enum Refusal {
     DraftNotOneToOne { fault: ImageFault },
     /// An operation on one solid whose result has `solids` solids, not one.
     ResultNotOneSolid { operation: Operation, solids: u32 },
+    /// How near `face`, which is neither flat nor round, comes to a line wasn't settled when
+    /// the request had measured it from `points` points of its lines, the most it may
+    /// ([`crate::Op::NearestFaces`]). The cause says which line.
+    NearestNotSettled { face: u32, points: u32 },
 }
 
 /// What OCCT gave back nothing of.
@@ -461,6 +465,7 @@ impl Refusal {
             | Refusal::NotFinite { .. }
             | Refusal::SolutionOutOfReach { .. }
             | Refusal::DistanceNotDone
+            | Refusal::NearestNotSettled { .. }
             | Refusal::OffsetNotDone { .. }
             | Refusal::NothingOffset
             | Refusal::OffsetsOff { .. }
@@ -528,6 +533,7 @@ impl Refusal {
                 vec![ElementRef::face(*face), ElementRef::edge(*tip)]
             }
             Refusal::DraftNotOneToOne { fault } => fault.input_elements(),
+            Refusal::NearestNotSettled { face, .. } => vec![ElementRef::face(*face)],
             _ => Vec::new(),
         }
     }
@@ -1063,6 +1069,18 @@ impl Refusal {
                     "report it with the document: a {} of one solid is one solid",
                     operation.noun()
                 )),
+            ),
+            Refusal::NearestNotSettled { face, points } => (
+                format!(
+                    "how near {} comes to a line isn't settled from {points} points of the \
+                     lines, the most measured from at once",
+                    name(ElementRef::face(*face))
+                ),
+                Some(
+                    "move the line and the face apart, which lie close beside each other, or \
+                     ask of fewer lines at once"
+                        .to_owned(),
+                ),
             ),
             Refusal::ReplyTooLarge { bytes, limit } => (
                 format!(
@@ -1609,6 +1627,10 @@ mod tests {
                 operation: Operation::Draft,
                 solids: 2,
             },
+            Refusal::NearestNotSettled {
+                face: 7,
+                points: 100_000,
+            },
         ]
     }
 
@@ -2016,6 +2038,28 @@ mod tests {
     }
 
     #[test]
+    fn a_line_not_settled_names_the_face_and_how_many_points_it_was_measured_from() {
+        let refusal = Refusal::NearestNotSettled {
+            face: 7,
+            points: 100_000,
+        };
+        assert_eq!(refusal.elements(), [ElementRef::face(7)]);
+        let said = refusal.describe(None, &|e| e.to_string());
+        assert_eq!(
+            said.message,
+            "how near Face7 comes to a line isn't settled from 100000 points of the lines, the \
+             most measured from at once"
+        );
+        assert_eq!(
+            said.suggestion.as_deref(),
+            Some(
+                "move the line and the face apart, which lie close beside each other, or ask of \
+                 fewer lines at once"
+            )
+        );
+    }
+
+    #[test]
     fn a_reply_too_large_says_its_size_and_the_limit_and_to_ask_for_less() {
         let said = Refusal::ReplyTooLarge {
             bytes: 536_870_913,
@@ -2245,6 +2289,7 @@ mod tests {
             KernelFailed,      // DraftFaceComesToAPoint (break-it: its build crashed)
             KernelFailed,      // DraftNotOneToOne (docs/ports/draft.md, §7.4)
             KernelFailed,      // ResultNotOneSolid
+            KernelFailed,      // NearestNotSettled
         ];
         let refusals = every_refusal();
         assert_eq!(refusals.len(), kinds.len());
@@ -2315,6 +2360,7 @@ mod tests {
             Some("faces"),      // DraftFaceComesToAPoint
             None,               // DraftNotOneToOne
             None,               // ResultNotOneSolid
+            None,               // NearestNotSettled
         ];
         let refusals = every_refusal();
         assert_eq!(refusals.len(), parameters.len());

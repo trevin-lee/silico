@@ -4,8 +4,7 @@
 //! plate for it (docs/design/bolted-joints.md, sections 4.3 and 5). A plate of a hundred
 //! holes is one request, where [`crate::Op::Distance`] would be one for each hole and face.
 //!
-//! OCCT gives each distance; which face is nearest is decided here, for the worker and the
-//! fake kernel alike.
+//! Which face is nearest is decided here, for the worker and the fake kernel alike.
 
 use serde::{Deserialize, Serialize};
 
@@ -25,13 +24,21 @@ pub struct AxisLine {
     pub except: Vec<u32>,
 }
 
-/// The nearest face to a line: its number, how far it is, and where on it that is.
+/// The nearest face to a line: its number, how far it is, and where on it that is. The
+/// distance is never more than it is, since a joint is checked by it: beside a face that's
+/// a plane, a cylinder, a cone, a sphere, or a torus it's OCCT's, and beside any other up to
+/// [`NEAREST_WITHIN`] less. Of faces as near, it's the first by number ([`nearest_of`]); two
+/// that aren't alike, and nearer to each other than that, are told apart by what's settled of
+/// each, the same on every machine.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Nearest {
     pub face: u32,
     pub distance: f64,
     pub at: [f64; 3],
 }
+
+/// How much less than it is a [`Nearest::distance`] may be, in millimetres.
+pub const NEAREST_WITHIN: f64 = 1e-3;
 
 /// Why `lines` can't be asked of a body, if they can't: there are none or more than
 /// [`MAX_LINES`]; a line's end isn't finite or is past [`MAX_POINT_COORDINATE`] of the origin

@@ -577,25 +577,46 @@ rust::Vec<Point3> nearest_pairs(const BRepExtrema_DistShapeShape &extrema, bool 
   return pairs;
 }
 
-// `face`'s box, from its geometry (never a mesh it may carry) and by its tolerance more. OCCT
-// boxes a surface of revolution, of extrusion, or offset by points it samples, so one of
-// those may stand out of its box: it's given every place there is.
-Bnd_Box box_of(const TopoDS_Face &face) {
-  Bnd_Box box;
-  switch (BRepAdaptor_Surface(face, false).GetType()) {
+bool is_elementary(GeomAbs_SurfaceType type) {
+  switch (type) {
   case GeomAbs_Plane:
   case GeomAbs_Cylinder:
   case GeomAbs_Cone:
   case GeomAbs_Sphere:
   case GeomAbs_Torus:
-  case GeomAbs_BezierSurface:
-  case GeomAbs_BSplineSurface:
-    BRepBndLib::Add(face, box, Standard_False);
-    break;
+    return true;
   default:
+    return false;
+  }
+}
+
+// `face`'s box, from its geometry (never a mesh it may carry) and by its tolerance more. OCCT
+// boxes a surface of revolution, of extrusion, or offset by points it samples, so one of
+// those may stand out of its box: it's given every place there is.
+Bnd_Box box_of(const TopoDS_Face &face, GeomAbs_SurfaceType type) {
+  Bnd_Box box;
+  if (is_elementary(type) || type == GeomAbs_BezierSurface || type == GeomAbs_BSplineSurface) {
+    BRepBndLib::Add(face, box, Standard_False);
+  } else {
     box.SetWhole();
   }
   return box;
+}
+
+gp_Pnt pnt(const Point3 &at) { return gp_Pnt(at.x, at.y, at.z); }
+
+// `face`, numbered `number`, measured to `from`, its pairs `from`'s point first.
+FaceMet measured_from(const TopoDS_Shape &from, uint32_t number, const TopoDS_Shape &face) {
+  BRepExtrema_DistShapeShape extrema;
+  FaceMet found;
+  found.face = number;
+  found.done = measure_apart(extrema, from, face);
+  found.value = 0.0;
+  if (found.done) {
+    found.value = extrema.Value();
+    found.pairs = nearest_pairs(extrema, false);
+  }
+  return found;
 }
 } // namespace
 
@@ -674,8 +695,11 @@ BoxedFaces::BoxedFaces(const Shape &shape) {
   TopTools_IndexedMapOfShape faces;
   TopExp::MapShapes(shape.shape, TopAbs_FACE, faces);
   for (int i = 1; i <= faces.Extent(); ++i) {
-    faces_.push_back(faces(i));
-    boxes_.push_back(box_of(TopoDS::Face(faces(i))));
+    const TopoDS_Face face = TopoDS::Face(faces(i));
+    const GeomAbs_SurfaceType type = BRepAdaptor_Surface(face, false).GetType();
+    faces_.push_back(face);
+    boxes_.push_back(box_of(face, type));
+    elementary_.push_back(is_elementary(type));
   }
 }
 
@@ -683,13 +707,29 @@ std::unique_ptr<BoxedFaces> boxed_faces(const Shape &shape) {
   return std::make_unique<BoxedFaces>(shape);
 }
 
-rust::Vec<LineToFace> BoxedFaces::near(const Point3 &from, const Point3 &to,
-                                       rust::Slice<const uint32_t> except, double margin) const {
-  const gp_Pnt start(from.x, from.y, from.z);
-  const gp_Pnt end(to.x, to.y, to.z);
+rust::Vec<uint32_t> BoxedFaces::others() const {
+  rust::Vec<uint32_t> others;
+  for (uint32_t face = 1; face <= count(); ++face) {
+    if (!elementary_[face - 1]) {
+      others.push_back(face);
+    }
+  }
+  return others;
+}
+
+double BoxedFaces::at_least(uint32_t face, const Point3 &from, const Point3 &to) const {
   Bnd_Box around;
-  around.Add(start);
-  around.Add(end);
+  around.Add(pnt(from));
+  around.Add(pnt(to));
+  return around.Distance(boxes_.at(face - 1));
+}
+
+FaceMet BoxedFaces::measured(uint32_t face, const Point3 &at) const {
+  return measured_from(BRepBuilderAPI_MakeVertex(pnt(at)).Vertex(), face, faces_.at(face - 1));
+}
+
+rust::Vec<FaceMet> BoxedFaces::near(const Point3 &from, const Point3 &to,
+                                    rust::Slice<const uint32_t> except, double margin) const {
   std::vector<bool> left_out(faces_.size() + 1, false);
   for (uint32_t face : except) {
     left_out.at(face) = true;
@@ -697,28 +737,22 @@ rust::Vec<LineToFace> BoxedFaces::near(const Point3 &from, const Point3 &to,
   // The nearest box first, so that few faces are measured.
   std::vector<std::pair<double, uint32_t>> order;
   for (uint32_t face = 1; face <= count(); ++face) {
-    if (!left_out[face]) {
-      order.emplace_back(around.Distance(boxes_[face - 1]), face);
+    if (elementary_[face - 1] && !left_out[face]) {
+      order.emplace_back(at_least(face, from, to), face);
     }
   }
   std::sort(order.begin(), order.end());
 
-  const TopoDS_Edge edge = BRepBuilderAPI_MakeEdge(start, end);
-  rust::Vec<LineToFace> out;
+  const TopoDS_Edge line = BRepBuilderAPI_MakeEdge(pnt(from), pnt(to));
+  rust::Vec<FaceMet> out;
   double least = std::numeric_limits<double>::infinity();
-  for (const auto &[at_least, face] : order) {
-    if (at_least > least + margin) {
+  for (const auto &[box, face] : order) {
+    if (box > least + margin) {
       break;
     }
-    BRepExtrema_DistShapeShape extrema;
-    LineToFace found;
-    found.face = face;
-    found.done = measure_apart(extrema, edge, faces_[face - 1]);
-    found.value = 0.0;
+    FaceMet found = measured_from(line, face, faces_[face - 1]);
     if (found.done) {
-      found.value = extrema.Value();
       least = std::min(least, found.value);
-      found.pairs = nearest_pairs(extrema, false);
     }
     out.push_back(std::move(found));
   }
