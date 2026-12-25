@@ -305,7 +305,7 @@ fn a_length_of_nothing_or_less_is_refused_by_its_name() {
         End::Nut { seat, .. } => seat,
         End::Tapped { .. } => unreachable!(),
     };
-    // The second part of what the head's sunk in, and the nut.
+    // Either part of what the head's sunk in, and the nut.
     let recess = Recess {
         across: len(18.0),
         depth: len(2.0),
@@ -313,15 +313,12 @@ fn a_length_of_nothing_or_less_is_refused_by_its_name() {
     let sunk = || {
         let mut joint = doubled();
         joint.head_sunk = vec![recess; 2];
-        let End::Nut { sunk, .. } = &mut joint.end else {
-            unreachable!()
-        };
-        *sunk = vec![recess; 2];
+        *nut_sunk(&mut joint) = vec![recess; 2];
         joint
     };
-    fn nut_sunk(j: &mut Joint) -> &mut Recess {
+    fn nut_sunk(j: &mut Joint) -> &mut Vec<Recess> {
         match &mut j.end {
-            End::Nut { sunk, .. } => &mut sunk[1],
+            End::Nut { sunk, .. } => sunk,
             End::Tapped { .. } => unreachable!(),
         }
     }
@@ -331,11 +328,13 @@ fn a_length_of_nothing_or_less_is_refused_by_its_name() {
         } => bearing_diameter,
         End::Tapped { .. } => unreachable!(),
     };
-    let lengths: [(Whose, &str, Reach); 22] = [
+    let lengths: [(Whose, &str, Reach); 26] = [
         (SCREW, "diameter", |j| &mut j.screw.thread.diameter),
         (SCREW, "pitch", |j| &mut j.screw.thread.pitch),
         (SCREW, "bearing_diameter", |j| &mut j.screw.bearing_diameter),
         (SCREW, "seat", |j| &mut j.head_seat),
+        (SCREW, "across", |j| &mut j.head_sunk[0].across),
+        (SCREW, "depth", |j| &mut j.head_sunk[0].depth),
         (SCREW, "across", |j| &mut j.head_sunk[1].across),
         (SCREW, "depth", |j| &mut j.head_sunk[1].depth),
         (HEAD_WASHER, "inner_diameter", |j| {
@@ -358,8 +357,10 @@ fn a_length_of_nothing_or_less_is_refused_by_its_name() {
         (NUT_WASHER, "thickness", |j| &mut nut_washer(j).thickness),
         (NUT, "seat", nut_seat),
         (NUT, "bearing_diameter", nut_bearing),
-        (NUT, "across", |j| &mut nut_sunk(j).across),
-        (NUT, "depth", |j| &mut nut_sunk(j).depth),
+        (NUT, "across", |j| &mut nut_sunk(j)[0].across),
+        (NUT, "depth", |j| &mut nut_sunk(j)[0].depth),
+        (NUT, "across", |j| &mut nut_sunk(j)[1].across),
+        (NUT, "depth", |j| &mut nut_sunk(j)[1].depth),
         (Whose::Preload, "width", |j| &mut preload(j).width),
         (Whose::Preload, "edge", |j| &mut preload(j).edge),
     ];
@@ -391,7 +392,9 @@ fn a_length_of_nothing_or_less_is_refused_by_its_name() {
         depth: kilometre,
     };
     far.head_sunk = vec![recess; 100];
+    *nut_sunk(&mut far) = vec![recess; 100];
     far.screw.bearing_diameter = kilometre;
+    *nut_bearing(&mut far) = kilometre;
     assert!(strength(&far).is_ok());
     let mut held = pulled();
     let mut engage = |engaged: Length| {

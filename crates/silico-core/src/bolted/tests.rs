@@ -628,9 +628,20 @@ fn a_recess_counts_as_plate_up_to_a_width_and_over_enough_of_it() {
     let parts = [(18.0, 3.0), (20.0, 1.0), (22.996, 0.5), (18.0, 9.0)];
     assert_eq!(counted(4.0, &parts, false), Some((8.0, 0.16)));
     assert_eq!(counted(4.0, &[(18.0, 3.0), (22.995, 3.0)], false), None);
+    // Of the screw's own diameter: 8 under an M20. 41,947.5·5/(5·20).
+    let coarse = |left: f64, depth: f64| {
+        let mut joint = joint_of(&[left, 30.0], &[0, 1], 41_947.5);
+        joint.screw.thread.diameter = len(20.0);
+        joint.head_sunk = recesses(&[(18.0, depth)]);
+        pries(&joint)
+    };
+    assert_eq!(coarse(8.0, 12.0), []);
+    assert_eq!(coarse(7.999999, 12.000001).len(), 1);
+    assert_eq!(coarse(5.0, 20.0), [(0, 2097.375)]);
 }
 
-/// The counterbored plates CalculiX ran under an M10's head (docs/study/bolted-joints.md): what's
+/// The counterbored plates CalculiX ran under an M10's head
+/// (docs/study/simulation-bolted-joint.md): what's
 /// left, how wide the recess is, and how deep. Each whose screw came out over its most here is
 /// said to bend from a twentieth of the preload or less, where the least load it was over at was
 /// all of it.
@@ -671,12 +682,21 @@ fn a_check_says_where_a_counterbores_depth_is_counted() {
         on: vec![1, 2],
         ..load.clone()
     };
-    joint.loads = vec![load, across, other];
-    assert_eq!(whole(&joint), [true, false, false]);
+    let tips = Load {
+        axial: 0.0,
+        moment: 36_000.0,
+        ..load.clone()
+    };
+    joint.loads = vec![load, across, other, tips];
+    assert_eq!(whole(&joint), [true, false, false, true]);
+    // And of one that may bend all the same, 9 thick: from 41,947.5·9/50, under 8,000.
+    joint.head_sunk = recesses(&[(18.0, 5.0)]);
+    assert_eq!(clamped(&joint).0.under[0].may_pry.len(), 1);
+    assert_eq!(whole(&joint), [true, false, false, true]);
     joint.head_sunk = recesses(&[(23.0, 8.0)]);
-    assert_eq!(whole(&joint), [false; 3]);
+    assert_eq!(whole(&joint), [false; 4]);
     joint.end = nut_sunk(joint.end, recesses(&[(18.0, 8.0)]));
-    assert_eq!(whole(&joint), [true, false, true]);
+    assert_eq!(whole(&joint), [true, false, true, true]);
     // It's after the plates that are taken to stay flat, and before a guess at settling.
     joint.plates[0].elastic_modulus = None;
     let checks = clamped(&joint).1;

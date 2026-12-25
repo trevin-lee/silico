@@ -39,7 +39,8 @@ pub struct Joint {
     pub head_seat: Length,
     /// What the head's seat is sunk in, going out from it to the face the hole opens in: each
     /// part of its hole there, however wide or shallow, since which of them count as plate is
-    /// worked out here. None where the seat is that face.
+    /// worked out here, up to the first whose depth isn't the same all round, which is left out
+    /// with all past it. None where the seat is that face.
     pub head_sunk: Vec<Recess>,
     pub head_washer: Option<Washer>,
     /// The plates clamped, from the head; a tapped plate isn't one of them.
@@ -89,6 +90,7 @@ pub struct Washer {
 /// A plate the screw clamps.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plate {
+    /// What's clamped of it: under the head or the nut, only what's left below the seat.
     pub thickness: Length,
     /// Its hole's wall, across; a chamfer is left out.
     pub hole: Length,
@@ -345,9 +347,10 @@ pub struct Under {
     /// By its place in [`Joint::loads`]; none for no load.
     pub load: Option<usize>,
     /// How far from the screw's axis the plates press on each other once it has tipped them
-    /// open on one side, mm: no farther than their edge, nor than 1.5 of the thickness of the
-    /// thinner it pulls apart, past which they bend away. That's from plates meshed, not from
-    /// a standard (docs/study/bolted-joints.md). None for no load.
+    /// open on one side, mm: no farther than their edge, nor than 1.5 of what the thinner it
+    /// pulls apart is taken as, of a counterbored one what counts ([`Bends::body`]), past which
+    /// they bend away. That's from plates meshed, not from a standard
+    /// (docs/study/bolted-joints.md). None for no load.
     pub heel: Option<f64>,
     /// What it comes to on the screw's axis, N: the load along it, and its moment over the
     /// heel, since the screw then holds the heel's press too.
@@ -368,8 +371,8 @@ pub struct Under {
 pub struct Bends {
     /// By its place in [`Joint::plates`].
     pub plate: usize,
-    /// How thick it's taken to be, less than the screw's diameter: what's clamped of it, and
-    /// any recess past the head or the nut that counts.
+    /// How thick it's taken to be, which is under the screw's diameter: what's clamped of it,
+    /// and as much as counts of what the head or the nut is sunk in there.
     pub body: Length,
     /// The pull from which it's taken to bend, N.
     pub bends_from: f64,
@@ -998,11 +1001,11 @@ const THREAD_FLATTENS: f64 = 3.0;
 /// What a preload loses in settling where its give isn't known, of the nominal.
 const SETTLING_UNCOUNTED: f64 = 0.05;
 /// How far from the axis the plates press once a load off it has parted them on its side, over
-/// the thickness of the thinner, where their edge isn't nearer, twice: 1.5. Past that they bend
-/// away. Drawn from plates meshed (docs/study/bolted-joints.md), 2 to 20 mm thick under an
-/// M10 and pulled at one side, which pressed 1.4 to 2.7 times as far out as they're thick, one
-/// of the fourteen under this; and 1.3 to 1.5 times, in plates of 5 and 10 mm, under a moment
-/// alone of twice what parts them. It's not a derivation, and not a standard's.
+/// how thick the thinner is taken to be, where their edge isn't nearer, twice: 1.5. Past that
+/// they bend away. Drawn from plates meshed (docs/study/bolted-joints.md), 2 to 20 mm thick
+/// under an M10 and pulled at one side, which pressed 1.4 to 2.7 times as far out as they're
+/// thick, one of the fourteen under this; and 1.3 to 1.5 times, in plates of 5 and 10 mm, under
+/// a moment alone of twice what parts them. It's not a derivation, and not a standard's.
 const HEEL_TWICE: i128 = 3;
 /// A plate thinner than its screw's diameter is taken to bend under a pull of more than the
 /// most preload over this, times its thickness over the diameter: a fifth of the most preload
@@ -1014,9 +1017,9 @@ const PRY_FROM: f64 = 5.0;
 /// the head or the nut itself bears, washer or none, twice: 1.5; and only while at least so
 /// much of the plate is left under the seat, over the screw's diameter, in fifths: 0.4. Drawn
 /// from counterbores meshed in steel plates of 10 and 15 mm, under an M10's head and a load all
-/// round (docs/study/bolted-joints.md), and no more a standard's: at both limits at once, in
-/// plates of 10, the screw stayed 1% under its most here; with 2.5 left in plates of 15, it was
-/// 5.7% over.
+/// round (docs/study/simulation-bolted-joint.md), and no more a standard's: at both limits at
+/// once, in plates of 10, the screw stayed 1% under its most here; with 2.5 left in plates of
+/// 15, it was 5.7% over.
 const COUNTS_TO_TWICE: i128 = 3;
 const COUNTS_OVER_FIFTHS: i128 = 2;
 
