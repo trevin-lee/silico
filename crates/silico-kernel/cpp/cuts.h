@@ -317,7 +317,7 @@ inline Cut cut_for_mesher(const TopoDS_Shape &solid, double least) {
       bool done = false;
       const auto tried = [&](Cutting how) {
         done = how == Cutting::Done;
-        if (how == Cutting::Failed) {
+        if (how == Cutting::Failed && (out.uncut.empty() || out.uncut.back() != uint32_t(f))) {
           out.uncut.push_back(uint32_t(f));
         }
       };
