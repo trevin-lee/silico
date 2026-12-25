@@ -16,11 +16,11 @@ sorted and written as issues for .github/proptest-report.sh to open or comment o
         run's report, tab-separated. RUN_URL, if set, is the run's link.
 
 "cut-off" says the round was stopped at the exploration's end, so a test SIGTERM ended is one
-that was still running, not a failure (`stopped`). A test that had failed a try, and whose next
-try the end stopped or never let start, isn't in the round's report at all: nextest writes a
-test there once its last try ends. ROUND.log, the round's output, says each try (`cut_retries`);
-what a run of it alone finds is its result, and it's reported unless that passes, as a test that
-passes on a retry isn't.
+that was still running, not a failure (`stopped`). nextest writes a test in the report once its
+last try ends, so one with tries left when the round stopped isn't there. ROUND.log, the
+round's output, says which of those had failed a try, or had panicked in the one it was in
+(`cut_retries`). Each is run again alone, and reported unless it passes, as a test that passes
+on a retry isn't.
 
 An issue of its own, titled "Proptest exploration failed: <binary> <test>" so a later failure
 of the same test finds it, only for a test that failed again alone, giving an input, and for at most
@@ -169,10 +169,7 @@ def command(seed, binary_id, test):
 
 
 # nextest's line for one try of a test, "  TRY 1 FAIL [   0.005s] (...) binary-id name".
-TRY = re.compile(r"\s*TRY \d+ (\S+(?: \d+)?)\s*\[[^]]*\]\s+\([^)]*\)\s+(\S+)\s+(\S+)")
-# What it says of a try that hasn't failed: still running, or ended by the cut's SIGTERM. (A
-# test one of whose tries passed is in the report.)
-NOT_FAILED = {"SLOW", "TERM"}
+TRY = re.compile(r"\s*TRY (\d+) (\S+(?: \d+)?)\s*\[[^]]*\]\s+\([^)]*\)\s+(\S+)\s+(\S+)")
 
 
 def cut_retries(report, log):
@@ -180,11 +177,19 @@ def cut_retries(report, log):
     ID, name), in the log's order."""
     done = {(case.get("classname"), case.get("name")) for case in ET.parse(report).getroot().iter("testcase")}
     found = {}
+    test = None
     with open(log, encoding="utf-8", errors="replace") as f:
         for line in f:
             tried = TRY.fullmatch(line.rstrip("\n"))
-            if tried and tried[1] not in NOT_FAILED and (tried[2], tried[3]) not in done:
-                found[(tried[2], tried[3])] = None
+            if tried:
+                test = (tried[3], tried[4])
+                # A first try the cut's SIGTERM ended hadn't failed, unless its output, which
+                # follows, says its thread had panicked, as a property's does while it shrinks.
+                failed = (tried[1], tried[2]) != ("1", "TERM")
+            else:
+                failed = test is not None and line.lstrip().startswith(f"thread '{test[1]}'")
+            if failed and test not in done:
+                found[test] = None
     return list(found)
 
 
@@ -226,7 +231,8 @@ RERUN_WORDS = {
 
 # The same of a test that failed a try, its retries cut off with the round.
 RETRY_WORDS = {
-    "no-input": "failed a try before the round was cut off; run again alone, failed giving no input (a timeout?)",
+    "no-input": "failed a try before the round was cut off; run again alone, failed giving no input"
+    " (a timeout, or a test that isn't a property's)",
     "unrun": f"failed a try before the round was cut off, not run again alone: out of time, or past the {MOST_ISSUES} a run takes",
 }
 

@@ -56,11 +56,11 @@ minimal failing input: x = 1
     </testsuite>
 </testsuites>
 XML
-# The same round's log, its lines as nextest 0.9.146 writes them. The report has no result of
-# the retried ones, whose next try was running, or hadn't started, when the round was cut off:
-# each failed as nextest has a word for (a property, a crash, a signal without a name, its
-# limit), but the last two, one cut in its first try and one that only took long.
+# The same round's log, its lines as nextest 0.9.146 writes them. The report has no result of a
+# test whose retries were cut off. Each of the retried ones failed a try, by one of nextest's
+# words for it, or had panicked and was cut while it shrank; cut_first_try was only running.
 cat >"$tmp/round.log" <<'LOG'
+    Starting 14 tests across 2 binaries
   TRY 1 ABRT [   0.071s] (───) s passes
   TRY 2 PASS [   0.005s] (1/14) s passes
   TRY 1 ABRT [   0.071s] (───) s aborts
@@ -68,13 +68,22 @@ cat >"$tmp/round.log" <<'LOG'
   TRY 3 ABRT [   0.071s] (2/14) s aborts
   TRY 1 FAIL [   1.500s] (───) s::it retried::a_property
   TRY 1 ABRT [   0.071s] (───) s::it retried::another_property
-  TRY 1 SLOW [> 60.000s] (───) s retried_past_its_limit
   TRY 1 TRMNTG [>300.000s] (───) s retried_past_its_limit
   TRY 1 TMT [ 300.004s] (───) s retried_past_its_limit
   TRY 1 SIG 34 [   0.071s] (───) s retried_signalled
-  TRY 1 SLOW [> 60.000s] (───) s cut_first_try
+        SLOW [> 60.000s] (───) s cut_first_try
   Cancelling due to signal: 5 tests still running
   TRY 1 TERM [  70.924s] (───) s cut_first_try
+  stderr ───
+
+    thread 'its_worker' (12) panicked at src/lib.rs:9:9:
+    (test aborted with signal 15: SIGTERM)
+  TRY 1 TERM [  30.924s] (───) s retried_while_it_shrank
+  stderr ───
+
+    thread 'retried_while_it_shrank' (13) panicked at src/lib.rs:8:9:
+    (test aborted with signal 15: SIGTERM)
+  TRY 2 TERM [  14.924s] (───) s retried_ended_twice
     (test aborted with signal 15: SIGTERM)
   TRY 2 TERM [  14.924s] (───) s::it retried::a_property
      SIGTERM [  14.924s] (6/14) s still_running
@@ -95,7 +104,8 @@ rendered() {
 }
 
 failed="a_property aborts cut_while_it_shrank past_its_limit"
-retried="retried::a_property retried::another_property retried_past_its_limit retried_signalled"
+retried="retried::a_property retried::another_property"
+retried+=" retried_ended_twice retried_past_its_limit retried_signalled retried_while_it_shrank"
 for what in listed rendered; do
   got=$($what cut-off "$tmp/round.log")
   [ "$got" = "$failed $retried tried_again" ] || fail "a round cut off, $what: $got"
@@ -103,8 +113,8 @@ for what in listed rendered; do
   [ "$got" = "$failed still_running still_running_and_leaked tried_again" ] || fail "a round not cut off, $what: $got"
 done
 
-# What runs alone find of the retried: one fails again, giving an input; one passes; one times
-# out; and one had no time left.
+# What runs alone find of the retried: one fails again, giving an input; one times out; two had
+# no time left; and the rest pass.
 cat >"$tmp/rerun-1.xml" <<'XML'
 <?xml version="1.0" encoding="UTF-8"?>
 <testsuites name="nextest-run" tests="1" skipped="0" failures="1" errors="0">
@@ -121,13 +131,14 @@ minimal failing input: y = 22
 XML
 printf '%s\t%s\t%s\t%s\n' s::it retried::a_property again "$tmp/rerun-1.xml" \
   s::it retried::another_property passed "$tmp/rerun-2.xml" \
-  s retried_past_its_limit no-input "$tmp/rerun-3.xml" \
-  s retried_signalled unrun "$tmp/rerun-4.xml" >"$tmp/reruns.tsv"
+  s retried_ended_twice passed "$tmp/rerun-3.xml" \
+  s retried_past_its_limit no-input "$tmp/rerun-4.xml" \
+  s retried_signalled unrun "$tmp/rerun-5.xml" >"$tmp/reruns.tsv"
 kinds=$(python3 -I "$repo/tests/proptest-failures.py" list "$tmp/round.xml" cut-off "$tmp/round.log" | grep '^retry' | sort)
-[ "$kinds" = "$(printf 'retry\t%s\t%s\t-p s %s\n' s retried_past_its_limit --lib s retried_signalled --lib \
-  s::it retried::a_property '--test it' s::it retried::another_property '--test it')" ] || fail "the retried, listed: $kinds"
+[ "$kinds" = "$(printf 'retry\t%s\t%s\t-p s %s\n' s retried_ended_twice --lib s retried_past_its_limit --lib \
+  s retried_signalled --lib s retried_while_it_shrank --lib s::it retried::a_property '--test it' s::it retried::another_property '--test it')" ] || fail "the retried, listed: $kinds"
 got=$(rendered cut-off "$tmp/round.log")
-[ "$got" = "$failed retried::a_property retried_past_its_limit retried_signalled tried_again" ] || fail "the retried, run alone: $got"
+[ "$got" = "$failed retried::a_property retried_past_its_limit retried_signalled retried_while_it_shrank tried_again" ] || fail "the retried, run alone: $got"
 [ "$(cat "$tmp"/out/failures/1/title)" = "Proptest exploration failed: s::it retried::a_property" ] ||
   fail "the title of its own issue: $(cat "$tmp"/out/failures/1/title)"
 grep -qx 'minimal failing input: y = 22' "$tmp/out/failures/1/body.md" || fail "its own issue gives no input"
