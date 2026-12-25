@@ -1644,3 +1644,38 @@ fn a_barrel_cut_in_half_along_or_across_its_seam_is_cut_as_by_hand() {
     }
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
+
+/// Temporary, never merged: each of SEAMS' results beside FreeCAD's and the value by hand.
+#[test]
+fn probe_the_seams_beside_their_values_by_hand() {
+    let over = |rho: f64, face: f64| {
+        if rho <= face {
+            0.0
+        } else if rho <= -face {
+            PI * rho * rho
+        } else {
+            rho * rho * libm::acos(face / rho) - face * libm::sqrt(rho * rho - face * face)
+        }
+    };
+    let mut k = kernel();
+    for (n, (barrel, start, face, freecads)) in SEAMS.into_iter().enumerate() {
+        let regions = barrel.regions();
+        let whole = by_hand(&regions, false, |r| PI * r * r);
+        let taken = by_hand(&regions, false, |r| over(r, face));
+        let half = barrel.half();
+        let slab = 4.0 * half * half * (half - face);
+        let solid = revolved(&mut k, &regions, Z_AXIS, start, TAU);
+        let block = slab_of(&mut k, half, face, half);
+        for ((op, freecads), hand) in [BooleanOp::Cut, BooleanOp::Common, BooleanOp::Fuse]
+            .into_iter()
+            .zip(freecads)
+            .zip([whole - taken, taken, slab + whole - taken])
+        {
+            let got = match k.boolean(op, &solid, &block) {
+                Ok(built) => Ok(k.summarize(&built.shape).unwrap().volume),
+                Err(e) => Err(e.code()),
+            };
+            println!("SEAMROW {n} {op:?} got {got:?} freecad {freecads:?} hand {hand:?} whole {whole:?} face {face:?} start {start:?}");
+        }
+    }
+}
