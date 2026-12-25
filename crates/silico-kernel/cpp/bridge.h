@@ -164,7 +164,7 @@ public:
   // `except`, measured to it as `point_distance` measures an element from a point (the line
   // made an edge, and first): a face is left out only once its box is more than `margin`
   // farther than a face already measured, the nearest box first and, of boxes as near, the
-  // first face.
+  // first face. A surface OCCT boxes by points it samples has no box, and is always measured.
   rust::Vec<LineToFace> near(const Point3 &from, const Point3 &to,
                              rust::Slice<const uint32_t> except, double margin) const;
 

@@ -90,6 +90,17 @@ fn the_fakes_nearest_face_is_the_nearest_number_along_x() {
         found,
         [near(4, 3.0), near(3, 10f64.sqrt()), near(6, 5.0), None]
     );
+    // Beside face 4, 3 off along y, nearest at its own middle; its ends are √10 off.
+    let beside = AxisLine {
+        from: [4.0, 3.0, -1.0],
+        to: [4.0, 3.0, 1.0],
+        except: vec![],
+    };
+    let found = run(
+        &kernel,
+        KernelRequest::nearest_faces(&shape, vec![beside]).unwrap(),
+    );
+    assert_eq!(found.unwrap(), [near(4, 3.0)]);
 }
 
 #[test]

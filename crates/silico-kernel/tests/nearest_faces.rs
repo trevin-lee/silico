@@ -5,9 +5,11 @@
 //! plane nor a cylinder, and each refusal, on the bridge and through a worker. Every expected
 //! value is by hand.
 
+use super::bolted_parts::Part;
 use super::cube_elements::cube;
 use crate::wait::WAIT;
 
+use std::f64::consts::{FRAC_PI_4, PI, TAU};
 use std::path::Path;
 
 use silico_core::ErrorCode;
@@ -15,48 +17,13 @@ use silico_core::fake::FakeKernel;
 use silico_core::kernel::{Blob, Kernel, KernelRequest, KernelWorker, ShapeData};
 use silico_core::pool::Outcome;
 use silico_core::worker::Worker;
-use silico_kernel::{Primitive, Shape, boolean, describe_whole, make, nearest_faces, to_brep};
-use silico_protocol::{
-    AxisLine, BooleanOp, FaceDescription, Generation, Nearest, Op, Refusal, Reply, Surface,
+use silico_kernel::{
+    Primitive, Shape, make, make_faces, nearest_faces, revolution, to_brep, translate,
 };
-
-fn block(at: [f64; 3], [dx, dy, dz]: [f64; 3]) -> Shape {
-    let block = make(&Primitive::Box { dx, dy, dz }).unwrap();
-    silico_kernel::translate(&block, at).unwrap().shape
-}
-
-/// `body` with a hole `radius` round drilled along z at (x, y), from `from` up `height`.
-fn drilled(body: &Shape, [x, y]: [f64; 2], radius: f64, from: f64, height: f64) -> Shape {
-    let drill = make(&Primitive::Cylinder { radius, height }).unwrap();
-    let drill = silico_kernel::translate(&drill, [x, y, from]).unwrap();
-    boolean(BooleanOp::Cut, body, &drill.shape).unwrap().shape
-}
-
-/// The number of `shape`'s one face that `is` it.
-fn face(shape: &Shape, is: impl Fn(&FaceDescription) -> bool) -> u32 {
-    let faces = describe_whole(shape).unwrap().faces;
-    let found: Vec<usize> = (0..faces.len()).filter(|&i| is(&faces[i])).collect();
-    assert_eq!(found.len(), 1, "{found:?} of {faces:?}");
-    u32::try_from(found[0] + 1).unwrap()
-}
-
-/// Whether a face is flat, its middle's coordinate along `axis` (0 to 2) `at`, and its
-/// normal along that axis.
-fn flat(axis: usize, at: f64) -> impl Fn(&FaceDescription) -> bool {
-    move |face| {
-        let Surface::Plane { normal, .. } = &face.surface else {
-            return false;
-        };
-        normal[axis].abs() > 0.999 && (face.centroid[axis] - at).abs() < 1e-9
-    }
-}
-
-fn wall_at(x: f64, y: f64) -> impl Fn(&FaceDescription) -> bool {
-    move |face| {
-        matches!(&face.surface, Surface::Cylinder { axis, .. }
-            if (axis.origin[0] - x).abs() < 1e-9 && (axis.origin[1] - y).abs() < 1e-9)
-    }
-}
+use silico_protocol::{
+    Axis, AxisLine, Curve, FaceRegions, Generation, Nearest, Op, Refusal, Region, Reply,
+    SketchPlane, Surface,
+};
 
 fn line(from: [f64; 3], to: [f64; 3], except: &[u32]) -> AxisLine {
     AxisLine {
@@ -85,15 +52,10 @@ fn assert_at(got: [f64; 3], want: [f64; 3]) {
 }
 
 /// A plate 100 × 80 × 10, holes of radius 5 at (30, 40) and of radius 2 at (52, 40).
-fn plate() -> Shape {
-    let plate = drilled(
-        &block([0.0; 3], [100.0, 80.0, 10.0]),
-        [30.0, 40.0],
-        5.0,
-        -1.0,
-        12.0,
-    );
-    drilled(&plate, [52.0, 40.0], 2.0, -1.0, 12.0)
+fn plate() -> Part {
+    Part::block([0.0; 3], [100.0, 80.0, 10.0])
+        .bored([30.0, 40.0], 5.0, -1.0, 11.0)
+        .bored([52.0, 40.0], 2.0, -1.0, 11.0)
 }
 
 #[test]
@@ -101,26 +63,26 @@ fn a_holes_axis_is_nearest_a_side_or_another_holes_wall() {
     let plate = plate();
     let axis = |except: &[u32]| line([30.0, 40.0, 0.0], [30.0, 40.0, 10.0], except);
     let mut own = vec![
-        face(&plate, wall_at(30.0, 40.0)),
-        face(&plate, flat(2, 0.0)),
-        face(&plate, flat(2, 10.0)),
+        plate.round([30.0, 40.0], 5.0),
+        plate.flat(2, 0.0),
+        plate.flat(2, 10.0),
     ];
     // The other hole's wall: 52 − 30 − 2 = 20 off, where the side x = 0 is 30.
-    let its = face(&plate, wall_at(52.0, 40.0));
-    let found = nearest(&plate, axis(&own));
+    let its = plate.round([52.0, 40.0], 2.0);
+    let found = nearest(&plate.shape, axis(&own));
     assert_eq!(found.face, its);
     assert_near(found.distance, 20.0, "the other hole's wall");
     assert_near(found.at[0], 50.0, "its x");
     assert_near(found.at[1], 40.0, "its y");
     // That left out, the side.
     own.push(its);
-    let found = nearest(&plate, axis(&own));
-    assert_eq!(found.face, face(&plate, flat(0, 0.0)));
+    let found = nearest(&plate.shape, axis(&own));
+    assert_eq!(found.face, plate.flat(0, 0.0));
     assert_near(found.distance, 30.0, "the side x = 0");
     assert_near(found.at[0], 0.0, "on it");
     assert_near(found.at[1], 40.0, "level with the hole");
     // And none left out, its own wall, the line in it all along: 5.
-    let found = nearest(&plate, axis(&own[1..3]));
+    let found = nearest(&plate.shape, axis(&own[1..3]));
     assert_eq!(found.face, own[0]);
     assert_near(found.distance, 5.0, "its own wall");
 }
@@ -129,20 +91,14 @@ fn a_holes_axis_is_nearest_a_side_or_another_holes_wall() {
 fn of_sides_as_near_it_s_the_first_by_number() {
     // Midway between two sides, 20 from each, their order by number and not by a last bit;
     // the least coordinates of the two would be y = 0's.
-    let strip = drilled(
-        &block([0.0; 3], [100.0, 40.0, 10.0]),
-        [47.3, 20.0],
-        5.5,
-        -1.0,
-        12.0,
-    );
+    let strip = Part::block([0.0; 3], [100.0, 40.0, 10.0]).bored([47.3, 20.0], 5.5, -1.0, 11.0);
     let own = [
-        face(&strip, wall_at(47.3, 20.0)),
-        face(&strip, flat(2, 0.0)),
-        face(&strip, flat(2, 10.0)),
+        strip.round([47.3, 20.0], 5.5),
+        strip.flat(2, 0.0),
+        strip.flat(2, 10.0),
     ];
-    let sides = [face(&strip, flat(1, 0.0)), face(&strip, flat(1, 40.0))];
-    let ask = |y: f64| nearest(&strip, line([47.3, y, 0.0], [47.3, y, 10.0], &own));
+    let sides = [strip.flat(1, 0.0), strip.flat(1, 40.0)];
+    let ask = |y: f64| nearest(&strip.shape, line([47.3, y, 0.0], [47.3, y, 10.0], &own));
     let found = ask(20.0);
     assert_eq!(found.face, sides[0].min(sides[1]));
     assert_near(found.distance, 20.0, "either side");
@@ -168,18 +124,14 @@ fn a_line_at_an_angle_and_one_that_stops_short_are_nearest_at_their_ends() {
 
     // A post 40 across standing on a plate 10 thick, from x = 40. From the axis of a hole in
     // the plate at x = 20, whose ends are 0 and 5 up, its foot is 20 off and 5 up: √425.
-    let post = block([40.0, 0.0, 10.0], [40.0, 200.0, 40.0]);
-    let plate = block([-100.0, 0.0, 0.0], [300.0, 200.0, 10.0]);
-    let body = boolean(BooleanOp::Fuse, &plate, &post).unwrap().shape;
+    let post = Part::block([40.0, 0.0, 10.0], [40.0, 200.0, 40.0]);
+    let body = Part::block([-100.0, 0.0, 0.0], [300.0, 200.0, 10.0]).and(&post.shape);
     // The hole's own faces: the plate's bottom, and its top, which the post parts in two.
-    let level: Vec<u32> = (1..)
-        .zip(&describe_whole(&body).unwrap().faces)
-        .filter(|(_, face)| flat(2, 0.0)(face) || flat(2, 10.0)(face))
-        .map(|(number, _)| number)
-        .collect();
+    let level = [body.flats(2, 0.0), body.flats(2, 10.0)].concat();
     assert_eq!(level.len(), 3);
-    let found = nearest(&body, line([20.0, 90.0, 0.0], [20.0, 90.0, 5.0], &level));
-    assert_eq!(found.face, face(&body, flat(0, 40.0)));
+    let line = line([20.0, 90.0, 0.0], [20.0, 90.0, 5.0], &level);
+    let found = nearest(&body.shape, line);
+    assert_eq!(found.face, body.flat(0, 40.0));
     assert_near(found.distance, 20.615_528_128_088_304, "√425");
     assert_at(found.at, [40.0, 90.0, 10.0]);
 }
@@ -189,10 +141,11 @@ fn a_face_neither_flat_nor_a_cylinder_is_nearest_where_the_line_passes_it() {
     // A cube of 100 with a ball of radius 10 out of its middle. A line 25 beside the ball's
     // middle passes 15 from it at its own middle; the side x = 100 is 25 off.
     let ball = make(&Primitive::Sphere { radius: 10.0 }).unwrap();
-    let ball = silico_kernel::translate(&ball, [50.0; 3]).unwrap().shape;
-    let hollow = boolean(BooleanOp::Cut, &cube(100.0), &ball).unwrap().shape;
-    let round = face(&hollow, |f| matches!(f.surface, Surface::Sphere { .. }));
-    let found = nearest(&hollow, line([75.0, 50.0, 30.0], [75.0, 50.0, 70.0], &[]));
+    let ball = translate(&ball, [50.0; 3]).unwrap().shape;
+    let hollow = Part::block([0.0; 3], [100.0; 3]).less(&ball);
+    let round = hollow.face(|f| matches!(f.surface, Surface::Sphere { .. }));
+    let line = line([75.0, 50.0, 30.0], [75.0, 50.0, 70.0], &[]);
+    let found = nearest(&hollow.shape, line);
     assert_eq!(found.face, round);
     assert_near(found.distance, 15.0, "the ball");
     assert_at(found.at, [60.0, 50.0, 50.0]);
@@ -227,14 +180,13 @@ fn a_face_is_passed_over_only_where_it_cannot_be_the_nearest() {
     // none from being measured.
     let mut body = plate();
     for (x, y, radius) in [(75.0, 20.0, 6.0), (75.0, 60.0, 3.5), (15.0, 65.0, 4.25)] {
-        body = drilled(&body, [x, y], radius, -1.0, 12.0);
+        body = body.bored([x, y], radius, -1.0, 11.0);
     }
-    let post = block([60.0, 30.0, 10.0], [8.0, 20.0, 25.0]);
-    let body = boolean(BooleanOp::Fuse, &body, &post).unwrap().shape;
+    let post = Part::block([60.0, 30.0, 10.0], [8.0, 20.0, 25.0]);
     let ball = make(&Primitive::Sphere { radius: 6.0 }).unwrap();
-    let ball = silico_kernel::translate(&ball, [90.0, 40.0, 10.0]).unwrap();
-    let body = boolean(BooleanOp::Cut, &body, &ball.shape).unwrap().shape;
-    let count = u32::try_from(describe_whole(&body).unwrap().faces.len()).unwrap();
+    let ball = translate(&ball, [90.0, 40.0, 10.0]).unwrap().shape;
+    let body = body.and(&post.shape).less(&ball);
+    let count = u32::try_from(body.description.faces.len()).unwrap();
     assert!(count > 15, "{count}");
     let ends = [
         ([30.0, 40.0, 0.0], [30.0, 40.0, 10.0]),
@@ -248,14 +200,87 @@ fn a_face_is_passed_over_only_where_it_cannot_be_the_nearest() {
         let alone: Vec<(u32, f64)> = (1..=count)
             .map(|face| {
                 let others: Vec<u32> = (1..=count).filter(|&other| other != face).collect();
-                let near = nearest(&body, line(from, to, &others));
+                let near = nearest(&body.shape, line(from, to, &others));
                 assert_eq!(near.face, face);
                 (face, near.distance)
             })
             .collect();
-        let near = nearest(&body, line(from, to, &[]));
+        let near = nearest(&body.shape, line(from, to, &[]));
         let least = silico_protocol::nearest_of(alone).unwrap();
         assert_eq!((near.face, near.distance), least, "{from:?} to {to:?}");
+    }
+}
+
+#[test]
+fn a_surface_occt_boxes_by_samples_is_measured_whatever_its_box_says() {
+    // A barrel 40 in radius at its middle, its side an arc of radius 30 about a point 10 off
+    // its axis, so its circle reaches the axis and OCCT keeps the side as a surface of
+    // revolution. OCCT boxes that by 33 places round it: turned half a 32nd, the place nearest
+    // the line falls midway between two of them, and the box ends at 40 cos(π/32) = 39.807.
+    // Hollowed out of a block whose side, 20.1 from the line, comes before 20.193, but not
+    // before the barrel's 20. The line points at the barrel, so its end is the nearest of it:
+    // beside a surface of revolution OCCT can miss a nearer place between a line's ends
+    // (docs/ports/measure.md).
+    let end = 30.0 * libm::cos(FRAC_PI_4);
+    let (low, high) = ([10.0 + end, -end], [10.0 + end, end]);
+    let straight = |start, end| Curve::Line { start, end };
+    let regions = FaceRegions {
+        plane: SketchPlane::Xz,
+        regions: vec![Region {
+            outer: vec![
+                straight([1.0, -end], low),
+                Curve::Arc {
+                    center: [10.0, 0.0],
+                    start: low,
+                    end: high,
+                    radius: 30.0,
+                    start_angle: -FRAC_PI_4,
+                    end_angle: FRAC_PI_4,
+                },
+                straight(high, [1.0, end]),
+                straight([1.0, end], [1.0, -end]),
+            ],
+            holes: vec![],
+        }],
+    };
+    let axis = Axis {
+        origin: [0.0; 3],
+        direction: [0.0, 0.0, 1.0],
+    };
+    let faces = make_faces(&regions).unwrap().shape;
+    let barrel = revolution(&faces, &axis, PI / 32.0, TAU).unwrap().shape;
+    let block = Part::block([-50.0; 3], [131.1, 100.0, 100.0]).less(&barrel);
+    let side = block.face(|face| matches!(face.surface, Surface::Revolution));
+    let line = line([60.0, 0.0, 0.0], [61.0, 0.0, 0.0], &[]);
+    let found = nearest(&block.shape, line);
+    assert_eq!(found.face, side);
+    assert!((found.distance - 20.0).abs() < 1e-7, "{found:?}");
+    assert_at(found.at, [40.0, 0.0, 0.0]);
+}
+
+#[test]
+fn a_groove_round_a_plate_is_nearest_at_its_floor_whichever_way_it_is() {
+    // A disc ⌀160, 20 thick, with a groove half round in its side, 5 deep: from r off its
+    // middle the groove's floor is 75 − r off, midway along the line, and its rims 80 − r.
+    let groove = make(&Primitive::Torus {
+        major_radius: 80.0,
+        minor_radius: 5.0,
+    });
+    let disc = Part::rod([0.0, 0.0, -10.0], [0.0, 0.0, 10.0], 80.0).less(&groove.unwrap());
+    let own = [disc.flat(2, -10.0), disc.flat(2, 10.0)];
+    let places = (0..63).flat_map(|n| [1.0, 20.0, 55.0].map(|r| (f64::from(n) * 0.1, r)));
+    let lines: Vec<AxisLine> = places
+        .clone()
+        .map(|(turn, r)| {
+            let (x, y) = (r * libm::cos(turn), r * libm::sin(turn));
+            line([x, y, -10.0], [x, y, 10.0], &own)
+        })
+        .collect();
+    for ((turn, r), found) in places.zip(nearest_faces(&disc.shape, &lines).unwrap()) {
+        let found = found.unwrap();
+        let off = found.distance - (75.0 - r);
+        assert!(off.abs() < 1e-7, "{turn} {r}: {found:?}");
+        assert!(found.at[2].abs() < 1e-6, "{turn} {r}: {found:?}");
     }
 }
 

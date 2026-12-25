@@ -1,14 +1,13 @@
-//! For the bolted joints' tests (bolted_stack.rs, adversarial_bolted_stack.rs): plates cut by
-//! the real kernel, each kept as its model keeps it, and their holes and reaches read off
-//! them.
+//! For the bolted joints' tests (bolted_stack.rs, bolted_holes.rs, nearest_faces.rs, and
+//! adversarial_bolted_stack.rs): plates cut by the real kernel, each kept as its model keeps
+//! it, and their holes and reaches read off them.
 
+use silico_core::bolted::hole::{Bodies, Body, Hole, Wall};
 use silico_core::bolted::reach::{Edges, Reach, clamped, from_axis, neighbours};
-use silico_core::bolted::stack::{
-    Bodies, Body, Clamped, Fault, Foot, Hole, Holes, Misread, Stack, Tapped, Wall, stacks,
-};
+use silico_core::bolted::stack::{Clamped, Fault, Foot, Holes, Reading, Stack, Tapped, stacks};
 use silico_core::document::Length;
 use silico_kernel::{
-    Built, Primitive, Shape, boolean, describe_whole, make, make_faces, nearest_faces,
+    Built, Primitive, Shape, boolean, describe_whole, distance, make, make_faces, nearest_faces,
     point_distance, prism, translate,
 };
 use silico_protocol::vec3::{cross, norm, normalize, sub};
@@ -70,13 +69,31 @@ impl Part {
         u32::try_from(found[0] + 1).unwrap()
     }
 
-    /// Its face flat across `axis` (0 to 2) at `at`.
+    /// Its one face flat across `axis` (0 to 2) at `at`.
     #[track_caller]
     pub fn flat(&self, axis: usize, at: f64) -> u32 {
-        self.face(|face| {
-            matches!(&face.surface, Surface::Plane { normal, location }
+        let found = self.flats(axis, at);
+        assert_eq!(found.len(), 1, "{found:?} at {at} along {axis}");
+        found[0]
+    }
+
+    /// Every face of it that's so.
+    pub fn flats(&self, axis: usize, at: f64) -> Vec<u32> {
+        let is = |surface: &Surface| {
+            matches!(surface, Surface::Plane { normal, location }
                 if normal[axis].abs() > 0.999_999 && (location[axis] - at).abs() < 1e-9)
-        })
+        };
+        let faces = (1..).zip(&self.description.faces);
+        let found = faces.filter(|(_, face)| is(&face.surface));
+        found.map(|(number, _)| number).collect()
+    }
+
+    /// Its round faces of `radius` about the line along z at `at`, in the order of their
+    /// numbers.
+    pub fn rounds(&self, at: [f64; 2], radius: f64) -> Vec<u32> {
+        let faces = (1..).zip(&self.description.faces);
+        let found = faces.filter(|(_, face)| about(face, at, radius));
+        found.map(|(number, _)| number).collect()
     }
 
     /// Its round face of `radius` about the line along z at (x, y).
@@ -162,19 +179,33 @@ pub fn wall(body: usize, face: u32) -> Wall {
     Wall { body, face }
 }
 
+/// Every screw's stack, or what's read where anything's at fault.
+pub fn whole(reading: Reading) -> Result<Vec<Stack>, Reading> {
+    if reading.faults.is_empty() {
+        Ok(reading.stacks.into_iter().flatten().collect())
+    } else {
+        Err(reading)
+    }
+}
+
 /// How the screws of `diameter` go through `entries`, each a plate's walls.
 pub fn read(
     parts: &[&Part],
     entries: &[Vec<Wall>],
     diameter: f64,
     tapped: bool,
-) -> Result<Vec<Stack>, Misread> {
+) -> Result<Vec<Stack>, Reading> {
     let holes = Holes {
         entries,
         diameter: mm(diameter),
         tapped,
     };
-    stacks(&bodies(parts), &holes)
+    whole(stacks(&bodies(parts), &holes))
+}
+
+/// The whole hole `face` of `parts`' `body` is the wall of, read from that alone.
+pub fn hole(parts: &[&Part], body: usize, face: u32) -> Hole {
+    bodies(parts).hole(wall(body, face)).unwrap()
 }
 
 /// The one screw through each part's one wall of its radius at (20, 20), the first the
@@ -190,7 +221,7 @@ pub fn one(parts: &[(&Part, f64)], diameter: f64, tapped: bool) -> Result<Stack,
             assert_eq!(stacks.len(), 1);
             Ok(stacks.into_iter().next().unwrap())
         }
-        Err(misread) => Err(misread.faults),
+        Err(reading) => Err(reading.faults),
     }
 }
 
@@ -215,7 +246,7 @@ pub fn reaches(parts: &[&Part], stack: &Stack, all: &[&Hole]) -> Vec<Reach> {
     let reach = |plate: &Clamped| {
         let beside = neighbours(&plate.hole, all.iter().copied());
         let part = parts[plate.hole.wall.body];
-        let nearest = nearest_faces(&part.shape, &[from_axis(&plate.hole, &beside)]).unwrap();
+        let nearest = nearest_faces(&part.shape, &[from_axis(plate, &beside)]).unwrap();
         clamped(&beside, &nearest[0].unwrap())
     };
     stack.plates.iter().map(reach).collect()
@@ -228,10 +259,34 @@ pub fn tapped_reach(parts: &[&Part], tapped: &Tapped, all: &[&Hole]) -> Reach {
     let part = parts[tapped.hole.wall.body];
     let far = |&(edge, _): &(u32, u32)| {
         let edge = ElementRef::edge(edge);
-        point_distance(&part.shape, edge, tapped.opening.center)
-            .unwrap()
-            .distance
+        let far = point_distance(&part.shape, edge, tapped.opening.center).unwrap();
+        (far.distance, far.to)
     };
-    let measured: Vec<f64> = edges.curved.iter().map(far).collect();
+    let measured: Vec<(f64, [f64; 3])> = edges.curved.iter().map(far).collect();
     edges.reach(&measured).unwrap()
+}
+
+/// How far a tapped hole's thread is whole, and the face past the edge that ends it there, the
+/// kernel measuring the way to each.
+pub fn whole_to(parts: &[&Part], tapped: &Tapped) -> (Length, Option<u32>) {
+    let shape = &parts[tapped.hole.wall.body].shape;
+    let far = |&(cut, _): &(u32, u32)| {
+        let from = tapped.starts.edges.iter();
+        let ways = from.map(|&edge| {
+            let far = distance(shape, ElementRef::edge(edge), None, ElementRef::edge(cut));
+            far.unwrap().distance
+        });
+        ways.fold(f64::INFINITY, f64::min)
+    };
+    let measured: Vec<f64> = tapped.cuts.iter().map(far).collect();
+    tapped.whole_to(&measured).unwrap()
+}
+
+/// How much of a screw's thread is in the tapped hole of `stack`, which nothing cuts.
+#[track_caller]
+pub fn engaged(stack: &Stack, length: f64, thread_length: f64, washer: f64) -> Length {
+    let (to, cut) = tapped(stack).whole_to(&[]).unwrap();
+    assert_eq!(cut, None);
+    let [length, thread_length, washer] = [length, thread_length, washer].map(mm);
+    stack.engaged(to, length, thread_length, washer).unwrap()
 }

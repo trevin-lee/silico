@@ -13,7 +13,8 @@ pub(crate) fn lines_angle(d1: [f64; 3], d2: [f64; 3]) -> Option<Angle> {
     Angle::rounded(libm::atan2(norm(cross(d1, d2)), dot(d1, d2).abs()).to_degrees())
 }
 
-/// Whether lines of directions `d1` and `d2` are parallel, by [`lines_angle`].
+/// Whether lines of directions `d1` and `d2` are parallel, by [`lines_angle`]. A pattern's
+/// directions have a finer rule of their own, OCCT's 1e-12 radians (`pattern::parallel`).
 pub(crate) fn parallel(d1: [f64; 3], d2: [f64; 3]) -> bool {
     lines_angle(d1, d2).is_some_and(|angle| angle.ndeg() == 0)
 }

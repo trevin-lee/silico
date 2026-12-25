@@ -995,6 +995,14 @@ impl KernelError {
         Self::caused(refusal, cause)
     }
 
+    /// The same failure, of the request's line `n`, from 0: a body's lines are several joints',
+    /// and the cause says whose.
+    fn at_line(self, n: usize) -> Self {
+        let Parts { refusal, cause, .. } = *self.0;
+        let cause = cause.unwrap_or_else(|| "not measured".to_owned());
+        Self::caused(refusal, Some(format!("lines.{n}: {cause}")))
+    }
+
     /// Whether the values were refused, OCCT failed, or OCCT's result was refused.
     pub fn kind(&self) -> KernelErrorKind {
         match self.0.refusal.kind() {
@@ -1559,14 +1567,16 @@ pub fn nearest_faces(
     shape: &Shape,
     lines: &[silico_protocol::AxisLine],
 ) -> Result<Vec<Option<silico_protocol::Nearest>>, KernelError> {
-    // The lines first, by what can be told of them alone.
-    silico_protocol::check_lines(lines, None).map_err(KernelError::new)?;
     let faces = ffi::boxed_faces(shape.get()?)?;
     let boxed = faces
         .as_ref()
         .ok_or_else(|| KernelError::new(Refusal::NoShape))?;
     silico_protocol::check_lines(lines, Some(boxed.count())).map_err(KernelError::new)?;
-    lines.iter().map(|line| nearest_face(boxed, line)).collect()
+    let mut nearest = Vec::with_capacity(lines.len());
+    for (n, line) in lines.iter().enumerate() {
+        nearest.push(nearest_face(boxed, line).map_err(|error| error.at_line(n))?);
+    }
+    Ok(nearest)
 }
 
 /// [`nearest_faces`]'s answer to one line.

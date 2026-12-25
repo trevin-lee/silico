@@ -970,7 +970,9 @@ impl KernelRequest<Vec<Option<Nearest>>> {
                 None => Ok(nearest),
                 Some(fault) => Err(Error::new(
                     ErrorCode::ProtocolError,
-                    format!("the kernel worker answered {name} with a face the lines haven't"),
+                    format!(
+                        "the kernel worker answered {name} with an answer the lines can't have"
+                    ),
                 )
                 .with_cause(fault)
                 .with_suggestion("start a new kernel worker")),

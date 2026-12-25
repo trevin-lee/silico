@@ -1915,3 +1915,23 @@ proptest! {
         prop_assert!((give / by_slices - 1.0).abs() < 5e-6, "{give} and {by_slices}");
     }
 }
+
+#[test]
+fn a_place_past_any_the_kernel_makes_is_as_far_as_there_is() {
+    let nm = hole::nm;
+    assert_eq!([nm(1.5), nm(-0.000_002_4)], [1_500_000, -2]);
+    let farthest = i64::MAX / 4;
+    for (mm, far) in [
+        (1e300, farthest),
+        (-1e300, -farthest),
+        (f64::INFINITY, farthest),
+        (f64::NEG_INFINITY, -farthest),
+        // Nowhere is far from everywhere.
+        (f64::NAN, farthest),
+        // Lengths, but past it.
+        (4e12, farthest),
+        (-4e12, -farthest),
+    ] {
+        assert_eq!(nm(mm), far, "{mm}");
+    }
+}

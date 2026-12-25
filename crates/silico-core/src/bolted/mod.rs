@@ -5,11 +5,11 @@
 //! by their row.
 //!
 //! No document is read here and no kernel asked: a joint's lengths and its plates' width
-//! are its caller's, as the model has them, and so are the words for what's said. A number
-//! that needs a strength, a modulus, an expansion, or a preload left out isn't guessed: it's
-//! the [`Needs`] that say which, and every other number stands. Settling alone is, at 5% of the
-//! preload where a modulus is missing, and each check that rests on it says so
-//! ([`Assumes::SettlingGuessed`]).
+//! are its caller's, as [`stack`] and [`reach`] read them off the model's bodies, and so are
+//! the words for what's said. A number that needs a strength, a modulus, an expansion, or a
+//! preload left out isn't guessed: it's the [`Needs`] that say which, and every other number
+//! stands. Settling alone is, at 5% of the preload where a modulus is missing, and each check
+//! that rests on it says so ([`Assumes::SettlingGuessed`]).
 //!
 //! Forces are in newtons, lengths in millimetres, stresses in megapascals, so a give is in
 //! mm/N. Lengths are whole nanometres until the one division that makes each a float, each
@@ -19,6 +19,7 @@
 //! given unrounded: [`shown`] rounds one as a reader sees it, and a check is judged on that.
 
 mod give;
+pub mod hole;
 pub mod reach;
 #[cfg(test)]
 mod reference;

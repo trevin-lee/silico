@@ -9,7 +9,8 @@ use super::holes::{NONE, at, hole, pointed, through};
 use super::pattern_docs::summary;
 use super::rebuilt::{built, id};
 
-use silico_core::bolted::stack::{Bodies, Body, Foot, Holes, Stack, Wall, stacks};
+use silico_core::bolted::hole::{Bodies, Body, Wall};
+use silico_core::bolted::stack::{Foot, Holes, Stack, stacks};
 use silico_core::document::Length;
 use silico_core::recompute::{FeatureOutcome, Model};
 use silico_protocol::Surface;
@@ -66,7 +67,9 @@ fn screws(model: &Model, cover: &str, base: &str) -> Vec<Stack> {
         diameter: mm(8.0),
         tapped: true,
     };
-    let mut screws = stacks(&Bodies::of(bodies), &holes).unwrap();
+    let reading = stacks(&Bodies::of(bodies), &holes);
+    assert_eq!(reading.faults, []);
+    let mut screws: Vec<Stack> = reading.stacks.into_iter().flatten().collect();
     screws.sort_by(|a, b| a.head.center[0].total_cmp(&b.head.center[0]));
     screws
 }
@@ -94,9 +97,9 @@ fn a_cover_grows_and_the_tapped_holes_under_it_stay() {
             let Foot::Tapped(tapped) = &screw.foot else {
                 panic!("{:?}", screw.foot)
             };
-            assert_eq!((tapped.from, tapped.to), (mm(0.0), mm(16.0)));
+            assert_eq!((tapped.from, tapped.to), (mm(0.0), Some(mm(16.0))));
             // An M8 × 25 and a washer 1.6 thick: 13.4 in under 10, 8.4 under 15.
-            let engaged = screw.engaged(mm(25.0), mm(25.0), mm(1.6));
+            let engaged = screw.engaged(mm(16.0), mm(25.0), mm(25.0), mm(1.6));
             assert_eq!(engaged, Some(mm(23.4 - cover)));
         }
     }
