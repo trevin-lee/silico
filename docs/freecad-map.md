@@ -20,8 +20,8 @@ FreeCAD keeps tests in two places. Python tests are in `src/Mod/<Module>/<Module
 | Attachment (sketch planes, datums) | `src/Mod/Part/App/Attacher.*` | |
 | Feature-based modeling | `src/Mod/PartDesign/App/Feature*.cpp` | Pad, Pocket, Revolution, Groove, Fillet, Chamfer, Draft, Thickness, Hole, Loft, Pipe, Helix, patterns, Boolean |
 | Primitives and booleans | `src/Mod/Part/App/PrimitiveFeature.*`, `FeaturePartBox.*`, `FeaturePartBoolean.*`, `FeaturePartFuse.*`, `FeaturePartCut.*`, `FeaturePartCommon.*` | Silico merges Part and PartDesign into one timeline, so check both modules for every feature. |
-| Assembly | `src/Mod/Assembly/App/AssemblyObject.cpp`, `AssemblyUtils.cpp`, `src/Mod/Assembly/JointObject.py` | Joint logic is partly in Python. |
-| Assembly solver (link, don't port) | `src/3rdParty/OndselSolver/` | |
+| Assembly | `src/Mod/Assembly/App/AssemblyObject.cpp`, `AssemblyUtils.cpp`, `AssemblyLink.cpp`, `src/Mod/Assembly/JointObject.py`, `UtilsAssembly.py` | Joint logic is partly in Python, and where a joint sits is all of it (`findPlacement`). The study is docs/ports/assembly.md. |
+| Assembly solver (link, don't port) | `src/3rdParty/OndselSolver/` | A submodule: read it from github.com/FreeCAD/OndselSolver at the commit 1.1.3 pins (`30e9b64e`). |
 | Measure and mass properties | `src/Mod/Measure/App/` | |
 | Simulation (FEM, with CalculiX) | `src/Mod/Fem/femsolver/calculix/` (the deck), `src/Mod/Fem/femmesh/meshtools.py`, `meshsetsgetter.py` (faces to nodes, loads), `src/Mod/Fem/feminout/importCcxFrdResults.py`, `importCcxDatResults.py` (results), `src/Mod/Fem/femtools/ccxtools.py`, `checksanalysis.py`, `src/Mod/Fem/App/FemMesh.cpp` | Mostly Python. Two ways to run ccx share one deck writer. docs/ports/fem.md |
 | STEP import and export | `src/Mod/Import/App/ReaderStep.*`, `WriterStep.*`, `ImportOCAF2.*`, `ExportOCAF2.*` | The `*2` versions are the current implementations. |
