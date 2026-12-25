@@ -3855,8 +3855,8 @@ fn a_quit_whose_save_finished_while_the_window_was_hidden_closes_when_its_closed
 const BACK: [ViewportCommand; 2] = [ViewportCommand::Minimized(false), ViewportCommand::Focus];
 
 /// The app's logic run alone, as eframe runs it for a minimized window, whenever a repaint is
-/// asked for (by the core's waker, or a file dialog's) and never else, till `done`. What the
-/// window was told meanwhile.
+/// asked for (by the core's waker, a file dialog's, or the last frame) and never else, till
+/// `done`. What the window was told meanwhile.
 fn step_hidden_until(
     h: &mut AppHarness,
     what: &str,
@@ -3996,6 +3996,44 @@ fn a_quits_save_all_names_each_untitled_part_and_ends_the_app_while_the_window_i
     }
     assert_eq!(browser.asked().len(), 2);
     assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn a_quit_held_up_at_a_save_panel_answered_while_the_window_is_hidden_brings_it_back() {
+    for cancelled in [false, true] {
+        let f = fixture();
+        let browser = FakeBrowser::default();
+        let mut h = f.app_browsing(&browser);
+        step(&mut h);
+        new_part(&mut h);
+        add_sketch(&mut h, "Untitled");
+        f.file("one.silico", EXAMPLE);
+        close_window(&mut h);
+        step_until(&mut h, "the question", |h| {
+            anywhere(h, "Save changes before quitting?")
+        });
+        answer_question(&mut h, "Save all");
+        save_panel_asked(&mut h, &browser, 1);
+        // Minimized with its panel up: left so.
+        let told = hidden_tick(&mut h, false, false);
+        assert!(told.is_empty(), "{told:?}");
+        // Cancelled; or named "one", which is saved as one.silico, a file the panel didn't
+        // ask about replacing.
+        let one = f.dir.path().join("one");
+        browser.answer((!cancelled).then_some(one.as_path()));
+        let told = step_hidden_until(&mut h, "brought back", |_, told| !told.is_empty());
+        assert_eq!(told, BACK, "cancelled: {cancelled}");
+        step(&mut h);
+        if cancelled {
+            assert_eq!(
+                h.state().message(),
+                Some("Quit stopped: Untitled wasn't closed")
+            );
+        } else {
+            assert!(anywhere(&h, "Replace the file?"));
+        }
+        assert_eq!(never_waits::waits(), 0);
+    }
 }
 
 #[test]
