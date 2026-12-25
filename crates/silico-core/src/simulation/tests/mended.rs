@@ -130,10 +130,10 @@ fn a_folded_element_has_its_edges_straightened() {
     let mut bent = pyramid();
     bent.nodes[5] = [-2.0, 3.0, 2.0];
     let sound = bent.check(&sides_of_the_pyramid()).unwrap();
-    assert_eq!(sound.mesh.nodes(), pyramid().nodes);
-    assert_eq!(sound.mesh.elements(), pyramid().elements);
+    assert_eq!(sound.mesh().nodes(), pyramid().nodes);
+    assert_eq!(sound.mesh().elements(), pyramid().elements);
     assert_eq!(
-        sound.straightened,
+        *sound.straightened(),
         Straightened {
             elements: 1,
             faces: vec![1, 2, 3, 4, 5],
@@ -150,13 +150,13 @@ fn a_determinant_of_exactly_0_is_bad() {
     let mut bent = pyramid();
     bent.nodes[5] = [2.0, 0.0, 0.0];
     let mended = bent.clone().check(&sides_of_the_pyramid()).unwrap();
-    assert_eq!(mended.mesh.nodes(), pyramid().nodes);
-    assert_eq!(mended.straightened.elements, 1);
-    assert_eq!(mended.straightened.farthest, 2.0);
+    assert_eq!(mended.mesh().nodes(), pyramid().nodes);
+    assert_eq!(mended.straightened().elements, 1);
+    assert_eq!(mended.straightened().farthest, 2.0);
     bent.nodes[5][0] += 4096.0 * f64::EPSILON;
     let left = bent.clone().check(&sides_of_the_pyramid()).unwrap();
-    assert_eq!(left.mesh.nodes(), bent.nodes);
-    assert_eq!(left.straightened, Straightened::default());
+    assert_eq!(left.mesh().nodes(), bent.nodes);
+    assert_eq!(*left.straightened(), Straightened::default());
 }
 
 /// Three middles are out of place, round the corner at the origin. The edge across the base
@@ -173,13 +173,13 @@ fn an_element_folded_by_straightening_another_is_straightened_too() {
     bent.nodes[9] = [5.0, 3.0, 0.0];
     // Without the first of the three, neither is folded, and both are left alone.
     let left = bent.clone().check(&sides_of_the_pyramid()).unwrap();
-    assert_eq!(left.mesh.nodes(), bent.nodes);
-    assert_eq!(left.straightened, Straightened::default());
+    assert_eq!(left.mesh().nodes(), bent.nodes);
+    assert_eq!(*left.straightened(), Straightened::default());
     bent.nodes[5] = [1.0, 0.0, 0.0];
     let sound = bent.check(&sides_of_the_pyramid()).unwrap();
-    assert_eq!(sound.mesh.nodes(), pyramid().nodes);
-    assert_eq!(sound.straightened.elements, 2);
-    assert_eq!(sound.straightened.farthest, 3.0);
+    assert_eq!(sound.mesh().nodes(), pyramid().nodes);
+    assert_eq!(sound.straightened().elements, 2);
+    assert_eq!(sound.straightened().farthest, 3.0);
 }
 
 /// Elements side by side round the origin, below one apex, the rest of their bases' corners
@@ -190,13 +190,14 @@ fn an_element_folded_by_straightening_another_is_straightened_too() {
 /// straightening it folds the one before, and so on to the second, a pass each. The first
 /// never is. The second corner's edge sets out half as far again, its middle at (−4, 5, 0),
 /// √5 mm from (−2, 4, 0), and is the last to be put back. (Five of them are worked in
-/// fractions, apart from this code.) Were every element judged on every pass, three thousand
-/// would take hours.
+/// fractions, apart from this code.) Were every element judged on every pass, ten thousand
+/// would be a hundred million to judge. Nine million took more than the two minutes that
+/// nextest gives a test.
 #[test]
 fn passes_go_on_until_none_is_folded() {
     let half = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|axis| (a[axis] + b[axis]) / 2.0);
     let judged = judged();
-    for count in [5, 3_000] {
+    for count in [5, 10_000] {
         let apex = [0.0, 0.0, 8.0];
         let corners: Vec<_> = (0..=count)
             .map(|n| [-4.0 * f64::from(n), 8.0, 0.0])
@@ -240,9 +241,10 @@ fn passes_go_on_until_none_is_folded() {
     }
 }
 
-/// Three elements inside the block are folded. Straightening them puts the middle at
-/// (8, 12, 12) back, and folds two that reach the least face along x. (12, 16, 16) moves the
-/// farthest, by (0, 1, 3). (Worked in fractions, apart from this code.)
+/// Three elements inside the block are folded, and the six of the last cell, where its three
+/// greatest faces meet. Straightening the three puts the middle at (8, 12, 12) back, and folds
+/// two that reach the least face along x. (Worked in fractions, apart from this code.) The
+/// last cell's middle moves the farthest, by 2 along each axis.
 #[test]
 fn the_faces_of_every_pass_are_named() {
     let mut bent = cells();
@@ -253,14 +255,15 @@ fn the_faces_of_every_pass_are_named() {
     ] {
         *bent.nodes.iter_mut().find(|node| **node == at).unwrap() = to;
     }
+    fold(&mut bent, 3);
     let sound = bent.check(&sides_of_a_block()).unwrap();
-    assert_eq!(sound.mesh.nodes(), cells().nodes);
+    assert_eq!(sound.mesh().nodes(), cells().nodes);
     assert_eq!(
-        sound.straightened,
+        *sound.straightened(),
         Straightened {
-            elements: 5,
-            faces: vec![1],
-            farthest: 10.0_f64.sqrt(),
+            elements: 3 + 6 + 2,
+            faces: vec![1, 2, 4, 6],
+            farthest: 12.0_f64.sqrt(),
         }
     );
 }
@@ -275,14 +278,14 @@ fn every_folded_element_is_found_before_any_is_straightened() {
     let mut bent = pyramid();
     bent.nodes[8] = [0.0, 4.5, 0.0];
     let alone = bent.clone().check(&sides_of_the_pyramid()).unwrap();
-    assert_eq!(alone.mesh.nodes(), bent.nodes);
+    assert_eq!(alone.mesh().nodes(), bent.nodes);
     bent.nodes[9] = [1.0, 1.0, 0.0];
     for _ in 0..2 {
         let sound = bent.clone().check(&sides_of_the_pyramid()).unwrap();
-        assert_eq!(sound.mesh.nodes(), pyramid().nodes);
-        assert_eq!(sound.straightened.elements, 2);
+        assert_eq!(sound.mesh().nodes(), pyramid().nodes);
+        assert_eq!(sound.straightened().elements, 2);
         // 3 along x and y.
-        assert_eq!(sound.straightened.farthest, 18.0_f64.sqrt());
+        assert_eq!(sound.straightened().farthest, 18.0_f64.sqrt());
         bent.elements.swap(0, 1);
     }
 }
@@ -321,10 +324,10 @@ fn what_was_straightened_names_its_faces() {
             fold(&mut bent, cell);
         }
         let sound = bent.check(&sides_of_a_block()).unwrap();
-        assert_eq!(sound.mesh.nodes(), cells().nodes);
+        assert_eq!(sound.mesh().nodes(), cells().nodes);
         let farthest = 12.0_f64.sqrt();
         assert_eq!(
-            sound.straightened,
+            *sound.straightened(),
             Straightened {
                 elements,
                 faces,
@@ -360,6 +363,23 @@ fn an_inverted_element_is_refused_by_its_faces() {
     assert_eq!(refused(two), ("2 of 384".to_string(), all));
 }
 
+/// The pyramid's first element is inside out, and its second is folded by the middle of the
+/// base's last edge: (0, 1, 0) sets that out along 4 (0, 1, 0) − (0, 8, 0), backwards. The
+/// middle between the two is in its place, or the least a double can be from it, which has no
+/// length once it's squared. Straightening the second puts it back, and the first, judged
+/// again, is still one.
+#[test]
+fn an_inverted_element_beside_a_folded_one_is_counted_once() {
+    for off in [0.0, 5e-324] {
+        let mut bent = pyramid();
+        invert(&mut bent, 0);
+        bent.nodes[8] = [0.0, 1.0, 0.0];
+        bent.nodes[9][2] = off;
+        let cause = bent.check(&sides_of_the_pyramid()).unwrap_err().cause;
+        assert!(cause.ends_with(": 1 of 2"), "{cause}");
+    }
+}
+
 /// The middle of an edge along the block's own, which two elements have, is 10¹⁵⁴ mm back
 /// along it. A double holds that squared, so it's put back and how far is said. It doesn't
 /// hold the square of 1.4 times as much. Then there's no distance to say, and the mesh is
@@ -375,9 +395,9 @@ fn a_middle_too_far_away_to_measure_is_refused() {
         bent.check(&sides_of_a_block())
     };
     let sound = away(1e154).unwrap();
-    assert_eq!(sound.mesh.nodes(), cells().nodes);
-    assert_eq!(sound.straightened.elements, 6 + 2);
-    assert_eq!(sound.straightened.farthest, 1e154);
+    assert_eq!(sound.mesh().nodes(), cells().nodes);
+    assert_eq!(sound.straightened().elements, 6 + 2);
+    assert_eq!(sound.straightened().farthest, 1e154);
     assert_eq!(
         away(1.4e154).unwrap_err(),
         Unsound {
@@ -417,9 +437,9 @@ fn the_order_of_the_elements_changes_nothing() {
     let edge = bent.nodes.iter_mut().find(|at| **at == [12.0, 0.0, 0.0]);
     *edge.unwrap() = [9.0, 0.5, 0.0];
     let first = bent.clone().check(&sides_of_a_block()).unwrap();
-    assert_eq!(first.straightened.elements, 6 + 6 + 2);
+    assert_eq!(first.straightened().elements, 6 + 6 + 2);
     let bits = |sound: &Sound| {
-        let numbers = sound.mesh.nodes().iter().flatten();
+        let numbers = sound.mesh().nodes().iter().flatten();
         numbers.map(|c| c.to_bits()).collect::<Vec<_>>()
     };
     for by in [1, 191] {
@@ -429,7 +449,7 @@ fn the_order_of_the_elements_changes_nothing() {
         bent.pieces.reverse();
         let again = bent.clone().check(&sides_of_a_block()).unwrap();
         assert_eq!(bits(&again), bits(&first));
-        assert_eq!(again.straightened, first.straightened);
+        assert_eq!(again.straightened(), first.straightened());
     }
 }
 
@@ -442,6 +462,6 @@ fn a_curved_element_is_left_as_it_is() {
         [x, y + x * x / 64.0, z]
     });
     let sound = curved.clone().check(&sides_of_a_block()).unwrap();
-    assert_eq!(sound.mesh.nodes(), curved.nodes);
-    assert_eq!(sound.straightened, Straightened::default());
+    assert_eq!(sound.mesh().nodes(), curved.nodes);
+    assert_eq!(*sound.straightened(), Straightened::default());
 }

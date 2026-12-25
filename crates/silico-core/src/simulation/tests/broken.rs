@@ -127,7 +127,10 @@ fn a_mesh_past_a_doubles_reach_is_refused() {
         meshed.check(&sides_of_the_pyramid())
     };
     for size in [1e-90, 1e-6, 1e6, 1e90] {
-        assert_eq!(sized(size).unwrap().straightened, Straightened::default());
+        assert_eq!(
+            *sized(size).unwrap().straightened(),
+            Straightened::default()
+        );
     }
     for size in [1e-120, 1e110] {
         let cause = sized(size).unwrap_err().cause;
@@ -216,17 +219,19 @@ fn least(nodes: &[[f64; 3]]) -> [(f64, f64); 2] {
 /// A mesh that was taken is one with nothing folded in it, that's taken again as it is, and
 /// that its deck says to the bit.
 fn settled(sound: &Sound) {
-    for (least, rounding) in least(sound.mesh.nodes()) {
+    for (least, rounding) in least(sound.mesh().nodes()) {
         assert!(least >= -rounding, "{least}");
     }
     let again = Meshed {
-        nodes: sound.mesh.nodes().to_vec(),
+        nodes: sound.mesh().nodes().to_vec(),
+        // In the order they were taken in.
+        elements: sound.mesh().elements().to_vec(),
         ..pyramid()
     };
     let again = again.check(&sides_of_the_pyramid()).unwrap();
-    assert_eq!(again.mesh, sound.mesh);
-    assert_eq!(again.straightened, Straightened::default());
-    assert_eq!(Case::new(sound.mesh.clone()).deck().mesh, sound.mesh);
+    assert_eq!(again.mesh(), sound.mesh());
+    assert_eq!(*again.straightened(), Straightened::default());
+    assert_eq!(Case::new(sound.mesh().clone()).deck().mesh, *sound.mesh());
 }
 
 /// Whether `cause` is that a middle is too far away, and `meshed` has a node that is. A
@@ -311,6 +316,21 @@ fn said(elements: &[[u32; 10]], facets: &[Facet], pieces: &[Piece]) -> Said {
     )
 }
 
+/// The first element given again and then left out leaves the two in the other order, which
+/// is the same mesh.
+#[test]
+fn the_elements_can_be_in_any_order() {
+    let mut meshed = pyramid();
+    Wrong::Again(0).put(&mut meshed);
+    Wrong::Without(0).put(&mut meshed);
+    let sound = meshed.check(&sides_of_the_pyramid()).unwrap();
+    let [first, second] = pyramid().elements[..] else {
+        panic!("it has two");
+    };
+    assert_eq!(sound.mesh().elements(), [second, first]);
+    settled(&sound);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1000))]
 
@@ -343,7 +363,7 @@ proptest! {
             }
         };
         settled(&sound);
-        let nodes = sound.mesh.nodes();
+        let nodes = sound.mesh().nodes();
         prop_assert_eq!(&nodes[..5], &bent.nodes[..5]);
         for ((at, given), half) in nodes.iter().zip(&bent.nodes).zip(pyramid().nodes) {
             // To the digits a deck has room for.
@@ -352,7 +372,7 @@ proptest! {
             });
             prop_assert!(left || *at == half, "{at:?}, given {given:?}");
         }
-        let Straightened { elements, farthest, .. } = sound.straightened;
+        let Straightened { elements, farthest, .. } = *sound.straightened();
         prop_assert!(farthest.is_finite());
         prop_assert_eq!(elements == 0, farthest == 0.0);
     }
@@ -384,11 +404,13 @@ proptest! {
         }
     }
 
-    /// Up to four things wrong at once: the mesh is refused, or it's the same one, its lists
-    /// or a facet's or a piece's nodes in another order, with nothing folded in it.
+    /// Up to three things wrong at once: the mesh is refused, or it's the same one, its lists
+    /// or a facet's or a piece's nodes in another order, with nothing folded in it. (Four can
+    /// make another one of the same body: half the base said to be on the side beside it, and
+    /// the pieces of that side's edges given to suit.)
     #[test]
     fn a_mesh_with_a_few_things_wrong_is_refused_or_the_same(
-        wrongs in prop::collection::vec(wrong(), 1..=4),
+        wrongs in prop::collection::vec(wrong(), 1..=3),
     ) {
         let mut meshed = pyramid();
         for wrong in wrongs {
@@ -400,7 +422,7 @@ proptest! {
                 let given = pyramid();
                 let facets: Vec<_> = given.facets.iter().map(|(_, facet)| *facet).collect();
                 prop_assert_eq!(
-                    said(sound.mesh.elements(), &sound.facets, &sound.pieces),
+                    said(sound.mesh().elements(), sound.facets(), sound.pieces()),
                     said(&given.elements, &facets, &given.pieces)
                 );
             }

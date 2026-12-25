@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use silico_protocol::vec3::{norm, sub};
 
 use super::element::{self, EDGES};
-use super::skin::{Facet, touching};
+use super::skin::{Facet, faces_of_elements};
 use super::unsound::Unsound;
 use super::{Mesh, number};
 
@@ -35,38 +35,41 @@ pub(super) fn straighten(mesh: &mut Mesh, facets: &[Facet]) -> Result<Straighten
     let points = element::judged();
     let (mut mended, mut inverted) = (Vec::new(), Vec::new());
     let mut farthest: f64 = 0.0;
-    let mut sharing = None;
+    let mut by_middle = None;
     // Every element, and then those with a node that the last pass moved: the rest are as they
     // were.
     let mut judging: BTreeSet<usize> = (0..mesh.elements.len()).collect();
-    while !judging.is_empty() {
+    loop {
         let folded = judging.iter().copied().filter(|&element| {
             let places = mesh.elements[element].map(|node| mesh.nodes[node as usize]);
             element::folded(&places, &points)
         });
         let (bent, straight): (Vec<_>, Vec<_>) = folded
-            .map(|element| (element, out_of_place(mesh, element)))
-            .partition(|(_, out)| *out > 0.0);
+            .map(|element| (element, halfway(mesh, element)))
+            .partition(|(_, middles)| middles.iter().any(|&(node, at)| mesh.nodes[node] != at));
         inverted.extend(straight.iter().map(|(element, _)| *element));
-        judging = BTreeSet::new();
         if bent.is_empty() {
             break;
         }
-        let far: Vec<_> = bent.iter().filter(|(_, out)| !out.is_finite()).collect();
+        let measured = |&(node, at): &(usize, _)| norm(sub(at, mesh.nodes[node])).is_finite();
+        let far = bent
+            .iter()
+            .filter(|(_, middles)| !middles.iter().all(measured));
+        let far: Vec<_> = far.map(|(element, _)| *element).collect();
         if !far.is_empty() {
-            let far: Vec<_> = far.iter().map(|(element, _)| *element).collect();
             let what = "have a middle too far from its edge to measure";
             return Err(refused(mesh, &far, facets, what));
         }
-        let sharing = sharing.get_or_insert_with(|| having(mesh));
-        for (element, out) in bent {
-            for (node, at) in halfway(mesh, element) {
-                if mesh.nodes[node] != at {
-                    mesh.nodes[node] = at;
-                    judging.extend(&sharing[node]);
+        let by_middle = by_middle.get_or_insert_with(|| elements_by_middle(mesh));
+        judging = BTreeSet::new();
+        for (element, middles) in bent {
+            for (node, at) in middles {
+                let from = std::mem::replace(&mut mesh.nodes[node], at);
+                if from != at {
+                    farthest = farthest.max(norm(sub(at, from)));
+                    judging.extend(&by_middle[node]);
                 }
             }
-            farthest = farthest.max(out);
             mended.push(element);
         }
     }
@@ -76,20 +79,20 @@ pub(super) fn straighten(mesh: &mut Mesh, facets: &[Facet]) -> Result<Straighten
     }
     Ok(Straightened {
         elements: mended.len(),
-        faces: touching(mesh, &mended, facets),
+        faces: faces_of_elements(mesh, &mended, facets),
         farthest,
     })
 }
 
 /// The elements that have each node as a midnode.
-fn having(mesh: &Mesh) -> Vec<Vec<usize>> {
-    let mut having = vec![Vec::new(); mesh.nodes.len()];
+fn elements_by_middle(mesh: &Mesh) -> Vec<Vec<usize>> {
+    let mut by_middle = vec![Vec::new(); mesh.nodes.len()];
     for (element, has) in mesh.elements.iter().enumerate() {
         for &middle in &has[4..] {
-            having[middle as usize].push(element);
+            by_middle[middle as usize].push(element);
         }
     }
-    having
+    by_middle
 }
 
 /// Each midnode of an element, with the place halfway along its edge, as `ccx` reads it.
@@ -102,17 +105,11 @@ fn halfway(mesh: &Mesh, element: usize) -> [(usize, [f64; 3]); 6] {
     })
 }
 
-/// How far the farthest of an element's midnodes is from halfway along its edge.
-fn out_of_place(mesh: &Mesh, element: usize) -> f64 {
-    let out = halfway(mesh, element).map(|(node, at)| norm(sub(at, mesh.nodes[node])));
-    out.into_iter().fold(0.0, f64::max)
-}
-
 /// Why a mesh with these `elements` doesn't count.
 fn refused(mesh: &Mesh, elements: &[usize], facets: &[Facet], what: &str) -> Unsound {
     let (count, all) = (elements.len(), mesh.elements.len());
     Unsound {
         cause: format!("elements of a study's mesh {what}: {count} of {all}"),
-        faces: touching(mesh, elements, facets),
+        faces: faces_of_elements(mesh, elements, facets),
     }
 }

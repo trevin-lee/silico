@@ -141,12 +141,12 @@ fn refused(change: impl FnOnce(&mut Meshed)) -> Unsound {
 fn a_whole_mesh_is_taken_as_it_came() {
     let given = pyramid();
     let sound = given.clone().check(&sides_of_the_pyramid()).unwrap();
-    assert_eq!(sound.mesh.nodes(), given.nodes);
-    assert_eq!(sound.mesh.elements(), given.elements);
+    assert_eq!(sound.mesh().nodes(), given.nodes);
+    assert_eq!(sound.mesh().elements(), given.elements);
     let facets: Vec<_> = given.facets.iter().map(|(_, facet)| *facet).collect();
-    assert_eq!(sound.facets, facets);
-    assert_eq!(sound.pieces, given.pieces);
-    assert_eq!(sound.straightened, Straightened::default());
+    assert_eq!(sound.facets(), facets);
+    assert_eq!(sound.pieces(), given.pieces);
+    assert_eq!(*sound.straightened(), Straightened::default());
 }
 
 /// A block of 4 by 3 by 2 cells, some of whose nodes are inside it. A cell is six elements,
@@ -159,8 +159,8 @@ fn a_mesh_with_nodes_inside_it_passes() {
     assert_eq!(given.facets.len(), 104);
     assert_eq!(given.pieces.len(), 36);
     let sound = given.clone().check(&sides_of_a_block()).unwrap();
-    assert_eq!(sound.mesh.nodes(), given.nodes);
-    assert_eq!(sound.straightened, Straightened::default());
+    assert_eq!(sound.mesh().nodes(), given.nodes);
+    assert_eq!(*sound.straightened(), Straightened::default());
 }
 
 /// A mesh is one solid's own: each of its nodes is there, somewhere, and in an element.
@@ -242,7 +242,7 @@ fn a_middle_is_one_edges_alone() {
 /// A body here has the number 1, and its faces 1 to 5.
 #[test]
 fn a_facet_is_on_a_face_of_the_body() {
-    let of = "a facet of a study's mesh, of nodes 1, 2, 5, 6, 12, 11, is on";
+    let of = "a facet of a study's mesh, of nodes 1, 2, 5, 6, 12, and 11, is on";
     for body in [0, 2, u32::MAX] {
         assert_eq!(
             refused(|mesh| mesh.facets[2].0 = body),
@@ -265,7 +265,7 @@ fn a_facet_is_the_side_of_one_element() {
     assert_eq!(
         refused(|mesh| mesh.facets.push(facet(4, [4, 2, 1, 12, 6, 11]))),
         because(
-            "a facet of a study's mesh, of nodes 5, 3, 2, 13, 7, 12, is given twice",
+            "a facet of a study's mesh, of nodes 5, 3, 2, 13, 7, and 12, is given twice",
             &[4]
         )
     );
@@ -273,7 +273,7 @@ fn a_facet_is_the_side_of_one_element() {
     assert_eq!(
         refused(|mesh| mesh.facets[3].1.nodes[3] = 13),
         because(
-            "a facet of a study's mesh, of nodes 2, 3, 5, 12, 13, 14, is no element's side",
+            "a facet of a study's mesh, of nodes 2, 3, 5, 12, 13, and 14, is no element's side",
             &[3]
         )
     );
@@ -351,7 +351,8 @@ fn an_open_side_names_the_faces_it_reaches() {
 /// The same four corners given to two elements, off by themselves: every side is on both, so
 /// none is open and none is a facet. The second time they're in the same order, or with the
 /// last three turned round once, or inside out. No side joins either to the pyramid, and
-/// neither has a node on a face.
+/// neither has a node on a face. There are as many of them as of the pyramid's, whose sides
+/// come first, so they're the ones apart.
 #[test]
 fn an_element_given_twice_by_itself_is_refused() {
     for second in [
@@ -411,9 +412,9 @@ fn an_element_folded_back_over_the_next_is_refused() {
     };
     let (above, _) = stacked(2.0, true);
     let sound = above.clone().check(&[vec![]]).unwrap();
-    assert_eq!(sound.mesh.nodes(), above.nodes);
-    assert_eq!(sound.mesh.elements(), above.elements);
-    assert_eq!(sound.straightened, Straightened::default());
+    assert_eq!(sound.mesh().nodes(), above.nodes);
+    assert_eq!(sound.mesh().elements(), above.elements);
+    assert_eq!(*sound.straightened(), Straightened::default());
     let (below, [a, b, c]) = stacked(-2.0, true);
     let of = "in a study's mesh, two elements overlap, both on one side of the side with corners";
     assert_eq!(
@@ -430,47 +431,83 @@ fn an_element_folded_back_over_the_next_is_refused() {
     );
 }
 
-/// A body is one solid, so its mesh is one piece: not the pyramid twice, each with nodes of
-/// its own, which would halve every stress and balance the loads; nor the pyramid with an
-/// element by itself, whose sides are all said to be on the base.
+/// A body is one solid, so its mesh is one piece, joined by its elements' sides: not the
+/// pyramid twice, each with nodes of its own, which would halve every stress and balance the
+/// loads; nor two that have only their apexes in common, or only an edge.
 #[test]
-fn a_mesh_in_two_pieces_is_refused() {
-    let twice = |mesh: &mut Meshed| {
-        let more = |node: u32| node + 14;
-        let other = mesh.clone();
-        mesh.nodes.extend(other.nodes);
-        mesh.elements
-            .extend(other.elements.iter().map(|has| has.map(more)));
-        for (body, Facet { face, nodes }) in other.facets {
-            let nodes = nodes.map(more);
-            mesh.facets.push((body, Facet { face, nodes }));
-        }
-        for Piece { edge, nodes } in other.pieces {
-            let nodes = nodes.map(more);
-            mesh.pieces.push(Piece { edge, nodes });
-        }
+fn a_body_meshed_twice_is_refused() {
+    for shared in [&[][..], &[4], &[0, 4, 10]] {
+        let twice = refused(|mesh| {
+            let other = pyramid();
+            let mut numbers = Vec::new();
+            for (node, at) in (0..).zip(other.nodes) {
+                if shared.contains(&node) {
+                    numbers.push(node);
+                } else {
+                    numbers.push(mesh.nodes.len() as u32);
+                    mesh.nodes.push(at);
+                }
+            }
+            let more = |node: u32| numbers[node as usize];
+            let elements = other.elements.iter().map(|has| has.map(more));
+            mesh.elements.extend(elements);
+            for (body, Facet { face, nodes }) in other.facets {
+                let nodes = nodes.map(more);
+                mesh.facets.push((body, Facet { face, nodes }));
+            }
+            for Piece { edge, nodes } in other.pieces {
+                let nodes = nodes.map(more);
+                // The one that both have is given once.
+                if nodes != [0, 4, 10] {
+                    mesh.pieces.push(Piece { edge, nodes });
+                }
+            }
+        });
+        let apart = "elements of a study's mesh aren't joined to the rest by any side: 2 of 4";
+        assert_eq!(twice, because(apart, &[1, 2, 3, 4, 5]), "{shared:?}");
+    }
+}
+
+/// Nor is it the pyramid with an element by itself, whose sides are all said to be on the
+/// base. That's the one that's apart, whether its nodes and it come last or first.
+#[test]
+fn an_element_off_by_itself_is_refused() {
+    let alone = one_element();
+    let facets = [
+        [0, 1, 2, 4, 5, 6],
+        [0, 1, 3, 4, 8, 7],
+        [1, 2, 3, 5, 9, 8],
+        [2, 0, 3, 6, 7, 9],
+    ];
+    let facets = facets.map(|nodes| (1, Facet { face: 1, nodes }));
+    let one = Meshed {
+        nodes: alone.nodes().to_vec(),
+        elements: alone.elements().to_vec(),
+        facets: facets.to_vec(),
+        pieces: vec![],
     };
-    assert_eq!(
-        refused(twice),
-        because(
-            "elements of a study's mesh aren't joined to the rest by any side: 2 of 4",
-            &[1, 2, 3, 4, 5]
-        )
-    );
-    let stray = refused(|mesh| {
-        mesh.nodes.extend(one_element().nodes());
-        mesh.elements.push([14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
-        for nodes in [
-            [14, 15, 16, 18, 19, 20],
-            [14, 15, 17, 18, 22, 21],
-            [15, 16, 17, 19, 23, 22],
-            [16, 14, 17, 20, 21, 23],
-        ] {
-            mesh.facets.push((1, Facet { face: 1, nodes }));
-        }
-    });
-    let apart = "elements of a study's mesh aren't joined to the rest by any side: 1 of 3";
-    assert_eq!(stray, because(apart, &[1]));
+    for [first, second] in [[pyramid(), one.clone()], [one, pyramid()]] {
+        let mut both = first;
+        let more = |node: u32| node + both.nodes.len() as u32;
+        let elements = second.elements.iter().map(|has| has.map(more));
+        both.elements.extend(elements);
+        let facets = second.facets.iter().map(|&(body, Facet { face, nodes })| {
+            let nodes = nodes.map(more);
+            (body, Facet { face, nodes })
+        });
+        both.facets.extend(facets);
+        let pieces = second.pieces.iter().map(|&Piece { edge, nodes }| {
+            let nodes = nodes.map(more);
+            Piece { edge, nodes }
+        });
+        both.pieces.extend(pieces);
+        both.nodes.extend(second.nodes);
+        let apart = "elements of a study's mesh aren't joined to the rest by any side: 1 of 3";
+        assert_eq!(
+            both.check(&sides_of_the_pyramid()).unwrap_err(),
+            because(apart, &[1])
+        );
+    }
 }
 
 /// Every face without a facet is named, whether its facets say they're on another or the body
@@ -616,11 +653,11 @@ fn an_edge_can_join_a_face_to_itself() {
         }],
     };
     let sound = meshed.check(&[vec![1]]).unwrap();
-    assert_eq!(sound.pieces.len(), 1);
+    assert_eq!(sound.pieces().len(), 1);
 }
 
 /// One element as a pointed cone: its side is face 1, with the rim (1), the seam (2), which
-/// joins the side to itself, and the tip (3), an edge of no length that no piece can lie on.
+/// joins the side to itself, and the tip (3), an edge of no length, with no piece.
 /// Its base is face 2, with the rim. A piece of the rim that's given the seam's number is on
 /// the base too, where the seam isn't.
 #[test]
@@ -667,7 +704,7 @@ fn a_facets_nodes_can_be_in_any_order() {
     }
     let given = meshed.clone().facets.into_iter().map(|(_, facet)| facet);
     let sound = meshed.check(&sides_of_the_pyramid()).unwrap();
-    assert_eq!(sound.facets, given.collect::<Vec<_>>());
+    assert_eq!(sound.facets(), given.collect::<Vec<_>>());
 }
 
 /// `ccx` reads 20 characters of a number, so −1.2345678901234567 × 10⁻⁵ is put in a deck
@@ -678,7 +715,10 @@ fn a_node_is_where_its_deck_will_say() {
     let mut meshed = pyramid();
     meshed.nodes[5] = [4.0, -1.234_567_890_123_456_7e-5, 0.0];
     let sound = meshed.check(&sides_of_the_pyramid()).unwrap();
-    assert_eq!(sound.mesh.nodes()[5], [4.0, -1.234_567_890_123_46e-5, 0.0]);
-    assert_eq!(sound.straightened, Straightened::default());
-    assert_eq!(Case::new(sound.mesh.clone()).deck().mesh, sound.mesh);
+    assert_eq!(
+        sound.mesh().nodes()[5],
+        [4.0, -1.234_567_890_123_46e-5, 0.0]
+    );
+    assert_eq!(*sound.straightened(), Straightened::default());
+    assert_eq!(Case::new(sound.mesh().clone()).deck().mesh, *sound.mesh());
 }

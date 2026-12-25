@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use silico_protocol::vec3::{cross, norm};
 
 use super::Mesh;
-use super::unsound::{Unsound, from_1};
+use super::unsound::{Unsound, nodes_said};
 use crate::Error;
 
 /// One of the skin's triangles: the number of the body's face it's on, and its three corners
@@ -131,23 +131,23 @@ pub(super) fn stray(facet: Facet, what: &str) -> Unsound {
     Unsound {
         cause: format!(
             "a facet of a study's mesh, of nodes {}, {what}",
-            from_1(&facet.nodes).join(", ")
+            nodes_said(&facet.nodes)
         ),
         faces: vec![facet.face],
     }
 }
 
 /// The faces that have any of `nodes`, by number, each once.
-pub(super) fn touched(nodes: &BTreeSet<u32>, facets: &[Facet]) -> Vec<u32> {
+pub(super) fn faces_of_nodes(nodes: &BTreeSet<u32>, facets: &[Facet]) -> Vec<u32> {
     let on = |facet: &&Facet| facet.nodes.iter().any(|node| nodes.contains(node));
     let faces: BTreeSet<_> = facets.iter().filter(on).map(|facet| facet.face).collect();
     faces.into_iter().collect()
 }
 
 /// The faces that have a node of any of `elements`.
-pub(super) fn touching(mesh: &Mesh, elements: &[usize], facets: &[Facet]) -> Vec<u32> {
+pub(super) fn faces_of_elements(mesh: &Mesh, elements: &[usize], facets: &[Facet]) -> Vec<u32> {
     let nodes = elements.iter().flat_map(|&element| mesh.elements[element]);
-    touched(&nodes.collect(), facets)
+    faces_of_nodes(&nodes.collect(), facets)
 }
 
 /// `faces`, each once, where it first is: two names can find one face (section 2.1).

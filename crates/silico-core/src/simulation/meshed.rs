@@ -7,8 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::element::EDGES;
 use super::mend::{Straightened, straighten};
-use super::skin::{Facet, Outward, SIDES, outward, sorted, stray, touched, touching};
-use super::unsound::{Unsound, faces_said, said};
+use super::skin::{
+    Facet, Outward, SIDES, faces_of_elements, faces_of_nodes, outward, sorted, stray,
+};
+use super::unsound::{Unsound, faces_said, nodes_said};
 use super::{Mesh, number};
 
 /// What a mesher answers for a study's body. Its nodes are counted from 0. The body's faces
@@ -36,10 +38,10 @@ pub struct Piece {
 /// makes one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sound {
-    pub(super) mesh: Mesh,
-    pub(super) facets: Vec<Facet>,
-    pub(super) pieces: Vec<Piece>,
-    pub(super) straightened: Straightened,
+    mesh: Mesh,
+    facets: Vec<Facet>,
+    pieces: Vec<Piece>,
+    straightened: Straightened,
 }
 
 impl Sound {
@@ -148,8 +150,8 @@ fn check_middles(mesh: &Mesh) -> Result<(), Unsound> {
             if corners[middle as usize] {
                 return unsound(format!(
                     "node {} is a corner, and the middle between nodes {}",
-                    said(&[middle]),
-                    said(&ends)
+                    nodes_said(&[middle]),
+                    nodes_said(&ends)
                 ));
             }
             if let Some(other) = edges[middle as usize].replace(ends)
@@ -157,9 +159,9 @@ fn check_middles(mesh: &Mesh) -> Result<(), Unsound> {
             {
                 return unsound(format!(
                     "node {} is the middle between nodes {}, and between nodes {}",
-                    said(&[middle]),
-                    said(&other),
-                    said(&ends)
+                    nodes_said(&[middle]),
+                    nodes_said(&other),
+                    nodes_said(&ends)
                 ));
             }
         }
@@ -173,8 +175,8 @@ fn check_middles(mesh: &Mesh) -> Result<(), Unsound> {
         if let &[(ends, one), (_, other), ..] = alike {
             return unsound(format!(
                 "nodes {} have two middles between them, nodes {}",
-                said(&ends),
-                said(&[one, other])
+                nodes_said(&ends),
+                nodes_said(&[one, other])
             ));
         }
     }
@@ -220,9 +222,9 @@ fn check_closed(sides: &[Side], skin: &[Outward], facets: &[Facet]) -> Result<()
         return Err(Unsound {
             cause: format!(
                 "in a study's mesh, the side with corners {} is on {what}",
-                said(&side.corners)
+                nodes_said(&side.corners)
             ),
-            faces: touched(&side.corners.into(), facets),
+            faces: faces_of_nodes(&side.corners.into(), facets),
         });
     }
     Ok(())
@@ -232,18 +234,31 @@ fn check_closed(sides: &[Side], skin: &[Outward], facets: &[Facet]) -> Result<()
 /// The body meshed twice over, or with an element off by itself, passes every other check. A
 /// face's load is then shared among pieces that nothing joins, and still balances.
 fn check_joined(sides: &[Side], mesh: &Mesh, facets: &[Facet]) -> Result<(), Unsound> {
-    // Another element that each is joined to, or itself where it stands for its piece.
-    let mut joined: Vec<usize> = (0..mesh.elements.len()).collect();
+    // A union-find of the elements.
+    let mut parent: Vec<usize> = (0..mesh.elements.len()).collect();
     for alike in shared(sides) {
         if let [one, other] = alike {
-            let [one, other] = [one, other].map(|side| piece(&mut joined, side.element));
-            joined[one] = other;
+            let [one, other] = [one, other].map(|side| root(&mut parent, side.element));
+            parent[one] = other;
         }
     }
-    // The piece that has the first side, whichever element that's of.
-    let first = sides.first().map(|side| piece(&mut joined, side.element));
-    let apart: Vec<usize> = (0..mesh.elements.len())
-        .filter(|&element| Some(piece(&mut joined, element)) != first)
+    let roots: Vec<_> = (0..parent.len())
+        .map(|element| root(&mut parent, element))
+        .collect();
+    let mut sizes = vec![0_usize; roots.len()];
+    for &root in &roots {
+        sizes[root] += 1;
+    }
+    // The rest is the piece with the most elements, and of two alike the one with the first
+    // side, whatever order the elements are in.
+    let mut rest: Option<usize> = None;
+    for root in sides.iter().map(|side| roots[side.element]) {
+        if rest.is_none_or(|rest| sizes[root] > sizes[rest]) {
+            rest = Some(root);
+        }
+    }
+    let apart: Vec<usize> = (0..roots.len())
+        .filter(|&element| Some(roots[element]) != rest)
         .collect();
     if apart.is_empty() {
         return Ok(());
@@ -254,17 +269,17 @@ fn check_joined(sides: &[Side], mesh: &Mesh, facets: &[Facet]) -> Result<(), Uns
             apart.len(),
             mesh.elements.len()
         ),
-        faces: touching(mesh, &apart, facets),
+        faces: faces_of_elements(mesh, &apart, facets),
     })
 }
 
-/// The element that stands for the piece `element` is in.
-fn piece(joined: &mut [usize], mut element: usize) -> usize {
-    while joined[element] != element {
-        joined[element] = joined[joined[element]];
-        element = joined[element];
+/// The root of `i`'s tree in a union-find, shortening the path to it on the way.
+fn root(parent: &mut [usize], mut i: usize) -> usize {
+    while parent[i] != i {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
     }
-    element
+    i
 }
 
 /// The two elements that share a side lie on opposite sides of it. With no element folded,
@@ -279,9 +294,9 @@ fn check_apart(sides: &[Side], facets: &[Facet]) -> Result<(), Unsound> {
             return Err(Unsound {
                 cause: format!(
                     "in a study's mesh, two elements overlap, both on one side of the side with corners {}",
-                    said(&one.corners)
+                    nodes_said(&one.corners)
                 ),
-                faces: touched(&one.corners.into(), facets),
+                faces: faces_of_nodes(&one.corners.into(), facets),
             });
         }
     }
@@ -310,12 +325,13 @@ fn check_faces(facets: &[Facet], faces: usize) -> Result<(), Unsound> {
 /// Each piece of an edge is a side of facets on the faces that edge joins, all of them and no
 /// other; and where facets on two faces share a side, an edge has a piece there. So a facet
 /// that's given another face's number is found. An edge can have no piece: a ball's pole and a
-/// cone's tip are edges too, of no length, which none can lie on.
+/// cone's tip are edges too, of no length. An edge with one face on both sides, as those and a
+/// seam have, can have a piece on any side inside that face: nothing here says which are its.
 fn check_edges(skin: &[Outward], pieces: &[Piece], faces: &[Vec<u32>]) -> Result<(), Unsound> {
-    let mut joined: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+    let mut edge_faces: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
     for (face, edges) in (1..).zip(faces) {
         for &edge in edges {
-            joined.entry(edge).or_default().insert(face);
+            edge_faces.entry(edge).or_default().insert(face);
         }
     }
     // The faces of the facets that each side of one is a side of.
@@ -328,7 +344,7 @@ fn check_edges(skin: &[Outward], pieces: &[Piece], faces: &[Vec<u32>]) -> Result
     }
     let mut edged = BTreeSet::new();
     for &Piece { edge, nodes } in pieces {
-        let its = joined.get(&edge);
+        let its = edge_faces.get(&edge);
         let side = sorted(nodes);
         let again = !edged.insert(side);
         let what = match (its, sides.get(&side)) {
@@ -344,7 +360,7 @@ fn check_edges(skin: &[Outward], pieces: &[Piece], faces: &[Vec<u32>]) -> Result
         return Err(Unsound {
             cause: format!(
                 "in a study's mesh, a piece of edge {edge}, of nodes {}, {what}",
-                said(&nodes)
+                nodes_said(&nodes)
             ),
             faces: its.into_iter().flatten().copied().collect(),
         });
@@ -355,7 +371,7 @@ fn check_edges(skin: &[Outward], pieces: &[Piece], faces: &[Vec<u32>]) -> Result
                 cause: format!(
                     "in a study's mesh, facets on {} share a side, of nodes {}, and no edge has a piece there",
                     faces_said(&on),
-                    said(&side)
+                    nodes_said(&side)
                 ),
                 faces: on.into_iter().collect(),
             });
