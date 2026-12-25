@@ -6,8 +6,9 @@
 //!
 //! A worker whose output is a result keeps floating-point traps off: the C++ it links
 //! decides how they're read and switched off, so it passes them in as its [`Platform`]'s
-//! [`Traps::Checked`]. A worker whose output is no result (the render worker's pixels) says
-//! it doesn't check them, [`Traps::Unchecked`].
+//! [`Traps::Checked`]. A worker whose output is no result (the render worker's pixels), or
+//! that computes none itself (the simulation worker, whose solver is a program of its own),
+//! says it doesn't check them, [`Traps::Unchecked`].
 
 // Takes ownership of the inherited descriptor and closes the others: `unsafe` for those
 // system calls only, the exception ARCHITECTURE.md's invariant 8 names (inherited

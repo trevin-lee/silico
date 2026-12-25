@@ -7,24 +7,34 @@ name: simulation on macOS
 on:
   pull_request:
     paths:
+      - Cargo.toml
       - rust-toolchain.toml
       - crates/silico-simulation/**
       - crates/silico-worker/**
       - crates/silico-protocol/src/deck.rs
+      - crates/silico-protocol/src/refusal.rs
       - crates/silico-core/src/simulation_worker.rs
       - crates/silico-core/src/worker.rs
       - crates/silico-core/src/worker/**
+      # Its tests build these.
+      - crates/silico-core/tests/common/test_programs.rs
+      - crates/silico-kernel/tests/common/wait.rs
       - .github/workflows/simulation-macos.yml
   push:
     branches: [main]
     paths:
+      - Cargo.toml
       - rust-toolchain.toml
       - crates/silico-simulation/**
       - crates/silico-worker/**
       - crates/silico-protocol/src/deck.rs
+      - crates/silico-protocol/src/refusal.rs
       - crates/silico-core/src/simulation_worker.rs
       - crates/silico-core/src/worker.rs
       - crates/silico-core/src/worker/**
+      # Its tests build these.
+      - crates/silico-core/tests/common/test_programs.rs
+      - crates/silico-kernel/tests/common/wait.rs
       - .github/workflows/simulation-macos.yml
   workflow_dispatch:
 

@@ -6,7 +6,7 @@
 set -euo pipefail
 
 PIXI_VERSION=v0.81.0
-# determinism-macos.yml installs the same nextest on macOS: keep the two alike.
+# determinism-macos.yml and simulation-macos.yml install the same nextest on macOS: keep them alike.
 NEXTEST_VERSION=0.9.146
 MUTANTS_VERSION=27.1.0
 MUTANTS_SHA256=dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e
