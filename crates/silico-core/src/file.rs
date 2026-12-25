@@ -349,11 +349,15 @@ impl Workspace {
         .with_cause(
             "it was inside the workspace when it was opened, and leads out of it now, through a link put on its path",
         )
-        .with_suggestion(
-            "put the document back inside the workspace, or close the session and open one inside it",
-        )
+        .with_suggestion(format!(
+            "put the document back inside the workspace, or close the session and open one inside it: {CLOSING_DROPS}"
+        ))
     }
 }
+
+/// What a suggestion to close a session whose file isn't there to be read adds (#524): the
+/// session may hold the last copy of its text.
+pub(crate) const CLOSING_DROPS: &str = "closing drops the text the session holds; to keep it, read it first with text, at the revision status gives";
 
 /// Whether `meta` is of the file at `path`, links not followed: the same device and inode,
 /// however each is spelled.
