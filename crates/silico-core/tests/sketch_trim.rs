@@ -943,11 +943,12 @@ fn two_cuts_within_1e_7_mm_of_each_other_remove_the_line_whole() {
 }
 
 #[test]
-fn a_tangency_with_the_cutter_becomes_an_end_tangency_as_the_drawing_shows_it() {
+fn a_tangency_with_the_cutter_becomes_an_end_tangency_on_the_side_it_had() {
     // y = 10 from x = −20 to 20 rests on the circle of radius 10 about the origin (k0, the
     // circle on its right); picked at x = −10, it's trimmed back to the contact (0, 10), and
-    // k0 becomes a tangent_on of its new start on the circle (decision 8): the line leaves
-    // along +x, the circle runs counter-clockwise there along −x: opposite. No on is added.
+    // k0 becomes a tangent_on of its new start on the circle, on its side (decision 8): the
+    // line leaves along +x, the circle, on its right, runs counter-clockwise there along −x:
+    // opposite. No on is added.
     let before = doc(
         &[
             point("p0000000", -20.0, 10.0),

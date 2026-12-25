@@ -34218,7 +34218,7 @@ fn tangent_over_the_on(f: &Fixture, h: &mut AppHarness) -> Vec<silico_core::docu
 fn tangent_over_an_on_adds_a_tangent_on_then_removes_the_on_and_one_undo_takes_back_both() {
     // One place, pd000002, nd000001's end held on the circle (C3). Leaving it along the line
     // is (80 − 100, 0) = (−20, 0); the circle's own direction there, at (100, 25) about
-    // (100, 20), is (−5, 0): a dot product of 100, so `same` (trim's rule). The `tangent_on`
+    // (100, 20), is (−5, 0): a dot product of 100, so `same`. The `tangent_on`
     // replaces the `on` (C5): a `sketch_add`, then a `sketch_remove`, one step.
     use silico_core::document::{Direction, Form};
     let f = fixture();
