@@ -278,9 +278,9 @@ Two workers are new. Each is started for one job and stopped after it, as the ST
 | | Value now | |
 |---|---|---|
 | `size` | the document's | the greatest element, mm |
-| `least` | `size` ÷ 5 (**W2**) | without one, Netgen makes 813,000 nodes of a NIST part by following every small fillet |
+| `least` | `size` ÷ 5 (**W2**) | without one, Gmsh crashed on four of NIST's 29 files and failed on 12 more; with it, it meshed all 29 |
 | `per_turn` | 12 (**W2**) | elements round a full turn of a curve |
-| `growth` | 0.3 (**W2**) | how much larger an element may be for each mm away from a small one, in mm |
+| `growth` | 0.3 (**W2**) | how much larger an element may be for each mm away from a small one, in mm. Gmsh has no option that is this number: SIM.4 measures how it can keep to it |
 
 **Choose them as if they were format.** Once documents hold `mesh.size` alone, these are what those documents mean.
 
@@ -294,7 +294,7 @@ The user wrote a size, not a mesh, so this fixes up no value of theirs. **It's a
 
 **5.3 Two bounds,** each a key of `version`'s limits: `study_nodes`, 1,000,000 nodes counted and never estimated, and `mesh_seconds`, 900 (**W8**). The first is a constant of the protocol's, which the worker reads too: where the skin alone has more, it stops there. The second is also what ends Netgen's hang on NIST's FTC 07.
 
-**The mesher isn't chosen** (**W1**). Netgen 6.2.2602 meshed 22 of 24 test shapes to Gmsh 4.15.2's 18, but straightening has since mended every bad element of either's, and Gmsh is about nine times faster. The mesher study's full run, over 327 shapes, decides. Nothing in this section is one mesher's own: each has the four numbers, a facet's face, and an edge's number, and each gave the same bytes on Linux and macOS under the recipe (run 51653635016). **That neither varies from run to run isn't measured yet** (**W16**).
+**The mesher is Gmsh 4.15.2** (**W1**, docs/study/simulation-mesher.md), linked into the worker by the recipe: one thread, its own copy of Netgen's optimizer on, and, where it refuses a shape, one more try with closed faces cut in two on a copy. It meshed 325 of 327 test shapes, and all 29 of NIST's files at this size and at twice it, where Netgen 6.2.2602 meshed 28 and 12: Netgen fails where `least` is larger than a small feature. Its elements are shaped as well, and it makes twice the nodes in about the same time. Nothing in this section is one mesher's own but how `growth` is kept to. **It gives the same bytes** on Linux and macOS, and run after run with other meshes beside it, for every shape sent the same size (**W16**, runs 51671814253 and 51726020340).
 
 ## 6. The deck
 
@@ -735,7 +735,7 @@ Contacts and bolted joints come with their own designs. This says what the first
 
 **The solver: built from source under the recipe, on one thread, it gives the same bytes on Linux x86-64 and macOS ARM.** Every movement and stress of three static models as doubles, and a frequency model's eigenvalues, shapes, and matrices, are alike, run after run (runs 51648042036 and 51666150753). That's four models: strong evidence, and no proof (**W4**). conda-forge's package, the same program built otherwise, differs between the two by up to 1.3 × 10⁻¹¹ of the greatest stress.
 
-**The mesh:** the same bytes on both under the recipe, for each of the 9 or 10 shapes compared (run 51653635016). That a mesher repeats from run to run is being measured (**W16**).
+**The mesh:** the same bytes on both under the recipe, on one thread, for all 316 shapes that both meshed from the same size, and from run to run with other meshes beside it (run 51726020340, **W16**). One shape's sizes were a last bit apart, by each platform's own `pow`, and its meshes differed: the automatic size has to come from `libm` and be rounded, as 1.2 has it.
 
 Everything a result holds is the core's own arithmetic on one array from `ccx`. So if `U` is the same to the bit on both, the whole result is.
 
@@ -749,7 +749,7 @@ Everything a result holds is the core's own arithmetic on one array from `ccx`. 
   - **Every platform added later has to give `ccx`'s bits too,** Windows among them.
 - **(b) The mesh inside, the solve outside,** with a sentence like the render worker's: *a study's solve is outside this: nothing the solver returns goes into a document, a name, a key, or a value compared by bytes.*
 
-**The recommendation is (a),** for static and frequency studies. Contact stays outside it until it's tried on this build: its elements change state on a last bit, which moved a stress by 10⁻⁵ between platforms in the package's. If W16 finds a mesher that doesn't repeat, that mesher isn't chosen.
+**The recommendation is (a),** for static and frequency studies. Contact stays outside it until it's tried on this build: its elements change state on a last bit, which moved a stress by 10⁻⁵ between platforms in the package's. The mesher chosen repeats (W16).
 
 **The design obeys (b)'s sentence whichever he takes,** so nothing built before his answer has to change: results never enter the document, a key holds the inputs and the programs and never an answer, and expected values are compared within a stated bound.
 
@@ -870,8 +870,8 @@ Designs whose words change with a step, none of them protected: docs/design/m4.1
 
 | | What waits | Now | Who, or which step, gives it | If it comes out otherwise |
 |---|---|---|---|---|
-| **W1** | The mesher | open: Netgen 6.2.2602 or Gmsh 4.15.2 | the mesher study's full run, 51671814253 | the worker's inside, not the design |
-| **W2** | `least`, `per_turn`, `growth` | size ÷ 5, 12, 0.3 | the same: 1/5 and 1/20 are being tried | three constants; free until a release |
+| **W1** | The mesher | **settled:** Gmsh 4.15.2 | docs/study/simulation-mesher.md | Netgen behind the same request, its `least` following the part's small features |
+| **W2** | `least`, `per_turn`, `growth` | **settled:** size ÷ 5 and 12. `growth`, 0.3, isn't: nobody has measured how Gmsh can keep to it | the same, and SIM.4 for `growth` | three constants; free until a release. If Gmsh can't keep to a `growth`, the request and the read lose it |
 | **W3** | The automatic size's rule | ∛V ÷ 10, √A ÷ 50 | the same. The mesher study calls it SolidWorks Simulation's; the UX study found only that its size is "based on the model volume and surface area", so until a page is cited it's Silico's own | the two constants, before the first release |
 | **W4** | The solver's bits, Linux against macOS, over many shapes | alike on four models | the reference file's step | invariant 5 falls back to (b); nothing else |
 | **W5** | The balance's 16 and 10⁻³ | an emulation's: the worst miss 1.9 × R | the step that runs the answers by hand, over section 16.1's thin parts, on both platforms, and its 200,000 nodes, on Linux | the 16: the least power of two at least eight times the worst sound miss over R. The 10⁻³ stands if every case the tests name as refused is wrong in movement by more than that, and every one named sound by less |
@@ -885,7 +885,7 @@ Designs whose words change with a step, none of them protected: docs/design/m4.1
 | **W13** | `mesh_coarse`'s constant | none | the answers by hand, at several sizes | the code is never added |
 | **W14** | A frequency's shapes as doubles in the results file | measured for a static step; a restart file's shapes repeat to the bit | the frequencies' step | seven digits |
 | **W15** | 45 s and 600 s | one figure: some clients give up at 60 s | the live agent's run | words; 600 can go up |
-| **W16** | That a mesh is the same from run to run, and whatever else the machine is doing | not measured; one thread | the mesher study's full run | a mesher that doesn't repeat isn't chosen |
+| **W16** | That a mesh is the same from run to run, and whatever else the machine is doing | **settled:** it is, on one thread, for all 317 shapes meshed twice on Linux, four at once, and for the 316 both platforms meshed from the same size | the mesher study | the mesher is mended, or Netgen takes its place |
 | **W17** | What puts a peak at an edge: 1°, 91°, and an element's reach | reasoned; one emulated block for the 91° | the answers by hand, at several sizes | three constants, in no file; a warning may come or go |
 | **W18** | Each case's bound in `cases.json` | none written yet | the step that adds the case: ten times the worst sound miss for an exact one, and never over three times the finer mesh's error for a smooth one | a case that needs more isn't sound: find why |
 
