@@ -25,6 +25,7 @@ use silico_protocol::{
 use silico_protocol::{CopiesOp, Placement};
 use silico_protocol::{Curve, Distance, FaceFrame, FaceRegions, Region, SketchPlane};
 use silico_protocol::{DeckSolved, MemoryWatch, Printed, ProgramEnd, SolveDeck};
+use silico_protocol::{MeshFacet, MeshPiece, MeshSolid, SolidMesh};
 use silico_protocol::{Description, EdgeCurve, EdgeDescription, FaceDescription, Surface};
 use silico_protocol::{DraftStatus, DraftedData, ImageFault};
 use silico_protocol::{FaceOffset, Hand, LooseElements, OffsetStatus, ThickJoin};
@@ -515,6 +516,13 @@ fn every_op() -> Vec<Op> {
             files: vec!["job.frd".to_owned(), String::new()],
             memory_share: f64::MIN_POSITIVE,
         })),
+        Op::MeshSolid(Box::new(MeshSolid {
+            shape: ShapeData::checked(Blob::inline(vec![3, 2, 1]), true),
+            size: f64::MAX,
+            least: -0.0,
+            per_turn: u32::MAX,
+            growth: 5e-324,
+        })),
     ];
     let indices: std::collections::BTreeSet<usize> = ops
         .iter()
@@ -618,9 +626,10 @@ fn every_op() -> Vec<Op> {
             Op::Loft { closed: false, .. } => 59,
             Op::Loft { closed: true, .. } => 60,
             Op::SolveDeck(_) => 61,
+            Op::MeshSolid(_) => 62,
         })
         .collect();
-    assert_eq!(indices, (0..62).collect(), "an operation has no case");
+    assert_eq!(indices, (0..63).collect(), "an operation has no case");
     ops
 }
 
@@ -1143,6 +1152,33 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
                 most: Some(u64::MAX),
             },
         }))),
+        Ok(Reply::SolidMeshed(Box::new(SolidMesh {
+            nodes: vec![[-0.0, 5e-324, f64::MIN], [1.0, 2.0, 3.0]],
+            elements: vec![[0, 1, 2, 3, 4, 5, 6, 7, 8, u32::MAX]],
+            facets: vec![
+                MeshFacet {
+                    face: 1,
+                    nodes: [0, 1, 2, 4, 5, 6],
+                },
+                MeshFacet {
+                    face: u32::MAX,
+                    nodes: [7; 6],
+                },
+            ],
+            pieces: vec![MeshPiece {
+                edge: 12,
+                nodes: [1, 0, 4],
+            }],
+        }))),
+        Ok(Reply::SolidMeshed(Box::default())),
+        Err(Failure::new(Refusal::MeshFailed {
+            faces: vec![2, u32::MAX],
+        })),
+        Err(Failure::new(Refusal::TooManyNodes {
+            nodes: u64::MAX,
+            limit: 1_000_000,
+            skin: true,
+        })),
         Err(Failure::new(Refusal::SolverNotStarted {
             program: "/opt/silico/ccx".to_owned(),
             errno: 2,
@@ -1176,6 +1212,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
             Ok(Reply::MovedOnce(_)) => 25,
             Ok(Reply::Drafted(_)) => 26,
             Ok(Reply::DeckSolved(_)) => 27,
+            Ok(Reply::SolidMeshed(_)) => 28,
             Err(failure) => match failure.kind() {
                 FailureKind::InvalidInput => 5,
                 FailureKind::KernelFailed => 6,
@@ -1189,7 +1226,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
         .collect();
     assert_eq!(
         indices,
-        (0..28).collect(),
+        (0..29).collect(),
         "a reply or failure kind has no case"
     );
     results
@@ -1646,6 +1683,7 @@ fn every_op_has_its_own_name() {
             "Sweep",
             "Sweep",
             "SolveDeck",
+            "MeshSolid",
         ]
     );
 }

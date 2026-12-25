@@ -27,6 +27,7 @@ mod profile;
 mod refusal;
 mod render;
 mod sketch;
+mod solid_mesh;
 mod step;
 mod sweep;
 mod thick;
@@ -114,6 +115,7 @@ pub use sketch::{
     SolveStatus, Solved, SolverConstraint, Tag, Value, arc_from_points, arc_from_points_or_unswept,
     check_drag_target, no_distance, squared_distance, unbuildable, within_reach,
 };
+pub use solid_mesh::{MAX_MESH_NODES, MeshFacet, MeshPiece, MeshSolid, SolidMesh};
 pub use step::{
     ExportStep, StepCount, StepFile, StepPart, StepUnwritten, is_step_encoded, step_decoded,
     step_encoded,
@@ -459,6 +461,9 @@ pub enum Op {
     /// a directory the core made, boxed, as it's the deck's bytes. The values are checked by
     /// [`SolveDeck::check`]. Replies with [`Reply::DeckSolved`].
     SolveDeck(Box<SolveDeck>),
+    /// One solid meshed with ten-node tetrahedra by Gmsh, the mesh worker's. The values are
+    /// checked by [`MeshSolid::check`]. Replies with [`Reply::SolidMeshed`].
+    MeshSolid(Box<MeshSolid>),
 }
 
 impl Op {
@@ -484,6 +489,7 @@ impl Op {
             Op::PointDistance { .. } => "PointDistance",
             Op::Solve(_) => "Solve",
             Op::SolveDeck(_) => "SolveDeck",
+            Op::MeshSolid(_) => "MeshSolid",
             Op::DragBegin(_) => "DragBegin",
             Op::DragMove { .. } => "DragMove",
             Op::DragEnd => "DragEnd",
@@ -703,6 +709,8 @@ pub enum Reply {
     /// How a deck's solver ended, and what it left ([`Op::SolveDeck`]), boxed, as it's its
     /// files.
     DeckSolved(Box<DeckSolved>),
+    /// A solid's mesh ([`Op::MeshSolid`]), boxed, as it's many lists.
+    SolidMeshed(Box<SolidMesh>),
 }
 
 impl Reply {
@@ -725,6 +733,7 @@ impl Reply {
             Reply::Drafted(_) => "Drafted",
             Reply::Solved(_) => "Solved",
             Reply::DeckSolved(_) => "DeckSolved",
+            Reply::SolidMeshed(_) => "SolidMeshed",
             Reply::DragStarted { .. } => "DragStarted",
             Reply::Moved(_) => "Moved",
             Reply::MovedOnce(_) => "MovedOnce",
