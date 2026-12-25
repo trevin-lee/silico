@@ -405,6 +405,54 @@ fn a_drills_point_is_never_said_to_be_farther_than_it_is_from_a_screw_beside_it(
 }
 
 #[test]
+fn a_ring_is_never_said_to_be_farther_than_it_is_from_a_line_in_it() {
+    // Beside each of these lines, all of it in the ring, OCCT asked of the whole line says the
+    // ring's own face is farther than it is, by 1.35, 0.56, and 0.42. A point's distance from it
+    // is |√((√(x² + y²) − R)² + z²) − r|, least where a line is each part of the way along here.
+    for (major_radius, minor_radius, from, to, part, far) in [
+        (
+            10.0,
+            6.0,
+            [-10.0, 1.2, 4.0],
+            [2.8, -8.0, 0.2],
+            0.530_609,
+            0.512_244,
+        ),
+        (
+            13.0,
+            7.0,
+            [-7.7, -4.7, 1.4],
+            [0.4, -12.1, 4.2],
+            0.342_218,
+            2.141_123,
+        ),
+        (
+            16.0,
+            5.0,
+            [5.5, 11.0, 1.5],
+            [14.2, 4.2, 3.3],
+            0.315_730,
+            0.584_640,
+        ),
+    ] {
+        let off = |part: f64| {
+            let [x, y, z] = [0, 1, 2].map(|i| from[i] + part * (to[i] - from[i]));
+            let round = libm::hypot(x, y) - major_radius;
+            (libm::hypot(round, z) - minor_radius).abs()
+        };
+        assert!((off(part) - far).abs() < 1e-6, "{}", off(part));
+        assert!((0..=1000).all(|n| off(f64::from(n) / 1000.0) > far - 1e-6));
+        let ring = Primitive::Torus {
+            major_radius,
+            minor_radius,
+        };
+        let found = nearest(&make(&ring).unwrap(), line(from, to, &[]));
+        let short = far - found.distance;
+        assert!((-1e-6..=1e-3).contains(&short), "{found:?} against {far}");
+    }
+}
+
+#[test]
 fn a_request_that_takes_too_many_points_is_refused_and_names_the_face() {
     // Close beside the barrel's side, where its middle is 0.01 off: some two hundred points a
     // line, so a hundred lines are answered, and four hundred are past the 50,000 of a request.

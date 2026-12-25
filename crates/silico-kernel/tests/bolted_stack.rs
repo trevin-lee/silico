@@ -316,9 +316,10 @@ fn a_head_goes_down_to_the_deepest_floor_that_takes_it_and_no_farther() {
         assert_eq!(thicknesses(&stack), [mm(at), mm(12.0)], "{what}");
         let seat = &stack.head;
         let is = (seat.face, seat.inner);
-        assert_eq!(is, (part.flat(2, at), mm(inner)), "{what}");
+        // An undercut's floor is in two pieces, and called by the first.
+        assert_eq!(is, (part.flats(2, at)[0], mm(inner)), "{what}");
         let floor = floor.map(|(up, opening)| Over {
-            face: part.flat(2, up),
+            face: part.flats(2, up)[0],
             opening: mm(opening),
             below: mm(at - up),
         });
