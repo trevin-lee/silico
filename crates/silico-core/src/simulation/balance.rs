@@ -1,7 +1,7 @@
 //! Whether a solve holds its loads (docs/design/simulation.md, section 7.4). At every
 //! direction a node can move in, the force the stress puts there must equal the load, to
-//! what rounding is worth, which is worked out for each and not chosen: a thin part's forces
-//! are small differences of large numbers, and a stout one's aren't.
+//! what rounding is worth, which is worked out and not chosen: a thin part's forces are small
+//! differences of large numbers, and a stout one's aren't.
 
 use silico_protocol::vec3::{dot, norm};
 
@@ -26,7 +26,7 @@ pub struct Balance {
     /// The load on what's free to move, in newtons: the sum of each node's.
     pub loaded: f64,
     /// The force that misses its load by the most, as a multiple of what rounding is worth
-    /// where it is.
+    /// there.
     pub missed: f64,
     /// And the same of how far a held node moves along what holds it. The worst miss of all
     /// is the greater of the two.
@@ -45,7 +45,8 @@ pub(super) fn balance(
     let mut rows = deck.rows.iter().peekable();
     let (mut squares, mut loaded) = (0.0, 0.0);
     let mut roughest = (0, 0.0);
-    let (mut loads, mut holds) = (Misses::default(), Misses::default());
+    let mut sums = Vec::with_capacity(movements.len() * 3);
+    let mut holds = Misses::default();
     for (node, moved) in movements.iter().enumerate() {
         let mut held = Vec::new();
         while let Some(row) = rows.next_if(|row| row.node as usize == node) {
@@ -66,7 +67,7 @@ pub(super) fn balance(
             let size: [f64; 3] = std::array::from_fn(|axis| {
                 worked.moving[node][axis] + worked.shaping[node][axis] + force[axis].abs()
             });
-            loads.judge(node, along, dot(along, missed), dot(sizes, size), 1.0);
+            sums.push((node, along, dot(along, missed), dot(sizes, size)));
         }
         loaded += f64::sqrt(load_squared);
         for along in held {
@@ -84,6 +85,13 @@ pub(super) fn balance(
     let rounding = ROUNDING * f64::sqrt(squares);
     if !within(rounding, MOST_ROUNDING * loaded) {
         return Err(swallowed(deck, movements, rounding, loaded, roughest.0));
+    }
+    // A solver works each force from those before it, so where a node hardly moves, and its own
+    // force has next to no rounding, it still has some of theirs.
+    let usual = sums.iter().map(|(.., size)| size).sum::<f64>() / sums.len() as f64;
+    let mut loads = Misses::default();
+    for (node, along, missed, size) in sums {
+        loads.judge(node, along, missed, size.max(usual), 1.0);
     }
     let misses = loads.over + holds.over;
     if misses > 0 {

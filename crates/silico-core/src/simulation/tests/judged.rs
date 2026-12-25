@@ -352,6 +352,42 @@ fn each_bound_is_kept_at_its_value_and_not_past_it() {
     assert!(with(33.0).is_err());
 }
 
+/// A solver works each force from those before it, so where a node has next to no rounding of its
+/// own, a miss is judged by the mean of what each has. Of 27 nodes one is held every way, so 78
+/// directions are free, and their sizes come to 8 × 78: 622 at the first node, 1 at the second,
+/// and a load of 1 at the third. The first is judged by its own, and the second by the mean.
+#[test]
+fn a_force_with_little_rounding_of_its_own_has_the_usual() {
+    let judged = |first: f64, second: f64| {
+        let (mut case, mut worked) = made([0.0; 3], [622.0, 0.0, 0.0], [0.0; 3]);
+        let still = vec![[0.0; 3]; case.mesh.nodes().len()];
+        assert_eq!(still.len(), 27);
+        worked.moving[1] = [0.0, 1.0, 0.0];
+        case.forces[2] = [0.0, 0.0, 1.0];
+        worked.internal[2] = [0.0, 0.0, 1.0];
+        case.held = [(3, Held::All)].into();
+        worked.moving[3] = [1e6; 3];
+        worked.internal[0] = [first * EPSILON, 0.0, 0.0];
+        worked.internal[1] = [0.0, second * EPSILON, 0.0];
+        balance(&case.deck(), &still, &worked)
+    };
+    assert_eq!(judged(0.0, 128.0).unwrap().missed, 16.0);
+    assert_eq!(judged(622.0 * 16.0, 0.0).unwrap().missed, 16.0);
+    assert!(judged(622.0 * 16.5, 0.0).is_err());
+    assert_eq!(
+        judged(0.0, 129.0).unwrap_err(),
+        Fault::Unbalanced {
+            misses: 1,
+            of: Missed::Load,
+            times: 16.125,
+            node: 1,
+            along: [0.0, 1.0, 0.0],
+            by: 129.0 * EPSILON,
+            worth: 8.0 * EPSILON,
+        }
+    );
+}
+
 /// A load and a hold that both miss are two misses, and the one that's told is the worse,
 /// whichever it is. The worse is more times what rounding is worth where it is, not the larger
 /// number: that's 4 × 2⁻⁵² N at the load, so 400 and 65 of those are 100 and 16.25 times it.
@@ -366,8 +402,8 @@ fn a_load_and_a_hold_that_both_miss_are_counted_and_the_worse_is_told() {
             [2.0, 0.0, 0.0],
         );
         case.forces[0] = [1.0, 0.0, 0.0];
-        worked.moving[2] = [1000.0, 0.0, 0.0];
-        worked.internal[2] = [2000.0 * EPSILON, 0.0, 0.0];
+        worked.moving[2] = [300.0, 0.0, 0.0];
+        worked.internal[2] = [600.0 * EPSILON, 0.0, 0.0];
         case.held = [(1, Held::One([1.0, -1.0, 0.0]))].into();
         let mut movements = vec![[0.0; 3]; case.mesh.nodes().len()];
         movements[1] = [1.0 + slip * EPSILON, 1.0, 0.0];
