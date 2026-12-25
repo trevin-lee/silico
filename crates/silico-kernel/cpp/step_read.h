@@ -20,12 +20,15 @@
 #include <Interface_Check.hxx>
 #include <Interface_EntityIterator.hxx>
 #include <Interface_Graph.hxx>
+#include <Interface_ReaderLib.hxx>
 #include <Interface_UndefinedContent.hxx>
 #include <STEPConstruct_UnitContext.hxx>
 #include <STEPControl_Reader.hxx>
 #include <ShapeFix.hxx>
 #include <ShapeProcess.hxx>
 #include <Standard_Failure.hxx>
+#include <StepAP214.hxx>
+#include <StepAP214_Protocol.hxx>
 #include <StepBasic_ConversionBasedUnit.hxx>
 #include <StepBasic_ConversionBasedUnitAndLengthUnit.hxx>
 #include <StepBasic_ConversionBasedUnitAndPlaneAngleUnit.hxx>
@@ -41,6 +44,7 @@
 #include <StepBasic_SiUnitAndPlaneAngleUnit.hxx>
 #include <StepBasic_Unit.hxx>
 #include <StepData_Factors.hxx>
+#include <StepData_ReadWriteModule.hxx>
 #include <StepData_StepModel.hxx>
 #include <StepData_UndefinedEntity.hxx>
 #include <StepGeom_Axis2Placement3d.hxx>
@@ -289,6 +293,8 @@ enum class Fate {
   Shown,
   // OCCT makes nothing of it, and it may be of a solid.
   Left,
+  // There's no solid that OCCT knows in what it's of.
+  Bare,
   // OCCT goes by it, wherever it comes to either of what it's between.
   Tied,
   // OCCT goes by nothing it says, so it's left out where either of what it's between is over a
@@ -368,7 +374,7 @@ public:
   int number(int index) const { return model()->IdentLabel(model()->Value(index)); }
 
   // How many entities OCCT read, each a statement of the file's, in its order.
-  int entities() const { return model()->NbEntities(); }
+  int count() const { return model()->NbEntities(); }
 
   // ---- Before the transfer ----
 
@@ -523,9 +529,11 @@ public:
   }
 
   // What the placement of a link goes by, its frames that of what's placed first: as the
-  // placement has them, or, where each is an item of the other's representation, the other way
-  // round, as OCCT takes them then. Neither, where one is an item of others alone, whose place
-  // OCCT takes all the same (`is_only_of_others`).
+  // placement has them, or, where it's a relationship's and each is an item of the other's
+  // representation, the other way round, as OCCT takes them then. (It takes a mapped item's so
+  // too, which says whose each is, so the solids then stand where the file doesn't put them.)
+  // Neither, where one is an item of others alone, whose place OCCT takes all the same
+  // (`is_only_of_others`).
   Placement placement(int by, int from, int to) {
     Handle(Standard_Transient) first, second;
     const auto item = entity<StepRepr_MappedItem>(by);
@@ -562,10 +570,10 @@ public:
     }
     const auto target = Handle(StepGeom_Axis2Placement3d)::DownCast(second);
     if (!source.IsNull() && !target.IsNull()) {
-      const bool is_turned = !(has_item(from, source) && has_item(to, target)) &&
+      const bool is_a_map = !item.IsNull();
+      const bool is_turned = !is_a_map && !(has_item(from, source) && has_item(to, target)) &&
                              has_item(from, target) && has_item(to, source);
       const auto &its = is_turned ? target : source, &other = is_turned ? source : target;
-      const bool is_a_map = !item.IsNull();
       if (!is_only_of_others(from, its, is_a_map) && !is_only_of_others(to, other, is_a_map)) {
         all.frames = {frame_of(its), frame_of(other)};
       }
@@ -1395,8 +1403,10 @@ private:
     } else if (const auto shape = mapped(map); !shape.IsNull()) {
       link({at(one), at(shape), Way::Nowhere, 0, 0, 0, false, {}, at(one)});
     } else {
-      // What isn't a shape, whatever it holds, or isn't there.
-      uses_.push_back({at(one), Fate::Left});
+      // What isn't a shape, or isn't there.
+      const bool bare = !map.IsNull() && !map->MappedRepresentation().IsNull() &&
+                        !holds_solids(map->MappedRepresentation());
+      uses_.push_back({at(one), bare ? Fate::Bare : Fate::Left});
     }
   }
 
@@ -1470,7 +1480,8 @@ private:
 
   // A relationship of two representations, once what OCCT goes by is known: one with a
   // transformation, or a plain one of two shapes, is a use of the one in the other. One of
-  // another kind is a drawing's, or ties to a shape what isn't one.
+  // another kind is a drawing's, or ties to a shape what isn't one, and whose solids, if it has any,
+  // are named themselves.
   void say_of(const Handle(StepRepr_RepresentationRelationship) & tie) {
     const int i = at(tie);
     if (gone_by_.count(i) != 0) {
@@ -1891,6 +1902,21 @@ private:
   TopoDS_Shape shape_;
   Tally tally_;
 };
+
+// Whether `kind` is STEP's short name for a kind of entity OCCT knows (`NAUO`), which it reads as
+// one of that kind.
+inline bool is_short_name(const std::string &kind) {
+  const TCollection_AsciiString name(kind.c_str());
+  Interface_ReaderLib known(StepAP214::Protocol());
+  for (known.Start(); known.More(); known.Next()) {
+    const auto kinds = Handle(StepData_ReadWriteModule)::DownCast(known.Module());
+    const int number = kinds.IsNull() ? 0 : kinds->CaseStep(name);
+    if (number != 0) {
+      return !kinds->StepType(number).IsEqual(name);
+    }
+  }
+  return false;
+}
 
 // Whether every shell of `solid` is closed: no edge of it free.
 inline bool closed(const TopoDS_Shape &solid) {

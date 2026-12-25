@@ -85,6 +85,8 @@ mod ffi {
         Shown,
         /// OCCT makes nothing of it, and it may be of a solid.
         Left,
+        /// There's no solid in what it's of.
+        Bare,
         /// OCCT goes by it, wherever it comes to either of what it's between.
         Tied,
         /// OCCT goes by nothing it says.
@@ -223,6 +225,7 @@ mod ffi {
 
         type StepReading<'a>;
         fn step_reading<'a>(file: &'a [u8], most: u64) -> Result<UniquePtr<StepReading<'a>>>;
+        fn is_short_name(kind: &str) -> Result<bool>;
         fn parsed(self: &StepReading) -> bool;
         fn number(self: &StepReading, entity: u32) -> Result<u32>;
         fn statements(self: &StepReading) -> Result<Vec<u32>>;
