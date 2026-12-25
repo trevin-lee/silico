@@ -276,27 +276,23 @@ fn drawn(name: &str, shape: &Shape, size: f64) -> Drawn {
                 place: Box::new(|[out, turn, z]| round(out, out, turn, z)),
             }
         }
-        // A rectangle's own.
-        (
-            _,
-            [pad],
-            [
-                Step::To([0.0, 0.0]),
-                Step::To([long, _]),
-                Step::To([_, wide]),
-                _,
-            ],
-        ) => {
-            let (points, triangles) = grid(&cuts(&[0.0, *long], size), &cuts(&[0.0, *wide], size));
-            let deep = norm(pad.vector);
-            let (origin, x, y) = (pad.origin, pad.x, pad.y);
-            let z = pad.vector.map(|part| part / deep);
+        // Four corners' own: how far along the first side and the last.
+        (_, [pad], &[Step::To(a), Step::To(b), Step::To(c), Step::To(d)]) => {
+            let side = |a: [f64; 2], b: [f64; 2]| f64::hypot(b[0] - a[0], b[1] - a[1]);
+            let even = |long: f64| cuts(&[0.0, 1.0], size / long);
+            let along = even(side(a, b).max(side(d, c)));
+            let (points, triangles) = grid(&along, &even(side(b, c).max(side(a, d))));
+            let (origin, x, y, z) = (pad.origin, pad.x, pad.y, pad.vector);
             Drawn {
                 points,
                 triangles,
-                levels: cuts(&[0.0, deep], size),
+                levels: even(norm(z)),
                 has: Box::new(whole),
-                place: Box::new(move |[u, v, w]| {
+                place: Box::new(move |[s, t, w]| {
+                    let [u, v] = [0, 1].map(|k| {
+                        let (near, far) = (a[k] + s * (b[k] - a[k]), d[k] + s * (c[k] - d[k]));
+                        near + t * (far - near)
+                    });
                     std::array::from_fn(|k| origin[k] + u * x[k] + v * y[k] + w * z[k])
                 }),
             }

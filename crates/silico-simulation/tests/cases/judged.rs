@@ -39,7 +39,7 @@ fn size(row: &Expected) -> f64 {
 
 /// What's wrong with `row`, if anything is, given what each of its meshes found: the one at the
 /// case's size, and, for a case that has a smooth value, one at half of it. And a line of how
-/// far it was from the value by hand.
+/// far off the worst of what was found is.
 pub fn judged(case: &Case, row: &Expected, meshes: &[Vec<Read>]) -> (String, Option<String>) {
     let by_hand = row.value.parts();
     let of = size(row);
@@ -73,9 +73,10 @@ pub fn judged(case: &Case, row: &Expected, meshes: &[Vec<Read>]) -> (String, Opt
         .map(|(missed, _)| format!("{missed:.2e}"))
         .collect();
     let line = format!(
-        "  {:?} at {:?}: misses by {}, of {:.1e} allowed",
+        "  {:?} at {:?}: {:?}, off by {}, of {:.1e} allowed",
         row.what,
         row.at,
+        read.1,
         sizes.join(" then "),
         row.bound
     );
