@@ -13,13 +13,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::io::Errno;
+use rustix::fs::OFlags;
+use rustix::io::{Errno, retry_on_intr};
 use silico_protocol::{
     Blob, DECK_JOB, DeckSolved, Failure, MAX_FRAME_LEN, MAX_PRINTED, Printed, ProgramEnd, Refusal,
     SolveDeck,
 };
 
-use crate::memory::{SAMPLE_EVERY, Watch};
+use crate::memory::Watch;
 use crate::worker::internal;
 
 /// All the solver's environment holds: each of its numbers of threads, 1. More than one gives
@@ -36,7 +37,7 @@ const ENVIRONMENT: [(&str, &str); 5] = [
 const MOST_FILES: u64 = MAX_FRAME_LEN as u64 - 2 * MAX_PRINTED as u64 - 1024 * 1024;
 
 /// The most a pipe holds: Linux lets a process raise one to 1 MiB, and macOS's are 64 KiB.
-const PIPE_HOLDS: u64 = 1024 * 1024;
+const PIPE_HOLDS: u64 = 1_048_576;
 
 /// How often a program that closed its streams is asked whether it has ended.
 const ASK_EVERY: Duration = Duration::from_millis(10);
@@ -92,7 +93,7 @@ pub(crate) fn solve(
     )?;
     let millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let files = match ended {
-        ProgramEnd::Exited(_) => files(directory, &names)?,
+        ProgramEnd::Exited(_) => files(directory, &names, MOST_FILES)?,
         ProgramEnd::Signalled(_) | ProgramEnd::PastMemory { .. } => vec![None; names.len()],
     };
     let disk = rustix::fs::statvfs(directory)
@@ -150,7 +151,6 @@ fn watch(
     memory: &mut Watch,
     mut streams: [&mut Stream; 2],
 ) -> Result<ProgramEnd, Unsolved> {
-    let mut sample_at = Instant::now();
     loop {
         let waiting = |e: io::Error| failed("waiting for the solver".to_owned(), &e);
         let ended = child.try_wait().map_err(waiting)?;
@@ -165,21 +165,17 @@ fn watch(
         if signal != 0 {
             return Err(Unsolved::Asked(i32::try_from(signal).unwrap_or(i32::MAX)));
         }
-        if Instant::now() >= sample_at {
-            // It hasn't been reaped, so its number is still its own.
-            let sampled = memory.sample(child.id());
-            let sampled =
-                sampled.map_err(|e| failed("reading what the solver holds".to_owned(), &e))?;
-            if let Some(held) = sampled {
-                // It alone: this worker is in its group, and has the figure to report. The core
-                // kills the group next.
-                let _ = child.kill();
-                let _ = child.wait();
-                return Ok(ProgramEnd::PastMemory { held });
-            }
-            sample_at = Instant::now() + SAMPLE_EVERY;
+        // It hasn't been reaped, so its number is still its own.
+        let sampled = memory.sample(child.id(), Instant::now());
+        let past = sampled.map_err(|e| failed("reading what the solver holds".to_owned(), &e))?;
+        if let Some(held) = past {
+            // It alone: this worker is in its group, and has the figure to report. The core
+            // kills the group next.
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(ProgramEnd::PastMemory { held });
         }
-        let mut wait = sample_at.saturating_duration_since(Instant::now());
+        let mut wait = memory.wait(Instant::now());
         if streams.iter().all(|stream| stream.pipe.is_none()) {
             // Nothing else says it has ended.
             wait = wait.min(ASK_EVERY);
@@ -253,18 +249,17 @@ impl Stream {
 
     /// Reads what's there, once: it blocks unless something is.
     fn read(&mut self) {
-        let Some(pipe) = &mut self.pipe else {
+        let Some(pipe) = &self.pipe else {
             return;
         };
-        let mut buffer = [0; 64 * 1024];
-        match pipe.read(&mut buffer) {
+        let mut buffer = [0u8; 65_536];
+        match retry_on_intr(|| rustix::io::read(pipe, &mut buffer)) {
             Ok(0) => self.pipe = None,
             Ok(read) => {
                 self.bytes += read as u64;
                 let room = MAX_PRINTED - self.kept.len();
                 self.kept.extend_from_slice(&buffer[..read.min(room)]);
             }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             // Not seen of a pipe. It's closed, so the loop can't spin on it.
             Err(e) => {
                 tracing::warn!("the solver's stream couldn't be read: {e}");
@@ -302,9 +297,10 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)
 }
 
-/// Each of `names` in `directory`, whole, or none where it isn't there. Their sizes are added
-/// up first, so results no reply can carry are refused before they're read.
-fn files(directory: &Path, names: &[String]) -> Result<Vec<Option<Blob>>, Failure> {
+/// Each of `names` in `directory`, whole, or none where it isn't there: `most` bytes together.
+/// Their sizes are added up first, so results no reply can carry are refused before they're
+/// read.
+fn files(directory: &Path, names: &[String], most: u64) -> Result<Vec<Option<Blob>>, Failure> {
     let read = |name: &String, e: io::Error| failed(format!("reading {name}"), &e);
     let mut found = Vec::with_capacity(names.len());
     let mut bytes = 0u64;
@@ -315,11 +311,8 @@ fn files(directory: &Path, names: &[String]) -> Result<Vec<Option<Blob>>, Failur
         }
         found.push(file);
     }
-    if bytes > MOST_FILES {
-        return Err(Failure::new(Refusal::ReplyTooLarge {
-            bytes,
-            limit: MOST_FILES,
-        }));
+    if bytes > most {
+        return Err(Failure::new(Refusal::ReplyTooLarge { bytes, limit: most }));
     }
     names
         .iter()
@@ -341,7 +334,7 @@ fn files(directory: &Path, names: &[String]) -> Result<Vec<Option<Blob>>, Failur
 /// The file at `path` and its length, or none where there's no regular file. Opened without
 /// waiting, which a FIFO would otherwise make it do, and never through a link.
 fn open_file(path: &Path) -> io::Result<Option<(File, u64)>> {
-    let flags = rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::NOFOLLOW;
+    let flags = OFlags::NONBLOCK.union(OFlags::NOFOLLOW);
     let opened = OpenOptions::new()
         .read(true)
         .custom_flags(flags.bits() as i32)
@@ -384,11 +377,22 @@ mod tests {
         let made = Command::new("mkfifo").arg(at("fifo")).status().unwrap();
         assert!(made.success());
         let names = ["job.frd", "missing", "empty", "directory", "link", "fifo"];
-        let found = files(dir.path(), &names.map(str::to_owned)).unwrap();
+        // Three bytes, all that may come.
+        let found = files(dir.path(), &names.map(str::to_owned), 3).unwrap();
         let some = |bytes: &[u8]| Some(Blob::inline(bytes.to_vec()));
         assert_eq!(
             found,
             [some(&[0, 0xff, b'\n']), None, some(&[]), None, None, None]
+        );
+        // One that can't be looked for isn't one that isn't there.
+        let long = "j".repeat(300);
+        let failure = files(dir.path(), std::slice::from_ref(&long), 3).unwrap_err();
+        assert_eq!(
+            failure.refusal,
+            Refusal::SystemFailed {
+                what: format!("reading {long}"),
+                errno: Errno::NAMETOOLONG.raw_os_error()
+            }
         );
     }
 
@@ -400,7 +404,7 @@ mod tests {
             let file = File::create(dir.path().join(name)).unwrap();
             file.set_len(len).unwrap();
         }
-        let failure = files(dir.path(), &["a", "b"].map(str::to_owned)).unwrap_err();
+        let failure = files(dir.path(), &["a", "b"].map(str::to_owned), MOST_FILES).unwrap_err();
         assert_eq!(
             failure.refusal,
             Refusal::ReplyTooLarge {
@@ -472,6 +476,16 @@ mod tests {
             "{}",
             stream.bytes
         );
+    }
+
+    #[test]
+    fn a_stream_that_cannot_be_read_is_closed() {
+        // A directory opens and can't be read, as no pipe has been seen to do.
+        let directory = File::open(scratch().path()).unwrap();
+        let mut stream = Stream::of(Some(directory.into()));
+        stream.read();
+        assert!(stream.pipe.is_none());
+        assert_eq!(stream.bytes, 0);
     }
 
     #[test]

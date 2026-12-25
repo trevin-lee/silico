@@ -3651,15 +3651,15 @@ mod tests {
         // anything expected, however loaded the machine.
         let (done, dropped) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            drop(KillOnDrop(Some(super::Process::new(child, false))));
-            let _ = done.send(());
+            let guard = KillOnDrop(Some(super::Process::new(child, false)));
+            let named = guard.id();
+            drop(guard);
+            let _ = done.send(named);
         });
-        assert!(
-            dropped
-                .recv_timeout(std::time::Duration::from_secs(60))
-                .is_ok(),
-            "the guard's drop didn't return in 60 s"
-        );
+        let named = dropped
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the guard's drop returns in 60 s");
+        assert_eq!(named.to_string(), pid);
         // Gone and reaped: `kill -0` finds no such process.
         let found = std::process::Command::new("kill")
             .args(["-0", &pid])

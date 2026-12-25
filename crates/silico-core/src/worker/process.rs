@@ -65,7 +65,9 @@ impl Process {
             return Ok(true);
         }
         // Looked at, and left to be reaped.
-        let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | how;
+        let options = WaitIdOptions::EXITED
+            .union(WaitIdOptions::NOWAIT)
+            .union(how);
         let ended = loop {
             match waitid(WaitId::Pid(Pid::from_child(&self.child)), options) {
                 Err(Errno::INTR) => {}

@@ -2,18 +2,21 @@
 //! (docs/design/simulation.md, sections 4.2 and 7.6).
 
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use rustix::io::Errno;
 use silico_protocol::MemoryWatch;
 
 /// How long between two samples.
-pub(crate) const SAMPLE_EVERY: Duration = Duration::from_millis(250);
+const SAMPLE_EVERY: Duration = Duration::from_millis(250);
 
 /// The bound one program is held to, and the most a sample has found.
 pub(crate) struct Watch {
     /// In bytes; none where this platform's memory can't be read.
     bound: Option<u64>,
     most: Option<u64>,
+    /// When the next sample is due; none before the first, which is at once.
+    due: Option<Instant>,
 }
 
 impl Watch {
@@ -22,11 +25,23 @@ impl Watch {
         Ok(Self {
             bound: machine()?.map(|machine| share_of(machine, share)),
             most: None,
+            due: None,
         })
     }
 
-    /// Samples what process `pid` holds, and gives it if it's more than the bound.
-    pub fn sample(&mut self, pid: u32) -> io::Result<Option<u64>> {
+    /// How long after `now` the next sample is due.
+    pub fn wait(&self, now: Instant) -> Duration {
+        self.due
+            .map_or(Duration::ZERO, |due| due.saturating_duration_since(now))
+    }
+
+    /// Samples what process `pid` holds, if that's due at `now`, and gives it if it's more than
+    /// the bound.
+    pub fn sample(&mut self, pid: u32, now: Instant) -> io::Result<Option<u64>> {
+        if !self.wait(now).is_zero() {
+            return Ok(None);
+        }
+        self.due = now.checked_add(SAMPLE_EVERY);
         let Some(bound) = self.bound else {
             return Ok(None);
         };
@@ -77,15 +92,19 @@ fn machine() -> io::Result<Option<u64>> {
 /// What process `pid` holds, in bytes, or none if it has ended. Linux's alone: elsewhere
 /// there's no bound to hold it to ([`machine`]).
 fn held(pid: u32) -> io::Result<Option<u64>> {
-    let gone = |e: &io::Error| {
-        e.kind() == io::ErrorKind::NotFound
-            || e.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error())
-    };
     match std::fs::read(format!("/proc/{pid}/status")) {
         // Its first line is the program's name cut to 15 bytes, perhaps through a character.
         Ok(status) => held_in(&String::from_utf8_lossy(&status)),
-        Err(e) if gone(&e) => Ok(None),
-        Err(e) => Err(e),
+        Err(e) => unread_status(e),
+    }
+}
+
+/// What a process whose status couldn't be read holds: nothing if it's because it has gone,
+/// before its file was opened or while it was read.
+fn unread_status(e: io::Error) -> io::Result<Option<u64>> {
+    match Errno::from_io_error(&e) {
+        Some(Errno::NOENT | Errno::SRCH) => Ok(None),
+        _ => Err(e),
     }
 }
 
@@ -177,6 +196,7 @@ mod tests {
         let mut watch = Watch {
             bound: Some(8),
             most: None,
+            due: None,
         };
         // The most so far is kept, past the bound or not.
         for (held, past, most) in [(7, false, 7), (9, true, 9), (8, false, 9)] {
@@ -192,8 +212,40 @@ mod tests {
         let unmeasured = Watch {
             bound: None,
             most: None,
+            due: None,
         };
         assert_eq!(unmeasured.report(), MemoryWatch::NotMeasured);
+    }
+
+    #[test]
+    fn a_sample_is_due_at_once_and_then_every_quarter_of_a_second() {
+        let mut watch = Watch::new(1.0).unwrap();
+        let start = Instant::now();
+        let at = |millis| start + Duration::from_millis(millis);
+        let wait = |watch: &Watch, millis| watch.wait(at(millis)).as_millis();
+        assert_eq!(wait(&watch, 0), 0);
+        watch.sample(std::process::id(), at(0)).unwrap();
+        assert_eq!(wait(&watch, 0), 250);
+        // One asked for sooner isn't taken, and moves nothing.
+        watch.sample(std::process::id(), at(249)).unwrap();
+        assert_eq!((wait(&watch, 249), wait(&watch, 251)), (1, 0));
+        // From when it was taken, not from when it was due.
+        watch.sample(std::process::id(), at(300)).unwrap();
+        assert_eq!(wait(&watch, 300), 250);
+    }
+
+    #[test]
+    fn only_a_process_that_has_gone_holds_nothing() {
+        for gone in [Errno::NOENT, Errno::SRCH] {
+            assert_eq!(unread_status(gone.into()).unwrap(), None);
+        }
+        let unread = unread_status(Errno::NFILE.into()).unwrap_err();
+        assert_eq!(
+            unread.raw_os_error(),
+            Some(Errno::NFILE.raw_os_error()),
+            "{unread}"
+        );
+        assert!(unread_status(super::unread("no number".to_owned())).is_err());
     }
 
     #[test]
@@ -201,7 +253,7 @@ mod tests {
     fn this_test_is_held_to_its_share_and_measured() {
         let pid = std::process::id();
         let mut all = Watch::new(1.0).unwrap();
-        assert_eq!(all.sample(pid).unwrap(), None);
+        assert_eq!(all.sample(pid, Instant::now()).unwrap(), None);
         let MemoryWatch::Watched {
             bound,
             most: Some(most),
@@ -215,8 +267,9 @@ mod tests {
         let mut under = Watch {
             bound: Some(1),
             most: Some(u64::MAX - 1),
+            due: None,
         };
-        assert!(under.sample(pid).unwrap().unwrap() > 100_000);
+        assert!(under.sample(pid, Instant::now()).unwrap().unwrap() > 100_000);
         assert_eq!(under.most, Some(u64::MAX - 1));
         // One that has ended holds nothing, which isn't a 0.
         let mut child = std::process::Command::new("true").spawn().unwrap();
@@ -227,7 +280,7 @@ mod tests {
         {
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert_eq!(under.sample(child.id()).unwrap(), None);
+        assert_eq!(held(child.id()).unwrap(), None);
         child.wait().unwrap();
         assert_eq!(held(u32::MAX).unwrap(), None);
     }
@@ -236,7 +289,8 @@ mod tests {
     #[cfg(not(target_os = "linux"))]
     fn nothing_is_measured_here_and_the_report_says_so() {
         let mut watch = Watch::new(0.5).unwrap();
-        assert_eq!(watch.sample(std::process::id()).unwrap(), None);
+        let sampled = watch.sample(std::process::id(), Instant::now());
+        assert_eq!(sampled.unwrap(), None);
         assert_eq!(watch.report(), MemoryWatch::NotMeasured);
     }
 }
