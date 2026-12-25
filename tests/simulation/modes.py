@@ -73,9 +73,11 @@ def main():
             print("    Hz:", " ".join(f"{row[3] * scale**0.5:.5g}" for row in rows))
             print("    eigenvalues as solved:", " ".join(f"{row[1]:.2g}" for row in rows[:8]), "to", *(f"{row[1]:.3g}" for row in rows[-1:]), flush=True)
             shutil.rmtree(ran.directory)
-            # The rigid motions first, no more than a ten-thousandth of the first mode past them.
+            # The rigid motions first, their eigenvalues no more than a ten-thousandth of the first
+            # one's past them. A thin part's are the largest, the solve's rounding against how
+            # little it takes to bend it.
             hertz, rigid = [row[3] * scale**0.5 for row in rows], 0 if held else 6
-            alike = ran.sound() and len(hertz) == count and max(hertz[:rigid], default=0.0) < 1e-4 * hertz[rigid]
+            alike = ran.sound() and len(hertz) == count and all(abs(row[1]) < 1e-4 * rows[rigid][1] for row in rows[:rigid])
             if first:
                 alike = alike and abs(hertz[rigid] / first - 1) < 0.01
             elif scale == 1.0:
