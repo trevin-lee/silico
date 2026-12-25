@@ -65,8 +65,9 @@ class Joint:
         # *EQUATION as the card would.
         # `bracket` (reach, far, line, back) makes both plates rectangles: `reach` to both sides of
         # the axis, `back` behind it, `far` in front, with a row of nodes across them at x = `line`.
-        # `counterbore` (radius, left, ring) lets the head down into the plate under it, which has
-        # `left` of its thickness below the head and no washer there; a circle of nodes is at `ring`.
+        # `counterbore` (radius, left, ring, foot) lets the head down into the plate under it, which
+        # has `left` of its thickness below the head and no washer there; a circle of nodes is at
+        # `ring`. With `foot`, `sharp` divides that plate's own rings at its hole and the counterbore.
         # `ringed` puts a circle of nodes at that radius of the plates, for a load that starts there.
         # `sharp` halves the ring of elements beside each edge that bears when a joint pries (the
         # hole's, the head's and nut's, the washers') that many times: what presses there is a
@@ -104,10 +105,11 @@ class Joint:
         else:
             wall = self.ring(radii, around)
         if counterbore:
-            ring = counterbore[2]
+            deep, _, ring, foot = counterbore
+            near = self.edged if foot else lambda radii, *_: radii
             wall = self.ring(radii + self.grade(seat, ring, size)[1:] + self.grade(ring, plate, size)[1:], around)
-            wide = self.ring(self.grade(counterbore[0], ring, size) + self.grade(ring, plate, size)[1:], around)
-            wall_low = self.ring(self.grade(hole, counterbore[0], size), around) + wide
+            wide = self.ring(near(self.grade(deep, ring, size), deep) + self.grade(ring, plate, size)[1:], around)
+            wall_low = self.ring(near(self.grade(hole, deep, size), hole, deep), around) + wide
             self.stack("lower", wide, rows(self.outer[0], 0, layers))
             self.stack("lower", wall_low, rows(0, split, layers))
             self.stack("upper", wall, rows(split, grip - under, layers))
@@ -820,7 +822,12 @@ def pry(ccx, threads, only=""):
         name = f"counterbored: {mesh}"
         if re.search(only, name) and mesh in ("C3D8I, edges", "C3D10"):
             by_model = [33478.0, 33402.0, 33486.0, 34007.0, 35274.0]
-            joint = Joint(40.0, 23.4, 7.665, 10.0, counterbore=(9.0, 6.4, 20.0), **made)
+            joint = Joint(40.0, 23.4, 7.665, 10.0, counterbore=(9.0, 6.4, 20.0, False), **made)
+            good &= solve(ccx, name, joint, preload, services, load_to=(20.0, 40.0), foreseen=by_model, **how)
+        name = f"counterbored to 2.5: {mesh}"
+        if re.search(only, name) and mesh in ("C3D8I, edges", "C3D10"):
+            by_model = [33538.0, 33611.0, 34080.0, 35192.0, 37471.0]
+            joint = Joint(40.0, 19.5, 7.665, 10.0, counterbore=(9.0, 2.5, 20.0, True), **made)
             good &= solve(ccx, name, joint, preload, services, load_to=(20.0, 40.0), foreseen=by_model, **how)
     return good
 

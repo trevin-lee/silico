@@ -99,6 +99,11 @@ jobs:
           mkdir "$RUNNER_TEMP/packaged" && cd "$RUNNER_TEMP/packaged" && pixi init . && pixi add calculix==2.24
           cd "$GITHUB_WORKSPACE/tests/simulation-spike"
           python3 bolted.py m10 "$RUNNER_TEMP/packaged/.pixi/envs/default/bin/ccx" 4 '^from 20'
+      - name: A counterbore that leaves 2.5 mm
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          cd tests/simulation-spike
+          python3 bolted.py pry "$RUNNER_TEMP/packaged/.pixi/envs/default/bin/ccx" 4 '^counterbored to 2.5'
       - name: Repeatability
         if: ${{ !cancelled() }}
         run: cd tests/simulation && python3 measure.py repeat "$CCX" "$(getconf _NPROCESSORS_ONLN)" "$RUNNER_TEMP/kept"
