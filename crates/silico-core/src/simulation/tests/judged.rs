@@ -1,0 +1,323 @@
+//! Whether a solve counts (docs/design/simulation.md, section 7.4), on movements known by a
+//! formula: a straight bar's, pulled evenly.
+
+use silico_protocol::vec3::norm;
+
+use super::super::balance::balance;
+use super::super::element::{Worked, work};
+use super::super::*;
+use super::block::{Case, SAID, block, recorded};
+use crate::ErrorCode;
+
+/// A turn of 30° about (1, 2, 2) ÷ 3, so no axis stays one: Rodrigues' formula, with a cosine
+/// of √3 ÷ 2 and a sine of a half.
+pub(super) fn turned(at: [f64; 3]) -> [f64; 3] {
+    let k = [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0];
+    let (cosine, sine) = (3.0_f64.sqrt() / 2.0, 0.5);
+    let along = silico_protocol::vec3::dot(k, at) * (1.0 - cosine);
+    let across = cross(k, at);
+    std::array::from_fn(|axis| at[axis] * cosine + across[axis] * sine + k[axis] * along)
+}
+
+/// A bar 100 × 10 × 10 on three rollers, pulled along itself by 100 MPa, and how each place
+/// moves: out by px ÷ E along it and in by νp ÷ E across it. `set` puts the whole thing where
+/// a test wants it.
+pub(super) fn pulled(set: impl Fn([f64; 3]) -> [f64; 3]) -> (Case, Vec<[f64; 3]>) {
+    let mesh = block([5, 1, 1], |[u, v, w]| set([100.0 * u, 10.0 * v, 10.0 * w]));
+    let mut case = Case::new(mesh);
+    let [x, y, z] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(&set);
+    for side in [x, y, z] {
+        case.roll(side, 0.0);
+    }
+    case.load(x, 100.0, x.map(|along| 100.0 * along));
+    let straight = block([5, 1, 1], |[u, v, w]| [100.0 * u, 10.0 * v, 10.0 * w]);
+    let moved = straight.nodes().iter().map(|&[x, y, z]| {
+        let strain = 100.0 / 210_000.0;
+        set([strain * x, -0.3 * strain * y, -0.3 * strain * z])
+    });
+    (case, moved.collect())
+}
+
+pub(super) fn answered(deck: &Deck, movements: &[[f64; 3]]) -> Result<Solved, Fault> {
+    let results = recorded(deck, movements);
+    let answer = Answer {
+        exit: 0,
+        said: SAID,
+        results: Some(&results),
+    };
+    solved(deck, &answer)
+}
+
+/// 100 MPa along the bar and nothing else, in every element; its free end out by
+/// 100 × 100 ÷ 210,000 mm; and 10,000 N on its end.
+#[test]
+fn a_bar_pulled_evenly_balances() {
+    let (case, moved) = pulled(|at| at);
+    let solve = answered(&case.deck(), &moved).unwrap();
+    assert_eq!(solve.movements, moved);
+    for stress in &solve.stress {
+        for (got, by_hand) in stress.mean.iter().zip([100.0, 0.0, 0.0, 0.0, 0.0, 0.0]) {
+            assert!((got - by_hand).abs() < 1e-10, "{:?}", stress.mean);
+        }
+        assert!((stress.least - 100.0).abs() < 1e-10);
+        assert!((stress.greatest - 100.0).abs() < 1e-10);
+    }
+    // What the fixtures push with is the load, the other way.
+    let along: f64 = solve
+        .internal
+        .iter()
+        .zip(&case.forces)
+        .map(|(internal, force)| internal[0] - force[0])
+        .sum();
+    assert!((along + 10_000.0).abs() < 1e-8, "{along}");
+    let Balance {
+        rounding,
+        loaded,
+        worst,
+    } = solve.balance;
+    assert!((loaded - 10_000.0).abs() < 1e-8, "{loaded}");
+    assert!(rounding > 0.0 && rounding < 1e-8, "{rounding}");
+    assert!(worst > 0.0 && worst < 4.0, "{worst}");
+}
+
+/// The same bar turned, so every roller is an equation of three components, every node on two
+/// has two, and no direction the balance is judged along is an axis.
+#[test]
+fn a_bar_on_slanted_rollers_balances_too() {
+    let (case, moved) = pulled(turned);
+    let deck = case.deck();
+    assert!(deck.text.contains("*EQUATION\n3\n") || deck.text.contains("*EQUATION\n2\n"));
+    let solve = answered(&deck, &moved).unwrap();
+    assert!((solve.balance.loaded - 10_000.0).abs() < 1e-8);
+    assert!(solve.balance.worst < 4.0, "{}", solve.balance.worst);
+    for stress in &solve.stress {
+        assert!((von_mises(&stress.mean) - 100.0).abs() < 1e-10);
+    }
+    let total = solve.internal.iter().zip(&case.forces).fold(
+        [0.0; 3],
+        |total: [f64; 3], (internal, force)| {
+            std::array::from_fn(|axis| total[axis] + internal[axis] - force[axis])
+        },
+    );
+    assert!((norm(total) - 10_000.0).abs() < 1e-8, "{total:?}");
+}
+
+/// A part in a million, on a part this stout, is thousands of roundings: a load that isn't
+/// the core's, a modulus that isn't, and the turned bar's.
+#[test]
+fn a_load_or_a_modulus_off_by_a_millionth_doesnt_balance() {
+    for set in [|at| at, turned] {
+        let (case, moved) = pulled(set);
+        let off = 1.0 + 1e-6;
+        let mut heavier = case.clone();
+        for force in &mut heavier.forces {
+            *force = force.map(|part| part * off);
+        }
+        let mut stiffer = case.clone();
+        stiffer.material.modulus = Decimal {
+            units: 21_000_021,
+            places: 2,
+        };
+        for case in [heavier, stiffer] {
+            let fault = answered(&case.deck(), &moved).unwrap_err();
+            let Fault::Unbalanced { misses, times, .. } = fault else {
+                panic!("{fault:?}");
+            };
+            assert!(misses > 10, "{misses}");
+            assert!(times > 1000.0, "{times}");
+        }
+    }
+}
+
+/// A node held along a direction has to have stayed there: one roller's node moved off its
+/// plane by a millionth of a millimetre is a miss, on an axis and at a slant.
+#[test]
+fn a_row_that_isnt_kept_is_a_miss() {
+    for set in [|at| at, turned] {
+        let (case, moved) = pulled(set);
+        let deck = case.deck();
+        // One that's alone at its node, so it's the roller's own: an equation at a slant.
+        let alone = |row: &&Row| deck.rows.iter().filter(|r| r.node == row.node).count() == 1;
+        let row = *deck.rows.iter().find(alone).unwrap();
+        let worked = work(&deck.mesh, deck.material, &moved).unwrap();
+        assert!(balance(&deck, &moved, &worked).is_ok());
+        let mut slipped = moved;
+        for (moves, along) in slipped[row.node as usize].iter_mut().zip(row.along) {
+            *moves += 1e-6 * along;
+        }
+        // Judged against the forces of the movement that was right, so the row alone misses.
+        let Err(Fault::Unbalanced {
+            misses,
+            node,
+            along,
+            ..
+        }) = balance(&deck, &slipped, &worked)
+        else {
+            panic!("a slipped node was let through");
+        };
+        assert_eq!((misses, node, along), (1, row.node as usize, row.along));
+    }
+}
+
+/// A body that slid 10¹⁰ mm: its strain is lost in the last digits of its movement, whatever
+/// the stress looks like, so it's refused before any force of it is judged.
+#[test]
+fn a_body_that_slid_far_is_refused_as_past_what_doubles_carry() {
+    let (case, mut moved) = pulled(|at| at);
+    for by in &mut moved {
+        by[1] += 1e10;
+    }
+    let fault = answered(&case.deck(), &moved).unwrap_err();
+    let Fault::Swallowed { loaded, moved, .. } = fault else {
+        panic!("{fault:?}");
+    };
+    assert!((loaded - 10_000.0).abs() < 1e-8);
+    assert!((moved - 1e10).abs() < 1.0);
+    let error = fault.error("y0000001", "y0000001 \"Bar\"", "p0000001");
+    assert_eq!(error.code(), ErrorCode::InvalidResult);
+    assert_eq!(error.feature(), Some("y0000001"));
+    assert!(
+        error
+            .suggestion()
+            .unwrap()
+            .starts_with("p0000001 is too thin")
+    );
+}
+
+/// Loads that all fall on held nodes move nothing, and that balances: 0 is within 0.
+#[test]
+fn a_solve_of_zeros_under_a_load_that_is_held_passes() {
+    let (mut case, moved) = pulled(|at| at);
+    case.forces.fill([0.0; 3]);
+    case.fix([1.0, 0.0, 0.0], 0.0);
+    case.load([1.0, 0.0, 0.0], 0.0, [5.0, -7.0, 3.0]);
+    let still = vec![[0.0; 3]; moved.len()];
+    let solve = answered(&case.deck(), &still).unwrap();
+    assert_eq!(
+        solve.balance,
+        Balance {
+            rounding: 0.0,
+            loaded: 0.0,
+            worst: 0.0
+        }
+    );
+    // The same zeros under a load that isn't held are no answer.
+    let (case, _) = pulled(|at| at);
+    let fault = answered(&case.deck(), &still).unwrap_err();
+    assert!(matches!(fault, Fault::Unbalanced { times, .. } if times == 1.0 / f64::EPSILON));
+}
+
+/// One element nothing holds, and forces, sizes, and loads made up for its first node: along
+/// x, sizes that make a rounding worth 2⁻⁵² N.
+fn made(internal: [f64; 3], moving: [f64; 3], shaping: [f64; 3]) -> (Case, Worked) {
+    let mut worked = work_of_nothing();
+    worked.internal[0] = internal;
+    worked.moving[0] = moving;
+    worked.shaping[0] = shaping;
+    (Case::new(block([1, 1, 1], |at| at)), worked)
+}
+
+fn work_of_nothing() -> Worked {
+    let mesh = block([1, 1, 1], |at| at);
+    let still = vec![[0.0; 3]; mesh.nodes().len()];
+    work(&mesh, Lame::new(1.0, 0.0), &still).unwrap()
+}
+
+const EPSILON: f64 = f64::EPSILON;
+
+/// The three bounds, each at its value and just past it. The numbers are powers of 2 or small
+/// whole ones times 2⁻⁵², so nothing here rounds.
+#[test]
+fn each_bound_is_kept_at_its_value_and_not_past_it() {
+    let judged = |case: &Case, moved: [f64; 3], worked: &Worked| {
+        let mut movements = vec![[0.0; 3]; case.mesh.nodes().len()];
+        movements[0] = moved;
+        balance(&case.deck(), &movements, worked)
+    };
+    // A miss of 16 times what rounding is worth: 1 for the movement, 2 for the shape, and 1
+    // for the load are 4 × 2⁻⁵² N, and so 64 × 2⁻⁵² is let through.
+    let with = |miss: f64| {
+        let (mut case, worked) = made(
+            [1.0 + miss * EPSILON, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+        );
+        case.forces[0] = [1.0, 0.0, 0.0];
+        judged(&case, [0.0; 3], &worked)
+    };
+    assert_eq!(with(64.0).unwrap().worst, 16.0);
+    assert_eq!(
+        with(65.0).unwrap_err(),
+        Fault::Unbalanced {
+            misses: 1,
+            times: 16.25,
+            node: 0,
+            along: [1.0, 0.0, 0.0],
+            missed: 65.0 * EPSILON,
+            worth: 4.0 * EPSILON,
+        }
+    );
+    // What rounding is worth over the part: 2⁴² × 2⁻⁵² is 2⁻¹⁰ N, of 1 N loaded, which is
+    // under a thousandth; and √(3² + 4²) × 2⁴⁰ × 2⁻⁵², 5 × 2⁻¹², which is over.
+    let with = |moving: [f64; 3]| {
+        let (mut case, worked) = made([1.0, 0.0, 0.0], moving, [0.0; 3]);
+        case.forces[0] = [1.0, 0.0, 0.0];
+        judged(&case, [0.0; 3], &worked)
+    };
+    let size = (1_u64 << 40) as f64;
+    let balance = with([4.0 * size, 0.0, 0.0]).unwrap();
+    assert_eq!((balance.rounding, balance.loaded), (1.0 / 1024.0, 1.0));
+    let Err(Fault::Swallowed { rounding, .. }) = with([0.0, 3.0 * size, 4.0 * size]) else {
+        panic!("a solve lost in rounding was let through");
+    };
+    assert_eq!(rounding, 5.0 / 4096.0);
+    // A held row, x − y = 0 here: its two products come to 2, so 32 × 2⁻⁵² is let through.
+    let with = |slip: f64| {
+        let (mut case, worked) = made([0.0; 3], [0.0; 3], [0.0; 3]);
+        case.held = [(0, Held::One([1.0, -1.0, 0.0]))].into();
+        judged(&case, [1.0 + slip * EPSILON, 1.0, 0.0], &worked)
+    };
+    assert!(with(32.0).unwrap().worst <= 16.0);
+    assert!(with(33.0).is_err());
+}
+
+/// The load that counts is the length of each node's, along what's free there: 5 for (3, 4),
+/// and not 7; and the load on a held direction is left out.
+#[test]
+fn the_load_is_the_sum_of_each_nodes_along_whats_free() {
+    let loaded = |held: Option<Held>| {
+        let (mut case, mut worked) = made([3.0, 4.0, 12.0], [0.0; 3], [0.0; 3]);
+        case.forces[0] = [3.0, 4.0, 12.0];
+        case.forces[1] = [0.0, -2.0, 0.0];
+        worked.internal[1] = [0.0, -2.0, 0.0];
+        case.held = held.map(|held| (0, held)).into_iter().collect();
+        let still = vec![[0.0; 3]; case.mesh.nodes().len()];
+        balance(&case.deck(), &still, &worked).unwrap().loaded
+    };
+    assert_eq!(loaded(None), 15.0);
+    assert_eq!(loaded(Some(Held::One([0.0, 0.0, 1.0]))), 7.0);
+    let flat = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    assert_eq!(loaded(Some(Held::Two(flat))), 6.0);
+    assert_eq!(loaded(Some(Held::All)), 2.0);
+}
+
+/// A force that isn't a number balances nothing, and is the worst miss there is.
+#[test]
+fn a_force_that_isnt_a_number_is_the_worst_miss() {
+    let (mut case, mut worked) = made([1.0, f64::NAN, 0.0], [1.0; 3], [1.0; 3]);
+    worked.internal[3] = [1e300, 0.0, 0.0];
+    case.forces[5] = [1.0, 0.0, 0.0];
+    worked.internal[5] = [1.0, 0.0, 0.0];
+    let still = vec![[0.0; 3]; case.mesh.nodes().len()];
+    let Err(Fault::Unbalanced {
+        misses,
+        node,
+        missed,
+        ..
+    }) = balance(&case.deck(), &still, &worked)
+    else {
+        panic!("a force that isn't a number was let through");
+    };
+    assert_eq!((misses, node), (3, 0));
+    assert!(missed.is_nan());
+}
