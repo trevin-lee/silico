@@ -39604,6 +39604,7 @@ fn a_refused_document_measure_asks_a_frame_for_when_its_read_is_asked_again() {
     let (time, clock) = hand_clock();
     let (mut h, _) = f.drawn_clocked("box.silico", A_BOX, clock);
     timeline_read(&mut h);
+    meshes_settled(&mut h);
     row_until(&mut h, "Faces", "6");
     step_until(&mut h, "the volume's refusal taken", |h| {
         h.state().tabs()[0].model_measures().retry_at().is_some()
@@ -52599,8 +52600,8 @@ fn a_shown_sketchs_strips_made_before_the_first_meshes_are_made_again_at_homes_s
     // for the stand-in view, 1.1 · 400/√6 = 179.6 mm high by hand (a 100 mm cube from its
     // corner). The meshes then place the view at Home of Legs, 30 by 20 by 10: 70/√6 = 28.6
     // mm up and 50/√2 = 35.4 across, so at most 1.1 · 35.4 = 38.9 high in a pane wider than
-    // tall. That's under half, so another scale of those strips are made at, each twice the
-    // last. Made again from the same read: the same four sides.
+    // tall. That's under half the stand-in's, so the strips' scale, a power of two, is
+    // another. Made again from the same read: the same four sides.
     let f = fixture();
     under_defined_sketches(&f);
     let hold = f.kernel.hold(|op| matches!(op, Op::Tessellate { .. }));
@@ -53019,7 +53020,7 @@ fn sketch_mode_turns_square_to_a_new_sketch_as_it_opens_and_back_to_the_view_it_
     let mut h = f.app();
     step(&mut h);
     new_part(&mut h);
-    step(&mut h);
+    step_until(&mut h, "the view placed", |h| view(h).placed());
     let before = view(&h).camera().clone();
     assert!(!looks(&h, front, z));
     begin_sketch_on(&mut h, "Untitled", "XZ plane");
@@ -53068,6 +53069,7 @@ fn a_view_moved_before_the_sketchs_first_read_is_left_as_moved_and_leaving_goes_
     let mut h = f.app();
     step(&mut h);
     new_part(&mut h);
+    step_until(&mut h, "the view placed", |h| view(h).placed());
     step_until(&mut h, "Create Sketch on", |h| {
         h.query_by_role_and_label(Role::Toolbar, "CREATE")
             .and_then(|create| create.query_by_label("Create Sketch"))
@@ -53224,6 +53226,7 @@ fn a_sketch_cancelled_before_its_first_read_never_turns_the_view_when_the_read_c
     let mut h = f.app();
     step(&mut h);
     new_part(&mut h);
+    step_until(&mut h, "the view placed", |h| view(h).placed());
     step_until(&mut h, "Create Sketch on", |h| {
         h.query_by_role_and_label(Role::Toolbar, "CREATE")
             .and_then(|create| create.query_by_label("Create Sketch"))
