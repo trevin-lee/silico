@@ -92,6 +92,7 @@ try:
         t = done(name, t)
 except Exception as e:
     error = str(e) or type(e).__name__
+    result["at_fault"] = [list(map(int, x)) for x in gmsh.model.mesh.getLastEntityError()][:20]
 log = gmsh.logger.get()
 result["log_errors"] = [l for l in log if l.startswith("Error")][:5]
 result["log_warnings"] = [l for l in log if l.startswith("Warning")][:5]

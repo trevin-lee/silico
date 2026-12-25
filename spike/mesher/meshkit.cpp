@@ -10,6 +10,8 @@
 //   meshkit joint OUTDIR                 two plates and a bolt, apart, glued, and ringed
 //   meshkit bad OUTDIR                   shapes no mesher should accept, and hard ones
 #include <BOPAlgo_Builder.hxx>
+#include <BOPTools_AlgoTools3D.hxx>
+#include <IntTools_Context.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
@@ -39,6 +41,8 @@
 #include <STEPControl_Reader.hxx>
 #include <STEPControl_Writer.hxx>
 #include <ShapeAnalysis_Surface.hxx>
+#include <ShapeBuild_ReShape.hxx>
+#include <ShapeUpgrade_ShapeDivideClosed.hxx>
 #include <Standard_Failure.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
@@ -726,6 +730,47 @@ static void joint(const string &dir) {
   printf("]}\n");
 }
 
+// A copy whose closed faces (a cylinder's wall, a whole torus) are cut in two along each closed
+// way, and which of the given solid's faces each of the copy's is a piece of.
+static void split_closed(const string &in, const string &out) {
+  TopoDS_Shape shape = load(in);
+  ShapeUpgrade_ShapeDivideClosed tool(shape);
+  tool.SetNbSplitPoints(1);
+  tool.Perform();
+  TopoDS_Shape result = tool.Result();
+  if (result.IsNull()) result = shape;
+  Handle(ShapeBuild_ReShape) context = tool.GetContext();
+  TopTools_IndexedMapOfShape own, now;
+  TopExp::MapShapes(shape, TopAbs_FACE, own);
+  TopExp::MapShapes(result, TopAbs_FACE, now);
+  vector<int> from(size_t(now.Extent()), 0);
+  for (int f = 1; f <= own.Extent(); f++) {
+    TopoDS_Shape pieces = context.IsNull() ? own(f) : context->Apply(own(f));
+    for (TopExp_Explorer e(pieces, TopAbs_FACE); e.More(); e.Next())
+      if (int g = now.FindIndex(e.Current())) from[size_t(g - 1)] = f;
+  }
+  // A piece the tool's record doesn't reach: the face a point inside it lies on.
+  int unrecorded = 0;
+  Handle(IntTools_Context) inside = new IntTools_Context();
+  for (int g = 1; g <= now.Extent(); g++) {
+    if (from[size_t(g - 1)]) continue;
+    unrecorded++;
+    gp_Pnt p;
+    gp_Pnt2d uv;
+    if (BOPTools_AlgoTools3D::PointInFace(TopoDS::Face(now(g)), p, uv, inside)) continue;
+    TopoDS_Vertex v = BRepBuilderAPI_MakeVertex(p).Vertex();
+    double best = 1e-6;
+    for (int f = 1; f <= own.Extent(); f++) {
+      BRepExtrema_DistShapeShape d(v, own(f));
+      if (d.IsDone() && d.NbSolution() && d.Value() < best) { best = d.Value(); from[size_t(g - 1)] = f; }
+    }
+  }
+  save(result, out);
+  printf("{\"valid\": %s, \"unrecorded\": %d, \"faces\": [%d, %d], \"from\": [", BRepCheck_Analyzer(result).IsValid() ? "true" : "false", unrecorded, own.Extent(), now.Extent());
+  for (size_t i = 0; i < from.size(); i++) printf("%s%d", i ? ", " : "", from[i]);
+  printf("]}\n");
+}
+
 int main(int argc, char **argv) {
   Message::DefaultMessenger()->ChangePrinters().Clear();
   vector<string> a(argv + 1, argv + argc);
@@ -740,6 +785,7 @@ int main(int argc, char **argv) {
     else if (a.size() == 3 && a[0] == "convert") save(load(a[1]), a[2]);
     else if (a.size() == 3 && a[0] == "trip") trip(a[1], a[2]);
     else if (a.size() >= 3 && a[0] == "check") check(load(a[1]), read_mesh(a[2]), a.size() > 3);
+    else if (a.size() == 3 && a[0] == "split") split_closed(a[1], a[2]);
     else if (a.size() == 2 && a[0] == "bad") bad(a[1]);
     else if (a.size() == 2 && a[0] == "joint") joint(a[1]);
     else { fprintf(stderr, "usage\n"); return 2; }

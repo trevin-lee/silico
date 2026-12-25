@@ -66,6 +66,32 @@ def form(key, via):
     return path
 
 
+splits = {}
+
+
+def split(key, via):
+    """The shape with its closed faces cut in two, and which of its own faces each piece is of."""
+    with lock:
+        gate = splits.setdefault(key, {"gate": threading.Lock()})
+    path = f"{FORMS}/split-{key}"
+    with gate["gate"]:
+        if "from" not in gate:
+            gate.update(kit("split", f"{SHAPES}/{key}.bin", f"{path}.bin"))
+            shutil.copy(f"{path}.bin", f"{path}.brep")
+    return f"{path}.bin" if via == "pointer" else f"{path}.brep", gate
+
+
+def renumber(path, of):
+    """A mesh's facets given the faces of the solid before it was split."""
+    with open(path, "r+b") as f:
+        nn, nt, nb = np.frombuffer(f.read(32), "<i8", 3, 8)
+        at = int(32 + nn * 24 + nt * 40 + nb * 24)
+        f.seek(at)
+        face = np.frombuffer(f.read(int(nb) * 4), "<i4")
+        f.seek(at)
+        f.write(np.array([0, *of], "<i4")[face].tobytes())
+
+
 def read_mesh(path):
     with open(path, "rb") as f:
         data = f.read()
@@ -88,7 +114,11 @@ def run(spec, check=True, keep=None, then=None):
     out = f"{SCRATCH}/{mine}.mesh"
     job = dict(spec.get("job", {}), out=out)
     try:
-        path = spec.get("path") or form(spec["shape"], spec["via"])
+        if spec.get("split"):
+            path, cut = split(spec["shape"], spec["via"])
+            row["cut"] = [cut["valid"], cut["faces"], cut["from"].count(0), cut["unrecorded"]]
+        else:
+            path = spec.get("path") or form(spec["shape"], spec["via"])
     except Exception as e:
         return {**row, "outcome": "unconverted", "why": str(e)[:300], "wall": 0, "rss_mb": 0, "exit": None, "made": None}
     job["shape"] = path
@@ -143,6 +173,8 @@ def run(spec, check=True, keep=None, then=None):
     else:
         row["outcome"] = "meshed"
     if have:
+        if spec.get("split") and row["outcome"] == "meshed":
+            renumber(out, cut["from"])
         with open(out, "rb") as f:
             data = f.read()
         row["sha"] = hashlib.sha256(data).hexdigest()
@@ -335,6 +367,57 @@ def quality():
     table([flat(r) for r in rows if r["shape"].startswith("nist") and r["variant"] in ("gmsh", "gmsh curv floor ho2", "netgen", "netgen floor")], ["variant", "shape", "faces", "outcome", "good", "nodes", "bad_nodes", "min_jacobian_ratio", "min_dihedral", "p1_dihedral", "volume_error", "mid_gap", "s", "rss_mb", "why"])
 
 
+BEST = dict(G, floor=5, job=dict(curvature=12, netgen=1))
+WHOLE = ["torus", "sketch-features.r0000013", "sketch-features.r0000014", "sketch-features.g0000001", "sweeps.e0000019", "sweeps.e0000020",
+         "cone_apex", "naming-scheme-10.k0000006", "lofts.k0000001"]  # what either refused, once each
+
+
+def lines(name, rows, by):
+    out = []
+    for v in dict.fromkeys(r[by] for r in rows):
+        for nist in (False, True):
+            mine = [r for r in rows if r[by] == v and r["shape"].startswith("nist") == nist]
+            c = [r["check"] for r in mine if r.get("check") and r["check"]["indices"]]
+            if mine:
+                out.append({by: v, "set": "NIST" if nist else "Silico", "shapes": len(mine), "meshed": sum(r["outcome"] == "meshed" for r in mine), "good": sum(map(good, mine)),
+                            "mended": sum(x["bad_nodes"] > 0 and not x["still_bad"] for x in c), "still bad": sum(x["still_bad"] > 0 for x in c),
+                            "med nodes": float(np.median([x["nodes"] for x in c])) if c else None, "s": sum(r["wall"] for r in mine), "not": [f"{r['shape']}: {r['outcome']}" for r in mine if r["outcome"] != "meshed"]})
+    print(name)
+    table(out, list(out[0]))
+
+
+def rescue():
+    """What each refused, tried otherwise: Gmsh's other surface algorithms, and closed faces cut in two, on every shape."""
+    rows = everything("rescue", [dict(BEST, variant=f"algo2d {a}", shape=s, h=default_size(s), timeout=60, job=dict(BEST["job"], max=default_size(s), min=default_size(s) / 5, algo2d=a))
+                                 for a in (1, 5, 7) for s in WHOLE])
+    table([flat(r) for r in rows], ["variant", "shape", "outcome", "good", "nodes", "wall", "why"])
+    specs = []
+    for v, base, floor in (("gmsh split", BEST, 5), ("netgen split", N, 20)):
+        for s in keys():
+            h = default_size(s)
+            specs.append(dict(base, variant=v, shape=s, h=h, split=True, timeout=300, job=dict(base["job"] if "job" in base else {}, max=h, min=h / floor)))
+    lines("split", everything("split", specs), "variant")
+
+
+def robust(base, name):
+    """Other sizes, on NIST's solids and the harder of Silico's: does an answer depend on the size asked for?"""
+    hard = [s for s in keys(["made", "silico"]) if s.startswith(("holes.", "thin_wall", "cusp", "small_step"))] + ["bracket", "enclosure", "plate15"] + WHOLE
+    specs = []
+    for times, floor in ((2, 5), (0.5, 5), (1, 3), (1, 10)):
+        for s in hard + keys(["nist"]):
+            h = default_size(s) * times
+            specs.append(dict(base, variant=f"{base['mesher']} x{times} /{floor}", shape=s, h=h, timeout=300, job=dict(base.get("job", {}), max=h, min=h / floor)))
+    lines(name, everything(name, specs), "variant")
+
+
+def robust_gmsh():
+    robust(BEST, "robust_gmsh")
+
+
+def robust_netgen():
+    robust(N, "robust_netgen")
+
+
 def determinism():
     shapes = STUDY + ["torus"] + PARTS[::2]
     ways = {
@@ -359,7 +442,7 @@ def determinism():
             mine = [r for r in rows if r["way"] == w and r["shape"] == s]
             by = {t: {r.get("sha") for r in mine if r["job"]["threads"] == t} for t in (0, 1, 2, 4)}
             out.append({"way": w, "shape": s, "runs": len(mine), "meshed": sum(r["outcome"] == "meshed" for r in mine), "at 1": len(by[1]), "at 2": len(by[2]), "at 4": len(by[4]),
-                        "threads agree": len(by[1] | by[2] | by[4]) == 1, "no pool too": (by[0] | by[1]) == by[1] if by[0] else None, "sha": next(iter(by[1]) , "-")[:12] if by[1] != {None} else "-"})
+                        "threads agree": len(by[1] | by[2] | by[4]) == 1, "no pool too": (by[0] | by[1]) == by[1] if by[0] else None, "sha": min(map(str, by[1]))[:12]})
     table(out, list(out[0]))
 
 

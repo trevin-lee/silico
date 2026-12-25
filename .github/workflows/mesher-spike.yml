@@ -1,6 +1,6 @@
 # Temporary (docs/study/simulation-mesher.md's spike), deleted before its pull request is
-# ready: Gmsh and Netgen measured on GitHub's hosted runners, on Silico's own shapes. One job
-# a platform; the Mac's waits for the shapes Linux makes.
+# ready: Gmsh and Netgen measured on GitHub's hosted runners, on Silico's own shapes. Linux alone,
+# after the runs on both platforms: what each refused, and other sizes.
 name: mesher spike
 
 on:
@@ -11,7 +11,7 @@ on:
       - .github/workflows/mesher-spike.yml
 
 concurrency:
-  group: mesher-spike
+  group: mesher-spike-sizes
   cancel-in-progress: true
 
 permissions:
@@ -20,11 +20,12 @@ permissions:
 
 jobs:
   bench:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04]
+        part: [gmsh, netgen]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 355
     steps:
@@ -89,13 +90,6 @@ jobs:
         with:
           path: ~/spike-shapes
           key: spike-shapes-${{ hashFiles('crates/silico-kernel/tests/spike_dump.rs', 'spike/mesher/shapes.sh') }}
-      - if: ${{ runner.os == 'Linux' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: shapes
-          path: ~/spike-shapes
-          retention-days: 14
-
       - name: The meshers as conda-forge builds them
         run: |
           set -euo pipefail
@@ -130,83 +124,20 @@ jobs:
             [ "$attempt" = 60 ] && exit 1
             sleep 120
           done
-      - name: The shape, its names, and a joint
+      - name: What each refused tried otherwise, and other sizes
         if: ${{ !cancelled() }}
-        timeout-minutes: 60
+        timeout-minutes: 240
         run: |
           set -euo pipefail
           results=$GITHUB_WORKSPACE/results
           mkdir -p "$results"
-          cp "$RUNNER_TEMP/stock.txt" "$results/"
           cd "$TREE"
-          spike/mesher/.pixi/envs/default/bin/python -u spike/mesher/run.py "$HOME/spike-shapes" "$HOME/spike-tools" "$results" smoke handover names joint 2>&1 | tee -a "$results/summary.md"
+          spike/mesher/.pixi/envs/default/bin/python -u spike/mesher/run.py "$HOME/spike-shapes" "$HOME/spike-tools" "$results" ${{ matrix.part == 'gmsh' && 'rescue robust_gmsh' || 'robust_netgen' }} 2>&1 | tee -a "$results/summary.md"
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: early-1-${{ matrix.os }}
+          name: sizes-${{ matrix.part }}
           path: |
             results/*.md
             results/*.jsonl
-            results/*.txt
-          retention-days: 7
-      - name: Sizes, failures, and speed
-        if: ${{ !cancelled() }}
-        timeout-minutes: 150
-        run: |
-          set -euo pipefail
-          results=$GITHUB_WORKSPACE/results
-          cd "$TREE"
-          spike/mesher/.pixi/envs/default/bin/python -u spike/mesher/run.py "$HOME/spike-shapes" "$HOME/spike-tools" "$results" sizing failures speed 2>&1 | tee -a "$results/summary.md"
-      - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: early-2-${{ matrix.os }}
-          path: |
-            results/*.md
-            results/*.jsonl
-            results/*.txt
-          retention-days: 7
-      - name: The same bytes, and quality
-        if: ${{ !cancelled() }}
-        timeout-minutes: 230
-        run: |
-          set -euo pipefail
-          results=$GITHUB_WORKSPACE/results
-          cd "$TREE"
-          spike/mesher/.pixi/envs/default/bin/python -u spike/mesher/run.py "$HOME/spike-shapes" "$HOME/spike-tools" "$results" determinism quality 2>&1 | tee -a "$results/summary.md"
-      - if: always()
-        run: rm -rf "$GITHUB_WORKSPACE/results/forms" "$GITHUB_WORKSPACE/results/scratch"
-      - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: results-${{ matrix.os }}
-          path: |
-            results
-            ~/spike-tools/*.log
-          retention-days: 30
-
-  compare:
-    name: Linux against macOS
-    needs: bench
-    if: ${{ always() && !cancelled() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: results-*
-          path: all
-      - run: |
-          set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q numpy
-          find all -maxdepth 3 | head -50
-          a=$(dirname "$(find all/results-ubuntu-24.04 -name summary.md | head -1)")
-          b=$(dirname "$(find all/results-macos-15 -name summary.md | head -1)")
-          "$RUNNER_TEMP/venv/bin/python" spike/mesher/compare.py "$a" "$b" | tee compare.md
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: compare
-          path: compare.md
           retention-days: 30
