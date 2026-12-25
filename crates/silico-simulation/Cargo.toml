@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 # The tests are one program, each file a module of tests/all_simulation.rs
 # (its every_test_file_is_built says which aren't), but for those that need CalculiX's solver
-# itself (tests/ccx.rs).
+# itself (tests/ccx.rs and tests/cases.rs).
 autotests = false
 
 [features]
@@ -32,6 +32,8 @@ path = "src/bin/silico-simulation-test-program.rs"
 required-features = ["test_ops"]
 
 [dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
 # The core's side: the client the tests drive the worker through.
 silico-core.workspace = true
 silico-simulation = { path = ".", features = ["test_ops"] }
@@ -49,3 +51,8 @@ path = "tests/all_simulation.rs"
 [[test]]
 name = "ccx"
 path = "tests/ccx.rs"
+
+# With it too: the answers by hand (tests/simulation/cases.json).
+[[test]]
+name = "cases"
+path = "tests/cases.rs"

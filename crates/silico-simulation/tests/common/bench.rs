@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use silico_core::Error;
-use silico_core::simulation_worker::{SimulationWorkers, SolveLimits, SolverOutput, Solving};
+use silico_core::simulation_worker::{
+    CCX_ENV, SimulationWorkers, SolveLimits, SolverOutput, Solving,
+};
 use silico_core::worker::WorkerKiller;
 use silico_protocol::Blob;
 
@@ -23,6 +25,20 @@ pub const BRACKET: Solving<'static> = Solving {
     nodes: 120_608,
     elements: 75_906,
 };
+
+/// `ccx`: the one [`CCX_ENV`] names, or the one `pixi run ccx` left in this checkout.
+pub fn ccx() -> PathBuf {
+    let ccx = std::env::var_os(CCX_ENV).map_or_else(
+        || PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/ccx/ccx")),
+        PathBuf::from,
+    );
+    assert!(
+        ccx.is_file(),
+        "no CalculiX solver at {}: build it with pixi run ccx, or name one with {CCX_ENV}",
+        ccx.display()
+    );
+    ccx
+}
 
 /// Limits no test here reaches.
 pub const AMPLE: SolveLimits = SolveLimits {

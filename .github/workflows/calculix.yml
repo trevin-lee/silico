@@ -24,6 +24,8 @@ on:
       # the rest of what they stand on, with a small program in its place.
       - crates/silico-core/src/simulation/**
       - crates/silico-core/src/simulation_worker.rs
+      - crates/silico-core/src/mesh_worker.rs
+      - crates/silico-core/src/static_study.rs
       - crates/silico-protocol/src/deck.rs
       - crates/silico-simulation/**
       - .github/workflows/calculix.yml
@@ -41,6 +43,8 @@ on:
       # the rest of what they stand on, with a small program in its place.
       - crates/silico-core/src/simulation/**
       - crates/silico-core/src/simulation_worker.rs
+      - crates/silico-core/src/mesh_worker.rs
+      - crates/silico-core/src/static_study.rs
       - crates/silico-protocol/src/deck.rs
       - crates/silico-simulation/**
       - .github/workflows/calculix.yml
@@ -112,6 +116,8 @@ jobs:
           key: ${{ steps.keys.outputs.occt }}
       - name: CalculiX
         run: pixi run ccx
+      # Until cases.json has been approved, and is committed: by_hand.py writes it.
+      - run: python3 -B tests/simulation/by_hand.py --write
       - name: Its answers, by hand and as they've been
         run: pixi run test-ccx "$RUNNER_TEMP/found"
       # The simulation worker with it, through the core's client. cargo is content with a run of no
@@ -126,6 +132,20 @@ jobs:
           pixi run cargo test -p silico-simulation --test ccx | tee "$RUNNER_TEMP/worker"
           grep -E '^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; 0 filtered out' \
             "$RUNNER_TEMP/worker"
+      # Each answer by hand (tests/simulation/cases.json), by the whole road of a static study
+      # beneath the document: the kernel's worker makes each body. How far each value is from its
+      # own, and what each solve cost, are printed.
+      - name: The answers by hand, from a body to its stress
+        timeout-minutes: 45
+        env:
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: |
+          set -euo pipefail
+          pixi run cargo build -p silico-kernel --bin silico-kernel-worker
+          pixi run cargo test -p silico-simulation --test cases -- --nocapture | tee "$RUNNER_TEMP/cases"
+          grep -E '^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; 0 filtered out' \
+            "$RUNNER_TEMP/cases"
       # What it gave, never the program.
       - if: ${{ failure() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

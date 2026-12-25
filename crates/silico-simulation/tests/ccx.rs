@@ -18,34 +18,19 @@ mod wait;
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 use silico_core::simulation::{Answer, Deck, Fault, Solved, solved};
-use silico_core::simulation_worker::{CCX_ENV, SolveLimits, SolverOutput, Solving};
+use silico_core::simulation_worker::{SolveLimits, SolverOutput, Solving};
 use silico_core::worker::WorkerKiller;
 use silico_core::{Error, ErrorCode};
 use silico_protocol::Blob;
 use silico_protocol::vec3::{norm, sub};
 
-use bench::{AMPLE, Bench, runs, within_wait};
+use bench::{AMPLE, Bench, ccx, runs, within_wait};
 use wait::{WAIT, promptly};
-
-/// `ccx`: the one [`CCX_ENV`] names, or the one `pixi run ccx` left in this checkout.
-fn ccx() -> PathBuf {
-    let ccx = std::env::var_os(CCX_ENV).map_or_else(
-        || PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/ccx/ccx")),
-        PathBuf::from,
-    );
-    assert!(
-        ccx.is_file(),
-        "no CalculiX solver at {}: build it with pixi run ccx, or name one with {CCX_ENV}",
-        ccx.display()
-    );
-    ccx
-}
 
 /// All the environment `ccx` is given, by hand from section 4.2.
 const ENVIRONMENT: [&str; 5] = [
