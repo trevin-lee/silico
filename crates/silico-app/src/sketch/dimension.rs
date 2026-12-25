@@ -122,8 +122,8 @@ pub fn edit_value(
 ) -> Result<silico_core::document::json::Node, String> {
     let path = format!("constraints.{constraint}.value");
     let expression = read.expressions.get(constraint).map(String::as_str);
-    // SEAM: the document's parameters reach the app with M7.5's `parameters` read; until
-    // then the box is given none, so a name typed is offered as a new one.
+    // SEAM (M7.9): the document's parameters, which the core's `parameters` read gives, aren't
+    // asked for yet: the box is given none, so a name typed is offered as a new one.
     let Some(field) = TypedField::dimension(sketch, &path, form, expression, &[]) else {
         return Err(Message::NotANumber.text());
     };

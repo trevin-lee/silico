@@ -14,15 +14,17 @@
 # would end within them, and the last is cut off at their end. The first failing round is the
 # last: each property failure in it (if no more than five) is run again alone at its seed,
 # within a quarter hour more, and only one that fails again, giving an input, gets an issue of
-# its own; the rest go to one issue (tests/proptest-failures.py). In the gate's worktree
-# (tests/committed-tree.sh), as mutants are, so it never edits a checkout someone works in.
+# its own; the rest go to one issue (tests/proptest-failures.py). A test that failed a try, its
+# retries cut off with the round, is run again alone too (five in all), and is no failure if it
+# passes, as it wouldn't be had a retry passed. In the gate's worktree (tests/committed-tree.sh),
+# as mutants are, so it never edits a checkout someone works in.
 #
 # Writes to OUTPUT (absolute: the tree is elsewhere): rounds.tsv (each round's seed, nextest's
-# exit status, and seconds), round-N.xml (its JUnit report), and, for a round whose tests
-# failed, reruns.tsv and rerun-N.xml (what each run alone found, and its report), failures/
-# (each issue's title and body) and failures.md; and outcome, how far it got (below). Exits 0
-# when no test failed (a round cut off at the end too), 1 when tests failed, or nextest's
-# status when it failed naming no test.
+# exit status, and seconds), round-N.xml (its JUnit report), round-N.log (what nextest said,
+# each failed try among it), and, for a round whose tests failed, reruns.tsv and rerun-N.xml
+# (what each run alone found, and its report), failures/ (each issue's title and body) and
+# failures.md; and outcome, how far it got (below). Exits 0 when no test failed (a round cut
+# off at the end too), 1 when tests failed, or nextest's status when it failed naming no test.
 #
 # Run through pixi:  pixi run proptest-explore -- /tmp/explore          (new seeds)
 #                    pixi run proptest-explore -- /tmp/explore SEED     (one round at SEED)
@@ -96,7 +98,7 @@ pixi run occt
 pixi install -e oracle
 mkdir -p "$out"
 # Nothing an earlier run left here is read as this one's.
-rm -rf "$out/failures" "$out/failures.md" "$out/reruns.tsv" "$out/junit.xml" "$out"/round-*.xml "$out"/rerun-*.xml
+rm -rf "$out/failures" "$out/failures.md" "$out/reruns.tsv" "$out/junit.xml" "$out"/round-*.xml "$out"/round-*.log "$out"/rerun-*.xml
 # How far it got, for the report (.github/proptest-report.sh): setup, until the rounds start;
 # rounds, while they run; then passed or failed. A run stopped mid-round from outside (its
 # step's time limit) leaves rounds, which is no setup failure.
@@ -136,8 +138,8 @@ junit=$out/junit.xml
 last_start=$((start + minutes * 45))
 end=$((start + minutes * 60))
 reruns_end=$((end + 900))
-# The most property failures run again alone, each for at most 10 minutes: past that many,
-# the run reports them all in one issue, unrun (proptest-failures.py's MOST_ISSUES).
+# The most failures run again alone, each for at most 10 minutes: past that many of a
+# property's, the run reports them all in one issue, unrun (proptest-failures.py's MOST_ISSUES).
 most_issues=5
 rerun_most=600
 rerun_slow_most=1200
@@ -164,18 +166,25 @@ reset_saved_cases() {
 }
 
 # A round's failed tests, sorted, each property failure run again alone at the round's seed
-# (at most most_issues of them), and written as issues (tests/proptest-failures.py). Returns
-# 1 if the round's report can't be read.
+# (if there are at most most_issues of them), and written as issues (tests/proptest-failures.py).
+# A third argument, the round's log, says the round was cut off: the tests still running then
+# are left out, and those that failed a try, their retries cut off with it, are run again alone
+# too, while no more than most_issues are in all. Returns 1 if the round's report can't be read.
 failures() {
-  local xml=$1 this=$2 list properties n=0 kind binary test args left status result
-  list=$(python3 -I "$here/proptest-failures.py" list "$xml") || return 1
+  local xml=$1 this=$2 log=${3-} list properties n=0 kind binary test args left status result alone
+  list=$(python3 -I "$here/proptest-failures.py" list "$xml" ${log:+cut-off "$log"}) || return 1
   : >"$out/reruns.tsv"
   properties=$(awk -F '\t' '$1 == "property" { n++ } END { print n + 0 }' <<<"$list")
-  if [ "$properties" -gt 0 ] && [ "$properties" -le "$most_issues" ]; then
+  if [ -n "$list" ]; then
     reset_saved_cases
     while IFS=$'\t' read -r -u 3 kind binary test args; do
-      [ "$kind" = property ] || continue
+      case $kind in
+      property) [ "$properties" -le "$most_issues" ] || continue ;;
+      retry) [ "$n" -lt "$most_issues" ] || continue ;;
+      *) continue ;;
+      esac
       n=$((n + 1))
+      alone=$out/rerun-$n.xml
       left=$((reruns_end - SECONDS))
       if [ "$left" -le 0 ]; then
         result=unrun
@@ -198,13 +207,13 @@ failures() {
         else
           result=no-input
         fi
-        if [ -f "$junit" ]; then mv "$junit" "$out/rerun-$n.xml"; fi
+        if [ -f "$junit" ]; then mv "$junit" "$alone"; fi
       fi
       report "Run again alone: $binary $test: $result"
-      printf '%s\t%s\t%s\n' "$binary" "$test" "$result" >>"$out/reruns.tsv"
+      printf '%s\t%s\t%s\t%s\n' "$binary" "$test" "$result" "$alone" >>"$out/reruns.tsv"
     done 3<<<"$list"
   fi
-  python3 -I "$here/proptest-failures.py" render "$xml" "$this" "$commit" "$out" "$out/reruns.tsv"
+  python3 -I "$here/proptest-failures.py" render "$xml" "$this" "$commit" "$out" "$out/reruns.tsv" ${log:+cut-off "$log"}
 }
 
 echo "proptest-explore: testing $commit"
@@ -227,14 +236,18 @@ while :; do
   began=$SECONDS
   status=0
   PROPTEST_RNG_SEED=$this within $((end - SECONDS > 1 ? end - SECONDS : 1)) \
-    "${nextest[@]}" --workspace -E "$explore_filter" || status=$?
+    "${nextest[@]}" --workspace -E "$explore_filter" 2>&1 | tee "$out/round-$round.log" || status=$?
   took=$((SECONDS - began))
   printf '%s\t%s\t%s\t%s\n' "$round" "$this" "$status" "$took" >>"$out/rounds.tsv"
   if [ -f "$junit" ]; then mv "$junit" "$out/round-$round.xml"; fi
   if [ "$status" -ne 0 ]; then
-    if [ "$status" -eq 124 ]; then report "Round $round, at seed $this, was cut off at $minutes minutes"; fi
+    cut_off=
+    if [ "$status" -eq 124 ]; then
+      cut_off=$out/round-$round.log
+      report "Round $round, at seed $this, was cut off at $minutes minutes"
+    fi
     if [ -f "$out/round-$round.xml" ]; then
-      failures "$out/round-$round.xml" "$this" || report "Couldn't read round-$round.xml: see the log"
+      failures "$out/round-$round.xml" "$this" "$cut_off" || report "Couldn't read round-$round.xml: see the log"
     fi
     if [ -s "$out/failures.md" ]; then
       report "Round $round failed, at seed $this:"

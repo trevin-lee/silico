@@ -1,0 +1,1 @@
+{"code": "invalid_input", "message": "a parameter is already named \"width\"", "feature": null, "elements": [], "elements_total": 0, "parameter": "to", "cause": null, "suggestion": "give it another name", "candidates": [], "ranking": [], "advice": null}
