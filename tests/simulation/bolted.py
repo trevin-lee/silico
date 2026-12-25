@@ -826,13 +826,14 @@ def pry(ccx, threads, only=""):
                 good &= solve(ccx, name, Joint(20.0, 14.0, 7.665, 10.0, bracket=(20.0, line + 10, line, 20.0), **made), preload, [round(preload * part, 1) for part in small], load_to="across", **how)
         # A plate `whole` thick, sunk to leave `left` under the head over a radius `deep`, on one as
         # thick; and what the other model gives.
-        one, two = ("C3D8I, edges",), ("C3D8I, edges", "C3D10")
+        one, two, finer = ("C3D8I, edges",), ("C3D8I, edges", "C3D10"), ("C3D8I, edges", "C3D8I, edges, fine")
         for what, whole, left, deep, foot, on, by_model in (
             ("counterbored", 15.0, 6.4, 9.0, False, two, [33478.0, 33402.0, 33486.0, 34007.0, 35274.0]),
             ("counterbored to 2.5", 15.0, 2.5, 9.0, True, two, [33538.0, 33611.0, 34080.0, 35192.0, 37471.0]),
-            ("counterbored to 2.5, 23 across", 15.0, 2.5, 11.4975, True, (*two, "C3D8I, edges, fine"), [33514.0, 33574.0, 34248.0, 36500.0, 40550.0]),
+            ("counterbored to 2.5, 23 across", 15.0, 2.5, 11.4975, True, (*finer, "C3D10"), [33514.0, 33574.0, 34248.0, 36500.0, 40550.0]),
             ("counterbored to 1.5", 15.0, 1.5, 9.0, True, one, [33571.0, 33732.0, 34416.0, 35779.0, 39768.0]),
             ("counterbored to 4, 23 across", 15.0, 4.0, 11.4975, True, one, [33500.0, 33484.0, 33833.0, 34902.0, 37003.0]),
+            ("counterbored to 4, 23 across, 10 thick", 10.0, 4.0, 11.4975, True, finer, [33358.0, 33211.0, 33717.0, 35338.0, 38172.0]),
             ("counterbored to 2.5, 10 thick", 10.0, 2.5, 9.0, True, one, [33443.0, 33414.0, 33978.0, 35588.0, 38624.0]),
         ):
             name = f"{what}: {mesh}"
