@@ -10,8 +10,10 @@
 set -euo pipefail
 
 allowed='^$'
+named=""
 if [ "${1-}" = --allow ]; then
   allowed="^(${2// /|})\$"
+  named=", and any of: $2"
   shift 2
 fi
 
@@ -101,4 +103,4 @@ if [ -n "$bad" ]; then
   printf "FAIL: imports of inexact platform math, or trap enabling outside TKernel:%b\n" "$bad" >&2
   exit 1
 fi
-echo "OK: only exact platform math functions imported (${#files[@]} files checked)"
+echo "OK: only exact platform math functions imported$named (${#files[@]} files checked)"
