@@ -946,27 +946,45 @@ fn sweep_through_itself() -> Shape {
         .shape
 }
 
+/// The number of the face of `shape` that `is` holds for alone.
+fn numbered(shape: &Shape, is: impl Fn(&FaceDescription) -> bool) -> u32 {
+    let faces = describe_whole(shape).unwrap().faces;
+    let numbers: Vec<_> = (1..).zip(&faces).filter(|(_, face)| is(face)).collect();
+    assert_eq!(numbers.len(), 1, "{numbers:?}");
+    numbers[0].0
+}
+
 #[test]
-fn a_solid_that_runs_through_itself_is_refused_in_the_meshers_words() {
+fn a_solid_that_runs_through_itself_is_refused_naming_the_faces_that_cross() {
     // By hand, the last leg's wall and end, 1 to 10 along x at a height of 10, cross the first
-    // leg's wall alone.
-    let shape = sweep_through_itself();
-    let (cause, at_fault) = unsound(&shape, sizes(1.0, 0.2));
-    assert!(cause.contains("intersect"), "{cause}");
-    let faces = describe_whole(&shape).unwrap().faces;
-    let numbered = |at: [f64; 3]| {
-        let near = |face: &FaceDescription| (0..3).all(|k| (face.centroid[k] - at[k]).abs() < 1e-6);
-        1 + faces.iter().position(near).unwrap() as u32
-    };
-    let first = numbered([0.0, 0.0, 10.0]);
-    let last = [numbered([5.5, 0.0, 10.0]), numbered([1.0, 0.0, 10.0])];
-    assert!(at_fault.contains(&first), "{at_fault:?}");
-    let others: Vec<_> = at_fault.iter().filter(|&&face| face != first).collect();
-    assert!(!others.is_empty(), "{at_fault:?}");
-    assert!(
-        others.iter().all(|face| last.contains(face)),
-        "{at_fault:?}"
-    );
+    // leg's wall alone. Beside a cone, whose wall is meshed in parts, the faces' own numbers
+    // aren't the ones Gmsh has them by, and it's still these three.
+    let alone = sweep_through_itself();
+    let beside = moved(&cone(3.0, 0.0, 12.0), [-4.0, 0.0, 0.0]);
+    let beside = boolean(BooleanOp::Fuse, &beside, &alone).unwrap().shape;
+    for (what, shape) in [("alone", &alone), ("beside a cone", &beside)] {
+        let wall = |along: [f64; 3]| {
+            numbered(shape, |face| match &face.surface {
+                Surface::Cylinder { axis, .. } => norm(cross(axis.direction, along)) < 1e-9,
+                _ => false,
+            })
+        };
+        let end = numbered(shape, |face| {
+            let end = [1.0, 0.0, 10.0];
+            norm(sub(face.centroid, end)) < 1e-6
+        });
+        let first = wall([0.0, 0.0, 1.0]);
+        let last = [wall([1.0, 0.0, 0.0]), end];
+        for size in [1.0, 2.0, 5.0] {
+            let (cause, at_fault) = unsound(shape, sizes(size, size / 5.0));
+            let said = format!("{what} at {size}: {at_fault:?}, {cause}");
+            assert!(cause.contains("intersect"), "{said}");
+            assert!(at_fault.contains(&first), "{said}");
+            let others: Vec<_> = at_fault.iter().filter(|&&face| face != first).collect();
+            assert!(!others.is_empty(), "{said}");
+            assert!(others.iter().all(|face| last.contains(face)), "{said}");
+        }
+    }
 }
 
 #[test]
@@ -1072,7 +1090,15 @@ fn a_mesh_that_takes_too_long_is_stopped_at_its_time() {
     assert_eq!(error.code(), ErrorCode::WorkerTimeout, "{error}");
     assert_eq!(
         error.message(),
-        "y0000001 \"Bracket under load\": the mesh wasn't made in 10 s"
+        "y0000001 \"Bracket under load\": the mesher hadn't finished a mesh at 2 mm after 10 s, \
+         and was stopped"
+    );
+    assert_eq!(
+        error.suggestion(),
+        Some(
+            "try a larger mesh.size, which usually takes less time; if that runs out of time too, \
+             the size isn't the cause: simplify the body"
+        )
     );
 }
 
