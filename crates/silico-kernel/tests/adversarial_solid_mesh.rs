@@ -17,7 +17,9 @@ use silico_core::ErrorCode;
 use silico_core::mesh_worker::{Mesher as _, NoMesh};
 use silico_core::simulation::Sizes;
 use silico_core::worker::{Worker, WorkerKind};
-use silico_kernel::{Primitive, Shape, describe_whole, make, make_box, translate};
+use silico_kernel::{
+    BooleanOp, Primitive, Shape, boolean, describe_whole, make, make_box, translate,
+};
 use silico_protocol::{Blob, EdgeCurve, Generation, MeshSolid, Op, Reply, ShapeData};
 
 /// `shape` meshed to `sizes`: every node on its own face or edge, and the volume `by_hand` to
@@ -117,6 +119,23 @@ fn sizes_far_from_the_solids_own_still_fill_it() {
     ] {
         assert_meshed(what, &cylinder, sizes, whole, within);
     }
+}
+
+#[test]
+fn two_whole_tori_in_one_solid_are_each_meshed_as_their_own_face() {
+    // A block 40 × 40 × 20 with two rings hollowed out of its middle, one inside the other:
+    // r 3 round r 10, and r 1 round r 4. 2π²Rr² of each is gone.
+    let mut block = make_box(40.0, 40.0, 20.0).unwrap();
+    for (major_radius, minor_radius) in [(10.0, 3.0), (4.0, 1.0)] {
+        let ring = make(&Primitive::Torus {
+            major_radius,
+            minor_radius,
+        });
+        let ring = translate(&ring.unwrap(), [20.0, 20.0, 10.0]).unwrap();
+        block = boolean(BooleanOp::Cut, &block, &ring.shape).unwrap().shape;
+    }
+    let by_hand = 32_000.0 - 188.0 * PI * PI;
+    assert_meshed("two rings", &block, sizes(5.0, 1.0), by_hand, 1e-4);
 }
 
 #[test]
