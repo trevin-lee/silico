@@ -24,6 +24,14 @@ pixi run test-gmsh-contents   # proves the check of what's in it rejects what is
 
 They aren't of the kind OCCT's patch policy allows (third_party/occt/README.md). The first two change no mesh: the files they touch read and write formats. Nor does the third change one that Gmsh made without reading what it hadn't set. Drop the first if Gmsh gains such an option, the second once its own works, and the third once its copy of Netgen checks.
 
+## Updating
+
+A new Gmsh changes every mesh, and so every study's results. Besides VERSION, the patches, and `contents`:
+
+- **What Silico reads in its log,** none of it an interface: `Error: ` before an error, `Meshing surface N` as it starts a face, `surface N` and `curve N` in an error (crates/silico-kernel/src/gmsh_said.rs), and `Out of memory`, from TetGen's part (cpp/mesh.cpp). A message worded otherwise fails no build: it loses the faces at fault, or takes a want of memory for a fault of the body's.
+- **What was read in its source, not in its help:** `Mesh.SmoothRatio` bounds an edge's growth by its square root; `Mesh.MeshSizeFromCurvature` is kept as an `int`; a vertex given no size gets a tenth of the solid's; and a mesh stopped by an exception in the volume leaves Gmsh locked till it's finalized.
+- **The tests to look at:** the goldens in crates/silico-kernel/tests/solid_mesh.rs, which are to change; those of what can't be meshed, for its words; and `pixi run corpus`, for the parts a study can't mesh (`UNMESHED`, crates/silico-oracle/src/corpus.rs).
+
 ## Licences
 
 A reading of the sources, not legal advice.

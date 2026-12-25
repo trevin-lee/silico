@@ -1,9 +1,9 @@
 # The gate (tests/gate.sh) on every pull request and push to main, on GitHub's hosted
 # runners (ubuntu-24.04, x86-64 Linux: 4 vCPUs, 16 GB, free for a public repository). Each job
 # starts on a fresh machine: .github/actions/prepare frees its disk and restores the pixi
-# environments, OCCT's build, and the dependencies' build from GitHub's Actions cache, which
-# only main's runs save (OCCT's, any run that missed it), so pull requests never evict
-# main's caches.
+# environments, OCCT's and Gmsh's builds, and the dependencies' build from GitHub's Actions
+# cache, which only main's runs save (OCCT's and Gmsh's, any run that missed them), so pull
+# requests never evict main's caches.
 name: gate
 
 on:

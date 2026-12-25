@@ -1,6 +1,6 @@
 /* srand and rand in Gmsh, in place of the C library's (build.sh names them so): each platform's own
  * gives another sequence, and Gmsh shifts points and orders tetrahedra by it, so with those no body
- * is meshed alike on Linux and macOS (docs/study/simulation-mesher.md, section 5). A linear
+ * is meshed alike on Linux and macOS (docs/study/simulation-mesher.md, section 3). A linear
  * congruential generator on 64 bits, its top 31 given: RAND_MAX is 2^31 - 1 on both. */
 #include <stdint.h>
 

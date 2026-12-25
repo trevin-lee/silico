@@ -19,11 +19,11 @@ Everything ran on GitHub's hosted runners, `ubuntu-24.04` (x86-64, 4 CPUs) and `
 - **Not every mesh it gives is whole.** The 29th, at twice the size, came back torn, with no error. So the core has to check every mesh, and refuse that one (section 5).
 - **It gives the same bytes on Linux and macOS:** on all 316 shapes both meshed from the same size, at the default, and run after run with other meshes beside it (section 3). So does Netgen. Neither does as conda-forge builds it.
 - **Its elements are nearly as good as Netgen's at the same least size, once its own copy of Netgen's optimizer is on:** a median worst-percentile angle of 24.7° on NIST's parts, against 25.9°. Every folded element of either could be mended (section 2).
-- **What it costs:** twice Netgen's nodes, for about the same time in meshing, a minute at most for each of NIST's files, and more in the solve. At the default size 28 of the 29 came to over 100,000 nodes, and six, two parts, to over 500,000, which may be more than the solver can take. At twice the size none passed 250,000 (section 6).
+- **What it costs:** twice Netgen's nodes, for about the same time in meshing, a minute at most for each of NIST's files, and more in the solve. At the default size 28 of the 29 came to over 100,000 nodes, and six, two parts, to over 500,000, which may be more than the solver can take. At twice the size none passed 250,000 (section 6). With `growth` kept to it's two thirds of that, and at the default size none passes 270,000 (section 4).
 - **How:** 12 elements a turn of a curve, no element under a fifth of the size, one thread, one body a request, and a solid with a whole torus face cut in two first, on a copy. Section 8 has every setting, and what's left for the worker's step to settle.
 - **Every facet names its face and every piece of an edge its edge,** by the kernel's own numbers (section 1).
 - **Its licence fits** (GPL-2.0-or-later, taken under version 3), with two of its directories left out (section 8).
-- **Not known:** which mesher's meshes give the better stress, since none was solved; and how Gmsh would honour the design's fourth number, `growth` (section 10).
+- **Not known:** which mesher's meshes give the better stress, since none was solved (section 10).
 
 **What would change it:** shapes that the two platforms mesh differently from the same size, if Gmsh couldn't be mended. None is known. Netgen, behind the same request, is what to fall back on. It would bring failures of its own on real parts, which no one least size mended (section 2).
 
@@ -156,6 +156,71 @@ OCCT can cut a closed face in two (`ShapeUpgrade_ShapeDivideClosed`, one cut), a
 
 **Decide the cut from the shape, not from the refusal.** The eight it mends are the ones with a whole torus face, closed both ways round, so cutting those first gives the same 325. Tried uncut, they took 9 to 20 s to be refused, through code that doesn't do the same thing twice (section 3), and 1 s to mesh once cut. The rule itself wasn't tried, nor the cut at any size but the default.
 
+### Sharp points
+
+SIM.4 looked into the lofts and the cone Gmsh had refused at some sizes, and cured them. The runs here were on Linux, with the worker's settings (section 8).
+
+**Laid flat, a cone's wall takes 360° times the sine of half its tip's angle round its point,** and an even triangle takes 60° of that. Gmsh puts its first two nodes beside the line where the wall closes on itself 60° from it, one to either side, so what's left between them is the angle less 120°; and it puts no two nodes nearer than half their size, 29° apart. Under about 150°, then, the second is mostly left out, and up to 180° it sometimes is. That leaves two triangles with the same three corners: "overlapping facets". A point is the same at every size, so no size cures it.
+
+| Round the point | A cone's tip | Meshed as it is, of 38 sizes, 0.4 to 4 times the default | Cut |
+|---|---|---|---|
+| 93° | 30° | 12 | 38 |
+| 123° | 40° | 12 | 38 |
+| 152° | 50° | 33 | 38 |
+| 166° | 55° | 32 | 38 |
+| 180° | 60° | 33 | 38 |
+| 193° to 326°, 11 of them | 65° to 130° | 38 each | 38 each |
+
+**So a wall that takes under 240°, four even triangles' worth, is cut near its point:** a circle across it, in four, and four lines from the point to that, one of them the line where the wall closes on itself. The circle is where the wall is four of the least size round, or half way to its far end if that's nearer, a third where that end is a sharp point too.
+
+**Before,** 13 of 27 shapes made for it were refused at half, one, two, or three times the default size, and four at all of them: a cone 2 across its base's radius and 40 high, a loft of the same, a spike, and a cone that leans out past its base. **After, all 27 meshed at eleven sizes,** a quarter of the default to four times it, 297 meshes: cones slim and wide, up and down and base to base, drilled points, lofts, ruled and smooth, leaning and oval cones, and a point inside a body. At 6 to 30 times the default, 24 of 25 did. The other, elements of 16.5 mm on a base of 4 mm, is rightly refused.
+
+**A coarse size leaves no ring of slivers,** since the circle is set by the least size. The worst element of the 2 × 40 cone, by its shape (three times the radius of the ball inside it over that of the ball round it, 1 for an even one), is 0.019 at 0.6 to 4 times the default.
+
+**Four parts were kept over three, five, and six,** each with its own circle, since none was best everywhere. The worst element at the default size:
+
+| Parts | Cone, 5 × 12 | Cone, 2 × 40 | Spike | Oval cone, 10 × 2 × 15 | Leaning cone |
+|---|---|---|---|---|---|
+| 3 | 0.19 | 0.0002 | 0.002 | 0.009 | 0.23 |
+| **4** | **0.17** | **0.019** | **0.096** | **0.032** | **0.052** |
+| 5 | 0.062 | 0.022 | 0.11 | 0.006 | 0.038 |
+| 6 | 0.29 | 0.015 | 0.11 | 0.007 | 0.028 |
+
+### Nearly flat elements
+
+SIM.4 looked at where the worst-shaped elements are, and what they do to the stress. **Where a body runs out to less than the least size, its elements are a least size long and as thin as it is.** Of Silico's 296 shapes, 288 have none under 0.01 by the measure above, and the median shape's worst is 0.38. Six have some under 0.001 at the default size:
+
+- three made with a wall or a step of 0.01 or 0.001 mm;
+- two rods with a helix cut from them, where the first turn of the groove leaves a wall that opens at 1.7°;
+- a sweep whose walls meet its end's plane at 0°.
+
+Of the 28 NIST files it meshed, one has any, CTC 05's AP242 file: two of its 74,615 elements. Five have some under 0.01. **There the body doesn't run out thin.** In each of the five looked at, one facet of the skin has its three corners all but in a line, and the elements on it are flat for that. The nodes on CTC 05's two, solved as below, were off by 0.03%, 0.02%, and 0.25% at worst, and those on its others by 0.19%, 0.2%, and 6.4%. The 2 × 40 cone has them too under 0.6 times the default, in the last 0.7 mm to its point.
+
+**What they do to the stress.** The forces of three stresses worked by hand were put on each mesh and solved: pure bending; one that goes as the square of the distance from the middle, so it changes slowly too; and one that goes through a whole wave in eight elements. The worst errors at the nodes, as shares of the highest stress, of elements under 0.01 and of those over 0.4:
+
+| Shape | Bending | Square | Wave | The most it reads over, in the wave | The body's highest, in the wave |
+|---|---|---|---|---|---|
+| Cone 2 × 40, half the default | 0.05%, 0.04% | 0.11%, 0.19% | **24%**, 8.3% | 9.3%, 8.3% | 1.060 |
+| the same, 0.7 times it, with none under 0.01 | | | 7.6% | 7.6% | 1.060 |
+| Step, 0.001 mm | 0, 0 | 1.5%, 0.4% | **22%**, 6.5% | 10.5%, 6.5% | 1.041 |
+| Sweep | 0.11%, 0.03% | 0.12%, 0.12% | 8.1%, 6.4% | 5.5%, 6.2% | 1.044 |
+| Wall, 0.01 mm | 0.34%, 1.1% | 0.37%, 0.4% | 5.7%, 8.3% | 2.7%, 8.3% | 1.062 |
+| Helix cuts | 0.41%, 0.5% | 0.3%, 1.2% | 2%, 15% | 1.2%, 14% | 1.039, 1.049 |
+
+- **None moved its body's highest stress,** since none was where it peaked. Had one been, it could have read 10% over, or 24% off.
+- **Straightening doesn't help.** Every element whose Jacobian was under 0.4 of its greatest straightened, no figure above changed by more than 0.1%: these are flat with their edges straight.
+
+**Nearly folded elements** are another matter: well shaped by their corners, with a Jacobian that's far less at one node than at the others, since a middle lies on a tight curve. The design straightens those where it isn't above 0. Should it straighten more? On CTC 05's AP242 file 169 elements have a least Jacobian under 0.4 of their greatest, the worst 0.0002 of it, and on STC 10's 307, the worst 0.001. Solved as above on those two, FTC 11, and ten of Silico's shapes, by the worst error at a node of such an element, and of the others:
+
+| Shape | Bending | Square | Wave |
+|---|---|---|---|
+| CTC 05, AP242 | 0.13%, 0.19% | 0.14%, 0.19% | 1.1%, 6.4% |
+| STC 10 | **0.68%**, 0.28% | 0.41%, 0.25% | 1.1%, 6.7% |
+| A block with a drilled hole, blind | 0.62%, 0.43% | 0.02%, 0.73% | 0.4%, 8.2% |
+| An oval cone, 10 × 2 × 15 | 0.29%, 0.23% | 0.34%, 0.19% | 1.8%, 9.2% |
+
+All of them straightened, a middle moved by up to 0.08 of the size, and every body's highest stress stayed as it was to the fifth figure, or moved by 0.02% (the oval cone at twice its size). The mesh's own error is far more: 2.6% on the highest in bending on FTC 11, which has no such element. **So none but a folded one is straightened.**
+
 ## 3. Determinism
 
 Eight shapes (the study's five, the torus, and two of NIST's), each meshed ten times a way, one process each: five times on one thread, twice on two, three times on four, on both platforms. Two meshes are the same if every byte of their nodes, elements, and facets is.
@@ -216,7 +281,30 @@ Both take a size for the whole body, for a face, and for an edge, a least size, 
 - **A size on a named face or edge lands where it should,** so the numbers hold for edges too, not only faces. FreeCAD sets both the same ways.
 - **The size asked for is the skin's.** Inside, edges run longer, to 2.2 times the size in Gmsh and 2.9 in Netgen.
 - **Halving the size** made 5 to 7 times the nodes from Gmsh, and 3 to 13 times from Netgen (the bracket, the plate, and a cylinder). Eight would be the volume's share alone.
-- **Growth** from fine to coarse is Netgen's `grading`: 0.1, 0.3, and 0.7 gave the bracket 20,535, 12,624, and 11,872 nodes. **Gmsh limits it along edges alone.** There a size may grow by no more than √`Mesh.SmoothRatio` − 1 for each mm, 0.34 as Gmsh comes, so a ratio of 1.3² would make it 0.3 (`smoothPrimitive`, `src/mesh/meshGEdge.cpp`; read, not measured). Into a face or the volume it spreads the sizes of what bounds them, with no such limit (`Mesh.MeshSizeExtendFromBoundary`), which is how every Gmsh mesh here was made but the size fields'. A field could set one there: its own `Extend`, which fades a boundary's size into `SizeMax` over a distance, or one of ours. Neither was tried.
+- **Growth** from fine to coarse is Netgen's `grading`: 0.1, 0.3, and 0.7 gave the bracket 20,535, 12,624, and 11,872 nodes. **Gmsh limits it along edges alone.** There a size may grow by no more than √`Mesh.SmoothRatio` − 1 for each mm, 0.34 as Gmsh comes, so a ratio of 1.3² would make it 0.3 (`smoothPrimitive`, `src/mesh/meshGEdge.cpp`; read, not measured). Into a face or the volume it spreads the sizes of what bounds them, with no such limit (`Mesh.MeshSizeExtendFromBoundary`), which is how every Gmsh mesh in the rest of this note was made but the size fields'.
+
+### Keeping to `growth`
+
+SIM.4 tried it before it wrote the worker (run 51745829057): seven ways, on all 327 shapes at the default size, and what the skin and the inside then keep to. **Ours** gives Gmsh a size at each point it asks about: the least, over every small element already made, of its size and 0.3 of the distance to it. The edges are made twice, since each is first made without a thought for the others. **Alone** is that with `Mesh.MeshSizeExtendFromBoundary` off, so Gmsh spreads nothing itself. NIST's 29 files, on Linux, `least` a fifth of the size:
+
+| Way | Sound | Median nodes | Most | Over 250,000 | Time for all | Facets over half as large again as `growth` lets them be, and over twice | Tetrahedra, the same |
+|---|---|---|---|---|---|---|---|
+| as Gmsh comes | 29 | 267,000 | 562,000 | 15 | 674 s | 1.5%, 0.36% | 2.6%, 0.14% |
+| `Mesh.SmoothRatio` 1.3² | 29 | 271,000 | 566,000 | 15 | 689 s | 1.4%, 0.35% | 2.6%, 0.13% |
+| Gmsh's own `Extend` field | 28 | 279,000 | 579,000 | 15 | 671 s | 1.2%, 0.34% | 1.0%, 0.06% |
+| ours, the edges made once | 29 | 276,000 | 588,000 | 15 | 715 s | 1.0%, 0.28% | 0.8%, 0.04% |
+| ours | 28 | 274,000 | 722,000 | 14 | 945 s | 0.01%, 0 | 0.2%, 0 |
+| **ours alone** | **29** | **177,000** | **267,000** | **9** | **444 s** | **0.04%, 0** | **1.6%, 0** |
+| Netgen, `grading` 0.3 | 28 | 144,000 | 360,000 | 1 | 530 s | 0.4%, 0 | 2.1%, 0.02% |
+
+- **So a field of ours can keep to it, and costs nothing.** With Gmsh's spreading off there are fewer nodes, in less time, and the angles are as good: a median worst-percentile of 24.3°, against 24.7°.
+- **It comes close to `growth`, and doesn't promise it.** Of Silico's 298 shapes the worst was a helix, one of whose facets was 3.8 times what it's let be; at twice the size it was one of NIST's CTC 02, 4.2 times.
+- **It meshes what Gmsh did as it comes:** the same 324 of 327 with closed faces cut wherever there's a whole torus. The other three are the two sweeps of section 2, and a torus swept from half way round its ring (`sweeps.e0000013`), which meshed uncut. OCCT's `ShapeUpgrade_ShapeDivideClosed` cuts it into a copy that OCCT itself finds invalid. So it does the plain torus, whose copy Gmsh meshes and which it refuses uncut, so validity doesn't say which to cut.
+- **At other sizes** NIST's were 28 of 29 at twice the default, a median of 69,000 nodes and 115,000 at most, and all 29 at half of it, 401,000 and 750,000, the longest in 85 s and 0.5 GB. The nodes went with anything from the 0.4th to the 1.5th power of the size, from half the default to the default, and up to that from the default to twice it.
+- **The worker itself,** which cuts sharp points too, meshed 28 of the 29 at half the default, 28 at it, and 24 at twice it, so a larger size isn't always a cure. They had a median of 343,000, 151,000, and 57,000 nodes, and at most 743,000, 266,000, and 102,000, the longest in 91, 19, and 10 s. From half the default to it, the nodes went with the 0.87th to the 1.48th power of the size in the 18 files of over 250,000, and with as little as the 0.37th in the others; from it to twice it, with the 0.74th to the 1.46th, and in one with the 0.04th.
+- **None came back torn,** of 1,303 meshes at five sizes, half the default to eight times it. NIST CTC 02's, torn at twice the size before, is whole. The worker's own isn't, at five sizes of the ten tried (docs/design/simulation.md, 5.3). What was refused was refused with an error: CTC 04 at twice the size, and at eight times it a drilled disc, each naming the face its facets overlap on.
+- **Every middle that had to be straightened** moved by under 0.42 of the size, at any of them, and by 0.08 at most at the default.
+- **The same bytes on both platforms,** for all 324 at the default size and the 70 tried at twice it. And with HXT and the STEP reader left out of the build, all 324 as Gmsh comes are what run 51726020340 made, to the bit.
 
 ## 5. Failures
 
@@ -294,6 +382,7 @@ One process at a time on the 4-CPU x86 runner, the whole process timed: start, l
   | | Over 100,000 nodes | Over 250,000 | Over 500,000 |
   |---|---|---|---|
   | Gmsh | 28 | 15 | 6: CTC 04 and FTC 07, three files each |
+  | Gmsh, `growth` kept to (section 4) | 25 | 9 | 0 |
   | Netgen, at a fifth | 21 of the 28 it meshed | 1 | 0 |
   | Gmsh, at twice the size | 15 | 0 | 0 |
 
@@ -365,7 +454,7 @@ This is a reading of the sources, not legal advice.
   - The recipe covers one process whole: one OCCT, one math library, the same bytes everywhere (section 3).
   - The mesh comes back over the socket as arrays, with no file to parse.
 - **Why its own process.** Gmsh has crashed and has run without end (section 5), and a mesh can take a minute or more and hundreds of megabytes. The kernel pool's workers serve rebuilds meanwhile, and their code should stay small. ARCHITECTURE.md's rules fit it as they stand: a timeout, a kill, a structured error.
-- **The settings, as measured.** `General.NumThreads` 1; `Mesh.MeshSizeMax` the size; `Mesh.MeshSizeMin` a fifth of it; `Mesh.MeshSizeFromCurvature` 12; `Mesh.Algorithm3D` 1, not HXT; `Mesh.Optimize` 1 and `Mesh.OptimizeNetgen` 1; `Mesh.HighOrderOptimize` 0. The edges and the skin are made with `Mesh.ElementOrder` 1, and it's set to 2 before the volume: set earlier, it gives another mesh. The core mends folded elements after.
+- **The settings, as measured.** `General.NumThreads` 1; `Mesh.MeshSizeMax` the size; `Mesh.MeshSizeMin` a fifth of it; `Mesh.MeshSizeFromCurvature` 12; `Mesh.Algorithm3D` 1, not HXT; `Mesh.Optimize` 1 and `Mesh.OptimizeNetgen` 1; `Mesh.HighOrderOptimize` 0. The edges and the skin are made with `Mesh.ElementOrder` 1, and it's set to 2 before the volume: set earlier, it gives another mesh. To keep to `growth`, `Mesh.SmoothRatio` its 1 + `growth` squared, `Mesh.MeshSizeExtendFromBoundary` 0, and our own size at each point (section 4). The core mends folded elements after.
 - **Node order.** CalculiX's ten-node element is Gmsh's with the last two nodes exchanged.
 - **Why `silico-kernel`.** ARCHITECTURE.md has it as the only crate that links OCCT, and the STEP worker set the pattern: toolkits linked into that binary alone.
 - **What crosses the boundary** (docs/design/simulation.md, 4.1). In: each body's B-rep, and four numbers, `size`, `least`, `per_turn`, and `growth`. Out: nodes, tetrahedra, facets each with its face's number, **each three-node piece of an edge with the edge's number**, and what the worker was told. No name and no text from a user goes in. The core maps names to numbers from its element map, and judges the mesh.
@@ -373,16 +462,16 @@ This is a reading of the sources, not legal advice.
 
 ### What the worker's step has to settle
 
-SIM.4 of docs/roadmap/simulation.md builds this. The study leaves it these:
+SIM.4 of docs/roadmap/simulation.md builds this. The study leaves it these, of which 2, 3, 5, and 8 are settled since, in section 4:
 
 1. **The build, and the bytes checked again after it.** `ENABLE_BLOSSOM=OFF`, `ENABLE_UNTANGLE=OFF`, and `ENABLE_HXT=OFF`, for the terms above; whatever else of `contrib/` it can do without; and Gmsh's STEP reader and writer patched out.
-2. **`growth`** (section 4): `Mesh.SmoothRatio` along edges, and whether a size field can keep to it in faces and the volume. If none can, the request loses it.
-3. **The cut as a rule read from the shape:** which faces it takes, at more sizes than the default.
+2. **`growth`:** kept to by a size of our own at each point.
+3. **The cut as a rule read from the shape:** each face that's a whole torus, in four, by circles of its own.
 4. **`helices.x0000016`**, meshed from one size on both platforms, in the determinism reference, with sizes worked on `libm` and rounded.
-5. **Torn meshes.** NIST CTC 02's AP203 file at twice the default size is one, for a test that the core refuses it.
+5. **Torn meshes.** NIST CTC 02's AP203 file at twice the default size was one, for a test that the core refuses it. With `growth` kept to it's whole, and no other was found, so the core's test is of meshes torn by hand.
 6. **An edge's number where two edges join the same two faces** (section 1), on the worker itself: CTC 03's AP242 file, or a half-round pad.
 7. **Memory refused, told apart** from a shape refused (section 5), and what macOS holds near the limit on nodes.
-8. **The middle that moved twice the size** (section 2).
+8. **The middle that moved twice the size** (section 2). None does now.
 
 ## 9. Method and runs
 
@@ -392,6 +481,7 @@ SIM.4 of docs/roadmap/simulation.md builds this. The study leaves it these:
 | [51671814253](https://github.com/trevin-lee/silico/actions/runs/51671814253) | `6fbf8857` | Sections 4 to 7, and 2 and 3 but for the rows below. Its last step ran out of its time on both platforms, with every deciding way done on Linux and Gmsh's first three on macOS |
 | [51713537487](https://github.com/trevin-lee/silico/actions/runs/51713537487) | `fbbf46e3` | Other sizes, Gmsh's other surface algorithms, and closed faces cut in two (section 2). Linux only |
 | [51726020340](https://github.com/trevin-lee/silico/actions/runs/51726020340) | `a324b3b7` | The pieces of every edge (section 1); all 327 shapes on both platforms, twice on Linux, for the two ways left standing, with closed faces cut and not (section 3); and memory (section 5) |
+| [51745829057](https://github.com/trevin-lee/silico/actions/runs/51745829057) | `97f4da13` | Seven ways of keeping to `growth`, and sizes from half the default to eight times it (section 4), for SIM.4, on a branch that wasn't kept |
 
 The scripts are in this pull request's history, at `a324b3b7`, under `spike/mesher/`, and what reads their results at `04ca511c`, under `docs/study/mesher-scratch/`. They were deleted before it merged, with their workflow. **The meshers as built weren't kept,** and mustn't be: they hold Silico's `libm` shim, and Gmsh's hold `contrib/untangle` (section 8).
 
@@ -405,10 +495,9 @@ The scripts are in this pull request's history, at `a324b3b7`, under `spike/mesh
 
 - **Stress.** CalculiX was never run on any of these meshes, so nothing says which mesher's gives the better answer for its nodes. "Quality" here is angles and Jacobians.
 - **More real parts.** NIST's 29 files are 11 parts (section 2), and the other 298 shapes are Silico's own, small and kind to both.
-- **How Gmsh would honour the design's `growth`** (section 4).
 - **What a load loses to straightening.** A straightened middle lies off the surface, by up to a tenth of the size at the default sizes, and the load's area is worked out on the mesh.
 - **Why Gmsh tore two meshes of NIST CTC 02** (section 2), and whether a cut or another size mends it.
-- **The settings recommended on macOS at any size but the default,** its bytes there among it.
+- **The settings recommended on macOS at any size but the default and twice it,** its bytes there among it.
 - **Closed faces cut at any size but the default.**
 - **The worker itself.** Both meshers were driven from Python, through the same libraries a C++ bridge would call. Its start-up, its socket, and its memory are the build's to measure.
 - **The memory a mesh needs before it fails,** beyond the one mesh in section 5, and any mesh on macOS past 565,000 nodes. The design's cap is 1,000,000.

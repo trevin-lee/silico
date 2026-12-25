@@ -48,7 +48,7 @@ Sketch mode in the app and the end-to-end slice are next. See [ROADMAP.md](ROADM
 
 ## Build and run
 
-You need [pixi](https://pixi.sh) and [rustup](https://rustup.rs), on macOS 15 or later (Apple silicon) or Linux (x86-64). The first build compiles OpenCascade, which takes a few minutes, and later builds reuse it.
+You need [pixi](https://pixi.sh) and [rustup](https://rustup.rs), on macOS 15 or later (Apple silicon) or Linux (x86-64). The first build compiles OpenCascade and Gmsh, which takes a few minutes, and later builds reuse them.
 
 ```bash
 pixi run app     # build everything and open the app
@@ -91,4 +91,4 @@ The gate posts its verdict as the commit status `silico/gate`, which `main` requ
 
 ## License
 
-Silico is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE). Third-party code keeps its own license: PlaneGCS (from FreeCAD) under the LGPL-2.1-or-later in [third_party/planegcs/](third_party/planegcs/), conda-forge's patches to CalculiX under BSD-3-Clause in [third_party/calculix/](third_party/calculix/), and the fonts under the SIL Open Font License in [crates/silico-font/](crates/silico-font/).
+Silico is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE). Third-party code keeps its own license: PlaneGCS (from FreeCAD) under the LGPL-2.1-or-later in [third_party/planegcs/](third_party/planegcs/), conda-forge's patches to CalculiX under BSD-3-Clause in [third_party/calculix/](third_party/calculix/), Gmsh, which the build downloads and which Silico's patches in [third_party/gmsh/](third_party/gmsh/) quote, under the GPL-2.0-or-later, and the fonts under the SIL Open Font License in [crates/silico-font/](crates/silico-font/).

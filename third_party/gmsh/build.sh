@@ -80,7 +80,9 @@ if [ ! -f "$tarball" ]; then
   mv "$part" "$tarball"
 fi
 if [ "$(sha256_of "$tarball" | cut -d' ' -f1)" != "$(read_key sha256)" ]; then
-  echo "gmsh: checksum mismatch for $tarball (expected $(read_key sha256))" >&2
+  # Not kept, so that the next build downloads it again.
+  rm -f "$tarball"
+  echo "gmsh: what came from $(read_key url) isn't what it was: its hash isn't $(read_key sha256)" >&2
   exit 1
 fi
 mkdir -p "$work/src"
