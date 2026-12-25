@@ -120,6 +120,8 @@ mod adversarial_revolution_measures;
 mod adversarial_sketch_feature_build;
 #[path = "adversarial_slender_line.rs"]
 mod adversarial_slender_line;
+#[path = "adversarial_solid_mesh.rs"]
+mod adversarial_solid_mesh;
 #[path = "adversarial_step_export.rs"]
 mod adversarial_step_export;
 #[path = "adversarial_sweep.rs"]
