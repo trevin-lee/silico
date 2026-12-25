@@ -1598,24 +1598,7 @@ impl<P: Clients + 'static> App<P> {
         if self.quitting && self.tabs.is_empty() && self.late_closes.is_empty() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        // The window never closes while a tab holds edits: the person is asked, unless a
-        // quit is already closing them, which closes the window once every tab has gone.
-        if ui.ctx().input(|input| input.viewport().close_requested())
-            && self.tabs.iter().any(Tab::unsaved)
-        {
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if !self.quitting {
-                // An export dialog it replaces is cancelled, as its Cancel would.
-                if let Some(Asking::Export(id)) = self.asking
-                    && let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id)
-                {
-                    tab.stop_export();
-                }
-                self.export = None;
-                self.asking = Some(Asking::Quit);
-            }
-        }
+        self.refuse_close(ui.ctx());
         // A modal opened or closed after the window was drawn (a click's, a quit's): the
         // window drawn again at once, inert under it or taking input again.
         next_frame |= self.on_top() != top;
@@ -1628,6 +1611,29 @@ impl<P: Clients + 'static> App<P> {
         // With nothing pending, a frame each interval, whose `status` compares the files on
         // disk; with something pending, the same, the waker telling of each answer.
         ui.ctx().request_repaint_after(IDLE_FRAME);
+    }
+
+    /// The window's close refused, if it's asked to while a tab holds edits, which it never
+    /// drops unasked: the person is asked, unless a quit is already closing the tabs, which
+    /// closes the window once every one has gone. Whether it was refused.
+    fn refuse_close(&mut self, ctx: &egui::Context) -> bool {
+        if !ctx.input(|input| input.viewport().close_requested())
+            || !self.tabs.iter().any(Tab::unsaved)
+        {
+            return false;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        if !self.quitting {
+            // An export dialog it replaces is cancelled, as its Cancel would.
+            if let Some(Asking::Export(id)) = self.asking
+                && let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id)
+            {
+                tab.stop_export();
+            }
+            self.export = None;
+            self.asking = Some(Asking::Quit);
+        }
+        true
     }
 
     /// The opens under way and every tab polled; tabs whose sessions closed dropped; and
@@ -4182,6 +4188,27 @@ impl<P: Clients + 'static> App<P> {
 }
 
 impl<P: Clients + 'static> eframe::App for App<P> {
+    /// Before each frame, and alone, with no frame drawn, while the window is minimized or
+    /// covered whole. A close asked then (a taskbar's Close, say) would end the app with
+    /// nothing asked, as eframe closes a window whose app doesn't refuse: refused here, and
+    /// the window brought back, whose next frame asks. A window that's seen has its close
+    /// judged at its frame's end (`after_drawing`), after the edits made in that frame.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let closed_hidden = ctx.input(|input| {
+            input.viewport().visible() == Some(false) && input.viewport().close_requested()
+        });
+        if !closed_hidden {
+            return;
+        }
+        // No frame since it was hidden has taken what has been answered: a save, perhaps,
+        // which leaves nothing to ask about.
+        self.poll(self.frame_time);
+        if self.refuse_close(ctx) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.frame(ui);
     }

@@ -162,7 +162,8 @@ fn effect(command: Command) -> Effect {
         | Command::Pattern
         | Command::HoleSizes
         | Command::Plane
-        | Command::Draft => Effect::Reads,
+        | Command::Draft
+        | Command::Parameters => Effect::Reads,
         // An edit outside a transaction saves at once; commit and format save the file.
         Command::Commit
         | Command::Format
@@ -180,7 +181,11 @@ fn effect(command: Command) -> Effect {
         | Command::SketchUnjoin
         | Command::SketchMerge
         | Command::SketchExtend
-        | Command::SketchJoin => Effect::Changes { destructive: true },
+        | Command::SketchJoin
+        | Command::AddParameter
+        | Command::SetParameter
+        | Command::RenameParameter
+        | Command::RemoveParameter => Effect::Changes { destructive: true },
         // A drag is held by the server, and its moves change no file.
         Command::DragBegin | Command::DragMove => Effect::Changes { destructive: false },
         // `replace: true` writes over a file at `to`, or at `path`.
@@ -361,7 +366,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::SketchExtend => (
             "Extend a sketch curve",
-            "Extend one line's or arc's `start` or `end`: `by` a length (a line's, in mm) or an angle (an arc's, in degrees), positive to lengthen; to a point on its line or circle; or to the next curve it meets past the end, which the core finds. A line's end moves through the solver's drag, so its constraints win and curves sharing the end follow; the end is then written exactly where named and the sketch solved from there, so an end its constraints leave free stays there exactly, and one they hold off that place lands where that solve puts it, not refused: read it back with `sketch`. Nothing is added to hold it there: to join it to the curve it meets, merge the two points (`sketch_merge`). Refused if the sketch's solve is then worse than before it (a new conflict or redundancy, or no solution): a conflict the sketch had already isn't the edit's, but a line's end moves only in a sketch whose constraints agree; in one that conflicts it's refused `over_constrained`, naming the conflict, as a drag is. Give the revision the edit was made against.",
+            "Extend one line's or arc's `start` or `end`: `by` a length (a line's, in mm) or an angle (an arc's, in degrees), positive to lengthen; to a point on its line or circle; or to the next curve it meets past the end, which the core finds. A line's end moves through the solver's drag, so its constraints win and curves sharing the end follow; the end is then written exactly where named and the sketch solved from there, so an end its constraints leave free stays there exactly, and one they pull off that place lands where that solve puts it, not refused: read it back with `sketch`. An end the drag leaves where it was is refused unless that solve keeps it at the place named. Nothing is added to hold it there: to join it to the curve it meets, merge the two points (`sketch_merge`). Refused if the sketch's solve is then worse than before it (a new conflict or redundancy, or no solution): a conflict the sketch had already isn't the edit's, but a line's end moves only in a sketch whose constraints agree; in one that conflicts it's refused `over_constrained`, naming the conflict, as a drag is. Give the revision the edit was made against.",
         ),
         Command::SketchMerge => (
             "Merge sketch points",
@@ -439,6 +444,26 @@ fn words(command: Command) -> (&'static str, String) {
             "Read a draft",
             "A draft as the model built it: its `angle` and `reversed` as stored; its neutral plane as the rebuild resolved it (`neutral`: a `point` on it and its unit `normal`, the pull, as sent to the kernel); and every face it lists or drafted, in its base's face order, each by its `name` with its `state`: `named` (listed and drafted), `tangent` (drafted though not listed: OCCT drafts every face tangent to a listed one, and theirs), `unchanged` (listed, but already at the angle from the pull, so given no new surface), or `null` where the draft didn't build; and the draft's problems.",
         ),
+        Command::Parameters => (
+            "Read the parameters",
+            "The document's parameters, the named values its expressions read, in the document's order: each one's `name`, `kind` (`length`, `angle`, or `number`), and `value` worked out (millimetres or degrees); its `expression` where it holds one, or null; its `note`; `readers`, the first 100 places that read it directly (`readers_total` counts them all), a feature's field by its path (`extent.length`, which `set_field` sets) or another parameter's value; and its `problem`, or null. Read it before changing a value, to see what will follow. A document the gate refuses is answered too, so its parameters can be mended (`replace_text`). `model: \"current\"` reads the document as it is now, waiting for no rebuild; `published` reads the newest rebuilt model's document, which may be older.",
+        ),
+        Command::AddParameter => (
+            "Add a parameter",
+            "Add a named value, for expressions to read: `parameter` is `{\"name\": \"width\", \"kind\": \"length\", \"value\": 40}`, its `kind` `length` (millimetres), `angle` (degrees), or `number` (no unit), its `value` a number or an expression of other parameters (`\"=width / 2\"`), and a `note` if it needs one; `before` another by name, or null for the end. Then drive a dimension by it: give the expression as the value of a feature's length, angle, or count, or of a sketch's driving dimension, with `set_field`, or as you add it (`\"=width\"`, `\"=(width - pitch) / 2\"`). Give the revision the edit was made against.",
+        ),
+        Command::SetParameter => (
+            "Set a parameter",
+            "Set one parameter's `value` (a number, or an expression starting with `=`) or its `note` (null removes it), by its name: every field and parameter that reads it follows, and the model is rebuilt from them. `readers` lists the first 100 that read it directly, `readers_total` counting them all. Refused whole if any of them can't take its new value, each naming the field and why. A number replaces an expression, exactly as given. Its `kind` can't be set, and `rename_parameter` changes its name. Give the revision the edit was made against.",
+        ),
+        Command::RenameParameter => (
+            "Rename a parameter",
+            "Rename one parameter, and rewrite its name in every expression that reads it, as one edit; the first 100 places rewritten are in `rewritten`, `rewritten_total` counting them all. No value changes, so no fingerprint is rewritten. Refused, naming `to`, for a name that's reserved (a unit, a function, `pi`), or another parameter's in any case. Give the revision the edit was made against.",
+        ),
+        Command::RemoveParameter => (
+            "Remove a parameter",
+            "Remove one parameter that nothing reads; it's returned, with its `index`. Refused while any expression reads it, naming every place that does: write each of those without it first, as a number or another expression. To put it back, give `add_parameter` the returned parameter, `before` the one that followed it. Give the revision the edit was made against.",
+        ),
         Command::Sketch => (
             "Read a sketch",
             "A sketch as the model solved it: its plane in 3D, its state (under, fully, or over defined, no solution, or invalid) and degrees of freedom, each point, curve, and constraint as the document writes it, at its solved values, with its own state, the regions its profile makes or why it makes none, and why it wasn't solved.",
@@ -479,7 +504,11 @@ fn words(command: Command) -> (&'static str, String) {
         | Command::SketchUnjoin
         | Command::SketchMerge
         | Command::SketchExtend
-        | Command::SketchJoin => &[IN_A_TRANSACTION, READ_CURRENT],
+        | Command::SketchJoin
+        | Command::AddParameter
+        | Command::SetParameter
+        | Command::RenameParameter
+        | Command::RemoveParameter => &[IN_A_TRANSACTION, READ_CURRENT],
         Command::Check
         | Command::MassProperties
         | Command::Render
@@ -508,7 +537,8 @@ fn words(command: Command) -> (&'static str, String) {
         | Command::CacheClear
         | Command::Export
         | Command::DragBegin
-        | Command::DragMove => &[],
+        | Command::DragMove
+        | Command::Parameters => &[],
     };
     let mut description = what.to_owned();
     for tip in tips {

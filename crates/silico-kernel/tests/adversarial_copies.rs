@@ -13,6 +13,7 @@ use proptest::prelude::*;
 use super::close::assert_close;
 use super::kernel::kernel;
 use super::numbers::relative_error;
+use super::reach::{CONFUSION, fuzzy_of, reach_of};
 use crate::wait::WAIT;
 use silico_core::ErrorCode;
 use silico_core::kernel::{
@@ -607,12 +608,6 @@ fn placement() -> impl Strategy<Value = Placement> {
     ]
 }
 
-/// OCCT's confusion, `Precision::Confusion()`: points closer than this are one point to it,
-/// and every input's elements carry it as their tolerance. Elements a hair further apart are
-/// two, but within both tolerances OCCT merges them anyway, and can be wrong with no fuzzy
-/// value at all (the fifth counterexample below, 1.01e-7 apart).
-const CONFUSION: f64 = 1e-7;
-
 /// Where `placement` puts the unit square [0, 1]², the unit cube's footprint, by hand: its
 /// corners in order. Every axis the random placements turn about is vertical and every
 /// mirror plane upright, so a copy is its footprint between the tool's own two heights.
@@ -659,14 +654,7 @@ fn fuzzy_value(footprints: &[[[f64; 2]; 4]], height: f64) -> f64 {
         let high = corners().map(|c| c[i]).fold(f64::NEG_INFINITY, f64::max);
         high - low
     };
-    1e-6 * (span(0) * span(0) + span(1) * span(1) + height * height).sqrt()
-}
-
-/// How far OCCT's boolean reaches under the fuzzy value `fuzzy`: `BOPDS_DS::Init` adds half
-/// of it to every element's own tolerance, so two elements interfere within `fuzzy` and
-/// both tolerances.
-fn reach_of(fuzzy: f64) -> f64 {
-    fuzzy + 2.0 * CONFUSION
+    fuzzy_of([span(0), span(1), height])
 }
 
 fn minus(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
