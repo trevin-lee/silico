@@ -17,13 +17,13 @@ use crate::static_study::{Body, Called, StaticStudy, Stopped};
 use crate::{Error, ErrorCode};
 
 /// A mesher that answers this, and keeps the sizes it was asked for.
-struct Meshes {
+pub(super) struct Meshes {
     answer: Result<Meshed, NoMesh>,
     asked: Mutex<Vec<Sizes>>,
 }
 
 impl Meshes {
-    fn new(answer: Result<Meshed, NoMesh>) -> Self {
+    pub(super) fn new(answer: Result<Meshed, NoMesh>) -> Self {
         Self {
             answer,
             asked: Mutex::default(),
@@ -48,13 +48,13 @@ impl Mesher for Meshes {
 }
 
 /// A solver that answers this, and keeps each deck it was given.
-struct Solves {
+pub(super) struct Solves {
     answer: Result<SolverOutput, Error>,
     asked: Mutex<Vec<String>>,
 }
 
 impl Solves {
-    fn new(answer: Result<SolverOutput, Error>) -> Self {
+    pub(super) fn new(answer: Result<SolverOutput, Error>) -> Self {
         Self {
             answer,
             asked: Mutex::default(),
@@ -79,7 +79,7 @@ impl Solver for Solves {
 }
 
 /// What `ccx` leaves once it has moved `mesh`'s nodes so.
-fn moved(mesh: &Mesh, movements: &[[f64; 3]]) -> SolverOutput {
+pub(super) fn moved(mesh: &Mesh, movements: &[[f64; 3]]) -> SolverOutput {
     SolverOutput {
         exit: 0,
         said: SAID.to_string(),
@@ -91,7 +91,7 @@ fn moved(mesh: &Mesh, movements: &[[f64; 3]]) -> SolverOutput {
     }
 }
 
-const ID: &str = "y0000001";
+pub(super) const ID: &str = "y0000001";
 const NAME: &str = "Bracket under load";
 
 fn solid_of_the_study() -> ShapeData {
@@ -99,7 +99,7 @@ fn solid_of_the_study() -> ShapeData {
 }
 
 /// Asks `with` for what it makes of a study of these, of steel, at a size of 2 mm.
-fn studied<T>(
+pub(super) fn studied<T>(
     faces: &[FaceDescription],
     face_edges: &[Vec<u32>],
     fixtures: &[Fixture],
@@ -133,9 +133,9 @@ fn studied<T>(
     })
 }
 
-const BAR: [f64; 3] = [100.0, 10.0, 10.0];
+pub(super) const BAR: [f64; 3] = [100.0, 10.0, 10.0];
 
-fn rollers(faces: &[u32]) -> Vec<Fixture> {
+pub(super) fn rollers(faces: &[u32]) -> Vec<Fixture> {
     faces
         .iter()
         .map(|&face| Fixture::Roller(vec![face]))
@@ -143,7 +143,7 @@ fn rollers(faces: &[u32]) -> Vec<Fixture> {
 }
 
 /// 100 MPa pulling the bar's far end.
-fn pull() -> Load {
+pub(super) fn pull() -> Load {
     Load::Pressure {
         faces: vec![2],
         megapascals: 100.0,
@@ -154,7 +154,7 @@ fn pull() -> Load {
 /// A bar in a corner of the axes, on a roller on each of its three faces there and pulled along
 /// itself by 100 MPa: how it's meshed, and what `ccx` would answer. It goes out by 100 ÷
 /// 210,000 of its length, and in across itself by 0.3 of that.
-fn bar() -> (Meshed, SolverOutput) {
+pub(super) fn bar() -> (Meshed, SolverOutput) {
     let meshed = whole([5, 1, 1], |at| {
         std::array::from_fn(|axis| BAR[axis] * at[axis])
     });
