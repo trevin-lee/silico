@@ -374,14 +374,19 @@ fn as_tapped(made: &Made, lid: &Part, part: &Part) -> Result<(), String> {
     Ok(())
 }
 
-/// `got` is that the hole is closed at `side`, by what closes it.
+/// `got` is that the hole is closed at `side`, by what closes it; or that it's refused at the
+/// head's side, where an edge above its wall is broken.
 fn is_closed(
     made: &Made,
     part: &Part,
     got: Result<Vec<Stack>, Reading>,
     side: Side,
 ) -> Result<(), String> {
-    let faults = got.err().map(|reading| reading.faults).unwrap_or_default();
+    let is_open = made.is_whole(0.0, made.levels()[made.first()]);
+    let faults = match got {
+        Err(reading) if !is_open && is_refused(&reading, Side::Head) => return Ok(()),
+        got => got.err().map(|reading| reading.faults).unwrap_or_default(),
+    };
     let [Fault::Closed { side: at, face, .. }] = faults[..] else {
         return Err(format!("closed at {side:?}: {faults:?}"));
     };
@@ -424,9 +429,6 @@ fn as_clamped(made: &Made, lid: &Part, part: &Part, across: f64) -> Result<(), S
         }
         return match got {
             Err(reading) if is_refused(&reading, Side::Nut) => Ok(()),
-            Err(reading) if !made.is_whole(0.0, starts) && is_refused(&reading, Side::Head) => {
-                Ok(())
-            }
             // Or as it is.
             got => is_closed(made, part, got, Side::Nut),
         };
@@ -587,9 +589,14 @@ fn made() -> impl Strategy<Value = Made> {
             } else {
                 joined(lengths.chain([wall(rest)]).chain(below))
             };
+            // A ball would cut into the foot of a length that widens to it.
+            let widens = lengths.last().is_some_and(|last| last.to > last.from);
             let mut made = Made {
                 lengths,
-                bottom,
+                bottom: match bottom {
+                    Bottom::Ball if widens => Bottom::Flat,
+                    bottom => bottom,
+                },
                 ports: Vec::new(),
                 ledge: None,
             };
