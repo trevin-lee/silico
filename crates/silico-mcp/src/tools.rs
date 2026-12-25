@@ -239,7 +239,9 @@ pub const UNTITLED: &str = "For a part with no file yet, open with `path: null` 
 /// How to make a solid: from sketches, as a person does in the app (the maintainer's decision
 /// of 2026-11-09, that the app makes solids sketch-first, as SolidWorks does), said in
 /// `initialize`'s instructions and in `add_feature`'s description.
-pub const SKETCH_FIRST: &str = "Build solids from sketches, as a person does in the app: a sketch on a plane or a face, then a pad, pocket, revolve, or groove of it, and fillets and chamfers on the result. The primitives (box, cylinder, sphere, cone, torus) are still read, but a part built from sketches is one a person can edit the way they'd have built it.";
+pub const SKETCH_FIRST: &str = "Build solids from sketches, as a person does in the app: a sketch on a plane or a face, then a pad, pocket, revolve, or groove of it, and fillets and chamfers on the result.";
+/// Why not a primitive, said after [`SKETCH_FIRST`] in `add_feature`'s description.
+pub const PRIMITIVES: &str = "The primitives (box, cylinder, sphere, cone, torus) are still read, but a part built from sketches is one a person can edit the way they'd have built it.";
 /// How to make a part its parameters drive (docs/design/m7.0-parameters.md, section 8), said
 /// after [`SKETCH_FIRST`] in `initialize`'s instructions.
 pub const PARAMETERS: &str = "Name the values that drive a part first (`add_parameter`), then write each field that depends on them as an expression, \"=width / 2\". Give a length's expression a unit where its parts have none (\"=n * 2 mm\"); a fixed value is the plain number. `parameters` shows each value and who reads it; change one with `set_parameter`, and every reader rebuilds.";
@@ -281,10 +283,10 @@ pub const SWEEP_COPIES: &str =
 pub const LOFTS: &str = "To join profiles on different planes, sketch each on its own plane and add a `loft` or `loft_cut` whose `sections` lists the sketches in order. Each is one region with at most one hole (every section as many), or one point first or last; the loft matches their corners by where they lie, never by how they were drawn.";
 
 /// How to sweep a profile along a path (docs/ports/sweep.md).
-pub const SWEEPS: &str = "To sweep a profile (one region) along a path, sketch each in its own sketch and add a `sweep` or `sweep_cut`. The path is its sketch's curves that aren't construction: one chain of lines and arcs meeting tangent, or one circle, with an end on the profile's plane, or, closed, crossing it once inside the profile.";
-/// What the names of the four kinds of feature above say, which no schema does (naming
-/// schemes 8 to 11, docs/design/m2.7-naming.md).
-pub const NAMES_SAY: &str = "An element's name says what made it: a hole's, its role at a point (`Face(G wall <sketch>.sketch.Vertex.<id>)`); a helix's side, its turn (`Face(G turn2 <sketch>.sketch.Edge.<id>)`), its start and end none; a loft's or a sweep's wall, the two curves it comes from (`Face(G <sketch>.sketch.Edge.<id>, G <sketch>.sketch.Edge.<id>)`), a sweep's start and end a pad's bottom and top.";
+pub const SWEEPS: &str = "To sweep a profile (one region) along a path, sketch each in its own sketch and add a `sweep` or `sweep_cut`. The path is its sketch's curves that aren't construction: one chain of lines and arcs meeting tangent (round a corner with a sketch fillet), or one circle, with an end on the profile's plane, or, closed, crossing it once inside the profile.";
+/// What the names of a loft's and a sweep's elements say, which no schema does (naming
+/// schemes 10 and 11, docs/design/m2.7-naming.md, N14 and N15).
+pub const NAMES_SAY: &str = "A loft's wall is named by the curves it joins (a point section's point in place of one); a sweep's wall by the profile's curve, then the path's (`Face(G <profile>.sketch.Edge.<id>, G <path>.sketch.Edge.<id>)`), and its rail by the profile's point, then the path's curve, so a reference to one follows edits to the path's other curves; its start and end are a pad's bottom and top.";
 
 /// `command`'s title and description, for an agent: every command matched.
 fn words(command: Command) -> (&'static str, String) {
@@ -509,6 +511,7 @@ fn words(command: Command) -> (&'static str, String) {
     let tips: &[&str] = match command {
         Command::AddFeature => &[
             SKETCH_FIRST,
+            PRIMITIVES,
             PATTERNS,
             IN_A_TRANSACTION,
             READ_CURRENT,

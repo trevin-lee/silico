@@ -65,10 +65,10 @@ fn initialize_answers_with_the_pinned_revision_whatever_the_client_asks() {
         "To sweep a coil, a spring, or a thread",
         "To join profiles on different planes",
         "To sweep a profile (one region) along a path",
-        // docs/design/m2.7-naming.md, N12 to N15.
-        "`Face(G wall <sketch>.sketch.Vertex.<id>)`",
-        "`Face(G turn2 <sketch>.sketch.Edge.<id>)`",
-        "`Face(G <sketch>.sketch.Edge.<id>, G <sketch>.sketch.Edge.<id>)`",
+        "(round a corner with a sketch fillet)",
+        // docs/design/m2.7-naming.md, N14 and N15.
+        "A loft's wall is named by the curves it joins",
+        "`Face(G <profile>.sketch.Edge.<id>, G <path>.sketch.Edge.<id>)`",
     ] {
         let at = instructions[after..].find(said);
         assert!(at.is_some(), "{said:?} isn't after {after}: {instructions}");
