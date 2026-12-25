@@ -76,7 +76,7 @@ Each is one branch and one PR. A capability lands as a command, with its contrac
 - **`meshes`** packs triangles with named faces and has `held`; `study_shape` is the same with values.
 - **The cache's directory handles, seals, and eviction** serve a second directory. Its scan walks two-digit directories alone, so neither sees the other's.
 - **`cancel`, `status`, and published reads** have the forms that runs widen.
-- **The tool list is full.** With M7.5's open pull requests it's 11 bytes under 180,000. Every tool here waits for that and for the first trim. The drafts come to 12,319 bytes of simulation's 20,000 (the design, 12.7).
+- **The tool list is near its ceiling.** Its first trim (#828) left it at 171,170 bytes of 172,000, and each tool here raises the ceiling by its own bytes, to 180,000 at most without the maintainer. The drafts come to 12,319 bytes of simulation's 20,000 (the design, 12.7), 3,489 past that cap unless more is trimmed.
 - **tests/simulation/** (#807) has its decks, its hand answers, and a reader of `ccx`'s doubles in Python, which SIM.3's can be checked against.
 
 ## Risks

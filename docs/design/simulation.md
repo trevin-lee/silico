@@ -704,7 +704,7 @@ An old result, by the key of 11.4:
 - **`render`** is held at its own bytes by the ruling, so it asks for these by name.
 - **In the server's `instructions`** (193 characters): "To find a body's stress under load, add_study with its fixtures and loads, then run_study, asked again while it answers running; study gives the numbers and says when an edit has outdated them."
 - **The schemas' own references** cost what they cost where they're used: `cancel`'s has no `FeatureId` to point at, 205 bytes more than counted. `remove_feature`'s description is 1,002 characters of its 1,024, so it's shortened before it gains a sentence, as the materials design says too.
-- **Not before** M7.5's tools and the first trim have merged: with M7.5's open pull requests the list is 11 bytes under its ceiling.
+- **Once** M7.5's tools and the first trim have merged (#774, #828): the list is 171,186 bytes of a ceiling of 172,000 ([m4.9-mcp.md](m4.9-mcp.md), *Size*), so this raises the ceiling by its own bytes, to 180,000 at most without the maintainer.
 
 **12.8 The CLI.** `silico study [--study=ID] [--json] FILE...` runs each study, or the one named, and prints its numbers. A kept current result is printed as `kept`, with nothing run. Exit 0: every study gave a result, warnings or not, since Silico gives no verdict. Exit 1: a study can't run, or failed for the document's reasons. Exit 2: it couldn't be run (usage, a missing worker, a crash, a time limit, memory). `--json` gives a line a study. A file with no studies is exit 0, saying so on stderr.
 
