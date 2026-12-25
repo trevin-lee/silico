@@ -21,7 +21,7 @@ use super::kernel::mesher;
 use super::meshing::{
     STUDY, assert_on_their_own, checked, edges_followed, made, meshed, pieces, sizes, volume,
 };
-use super::sweep_curves::{arc, circle, face, line, path};
+use super::sweep_curves::{arc, circle, face, line, path, reversed};
 use super::wait::WAIT;
 
 use sha2::{Digest, Sha256};
@@ -465,12 +465,15 @@ fn cone(radius: f64, height: f64) -> Shape {
     make(&cone).unwrap()
 }
 
-/// An arc r 10 through (0, 0), (2, 6), and (0, 12), turned about the line between its ends: one
-/// wall, with a point at either end.
-fn lemon() -> Shape {
+/// An arc r 10 through (0, 0), (2, 6), and (0, 12), or (−2, 6), turned about the line between its
+/// ends: one wall, with a point at either end. The two are one shape, begun half a turn apart.
+fn lemon(side: f64) -> Shape {
     let half = libm::asin(0.6);
-    let round = arc([-8.0, 6.0], 10.0, -half, half, [0.0, 0.0], [0.0, 12.0]);
+    let middle = if side > 0.0 { 0.0 } else { PI };
+    let (from, to) = (middle - side * half, middle + side * half);
+    let round = arc([-8.0 * side, 6.0], 10.0, from, to, [0.0, 0.0], [0.0, 12.0]);
     let outer = vec![round, line([0.0, 12.0], [0.0, 0.0])];
+    let outer = if side > 0.0 { outer } else { reversed(outer) };
     let profile = face(SketchPlane::Xz, outer, Vec::new());
     revolution(&profile, &Z, 0.0, 2.0 * PI).unwrap().shape
 }
@@ -542,9 +545,11 @@ fn a_wall_is_cut_near_its_sharp_point_and_nothing_else_of_its_solid_moves() {
         }
     }
     // Two points on one wall, and one inside a block.
-    let lemon = cut_up("a lemon", &lemon(), LEAST, 1e-9);
-    let pieces: Vec<_> = lemon.faces.values().map(Vec::len).collect();
-    assert_eq!((pieces, lengths(&lemon.made).len()), (vec![9], 14));
+    for side in [-1.0, 1.0] {
+        let cut = cut_up("a lemon", &lemon(side), LEAST, 1e-9);
+        let pieces: Vec<_> = cut.faces.values().map(Vec::len).collect();
+        assert_eq!((pieces, lengths(&cut.made).len()), (vec![9], 14), "{side}");
+    }
     let block = pointed_hollow();
     let cut = cut_up("a pointed hollow", &block, LEAST, 1e-9);
     let pieces: Vec<_> = cut.faces.values().map(Vec::len).collect();
@@ -668,7 +673,7 @@ fn a_wall_round_a_sharp_point_is_meshed_as_the_one_face_it_is_at_any_size() {
             72.0 * PI,
             [0.61, 1.22, 1.83, 5.0],
         ),
-        ("a lemon", lemon(), lemons_volume(), [0.4, 0.8, 1.2, 3.0]),
+        ("a lemon", lemon(1.0), lemons_volume(), [0.4, 0.8, 1.2, 3.0]),
         (
             "a pointed hollow",
             pointed_hollow(),
@@ -1009,7 +1014,7 @@ fn a_mesh_is_the_same_to_the_bit_on_every_platform() {
 
 const CYLINDER: &str = "7cd8ce77eec3263f19ddacdde80b8d21bf39d50927450a8c2afc8057abe0e158";
 const TORUS: &str = "a115c129336833d8430d51134828332b39522e5edfa5518e7a5413f18f828ef0";
-const CONE: &str = "";
+const CONE: &str = "0c352ac78e46125fffab95a3dc29e9f4dffbe18cb75306597f57b117037d0fcc";
 const SWEPT_TORUS: &str = "bfbe0ee33d858fb03d35e10bbc72896da08978ff3d7c7f1087c1345febd949d2";
 const HELIX: &str = "b11b48189ed90d43f0aecccff320669cda4cc5086241a80ae16fb02edf62a931";
 const CTC_01: &str = "1b8badd1f994bc6755cc88c444748dcbeb3c3ac92b2828ee31c2d224f35b55ca";
