@@ -3462,9 +3462,6 @@ std::unique_ptr<Shape> debug_cut_tori(const Shape &shape, rust::Vec<uint32_t> &f
   for (uint32_t torus : cut.uncut) {
     uncut.push_back(torus);
   }
-  if (!cut.uncut.empty()) {
-    return std::make_unique<Shape>();
-  }
   ShapeMap own;
   TopExp::MapShapes(cut.shape, TopAbs_FACE, own);
   for (int f = 1; f <= own.Extent(); f++) {

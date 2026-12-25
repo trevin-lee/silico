@@ -2,7 +2,8 @@
 // (docs/design/simulation.md, 5.3). Gmsh starts a face from its edges, and one like that has only
 // the two circles where the torus's own coordinates begin, each on both sides of it: most, Gmsh
 // refuses. So each is given two circles more, half way round from those, and OCCT's general fuse
-// cuts it along them into four, the solid's other elements left as they are. (OCCT's own
+// cuts it along them into four, which take its place in its shell. Nothing else of the solid is
+// touched, since no other face can share an edge with one that has none to share. (OCCT's own
 // ShapeUpgrade_ShapeDivideClosed cuts a torus into a copy it then finds invalid.)
 //
 // Which faces are cut is read from the shape alone, and what each piece was a piece of is OCCT's
@@ -16,6 +17,7 @@
 #include <BRepAlgoAPI_BuilderAlgo.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepTools.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GeomAbs_SurfaceType.hxx>
 #include <Geom_Curve.hxx>
@@ -29,10 +31,12 @@
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Iterator.hxx>
 #include <TopoDS_Shape.hxx>
 
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <tuple>
 #include <vector>
 
@@ -44,13 +48,13 @@ struct CutTori {
   TopoDS_Shape shape;
   TopTools_DataMapOfShapeInteger faces;
   TopTools_DataMapOfShapeInteger edges;
-  // The whole tori OCCT couldn't cut into four. If there are any, there's nothing else here.
+  // The whole tori OCCT couldn't cut into four. If there are any, the shape is the solid as it was.
   std::vector<uint32_t> uncut;
 };
 
 // The two circles across a whole torus, half way round from its own, as four arcs between where
 // they cross those and each other; none for any other face.
-inline std::vector<TopoDS_Shape> across_torus(const TopoDS_Face &face) {
+inline TopTools_ListOfShape across_torus(const TopoDS_Face &face) {
   if (BRepAdaptor_Surface(face).GetType() != GeomAbs_Torus) {
     return {};
   }
@@ -65,9 +69,9 @@ inline std::vector<TopoDS_Shape> across_torus(const TopoDS_Face &face) {
   const Handle(Geom_Curve) tube = torus->UIso(u), ring = torus->VIso(v);
   const std::tuple<Handle(Geom_Curve), double, double> halves[] = {
       {tube, v1, v}, {tube, v, v2}, {ring, u1, u}, {ring, u, u2}};
-  std::vector<TopoDS_Shape> arcs;
+  TopTools_ListOfShape arcs;
   for (const auto &[circle, from, to] : halves) {
-    arcs.push_back(BRepBuilderAPI_MakeEdge(circle, from, to).Edge());
+    arcs.Append(BRepBuilderAPI_MakeEdge(circle, from, to).Edge());
   }
   return arcs;
 }
@@ -76,74 +80,65 @@ inline CutTori cut_tori(const TopoDS_Shape &solid) {
   TopTools_IndexedMapOfShape faces, edges;
   TopExp::MapShapes(solid, TopAbs_FACE, faces);
   TopExp::MapShapes(solid, TopAbs_EDGE, edges);
-  std::vector<uint32_t> tori;
-  TopTools_ListOfShape together;
-  together.Append(solid);
+  CutTori out;
+  for (int e = 1; e <= edges.Extent(); e++) {
+    out.edges.Bind(edges(e), e);
+  }
+  std::map<int, TopTools_ListOfShape> quarters;
   for (int f = 1; f <= faces.Extent(); f++) {
-    const std::vector<TopoDS_Shape> arcs = across_torus(TopoDS::Face(faces(f)));
-    if (!arcs.empty()) {
-      tori.push_back(uint32_t(f));
+    const TopoDS_Face face = TopoDS::Face(faces(f).Oriented(TopAbs_FORWARD));
+    out.faces.Bind(face, f);
+    TopTools_ListOfShape together = across_torus(face);
+    if (together.IsEmpty()) {
+      continue;
     }
-    for (const TopoDS_Shape &arc : arcs) {
-      together.Append(arc);
+    together.Prepend(face);
+    BRepAlgoAPI_BuilderAlgo cut;
+    cut.SetArguments(together);
+    cut.SetNonDestructive(true);
+    cut.SetRunParallel(false);
+    cut.Build();
+    if (cut.HasErrors() || cut.Modified(face).Extent() != 4) {
+      out.uncut.push_back(uint32_t(f));
+      continue;
+    }
+    quarters[f] = cut.Modified(face);
+    for (const TopoDS_Shape &quarter : quarters[f]) {
+      out.faces.Bind(quarter, f);
+    }
+    for (TopExp_Explorer edge(face, TopAbs_EDGE); edge.More(); edge.Next()) {
+      for (const TopoDS_Shape &half : cut.Modified(edge.Current())) {
+        out.edges.Bind(half, edges.FindIndex(edge.Current()));
+      }
     }
   }
-  CutTori out;
-  if (tori.empty()) {
-    out.shape = solid;
-    for (int f = 1; f <= faces.Extent(); f++) {
-      out.faces.Bind(faces(f), f);
-    }
-    for (int e = 1; e <= edges.Extent(); e++) {
-      out.edges.Bind(edges(e), e);
-    }
+  out.shape = solid;
+  if (quarters.empty() || !out.uncut.empty()) {
     return out;
   }
-  const auto refused = [](const std::vector<uint32_t> &uncut) {
-    CutTori none;
-    none.uncut = uncut;
-    return none;
-  };
-  BRepAlgoAPI_BuilderAlgo cut;
-  cut.SetArguments(together);
-  cut.SetNonDestructive(true);
-  cut.SetRunParallel(false);
-  cut.Build();
-  if (cut.HasErrors() || cut.Modified(solid).Extent() != 1) {
-    return refused(tori);
-  }
-  out.shape = cut.Modified(solid).First();
-  std::vector<uint32_t> uncut;
-  for (uint32_t torus : tori) {
-    if (cut.Modified(faces(int(torus))).Extent() != 4) {
-      uncut.push_back(torus);
+  // The solid's shells again, each as it was but for the quarters.
+  const BRep_Builder builder;
+  out.shape = solid.EmptyCopied();
+  for (TopoDS_Iterator part(solid); part.More(); part.Next()) {
+    if (part.Value().ShapeType() != TopAbs_SHELL) {
+      builder.Add(out.shape, part.Value());
+      continue;
     }
-  }
-  if (!uncut.empty()) {
-    return refused(uncut);
-  }
-  // Whose each piece is. A piece of two, or a face of none, would have its facets told as
-  // another's.
-  const auto name = [&cut](const TopTools_IndexedMapOfShape &own,
-                           TopTools_DataMapOfShapeInteger &names) {
-    for (int number = 1; number <= own.Extent(); number++) {
-      TopTools_ListOfShape pieces = cut.Modified(own(number));
-      if (pieces.IsEmpty()) {
-        pieces.Append(own(number));
+    TopoDS_Shape shell = part.Value().EmptyCopied();
+    for (TopoDS_Iterator face(part.Value()); face.More(); face.Next()) {
+      const auto cut = quarters.find(faces.FindIndex(face.Value()));
+      if (cut == quarters.end()) {
+        builder.Add(shell, face.Value());
+        continue;
       }
-      for (const TopoDS_Shape &piece : pieces) {
-        if (!names.Bind(piece, number) && names.Find(piece) != number) {
-          return false;
-        }
+      for (const TopoDS_Shape &quarter : cut->second) {
+        builder.Add(shell, quarter.Oriented(face.Value().Orientation()));
       }
     }
-    return true;
-  };
-  bool named = name(faces, out.faces) && name(edges, out.edges);
-  for (TopExp_Explorer face(out.shape, TopAbs_FACE); face.More(); face.Next()) {
-    named = named && out.faces.IsBound(face.Current());
+    shell.Closed(part.Value().Closed());
+    builder.Add(out.shape, shell);
   }
-  return named ? out : refused(tori);
+  return out;
 }
 
 } // namespace silico

@@ -3206,7 +3206,7 @@ pub mod test_ops {
         pub faces: Vec<u32>,
         /// Each of its edges the same; 0, one a cut made.
         pub edges: Vec<u32>,
-        /// The whole tori that couldn't be cut, and then there's no shape.
+        /// The whole tori that couldn't be cut, and then the shape is as it was.
         pub uncut: Vec<u32>,
     }
 

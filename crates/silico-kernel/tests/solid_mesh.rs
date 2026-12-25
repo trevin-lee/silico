@@ -423,6 +423,17 @@ fn a_whole_torus_is_cut_in_four_and_nothing_else_of_its_solid_moves() {
 }
 
 #[test]
+fn a_whole_torus_that_cant_be_cut_in_four_is_refused_and_not_tried_as_it_is() {
+    // A ring 3e-7 mm through: OCCT takes two points within 1e-7 of each other's reach for one,
+    // so the four corners the cut makes round its tube run together.
+    let ring = torus(10.0, 1.5e-7);
+    assert_eq!(test_ops::cut_tori(&ring).unwrap().uncut, [1]);
+    let words = "the mesher couldn't mesh it: a face that's a whole torus has to be cut in four \
+                 for it, and OCCT couldn't";
+    assert_eq!(unsound(&ring, sizes(3.0, 0.6)), (words.to_owned(), vec![1]));
+}
+
+#[test]
 fn a_whole_torus_is_meshed_as_the_one_face_it_is() {
     // Gmsh can't mesh a face that's a torus all the way round both ways, so it's given one cut
     // in four. The mesh is of the solid as it was: every facet on its one face, and pieces on its
