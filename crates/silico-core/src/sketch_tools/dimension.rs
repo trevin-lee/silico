@@ -128,13 +128,13 @@ pub enum DimensionEvent {
     /// The press in progress ended without a release (focus lost, a navigation tool taking
     /// the drag, the tab hidden): dropped as if it had never happened, by
     /// [`Event::Cancel`](super::Event::Cancel)'s rule. What the press changed goes back to
-    /// what it was before it (that a press is down, and where the pointer was): the picks,
-    /// the lock, and the Modify box, which a press doesn't change, stay. The press in
-    /// progress is the first since the last event that wasn't a press or a move. Otherwise
-    /// it's what [`settle`](SmartDimension::settle) is: the read is taken, as with every
-    /// event, so the last placement's offer (SD7) and whether it's settled are what that
-    /// read makes them. It adds nothing, and leaves nothing (`left` false). With no press in
-    /// progress, it changes nothing a read doesn't.
+    /// what it was before it (that a press is down, and the pointer, with what a pick there
+    /// was allowed): the picks, the lock, and the Modify box, which a press doesn't change,
+    /// stay. The press in progress is the first since the last event that wasn't a press or a
+    /// move. Otherwise it's what [`settle`](SmartDimension::settle) is: the read is taken, as
+    /// with every event, so the last placement's offer (SD7) and whether it's settled are
+    /// what that read makes them. It adds nothing, and leaves nothing (`left` false). With no
+    /// press in progress, it changes nothing a read doesn't.
     Cancel,
 }
 
@@ -238,7 +238,7 @@ pub struct SmartDimension {
     picks: Vec<Reference>,
     lock: Option<Measure>,
     pressed: bool,
-    pointer: Option<Xy>,
+    pointer: Option<PointerAt>,
     modify: Option<Modify>,
     placed: Option<Placed>,
     preview: DimensionPreview,
@@ -247,11 +247,23 @@ pub struct SmartDimension {
     before_press: Option<BeforePress>,
 }
 
-/// Smart Dimension before a press: whether a press was down, and where the pointer was.
+/// Smart Dimension before a press: whether a press was down, and the pointer.
 #[derive(Debug, Clone, Copy)]
 struct BeforePress {
     pressed: bool,
-    pointer: Option<Xy>,
+    pointer: Option<PointerAt>,
+}
+
+/// The pointer, as its last event gave it: where it is, and what the viewport allowed a pick
+/// there ([`Context::tolerance`], [`Context::axes`]). Kept together, so whatever works the
+/// hover out with no pointer event (a read, a key, a press cancelled) does it as that event
+/// did: only the viewport knows how near the pointer things are drawn, and only with the
+/// pointer (#508).
+#[derive(Debug, Clone, Copy)]
+struct PointerAt {
+    at: Xy,
+    tolerance: f64,
+    axes: Axes,
 }
 
 /// The Modify box, open.
@@ -641,7 +653,6 @@ impl SmartDimension {
         let pending = self.adds.members();
         let view = View::of(context.sketch, &pending);
         let closed = self.revalidate(&view);
-        let tolerance = context.tolerance;
         let event = match event {
             Some(DimensionEvent::Cancel) => {
                 if let Some(before) = self.before_press.take() {
@@ -679,10 +690,14 @@ impl SmartDimension {
             | DimensionEvent::RightClick(at),
         ) = event
         {
-            self.pointer = Some(at);
+            self.pointer = Some(PointerAt {
+                at,
+                tolerance: context.tolerance,
+                axes: context.axes,
+            });
         }
         let Some(event) = event else {
-            self.preview = self.drawn(&view, tolerance, context.axes);
+            self.preview = self.drawn(&view);
             return Outcome {
                 message: closed,
                 ..Outcome::default()
@@ -740,7 +755,7 @@ impl SmartDimension {
             DimensionEvent::Move(_) => Outcome::default(),
             DimensionEvent::Release(at) if self.pressed => {
                 self.pressed = false;
-                self.click(&view, tolerance, context.axes, at)
+                self.click(&view, context.tolerance, context.axes, at)
             }
             DimensionEvent::Release(_) => Outcome::default(),
             DimensionEvent::RightClick(at) => {
@@ -753,7 +768,7 @@ impl SmartDimension {
         if outcome.message.is_none() {
             outcome.message = closed;
         }
-        self.preview = self.drawn(&view, tolerance, context.axes);
+        self.preview = self.drawn(&view);
         outcome
     }
 
@@ -905,11 +920,11 @@ impl SmartDimension {
         })
     }
 
-    /// The preview, at the pointer, what it would pick within `tolerance` of what `axes`
-    /// allows ([`pick_in`]).
-    fn drawn(&self, view: &View<'_>, tolerance: f64, axes: Axes) -> DimensionPreview {
+    /// The preview, at the pointer, with what a click there would pick by what the viewport
+    /// allowed it there ([`PointerAt`], [`pick_in`]).
+    fn drawn(&self, view: &View<'_>) -> DimensionPreview {
         let mut preview = DimensionPreview {
-            pointer: self.pointer,
+            pointer: self.pointer.map(|pointer| pointer.at),
             picks: self.picks.clone(),
             locked: self.lock.is_some(),
             ..DimensionPreview::default()
@@ -919,7 +934,12 @@ impl SmartDimension {
             preview.modify = Some(modify.text.clone());
             return preview;
         }
-        let Some(at) = self.pointer else {
+        let Some(PointerAt {
+            at,
+            tolerance,
+            axes,
+        }) = self.pointer
+        else {
             return preview;
         };
         if self.picks.len() < 2 {
