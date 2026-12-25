@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: every check side by side, script: probe/fourth.sh }
+          - { name: ordinary designs exactly dimensioned, script: probe/fifth.sh }
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:

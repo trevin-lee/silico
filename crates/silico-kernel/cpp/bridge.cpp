@@ -2382,6 +2382,15 @@ void probe_check(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<Top
          << count.first_wrong.X() << ' ' << name << "_y " << count.first_wrong.Y() << ' ' << name
          << "_z " << count.first_wrong.Z();
   }
+  // The same points asked of the second run's result, to say which of the two is wrong.
+  ProbeCount second_count;
+  if (each_tool.size() <= 60 && second->IsDone() && !second->HasErrors()) {
+    second_count = probe_places(maker.Operation(), points, false, each_argument, each_tool,
+                                second->Shape(), 10 * reach, 3 * reach);
+  }
+  more << " second_asked " << second_count.asked << " second_wrong " << second_count.wrong
+       << " second_us " << second_count.us << " warned "
+       << maker.GetReport()->GetAlerts(Message_Warning).Extent();
   more << ' ' << fresh_how << ' '
        << shared_how << "\n";
   line.str(text + more.str());
