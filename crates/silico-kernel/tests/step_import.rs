@@ -115,7 +115,7 @@ fn a_box_is_one_solid_with_its_product_and_its_elements_described() {
         }]
     );
     assert_eq!(
-        (read.unplaced, read.triangulated, read.other_files),
+        (read.left_out.total, read.triangulated, read.other_files),
         (0, 0, 0)
     );
     let shape = &read.shapes[0];
@@ -273,7 +273,11 @@ fn a_part_in_inches_is_placed_in_millimetres_by_frames_each_in_its_own_units() {
         // Where it's mapped, its own part is one nothing uses too, and stands by itself.
         let mut centers: Vec<[f64; 3]> = solids(&read).iter().map(|solid| solid.3).collect();
         centers.retain(|center| (center[0] - half).abs() > 1e-9);
-        assert_eq!((centers.len(), read.unplaced), (1, 0), "{way}: {read:?}");
+        assert_eq!(
+            (centers.len(), read.left_out.total),
+            (1, 0),
+            "{way}: {read:?}"
+        );
         close_point(centers[0], want);
     }
 }
@@ -312,7 +316,7 @@ fn an_assembly_puts_its_part_at_each_place_each_a_solid_of_its_own() {
     let turned = file.placement([0.0, 500.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
     file.place(root, part, turned);
     let read = read(file.bytes());
-    assert_eq!((read.loose, read.unplaced), (NOTHING, 0));
+    assert_eq!((read.loose, read.left_out.total), (NOTHING, 0));
     // One shape, in its part's own frame, and two places.
     assert_eq!(read.shapes.len(), 1);
     close_point(sound(&read.shapes[0]).summary.center, [5.0, 10.0, 15.0]);
@@ -483,7 +487,7 @@ fn a_drawing_tied_to_a_parts_shape_doesnt_bring_its_solid_twice() {
     };
     assert_eq!(entity, block);
     close(volume, 6000.0);
-    assert_eq!(read.unplaced, 0);
+    assert_eq!(read.left_out.total, 0);
 }
 
 #[test]
@@ -563,7 +567,7 @@ fn between(read: &StepRead, stated: [u32; 3]) -> &StepCame {
     assert_eq!(entities, stated.map(Some), "{read:?}");
     close(sound(came[0]).summary.volume, 1000.0);
     close(sound(came[2]).summary.volume, 27000.0);
-    assert_eq!((read.loose, read.unplaced), (NOTHING, 0));
+    assert_eq!((read.loose, read.left_out.total), (NOTHING, 0));
     &came[1].came
 }
 
@@ -702,7 +706,7 @@ fn a_solid_that_fails_fails_at_every_place_its_assembly_puts_it() {
     ] {
         close_point(there(read.solids[n].place, [5.0; 3]), center);
     }
-    assert_eq!((read.loose, read.unplaced), (NOTHING, 0));
+    assert_eq!((read.loose, read.left_out.total), (NOTHING, 0));
 }
 
 #[test]
@@ -838,11 +842,11 @@ fn a_solid_of_triangles_is_counted_and_never_a_solid() {
     };
     assert_eq!(entity, block);
     close(volume, 1000.0);
-    assert_eq!((came.triangulated, came.unplaced), (1, 0));
+    assert_eq!((came.triangulated, came.left_out.total), (1, 0));
 }
 
 #[test]
-fn a_solid_the_file_never_places_is_counted() {
+fn a_solid_the_file_never_places_is_named() {
     // One in no product; one whose part an assembly uses without saying where; one placed.
     let mut file = StepText::new();
     let lost = file.block([0.0; 3], [10.0; 3]);
@@ -854,28 +858,29 @@ fn a_solid_the_file_never_places_is_counted() {
     let root = file.part("Root", &[]);
     let to = file.placement([100.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
     file.place(root, placed_part, to);
-    file.use_unplaced(root, used);
+    let nowhere = file.use_unplaced(root, used);
     let read = read(file.bytes());
     let entities: Vec<u32> = solids(&read).iter().map(|solid| solid.0).collect();
     assert_eq!(entities, [placed], "{read:?}");
-    assert_eq!(read.unplaced, 2);
+    // The solid no part has, and the use that doesn't say where.
+    assert_eq!(read.left_out.first, [lost, nowhere]);
 }
 
 #[test]
-fn a_part_placed_once_and_used_once_more_without_a_place_comes_once_and_is_counted() {
+fn a_part_placed_once_and_used_once_more_without_a_place_comes_once_and_is_named() {
     let mut file = StepText::new();
     let cube = file.block([0.0; 3], [10.0; 3]);
     let part = file.part("Cube", &[cube]);
     let root = file.part("Root", &[]);
     let to = file.placement([100.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
     file.place(root, part, to);
-    file.use_unplaced(root, part);
+    let nowhere = file.use_unplaced(root, part);
     let read = read(file.bytes());
     let [(_, _, _, center)] = solids(&read)[..] else {
         panic!("{read:?}");
     };
     close_point(center, [105.0, 5.0, 5.0]);
-    assert_eq!(read.unplaced, 1);
+    assert_eq!(read.left_out.first, [nowhere]);
 }
 
 #[test]

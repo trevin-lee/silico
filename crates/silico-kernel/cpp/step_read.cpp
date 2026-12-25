@@ -66,10 +66,46 @@ StepWay way_of(silico_step::Way way) {
     return StepWay::Nowhere;
   case silico_step::Way::Lost:
     return StepWay::Lost;
+  case silico_step::Way::Untold:
+    return StepWay::Untold;
   case silico_step::Way::Unsaid:
     return StepWay::Unsaid;
   }
   throw Standard_OutOfRange("a way that isn't one");
+}
+
+StepFate fate_of(silico_step::Fate fate) {
+  switch (fate) {
+  case silico_step::Fate::Shown:
+    return StepFate::Shown;
+  case silico_step::Fate::Left:
+    return StepFate::Left;
+  case silico_step::Fate::Bare:
+    return StepFate::Bare;
+  case silico_step::Fate::Tied:
+    return StepFate::Tied;
+  case silico_step::Fate::Passed:
+    return StepFate::Passed;
+  case silico_step::Fate::By:
+    return StepFate::By;
+  }
+  throw Standard_OutOfRange("a fate that isn't one");
+}
+
+rust::Vec<uint32_t> of(const std::vector<int> &entities) {
+  rust::Vec<uint32_t> all;
+  for (const int one : entities) {
+    all.push_back(index_of(one));
+  }
+  return all;
+}
+
+rust::Vec<StepNoted> of(const std::vector<std::pair<int, int>> &notes) {
+  rust::Vec<StepNoted> all;
+  for (const auto &[entity, nth] : notes) {
+    all.push_back({index_of(entity), index_of(nth)});
+  }
+  return all;
 }
 } // namespace
 
@@ -85,13 +121,9 @@ uint32_t StepReading::number(uint32_t index) const {
   return static_cast<uint32_t>(reading_->number(index_of(index)));
 }
 
-rust::Vec<StepNoted> StepReading::noted() const {
-  rust::Vec<StepNoted> all;
-  for (const auto &[entity, nth] : reading_->noted()) {
-    all.push_back({index_of(entity), index_of(nth)});
-  }
-  return all;
-}
+rust::Vec<StepNoted> StepReading::noted() const { return of(reading_->noted()); }
+
+rust::Vec<StepNoted> StepReading::noted_uses() const { return of(reading_->noted_uses()); }
 
 StepNote StepReading::note(StepNoted noted) const {
   const silico_step::Note note = reading_->note(index_of(noted.entity), index_of(noted.nth));
@@ -104,24 +136,25 @@ StepFar StepReading::far_point(double limit) const {
   return {index_of(far.entity), far.value};
 }
 
-rust::Vec<uint32_t> StepReading::stated() const {
-  rust::Vec<uint32_t> all;
-  for (const int one : reading_->stated()) {
-    all.push_back(index_of(one));
-  }
-  return all;
-}
+rust::Vec<uint32_t> StepReading::stated() const { return of(reading_->stated()); }
 
 rust::Vec<StepLink> StepReading::links() const {
   rust::Vec<StepLink> all;
   for (const silico_step::Link &one : reading_->links()) {
     all.push_back({index_of(one.holder), index_of(one.held), way_of(one.way), index_of(one.by),
-                   index_of(one.from), index_of(one.to)});
+                   index_of(one.from), index_of(one.to), index_of(one.use)});
   }
   return all;
 }
 
-rust::Vec<StepBetween> StepReading::passed_by() const { return of(reading_->passed_by()); }
+rust::Vec<StepUse> StepReading::uses() const {
+  rust::Vec<StepUse> all;
+  for (const silico_step::Use &one : reading_->uses()) {
+    all.push_back(
+        {index_of(one.entity), fate_of(one.fate), index_of(one.first), index_of(one.second)});
+  }
+  return all;
+}
 
 rust::Vec<StepBetween> StepReading::shared(rust::Slice<const uint32_t> representations) const {
   std::vector<int> all;
@@ -259,7 +292,7 @@ std::unique_ptr<std::string> StepReading::brep_there(uint32_t solid) const {
       brep_bytes(sound(shape_of(solid)).Located(placed_.at(solid).at)));
 }
 
-uint32_t StepReading::unread() const { return reading_->unread(); }
+rust::Vec<uint32_t> StepReading::unread() const { return of(reading_->unread()); }
 
 uint32_t StepReading::triangulated() const { return reading_->triangulated(); }
 

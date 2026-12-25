@@ -15,7 +15,8 @@ use silico_kernel::{KernelError, Shape};
 use silico_protocol::{
     Blob, Failure, FailureKind, LooseShapes, MAX_LENGTH, MAX_STEP_COORDINATE, MAX_STEP_PLACES,
     MAX_STEP_SOLIDS, MAX_STEP_TOLERANCE, ReadSolid, Refusal, ShapeCounts, ShapeData, SolidFault,
-    StepCame, StepFault, StepPlace, StepRead, StepShape, StepSolid, check_step_file, unsound,
+    StepCame, StepFault, StepLeftOut, StepPlace, StepRead, StepShape, StepSolid, StepUses,
+    check_step_file, unsound,
 };
 
 use super::ffi;
@@ -24,9 +25,12 @@ use super::ffi;
 mod places;
 #[path = "rules.rs"]
 mod rules;
+#[path = "uses.rs"]
+mod uses;
 
 use places::{Facts, Stands};
 use rules::{Assembly, Reached};
+use uses::Fate;
 
 /// `file`'s solids, each sound or what it came as instead, and what in it isn't a solid;
 /// refused ([`Refusal::StepNotRead`]) if it isn't STEP, or is a file Silico won't read.
@@ -45,11 +49,15 @@ pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
         Ok(stands) => stands,
         Err(fault) => return Err(refused(&reading, fault)),
     };
+    let (uses, mut left_out) = account(file, &reading, &stands)?;
     let numbered = reading.as_mut().transfer(MAX_STEP_PLACES).map_err(thrown)?;
     let left = match after(&reading, numbered, &stands)? {
         Ok(left) => left,
         Err(fault) => return Err(refused(&reading, fault)),
     };
+    for entity in left.into_iter().chain(reading.unread().map_err(thrown)?) {
+        left_out.insert(reading.number(entity).map_err(thrown)?);
+    }
     let shapes = (0..reading.shapes())
         .map(|n| shape(&reading, n))
         .collect::<Result<Vec<_>, Failure>>()?;
@@ -60,7 +68,8 @@ pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
         shapes,
         solids,
         loose: counts(&reading.counts().map_err(thrown)?).loose,
-        unplaced: left + u64::from(reading.unread().map_err(thrown)?),
+        uses,
+        left_out: StepLeftOut::of(&left_out),
         triangulated: reading.triangulated().map_err(thrown)?,
         other_files: reading.other_files().map_err(thrown)?,
     })
@@ -133,18 +142,50 @@ fn facts(
             .collect(),
         placements,
         frames,
-        passed_by: reading.passed_by().map_err(thrown)?,
+        uses: reading.uses().map_err(thrown)?,
     })
 }
 
-/// How many of the places the file gives its solids none came to; or what keeps those
-/// transferred from being gone through: too many, no order to number them in, or one that isn't
-/// where the file puts it.
+/// What became of the uses of a shape that `file` states, counted, and the numbers of those left
+/// out, one that isn't written as its kind is among them; refused if the file's text states one
+/// that `stands` has no account of, or it goes by one that the text doesn't state ([`uses`], the
+/// rule).
+fn account(
+    file: &[u8],
+    reading: &ffi::StepReading,
+    stands: &Stands,
+) -> Result<(StepUses, BTreeSet<u32>), Failure> {
+    let mut misread = BTreeSet::new();
+    for noted in reading.noted_uses().map_err(thrown)? {
+        if rules::note_fault(&reading.note(noted).map_err(thrown)?).is_some() {
+            misread.insert(noted.entity);
+        }
+    }
+    let stated = uses::stated(file);
+    let accounted = stands.uses().iter();
+    let accounted = accounted
+        .map(|(entity, fate)| {
+            let number = reading.number(entity).map_err(thrown)?;
+            // What one not written as its kind is says isn't known, whatever it was taken for.
+            let is_lost = misread.contains(&entity) && stated.contains(&number);
+            Ok((number, if is_lost { Fate::Left } else { fate }))
+        })
+        .collect::<Result<BTreeMap<u32, Fate>, Failure>>()?;
+    uses::account(&stated, &accounted).map_err(|entity| {
+        Failure::new(Refusal::StepNotRead {
+            fault: StepFault::Unaccounted { entity },
+        })
+    })
+}
+
+/// The solids that came to not every place the file gives them; or what keeps those transferred
+/// from being gone through: too many, no order to number them in, or one that isn't where the
+/// file puts it.
 fn after(
     reading: &ffi::StepReading,
     numbered: bool,
     stands: &Stands,
-) -> Result<Result<u64, StepFault>, Failure> {
+) -> Result<Result<BTreeSet<u32>, StepFault>, Failure> {
     // One a drawing brings again where it stands is the same solid, so they're counted placed;
     // but past the places an assembly may have, none was gone through to be.
     let all = reading.counts().map_err(thrown)?.solids;

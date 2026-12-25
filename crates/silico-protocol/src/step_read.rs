@@ -4,6 +4,7 @@
 //! keep theirs; and what isn't a solid, counted. The STEP worker reads the file's bytes and
 //! says what came as data; the words are here, for the core.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -47,6 +48,10 @@ pub const STEP_ANGLE_UNITS: [f64; 2] = [1e-7, 7.0];
 /// has one of 10¹⁵.
 pub const MAX_STEP_TOLERANCE: f64 = 1.0;
 
+/// The most entities a read names of what a STEP file states and it left out
+/// ([`StepLeftOut::first`]).
+pub const MAX_STEP_NAMED: usize = 100;
+
 /// How far a place may be from a turn and a move, as each entry of its turn's columns against
 /// each other: rounding, through as deep an assembly as is read.
 const RIGID: f64 = 1e-9;
@@ -75,18 +80,66 @@ pub struct StepRead {
     pub solids: Vec<StepSolid>,
     /// What came in no solid.
     pub loose: LooseShapes,
-    /// 0 if every solid the file states came to each place it gives it; more if not, though not
-    /// how many didn't: a copy lost may be missed twice, by its item and by its use, and a place
-    /// OCCT passes by once, whatever it's of. What's counted: the places the file gives its
-    /// solids that none came to, one that OCCT passes by and a view of a part's shape in no part
-    /// among them; a solid it gives none, once: one in no product, or in one an assembly says it
-    /// uses without saying where, or of a kind OCCT reads only as part of another; and those
-    /// written so that OCCT doesn't know them for solids.
-    pub unplaced: u64,
+    /// What became of each use of a shape the file states, none passed by in silence.
+    pub uses: StepUses,
+    /// What of the file was left out: nothing if every solid it states came to each place it
+    /// gives it.
+    pub left_out: StepLeftOut,
     /// The solids and shells the file holds as triangles, which aren't read.
     pub triangulated: u32,
     /// The other files it names, which are never opened.
     pub other_files: u32,
+}
+
+/// What became of the uses of a shape a STEP file states, counted: a part used in another, a
+/// shape an item maps, or one a relationship ties to another or places. Every one it states is
+/// one of these: the worker counts them in the file's text by itself, and refuses the file if
+/// it has no account of one ([`StepFault::Unaccounted`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepUses {
+    /// Those its solids stand by.
+    pub placed: u32,
+    /// Those only a drawing or a style makes, or that say something else of two parts, which
+    /// put nothing anywhere.
+    pub shown: u32,
+    /// Those of what has no solid in it.
+    pub bare: u32,
+    /// Those left out, each named in [`StepRead::left_out`].
+    pub left: u32,
+}
+
+/// What a STEP file states and its read left out, by its entities' numbers in the file: a use of
+/// a shape that puts no solid where the file says one goes, or doesn't say where; a solid that
+/// came to none of the places the file gives it, or not to each, or that it gives none; and an
+/// entity OCCT doesn't know that bounds a solid. A copy lost may be named by its item and by its
+/// use, so this isn't a number of solids.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepLeftOut {
+    pub total: u32,
+    /// The first [`MAX_STEP_NAMED`] of them, in order.
+    pub first: Vec<u32>,
+}
+
+impl StepLeftOut {
+    pub fn of(all: &BTreeSet<u32>) -> Self {
+        Self {
+            total: u32::try_from(all.len()).unwrap_or(u32::MAX),
+            first: all.iter().copied().take(MAX_STEP_NAMED).collect(),
+        }
+    }
+
+    /// What's wrong with it, if it isn't as [`Self::of`] makes one.
+    fn fault(&self) -> Option<String> {
+        let named = self.first.len();
+        if named != MAX_STEP_NAMED.min(self.total as usize) {
+            return Some(format!("{named} are named of {} left out", self.total));
+        }
+        let ordered = self.first.iter().zip(self.first.iter().skip(1));
+        ordered
+            .filter(|(one, next)| one >= next)
+            .map(|(one, next)| format!("#{next} is named left out after #{one}"))
+            .next()
+    }
 }
 
 /// What came of one solid a STEP file states.
@@ -218,8 +271,9 @@ pub enum StepFault {
     /// leaves what it places where it was drawn; or that's by an operator from a frame other
     /// than its shape's own origin, which OCCT makes nothing of.
     NoFrames { entity: u32 },
-    /// A use of a part whose place is stated of a shape that's no part's: OCCT leaves it where
-    /// it was drawn, or out.
+    /// A use of a part whose place is stated of a shape that's no part's, which OCCT leaves
+    /// where it was drawn, or out; or not a part's alone but, by a definition that's no
+    /// property's, something else's too, which OCCT crashes on.
     NoPart { entity: u32 },
     /// A solid OCCT read somewhere the file doesn't put it: `came`, how far along each axis its
     /// own origin was moved there, in mm; `put`, the same of a place the file does give it, or
@@ -235,6 +289,10 @@ pub enum StepFault {
     /// A solid OCCT read more often in one place than the file puts it there, as where a drawing
     /// is tied to the shape a map maps.
     Repeated { entity: u32 },
+    /// A use of a shape (`entity`, already the file's number for it) that the file's text states
+    /// and the reader has no account of, or the other way round, so that what became of what it
+    /// places isn't known ([`StepRead::uses`]).
+    Unaccounted { entity: u32 },
     /// The solids come to more than [`MAX_STEP_SOLIDS`].
     TooManySolids { solids: u64 },
     /// Marked where they stand, the solids that failed change the order of the rest, so
@@ -457,8 +515,8 @@ impl StepFault {
             ),
             StepFault::NoPart { entity } => (
                 format!(
-                    "the STEP file's use #{entity} of a part places a shape that's no part's, so \
-                     what stands there isn't known"
+                    "the STEP file's use #{entity} of a part places a shape that's no part's, or \
+                     not a part's alone, so what stands there isn't known"
                 ),
                 damaged(),
             ),
@@ -491,6 +549,14 @@ impl StepFault {
                 format!(
                     "the STEP file's solid #{entity} was read more often in one place than the \
                      file puts it there"
+                ),
+                AS_ONE.to_owned(),
+            ),
+            StepFault::Unaccounted { entity } => (
+                format!(
+                    "the STEP file's entity #{entity} puts a part or a shape somewhere by the \
+                     file's text or by OCCT's reading of it, and not by both, so what became of \
+                     it isn't known"
                 ),
                 AS_ONE.to_owned(),
             ),
@@ -561,10 +627,20 @@ impl StepRead {
     /// solids, each a turn and a move from its shape's own frame, the shapes in the order
     /// they're placed in and none unplaced, a shape that came as a solid sound as
     /// [`StepCame::Solid`] says, one that didn't not said to have, and each solid's tables
-    /// those of one shape ([`ReadSolid::validate`]).
+    /// those of one shape ([`ReadSolid::validate`]); and what's left out named in order, each use
+    /// said to be among it.
     pub fn validate(&self) -> Result<(), String> {
         if self.solids.len() > MAX_STEP_SOLIDS as usize {
             return Err(format!("it has {} solids", self.solids.len()));
+        }
+        if let Some(fault) = self.left_out.fault() {
+            return Err(fault);
+        }
+        if self.uses.left > self.left_out.total {
+            return Err(format!(
+                "{} uses are left out, of {} left out",
+                self.uses.left, self.left_out.total
+            ));
         }
         for (n, shape) in self.shapes.iter().enumerate() {
             let fault = match &shape.came {
@@ -813,8 +889,8 @@ mod tests {
             ),
             (
                 StepFault::NoPart { entity: 71 },
-                "the STEP file's use #71 of a part places a shape that's no part's, so what \
-                 stands there isn't known",
+                "the STEP file's use #71 of a part places a shape that's no part's, or not a \
+                 part's alone, so what stands there isn't known",
                 &damaged,
             ),
             // To a millionth, and no −0.
@@ -842,6 +918,12 @@ mod tests {
                 StepFault::Repeated { entity: 214 },
                 "the STEP file's solid #214 was read more often in one place than the file puts \
                  it there",
+                as_one,
+            ),
+            (
+                StepFault::Unaccounted { entity: 214 },
+                "the STEP file's entity #214 puts a part or a shape somewhere by the file's text \
+                 or by OCCT's reading of it, and not by both, so what became of it isn't known",
                 as_one,
             ),
             (
@@ -1198,7 +1280,8 @@ mod tests {
             shapes,
             solids,
             loose: LooseShapes::default(),
-            unplaced: 0,
+            uses: StepUses::default(),
+            left_out: StepLeftOut::default(),
             triangulated: 0,
             other_files: 0,
         }
@@ -1246,7 +1329,11 @@ mod tests {
             ],
         );
         good.loose.shells = 3;
-        good.unplaced = u64::MAX;
+        good.left_out = StepLeftOut {
+            total: u32::MAX,
+            first: (1..=100).collect(),
+        };
+        good.uses.left = u32::MAX;
         assert_eq!(good.validate(), Ok(()));
         // Each solid with its shape, in order.
         let shapes: Vec<&StepCame> = good.placed().map(|(_, shape)| &shape.came).collect();
@@ -1263,6 +1350,39 @@ mod tests {
             file(vec![failed], vec![at(0); 1001]).validate(),
             Err("it has 1001 solids".to_owned())
         );
+    }
+
+    #[test]
+    fn what_was_left_out_is_named_in_order_and_past_a_hundred_counted() {
+        let of = |entities: std::ops::RangeInclusive<u32>| StepLeftOut::of(&entities.collect());
+        assert_eq!(StepLeftOut::of(&BTreeSet::new()), StepLeftOut::default());
+        let hundred: Vec<u32> = (7..=106).collect();
+        for (all, total) in [(7..=106, 100), (7..=107, 101)] {
+            let left = of(all);
+            assert_eq!((left.total, &left.first), (total, &hundred));
+        }
+        let read = |total, first: &[u32], left| StepRead {
+            uses: StepUses {
+                left,
+                ..StepUses::default()
+            },
+            left_out: StepLeftOut {
+                total,
+                first: first.to_vec(),
+            },
+            ..file(vec![], vec![])
+        };
+        assert_eq!(read(2, &[4, 9], 2).validate(), Ok(()));
+        for (wrong, says) in [
+            (read(3, &[4, 9], 2), "2 are named of 3 left out"),
+            (read(101, &[4], 0), "1 are named of 101 left out"),
+            (read(1, &[4, 9], 0), "2 are named of 1 left out"),
+            (read(2, &[9, 4], 0), "#4 is named left out after #9"),
+            (read(2, &[4, 4], 0), "#4 is named left out after #4"),
+            (read(2, &[4, 9], 3), "3 uses are left out, of 2 left out"),
+        ] {
+            assert_eq!(wrong.validate(), Err(says.to_owned()));
+        }
     }
 
     #[test]

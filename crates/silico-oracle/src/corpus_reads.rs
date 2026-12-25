@@ -209,8 +209,8 @@ fn within(a: f64, b: f64, proportion: f64) -> bool {
 mod tests {
     use super::*;
     use silico_protocol::{
-        Blob, Description, LooseShapes, ReadSolid, ShapeData, ShapeSummary, SolidFault, StepPlace,
-        StepShape, StepSolid, Topology,
+        Blob, Description, LooseShapes, ReadSolid, ShapeData, ShapeSummary, SolidFault,
+        StepLeftOut, StepPlace, StepShape, StepSolid, StepUses, Topology,
     };
 
     fn read(shapes: Vec<StepCame>, triangulated: u32) -> StepRead {
@@ -232,7 +232,8 @@ mod tests {
                 })
                 .collect(),
             loose: LooseShapes::default(),
-            unplaced: 0,
+            uses: StepUses::default(),
+            left_out: StepLeftOut::default(),
             triangulated,
             other_files: 0,
         }

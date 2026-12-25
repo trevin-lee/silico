@@ -95,6 +95,7 @@ private:
 std::unique_ptr<StepWriter> step_writer();
 
 struct StepLink;
+struct StepUse;
 struct StepNoted;
 struct StepNote;
 struct StepFar;
@@ -121,11 +122,12 @@ public:
   bool parsed() const;
   uint32_t number(uint32_t index) const;
   rust::Vec<StepNoted> noted() const;
+  rust::Vec<StepNoted> noted_uses() const;
   StepNote note(StepNoted noted) const;
   StepFar far_point(double limit) const;
   rust::Vec<uint32_t> stated() const;
   rust::Vec<StepLink> links() const;
-  rust::Vec<StepBetween> passed_by() const;
+  rust::Vec<StepUse> uses() const;
   rust::Vec<StepBetween> shared(rust::Slice<const uint32_t> representations) const;
   rust::Vec<uint32_t> roots();
   rust::Vec<StepFrame> frames_in(uint32_t representation);
@@ -149,7 +151,7 @@ public:
   StepPlaced place(uint32_t solid) const;
   std::unique_ptr<std::string> brep_there(uint32_t solid) const;
 
-  uint32_t unread() const;
+  rust::Vec<uint32_t> unread() const;
   uint32_t triangulated() const;
   uint32_t other_files() const;
 

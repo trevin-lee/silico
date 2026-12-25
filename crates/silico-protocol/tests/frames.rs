@@ -17,8 +17,8 @@ use silico_protocol::{
 };
 use silico_protocol::{
     BrepDefect, Camera, EDGE_BIT, LooseShapes, Projection, ReadSolid, RenderBody, RenderScene,
-    ShapeCounts, SolidFault, StepCame, StepCount, StepFault, StepFile, StepPart, StepPlace,
-    StepRead, StepShape, StepSolid, StepUnwritten,
+    ShapeCounts, SolidFault, StepCame, StepCount, StepFault, StepFile, StepLeftOut, StepPart,
+    StepPlace, StepRead, StepShape, StepSolid, StepUnwritten, StepUses,
 };
 use silico_protocol::{CopiesOp, Placement};
 use silico_protocol::{Curve, Distance, FaceFrame, FaceRegions, Region, SketchPlane};
@@ -1155,7 +1155,16 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
                 edges: 14,
                 ..LooseShapes::default()
             },
-            unplaced: 1,
+            uses: StepUses {
+                placed: 2,
+                shown: 92,
+                bare: 0,
+                left: 1,
+            },
+            left_out: StepLeftOut {
+                total: 101,
+                first: (1..=100).collect(),
+            },
             triangulated: 2,
             other_files: u32::MAX,
         }))),

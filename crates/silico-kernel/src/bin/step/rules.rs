@@ -154,6 +154,14 @@ impl Assembly {
             .filter(|link| link.way != StepWay::Unsaid && self.over.contains(&link.held))
     }
 
+    /// Every link that leads to no solid.
+    pub(super) fn bare(&self) -> impl Iterator<Item = &StepLink> {
+        self.held
+            .values()
+            .flatten()
+            .filter(|link| !self.over.contains(&link.held))
+    }
+
     /// The entities over a solid that nothing holds, by the file's own account.
     pub(super) fn tops(&self) -> Vec<u32> {
         let held: BTreeSet<u32> = self.stated().map(|link| link.held).collect();
@@ -203,7 +211,8 @@ impl Assembly {
 
     /// What keeps OCCT from going down it, if anything: that it holds itself, comes to more
     /// than [`MAX_STEP_PLACES`] places, or uses a part by the place of a shape that's no part's,
-    /// a solid in one or the other.
+    /// a solid in one or the other, or that isn't a part's alone, which brings the worker down
+    /// whatever's in them.
     pub(super) fn fault(&self) -> Option<StepFault> {
         if let Some(entity) = self.holds_itself() {
             return Some(StepFault::HoldsItself { entity });
@@ -215,8 +224,11 @@ impl Assembly {
         self.held
             .values()
             .flatten()
-            .filter(|link| link.way == StepWay::Lost)
-            .filter(|link| self.over.contains(&link.held) || self.over.contains(&link.from))
+            .filter(|link| match link.way {
+                StepWay::Lost => self.over.contains(&link.held) || self.over.contains(&link.from),
+                StepWay::Untold => true,
+                _ => false,
+            })
             .map(|link| link.by)
             .min()
             .map(|entity| StepFault::NoPart { entity })
@@ -398,8 +410,10 @@ pub(super) fn by_number<E>(
         | StepFault::TwoUnits { entity }
         | StepFault::Misplaced { entity, .. }
         | StepFault::Repeated { entity } => *entity = number(*entity)?,
+        // The last by the file's own number already: it may be none of the model's.
         StepFault::NotStep
         | StepFault::Damaged { .. }
+        | StepFault::Unaccounted { .. }
         | StepFault::TooManyPlaces { .. }
         | StepFault::TooManySolids { .. }
         | StepFault::Unnumbered => {}
@@ -422,6 +436,7 @@ mod tests {
             by: 0,
             from: 0,
             to: 0,
+            used: 0,
         }
     }
 
@@ -629,6 +644,14 @@ mod tests {
         });
         let two = two.into_iter().chain([link(12, 90)]).collect();
         assert_eq!(linked(two).fault(), refused);
+        // One OCCT would crash on, with no solid anywhere.
+        let untold = StepLink {
+            way: StepWay::Untold,
+            by: 70,
+            from: 22,
+            ..link(1, 3)
+        };
+        assert_eq!(linked(vec![untold]).fault(), refused);
     }
 
     const MM: StepUnits = StepUnits {

@@ -51,6 +51,7 @@
 #include <StepRepr_DefinitionalRepresentation.hxx>
 #include <StepRepr_GlobalUnitAssignedContext.hxx>
 #include <StepRepr_ItemDefinedTransformation.hxx>
+#include <StepRepr_MakeFromUsageOption.hxx>
 #include <StepRepr_MappedItem.hxx>
 #include <StepRepr_NextAssemblyUsageOccurrence.hxx>
 #include <StepRepr_PropertyDefinition.hxx>
@@ -66,6 +67,8 @@
 #include <StepRepr_ShapeAspect.hxx>
 #include <StepRepr_ShapeRepresentationRelationship.hxx>
 #include <StepRepr_ShapeRepresentationRelationshipWithTransformation.hxx>
+#include <StepRepr_SpecifiedHigherUsageOccurrence.hxx>
+#include <StepRepr_SuppliedPartRelationship.hxx>
 #include <StepShape_ClosedShell.hxx>
 #include <StepShape_ContextDependentShapeRepresentation.hxx>
 #include <StepShape_PolyLoop.hxx>
@@ -241,6 +244,9 @@ enum class Way {
   Nowhere,
   // By the place of a shape that's no part's, for which OCCT takes whatever it finds.
   Lost,
+  // By the place of a shape that a definition of no part comes to first, where OCCT looks for
+  // the part's and follows what isn't there: it can't be let near it.
+  Untold,
   // Where the file doesn't put it, though OCCT goes there: a part placed for another, or a
   // shape that a drawing's tie brings once more.
   Unsaid,
@@ -248,8 +254,8 @@ enum class Way {
 
 // That one entity holds another: a part the parts it uses and its shapes, a representation
 // what its items map and its solids. `by` is the placement, whose frames are measured in the
-// representations `from`, what's placed, and `to`; or the use whose place is lost, `from` then
-// the shape its place is stated of.
+// representations `from`, what's placed, and `to`; or the use whose place is lost or untold,
+// `from` then the shape its place is stated of.
 struct Link {
   int holder = 0, held = 0;
   Way way = Way::Within;
@@ -258,6 +264,33 @@ struct Link {
   bool tied = false;
   // The entities that say so.
   std::vector<int> through;
+  // The use of a shape that says so (`Use`), 0 for what no use says.
+  int use = 0;
+};
+
+// What became of a use of a shape, where no link of its own (`Link::use`, `Link::by`) says it.
+enum class Fate {
+  // It puts nothing anywhere: a drawing's, or one that says something else of what it's between.
+  Shown,
+  // OCCT makes nothing of it, and it may be of a solid.
+  Left,
+  // There's no solid in what it's of.
+  Bare,
+  // OCCT goes by it, wherever it comes to either of what it's between.
+  Tied,
+  // OCCT goes by nothing it says, so it's left out where either of what it's between is over a
+  // solid, or isn't there.
+  Passed,
+  // It's `first`, an item, that puts what it's of where it goes.
+  By,
+};
+
+// A use of a shape and what became of it: an entity by which the file says where a shape goes
+// (src/bin/step/uses.rs), and the two it's between, where that tells.
+struct Use {
+  int entity = 0;
+  Fate fate = Fate::Left;
+  int first = 0, second = 0;
 };
 
 // A direction, if one's given: the ratios it's written with.
@@ -327,21 +360,32 @@ public:
   // notes it and goes on, with nothing where a reference was, another entity where one was to
   // nothing, and where a number was whatever the memory held.
   std::vector<std::pair<int, int>> noted() const {
-    std::vector<std::pair<int, int>> all;
-    auto each = [&](int entity) {
-      const int notes = check(entity)->NbFails();
-      for (int k = 1; k <= notes; ++k) {
-        all.emplace_back(entity, k);
-      }
-    };
-    each(0);
-    const std::vector<bool> on = rested_on();
+    std::vector<int> on{0};
+    const std::vector<bool> rested = rested_on();
     for (int i = 1; i <= model()->NbEntities(); ++i) {
-      if (on[index(i)]) {
-        each(i);
+      if (rested[index(i)]) {
+        on.push_back(i);
       }
     }
-    return all;
+    return notes_of(on);
+  }
+  // The same, of each use of a shape that's of a kind OCCT knows.
+  std::vector<std::pair<int, int>> noted_uses() const {
+    std::set<int> all;
+    for (const Use &one : uses_) {
+      all.insert(one.entity);
+    }
+    for (const Link &one : links_) {
+      all.insert({one.use, one.by});
+    }
+    all.erase(0);
+    std::vector<int> known;
+    for (const int one : all) {
+      if (!is_unknown(model()->Value(one))) {
+        known.push_back(one);
+      }
+    }
+    return notes_of(known);
   }
   Note note(int entity, int nth) const {
     const Handle(Interface_Check) from = check(entity);
@@ -380,22 +424,9 @@ public:
   // a place for each at the least.
   const std::vector<Link> &links() const { return links_; }
 
-  // The relationships with a transformation that no use's place goes by, which OCCT then passes
-  // by, each between the parts whose shapes it ties, or the shapes, where they're no part's.
-  std::vector<Between> passed_by() const {
-    std::vector<Between> all;
-    auto of = [&](const Handle(StepRepr_Representation) & rep) {
-      const int part = parts_.of(at(rep));
-      return part != 0 ? part : at(rep);
-    };
-    for (int i = 1; i <= model()->NbEntities(); ++i) {
-      const auto tie = entity<StepRepr_ShapeRepresentationRelationshipWithTransformation>(i);
-      if (!tie.IsNull() && gone_by_.count(i) == 0) {
-        all.push_back({i, of(tie->Rep1()), of(tie->Rep2())});
-      }
-    }
-    return all;
-  }
+  // The uses of a shape that no link gives, and what became of each. One that neither these nor
+  // the links give is one this reader has no account of, and the worker refuses the file.
+  const std::vector<Use> &uses() const { return uses_; }
 
   // What solids of two of `representations` with different contexts are both made of: a solid,
   // or what bounds one down to its edges' curves, each time one comes to it that another did
@@ -647,8 +678,8 @@ public:
 
   // The entities OCCT doesn't know that hold a closed shell nothing it knows does: solids, as
   // like as not, which nothing else says were in the file.
-  uint32_t unread() const {
-    uint32_t n = 0;
+  std::vector<int> unread() const {
+    std::vector<int> all;
     // Each shell, and whether only such entities hold it, asked once.
     std::map<int, bool> shells;
     for (int i = 1; i <= model()->NbEntities(); ++i) {
@@ -665,12 +696,12 @@ public:
           shell->second = only_unknown_hold(held.Value());
         }
         if (shell->second) {
-          ++n;
+          all.push_back(i);
           break;
         }
       }
     }
-    return n;
+    return all;
   }
 
   // The name and id of the product a stated solid is in, as the file's bytes give them (UTF-8
@@ -832,6 +863,17 @@ private:
     return entity == 0 ? model()->GlobalCheck(true) : model()->Check(entity, true);
   }
 
+  std::vector<std::pair<int, int>> notes_of(const std::vector<int> &entities) const {
+    std::vector<std::pair<int, int>> all;
+    for (const int one : entities) {
+      const int notes = check(one)->NbFails();
+      for (int k = 1; k <= notes; ++k) {
+        all.emplace_back(one, k);
+      }
+    }
+    return all;
+  }
+
   // An entity's index in the model, 0 for none.
   int at(const Handle(Standard_Transient) & one) const {
     return one.IsNull() ? 0 : model()->Number(one);
@@ -862,17 +904,17 @@ private:
     return false;
   }
 
-  // The parts' definitions that `one`, of a kind OCCT doesn't know, refers to itself, and in no
-  // list, as a use does its assembly's and its part's.
-  std::vector<int> parts_in(const Handle(Standard_Transient) & one) const {
-    std::vector<int> all;
-    for (auto kind = Handle(StepData_UndefinedEntity)::DownCast(one); !kind.IsNull();
-         kind = kind->Next()) {
-      const Handle(Interface_UndefinedContent) said = kind->UndefinedContent();
+  // The entities of `kind` that `one`, of a kind OCCT doesn't know, refers to itself, and in no
+  // list, as a use does what it's between.
+  static std::vector<Handle(Standard_Transient)> named_by(const Handle(Standard_Transient) & one,
+                                                          const Handle(Standard_Type) & kind) {
+    std::vector<Handle(Standard_Transient)> all;
+    for (auto part = Handle(StepData_UndefinedEntity)::DownCast(one); !part.IsNull();
+         part = part->Next()) {
+      const Handle(Interface_UndefinedContent) said = part->UndefinedContent();
       for (int k = 1; k <= said->NbParams(); ++k) {
-        if (said->IsParamEntity(k) &&
-            said->ParamEntity(k)->IsKind(STANDARD_TYPE(StepBasic_ProductDefinition))) {
-          all.push_back(at(said->ParamEntity(k)));
+        if (said->IsParamEntity(k) && said->ParamEntity(k)->IsKind(kind)) {
+          all.push_back(said->ParamEntity(k));
         }
       }
     }
@@ -914,7 +956,7 @@ private:
   struct Parts {
     std::map<int, int> first;
     std::set<std::pair<int, int>> shapes;
-    std::map<std::pair<int, int>, int> mapped;
+    std::map<std::pair<int, int>, std::vector<int>> mapped;
     std::set<int> used;
 
     int of(int representation) const {
@@ -924,10 +966,15 @@ private:
     int has(int part, int representation) const {
       return shapes.count({part, representation}) != 0 ? 1 : 0;
     }
-    // Takes one of the items in `part`'s shapes that map one of `other`'s, if one's left.
-    bool take(int part, int other) {
+    // Takes one of the items in `part`'s shapes that map one of `other`'s, 0 if none's left.
+    int take(int part, int other) {
       const auto found = mapped.find({part, other});
-      return found != mapped.end() && found->second-- > 0;
+      if (found == mapped.end() || found->second.empty()) {
+        return 0;
+      }
+      const int item = found->second.back();
+      found->second.pop_back();
+      return item;
     }
   };
   Parts parts() {
@@ -977,7 +1024,7 @@ private:
         const int part = part_with(rep), other = part_with(shape);
         // One listed twice is one copy, brought twice.
         if (part != 0 && other != 0 && items.emplace(part, at(item)).second) {
-          ++all.mapped[{part, other}];
+          all.mapped[{part, other}].push_back(at(item));
         }
       }
     }
@@ -1031,11 +1078,23 @@ private:
         link_shape(shape);
       } else if (const auto rep = entity<StepShape_ShapeRepresentation>(i); !rep.IsNull()) {
         link_items(rep, most);
-      } else {
-        link_unheld(model()->Value(i));
-        if (const auto between = parts_in(model()->Value(i)); between.size() == 2) {
-          link_unfollowed(between[0], between[1]);
+      } else if (const auto item = entity<StepRepr_MappedItem>(i); !item.IsNull()) {
+        const Held by = held_by(item);
+        if (by.lost || !by.shape || mapped(item->MappingSource()).IsNull()) {
+          link_unheld(item, item->MappingSource(),
+                      by.is_shown() || is_a_drawings(item) || is_in_its_place(item));
         }
+      } else if (const auto map = entity<StepRepr_RepresentationMap>(i); !map.IsNull()) {
+        if (!is_gone_by(map)) {
+          link_unheld(map, map, false);
+        }
+      } else if (is_unknown(model()->Value(i))) {
+        link_unknown(model()->Value(i));
+      }
+    }
+    for (int i = 1; i <= model()->NbEntities(); ++i) {
+      if (const auto tie = entity<StepRepr_RepresentationRelationship>(i); !tie.IsNull()) {
+        say_of(tie);
       }
     }
     for (size_t k = 0; k < links_.size(); ++k) {
@@ -1057,6 +1116,7 @@ private:
         continue;
       }
       Link other = one;
+      tied_by_.insert(tied.tie);
       other.held = tied.shape;
       other.way = tied.drawing && one.way == Way::Own ? Way::Within : one.way;
       other.tied = true;
@@ -1072,6 +1132,10 @@ private:
   // it is.
   void link_use(const Handle(StepBasic_ProductDefinitionRelationship) & use) {
     const int in = at(use->RelatingProductDefinition()), used = at(use->RelatedProductDefinition());
+    if (in == 0 || used == 0) {
+      uses_.push_back({at(use), Fate::Left});
+      return;
+    }
     // OCCT goes by no other kind of use, and one of another kind may only say more of one.
     const bool followed = use->IsKind(STANDARD_TYPE(StepRepr_NextAssemblyUsageOccurrence));
     std::vector<Link> places;
@@ -1092,12 +1156,20 @@ private:
         if (first == 0 || second == 0) {
           continue;
         }
-        gone_by_.insert(at(tie));
+        for (const auto &rep : {tie->Rep1(), tie->Rep2()}) {
+          if (followed && is_defined_otherwise(rep)) {
+            link({in, used, Way::Untold, at(use), at(rep), 0, false, {}, at(use)});
+          }
+        }
         Link one;
         one.holder = in;
         one.held = used;
+        one.use = at(use);
         one.through = {at(use), at(of.Value()), at(states), at(tie)};
-        if (tie->IsKind(STANDARD_TYPE(StepRepr_ShapeRepresentationRelationshipWithTransformation))) {
+        if (!tie->IsKind(STANDARD_TYPE(StepRepr_ShapeRepresentationRelationshipWithTransformation))) {
+          tied_by_.insert(at(tie));
+        } else {
+          gone_by_.insert(at(tie));
           // The file's own account: which end is a shape of the part placed, and which of the one
           // it's in. OCCT's is `reversed`, below, by the first part of each alone; where the two
           // differ, so does where a solid came from where the file puts it.
@@ -1119,15 +1191,22 @@ private:
     }
     if (places.empty()) {
       if (!followed) {
-        link_unfollowed(in, used);
-      } else if (!parts_.take(in, used)) {
+        link_unfollowed(at(use), in, used, says_more(use) ? Fate::Shown : Fate::Passed);
+      } else if (const int item = parts_.take(in, used); item != 0) {
+        uses_.push_back({at(use), Fate::By, item});
+      } else {
         // Not said here where, nor by an item in the assembly's shapes that no other use took.
-        link({in, used, Way::Nowhere, 0, 0, 0, false, {at(use)}});
+        link({in, used, Way::Nowhere, 0, 0, 0, false, {at(use)}, at(use)});
       }
     } else if (followed && came == 0) {
       // By that shape, or whatever's tied to it.
-      const Link lost{in, used, Way::Lost, at(use), named, 0, false, {at(use)}};
+      const Link lost{in, used, Way::Lost, at(use), named, 0, false, {at(use)}, at(use)};
       link(lost);
+      for (const Link &one : places) {
+        if (one.by != 0) {
+          uses_.push_back({one.by, Fate::Passed, in, used});
+        }
+      }
       for (const Tied &tied : tied_to(entity<StepRepr_Representation>(named))) {
         Link other = lost;
         other.from = tied.shape;
@@ -1143,13 +1222,24 @@ private:
     }
   }
 
-  // A part that items in the shapes of `in` map, said to be used in it by nothing OCCT goes by: a
-  // use of another kind, or one misspelt. OCCT takes it for a part nothing uses, unless something
-  // else does, and brings it where it was drawn besides, which is nowhere the file puts it.
-  void link_unfollowed(int in, int used) {
+  // A part said to be used in `in`, and not where, by a `use` OCCT doesn't go by: one of another
+  // kind, or misspelt. Where items in the shapes of `in` map it, OCCT takes it for a part nothing
+  // uses, unless something else does, and brings it where it was drawn besides, which is nowhere
+  // the file puts it. Where none do, that's what `otherwise` says.
+  void link_unfollowed(int use, int in, int used, Fate otherwise) {
     if (parts_.mapped.count({in, used}) != 0 && parts_.used.count(used) == 0) {
-      link({in, used, Way::Nowhere, 0, 0, 0, false, {}});
+      link({in, used, Way::Nowhere, 0, 0, 0, false, {}, use});
+    } else {
+      uses_.push_back({use, otherwise, in, used});
     }
+  }
+
+  // Whether a relationship of two parts says something else of them than that one's used in the
+  // other: which of an assembly's a use further down it is, or what one's made or bought from.
+  static bool says_more(const Handle(StepBasic_ProductDefinitionRelationship) & use) {
+    return use->IsKind(STANDARD_TYPE(StepRepr_SpecifiedHigherUsageOccurrence)) ||
+           use->IsKind(STANDARD_TYPE(StepRepr_MakeFromUsageOption)) ||
+           use->IsKind(STANDARD_TYPE(StepRepr_SuppliedPartRelationship));
   }
 
   // A part's shape, or one of an aspect of it.
@@ -1179,8 +1269,10 @@ private:
       }
       if (const auto map = Handle(StepRepr_MappedItem)::DownCast(item); !map.IsNull()) {
         if (const auto shape = mapped(map->MappingSource()); !shape.IsNull()) {
-          const Link one{holder,    at(shape), Way::Placed, at(map),
-                         at(shape), holder,    false,       {at(map), at(map->MappingSource())}};
+          const Link one{holder,    at(shape), Way::Placed,
+                         at(map),   at(shape), holder,
+                         false,     {at(map), at(map->MappingSource())},
+                         at(map)};
           link(one);
           link_tied(one, shape);
         }
@@ -1190,52 +1282,111 @@ private:
     }
   }
 
-  // A shape that's mapped, and by nothing OCCT makes a copy of: by an item that nothing holds,
-  // or that only a plain `REPRESENTATION` or an entity OCCT doesn't know does; by an entity it
-  // doesn't know in an item's place, whatever shape holds it; or for no item at all. A camera's
-  // map is a drawing's, and so is what only a drawing holds. One that only a style holds, which
-  // Autodesk's files have, says how something looks and places nothing.
-  void link_unheld(const Handle(Standard_Transient) & one) {
-    Handle(StepRepr_RepresentationMap) map;
-    if (const auto item = Handle(StepRepr_MappedItem)::DownCast(one); !item.IsNull()) {
-      const Held by = held_by(item);
-      if (by.astray() && !by.shape) {
-        map = item->MappingSource();
-      }
-    } else if (is_unknown(one)) {
-      const Held by = held_by(one);
-      const bool lost = by.astray() || by.shape;
-      for (Interface_EntityIterator held = graph().Shareds(one);
-           lost && held.More() && map.IsNull(); held.Next()) {
-        map = Handle(StepRepr_RepresentationMap)::DownCast(held.Value());
-      }
-    } else if (!shared_by(one, STANDARD_TYPE(StepRepr_MappedItem)) &&
-               !shared_by(one, STANDARD_TYPE(StepData_UndefinedEntity))) {
-      map = Handle(StepRepr_RepresentationMap)::DownCast(one);
-    }
-    if (!map.IsNull() && !map->IsKind(STANDARD_TYPE(StepVisual_CameraUsage))) {
-      link({at(one), at(mapped(map)), Way::Nowhere, 0, 0, 0, false, {}});
+  // A shape that's mapped, and by nothing OCCT makes a copy of. `one` says so: an item that no
+  // shape holds, or one that something OCCT makes nothing of holds too; an entity it doesn't know
+  // in an item's place, whatever shape holds it; or the map itself, if no item goes by it. A
+  // camera's map is a drawing's, and so is one that's only `shown`.
+  void link_unheld(const Handle(Standard_Transient) & one,
+                   const Handle(StepRepr_RepresentationMap) & map, bool shown) {
+    if (shown || (!map.IsNull() && map->IsKind(STANDARD_TYPE(StepVisual_CameraUsage)))) {
+      uses_.push_back({at(one), Fate::Shown});
+    } else if (const auto shape = mapped(map); !shape.IsNull()) {
+      link({at(one), at(shape), Way::Nowhere, 0, 0, 0, false, {}, at(one)});
+    } else {
+      // What isn't a shape, or isn't there.
+      const bool bare = !map.IsNull() && !map->MappedRepresentation().IsNull() &&
+                        !holds_solids(map->MappedRepresentation());
+      uses_.push_back({at(one), bare ? Fate::Bare : Fate::Left});
     }
   }
 
-  // What holds an item: a shape; a drawing or another way to show one, a saved view that's a
-  // shape too, and so of a kind OCCT doesn't know, among them (NIST's files have those); what
-  // OCCT makes nothing of, a plain `REPRESENTATION` or another entity it doesn't know; or nothing.
-  struct Held {
-    bool nothing = true, shape = false, drawing = false, lost = false;
+  // Whether an item, or what stands in one's place, goes by `map`.
+  bool is_gone_by(const Handle(StepRepr_RepresentationMap) & map) const {
+    for (Interface_EntityIterator by = graph().Sharings(map); by.More(); by.Next()) {
+      if (by.Value()->IsKind(STANDARD_TYPE(StepRepr_MappedItem))) {
+        return true;
+      }
+      const auto maps = named_by(by.Value(), STANDARD_TYPE(StepRepr_RepresentationMap));
+      if (std::find(maps.begin(), maps.end(), map) != maps.end()) {
+        return true;
+      }
+    }
+    return false;
+  }
 
-    // What a drawing holds is its own, whatever else says something of it.
-    bool astray() const { return nothing || (lost && !drawing); }
+  // An entity OCCT doesn't know, which it passes by, if it's a use of a shape by what it refers
+  // to: a map, as an item does; two parts, as a use of one in the other; or two shapes, or a
+  // transformation, as a relationship that places one.
+  void link_unknown(const Handle(Standard_Transient) & one) {
+    const auto maps = named_by(one, STANDARD_TYPE(StepRepr_RepresentationMap));
+    if (!maps.empty()) {
+      const bool shown = held_by(one).is_shown();
+      for (const auto &map : maps) {
+        link_unheld(one, Handle(StepRepr_RepresentationMap)::DownCast(map), shown);
+      }
+      return;
+    }
+    const auto parts = named_by(one, STANDARD_TYPE(StepBasic_ProductDefinition));
+    if (parts.size() >= 2) {
+      link_unfollowed(at(one), at(parts[0]), at(parts[1]), Fate::Passed);
+      return;
+    }
+    const auto shapes = named_by(one, STANDARD_TYPE(StepShape_ShapeRepresentation));
+    if (shapes.size() >= 2) {
+      uses_.push_back({at(one), Fate::Passed, of_part(at(shapes[0])), of_part(at(shapes[1]))});
+    } else if (!named_by(one, STANDARD_TYPE(StepRepr_ItemDefinedTransformation)).empty()) {
+      uses_.push_back({at(one), Fate::Left});
+    }
+  }
+
+  // A relationship of two representations, once what OCCT goes by is known: one with a
+  // transformation, or a plain one of two shapes, is a use of the one in the other. One of
+  // another kind is a drawing's, or ties to a shape what isn't one.
+  void say_of(const Handle(StepRepr_RepresentationRelationship) & tie) {
+    const int i = at(tie);
+    if (gone_by_.count(i) != 0) {
+      return;
+    }
+    const Use one{i, Fate::Passed, of_part(at(tie->Rep1())), of_part(at(tie->Rep2()))};
+    const bool of_shapes = is_shape(tie->Rep1()) && is_shape(tie->Rep2());
+    const bool is_use =
+        tie->IsKind(STANDARD_TYPE(StepRepr_ShapeRepresentationRelationshipWithTransformation)) ||
+        is_plain_tie(tie) ||
+        (of_shapes && tie->DynamicType() == STANDARD_TYPE(StepRepr_RepresentationRelationship));
+    uses_.push_back(one);
+    if (tied_by_.count(i) != 0) {
+      uses_.back().fate = Fate::Tied;
+    } else if (!is_use) {
+      uses_.back().fate = Fate::Shown;
+    }
+  }
+  static bool is_shape(const Handle(StepRepr_Representation) & rep) {
+    return !rep.IsNull() && rep->IsKind(STANDARD_TYPE(StepShape_ShapeRepresentation));
+  }
+  // The part whose shape a representation is, or the representation, where it's no part's.
+  int of_part(int representation) const {
+    const int part = parts_.of(representation);
+    return part != 0 ? part : representation;
+  }
+
+  // What holds an item: a shape; a drawing or another way to show one, a saved view that's a
+  // shape too, and so of a kind OCCT doesn't know, among them (NIST's files have those); or what
+  // OCCT makes nothing of where it held a shape's items, a plain `REPRESENTATION` or an entity
+  // it doesn't know with a context for them.
+  struct Held {
+    bool shape = false, drawing = false, lost = false;
+
+    // Whether only a drawing holds it, whatever else says something of it.
+    bool is_shown() const { return drawing && !shape && !lost; }
   };
   Held held_by(const Handle(Standard_Transient) & item) const {
     Held by;
     for (Interface_EntityIterator of = graph().Sharings(item); of.More(); of.Next()) {
       const Handle(Standard_Transient) & holder = of.Value();
-      by.nothing = false;
       if (is_unknown_drawing(holder)) {
         by.drawing = true;
-      } else if (is_unknown(holder) ||
-                 holder->DynamicType() == STANDARD_TYPE(StepRepr_Representation)) {
+      } else if (holder->DynamicType() == STANDARD_TYPE(StepRepr_Representation) ||
+                 !named_by(holder, STANDARD_TYPE(StepRepr_RepresentationContext)).empty()) {
         by.lost = true;
       } else if (holder->IsKind(STANDARD_TYPE(StepShape_ShapeRepresentation))) {
         by.shape = true;
@@ -1244,6 +1395,21 @@ private:
       }
     }
     return by;
+  }
+
+  // Whether `item` is of a drawing's own kind: a camera's image, a text, or a template's.
+  static bool is_a_drawings(const Handle(StepRepr_MappedItem) & item) {
+    return item->DynamicType() != STANDARD_TYPE(StepRepr_MappedItem);
+  }
+
+  // Whether `item`, which no shape holds, maps the shape of a part nothing uses onto itself, its
+  // target the map's own origin: it's where that shape is anyway, and says how it looks there, as
+  // Autodesk's files have it, held by a style alone.
+  bool is_in_its_place(const Handle(StepRepr_MappedItem) & item) const {
+    const Handle(StepRepr_RepresentationMap) map = item->MappingSource();
+    const int part = parts_.of(at(mapped(map)));
+    return part != 0 && parts_.used.count(part) == 0 && !item->MappingTarget().IsNull() &&
+           item->MappingTarget() == map->MappingOrigin();
   }
 
   // The shape `map` maps, if it's one.
@@ -1383,6 +1549,29 @@ private:
            one->IsKind(STANDARD_TYPE(StepVisual_TessellatedShell));
   }
 
+  // Whether what says what `rep` is the shape of, up to the first that says a part, says it of
+  // something with no property, an aspect of a part or a use of one: OCCT follows each without
+  // looking, as it goes by a use's place (STEPConstruct_Assembly::CheckSRRReversesNAUO). Each
+  // asked once.
+  bool is_defined_otherwise(const Handle(StepRepr_Representation) & rep) {
+    const auto [found, is_new] = defined_otherwise_.emplace(at(rep), false);
+    if (!is_new) {
+      return found->second;
+    }
+    for (Interface_EntityIterator by = graph().Sharings(rep); by.More(); by.Next()) {
+      const auto shape = Handle(StepShape_ShapeDefinitionRepresentation)::DownCast(by.Value());
+      if (shape.IsNull() || shape->UsedRepresentation() != rep) {
+        continue;
+      }
+      const auto property = shape->Definition().PropertyDefinition();
+      found->second = property.IsNull();
+      if (property.IsNull() || !property->Definition().ProductDefinition().IsNull()) {
+        break;
+      }
+    }
+    return found->second;
+  }
+
   // Whether a representation has a solid or a mapped item, each asked once.
   bool holds_solids(const Handle(StepRepr_Representation) & rep) {
     const auto [found, is_new] = holds_solids_.emplace(at(rep), false);
@@ -1474,16 +1663,19 @@ private:
   // Entities `angle_in` went through and found no angle below.
   std::set<int> no_angle_;
   // What `find_links` finds: the parts, the links, those that hold each entity, the shapes tied
-  // to each it asked of, and the relationships a use's place goes by.
+  // to each it asked of, the relationships a use's place goes by and those a tied shape comes by,
+  // and the uses no link gives.
   Parts parts_;
   std::vector<Link> links_;
   std::map<int, std::vector<size_t>> up_;
   std::map<int, std::vector<Tied>> tied_;
-  std::set<int> gone_by_;
+  std::set<int> gone_by_, tied_by_;
+  std::vector<Use> uses_;
   // The items of each representation `has_item` was asked of, whether each `holds_solids` was
-  // asked of does, and whether a transformation goes by each frame `frames_in` came to.
+  // asked of does, and each `is_defined_otherwise` was is, and whether a transformation goes by
+  // each frame `frames_in` came to.
   std::map<int, std::unordered_set<int>> items_;
-  std::map<int, bool> holds_solids_, placing_;
+  std::map<int, bool> holds_solids_, defined_otherwise_, placing_;
   TopoDS_Shape shape_;
   Tally tally_;
 };

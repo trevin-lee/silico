@@ -54,6 +54,8 @@ mod ffi {
         Nowhere,
         /// By the place of a shape that's no part's.
         Lost,
+        /// By that of a shape whose definition OCCT follows to what isn't there.
+        Untold,
         /// Where the file doesn't put it, though OCCT goes there: a part placed for another, or
         /// a shape a drawing's tie brings once more.
         Unsaid,
@@ -61,8 +63,8 @@ mod ffi {
 
     /// That one of a file's entities holds another (step.h says what the reader's numbers
     /// are). `by` is the placement, its frames measured in the representations `from`, what's
-    /// placed, and `to`; or the use whose place is lost, `from` then the shape its place is
-    /// stated of. Each 0 for none.
+    /// placed, and `to`; or the use whose place is lost or untold, `from` then the shape its
+    /// place is stated of. `used` is the use of a shape that says so. Each 0 for none.
     #[derive(Debug, Clone, Copy)]
     struct StepLink {
         holder: u32,
@@ -71,6 +73,35 @@ mod ffi {
         by: u32,
         from: u32,
         to: u32,
+        used: u32,
+    }
+
+    /// What became of a use of a shape that no link gives.
+    #[repr(u8)]
+    #[derive(Debug)]
+    enum StepFate {
+        /// It puts nothing anywhere: a drawing's, or one that says something else of what it's
+        /// between.
+        Shown,
+        /// OCCT makes nothing of it, and it may be of a solid.
+        Left,
+        /// There's no solid in what it's of.
+        Bare,
+        /// OCCT goes by it, wherever it comes to either of what it's between.
+        Tied,
+        /// OCCT goes by nothing it says.
+        Passed,
+        /// It's `first`, an item, that puts what it's of where it goes.
+        By,
+    }
+
+    /// A use of a shape, what became of it, and the two it's between, each 0 for none.
+    #[derive(Debug, Clone, Copy)]
+    struct StepUse {
+        entity: u32,
+        fate: StepFate,
+        first: u32,
+        second: u32,
     }
 
     /// Which of the notes OCCT made of an entity, or of the file as a whole (0), from 1.
@@ -195,11 +226,12 @@ mod ffi {
         fn parsed(self: &StepReading) -> bool;
         fn number(self: &StepReading, entity: u32) -> Result<u32>;
         fn noted(self: &StepReading) -> Result<Vec<StepNoted>>;
+        fn noted_uses(self: &StepReading) -> Result<Vec<StepNoted>>;
         fn note(self: &StepReading, noted: StepNoted) -> Result<StepNote>;
         fn far_point(self: &StepReading, limit: f64) -> Result<StepFar>;
         fn stated(self: &StepReading) -> Result<Vec<u32>>;
         fn links(self: &StepReading) -> Result<Vec<StepLink>>;
-        fn passed_by(self: &StepReading) -> Result<Vec<StepBetween>>;
+        fn uses(self: &StepReading) -> Result<Vec<StepUse>>;
         fn shared(self: &StepReading, representations: &[u32]) -> Result<Vec<StepBetween>>;
         fn roots(self: Pin<&mut StepReading>) -> Result<Vec<u32>>;
         fn frames_in(self: Pin<&mut StepReading>, representation: u32) -> Result<Vec<StepFrame>>;
@@ -224,7 +256,7 @@ mod ffi {
         fn shape_of(self: &StepReading, solid: u32) -> Result<u32>;
         fn place(self: &StepReading, solid: u32) -> Result<StepPlaced>;
         fn brep_there(self: &StepReading, solid: u32) -> Result<UniquePtr<CxxString>>;
-        fn unread(self: &StepReading) -> Result<u32>;
+        fn unread(self: &StepReading) -> Result<Vec<u32>>;
         fn triangulated(self: &StepReading) -> Result<u32>;
         fn other_files(self: &StepReading) -> Result<u32>;
     }

@@ -73,7 +73,7 @@ fn a_files_solids_come_in_its_order_each_with_its_product_and_measures() {
     assert_eq!(solids.len(), 3);
     assert_eq!(read.loose, LooseShapes::default());
     assert_eq!(
-        (read.unplaced, read.triangulated, read.other_files),
+        (read.left_out.total, read.triangulated, read.other_files),
         (0, 0, 0)
     );
 }
