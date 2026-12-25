@@ -76,6 +76,30 @@ inline TopTools_ListOfShape across_torus(const TopoDS_Face &face) {
   return arcs;
 }
 
+// `shape` again, each part of it as it was but for the faces cut, whose quarters are where they were.
+inline TopoDS_Shape quartered(const TopoDS_Shape &shape, const TopTools_IndexedMapOfShape &faces,
+                              const std::map<int, TopTools_ListOfShape> &quarters) {
+  const BRep_Builder builder;
+  TopoDS_Shape out = shape.EmptyCopied();
+  for (TopoDS_Iterator part(shape); part.More(); part.Next()) {
+    const TopoDS_Shape &was = part.Value();
+    if (was.ShapeType() < TopAbs_FACE) {
+      builder.Add(out, quartered(was, faces, quarters));
+      continue;
+    }
+    const auto cut = quarters.find(faces.FindIndex(was));
+    if (cut == quarters.end()) {
+      builder.Add(out, was);
+      continue;
+    }
+    for (const TopoDS_Shape &quarter : cut->second) {
+      builder.Add(out, quarter.Oriented(was.Orientation()));
+    }
+  }
+  out.Closed(shape.Closed());
+  return out;
+}
+
 inline CutTori cut_tori(const TopoDS_Shape &solid) {
   TopTools_IndexedMapOfShape faces, edges;
   TopExp::MapShapes(solid, TopAbs_FACE, faces);
@@ -116,28 +140,7 @@ inline CutTori cut_tori(const TopoDS_Shape &solid) {
   if (quarters.empty() || !out.uncut.empty()) {
     return out;
   }
-  // The solid's shells again, each as it was but for the quarters.
-  const BRep_Builder builder;
-  out.shape = solid.EmptyCopied();
-  for (TopoDS_Iterator part(solid); part.More(); part.Next()) {
-    if (part.Value().ShapeType() != TopAbs_SHELL) {
-      builder.Add(out.shape, part.Value());
-      continue;
-    }
-    TopoDS_Shape shell = part.Value().EmptyCopied();
-    for (TopoDS_Iterator face(part.Value()); face.More(); face.Next()) {
-      const auto cut = quarters.find(faces.FindIndex(face.Value()));
-      if (cut == quarters.end()) {
-        builder.Add(shell, face.Value());
-        continue;
-      }
-      for (const TopoDS_Shape &quarter : cut->second) {
-        builder.Add(shell, quarter.Oriented(face.Value().Orientation()));
-      }
-    }
-    shell.Closed(part.Value().Closed());
-    builder.Add(out.shape, shell);
-  }
+  out.shape = quartered(solid, faces, quarters);
   return out;
 }
 
