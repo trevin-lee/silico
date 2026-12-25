@@ -115,10 +115,16 @@ def selector(binary_id):
     return crate, f"--test {binary}"
 
 
-def stopped(failure):
+def stopped(case, failure):
     """Whether SIGTERM ended the test: in a round cut off, `timeout`'s, which nextest passes to
-    each test still running. One nextest ends itself, past its own limit, is a "test timeout"."""
-    return failure.get("type", "").startswith("test abort") and "SIGTERM" in failure.get("message", "")
+    each test still running. One nextest ends itself, past its own limit, is a "test timeout".
+    One that was tried again wasn't the cut's, and one that panicked first, as a property does
+    while it shrinks, isn't left out: nextest's message then counts the errors, not the signal."""
+    return (
+        failure.get("type", "").startswith("test abort")
+        and "SIGTERM" in failure.get("message", "")
+        and case.find("rerunFailure") is None
+    )
 
 
 def failures(report, cut_off=False):
@@ -129,7 +135,7 @@ def failures(report, cut_off=False):
         failure = case.find("failure")
         if failure is None:
             failure = case.find("error")
-        if failure is None or (cut_off and stopped(failure)):
+        if failure is None or (cut_off and stopped(case, failure)):
             continue
         output = "\n".join(
             part.text or "" for part in (case.find("system-out"), case.find("system-err")) if part is not None
