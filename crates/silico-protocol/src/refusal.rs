@@ -175,6 +175,11 @@ pub enum Refusal {
     /// no CPU adapter (Mesa's lavapipe, its compiled-in paths gone, or none built in).
     /// `cause` names what it looked for and what it found.
     NoAdapter { cause: String },
+    /// The simulation worker couldn't start the solver, `program`, and why: missing, or not a
+    /// program this machine runs.
+    SolverNotStarted { program: String, cause: String },
+    /// The simulation worker had no room on the disk for a deck, in the system's words.
+    DiskFull { cause: String },
     /// A reply the worker made but couldn't send: `bytes` encoded, past the `limit` a frame
     /// may carry ([`crate::MAX_FRAME_LEN`]). Sent in the reply's place, so the worker goes
     /// on, rather than ending as if it had crashed.
@@ -472,7 +477,9 @@ impl Refusal {
             | Refusal::DraftFaceComesToAPoint { .. }
             | Refusal::DraftNotOneToOne { .. }
             | Refusal::ResultNotOneSolid { .. } => FailureKind::KernelFailed,
-            Refusal::NoAdapter { .. } => FailureKind::Unavailable,
+            Refusal::NoAdapter { .. } | Refusal::SolverNotStarted { .. } => {
+                FailureKind::Unavailable
+            }
             Refusal::TestOperation { .. } | Refusal::OtherWorkersOp { .. } => {
                 FailureKind::UnknownOp
             }
@@ -482,7 +489,7 @@ impl Refusal {
             | Refusal::FpTrapsOn { .. }
             | Refusal::SolverThrew
             | Refusal::Internal { .. } => FailureKind::Internal,
-            Refusal::OutOfMemory => FailureKind::ResourceExhausted,
+            Refusal::OutOfMemory | Refusal::DiskFull { .. } => FailureKind::ResourceExhausted,
         }
     }
 
@@ -857,6 +864,17 @@ impl Refusal {
                 Some(
                     "build Silico in its pixi environment, which brings Mesa's lavapipe".to_owned(),
                 ),
+            ),
+            Refusal::SolverNotStarted { program, cause } => (
+                format!("the solver {program} couldn't be started: {cause}"),
+                Some(
+                    "check Silico's install: ccx, CalculiX's solver, goes beside Silico's workers"
+                        .to_owned(),
+                ),
+            ),
+            Refusal::DiskFull { cause } => (
+                format!("the disk Silico's temporary files are on is full: {cause}"),
+                Some("free some room on it, then try again".to_owned()),
             ),
             Refusal::DistanceNotDone => (
                 "the kernel couldn't find the least distance between these elements".to_owned(),
@@ -1553,6 +1571,13 @@ mod tests {
             Refusal::NoAdapter {
                 cause: "no CPU adapter; found [\"Apple M4 Pro\"]".to_owned(),
             },
+            Refusal::SolverNotStarted {
+                program: "/opt/silico/ccx".to_owned(),
+                cause: "No such file or directory (os error 2)".to_owned(),
+            },
+            Refusal::DiskFull {
+                cause: "No space left on device (os error 28)".to_owned(),
+            },
             Refusal::ReplyTooLarge {
                 bytes: 536_870_913,
                 limit: 536_870_912,
@@ -2229,6 +2254,8 @@ mod tests {
             KernelFailed,      // DistanceNotDone (new with M4.5)
             InvalidInput,      // ElementMissing (new with M4.5)
             Unavailable,       // NoAdapter
+            Unavailable,       // SolverNotStarted (docs/design/simulation.md, 4.2)
+            ResourceExhausted, // DiskFull
             InvalidInput,      // ReplyTooLarge (new with the M4 review: was a crash)
             InvalidInput,      // NotOneSolid
             InvalidInput,      // EveryFaceRemoved
@@ -2299,6 +2326,8 @@ mod tests {
             None,               // DistanceNotDone
             Some("second"),     // ElementMissing
             None,               // NoAdapter
+            None,               // SolverNotStarted
+            None,               // DiskFull
             None,               // ReplyTooLarge
             Some("shape"),      // NotOneSolid
             Some("faces"),      // EveryFaceRemoved

@@ -2,6 +2,9 @@
 //! decoder panic or allocate what a frame's length claims before the bytes arrive.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt as _;
+
 use proptest::prelude::*;
 use silico_protocol::{
     Algorithm, DragBegin, Geometry, MeshAt, Moved, MovedOnce, PointOf, PointPlace, PointValues,
@@ -21,6 +24,7 @@ use silico_protocol::{
 };
 use silico_protocol::{CopiesOp, Placement};
 use silico_protocol::{Curve, Distance, FaceFrame, FaceRegions, Region, SketchPlane};
+use silico_protocol::{DeckSolved, MemoryWatch, Printed, ProgramEnd, SolveDeck};
 use silico_protocol::{Description, EdgeCurve, EdgeDescription, FaceDescription, Surface};
 use silico_protocol::{DraftStatus, DraftedData, ImageFault};
 use silico_protocol::{FaceOffset, Hand, LooseElements, OffsetStatus, ThickJoin};
@@ -503,6 +507,14 @@ fn every_op() -> Vec<Op> {
             orientation: SweepOrientation::Fixed,
             placement: f64::INFINITY,
         },
+        // A path that isn't UTF-8 crosses as its bytes.
+        Op::SolveDeck(Box::new(SolveDeck {
+            deck: Blob::inline(b"*STEP\n\0\xff".to_vec()),
+            directory: OsString::from_vec(b"/tmp/not\xffutf-8".to_vec()),
+            program: "/opt/silico/ccx".into(),
+            files: vec!["job.frd".to_owned(), String::new()],
+            memory_share: f64::MIN_POSITIVE,
+        })),
     ];
     let indices: std::collections::BTreeSet<usize> = ops
         .iter()
@@ -605,9 +617,10 @@ fn every_op() -> Vec<Op> {
             } => 58,
             Op::Loft { closed: false, .. } => 59,
             Op::Loft { closed: true, .. } => 60,
+            Op::SolveDeck(_) => 61,
         })
         .collect();
-    assert_eq!(indices, (0..61).collect(), "an operation has no case");
+    assert_eq!(indices, (0..62).collect(), "an operation has no case");
     ops
 }
 
@@ -1078,6 +1091,65 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
                 written: 12,
             },
         }))),
+        // Every way a deck's solver ends, watched and not.
+        Ok(Reply::DeckSolved(Box::new(DeckSolved {
+            ended: ProgramEnd::Exited(-1),
+            printed: Printed {
+                kept: Blob::inline(b"Job finished\n".to_vec()),
+                bytes: u64::MAX,
+            },
+            complained: Printed {
+                kept: Blob::inline(vec![]),
+                bytes: 0,
+            },
+            files: vec![Some(Blob::inline(vec![0, 0xff])), None],
+            millis: 212_000,
+            free: u64::MAX,
+            memory: MemoryWatch::Watched {
+                bound: 8_000_000_000,
+                most: None,
+            },
+        }))),
+        Ok(Reply::DeckSolved(Box::new(DeckSolved {
+            ended: ProgramEnd::Signalled(9),
+            printed: Printed {
+                kept: Blob::inline(vec![]),
+                bytes: 0,
+            },
+            complained: Printed {
+                kept: Blob::inline(vec![7]),
+                bytes: 1,
+            },
+            files: vec![],
+            millis: 0,
+            free: 0,
+            memory: MemoryWatch::NotMeasured,
+        }))),
+        Ok(Reply::DeckSolved(Box::new(DeckSolved {
+            ended: ProgramEnd::PastMemory { held: u64::MAX },
+            printed: Printed {
+                kept: Blob::inline(vec![]),
+                bytes: 0,
+            },
+            complained: Printed {
+                kept: Blob::inline(vec![]),
+                bytes: 0,
+            },
+            files: vec![None],
+            millis: u64::MAX,
+            free: 1,
+            memory: MemoryWatch::Watched {
+                bound: 0,
+                most: Some(u64::MAX),
+            },
+        }))),
+        Err(Failure::new(Refusal::SolverNotStarted {
+            program: "/opt/silico/ccx".to_owned(),
+            cause: "No such file or directory (os error 2)".to_owned(),
+        })),
+        Err(Failure::new(Refusal::DiskFull {
+            cause: "No space left on device (os error 28)".to_owned(),
+        })),
     ];
     let indices: std::collections::BTreeSet<usize> = results
         .iter()
@@ -1102,6 +1174,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
             Ok(Reply::DescribedAll(_)) => 24,
             Ok(Reply::MovedOnce(_)) => 25,
             Ok(Reply::Drafted(_)) => 26,
+            Ok(Reply::DeckSolved(_)) => 27,
             Err(failure) => match failure.kind() {
                 FailureKind::InvalidInput => 5,
                 FailureKind::KernelFailed => 6,
@@ -1115,7 +1188,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
         .collect();
     assert_eq!(
         indices,
-        (0..27).collect(),
+        (0..28).collect(),
         "a reply or failure kind has no case"
     );
     results
@@ -1571,6 +1644,7 @@ fn every_op_has_its_own_name() {
             "HelixSweep",
             "Sweep",
             "Sweep",
+            "SolveDeck",
         ]
     );
 }
