@@ -7,7 +7,7 @@
 use std::f64::consts::PI;
 
 use super::bolted_parts::{
-    AT, Part, about, assert_at, bar, bar_of, bodies, cone, mm, one, reaches, read, rod, tapped,
+    AT, Part, about, assert_at, bar, bar_of, cone, mm, one, reaches, read, rod, tapped,
     tapped_reach, thicknesses, wall,
 };
 use silico_core::bolted::reach::{Bound, Reach};
@@ -381,7 +381,7 @@ fn holes_with_no_partner_are_named_and_the_ones_that_pair_offered() {
 fn a_hole_off_parallel_says_by_how_much_and_from_which() {
     let cover = bar(10.0, 20.0, 5.5);
     let lean = 0.5f64.to_radians();
-    let along = [30.0 * lean.sin(), 0.0, 30.0 * lean.cos()];
+    let along = [30.0 * libm::sin(lean), 0.0, 30.0 * libm::cos(lean)];
     let foot = [20.0, 20.0, -10.0];
     let to = [foot[0] + along[0], foot[1], foot[2] + along[2]];
     let base = Part::block([0.0; 3], [60.0, 40.0, 10.0]).less(&rod(foot, to, 5.5));

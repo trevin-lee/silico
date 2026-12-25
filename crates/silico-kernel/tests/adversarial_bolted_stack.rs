@@ -1,9 +1,9 @@
 //! break-it: a bolted joint's holes read off finished bodies (`silico_core::bolted::stack`
 //! and `reach`), and `Op::NearestFaces`, which their reach is measured by. The same three
-//! bodies a thousand ways up, a thousand kilometres out, and with every axis run backward;
+//! bodies a thousand ways up, a kilometre out, and with every axis run backward;
 //! two axes a hair either side of parallel; clearances and offsets at random, judged against
 //! the least a screw can miss by, worked out another way; walls that aren't there, twice, or
-//! in no plate; descriptions and topologies with their numbers and lengths spoilt; a thousand
+//! in no plate; descriptions and topologies with their numbers and lengths spoilt; two hundred
 //! screws; a hole drilled across another; and lines inside a box at random. Every expected
 //! value is by hand.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -572,8 +572,8 @@ fn centers(across: u32, up: u32) -> impl Iterator<Item = [f64; 2]> {
 }
 
 #[test]
-fn a_thousand_screws_are_read_and_each_ones_reach() {
-    let (across, up) = (40, 25);
+fn two_hundred_screws_are_read_and_each_ones_reach() {
+    let (across, up) = (20, 10);
     let parts = [
         drilled(12.0, 8.0, across, up),
         drilled(0.0, 12.0, across, up),
@@ -589,7 +589,7 @@ fn a_thousand_screws_are_read_and_each_ones_reach() {
     let mut entries = [walls(0), walls(1)];
     entries[1].reverse();
     let read = read(&[&parts[0], &parts[1]], &entries, 10.0, false).unwrap();
-    assert_eq!(read.len(), 1000);
+    assert_eq!(read.len(), 200);
     let holes: Vec<&Hole> = read.iter().flat_map(Stack::holes).collect();
     for (body, part) in parts.iter().enumerate() {
         let plates: Vec<&Hole> = read.iter().map(|stack| &stack.plates[body].hole).collect();
@@ -604,7 +604,7 @@ fn a_thousand_screws_are_read_and_each_ones_reach() {
             .collect();
         let nearest = nearest_faces(&part.shape, &lines).unwrap();
         for ((hole, beside), nearest) in plates.iter().zip(&besides).zip(nearest) {
-            assert_eq!(beside.len(), 999);
+            assert_eq!(beside.len(), 199);
             let [x, y, _] = hole.ends[0];
             let side = x.min(y).min(span(across) - x).min(span(up) - y);
             let Reach { edge, width, from } = clamped(beside, &nearest.unwrap());

@@ -171,7 +171,13 @@ fn a_line_at_an_angle_and_one_that_stops_short_are_nearest_at_their_ends() {
     let post = block([40.0, 0.0, 10.0], [40.0, 200.0, 40.0]);
     let plate = block([-100.0, 0.0, 0.0], [300.0, 200.0, 10.0]);
     let body = boolean(BooleanOp::Fuse, &plate, &post).unwrap().shape;
-    let level = [face(&body, flat(2, 0.0)), face(&body, flat(2, 10.0))];
+    // The hole's own faces: the plate's bottom, and its top, which the post parts in two.
+    let level: Vec<u32> = (1..)
+        .zip(&describe_whole(&body).unwrap().faces)
+        .filter(|(_, face)| flat(2, 0.0)(face) || flat(2, 10.0)(face))
+        .map(|(number, _)| number)
+        .collect();
+    assert_eq!(level.len(), 3);
     let found = nearest(&body, line([20.0, 90.0, 0.0], [20.0, 90.0, 5.0], &level));
     assert_eq!(found.face, face(&body, flat(0, 40.0)));
     assert_near(found.distance, 20.615_528_128_088_304, "√425");

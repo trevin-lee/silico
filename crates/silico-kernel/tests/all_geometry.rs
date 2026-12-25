@@ -127,12 +127,12 @@ mod adversarial_sweep_along;
 mod adversarial_sweep_path;
 #[path = "adversarial_thick_solid.rs"]
 mod adversarial_thick_solid;
+#[path = "bolted_stack.rs"]
+mod bolted_stack;
 #[path = "boolean.rs"]
 mod boolean;
 #[path = "boolean_degenerate_section.rs"]
 mod boolean_degenerate_section;
-#[path = "bolted_stack.rs"]
-mod bolted_stack;
 #[path = "boolean_solids.rs"]
 mod boolean_solids;
 #[path = "bridge.rs"]

@@ -51,12 +51,12 @@ pub fn neighbours<'h>(
     };
     let (starts, ends) = along(hole.ends);
     let beside = |other: &&Hole| {
+        if other.wall.body != hole.wall.body || other.wall == hole.wall {
+            return false;
+        }
         let [a, b] = other.ends;
         let (its_start, its_end) = along(other.ends);
-        other.wall != hole.wall
-            && other.wall.body == hole.wall.body
-            && parallel(axis, sub(b, a))
-            && its_end.min(ends) - its_start.max(starts) > MEETS
+        its_end.min(ends) - its_start.max(starts) > MEETS && parallel(axis, sub(b, a))
     };
     let all = all.into_iter().filter(beside);
     all.map(|other| (other, length(point_to_line(other.ends[0], from, axis))))

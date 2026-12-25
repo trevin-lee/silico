@@ -871,15 +871,15 @@ impl Read<'_> {
         ends.is_some_and(|ends| ends.len() == 1)
     }
 
-    /// Whether the flat `face` lies within `radius` of `center`: false where an edge of it is
-    /// neither straight nor a circle's.
-    fn fits(&self, face: u32, center: [f64; 3], radius: f64) -> bool {
-        let off = |at: [f64; 3]| norm(sub(at, center));
+    /// Whether the flat `face`, square to `about`, lies within `radius` of it, however far
+    /// along it is: false where an edge of the face is neither straight nor a circle's.
+    fn fits(&self, face: u32, about: &Axis, radius: f64) -> bool {
+        let off = |at: [f64; 3]| point_to_line(at, about.origin, about.direction);
         let reach = |&edge: &u32| {
-            let about = self.edge(edge)?;
-            match &about.curve {
+            let edge = self.edge(edge)?;
+            match &edge.curve {
                 EdgeCurve::Circle { axis, radius } => Some(off(axis.origin) + radius),
-                curve if curve.is_straight() => Some(off(about.start).max(off(about.end))),
+                curve if curve.is_straight() => Some(off(edge.start).max(off(edge.end))),
                 _ => None,
             }
         };
@@ -896,7 +896,7 @@ fn meet([upper, lower]: [(&Bore<'_>, &Way); 2]) -> [Rim; 2] {
     let on = |(bore, way): (&Bore<'_>, &Way), (other, its): (&Bore<'_>, &Way)| {
         let fits = |floor: &&Rim| {
             let rim = bore.read.floor(floor.face, &bore.axis);
-            rim.is_some_and(|rim| other.read.fits(its.leaves.face, floor.center, rim.radius))
+            rim.is_some_and(|rim| other.read.fits(its.leaves.face, &bore.axis, rim.radius))
         };
         *way.floors.iter().find(fits).unwrap_or(&way.leaves)
     };
