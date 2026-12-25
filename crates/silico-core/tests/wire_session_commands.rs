@@ -265,6 +265,7 @@ fn the_examples_are_the_designs_own_text() {
                 Some("result"),
                 Some("drift-kept"),
                 Some("unchanged"),
+                Some("unchanged-outside"),
                 Some("refused-no-transaction"),
                 Some("refused-conflict"),
                 None,
@@ -1184,6 +1185,19 @@ fn begin_and_rollback_answer_as_the_design_gives_them() {
         r#"{"code": "invalid_input", "message": "a transaction is already open in this session", "feature": null, "elements": [], "elements_total": 0, "parameter": "session", "cause": null, "suggestion": "commit or roll back the open transaction, then begin again", "candidates": [], "ranking": [], "advice": null}
 "#
     );
+}
+
+#[test]
+fn a_commit_of_nothing_over_a_file_another_program_changed_answers_as_the_design_gives_it() {
+    let f = opened(BRACKET);
+    let request = CommitRequest::read(&parsed(&example("commit/request"))).unwrap();
+    f.begin();
+    std::fs::write(f.path(), EMPTY).unwrap();
+    let committed = answer(f.sessions.commit(&request.session));
+    let text = f.here(&written(committed.result.as_ref().unwrap()));
+    assert_eq!(text, example("commit/unchanged-outside"));
+    holds(&schema_of("commit", "result"), &text, "commit");
+    assert_eq!(std::fs::read_to_string(f.path()).unwrap(), EMPTY);
 }
 
 #[test]

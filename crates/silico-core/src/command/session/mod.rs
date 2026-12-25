@@ -148,11 +148,12 @@ pub use transaction::{NOT_RELOADED, TOO_LONG};
 pub(crate) use types::SESSION_ID_PATTERN;
 pub use types::{
     Added, Begun, CacheCleared, Cancelled, CheckAnswer, CheckModel, Closed, Committed, DragBegun,
-    DragEnded, DragFrame, DragGrab, DragOpen, ExtendBy, FieldSet, FrameEnd, ModelChoice, ModelRead,
-    Moved, NewMembers, Opened, OutlineAnswer, ParameterPlaced, ParameterRenamed, ParameterSet,
-    Progress, Published, Read, ReadClient, Rebuild, RebuildState, Reformatted, Removed, Replaced,
-    Response, Revision, RolledBack, Running, SessionId, SessionInfo, SketchCut, SketchEdited,
-    SketchJoined, Status, Stepped, Stopper, Suppressed, TextAnswer, TimelineAnswer, Transaction,
+    DragEnded, DragFrame, DragGrab, DragOpen, ExtendBy, FieldSet, FoundOutside, FrameEnd,
+    ModelChoice, ModelRead, Moved, NewMembers, Opened, OutlineAnswer, ParameterPlaced,
+    ParameterRenamed, ParameterSet, Progress, Published, Read, ReadClient, Rebuild, RebuildState,
+    Reformatted, Removed, Replaced, Response, Revision, RolledBack, Running, SessionId,
+    SessionInfo, SketchCut, SketchEdited, SketchJoined, Status, Stepped, Stopper, Suppressed,
+    TextAnswer, TimelineAnswer, Transaction,
 };
 use types::{READ_STOPPED, SESSION_STOPPED};
 use waking::Waker;
@@ -1357,10 +1358,11 @@ impl<P: Clients + 'static> Sessions<P> {
     /// reached (decision 28; every other keeps what's stored, and its drift is a problem,
     /// never written over), and moves the session to a new revision, the text written. A
     /// document equal to the one `begin` saw writes nothing, even over a file changed
-    /// outside the session. Refused, the transaction left open, if none is open, if the
-    /// file changed since the session read or wrote it or is gone (`conflict`), or can't be
-    /// read (`io_failed`), if its text would pass the limit, if it can't be written
-    /// (`io_failed`), or if it's cancelled before it writes. A kernel fault is saved around
+    /// outside the session, which its `outside` then says. Refused, the transaction left
+    /// open, if none is open, if the file changed since the session read or wrote it or is
+    /// gone (`conflict`), or can't be read (`io_failed`), if its text would pass the limit,
+    /// if it can't be written (`io_failed`), or if it's cancelled before it writes. A
+    /// kernel fault is saved around
     /// (decision 32): the features it stopped are saved as failed ones are (one its edits
     /// reached with no fingerprint, decision 28 amended; any other as stored), and it's
     /// given once, in the response's `model`.
