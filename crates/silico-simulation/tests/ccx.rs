@@ -306,7 +306,9 @@ fn cube(side: usize) -> String {
 }
 
 /// How many bricks the long solves' cube has along each edge: 132,651 nodes. Its whole solve
-/// takes several times [`WAIT`], so one that nothing stopped is still at it when that's up.
+/// takes 236 s on talos, and up to 6.4 GB, of which it holds 1.2 GB after 10 s (x86, one thread,
+/// 2026-12-25): several times [`WAIT`], so one that nothing stopped is still at it when that's
+/// up.
 const LONG: usize = 50;
 
 /// The cube solved within `limits` by a solve that has to be stopped: its error, and what
