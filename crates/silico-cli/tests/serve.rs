@@ -101,8 +101,10 @@ fn serve_initializes_lists_its_tools_makes_a_document_and_ends_with_its_input() 
     // drag_begin, drag_move, and drag_end, M5.5's meshes, M5.10's sketch, sketch_add,
     // sketch_remove, sketch_split, sketch_trim, sketch_unjoin, sketch_merge, sketch_extend,
     // and sketch_join, M5.2's undo and redo, diff (Fable's decision of 2026-11-04),
-    // M6.5's pattern, the hole's hole_sizes, Planes 2's plane, and M6.16's draft.
-    assert_eq!(tools.len(), 49);
+    // M6.5's pattern, the hole's hole_sizes, Planes 2's plane, M6.16's draft, and
+    // M7.5's parameters, add_parameter, set_parameter, rename_parameter, and
+    // remove_parameter.
+    assert_eq!(tools.len(), 54);
     assert_eq!(tools[1]["name"], "open");
     let opened = ask(
         &mut stdin,

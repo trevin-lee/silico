@@ -1384,7 +1384,8 @@ fn schema_with_odd_arguments_is_a_schema_a_refusal_or_usage_never_a_panic() {
                  mass_properties, distance, angle, render, read_logs, export, move_feature, \
                  suppress_feature, timeline, drag_begin, drag_move, drag_end, meshes, \
                  sketch, sketch_add, sketch_remove, sketch_split, sketch_trim, sketch_unjoin, \
-                 sketch_merge, sketch_extend, sketch_join, undo, redo, diff, pattern, hole_sizes, plane, draft.\n"
+                 sketch_merge, sketch_extend, sketch_join, undo, redo, diff, pattern, hole_sizes, plane, draft, \
+                 parameters, add_parameter, set_parameter, rename_parameter, remove_parameter.\n"
             ),
             "{name:?}"
         );
