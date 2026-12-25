@@ -323,14 +323,16 @@ impl<P: Clients + 'static> Sessions<P> {
     /// `revision`: from the revision's sketch as solved and written back, as a drag begins,
     /// a line's end through one move of a drag, its constraints winning, the end then written
     /// exactly where the request named and the sketch solved from there: an end its
-    /// constraints leave free stays there exactly, and one they hold off that place lands
-    /// where that solve puts it, not refused (docs/ports/sketch-edit.md#se-extend-built); an
-    /// arc's written turned. On one of the sessions' sketch
-    /// solvers, the move and the solves stopped by the command's `cancel`. Judged by its
-    /// solve as [`sketch_split`](Self::sketch_split) is; refused, too, for what the extend
+    /// constraints leave free stays there exactly, and one the drag moves but they hold off
+    /// that place lands where that solve puts it, not refused
+    /// (docs/ports/sketch-edit.md#se-extend-built); an arc's written turned. On one of the
+    /// sessions' sketch solvers, the move and the solves stopped by the command's `cancel`.
+    /// Judged by its solve as [`sketch_split`](Self::sketch_split) is; refused, too, for what the extend
     /// refuses (a curve that isn't a line or an arc, the wrong kind of increment, one of 0, a
-    /// result too short, flipped, or a whole turn, a point off the carrier, an end its
-    /// constraints hold, a frame that can't be built) and a next curve there's none of.
+    /// result too short, flipped, or a whole turn, a point off the carrier, a line's end the
+    /// drag leaves where it is and that solve doesn't keep at the place named
+    /// (docs/ports/sketch-edit.md#se-a-line-s-end-that-stays), a frame that can't be built)
+    /// and a next curve there's none of.
     pub fn sketch_extend(
         &self,
         session: &SessionId,

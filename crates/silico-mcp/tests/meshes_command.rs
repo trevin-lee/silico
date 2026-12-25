@@ -66,7 +66,10 @@ fn the_meshes_tool_is_a_read_whose_input_is_the_cores_request() {
         .unwrap(),
     )
     .unwrap();
-    assert_eq!(tool["inputSchema"], snapshot["request"]);
+    assert_eq!(
+        tool["inputSchema"],
+        crate::contract::as_input(&snapshot["request"])
+    );
     // Listed after drag_end, before sketch, as the design's section 7 has it.
     let at = |name: &str| tools.iter().position(|t| t["name"] == name).unwrap();
     assert_eq!(at("meshes"), at("drag_end") + 1);

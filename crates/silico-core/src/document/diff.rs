@@ -93,7 +93,7 @@ impl ParameterField {
     }
 
     /// `parameter`'s value of this field, as the document writes it: `null` for no note.
-    fn of(self, parameter: &Parameter) -> Plain {
+    pub(crate) fn of(self, parameter: &Parameter) -> Plain {
         match self {
             ParameterField::Kind => Plain::String(parameter.kind.as_str().to_owned()),
             ParameterField::Value => parameter.value.written(),

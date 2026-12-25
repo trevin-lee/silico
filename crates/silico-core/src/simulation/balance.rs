@@ -1,0 +1,178 @@
+//! Whether a solve holds its loads (docs/design/simulation.md, section 7.4). At every
+//! direction a node can move in, the force the stress puts there must equal the load, to
+//! what rounding is worth, which is worked out for each and not chosen: a thin part's forces
+//! are small differences of large numbers, and a stout one's aren't.
+
+use silico_protocol::vec3::{dot, norm};
+
+use super::element::Worked;
+use super::{Deck, Fault, Missed, free, within};
+
+/// How much a rounding is of the number it rounds, at the most: one part in 2⁵².
+const ROUNDING: f64 = f64::EPSILON;
+
+/// The most of the load that rounding may be worth in a solve that counts. At it a strip's
+/// movement is good to about three digits.
+pub(super) const MOST_ROUNDING: f64 = 1e-3;
+
+/// How many times what rounding is worth a force may miss by.
+pub(super) const MOST_MISS: f64 = 16.0;
+
+/// What a solve that counts came to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Balance {
+    /// What rounding is worth over the whole part, in newtons.
+    pub rounding: f64,
+    /// The load on what's free to move, in newtons: the sum of each node's.
+    pub loaded: f64,
+    /// The force that misses its load by the most, as a multiple of what rounding is worth
+    /// where it is.
+    pub missed: f64,
+    /// And the same of how far a held node moves along what holds it. The worst miss of all
+    /// is the greater of the two.
+    pub slipped: f64,
+}
+
+/// Judges `movements`, from which `worked` comes, as the answer to `deck`. First that doubles
+/// can carry the solve at all; then that each free direction balances and each held row is
+/// kept, counted together.
+pub(super) fn balance(
+    deck: &Deck,
+    movements: &[[f64; 3]],
+    worked: &Worked,
+) -> Result<Balance, Fault> {
+    let _span = tracing::debug_span!("balance", nodes = movements.len()).entered();
+    let mut rows = deck.rows.iter().peekable();
+    let (mut squares, mut loaded) = (0.0, 0.0);
+    let mut roughest = (0, 0.0);
+    let (mut loads, mut holds) = (Misses::default(), Misses::default());
+    for (node, moved) in movements.iter().enumerate() {
+        let mut held = Vec::new();
+        while let Some(row) = rows.next_if(|row| row.node as usize == node) {
+            held.push(row.along);
+        }
+        let force = deck.forces[node];
+        let mut load_squared = 0.0;
+        for along in free(&held) {
+            let sizes = along.map(f64::abs);
+            let rough = dot(sizes, worked.moving[node]);
+            squares += rough * rough;
+            if rough > roughest.1 {
+                roughest = (node, rough);
+            }
+            let load = dot(along, force);
+            load_squared += load * load;
+            let missed = std::array::from_fn(|axis| worked.internal[node][axis] - force[axis]);
+            let size: [f64; 3] = std::array::from_fn(|axis| {
+                worked.moving[node][axis] + worked.shaping[node][axis] + force[axis].abs()
+            });
+            loads.judge(node, along, dot(along, missed), dot(sizes, size), 1.0);
+        }
+        loaded += f64::sqrt(load_squared);
+        for along in held {
+            let parts: [f64; 3] = std::array::from_fn(|axis| along[axis] * moved[axis]);
+            let size = parts[0].abs() + parts[1].abs() + parts[2].abs();
+            holds.judge(
+                node,
+                along,
+                parts[0] + parts[1] + parts[2],
+                size,
+                norm(along),
+            );
+        }
+    }
+    let rounding = ROUNDING * f64::sqrt(squares);
+    if !within(rounding, MOST_ROUNDING * loaded) {
+        return Err(swallowed(deck, movements, rounding, loaded, roughest.0));
+    }
+    let misses = loads.over + holds.over;
+    if misses > 0 {
+        let (of, worst) = match worse(holds.worst.times, loads.worst.times) {
+            true => (Missed::Hold, holds.worst),
+            false => (Missed::Load, loads.worst),
+        };
+        return Err(Fault::Unbalanced {
+            misses,
+            of,
+            times: worst.times,
+            node: worst.node,
+            along: worst.along,
+            by: worst.by,
+            worth: worst.worth,
+        });
+    }
+    Ok(Balance {
+        rounding,
+        loaded,
+        missed: loads.worst.times,
+        slipped: holds.worst.times,
+    })
+}
+
+/// How many directions missed by more than they may, and the worst of all that were judged.
+#[derive(Default)]
+struct Misses {
+    over: u64,
+    worst: Miss,
+}
+
+#[derive(Default)]
+struct Miss {
+    node: usize,
+    along: [f64; 3],
+    by: f64,
+    worth: f64,
+    times: f64,
+}
+
+impl Misses {
+    /// Takes `node`'s miss `by` along `along`, where the numbers it's a difference of come to
+    /// `size`. Both are along a line `long` times a unit, and are told along a unit.
+    fn judge(&mut self, node: usize, along: [f64; 3], by: f64, size: f64, long: f64) {
+        let by = by.abs();
+        let worth = ROUNDING * size;
+        if !within(by, MOST_MISS * worth) {
+            self.over += 1;
+        }
+        let times = if by == 0.0 { 0.0 } else { by / worth };
+        if worse(times, self.worst.times) {
+            self.worst = Miss {
+                node,
+                along,
+                by: by / long,
+                worth: worth / long,
+                times,
+            };
+        }
+    }
+}
+
+/// Whether a miss of `times` is worse than one of `than`. One that isn't a number is worse
+/// than any that is.
+fn worse(times: f64, than: f64) -> bool {
+    !within(times, than) && !than.is_nan()
+}
+
+fn swallowed(
+    deck: &Deck,
+    movements: &[[f64; 3]],
+    rounding: f64,
+    loaded: f64,
+    roughest: usize,
+) -> Fault {
+    let mut farthest = (0, 0.0);
+    for (node, moved) in movements.iter().enumerate() {
+        let size = norm(*moved);
+        if size > farthest.1 {
+            farthest = (node, size);
+        }
+    }
+    let nodes = deck.mesh.nodes();
+    Fault::Swallowed {
+        rounding,
+        loaded,
+        moved: farthest.1,
+        moved_at: nodes[farthest.0],
+        roughest_at: nodes[roughest],
+    }
+}
