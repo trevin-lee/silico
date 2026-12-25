@@ -123,7 +123,11 @@ impl Case {
 /// where `place` says, given how far along each side it is, from 0 to 1.
 pub(super) fn block(cells: [usize; 3], place: impl Fn([f64; 3]) -> [f64; 3]) -> Mesh {
     let mut elements = Vec::new();
-    let mut used = BTreeSet::new();
+    // On a grid of half cells, so a midnode has a place there too. Each of its points is a
+    // node: a cell's edges, and the slants across its faces and through it, have their middles
+    // at all that aren't corners.
+    let points = cells.map(|cells| 2 * cells + 1);
+    let number = |at: [usize; 3]| ((at[0] * points[1] + at[1]) * points[2] + at[2]) as u32;
     for x in 0..cells[0] {
         for y in 0..cells[1] {
             for z in 0..cells[2] {
@@ -135,7 +139,6 @@ pub(super) fn block(cells: [usize; 3], place: impl Fn([f64; 3]) -> [f64; 3]) -> 
                     [2, 1, 0],
                     [1, 0, 2],
                 ] {
-                    // On a grid of half cells, so a midnode has a place there too.
                     let mut corner = [2 * x, 2 * y, 2 * z];
                     let mut corners = vec![corner];
                     for axis in axes {
@@ -151,21 +154,24 @@ pub(super) fn block(cells: [usize; 3], place: impl Fn([f64; 3]) -> [f64; 3]) -> 
                         [0, 1, 2].map(|axis| (a[axis] + b[axis]) / 2)
                     };
                     let mids = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]].map(between);
-                    let has: Vec<_> = corners.iter().copied().chain(mids).collect();
-                    used.extend(has.iter().copied());
-                    elements.push(has);
+                    let mut has = corners.iter().copied().chain(mids).map(number);
+                    elements.push(std::array::from_fn(|_| has.next().unwrap()));
                 }
             }
         }
     }
-    let numbers: BTreeMap<_, u32> = used.iter().copied().zip(0..).collect();
-    let nodes = used
-        .iter()
-        .map(|at| place([0, 1, 2].map(|axis| at[axis] as f64 / (2 * cells[axis]) as f64)));
-    let elements = elements
-        .iter()
-        .map(|has| std::array::from_fn(|k| numbers[&has[k]]));
-    Mesh::new(nodes.collect(), elements.collect()).unwrap()
+    let mut nodes = Vec::new();
+    for x in 0..points[0] {
+        for y in 0..points[1] {
+            for z in 0..points[2] {
+                let at = [x, y, z];
+                nodes.push(place(
+                    [0, 1, 2].map(|axis| at[axis] as f64 / (2 * cells[axis]) as f64),
+                ));
+            }
+        }
+    }
+    Mesh::new(nodes, elements).unwrap()
 }
 
 /// The words `ccx` 2.24 ends a solve that worked with.

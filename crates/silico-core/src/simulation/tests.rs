@@ -6,6 +6,7 @@ mod arithmetic;
 mod block;
 mod body;
 mod broken;
+mod capped;
 mod decks;
 mod golden;
 mod helds;
