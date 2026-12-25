@@ -12,6 +12,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use silico_kernel::KernelError;
+use silico_kernel::growth::{Growth, Small};
 use silico_protocol::{
     Failure, Generation, MAX_MESH_NODES, MeshFacet, MeshPiece, MeshSolid, Op, Operation, Refusal,
     Reply, RequestId, SolidMesh,
@@ -20,6 +21,7 @@ use silico_protocol::{
 #[cxx::bridge(namespace = "silico")]
 mod ffi {
     /// What a mesh is made to: the request's numbers, and the most nodes it may have.
+    #[derive(Clone, Copy)]
     struct MeshHow {
         size: f64,
         least: f64,
@@ -45,11 +47,25 @@ mod ffi {
         Fault = 5,
     }
 
+    extern "Rust" {
+        type Beside;
+        /// Told of the edges' pieces: the two ends of each.
+        fn edges_made(self: &mut Beside, ends: &[f64]);
+        /// Told of the skin's triangles: the three corners of each.
+        fn skin_made(self: &mut Beside, corners: &[f64]);
+        /// The size an element there may have, `most` at the most.
+        fn size_at(self: &Beside, x: f64, y: f64, z: f64, most: f64) -> f64;
+    }
+
     unsafe extern "C++" {
         include!("silico-kernel/cpp/mesh.h");
 
         type MeshOut;
-        fn mesh_solid(brep: &[u8], how: &MeshHow) -> Result<UniquePtr<MeshOut>>;
+        fn mesh_solid(
+            brep: &[u8],
+            how: &MeshHow,
+            beside: &mut Beside,
+        ) -> Result<UniquePtr<MeshOut>>;
         fn end(self: &MeshOut) -> MeshEnd;
         fn words(self: &MeshOut) -> &CxxString;
         fn at_fault(self: &MeshOut) -> &[u32];
@@ -58,6 +74,35 @@ mod ffi {
         fn elements(self: &MeshOut) -> &[u32];
         fn facets(self: &MeshOut) -> &[u32];
         fn pieces(self: &MeshOut) -> &[u32];
+    }
+}
+
+/// How large an element may be beside what's meshed so far: nothing, then the edges, then the
+/// skin.
+struct Beside {
+    how: ffi::MeshHow,
+    made: Growth,
+}
+
+impl Beside {
+    fn edges_made(&mut self, ends: &[f64]) {
+        let (ends, _) = ends.as_chunks::<3>().0.as_chunks::<2>();
+        let least = self.how.least;
+        self.grow_from(ends.iter().map(|&ends| Small::piece(ends, least)));
+    }
+
+    fn skin_made(&mut self, corners: &[f64]) {
+        let (corners, _) = corners.as_chunks::<3>().0.as_chunks::<3>();
+        let least = self.how.least;
+        self.grow_from(corners.iter().map(|&each| Small::triangle(each, least)));
+    }
+
+    fn grow_from(&mut self, made: impl Iterator<Item = Small>) {
+        self.made = Growth::new(made, self.how.size, self.how.growth);
+    }
+
+    fn size_at(&self, x: f64, y: f64, z: f64, most: f64) -> f64 {
+        self.made.at([x, y, z], most)
     }
 }
 
@@ -102,7 +147,12 @@ fn mesh(asked: &MeshSolid, most_nodes: u64) -> Result<SolidMesh, Failure> {
         most_nodes,
     };
     let _span = tracing::debug_span!("gmsh", size = how.size, least = how.least).entered();
-    let made = ffi::mesh_solid(body, &how).map_err(|e| failure(KernelError::from(e)))?;
+    let mut beside = Beside {
+        how,
+        made: Growth::default(),
+    };
+    let made = ffi::mesh_solid(body, &how, &mut beside);
+    let made = made.map_err(|e| failure(KernelError::from(e)))?;
     let Some(made) = made.as_ref() else {
         return Err(internal("the mesher's bridge returned nothing"));
     };

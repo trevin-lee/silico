@@ -6,6 +6,7 @@
 #include "silico-kernel/src/bin/silico-mesh-worker.rs.h"
 
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepCheck_Analyzer.hxx>
 #include <BRepGProp.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
@@ -54,7 +55,7 @@ namespace {
 using Tags = std::vector<std::pair<int, int>>;
 
 // Gmsh's own numbers for its elements.
-constexpr int LINE3 = 8, TRIANGLE6 = 9, TETRAHEDRON10 = 11;
+constexpr int LINE2 = 1, TRIANGLE3 = 2, LINE3 = 8, TRIANGLE6 = 9, TETRAHEDRON10 = 11;
 
 // What this worker, or what it knows of Gmsh and OCCT, got wrong: a fault of Silico's, never the
 // solid's.
@@ -98,39 +99,41 @@ void name_pieces(const TopTools_IndexedMapOfShape &own, TopAbs_ShapeEnum kind,
 
 // The solid as Gmsh is given it: as it is, or, where a face is a whole torus, with every face
 // that's closed cut in two, so it has edges to start from. OCCT says what it cut each face and
-// edge into, and a face it doesn't account for is refused, never looked for.
+// edge into, and a face it doesn't account for is refused, never looked for. A copy OCCT cut and
+// itself finds invalid isn't used: a circle swept round another from half way round it comes out
+// so, and Gmsh meshes that torus as it is.
 Given given_to_gmsh(const TopoDS_Shape &solid) {
   TopTools_IndexedMapOfShape faces, edges;
   TopExp::MapShapes(solid, TopAbs_FACE, faces);
   TopExp::MapShapes(solid, TopAbs_EDGE, edges);
+  Given given;
   bool cut = false;
   for (int f = 1; f <= faces.Extent() && !cut; f++) {
     cut = whole_torus(TopoDS::Face(faces(f)));
   }
-  Given given;
-  if (!cut) {
-    given.shape = solid;
-    for (int f = 1; f <= faces.Extent(); f++) {
-      given.faces.Bind(faces(f), f);
+  if (cut) {
+    ShapeUpgrade_ShapeDivideClosed tool(solid);
+    tool.SetNbSplitPoints(1);
+    tool.Perform();
+    const TopoDS_Shape copy = tool.Result();
+    if (!copy.IsNull() && !tool.GetContext().IsNull() && BRepCheck_Analyzer(copy).IsValid()) {
+      given.shape = copy;
+      name_pieces(faces, TopAbs_FACE, tool.GetContext(), given.faces);
+      name_pieces(edges, TopAbs_EDGE, tool.GetContext(), given.edges);
+      for (TopExp_Explorer face(copy, TopAbs_FACE); face.More(); face.Next()) {
+        if (!given.faces.IsBound(face.Current())) {
+          throw Fault{"OCCT doesn't say which of the solid's faces one it cut was"};
+        }
+      }
+      return given;
     }
-    for (int e = 1; e <= edges.Extent(); e++) {
-      given.edges.Bind(edges(e), e);
-    }
-    return given;
   }
-  ShapeUpgrade_ShapeDivideClosed tool(solid);
-  tool.SetNbSplitPoints(1);
-  tool.Perform();
-  given.shape = tool.Result();
-  if (given.shape.IsNull() || tool.GetContext().IsNull()) {
-    throw Standard_Failure("the solid's closed faces couldn't be cut in two");
+  given.shape = solid;
+  for (int f = 1; f <= faces.Extent(); f++) {
+    given.faces.Bind(faces(f), f);
   }
-  name_pieces(faces, TopAbs_FACE, tool.GetContext(), given.faces);
-  name_pieces(edges, TopAbs_EDGE, tool.GetContext(), given.edges);
-  for (TopExp_Explorer face(given.shape, TopAbs_FACE); face.More(); face.Next()) {
-    if (!given.faces.IsBound(face.Current())) {
-      throw Fault{"OCCT doesn't say which of the solid's faces one it cut was"};
-    }
+  for (int e = 1; e <= edges.Extent(); e++) {
+    given.edges.Bind(edges(e), e);
   }
   return given;
 }
@@ -357,6 +360,33 @@ void read_mesh(const Numbers &numbers, MeshOut &out) {
   numbered(1, LINE3, 3, 0, numbers.edge, out.pieces_); // none for an edge the solid hasn't
 }
 
+// Where the corners are of each of the edges' pieces (`dimension` 1) or the skin's triangles (2)
+// made so far, one after another.
+std::vector<double> corners_made(int dimension) {
+  std::vector<std::size_t> tags;
+  std::vector<double> at, parameters;
+  gmsh::model::mesh::getNodes(tags, at, parameters, -1, -1, false, false);
+  const auto last = std::max_element(tags.begin(), tags.end());
+  std::vector<std::size_t> place(tags.empty() ? 0 : *last + 1);
+  for (std::size_t i = 0; i < tags.size(); i++) {
+    place[tags[i]] = 3 * i;
+  }
+  std::vector<int> kinds;
+  std::vector<std::vector<std::size_t>> elements, nodes;
+  gmsh::model::mesh::getElements(kinds, elements, nodes, dimension);
+  std::vector<double> corners;
+  for (std::size_t k = 0; k < kinds.size(); k++) {
+    if (kinds[k] != (dimension == 1 ? LINE2 : TRIANGLE3)) {
+      throw Fault{"Gmsh made an element of another kind than it was asked for"};
+    }
+    for (std::size_t node : nodes[k]) {
+      const double *corner = &at[place.at(node)];
+      corners.insert(corners.end(), corner, corner + 3);
+    }
+  }
+  return corners;
+}
+
 // ---- The mesh ---------------------------------------------------------------------------
 
 // How far a mesh got, for what stopped it.
@@ -388,7 +418,10 @@ void start_gmsh(const MeshHow &how) {
       {"Mesh.MeshSizeMax", how.size},
       {"Mesh.MeshSizeMin", how.least},
       {"Mesh.MeshSizeFromCurvature", how.per_turn},
-      {"Mesh.SmoothRatio", (1 + how.growth) * (1 + how.growth)}, // it takes the root for a slope
+      // Along an edge, for which Gmsh takes its root as the slope. In faces and in the volume it
+      // would spread the sizes at the rim, whatever the growth: `beside` answers for those.
+      {"Mesh.SmoothRatio", (1 + how.growth) * (1 + how.growth)},
+      {"Mesh.MeshSizeExtendFromBoundary", 0},
       {"Mesh.Optimize", 1},
       {"Mesh.OptimizeNetgen", 1},
       {"Mesh.SecondOrderLinear", 0}, // middles on the curved faces
@@ -400,8 +433,9 @@ void start_gmsh(const MeshHow &how) {
 }
 
 // `solid` meshed, into `out`; or as far as `progress` says, and what Gmsh, OCCT, or the size
-// callback threw.
-void mesh(const TopoDS_Shape &solid, const MeshHow &how, Progress &progress, MeshOut &out) {
+// callback threw. `beside` is told what's made, and says how large the next may be beside it.
+void mesh(const TopoDS_Shape &solid, const MeshHow &how, Beside &beside, Progress &progress,
+          MeshOut &out) {
   const auto stop = [&out](MeshEnd end, uint64_t nodes) {
     out.end_ = end;
     out.count_ = nodes;
@@ -412,23 +446,40 @@ void mesh(const TopoDS_Shape &solid, const MeshHow &how, Progress &progress, Mes
   }
   start_gmsh(how);
   progress.numbers = import(given);
-  // Asked for the size at each point where Gmsh thinks of putting a node, and answers what Gmsh
-  // had worked out: what it's for is to stop. The corners alone past the cap are a mesh several
-  // times past it, and one far past it would take all the memory there is before it was done.
-  gmsh::model::mesh::setSizeCallback([&](int, int, double, double, double, double size) {
+  // Asked for the size at each point where Gmsh thinks of putting a node: what Gmsh had worked
+  // out, or less, beside what's small. It's also what stops a mesh: the corners alone past the
+  // cap are a mesh several times past it, and one far past it would take all the memory there
+  // is before it was done.
+  std::size_t cleared = 0; // the corners of a mesh thrown away, whose numbers Gmsh goes on from
+  gmsh::model::mesh::setSizeCallback([&](int, int, double x, double y, double z, double size) {
     std::size_t corners = 0;
     gmsh::model::mesh::getMaxNodeTag(corners);
+    corners -= std::min(corners, cleared);
     if (corners > how.most_nodes) {
       progress.stopped_at = corners;
       throw Stopped();
     }
-    return size;
+    return beside.size_at(x, y, z, size);
   });
   // Corners first: the middles are put in once, when the whole mesh is made.
   gmsh::option::setNumber("Mesh.ElementOrder", 1);
-  for (progress.dimension = 1; progress.dimension <= 2; progress.dimension++) {
-    gmsh::model::mesh::generate(progress.dimension);
-  }
+  progress.dimension = 1;
+  gmsh::model::mesh::generate(1);
+  const auto edges_made = [&beside] {
+    const std::vector<double> ends = corners_made(1);
+    beside.edges_made({ends.data(), ends.size()});
+  };
+  // Each edge was made without a thought for the others, so they're all made again.
+  edges_made();
+  gmsh::model::mesh::getMaxNodeTag(cleared);
+  gmsh::model::mesh::clear();
+  gmsh::model::mesh::generate(1);
+  edges_made();
+  progress.dimension = 2;
+  gmsh::model::mesh::generate(2);
+  progress.dimension = 3;
+  const std::vector<double> skin_corners = corners_made(2);
+  beside.skin_made({skin_corners.data(), skin_corners.size()});
   // A closed skin has three sides to every two triangles, and each side a middle.
   if (const uint64_t skin = count_nodes() + count_triangles() * 3 / 2; skin > how.most_nodes) {
     return stop(MeshEnd::Stopped, skin);
@@ -452,7 +503,8 @@ void mesh(const TopoDS_Shape &solid, const MeshHow &how, Progress &progress, Mes
 
 } // namespace
 
-std::unique_ptr<MeshOut> mesh_solid(rust::Slice<const uint8_t> brep, const MeshHow &how) {
+std::unique_ptr<MeshOut> mesh_solid(rust::Slice<const uint8_t> brep, const MeshHow &how,
+                                    Beside &beside) {
   ByteStreamBuf buffer(reinterpret_cast<const char *>(brep.data()), brep.size());
   std::istream in(&buffer);
   TopoDS_Shape solid;
@@ -464,7 +516,7 @@ std::unique_ptr<MeshOut> mesh_solid(rust::Slice<const uint8_t> brep, const MeshH
   const MemoryWatch memory;
   Progress progress;
   try {
-    mesh(solid, how, progress, *out);
+    mesh(solid, how, beside, progress, *out);
     return out;
   } catch (const Fault &fault) {
     out->end_ = MeshEnd::Fault;

@@ -1,7 +1,7 @@
 //! For the mesh worker's tests: a solid meshed through the worker and checked, as the core does
 //! with a study's body, and what's measured of its mesh by hand or by OCCT, never by Gmsh.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::exported::data;
 use super::kernel::mesher;
@@ -9,8 +9,9 @@ use super::kernel::mesher;
 use silico_core::document::Length;
 use silico_core::mesh_worker::{Mesher as _, Meshing, NoMesh};
 use silico_core::simulation::{Mesh, Meshed, Sizes, Sound};
-use silico_kernel::{Shape, point_distance, translate};
-use silico_protocol::ElementRef;
+use silico_kernel::{Shape, describe_whole, point_distance, translate};
+use silico_protocol::vec3::{norm, sub};
+use silico_protocol::{EdgeCurve, ElementRef};
 
 /// The study every mesh here is for.
 pub const STUDY: Meshing<'static> = Meshing {
@@ -111,23 +112,76 @@ fn stretch(nodes: &[[f64; 3]; 10], at: &[f64; 4]) -> f64 {
 /// own tolerance, within which two of its points are one.
 const ON: f64 = 1e-7;
 
-/// Fails unless every facet's six nodes are on the face the worker says, and every piece's three
-/// on its edge, by OCCT's distance from each: every `nth` facet and piece of each.
-pub fn assert_on_their_own(what: &str, shape: &Shape, made: &Meshed, nth: usize) {
-    let mut on = BTreeMap::<ElementRef, Vec<&[u32]>>::new();
-    for (_, facet) in &made.facets {
-        let face = ElementRef::face(facet.face);
-        on.entry(face).or_default().push(&facet.nodes);
-    }
+/// What's wrong with the pieces of a mesh's edges, if anything: each edge's have to go from one
+/// of its ends to the other, or round it, each node on it; and one that's a point, as a pole and
+/// a cone's tip are, has to have none. The core checks a piece by its faces alone, so it can't
+/// tell a seam's piece left out, one that runs inside a face, or one given the number of another
+/// edge between the same two faces (docs/design/simulation.md, 4.1).
+pub fn edges_followed(shape: &Shape, made: &Meshed) -> Result<(), String> {
+    let mut all = BTreeMap::<u32, Vec<[u32; 3]>>::new();
     for piece in &made.pieces {
-        let edge = ElementRef::edge(piece.edge);
-        on.entry(edge).or_default().push(&piece.nodes);
+        all.entry(piece.edge).or_default().push(piece.nodes);
     }
-    for (element, all) in on {
-        for &node in all.into_iter().step_by(nth).flatten() {
-            let at = made.nodes[node as usize];
-            let off = point_distance(shape, element, at).unwrap().distance;
-            assert!(off <= ON, "{what}: {at:?} is {off} mm from {element:?}");
+    let place = |node: u32| made.nodes[node as usize];
+    let edges = describe_whole(shape).unwrap().edges;
+    for (number, edge) in (1..).zip(&edges) {
+        let pieces = all.remove(&number).unwrap_or_default();
+        if edge.curve == EdgeCurve::Degenerated {
+            if !pieces.is_empty() {
+                return Err(format!("Edge{number} is a point, and has {pieces:?}"));
+            }
+            continue;
+        }
+        for &node in pieces.iter().flatten() {
+            let off = point_distance(shape, ElementRef::edge(number), place(node));
+            let off = off.unwrap().distance;
+            if off > ON {
+                return Err(format!(
+                    "Edge{number}: {:?} is {off} mm off it",
+                    place(node)
+                ));
+            }
+        }
+        // From one end, along each piece once, to where there are no more.
+        let there = |node: u32, end: [f64; 3]| norm(sub(place(node), end)) <= ON;
+        let mut left: BTreeSet<[u32; 3]> = pieces.iter().copied().collect();
+        let mut ends = pieces.iter().flat_map(|&[from, to, _]| [from, to]);
+        let start = ends.find(|&node| there(node, edge.start));
+        let mut at = start.ok_or_else(|| format!("Edge{number}: no piece is at its start"))?;
+        while let Some(&next) = left.iter().find(|[from, to, _]| *from == at || *to == at) {
+            left.remove(&next);
+            at = if next[0] == at { next[1] } else { next[0] };
+        }
+        if !left.is_empty() || !there(at, edge.end) {
+            let gone = pieces.len() - left.len();
+            return Err(format!(
+                "Edge{number}: from its start, {gone} of its {} pieces end at {:?}, not at {:?}",
+                pieces.len(),
+                place(at),
+                edge.end
+            ));
         }
     }
+    match all.first_key_value() {
+        Some((number, _)) => Err(format!("there's no Edge{number}")),
+        None => Ok(()),
+    }
+}
+
+/// Fails unless every facet's six nodes are on the face the worker says, by OCCT's distance from
+/// it, for every `nth` facet of each face; and unless its pieces follow every edge.
+pub fn assert_on_their_own(what: &str, shape: &Shape, made: &Meshed, nth: usize) {
+    let mut on = BTreeMap::<u32, Vec<[u32; 6]>>::new();
+    for (_, facet) in &made.facets {
+        on.entry(facet.face).or_default().push(facet.nodes);
+    }
+    for (face, facets) in on {
+        for &node in facets.iter().step_by(nth).flatten() {
+            let at = made.nodes[node as usize];
+            let off = point_distance(shape, ElementRef::face(face), at);
+            let off = off.unwrap().distance;
+            assert!(off <= ON, "{what}: {at:?} is {off} mm from Face{face}");
+        }
+    }
+    edges_followed(shape, made).unwrap_or_else(|wrong| panic!("{what}: {wrong}"));
 }

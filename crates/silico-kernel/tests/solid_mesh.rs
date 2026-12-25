@@ -17,22 +17,25 @@ use super::exported::data;
 use super::face_where::face_where;
 use super::geometry::cylinder;
 use super::kernel::mesher;
-use super::meshing::{STUDY, assert_on_their_own, checked, made, meshed, pieces, sizes, volume};
+use super::meshing::{
+    STUDY, assert_on_their_own, checked, edges_followed, made, meshed, pieces, sizes, volume,
+};
 use super::sweep_curves::{arc, circle, face, line, path};
 use super::wait::WAIT;
 
 use sha2::{Digest, Sha256};
 use silico_core::ErrorCode;
 use silico_core::mesh_worker::{Mesher as _, NoMesh, StopMesh};
-use silico_core::simulation::Sizes;
+use silico_core::simulation::{Piece, Sizes};
 use silico_core::worker::{Worker, WorkerKind};
 use silico_kernel::{
     BooleanOp, Primitive, Shape, SketchPlane, boolean, describe_whole, fillet, from_text_brep,
     make, make_box, sweep_along, test_ops, thick_solid, to_brep, translate,
 };
+use silico_protocol::vec3::{norm, sub};
 use silico_protocol::{
-    Blob, Generation, MeshSolid, Op, Reply, ShapeData, SolidMesh, Surface, SweepOrientation,
-    ThickJoin,
+    Blob, EdgeCurve, EdgeDescription, Generation, MeshSolid, Op, Reply, ShapeData, SolidMesh,
+    Surface, SweepOrientation, ThickJoin,
 };
 
 const WORKER: &str = env!("CARGO_BIN_EXE_silico-mesh-worker");
@@ -127,17 +130,65 @@ fn a_curve_tighter_than_the_least_size_is_followed_only_to_it() {
     assert!(round(1.0) < 12);
 }
 
+// ---- How fast its elements grow ---------------------------------------------------------
+
+#[test]
+fn elements_grow_no_faster_than_asked_from_a_small_hole() {
+    // A block 40 × 40 × 10 with a hole r 1 down its middle, of elements as large as 8 mm. Round
+    // the hole they're 2π/12 = 0.524 mm, and the ones d from it may be 0.3 d larger. Meshing
+    // comes close to a size and not to it, so a few are half as large again as they may be, and
+    // none twice. Let grow as they like, hundreds are.
+    let drill = moved(&cylinder(1.0, 20.0), [0.0, 0.0, -5.0]);
+    let block = moved(&make_box(40.0, 40.0, 10.0).unwrap(), [-20.0, -20.0, 0.0]);
+    let shape = cut(&block, &drill);
+    let past = |growth: f64, times: f64| {
+        let sizes = Sizes {
+            growth,
+            ..sizes(8.0, 0.5)
+        };
+        let sound = meshed(&shape, sizes).unwrap();
+        let mesh = sound.mesh();
+        let nodes = |element: &[u32; 10]| [0, 1, 2, 3].map(|k| mesh.nodes()[element[k] as usize]);
+        let too_large = mesh.elements().iter().map(nodes).filter(|corners| {
+            let [x, y, _] = [0, 1, 2].map(|k| corners.iter().map(|c| c[k]).sum::<f64>() / 4.0);
+            let may_be = 2.0 * PI / 12.0 + 0.3 * (libm::hypot(x, y) - 1.0);
+            let sides = (0..4).flat_map(|a| (0..a).map(move |b| (a, b)));
+            let sides = sides.map(|(a, b)| norm(sub(corners[a], corners[b])));
+            sides.sum::<f64>() / 6.0 > times * may_be.min(8.0)
+        });
+        (too_large.count(), mesh.elements().len())
+    };
+    let (half_again, all) = past(0.3, 1.5);
+    assert!(half_again * 20 < all, "{half_again} of {all}");
+    assert_eq!(past(0.3, 2.0).0, 0);
+    let (twice, all) = past(1e3, 2.0);
+    assert!(twice > 200, "{twice} of {all}");
+}
+
+#[test]
+fn an_edge_beside_a_small_hole_is_cut_as_finely_as_it_may_grow() {
+    // The hole r 1 half a millimetre inside a block's side. The side's two long edges, 40 mm,
+    // would be 5 pieces each at 8 mm if nothing were beside them. By the hole they may be its
+    // circle's piece, 2 sin 15° = 0.518 mm, and 0.3 mm more for each mm to it: the integral of
+    // 1 ÷ that along the edge, by hand, is 18.1 pieces.
+    let drill = moved(&cylinder(1.0, 20.0), [0.0, 1.5, -5.0]);
+    let block = moved(&make_box(40.0, 40.0, 10.0).unwrap(), [-20.0, 0.0, 0.0]);
+    let shape = cut(&block, &drill);
+    let pieces = pieces(&meshed(&shape, sizes(8.0, 0.5)).unwrap());
+    for z in [0.0, 10.0] {
+        let edge = edge_where(&shape, |at| at[1].abs() < 1e-9 && (at[2] - z).abs() < 1e-9);
+        assert!((18..=19).contains(&pieces[&edge]), "at z = {z}: {pieces:?}");
+    }
+}
+
 // ---- Whose each facet and piece is ------------------------------------------------------
 
 #[test]
 fn two_edges_that_join_the_same_two_faces_are_told_apart() {
-    // A shaft r 5 with a flat at x = 3: the flat and the round meet along two lines, at y = 4 and
-    // y = −4, which the faces they join can't tell apart.
-    let away = moved(&make_box(10.0, 20.0, 40.0).unwrap(), [3.0, -10.0, -10.0]);
-    let shape = cut(&cylinder(5.0, 20.0), &away);
+    let shape = flatted_shaft();
     let made = made(&shape, sizes(4.0, 0.8)).unwrap();
     for y in [4.0, -4.0] {
-        let there = |[x, at, _]: [f64; 3]| (x - 3.0).abs() < 1e-9 && (at - y).abs() < 1e-9;
+        let there = |at: [f64; 3]| on_the_flats_side(at, y);
         let edge = edge_where(&shape, there);
         let mut along = 0.0;
         for piece in made.pieces.iter().filter(|piece| piece.edge == edge) {
@@ -152,6 +203,59 @@ fn two_edges_that_join_the_same_two_faces_are_told_apart() {
     }
     assert_on_their_own("the shaft", &shape, &made, 1);
     checked(&shape, made).unwrap();
+}
+
+#[test]
+fn a_piece_left_out_or_inside_a_face_or_said_to_be_another_edges_is_found() {
+    // The three mistakes the core can't find (docs/design/simulation.md, 4.1), each made in a
+    // sound mesh, and found by what every mesh in these tests is put through.
+    let shape = cylinder(5.0, 20.0);
+    let sound = made(&shape, sizes(4.0, 0.8)).unwrap();
+    edges_followed(&shape, &sound).unwrap();
+    // Its one straight edge is its wall's seam.
+    let edges = describe_whole(&shape).unwrap().edges;
+    let straight = |edge: &EdgeDescription| edge.curve == EdgeCurve::Line;
+    let seam = edges.iter().position(straight).unwrap() as u32 + 1;
+    let on_the_seam = |piece: &Piece| piece.edge == seam;
+    let middle = sound.pieces.iter().position(on_the_seam).unwrap() + 2;
+    let mut one_out = sound.clone();
+    assert_eq!(one_out.pieces.remove(middle).edge, seam);
+    let mut all_out = sound.clone();
+    all_out.pieces.retain(|piece| !on_the_seam(piece));
+    // A side of a facet of its wall that touches no edge.
+    let mut inside = sound.clone();
+    let wall = |[x, y, z]: [f64; 3]| libm::hypot(x, y) > 4.9 && z > 3.0 && z < 17.0 && x < 0.0;
+    let mut facets = sound.facets.iter().map(|(_, facet)| facet.nodes);
+    let away = |nodes: &[u32; 6]| nodes.iter().all(|&node| wall(sound.nodes[node as usize]));
+    let [a, b, _, ab, ..] = facets.find(away).unwrap();
+    inside.pieces[middle].nodes = [a, b, ab];
+    // Two edges between the same two faces, one's piece said to be the other's.
+    let shaft = flatted_shaft();
+    let flat = made(&shaft, sizes(4.0, 0.8)).unwrap();
+    let [one, other] = [4.0, -4.0].map(|y| edge_where(&shaft, |at| on_the_flats_side(at, y)));
+    let mut swapped = flat.clone();
+    let piece = swapped.pieces.iter_mut().find(|piece| piece.edge == one);
+    piece.unwrap().edge = other;
+    for (what, shape, wrong) in [
+        ("a seam's piece left out", &shape, one_out),
+        ("all a seam's pieces left out", &shape, all_out),
+        ("a seam's piece inside the wall", &shape, inside),
+        ("one edge's piece said to be another's", &shaft, swapped),
+    ] {
+        assert!(edges_followed(shape, &wrong).is_err(), "{what}");
+    }
+}
+
+/// A shaft r 5, 20 long, with a flat at x = 3: the flat and the round meet along two lines, at
+/// y = 4 and y = −4, which the faces they join can't tell apart.
+fn flatted_shaft() -> Shape {
+    let away = moved(&make_box(10.0, 20.0, 40.0).unwrap(), [3.0, -10.0, -10.0]);
+    cut(&cylinder(5.0, 20.0), &away)
+}
+
+/// Whether a point is on the line where the shaft's flat meets its round at `y`.
+fn on_the_flats_side([x, at, _]: [f64; 3], y: f64) -> bool {
+    (x - 3.0).abs() < 1e-9 && (at - y).abs() < 1e-9
 }
 
 /// The number of the one edge of `shape` whose ends and middle are all `at`.
@@ -246,6 +350,27 @@ fn a_whole_torus_is_meshed_as_the_one_face_it_is() {
         // 2π²Rr², less what 12 curved pieces a turn cut short of the tube and of the ring.
         assert_close(what, volume(sound.mesh()), 180.0 * PI * PI, 5e-4);
     }
+}
+
+#[test]
+fn a_whole_torus_that_wont_be_cut_well_is_meshed_as_it_is() {
+    // Cut in four, OCCT finds this one invalid, on either platform, and Gmsh would find its
+    // facets crossing. Which it was given is decided before it tries, by OCCT alone.
+    let shape = far_side_torus();
+    let made = made(&shape, sizes(1.2, 0.24)).unwrap();
+    assert_on_their_own("the swept torus", &shape, &made, 1);
+    let sound = checked(&shape, made).unwrap();
+    // 2π²Rr².
+    assert_close("volume", volume(sound.mesh()), 160.0 * PI * PI, 5e-4);
+}
+
+/// The circle r 2 at (−20, 0, 0) swept round the circle r 20, whose own start is half way round
+/// from there (docs/ports/sweep.md, S8c).
+fn far_side_torus() -> Shape {
+    let disc = face(SketchPlane::Xy, vec![circle([-20.0, 0.0], 2.0)], Vec::new());
+    let round = path(SketchPlane::Xz, vec![circle([0.0, 0.0], 20.0)]);
+    let swept = sweep_along(&disc, &round, SweepOrientation::Follow, 20.0 * PI);
+    swept.unwrap().shape
 }
 
 #[test]
@@ -500,6 +625,7 @@ fn a_mesh_is_the_same_to_the_bit_on_every_platform() {
     for (what, shape, size, sha256) in [
         ("a cylinder", cylinder(5.0, 20.0), 3.0, CYLINDER),
         ("a cut torus", torus(10.0, 3.0), 3.0, TORUS),
+        ("a torus left whole", far_side_torus(), 1.2, WHOLE_TORUS),
         ("NIST's CTC 01", real, 48.931_8, CTC_01),
     ] {
         let mesh = answer(&mut worker(), asked(&shape, size));
@@ -509,6 +635,7 @@ fn a_mesh_is_the_same_to_the_bit_on_every_platform() {
 
 const CYLINDER: &str = "";
 const TORUS: &str = "";
+const WHOLE_TORUS: &str = "";
 const CTC_01: &str = "";
 
 // ---- The worker -------------------------------------------------------------------------

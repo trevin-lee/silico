@@ -19,6 +19,7 @@ namespace silico {
 
 enum class MeshEnd : uint8_t;
 struct MeshHow;
+struct Beside;
 
 // How a mesh ended, and what it left. Meshed: its nodes, three numbers each; its elements, ten
 // nodes each in CalculiX's order; its facets, a face of the solid and six nodes each; and its
@@ -48,7 +49,9 @@ public:
 };
 
 // The solid of a binary B-rep (the checksum Silico appends already checked and taken off, and
-// already known to be one solid) meshed as `how` asks.
-std::unique_ptr<MeshOut> mesh_solid(rust::Slice<const uint8_t> brep, const MeshHow &how);
+// already known to be one solid) meshed as `how` asks, each element no larger than `beside` lets
+// it be.
+std::unique_ptr<MeshOut> mesh_solid(rust::Slice<const uint8_t> brep, const MeshHow &how,
+                                    Beside &beside);
 
 } // namespace silico

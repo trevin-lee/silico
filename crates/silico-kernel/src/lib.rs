@@ -874,6 +874,7 @@ use silico_protocol::{
 mod along;
 mod draft;
 mod dressing;
+pub mod growth;
 mod loft;
 mod thick;
 pub mod worker;
