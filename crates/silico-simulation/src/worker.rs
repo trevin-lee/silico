@@ -45,8 +45,8 @@ pub struct Worker {
     core: UnixStream,
     /// The signal that has asked this process to end, or 0.
     asked: Arc<AtomicUsize>,
-    /// The last solve's directory, for the worker to remove if the core has gone. The core
-    /// removes it otherwise, after it has killed this worker.
+    /// The last solve's directory, for the worker to remove if the core has gone or this
+    /// process is asked to end. The core removes it otherwise, after it has killed this worker.
     directory: Option<PathBuf>,
 }
 

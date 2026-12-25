@@ -13,13 +13,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::io::Errno;
+use rustix::fs::OFlags;
+use rustix::io::{Errno, retry_on_intr};
 use silico_protocol::{
     Blob, DECK_JOB, DeckSolved, Failure, MAX_FRAME_LEN, MAX_PRINTED, Printed, ProgramEnd, Refusal,
     SolveDeck,
 };
 
-use crate::memory::{SAMPLE_EVERY, Watch};
+use crate::memory::Watch;
 use crate::worker::internal;
 
 /// All the solver's environment holds: each of its numbers of threads, 1. More than one gives
@@ -36,16 +37,16 @@ const ENVIRONMENT: [(&str, &str); 5] = [
 const MOST_FILES: u64 = MAX_FRAME_LEN as u64 - 2 * MAX_PRINTED as u64 - 1024 * 1024;
 
 /// The most a pipe holds: Linux lets a process raise one to 1 MiB, and macOS's are 64 KiB.
-const PIPE_HOLDS: u64 = 1024 * 1024;
+const PIPE_HOLDS: u64 = 1_048_576;
 
 /// How often a program that closed its streams is asked whether it has ended.
 const ASK_EVERY: Duration = Duration::from_millis(10);
 
 /// Why there's nothing to answer with.
 pub(crate) enum Unsolved {
-    /// Nobody waits for an answer. The program is dead and reaped.
+    /// Nobody waits for an answer.
     CoreGone,
-    /// This process was asked to end, by this signal. The program is dead and reaped.
+    /// This process was asked to end, by this signal.
     Asked(i32),
     Failed(Failure),
 }
@@ -58,7 +59,7 @@ impl From<Failure> for Unsolved {
 
 /// Runs `deck` in its directory, a new one, and gives what became of it. The program is killed
 /// when the core at the other end of `core` goes, or once `asked` holds the signal that asked
-/// this process to end.
+/// this process to end; however this returns, it's dead and reaped.
 pub(crate) fn solve(
     deck: SolveDeck,
     core: &UnixStream,
@@ -77,7 +78,12 @@ pub(crate) fn solve(
         .map_err(|e| failed(format!("writing {input}"), &e))?;
     // It can be hundreds of megabytes, and the solver reads its file.
     drop(deck);
-    let mut memory = Watch::new(memory_share).map_err(internal)?;
+    let mut memory = Watch::new(memory_share).map_err(|e| {
+        failed(
+            "reading the machine's memory from /proc/meminfo".to_owned(),
+            &e,
+        )
+    })?;
     let started = Instant::now();
     let mut running = Running(start(Path::new(&program), directory)?);
     let mut printed = Stream::of(running.0.stdout.take().map(OwnedFd::from));
@@ -91,7 +97,7 @@ pub(crate) fn solve(
     )?;
     let millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let files = match ended {
-        ProgramEnd::Exited(_) => files(directory, &names)?,
+        ProgramEnd::Exited(_) => files(directory, &names, MOST_FILES)?,
         ProgramEnd::Signalled(_) | ProgramEnd::PastMemory { .. } => vec![None; names.len()],
     };
     let disk = rustix::fs::statvfs(directory)
@@ -140,7 +146,8 @@ fn start(program: &Path, directory: &Path) -> Result<Child, Failure> {
 }
 
 /// Waits for the program to end, reading what it prints, sampling what it holds, and watching
-/// for the core to go or this process to be asked to end.
+/// for the core to go or this process to be asked to end. Where it fails the program may still
+/// run: [`Running`] kills it.
 fn watch(
     child: &mut Child,
     core: &UnixStream,
@@ -148,7 +155,6 @@ fn watch(
     memory: &mut Watch,
     mut streams: [&mut Stream; 2],
 ) -> Result<ProgramEnd, Unsolved> {
-    let mut sample_at = Instant::now();
     loop {
         let waiting = |e: io::Error| failed("waiting for the solver".to_owned(), &e);
         let ended = child.try_wait().map_err(waiting)?;
@@ -161,22 +167,20 @@ fn watch(
         // Seen within a sample's time, since a signal needn't wake the wait below.
         let signal = asked.load(Ordering::SeqCst);
         if signal != 0 {
-            let _ = child.kill();
-            let _ = child.wait();
             return Err(Unsolved::Asked(i32::try_from(signal).unwrap_or(i32::MAX)));
         }
-        if Instant::now() >= sample_at {
-            // It hasn't been reaped, so its number is still its own.
-            if let Some(held) = memory.sample(child.id()).map_err(internal)? {
-                // It alone: this worker is in its group, and has the figure to report. The core
-                // kills the group next.
-                let _ = child.kill();
-                let _ = child.wait();
-                return Ok(ProgramEnd::PastMemory { held });
-            }
-            sample_at = Instant::now() + SAMPLE_EVERY;
+        // It hasn't been reaped, so its number is still its own.
+        let sampled = memory.sample(child.id(), Instant::now());
+        let past = sampled
+            .map_err(|e| failed("reading what the solver holds from /proc".to_owned(), &e))?;
+        if let Some(held) = past {
+            // It alone: this worker is in its group, and has the figure to report. The core
+            // kills the group next.
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(ProgramEnd::PastMemory { held });
         }
-        let mut wait = sample_at.saturating_duration_since(Instant::now());
+        let mut wait = memory.wait(Instant::now());
         if streams.iter().all(|stream| stream.pipe.is_none()) {
             // Nothing else says it has ended.
             wait = wait.min(ASK_EVERY);
@@ -185,8 +189,6 @@ fn watch(
         // The core sends nothing while it waits for this answer, so what's there to read is the
         // end of its socket.
         if core_spoke {
-            let _ = child.kill();
-            let _ = child.wait();
             return Err(Unsolved::CoreGone);
         }
         for (stream, ready) in streams.iter_mut().zip([first, second]) {
@@ -252,18 +254,17 @@ impl Stream {
 
     /// Reads what's there, once: it blocks unless something is.
     fn read(&mut self) {
-        let Some(pipe) = &mut self.pipe else {
+        let Some(pipe) = &self.pipe else {
             return;
         };
-        let mut buffer = [0; 64 * 1024];
-        match pipe.read(&mut buffer) {
+        let mut buffer = [0u8; 65_536];
+        match retry_on_intr(|| rustix::io::read(pipe, &mut buffer)) {
             Ok(0) => self.pipe = None,
             Ok(read) => {
                 self.bytes += read as u64;
                 let room = MAX_PRINTED - self.kept.len();
                 self.kept.extend_from_slice(&buffer[..read.min(room)]);
             }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             // Not seen of a pipe. It's closed, so the loop can't spin on it.
             Err(e) => {
                 tracing::warn!("the solver's stream couldn't be read: {e}");
@@ -301,9 +302,10 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)
 }
 
-/// Each of `names` in `directory`, whole, or none where it isn't there. Their sizes are added
-/// up first, so results no reply can carry are refused before they're read.
-fn files(directory: &Path, names: &[String]) -> Result<Vec<Option<Blob>>, Failure> {
+/// Each of `names` in `directory`, whole, or none where it isn't there: `most` bytes together.
+/// Their sizes are added up first, so results no reply can carry are refused before they're
+/// read.
+fn files(directory: &Path, names: &[String], most: u64) -> Result<Vec<Option<Blob>>, Failure> {
     let read = |name: &String, e: io::Error| failed(format!("reading {name}"), &e);
     let mut found = Vec::with_capacity(names.len());
     let mut bytes = 0u64;
@@ -314,11 +316,8 @@ fn files(directory: &Path, names: &[String]) -> Result<Vec<Option<Blob>>, Failur
         }
         found.push(file);
     }
-    if bytes > MOST_FILES {
-        return Err(Failure::new(Refusal::ReplyTooLarge {
-            bytes,
-            limit: MOST_FILES,
-        }));
+    if bytes > most {
+        return Err(Failure::new(Refusal::ReplyTooLarge { bytes, limit: most }));
     }
     names
         .iter()
@@ -340,7 +339,7 @@ fn files(directory: &Path, names: &[String]) -> Result<Vec<Option<Blob>>, Failur
 /// The file at `path` and its length, or none where there's no regular file. Opened without
 /// waiting, which a FIFO would otherwise make it do, and never through a link.
 fn open_file(path: &Path) -> io::Result<Option<(File, u64)>> {
-    let flags = rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::NOFOLLOW;
+    let flags = OFlags::NONBLOCK.union(OFlags::NOFOLLOW);
     let opened = OpenOptions::new()
         .read(true)
         .custom_flags(flags.bits() as i32)
@@ -356,11 +355,13 @@ fn open_file(path: &Path) -> io::Result<Option<(File, u64)>> {
 }
 
 /// What the system refused while this worker was `what`, by its number, for the core to sort: a
-/// full disk or a machine short of files is no fault of Silico's.
+/// full disk or a machine short of files is no fault of Silico's. Memory this process couldn't
+/// have for a file comes with no number.
 fn failed(what: String, e: &io::Error) -> Failure {
-    match e.raw_os_error() {
-        Some(errno) => Failure::new(Refusal::SystemFailed { what, errno }),
-        None => internal(format!("{what}: {e}")),
+    match (e.raw_os_error(), e.kind()) {
+        (Some(errno), _) => Failure::new(Refusal::SystemFailed { what, errno }),
+        (None, io::ErrorKind::OutOfMemory) => Failure::new(Refusal::OutOfMemory),
+        (None, _) => internal(format!("{what}: {e}")),
     }
 }
 
@@ -383,11 +384,22 @@ mod tests {
         let made = Command::new("mkfifo").arg(at("fifo")).status().unwrap();
         assert!(made.success());
         let names = ["job.frd", "missing", "empty", "directory", "link", "fifo"];
-        let found = files(dir.path(), &names.map(str::to_owned)).unwrap();
+        // Three bytes, all that may come.
+        let found = files(dir.path(), &names.map(str::to_owned), 3).unwrap();
         let some = |bytes: &[u8]| Some(Blob::inline(bytes.to_vec()));
         assert_eq!(
             found,
             [some(&[0, 0xff, b'\n']), None, some(&[]), None, None, None]
+        );
+        // One that can't be looked for isn't one that isn't there.
+        let long = "j".repeat(300);
+        let failure = files(dir.path(), std::slice::from_ref(&long), 3).unwrap_err();
+        assert_eq!(
+            failure.refusal,
+            Refusal::SystemFailed {
+                what: format!("reading {long}"),
+                errno: Errno::NAMETOOLONG.raw_os_error()
+            }
         );
     }
 
@@ -399,7 +411,7 @@ mod tests {
             let file = File::create(dir.path().join(name)).unwrap();
             file.set_len(len).unwrap();
         }
-        let failure = files(dir.path(), &["a", "b"].map(str::to_owned)).unwrap_err();
+        let failure = files(dir.path(), &["a", "b"].map(str::to_owned), MOST_FILES).unwrap_err();
         assert_eq!(
             failure.refusal,
             Refusal::ReplyTooLarge {
@@ -424,6 +436,8 @@ mod tests {
                 errno: Errno::NOSPC.raw_os_error()
             }
         );
+        let unroomed = io::ErrorKind::OutOfMemory.into();
+        assert_eq!(failed(what(), &unroomed).refusal, Refusal::OutOfMemory);
         let short = io::Error::new(io::ErrorKind::WriteZero, "cut short");
         assert_eq!(
             failed(what(), &short).refusal,
@@ -471,6 +485,16 @@ mod tests {
             "{}",
             stream.bytes
         );
+    }
+
+    #[test]
+    fn a_stream_that_cannot_be_read_is_closed() {
+        // A directory opens and can't be read, as no pipe has been seen to do.
+        let directory = File::open(scratch().path()).unwrap();
+        let mut stream = Stream::of(Some(directory.into()));
+        stream.read();
+        assert!(stream.pipe.is_none());
+        assert_eq!(stream.bytes, 0);
     }
 
     #[test]

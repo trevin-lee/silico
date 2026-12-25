@@ -9,7 +9,7 @@ use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use silico_protocol::{
     Blob, DeckSolved, Generation, MemoryWatch, Op, Printed, ProgramEnd, Reply, SolveDeck,
@@ -156,7 +156,8 @@ impl SimulationWorkers {
     /// `started` is given what stops it: killed, it answers an error, and the caller knows it
     /// asked for that. However it ends, no process and no directory is left once this returns,
     /// so a caller that stops a solve to exit waits for that first. A core that dies meanwhile
-    /// leaves both to the worker, which only a SIGKILL to the two of them can stop.
+    /// leaves both to the worker, which only a SIGKILL to the two of them can stop; one that
+    /// dies before the worker has read the deck leaves the directory, empty.
     pub fn solve(
         &self,
         deck: Blob,
@@ -526,35 +527,37 @@ impl PrivateDirectory {
 
 impl Drop for PrivateDirectory {
     fn drop(&mut self) {
-        /// A solver just killed ends within some 30 ms (the solver study, section 4), and can
-        /// finish making a file until it does.
-        const MOST: Duration = Duration::from_secs(5);
-        let deadline = Instant::now() + MOST;
-        loop {
-            match std::fs::remove_dir_all(&self.path) {
-                Ok(()) => return,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return,
-                Err(e)
-                    if e.kind() == io::ErrorKind::DirectoryNotEmpty
-                        && Instant::now() < deadline =>
-                {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        "a solve's directory is left behind, {}: {e}",
-                        self.path.display()
-                    );
-                    return;
-                }
-            }
+        /// Some five seconds' worth.
+        const TRIES: usize = 1000;
+        if let Err(e) = removed(TRIES, || std::fs::remove_dir_all(&self.path)) {
+            tracing::warn!(
+                "a solve's directory is left behind, {}: {e}",
+                self.path.display()
+            );
         }
     }
+}
+
+/// A directory gone, by `remove`: tried again, up to `tries` times, while it finds something
+/// new in it. A solver just killed ends within some 30 ms (the solver study, section 4), and
+/// can finish making a file until it does.
+fn removed(tries: usize, mut remove: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    for _ in 1..tries {
+        match remove().map_err(|e| (e.kind(), e)) {
+            Err((io::ErrorKind::DirectoryNotEmpty, _)) => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err((io::ErrorKind::NotFound, _)) => return Ok(()),
+            ended => return ended.map_err(|(_, e)| e),
+        }
+    }
+    remove()
 }
 
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
+    use std::time::Instant;
 
     use super::*;
 
@@ -841,6 +844,62 @@ mod tests {
             last(&"\u{e9}".repeat(201), ""),
             format!("it; its last output:\n{}", "\u{e9}".repeat(200))
         );
+    }
+
+    #[test]
+    fn memory_nobody_measured_is_warned_of() {
+        let logged = |memory| {
+            let log = tempfile::NamedTempFile::new().unwrap();
+            let subscriber = tracing_subscriber::fmt()
+                .with_writer(Arc::new(log.reopen().unwrap()))
+                .finish();
+            let mut solved = solved(ProgramEnd::Exited(0), "", "");
+            solved.memory = memory;
+            tracing::subscriber::with_default(subscriber, || {
+                BRACKET.output(solved, SolveLimits::default()).unwrap();
+            });
+            std::fs::read_to_string(log.path()).unwrap()
+        };
+        let watched = MemoryWatch::Watched {
+            bound: 8,
+            most: Some(7),
+        };
+        assert_eq!(logged(watched), "");
+        let warned = logged(MemoryWatch::NotMeasured);
+        assert!(
+            warned.contains("the solver's memory wasn't measured"),
+            "{warned}"
+        );
+    }
+
+    #[test]
+    fn a_directory_something_is_still_written_to_is_removed_again() {
+        use std::io::ErrorKind::{DirectoryNotEmpty, NotFound, PermissionDenied};
+        // What each try meets, and how it ends, after how many.
+        for (met, ended, tries) in [
+            (vec![], None, 1),
+            (vec![DirectoryNotEmpty, DirectoryNotEmpty], None, 3),
+            // The worker got there first.
+            (vec![NotFound], None, 1),
+            (vec![DirectoryNotEmpty, NotFound], None, 2),
+            (vec![PermissionDenied], Some(PermissionDenied), 1),
+            (vec![DirectoryNotEmpty; 9], Some(DirectoryNotEmpty), 4),
+        ] {
+            let mut tried = 0;
+            let began = Instant::now();
+            let removed = removed(4, || {
+                tried += 1;
+                met.get(tried - 1).map_or(Ok(()), |&kind| Err(kind.into()))
+            });
+            assert_eq!(removed.err().map(|e| e.kind()), ended, "{met:?}");
+            assert_eq!(tried, tries, "{met:?}");
+            // Time for a solver to end between one and the next.
+            let waits = met
+                .iter()
+                .take(3)
+                .filter(|&&kind| kind == DirectoryNotEmpty);
+            assert!(began.elapsed() >= Duration::from_millis(5) * waits.count() as u32);
+        }
     }
 
     #[test]

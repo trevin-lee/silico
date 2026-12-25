@@ -5,7 +5,7 @@
 //! |---|---|
 //! | `say TEXT`, `complain TEXT` | prints a line, on its error stream for the second |
 //! | `environment` | prints its arguments, its directory and who may use it, each variable it has, and how many descriptors it has but its streams |
-//! | `traps` | divides by 0, 0 by 0, and overflows |
+//! | `traps` | takes the root of -1, divides by 0, and overflows |
 //! | `write NAME TEXT` | writes a file, with no newline after it |
 //! | `hole NAME BYTES` | makes a file this long that takes no room |
 //! | `pid PATH` | writes its process ID to a file anywhere, whole at once |
@@ -173,7 +173,8 @@ fn environment() -> Result<String, String> {
 
 /// What a floating-point trap would kill this program for.
 fn traps() -> String {
-    let zero = black_box(0.0f64);
-    let quotients = [zero / zero, 1.0 / zero, black_box(f64::MAX) * 2.0];
-    format!("{quotients:?}")
+    let invalid = black_box(-1.0f64).sqrt();
+    let by_zero = 1.0 / black_box(0.0f64);
+    let overflow = black_box(f64::MAX) * 2.0;
+    format!("{:?}", [invalid, by_zero, overflow])
 }

@@ -424,8 +424,17 @@ mod tests {
     };
 
     use super::{
-        Platform, REFUSAL_LINE_ROOM, Traps, serve, traps_at_start, within_line, worker_filter,
+        ExitCode, FrameError, Platform, REFUSAL_LINE_ROOM, Traps, ended, serve, traps_at_start,
+        within_line, worker_filter,
     };
+
+    #[test]
+    fn a_worker_exits_with_a_failure_only_if_its_core_did_not_close_the_socket() {
+        let code = |served| format!("{:?}", ended(served));
+        assert_eq!(code(Ok(())), format!("{:?}", ExitCode::SUCCESS));
+        let cut = FrameError::Io(io::ErrorKind::ConnectionReset.into());
+        assert_eq!(code(Err(cut)), format!("{:?}", ExitCode::FAILURE));
+    }
 
     #[test]
     fn a_reply_past_what_a_frame_carries_is_refused_in_its_place_and_the_worker_goes_on() {
