@@ -83,7 +83,13 @@ WAYS = ['pd', 'pd_far', 'pd_walk', 'pd_walk_far', 'ff', 'ff_model', 'fs', 'fs_co
 LINE = 1e-3  # right is within 0.1%, as Silico's results are judged
 right = lambda d, w: d.get(w) and abs(d[w][0] - d['want']) <= LINE * d['want']
 fine = lambda d, w: d.get(w) and abs(d[w][0] - d['want']) <= 1e-6 * d['want']
-same = lambda a, b: a and b and abs(a[0] - b[0]) <= 1e-6 * max(abs(a[0]), 1e-9)
+# Two results are the same answer within the same 0.1%: FreeCAD measures a volume by OCCT's default
+# integration, up to 1e-4 off on these parts' curved faces (docs/ports/measure.md), Silico to 1e-9, so
+# a millionth calls one answer two. Every pair between a millionth and 1% is listed, to show the gap.
+same = lambda a, b: bool(a and b and abs(a[0] - b[0]) <= LINE * max(abs(a[0]), 1e-9))
+def apart(label, pairs):
+    v = sorted((abs(a - b) / max(abs(b), 1e-9), n, a, b) for n, a, b in pairs); v = [x for x in v if 1e-6 < x[0] <= 1e-2]
+    say('APART', label, len(pairs), 'pairs, past a millionth and within 0.1%', sum(x[0] <= LINE for x in v), 'from 0.1% to 1%', sum(x[0] > LINE for x in v), 'the farthest within', [('%.3g' % x[0],) + x[1:] for x in v if x[0] <= LINE][-6:], 'the nearest beyond', [('%.3g' % x[0],) + x[1:] for x in v if x[0] > LINE][:6])
 for s, ks in sets.items():
     ds = [rows[k[1]] for k in ks if k[1] in rows]; say('RIGHT', s, len(ds), {w: sum(bool(right(d, w)) for d in ds) for w in WAYS})
     say('RIGHT to a millionth', s, {w: sum(bool(fine(d, w)) for d in ds) for w in WAYS}); say('RIGHT in several solids', s, {w: sum(bool(right(d, w)) and d[w][1] > 1 for d in ds) for w in WAYS}); say('FREECAD', s, 'right', sum(bool(right(d, 'pd')) for d in ds), 'as Silico', sum(bool(not right(d, 'pd') and same(d.get('pd'), d.get('ss'))) for d in ds), 'wrong by another', sum(bool(d.get('pd') and not right(d, 'pd') and not same(d.get('pd'), d.get('ss'))) for d in ds), 'of them several solids', sum(bool(d.get('pd') and not right(d, 'pd') and not same(d.get('pd'), d.get('ss')) and d['pd'][1] > 1) for d in ds))
@@ -110,9 +116,13 @@ for label, ks in (('silent in Silico, right in FreeCAD', ours), ('silent in both
 for k in ours: say('BASEROW', k[1], rows[k[1]].get('based'))
 for k in ours: say('GRIDROW', k[1], {a.replace('plane, from the ', '').replace(' end', ''): b for a, b in (rows[k[1]].get('grid') or {}).items()})
 # The controls: Silico's own shapes crossed in FreeCAD give Silico's number, FreeCAD's give FreeCAD's.
-def close(a, b): return a and b is not None and abs(a[0] - b) <= 1e-6 * max(abs(b), 1e-9)
+def close(a, b): return bool(a and b is not None and abs(a[0] - b) <= LINE * max(abs(b), 1e-9))
 done = [k for k in picked if k[1] in rows]
 say('CONTROL near', sum(bool(near[k][1] and close(rows[k[1]].get('ss'), near[k][1]['v'])) for k in done), 'far', sum(bool(far[k][1] and close(rows[k[1]].get('s_far'), far[k][1]['v'])) for k in done), 'FreeCAD', sum(bool(same(rows[k[1]].get('ff'), rows[k[1]].get('pd'))) for k in done), 'of', len(done), 'raised', sum(bool(d['raised']) for d in rows.values()))
+apart("Silico's shapes in FreeCAD against Silico's result", [(k[1], rows[k[1]]['ss'][0], near[k][1]['v']) for k in done if near[k][1] and rows[k[1]].get('ss')])
+apart("Silico's result against FreeCAD's", [(k[1], rows[k[1]]['pd'][0], near[k][1]['v']) for k in done if near[k][1] and rows[k[1]].get('pd')])
+apart("FreeCAD's shapes put together again against FreeCAD's result", [(k[1], rows[k[1]]['ff'][0], rows[k[1]]['pd'][0]) for k in done if rows[k[1]].get('ff') and rows[k[1]].get('pd')])
+say('NOT CONTROLLED', [(k[1], near[k][0], rows[k[1]].get('ss'), near[k][1] and near[k][1]['v']) for k in done if not (near[k][1] and close(rows[k[1]].get('ss'), near[k][1]['v']))][:20], "FreeCAD's", [(k[1], rows[k[1]].get('ff'), rows[k[1]].get('pd')) for k in done if not same(rows[k[1]].get('ff'), rows[k[1]].get('pd'))][:20])
 # Silico's own two shapes turned together: how often the answer changes though the design doesn't.
 for label, ks in (('silent in Silico, right in FreeCAD', ours), ('silent in both', [k for k in sets['silent'] if k not in ours]), ('random', sets['random'][:150])):
     ts = [rows[k[1]]['turned'] for k in ks if rows.get(k[1], {}).get('turned')]
@@ -138,7 +148,7 @@ for g in ['square', 'all'] + sorted({group(k[1]) for k in nat}):
     say('TABLE', g, len(ks), '| silent: Silico', sum(near[k][0] == 'SILENT' for k in ks), 'from the far end', sum(far[k][0] == 'SILENT' for k in ks), 'FreeCAD', sum(theirs[k] == 'SILENT' for k in ks), '| refused though one solid is right or not: Silico', sum(near[k][0] == 'refused' for k in ks), 'from the far end', sum(far[k][0] == 'refused' for k in ks), 'FreeCAD', sum(theirs[k] == 'wrong, and Silico would refuse it' for k in ks))
 say('CROSS as it is', sorted(collections.Counter((near[k][0], theirs[k]) for k in nat).items())); say('CROSS from the far end', sorted(collections.Counter((far[k][0], theirs[k]) for k in nat).items()))
 for label, res in (('as it is', near), ('from the far end', far)):
-    v = [(res[k][1]['v'], every[k[1]]['pd'][0]) for k in nat if res[k][1] and every.get(k[1], {}).get('pd')]; say('SAME NUMBER', label, sum(abs(a - b) <= 1e-6 * max(abs(b), 1e-9) for a, b in v), 'of', len(v))
+    v = [(res[k][1]['v'], every[k[1]]['pd'][0]) for k in nat if res[k][1] and every.get(k[1], {}).get('pd')]; say('SAME NUMBER', label, 'to a millionth', sum(abs(a - b) <= 1e-6 * max(abs(b), 1e-9) for a, b in v), 'within 0.1%', sum(abs(a - b) <= LINE * max(abs(b), 1e-9) for a, b in v), 'of', len(v)); apart('every ordinary design ' + label, [(k[1], every[k[1]]['pd'][0], res[k][1]['v']) for k in nat if res[k][1] and every.get(k[1], {}).get('pd')])
     odd = [k for k in nat if res[k][0] == 'right' and theirs[k] == 'SILENT']; say('RIGHT IN SILICO, SILENT IN FREECAD', label, len(odd), collections.Counter(group(k[1]) for k in odd).most_common(12), [k[1] for k in odd[:12]])
     odd = [k for k in nat if res[k][0] == 'SILENT' and theirs[k].startswith('right')]; say('SILENT IN SILICO, RIGHT IN FREECAD', label, len(odd), collections.Counter(group(k[1]) for k in odd).most_common(12), [k[1] for k in odd[:40]])
 bad = [n for n, d in rows.items() if not n.startswith('kind-') and not (d.get('pd') and d.get('ss'))]
