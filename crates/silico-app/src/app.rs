@@ -2947,8 +2947,13 @@ impl<P: Clients + 'static> App<P> {
             }
             return;
         }
-        self.held_close = None;
         let mut closing = self.tabs.iter().filter(|tab| close.closes(tab.id));
+        // Whether they leave anything unsaved is known once a `status` read after them says.
+        if !closing.clone().all(Tab::synced) {
+            ctx.request_repaint();
+            return;
+        }
+        self.held_close = None;
         if asked && closing.any(Tab::unsaved) {
             return;
         }

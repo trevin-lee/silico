@@ -3075,7 +3075,7 @@ impl Tab {
 
     /// Whether the newest `status` is of the tab's own newest revision: no answer came
     /// after it, so its transaction's counts are the session's now.
-    fn synced(&self) -> bool {
+    pub fn synced(&self) -> bool {
         self.revision == self.status_revision
     }
 
