@@ -23,15 +23,15 @@ A sketch holds both the links and what they gave:
 - `ExternalGeometry`, the links: an object and an element each (SO:138–142).
 - `ExternalTypes`: 0 a projection, 1 an intersection with the sketch's plane, 2 both (SO:143–147).
 - `ExternalGeo`, hidden: the projected curves and points themselves, the two axes first (SO:158–162). Each carries its link's name and flags: *Defining*, *Frozen*, *Detached*, *Missing*, *Sync* (`ExternalGeometryExtension.h`).
-- `_ExternalGeoVersion`, 1 for a new sketch: which projection rules made them (SO:173–177).
+- `_ExternalGeoVersion`, 1 for a new sketch: which projection rules made them (SO:173–177, 228).
 
 A constraint names one by its index, −3 and below, −1 and −2 being the axes.
 
 ### 1.2 What may be linked
 
-`isExternalAllowed` (SO:4207–4265) refuses another document's object, one that depends on the sketch, and one of another body or part ("should be done via shapebinders only"). It doesn't ask about order: a sketch may name a feature later in the tree that doesn't depend on it. The tool's own check for that is commented out, "TODO may be this should be in SketchObject::isExternalAllowed() (2015-08-07)" (`src/Mod/Sketcher/Gui/DrawSketchHandlerExternal.h:99`).
+`isExternalAllowed` (SO:4207–4265) refuses another document's object, one that depends on the sketch, and one of another part ("should be done via shapebinders only"); and, for a sketch in a body, one of another body or of none. It doesn't ask about order: a sketch may name a feature later in the tree that doesn't depend on it. The tool's own check for that is commented out, "TODO may be this should be in SketchObject::isExternalAllowed() (2015-08-07)" (`src/Mod/Sketcher/Gui/DrawSketchHandlerExternal.h:99`).
 
-`addExternal` (SO:7476–7609) refuses the same element twice, turns a projection asked for as an intersection too into *both*, and puts the links back if the projection throws. `delExternal` (SO:7612–) deletes everything the same link gave, and the constraints on it.
+`addExternal` (SO:7476–7609) refuses the same element twice, and turns a projection asked for as an intersection too into *both*. A projection that throws is logged and skipped (section 1.6), so the link stays with nothing drawn for it. `delExternal` (SO:7612–) deletes everything the same link gave, and the constraints on it.
 
 ### 1.3 What each element becomes
 
@@ -53,7 +53,7 @@ An arc is told from a whole circle by its ends: a squared distance under 1e-7, s
 
 ### 1.4 In the solver
 
-Externals go in as fixed values, after the sketch's own (`Sketch.cpp:250–255`), with no arc rules (`Sketch.cpp:939–942`). A dimension that names nothing but externals can't be driving (SO:953–958).
+Externals go in as fixed values, after the sketch's own (`Sketch.cpp:250–255`), with no arc rules (`Sketch.cpp:939–942`). A dimension that names nothing but externals can't be *made* driving (SO:953–958), but one added as driving stays so, and the sketch no longer solves *(run)*.
 
 ### 1.5 Defining or reference
 
@@ -75,7 +75,29 @@ This is the part not to port.
 
 ### 1.8 Run
 
-**Not back yet.** A probe on FreeCAD 1.1.3 (one hosted run) is queued. It asks what the reading can't settle: which side a sketch lands on when a referenced edge moves by more than the dimension to it, for a distance to a line, a distance to a point, a signed `DistanceX`, a tangency, a rectangle, and a line from a corner; the same with the edge as the sketch's own line, starting where it was and held to where it is (section 6.2's first solve, on the same solver); what a sketch says when its external is gone; what an end-on line, an edge-on circle, a tilted one, and short arcs become; whether a sketch may name a later feature; and whether a point on a vertex is there to the last bit.
+Two hosted runs of 1.1.3, on 2026-12-25 (51754792029 and 51759694898), from a branch that's since gone. The second is still queued.
+
+**An edge that moves.** A block 40 wide, a circle in a sketch on its top held 5 from the right edge, at x = 35. The width is then edited once:
+
+| Width | 60 | 50 | 42 | 36 | 34 | 30 | 20 |
+|---|---|---|---|---|---|---|---|
+| The circle ends at | 55 | 45 | 37 | 31 | **39** | **35** | **25** |
+| It should | 55 | 45 | 37 | 31 | 29 | 25 | 15 |
+
+Every narrowing by more than the 5 puts it on the other side of the edge, and FreeCAD calls each one valid. Taken down a millimetre at a time, 20 gives 15.
+
+**An edge that goes.** A circle's centre on a round pocket's rim, the pocket then made square: the link is gone from `ExternalGeometry`, the circle is still at the old centre, both constraints are still there, and the sketch is valid (section 1.7).
+
+**What an element becomes:**
+
+- A line seen end-on is a point, and so is one seen 5e-8 long; seen 2e-7 long, it's a segment.
+- A circle seen edge-on is a segment, and one tilted 30° an ellipse.
+- An arc of radius 10 whose ends are 0.0003 mm apart is **the whole circle**, whether it's that short or that near a whole turn. At 0.0004 mm it's an arc.
+- A cylinder's side face is its two circles.
+
+**What may be named.** A sketch is refused its own pad's edge. A sketch before a pocket is given that pocket's rim.
+
+**To the last bit?** A point coincident with a vertex, on a face turned or tilted in space, is within 3e-17 of its external, and back in the model within 1.5e-14 mm of the vertex, on a part 30 mm across. Some are exact and some aren't.
 
 ## 2. FreeCAD's history
 
@@ -93,9 +115,11 @@ What each fix says about the port. All are in 1.1.3 unless marked.
 | `fc903d93df` (2014-11), `a067a7c25a` (2014-10), `0b081876e5` (2014-12), `95fcaccfd8` (2021-02) | Tilted circles as ellipses, and ellipses turned the wrong way | Neither: no ellipses in a sketch (decision Q7) |
 | `aeabffeed8` (2015-01), `01ba165d9a` (2015-09), `d8109df4c7` (2012-01) | Deleting externals, and the constraints left behind | `sketch_remove` takes a reference's constraints with it, as a member's |
 | `81015b3f44` (2015-10) | Infinite lines | None in a solid |
-| `632eaeadeb` (2015-12), `2d22e7a21a` (2024-06), `3321b13218` (2025-07) | Crashes on a link that wasn't there, and an index past the end | IDs, not indexes |
+| `632eaeadeb` (2015-12) | A crash in the diagnosis of a sketch with nothing to solve: only externals, and a distance between two | A rectangle converted from a face, every corner a reference, is that sketch, and a test (section 11) |
+| `2d22e7a21a` (2024-06), `3321b13218` (2025-07) | Crashes on a link that wasn't there, and an index past the end | IDs, not indexes |
 | `2ecfb6743b` (2017-02), `0aed23ca81` (2025-02) | B-splines | Refused by name |
-| `80e4b36f37` (2018-09), `bc2d3e9d2b` (2020-10), `a56a22de56` (2021-01), `1de0e96467` (2023-06) | Constraints that treated an external or an axis as free: equal, fixed points, a horizontal distance, circle to circle | One rule at the gate: a constraint must name something the solve can move (section 5.5) |
+| `80e4b36f37` (2018-09), `bc2d3e9d2b` (2020-10) | The tools' checks for fixed geometry: *Equal* on an axis, and which externals count as fixed | One rule at the gate, not one a tool: a constraint must name something the solve can move (section 5.5) |
+| `a56a22de56` (2021-01), `1de0e96467` (2023-06) | A horizontal distance on an external edge, and a circle's distance to an external circle, that failed: a wrong case, and an index unchecked | References and members are found by ID, by one function |
 | `42bf92ad12` (2024-07), `4aaf72dcc2` (2024-07) | Topological naming: the links by mapped name, the projections kept, the flags | Stable names (section 5.2) |
 | `27ca64a201` (2024-09) | A missing external is no longer an error | **Not taken.** It's `reference_broken` (section 7.3) |
 | `1c514f5a15` (2024-10), `c5387aba66` (2025-11) | Whole faces | Conversion takes a face's edges (section 5.6) |
@@ -116,10 +140,10 @@ At 1.1.3. "Port" means a Silico test from the same setup, its expected values by
 | Test | What it does | Port |
 |---|---|---|
 | `TestSketcherSolver.py` `testRemovedExternalGeometryReference` (511–562) | A sketch names a hole's `Edge29`, an edge of its modelled thread; the thread goes, the hole has 17 edges, and `ExternalGeometry` is empty | The setup, not the result: the reference is `reference_broken`, stays in the file as written, and heals when the edge comes back. Silico has no modelled threads, so the edge that goes is a counterbore's rim |
-| `testSaveLoadWithExternalGeometryReference` (564–608) | A 30 × 30 pad, its `Edge12` named, a dimension to it; the same after a save and a load | The file's text the same after a save and a load, the name whole, the solve the same bits |
+| `testSaveLoadWithExternalGeometryReference` (564–608) | A 30 × 30 pad, its `Edge12` named; the pad's sketch edited, saved, loaded, and **edited again**; the link is still `Edge12`, not marked missing | The same three edits, the reference still found, and the file's text the same after a save and a load |
 | `testTNPExternalGeometryStored` (610–670) | Three externals stored, two of them the axes with an empty link | Not ported: Silico has no axes in the list |
-| `TestSketchValidateCoincidents.py` `testDeleteConstraintsToExternalCase` (from 91) | A box's edge named, a line equal to it; deleting the constraints to externals leaves 1 of 2 | Removing a reference removes the constraints that name it, and no other |
-| `testExternalGeoDeletion` (from 187) | An external deleted: its link goes, the constraints on other geometry stay | The same |
+| `TestSketchValidateCoincidents.py` `testDeleteConstraintsToExternalCase` (from 87) | A box's edge named, a line equal to it; deleting the constraints to externals leaves 1 of 2 | Removing a reference removes the constraints that name it, and no other |
+| `testExternalGeoDeletion` (from 131) | An external on another sketch's edge, the edge deleted there: the link goes, and the curve and both constraints on it stay | Not ported: that's section 1.7's ghost. The reference is `reference_broken` |
 | `SketchObject.cpp` (tests) `testGeoIdFromShapeTypeExternalEdge` (64) | `ExternalEdge<n>` as an index | Not ported: IDs |
 | `TestTopologicalNamingProblem.py` `testPD_TNPSketchPadSketchExternal` (2383–2385) | `pass`, a TODO | **Written, not ported:** it's the case that matters. A sketch holds to a pad's edge, an earlier feature is edited so the edge's number changes, and the sketch still holds to that edge |
 | Main: `TestSketcherEllipse.py` `testProjectEllipse1`–`7` | Ellipses projected | Not ported (decision Q7) |
@@ -165,7 +189,7 @@ A sketch gains `references`, written after `plane` and before `points`, sorted b
 ```json
 "plane": {"face": "p0000001.pad.Face(G s0000001.sketch.Face1)", "x": "+x", "reversed": false},
 "references": [
-  {"id": "ra000001", "type": "line", "element": "p0000001.pad.Edge(G s0000001.sketch.Edge.na000002)", "along": "y_axis", "x": 40, "y": 0, "dx": 0, "dy": 1},
+  {"id": "ra000001", "type": "line", "element": "p0000001.pad.Edge(G s0000001.sketch.Edge.na000002)", "along": "y_axis", "x1": 40, "y1": 0, "x2": 40, "y2": 30},
   {"id": "ra000002", "type": "point", "element": "p0000001.pad.Vertex(G s0000001.sketch.Vertex.pa000002)", "x": 40, "y": 0}
 ],
 ```
@@ -177,12 +201,12 @@ A sketch gains `references`, written after `plane` and before `points`, sorted b
 |---|---|---|---|
 | `point` | A place | A vertex | `x`, `y` |
 | `center` | A place: the centre | A circular edge, whole or an arc | `x`, `y` |
-| `line` | An infinite line with a direction, as an axis is. It has no ends and no length | A straight edge | `x`, `y`, its point nearest the sketch's origin; `dx`, `dy`, its direction, a unit |
+| `line` | An infinite line with a direction, as an axis is. It has no ends and no length | A straight edge | `x1`, `y1`, `x2`, `y2`: the edge's two ends as seen, in `along`'s order |
 | `circle` | A whole circle, run counter-clockwise in the sketch whatever the edge's own way | A circular edge, whole or an arc | `x`, `y`, `radius` |
 
 - **`element`** is the stable name of an edge or a vertex, as a fillet's `edges` holds one.
 - **`along`** says which way a line points (section 5.3).
-- **The rest is where the element was last seen,** as a save found it, in the sketch's millimetres, written in full as a point's `x` and `y` are. It's a start for the solve, and nothing else: section 6.2 says why the file needs it. It's compared with the model at every rebuild, reported as drift when it differs, and rewritten by a save. All of it may be left out of a `sketch_add`, which fills it in.
+- **The rest is where the element was last seen,** as a save found it, in the sketch's millimetres, written in full as a point's `x` and `y` are. It's where the solve starts from, never a result: section 6.2 says why the file needs it. The gate, which has no model, also measures by it a curve that ends on a reference (section 7.3). It's compared with the model at every rebuild, reported as drift when it differs, and rewritten by a save. All of it may be left out of a `sketch_add`, which fills it in.
 
 **What's referenced is the element as seen along the sketch's normal,** its projection onto the sketch's plane: SolidWorks' rule and FreeCAD's. So a distance to a reference is measured in the sketch's plane, not in space.
 
@@ -190,16 +214,18 @@ An infinite line and a whole circle are SolidWorks' reading too: "the relation i
 
 ### 5.2 Which elements
 
-A vertex, a straight edge, or a circular edge, of **any solid live at the sketch's place** in the timeline: made by a feature before the sketch, and consumed by none before it. That's the rule a sketch's face has already (docs/ports/attacher.md, *Where the face is looked for*). It needn't be the solid the sketch sits on, nor touch the sketch's plane. FreeCAD refuses another body's; Silico and SolidWorks have no reason to.
+A vertex, a straight edge, or a circular edge, of **any solid live at the sketch's place** in the timeline: made by a feature before the sketch, and consumed by none before it. That's the rule a sketch's face has already (docs/ports/attacher.md, *Where the face is looked for*). It needn't be the solid the sketch sits on, nor touch the sketch's plane. FreeCAD refuses another body's; Silico has no reason to.
 
 - **An earlier sketch's curves** aren't taken yet (section 8). A pad's edges already reach its profile's curves through the model.
 - **A later feature's elements** can't be named at all, and neither can those of a feature built from this sketch. The gate refuses a name whose maker isn't before the sketch, as it does for a face sketch. FreeCAD allows a later feature that doesn't depend on the sketch (section 1.2), SolidWorks makes one impossible (section 4.1).
 
 ### 5.3 Which way a line points
 
-A side (`left`, `right`), a signed angle, and a `tangent_on`'s direction are all read along a line, so a referenced line needs a direction. The kernel's own order of an edge's ends can't give it: an edit can turn it round with nothing said (a pad made two-sided turns its side edges).
+A side (`left`, `right`), a signed angle, and a `tangent_on`'s direction are all read along a line, so a referenced line needs a direction. The kernel's own order of an edge's ends can't give it: an edit can turn it round with nothing said (a pad's `reversed` turns the edges along its side).
 
 So the file says it: `along` is `x_axis` or `y_axis`, the sketch's own axes, and the line points the way that has a positive component along that axis. A reference along `x_axis` on the edge at y = 0 reads exactly as the constraint word `x_axis` does. `sketch_add` may leave it out and gets the axis nearer the line, `x_axis` where they tie, as a face sketch's `plane.x` is filled in.
+
+**The line is the one through its edge's two ends as the sketch sees them,** put in `along`'s order. Nothing else is worked out, so a corner on the edge's vertex is on the line to the last bit, and the kernel giving the edge the other way round changes no bit. The two ends are where the line was last seen. No constraint can name one: the line is infinite to all of them.
 
 **A line square to its `along`,** to 1e-7 radians, is refused (`reference_broken`, the other axis as its candidate), whether or not a constraint reads its direction: the file's own words can't be met.
 
@@ -235,7 +261,7 @@ A `point` or a `center` fits where `origin` does, a `line` where an axis does, a
 
 SolidWorks' *Midpoint* and *Equal* on an edge are still written exactly: `symmetric` of the edge's two vertices about the point, and `equal` to a construction line drawn between them.
 
-**The gate's rule,** which widens one it has: **a constraint must name something the solve can move.** That's one of the sketch's points, a line or an arc with at least one point of its own, or any circle, whose radius is its own. It covers FreeCAD's four fixes for constraints between fixed things (section 2), a driven dimension between two edges (Measure's job), and a `tangent_on` whose point and whose curve are both fixed, since the half that puts the point on the curve would move nothing.
+**The gate's rule,** which widens one it has: **a constraint must name something the solve can move.** That's one of the sketch's points, a line or an arc with at least one point of its own, or any circle, whose radius is its own. It covers FreeCAD's checks for constraints between fixed things (section 2), a driven dimension between two edges (Measure's job), and a `tangent_on` whose point and whose curve are both fixed, since the half that puts the point on the curve would move nothing.
 
 The gate's rules about a curve's own ends (an `on` of a line's end on that line, say) read a reference the curve names as that end.
 
@@ -264,7 +290,7 @@ The whole selection is taken or refused, as one edit. The core works it out, not
 
 ### 6.1 As fixed values
 
-The sketch worker's message already holds what this needs: a system is values, some of them unknown, and geometry made of them (`SketchSystem`). `origin` and the axes are geometry on values that aren't unknown, and a reference is one more: a point, a line through the last place's point along its direction, or a circle. **No change to the protocol, the worker, or PlaneGCS.**
+The sketch worker's message already holds what this needs: a system is values, some of them unknown, and geometry made of them (`SketchSystem`). `origin` and the axes are geometry on values that aren't unknown, and a reference is one more: a point, a line through its two points, or a circle. **No change to the protocol, the worker, or PlaneGCS.**
 
 A reference adds no degree of freedom, no row, and no unknown. FreeCAD sends externals the same way (section 1.4).
 
@@ -282,25 +308,64 @@ The block narrowed or widened from 40 in one edit, as worked by hand from the ro
 | A point 5 from a corner, `on` an edge through it, stored at x = 45 | 50 | 45, already 5 away: **the same** | 55 |
 | A circle tangent to the edge | as the hole | as the hole | as the hole |
 
-Any narrowing by more than the dimension is refused, and any row met by chance is wrong without a word. The second can't even be seen as drift, since the sketch's numbers don't change. FreeCAD has the same rows and the same starts for the first, third, and fourth (section 1.8).
+Any narrowing by more than the dimension is refused, and any row met by chance is wrong without a word. The second can't even be seen as drift, since the sketch's numbers don't change. FreeCAD does the same (section 1.8).
 
-**So the file holds where each reference was last seen, and the solve starts there.**
+**So the file holds where each reference was last seen, and the sketch is carried from there.** If every reference is where the file has it, bit for bit, the sketch is solved once. If any has moved:
 
-1. If every reference is where the file has it, bit for bit, the sketch is solved once, on fixed values.
-2. If any has moved, there's a solve before it. The moved references are unknowns, starting where the file has them, each held by rows to where it is now. Every constraint is met at that start, so the solver carries the sketch along with the edge, as a drag of the edge would.
-3. The solve that counts then starts from there, on the fixed values, exactly as in 1.
+1. **Where they were.** Solve with the references fixed where the file has them. That's the file's own sketch, so it's usually no work; it's some when a constraint was edited too.
+2. **A hair on.** Solve with them 1/1024 of the way to where they are now, starting from 1.
+3. **To the end.** Draw the straight line through those two answers to the end of the move, and solve there, on the references as placed. This is the solve that counts.
+4. **Accept a step only if it solved and nothing turned** since the last step accepted (the table below). If something did, halve the step and go again from the last answer accepted. After a step accepted, try one twice as long.
+5. **Give up, and say so,** after 100 solves, at a step under 2⁻³⁰ of the way, or if the sketch doesn't solve in step 1, where its references were. The sketch is refused (section 7.3). It's never solved from the file's coordinates instead.
 
-What keeps the first solve honest:
+What a step may not turn:
 
-- **It only finds a start.** It's never an error, a warning, or a result, and no message names its rows. If it doesn't solve, the second starts from the file's coordinates and judges the sketch.
-- **A moved line is carried as a line, not as a direction:** to the placed line in whichever sense is nearer the stored one. Otherwise a line past the square would be turned half round in one solve. The solve that counts reads the direction from `along` alone.
-- **It's a function of the file and the model,** so the same document gives the same sketch on every machine and in every order. The rejected alternative, remembering the last place in the session, would give one file two parts.
+| What the sketch holds | What's watched |
+|---|---|
+| A line; an arc's start and end about its centre | Its direction, to an eighth of a turn |
+| Two points at a distance (`distance`, `length`); a point `on` a circle or an arc, about its centre; two rounds tangent, centre to centre | The direction from one to the other, to an eighth of a turn |
+| A point at a distance from a line; a line's `tangent` | Its side |
+| A point held by two of these: a distance from a place, a circle or an arc it's on | Its side of the line through the two centres |
+| A point held by one of those and by a line: on it, at a distance from it, or level with, above, or a `distance_x` or `distance_y` from a place | Its side of the centre, along the line |
 
-It can't promise the solution a person has in mind for every edit, only the one that dragging the edge there would give. Two edits, saved between, can end elsewhere than one edit of both, as M3.4's stored coordinates already allow.
+The last two rows are the points that have two places, where two circles or a line and a circle cross. The two can be close enough together that a switch between them turns nothing by an eighth. Where they're within 1e-7 mm of each other the side isn't read, since either is a fair way on.
+
+**So the last place can be the reason a sketch is refused, and never the reason one is silently another shape.** There are two ways on from that refusal, and the error gives both: make the edit upstream in smaller ones with a save between, or clear the reference's last place (`set_field` with the reference given and its place left out), which fills it in from the model and says "solve it from where it's drawn". A file changed by hand has no session, so `silico fmt` needs a flag that does the second, as `--merge-touching` is one for joining ends.
+
+Between the two places every point goes straight: a vertex, a centre, each end of a line's edge; and so does a radius. So what lies on an edge stays on it the whole way, whatever way the edge turns. A line's two ends are paired with the placed ones the way that turns it less: it's carried as a line, and only the solve that counts reads its direction, from `along`.
+
+**Why the straight line.** Where the references move and don't turn, what hangs on them moves by the same amount, so step 3 starts at its answer whatever the distance. Each solve is an ordinary one on fixed values. Nothing in the protocol, the worker, or PlaneGCS changes.
+
+**Why not something simpler.** Four were tried on the way here:
+
+- *The references as unknowns,* starting where they were and held to where they are. PlaneGCS cuts its steps short (its trust region starts at 0.1), so the edge gets ahead of the hole, passes it, and the hole ends on the wrong side: at a width of 80 the tab points into the part *(run)*.
+- *Equal steps shorter than the least dimension.* Right, and 200 solves for a move of 100 past a dimension of 0.5.
+- *A line kept as a point and a direction.* While an edge turns, the line and a corner on it part company, and a hole held to both is refused, or ends wrong.
+- *The last place kept in the session's memory.* The same file would build two parts.
+
+**What was tried.** **The real solver's run of the carry is still queued** (51759694898, on FreeCAD 1.1.3's PlaneGCS). Its counts go here, and EG.1 doesn't start before them.
+
+In a copy of PlaneGCS's DogLeg, in Python:
+
+- The table's cases, and a point on a rim held level: right at every whole width from 1 to 600, and at 1,000, 5,000, and 50,000, in at most 5 solves.
+- A hole and a tab on an edge that moves, turns by each degree to 90 either way, and gets up to ten times shorter or longer, at dimensions of 5, 0.5, and 0.05: 9,290 of 9,774 right, none wrong. The 484 refused all have the 0.05.
+- A point where two circles cross, and one where a line and a circle do, moved at random by hundreds of millimetres, resized, and turned by up to half a turn, all at once: 7,500 tried, 5,618 right, 1,882 refused, none wrong. Without the table's last two rows, 901 of them ended wrong.
+
+**What it can't promise.**
+
+- *An edge turned by more than a quarter turn in one edit* is the same line both ways round, so it's carried the shorter way. A side against it is then read by `along`, and refused if it's wrong; a tab off its corner ends on the side it was on in space, and nothing says so.
+- *References turned together by about half a turn* go through one another on the way, and are mostly refused.
+- *A place that three rows or more decide together* isn't watched, only what each row or pair of rows says of it.
+- *Two answers that meet on the way:* either may follow.
+- It gives the sketch that dragging the edge there would give, which isn't always the one a person has in mind. Two edits, saved between, can end elsewhere than one edit of both, as M3.4's stored coordinates already allow.
+
+It depends on the file and the model alone, so every machine gets the same sketch in any order. "Didn't solve" is one of the solver's own answers. A worker that crashes or runs out of time in any of these solves is the sketch's error instead: otherwise a slow machine could build another part than a fast one.
 
 ### 6.3 Its size
 
-The gate counts the first solve at its largest, with every reference moved: the sketch's unknowns, plus 2 for each `point` or `center`, 3 for a `circle`, 4 for a `line`, against the solver's 1,024 (`MAX_SKETCH_UNKNOWNS`), and the rows that hold them against its 10,000. A sketch past either is refused saying both counts. So the gate never takes a sketch that a later edit upstream makes too big to solve, and references need no limit of their own. A sketch of 100 points and 200 vertices is 600 unknowns.
+Fixed values add no unknowns, so a sketch may hold to as many elements as the worker's message has room for: 10,000 values (`MAX_SKETCH_VALUES`; a `point` or `center` takes 2, a `circle` 3, a `line` 4, on top of the sketch's own) and 10,000 pieces of geometry. The gate counts both, as it counts them today, so references need no limit of their own.
+
+A carry costs its number of solves: 3 where nothing turned, a few more where something did.
 
 ### 6.4 Sides
 
@@ -324,7 +389,7 @@ What sweeps it is planned after that, as for a face sketch. Each plan is a funct
 
 The sketch's solve key holds each reference's stored values, as the file writes them, and its placed values, by their bits. It never holds the name, the solid, or anything else of the model, as a faces step holds a frame and not a face's name.
 
-So an upstream edit that leaves the edge where it was solves nothing again and rebuilds nothing that hangs on the sketch: a fillet on another edge, or a pocket elsewhere, costs the lookup. An edit that moves the edge solves this sketch, and what's built on it is keyed by the new coordinates, as ever.
+So an upstream edit that leaves the edge where it was solves nothing again and rebuilds nothing that hangs on the sketch: a fillet on another edge, or a pocket elsewhere, costs the lookup. An edit that moves the edge solves this sketch, and what's built on it is keyed by the new coordinates, as ever. An edit that only makes the edge longer moves one of a line's two points, so the sketch is solved again and the file has a new number to hold; the sketch comes out as it was, since every constraint is met already, and what's built on it keeps its key.
 
 ### 7.3 Refusals
 
@@ -337,9 +402,10 @@ No error code is added. **The gate,** each `invalid_input`, naming the sketch an
 | An `element` that isn't a name, or names the wrong kind: `point` takes a vertex, the others an edge | `references.<id>.element` |
 | A maker that isn't a feature before the sketch, the sketch's own features included | `references.<id>.element` |
 | The same element and `type` twice | `references.<id>.element` |
-| A last place that isn't finite, or past a kilometre; `dx`, `dy` 1e-7 long or less; a radius a circle can't have | the field |
+| A last place that isn't finite, or past a kilometre; a line's two points 1e-7 mm apart or less; a radius a circle can't have | the field |
+| A curve drawn between references whose last places are within 1e-7 mm, as the gate has it for points; an arc on three whose last places aren't on one circle, to 1e-7 mm | the curve |
 | A constraint that names nothing the solve can move; a `line` in `equal` or as `midpoint`'s line | the constraint's, as today |
-| A sketch whose first solve is past the solver's limits | `references` |
+| More values or geometry than the solver takes, the references counted | `references` |
 
 **The rebuild,** naming the sketch; what's built on it is blocked:
 
@@ -348,7 +414,11 @@ No error code is added. **The gate,** each `invalid_input`, naming the sketch an
 | A name that finds nothing, or finds an element by an unstable name | `reference_broken`, with candidates | `references.<id>.element` |
 | An element that isn't its type's, or isn't as seen: a `line` whose edge is an arc; a straight edge seen end-on, 1e-7 mm long or less; a circle tilted, or seen edge-on | `invalid_input` | `references.<id>.element` |
 | A line square to its `along` | `reference_broken`, the other axis as candidate | `references.<id>.along` |
-| A curve made `tangent` to an edge that its own end, a `point`, already lies on | `invalid_input`, in the words the gate has for the same pair | the constraint |
+| A curve made `tangent` to an edge that its own end, a `point`, lies on, to 1e-7 mm | `invalid_input`, in the words the gate has for the same pair | the constraint |
+| A reference seen more than a kilometre from the sketch's origin on either axis | `invalid_input`, as a sketch's point is | `references.<id>.element` |
+| Two references a curve joins, now within 1e-7 mm of each other | `invalid_input`, naming both and the curve | the curve |
+| An arc on three references that are no longer on one circle, to 1e-7 mm | `invalid_input`, saying how far off | the arc |
+| A move the sketch can't be carried through, or a sketch that doesn't solve where its references last were (section 6.2) | `solve_failed`, its elements the references that moved, its cause the solver's answer | `references` |
 | A solid the names can be in failed, or was blocked | blocked | |
 
 - **Every broken reference is reported at once,** the first hundred and their number.
@@ -372,7 +442,7 @@ A hole's rim after the sketch's face was tilted:
 
 ### 7.4 A child of what it names
 
-`Operation::stored_names`, the one list of the names a feature holds, gains each reference's element. What reads that list then treats a sketch with references as it treats a face sketch, with no rule of its own:
+Two lists change. `Operation::stored_names`, the names a feature holds, gains each reference's element, and `Operation::uses`, the features it uses, gains the features those names begin with, as it has a construction plane's. What reads them then treats a sketch with references as it treats a face sketch:
 
 - **The timeline** lists the makers among the sketch's inputs.
 - **A move** of the sketch before a maker, or of a maker after the sketch, is refused, naming both.
@@ -388,6 +458,7 @@ SolidWorks calls the sketch a child, and refuses the same moves (section 4.1).
 - **A sketch has no fingerprint,** and gains none. Its stored solve does the work of one.
 - **Drift** compares each reference's stored place with where it is, bit for bit, and names the reference, beside the points that moved.
 - **A commit** writes new solves for what its edits reached, and a sketch is reached when a feature it uses is (docs/design/m4.1-command-api.md, *What an edit reaches*). So an edit of the block's width writes the new places of every sketch held to it, with their points. That's more lines in the diff than today, and each is a number that did change.
+  - **One more thing reaches it.** A draft moves an edge and leaves its name alone (docs/ports/draft.md), so a name's maker isn't always what moved it. A sketch is also reached when a solid its references can be in is: one live at its place and made from a name's maker. Without that, changing a draft's angle would leave drift after an ordinary commit.
 - **An edit by hand** upstream leaves the sketch's places stale, as it leaves fingerprints stale. `silico check` says so and `silico fmt` accepts them.
 
 ### 7.6 Does the number reach the kernel exactly?
@@ -455,12 +526,14 @@ Its look is an HTML prototype for the maintainer to approve. What it has to do, 
 | An edge split in two by an edit upstream | Its name finds nothing: `reference_broken`, both pieces as candidates (`M1/2`, `M2/2`). For a `line` either piece is right, and Silico still doesn't choose |
 | A seam edge (a cylinder's own line from rim to rim) | Taken: its name is stable and its place doesn't change. Planes and patterns take one too. A whole circle's one vertex, where the seam meets it, likewise |
 | An unstable name | Refused when it's stored and at every rebuild, as for a fillet's edge |
-| An edge that moved by more than the sketch's own size | Carried from where it was last seen (section 6.2) |
+| An edge that moved by more than the sketch's own size | Carried from where it was last seen (section 6.2): in the copy of the solver, 50 metres past a dimension of 5 mm |
 | An edge turned square to its `along` | Refused at the square; past it, section 5.3 |
 | Two vertices, one behind the other, both taken | Allowed: two places that coincide. A profile that uses both is refused, naming both, and a `symmetric` between them is refused after the solve |
-| Hundreds of references | Each is a lookup and a few multiplications, on solids described once each. The gate's count of unknowns is the limit (section 6.3) |
+| Hundreds of references | Each is a lookup and a few multiplications, on solids described once each. None adds an unknown (section 6.3) |
+| The sketch's own plane edited: its `x`, `reversed`, another face | Every reference is seen in a new frame at once, and the sketch is carried along like any other move, so a hand edit and a command give one part. A quarter turn is as far as that goes. `reversed` sends every reference across the sketch's y axis: a sketch held from two is mostly refused, and one that hangs from a single corner keeps its direction in the sketch, the mirror of what it was in space |
+| A reference repaired: `references.<id>.element` set to a candidate | Its last place is kept, so the sketch is carried from the old element's place to the new one's, sides kept. Giving the whole reference with its place left out is the other choice |
 | A reference that nothing names | Allowed, and it must still be found: it's what the file says. The app lists it, so it can be deleted (section 9) |
-| A last place edited by hand to nonsense | Finite and within a kilometre, it's a bad start: the second solve and its side check judge the result, and `check` reports drift |
+| A last place edited by hand to nonsense | Finite and within a kilometre, it's where the carry starts, so the sketch solves there or is refused, and `check` reports drift |
 
 ## 11. Tests and hand values
 
@@ -476,21 +549,35 @@ Expected values are by hand; none comes from Silico.
 | 34, in one edit | (29, 15) | 10200 − 90π = 9,917.256661 |
 
 - **At 40** the centre of mass is ((240000 − 3150π) / (12000 − 90π), 15, 5), x = 19.638042.
-- **The kernel's order.** The same with the base pad two-sided, its side edges turned round, and with the base profile drawn clockwise: the same solve, bit for bit.
+- **The kernel's order.** The same edge described with its ends swapped is placed to the same bits, for the block's and for 1,000 random slanted ones; and, with the fake kernel giving the edge the other way round, the sketch's solve, its key, and its drift are the same.
 
 **The tab,** on the top face: a rectangle whose one side is a line from the vertex at (40, 0), `horizontal`, 10 long. At width 60 in one edit its end is at x = 70, not 50.
 
-**The rest of section 6.2:** the point 5 from the corner at (55, 0) for width 50, and the circle of radius 5 tangent to the edge, centred at x = 25 for width 30 and 55 for 60. Each also with the last place edited to the new one, which must then give section 6.2's wrong answers or refusals: that proves the first solve does the work.
+**The carry,** each from 40 in one edit, on the real worker:
 
-**The rim.** A cylinder of radius √50 = 7.0710678118654755, made by a corner at (5, 5), and a circle converted from its rim, padded 15: 750π = 2,356.194490. The converted circle's centre is the rim's by its bits. Its radius is within 1e-10 of √50.
+| | 6 | 20 | 30 | 60 | 80 | 100 | 400 |
+|---|---|---|---|---|---|---|---|
+| The hole, 5 inside the edge | 1 | 15 | 25 | 55 | 75 | 95 | 395 |
+| A circle of radius 5 tangent to the edge, inside it | 1 | 15 | 25 | 55 | 75 | 95 | 395 |
+| The tab's end, 10 out from the corner | 16 | 30 | 40 | 70 | 90 | 110 | 410 |
+| A point 5 out from the corner, stored at 45 | 11 | 25 | 35 | 65 | 85 | 105 | 405 |
 
-**A converted face.** The top of a 40 × 30 block with a Ø6 hole, its face converted and padded 5: 6000 − 45π = 5,858.628331, six faces and the hole's wall.
+- **Turned too:** the block's side drawn at 15°, 45°, and 80° from where it was (at 90° it's square to its `along`, and refused), a point 5 in from it and 15 along it from the corner: the same distances, on the same side.
+- **It's the carry that does it:** with the last place edited to the new one, so that nothing is carried, the hole at 30 and at 20 is refused for its side, the tab at 60 ends at 50, and the point at 50 stays at 45.
+- **Refused, not wrong:** a point 30 from one corner and 25 from another, the corners then moved 60 apart; and a sketch that has no answer where its references last were, but has one where they are.
+- **Each row of section 6.2's table** has a case in which a plain solve from the file takes the other place and the carry doesn't.
+- **One of the solves killed, and one hung:** the sketch's error, and no part.
+- **The draft:** a sketch held to an edge of a drafted block, the angle changed by a command and committed: `check` is clean.
+
+**The rim.** A cylinder of radius √50 = 7.0710678118654755, made by a corner at (5, 5), and a circle converted from its rim, padded 15: 750π = 2,356.194490. The converted circle's centre is the rim's by its bits. Its radius is within 1e-10 of the rim's own, as `describe` gives it.
+
+**A converted face.** The top of a 40 × 30 block with a Ø6 hole, its face converted and padded 5: 6000 − 45π = 5,858.628331, six faces and the hole's wall. Without the hole nothing is left to solve: the sketch reads fully defined, its corners the vertices' bits.
 
 **A slanted plane.** On a plane through (10, 0, 0), (0, 10, 0), (0, 0, 10), those three vertices are seen (20/√6, 0) and (−10/√6, ±√50) from their centroid along the first of them, each pair √200 = 14.142136 apart. (The sketch's own origin and x follow the plane's frame, so the test compares distances.)
 
 **Refusals:** each row of section 7.3, with its words; each hostile case of section 10.
 
-**Keys:** a fillet on another edge of the block solves nothing again and rebuilds no step of the pocket; a change of width solves the sketch once; the same document cold, warm, and from the disk cache gives the same bytes; a sketch held to a pad of a sketch held to a pad takes a round each, in any thread order.
+**Keys:** a fillet on another edge of the block solves nothing again and rebuilds no step of the pocket; a change of width solves that sketch and no other; the same document cold, warm, and from the disk cache gives the same bytes; a sketch held to a pad of a sketch held to a pad takes a round each, in any thread order.
 
 **Drift:** the block's width edited by hand to 50: `check` names `ra000001`, the points that moved, and the features' fingerprints; `fmt` writes them; `check` is then clean.
 
@@ -504,9 +591,9 @@ Expected values are by hand; none comes from Silico.
 
 | Step | Needs | Builds | Done when |
 |---|---|---|---|
-| **EG.1** The document and the gate | The format agreed; the probe's word on section 6.2 | `references` read, written, and in the schema; curves and constraints that name one; the gate's rules (7.3) and its count (6.3); `stored_names`, so timeline, moves, removals, and suppression follow. A sketch with references is refused at rebuild, naming it, until EG.2 | Each gate refusal with its words; a file without `references` the same bytes; a round trip of one of each `type`; the timeline's edits refused as 7.4 says |
-| **EG.2** Placed and solved | EG.1 | The lookup and the placing (7.1), the solve in its round, the first solve (6.2), the key (7.2), the rebuild's refusals, drift, `Model::saved` and a commit's reach, and the `sketch` read's references | Section 11's block, tab, rim, and slanted plane, on the real workers; its keys and drift; both platforms the same bytes |
-| **EG.3** The commands | EG.2 | `sketch_add` with references (`along` and the last place filled in), `sketch_remove`, `sketch_merge` and `sketch_unjoin` with one, `set_field` of `references.<id>.element` as the repair, a drag beside one, and the MCP tools and docs/mcp.md | An agent puts a hole 5 from an edge, changes the width, and finds it 5 from the edge, in a recorded session |
+| **EG.1** The document and the gate | The format agreed | `references` read, written, and in the schema; curves and constraints that name one; the gate's rules (7.3) and its count (6.3); `stored_names` and `uses`, so timeline, moves, removals, and suppression follow. A sketch with references is refused at rebuild, naming it, until EG.2 | Each gate refusal with its words; a file without `references` the same bytes; a round trip of one of each `type`; the timeline's edits refused as 7.4 says |
+| **EG.2** Placed and solved | EG.1 | The lookup and the placing (7.1), the solve in its round, the carry (6.2), the key (7.2), the rebuild's refusals, drift, `Model::saved` and a commit's reach (7.5), `fmt`'s flag for clearing last places, and the `sketch` read's references. `Translation::solve` checks an answer by solving it again as a load of the file would: that load has the placed values, and is skipped only if the references' places are the file's as well as the points' | Section 11's block, tab, rim, slanted plane, and carry, on the real workers; its keys and drift; both platforms the same bytes |
+| **EG.3** The commands | EG.2 | `sketch_add` with references (`along` and the last place filled in), `sketch_remove`, `sketch_merge` and `sketch_unjoin` with one, `set_field` of `references.<id>.element` as the repair, and of a whole reference with its place left out, a drag beside one, and the MCP tools and docs/mcp.md | An agent puts a hole 5 from an edge, changes the width, and finds it 5 from the edge, in a recorded session |
 | **EG.4** Convert | EG.3 | The command that converts edges and faces (5.6), and *Project* in the core's sketch tools; Smart Dimension and the constraint tools taking a model element (headless) | Section 11's converted face and rim; each refusal |
 | **EG.5** The oracle | EG.2; the maintainer's cases | The harness adding externals to FreeCAD's sketches; the cases; FreeCAD's TNP case written (section 3) | Every case agrees with FreeCAD 1.1.3 |
 | **EG.6** The app | EG.4; the prototype approved | Section 9 | The block's hole placed by clicks alone, and the repair of a broken reference |
@@ -531,18 +618,20 @@ Ruled by Fable on 2026-12-25, in a fresh agent, under the maintainer's standing 
 | Q9 | Constraints between fixed things, and limits | Refused; the solver's own limits, counted at the gate (5.5, 6.3) | A driven dimension allowed; a cap of its own |
 | Q10 | A radius equal only to 1e-10 mm | Accepted (7.6) | The edge's bits written over the solver's |
 | Q11 | Seam edges | Taken (section 10) | Refused |
-| Q12 | An edge that moved since the last save | The file holds where it was last seen, a start for the solve (6.2) | Left refused or silently wrong; from the session's memory; a signed row for one form |
+| Q12 | An edge that moved since the last save | The file holds where it was last seen (6.2) | Left refused or silently wrong; from the session's memory; a signed row for one form |
+| Q13 | How the solve gets from there to here | The carry: steps on fixed values, each taken only if nothing turned, or refused; a `line`'s last place its edge's two ends (6.2) | The references as unknowns, ruled first and wrong on the real solver; equal steps; refusing every move that turns something; a point and a direction for a line |
 
-**Hard to reverse once files hold it:** the list, its keys, and its IDs; the four words and what they mean; `along`; the last place and that it's only a start; curves that name a reference, whose ID then stands in names downstream; and seams.
+**Hard to reverse once files hold it:** the list, its keys, and its IDs; the four words and what they mean; `along`; the last place, its keys, and that it's never a result; curves that name a reference, whose ID then stands in names downstream; and seams.
 
-**Least sure,** by the ruling's own word: `along` (Q5). It ties a line's direction to the sketch's frame, so a body that a parameter turns in its own plane is refused as its edge passes the square. And whether the first solve (Q12) carries a sketch through a large move on the real worker.
+**Least sure,** by the ruling's own word: `along` (Q5). It ties a line's direction to the sketch's frame, so a body that a parameter turns in its own plane is refused as its edge passes the square. And the carry, until the real solver has run it (section 6.2).
 
-**Not ruled, and settled in EG.3:** what an edit does to a sketch whose references moved since its last save. An agent reads the sketch as solved, adds a hole where it sees room, and the file's other numbers are from before the move; the first solve would then carry the new hole along by a move it has already had. The recommendation: an edit first brings the sketch's own numbers up to the solve it was read from, as a drag's release does. The same looks possible today after a dimension's edit, with no reference; that's read from the commands' design, not run.
+**Not ruled, and settled in EG.3:** what an edit does to a sketch whose references moved since its last save. An agent reads the sketch as solved, adds a hole where it sees room, and the file's other numbers are from before the move; the carry would then take the new hole along by a move it has already had. The recommendation: an edit first brings the sketch's own numbers up to the solve it was read from, as a drag's release does. The same looks possible today after a dimension's edit, with no reference; that's read from the commands' design, not run.
 
 **Only the maintainer's:**
 
 - where these steps go in the roadmap;
 - D2, his own decision, widened (5.4);
+- **a new kind of refusal:** a sketch refused for how far the model moved in one edit, with nothing wrong in either. And the carry's four numbers (the first step of 1/1024, the eighth of a turn, 100 solves, 2⁻³⁰), the first of their kind in the core. They choose between exact answers or refuse; they never round one. Changing one later could move a saved sketch, which would show as drift;
 - the file holding where a part of the model was last seen, the first such value outside a fingerprint. It's checked as drift and isn't geometry in the sense of invariant 6, but ARCHITECTURE.md's "Sketches store solved coordinates" widens with it;
 - the protected files below.
 
