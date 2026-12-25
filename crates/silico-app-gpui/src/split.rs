@@ -556,6 +556,13 @@ impl RenderOnce for Split {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
+
+    use gpui::{
+        Context, Modifiers, PlatformInput, Render, TestAppContext, TestDispatcher,
+        VisualTestContext, point,
+    };
+
 
     #[test]
     fn panes_that_fit_are_as_asked_but_never_below_their_leasts() {
@@ -660,5 +667,267 @@ mod tests {
         let mut second = drag(1);
         assert!(frame.dragged(&mut second, 600.0));
         assert_eq!(frame.told(&second), [px(300.0), px(284.0)]);
+    }
+
+    #[test]
+    fn the_last_of_three_gives_what_the_others_shares_leave_whole() {
+        // Each 100 above its least, 100 over: a third is 33.3, so 33, 33, and the 34 left.
+        assert_eq!(
+            laid(&[200.0; 3], &[100.0; 3], 500.0),
+            [167.0, 167.0, 166.0]
+        );
+        // 1.2, 1.4, and 1 above, 3.564 over of the 3.6 they have: the shares 1.188 and 1.386
+        // round to 1 each, and the last gives its whole 1. Of the 0.564 left the first gives
+        // the 0.2 it still has, and the second the rest, 0.364.
+        let fitted = laid(&[11.2, 11.4, 11.0], &[10.0; 3], 30.036);
+        for (size, want) in fitted.iter().zip([10.0, 10.036, 10.0]) {
+            assert!((size - want).abs() < 1e-4, "{fitted:?}");
+        }
+    }
+
+    #[test]
+    fn a_fixed_panes_room_isnt_the_dragged_panes() {
+        // 1000 long, 60 of it fixed, the filling pane's least 340: 600 for 300 and 432, 132
+        // over. They're 100 and 200 above their leasts, so 44 and 88 less: 256 and 344.
+        let frame = Frame {
+            wanted: vec![300.0, 432.0],
+            mins: vec![200.0, 232.0],
+            shown: vec![true, true],
+            after: vec![false, true],
+            fixed: 60.0,
+            fill_min: 340.0,
+            total: 1000.0,
+            on_resize: None,
+        };
+        let shown = frame.laid(&frame.wanted);
+        assert_eq!(shown, [256.0, 344.0]);
+        // The filling pane is at its least: the first has nowhere to go.
+        let mut drag = Drag {
+            pane: 0,
+            from: 500.0,
+            start: 256.0,
+            sizes: shown,
+            moved: false,
+        };
+        assert!(!frame.dragged(&mut drag, 600.0));
+        assert_eq!(drag.sizes, [256.0, 344.0]);
+    }
+
+    /// A window's root that draws what it's given, and counts its draws.
+    struct Host {
+        draw: Rc<dyn Fn() -> AnyElement>,
+        draws: usize,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.draws += 1;
+            (self.draw)()
+        }
+    }
+
+    /// `f` given a window drawing what `draw` makes, 600 by 400 points at its corner: not as
+    /// long as the window, which a split takes itself to be till it's measured.
+    fn drawing(
+        draw: impl Fn() -> AnyElement + 'static,
+        f: impl FnOnce(&mut VisualTestContext, &Entity<Host>),
+    ) {
+        let mut cx = TestAppContext::build(TestDispatcher::new(0), None);
+        let sized = move || {
+            div()
+                .relative()
+                .w(px(600.0))
+                .h(px(400.0))
+                .child(draw())
+                .into_any_element()
+        };
+        let (host, vcx) = cx.add_window_view(|_, _| Host {
+            draw: Rc::new(sized),
+            draws: 0,
+        });
+        f(vcx, &host);
+        drop(host);
+        cx.quit();
+    }
+
+    /// Where what `selector` names was drawn: its left, its top, its width, its height.
+    fn drawn(vcx: &mut VisualTestContext, selector: &'static str) -> [f32; 4] {
+        let at = vcx.debug_bounds(selector).expect(selector);
+        [at.origin.x, at.origin.y, at.size.width, at.size.height].map(f32::from)
+    }
+
+    fn empty() -> gpui::Div {
+        div().size_full()
+    }
+
+    #[test]
+    fn a_collapsed_panes_strip_and_a_fixed_pane_take_their_room_from_the_rest() {
+        let split = || {
+            Split::horizontal("s")
+                .pane(Pane::new(empty()).collapsed(true).strip(px(28.0), empty()))
+                .pane(Pane::new(empty()).fixed().size(px(60.0)))
+                .pane(Pane::new(empty()).fill().min(px(340.0)))
+                .pane(Pane::new(empty()).size(px(300.0)).min(px(100.0)))
+                .into_any_element()
+        };
+        drawing(split, |vcx, _| {
+            // 600 less 28, 60, and 340: 172 of the 300 asked for.
+            assert_eq!(drawn(vcx, "s-pane-0"), [0.0, 0.0, 28.0, 400.0]);
+            assert_eq!(drawn(vcx, "s-pane-1"), [28.0, 0.0, 60.0, 400.0]);
+            assert_eq!(drawn(vcx, "s-pane-2"), [88.0, 0.0, 340.0, 400.0]);
+            assert_eq!(drawn(vcx, "s-pane-3"), [428.0, 0.0, 172.0, 400.0]);
+        });
+    }
+
+    #[test]
+    fn a_borders_hit_area_is_centred_on_it_on_the_side_the_filling_pane_is() {
+        // A pane 100 long before the filling one, its border its last point, 99 to 100; and
+        // after it, its border its first, 500 to 501 across and 300 to 301 down. 9 points
+        // round each border's middle.
+        for (axis, first, hit) in [
+            (Axis::Horizontal, true, [95.0, 0.0, 9.0, 400.0]),
+            (Axis::Horizontal, false, [496.0, 0.0, 9.0, 400.0]),
+            (Axis::Vertical, true, [0.0, 95.0, 600.0, 9.0]),
+            (Axis::Vertical, false, [0.0, 296.0, 600.0, 9.0]),
+        ] {
+            let split = move || {
+                let dragged = Pane::new(empty()).size(px(100.0)).min(px(50.0));
+                let fill = Pane::new(empty()).fill();
+                let split = Split::along("s", axis);
+                if first {
+                    split.pane(dragged).pane(fill)
+                } else {
+                    split.pane(fill).pane(dragged)
+                }
+                .into_any_element()
+            };
+            let selector = if first { "s-hit-0" } else { "s-hit-1" };
+            drawing(split, |vcx, _| {
+                assert_eq!(drawn(vcx, selector), hit, "{axis:?}, first: {first}");
+            });
+        }
+    }
+
+    #[test]
+    fn a_collapsed_filling_panes_strip_has_its_border_at_its_end() {
+        let split = || {
+            let strip = empty().debug_selector(|| "strip".to_owned());
+            Split::horizontal("s")
+                .pane(Pane::new(empty()).fixed().size(px(60.0)))
+                .pane(
+                    Pane::new(empty())
+                        .fill()
+                        .collapsed(true)
+                        .strip(px(28.0), strip),
+                )
+                .into_any_element()
+        };
+        drawing(split, |vcx, _| {
+            assert_eq!(drawn(vcx, "s-pane-1"), [60.0, 0.0, 28.0, 400.0]);
+            // What it holds starts at its own start, the border's point past it.
+            assert_eq!(drawn(vcx, "strip"), [60.0, 0.0, 27.0, 400.0]);
+        });
+    }
+
+    #[test]
+    fn a_split_as_long_as_the_window_is_laid_out_once() {
+        drawing(
+            || empty().into_any_element(),
+            |vcx, host| {
+                let draws = |vcx: &mut VisualTestContext| host.read_with(vcx, |h, _| h.draws);
+                let before = draws(vcx);
+                let window = vcx.update(|window, _| window.viewport_size());
+                let (wide, high) = (f32::from(window.width), f32::from(window.height));
+                host.update(vcx, |h, cx| {
+                    h.draw = Rc::new(|| {
+                        Split::horizontal("s")
+                            .pane(Pane::new(empty()).fill())
+                            .into_any_element()
+                    });
+                    cx.notify();
+                });
+                vcx.run_until_parked();
+                assert_eq!(drawn(vcx, "s-pane-0"), [0.0, 0.0, wide, high]);
+                // It took itself to be as long as the window, and it is.
+                assert_eq!(draws(vcx), before + 1);
+            },
+        );
+    }
+
+    #[test]
+    fn a_drag_is_followed_past_what_takes_the_mouse_and_ended_by_its_own_button_alone() {
+        let told: Rc<RefCell<Vec<Vec<f32>>>> = Rc::default();
+        let moves: Rc<Cell<usize>> = Rc::default();
+        let (tell, count) = (Rc::clone(&told), Rc::clone(&moves));
+        let split = move || {
+            let (tell, count) = (Rc::clone(&tell), Rc::clone(&count));
+            let under = empty().on_mouse_move(move |_, _, _| count.set(count.get() + 1));
+            // Over the split from 200 to 300, what keeps the mouse's moves and releases.
+            let over = div()
+                .absolute()
+                .left(px(200.0))
+                .top_0()
+                .w(px(100.0))
+                .h_full()
+                .on_mouse_move(|_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+            empty()
+                .child(
+                    Split::horizontal("s")
+                        .on_resize(move |sizes, _, _| {
+                            let sizes = sizes.iter().copied().map(f32::from).collect();
+                            tell.borrow_mut().push(sizes);
+                        })
+                        .pane(Pane::new(empty()).size(px(100.0)).min(px(50.0)))
+                        .pane(Pane::new(under).fill().min(px(100.0))),
+                )
+                .child(over)
+                .into_any_element()
+        };
+        drawing(split, |vcx, _| {
+            let at = |x: f32| point(px(x), px(200.0));
+            let none = Modifiers::none();
+            let left = MouseButton::Left;
+            let wide = |vcx: &mut VisualTestContext| drawn(vcx, "s-pane-0")[2];
+            vcx.simulate_mouse_down(at(99.5), left, none);
+            // Over what keeps the move, and over what's under the border: followed, and
+            // neither is told of it.
+            vcx.simulate_mouse_move(at(249.5), left, none);
+            assert_eq!(wide(vcx), 250.0);
+            vcx.simulate_mouse_move(at(399.5), left, none);
+            assert_eq!(wide(vcx), 400.0);
+            assert_eq!(moves.get(), 0);
+            // Another button let go: the drag goes on.
+            vcx.simulate_mouse_up(at(399.5), MouseButton::Right, none);
+            assert!(told.borrow().is_empty());
+            vcx.simulate_mouse_move(at(249.5), left, none);
+            assert_eq!(wide(vcx), 250.0);
+            // Its own, over what keeps the release: ended at once, the host told.
+            vcx.simulate_mouse_up(at(249.5), left, none);
+            assert_eq!(*told.borrow(), [[250.0]]);
+            // The host keeps no size, so the pane is back at its own.
+            assert_eq!(wide(vcx), 100.0);
+
+            // A move in the same frame as the release is no longer the drag's: what's under
+            // the pointer has it.
+            vcx.simulate_mouse_down(at(99.5), left, none);
+            vcx.simulate_mouse_move(at(149.5), left, none);
+            assert_eq!(moves.get(), 0);
+            vcx.update(|window, cx| {
+                let up = MouseUpEvent {
+                    button: left,
+                    position: at(149.5),
+                    ..Default::default()
+                };
+                window.dispatch_event(PlatformInput::MouseUp(up), cx);
+                let moved = MouseMoveEvent {
+                    position: at(400.0),
+                    ..Default::default()
+                };
+                window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+            });
+            assert_eq!(moves.get(), 1);
+            assert_eq!(*told.borrow(), [[250.0], [150.0]]);
+        });
     }
 }
