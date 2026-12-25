@@ -404,7 +404,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::Outline => (
             "Outline",
-            "The document's outline, one line a feature with its values, as `silico show` prints it. Its parameters come first, a line each.",
+            "The document's outline, one line a feature with its values, as `silico show` prints it. Its parameters, then its materials, come first, a line each.",
         ),
         Command::Diff => (
             "Changes between revisions",

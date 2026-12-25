@@ -604,16 +604,21 @@ pub(super) fn shown_field(field: &str) -> String {
 }
 
 /// Every field of `feature` an edit can set, in the order the design lists them: its name
-/// and note, a member it may have and hasn't (a pad's base), then its operation's fields
-/// in schema order, each object's members after it; a list's members aren't listed (a
-/// sketch's by ID would be thousands).
+/// and note, a member it may have and hasn't (a pad's base; a material, where a body starts:
+/// the gate refuses one anywhere else), then its operation's fields in schema order, each
+/// object's members after it; a list's members aren't listed (a sketch's by ID would be
+/// thousands).
 fn fields(feature: &Feature, tree: &Node) -> Vec<String> {
     let members = match &tree.value {
         Value::Object(members) => members.as_slice(),
         _ => &[],
     };
     let mut fields = vec!["name".to_owned(), "note".to_owned()];
+    let starts_a_body = feature.operation.makes_solid() && feature.operation.base().is_none();
     for key in document::optional_members(feature.operation.type_name()) {
+        if *key == "material" && !starts_a_body {
+            continue;
+        }
         if !fields.iter().any(|f| f.as_str() == *key) && !members.iter().any(|m| m.key == *key) {
             fields.push((*key).to_owned());
         }
@@ -948,25 +953,29 @@ fn new_feature(
             );
         }
         Some(given) => {
-            if let Some(holder) = given
-                .value
-                .value
-                .as_str()
-                .and_then(FeatureId::new)
-                .and_then(|id| document.features.iter().find(|f| f.id == id))
-            {
+            let id = given.value.value.as_str().and_then(FeatureId::new);
+            // A feature's, or a material's, which no feature may have either.
+            let holder = id.as_ref().and_then(|id| {
+                let feature = document.features.iter().find(|f| f.id == *id);
+                let material = document
+                    .materials
+                    .iter()
+                    .find(|material| material.id.as_str() == id.as_str());
+                feature
+                    .map(|feature| ("feature", feature.name.as_str()))
+                    .or_else(|| material.map(|material| ("material", material.name.as_str())))
+            });
+            if let (Some(id), Some((kind, name))) = (id.as_ref(), holder) {
                 return Err(Problems::from(
                     Error::new(
                         ErrorCode::InvalidInput,
                         format!(
-                            "id {} is already the ID of feature {} ({})",
-                            holder.id,
-                            holder.id,
-                            json::shown(holder.name.as_str())
+                            "id {id} is already the ID of {kind} {id} ({})",
+                            json::shown(name)
                         ),
                     )
                     .with_parameter("feature.id")
-                    .with_element(holder.id.as_str())
+                    .with_element(id.as_str())
                     .with_suggestion(
                         "give the feature an ID the document doesn't hold, or leave id out for a new one",
                     ),
@@ -1266,8 +1275,9 @@ fn kept_record(mut added: Feature, begun: Option<&Document>) -> Feature {
 /// the state it leads to. Refused for a feature the document hasn't, where nothing can stand
 /// in for it (a chain's root under a feature that needs a base, a feature whose sketch it
 /// is, or one that stores names of its elements, each naming both), where a feature's base
-/// would no longer be built from a maker of its stored names (open item 2b), and with every
-/// error the gate finds in the document without it.
+/// would no longer be built from a maker of its stored names (open item 2b), with every
+/// error the gate finds in the document without it, and where it would drop the material of
+/// a body that stays ([`dropped_material`]).
 pub(super) fn remove_feature(
     checked: &Checked,
     id: &FeatureId,
@@ -1280,7 +1290,49 @@ pub(super) fn remove_feature(
         Problems::with_unlisted(refused.errors, u64::try_from(unlisted).unwrap_or(u64::MAX))
     })?;
     let candidate = candidate(&removed.document, "feature")?;
+    // Last, so each edit its suggestion gives is one the gate takes.
+    if let Some(refused) = dropped_material(checked.document(), &removed) {
+        return Err(Problems::from(refused));
+    }
     Ok((removed, candidate))
+}
+
+/// The refusal of `removed`, a removal from `document`, where the feature removed held its
+/// body's `material` and another now starts the body, holding none: the text would no longer
+/// say what the body is made of (Fable, 2026-12-25).
+///
+/// SEAM (QM.2, docs/design/quantities-and-materials.md, section 3.3): the removal moves the
+/// `material` to the feature that then starts the body, and says so in `rewired`; this
+/// refusal goes with that.
+fn dropped_material(document: &Document, removed: &chain::Removed) -> Option<Error> {
+    let gone = &removed.feature.id;
+    let material = removed.feature.material.as_ref()?;
+    let start = removed
+        .rewired
+        .iter()
+        .find(|rewired| rewired.field == "base" && rewired.to.is_none())
+        .map(|rewired| &rewired.feature)?;
+    let named = document
+        .materials
+        .iter()
+        .find(|held| held.id == *material)
+        .map_or_else(
+            || material.to_string(),
+            |held| format!("{material} {}", json::shown(&held.name)),
+        );
+    Some(
+        Error::new(
+            ErrorCode::InvalidInput,
+            format!(
+                "{gone} holds its body's material, {named}, and without {gone} the body starts at {start}, which has none, so removing {gone} would drop it"
+            ),
+        )
+        .with_feature(gone.as_str())
+        .with_parameter("feature")
+        .with_suggestion(format!(
+            "take {gone}'s material out (set_field, null), then remove {gone}; to keep the material, set {start}'s material to {material} after"
+        )),
+    )
 }
 
 /// The feature `id` of `checked` moved before the feature `before`, or to the end for none
@@ -1912,11 +1964,17 @@ impl FeatureIds {
         })
     }
 
-    /// A new ID that no feature of `document` holds.
+    /// A new ID that no feature of `document` holds, and no material: a material's is unlike
+    /// every feature's (docs/design/quantities-and-materials.md, section 3.2).
     pub(super) fn next_free(&mut self, document: &Document) -> Result<FeatureId, Error> {
         for _ in 0..ID_TRIES {
             let id = id_of(self.bytes(false)?)?;
-            if !document.features.iter().any(|feature| feature.id == id) {
+            let taken = document.features.iter().any(|feature| feature.id == id)
+                || document
+                    .materials
+                    .iter()
+                    .any(|material| material.id.as_str() == id.as_str());
+            if !taken {
                 return Ok(id);
             }
         }
@@ -2099,6 +2157,8 @@ mod tests {
             units: document::Units,
             naming: NamingScheme,
             parameters: Vec::new(),
+            materials: Vec::new(),
+            material: None,
             features: ids
                 .iter()
                 .map(|id| {
@@ -2135,6 +2195,13 @@ mod tests {
                 Some(crate::worker::SILICO_BUG)
             )
         );
+        assert_eq!(ids.next_free(&document).unwrap().as_str(), "zzzzzzzz");
+        // Nor a material's, which the gate refuses a feature.
+        let document = document::read(
+            br#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "materials": [{"id": "00000000", "name": "M"}], "features": []}"#,
+        )
+        .unwrap();
+        let mut ids = FeatureIds::given([[0; 5], [0xff; 5]]);
         assert_eq!(ids.next_free(&document).unwrap().as_str(), "zzzzzzzz");
     }
 

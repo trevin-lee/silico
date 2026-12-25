@@ -141,12 +141,20 @@ fn the_schema_takes_suppressed_as_true_only_and_never_requires_it() {
         .map(|r| r.as_str().unwrap())
         .collect();
     assert_eq!(required, ["id", "v", "name"]);
-    // Its members: the six the format has, `suppressed` the one new.
+    // Its members: the seven the format has (its body's `material` since QM.1).
     let mut keys: Vec<&String> = feature["properties"].as_object().unwrap().keys().collect();
     keys.sort();
     assert_eq!(
         keys,
-        ["fingerprint", "id", "name", "note", "suppressed", "v"]
+        [
+            "fingerprint",
+            "id",
+            "material",
+            "name",
+            "note",
+            "suppressed",
+            "v"
+        ]
     );
 }
 

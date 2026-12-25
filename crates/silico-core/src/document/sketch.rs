@@ -75,9 +75,9 @@ impl Sketch {
     }
 }
 
-/// A sketch list's members in ID order, as the file writes them: stable, so members sharing
-/// an ID (which the gate refuses) keep their order.
-pub(super) fn in_id_order<T>(items: &[T], id: impl Fn(&T) -> &ElementId) -> Vec<&T> {
+/// A sketch list's members, or the document's materials, in ID order, as the file writes
+/// them: stable, so members sharing an ID (which the gate refuses) keep their order.
+pub(super) fn in_id_order<T, I: Ord>(items: &[T], id: impl Fn(&T) -> &I) -> Vec<&T> {
     let mut sorted: Vec<&T> = items.iter().collect();
     sorted.sort_by(|a, b| id(a).cmp(id(b)));
     sorted

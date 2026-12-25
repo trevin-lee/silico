@@ -13,6 +13,7 @@ use super::draft::{NeutralPlane, NeutralPlaneSchema};
 use super::field::{AngleField, CountField, LengthField, ProportionField};
 use super::fingerprint::Fingerprint;
 use super::hole::{HoleExtent, HoleHead};
+use super::material::{Material, MaterialId, in_material_order};
 use super::parameter::Parameter;
 use super::pattern::{
     AxisReference, AxisReferenceSchema, Copies, LinearDirection, MirrorPlane, MirrorPlaneSchema,
@@ -42,28 +43,47 @@ pub struct Document {
         length(max = 1000)
     )]
     pub parameters: Vec<Parameter>,
+    /// The materials, at most 1,000 (`MAX_MATERIALS`), written in ID order whatever order
+    /// they're held in (docs/design/quantities-and-materials.md, section 3; left out when
+    /// there are none).
+    #[serde(default)]
+    #[schemars(
+        description = "The materials the part and its bodies may have, at most 1,000, written in ID order (left out when there are none).",
+        length(max = 1000)
+    )]
+    pub materials: Vec<Material>,
+    /// The part's material, by its ID: every body's but one whose first feature has a
+    /// `material` of its own (left out when the part has none).
+    #[serde(default)]
+    #[schemars(with = "MaterialId")]
+    pub material: Option<MaterialId>,
     /// The features, in timeline order: each may use only features before it.
     pub features: Vec<Feature>,
 }
 
 impl Document {
     /// Whether `self` and `other` are the same document as canonical form writes it, so
-    /// each writes the other's text: every value equal, but each sketch's lists compared in
-    /// ID order ([`Sketch::canonically_eq`](super::Sketch::canonically_eq)), as the writer
-    /// puts them. A document read from a file whose sketch lists aren't in ID order is the
-    /// one its canonical text reads as, though `==` (which counts the order held) says not.
+    /// each writes the other's text: every value equal, but the materials and each sketch's
+    /// lists compared in ID order
+    /// ([`Sketch::canonically_eq`](super::Sketch::canonically_eq)), as the writer puts them.
+    /// A document read from a file whose lists aren't in ID order is the one its canonical
+    /// text reads as, though `==` (which counts the order held) says not.
     pub fn canonically_eq(&self, other: &Document) -> bool {
         let Document {
             silico,
             units,
             naming,
             parameters,
+            materials,
+            material,
             features,
         } = self;
         *silico == other.silico
             && *units == other.units
             && *naming == other.naming
             && *parameters == other.parameters
+            && in_material_order(materials) == in_material_order(&other.materials)
+            && *material == other.material
             && features.len() == other.features.len()
             && features
                 .iter()
@@ -403,6 +423,12 @@ pub struct Feature {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[schemars(schema_with = "suppressed_schema")]
     pub suppressed: bool,
+    /// The material of the body this feature starts, by its ID, in place of the part's: only
+    /// on a feature that makes a solid and has no `base` (left out when the body has the
+    /// part's).
+    #[serde(default)]
+    #[schemars(with = "MaterialId")]
+    pub material: Option<MaterialId>,
     /// A note about the feature, kept with it (left out when there's none).
     #[schemars(extend("type" = "string"))]
     pub note: Option<String>,
@@ -431,6 +457,7 @@ impl Feature {
             version,
             name,
             suppressed,
+            material,
             note,
             fingerprint,
             expressions,
@@ -440,6 +467,7 @@ impl Feature {
             && *version == other.version
             && *name == other.name
             && *suppressed == other.suppressed
+            && *material == other.material
             && *note == other.note
             && *fingerprint == other.fingerprint
     }

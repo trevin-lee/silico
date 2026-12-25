@@ -38,6 +38,7 @@ fn feature(identity: &str, name: &str, operation: Operation) -> Feature {
         version: FeatureVersion,
         name: Name::new(name).unwrap(),
         suppressed: false,
+        material: None,
         note: None,
         fingerprint: None,
         expressions: Default::default(),
@@ -50,6 +51,8 @@ fn document(features: Vec<Feature>) -> Document {
         units: Units,
         naming: NamingScheme,
         parameters: Vec::new(),
+        materials: Vec::new(),
+        material: None,
         features,
     }
 }
@@ -891,6 +894,7 @@ fn valid_features(n: u64) -> Document {
             version: FeatureVersion,
             name: Name::new("F").unwrap(),
             suppressed: false,
+            material: None,
             note: None,
             fingerprint: None,
             expressions: Default::default(),

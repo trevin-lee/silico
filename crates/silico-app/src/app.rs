@@ -730,7 +730,9 @@ fn held_list(
         }
         Some(Changes::Listed(listed)) => {
             // SEAM (M7.9): `diff`'s `parameters` aren't listed yet, so a change to the
-            // parameters alone reads as no change (docs/roadmap/m7-parameters.md, M7.9).
+            // parameters alone reads as no change (docs/roadmap/m7-parameters.md, M7.9). Nor
+            // are its `materials` (docs/design/quantities-and-materials.md), whose place in
+            // the app waits on an approved prototype.
             if listed.rows.is_empty() {
                 modal::text(ui, "No feature changed.", theme::MODAL_TEXT);
             }

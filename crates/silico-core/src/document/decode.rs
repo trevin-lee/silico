@@ -8,11 +8,12 @@ use std::fmt;
 use super::fingerprint::{Fingerprint, MEASURE_DECIMALS, Measure};
 use super::hole::{DepthTo, DrillPoint, HoleExtent, HoleHead};
 use super::json::{At, Member, Node, SHOWN_CHARS, SyntaxError, Value, shown};
+use super::material::{self, Material, MaterialId, MaterialKeys, NumberRule, TextRule};
 use super::model::{
     Axis, ChamferSize, Document, ElementName, Extent, FEATURE_TYPES, Feature, FeatureId,
-    FeatureVersion, FormatVersion, HelixExtent, HelixHand, ID_LENGTH, Name, NamingScheme,
-    Operation, PadExtent, PocketExtent, Position, ShellDirection, ShellJoin, SketchFeature,
-    SweepOrientation, TurnExtent, Units,
+    FeatureVersion, FormatVersion, HelixExtent, HelixHand, Name, NamingScheme, Operation,
+    PadExtent, PocketExtent, Position, ShellDirection, ShellJoin, SketchFeature, SweepOrientation,
+    TurnExtent, Units,
 };
 use super::parameter::{
     Decimal, DecimalError, Parameter, ParameterKeys, ParameterKind, ParameterValue,
@@ -23,7 +24,8 @@ use super::pattern::{
 };
 use super::plane::{PlaneMethod, PlaneReference};
 use super::quantity::{
-    ANGLE_DECIMALS, Angle, LENGTH_DECIMALS, Length, NumberError, PROPORTION_DECIMALS, Proportion,
+    ANGLE_DECIMALS, Angle, Density, Expansion, LENGTH_DECIMALS, Length, NumberError,
+    PROPORTION_DECIMALS, Proportion, Stress,
 };
 use super::sketch::{
     AxisToken, CONSTRAINT_TYPES, Coordinate, Direction, ElementId, ElementKind, FacePlane,
@@ -64,6 +66,8 @@ pub fn decode_node(root: Node) -> Result<Document, Error> {
     units(top.take("units")?)?;
     let naming = naming(top.optional("naming"), top.at)?;
     let parameters = top.optional("parameters");
+    let materials = top.optional("materials");
+    let material = top.optional("material");
     let features = top.take("features")?;
     let Value::Array(items) = features.value else {
         return Err(wrong_kind(
@@ -79,6 +83,15 @@ pub fn decode_node(root: Node) -> Result<Document, Error> {
         Some(node) => self::parameters(node)?,
         None => Vec::new(),
     };
+    // The same of the materials (docs/design/quantities-and-materials.md, section 3.1).
+    let materials = match materials {
+        Some(node) => self::materials(node)?,
+        None => Vec::new(),
+    };
+    let material = match material {
+        Some(node) => Some(material_reference(node, None)?),
+        None => None,
+    };
     let features = items
         .into_iter()
         .enumerate()
@@ -89,6 +102,8 @@ pub fn decode_node(root: Node) -> Result<Document, Error> {
         units: Units,
         naming,
         parameters,
+        materials,
+        material,
         features,
     })
 }
@@ -250,6 +265,160 @@ pub(crate) fn parameter_value(
                     ),
                 }
             }),
+    }
+}
+
+/// The document's materials (docs/design/quantities-and-materials.md, section 3), each named
+/// in its refusals' paths by its key ([`MaterialKeys`]): `materials.s355j216.density`, or
+/// `materials.3.density` for one whose ID an earlier one has.
+fn materials(node: Node) -> Result<Vec<Material>, Error> {
+    let Value::Array(items) = node.value else {
+        return Err(wrong_kind(
+            None,
+            "materials",
+            &node,
+            "an array of materials",
+        ));
+    };
+    let mut keys = MaterialKeys::default();
+    items
+        .into_iter()
+        .enumerate()
+        .map(|(index, node)| material(index, node, &mut keys))
+        .collect()
+}
+
+/// The material at `index`: its ID first, which names the rest in their paths. Whether each
+/// value is in its range, and each text as long as it may be, is the gate's to say, but for
+/// a number no quantity holds, refused here in its range's words.
+fn material(index: usize, node: Node, keys: &mut MaterialKeys) -> Result<Material, Error> {
+    let placed = format!("materials.{index}");
+    let mut fields =
+        Fields::of(node, None, Some(&placed), &format!("material {index}"))?.under(&placed);
+    let id = material_id(
+        fields.take("id")?,
+        None,
+        &fields.name("id"),
+        format!("an ID is {ID_FORM}"),
+    )?;
+    let key = keys.key(index, &id);
+    fields.what = format!("material {key}");
+    let mut fields = fields.under(&format!("materials.{key}"));
+    let name = string(fields.take("name")?, None, &fields.name("name"))?;
+    let read = Material {
+        id,
+        name,
+        density: material_number(&mut fields, &material::DENSITY, Density::parse)?,
+        elastic_modulus: material_number(&mut fields, &material::ELASTIC_MODULUS, Stress::parse)?,
+        poisson_ratio: material_number(&mut fields, &material::POISSON_RATIO, Proportion::parse)?,
+        thermal_expansion: material_number(
+            &mut fields,
+            &material::THERMAL_EXPANSION,
+            Expansion::parse,
+        )?,
+        yield_strength: material_number(&mut fields, &material::YIELD_STRENGTH, Stress::parse)?,
+        tensile_strength: material_number(&mut fields, &material::TENSILE_STRENGTH, Stress::parse)?,
+        shear_strength: material_number(&mut fields, &material::SHEAR_STRENGTH, Stress::parse)?,
+        source: material_text(&mut fields, &material::SOURCE)?,
+        library: material_text(&mut fields, &material::LIBRARY)?,
+        note: material_text(&mut fields, &material::NOTE)?,
+    };
+    fields.finish()?;
+    Ok(read)
+}
+
+/// The material ID `node` holds; refused as `parameter`, with `advice`, if its text isn't
+/// one.
+fn material_id(
+    node: Node,
+    feature: Option<&str>,
+    parameter: &str,
+    advice: String,
+) -> Result<MaterialId, Error> {
+    let at = node.at;
+    let text = string(node, feature, parameter)?;
+    MaterialId::new(&text).ok_or_else(|| {
+        refuse(
+            feature,
+            parameter,
+            at,
+            format!("{parameter} {} isn't a material ID", shown(&text)),
+            advice,
+        )
+    })
+}
+
+/// A `material`: the ID of one of the document's materials, the part's or, for `feature`,
+/// the body's it starts. Whether a material has it is the gate's to say.
+fn material_reference(node: Node, feature: Option<&str>) -> Result<MaterialId, Error> {
+    material_id(
+        node,
+        feature,
+        "material",
+        format!("write the ID of one of the document's materials, not its name: {ID_FORM}"),
+    )
+}
+
+/// A material's number, if it has it: read by `parse`, its quantity's own. A string, an
+/// expression, and a number the quantity doesn't hold are refused in `rule`'s words
+/// (docs/design/quantities-and-materials.md, section 5); one it holds, but out of `rule`'s
+/// range, is the gate's to refuse, in the same words.
+fn material_number<T>(
+    fields: &mut Fields,
+    rule: &NumberRule,
+    parse: impl Fn(&str) -> Result<T, NumberError>,
+) -> Result<Option<T>, Error> {
+    let Some(node) = fields.optional(rule.key) else {
+        return Ok(None);
+    };
+    let path = fields.name(rule.key);
+    let such = || format!("write a number, such as {}", rule.example);
+    let refused = |message: String, suggestion: String| {
+        Err(refuse(None, &path, node.at, message, suggestion))
+    };
+    let text = match &node.value {
+        Value::Number(text) => text,
+        Value::String(text) if text.starts_with('=') => {
+            return refused(
+                format!(
+                    "{path} takes no expression: a material's values are facts, written as numbers"
+                ),
+                such(),
+            );
+        }
+        Value::String(_) => {
+            return refused(format!("{path} is a string, not {}", rule.what), such());
+        }
+        _ => return Err(wrong_kind(None, &path, &node, rule.what)),
+    };
+    let number = shown_number(text);
+    match parse(text) {
+        Ok(value) => Ok(Some(value)),
+        // Past what the quantity holds, or a zero where none is allowed, however it's
+        // written: out of range, said as the gate says it.
+        Err(e)
+            if e == NumberError::OutOfRange
+                || (e == NumberError::NegativeZero && rule.least > 0) =>
+        {
+            let (message, suggestion) = rule.out_of_range(&path, &number);
+            refused(message, suggestion.to_owned())
+        }
+        Err(e) => {
+            let suggestion = match &e {
+                NumberError::TooPrecise { decimals } => format!("round it to {decimals} decimals"),
+                NumberError::NegativeZero => "write 0".to_owned(),
+                NumberError::OutOfRange | NumberError::Malformed => such(),
+            };
+            refused(format!("{path} {number} {e}"), suggestion)
+        }
+    }
+}
+
+/// A material's text, if it has it. How long it is, is the gate's to say.
+fn material_text(fields: &mut Fields, rule: &TextRule) -> Result<Option<String>, Error> {
+    match fields.optional(rule.key) {
+        Some(node) => string(node, None, &fields.name(rule.key)).map(Some),
+        None => Ok(None),
     }
 }
 
@@ -550,6 +719,9 @@ fn schemes_read() -> String {
     crate::error::listed(&words)
 }
 
+/// How an ID is spelled, as its refusals say it: `ID_LENGTH` characters of `ID_ALPHABET`.
+const ID_FORM: &str = "8 characters of digits and lower-case letters but i, l, o, and u";
+
 fn id(node: Node, feature: Option<&str>, parameter: &str) -> Result<FeatureId, Error> {
     let at = node.at;
     let text = string(node, feature, parameter)?;
@@ -559,9 +731,7 @@ fn id(node: Node, feature: Option<&str>, parameter: &str) -> Result<FeatureId, E
             parameter,
             at,
             format!("{parameter} {} isn't a feature ID", shown(&text)),
-            format!(
-                "an ID is {ID_LENGTH} characters of digits and lower-case letters but i, l, o, and u"
-            ),
+            format!("an ID is {ID_FORM}"),
         )
     })
 }
@@ -622,6 +792,11 @@ pub fn feature(index: usize, node: Node) -> Result<Feature, Error> {
     // 0 until the gate works it out (docs/design/m7.0-parameters.md, sections 3.2, 5.1).
     let expressions = super::field::mark(&type_name, &mut fields.members);
     let operation = operation(&type_name, &mut fields)?;
+    // On any type: whether a feature may have one is the gate's to say.
+    let material = match fields.optional("material") {
+        Some(node) => Some(material_reference(node, fields.feature())?),
+        None => None,
+    };
     let note = match fields.optional("note") {
         Some(node) => Some(string(node, fields.feature(), "note")?),
         None => None,
@@ -637,6 +812,7 @@ pub fn feature(index: usize, node: Node) -> Result<Feature, Error> {
         version: FeatureVersion,
         name,
         suppressed,
+        material,
         note,
         fingerprint,
         expressions,
@@ -1382,13 +1558,14 @@ fn reference(fields: &mut Fields, key: &str) -> Result<FeatureId, Error> {
 }
 
 /// The members a feature of type `type_name` may leave out that an edit may give it, or
-/// take away by setting it to `null`: every feature's note, and a pad's, revolve's, loft's, or
-/// helix's base ([`optional_reference`]). Its fingerprint may be left out too, but only a
-/// commit writes one. The reader below is held to it by a test.
+/// take away by setting it to `null`: every feature's material (on every type, so the gate
+/// says why one can't have it, and an edit can take it out) and note, and a pad's, revolve's,
+/// loft's, helix's, or sweep's base ([`optional_reference`]). Its fingerprint may be left out
+/// too, but only a commit writes one. The reader below is held to it by a test.
 pub(crate) fn optional_members(type_name: &str) -> &'static [&'static str] {
     match type_name {
-        "pad" | "revolve" | "loft" | "helix" | "sweep" => &["base", "note"],
-        _ => &["note"],
+        "pad" | "revolve" | "loft" | "helix" | "sweep" => &["base", "material", "note"],
+        _ => &["material", "note"],
     }
 }
 
@@ -2185,9 +2362,7 @@ fn id_value(node: &Node, feature: Option<&str>, name: &str) -> Result<ElementId,
             name,
             node.at,
             format!("{name} {} isn't a sketch element's ID", shown(text)),
-            format!(
-                "an ID is {ID_LENGTH} characters of digits and lower-case letters but i, l, o, and u"
-            ),
+            format!("an ID is {ID_FORM}"),
         )
     })
 }
@@ -2202,9 +2377,12 @@ fn sketch_reference(fields: &mut Fields, key: &str) -> Result<Reference, Error> 
             fields.feature(),
             &name,
             at,
-            format!("{name} {} isn't a sketch element's ID, origin, x_axis, or y_axis", shown(&text)),
             format!(
-                "name an element of this sketch by its ID ({ID_LENGTH} characters of digits and lower-case letters but i, l, o, and u), or origin, x_axis, or y_axis"
+                "{name} {} isn't a sketch element's ID, origin, x_axis, or y_axis",
+                shown(&text)
+            ),
+            format!(
+                "name an element of this sketch by its ID ({ID_FORM}), or origin, x_axis, or y_axis"
             ),
         )
     })
@@ -2361,34 +2539,34 @@ mod tests {
 
     /// One feature of each type, written by hand, with every member it may have.
     const FEATURES: [&str; 28] = [
-        r#"{"id": "b0000001", "type": "box", "v": 1, "name": "B", "suppressed": true, "position": [0, 0, 0], "length": 1, "width": 1, "height": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
-        r#"{"id": "b0000002", "type": "cylinder", "v": 1, "name": "C", "suppressed": true, "position": [0, 0, 0], "radius": 1, "height": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 3, "edges": 3, "vertices": 2}}"#,
-        r#"{"id": "b0000003", "type": "sphere", "v": 1, "name": "S", "suppressed": true, "position": [0, 0, 0], "radius": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 1, "edges": 3, "vertices": 2}}"#,
-        r#"{"id": "b0000004", "type": "cone", "v": 1, "name": "C", "suppressed": true, "position": [0, 0, 0], "radius1": 2, "radius2": 1, "height": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 3, "edges": 3, "vertices": 2}}"#,
-        r#"{"id": "b0000005", "type": "torus", "v": 1, "name": "T", "suppressed": true, "position": [0, 0, 0], "radius1": 2, "radius2": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 1, "edges": 2, "vertices": 1}}"#,
-        r#"{"id": "b0000006", "type": "fuse", "v": 1, "name": "F", "suppressed": true, "base": "b0000001", "tool": "b0000002", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
-        r#"{"id": "b0000007", "type": "cut", "v": 1, "name": "C", "suppressed": true, "base": "b0000001", "tool": "b0000002", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
-        r#"{"id": "b0000008", "type": "common", "v": 1, "name": "C", "suppressed": true, "base": "b0000001", "tool": "b0000002", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
-        r#"{"id": "b0000009", "type": "sketch", "v": 1, "name": "S", "suppressed": true, "plane": "xy", "points": [], "lines": [], "circles": [], "arcs": [], "constraints": [], "note": "N"}"#,
-        r#"{"id": "b000000a", "type": "fillet", "v": 1, "name": "F", "suppressed": true, "base": "b0000001", "edges": ["b0000001.box.Edge1"], "radius": 1, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 7, "edges": 15, "vertices": 10}}"#,
-        r#"{"id": "b000000b", "type": "chamfer", "v": 1, "name": "C", "suppressed": true, "base": "b0000001", "edges": ["b0000001.box.Edge1"], "size": {"distance": 1}, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 7, "edges": 15, "vertices": 10}}"#,
-        r#"{"id": "b000000c", "type": "pad", "v": 1, "name": "P", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "extent": {"type": "one_side", "length": 6, "reversed": false}, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
-        r#"{"id": "b000000d", "type": "pocket", "v": 1, "name": "P", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "extent": {"type": "through_all", "reversed": false}, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
-        r#"{"id": "b000000e", "type": "revolve", "v": 1, "name": "R", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "axis": "x_axis", "extent": {"type": "one_side", "angle": 90, "reversed": false}, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
-        r#"{"id": "b000000f", "type": "groove", "v": 1, "name": "G", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "axis": "x_axis", "extent": {"type": "one_side", "angle": 90, "reversed": false}, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
-        r#"{"id": "b000000g", "type": "linear_pattern", "v": 1, "name": "L", "suppressed": true, "base": "b000000c", "copies": {"type": "features", "features": ["b000000c"]}, "directions": [{"along": "x", "reversed": false, "distribution": {"type": "extent", "length": 80}, "count": 3}], "skip": [[2]], "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
-        r#"{"id": "b000000h", "type": "polar_pattern", "v": 1, "name": "P", "suppressed": true, "base": "b000000c", "copies": {"type": "solid"}, "axis": "z", "reversed": false, "distribution": {"type": "spacing", "angle": 30}, "count": 4, "skip": [], "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
-        r#"{"id": "b000000j", "type": "mirror", "v": 1, "name": "M", "suppressed": true, "base": "b000000c", "copies": {"type": "features", "features": ["b000000c"]}, "plane": "yz", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
-        r#"{"id": "b000000k", "type": "shell", "v": 1, "name": "S", "suppressed": true, "base": "b0000001", "faces": ["b0000001.box.Face6"], "thickness": 1, "direction": "inside", "join": "arc", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 11, "edges": 24, "vertices": 16}}"#,
-        r#"{"id": "b000000p", "type": "draft", "v": 1, "name": "D", "suppressed": true, "base": "b0000001", "faces": ["b0000001.box.Face1"], "angle": 5, "neutral": "xy", "reversed": false, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
-        r#"{"id": "b000000m", "type": "hole", "v": 1, "name": "H", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "diameter": 6, "head": {"type": "counterbore", "diameter": 11, "depth": 6.4}, "extent": {"type": "blind", "depth": 10, "drill_point": {"type": "angle", "angle": 118, "depth_to": "shoulder"}, "reversed": false}, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 9, "edges": 18, "vertices": 12}}"#,
-        r#"{"id": "b000000p", "type": "loft", "v": 1, "name": "L", "suppressed": true, "base": "b0000001", "sections": ["b0000009", "b000000q"], "ruled": false, "closed": false, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
-        r#"{"id": "b000000r", "type": "loft_cut", "v": 1, "name": "L", "suppressed": true, "base": "b0000001", "sections": ["b0000009", "b000000q", "b000000s"], "ruled": true, "closed": true, "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
-        r#"{"id": "b000000n", "type": "plane", "v": 1, "name": "P", "suppressed": true, "method": {"type": "normal_to_edge", "edge": "b0000001.box.Edge1", "at": 0.25}, "reversed": false, "note": "N"}"#,
-        r#"{"id": "b000000t", "type": "helix", "v": 1, "name": "H", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 5, "height": 20, "reversed": false}, "hand": "right", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 9, "vertices": 5}}"#,
-        r#"{"id": "b000000v", "type": "helix_cut", "v": 1, "name": "H", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 1.5, "height": 30, "reversed": true}, "hand": "left", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 9, "vertices": 5}}"#,
-        r#"{"id": "b000000w", "type": "sweep", "v": 1, "name": "W", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "path": "b000000a", "orientation": "follow", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
-        r#"{"id": "b000000x", "type": "sweep_cut", "v": 1, "name": "W", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "path": "b000000a", "orientation": "fixed", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b0000001", "type": "box", "v": 1, "name": "B", "suppressed": true, "position": [0, 0, 0], "length": 1, "width": 1, "height": 1, "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b0000002", "type": "cylinder", "v": 1, "name": "C", "suppressed": true, "position": [0, 0, 0], "radius": 1, "height": 1, "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 3, "edges": 3, "vertices": 2}}"#,
+        r#"{"id": "b0000003", "type": "sphere", "v": 1, "name": "S", "suppressed": true, "position": [0, 0, 0], "radius": 1, "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 1, "edges": 3, "vertices": 2}}"#,
+        r#"{"id": "b0000004", "type": "cone", "v": 1, "name": "C", "suppressed": true, "position": [0, 0, 0], "radius1": 2, "radius2": 1, "height": 1, "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 3, "edges": 3, "vertices": 2}}"#,
+        r#"{"id": "b0000005", "type": "torus", "v": 1, "name": "T", "suppressed": true, "position": [0, 0, 0], "radius1": 2, "radius2": 1, "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 1, "edges": 2, "vertices": 1}}"#,
+        r#"{"id": "b0000006", "type": "fuse", "v": 1, "name": "F", "suppressed": true, "base": "b0000001", "tool": "b0000002", "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b0000007", "type": "cut", "v": 1, "name": "C", "suppressed": true, "base": "b0000001", "tool": "b0000002", "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b0000008", "type": "common", "v": 1, "name": "C", "suppressed": true, "base": "b0000001", "tool": "b0000002", "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b0000009", "type": "sketch", "v": 1, "name": "S", "suppressed": true, "plane": "xy", "points": [], "lines": [], "circles": [], "arcs": [], "constraints": [], "material": "s355j216", "note": "N"}"#,
+        r#"{"id": "b000000a", "type": "fillet", "v": 1, "name": "F", "suppressed": true, "base": "b0000001", "edges": ["b0000001.box.Edge1"], "radius": 1, "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 7, "edges": 15, "vertices": 10}}"#,
+        r#"{"id": "b000000b", "type": "chamfer", "v": 1, "name": "C", "suppressed": true, "base": "b0000001", "edges": ["b0000001.box.Edge1"], "size": {"distance": 1}, "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 7, "edges": 15, "vertices": 10}}"#,
+        r#"{"id": "b000000c", "type": "pad", "v": 1, "name": "P", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "extent": {"type": "one_side", "length": 6, "reversed": false}, "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b000000d", "type": "pocket", "v": 1, "name": "P", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "extent": {"type": "through_all", "reversed": false}, "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b000000e", "type": "revolve", "v": 1, "name": "R", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "axis": "x_axis", "extent": {"type": "one_side", "angle": 90, "reversed": false}, "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b000000f", "type": "groove", "v": 1, "name": "G", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "axis": "x_axis", "extent": {"type": "one_side", "angle": 90, "reversed": false}, "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b000000g", "type": "linear_pattern", "v": 1, "name": "L", "suppressed": true, "base": "b000000c", "copies": {"type": "features", "features": ["b000000c"]}, "directions": [{"along": "x", "reversed": false, "distribution": {"type": "extent", "length": 80}, "count": 3}], "skip": [[2]], "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b000000h", "type": "polar_pattern", "v": 1, "name": "P", "suppressed": true, "base": "b000000c", "copies": {"type": "solid"}, "axis": "z", "reversed": false, "distribution": {"type": "spacing", "angle": 30}, "count": 4, "skip": [], "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b000000j", "type": "mirror", "v": 1, "name": "M", "suppressed": true, "base": "b000000c", "copies": {"type": "features", "features": ["b000000c"]}, "plane": "yz", "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b000000k", "type": "shell", "v": 1, "name": "S", "suppressed": true, "base": "b0000001", "faces": ["b0000001.box.Face6"], "thickness": 1, "direction": "inside", "join": "arc", "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 11, "edges": 24, "vertices": 16}}"#,
+        r#"{"id": "b000000p", "type": "draft", "v": 1, "name": "D", "suppressed": true, "base": "b0000001", "faces": ["b0000001.box.Face1"], "angle": 5, "neutral": "xy", "reversed": false, "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b000000m", "type": "hole", "v": 1, "name": "H", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "diameter": 6, "head": {"type": "counterbore", "diameter": 11, "depth": 6.4}, "extent": {"type": "blind", "depth": 10, "drill_point": {"type": "angle", "angle": 118, "depth_to": "shoulder"}, "reversed": false}, "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 9, "edges": 18, "vertices": 12}}"#,
+        r#"{"id": "b000000p", "type": "loft", "v": 1, "name": "L", "suppressed": true, "base": "b0000001", "sections": ["b0000009", "b000000q"], "ruled": false, "closed": false, "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b000000r", "type": "loft_cut", "v": 1, "name": "L", "suppressed": true, "base": "b0000001", "sections": ["b0000009", "b000000q", "b000000s"], "ruled": true, "closed": true, "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b000000n", "type": "plane", "v": 1, "name": "P", "suppressed": true, "method": {"type": "normal_to_edge", "edge": "b0000001.box.Edge1", "at": 0.25}, "reversed": false, "material": "s355j216", "note": "N"}"#,
+        r#"{"id": "b000000t", "type": "helix", "v": 1, "name": "H", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 5, "height": 20, "reversed": false}, "hand": "right", "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 9, "vertices": 5}}"#,
+        r#"{"id": "b000000v", "type": "helix_cut", "v": 1, "name": "H", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "axis": "y_axis", "extent": {"type": "pitch_height", "pitch": 1.5, "height": 30, "reversed": true}, "hand": "left", "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 9, "vertices": 5}}"#,
+        r#"{"id": "b000000w", "type": "sweep", "v": 1, "name": "W", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "path": "b000000a", "orientation": "follow", "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
+        r#"{"id": "b000000x", "type": "sweep_cut", "v": 1, "name": "W", "suppressed": true, "base": "b0000001", "sketch": "b0000009", "path": "b000000a", "orientation": "fixed", "material": "s355j216", "note": "N", "fingerprint": {"volume": 1, "area": 6, "faces": 6, "edges": 12, "vertices": 8}}"#,
     ];
 
     #[test]

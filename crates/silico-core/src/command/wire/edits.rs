@@ -393,8 +393,8 @@ impl ToWire for Replaced {
 /// A feature to add: one as the document writes it, as the document's reader takes it for
 /// `add_feature` (`edit::add_feature`): its `id` and `v` left out if wanted (the core makes an
 /// ID, and gives the type's current version), and no `fingerprint`; and `null` for any
-/// member it may leave out (its `id`, `v`, and `note`, a pad's or revolve's `base`, and its
-/// fingerprint, which it can only leave out), taken as left out.
+/// member it may leave out (its `id`, `v`, `material`, and `note`, a pad's or revolve's
+/// `base`, and its fingerprint, which it can only leave out), taken as left out.
 pub struct NewFeatureSchema;
 
 impl JsonSchema for NewFeatureSchema {
@@ -428,6 +428,14 @@ impl JsonSchema for NewFeatureSchema {
                     (
                         "v",
                         Some("Its version: null, or left out, for the type's current version."),
+                    ),
+                    (
+                        "material",
+                        Some(
+                            "The material of the body this feature starts, by its ID: only on a \
+                             feature that makes a solid and has no base. Null or left out, the \
+                             body has the part's.",
+                        ),
                     ),
                     ("note", None),
                 ] {

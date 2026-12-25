@@ -9,7 +9,7 @@
 //! rebuilt ([`rebuild`]), checked ([`check`]), written in canonical form with its
 //! fingerprints ([`format`]), and its outline ([`outline`]), each giving structured errors.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -137,6 +137,8 @@ pub struct Limits {
     pub expression_depth: usize,
     /// The most parameters a document may have (`document::MAX_PARAMETERS`).
     pub parameters: usize,
+    /// The most materials a document may have (`document::MAX_MATERIALS`).
+    pub materials: usize,
 }
 
 /// What `version` answers.
@@ -174,6 +176,7 @@ pub const VERSION: Version = Version {
         expression_bytes: crate::expr::MAX_BYTES,
         expression_depth: crate::expr::MAX_DEPTH,
         parameters: document::MAX_PARAMETERS,
+        materials: document::MAX_MATERIALS,
     },
 };
 
@@ -530,10 +533,12 @@ fn formatted(
 
 /// The document's outline, for reading and for `git diff` (`silico show`): its parameters
 /// first, if it has any, after a line `parameters`, one to a line, each with its note on the
-/// line after (docs/design/m7.0-parameters.md, section 6.4, [`parameter_lines`]); then one
-/// line per feature, in timeline order, saying what it is, its values as the file writes
-/// them (an expression quoted, with its value after it in parentheses, or `?` if it has
-/// none, section 6.4), and its fingerprint, if stored; its note, if any, on the line after;
+/// line after (docs/design/m7.0-parameters.md, section 6.4, [`parameter_lines`]); then its
+/// materials alike, and the part's (docs/design/quantities-and-materials.md, section 6,
+/// [`material_lines`]); then one line per feature, in timeline order, saying what it is, its
+/// values as the file writes them (an expression quoted, with its value after it in
+/// parentheses, or `?` if it has none, section 6.4), its body's material, if it holds one,
+/// and its fingerprint, if stored; its note, if any, on the line after;
 /// for a sketch, its points, curves, and constraints after that, a line each as the file
 /// writes them, and for a fillet or chamfer, its edges, a line each; and the bodies the
 /// timeline ends with. Nothing is aligned in columns, so an edit to one feature, one of a
@@ -548,10 +553,27 @@ pub fn outline(document: &Document) -> String {
         units: _,
         naming: NamingScheme,
         parameters,
+        materials,
+        material,
         features,
     } = document;
     let mut out = String::new();
     parameter_lines(&mut out, parameters);
+    let sorted = document::in_material_order(materials);
+    // Each ID's name, for whatever has the material: the first's, where two share one.
+    let mut names: BTreeMap<&document::MaterialId, &str> = BTreeMap::new();
+    for held in &sorted {
+        names.entry(&held.id).or_insert(&held.name);
+    }
+    // A material where one is given: its ID and its name, or `(?)` for an ID none has.
+    let named = |id: &document::MaterialId| match names.get(id) {
+        Some(name) => format!("material {id} {}", quoted(name)),
+        None => format!("material {id} (?)"),
+    };
+    material_lines(&mut out, &sorted);
+    if let Some(material) = material {
+        let _ = writeln!(out, "{}", named(material));
+    }
     // What each expression in a field comes to, as the gate works it out, best effort, so
     // a document the gate refuses still shows each value that can be worked out.
     let settled = document::field::values(document);
@@ -562,6 +584,7 @@ pub fn outline(document: &Document) -> String {
             version: _,
             name,
             suppressed,
+            material,
             note,
             fingerprint,
             expressions,
@@ -592,6 +615,9 @@ pub fn outline(document: &Document) -> String {
         let written = values(operation, &shown);
         if !written.is_empty() {
             let _ = write!(out, " {written}");
+        }
+        if let Some(material) = material {
+            let _ = write!(out, ", {}", named(material));
         }
         if let Some(fingerprint) = fingerprint {
             let _ = write!(out, " | {}", measures(fingerprint));
@@ -734,6 +760,43 @@ fn parameter_lines(out: &mut String, parameters: &[document::Parameter]) {
         if let Some(note) = note {
             let _ = writeln!(out, "    note {}", quoted(note));
         }
+    }
+}
+
+/// `materials`' lines in an outline (docs/design/quantities-and-materials.md, section 6), in
+/// ID order as the document writes them: none if there are none, so a document without them
+/// outlines as it did; otherwise `materials`, then each one's ID, its name, quoted, and the
+/// numbers it has, by key, as the file writes them; and its `source`, `library`, and `note`,
+/// each it has quoted on a line of its own after it, so an edit to one changes its line
+/// alone.
+fn material_lines(out: &mut String, materials: &[&document::Material]) {
+    if materials.is_empty() {
+        return;
+    }
+    out.push_str("materials\n");
+    for material in materials {
+        let mut numbers = Vec::new();
+        let mut texts = Vec::new();
+        for held in material.held() {
+            match held {
+                document::Held::Number(rule, units) => numbers.push(format!(
+                    "{} {}",
+                    rule.key,
+                    document::write_decimal(i128::from(units), rule.decimals)
+                )),
+                // Its name stands beside its ID.
+                document::Held::Text(rule, text) if rule.key != "name" => {
+                    texts.push(format!("    {} {}\n", rule.key, quoted(text)));
+                }
+                document::Held::Text(..) => {}
+            }
+        }
+        let _ = write!(out, "  {} {}", material.id, quoted(&material.name));
+        if !numbers.is_empty() {
+            let _ = write!(out, " {}", numbers.join(", "));
+        }
+        out.push('\n');
+        texts.iter().for_each(|line| out.push_str(line));
     }
 }
 

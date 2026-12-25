@@ -320,7 +320,7 @@ fn a_megabyte_name_on_thousands_of_changes_is_refused_saying_the_size_and_the_li
     // ", " between them, its name counted as L bytes.
     let path = f.path().display().to_string();
     let head = format!(
-        r#"{{"ok": true, "session": {{"id": "s1", "path": "{path}", "revision": 2, "transaction": false, "reloaded": true}}, "model": null, "result": {{"from": 1, "to": 2, "parameters": [], "changes": ["#
+        r#"{{"ok": true, "session": {{"id": "s1", "path": "{path}", "revision": 2, "transaction": false, "reloaded": true}}, "model": null, "result": {{"from": 1, "to": 2, "parameters": [], "materials": [], "changes": ["#
     );
     let tail = "]}}";
     let mut size = head.len() + tail.len() + 2 * (4000 - 1);
@@ -579,7 +579,7 @@ fn requests_wrong_in_every_way_are_refused_naming_the_field() {
     assert_eq!(answer["ok"], true, "{answer}");
     assert_eq!(
         answer["result"],
-        serde_json::json!({"from": 1, "to": 1, "parameters": [], "changes": []})
+        serde_json::json!({"from": 1, "to": 1, "parameters": [], "materials": [], "changes": []})
     );
 }
 
@@ -669,7 +669,7 @@ fn a_disk_side_misspelled_or_of_another_type_is_refused_by_the_reader_naming_the
         assert_eq!(answer["ok"], true, "{answer}");
         assert_eq!(
             answer["result"],
-            serde_json::json!({"from": "disk", "to": "disk", "parameters": [], "changes": []})
+            serde_json::json!({"from": "disk", "to": "disk", "parameters": [], "materials": [], "changes": []})
         );
     }
 }

@@ -30,6 +30,7 @@ fn feature(id_text: &str, name: &str, operation: Operation) -> Feature {
         version: FeatureVersion,
         name: Name::new(name).unwrap(),
         suppressed: false,
+        material: None,
         note: None,
         fingerprint: None,
         expressions: Default::default(),
@@ -53,6 +54,8 @@ fn the_example_reads_as_its_values_and_writes_back_byte_for_byte() {
         units: Units,
         naming: NamingScheme,
         parameters: Vec::new(),
+        materials: Vec::new(),
+        material: None,
         features: vec![
             feature(
                 "k7f2qx3m",
@@ -841,6 +844,8 @@ fn every_feature_type_is_read_written_and_in_the_schema() {
             units: Units,
             naming: NamingScheme,
             parameters: Vec::new(),
+            materials: Vec::new(),
+            material: None,
             features: vec![feature("22222222", "F", operation)],
         };
         let text = write(&document).unwrap();
@@ -1361,6 +1366,7 @@ fn any_feature() -> impl Strategy<Value = Feature> {
             version: FeatureVersion,
             name: Name::new(name).unwrap(),
             suppressed,
+            material: None,
             note,
             fingerprint: None,
             expressions: Default::default(),
@@ -1373,6 +1379,8 @@ fn any_document() -> impl Strategy<Value = Document> {
         units: Units,
         naming: NamingScheme,
         parameters: Vec::new(),
+        materials: Vec::new(),
+        material: None,
         features,
     })
 }
