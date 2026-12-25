@@ -172,16 +172,16 @@ fn a_facet_that_isnt_a_side_of_one_element_is_a_bug() {
     // The middle of another side of the element, and a node past the mesh.
     assert_eq!(
         refused(&mesh, &[facet([0, 1, 2, 4, 5, 9])]),
-        "a facet of a study's mesh, of nodes 1, 2, 3, 5, 6, 10, is no element's side"
+        "a facet of a study's mesh, of nodes 1, 2, 3, 5, 6, and 10, is no element's side"
     );
     assert_eq!(
         refused(&mesh, &[facet(BOTTOM), facet([0, 1, 2, 4, 5, u32::MAX])]),
-        "a facet of a study's mesh, of nodes 1, 2, 3, 5, 6, 4294967296, is no element's side"
+        "a facet of a study's mesh, of nodes 1, 2, 3, 5, 6, and 4294967296, is no element's side"
     );
     // Its corners in another order are the same facet.
     assert_eq!(
         refused(&mesh, &[facet(BOTTOM), facet([2, 1, 0, 5, 4, 6])]),
-        "a facet of a study's mesh, of nodes 3, 2, 1, 6, 5, 7, is given twice"
+        "a facet of a study's mesh, of nodes 3, 2, 1, 6, 5, and 7, is given twice"
     );
     // Two elements on either side of the first one's slanted side.
     let mut nodes = mesh.nodes().to_vec();

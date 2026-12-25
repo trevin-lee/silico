@@ -4476,6 +4476,10 @@ fn status_names_each_command_running_and_cancel_by_that_name_stops_it() {
                 ReadCommand::Draft,
                 Box::new(move || erased(s.draft(at, model, id("k7f2qx3m")))),
             ),
+            (
+                ReadCommand::Parameters,
+                Box::new(move || erased(s.parameters(at, model))),
+            ),
         ]
     };
     let mut queued: Vec<(SessionCommand, Start<'_>)> = vec![
@@ -4531,6 +4535,7 @@ fn status_names_each_command_running_and_cancel_by_that_name_stops_it() {
                         | ReadCommand::Pattern
                         | ReadCommand::Plane
                         | ReadCommand::Draft
+                        | ReadCommand::Parameters
                 )
             });
     queued.extend(
@@ -4564,11 +4569,15 @@ fn status_names_each_command_running_and_cancel_by_that_name_stops_it() {
         SessionCommand::SuppressFeature,
         Box::new(|| erased(s.suppress_feature(at, Revision::OPENED, id("k7f2qx3m"), true))),
     ));
-    // M6.5's `pattern`, then Planes 2's `plane`, then M6.16's `draft`, after `diff`, last.
+    // M6.5's `pattern`, then Planes 2's `plane`, then M6.16's `draft`, then M7.5's
+    // `parameters`, after `diff`.
     let (m6_reads, m5_reads): (Vec<_>, Vec<_>) = m5_reads.into_iter().partition(|(read, _)| {
         matches!(
             read,
-            ReadCommand::Pattern | ReadCommand::Plane | ReadCommand::Draft
+            ReadCommand::Pattern
+                | ReadCommand::Plane
+                | ReadCommand::Draft
+                | ReadCommand::Parameters
         )
     });
     queued.extend(
@@ -4688,6 +4697,33 @@ fn status_names_each_command_running_and_cancel_by_that_name_stops_it() {
             .into_iter()
             .map(|(read, start)| (SessionCommand::from(read), start)),
     );
+    // M7.5's edits of the parameters, last.
+    queued.push((
+        SessionCommand::AddParameter,
+        Box::new(|| erased(s.add_parameter(at, Revision::OPENED, length(), None))),
+    ));
+    queued.push((
+        SessionCommand::SetParameter,
+        Box::new(|| {
+            erased(s.set_parameter(
+                at,
+                Revision::OPENED,
+                "width".to_owned(),
+                "value".to_owned(),
+                length(),
+            ))
+        }),
+    ));
+    queued.push((
+        SessionCommand::RenameParameter,
+        Box::new(|| {
+            erased(s.rename_parameter(at, Revision::OPENED, "width".to_owned(), "depth".to_owned()))
+        }),
+    ));
+    queued.push((
+        SessionCommand::RemoveParameter,
+        Box::new(|| erased(s.remove_parameter(at, Revision::OPENED, "width".to_owned()))),
+    ));
     // M5.3's queued drag commands, after `timeline`, as the design lists them: `drag_move`
     // runs beside the queue, on the drag, and its cancel is the drag's tests'.
     let after_timeline = queued

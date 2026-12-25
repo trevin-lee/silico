@@ -184,6 +184,42 @@ fn matches(pattern: &str, path: &str) -> bool {
     segments.next().is_none()
 }
 
+/// `feature`'s expressions, each by its field's path, in the order the document writes the
+/// fields (`diff`'s): a list's items by place (`directions.2` before `directions.10`, which
+/// their paths sort the other way), each item's fields together; and a sketch's dimensions by
+/// their constraints' IDs, as its constraints are written.
+pub(super) fn as_written(feature: &Feature) -> Vec<(&str, &str)> {
+    let mut expressions: Vec<(&str, &str)> = feature
+        .expressions
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let type_name = feature.operation.type_name();
+    // A sketch's are its constraints' (`constraints.<id>.value`), in ID order as they are.
+    if type_name != "sketch" {
+        expressions.sort_by_cached_key(|(path, _)| written_at(type_name, path));
+    }
+    expressions
+}
+
+/// Where the document writes the field at `path` of a feature of type `type_name` among the
+/// fields that take an expression: the place in [`FIELDS`] of the first field of the member
+/// it's in, then each list place on its path, then its own field's place in [`FIELDS`].
+fn written_at(type_name: &str, path: &str) -> (usize, Vec<usize>, usize) {
+    let member = |path: &str| path.split('.').next().map(str::to_owned);
+    let place = |is: &dyn Fn(&str) -> bool| {
+        FIELDS
+            .iter()
+            .position(|(of, pattern, _)| *of == type_name && is(pattern))
+            .unwrap_or(FIELDS.len())
+    };
+    (
+        place(&|pattern| member(pattern) == member(path)),
+        path.split('.').filter_map(|s| s.parse().ok()).collect(),
+        place(&|pattern| matches(pattern, path)),
+    )
+}
+
 /// An expression as a feature keeps it: its canonical text if it reads, and as given if it
 /// doesn't, so the gate refuses it as it was written (section 3.3).
 pub(crate) fn stored(text: &str) -> String {
@@ -699,19 +735,10 @@ pub(crate) fn settle(document: &Document, scope: &Values<'_>) -> Vec<Vec<(String
 }
 
 /// Each of `document`'s features' fields that hold an expression, by path, and its value if
-/// it has one, as the gate would work it out: what an edit's reach compares (section 5.2).
-/// A list for each feature, in timeline order; none for a feature with no expression.
+/// it has one, as the gate would work it out: what an outline shows (section 6.4). A list for
+/// each feature, in timeline order; none for a feature with no expression.
 pub(crate) fn values(document: &Document) -> Vec<Vec<(String, Option<Held>)>> {
-    if document.features.iter().all(|f| f.expressions.is_empty()) {
-        return vec![Vec::new(); document.features.len()];
-    }
-    let evaluated: Vec<(String, Quantity)> = document
-        .parameters
-        .iter()
-        .zip(parameter_gate::evaluate(&document.parameters))
-        .filter_map(|(parameter, value)| value.map(|value| (parameter.name.clone(), value)))
-        .collect();
-    settle(document, &scope(&document.parameters, &evaluated))
+    outcomes(document)
         .into_iter()
         .map(|outcomes| {
             outcomes
@@ -726,6 +753,39 @@ pub(crate) fn values(document: &Document) -> Vec<Vec<(String, Option<Held>)>> {
                 .collect()
         })
         .collect()
+}
+
+/// `document`'s features, in timeline order, each with every expression that has a value, as
+/// the gate would work it out, replaced by that value: what an edit's reach compares (section
+/// 5.2). One with no value stays as written, its field at the reader's 0.
+pub(crate) fn settled(document: &Document) -> Cow<'_, [Feature]> {
+    let mut outcomes = outcomes(document);
+    let Some(mut features) = substituted(&document.features, &mut outcomes) else {
+        return Cow::Borrowed(&document.features);
+    };
+    for (feature, outcomes) in features.iter_mut().zip(outcomes) {
+        for (path, outcome) in outcomes {
+            if let Outcome::Settled { .. } = outcome {
+                feature.expressions.remove(&path);
+            }
+        }
+    }
+    Cow::Owned(features)
+}
+
+/// What each expression `document`'s features hold comes to over its parameters, whether the
+/// gate takes the document or not: a list for each feature, in timeline order.
+fn outcomes(document: &Document) -> Vec<Vec<(String, Outcome)>> {
+    if document.features.iter().all(|f| f.expressions.is_empty()) {
+        return document.features.iter().map(|_| Vec::new()).collect();
+    }
+    let evaluated: Vec<(String, Quantity)> = document
+        .parameters
+        .iter()
+        .zip(parameter_gate::evaluate(&document.parameters))
+        .filter_map(|(parameter, value)| value.map(|value| (parameter.name.clone(), value)))
+        .collect();
+    settle(document, &scope(&document.parameters, &evaluated))
 }
 
 /// `features` with each value `outcomes` gives (as [`settle`] gives them, in timeline order)
@@ -943,7 +1003,7 @@ mod tests {
     use serde_json::Value as Json;
 
     use super::super::{Document, schema_value_of};
-    use super::{FIELDS, Field};
+    use super::{FIELDS, Field, written_at};
 
     /// Each place the document's schema offers an expression, as (feature type, path, kind):
     /// each operation's form walked from the feature's own properties through the
@@ -1164,5 +1224,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_lists_items_are_in_their_places_order_each_ones_fields_together() {
+        // The order a linear pattern's directions are written in: each one's length, then its
+        // count, the eleventh after the third, though its path sorts before.
+        let written = [
+            "directions.0.distribution.length",
+            "directions.0.count",
+            "directions.2.distribution.length",
+            "directions.2.count",
+            "directions.10.distribution.length",
+            "directions.10.count",
+        ];
+        let mut sorted = written;
+        sorted.sort_unstable();
+        assert_ne!(sorted, written);
+        sorted.sort_by_key(|path| written_at("linear_pattern", path));
+        assert_eq!(sorted, written);
+        // A box's: its position before its length, and that before its height.
+        let written = ["position.0", "position.2", "length", "width", "height"];
+        let mut sorted = written;
+        sorted.sort_unstable();
+        assert_ne!(sorted, written);
+        sorted.sort_by_key(|path| written_at("box", path));
+        assert_eq!(sorted, written);
     }
 }

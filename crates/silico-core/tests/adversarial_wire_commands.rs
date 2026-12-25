@@ -1055,7 +1055,12 @@ fn schema_refuses_names_that_arent_names_safely_and_briefly() {
                 "pattern",
                 "hole_sizes",
                 "plane",
-                "draft"
+                "draft",
+                "parameters",
+                "add_parameter",
+                "set_parameter",
+                "rename_parameter",
+                "remove_parameter"
             ]
         );
         assert!(printable(error.message()), "{of:?}: {:?}", error.message());

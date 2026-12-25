@@ -117,7 +117,8 @@ impl Input<'_> {
             construction: self.construction,
             states: &self.read.states,
             axes: self.axes,
-            // SEAM: the document's parameters reach the app with M7.5's `parameters` read.
+            // SEAM (M7.9): the document's parameters, which the core's `parameters` read gives,
+            // aren't asked for yet.
             parameters: &[],
             expressions: &self.read.expressions,
         }

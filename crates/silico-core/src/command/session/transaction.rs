@@ -141,7 +141,8 @@ pub(super) struct Snapshot {
 }
 
 /// What `format` put into a transaction's document: each feature it wrote another value
-/// for (a sketch's solve), as it wrote it, which reaches nothing while the feature still
+/// for (a sketch's solve), as it wrote it, each expression as its value then
+/// ([`document::written_features`]), which reaches nothing while the feature still
 /// holds it, as `format` reaches nothing outside a transaction; and whether it wrote at all,
 /// after which a commit compares the document's bytes, so a file not in canonical form is
 /// written in it, as `format` writes it outside one.
@@ -1337,15 +1338,7 @@ impl<C: Kernel + 'static> Session<C> {
                 // What it wrote other values for, as it wrote them: reaching nothing.
                 let written: BTreeMap<FeatureId, document::Feature> =
                     match candidate.gated().document() {
-                        Ok(now) => document::changed_features(document, now)
-                            .into_iter()
-                            .filter_map(|id| {
-                                now.features
-                                    .iter()
-                                    .find(|feature| feature.id == id)
-                                    .map(|feature| (id, feature.clone()))
-                            })
-                            .collect(),
+                        Ok(now) => document::written_features(document, now),
                         Err(_) => BTreeMap::new(),
                     };
                 self.hold_then(stop, candidate, true, |held| {

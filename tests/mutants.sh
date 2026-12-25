@@ -113,10 +113,46 @@ if [ "${#slow_proptests[@]}" -gt 0 ]; then slow=$(tests_of silico-render "${slow
 filter="not ($skipped${slow:+ | $slow})"
 explore_filter="not ($skipped)"
 
-# tests/proptest-explore.sh sources this file for $explore_filter and $slow alone, and returns
-# here, before the tree's checkout.
+# The order of each mutant's tests, for the packages the run mutates: nextest stops at the first
+# test that fails, so a caught mutant costs the tests run before the one that catches it. In
+# nextest's own order, by package and binary, a silico-oracle mutant waited some 11 minutes on
+# silico-app's, silico-cli's, and silico-kernel's tests, which caught none of 149, before
+# silico-oracle's own, which take 2 (runs 51171476214 and 51209790943, 2026-12-22 and 23); and
+# 4% of silico-core's tests take nearly nine tenths of its time (run 51246496885). So: the
+# mutated packages' quick tests, the others', silico-app's harness's (some 1,200 that draw its
+# window), then the slow ones (.github/mutants-slow.txt), the mutated packages' first. Every
+# test still runs unless one fails, so the order changes what a run costs, not which mutants it
+# catches (but for a test that hangs near the limit, below): two shards run again in this order
+# (run 51697283065, 2026-12-25) gave their 34 mutants the outcomes they had, in 36 minutes, not
+# 151, and in 114, not 284. nextest takes each setting from the first override that matches, a
+# profile's own before the default's.
+#
+#   order_of SLOW PACKAGE...    prints the overrides, for SLOW, a file of tests' names
+order_of() {
+  local slow own="" slowest="" name
+  slow=$1
+  shift
+  for name in "$@"; do own="${own:+$own | }package($name)"; done
+  while IFS= read -r name; do
+    case $name in "" | "#"*) continue ;; esac
+    slowest="${slowest:+$slowest | }test(=$name)"
+  done <"$slow"
+  tier() { printf "\n[[profile.silico-mutants.overrides]]\nfilter = '%s'\npriority = %s\n" "$1" "$2"; }
+  if [ -n "$slowest" ]; then
+    if [ -n "$own" ]; then tier "($own) & ($slowest)" -50; fi
+    tier "$slowest" -60
+  fi
+  if [ -n "$own" ]; then tier "$own" 50; fi
+  tier "package(silico-app) & binary(=app)" -10
+}
+
+# tests/proptest-explore.sh sources this file for $explore_filter and $slow alone, and
+# tests/mutants-order-test.sh for order_of; both return here, before the tree's checkout.
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
 
+# From this checkout, not the tree tested, which may be older: absolute, as the next line
+# leaves for that tree.
+slow_list=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.github" && pwd)/mutants-slow.txt
 # shellcheck source=tests/committed-tree.sh
 source "$(dirname "${BASH_SOURCE[0]}")/committed-tree.sh"
 
@@ -128,6 +164,15 @@ pixi install -e oracle
 # (committed-tree.sh).
 cargo nextest run --workspace --no-run
 echo "mutants: testing $commit"
+# The packages this run mutates, for its tests' order (order_of, above). Without them the
+# order is the others' alone, and the run finds the same.
+mutated=$(cargo mutants --list --json "$@" | python3 -I -c '
+import json, sys
+print(*sorted({mutant["package"] for mutant in json.loads(sys.stdin.read() or "[]")}))') || {
+  echo "mutants: the mutants couldn't be listed, so their packages' tests won't run first" >&2
+  mutated=""
+}
+echo "mutants: the first tests are ${mutated:-every package}'s quick ones"
 # Each test given 5 minutes a try, not the 2 its slow-timeout gives (.config/nextest.toml):
 # a loaded machine stretches tests (on the CI VM the shards ran niced beside gates, where a
 # test that takes 20 s alone took minutes). Ended at 2, under retries no longer than a burst of
@@ -140,6 +185,8 @@ trap 'rm -f "$nextest_config"' EXIT
 {
   cat .config/nextest.toml
   printf '\n[profile.silico-mutants]\nslow-timeout = { period = "60s", terminate-after = 5 }\n'
+  # shellcheck disable=SC2086 # the packages, split
+  order_of "$slow_list" $mutated
 } >"$nextest_config"
 # The baseline's tests have no time limit of the run's own, so load can't cut them off: run
 # 43829665927's baseline was cut off at 30 minutes with 1754 of its 1998 tests passed, at a
@@ -175,8 +222,9 @@ trap 'rm -f "$nextest_config"' EXIT
 # plan narrows each run's tests to the packages that can see its mutants where it can
 # (.github/mutants-tests.py). (At 300 s, every test had passed so far in 10 of
 # run 39630661896's 11 timeouts.) A hung test, retried twice on CI, takes 15 minutes from
-# when it starts, at most about 5 into the run: nextest ends it first, and its failure
-# catches the mutant. A run past its limit times out, and a timeout is triaged as missed.
+# when it starts: nextest ends it first, and its failure catches the mutant, unless it starts
+# in the limit's last 15 minutes, as only the last of the slow tests do (order_of, above). A
+# run past its limit times out, and a timeout is triaged as missed.
 #
 # A mutant that runs every workspace test (no --test-package: silico-protocol's, and the
 # worker binaries' code, .github/mutants-tests.py) gets 60 minutes, not 30: run 50976422174's

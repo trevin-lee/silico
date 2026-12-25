@@ -11,17 +11,12 @@ pub struct Unsound {
 }
 
 /// `nodes` as a message lists them, from 1: `1, 2, and 3`.
-pub(super) fn said(nodes: &[u32]) -> String {
-    crate::listed(&from_1(nodes))
-}
-
-/// The numbers of `nodes`, from 1.
-pub(super) fn from_1(nodes: &[u32]) -> Vec<String> {
+pub(super) fn nodes_said(nodes: &[u32]) -> String {
     let number = |node: &u32| (u64::from(*node) + 1).to_string();
-    nodes.iter().map(number).collect()
+    crate::listed(&nodes.iter().map(number).collect::<Vec<_>>())
 }
 
-/// `face 1`, or `faces 1 and 2`.
+/// `face 1`, or `faces 1 and 2`: the body's faces are counted from 1 already.
 pub(super) fn faces_said(faces: &BTreeSet<u32>) -> String {
     let numbers: Vec<_> = faces.iter().map(u32::to_string).collect();
     let word = if numbers.len() == 1 { "face" } else { "faces" };

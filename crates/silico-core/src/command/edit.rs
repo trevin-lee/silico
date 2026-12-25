@@ -89,7 +89,7 @@ fn held_at(candidate: &Candidate, index: usize) -> Result<Feature, Problems> {
 /// request or the text gave them, as `silico check` counts a file's), not the canonical
 /// text's; or the canonical text's errors, if the gate takes `document` as given. `field`
 /// is the request's field that holds the edit, which a document too long to write names.
-fn candidate(document: &Document, field: &str) -> Result<Candidate, Problems> {
+pub(super) fn candidate(document: &Document, field: &str) -> Result<Candidate, Problems> {
     let prepared = Prepared::of(document).map_err(|e| e.with_parameter(field))?;
     let text = prepared.text();
     let gated = Gated::of(text.as_bytes());
@@ -590,7 +590,7 @@ fn plain(segment: &str) -> bool {
 
 /// A path as a message gives it: as written if it's plain (letters, digits, `_`, and `.`,
 /// at most [`SHOWN_PATH_CHARS`]), quoted as messages show text otherwise.
-fn shown_field(field: &str) -> String {
+pub(super) fn shown_field(field: &str) -> String {
     let plain = !field.is_empty()
         && field.len() <= SHOWN_PATH_CHARS
         && field
