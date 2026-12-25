@@ -254,7 +254,7 @@ Two workers are new. Each is started for one job and stopped after it, as the ST
 - **The core checks every mesh** before anything reads it: at least one element; every node finite and in an element; each edge's midnode one and the same in every element that has the edge, which proves the order; every facet the face of exactly one element; every other element face shared by two; every edge piece on facets of the faces that edge joins; and no face of the body without a facet.
 - **No search by distance, anywhere.** A node is on a face because a facet says so. A whole table of FreeCAD's fixes is the cost of the search (the port note, 6.2).
 
-**4.2 `Op::Solve`.**
+**4.2 `Op::SolveDeck`** (`Op::Solve` is a sketch's).
 
 - **In:** the deck's bytes; the private directory; where `ccx` is; which files to send back; and the most memory `ccx` may hold, as a share of this machine's.
 - **Out:** how `ccx` ended, a code or a signal; what it printed, whole; each file, whole or absent; and the directory's free space.

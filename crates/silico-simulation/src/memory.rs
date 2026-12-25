@@ -1,0 +1,220 @@
+//! What the solver holds, sampled while it runs against its share of the machine's memory
+//! (docs/design/simulation.md, sections 4.2 and 7.6).
+
+use std::time::Duration;
+
+use silico_protocol::MemoryWatch;
+
+/// How long between two samples.
+pub(crate) const SAMPLE_EVERY: Duration = Duration::from_millis(250);
+
+/// The bound one program is held to, and the most a sample has found.
+pub(crate) struct Watch {
+    /// In bytes; none where this platform's memory can't be read.
+    bound: Option<u64>,
+    most: Option<u64>,
+}
+
+impl Watch {
+    /// Holds a program to `share` of this machine's memory.
+    pub fn new(share: f64) -> Result<Self, String> {
+        Ok(Self {
+            bound: machine()?.map(|machine| share_of(machine, share)),
+            most: None,
+        })
+    }
+
+    /// Samples what process `pid` holds, and gives it if it's more than the bound.
+    pub fn sample(&mut self, pid: u32) -> Result<Option<u64>, String> {
+        let Some(bound) = self.bound else {
+            return Ok(None);
+        };
+        let Some(held) = held(pid)? else {
+            return Ok(None);
+        };
+        self.most = self.most.max(Some(held));
+        Ok(Some(held).filter(|&held| held > bound))
+    }
+
+    /// What the reply says of it.
+    pub fn report(&self) -> MemoryWatch {
+        match self.bound {
+            Some(bound) => MemoryWatch::Watched {
+                bound,
+                most: self.most,
+            },
+            None => MemoryWatch::NotMeasured,
+        }
+    }
+}
+
+/// `share` of `machine` bytes, in whole bytes.
+fn share_of(machine: u64, share: f64) -> u64 {
+    (machine as f64 * share) as u64
+}
+
+/// This machine's memory, in bytes, or none on a platform where neither it nor what a process
+/// holds is read.
+fn machine() -> Result<Option<u64>, String> {
+    // SEAM: on macOS, a process's memory (its physical footprint, compressed and swapped pages
+    // among it) and the machine's. Neither is in the standard library. How they're read (a
+    // system call of Silico's own, a new dependency, or macOS's `footprint` program) is the
+    // maintainer's to choose (docs/roadmap/simulation.md, *For the maintainer*, 3). Until then
+    // nothing is measured there, and the reply says so.
+    if cfg!(not(target_os = "linux")) {
+        return Ok(None);
+    }
+    let info = std::fs::read_to_string("/proc/meminfo")
+        .map_err(|e| format!("/proc/meminfo couldn't be read: {e}"))?;
+    match kilobytes(&info, "MemTotal")? {
+        Some(bytes) => Ok(Some(bytes)),
+        None => Err("/proc/meminfo has no MemTotal".to_owned()),
+    }
+}
+
+/// What process `pid` holds, in bytes, or none if it has ended. Linux's alone: elsewhere
+/// there's no bound to hold it to ([`machine`]).
+fn held(pid: u32) -> Result<Option<u64>, String> {
+    let gone = |e: &std::io::Error| {
+        e.kind() == std::io::ErrorKind::NotFound
+            || e.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error())
+    };
+    match std::fs::read_to_string(format!("/proc/{pid}/status")) {
+        Ok(status) => held_in(&status),
+        Err(e) if gone(&e) => Ok(None),
+        Err(e) => Err(format!("/proc/{pid}/status couldn't be read: {e}")),
+    }
+}
+
+/// What a process's `/proc/PID/status` says it holds: its resident pages and its swapped ones
+/// together, since the resident ones alone stop growing once it swaps. None of a process that
+/// has ended and waits to be reaped, whose status has no memory in it. A kernel built without
+/// swap has no line for it, and nothing is swapped there.
+fn held_in(status: &str) -> Result<Option<u64>, String> {
+    let Some(resident) = kilobytes(status, "VmRSS")? else {
+        return Ok(None);
+    };
+    let swapped = kilobytes(status, "VmSwap")?.unwrap_or(0);
+    Ok(Some(resident.saturating_add(swapped)))
+}
+
+/// The bytes on the line `name:  1234 kB` of one of `/proc`'s files, or none if it has no such
+/// line. One that isn't a number of kilobytes is refused, never read as 0.
+fn kilobytes(text: &str, name: &str) -> Result<Option<u64>, String> {
+    let mut lines = text.lines();
+    let Some(value) = lines.find_map(|line| line.strip_prefix(name)?.strip_prefix(':')) else {
+        return Ok(None);
+    };
+    value
+        .strip_suffix("kB")
+        .and_then(|count| count.trim().parse::<u64>().ok())
+        .and_then(|count| count.checked_mul(1024))
+        .map(Some)
+        .ok_or_else(|| format!("{name} isn't a number of kilobytes: {:?}", value.trim()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program's status on Linux 6.8, cut to what's near its memory.
+    const RUNNING: &str = "Name:\tccx\nState:\tR (running)\nVmPeak:\t  400000 kB\n\
+        VmRSS:\t  300000 kB\nRssAnon:\t  290000 kB\nVmSwap:\t   50000 kB\nThreads:\t1\n";
+
+    #[test]
+    fn a_process_holds_its_resident_and_its_swapped_memory() {
+        // 350,000 KiB by hand.
+        assert_eq!(held_in(RUNNING), Ok(Some(358_400_000)));
+        // No swap in the kernel.
+        let unswapped = RUNNING.replace("VmSwap:\t   50000 kB\n", "");
+        assert_eq!(held_in(&unswapped), Ok(Some(307_200_000)));
+        // Ended, and not yet reaped.
+        assert_eq!(
+            held_in("Name:\tccx\nState:\tZ (zombie)\nThreads:\t1\n"),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn a_figure_that_cannot_be_read_is_never_a_0() {
+        for (line, value) in [
+            ("VmRSS:\t kB", "kB"),
+            ("VmRSS:\t-1 kB", "-1 kB"),
+            ("VmRSS:\t12 MB", "12 MB"),
+            ("VmRSS:\t12", "12"),
+            // More than 64 bits of bytes.
+            ("VmRSS:\t18014398509481984 kB", "18014398509481984 kB"),
+        ] {
+            assert_eq!(
+                held_in(line),
+                Err(format!("VmRSS isn't a number of kilobytes: {value:?}"))
+            );
+        }
+        assert_eq!(
+            held_in("VmRSS:\t1 kB\nVmSwap:\tnone\n"),
+            Err("VmSwap isn't a number of kilobytes: \"none\"".to_owned())
+        );
+        // A name another line's begins with isn't taken for it.
+        assert_eq!(kilobytes("VmRSSx:\t1 kB\n", "VmRSS"), Ok(None));
+    }
+
+    #[test]
+    fn a_program_is_past_its_bound_only_above_it() {
+        assert_eq!(share_of(16_000_000_000, 0.5), 8_000_000_000);
+        assert_eq!(share_of(16_000_000_001, 1.0), 16_000_000_001);
+        assert_eq!(share_of(3, 0.5), 1);
+        let watch = |bound, most| Watch { bound, most };
+        assert_eq!(
+            watch(Some(8), Some(7)).report(),
+            MemoryWatch::Watched {
+                bound: 8,
+                most: Some(7)
+            }
+        );
+        assert_eq!(watch(None, None).report(), MemoryWatch::NotMeasured);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn this_test_is_held_to_its_share_and_measured() {
+        let pid = std::process::id();
+        let mut all = Watch::new(1.0).unwrap();
+        assert_eq!(all.sample(pid), Ok(None));
+        let MemoryWatch::Watched {
+            bound,
+            most: Some(most),
+        } = all.report()
+        else {
+            panic!("{:?}", all.report());
+        };
+        // A Rust program holds more than 100 kB, and less than the machine has.
+        assert!(100_000 < most && most < bound, "{most} of {bound}");
+        // One byte under what it held is past it, and a sample keeps the most.
+        let mut under = Watch {
+            bound: Some(1),
+            most: Some(u64::MAX - 1),
+        };
+        assert!(under.sample(pid).unwrap().unwrap() > 100_000);
+        assert_eq!(under.most, Some(u64::MAX - 1));
+        // One that has ended holds nothing, which isn't a 0.
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        while std::fs::read_to_string(format!("/proc/{}/status", child.id()))
+            .unwrap()
+            .lines()
+            .all(|line| !line.starts_with("State:\tZ"))
+        {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(under.sample(child.id()), Ok(None));
+        child.wait().unwrap();
+        assert_eq!(held(u32::MAX), Ok(None));
+    }
+
+    #[test]
+    #[cfg(not(target_os = "linux"))]
+    fn nothing_is_measured_here_and_the_report_says_so() {
+        let mut watch = Watch::new(0.5).unwrap();
+        assert_eq!(watch.sample(std::process::id()), Ok(None));
+        assert_eq!(watch.report(), MemoryWatch::NotMeasured);
+    }
+}
