@@ -12,31 +12,36 @@ SILICO = 'target/release/silico'; N = int(os.environ.get('PROBE_N') or os.cpu_co
 def say(*a): print('NTH', *a, flush=True)
 # One document through Silico: what it said, and each boolean's numbers. `far` sweeps a two-sided
 # feature from its far end, as FreeCAD does; `told` asks the checks too.
-WARNINGS = set(open('crates/silico-core/tests/contract/warning-codes.txt').read().split())
+DRIFT = []; WARNINGS = set(open('crates/silico-core/tests/contract/warning-codes.txt').read().split())
 def run(path, far=True, told=True, fuzzy=True, dump=None):
     log = path + '.log'; os.path.exists(log) and os.remove(log); e = dict(os.environ, SILICO_PROBE=('' if fuzzy else 'none ') + ('told=' if told else 'light=') + log)
     if far: e['SILICO_PROBE_FAR'] = '1'
     if dump: e['SILICO_DUMP'] = dump
     try: text = subprocess.run([SILICO, 'check', '--fresh', '--json', path], capture_output=True, text=True, env=e, timeout=900).stdout
     except subprocess.TimeoutExpired: text = '{"code": "took_too_long", "message": "no answer in 900 s"}'
-    bs = []
+    bs = []; by = {}
     for l in open(log) if os.path.exists(log) else []:
-        t = l.split(); d = {t[i]: float(t[i + 1]) for i in range(1, len(t) - 1, 2)}
-        if t[0] == 'LIGHT': bs.append(dict(d, marks={'LIGHT'}))
-        else: bs[-1].update(d); bs[-1]['marks'].add(t[0])
+        t = l.split(); d = {t[i]: float(t[i + 1]) for i in range(1, len(t) - 1, 2)}; k = d['pid'], d['n']
+        if t[0] == 'LIGHT': by[k] = dict(d, marks={'LIGHT'}); bs.append(by[k])
+        else: by[k].update(d); by[k]['marks'].add(t[0])
     os.path.exists(log) and os.remove(log)
     codes = set(re.findall(r'"code": ?"([a-z_]+)"', text)) - WARNINGS; said = ''
-    if codes: said = next((x for x in re.findall(r'"message": ?"((?:[^"\\]|\\.)*)"', text) if x and 'fingerprint' not in x), text[:200])
+    if 'drift' in codes: codes = codes - {'drift'}; DRIFT.append((os.path.basename(path), re.findall(r'solves to other values than its file holds: [^"]{0,200}', text)[:1]))
+    if codes: said = next((x for x in re.findall(r'"message": ?"((?:[^"\\]|\\.)*)"', text) if x and 'fingerprint' not in x and 'solves to other values' not in x), text[:200])
     if told and any(b['general'] and not b['marks'] & {'AGAIN', 'SKIPPED'} for b in bs):
-        c2, s2, b2 = run(path, far, False, fuzzy, dump); hung = 'the run with no fuzzy value' if 'TOLD' in bs[-1]['marks'] else 'the points'
-        return c2, s2, [dict(b, hung=hung, **{k: v for k, v in a.items() if k != 'marks'}) for a, b in zip(b2, bs)] if len(b2) >= len(bs) else b2
+        c2, s2, b2 = run(path, far, False, fuzzy, dump); out = []; left = list(bs); same = lambda a, b: all(a[k] == b[k] for k in ('op', 'v', 'base_v', 'tool_area', 'new_area'))
+        for a in b2:  # what the run asked no check gives, with what the asked one had said by then
+            b = next((x for x in left if same(a, x)), None)
+            if b is None: out.append(dict(a, hung='never reached')); continue
+            left.remove(b); out.append(dict(b, hung='the run with no fuzzy value' if 'TOLD' in b['marks'] else 'the points') if b['general'] and not b['marks'] & {'AGAIN', 'SKIPPED'} else b)
+        return c2, s2, out
     return codes, said, bs
 def why(said):
     return ('changes nothing' if re.search(r'(adds|removes) nothing', said) else 'in several pieces' if re.search(r'solids', said) else 'nothing left' if 'leaves nothing' in said else 'the boolean failed: ' + re.sub(r'\b[a-z]\d{7}\b|[\d.]+', '#', said)[:90]) if said else ''
 def feature(kind, ext, base, sketch='s0000002'): return {"id": "q0000001", "type": kind, "v": 1, "name": "Tool", "base": base, "sketch": sketch, "extent": ext}
 def doc(*f): return {"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "features": list(f)}
-def polygon(id, name, pts):
-    s = Sketch(id, name, "xy"); ids = [s.p(*p) for p in pts]
+def polygon(id, name, pts, full=False):
+    s = Sketch(id, name, "xy"); ids = [unrounded(s, *p) if full else s.p(*p) for p in pts]
     for a, b in zip(ids, ids[1:] + ids[:1]): s.line(a, b)
     return s.d
 def circle(id, name, c, r):
@@ -108,32 +113,38 @@ def new_part(R):
     elif form == 'cylinder': p = lambda b: straight(size, size, -hi, hi, b)
     else: r1 = round(size * R.uniform(0.5, 0.95), 2); p = lambda b: straight(size, r1, -hi, hi, b)
     solid = p(0); narrow = min(solid.rho(-hi + 2 * hi * j / 200) for j in range(201)); return form, p(round(0.3 * narrow, 2)) if bore and narrow > 0.5 else solid
-# The tool's corners held by dimensions from two lines turned with it, so the solve gives them
-# unrounded; the file holds them to 0.000001 mm, as it holds any.
+# A corner written in full, as a save writes what the solve gave (a file's coordinates are never rounded).
+def unrounded(s, x, y): i = s.p(x, y); s.d['points'][-1].update(x=x + 0.0, y=y + 0.0); return i
+# The tool's corners held by dimensions from two lines turned with it.
 def held(id, name, raw, theta):
-    s = Sketch(id, name, "xy"); d = s.d; c, n = math.cos(math.radians(theta)), math.sin(math.radians(theta)); true = [(x * c - y * n, x * n + y * c) for x, y in raw]; ids = [s.p(*p) for p in true]
+    s = Sketch(id, name, "xy"); d = s.d; c, n = math.cos(math.radians(theta)), math.sin(math.radians(theta)); true = [(x * c - y * n + 0.0, x * n + y * c + 0.0) for x, y in raw]; put = lambda x, y: unrounded(s, x, y); ids = [put(*p) for p in true]
     for a, b in zip(ids, ids[1:] + ids[:1]): s.line(a, b)
-    o, u, v = s.p(0, 0), s.p(10 * c, 10 * n), s.p(-10 * n, 10 * c); s.line(o, u); lu = d['lines'][-1]['id']; s.line(o, v); lv = d['lines'][-1]['id']
+    o, u, v = put(0.0, 0.0), put(10 * c, 10 * n), put(-10 * n, 10 * c); s.line(o, u); lu = d['lines'][-1]['id']; s.line(o, v); lv = d['lines'][-1]['id']
     for q in d['points'][-3:] + d['lines'][-2:]: q['construction'] = True
     k = [{"type": "distance_x", "a": "origin", "b": o, "value": 0, "driving": True}, {"type": "distance_y", "a": "origin", "b": o, "value": 0, "driving": True}, {"type": "length", "line": lu, "value": 10, "driving": True},
          {"type": "angle", "a": "x_axis", "b": lu, "value": theta, "driving": True}, {"type": "perpendicular", "a": lu, "b": lv}, {"type": "length", "line": lv, "value": 10, "driving": True}]
     for i, (x, y) in zip(ids, raw):
         for w, line, side in ((x, lv, 'right' if x > 0 else 'left'), (y, lu, 'left' if y > 0 else 'right')): k.append({"type": "on", "point": i, "curve": line} if w == 0 else {"type": "point_line_distance", "point": i, "line": line, "value": abs(w), "side": side, "driving": True})
     d['constraints'] = [dict({"id": "k%07d" % (j + 1)}, **x) for j, x in enumerate(k)]; d['note'] = 'exact ' + json.dumps([[i, x, y] for i, (x, y) in zip(ids, true)]); return d
+def turned(angle):
+    a = (angle + 180) % 360 - 180; c, n = math.cos(math.radians(a)), math.sin(math.radians(a)); axis = ('+x' if c > 0 else '-x') if abs(c) >= abs(n) - 1e-9 else ('+y' if n > 0 else '-y')
+    how = {"type": "angle", "from": "yz", "hinge": "z", "angle": 90} if a == -180 else {"type": "angle", "from": "xz", "hinge": "z", "angle": round(a, 9)}
+    return {"id": "w0000001", "type": "plane", "v": 1, "name": "Turned", "method": how, "reversed": False}, {"feature": "w0000001", "x": axis, "reversed": False}
 TWO = (('pad', 'through'), ('pad', 'low'), ('pad', 'flush'), ('pocket', 'through'), ('pocket', 'floor')); ONE = (('pad', 'one up'), ('pocket', 'one down'), ('pocket', 'one top'), ('pocket', 'one top all'), ('pad', 'one flush'))
 def ordinary(name, part, tool, raw, kind, z, places, by, angle, whole):
-    h = part.hi; pts = [(round(x, places) + 0.0, round(y, places) + 0.0) for x, y in raw]
+    h = part.hi; pts = [(round(x, places) + 0.0, round(y, places) + 0.0) for x, y in raw] if by != 'full' else [(x + 0.0, y + 0.0) for x, y in raw]
     if len(set(pts)) < len(pts): return None
     profile = json.loads(json.dumps(part.profile)); lead = []; plain = pts
-    if by == 'part' and angle: profile['plane'] = {"feature": "w0000001", "x": "+x", "reversed": False}; lead = [{"id": "w0000001", "type": "plane", "v": 1, "name": "Turned", "method": {"type": "angle", "from": "xz", "hinge": "z", "angle": angle}, "reversed": False}]
+    if by == 'part' and angle % 360: plane, profile['plane'] = turned(angle); lead = [plane]
     if by == 'exact':
         t = -angle
         while t <= -180: t += 360
         tool_sketch = held("s0000002", "Tool profile", pts, round(t, 6) + 0.0)
     else:
         if by == 'tool' and angle: pts = turn(pts, -math.radians(angle))
+        if by == 'full' and angle: c, n = math.cos(math.radians(angle)), -math.sin(math.radians(angle)); pts = [(x * c - y * n + 0.0, x * n + y * c + 0.0) for x, y in pts]
         if len(set(pts)) < len(pts): return None
-        tool_sketch = polygon("s0000002", "Tool profile", pts)
+        tool_sketch = polygon("s0000002", "Tool profile", pts, by == 'full')
     if z.startswith('one'):
         at = {'one top': h, 'one top all': h, 'one flush': -h}.get(z, 0); length = nm({'one up': 1.5 * h, 'one down': 1.5 * h, 'one top': h / 2, 'one flush': 2 * h}.get(z, 3 * h)); za, zb = (at, at + length) if kind == 'pad' else (at - length, at)
         ext = {"type": "through_all", "reversed": False} if z == 'one top all' else {"type": "one_side", "length": length, "reversed": False}
@@ -154,15 +165,16 @@ def judged(item, hand=1e-6, far=True, told=True):
     name, d, change, whole, note = item; f = D + name + ('' if far else '-near') + '.silico'; json.dump(d, open(f, 'w')); codes, said, bs = run(f, far, told)
     out = {'name': name, 'file': f, 'far': far, 'note': note, 'change': change, 'whole': whole, 'said': why(said) if codes else ''}
     if not bs: out['is'] = 'no boolean'; return out
-    b = bs[-1]; up = b['op'] == 1; got = (b['v'] - b['base_v']) * (1 if up else -1); f0 = b['fuzzy']; out.update(got=got, fuzzy=f0, solids=b['solids'], new_area=b['new_area'], new_faces=b['new_faces'], both_faces=b['both_faces'], tool_area=b['tool_area'], v=b['v'], base_v=b['base_v'], up=up, **checks(b))
-    slack = 2e-9 * whole + hand * whole; right = 0.05 * change + slack
+    b = bs[-1]; up = b['op'] == 1; got = (b['v'] - b['base_v']) * (1 if up else -1); f0 = b['fuzzy']; out.update(got=got, fuzzy=f0, solids=b['solids'], new_area=b['new_area'], new_faces=b['new_faces'], both_faces=b['both_faces'], tool_area=b['tool_area'], area=b['area'], v=b['v'], base_v=b['base_v'], up=up, **checks(b))
+    after = max(whole + (change if up else -change), 0.0); slack = 2e-9 * whole + hand * whole; right = min(0.05 * change + slack, max(1e-6 * max(after, whole), 3 * f0 * b['area']) + slack); e = abs(got - change)
     out['lines'] = [got <= 0.1 * f0 * b['tool_area'], got <= 0.1 * f0 * b['new_area'], b['new_faces'] == 0]
     if codes: out['is'] = 'refused'
-    elif change <= slack: out['is'] = 'nothing to do'
-    elif got <= 0.1 * change: out['is'] = 'left unchanged'
-    elif abs(got - change) <= right: out['is'] = 'right'
-    elif abs(got - change) <= 1e-3 * (whole + (change if up else -change)): out['is'] = 'off, by under 0.1% of the part'
+    elif change <= slack and e <= max(1e-6 * whole, 3 * f0 * b['area']): out['is'] = 'nothing to do'
+    elif change > slack and abs(got) <= 0.1 * change: out['is'] = 'left unchanged'
+    elif e <= right: out['is'] = 'right'
+    elif e <= 1e-3 * after: out['is'] = 'off, by under 0.1% of the part'
     else: out['is'] = 'SILENT'
+    out['made right'] = codes and e <= right and change > 0 and b['new_faces'] > 0
     return out
 LINES = ("the tool's surface", 'the new surface', 'no new face'); SAID = ('SILENT', 'left unchanged', 'off, by under 0.1% of the part')
 def words(o):
@@ -187,11 +199,11 @@ def alarms(label, outs):
         say('FALSE ALARMS', label, {'P': 'the points', 'own': "the result's own points", 'C': 'the run with no fuzzy value'}[w], len(bad), 'of', len(good), 'good, on a rounded turned wall', len(looked), 'one in', round(len(looked) / len(bad)) if bad else 'none', '| of them right to a millionth of the part', len(close))
         for o in bad[:60]: say('FALSE ALARM', w, label, words(o), 'at', o['own_where' if w == 'own' else 'where'])
 def rows(label, outs):
-    k = ('name', 'is', 'said', 'change', 'whole', 'got', 'fuzzy', 'solids', 'new_faces', 'both_faces', 'new_area', 'tool_area', 'general', 'raw', 'few_sure', 'own_raw', 'own_sure', 'P', 'own', 'C', 'v0', 'hung', 'ms'); t = base64.b64encode(zlib.compress(json.dumps([k] + [[o.get(a) for a in k] for o in outs]).encode(), 9)).decode()
+    k = ('name', 'is', 'said', 'change', 'whole', 'got', 'fuzzy', 'solids', 'new_faces', 'both_faces', 'new_area', 'tool_area', 'area', 'general', 'raw', 'few_sure', 'own_raw', 'own_sure', 'P', 'own', 'C', 'v0', 'hung', 'ms'); t = base64.b64encode(zlib.compress(json.dumps([k] + [[o.get(a) for a in k] for o in outs]).encode(), 9)).decode()
     for i in range(0, len(t), 15000): print('ROWS', label.replace(' ', '_'), i // 15000, t[i:i + 15000], flush=True)
 def report(label, outs):
     say('SET', label, len(outs), dict(C(o['is'] for o in outs)), '%.0f s in' % (time.time() - START))
-    say('REFUSED', label, 'though it should change the part', C(o['said'] for o in outs if o['is'] == 'refused' and o['change'] > 2e-9 * o['whole']).most_common(8), '| and truly nothing to do', sum(o['is'] == 'refused' and o['change'] <= 2e-9 * o['whole'] for o in outs), '| no boolean', C(o['said'] for o in outs if o['is'] == 'no boolean').most_common(3))
+    say('REFUSED', label, 'though it should change the part', C(o['said'] for o in outs if o['is'] == 'refused' and o['change'] > 2e-9 * o['whole']).most_common(8), '| and truly nothing to do', sum(o['is'] == 'refused' and o['change'] <= 2e-9 * o['whole'] for o in outs), '| refused though made right', C(o['said'] for o in outs if o['is'] == 'refused' and o.get('made right')).most_common(4), '| no boolean', C(o['said'] for o in outs if o['is'] == 'no boolean').most_common(3))
     outs = [o for o in outs if 'P' in o]; left = [o for o in outs if o['is'] == 'left unchanged']; right = [o for o in outs if o['is'] == 'right']; nil = [o for o in outs if o['is'] == 'nothing to do']; off = [o for o in outs if o['is'] in ('SILENT', SAID[2])]
     deep = lambda o: o['note'].get('depth', o['got'] / o['new_area'] if o['new_area'] else 0) > o['fuzzy']
     for i, w in enumerate(LINES):
@@ -203,6 +215,8 @@ def report(label, outs):
     if left: say('LEFT', label, C((o['note'].get('fam'), int(o['new_faces'])) for o in left).most_common(30))
     tells(label, outs); alarms(label, outs); times(label, outs)
     for o in off + left: say('WRONG', label, o['is'], words(o))
+    for o in [o for o in outs if o['is'] == 'refused' and o.get('made right') and o['said'] == 'changes nothing'][:40]: say('REFUSED THOUGH MADE RIGHT', label, words(o))
+    if DRIFT: say('DRIFT', label, len(DRIFT), DRIFT[:3]); DRIFT.clear()
 def tidy(outs, keep=()):
     for o in outs:
         if o['name'] not in keep and os.path.exists(o['file']): os.remove(o['file'])
@@ -237,7 +251,7 @@ def theirs(o, fc):
     if not z: return 'no answer'
     g = (z['v'] - z['base']) * (1 if fc[o['name']]['pad'] else -1); told = 0.05 * o['change'] + 4e-9 * o['whole'] + z['slack']; s = '' if z['solids'] == 1 else ' in %d solids' % z['solids']
     if o['change'] <= 2e-9 * o['whole']: return ('unchanged, as it should be' if abs(g) <= told + 1e-6 * o['whole'] else 'changed, though nothing should') + s
-    return ('left unchanged' if g <= 0.1 * o['change'] else 'right' if abs(g - o['change']) <= told else "Silico's wrong number" if 'v' in o and abs(z['v'] - o['v']) <= 1e-3 * o['v'] else 'another wrong number') + s
+    return ('left unchanged' if abs(g) <= 0.1 * o['change'] else 'right' if abs(g - o['change']) <= told else "Silico's wrong number" if 'v' in o and abs(z['v'] - o['v']) <= 1e-3 * o['v'] else 'another wrong number') + s
 def wrong_in_freecad(label, outs):
     x = [o for o in outs if 'P' in o and (o['is'] in SAID or o['is'] == 'right' and o['lines'][2])][:1500]
     if not x: return
@@ -321,6 +335,13 @@ say('HELD CORNERS', dict(C(o['is'] for o in every if o['note']['by'] == 'exact')
 assert sum(o['is'] == 'right' for o in every) >= 10 and sum(o['is'] == 'right' for o in far) >= 10 and any(o['C'] or o['P'] for o in far if 'P' in o) and fc, 'the run found nothing to judge'
 # --- 3. The ordinary designs turned, FreeCAD's way; those with one-sided tools; and the ones known silent as swept now.
 for by in ('tool', 'part'): outs = go('ordinary, %s turned' % by, [old(by, n) for n in names]); tells('squares among the ordinary, %s turned' % by, [o for o in outs if o['note']['square']]); finish('ordinary, %s turned' % by, outs)
+for angle in (0, 37.7):  # added after the smoke run, not registered: the same tools, their corners in full
+    items = []
+    for k, part in (parts if SMOKE else PARTS).items():
+        whole = whole_of(part)
+        for tool, raw in natural.tools(part).items():
+            if not SMOKE or tool in ('tab-rim', 'rib30-left-rim', 'slant135-out-rim', '6gon-flats-rim-flat0', 'rib90-left-wide'): items += [ordinary('full-%s-%s-%s-%s-%s' % (k, tool, kind, z, angle), part, tool, raw, kind, z, 6, 'full', angle, whole) for kind, z in TWO]
+    outs = go('ordinary, corners in full, %s degrees' % angle, items); tells('squares among the ordinary, corners in full, %s degrees' % angle, [o for o in outs if o['note']['square']]); finish('ordinary, corners in full, %s degrees' % angle, outs)
 W1 = json.load(open('probe/natural1-want.json'))
 def one_sided(n): w = W1[n]; t = '-'.join(n.split('_')[1:-2]); return 'one-' + n, json.load(open('probe/natural1/%s.silico' % n)), abs(w['want'] - w['base']), w['base'], {'fam': n.split('_')[1], 'square': bool(SQUARE.match(t)), 'by': 'as drawn', 'angle': 0, 'z': n.split('_')[-1].split('-')[0], 'kind': n.split('_')[-2]}
 outs = go('one-sided, as drawn', [one_sided(n) for n in sorted(W1) if not SMOKE or n.startswith('small_tab')]); tells('squares, one-sided, as drawn', [o for o in outs if o['note']['square']]); finish('one-sided, as drawn', outs)
@@ -342,6 +363,7 @@ fresh = [o for o in fresh if 'P' in o]; tells('new parts, all', fresh); alarms('
 files = sorted(glob.glob('tests/oracle/*.silico') + glob.glob('tests/golden/*.silico'))
 with ThreadPoolExecutor(N) as pool: docs = list(pool.map(lambda f: (f, run(f)), files))
 bs = [(f, i, dict(checks(b), name='%s %d' % (os.path.basename(f), i))) for f, (_, _, x) in docs for i, b in enumerate(x)]; looked = [b for b in bs if b[2]['general']]
+say('REPO NOT ASKED', [(b[0], b[1], b[2]['hung']) for b in bs if b[2]['hung']][:60], 'documents that failed', [(os.path.basename(f), sorted(c)) for f, (c, _, _) in docs if c][:40])
 say('REPO', len(files), 'documents', len(bs), 'booleans', len(looked), 'on a rounded turned wall', '| the points tell of', [b[:2] for b in bs if b[2]['P']], "| the result's own", [b[:2] for b in bs if b[2]['own']], '| the run with no fuzzy value', [b[:2] for b in bs if b[2]['C']]); times('REPO', [b[2] for b in bs])
 # --- 6. The ones placed close on purpose, and the random ones drawn with them.
 if not SMOKE:

@@ -7,7 +7,7 @@ def build(d):
         if f['type'] == 'plane': put[f['id']] = f['method']; continue
         if f['type'] == 'sketch':
             p = f['plane']; m = put[p['feature']] if isinstance(p, dict) else None; s = body.newObject('Sketcher::SketchObject', f['id']); s.AttachmentSupport = (planes[(m['from'] if m else p).upper() + '_Plane'], ['']); s.MapMode = 'FlatFace'
-            if m and m['type'] == 'angle': assert m['from'] == 'xz' and m['hinge'] == 'z'; s.AttachmentOffset = FreeCAD.Placement(V(0, 0, 0), FreeCAD.Rotation(V(0, 1, 0), m['angle']))
+            if m and m['type'] == 'angle': assert m['from'] in ('xz', 'yz') and m['hinge'] == 'z'; s.AttachmentOffset = FreeCAD.Placement(V(0, 0, 0), FreeCAD.Rotation(V(0, 1, 0), m['angle']))
             elif m: assert m['type'] == 'offset' and m['from'] == 'xy'; s.AttachmentOffset = FreeCAD.Placement(V(0, 0, m['distance']), FreeCAD.Rotation())
             at = {q['id']: V(q['x'], q['y'], 0) for q in f['points']}
             if f.get('note', '').startswith('exact '): at.update({i: V(x, y, 0) for i, x, y in json.loads(f['note'][6:])})

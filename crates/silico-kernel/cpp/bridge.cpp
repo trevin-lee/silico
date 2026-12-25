@@ -2195,6 +2195,11 @@ ProbeStages probe_stages(const BRepAlgoAPI_BooleanOperation &maker,
   }
   return stages;
 }
+// Which worker and which of its booleans a line is of: a document's booleans run side by side.
+int probe_sequence = 0;
+std::string probe_id() {
+  return " pid " + std::to_string(::getpid()) + " n " + std::to_string(probe_sequence);
+}
 // The result alone, for designs run again another way.
 int probe_light(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<TopoDS_Shape> &arguments,
                  const NCollection_List<TopoDS_Shape> &tools, double first, const char *to) {
@@ -2261,7 +2266,8 @@ int probe_light(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<Topo
       }
     }
   }
-  out << " general " << general << "\n";
+  ++probe_sequence;
+  out << " general " << general << probe_id() << "\n";
   return general;
 }
 // The faces of a shape as one compound: a distance to the solid itself is 0 from inside it.
@@ -2459,7 +2465,7 @@ void probe_told(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<Topo
                 const NCollection_List<TopoDS_Shape> &tools, const char *to) {
   auto mark = [to](const std::string &text) { std::ofstream(to, std::ios::app) << text << "\n"; };
   if (tools.Extent() > 60) {
-    mark("SKIPPED tools " + std::to_string(tools.Extent()));
+    mark("SKIPPED tools " + std::to_string(tools.Extent()) + probe_id());
     return;
   }
   const double reach = maker.FuzzyValue() + 2e-7;
@@ -2495,10 +2501,10 @@ void probe_told(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<Topo
          << " few_us " << few.us << " few_x " << few.at.X() << " few_y " << few.at.Y() << " few_z "
          << few.at.Z() << " own_asked " << mine.asked << " own_raw " << mine.raw << " own_sure "
          << mine.sure << " own_first " << mine.first_us << " own_us " << mine.us + sampled << " own_x "
-         << mine.at.X() << " own_y " << mine.at.Y() << " own_z " << mine.at.Z();
+         << mine.at.X() << " own_y " << mine.at.Y() << " own_z " << mine.at.Z() << probe_id();
     mark(line.str());
   } catch (const Standard_Failure &) {
-    mark("TOLD threw 1");
+    mark("TOLD threw 1" + probe_id());
   }
   double t = probe_now();
   std::unique_ptr<BRepAlgoAPI_BooleanOperation> second;
@@ -2551,7 +2557,7 @@ void probe_told(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<Topo
   line.precision(17);
   line << "AGAIN built " << int(built) << " v0 " << v0 << " slack " << slack << " solids0 " << solids0
        << " wrong " << one.wrong << " wrong0 " << two.wrong << " again_us " << again << " judge_us "
-       << probe_now() - t;
+       << probe_now() - t << probe_id();
   mark(line.str());
 }
 void probe_check(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<TopoDS_Shape> &arguments,
