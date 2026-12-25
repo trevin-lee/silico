@@ -5,7 +5,8 @@ and on THREADS, its results compared as the doubles CalculiX held; one run of ea
 It fails if a run isn't sound, or if one thread gives two answers.
 `python3 measure.py compare A B`: two such directories, from two machines or two builds.
 `python3 measure.py studies CCX`: a line for each of a few dozen generated studies, the hash of its
-deck and of every double of its results, on one thread. Two machines agree if the lines do.
+deck and of every double of its results but the estimate of their error, on one thread. Two
+machines agree if the lines do.
 `python3 measure.py speed CCX SHAPE CELLS SOLVER THREADS [TIMEOUT [GIGABYTES]]`: one solve.
 """
 
@@ -183,7 +184,10 @@ def studies(ccx):
             with open(ran.path(".eig"), "rb") as f:
                 row["eig"] = short(f.read())
         else:
-            for block, values in sorted(read_frd_doubles(ran.path(".frd"))[0].items()):
+            # But for ccx's estimate of the stress's error: it takes the platform's sines, so it's
+            # the platform's own, and Silico doesn't read it.
+            found = read_frd_doubles(ran.path(".frd"))[0]
+            for block, values in sorted((block, values) for block, values in found.items() if block != "ERROR"):
                 row[block] = short(b"".join(struct.pack(f"<i{len(v)}d", n, *v) for n, v in sorted(values.items())))
         shutil.rmtree(ran.directory)
         print(json.dumps(row), flush=True)

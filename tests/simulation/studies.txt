@@ -1,45 +1,45 @@
-{"study": "block 0", "nodes": 1859, "deck": "051127652af9ca5b", "DISP": "14899e140269c8b0", "ERROR": "e3298f3fb893455e", "FORC": "30df50e34b04f96e", "STRESS": "0542a881e1229f5a"}
-{"study": "block 1", "nodes": 2535, "deck": "9c46dbe65f1239ca", "DISP": "8e8c8b41c605bfae", "ERROR": "d7d344b35cb7a38a", "FORC": "73cb950a7a8d9efc", "STRESS": "b1da4e5653ceb4db"}
-{"study": "block 2", "nodes": 175, "deck": "670f468e109f9342", "DISP": "8be0959012f7b9f6", "ERROR": "4fc9ba721156fc19", "FORC": "69329905911bba80", "STRESS": "e294ee439490a785"}
-{"study": "block 3", "nodes": 693, "deck": "ce506a11f6a198ff", "DISP": "75b88b39f39b85d6", "ERROR": "0deb4876b55b0d81", "FORC": "92a9e85c4ae9fda1", "STRESS": "e7ea02a20e44838f"}
-{"study": "block 4", "nodes": 1755, "deck": "832dc8f80b4f6a62", "DISP": "1fdb1f579bf194c9", "ERROR": "e442180d9199d2a3", "FORC": "e50f230e184aef9d", "STRESS": "24d17b2714ad8086"}
-{"study": "block 5", "nodes": 175, "deck": "7091b4750ea7379e", "DISP": "105c4c41046e8d1d", "ERROR": "73a18055e551636b", "FORC": "d49041d2b838a839", "STRESS": "3c317e1549ebdabb"}
-{"study": "block 6", "nodes": 1287, "deck": "43bdc474df5654fe", "DISP": "4a4736b6c4d3d137", "ERROR": "9e9abec230f6373d", "FORC": "391f915b35257f3c", "STRESS": "2d280ae5a49c1450"}
-{"study": "block 7", "nodes": 1485, "deck": "2d0487c158db3805", "DISP": "b73bcc310757abe8", "ERROR": "640e40fe016ce63f", "FORC": "4a6a2f544da846e0", "STRESS": "4bdd056dfad6cd8d"}
-{"study": "block 8", "nodes": 385, "deck": "13ef4952953fed33", "DISP": "8971aeeb9ca218d8", "ERROR": "d6ef0b4977a37dd3", "FORC": "cbce2a1ce7148edd", "STRESS": "cc98b298163cb355"}
-{"study": "block 9", "nodes": 1485, "deck": "2aac21efe06e13d5", "DISP": "5e78e7ba96b4cd26", "ERROR": "fbc949886d1f8a49", "FORC": "e3cbd54c76d6cde3", "STRESS": "5492d08def0cb1c6"}
-{"study": "block 10", "nodes": 1755, "deck": "5c6615d5a416fa4c", "DISP": "74d480195e784a67", "ERROR": "cf3aa0599b06c08d", "FORC": "0666e704d958162a", "STRESS": "77b0f9e6c836b15d"}
-{"study": "block 11", "nodes": 693, "deck": "21bd94b11506a34b", "DISP": "431922c68d6d2f3a", "ERROR": "87955dc89187eaf2", "FORC": "78e9f237424b74e5", "STRESS": "57dae4e36c973608"}
-{"study": "block 12", "nodes": 315, "deck": "21db2ac73ca25f70", "DISP": "ee5047c5c4dbffec", "ERROR": "0ffb1aa178b59e98", "FORC": "573de9b434129de3", "STRESS": "27aebaa923924441"}
-{"study": "block 13", "nodes": 1001, "deck": "3e8408f9e9c50c9b", "DISP": "e22dd19a63e266bd", "ERROR": "baee389285013974", "FORC": "9f078b787787b625", "STRESS": "3271aaf9a752a6ed"}
-{"study": "block 14", "nodes": 1155, "deck": "83abad348a1c5e18", "DISP": "da7f06874f24db20", "ERROR": "c8443b16c9d9b34c", "FORC": "9fe1e691fb74f3fa", "STRESS": "1a31a3b5c55d6722"}
-{"study": "block 15", "nodes": 1125, "deck": "caaecdcd68bc3c31", "DISP": "cb527601375af52c", "ERROR": "1d37567c9beddb4e", "FORC": "8f71641ac0bd8658", "STRESS": "257563855f474bc1"}
-{"study": "block 16", "nodes": 325, "deck": "7a73ab5f39145ee2", "DISP": "e563e85dafe49324", "ERROR": "623e0522c9044255", "FORC": "73ca3aa602acdbbe", "STRESS": "32bec28d9c85dc78"}
-{"study": "block 17", "nodes": 1155, "deck": "4f00e1753fa0096e", "DISP": "8810c0ae711e58dd", "ERROR": "f11f1684a6090958", "FORC": "b80af93a746d7f97", "STRESS": "2287b921a7baf9b1"}
-{"study": "block 18", "nodes": 1755, "deck": "25a0c68a77edc702", "DISP": "f273127610b036cc", "ERROR": "93b7d1077c33dbdf", "FORC": "8f58c110f8c5e53a", "STRESS": "85be9be8e569e719"}
-{"study": "block 19", "nodes": 1053, "deck": "89eba5717e45c841", "DISP": "729cf690003d1c2d", "ERROR": "17e24eb79ebabf73", "FORC": "d12b1078c85456cc", "STRESS": "81c78c74b790dcf4"}
-{"study": "block 20", "nodes": 1365, "deck": "32a3640ff0f30515", "DISP": "7527e5f19b462832", "ERROR": "6e7b24a5614cc181", "FORC": "7d3b281f039a8cd3", "STRESS": "6c23bc33d3f05476"}
-{"study": "block 21", "nodes": 455, "deck": "7c32d5d2c851b4f7", "DISP": "a21cef0ca557d9e0", "ERROR": "77470bd4b0d4c407", "FORC": "ff4e5559a1a34716", "STRESS": "2885cc1cc141f017"}
-{"study": "block 22", "nodes": 455, "deck": "cead28f54f805673", "DISP": "0e880a97c444d2ba", "ERROR": "2bad64fe78b6b8a0", "FORC": "e3ed675b723b8aa9", "STRESS": "c43a6b6dfa97836d"}
-{"study": "block 23", "nodes": 455, "deck": "f0e082d217a4611f", "DISP": "4f6a82e2299c923e", "ERROR": "b8bcfe53aef1f3f3", "FORC": "d346539c917b24e2", "STRESS": "f8c4f8e50b9a0c72"}
-{"study": "block 24", "nodes": 405, "deck": "ce58d4e841887b24", "DISP": "a1a09afafd760d5d", "ERROR": "b969809684110bca", "FORC": "d241aab12b783003", "STRESS": "b8d1aa5518396395"}
-{"study": "block 25", "nodes": 315, "deck": "1b6c3cfaea99bb6c", "DISP": "19c08a31698dc524", "ERROR": "041b4ab935392c1b", "FORC": "7ee3487636b95b21", "STRESS": "8c0fef53023bb24b"}
-{"study": "block 26", "nodes": 1053, "deck": "c26a1823caf46787", "DISP": "7d980716d1d257d2", "ERROR": "19faad7e09a56810", "FORC": "ef363e143818ae1d", "STRESS": "92473728eba95fe3"}
-{"study": "block 27", "nodes": 1485, "deck": "38d1ceb838c27814", "DISP": "d4d8cfb927d83cd4", "ERROR": "f36862c8e06a535b", "FORC": "0d6d15f9d2f772bb", "STRESS": "ad757d1612df9d33"}
-{"study": "block 28", "nodes": 1287, "deck": "3e4b043f9432794c", "DISP": "6d5e4eb07da0261f", "ERROR": "2a5e708329c9d8fc", "FORC": "fea280e897a37aea", "STRESS": "616e168a0f094cba"}
-{"study": "block 29", "nodes": 1755, "deck": "04ed1e9887b8b6fd", "DISP": "76f691679e1ed704", "ERROR": "60ef052a50d37ce4", "FORC": "d5802c77b5627af8", "STRESS": "7bec4cf441b9000f"}
-{"study": "block 30", "nodes": 1089, "deck": "f83b227b3740fe0f", "DISP": "babd3f3281baeced", "ERROR": "f809482a523ad8d2", "FORC": "4277964fafb91704", "STRESS": "c83983242f0be630"}
-{"study": "block 31", "nodes": 175, "deck": "dea8b80513ab773a", "DISP": "ab550b8e07fd472e", "ERROR": "69011ea824fe24c7", "FORC": "64b37273f9724241", "STRESS": "4318e81cf4a684fc"}
-{"study": "block 32", "nodes": 385, "deck": "83d7ecb2901c49e9", "DISP": "73cc53d1837a50bf", "ERROR": "00549eea86902d82", "FORC": "c401d16edecfb2fd", "STRESS": "2d44a4372a19fc9d"}
-{"study": "block 33", "nodes": 1287, "deck": "9a70e507da684731", "DISP": "668426d7407ab3fa", "ERROR": "52a4823e9b3ae57b", "FORC": "9ad294c580d66616", "STRESS": "9b4fd7771308c0cd"}
-{"study": "block 34", "nodes": 845, "deck": "7e24969971bb5e5d", "DISP": "0747e9b6c0b41745", "ERROR": "bef411aadff99d28", "FORC": "e54fbbfc07448825", "STRESS": "b583a41a97e3f0ce"}
-{"study": "block 35", "nodes": 845, "deck": "f8fe77be73845765", "DISP": "917fa2c2cd12bd09", "ERROR": "a69862085f76227d", "FORC": "835d5757eb86f5ea", "STRESS": "eecbe7f7774590b1"}
-{"study": "cylinder 0", "nodes": 625, "deck": "35db025eaad2c8e7", "DISP": "dad4c8b7900524da", "ERROR": "a47284ad84be70ec", "FORC": "a37de061c4beb524", "STRESS": "bc85b1245c59365d"}
-{"study": "cylinder 1", "nodes": 475, "deck": "1afeb589cf78fbf3", "DISP": "d63daae59ef05480", "ERROR": "21db12df56ed937f", "FORC": "4f82a3b3dd85603a", "STRESS": "81bf2df53ced4a66"}
-{"study": "cylinder 2", "nodes": 945, "deck": "9553fb18adc5e4e4", "DISP": "b2e7422005240c4a", "ERROR": "2549169d2b54ea07", "FORC": "275024245f550a45", "STRESS": "1eaa1a3428e313b8"}
-{"study": "cylinder 3", "nodes": 225, "deck": "7b63e5a2798905b8", "DISP": "ec41250efa11ec50", "ERROR": "40fa1d8c8e3e5435", "FORC": "04c3d8cc60c07163", "STRESS": "40a7a7d9ea00f90d"}
-{"study": "cylinder 4", "nodes": 325, "deck": "3d10466d81a72abf", "DISP": "5970784ff400e163", "ERROR": "a8c601c1c9030eeb", "FORC": "fd79d7ee9ebdbe69", "STRESS": "6b735769ea547b2e"}
-{"study": "cylinder 5", "nodes": 557, "deck": "986035dc961d9862", "DISP": "f76f432f79ea02a6", "ERROR": "9aef3cfa6b5d5a21", "FORC": "bc5f7902f66ee5b1", "STRESS": "97aa30760cf67032"}
+{"study": "block 0", "nodes": 1859, "deck": "051127652af9ca5b", "DISP": "14899e140269c8b0", "FORC": "30df50e34b04f96e", "STRESS": "0542a881e1229f5a"}
+{"study": "block 1", "nodes": 2535, "deck": "9c46dbe65f1239ca", "DISP": "8e8c8b41c605bfae", "FORC": "73cb950a7a8d9efc", "STRESS": "b1da4e5653ceb4db"}
+{"study": "block 2", "nodes": 175, "deck": "670f468e109f9342", "DISP": "8be0959012f7b9f6", "FORC": "69329905911bba80", "STRESS": "e294ee439490a785"}
+{"study": "block 3", "nodes": 693, "deck": "ce506a11f6a198ff", "DISP": "75b88b39f39b85d6", "FORC": "92a9e85c4ae9fda1", "STRESS": "e7ea02a20e44838f"}
+{"study": "block 4", "nodes": 1755, "deck": "832dc8f80b4f6a62", "DISP": "1fdb1f579bf194c9", "FORC": "e50f230e184aef9d", "STRESS": "24d17b2714ad8086"}
+{"study": "block 5", "nodes": 175, "deck": "7091b4750ea7379e", "DISP": "105c4c41046e8d1d", "FORC": "d49041d2b838a839", "STRESS": "3c317e1549ebdabb"}
+{"study": "block 6", "nodes": 1287, "deck": "43bdc474df5654fe", "DISP": "4a4736b6c4d3d137", "FORC": "391f915b35257f3c", "STRESS": "2d280ae5a49c1450"}
+{"study": "block 7", "nodes": 1485, "deck": "2d0487c158db3805", "DISP": "b73bcc310757abe8", "FORC": "4a6a2f544da846e0", "STRESS": "4bdd056dfad6cd8d"}
+{"study": "block 8", "nodes": 385, "deck": "13ef4952953fed33", "DISP": "8971aeeb9ca218d8", "FORC": "cbce2a1ce7148edd", "STRESS": "cc98b298163cb355"}
+{"study": "block 9", "nodes": 1485, "deck": "2aac21efe06e13d5", "DISP": "5e78e7ba96b4cd26", "FORC": "e3cbd54c76d6cde3", "STRESS": "5492d08def0cb1c6"}
+{"study": "block 10", "nodes": 1755, "deck": "5c6615d5a416fa4c", "DISP": "74d480195e784a67", "FORC": "0666e704d958162a", "STRESS": "77b0f9e6c836b15d"}
+{"study": "block 11", "nodes": 693, "deck": "21bd94b11506a34b", "DISP": "431922c68d6d2f3a", "FORC": "78e9f237424b74e5", "STRESS": "57dae4e36c973608"}
+{"study": "block 12", "nodes": 315, "deck": "21db2ac73ca25f70", "DISP": "ee5047c5c4dbffec", "FORC": "573de9b434129de3", "STRESS": "27aebaa923924441"}
+{"study": "block 13", "nodes": 1001, "deck": "3e8408f9e9c50c9b", "DISP": "e22dd19a63e266bd", "FORC": "9f078b787787b625", "STRESS": "3271aaf9a752a6ed"}
+{"study": "block 14", "nodes": 1155, "deck": "83abad348a1c5e18", "DISP": "da7f06874f24db20", "FORC": "9fe1e691fb74f3fa", "STRESS": "1a31a3b5c55d6722"}
+{"study": "block 15", "nodes": 1125, "deck": "caaecdcd68bc3c31", "DISP": "cb527601375af52c", "FORC": "8f71641ac0bd8658", "STRESS": "257563855f474bc1"}
+{"study": "block 16", "nodes": 325, "deck": "7a73ab5f39145ee2", "DISP": "e563e85dafe49324", "FORC": "73ca3aa602acdbbe", "STRESS": "32bec28d9c85dc78"}
+{"study": "block 17", "nodes": 1155, "deck": "4f00e1753fa0096e", "DISP": "8810c0ae711e58dd", "FORC": "b80af93a746d7f97", "STRESS": "2287b921a7baf9b1"}
+{"study": "block 18", "nodes": 1755, "deck": "25a0c68a77edc702", "DISP": "f273127610b036cc", "FORC": "8f58c110f8c5e53a", "STRESS": "85be9be8e569e719"}
+{"study": "block 19", "nodes": 1053, "deck": "89eba5717e45c841", "DISP": "729cf690003d1c2d", "FORC": "d12b1078c85456cc", "STRESS": "81c78c74b790dcf4"}
+{"study": "block 20", "nodes": 1365, "deck": "32a3640ff0f30515", "DISP": "7527e5f19b462832", "FORC": "7d3b281f039a8cd3", "STRESS": "6c23bc33d3f05476"}
+{"study": "block 21", "nodes": 455, "deck": "7c32d5d2c851b4f7", "DISP": "a21cef0ca557d9e0", "FORC": "ff4e5559a1a34716", "STRESS": "2885cc1cc141f017"}
+{"study": "block 22", "nodes": 455, "deck": "cead28f54f805673", "DISP": "0e880a97c444d2ba", "FORC": "e3ed675b723b8aa9", "STRESS": "c43a6b6dfa97836d"}
+{"study": "block 23", "nodes": 455, "deck": "f0e082d217a4611f", "DISP": "4f6a82e2299c923e", "FORC": "d346539c917b24e2", "STRESS": "f8c4f8e50b9a0c72"}
+{"study": "block 24", "nodes": 405, "deck": "ce58d4e841887b24", "DISP": "a1a09afafd760d5d", "FORC": "d241aab12b783003", "STRESS": "b8d1aa5518396395"}
+{"study": "block 25", "nodes": 315, "deck": "1b6c3cfaea99bb6c", "DISP": "19c08a31698dc524", "FORC": "7ee3487636b95b21", "STRESS": "8c0fef53023bb24b"}
+{"study": "block 26", "nodes": 1053, "deck": "c26a1823caf46787", "DISP": "7d980716d1d257d2", "FORC": "ef363e143818ae1d", "STRESS": "92473728eba95fe3"}
+{"study": "block 27", "nodes": 1485, "deck": "38d1ceb838c27814", "DISP": "d4d8cfb927d83cd4", "FORC": "0d6d15f9d2f772bb", "STRESS": "ad757d1612df9d33"}
+{"study": "block 28", "nodes": 1287, "deck": "3e4b043f9432794c", "DISP": "6d5e4eb07da0261f", "FORC": "fea280e897a37aea", "STRESS": "616e168a0f094cba"}
+{"study": "block 29", "nodes": 1755, "deck": "04ed1e9887b8b6fd", "DISP": "76f691679e1ed704", "FORC": "d5802c77b5627af8", "STRESS": "7bec4cf441b9000f"}
+{"study": "block 30", "nodes": 1089, "deck": "f83b227b3740fe0f", "DISP": "babd3f3281baeced", "FORC": "4277964fafb91704", "STRESS": "c83983242f0be630"}
+{"study": "block 31", "nodes": 175, "deck": "dea8b80513ab773a", "DISP": "ab550b8e07fd472e", "FORC": "64b37273f9724241", "STRESS": "4318e81cf4a684fc"}
+{"study": "block 32", "nodes": 385, "deck": "83d7ecb2901c49e9", "DISP": "73cc53d1837a50bf", "FORC": "c401d16edecfb2fd", "STRESS": "2d44a4372a19fc9d"}
+{"study": "block 33", "nodes": 1287, "deck": "9a70e507da684731", "DISP": "668426d7407ab3fa", "FORC": "9ad294c580d66616", "STRESS": "9b4fd7771308c0cd"}
+{"study": "block 34", "nodes": 845, "deck": "7e24969971bb5e5d", "DISP": "0747e9b6c0b41745", "FORC": "e54fbbfc07448825", "STRESS": "b583a41a97e3f0ce"}
+{"study": "block 35", "nodes": 845, "deck": "f8fe77be73845765", "DISP": "917fa2c2cd12bd09", "FORC": "835d5757eb86f5ea", "STRESS": "eecbe7f7774590b1"}
+{"study": "cylinder 0", "nodes": 625, "deck": "35db025eaad2c8e7", "DISP": "dad4c8b7900524da", "FORC": "a37de061c4beb524", "STRESS": "bc85b1245c59365d"}
+{"study": "cylinder 1", "nodes": 475, "deck": "1afeb589cf78fbf3", "DISP": "d63daae59ef05480", "FORC": "4f82a3b3dd85603a", "STRESS": "81bf2df53ced4a66"}
+{"study": "cylinder 2", "nodes": 945, "deck": "9553fb18adc5e4e4", "DISP": "b2e7422005240c4a", "FORC": "275024245f550a45", "STRESS": "1eaa1a3428e313b8"}
+{"study": "cylinder 3", "nodes": 225, "deck": "7b63e5a2798905b8", "DISP": "ec41250efa11ec50", "FORC": "04c3d8cc60c07163", "STRESS": "40a7a7d9ea00f90d"}
+{"study": "cylinder 4", "nodes": 325, "deck": "3d10466d81a72abf", "DISP": "5970784ff400e163", "FORC": "fd79d7ee9ebdbe69", "STRESS": "6b735769ea547b2e"}
+{"study": "cylinder 5", "nodes": 557, "deck": "986035dc961d9862", "DISP": "f76f432f79ea02a6", "FORC": "bc5f7902f66ee5b1", "STRESS": "97aa30760cf67032"}
 {"study": "modes 0, free", "nodes": 847, "deck": "99a79ab767392a48", "eig": "24bd27068add084a"}
 {"study": "modes 1, held", "nodes": 245, "deck": "b026f38ccdd679e2", "eig": "1fabacc299e526ca"}
 {"study": "modes 2, free", "nodes": 225, "deck": "6f94d98136ded0e7", "eig": "312f8bf608001228"}
