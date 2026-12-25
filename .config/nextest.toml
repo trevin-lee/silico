@@ -1,9 +1,10 @@
 # A test that runs past 2 minutes is treated as hung and fails.
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 4 }
-# Left out, and counted as skipped: the simulation worker's tests with CalculiX's solver itself
-# (silico-simulation's tests/ccx.rs), which fail where `pixi run ccx` hasn't built it, as in the
-# gate. The CalculiX lane runs them (.github/workflows/calculix.yml), and so does
+# Left out: the simulation worker's tests with CalculiX's solver itself (silico-simulation's
+# tests/ccx.rs), which fail where `pixi run ccx` hasn't built it, as in the gate. nextest says so
+# as it starts ("1 binary skipped via profile.default.default-filter"). The CalculiX lane runs
+# them (.github/workflows/calculix.yml), and so does
 # `cargo nextest run --ignore-default-filter -p silico-simulation`.
 default-filter = 'not binary_id(silico-simulation::ccx)'
 

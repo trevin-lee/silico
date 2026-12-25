@@ -305,7 +305,9 @@ fn cube(side: usize) -> String {
     text
 }
 
-/// How many bricks the long solves' cube has along each edge.
+/// How many bricks the long solves' cube has along each edge: 68,921 nodes, whose whole solve
+/// took 70 s and 2.7 GB on talos (x86, one thread, 2026-12-25), and which held 0.4 GB after
+/// 1.5 s and 0.8 GB after 6 s.
 const LONG: usize = 40;
 
 /// The cube solved within `limits` by a solve that has to be stopped: its error, and what
