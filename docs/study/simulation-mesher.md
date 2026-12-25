@@ -13,7 +13,11 @@ Everything ran on GitHub's hosted runners, `ubuntu-24.04` (x86-64, 4 CPUs) and `
 
 ## In brief
 
-TODO
+**Draft: the recommendation below is a leaning, until run 51726020340 is read (section 9).**
+
+**Gmsh 4.15.2, linked into a worker of its own by Silico's recipe,** with 12 elements a turn of a curve, no element under a fifth of the size, its copy of Netgen's optimizer, one thread, and one more try with closed faces cut in two where it refuses. That meshed 325 of 327 shapes, and all 29 of NIST's machined parts.
+
+TODO: the rest of this section.
 
 ## 1. Getting the shape in
 
@@ -57,11 +61,92 @@ TODO
 
 ## 2. Mesh quality
 
-TODO
+327 shapes, each at its default size (section 4), a process and a 300 s limit each: Silico's 298, most of them small and simple, and NIST's 29, which are whole machined parts. Run 51671814253, Linux.
+
+### What meshed
+
+| Way | Silico, of 298 | NIST, of 29 | Median nodes, NIST |
+|---|---|---|---|
+| Gmsh as it comes | 288 | 22 | 31,000 |
+| Gmsh, 12 elements a turn | 284 | **13**, three of the rest crashes | 423,000 |
+| Gmsh, 12 a turn, nothing under a fifth of the size | 288 | **29** | 275,000 |
+| the same, and its copy of Netgen's optimizer | 288 | 29 | 267,000 |
+| the same, and its own high-order optimizer | 288 | 23 | 169,000 |
+| Netgen as FreeCAD sets it (Moderate, 12 a turn) | 294 | 26 | 328,000 |
+| Netgen, nothing under a fifth | 294 | 28 | 144,000 |
+| Netgen, nothing under a twentieth | 294 | 27 | 377,000 |
+
+The times NIST's parts took, in all and one process each: Gmsh at a fifth 305 s, with Netgen's optimizer 772 s, with its own high-order optimizer 3,003 s (and up to 6 GB); Netgen 2,832 s, at a fifth 723 s, at a twentieth 2,254 s. On the 28 parts both meshed at a fifth, Gmsh with Netgen's optimizer took 738 s for 7.93 million nodes, and Netgen 719 s for 4.07 million.
+
+### The elements' shape
+
+The smallest angle between two faces of an element, in degrees: the first percentile of each mesh, then its worst, each the median over the shapes.
+
+| Way | Silico | NIST |
+|---|---|---|
+| Gmsh, 12 a turn, at a fifth | 18.1, 12.8 | 16.3, 1.5 |
+| the same, with HXT | 20, 15.3 | 17.9, 3.6 |
+| the same, with Netgen's optimizer | **29.6, 20.4** | **24.7, 5.2** |
+| Netgen, at a fifth | 30.4, 20.9 | 25.9, 6.6 |
+| Netgen, at a twentieth | 30.4, 21 | 30.5, 10.1 |
+
+### Folded elements, and mending them
+
+An element is folded where its Jacobian isn't positive at one of its ten nodes or of the four points CalculiX integrates at. Every way but Gmsh's own high-order optimizer leaves some, on curved faces. **Putting a folded element's six middles halfway along its edges, and looking again, mended every mesh** of every way with a least size, in three rounds at most. For Gmsh with Netgen's optimizer that was 31 meshes and 1,208 of 7.8 million elements, and no middle moved more than 0.097 of the size. For Netgen at a twentieth: 32 meshes, 3,771 of 9.5 million, 0.218 (the needle). No element was folded with its edges straight.
+
+### The labels, again
+
+Over 2,869 meshes, 1,262,588 of 1,262,591 facets looked at lay nearest the face they're labelled with. No face was empty, and no number was out of range. The volume was the kernel's to 0.1% in every way with a least size (4% at worst with no sizing by curvature, on a helix).
+
+### Other sizes
+
+Run 51713537487, Linux: NIST's 29 parts, and the 44 of Silico's shapes most likely to fail.
+
+| Size, and the least | Gmsh: NIST | Median nodes | Netgen: NIST | Median nodes | Silico's 44: Gmsh, Netgen |
+|---|---|---|---|---|---|
+| twice the default, a fifth | **29** | 108,000 | **12** | 34,000 | 39, 40 |
+| the default, a fifth | 29 | 267,000 | 28 | 144,000 | |
+| the default, a third | **29** | 146,000 | **18** | 67,000 | 38, 40 |
+| the default, a tenth | 26 | 463,000 | 27 | 238,000 | 38, 40 |
+| half the default, a fifth | 26 | 606,000 | 27 | 254,000 | 37, 40 |
+
+- **Netgen fails where the least size is larger than a small feature:** its skin comes back open. Gmsh doesn't.
+- Gmsh's three misses at the two finest are one part, NIST CTC 04 in three files, past 300 s at some 1.8 million nodes.
+- Every mesh mended.
+
+### What each refuses, and cutting closed faces
+
+At the default size and a fifth:
+
+- **Gmsh:** eight shapes with a whole torus face ("Impossible to mesh periodic surface"), and two sweeps, one that touches its axis (it runs past 300 s) and one that overlaps itself. Its other surface algorithms don't mend the torus.
+- **Netgen:** a cone to its apex, two lofts to a point, the sweep that overlaps itself, and NIST CTC 02.
+
+OCCT can cut a closed face in two (`ShapeUpgrade_ShapeDivideClosed`, one cut), and says which face each piece came from, so labels keep the solid's own numbers: 279,208 of 279,208 facets looked at. Cut always, Gmsh meshes 294 and 24, and Netgen 288 and 27, since 13 of the 327 copies aren't valid. **Cut only after a refusal, Gmsh meshes 325 of 327,** all but the two sweeps. It gives Netgen nothing.
 
 ## 3. Determinism
 
-TODO
+Eight shapes (the study's five, the torus, and two of NIST's), each meshed ten times a way, one process each: five times on one thread, twice on two, three times on four, on both platforms. Two meshes are the same if every byte of their nodes, elements, and facets is.
+
+| Way | Run to run, 1 thread | 1, 2, and 4 threads alike | Linux x86-64 and macOS ARM alike |
+|---|---|---|---|
+| Netgen, the recipe's | 8 of 8 | 8 of 8 | **8 of 8** |
+| Netgen, conda-forge's | 8 of 8 | 8 of 8 | **0 of 8** |
+| Gmsh, the recipe's | 7 of 7 it meshed | 7 of 7 | **7 of 7** |
+| with Netgen's optimizer | 7 of 7 | 7 of 7 | 7 of 7 |
+| with HXT | 7 of 7 | 5 of 7 | 7 of 7, on one thread |
+| with its own high-order optimizer | **4 of 6 it meshed** | 4 of 6 | 4 of 6 |
+| Gmsh, the recipe's, but libc's `rand` | 7 of 7 | 7 of 7 | **0 of 7** |
+| Gmsh, conda-forge's | 7 of 7 | 4 of 7 on Linux, 2 on macOS | **0 of 7** |
+
+- **The recipe makes Netgen the same everywhere,** and Gmsh too but for the cases below. conda-forge's builds never agree between platforms.
+- **Gmsh needs `rand` replaced** as well as the recipe: with libc's, no shape agrees between platforms.
+- **HXT must have one thread:** with two or four it ran without end on both NIST parts.
+- **Gmsh's own high-order optimizer isn't repeatable:** middles moved by up to 6 × 10⁻⁷ mm from run to run.
+- **The torus Gmsh refuses isn't refused alike:** what it had made by then differs run to run (5,132 to 5,683 nodes).
+
+**Over all 327 shapes,** Linux against macOS, one run each: Gmsh the same on 309 of the 310 it meshed on both, with sizing by curvature 295 of 296, and with a least size too 316 of 317. The one that differs is each time the same helix (`helices.x0000016`, 11,656 nodes and 11,524), and it's stable on each platform. Netgen, and Gmsh with Netgen's optimizer, are in run 51726020340.
+
+**Likely causes, read in Gmsh's source and not proved:** `edges_sort` (`src/mesh/meshGFaceBDS.cpp`) treats lengths within 10⁻¹⁰ as equal, which isn't an order, so `std::sort` answers as each platform's library happens to; and sets and maps keyed by pointer, whose order is the memory's (`meshGFace.cpp`, `meshGFaceOptimize.cpp`, the high-order optimizer).
 
 ## 4. Sizing
 
@@ -102,7 +187,7 @@ Each row is one process under a time limit. Linux and macOS agreed on every outc
 | 1 GiB of memory, for a mesh that needs far more | error, after 49 s | error, `std::bad_alloc` |
 | Killed | gone at once, no file left | the same |
 
-- **No mesh came back partial without a sign of it.** TODO check quality.
+- **No mesh came back partial without a sign of it,** here or in the 2,869 of section 2.
 - **Netgen's process crashed on macOS after each "Meshing failed!"**, in both builds, as its Python ended. The error had been given by then, so a worker would have answered. It's a reason to end the worker after a failure, not go on with it.
 - **Neither has a limit on time.** Netgen can loop, on NIST FTC 07 past 300 s, once it goes on to the volume with faces it couldn't mesh: it prints "NOT ALL FACES HAVE BEEN MESHED" and carries on.
 - **Stopping Netgen after the skin fixes that.** `GenerateMesh` takes a first and a last step. Run to the end of the skin, checked, and then run on, it gave the same bytes as in one go. The check is that every face has triangles and every edge of the skin has two. It names the faces at fault in a second or so, before the volume can loop, and tells the core how many nodes to expect.
@@ -219,7 +304,9 @@ This is a reading of the sources, not legal advice.
 | Run | Commit | What it gave |
 |---|---|---|
 | [51653635016](https://github.com/trevin-lee/silico/actions/runs/51653635016) | `36bd88ba` | The round trips of section 1, and a first look at the rest. Stopped by hand: the largest NIST parts took too long in all eleven ways |
-| [51671814253](https://github.com/trevin-lee/silico/actions/runs/51671814253) | `6fbf8857` | Everything else in this note |
+| [51671814253](https://github.com/trevin-lee/silico/actions/runs/51671814253) | `6fbf8857` | Sections 4 to 7, and 2 and 3 but for the rows below. Its last step ran out of its time on both platforms, with every deciding way done on Linux and Gmsh's first three on macOS |
+| [51713537487](https://github.com/trevin-lee/silico/actions/runs/51713537487) | `fbbf46e3` | Other sizes, Gmsh's other surface algorithms, and closed faces cut in two (section 2). Linux only |
+| [51726020340](https://github.com/trevin-lee/silico/actions/runs/51726020340) | `a324b3b7` | TODO, not read yet: the pieces of every edge, and all 327 shapes on both platforms, for the two ways left standing |
 
 The scripts are in this pull request's history, at `6fbf8857`, under `spike/mesher/`: they were deleted before it merged, with their workflow.
 
@@ -236,5 +323,5 @@ The scripts are in this pull request's history, at `6fbf8857`, under `spike/mesh
 - **Peak memory under 260 MB**, and the memory a mesh needs before it fails, beyond the one case in section 5.
 - **Parts past 663 faces**, and assemblies past the one joint.
 - **Bodies that overlap, or that touch along a curve or at a point.** The joint's bodies touch on faces.
-- **Gmsh's other surface algorithms**, MeshAdapt among them, and sizes given at a vertex.
+- **Sizes given at a vertex.**
 - **Windows.** Silico doesn't ship there yet.
