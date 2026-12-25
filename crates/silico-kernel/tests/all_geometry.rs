@@ -44,6 +44,8 @@ mod lateness;
 mod logs;
 #[path = "../../silico-core/tests/common/loops.rs"]
 mod loops;
+#[path = "common/meshing.rs"]
+mod meshing;
 #[path = "common/numbers.rs"]
 mod numbers;
 #[path = "common/oracle.rs"]
@@ -56,6 +58,9 @@ mod planes;
 mod quadrature;
 #[path = "common/reach.rs"]
 mod reach;
+#[cfg(target_os = "linux")]
+#[path = "common/scripts.rs"]
+mod scripts;
 #[path = "../../silico-core/tests/common/share.rs"]
 mod share;
 #[path = "common/sweep_curves.rs"]
@@ -179,6 +184,8 @@ mod primitives;
 mod profile_faces;
 #[path = "revolution_measures.rs"]
 mod revolution_measures;
+#[path = "solid_mesh.rs"]
+mod solid_mesh;
 #[path = "step_export.rs"]
 mod step_export;
 #[path = "sweep.rs"]

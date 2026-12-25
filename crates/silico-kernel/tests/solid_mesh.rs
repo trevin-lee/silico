@@ -1,0 +1,582 @@
+//! Solids meshed by the mesh worker, for a study (docs/design/simulation.md, sections 4.1 and 5).
+//! Every mesh here is checked by the core first, as a study's is. What it's then compared with is
+//! worked out by hand (volumes, and how many pieces an edge is in), or is OCCT's distance from
+//! each node to the face or edge the worker says it's on.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::collections::BTreeMap;
+use std::f64::consts::{FRAC_PI_2, PI};
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+use super::brep_fixture::text;
+use super::close::assert_close;
+use super::cube_elements::cube;
+use super::exported::data;
+use super::face_where::face_where;
+use super::geometry::cylinder;
+use super::kernel::mesher;
+use super::meshing::{STUDY, assert_on_their_own, checked, made, meshed, pieces, sizes, volume};
+use super::sweep_curves::{arc, circle, face, line, path};
+use super::wait::WAIT;
+
+use sha2::{Digest, Sha256};
+use silico_core::ErrorCode;
+use silico_core::mesh_worker::{Mesher as _, NoMesh, StopMesh};
+use silico_core::simulation::Sizes;
+use silico_core::worker::{Worker, WorkerKind};
+use silico_kernel::{
+    BooleanOp, Primitive, Shape, SketchPlane, boolean, describe_whole, fillet, from_text_brep,
+    make, make_box, sweep_along, test_ops, thick_solid, to_brep, translate,
+};
+use silico_protocol::{
+    Blob, Generation, MeshSolid, Op, Reply, ShapeData, SolidMesh, Surface, SweepOrientation,
+    ThickJoin,
+};
+
+const WORKER: &str = env!("CARGO_BIN_EXE_silico-mesh-worker");
+
+/// How far a volume or a length may be from one by hand, relative to it, where the mesh is exact:
+/// the roundings of some thousand sums.
+const EXACT: f64 = 1e-12;
+
+fn torus(major_radius: f64, minor_radius: f64) -> Shape {
+    make(&Primitive::Torus {
+        major_radius,
+        minor_radius,
+    })
+    .unwrap()
+}
+
+fn moved(shape: &Shape, by: [f64; 3]) -> Shape {
+    translate(shape, by).unwrap().shape
+}
+
+fn cut(base: &Shape, tool: &Shape) -> Shape {
+    boolean(BooleanOp::Cut, base, tool).unwrap().shape
+}
+
+// ---- What a mesh is ---------------------------------------------------------------------
+
+#[test]
+fn a_box_is_filled_whole_and_each_edge_is_cut_to_the_size() {
+    // 10 × 20 × 30 at 5 mm: 2, 4, and 6 pieces along its edges, four edges each way.
+    let shape = make_box(10.0, 20.0, 30.0).unwrap();
+    let made = made(&shape, sizes(5.0, 1.0)).unwrap();
+    assert_on_their_own("the box", &shape, &made, 1);
+    let sound = checked(&shape, made).unwrap();
+    assert_close("volume", volume(sound.mesh()), 6000.0, EXACT);
+    let edges = describe_whole(&shape).unwrap().edges;
+    let by_hand: BTreeMap<u32, usize> = (1..)
+        .zip(&edges)
+        .map(|(edge, d)| (edge, (d.length / 5.0).round() as usize))
+        .collect();
+    assert_eq!(by_hand.values().sum::<usize>(), 48);
+    assert_eq!(pieces(&sound), by_hand);
+}
+
+#[test]
+fn a_circle_has_as_many_elements_round_it_as_are_asked_for() {
+    // A cylinder r 5, 20 high, of elements as large as 10 mm: only its curve makes them smaller.
+    // The middles lie on the circle, so each piece is a parabola through three of its points. It
+    // cuts the circle's area short by (θ − sin θ)/2 − (2/3)(2 sin(θ/2))(1 − cos(θ/2)) of r² for
+    // a piece of angle θ: by 1.55e-4 of it for 12 pieces, where straight ones would by 4.5e-2.
+    let shape = cylinder(5.0, 20.0);
+    for per_turn in [12, 24] {
+        let sound = meshed(
+            &shape,
+            Sizes {
+                per_turn,
+                ..sizes(10.0, 0.5)
+            },
+        )
+        .unwrap();
+        let turns = f64::from(per_turn);
+        let theta = 2.0 * PI / turns;
+        let half = theta / 2.0;
+        let short = (theta - libm::sin(theta)) / 2.0
+            - 4.0 / 3.0 * libm::sin(half) * (1.0 - libm::cos(half));
+        // Twice that, for the triangles between, which turn further than the edges' pieces do.
+        let within = 2.0 * turns * short / PI;
+        assert_close("volume", volume(sound.mesh()), 500.0 * PI, within);
+        let edges = describe_whole(&shape).unwrap().edges;
+        let round: Vec<usize> = pieces(&sound)
+            .into_iter()
+            .filter(|(edge, _)| (edges[*edge as usize - 1].length - 10.0 * PI).abs() < 1e-9)
+            .map(|(_, pieces)| pieces)
+            .collect();
+        assert_eq!(round, [per_turn as usize; 2], "round each end");
+    }
+}
+
+#[test]
+fn a_curve_tighter_than_the_least_size_is_followed_only_to_it() {
+    // A circle r 0.5, 3.14 mm round: 12 elements of 0.26 mm where the least is 0.2, and fewer
+    // where it's 1.
+    let shape = cylinder(0.5, 20.0);
+    let edges = describe_whole(&shape).unwrap().edges;
+    let round = |least| {
+        let sound = meshed(&shape, sizes(5.0, least)).unwrap();
+        let ends = |(edge, _): &(u32, usize)| (edges[*edge as usize - 1].length - PI).abs() < 1e-9;
+        let ends: Vec<_> = pieces(&sound).into_iter().filter(ends).collect();
+        assert_eq!(ends.len(), 2);
+        ends[0].1
+    };
+    assert_eq!(round(0.2), 12);
+    assert!(round(1.0) < 12);
+}
+
+// ---- Whose each facet and piece is ------------------------------------------------------
+
+#[test]
+fn two_edges_that_join_the_same_two_faces_are_told_apart() {
+    // A shaft r 5 with a flat at x = 3: the flat and the round meet along two lines, at y = 4 and
+    // y = −4, which the faces they join can't tell apart.
+    let away = moved(&make_box(10.0, 20.0, 40.0).unwrap(), [3.0, -10.0, -10.0]);
+    let shape = cut(&cylinder(5.0, 20.0), &away);
+    let made = made(&shape, sizes(4.0, 0.8)).unwrap();
+    for y in [4.0, -4.0] {
+        let there = |[x, at, _]: [f64; 3]| (x - 3.0).abs() < 1e-9 && (at - y).abs() < 1e-9;
+        let edge = edge_where(&shape, there);
+        let mut along = 0.0;
+        for piece in made.pieces.iter().filter(|piece| piece.edge == edge) {
+            let nodes = piece.nodes.map(|node| made.nodes[node as usize]);
+            assert!(
+                nodes.into_iter().all(there),
+                "Edge{edge}, at y = {y}: {nodes:?}"
+            );
+            along += (nodes[1][2] - nodes[0][2]).abs();
+        }
+        assert_close("the edge's pieces", along, 20.0, EXACT);
+    }
+    assert_on_their_own("the shaft", &shape, &made, 1);
+    checked(&shape, made).unwrap();
+}
+
+/// The number of the one edge of `shape` whose ends and middle are all `at`.
+fn edge_where(shape: &Shape, at: impl Fn([f64; 3]) -> bool) -> u32 {
+    let edges = describe_whole(shape).unwrap().edges;
+    let there: Vec<u32> = (1..)
+        .zip(&edges)
+        .filter(|(_, edge)| [edge.start, edge.middle, edge.end].into_iter().all(&at))
+        .map(|(edge, _)| edge)
+        .collect();
+    assert_eq!(there.len(), 1, "{there:?}");
+    there[0]
+}
+
+#[test]
+fn a_bracket_a_plate_and_an_enclosure_are_meshed_each_node_on_its_own_face() {
+    // An angle bracket 40 × 30 × 30 of 4 mm, its inside corner rounded to 5 mm, a hole r 3
+    // through its foot.
+    let foot = make_box(40.0, 30.0, 4.0).unwrap();
+    let back = make_box(4.0, 30.0, 30.0).unwrap();
+    let angle = boolean(BooleanOp::Fuse, &foot, &back).unwrap().shape;
+    let corner = edge_where(&angle, |[x, _, z]| {
+        (x - 4.0).abs() < 1e-9 && (z - 4.0).abs() < 1e-9
+    });
+    let rounded = fillet(&angle, &[corner], 5.0).unwrap().shape;
+    let drill = moved(&cylinder(3.0, 10.0), [25.0, 15.0, -3.0]);
+    let bracket = cut(&rounded, &drill);
+    // The corner's fillet adds (1 − π/4) r² along it.
+    let bracket_volume =
+        (40.0 * 4.0 + 26.0 * 4.0 + (1.0 - PI / 4.0) * 25.0) * 30.0 - 4.0 * 9.0 * PI;
+    // A plate 60 × 40 × 5 with four holes r 4.
+    let holes = [[10.0, 10.0], [50.0, 10.0], [10.0, 30.0], [50.0, 30.0]];
+    let plate = holes
+        .iter()
+        .fold(make_box(60.0, 40.0, 5.0).unwrap(), |plate, &[x, y]| {
+            cut(&plate, &moved(&cylinder(4.0, 9.0), [x, y, -2.0]))
+        });
+    let plate_volume = 60.0 * 40.0 * 5.0 - 4.0 * 16.0 * PI * 5.0;
+    // A box 50 × 40 × 30, its top taken off, with walls 2 mm thick.
+    let block = make_box(50.0, 40.0, 30.0).unwrap();
+    let top = face_where(&block, |[_, _, z]| (z - 30.0).abs() < 1e-9);
+    let enclosure = thick_solid(&block, &[top], -2.0, ThickJoin::Intersection)
+        .unwrap()
+        .shape;
+    let enclosure_volume = 50.0 * 40.0 * 30.0 - 46.0 * 36.0 * 28.0;
+    for (what, shape, by_hand, size, within) in [
+        ("the bracket", bracket, bracket_volume, 4.0, 1e-4),
+        ("the plate", plate, plate_volume, 5.0, 1e-4),
+        ("the enclosure", enclosure, enclosure_volume, 4.0, EXACT),
+    ] {
+        let made = made(&shape, sizes(size, size / 5.0)).unwrap();
+        assert_on_their_own(what, &shape, &made, 4);
+        let sound = checked(&shape, made).unwrap();
+        assert_close(what, volume(sound.mesh()), by_hand, within);
+    }
+}
+
+#[test]
+fn a_real_part_is_meshed_whole_each_node_on_its_own_face() {
+    // NIST's CTC 01 (the fixtures' README).
+    let shape = from_text_brep(&text("nist_ctc_01_asme1_ap242-e1.brep")).unwrap();
+    let made = made(&shape, sizes(48.931_8, 9.786_36)).unwrap();
+    assert_on_their_own("CTC 01", &shape, &made, 40);
+    checked(&shape, made).unwrap();
+}
+
+// ---- The cut ----------------------------------------------------------------------------
+
+#[test]
+fn a_whole_torus_is_meshed_as_the_one_face_it_is() {
+    // Gmsh can't mesh a face that's a torus all the way round both ways, so it's given one cut
+    // in four. The mesh is of the solid as it was: every facet on its one face, and pieces on its
+    // two edges alone, where it was given eight. In place, and where a move put it.
+    for (what, shape) in [
+        ("a torus", torus(10.0, 3.0)),
+        ("a moved torus", moved(&torus(10.0, 3.0), [7.0, -5.0, 11.0])),
+    ] {
+        let edges = describe_whole(&shape).unwrap().edges;
+        assert_eq!(edges.len(), 2, "{what}");
+        let made = made(&shape, sizes(3.0, 0.6)).unwrap();
+        assert!(made.facets.iter().all(|(_, f)| f.face == 1), "{what}");
+        assert_on_their_own(what, &shape, &made, 1);
+        let sound = checked(&shape, made).unwrap();
+        // Its own two edges, the circle round the tube at 12 a turn.
+        let pieces = pieces(&sound);
+        assert_eq!(pieces.keys().copied().collect::<Vec<_>>(), [1, 2], "{what}");
+        for (edge, count) in &pieces {
+            if edges[*edge as usize - 1].length < 19.0 {
+                assert_eq!(*count, 12, "{what}");
+            }
+        }
+        // 2π²Rr², less what 12 curved pieces a turn cut short of the tube and of the ring.
+        assert_close(what, volume(sound.mesh()), 180.0 * PI * PI, 5e-4);
+    }
+}
+
+#[test]
+fn a_hollow_torus_in_a_block_keeps_every_faces_number() {
+    // A block 40 × 40 × 20 with a ring r 3 about a circle r 10 hollowed out inside it: seven
+    // faces, one a whole torus, whatever number that has among them.
+    let block = make_box(40.0, 40.0, 20.0).unwrap();
+    let ring = moved(&torus(10.0, 3.0), [20.0, 20.0, 10.0]);
+    let shape = cut(&block, &ring);
+    let faces = describe_whole(&shape).unwrap().faces;
+    assert_eq!(faces.len(), 7);
+    let made = made(&shape, sizes(5.0, 1.0)).unwrap();
+    assert_on_their_own("the block", &shape, &made, 1);
+    for (_, facet) in &made.facets {
+        let on_the_ring = facet.nodes.iter().all(|&node| {
+            let [x, y, z] = made.nodes[node as usize];
+            let out = libm::hypot(x - 20.0, y - 20.0) - 10.0;
+            (libm::hypot(out, z - 10.0) - 3.0).abs() < 1e-7
+        });
+        let torus = matches!(
+            faces[facet.face as usize - 1].surface,
+            Surface::Torus { .. }
+        );
+        assert_eq!(on_the_ring, torus, "{facet:?}");
+    }
+    let sound = checked(&shape, made).unwrap();
+    let by_hand = 40.0 * 40.0 * 20.0 - 180.0 * PI * PI;
+    assert_close("the block", volume(sound.mesh()), by_hand, 1e-4);
+}
+
+// ---- What can't be meshed ---------------------------------------------------------------
+
+/// Why there's no mesh of `shape` at `size`, the mesher being at fault.
+fn unsound(shape: &Shape, sizes: Sizes) -> (String, Vec<u32>) {
+    match meshed(shape, sizes) {
+        Err(NoMesh::Unsound(unsound)) => (unsound.cause, unsound.faces),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_solid_whose_skin_isnt_closed_is_said_to_have_no_mesh() {
+    // A box with a face left out: Gmsh meshes the five it has, leaves the inside empty, and
+    // reports nothing.
+    let open = test_ops::open_box().unwrap();
+    let (cause, _) = unsound(&open, sizes(5.0, 1.0));
+    assert!(cause.starts_with("the mesher couldn't mesh it"), "{cause}");
+}
+
+#[test]
+fn a_solid_that_runs_through_itself_is_refused_in_the_meshers_words() {
+    // The circle r 2 swept up 20, round an arc r 10 through 270°, and back 9 through itself
+    // (docs/ports/sweep.md, S23): valid as OCCT judges it, with facets that cross.
+    let along = path(
+        SketchPlane::Xz,
+        vec![
+            line([0.0, 0.0], [0.0, 20.0]),
+            arc(
+                [10.0, 20.0],
+                10.0,
+                PI,
+                -FRAC_PI_2,
+                [0.0, 20.0],
+                [10.0, 10.0],
+            ),
+            line([10.0, 10.0], [1.0, 10.0]),
+        ],
+    );
+    let disc = face(SketchPlane::Xy, vec![circle([0.0, 0.0], 2.0)], Vec::new());
+    let shape = sweep_along(&disc, &along, SweepOrientation::Follow, 0.0)
+        .unwrap()
+        .shape;
+    let (cause, _) = unsound(&shape, sizes(1.0, 0.2));
+    assert!(cause.contains("intersect"), "{cause}");
+}
+
+/// The error for `shape` at `sizes`, where it's no fault of the mesh's.
+fn failed(shape: &ShapeData, sizes: Sizes) -> silico_core::Error {
+    match mesher().mesh(shape, sizes, STUDY, &|_| ()) {
+        Err(NoMesh::Failed(error)) => error,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_size_far_too_small_is_refused_before_anything_is_meshed() {
+    // A 10 mm cube's edges are 120 mm in all, so at 10 nm they alone are 12 million pieces.
+    // Meshed until it was counted, it would take a gigabyte for each million nodes.
+    let error = failed(&data(&cube(10.0)), sizes(0.00001, 0.00001));
+    let message = error.message();
+    assert_eq!(error.code(), ErrorCode::InvalidInput, "{message}");
+    let start = "y0000001 \"Bracket under load\": at 0.00001 mm the mesh would have more than 1";
+    assert!(message.starts_with(start), "{message}");
+}
+
+#[test]
+fn what_isnt_one_solid_is_refused_as_the_kernel_refuses_it() {
+    let mut torn = to_brep(&cube(10.0)).unwrap();
+    let last = torn.len() - 1;
+    torn[last] ^= 1;
+    let two = [[0.0; 3], [30.0, 0.0, 0.0]].map(|at| moved(&cube(10.0), at));
+    let two = boolean(BooleanOp::Fuse, &two[0], &two[1]).unwrap().shape;
+    for (what, shape, words) in [
+        ("two cubes", data(&two), "solid"),
+        (
+            "a cube and an edge",
+            data(&test_ops::box_with_loose_edge().unwrap()),
+            "solid",
+        ),
+        ("nothing", data(&test_ops::empty_shape().unwrap()), "solid"),
+        (
+            "a B-rep cut about",
+            ShapeData::unchecked(Blob::inline(torn)),
+            "B-rep",
+        ),
+    ] {
+        let error = failed(&shape, sizes(5.0, 1.0));
+        let said = format!("{} {:?}", error.message(), error.cause());
+        assert!(said.contains(words), "{what}: {said}");
+        assert_ne!(error.code(), ErrorCode::WorkerCrashed, "{what}: {said}");
+    }
+}
+
+// ---- Stopped ----------------------------------------------------------------------------
+
+/// A mesh that takes more than a minute: a 100 mm cube at 2 mm, close to a million nodes.
+fn long() -> (ShapeData, Sizes) {
+    (data(&cube(100.0)), sizes(2.0, 0.4))
+}
+
+#[test]
+fn a_mesh_that_takes_too_long_is_stopped_at_its_time() {
+    let (shape, sizes) = long();
+    let mesher = mesher().within(Duration::from_secs(10));
+    let Err(NoMesh::Failed(error)) = mesher.mesh(&shape, sizes, STUDY, &|_| ()) else {
+        panic!("meshed");
+    };
+    assert_eq!(error.code(), ErrorCode::WorkerTimeout, "{error}");
+    assert_eq!(
+        error.message(),
+        "y0000001 \"Bracket under load\": the mesh wasn't made in 10 s"
+    );
+}
+
+#[test]
+fn a_mesh_its_caller_stops_ends_then_and_not_before() {
+    // As it starts, and 2 s into it.
+    let at_once = |stop: StopMesh| stop();
+    let later = |stop: StopMesh| {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(2));
+            stop();
+        });
+    };
+    let (shape, sizes) = long();
+    let ways: [&dyn Fn(StopMesh); 2] = [&at_once, &later];
+    for started in ways {
+        let Err(NoMesh::Failed(error)) = mesher().mesh(&shape, sizes, STUDY, started) else {
+            panic!("meshed");
+        };
+        // Not refused for its nodes, as it would be once it was meshed.
+        assert_ne!(error.code(), ErrorCode::InvalidInput, "{error}");
+        assert_ne!(error.code(), ErrorCode::WorkerTimeout, "{error}");
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")] // macOS refuses a process no memory by a limit
+fn a_mesher_refused_memory_says_so_and_not_that_the_body_is_at_fault() {
+    use silico_core::mesh_worker::MeshWorkers;
+
+    // 700 MB of addresses: enough to start and to mesh a cube of a thousand nodes, and not for
+    // half a million.
+    let short = format!("ulimit -v 700000\nexec '{WORKER}' \"$@\"");
+    let short = super::scripts::script("mesher-short-of-memory", &short);
+    let mesher = MeshWorkers::at(&short).unwrap();
+    let small = data(&cube(10.0));
+    assert!(mesher.mesh(&small, sizes(3.0, 0.6), STUDY, &|_| ()).is_ok());
+    let (shape, sizes) = long();
+    let Err(NoMesh::Failed(error)) = mesher.mesh(&shape, sizes, STUDY, &|_| ()) else {
+        panic!("meshed, or the body blamed");
+    };
+    assert_eq!(
+        error.message(),
+        "y0000001 \"Bracket under load\": the mesher ran out of memory",
+        "{error}"
+    );
+}
+
+// ---- The same mesh ----------------------------------------------------------------------
+
+fn worker() -> Worker {
+    Worker::spawn_as(Path::new(WORKER), WorkerKind::Mesh).unwrap()
+}
+
+fn asked(shape: &Shape, size: f64) -> Op {
+    Op::MeshSolid(Box::new(MeshSolid {
+        shape: data(shape),
+        size,
+        least: size / 5.0,
+        per_turn: 12,
+        growth: 0.3,
+    }))
+}
+
+fn answer(worker: &mut Worker, op: Op) -> SolidMesh {
+    match worker.call(Generation(1), op, WAIT).unwrap() {
+        Reply::SolidMeshed(mesh) => *mesh,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A mesh's every number, to the bit.
+fn hashed(mesh: &SolidMesh) -> String {
+    let mut hash = Sha256::new();
+    for x in mesh.nodes.iter().flatten() {
+        hash.update(x.to_bits().to_le_bytes());
+    }
+    let facets = mesh.facets.iter().map(|f| (f.face, f.nodes.to_vec()));
+    let pieces = mesh.pieces.iter().map(|p| (p.edge, p.nodes.to_vec()));
+    let elements = mesh.elements.iter().map(|e| (0, e.to_vec()));
+    for (of, nodes) in elements.chain(facets).chain(pieces) {
+        for number in std::iter::once(of).chain(nodes) {
+            hash.update(number.to_le_bytes());
+        }
+    }
+    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[test]
+fn a_mesh_is_the_same_in_any_worker_and_after_any_other() {
+    // Gmsh keeps its settings, its models, and its random numbers' place for the life of a
+    // process. A torus among them, so what the cut leaves is nothing too.
+    let shapes = [cylinder(5.0, 20.0), torus(10.0, 3.0), cube(10.0)];
+    let mut one = worker();
+    let first = shapes.each_ref().map(|s| answer(&mut one, asked(s, 3.0)));
+    for (shape, first) in shapes.iter().zip(&first).rev() {
+        assert_eq!(&answer(&mut one, asked(shape, 3.0)), first, "again");
+        assert_eq!(&answer(&mut worker(), asked(shape, 3.0)), first, "anew");
+    }
+    // One stopped part way leaves nothing either.
+    let refused = one.call(Generation(1), asked(&cube(10.0), 1e-5), WAIT);
+    assert_eq!(refused.unwrap_err().code(), ErrorCode::InvalidInput);
+    assert_eq!(answer(&mut one, asked(&shapes[0], 3.0)), first[0]);
+}
+
+// ---- The worker -------------------------------------------------------------------------
+
+#[test]
+fn it_answers_for_a_solids_mesh_alone_and_no_other_worker_does() {
+    let mut mesher = worker();
+    let cube_op = Op::MakePrimitive(Primitive::Box {
+        dx: 1.0,
+        dy: 1.0,
+        dz: 1.0,
+    });
+    let error = mesher.call(Generation(1), cube_op, WAIT).unwrap_err();
+    let other = "is answered by another kind of worker, not this one";
+    assert!(error.cause().unwrap().contains(other), "{error}");
+    // It goes on.
+    answer(&mut mesher, asked(&cube(10.0), 5.0));
+    let kernel = Path::new(env!("CARGO_BIN_EXE_silico-kernel-worker"));
+    let error = Worker::spawn(kernel)
+        .unwrap()
+        .call(Generation(1), asked(&cube(10.0), 5.0), WAIT)
+        .unwrap_err();
+    assert_eq!(
+        error.cause(),
+        Some(format!("MeshSolid {other}").as_str()),
+        "{error}"
+    );
+}
+
+#[test]
+fn it_refuses_sizes_no_mesh_can_have_itself() {
+    // The core checks them before it asks; this asks without it.
+    let mut worker = worker();
+    for (parameter, change) in [
+        (
+            "size",
+            (|m: &mut MeshSolid| m.size = 0.0) as fn(&mut MeshSolid),
+        ),
+        ("least", |m| m.least = m.size * 2.0),
+        ("per_turn", |m| m.per_turn = 2),
+        ("growth", |m| m.growth = 0.0),
+    ] {
+        let Op::MeshSolid(mut request) = asked(&cube(10.0), 5.0) else {
+            unreachable!()
+        };
+        change(&mut request);
+        let error = worker
+            .call(Generation(1), Op::MeshSolid(request), WAIT)
+            .unwrap_err();
+        assert_eq!(error.code(), ErrorCode::InvalidInput, "{error}");
+        assert_eq!(error.parameter(), Some(parameter), "{error}");
+    }
+}
+
+#[test]
+fn it_alone_carries_gmsh_and_carries_none_of_steps_toolkits() {
+    let holds = |exe: &str, words: &str| {
+        let bytes = std::fs::read(exe).unwrap();
+        bytes.windows(words.len()).any(|w| w == words.as_bytes())
+    };
+    // What Gmsh says, as its library alone has it.
+    let gmsh = "Impossible to mesh periodic surface";
+    assert!(holds(WORKER, gmsh));
+    for other in [
+        env!("CARGO_BIN_EXE_silico-kernel-worker"),
+        env!("CARGO_BIN_EXE_silico-step-worker"),
+    ] {
+        assert!(!holds(other, gmsh), "{other} carries Gmsh");
+    }
+    for lib in ["libTKDESTEP", "libTKXSBase", "libTKXCAF", "libTKDEIGES"] {
+        assert!(!holds(WORKER, lib), "the mesh worker links {lib}");
+    }
+}
+
+#[test]
+fn it_imports_no_platform_math() {
+    // As every executable linking OCCT: check-math-imports.sh on the mesh worker itself.
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../third_party/occt/scripts/check-math-imports.sh"
+    );
+    let out = Command::new("bash").arg(script).arg(WORKER).output();
+    let out = out.unwrap();
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

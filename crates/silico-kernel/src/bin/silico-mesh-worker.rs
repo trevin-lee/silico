@@ -173,3 +173,77 @@ fn internal(what: &str) -> Failure {
         what: what.to_owned(),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use silico_kernel::{make_box, to_brep};
+    use silico_protocol::{Blob, ShapeData};
+
+    use super::*;
+
+    /// A block of these sides meshed to `size`, with `most_nodes` at most.
+    fn block(sides: [f64; 3], size: f64, most_nodes: u64) -> Result<SolidMesh, Refusal> {
+        let [x, y, z] = sides;
+        let brep = to_brep(&make_box(x, y, z).unwrap()).unwrap();
+        let asked = MeshSolid {
+            shape: ShapeData::unchecked(Blob::inline(brep)),
+            size,
+            least: size / 5.0,
+            per_turn: 12,
+            growth: 0.3,
+        };
+        mesh(&asked, most_nodes).map_err(|failure| failure.refusal)
+    }
+
+    /// What it's refused for: how many nodes, and whether it was whole.
+    fn too_many(sides: [f64; 3], size: f64, most_nodes: u64) -> (u64, bool) {
+        match block(sides, size, most_nodes) {
+            Err(Refusal::TooManyNodes {
+                nodes,
+                limit,
+                whole,
+            }) if limit == most_nodes => (nodes, whole),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The nodes of a mesh's skin.
+    fn skin(mesh: &SolidMesh) -> u64 {
+        let nodes: BTreeSet<u32> = mesh.facets.iter().flat_map(|f| f.nodes).collect();
+        nodes.len() as u64
+    }
+
+    #[test]
+    fn a_mesh_past_the_most_nodes_is_stopped_as_soon_as_it_is_sure_to_be() {
+        // 10 × 20 × 30 at 5 mm: 2, 4, and 6 pieces along its edges, 48 in all.
+        const BLOCK: [f64; 3] = [10.0, 20.0, 30.0];
+        let whole = block(BLOCK, 5.0, u64::MAX).unwrap();
+        // Before anything is meshed, by its edges alone.
+        assert_eq!(too_many(BLOCK, 5.0, 47), (48, false));
+        // Its edges have 44 nodes, so it's as the faces are meshed that there are 49.
+        assert_eq!(too_many(BLOCK, 5.0, 48), (49, false));
+        // Once the faces are done, by the nodes its skin will have, the middles counted before
+        // they're made.
+        let skin = skin(&whole);
+        assert!(skin > 150, "{skin}");
+        assert_eq!(too_many(BLOCK, 5.0, skin - 1), (skin, false));
+        // Once it's whole, by all of them.
+        let all = whole.nodes.len() as u64;
+        assert!(all > skin);
+        assert_eq!(too_many(BLOCK, 5.0, all - 1), (all, true));
+        // And as many as it may have are few enough.
+        assert_eq!(block(BLOCK, 5.0, all).unwrap(), whole);
+    }
+
+    #[test]
+    fn a_mesh_with_room_for_its_skin_alone_is_stopped_part_way_through_the_volume() {
+        // A cube of 24 elements a side has more corners inside it than its skin has nodes.
+        const CUBE: [f64; 3] = [24.0; 3];
+        let Err(Refusal::TooManyNodes { nodes: skin, .. }) = block(CUBE, 1.0, 10_000) else {
+            panic!("its skin has 10,000 nodes or fewer")
+        };
+        assert_eq!(too_many(CUBE, 1.0, skin), (skin + 1, false));
+    }
+}
