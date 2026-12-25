@@ -227,23 +227,35 @@ fn no_mesh(mesher: &MeshWorkers, body: &Body, size: Length) -> Option<String> {
     })
 }
 
-/// Each of the corpus's `solids` a study couldn't mesh at the size it sets itself, and why:
-/// meshed by the mesh worker, and checked as the core checks a study's mesh. Four at a time, each
-/// a worker of its own on one thread.
-pub fn study_meshes(solids: &[Case]) -> Result<Vec<String>, String> {
+/// What a study makes of the corpus's parts that are one solid.
+#[derive(Debug, Default, PartialEq)]
+pub struct StudyMeshes {
+    /// How many it meshes.
+    pub meshed: usize,
+    /// Those it can't, and why.
+    pub unmeshed: Vec<String>,
+    /// Those Silico has no solid of to mesh, and why: the comparison's to judge, by whether
+    /// FreeCAD has one.
+    pub refused: Vec<String>,
+}
+
+/// The corpus's `solids`, each meshed by the mesh worker at the size a study sets itself, and
+/// checked as the core checks a study's mesh. Four at a time, each a worker of its own on one
+/// thread.
+pub fn study_meshes(solids: &[Case]) -> Result<StudyMeshes, String> {
     let mut kernel = KernelWorker::start().map_err(|e| e.to_string())?;
-    let (mut bodies, mut found) = (Vec::new(), Vec::new());
+    let (mut bodies, mut refused) = (Vec::new(), Vec::new());
     for case in solids {
         match body(&mut kernel, case) {
             Ok(body) => bodies.push(body),
             Err(e) => {
-                found.push(format!("{}: a study can't have it: {e}", case.name));
+                refused.push(format!("{}: {e}", case.name));
                 replace_if_lost(&mut kernel, &e)?;
             }
         }
     }
     let mesher = MeshWorkers::new();
-    let (next, found) = (Mutex::new(bodies.iter()), Mutex::new(found));
+    let (next, found) = (Mutex::new(bodies.iter()), Mutex::new(Vec::new()));
     std::thread::scope(|threads| {
         for _ in 0..4 {
             threads.spawn(|| {
@@ -263,9 +275,13 @@ pub fn study_meshes(solids: &[Case]) -> Result<Vec<String>, String> {
             });
         }
     });
-    let mut found = found.into_inner().map_err(|e| e.to_string())?;
-    found.sort();
-    Ok(found)
+    let mut unmeshed = found.into_inner().map_err(|e| e.to_string())?;
+    unmeshed.sort();
+    Ok(StudyMeshes {
+        meshed: bodies.len() - unmeshed.len(),
+        unmeshed,
+        refused,
+    })
 }
 
 /// A new worker in place of `kernel`, if `error` says it was lost.

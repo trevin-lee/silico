@@ -204,8 +204,8 @@ type Said = (Vec<String>, Vec<String>, Vec<String>);
 /// `report` less the differences known for cases from `source`, and what's said of them:
 /// the problems (a known difference that didn't show, and the corpus's files FreeCAD
 /// couldn't read and meshes Silico couldn't make, for display or for a study), the notes (the
-/// B-reps the corpus's FreeCAD wrote, and how many parts a study meshes), and each known
-/// difference that showed.
+/// B-reps the corpus's FreeCAD wrote, how many parts a study meshes, and those Silico has no
+/// solid of), and each known difference that showed.
 fn without_known(
     source: Source,
     cases: &[Case],
@@ -220,13 +220,18 @@ fn without_known(
         }) => {
             let mut problems = unread;
             problems.extend(corpus::meshes(cases)?);
-            let unmeshed = corpus::study_meshes(&solids)?;
+            let study = corpus::study_meshes(&solids)?;
             notes.push(format!(
                 "a study meshes {} of the {} parts that are one solid",
-                solids.len() - unmeshed.len(),
+                study.meshed,
                 solids.len()
             ));
-            problems.extend(unmeshed);
+            for part in study.refused {
+                notes.push(format!(
+                    "Silico has no solid of one for a study to mesh: {part}"
+                ));
+            }
+            problems.extend(study.unmeshed);
             let (rest, known, missing) = corpus::without_known(
                 differences,
                 corpus::KNOWN,

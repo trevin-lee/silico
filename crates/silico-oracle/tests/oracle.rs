@@ -447,9 +447,9 @@ fn a_part_the_converter_refuses_is_refused_saying_why() {
 
 #[test]
 fn a_study_meshes_a_corpus_parts_one_solid_and_nothing_beside_it() {
-    // Three STEP files: a box with a square face beside it, as NIST's have loose faces and
-    // edges, whose box alone is meshed; two boxes, which a study doesn't take; and, not a file
-    // at all, a part that's gone, which is said and not passed over.
+    // Two STEP files: a box with a square face beside it, as NIST's have loose faces and edges,
+    // whose box alone is meshed; and two boxes, which a study doesn't take. And, not a file at
+    // all, a part that's gone, which Silico has no solid of, said and not counted.
     let temp = tempfile::Builder::new()
         .prefix("silico-corpus-")
         .tempdir()
@@ -485,22 +485,22 @@ fn a_study_meshes_a_corpus_parts_one_solid_and_nothing_beside_it() {
     };
     assert_eq!(faces(&corpus.cases[0].shape), 7);
     assert_eq!(faces(&solids[0].shape), 6);
-    assert_eq!(
-        silico_oracle::corpus::study_meshes(&solids).unwrap(),
-        Vec::<String>::new()
-    );
+    let study = silico_oracle::corpus::study_meshes(&solids).unwrap();
+    let all = silico_oracle::corpus::StudyMeshes {
+        meshed: 1,
+        ..Default::default()
+    };
+    assert_eq!(study, all);
     let mut gone = solids[0].clone();
     gone.name = "gone.stp".to_owned();
     gone.shape = Shape::Brep {
         path: dir.join("gone.brep").to_str().unwrap().to_owned(),
     };
     solids.push(gone);
-    let found = silico_oracle::corpus::study_meshes(&solids).unwrap();
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(
-        found[0].starts_with("gone.stp: a study can't have it: "),
-        "{found:?}"
-    );
+    let study = silico_oracle::corpus::study_meshes(&solids).unwrap();
+    assert_eq!((study.meshed, study.unmeshed.len()), (1, 0), "{study:?}");
+    assert_eq!(study.refused.len(), 1, "{study:?}");
+    assert!(study.refused[0].starts_with("gone.stp: "), "{study:?}");
 }
 
 #[test]
