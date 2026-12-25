@@ -94,13 +94,13 @@ private:
 
 std::unique_ptr<StepWriter> step_writer();
 
-struct StepHold;
+struct StepLink;
 struct StepNoted;
 struct StepNote;
 struct StepFar;
 struct StepUnits;
 struct StepFrame;
-struct StepOperator;
+struct StepPlacement;
 struct StepCounts;
 struct StepProduct;
 struct StepPlaced;
@@ -118,19 +118,19 @@ public:
 
   bool parsed() const;
   uint32_t number(uint32_t index) const;
-  rust::Vec<StepNoted> noted() const;
+  rust::Vec<StepNoted> noted(uint64_t most);
   StepNote note(StepNoted noted) const;
   StepFar far_point(double limit) const;
   rust::Vec<uint32_t> stated() const;
-  rust::Vec<StepHold> holds(uint64_t most) const;
-  uint32_t placed_no_part() const;
-  rust::Vec<StepFrame> frames() const;
-  rust::Vec<StepUnits> units() const;
+  rust::Vec<StepLink> links(uint64_t most);
+  rust::Vec<uint32_t> roots();
+  rust::Vec<StepFrame> frames_in(uint32_t representation) const;
+  StepPlacement placement(uint32_t by, uint32_t from, uint32_t to) const;
+  rust::Vec<StepUnits> units(uint64_t most);
   uint32_t angle_in(uint32_t representation);
 
   bool transfer(uint64_t most);
   StepCounts counts() const;
-  rust::Vec<StepOperator> operators() const;
 
   uint32_t shapes() const;
   uint32_t entity(uint32_t shape) const;
@@ -145,7 +145,7 @@ public:
   StepPlaced place(uint32_t solid) const;
   std::unique_ptr<std::string> brep_there(uint32_t solid) const;
 
-  uint64_t unplaced() const;
+  uint32_t unread() const;
   uint32_t triangulated() const;
   uint32_t other_files() const;
 

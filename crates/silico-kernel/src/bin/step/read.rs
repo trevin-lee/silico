@@ -3,9 +3,11 @@
 //! OCCT from: the file parsed; what its solids rest on, its points, its assembly, its units,
 //! and its frames checked, before anything is transferred, since OCCT hangs or crashes on some
 //! and guesses at the rest; the whole transferred, healed; its solids counted, before any is
-//! measured; and what came of each checked, once however often it's placed. What a file is
-//! refused for is decided in [`rules`], from facts the C++ gives.
+//! measured, and held to where the file puts them; and what came of each checked, once however
+//! often it's placed. What a file is refused for is decided in [`rules`] and [`places`], from
+//! facts the C++ gives.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;
 
 use silico_kernel::worker::{check_description, check_finite};
@@ -18,8 +20,13 @@ use silico_protocol::{
 
 use super::ffi;
 
+#[path = "places.rs"]
+mod places;
 #[path = "rules.rs"]
 mod rules;
+
+use places::{Facts, Stands};
+use rules::Assembly;
 
 /// `file`'s solids, each sound or what it came as instead, and what in it isn't a solid;
 /// refused ([`Refusal::StepNotRead`]) if it isn't STEP, or is a file Silico won't read.
@@ -32,13 +39,15 @@ pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
     if !reading.parsed() {
         return Err(refused(&reading, StepFault::NotStep));
     }
-    if let Some(fault) = before(reading.as_mut())? {
-        return Err(refused(&reading, fault));
-    }
+    let stands = match before(reading.as_mut())? {
+        Ok(stands) => stands,
+        Err(fault) => return Err(refused(&reading, fault)),
+    };
     let numbered = reading.as_mut().transfer(MAX_STEP_PLACES).map_err(thrown)?;
-    if let Some(fault) = after(&reading, numbered)? {
-        return Err(refused(&reading, fault));
-    }
+    let left = match after(&reading, numbered, &stands)? {
+        Ok(left) => left,
+        Err(fault) => return Err(refused(&reading, fault)),
+    };
     let shapes = (0..reading.shapes())
         .map(|n| shape(&reading, n))
         .collect::<Result<Vec<_>, Failure>>()?;
@@ -49,53 +58,85 @@ pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
         shapes,
         solids,
         loose: counts(&reading.counts().map_err(thrown)?).loose,
-        unplaced: reading.unplaced().map_err(thrown)?,
+        unplaced: left + u64::from(reading.unread().map_err(thrown)?),
         triangulated: reading.triangulated().map_err(thrown)?,
         other_files: reading.other_files().map_err(thrown)?,
     })
 }
 
-/// What keeps the file from being transferred at all, if anything.
-fn before(mut reading: Pin<&mut ffi::StepReading>) -> Result<Option<StepFault>, Failure> {
-    for noted in reading.noted().map_err(thrown)? {
-        let fault = rules::note_fault(&reading.note(noted).map_err(thrown)?);
-        if fault.is_some() {
-            return Ok(fault);
+/// Where the file puts its solids; or what keeps it from being transferred at all.
+fn before(mut reading: Pin<&mut ffi::StepReading>) -> Result<Result<Stands, StepFault>, Failure> {
+    // Listed only so far as they come to more places than an assembly may have.
+    let links = reading.as_mut().links(MAX_STEP_PLACES).map_err(thrown)?;
+    for noted in reading.as_mut().noted(MAX_STEP_PLACES).map_err(thrown)? {
+        if let Some(fault) = rules::note_fault(&reading.note(noted).map_err(thrown)?) {
+            return Ok(Err(fault));
         }
     }
     let far = reading.far_point(MAX_STEP_COORDINATE).map_err(thrown)?;
     if far.entity != 0 {
-        return Ok(Some(StepFault::FarPoint {
+        return Ok(Err(StepFault::FarPoint {
             entity: far.entity,
             value: far.value,
         }));
     }
-    // Listed only so far as they come to more places than an assembly may have.
-    let holds = reading.holds(MAX_STEP_PLACES).map_err(thrown)?;
-    let assembly = rules::Assembly::new(&holds);
+    let assembly = Assembly::new(links, &reading.stated().map_err(thrown)?);
     if let Some(fault) = assembly.fault() {
-        return Ok(Some(fault));
+        return Ok(Err(fault));
     }
-    let entity = reading.placed_no_part().map_err(thrown)?;
-    if entity != 0 {
-        return Ok(Some(StepFault::NoPart { entity }));
-    }
-    let frames = reading.frames().map_err(thrown)?;
-    if let Some(fault) = frames.iter().find_map(rules::frame_fault) {
-        return Ok(Some(fault));
-    }
-    let units = reading.units().map_err(thrown)?;
-    let stated = reading.stated().map_err(thrown)?;
-    assembly
-        .units_fault(&units, &stated, |representation| {
+    let units = reading.as_mut().units(MAX_STEP_PLACES).map_err(thrown)?;
+    let fault = assembly
+        .units_fault(&units, |representation| {
             reading.as_mut().angle_in(representation)
         })
-        .map_err(thrown)
+        .map_err(thrown)?;
+    if let Some(fault) = fault {
+        return Ok(Err(fault));
+    }
+    let facts = facts(reading, &assembly, &units)?;
+    Ok(places::stands(&assembly, &facts))
 }
 
-/// What keeps the solids transferred from being gone through, if anything: too many, a
-/// placement OCCT doesn't make as it's stated, or no order to number them in.
-fn after(reading: &ffi::StepReading, numbered: bool) -> Result<Option<StepFault>, Failure> {
+/// What the file says of where `assembly`'s solids stand.
+fn facts(
+    mut reading: Pin<&mut ffi::StepReading>,
+    assembly: &Assembly,
+    units: &[ffi::StepUnits],
+) -> Result<Facts, Failure> {
+    let roots: BTreeSet<u32> = reading
+        .as_mut()
+        .roots()
+        .map_err(thrown)?
+        .into_iter()
+        .collect();
+    let mut placements = BTreeMap::new();
+    for one in assembly.placements() {
+        let by = reading.placement(one.by, one.from, one.to);
+        placements.insert(one, by.map_err(thrown)?);
+    }
+    let mut frames = BTreeMap::new();
+    for shape in roots.iter().flat_map(|&root| assembly.shapes_of(root)) {
+        frames.insert(shape, reading.frames_in(shape).map_err(thrown)?);
+    }
+    Ok(Facts {
+        roots,
+        units: units
+            .iter()
+            .map(|one| (one.representation, one.length))
+            .collect(),
+        placements,
+        frames,
+    })
+}
+
+/// How many of the places the file gives its solids none came to; or what keeps those
+/// transferred from being gone through: too many, no order to number them in, or one that isn't
+/// where the file puts it.
+fn after(
+    reading: &ffi::StepReading,
+    numbered: bool,
+    stands: &Stands,
+) -> Result<Result<u64, StepFault>, Failure> {
     // One a drawing brings again where it stands is the same solid, so they're counted placed;
     // but past the places an assembly may have, none was gone through to be.
     let all = reading.counts().map_err(thrown)?.solids;
@@ -105,13 +146,26 @@ fn after(reading: &ffi::StepReading, numbered: bool) -> Result<Option<StepFault>
         u64::from(reading.solids())
     };
     if solids > u64::from(MAX_STEP_SOLIDS) {
-        return Ok(Some(StepFault::TooManySolids { solids }));
+        return Ok(Err(StepFault::TooManySolids { solids }));
     }
-    let operators = reading.operators().map_err(thrown)?;
-    if let Some(fault) = operators.iter().find_map(rules::operator_fault) {
-        return Ok(Some(fault));
+    if !numbered {
+        return Ok(Err(StepFault::Unnumbered));
     }
-    Ok((!numbered).then_some(StepFault::Unnumbered))
+    let came = (0..reading.solids())
+        .map(|n| {
+            let shape = reading.shape_of(n).map_err(thrown)?;
+            Ok((reading.entity(shape).map_err(thrown)?, place(reading, n)?))
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
+    Ok(stands.left(&reading.stated().map_err(thrown)?, &came))
+}
+
+/// Where the `n`th solid is.
+fn place(reading: &ffi::StepReading, n: u32) -> Result<StepPlace, Failure> {
+    let ffi::StepPlaced { rows } = reading.place(n).map_err(thrown)?;
+    Ok(StepPlace(
+        [0, 1, 2].map(|row| [0, 1, 2, 3].map(|k| rows[4 * row + k])),
+    ))
 }
 
 /// What came of the `n`th shape: the solid, or why it isn't sound.
@@ -206,8 +260,7 @@ fn measured(brep: Vec<u8>) -> Result<StepCame, Failure> {
 /// past a kilometre is measured there, since the box may reach further than the solid.
 fn placed(reading: &ffi::StepReading, n: u32, shapes: &[StepShape]) -> Result<StepSolid, Failure> {
     let shape = reading.shape_of(n).map_err(thrown)?;
-    let ffi::StepPlaced { rows } = reading.place(n).map_err(thrown)?;
-    let place = StepPlace([0, 1, 2].map(|row| [0, 1, 2, 3].map(|k| rows[4 * row + k])));
+    let place = place(reading, n)?;
     let bounds = match shapes.get(shape as usize).map(|shape| &shape.came) {
         Some(StepCame::Solid(solid)) => solid.summary.bounds,
         _ => None,

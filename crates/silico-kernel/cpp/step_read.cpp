@@ -11,7 +11,6 @@
 #include <cstdint>
 #include <map>
 #include <memory>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -28,6 +27,42 @@ StepCounts of(const silico_step::Counts &counts) {
 // An entity's index as OCCT's calls take it.
 int index_of(uint32_t index) { return static_cast<int>(index); }
 uint32_t index_of(int index) { return static_cast<uint32_t>(index); }
+
+rust::Vec<double> of(const std::vector<double> &numbers) {
+  rust::Vec<double> all;
+  for (const double one : numbers) {
+    all.push_back(one);
+  }
+  return all;
+}
+
+StepDirection of(const silico_step::Ratios &given) {
+  return {given.has_value(), of(given.value_or(std::vector<double>()))};
+}
+
+StepFrame of(const silico_step::Frame &one) {
+  return {index_of(one.entity), of(one.origin), of(one.axis), of(one.reference)};
+}
+
+StepWay way_of(silico_step::Way way) {
+  switch (way) {
+  case silico_step::Way::Within:
+    return StepWay::Within;
+  case silico_step::Way::Own:
+    return StepWay::Own;
+  case silico_step::Way::Placed:
+    return StepWay::Placed;
+  case silico_step::Way::Backwards:
+    return StepWay::Backwards;
+  case silico_step::Way::Nowhere:
+    return StepWay::Nowhere;
+  case silico_step::Way::Lost:
+    return StepWay::Lost;
+  case silico_step::Way::Unsaid:
+    return StepWay::Unsaid;
+  }
+  throw Standard_OutOfRange("a way that isn't one");
+}
 } // namespace
 
 StepReading::StepReading(rust::Slice<const uint8_t> file)
@@ -42,9 +77,9 @@ uint32_t StepReading::number(uint32_t index) const {
   return static_cast<uint32_t>(reading_->number(index_of(index)));
 }
 
-rust::Vec<StepNoted> StepReading::noted() const {
+rust::Vec<StepNoted> StepReading::noted(uint64_t most) {
   rust::Vec<StepNoted> all;
-  for (const auto &[entity, nth] : reading_->noted()) {
+  for (const auto &[entity, nth] : reading_->noted(most)) {
     all.push_back({index_of(entity), index_of(nth)});
   }
   return all;
@@ -69,36 +104,52 @@ rust::Vec<uint32_t> StepReading::stated() const {
   return all;
 }
 
-rust::Vec<StepHold> StepReading::holds(uint64_t most) const {
-  rust::Vec<StepHold> all;
-  for (const auto &[holder, held] : reading_->holds(most)) {
-    all.push_back({index_of(holder), index_of(held)});
+rust::Vec<StepLink> StepReading::links(uint64_t most) {
+  rust::Vec<StepLink> all;
+  for (const silico_step::Link &one : reading_->links(most)) {
+    all.push_back({index_of(one.holder), index_of(one.held), way_of(one.way), index_of(one.by),
+                   index_of(one.from), index_of(one.to)});
   }
   return all;
 }
 
-uint32_t StepReading::placed_no_part() const { return index_of(reading_->placed_no_part()); }
+rust::Vec<uint32_t> StepReading::roots() {
+  rust::Vec<uint32_t> all;
+  for (const int one : reading_->roots()) {
+    all.push_back(index_of(one));
+  }
+  return all;
+}
 
-rust::Vec<StepFrame> StepReading::frames() const {
-  auto ratios = [](const std::optional<std::vector<double>> &given) {
-    rust::Vec<double> all;
-    for (const double ratio : given.value_or(std::vector<double>())) {
-      all.push_back(ratio);
-    }
-    return all;
-  };
+rust::Vec<StepFrame> StepReading::frames_in(uint32_t representation) const {
   rust::Vec<StepFrame> all;
-  for (const silico_step::Frame &one : reading_->frames()) {
-    all.push_back({index_of(one.entity), one.axis.has_value(), ratios(one.axis),
-                   one.reference.has_value(), ratios(one.reference)});
+  for (const silico_step::Frame &one : reading_->frames_in(index_of(representation))) {
+    all.push_back(of(one));
   }
   return all;
 }
 
-rust::Vec<StepUnits> StepReading::units() const {
+StepPlacement StepReading::placement(uint32_t by, uint32_t from, uint32_t to) const {
+  const silico_step::Placement placement =
+      reading_->placement(index_of(by), index_of(from), index_of(to));
+  StepPlacement out;
+  for (const silico_step::Frame &one : placement.frames) {
+    out.frames.push_back(of(one));
+  }
+  if (const auto &with = placement.with) {
+    StepOperator one{index_of(with->entity), of(with->origin), with->scale, {}};
+    for (const silico_step::Ratios &axis : with->axes) {
+      one.axes.push_back(of(axis));
+    }
+    out.operators.push_back(std::move(one));
+  }
+  return out;
+}
+
+rust::Vec<StepUnits> StepReading::units(uint64_t most) {
   rust::Vec<StepUnits> all;
-  for (const silico_step::Units &one : reading_->units()) {
-    all.push_back({index_of(one.representation), one.length, one.angle, one.places});
+  for (const silico_step::Units &one : reading_->units(most)) {
+    all.push_back({index_of(one.representation), one.length, one.angle});
   }
   return all;
 }
@@ -134,23 +185,6 @@ bool StepReading::transfer(uint64_t most) {
 }
 
 StepCounts StepReading::counts() const { return of(reading_->counts()); }
-
-rust::Vec<StepOperator> StepReading::operators() const {
-  rust::Vec<StepOperator> all;
-  for (const silico_step::Operator &one : reading_->operators()) {
-    StepOperator out{index_of(one.entity), one.unmade, one.scale, {}, {}, one.solids, one.leaves};
-    for (size_t k = 0; k < one.axes.size(); ++k) {
-      if (const auto &axis = one.axes[k]) {
-        out.given[k] = true;
-        out.axes[3 * k] = axis->X();
-        out.axes[3 * k + 1] = axis->Y();
-        out.axes[3 * k + 2] = axis->Z();
-      }
-    }
-    all.push_back(out);
-  }
-  return all;
-}
 
 const silico_step::Placed &StepReading::first(uint32_t shape) const {
   return placed_.at(first_.at(shape));
@@ -207,7 +241,7 @@ std::unique_ptr<std::string> StepReading::brep_there(uint32_t solid) const {
       brep_bytes(sound(shape_of(solid)).Located(placed_.at(solid).at)));
 }
 
-uint64_t StepReading::unplaced() const { return reading_->unplaced(placed_); }
+uint32_t StepReading::unread() const { return reading_->unread(); }
 
 uint32_t StepReading::triangulated() const { return reading_->triangulated(); }
 

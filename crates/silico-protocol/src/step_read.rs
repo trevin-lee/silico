@@ -75,8 +75,10 @@ pub struct StepRead {
     pub solids: Vec<StepSolid>,
     /// What came in no solid.
     pub loose: LooseShapes,
-    /// Solids the file states that came to no place: in no product, or in one an assembly
-    /// says it uses without saying where, or of a kind OCCT reads only as part of another.
+    /// The places the file gives its solids that none came to, a solid it gives none counted
+    /// once: one in no product, or in one an assembly says it uses without saying where, or of
+    /// a kind OCCT reads only as part of another; and those written so that OCCT doesn't know
+    /// them for solids.
     pub unplaced: u64,
     /// The solids and shells the file holds as triangles, which aren't read.
     pub triangulated: u32,
@@ -209,12 +211,13 @@ pub enum StepFault {
     /// A placement that's neither from a frame to a frame nor by an operator: OCCT leaves what
     /// it places where it was drawn.
     NoFrames { entity: u32 },
-    /// A mapped shape that another is tied to: OCCT moves the first, and leaves the other's
-    /// solids where they were drawn, or for a drawing brings the shape once more there.
-    Leaves { entity: u32 },
     /// A use of a part whose place is stated of a shape that's no part's: OCCT leaves it where
     /// it was drawn, or out.
     NoPart { entity: u32 },
+    /// A solid OCCT read somewhere the file doesn't put it, or more often than it does: where
+    /// the shape it's in is tied to one that's mapped, OCCT moves only the mapped one, and of
+    /// the places a use gives a part it takes one part's shape and the last's place.
+    Misplaced { entity: u32 },
     /// The solids come to more than [`MAX_STEP_SOLIDS`].
     TooManySolids { solids: u64 },
     /// Marked where they stand, the solids that failed change the order of the rest, so
@@ -420,19 +423,19 @@ impl StepFault {
                 ),
                 "place the part itself in the program that made it, and export it again".to_owned(),
             ),
-            StepFault::Leaves { entity } => (
-                format!(
-                    "the STEP file's placement #{entity} moves a shape that others are tied to, \
-                     and OCCT would leave their solids where they were drawn"
-                ),
-                "place the part itself in the program that made it, and export it again".to_owned(),
-            ),
             StepFault::NoPart { entity } => (
                 format!(
                     "the STEP file's use #{entity} of a part places a shape that's no part's, so \
                      what stands there isn't known"
                 ),
                 damaged(),
+            ),
+            StepFault::Misplaced { entity } => (
+                format!(
+                    "the STEP file's solid #{entity} was read where the file doesn't put it, or \
+                     more often than it does"
+                ),
+                format!("export the part it's in to a file of its own: {EXPORT}"),
             ),
             StepFault::TooManySolids { solids } => (
                 format!(
@@ -749,16 +752,17 @@ mod tests {
                 &damaged,
             ),
             (
-                StepFault::Leaves { entity: 88 },
-                "the STEP file's placement #88 moves a shape that others are tied to, and OCCT \
-                 would leave their solids where they were drawn",
-                "place the part itself in the program that made it, and export it again",
-            ),
-            (
                 StepFault::NoPart { entity: 71 },
                 "the STEP file's use #71 of a part places a shape that's no part's, so what \
                  stands there isn't known",
                 &damaged,
+            ),
+            (
+                StepFault::Misplaced { entity: 214 },
+                "the STEP file's solid #214 was read where the file doesn't put it, or more \
+                 often than it does",
+                "export the part it's in to a file of its own: export the file again as STEP \
+                 (AP203, AP214, or AP242)",
             ),
             (
                 StepFault::FarPoint {
@@ -860,6 +864,25 @@ mod tests {
                 },
                 "the STEP file's unit of length for its representation #214 is 1e300 mm, and \
                  Silico reads one from 1e-7 to 1e7 mm",
+                &damaged,
+            ),
+            // Rounded, each would be the limit it's past.
+            (
+                StepFault::LengthUnit {
+                    entity: 214,
+                    millimetres: 10_000_001.0,
+                },
+                "the STEP file's unit of length for its representation #214 is 1.0000001e7 mm, \
+                 and Silico reads one from 1e-7 to 1e7 mm",
+                &damaged,
+            ),
+            (
+                StepFault::LengthUnit {
+                    entity: 214,
+                    millimetres: 0.999_999_9e-7,
+                },
+                "the STEP file's unit of length for its representation #214 is 9.999999e-8 mm, \
+                 and Silico reads one from 1e-7 to 1e7 mm",
                 &damaged,
             ),
             (

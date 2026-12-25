@@ -36,10 +36,39 @@ mod ffi {
         Vertex = 3,
     }
 
-    /// A file's entity that holds another (step.h says what the reader's numbers are).
-    struct StepHold {
+    /// How one entity stands in another that holds it, as step_read.h's `Way` has them.
+    #[repr(u8)]
+    #[derive(Debug)]
+    enum StepWay {
+        /// Where it was drawn.
+        Within,
+        /// So too, the shape of a part or one tied to that: where nothing uses the part, OCCT
+        /// moves it by a frame among its items.
+        Own,
+        /// Where a placement puts it.
+        Placed,
+        /// Where one puts its holder in it.
+        Backwards,
+        /// Nowhere.
+        Nowhere,
+        /// By the place of a shape that's no part's.
+        Lost,
+        /// Where the file doesn't put it, though OCCT goes there: a part placed for another, or
+        /// a shape a drawing's tie brings once more.
+        Unsaid,
+    }
+
+    /// That one of a file's entities holds another (step.h says what the reader's numbers
+    /// are). `by` is the placement, its frames measured in the representations `from`, what's
+    /// placed, and `to`; or the use whose place is lost. Each 0 for none.
+    #[derive(Debug, Clone, Copy)]
+    struct StepLink {
         holder: u32,
         held: u32,
+        way: StepWay,
+        by: u32,
+        from: u32,
+        to: u32,
     }
 
     /// Which of the notes OCCT made of an entity, or of the file as a whole (0), from 1.
@@ -66,37 +95,46 @@ mod ffi {
     }
 
     /// A representation's units, a length's in millimetres and an angle's in radians, each 0 if
-    /// it has none; and whether it says where a part goes.
+    /// it has none.
+    #[derive(Debug, Clone, Copy)]
     struct StepUnits {
         representation: u32,
         length: f64,
         angle: f64,
-        places: bool,
     }
 
-    /// A frame a solid stands by: the ratios its axis and its reference direction are written
-    /// with, each if it's given.
+    /// A direction, if it's given: the ratios it's written with.
+    #[derive(Debug, Clone)]
+    struct StepDirection {
+        given: bool,
+        ratios: Vec<f64>,
+    }
+
+    /// A frame: its origin's coordinates, none unless there are three, its axis (its z), and
+    /// its reference direction (toward its x).
     #[derive(Debug, Clone)]
     struct StepFrame {
         entity: u32,
-        has_axis: bool,
-        axis: Vec<f64>,
-        has_reference: bool,
-        reference: Vec<f64>,
+        origin: Vec<f64>,
+        axis: StepDirection,
+        reference: StepDirection,
     }
 
-    /// A placement by an operator: its scale, which of its three axes it gives, those axes one
-    /// after another, and how many solids came of what it places; one by nothing OCCT knows
-    /// (`unmade`); or one by two frames that `leaves` so many of its solids where they were
-    /// drawn.
+    /// A transformation operator: its origin, as a frame's, its scale, and its three axes.
+    #[derive(Debug, Clone)]
     struct StepOperator {
         entity: u32,
-        unmade: bool,
+        origin: Vec<f64>,
         scale: f64,
-        given: [bool; 3],
-        axes: [f64; 9],
-        solids: u64,
-        leaves: u64,
+        axes: Vec<StepDirection>,
+    }
+
+    /// What a placement goes by: two frames, from the first to the second; or one operator; or
+    /// nothing OCCT knows.
+    #[derive(Debug, Clone)]
+    struct StepPlacement {
+        frames: Vec<StepFrame>,
+        operators: Vec<StepOperator>,
     }
 
     /// Shapes counted, as `silico_protocol::ShapeCounts` is.
@@ -145,18 +183,18 @@ mod ffi {
         fn step_reading<'a>(file: &'a [u8]) -> Result<UniquePtr<StepReading<'a>>>;
         fn parsed(self: &StepReading) -> bool;
         fn number(self: &StepReading, entity: u32) -> Result<u32>;
-        fn noted(self: &StepReading) -> Result<Vec<StepNoted>>;
+        fn noted(self: Pin<&mut StepReading>, most: u64) -> Result<Vec<StepNoted>>;
         fn note(self: &StepReading, noted: StepNoted) -> Result<StepNote>;
         fn far_point(self: &StepReading, limit: f64) -> Result<StepFar>;
         fn stated(self: &StepReading) -> Result<Vec<u32>>;
-        fn holds(self: &StepReading, most: u64) -> Result<Vec<StepHold>>;
-        fn placed_no_part(self: &StepReading) -> Result<u32>;
-        fn frames(self: &StepReading) -> Result<Vec<StepFrame>>;
-        fn units(self: &StepReading) -> Result<Vec<StepUnits>>;
+        fn links(self: Pin<&mut StepReading>, most: u64) -> Result<Vec<StepLink>>;
+        fn roots(self: Pin<&mut StepReading>) -> Result<Vec<u32>>;
+        fn frames_in(self: &StepReading, representation: u32) -> Result<Vec<StepFrame>>;
+        fn placement(self: &StepReading, by: u32, from: u32, to: u32) -> Result<StepPlacement>;
+        fn units(self: Pin<&mut StepReading>, most: u64) -> Result<Vec<StepUnits>>;
         fn angle_in(self: Pin<&mut StepReading>, representation: u32) -> Result<u32>;
         fn transfer(self: Pin<&mut StepReading>, most: u64) -> Result<bool>;
         fn counts(self: &StepReading) -> Result<StepCounts>;
-        fn operators(self: &StepReading) -> Result<Vec<StepOperator>>;
         fn shapes(self: &StepReading) -> u32;
         fn entity(self: &StepReading, shape: u32) -> Result<u32>;
         fn came(self: &StepReading, shape: u32) -> Result<bool>;
@@ -168,7 +206,7 @@ mod ffi {
         fn shape_of(self: &StepReading, solid: u32) -> Result<u32>;
         fn place(self: &StepReading, solid: u32) -> Result<StepPlaced>;
         fn brep_there(self: &StepReading, solid: u32) -> Result<UniquePtr<CxxString>>;
-        fn unplaced(self: &StepReading) -> Result<u64>;
+        fn unread(self: &StepReading) -> Result<u32>;
         fn triangulated(self: &StepReading) -> Result<u32>;
         fn other_files(self: &StepReading) -> Result<u32>;
     }

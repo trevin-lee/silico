@@ -159,7 +159,7 @@ def main(path):
         if not abs(got - want) <= HEALED * number(entry["area"][0]):
             wrong.append(f"{name}: the volume is {got!r}, and {want!r} was written")
     if read != VALID:
-        wrong.append(f"{read} of {len(random)} random files read as they were written, and {VALID} are of valid solids")
+        wrong.append(f"{read} of {len(random)} random files gave a volume to check, and {VALID} are of valid solids")
 
     if wrong:
         print("\n".join(wrong), file=sys.stderr)

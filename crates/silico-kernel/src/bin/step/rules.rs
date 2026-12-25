@@ -1,36 +1,26 @@
-//! What a STEP file is refused for (docs/ports/step-import.md, *Hostile files*), decided from
-//! the facts OCCT's reader gives of it: what it couldn't take of what a solid rests on, an
-//! assembly that holds itself, one with too many ways down it, a unit that's missing or no
-//! unit, and a placement OCCT wouldn't make as it's stated. Entities are by their index in the
-//! reader's model, and a fault's are made the file's own numbers last ([`by_number`]).
+//! What a STEP file is refused for before any of it is transferred (docs/ports/step-import.md,
+//! *The worker*), decided from the facts OCCT's reader gives of it: what it couldn't take of what
+//! a solid rests on, an assembly that holds itself, one with too many ways down it, a part placed
+//! by a shape that's no part's, and a unit that's missing or no unit. (Where its solids stand is
+//! [`super::places`]'s.) Entities are by their index in the reader's model, and a fault's are
+//! made the file's own numbers last ([`by_number`]).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use silico_protocol::vec3::{cross, dot, norm, normalize};
 use silico_protocol::{MAX_STEP_PLACES, STEP_ANGLE_UNITS, STEP_LENGTH_UNITS, StepFault};
 
-use crate::ffi::{StepFrame, StepHold, StepNote, StepOperator, StepUnits};
-
-/// How far a placement's scale may be from 1: a rounding of it.
-const ROUNDING: f64 = 1e-14;
-
-/// The sine of the angle at which two directions are one way to OCCT (`Precision::Angular`,
-/// 1e-12) and ten times that, so that none it takes for one is let by.
-const PARALLEL: f64 = 1e-11;
-
-/// The least a direction's ratio may be, either way, for OCCT to take none of it
-/// (`Precision::IsInfinite`).
-const NO_RATIO: f64 = 1e100;
+use crate::ffi::{StepLink, StepNote, StepUnits, StepWay};
 
 /// What a note OCCT made as it read the file, of the file itself or of what a solid rests on,
 /// refuses it for, if anything. Of the file: a reference to nothing, a number given twice, or
 /// a statement passed by, since any solid may rest on it; its header states nothing Silico
 /// reads. Of an entity: all but what leaves a solid whole, a name that isn't text, a whole
-/// number written as another, and a unit's dimensions, which OCCT reads nothing of; and what
-/// is looked for itself, a representation's context and the units among a context's
-/// ([`Assembly::units_fault`]). What a plain `SHAPE_REPRESENTATION` holds that OCCT doesn't
-/// know may be a drawing's, so it's let by; a solid's own kinds of representation hold no
-/// such thing.
+/// number written as another, and a unit's dimensions and what kind of curve or surface a
+/// B-spline's is or its knots are, which OCCT makes nothing of; and what is looked for itself, a
+/// representation's context and the units among a context's ([`Assembly::units_fault`]). An
+/// item OCCT doesn't know in a plain `SHAPE_REPRESENTATION` may be a drawing's, so it's let by
+/// (a solid or a mapped shape lost so is counted); a solid's own kinds of representation hold no
+/// such thing, and none holds nothing at all.
 pub(super) fn note_fault(note: &StepNote) -> Option<StepFault> {
     let StepNote {
         entity,
@@ -52,68 +42,145 @@ pub(super) fn note_fault(note: &StepNote) -> Option<StepFault> {
     }
     let whole = sort.ends_with(" not a quoted String")
         || sort.ends_with(" was rounded")
-        || ["context_of_items", "dimensions", "units", "unit"]
+        || [
+            "context_of_items",
+            "dimensions",
+            "units",
+            "unit",
+            "curve_form",
+            "surface_form",
+            "knot_spec",
+        ]
+        .into_iter()
+        .any(of)
+        || ["b_spline_curve_form", "b_spline_surface_form", "knot_type"]
             .into_iter()
-            .any(of)
-        || (kind == "StepShape_ShapeRepresentation" && of("representation_item"));
+            .any(|name| said.starts_with(&format!("Enumeration {name} ")))
+        || (kind == "StepShape_ShapeRepresentation"
+            && of("representation_item")
+            && sort.ends_with(" has illegal type"));
     (!whole).then_some(StepFault::Unread {
         entity: *entity,
         what,
     })
 }
 
-/// What OCCT would turn of a frame a solid stands by: one whose axis or reference direction is
-/// no direction (fewer than three ratios, none but 0, or one past any), whose two are one
-/// way, or that gives an axis other than z and no reference. OCCT then takes a direction of its
-/// own where the standard (ISO 10303-42) takes x, square to the axis; along z they agree.
-pub(super) fn frame_fault(frame: &StepFrame) -> Option<StepFault> {
-    let direction = |given: bool, ratios: &[f64], unsaid: [f64; 3]| {
-        if !given {
-            return Some(unsaid);
-        }
-        let ratios = <[f64; 3]>::try_from(ratios).ok()?;
-        (ratios.iter().all(|ratio| ratio.abs() < NO_RATIO) && dot(ratios, ratios) > 0.0)
-            .then_some(ratios)
-    };
-    let said = direction(frame.has_axis, &frame.axis, [0.0, 0.0, 1.0]).is_some_and(|z| {
-        let x = direction(frame.has_reference, &frame.reference, [1.0, 0.0, 0.0]);
-        let along_z = z[0] == 0.0 && z[1] == 0.0 && z[2] > 0.0;
-        x.is_some_and(|x| norm(cross(normalize(z), normalize(x))) > PARALLEL)
-            && (frame.has_reference || along_z)
-    });
-    (!said).then_some(StepFault::AxesUnsaid {
-        entity: frame.entity,
-    })
+/// A placement, and the representations its frames are measured in, as a [`StepLink`] has them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct By {
+    pub(super) by: u32,
+    pub(super) from: u32,
+    pub(super) to: u32,
 }
 
-/// What holds what in a file, as OCCT goes from one to the other: products, representations,
-/// and solids.
+impl By {
+    pub(super) fn of(link: &StepLink) -> Self {
+        Self {
+            by: link.by,
+            from: link.from,
+            to: link.to,
+        }
+    }
+}
+
+/// What holds what in a file, as OCCT goes from one to the other: parts, representations, and
+/// solids.
 #[derive(Debug, Default)]
 pub(super) struct Assembly {
-    /// Each entity that holds any, and those it holds, one for each time.
-    held: BTreeMap<u32, Vec<u32>>,
+    /// Each entity that holds any, and its links to those it holds, one for each time.
+    held: BTreeMap<u32, Vec<StepLink>>,
     /// Each held, and those that hold it.
     holders: BTreeMap<u32, Vec<u32>>,
+    /// Those with a solid the file states somewhere below them, and the solids.
+    over: BTreeSet<u32>,
+    solids: BTreeSet<u32>,
 }
 
 impl Assembly {
-    pub(super) fn new(holds: &[StepHold]) -> Self {
-        let mut all = Self::default();
-        for hold in holds {
-            all.held.entry(hold.holder).or_default().push(hold.held);
-            all.holders.entry(hold.held).or_default().push(hold.holder);
+    pub(super) fn new(links: Vec<StepLink>, solids: &[u32]) -> Self {
+        let mut all = Self {
+            over: solids.iter().copied().collect(),
+            solids: solids.iter().copied().collect(),
+            ..Self::default()
+        };
+        for link in links {
+            all.held.entry(link.holder).or_default().push(link);
+            all.holders.entry(link.held).or_default().push(link.holder);
+        }
+        let mut next = solids.to_vec();
+        while let Some(at) = next.pop() {
+            for &holder in all.holders.get(&at).into_iter().flatten() {
+                if all.over.insert(holder) {
+                    next.push(holder);
+                }
+            }
         }
         all
     }
 
-    /// What keeps OCCT from going down it, if anything: that it holds itself, or comes to more
-    /// than [`MAX_STEP_PLACES`] places.
+    pub(super) fn is_solid(&self, entity: u32) -> bool {
+        self.solids.contains(&entity)
+    }
+
+    /// The links the file states that lead to a solid, from any entity, in their holders' order.
+    fn stated(&self) -> impl Iterator<Item = &StepLink> {
+        self.held.keys().flat_map(|&at| self.down(at))
+    }
+
+    /// The same, from `at`.
+    pub(super) fn down(&self, at: u32) -> impl Iterator<Item = &StepLink> {
+        self.held
+            .get(&at)
+            .into_iter()
+            .flatten()
+            .filter(|link| link.way != StepWay::Unsaid && self.over.contains(&link.held))
+    }
+
+    /// The entities over a solid that nothing holds, by the file's own account.
+    pub(super) fn tops(&self) -> Vec<u32> {
+        let held: BTreeSet<u32> = self.stated().map(|link| link.held).collect();
+        self.held
+            .keys()
+            .copied()
+            .filter(|top| !held.contains(top) && self.down(*top).next().is_some())
+            .collect()
+    }
+
+    /// The placements any solid stands by.
+    pub(super) fn placements(&self) -> BTreeSet<By> {
+        self.stated()
+            .filter(|link| matches!(link.way, StepWay::Placed | StepWay::Backwards))
+            .map(By::of)
+            .collect()
+    }
+
+    /// The shapes of the part `part` that a frame among their items would move, those with a
+    /// solid in them.
+    pub(super) fn shapes_of(&self, part: u32) -> impl Iterator<Item = u32> {
+        self.down(part)
+            .filter(|link| link.way == StepWay::Own)
+            .map(|link| link.held)
+    }
+
+    /// What keeps OCCT from going down it, if anything: that it holds itself, comes to more
+    /// than [`MAX_STEP_PLACES`] places, or uses a part by the place of a shape that's no part's,
+    /// a solid in one or the other.
     pub(super) fn fault(&self) -> Option<StepFault> {
         if let Some(entity) = self.holds_itself() {
             return Some(StepFault::HoldsItself { entity });
         }
         let places = self.places();
-        (places > MAX_STEP_PLACES).then_some(StepFault::TooManyPlaces { places })
+        if places > MAX_STEP_PLACES {
+            return Some(StepFault::TooManyPlaces { places });
+        }
+        self.held
+            .values()
+            .flatten()
+            .filter(|link| link.way == StepWay::Lost)
+            .filter(|link| self.over.contains(&link.held) || self.over.contains(&link.from))
+            .map(|link| link.by)
+            .min()
+            .map(|entity| StepFault::NoPart { entity })
     }
 
     /// An entity that holds itself, or none: the first one come back to, going into each entity
@@ -136,7 +203,7 @@ impl Assembly {
                     .held
                     .get(&at)
                     .and_then(|held| held.get(*looked_at))
-                    .copied();
+                    .map(|link| link.held);
                 *looked_at += 1;
                 match next {
                     Some(next) if on_the_way.contains(&next) => return Some(next),
@@ -178,13 +245,13 @@ impl Assembly {
         while let Some(at) = next.pop_front() {
             let here = ways.get(&at).copied().unwrap_or_default();
             places = places.saturating_add(here);
-            for &held in self.held.get(&at).into_iter().flatten() {
-                let there = ways.entry(held).or_default();
+            for link in self.held.get(&at).into_iter().flatten() {
+                let there = ways.entry(link.held).or_default();
                 *there = there.saturating_add(here);
-                if let Some(left) = waiting.get_mut(&held) {
+                if let Some(left) = waiting.get_mut(&link.held) {
                     *left -= 1;
                     if *left == 0 {
-                        next.push_back(held);
+                        next.push_back(link.held);
                     }
                 }
             }
@@ -192,41 +259,24 @@ impl Assembly {
         places
     }
 
-    /// The entities with one of `solids` somewhere below them, and the solids.
-    fn above(&self, solids: &[u32]) -> BTreeSet<u32> {
-        let mut above: BTreeSet<u32> = solids.iter().copied().collect();
-        let mut next: Vec<u32> = solids.to_vec();
-        while let Some(at) = next.pop() {
-            for &holder in self.holders.get(&at).into_iter().flatten() {
-                if above.insert(holder) {
-                    next.push(holder);
-                }
-            }
-        }
-        above
-    }
-
-    /// The first of the file's `units` a solid would be read wrong by, if any, `solids` being
-    /// those the file states: a length unit that's missing or no size of one, for a
-    /// representation of solids or one that says where they go; or such an angle unit, where
-    /// `angle_in` finds an entity of the representation that states an angle (0 for none).
+    /// The first of the file's `units` a solid would be read wrong by, if any: a length unit
+    /// that's missing or no size of one, for a representation of solids or one that measures a
+    /// placement one stands by; or such an angle unit, where `angle_in` finds an entity of the
+    /// representation that states an angle (0 for none).
     pub(super) fn units_fault<E>(
         &self,
         units: &[StepUnits],
-        solids: &[u32],
         mut angle_in: impl FnMut(u32) -> Result<u32, E>,
     ) -> Result<Option<StepFault>, E> {
-        let above = self.above(solids);
+        let measures: BTreeSet<u32> = self
+            .placements()
+            .into_iter()
+            .flat_map(|one| [one.from, one.to])
+            .collect();
         for one in units {
             let entity = one.representation;
-            let reads = above.contains(&entity);
-            // One that places a part is of the product it goes in, or of none.
-            let places = one.places
-                && self
-                    .holders
-                    .get(&entity)
-                    .is_none_or(|of| of.iter().any(|product| above.contains(product)));
-            if !reads && !places {
+            let reads = self.over.contains(&entity);
+            if !reads && !measures.contains(&entity) {
                 continue;
             }
             if one.length == 0.0 {
@@ -263,44 +313,6 @@ fn within(size: f64, [least, most]: [f64; 2]) -> bool {
     (least..=most).contains(&size)
 }
 
-/// What OCCT wouldn't do of a placement `by` an operator that places any solid: scale it,
-/// mirror it, or take the axes left out as the standard does. It takes the operator's origin
-/// and its first and third axes, or makes the third of the first two. Of one by nothing it
-/// knows it does nothing, and a shape tied to the one a mapped item maps it leaves where it was.
-pub(super) fn operator_fault(by: &StepOperator) -> Option<StepFault> {
-    if by.solids == 0 {
-        return None;
-    }
-    let entity = by.entity;
-    if by.unmade {
-        return Some(StepFault::NoFrames { entity });
-    }
-    if by.leaves > 0 {
-        return Some(StepFault::Leaves { entity });
-    }
-    let [x, y, z] = [0, 1, 2].map(|k| [0, 1, 2].map(|i| by.axes[3 * k + i]));
-    match by.given {
-        // As the standard has it: an axis along each of the file's.
-        [false, false, false] => {}
-        [true, true, true] => {
-            let hand = dot(cross(x, y), z);
-            if hand < 0.0 {
-                return Some(StepFault::Mirrors { entity });
-            }
-            // Two along one line, or an axis of no length.
-            if hand == 0.0 || hand.is_nan() {
-                return Some(StepFault::AxesUnsaid { entity });
-            }
-        }
-        _ => return Some(StepFault::AxesUnsaid { entity }),
-    }
-    let off = (by.scale - 1.0).abs();
-    (off > ROUNDING || off.is_nan()).then_some(StepFault::Scales {
-        entity,
-        scale: by.scale,
-    })
-}
-
 /// `fault` with each entity by the number the file knows it by, which `number` gives of its
 /// index in the model.
 pub(super) fn by_number<E>(
@@ -322,8 +334,8 @@ pub(super) fn by_number<E>(
         | StepFault::Mirrors { entity }
         | StepFault::AxesUnsaid { entity }
         | StepFault::NoFrames { entity }
-        | StepFault::Leaves { entity }
-        | StepFault::NoPart { entity } => *entity = number(*entity)?,
+        | StepFault::NoPart { entity }
+        | StepFault::Misplaced { entity } => *entity = number(*entity)?,
         StepFault::NotStep
         | StepFault::Damaged { .. }
         | StepFault::TooManyPlaces { .. }
@@ -339,12 +351,41 @@ mod tests {
 
     use super::*;
 
-    fn assembly(holds: &[(u32, u32)]) -> Assembly {
-        let holds: Vec<StepHold> = holds
+    /// One that holds another where it was drawn.
+    fn link(holder: u32, held: u32) -> StepLink {
+        StepLink {
+            holder,
+            held,
+            way: StepWay::Within,
+            by: 0,
+            from: 0,
+            to: 0,
+        }
+    }
+
+    /// One that places another by `by`, from the frame of `from` to that of `to`.
+    fn places(holder: u32, held: u32, [by, from, to]: [u32; 3]) -> StepLink {
+        StepLink {
+            way: StepWay::Placed,
+            by,
+            from,
+            to,
+            ..link(holder, held)
+        }
+    }
+
+    /// An assembly that holds so, whose solids are 90 to 999.
+    fn linked(links: Vec<StepLink>) -> Assembly {
+        let solids: BTreeSet<u32> = links
             .iter()
-            .map(|&(holder, held)| StepHold { holder, held })
+            .map(|link| link.held)
+            .filter(|&held| (90..1000).contains(&held))
             .collect();
-        Assembly::new(&holds)
+        Assembly::new(links, &solids.into_iter().collect::<Vec<_>>())
+    }
+
+    fn assembly(holds: &[(u32, u32)]) -> Assembly {
+        linked(holds.iter().map(|&(a, b)| link(a, b)).collect())
     }
 
     #[test]
@@ -420,31 +461,102 @@ mod tests {
         );
     }
 
+    /// A part (1) with the shape 11 that uses another (2), whose shape 12 holds the solid 90, by
+    /// the placement 50 and by the shape of a part that's none of them; and one (3) of the shape
+    /// 13 that uses 4, of no solid, by 51.
+    fn a_part_that_uses_another() -> Vec<StepLink> {
+        let own = |part, shape| StepLink {
+            way: StepWay::Own,
+            ..link(part, shape)
+        };
+        vec![
+            own(1, 11),
+            places(1, 2, [50, 12, 11]),
+            StepLink {
+                way: StepWay::Unsaid,
+                ..link(1, 6)
+            },
+            own(2, 12),
+            link(12, 90),
+            own(3, 13),
+            places(3, 4, [51, 14, 13]),
+            own(4, 14),
+            own(6, 16),
+            link(16, 91),
+        ]
+    }
+
+    #[test]
+    fn whats_over_a_solid_is_gone_down_by_what_the_file_says() {
+        let all = linked(a_part_that_uses_another());
+        let down = |at: u32| -> Vec<u32> { all.down(at).map(|link| link.held).collect() };
+        // To the solid, but not to the part OCCT places instead, nor to the shape that holds
+        // none.
+        assert_eq!(down(1), [2]);
+        assert_eq!(down(2), [12]);
+        assert_eq!(down(12), [90]);
+        assert!(down(3).is_empty() && down(77).is_empty());
+        // Nothing the file says holds 1 or 6; 3 has no solid.
+        assert_eq!(all.tops(), [1, 6]);
+        assert_eq!((all.is_solid(90), all.is_solid(12)), (true, false));
+        // A part's own shapes with a solid in them, and the placements one stands by.
+        assert_eq!(all.shapes_of(2).collect::<Vec<_>>(), [12]);
+        assert_eq!(all.shapes_of(1).count(), 0);
+        let by = By {
+            by: 50,
+            from: 12,
+            to: 11,
+        };
+        assert_eq!(all.placements(), BTreeSet::from([by]));
+    }
+
+    #[test]
+    fn a_use_by_a_shape_thats_no_parts_is_refused_where_a_solid_is_in_either() {
+        // The use 70 of the part 2, by the shape 21.
+        let lost = |used: u32, shape: u32| {
+            let lost = StepLink {
+                way: StepWay::Lost,
+                by: 70,
+                from: shape,
+                ..link(1, used)
+            };
+            linked(vec![
+                lost,
+                link(2, 12),
+                link(12, 90),
+                link(3, 13),
+                link(21, 91),
+            ])
+            .fault()
+        };
+        let refused = Some(StepFault::NoPart { entity: 70 });
+        assert_eq!(lost(2, 22), refused);
+        assert_eq!(lost(3, 21), refused);
+        assert_eq!(lost(3, 22), None);
+        // The first of two.
+        let two = [80, 70].map(|by| StepLink {
+            way: StepWay::Lost,
+            by,
+            ..link(by, 12)
+        });
+        let two = two.into_iter().chain([link(12, 90)]).collect();
+        assert_eq!(linked(two).fault(), refused);
+    }
+
     const MM: StepUnits = StepUnits {
         representation: 0,
         length: 1.0,
         angle: 1.0,
-        places: false,
     };
 
-    /// The fault of `units`, of an assembly that `holds` so, whose solids are 90 and past, each
-    /// representation in `angles` stating one at the entity beside it.
-    fn units(
-        holds: &[(u32, u32)],
-        units: &[StepUnits],
-        angles: &[(u32, u32)],
-    ) -> Option<StepFault> {
-        let mut solids: Vec<u32> = holds
-            .iter()
-            .map(|hold| hold.1)
-            .filter(|&n| n >= 90)
-            .collect();
-        solids.dedup();
+    /// The fault of `units`, of an assembly linked so, each representation in `angles` stating
+    /// one at the entity beside it.
+    fn units(links: &[StepLink], units: &[StepUnits], angles: &[(u32, u32)]) -> Option<StepFault> {
         let found = |representation: u32| {
             let at = angles.iter().find(|angle| angle.0 == representation);
             Ok::<u32, Infallible>(at.map_or(0, |angle| angle.1))
         };
-        match assembly(holds).units_fault(units, &solids, found) {
+        match linked(links.to_vec()).units_fault(units, found) {
             Ok(fault) => fault,
             Err(never) => match never {},
         }
@@ -453,7 +565,7 @@ mod tests {
     #[test]
     fn a_representation_of_solids_needs_a_length_unit_of_a_size_one_has() {
         // 10 holds the solid 90; 20 holds nothing.
-        let holds = [(10, 90)];
+        let holds = [link(10, 90)];
         let of = |representation: u32, length: f64| {
             units(
                 &holds,
@@ -495,45 +607,42 @@ mod tests {
             ..MM
         };
         assert_eq!(
-            units(&[(10, 20), (20, 90)], &[bare], &[]),
+            units(&[link(10, 20), link(20, 90)], &[bare], &[]),
             Some(StepFault::NoLengthUnit { entity: 10 })
         );
     }
 
     #[test]
     fn a_representation_that_places_a_part_needs_a_length_unit_if_a_solid_is_below() {
-        // The product 1 has the representation 11 and uses 2, whose own, 12, holds a solid; the
-        // product 3 has 13 and uses 4, whose own, 14, holds none.
-        let holds = [(1, 11), (1, 2), (2, 12), (12, 90), (3, 13), (3, 4), (4, 14)];
-        let of = |representation: u32, places: bool| {
+        let links = a_part_that_uses_another();
+        let of = |representation: u32| {
             let bare = StepUnits {
                 representation,
                 length: 0.0,
                 angle: 0.0,
-                places,
             };
             // It takes no angle, whatever it holds.
-            units(&holds, &[bare], &[(11, 5), (13, 5)])
+            units(&links, &[bare], &[(11, 5), (13, 5)])
         };
-        assert_eq!(of(11, true), Some(StepFault::NoLengthUnit { entity: 11 }));
-        assert_eq!(of(11, false), None);
-        assert_eq!(of(13, true), None);
-        // One that's in no product.
-        assert_eq!(of(50, true), Some(StepFault::NoLengthUnit { entity: 50 }));
-        assert_eq!(of(50, false), None);
-        // With its length unit it needs no angle's.
+        // The two that measure 2's place in 1; not those of the use of 4, which has no solid,
+        // nor one in nothing.
+        assert_eq!(of(11), Some(StepFault::NoLengthUnit { entity: 11 }));
+        assert_eq!(of(12), Some(StepFault::NoLengthUnit { entity: 12 }));
+        for other in [13, 14, 50] {
+            assert_eq!(of(other), None, "{other}");
+        }
+        // With its length unit the one that only places needs no angle's.
         let lengths = StepUnits {
             representation: 11,
             angle: 0.0,
-            places: true,
             ..MM
         };
-        assert_eq!(units(&holds, &[lengths], &[(11, 5)]), None);
+        assert_eq!(units(&links, &[lengths], &[(11, 5)]), None);
     }
 
     #[test]
     fn an_angle_unit_is_needed_only_where_an_angle_is_stated() {
-        let holds = [(10, 90), (20, 91)];
+        let holds = [link(10, 90), link(20, 91)];
         let of = |representation: u32, angle: f64| {
             units(
                 &holds,
@@ -578,7 +687,7 @@ mod tests {
 
     #[test]
     fn the_first_of_the_units_at_fault_is_said_and_a_failed_search_is_an_error() {
-        let holds = [(10, 90), (20, 91)];
+        let holds = [link(10, 90), link(20, 91)];
         let bare = |representation: u32| StepUnits {
             representation,
             length: 0.0,
@@ -594,7 +703,7 @@ mod tests {
             ..MM
         };
         assert_eq!(
-            assembly(&holds).units_fault(&[turned], &[90, 91], |_| Err("OCCT threw")),
+            linked(holds.to_vec()).units_fault(&[turned], |_| Err("OCCT threw")),
             Err("OCCT threw")
         );
     }
@@ -668,6 +777,18 @@ mod tests {
                 other,
                 "Parameter n0.2 (representation_item) : Entity has illegal type",
             ),
+            // Nothing where an item was: a solid's own reference, lost.
+            (
+                "StepShape_ShapeRepresentation",
+                missing,
+                "Parameter n0.4 (representation_item) not an Entity",
+            ),
+            // Another of a B-spline's than what kind it is.
+            (
+                "StepGeom_BSplineCurveWithKnots",
+                "Parameter #%d (%s) is not an enumeration",
+                "Parameter #4 (closed_curve) is not an enumeration",
+            ),
         ] {
             let what = said.to_owned();
             assert_eq!(
@@ -706,181 +827,24 @@ mod tests {
                 other,
                 "Parameter n0.4 (representation_item) : Entity has illegal type",
             ),
+            (
+                "StepGeom_BSplineCurveWithKnots",
+                "Enumeration b_spline_curve_form has not an allowed value",
+                "Enumeration b_spline_curve_form has not an allowed value",
+            ),
+            (
+                "StepGeom_BSplineSurfaceWithKnots",
+                "Enumeration b_spline_surface_form has not an allowed value",
+                "Enumeration b_spline_surface_form has not an allowed value",
+            ),
+            (
+                "StepGeom_BSplineCurveWithKnots",
+                "Parameter #%d (%s) is not an enumeration",
+                "Parameter #9 (knot_spec) is not an enumeration",
+            ),
         ] {
             assert_eq!(of(kind, sort, said), None, "{kind}: {said}");
         }
-    }
-
-    /// Whether a frame of this axis and reference direction, each if it's given, is refused.
-    fn turned(axis: Option<&[f64]>, reference: Option<&[f64]>) -> bool {
-        let frame = StepFrame {
-            entity: 31,
-            has_axis: axis.is_some(),
-            axis: axis.unwrap_or_default().to_vec(),
-            has_reference: reference.is_some(),
-            reference: reference.unwrap_or_default().to_vec(),
-        };
-        match frame_fault(&frame) {
-            None => false,
-            Some(fault) => {
-                assert_eq!(fault, StepFault::AxesUnsaid { entity: 31 });
-                true
-            }
-        }
-    }
-
-    #[test]
-    fn a_frame_occt_takes_as_the_standard_does_is_taken_and_no_other() {
-        const Z: Option<&[f64]> = Some(&[0.0, 0.0, 1.0]);
-        const X: Option<&[f64]> = Some(&[1.0, 0.0, 0.0]);
-        // Both, of any length and not square; either left out, or both, along z.
-        for (axis, reference) in [
-            (Z, X),
-            (Some(&[0.0, 3.0, 4.0][..]), Some(&[0.0, 1.0, 0.0][..])),
-            (Some(&[0.0, 0.0, 1e90]), Some(&[1e-90, 0.0, 0.0])),
-            (Z, Some(&[1e-6, 0.0, 1.0])),
-            (Z, None),
-            (Some(&[0.0, 0.0, 0.5]), None),
-            (None, X),
-            (None, None),
-        ] {
-            assert!(!turned(axis, reference), "{axis:?} {reference:?}");
-        }
-        // No reference and an axis that isn't z, where OCCT's x is −x for one down z; the two
-        // one way, either sense, or within what OCCT calls one; a reference along the z an axis
-        // left out is; and one that's no direction: none, two ratios, all 0, or past any.
-        for (axis, reference) in [
-            (Some(&[0.0, 0.0, -1.0][..]), None),
-            (Some(&[1e-9, 0.0, 1.0]), None),
-            (Some(&[1.0, 0.0, 0.0]), None),
-            (Z, Z),
-            (Z, Some(&[0.0, 0.0, -2.0])),
-            (Z, Some(&[1e-12, 0.0, 1.0])),
-            (None, Z),
-            (Z, Some(&[])),
-            (Z, Some(&[1.0, 0.0])),
-            (Z, Some(&[0.0, 0.0, 0.0])),
-            (Z, Some(&[1e100, 0.0, 0.0])),
-            (Z, Some(&[f64::NAN, 0.0, 0.0])),
-            (Some(&[]), X),
-            (Some(&[0.0, 0.0, 0.0]), X),
-            (Some(&[0.0, 0.0, -1e100]), X),
-        ] {
-            assert!(turned(axis, reference), "{axis:?} {reference:?}");
-        }
-    }
-
-    /// An operator that places two solids, right-handed and unscaled.
-    fn operator() -> StepOperator {
-        StepOperator {
-            entity: 88,
-            unmade: false,
-            scale: 1.0,
-            given: [true; 3],
-            axes: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
-            solids: 2,
-            leaves: 0,
-        }
-    }
-
-    #[test]
-    fn a_placement_occt_makes_as_its_stated_is_taken() {
-        assert_eq!(operator_fault(&operator()), None);
-        for change in [
-            // Turned half round about x, z down with it: no mirror.
-            StepOperator {
-                axes: [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, -1.0],
-                ..operator()
-            },
-            // Axes of other lengths, and not quite square, say a hand all the same.
-            StepOperator {
-                axes: [3.0, 0.0, 0.0, 0.1, 0.5, 0.0, 0.0, 0.0, 1e-3],
-                ..operator()
-            },
-            // None given, whatever the rest holds.
-            StepOperator {
-                given: [false; 3],
-                axes: [0.0; 9],
-                ..operator()
-            },
-            StepOperator {
-                scale: 1.0 + 4e-15,
-                ..operator()
-            },
-        ] {
-            assert_eq!(operator_fault(&change), None);
-        }
-    }
-
-    #[test]
-    fn a_placement_occt_wouldnt_make_as_its_stated_is_refused_if_it_places_a_solid() {
-        let refused = |change: StepOperator, fault: StepFault| {
-            assert_eq!(operator_fault(&change), Some(fault));
-            let nothing = StepOperator {
-                solids: 0,
-                ..change
-            };
-            assert_eq!(operator_fault(&nothing), None);
-        };
-        for scale in [2.0, 0.0, -1.0, 1.0 + 1e-12, f64::INFINITY] {
-            refused(
-                StepOperator {
-                    scale,
-                    ..operator()
-                },
-                StepFault::Scales { entity: 88, scale },
-            );
-        }
-        let nan = StepOperator {
-            scale: f64::NAN,
-            ..operator()
-        };
-        assert!(matches!(
-            operator_fault(&nan),
-            Some(StepFault::Scales { entity: 88, .. })
-        ));
-        // Mirrored in each axis's plane, and scaled too.
-        for k in 0..3 {
-            let mut mirrored = operator();
-            mirrored.axes[4 * k] = -1.0;
-            mirrored.scale = 2.0;
-            refused(mirrored, StepFault::Mirrors { entity: 88 });
-        }
-        // Each axis left out, and each two; two along one line; and one of no length.
-        for given in [
-            [false, true, true],
-            [true, false, true],
-            [true, true, false],
-            [true, false, false],
-            [false, true, false],
-            [false, false, true],
-        ] {
-            refused(
-                StepOperator {
-                    given,
-                    ..operator()
-                },
-                StepFault::AxesUnsaid { entity: 88 },
-            );
-        }
-        for axes in [
-            [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
-            [f64::NAN, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
-        ] {
-            refused(
-                StepOperator { axes, ..operator() },
-                StepFault::AxesUnsaid { entity: 88 },
-            );
-        }
-        // By nothing OCCT knows, whatever the rest holds.
-        refused(
-            StepOperator {
-                unmade: true,
-                ..operator()
-            },
-            StepFault::NoFrames { entity: 88 },
-        );
     }
 
     #[test]
@@ -907,6 +871,12 @@ mod tests {
                 StepFault::Mirrors { entity },
                 StepFault::AxesUnsaid { entity },
                 StepFault::NoFrames { entity },
+                StepFault::NoPart { entity },
+                StepFault::Misplaced { entity },
+                StepFault::Unread {
+                    entity,
+                    what: "OCCT's words".to_owned(),
+                },
                 StepFault::NoAngleUnit {
                     entity,
                     angle: entity + 1,
@@ -918,6 +888,9 @@ mod tests {
         }
         for fault in [
             StepFault::NotStep,
+            StepFault::Damaged {
+                what: "Ident defined SEVERAL TIMES : #18".to_owned(),
+            },
             StepFault::TooManyPlaces { places: 5 },
             StepFault::TooManySolids { solids: 5 },
             StepFault::Unnumbered,
