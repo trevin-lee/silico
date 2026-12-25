@@ -42,7 +42,7 @@ for path in every:
                     t = [d[0], d[-1]][0 if touches[0] else 1]
                     square = abs(abs(normal.dot((points[-1] - points[0]).normalize())) - 1) < 1e-9 if points[-1].distanceToPoint(points[0]) > 1e-9 else False
                     near[("a flat face square to the seam at its end (the rim's own)" if square else 'A SLANTED OR SIDE FACE THROUGH THE CORNER') + (', exactly' if t <= 1e-6 else ', off it')] += 1
-    turned = sum(v for k, v in kinds.items() if k.startswith('seamed') and not any(k.endswith(x) for x in ('Cylinder', 'Cone', 'Sphere', 'torus')))
+    turned = sum(v for k, v in kinds.items() if k.startswith('seamed') and not any(k.endswith(x) for x in ('Cylinder', 'Cone', 'Sphere')))
     parts['parts'] += 1; parts['with any seamed wall'] += any(k.startswith('seamed') for k in kinds); parts['with a seamed wall OCCT has no formula for'] += turned > 0
     parts['with a face along a seam or through its corner'] += any('along' in k or 'CORNER' in k for k in near); total.update(kinds); total.update(near)
     print('NIST', name, 'solids', len(shape.Solids), 'setting %.3g' % setting, dict(kinds), dict(near), flush=True)

@@ -2545,8 +2545,7 @@ void probe_check(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<Top
           closed = !BRep_Tool::Degenerated(edge) && BRep_Tool::IsClosed(edge, face);
         }
         const GeomAbs_SurfaceType type = BRepAdaptor_Surface(face).GetType();
-        if (closed && type != GeomAbs_Cylinder && type != GeomAbs_Cone && type != GeomAbs_Sphere &&
-            type != GeomAbs_Torus) {
+        if (closed && type != GeomAbs_Cylinder && type != GeomAbs_Cone && type != GeomAbs_Sphere) {
           ++general;
         }
       }

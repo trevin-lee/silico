@@ -70,6 +70,12 @@ def straight(r0, r1, lo, hi, bore):
     a, b, e, f = s.p(bore, lo), s.p(r0, lo), s.p(r1, hi), s.p(bore, hi)
     s.line(a, b); s.line(b, e); s.line(e, f); s.line(f, a)
     return Part(rho, lo, hi, bore, s.d)
+def filleted(r, f, lo, hi, bore):  # a plain cylinder, both rims rounded: a ring's quarter each
+    rho = lambda z: r if lo + f <= z <= hi - f else r - f + math.sqrt(max(f * f - (z - (hi - f if z > 0 else lo + f)) ** 2, 0.0))
+    s = Sketch("s0000001", "Profile", "xz")
+    a, b, c, d, e, g = s.p(bore, lo), s.p(r - f, lo), s.p(r, lo + f), s.p(r, hi - f), s.p(r - f, hi), s.p(bore, hi); m, n = s.p(r - f, lo + f), s.p(r - f, hi - f)
+    s.line(a, b); s.arc(m, b, c); s.line(c, d); s.arc(n, d, e); s.line(e, g); s.line(g, a)
+    return Part(rho, lo, hi, bore, s.d, (lo + f, hi - f))
 def slab(d, w, ang, L):  # {d <= n.p <= d + w}, n at a right angle left of `ang`, 2 L long
     c, s = math.cos(ang), math.sin(ang); n = (-s, c)
     at = lambda a, b: (a * c + b * n[0], a * s + b * n[1])
@@ -98,7 +104,8 @@ def setting(part, d, w, ang, L, up, down):
 def widest(part): return max(part.rho(part.lo + (part.hi - part.lo) * i / 200) for i in range(201))
 PARTS = {"barrel": arced(-15, 0, 25, -7, 7, 0), "barrelb": arced(-15, 0, 25, -7, 7, 3), "small": arced(-3, 0, 5, -1.4, 1.4, 0.6), "long": arced(-90, 0, 100, -28, 28, 0),
          "big": arced(-150, 0, 250, -70, 70, 30), "ball": arced(0, 0, 10, -6, 6, 0), "bead": arced(6, 0, 5, -3, 3, 3), "spool": arced(34, 0, 25, -7, 7, 3, True),
-         "cylinder": straight(10, 10, -7, 7, 0), "cone": straight(10, 8, -7, 7, 0)}
+         "cylinder": straight(10, 10, -7, 7, 0), "cone": straight(10, 8, -7, 7, 0),
+         "round": filleted(10, 2, -7, 7, 0), "roundb": filleted(10, 1, -7, 7, 3)}
 def write(folder, name, made, facts):
     json.dump(made, open('%s/%s.silico' % (folder, name), 'w')); facts['name'] = name
     WANT[folder][name] = facts
