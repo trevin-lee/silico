@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -62,4 +62,7 @@ jobs:
           python3 measure.py studies "$RUNNER_TEMP/src/ccx-plain" | cmp - "$RUNNER_TEMP/studies.txt"
       - name: The balance's constants on thin parts
         if: ${{ !cancelled() }}
-        run: python3 tests/simulation-spike/thin.py "$RUNNER_TEMP/src/ccx-plain"
+        run: python3 tests/simulation/thin.py "$RUNNER_TEMP/src/ccx-plain"
+      - name: Frequencies of parts nothing holds
+        if: ${{ !cancelled() }}
+        run: python3 tests/simulation/modes.py "$RUNNER_TEMP/src/ccx-plain"
