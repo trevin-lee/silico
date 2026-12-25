@@ -152,8 +152,9 @@ fn a_base_that_doesnt_move_balances_as_the_rest_does() {
 
 /// Two rollers 10⁻⁴ rad apart barely hold a bar along y: its end leans, so that its normal is
 /// (1, −10⁻⁴, 0). That end alone can push back along y, so 1 N that way takes 10⁴ N along x, which
-/// the other roller gives back. Rounding is worth 3 parts in 10⁵ of what's loaded, and the pushes
-/// are off by 5 in 10⁶, so ten times that, rounded up, is let through.
+/// the other roller gives back. Each part of each push may be off by the share of itself that
+/// rounding is worth of the load, which the balance works out: some 3 in 10⁵ here, and 3 in 10¹³
+/// where the bar is pulled along itself.
 #[test]
 fn two_rollers_nearly_parallel_hold_what_they_can() {
     let lean = 1e-4;
@@ -182,10 +183,16 @@ fn two_rollers_nearly_parallel_hold_what_they_can() {
     let fixtures = json!([{"type": "roller", "faces": ["x0"]}, {"type": "roller", "faces": ["x1"]}, {"type": "roller", "faces": ["z0"]}]);
     let loads = json!([{"type": "force", "force": 1, "share": "each", "faces": ["y1"], "along": "y", "reversed": false}]);
     let outcome = run(bar, 5.0, [210_000.0, 0.0], fixtures, loads);
+    let balance = outcome.solved.balance;
+    let share = balance.rounding / balance.loaded;
+    assert!(within(share, 1e-4), "{balance:?}");
     let by_hand = [[-1e4, 0.0, 0.0], [1e4, -1.0, 0.0], [0.0; 3]];
     for (pushed, by_hand) in outcome.reactions.fixtures.iter().zip(by_hand) {
-        let off = norm(sub(pushed.force, by_hand)) / 1e4;
-        assert!(within(off, 1e-4), "{:?}, not {by_hand:?}", pushed.force);
+        // Along x of the 10⁴ N there, and along y and z of the 1 N loaded.
+        for (axis, of) in [1e4, 1.0, 1.0].into_iter().enumerate() {
+            let off = (pushed.force[axis] - by_hand[axis]).abs() / of;
+            assert!(within(off, share), "{:?}, not {by_hand:?}", pushed.force);
+        }
     }
 }
 
