@@ -510,6 +510,14 @@ pub(super) struct Span {
     far: f64,
 }
 
+/// What a turn, or an edge, is looked along in to find a place of it: this many parts.
+const PARTS: i32 = 256;
+
+/// How far along all of them the first `n` go.
+fn part(n: i32) -> f64 {
+    f64::from(n) / f64::from(PARTS)
+}
+
 /// A cone about a hole's axis, by the lines up it from its point.
 struct Cone {
     point: [f64; 3],
@@ -521,16 +529,16 @@ struct Cone {
 
 impl Cone {
     /// Where the line up it at `turn` meets what bounds a port or a slope, by how far off the
-    /// axis that is: the middle of the two places, and the square of how far they are either
-    /// side of it, below 0 where it misses. None if `by` is neither a cylinder nor a plane.
-    fn meets(&self, by: &Surface, turn: f64) -> Option<(f64, f64)> {
+    /// axis that is: the nearer place and the farther, one twice where there's one. None where it
+    /// misses, or `by` is neither a cylinder nor a plane.
+    fn meets(&self, by: &Surface, turn: f64) -> Option<[f64; 2]> {
         let (cos, sin) = (libm::cos(turn), libm::sin(turn));
         let [x, y] = self.square;
         let up = [0, 1, 2].map(|i| self.rises[i] + cos * x[i] + sin * y[i]);
-        match by {
+        let [near, far] = match by {
             Surface::Plane { normal, location } => {
-                let off = dot(sub(*location, self.point), *normal);
-                Some((off / dot(up, *normal), 0.0))
+                let off = dot(sub(*location, self.point), *normal) / dot(up, *normal);
+                [off, off]
             }
             Surface::Cylinder { axis, radius } => {
                 let from = cross(sub(self.point, axis.origin), axis.direction);
@@ -538,10 +546,35 @@ impl Cone {
                 let square = dot(up, up);
                 let middle = -dot(from, up) / square;
                 let rest = (dot(from, from) - radius * radius) / square;
-                Some((middle, middle * middle - rest))
+                // No number, where it misses.
+                let apart = (middle * middle - rest).sqrt();
+                [middle - apart, middle + apart]
             }
-            _ => None,
-        }
+            _ => return None,
+        };
+        // One that's less than none is on the line's other half, past the cone's point.
+        (far >= 0.0).then_some([if near >= 0.0 { near } else { far }, far])
+    }
+
+    /// The part of a turn round it that has `turn` in it, through which its lines meet `by`: its
+    /// middle and half of it, or none if they do all the way round.
+    fn stretch(&self, by: &Surface, turn: f64) -> Option<[f64; 2]> {
+        let goes = |way: f64| {
+            let misses = |part: f64| self.meets(by, turn + way * part * TAU).is_none();
+            let first = (1..=PARTS).find(|&n| misses(part(n)))?;
+            let (mut low, mut high) = (part(first - 1), part(first));
+            for _ in 0..60 {
+                let middle = low.midpoint(high);
+                if misses(middle) {
+                    high = middle;
+                } else {
+                    low = middle;
+                }
+            }
+            Some(low * TAU)
+        };
+        let (on, back) = (goes(1.0)?, goes(-1.0)?);
+        Some([turn + (on - back) / 2.0, on.midpoint(back)])
     }
 }
 
@@ -711,9 +744,9 @@ impl<'a> Read<'a> {
     fn close(&self, edges: &[u32]) -> bool {
         let mut at: BTreeMap<u32, u32> = BTreeMap::new();
         for &edge in edges {
-            let ends = match self.ends(edge) {
-                &[one] => [one, one],
-                &[a, b] => [a, b],
+            let ends = match *self.ends(edge) {
+                [one] => [one, one],
+                [a, b] => [a, b],
                 _ => return false,
             };
             for end in ends {
@@ -1117,44 +1150,66 @@ impl<'a> Read<'a> {
             .fold(f64::INFINITY, f64::min)
     }
 
-    /// How near `axis` an edge comes where `cone`, about it, meets `by`: none if that isn't
-    /// worked out. Every line up the cone that it crosses meets `by` in two places at most, the
-    /// edge at one of them or, if it turns back, at both: it's sought along its part of a turn.
+    /// How near `axis` an edge comes where `cone`, about it, meets `by`: none if that isn't a
+    /// port's or a slope's.
+    ///
+    /// Where each line up the cone meets `by`, the edge is on a curve that goes round it once.
+    /// Else it's on one round the stretch of lines that do: over their nearer places one way, and
+    /// back over their farther ones. A place on either is given by an angle, a whole turn all the
+    /// way round, so an edge is the way from its start to its end that has its middle on it.
     fn nearest_on(&self, edge: u32, cone: &Cone, by: &Surface, axis: &Axis) -> Option<f64> {
-        /// So near the middle of the two places, in millimetres, they're as good as one.
-        const ONE: f64 = 1e-6;
-        const PARTS: i32 = 256;
-        let of = |at: [f64; 3]| {
+        /// So little of a turn, in radians, is none: a nanometre, a millimetre off the axis.
+        const NONE: f64 = 1e-6;
+        if !matches!(by, Surface::Plane { .. } | Surface::Cylinder { .. }) {
+            return None;
+        }
+        let about = self.edge(edge)?;
+        let places = [about.start, about.middle, about.end].map(|at| {
             let off = point_to_line(at, axis.origin, axis.direction);
             (angle(axis, sub(at, axis.origin)), off)
-        };
-        let places: Vec<(f64, f64)> = self.places(&[edge]).map(of).collect();
-        let mut is_on = [false; 2];
-        for &(turn, off) in &places {
-            let (middle, _) = cone.meets(by, turn)?;
-            is_on[0] |= off - middle < ONE;
-            is_on[1] |= off - middle > -ONE;
-        }
+        });
+        let [(first, _), between, _] = places;
         let near = places.iter().map(|(_, off)| *off);
         let near = near.fold(f64::INFINITY, f64::min);
-        let turn = if self.close(&[edge]) {
-            Turn { from: 0.0, by: TAU }
-        } else if let Some(turn) = self.turn(edge, axis) {
-            turn
-        } else {
+        let short = |by: f64| (by + PI).rem_euclid(TAU) - PI;
+        let is_whole = self.close(&[edge]);
+        if !is_whole
+            && places
+                .iter()
+                .all(|(turn, _)| short(turn - first).abs() < NONE)
+        {
             // Straight up the cone.
             return Some(near);
+        }
+        let is_far = |(turn, off): (f64, f64)| {
+            let meets = cone.meets(by, turn);
+            meets.is_some_and(|[near, far]| (far - off).abs() < (off - near).abs())
+        };
+        let stretch = cone.stretch(by, first);
+        let [start, middle, end] = places.map(|place| match stretch {
+            None => place.0,
+            Some([middle, half]) => {
+                let round = libm::acos((short(place.0 - middle) / half).clamp(-1.0, 1.0));
+                if is_far(place) { -round } else { round }
+            }
+        });
+        let goes = if is_whole {
+            TAU
+        } else {
+            let on = |from: f64, to: f64| (to - from).rem_euclid(TAU);
+            let goes = on(start, middle) + on(middle, end);
+            // More than a turn on is less than one back.
+            if goes > TAU { goes - 2.0 * TAU } else { goes }
         };
         let off = |part: f64| {
-            let (middle, apart) = cone.meets(by, turn.from + part * turn.by)?;
-            // No number, where it misses.
-            let apart = apart.sqrt();
-            let both = is_on.into_iter().zip([middle - apart, middle + apart]);
-            let both = both.filter(|&(is_on, off)| is_on && off >= 0.0);
-            both.map(|(_, off)| off).min_by(f64::total_cmp)
+            let round = start + part * goes;
+            let (turn, is_far) = match stretch {
+                None => (round, is_far(between)),
+                Some([middle, half]) => (middle + half * libm::cos(round), libm::sin(round) < 0.0),
+            };
+            let meets = cone.meets(by, turn);
+            meets.map_or(f64::INFINITY, |[near, far]| if is_far { far } else { near })
         };
-        let off = |part: f64| off(part).unwrap_or(f64::INFINITY);
-        let part = |n: i32| f64::from(n) / f64::from(PARTS);
         let least = (0..=PARTS).min_by(|&a, &b| off(part(a)).total_cmp(&off(part(b))))?;
         // Between the parts either side of the least, a third of the way in from each in turn.
         let (mut low, mut high) = (part((least - 1).max(0)), part((least + 1).min(PARTS)));
