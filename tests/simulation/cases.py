@@ -23,15 +23,16 @@ POINTS = {"C3D4": 1, "C3D10": 4, "C3D8": 8, "C3D20": 27, "C3D20R": 8}
 
 
 # How far each mesh's values were from their answers, in percent, in the order its case reads
-# them (run 51674156077, conda-forge's build; the build from source gives the same).
+# them (run 51674156077, conda-forge's build, and the bars under their own weight and ten times
+# as long, 51704458497, the build from source; each build gives the same).
 MEASURED = {
     "cantilever C3D10 nu=0.3": {"10x1x1": (2.44, 2.59, 0.37, 5.75), "20x2x2": (1.11, 0.83, 0.87, 2.24), "40x4x4": (0.81, 0.21, 0.43, 9.56), "80x8x8": (0.72, 0.05, 0.31, 24.70)},
     "cantilever C3D10 nu=0.0": {"10x1x1": (0.16, 2.48, 1.38, 1.90), "20x2x2": (0.02, 0.85, 0.48, 0.49), "40x4x4": (0.01, 0.22, 0.12, 1.79), "80x8x8": (0.00, 0.05, 0.03, 2.73)},
     "cantilever C3D4 nu=0.3": {"10x2x2": (64.87, 73.89, 72.04, 59.85), "40x4x4": (21.29, 30.84, 30.52, 12.40)},
     "results as doubles": {"20x2x2": (1.11, 0.83, 0.87, 2.24)},
-    "cantilever, its own weight": {"20x2x2": (5.0, 5.0, 5.0, 5.0)},
-    "cantilever, slender": {"100x2x2": (5.0, 5.0, 5.0, 5.0)},
-    "the same, as doubles": {"100x2x2": (5.0, 5.0, 5.0, 5.0)},
+    "cantilever, its own weight": {"20x2x2": (0.02, 1.61, 0.92, 0.90)},
+    "cantilever, slender": {"100x2x2": (0.00, 0.18, 0.10, 0.08)},
+    "the same, as doubles": {"100x2x2": (0.00, 0.18, 0.10, 0.08)},
     "cylinder C3D10": {"2x4x2": (0.24, 2.53, 5.33), "4x8x2": (0.05, 0.92, 1.85), "8x16x2": (0.01, 0.29, 0.55), "16x32x2": (0.00, 0.08, 0.15)},
     "cylinder C3D20R": {"2x4x2": (0.04, 1.70, 2.82), "4x8x2": (0.00, 0.79, 1.31), "8x16x2": (0.00, 0.27, 0.45), "16x32x2": (0.00, 0.08, 0.13)},
     "frequency C3D10": {"10x1x1": (1.53, 1.75), "20x2x2": (0.72, 0.76), "40x4x4": (0.53, 0.54)},
@@ -49,14 +50,16 @@ def as_measured(name, size, read):
     return rows
 
 
-def held(missed, digits):
-    """The rows for a `balance` found in values given to so many `digits`: each force the
-    supports hold is off by half a last digit at most, so their sum by that of all they hold."""
-    most = 5 * 10.0**-digits
+def held(missed, rounding=None):
+    """The rows for a `balance`. In the text's six digits each force the supports hold is off by
+    half a last digit at most, so their sum by that of all they hold. In doubles what's left is
+    the solve's own `rounding`, at the free nodes and over the supports, as measured and a little
+    more: a slender part's is thousands of times a stout one's."""
     hold = max(missed["supports hold"], 1.0)
+    free, supports = rounding or (5e-6, 5e-6 * hold)
     return [
-        ("loads held, and free nodes miss by", missed["free nodes miss by"], 0, most),
-        (f"supports miss by, holding {hold:.3g} loads", missed["supports miss by"], 0, most * hold),
+        ("loads held, and free nodes miss by", missed["free nodes miss by"], 0, free),
+        (f"supports miss by, holding {hold:.3g} loads", missed["supports miss by"], 0, supports),
     ]
 
 
@@ -124,7 +127,7 @@ def bar(cells, kind):
             ("end's displacement", along, 100 * 100 / STEEL, 1e-5),
             ("side's displacement", side, -0.3 * 100 * 10 / STEEL, 1e-5),
             ("worst nodal stress", 100 + off, 100, ROUNDED),
-            *(held(balance(text, found, by_node), 6) if by_node else []),
+            *(held(balance(text, found, by_node)) if by_node else []),
         ]
 
     text = static(deck, "*DLOAD", *pull)
@@ -160,7 +163,7 @@ def cantilever(cells, poisson, kind="C3D10", length=100.0, weight=False):
     # One depth from the wall, and at the wall.
     at_depth, at_wall = mesh.at[(round(2 * nx * side / length), ny, 2 * nz)], mesh.at[(0, ny, 2 * nz)]
 
-    def read(run, results=read_frd):
+    def read(run, results=read_frd, rounding=None):
         found = results(run.path(".frd"))[0]
         stress = lambda n: found["STRESS"][n][0]
         return [
@@ -168,17 +171,16 @@ def cantilever(cells, poisson, kind="C3D10", length=100.0, weight=False):
             ("stress at mid-length", stress(at_middle), bending(length / 2), None),
             ("stress one depth from the root", stress(at_depth), bending(side), None),
             ("stress at the root" + (" (its peak: singular)" if poisson else ""), stress(at_wall), bending(0), None),
-            # Ten digits of a double's sixteen, the rest the solve's own rounding.
-            *held(balance(text, found, by_node), 6 if results is read_frd else 10),
+            *held(balance(text, found, by_node), rounding),
         ]
 
     text = static(deck, *down)
     return text, read
 
 
-def in_full(deck, by_hand):
+def in_full(deck, by_hand, rounding):
     """A static case's results as `*NODE OUTPUT, DOUBLE` writes them: the same bits as the
-    restart file's, and in better balance than six digits can show."""
+    restart file's, and in better balance than six digits can show, to `rounding`."""
     deck = deck.replace("*STATIC", "*RESTART, WRITE\n*STATIC").replace("*NODE FILE", "*NODE OUTPUT, DOUBLE").replace("*EL FILE", "*ELEMENT OUTPUT, DOUBLE")
 
     def read(run):
@@ -189,7 +191,7 @@ def in_full(deck, by_hand):
             ("nodes whose displacement is the restart's", same, len(held) / 4, 0),
             # Movements, forces, stresses, and the estimate of their error ccx gives with them.
             ("results, and an end", len(found) + ended, 5, 0),
-            *by_hand(run, read_frd_doubles),
+            *by_hand(run, read_frd_doubles, rounding),
         ]
 
     return deck, read
@@ -384,11 +386,11 @@ def every():
     for poisson in (0.3, 0.0):
         for cells in ((10, 1, 1), (20, 2, 2), (40, 4, 4), (80, 8, 8)):
             yield (f"cantilever C3D10 nu={poisson}", "x".join(map(str, cells)), *cantilever(cells, poisson))
-    yield ("results as doubles", "20x2x2", *in_full(*cantilever((20, 2, 2), 0.3)))
+    yield ("results as doubles", "20x2x2", *in_full(*cantilever((20, 2, 2), 0.3), (1e-11, 1e-11)))
     yield ("cantilever, its own weight", "20x2x2", *cantilever((20, 2, 2), 0.0, weight=True))
     slender = cantilever((100, 2, 2), 0.0, length=1000.0)
     yield ("cantilever, slender", "100x2x2", *slender)
-    yield ("the same, as doubles", "100x2x2", *in_full(*slender))
+    yield ("the same, as doubles", "100x2x2", *in_full(*slender, (1e-8, 1e-7)))
     yield ("block on a slope", "3x3x3", *slider())
     for cells in ((10, 2, 2), (40, 4, 4)):
         yield ("cantilever C3D4 nu=0.3", "x".join(map(str, cells)), *cantilever(cells, 0.3, "C3D4"))
