@@ -19,6 +19,7 @@ silico-oracle = { path = "crates/silico-oracle" }
 silico-worker = { path = "crates/silico-worker" }
 silico-mcp = { path = "crates/silico-mcp" }
 silico-render = { path = "crates/silico-render" }
+# Its view is the GPUI app's alone (the feature `view`).
 silico-surface = { path = "crates/silico-surface" }
 silico-ui = { path = "crates/silico-ui" }
 cxx = "1.0"
@@ -109,10 +110,11 @@ gpui = { version = "=0.3.0" }
 gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
 gpui_renderer_wgpu = { version = "=0.3.0" }
 gpui-core = { git = "https://github.com/trevin-lee/gpui-essentials", rev = "6dcbd3ef43b1b46c3a6f2e3a4a29973128add40d" }
-# AppKit and QuartzCore for silico-surface, the GPUI app's view on macOS: the versions wgpu-hal
-# 30 and GPUI 0.3.0 use, so the layer wgpu draws into and the view GPUI shows are their types.
+# AppKit and QuartzCore for silico-surface, the GPUI app's view on macOS, and the egui app's quits
+# there: the versions wgpu-hal 30 and GPUI 0.3.0 use, so the layer wgpu draws into and the view
+# GPUI shows are their types.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSView", "objc2-quartz-core"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSView", "objc2-quartz-core"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer"] }
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 # SIGTERM for `silico serve` (MCP's stdio shutdown), through its safe `flag::register`: no

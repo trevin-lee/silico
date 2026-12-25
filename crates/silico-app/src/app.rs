@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use eframe::egui::{self, Key, Modifiers, Ui};
@@ -589,6 +589,8 @@ pub struct App<P: Clients + 'static> {
     /// open, isn't shown over that one.
     open_numbers: BTreeMap<SessionId, u64>,
     asking: Option<Asking>,
+    /// Whether any tab held unsaved edits when the last frame ended.
+    holds_unsaved: Arc<AtomicBool>,
     /// The typed-path Open's field, kept from the last time it was open; and the typed Save
     /// As's, empty each time it opens.
     open_path: String,
@@ -763,6 +765,7 @@ impl<P: Clients + 'static> App<P> {
             quit_saves: VecDeque::new(),
             open_numbers: BTreeMap::new(),
             asking: None,
+            holds_unsaved: Arc::new(AtomicBool::new(false)),
             open_path: String::new(),
             save_as_path: String::new(),
             export: None,
@@ -1032,6 +1035,16 @@ impl<P: Clients + 'static> App<P> {
     /// Each open document's tab, in the order their opens were asked in.
     pub fn tabs(&self) -> &[Tab] {
         &self.tabs
+    }
+
+    /// Whether any tab holds unsaved edits, kept as of each frame's end: what a quit macOS
+    /// asks for between frames reads (`mac_quit`). A key typed behind a slow frame, and the
+    /// quit's behind it, both wait for that frame: the quit is then answered before the key's
+    /// own frame, so an edit it alone would have made is lost, nothing having been unsaved. A
+    /// window hidden behind that frame takes the key only once it's seen again, so any quit
+    /// till then loses it too.
+    pub fn holds_unsaved(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.holds_unsaved)
     }
 
     /// Each open document's tab, to act on as the window's controls do (a client driving
@@ -1630,18 +1643,23 @@ impl<P: Clients + 'static> App<P> {
             // taken has its change drawn there.
             ui.ctx().request_repaint();
         }
+        self.holds_unsaved
+            .store(self.any_unsaved(), Ordering::Relaxed);
         // With nothing pending, a frame each interval, whose `status` compares the files on
         // disk; with something pending, the same, the waker telling of each answer.
         ui.ctx().request_repaint_after(IDLE_FRAME);
+    }
+
+    /// Whether any tab holds edits, which neither the window's close nor a quit drops unasked.
+    fn any_unsaved(&self) -> bool {
+        self.tabs.iter().any(Tab::unsaved)
     }
 
     /// The window's close refused, if it's asked to while a tab holds edits, which it never
     /// drops unasked: the person is asked, unless a quit is already closing the tabs, which
     /// closes the window once every one has gone. Whether it was refused.
     fn refuse_close(&mut self, ctx: &egui::Context) -> bool {
-        if !ctx.input(|input| input.viewport().close_requested())
-            || !self.tabs.iter().any(Tab::unsaved)
-        {
+        if !ctx.input(|input| input.viewport().close_requested()) || !self.any_unsaved() {
             return false;
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

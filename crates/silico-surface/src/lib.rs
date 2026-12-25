@@ -6,19 +6,29 @@
 //! drawable's size, which GPUI leaves alone. The view takes no mouse and no keys of its own:
 //! the viewport covers it with a GPUI element that takes them.
 //!
+//! And the quits macOS asks for, asked about before they end the app ([`QuitRequests`]), which
+//! neither GPUI does nor winit, the egui app's: all that app takes of this crate, the view
+//! being the feature `view`'s.
+//!
 //! An FFI crate, where `unsafe` is permitted (ARCHITECTURE.md, invariant 8, which names it),
-//! for AppKit's and QuartzCore's calls, GPUI's attachment of a native view, and wgpu's surface
-//! on a layer. Elsewhere than macOS it's empty: GPUI shows native views on macOS alone.
+//! for AppKit's, QuartzCore's, and the Objective-C runtime's calls, GPUI's attachment of a
+//! native view, and wgpu's surface on a layer. Elsewhere than macOS it holds only its errors:
+//! GPUI shows native views, and macOS asks its apps to quit, on macOS alone.
 
 // FFI crate: `unsafe` is permitted here (ARCHITECTURE.md, invariant 8).
 #![allow(unsafe_code)]
 
+use std::ffi::CStr;
 use std::fmt;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "view"))]
 mod macos;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "view"))]
 pub use macos::MetalView;
+#[cfg(target_os = "macos")]
+mod quit;
+#[cfg(target_os = "macos")]
+pub use quit::{QuitRequests, unhide};
 
 /// Why the view couldn't be made, shown, or drawn into.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,3 +64,61 @@ impl fmt::Display for SurfaceError {
 }
 
 impl std::error::Error for SurfaceError {}
+
+/// Why the quits macOS asks for can't be caught: it then ends the app without asking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuitError {
+    /// AppKit asks on the main thread alone, and this wasn't it.
+    NotMainThread,
+    /// The app has no delegate class of this name, the one it was looked for by.
+    NoDelegate(&'static CStr),
+    /// The app's delegate answers them itself, or they're caught already.
+    Answered,
+}
+
+impl fmt::Display for QuitError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            QuitError::NotMainThread => write!(
+                f,
+                "the quits macOS asks for can only be caught on the main thread, which AppKit asks on"
+            ),
+            QuitError::NoDelegate(name) => write!(
+                f,
+                "the quits macOS asks for can't be caught: the app has no delegate class named {}",
+                name.to_string_lossy()
+            ),
+            QuitError::Answered => write!(
+                f,
+                "the quits macOS asks for can't be caught: the app's delegate answers them already"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for QuitError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn why_quits_cant_be_caught_is_said() {
+        for (error, said) in [
+            (
+                QuitError::NotMainThread,
+                "the quits macOS asks for can only be caught on the main thread, which AppKit asks on",
+            ),
+            (
+                QuitError::NoDelegate(c"SomeDelegate"),
+                "the quits macOS asks for can't be caught: the app has no delegate class named SomeDelegate",
+            ),
+            (
+                QuitError::Answered,
+                "the quits macOS asks for can't be caught: the app's delegate answers them already",
+            ),
+        ] {
+            assert_eq!(error.to_string(), said);
+        }
+    }
+}

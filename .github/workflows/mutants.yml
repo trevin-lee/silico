@@ -511,7 +511,7 @@ jobs:
             fi
           done
           # The missed and timed-out mutants neither .github/mutants-triaged.txt (each argued
-          # equivalent or unreachable) nor .github/mutants-macos-only.txt (each caught by the
+          # equivalent or unreachable) nor .github/mutants-macos-only.txt (each caught by a
           # macOS lane alone, which Linux can't run) accounts for, keyed by file, function,
           # and description (.github/mutants-new.sh, which app-macos.yml's verdict reads too,
           # with the triaged list alone).

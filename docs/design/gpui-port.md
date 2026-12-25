@@ -256,8 +256,11 @@ no fork.
 ## 5. The crates
 
 - **`silico-surface`** (new, an FFI crate: its `unsafe` is AppKit's and QuartzCore's calls,
-  `NativeView::new`, and wgpu's surface on a layer). The viewport's view on macOS (`MetalView`),
-  empty elsewhere. It has no other job and stays small.
+  `NativeView::new`, wgpu's surface on a layer, and the one method added to an app delegate's
+  class). The viewport's view on macOS (`MetalView`, the feature `view`); and the quits macOS
+  asks for, asked about before they end the app (`QuitRequests`), which GPUI's app delegate
+  doesn't do and winit's doesn't either, so the egui app takes that part alone until it's
+  removed. Elsewhere, only their errors. It has no other job and stays small.
 - **`silico-app-gpui`** (new): the GPUI app. Phase 0's spike, then the port's home; renamed
   `silico-app` when the egui app is removed.
 - **`silico-ui`** (new, the port's first step): the egui app's logic that isn't egui's, moved
@@ -401,7 +404,11 @@ that `new` logs what `reap` says is in no test. It fails on a miss in those func
 can't catch, and this lane does, are in `.github/mutants-macos-only.txt`, each in one of those
 functions (`tests/mutants-summary-test.sh` checks it against `FUNCTIONS`) and naming the Metal
 test that catches it: Linux's verdict leaves them out, this one never does (both read their
-lists through `.github/mutants-new.sh`, keyed by file, function, and description).
+lists through `.github/mutants-new.sh`, keyed by file, function, and description). The list
+also holds the egui app's quits, until that app is removed: those name `quit.swift`, and aren't
+this lane's but `.github/workflows/app-quits-macos.yml`'s, each made by
+`.github/app-quits-mutants.sh` when a pull request changes the quits' code, their driver, or
+that lane's script.
 
 It runs in a process of its own on lavapipe, stopped and reported with what it had said (each
 wait's progress) if it runs past 110 seconds, so a hang says where it hung.

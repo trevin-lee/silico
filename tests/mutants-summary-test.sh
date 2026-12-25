@@ -285,15 +285,26 @@ pass
 # macOS lane mutates (app-macos.yml's FUNCTIONS, read from the workflow), naming the Metal
 # test that catches it (a test the Metal suite holds); and the macOS lane's verdict never
 # reads it, so each is still a miss there. An entry for a function the lane doesn't mutate
-# would leave its mutant tested by no lane.
+# would leave its mutant tested by no lane. Or it names quit.swift, the egui
+# app's quits' driver: app-quits-macos.yml makes its mutant, by app-quits-mutants.sh.
 functions=$(awk '/^ *FUNCTIONS: >-$/ { getline; sub(/^ +/, ""); print; exit }' "$repo/.github/workflows/app-macos.yml")
 case $functions in *'MetalView::('*) ;; *) fail "couldn't read FUNCTIONS from app-macos.yml: $functions" ;; esac
 in_lane() { printf '%s \n' "$1" | grep -qE "^$functions"; }
 in_lane 'MetalView::set_scale' && in_lane 'Gpu::capture_copy' || fail "FUNCTIONS, as read, matches none of its own"
 ! in_lane 'MetalView::set_scales' && ! in_lane 'Gpu::draw' && ! in_lane 'XGpu::show' ||
   fail "FUNCTIONS, as read, matches a function it doesn't name"
+made_in_quits() { grep -qF -- "'$1'" "$repo/.github/app-quits-mutants.sh"; }
+grep -q 'bash .github/app-quits-mutants.sh' "$repo/.github/workflows/app-quits-macos.yml" ||
+  fail "app-quits-macos.yml doesn't run app-quits-mutants.sh"
+! made_in_quits 'crates/silico-surface/src/quit.rs | unhide | delete !' ||
+  fail "app-quits-mutants.sh, as read, makes a mutant it doesn't name"
 while IFS= read -r line; do
   case $line in '#'* | '') continue ;; esac
+  # quit.swift's, the egui app's quits: each one made, by its name here, in that lane.
+  if [[ $line =~ ^(.*)\ \|\ #[0-9]+\ quit\.swift$ ]]; then
+    made_in_quits "${BASH_REMATCH[1]}" || fail "macOS-only list, a mutant app-quits-mutants.sh doesn't make: $line"
+    continue
+  fi
   rest=${line#* | }
   named=${rest%% | *}
   in_lane "$named" || fail "macOS-only list, a function the macOS lane doesn't mutate: $line"

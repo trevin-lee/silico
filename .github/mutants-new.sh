@@ -7,13 +7,13 @@
 #
 # A list's lines are "file | function | description | #PR[ note]", one per mutant (lines
 # starting with # are comments): .github/mutants-triaged.txt's, each argued equivalent or
-# unreachable, and .github/mutants-macos-only.txt's, each caught by the macOS lane alone,
-# its note naming the test that catches it. A mutant cargo-mutants names "file:line:col:
-# description[ in function]" is keyed by its file, function, and description, exactly,
-# without the line and column, which move. A key missed more times than the lists hold it
-# is new, and each of its misses is printed. An OUTCOMES file whose name holds "timeout"
-# holds timed-out mutants. A list or an outcomes file that can't be read fails, printing
-# nothing.
+# unreachable, and .github/mutants-macos-only.txt's, each caught by a macOS lane alone,
+# its note naming the test (or quit.swift, the egui app's driver) that catches it. A
+# mutant cargo-mutants names "file:line:col: description[ in function]" is keyed by its
+# file, function, and description, exactly, without the line and column, which move. A key
+# missed more times than the lists hold it is new, and each of its misses is printed. An
+# OUTCOMES file whose name holds "timeout" holds timed-out mutants. A list or an outcomes
+# file that can't be read fails, printing nothing.
 set -euo pipefail
 
 lists=()
