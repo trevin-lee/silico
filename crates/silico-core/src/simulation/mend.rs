@@ -16,12 +16,13 @@ pub struct Straightened {
     pub elements: usize,
     /// The body's faces they touch, by number, each once.
     pub faces: Vec<u32>,
-    /// The farthest a node was moved, in millimetres.
+    /// The farthest a node was moved, in millimetres. It's always finite.
     pub farthest: f64,
 }
 
 /// Puts the midnodes of every folded element of `mesh` halfway along their edges. Refused
-/// where any is still folded once its edges are straight: those are inverted.
+/// where any is still folded once its edges are straight, since those are inverted, or where
+/// a midnode is farther from there than a double can say.
 ///
 /// A pass finds every folded element and only then moves nodes, so the elements' order
 /// changes nothing. Moving a midnode can fold another element that has it, so passes go on
@@ -30,40 +31,39 @@ pub struct Straightened {
 /// straight, and every pass but the last straightens at least one more.
 pub(super) fn straighten(mesh: &mut Mesh, facets: &[Facet]) -> Result<Straightened, Unsound> {
     let points = element::judged();
-    let mut elements = Vec::new();
-    let mut farthest: f64 = 0.0;
+    let mut mended = Vec::new();
     loop {
         let folded = (0..mesh.elements.len()).filter(|&element| {
             let places = mesh.elements[element].map(|node| mesh.nodes[node as usize]);
             element::folded(&places, &points)
         });
-        let (bent, inverted): (Vec<_>, Vec<_>) = folded.partition(|&element| {
-            let middles = halfway(mesh, element);
-            middles.iter().any(|&(node, at)| mesh.nodes[node] != at)
-        });
-        for &element in &bent {
+        let folded = folded.map(|element| (element, out_of_place(mesh, element)));
+        let (bent, inverted): (Vec<_>, Vec<_>) = folded.partition(|(_, out)| *out > 0.0);
+        let far: Vec<_> = bent
+            .iter()
+            .copied()
+            .filter(|(_, out)| !out.is_finite())
+            .collect();
+        if !far.is_empty() {
+            let what = "have a middle too far from its edge to measure";
+            return Err(refused(mesh, &far, facets, what));
+        }
+        for &(element, _) in &bent {
             for (node, at) in halfway(mesh, element) {
-                farthest = farthest.max(norm(sub(at, mesh.nodes[node])));
                 mesh.nodes[node] = at;
             }
         }
         if !bent.is_empty() {
-            elements.extend(bent);
+            mended.extend(bent);
         } else if inverted.is_empty() {
             return Ok(Straightened {
-                elements: elements.len(),
-                faces: touching(mesh, &elements, facets),
-                farthest,
+                elements: mended.len(),
+                faces: touching(mesh, &mended, facets),
+                farthest: mended.iter().map(|(_, out)| *out).fold(0.0, f64::max),
             });
         } else {
-            return Err(Unsound {
-                cause: format!(
-                    "elements of a study's mesh are inverted, folded with their edges straight: {} of {}",
-                    inverted.len(),
-                    mesh.elements.len()
-                ),
-                faces: touching(mesh, &inverted, facets),
-            });
+            let what = "are inverted, folded with their edges straight";
+            return Err(refused(mesh, &inverted, facets, what));
         }
     }
 }
@@ -78,8 +78,25 @@ fn halfway(mesh: &Mesh, element: usize) -> [(usize, [f64; 3]); 6] {
     })
 }
 
+/// How far the farthest of an element's midnodes is from there.
+fn out_of_place(mesh: &Mesh, element: usize) -> f64 {
+    let out = halfway(mesh, element).map(|(node, at)| norm(sub(at, mesh.nodes[node])));
+    out.into_iter().fold(0.0, f64::max)
+}
+
+/// Why a mesh with these `elements`, each with how far it's out of place, doesn't count.
+fn refused(mesh: &Mesh, elements: &[(usize, f64)], facets: &[Facet], what: &str) -> Unsound {
+    let (count, all) = (elements.len(), mesh.elements.len());
+    Unsound {
+        cause: format!("elements of a study's mesh {what}: {count} of {all}"),
+        faces: touching(mesh, elements, facets),
+    }
+}
+
 /// The faces that have a node of any of `elements`.
-fn touching(mesh: &Mesh, elements: &[usize], facets: &[Facet]) -> Vec<u32> {
-    let nodes = elements.iter().flat_map(|&element| mesh.elements[element]);
+fn touching(mesh: &Mesh, elements: &[(usize, f64)], facets: &[Facet]) -> Vec<u32> {
+    let nodes = elements
+        .iter()
+        .flat_map(|&(element, _)| mesh.elements[element]);
     touched(&nodes.collect(), facets)
 }

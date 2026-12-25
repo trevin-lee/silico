@@ -323,6 +323,35 @@ fn an_inverted_element_is_refused_by_its_faces() {
     assert_eq!(refused(two), ("2 of 384".to_string(), all));
 }
 
+/// The middle of an edge along the block's own, which two elements have, is 10¹⁵⁴ mm back
+/// along it. A double holds that squared, so it's put back and how far is said. It doesn't
+/// hold the square of 1.4 times as much. Then there's no distance to say, and the mesh is
+/// refused by the two faces that meet there. The last cell is folded each time too, by a middle
+/// that's near, and isn't what's wrong.
+#[test]
+fn a_middle_too_far_away_to_measure_is_refused() {
+    let away = |far: f64| {
+        let mut bent = cells();
+        fold(&mut bent, 3);
+        let mut nodes = bent.nodes.iter_mut();
+        *nodes.find(|at| **at == [12.0, 0.0, 0.0]).unwrap() = [-far, 0.0, 0.0];
+        bent.check(&sides_of_a_block())
+    };
+    let sound = away(1e154).unwrap();
+    assert_eq!(sound.mesh.nodes(), cells().nodes);
+    assert_eq!(sound.straightened.elements, 6 + 2);
+    assert_eq!(sound.straightened.farthest, 1e154);
+    assert_eq!(
+        away(1.4e154).unwrap_err(),
+        Unsound {
+            cause: "elements of a study's mesh have a middle too far from its edge to measure: \
+                    2 of 384"
+                .to_string(),
+            faces: vec![3, 5],
+        }
+    );
+}
+
 /// The pyramid pressed flat, each middle still at its edge's: both elements are exactly 0.
 #[test]
 fn an_element_with_no_volume_is_refused() {

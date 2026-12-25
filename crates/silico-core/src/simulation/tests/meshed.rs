@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use silico_protocol::vec3::{cross, dot, sub};
+
 use super::super::*;
 use super::block::{Case, block};
 use super::body::facets;
@@ -344,6 +346,88 @@ fn an_open_side_names_the_faces_it_reaches() {
             .ends_with(" is on one element alone, and no facet")
     );
     assert!(open.faces.is_empty(), "{:?}", open.faces);
+}
+
+/// A tetrahedron with none of the pyramid's nodes, given twice: every side of it is on both, so
+/// none is open and none is a facet, and neither is folded. The second time it's in the same
+/// order, or with its last three corners turned round once, which leaves it the right way out.
+/// Its corners are nodes 15 to 18, and it reaches no face. One turned inside out instead is
+/// said to be that.
+#[test]
+fn an_element_given_twice_by_itself_is_refused() {
+    let twice = |second: [u32; 10]| {
+        refused(|mesh| {
+            mesh.nodes.extend(one_element().nodes());
+            mesh.elements.push([14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+            mesh.elements.push(second);
+        })
+    };
+    let overlap = because(
+        "in a study's mesh, two elements overlap, both on one side of the side with corners 15, \
+         16, 18",
+        &[],
+    );
+    assert_eq!(twice([14, 15, 16, 17, 18, 19, 20, 21, 22, 23]), overlap);
+    assert_eq!(twice([14, 16, 17, 15, 20, 23, 21, 18, 19, 22]), overlap);
+    assert_eq!(
+        twice([15, 14, 16, 17, 18, 20, 19, 22, 21, 23]),
+        because(
+            "elements of a study's mesh are inverted, folded with their edges straight: 1 of 4",
+            &[]
+        )
+    );
+}
+
+/// A block whose skin is all one face, with an element more on one of its top's facets, the
+/// right way out whichever way it lies: its fourth corner is 2 mm above one of the facet's, or
+/// 2 mm below. Above, it's a part of the body. Below, it's on the same side of the facet as the
+/// element that was there, though every side is on two elements or is a facet.
+#[test]
+fn an_element_folded_back_over_the_next_is_refused() {
+    let stacked = |up: f64| {
+        let mut meshed = whole([2, 2, 2], |at| at.map(|c| 16.0 * c));
+        meshed.pieces.clear();
+        let top = |facet: &Facet| facet.nodes.map(|node| meshed.nodes[node as usize][2]);
+        let mut facets = meshed.facets.iter();
+        let at = facets.position(|(_, facet)| top(facet) == [16.0; 6]);
+        let (_, Facet { nodes, .. }) = meshed.facets.remove(at.unwrap());
+        let [a, b, c, ab, bc, ca] = nodes;
+        let [d, ad, bd, cd] = [0, 1, 2, 3].map(|more| meshed.nodes.len() as u32 + more);
+        let [p, q, r] = [a, b, c].map(|node| meshed.nodes[node as usize]);
+        let s = [p[0], p[1], p[2] + up];
+        let half = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|axis| (a[axis] + b[axis]) / 2.0);
+        meshed.nodes.extend([s, half(p, s), half(q, s), half(r, s)]);
+        let out = dot(cross(sub(q, p), sub(r, p)), sub(s, p)) > 0.0;
+        meshed.elements.push(if out {
+            [a, b, c, d, ab, bc, ca, ad, bd, cd]
+        } else {
+            [b, a, c, d, ab, ca, bc, bd, ad, cd]
+        });
+        let more = [
+            [a, b, d, ab, bd, ad],
+            [b, c, d, bc, cd, bd],
+            [c, a, d, ca, ad, cd],
+        ];
+        let more = more.map(|nodes| (1, Facet { face: 1, nodes }));
+        meshed.facets.extend(more);
+        for (_, facet) in &mut meshed.facets {
+            facet.face = 1;
+        }
+        let mut corners = [a, b, c].map(|node| node + 1);
+        corners.sort_unstable();
+        (meshed, corners)
+    };
+    let (above, _) = stacked(2.0);
+    let sound = above.clone().check(&[vec![]]).unwrap();
+    assert_eq!(sound.mesh.nodes(), above.nodes);
+    assert_eq!(sound.mesh.elements(), above.elements);
+    assert_eq!(sound.straightened, Straightened::default());
+    let (below, [a, b, c]) = stacked(-2.0);
+    let of = "in a study's mesh, two elements overlap, both on one side of the side with corners";
+    assert_eq!(
+        below.check(&[vec![]]).unwrap_err(),
+        because(&format!("{of} {a}, {b}, {c}"), &[1])
+    );
 }
 
 /// Every face without a facet is named, whether its facets say they're on another or the body

@@ -221,6 +221,15 @@ fn settled(sound: &Sound) {
     assert_eq!(Case::new(sound.mesh.clone()).deck().mesh, sound.mesh);
 }
 
+/// Whether `cause` is that a middle is too far away, and `meshed` has a node that is. A
+/// double holds the squares of three parts of 7 × 10¹⁵³ added up, and a middle and its edge
+/// can be half of that each way.
+fn too_far(cause: &str, meshed: &Meshed) -> bool {
+    let mut places = meshed.nodes.iter().flatten();
+    cause.starts_with("elements of a study's mesh have a middle too far ")
+        && places.any(|c| c.abs() > 3.5e153)
+}
+
 /// A number that could be a node's, a face's, or an edge's, and some that couldn't.
 fn index() -> impl Strategy<Value = u32> {
     prop_oneof![9 => 0..8_u32, 1 => prop::sample::select(vec![8, 13, i32::MAX as u32, u32::MAX])]
@@ -245,11 +254,18 @@ proptest! {
     }
 
     /// With its corners in place no element is inverted, so wherever the middles are the mesh
-    /// is mended: each is left where it was, or is halfway along its edge.
+    /// is mended: each is left where it was, or is halfway along its edge. It's refused only
+    /// where one is some 10¹⁵⁴ mm away, and how far has no number.
     #[test]
     fn middles_anywhere_at_all_are_mended(moves in prop::array::uniform9(moved())) {
         let bent = with(5, &moves);
-        let sound = bent.clone().check(&sides_of_the_pyramid()).unwrap();
+        let sound = match bent.clone().check(&sides_of_the_pyramid()) {
+            Ok(sound) => sound,
+            Err(Unsound { cause, .. }) => {
+                prop_assert!(too_far(&cause, &bent), "{cause}");
+                return Ok(());
+            }
+        };
         settled(&sound);
         let nodes = sound.mesh.nodes();
         prop_assert_eq!(&nodes[..5], &bent.nodes[..5]);
@@ -261,11 +277,13 @@ proptest! {
             prop_assert!(left || *at == half, "{at:?}, given {given:?}");
         }
         let Straightened { elements, farthest, .. } = sound.straightened;
+        prop_assert!(farthest.is_finite());
         prop_assert_eq!(elements == 0, farthest == 0.0);
     }
 
     /// Wherever the corners are too, a mesh that's taken has nothing folded in it, and one is
-    /// refused only where an element is folded with its edges straight.
+    /// refused only where an element is folded with its edges straight, or a node is past
+    /// measuring from.
     #[test]
     fn corners_anywhere_are_taken_or_refused_for_what_they_are(
         moves in prop::collection::vec(moved(), 14),
@@ -278,13 +296,14 @@ proptest! {
                 straight[*middle as usize] = [0, 1, 2].map(|axis| (a[axis] + b[axis]) / 2.0);
             }
         }
-        match bent.check(&sides_of_the_pyramid()) {
+        match bent.clone().check(&sides_of_the_pyramid()) {
             Ok(sound) => settled(&sound),
             Err(Unsound { cause, faces }) => {
-                prop_assert!(cause.starts_with("elements of a study's mesh are inverted, "));
                 prop_assert!(!faces.is_empty());
                 let mut least = least(&straight).into_iter();
-                prop_assert!(least.any(|(least, rounding)| least <= rounding), "{cause}");
+                let inverted = cause.starts_with("elements of a study's mesh are inverted, ")
+                    && least.any(|(least, rounding)| least <= rounding);
+                prop_assert!(inverted || too_far(&cause, &bent), "{cause}");
             }
         }
     }

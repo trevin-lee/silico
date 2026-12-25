@@ -1,7 +1,7 @@
 //! What a mesher answers, and every check of it before anything reads it
 //! (docs/design/simulation.md, section 4.1). A node is on a face because a facet says so,
 //! and never because it's near one, so nothing here looks at where a node is but the
-//! straightening ([`mend`](super::mend)), which is the last of it.
+//! straightening ([`mend`](super::mend)).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -69,6 +69,7 @@ impl Meshed {
         check_faces(&skin, faces.len())?;
         check_edges(&skin, &self.pieces, faces)?;
         let straightened = straighten(&mut mesh, &facets)?;
+        check_apart(&mesh, &facets)?;
         Ok(Sound {
             mesh,
             facets,
@@ -190,6 +191,32 @@ fn check_closed(mesh: &Mesh, skin: &[Facet]) -> Result<(), Unsound> {
         });
     }
     Ok(())
+}
+
+/// The two elements that share a side lie on opposite sides of it. With no element folded,
+/// the order of its corners alone says which way out of it each side faces, so the two have a
+/// side's corners in opposite orders. Two elements with the same four corners, off by
+/// themselves, pass every other check.
+fn check_apart(mesh: &Mesh, facets: &[Facet]) -> Result<(), Unsound> {
+    let mut sides = Vec::with_capacity(4 * mesh.elements.len());
+    for has in &mesh.elements {
+        for [a, b, c, ..] in SIDES {
+            // Round from the least, which leaves the one order or the other.
+            let [a, b, c] = [a, b, c].map(|node| has[node]);
+            sides.extend([[a, b, c], [b, c, a], [c, a, b]].into_iter().min());
+        }
+    }
+    sides.sort_unstable();
+    match sides.windows(2).find(|two| two[0] == two[1]) {
+        Some(&[side, _]) => Err(Unsound {
+            cause: format!(
+                "in a study's mesh, two elements overlap, both on one side of the side with corners {}",
+                said(sorted(side))
+            ),
+            faces: touched(&side.into(), facets),
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// Every one of the body's `faces` has a facet.

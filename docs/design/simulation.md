@@ -1,6 +1,6 @@
 # Design: simulation
 
-**Status: a design, for review. It changes the document's format, so every choice marked FORMAT is for the maintainer's veto;** Fable decided them on 2026-12-24 (section 19). Only the arithmetic of a static study is built, in the core, where no command reaches it: the sizes a mesher is asked for, the checks of its mesh, and the straightening of folded elements (1.5, 4.1, 5.1, and 5.2); what its loads and fixtures are on a mesh, which motions they leave free, its deck, the judgement of its answer, and its reactions (sections 2 and 6, and 7.1 to 7.5). Nothing here is in the app: the workspace waits for the prototype (#782) the maintainer approves. The steps are in docs/roadmap/simulation.md.
+**Status: a design, for review. It changes the document's format, so every choice marked FORMAT is for the maintainer's veto;** Fable decided them on 2026-12-24 (section 19). Only the arithmetic of a static study is built, in the core, where no command reaches it: what its loads and fixtures are on a mesh, which motions they leave free, its deck, the judgement of its answer, and its reactions (sections 2 and 6, and 7.1 to 7.5). Nothing here is in the app: the workspace waits for the prototype (#782) the maintainer approves. The steps are in docs/roadmap/simulation.md.
 
 A study says how one body is held and loaded, and answers how far it moves and how hard it's stressed: a linear static stress study first, then its natural frequencies. CalculiX's solver, `ccx`, does the solving, as FreeCAD's module has it do. Contacts and bolted joints come later, and section 14 says where they fit.
 
@@ -251,7 +251,7 @@ Two workers are new. Each is started for one job and stopped after it, as the ST
 
 - **In:** the bodies' shapes as the BinTools bytes the core holds, never STEP, which changed the faces of 14 of NIST's 29 parts; and four numbers: `size`, `least`, `per_turn`, `growth`. The worker has no defaults, so the request is all a mesh depends on, but for the cap on nodes, a constant of the protocol's (5.3).
 - **Out:** the nodes as doubles; the ten-node elements in `ccx`'s order (the port note, 2.2); each boundary facet's six nodes, body number, and face number; and each three-node piece of a body's edge with that edge's number (**W12**). A mesher that fails gives its own words and the faces it names, by number.
-- **The core checks every mesh** before anything reads it: at least one element; every node finite and in an element; each edge's midnode one and the same in every element that has the edge, which proves the order; every facet the face of exactly one element; every other element face shared by two; every edge piece on facets of the faces that edge joins; two facets that share a side on one face, unless an edge's piece lies there, so a facet given another face's number is found; and no face of the body without a facet.
+- **The core checks every mesh** before anything reads it: at least one element; every node finite and in an element; each edge's midnode one and the same in every element that has the edge, which proves the order; every facet the face of exactly one element; every other element face shared by two, which lie on opposite sides of it once folded elements are straightened (5.2), since two elements with the same four corners, off by themselves, pass everything else; every edge piece on facets of the faces that edge joins; two facets that share a side on one face, unless an edge's piece lies there, so a facet given another face's number is found; and no face of the body without a facet.
 - **No search by distance, anywhere.** A node is on a face because a facet says so. A whole table of FreeCAD's fixes is the cost of the search (the port note, 6.2).
 
 **4.2 `Op::Solve`.**
@@ -288,7 +288,7 @@ Two workers are new. Each is started for one job and stopped after it, as the ST
 
 1. An element is bad if its Jacobian's determinant isn't above 0 at any of fourteen points: its ten nodes, and the four `ccx` integrates at.
 2. A pass finds every bad element, then sets all six midnodes of each to the middle of their edges. Finding first and moving after keeps the elements' order out of it.
-3. Passes repeat until one finds none. An element still bad with six straight edges is inverted, and the mesh fails, naming the faces it touches.
+3. Passes repeat until one finds none. An element still bad with six straight edges is inverted, and the mesh fails, naming the faces it touches. So it does where a node would move farther than a number can say.
 
 The user wrote a size, not a mesh, so this fixes up no value of theirs. **It's always in the read:** how many elements, on which faces, and the farthest any node moved.
 
