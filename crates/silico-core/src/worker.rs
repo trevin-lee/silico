@@ -100,11 +100,13 @@ pub enum WorkerKind {
     Step,
     /// What runs CalculiX's solver, a program of its own (silico-simulation).
     Simulation,
+    /// Gmsh's (silico-kernel's silico-mesh-worker).
+    Mesh,
 }
 
 impl WorkerKind {
     /// As errors name it: "kernel worker", "sketch worker", "render worker", "STEP worker",
-    /// "simulation worker".
+    /// "simulation worker", "mesh worker".
     pub fn noun(self) -> &'static str {
         match self {
             WorkerKind::Kernel => "kernel worker",
@@ -112,6 +114,7 @@ impl WorkerKind {
             WorkerKind::Render => "render worker",
             WorkerKind::Step => "STEP worker",
             WorkerKind::Simulation => "simulation worker",
+            WorkerKind::Mesh => "mesh worker",
         }
     }
 
@@ -123,6 +126,7 @@ impl WorkerKind {
             WorkerKind::Render => "the renderer",
             WorkerKind::Step => "the STEP writer",
             WorkerKind::Simulation => "the solver",
+            WorkerKind::Mesh => "the mesher",
         }
     }
 
@@ -1740,10 +1744,16 @@ fn failure_error_with_edge_names(
     // keeps it as data, for the core that reads it to word (no other error is cached); and
     // its refusal of a thick solid, for a shell's step to word as the shell's, its faces
     // named as the document names them (`shell::Shell::refused`), and of a draft, for a
-    // draft's alike (`draft::Draft::refused`).
-    let words = (kind == WorkerKind::Kernel
-        && (MEASURES.contains(&op) && names.is_none() || op == "ThickSolid" || op == "Draft"))
-        .then(|| failure.clone());
+    // draft's alike (`draft::Draft::refused`). A mesh worker's is kept for the study's client
+    // to word (`mesh_worker::Meshing`).
+    let kept = match kind {
+        WorkerKind::Kernel => {
+            MEASURES.contains(&op) && names.is_none() || op == "ThickSolid" || op == "Draft"
+        }
+        WorkerKind::Mesh => true,
+        _ => false,
+    };
+    let words = kept.then(|| failure.clone());
     let described = failure.refusal.describe(failure.cause.as_deref(), &name);
     // Why it failed: OCCT's words where it threw; otherwise the refusal's.
     let why = failure
@@ -3632,6 +3642,7 @@ mod tests {
             (WorkerKind::Render, false),
             (WorkerKind::Step, false),
             (WorkerKind::Simulation, true),
+            (WorkerKind::Mesh, false),
         ] {
             assert_eq!(kind.starts_a_program(), leads, "{kind:?}");
         }

@@ -31,6 +31,8 @@ pub mod extend;
 mod face_plane;
 #[cfg(feature = "fake")]
 pub mod fake;
+#[cfg(feature = "fake")]
+pub mod fake_mesher;
 pub mod file;
 pub mod helix;
 pub mod hole;
@@ -39,6 +41,7 @@ pub mod kernel;
 pub mod loft;
 pub mod loft_sections;
 pub mod logging;
+pub mod mesh_worker;
 pub mod meshes;
 pub mod naming;
 pub mod notify;
