@@ -179,11 +179,12 @@ Both sides build the same solid, but not the same B-rep, and OCCT's booleans can
 | **Each curve's direction** | As drawn | As walked |
 | **Where it's drawn** | In the sketch's plane, then placed by a location | Where it lies |
 | **The sweep** | On the profile itself (`TopoShapeExpansion.cpp:4449`, `:4673`); a two-sided pad's or pocket's profile is copied and moved to the far end, and swept back (`FeatureExtrude.cpp:607-640`) | On a copy (`Copy` true), and a two-sided one from the near end forward (docs/ports/sketch-features.md) |
+| **Where the boolean runs** | In the base feature's own frame: a feature takes its base's placement (`FeatureSketchBased.cpp:126-142`), and the base and the profile are moved into it before the sweep and the boolean (`FeatureExtrude.cpp:430-481`). A base revolved from an XZ sketch is joined a quarter turn about X from how it stands | In the model's frame |
 
 - **IDs are random, so the first curve is too.** Two drawings of one sketch can give OCCT the same loop from different starts. One file always gives the same start.
 - **FreeCAD's first curve can't be matched.** A sketch's lists are kept sorted by ID, so the order its curves were drawn in isn't stored. A rule on their geometry could replace the ID, and would be Silico's own.
 
-**What matching FreeCAD's plane, direction, or sweep would change:**
+**What matching FreeCAD's plane, direction, sweep, or frame would change:**
 - **Results:** the same solids, to rounding, but other borderline booleans going right or wrong.
 - **Names:** an element's name comes from its history, so it stays. The pieces a later boolean splits are told apart by their order in OCCT's list (docs/design/m2.7-naming.md), so two pieces of one element could swap names.
 - **References and stored fingerprints:** a reference to such a piece could then mean the other one, and a file whose result moved would report drift.
