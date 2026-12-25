@@ -1816,7 +1816,7 @@ fn renaming(set: &FieldSet) -> Option<(Words, Effect)> {
     match (set.field.as_str(), &set.before, &set.after) {
         ("name", Plain::String(before), Plain::String(after)) => Some((
             Words::Text(format!("Rename {}", step_name(before))),
-            Effect::Names(set.feature.clone(), after.clone()),
+            Effect::Names(set.feature.clone()?, after.clone()),
         )),
         _ => None,
     }
@@ -4204,22 +4204,25 @@ impl Tab {
             } => match running.try_take() {
                 Ok(response) => {
                     self.took_session(&response);
-                    // "Delete" and the feature's name, as the session held it.
-                    let words = response.result.as_ref().ok().map(|removed| {
-                        Words::Text(format!(
-                            "Delete {}",
-                            step_name(removed.feature.name.as_str())
-                        ))
-                    });
+                    // The feature's name, as the session held it.
+                    let gone = response
+                        .result
+                        .as_ref()
+                        .map_or("", |removed| removed.item.name())
+                        .to_owned();
+                    let words = response
+                        .result
+                        .is_ok()
+                        .then(|| Words::Text(format!("Delete {}", step_name(&gone))));
                     self.applied_as(&sending, &response, words, Effect::Same);
                     match response.result {
                         Ok(removed) => {
                             // Selected no longer: its properties have nothing to show.
-                            if self.selection.has_feature(&removed.feature.id) {
+                            if self.selection.has_feature(&feature) {
                                 self.selection.clear();
                             }
                             self.edit_words.told =
-                                Some(crate::feature_menu::removed_words(&removed, |id| {
+                                Some(crate::feature_menu::removed_words(&removed, &gone, |id| {
                                     self.name_of(id)
                                 }));
                         }
@@ -16416,10 +16419,11 @@ mod tests {
         // A boolean's `tool` set (a string, as a name is) is no rename: its answer says nothing of
         // a name, nor names the state it made. A name's is one.
         let set = |field: &str| FieldSet {
-            feature: FeatureId::new("m3tq8v0z").unwrap(),
+            feature: FeatureId::new("m3tq8v0z"),
             field: field.to_owned(),
             before: Plain::String("a91cw0de".to_owned()),
             after: Plain::String("k7f2qx3m".to_owned()),
+            materials: Vec::new(),
             changed: true,
             commit: None,
         };

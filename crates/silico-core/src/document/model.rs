@@ -121,6 +121,30 @@ impl Document {
             .map(|feature| ("feature", feature.name.as_str()))
             .or_else(|| material.map(|material| ("material", material.name.as_str())))
     }
+
+    /// Why no feature has the ID `id`, which an edit of the timeline named: what the ID is,
+    /// where it's a material's (docs/design/quantities-and-materials.md, section 5), or else
+    /// that the document has none of it, `purpose` ending that.
+    pub(crate) fn no_place(&self, id: &FeatureId, purpose: &str) -> String {
+        match self.holder_of(id.as_str()) {
+            Some(("material", _)) => {
+                format!("{id} is a material, which has no place in the timeline")
+            }
+            _ => format!("the document has no feature {id}{purpose}"),
+        }
+    }
+
+    /// The material `id` as a message names it: its ID, and its name beside it, where the
+    /// document has it: `s355j216 "S355J2"`.
+    pub(crate) fn material_named(&self, id: &MaterialId) -> String {
+        self.materials
+            .iter()
+            .find(|material| material.id == *id)
+            .map_or_else(
+                || id.to_string(),
+                |material| format!("{id} {}", super::json::shown(&material.name)),
+            )
+    }
 }
 
 /// The format's version: 1. A document of another version is refused, naming it.

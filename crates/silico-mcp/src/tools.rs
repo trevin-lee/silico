@@ -336,11 +336,11 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::SetField => (
             "Set a field",
-            "Set one field of one feature, by the feature's ID and the field's path (`extent.length`, a sketch's `plane` or its face plane's `plane.face`; a sketch's members by their IDs). Give the revision the edit was made against.",
+            "Set one field of one feature, by the feature's ID and the field's path (`extent.length`, a sketch's `plane` or its face plane's `plane.face`; a sketch's members by their IDs); or a material's, by its ID (`density`); or, with `feature` null, the part's `material`. Give the revision the edit was made against.",
         ),
         Command::RemoveFeature => (
             "Remove a feature",
-            "Remove one feature; its JSON is returned. The feature that consumed it takes its base, listed in `rewired`. Refused, naming both, where nothing can stand in: a chain's first feature under one that needs a base, a feature's sketch, a feature whose elements another names, or an original a pattern copies. To put it back, give `add_feature` the returned feature without its `fingerprint`, `before` the feature that followed it (inside a transaction, the fingerprint `begin` saw is kept), then `set_field` `base` back on each `rewired` entry whose `to` is null; or remove inside a transaction and `rollback`. Give the revision the edit was made against.",
+            "Remove one feature, or one material, by its ID; it's returned as the document held it. A feature's consumer takes its base, listed in `rewired`, and, where the body then starts there, its `material` too (`material_moved`). To put a feature back, give `add_feature` the returned feature without its `fingerprint`, `before` the feature that followed it (inside a transaction, the fingerprint `begin` saw is kept); then, with `set_field`, null the `material` of `material_moved`'s `to`, then set back each `base` whose `to` is null; or remove inside a transaction and `rollback`. Give the revision the edit was made against.",
         ),
         Command::MoveFeature => (
             "Move a feature",

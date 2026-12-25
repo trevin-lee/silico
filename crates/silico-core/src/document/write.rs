@@ -187,6 +187,13 @@ pub fn feature_text(feature: &Feature, limit: usize) -> Result<String, TooLong> 
     Ok(writer.out)
 }
 
+/// `material`'s canonical text, on one line, if it's at most `limit` bytes.
+pub fn material_text(material: &Material, limit: usize) -> Result<String, TooLong> {
+    let mut writer = Writer::new(limit, true);
+    writer.put(&self::material(material), 0)?;
+    Ok(writer.out)
+}
+
 /// Whether `feature`'s canonical text is at most `limit` bytes.
 pub fn feature_fits(feature: &Feature, limit: usize) -> bool {
     Writer::new(limit, false)
@@ -335,7 +342,7 @@ pub(crate) fn parameter(parameter: &Parameter) -> Out<'_> {
 
 /// `material` as the canonical form writes it: one line, its ID, then each key it has, in
 /// the order docs/design/quantities-and-materials.md, section 3.2, gives.
-fn material(material: &Material) -> Out<'_> {
+pub(crate) fn material(material: &Material) -> Out<'_> {
     let held = material.held().into_iter().map(|held| match held {
         Held::Number(rule, units) => (
             rule.key,

@@ -23,15 +23,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::elements::{worded, worded_of};
+use super::material_edit;
 use super::of_kind::{Kind, feature_in};
+use super::session::{BodyMaterial, RemovedItem};
 use super::{ExtendBy, Gated, NewMembers, Problems};
-use crate::document::chain::{self, Rewired};
+use crate::document::chain::{self, MaterialMoved, Rewired};
 use crate::document::json::{self, Member, Node, Plain, Value};
 use crate::document::suppression;
 use crate::document::undo::Prepared;
 use crate::document::{
     self, AxisToken, Checked, Document, ElementId, ElementKind, Feature, FeatureId, FeatureVersion,
-    ID_ALPHABET, ID_LENGTH, MaterialId, NamingScheme, Operation, PROBLEMS_LISTED, Reference,
+    ID_ALPHABET, ID_LENGTH, Material, NamingScheme, Operation, PROBLEMS_LISTED, Reference,
     Sketch, sketch_edit,
 };
 use crate::drag::DragStop;
@@ -107,7 +109,7 @@ pub(super) fn candidate(document: &Document, field: &str) -> Result<Candidate, P
 }
 
 /// The feature `id` of `document` and its place in the timeline, or the refusal of a
-/// request whose `feature` names none.
+/// request whose `feature` names none, saying so where it names a material.
 fn place_of<'a>(document: &'a Document, id: &FeatureId) -> Result<(usize, &'a Feature), Error> {
     document
         .features
@@ -117,10 +119,39 @@ fn place_of<'a>(document: &'a Document, id: &FeatureId) -> Result<(usize, &'a Fe
         .ok_or_else(|| {
             Error::new(
                 ErrorCode::InvalidInput,
-                format!("the document has no feature {id}"),
+                document.no_place(id, ""),
             )
             .with_parameter("feature")
             .with_suggestion("name a feature by its ID, as the document holds it")
+        })
+}
+
+/// What the ID a `set_field` or `remove_feature` names is of, with its place among the
+/// document's features, or its materials, which share no ID.
+enum Item<'a> {
+    Feature(usize, &'a Feature),
+    Material(usize, &'a Material),
+}
+
+/// What `id` is the ID of in `document`, or the refusal of a request whose `feature` names
+/// nothing of it.
+fn item_of<'a>(document: &'a Document, id: &FeatureId) -> Result<Item<'a>, Error> {
+    if let Ok((index, feature)) = place_of(document, id) {
+        return Ok(Item::Feature(index, feature));
+    }
+    document
+        .materials
+        .iter()
+        .enumerate()
+        .find(|(_, material)| material.id.as_str() == id.as_str())
+        .map(|(at, material)| Item::Material(at, material))
+        .ok_or_else(|| {
+            Error::new(
+                ErrorCode::InvalidInput,
+                format!("the document has no feature or material {id}"),
+            )
+            .with_parameter("feature")
+            .with_suggestion("name a feature or a material by its ID, as the document holds it")
         })
 }
 
@@ -134,25 +165,37 @@ fn feature_tree(feature: &Feature) -> Result<(String, Node), Error> {
 /// What `set_field` found: the field's value before the edit and after it, each as the
 /// document's canonical form writes it (`null` for a field the feature hasn't), and the path
 /// that names the field after it (a sketch member's, by its new ID if the edit gave one), by
-/// which a commit's saved document gives it back ([`value_of`]).
+/// which a commit's saved document gives it back ([`value_of`]); and each body whose material
+/// the edit changed without naming one ([`material_edit::changed_bodies`]).
 pub(super) struct FieldValues {
     pub(super) before: Plain,
     pub(super) after: Plain,
     pub(super) path: String,
+    pub(super) materials: Vec<BodyMaterial>,
 }
 
-/// `field` of the feature `id` of `document` set to `value` (the design's `set_field`):
-/// the values before and after, and the state it leads to, none if the feature is the
-/// same as before. Refused, naming the request's field, for a feature the document hasn't,
-/// a field it can't set or hasn't, a sketch's member named by its place, or an ID the edit
-/// gives two members of a sketch; and with every error the reader or the gate finds.
+/// `field` of `item` of `document` set to `value` (the design's `set_field`): a feature's,
+/// by its ID; a material's, by its own ([`material_edit::set`]); or the part's `material`,
+/// for none ([`material_edit::set_part`]). The values before and after, and the state it
+/// leads to, none if the item is the same as before. Refused, naming the request's field, for
+/// an ID nothing in the document has, a field it can't set or hasn't, a sketch's member named
+/// by its place, or an ID the edit gives two members of a sketch; and with every error the
+/// reader or the gate finds.
 pub(super) fn set_field(
     document: &Document,
-    id: &FeatureId,
+    item: Option<&FeatureId>,
     field: &str,
     mut value: Node,
 ) -> Result<(FieldValues, Option<Candidate>), Problems> {
-    let (index, feature) = place_of(document, id)?;
+    let Some(id) = item else {
+        return material_edit::set_part(document, field, value);
+    };
+    let (index, feature) = match item_of(document, id)? {
+        Item::Feature(index, feature) => (index, feature),
+        Item::Material(at, material) => {
+            return material_edit::set(document, at, material, field, value);
+        }
+    };
     let (text, tree) = feature_tree(feature)?;
     let target = resolve(feature, &tree, field)?;
     let before = found(&tree, &target.steps);
@@ -183,10 +226,11 @@ pub(super) fn set_field(
                 e.message()
             ))
         })?;
-    let values = FieldValues {
+    let mut values = FieldValues {
         before,
         after,
         path: after_field,
+        materials: Vec::new(),
     };
     if set_text == text {
         return Ok((values, None));
@@ -195,7 +239,12 @@ pub(super) fn set_field(
     if let Some(slot) = edited.features.get_mut(index) {
         *slot = set;
     }
-    Ok((values, Some(candidate(&edited, "value")?)))
+    let candidate = candidate(&edited, "value")?;
+    // An edit of a `material` names what it changes; any other says so.
+    if field != material_edit::PART {
+        values.materials = material_edit::changed_bodies(document, &edited);
+    }
+    Ok((values, Some(candidate)))
 }
 
 /// `path` into `feature`, renamed where it names an item of a pattern's set (`skip.N`, and
@@ -241,11 +290,17 @@ fn landed(feature: &document::Feature, path: &str) -> String {
     path.to_owned()
 }
 
-/// The value of `field` of the feature `id` as `document` holds it, as `set_field` finds a
-/// field's: how a commit's saved document gives back the value an edit set, with the solve
-/// it wrote. None if the document hasn't the feature, or the feature the field.
-pub(super) fn value_of(document: &Document, id: &FeatureId, field: &str) -> Option<Plain> {
-    let (_, feature) = place_of(document, id).ok()?;
+/// The value of `field` of `item` as `document` holds it, as `set_field` finds a field's: how
+/// a commit's saved document gives back the value an edit set, with the solve it wrote. None
+/// if the document hasn't the item, or a feature the field.
+pub(super) fn value_of(document: &Document, item: Option<&FeatureId>, field: &str) -> Option<Plain> {
+    let Some(id) = item else {
+        return Some(material_edit::reference(document.material.as_ref()));
+    };
+    let feature = match item_of(document, id).ok()? {
+        Item::Feature(_, feature) => feature,
+        Item::Material(_, material) => return Some(material_edit::held(material, field)),
+    };
     let (_, tree) = feature_tree(feature).ok()?;
     let target = resolve(feature, &tree, field).ok()?;
     Some(found(&tree, &target.steps))
@@ -818,11 +873,13 @@ fn repeated_ids(
 }
 
 /// What `add_feature` made: the feature as the document then holds it, its place, from 0,
-/// what its insert rewired, and the state it leads to.
+/// what its insert rewired, each body whose material it changed
+/// ([`material_edit::changed_bodies`]), and the state it leads to.
 pub(super) struct Inserted {
     pub(super) feature: Feature,
     pub(super) index: usize,
     pub(super) rewired: Vec<Rewired>,
+    pub(super) materials: Vec<BodyMaterial>,
     pub(super) candidate: Candidate,
 }
 
@@ -887,6 +944,7 @@ pub(super) fn add_feature(
         feature: held,
         index,
         rewired,
+        materials: material_edit::changed_bodies(document, &edited),
         candidate,
     })
 }
@@ -1143,6 +1201,8 @@ fn defaulted(
         feature,
         index,
         rewired,
+        // A sketch is of no body, so adding one changes none's material.
+        materials: Vec::new(),
         candidate,
     })
 }
@@ -1260,20 +1320,39 @@ fn kept_record(mut added: Feature, begun: Option<&Document>) -> Feature {
     added
 }
 
-/// The feature `id` removed from `checked` (the design's `remove_feature`, as M5.0's A9
-/// amends it: `document::chain::remove`): the chain's removal (the feature as the document
-/// held it, its place in the timeline, from 0, and each consumer that took its base), and
-/// the state it leads to. Refused for a feature the document hasn't, where nothing can stand
-/// in for it (a chain's root under a feature that needs a base, a feature whose sketch it
-/// is, or one that stores names of its elements, each naming both), where a feature's base
-/// would no longer be built from a maker of its stored names (open item 2b), with every
-/// error the gate finds in the document without it, and where it would drop the material of
-/// a body that stays ([`dropped_material`]).
+/// What `remove_feature` removed, as the document held it, with its place, from 0 (a
+/// feature's in the timeline, a material's among the materials in ID order), and, of a
+/// feature's removal, what it rewired and the body's `material` it moved.
+pub(super) struct Taken {
+    pub(super) item: RemovedItem,
+    pub(super) index: usize,
+    pub(super) rewired: Vec<Rewired>,
+    pub(super) material_moved: Option<MaterialMoved>,
+}
+
+/// The feature or the material `id` removed from `checked` (the design's `remove_feature`,
+/// as M5.0's A9 amends it: `document::chain::remove`; [`material_edit::remove`]): what was
+/// removed, and the state it leads to. Refused for an ID nothing in the document has; for a
+/// feature, where nothing can stand in for it (a chain's root under a feature that needs a
+/// base, a feature whose sketch it is, or one that stores names of its elements, each naming
+/// both), and where a feature's base would no longer be built from a maker of its stored
+/// names (open item 2b); for a material, while the part or a feature names it; and with every
+/// error the gate finds in the document without it.
 pub(super) fn remove_feature(
     checked: &Checked,
     id: &FeatureId,
-) -> Result<(chain::Removed, Candidate), Problems> {
-    place_of(checked.document(), id)?;
+) -> Result<(Taken, Candidate), Problems> {
+    let document = checked.document();
+    if let Item::Material(at, material) = item_of(document, id)? {
+        let (index, candidate) = material_edit::remove(document, at, material)?;
+        let taken = Taken {
+            item: RemovedItem::Material(Box::new(material.clone())),
+            index,
+            rewired: Vec::new(),
+            material_moved: None,
+        };
+        return Ok((taken, candidate));
+    }
     // Every feature that can't do without it, all at once (a pattern copying it and a
     // fillet naming its edges alike: docs/design/m6.0-patterns.md, section 6).
     let removed = chain::remove_all(checked, id, PROBLEMS_LISTED).map_err(|refused| {
@@ -1281,65 +1360,20 @@ pub(super) fn remove_feature(
         Problems::with_unlisted(refused.errors, u64::try_from(unlisted).unwrap_or(u64::MAX))
     })?;
     let candidate = candidate(&removed.document, "feature")?;
-    // Last, so each edit its suggestion gives is one the gate takes.
-    if let Some(refused) = dropped_material(checked.document(), &removed) {
-        return Err(Problems::from(refused));
-    }
-    Ok((removed, candidate))
-}
-
-/// The refusal of `removed`, a removal from `document`, where the feature removed held its
-/// body's `material` and another now starts the body, holding none: the text would no longer
-/// say what the body is made of (Fable, 2026-12-25).
-///
-/// SEAM (QM.2, docs/design/quantities-and-materials.md, section 3.3): the removal moves the
-/// `material` to the feature that then starts the body, and says so in `rewired`; this
-/// refusal goes with that.
-fn dropped_material(document: &Document, removed: &chain::Removed) -> Option<Error> {
-    let gone = &removed.feature.id;
-    let material = removed.feature.material.as_ref()?;
-    // The feature left without a `base`: a consumer that needs its input, a boolean's `tool`
-    // among them, the chain refuses to leave without one.
-    let start = removed
-        .rewired
-        .iter()
-        .find(|rewired| rewired.to.is_none())
-        .map(|rewired| &rewired.feature)?;
-    let named = material_named(document, material);
-    Some(
-        Error::new(
-            ErrorCode::InvalidInput,
-            format!(
-                "{gone} holds its body's material, {named}, and without {gone} the body starts at {start}, which has none, so removing {gone} would drop it"
-            ),
-        )
-        .with_feature(gone.as_str())
-        .with_parameter("feature")
-        .with_suggestion(format!(
-            "take {gone}'s material out (set_field, null), then remove {gone}; to keep the material, set {start}'s material to {material} after"
-        )),
-    )
-}
-
-/// `material` of `document`, as a refusal names it: its ID, and its name, if it's there.
-fn material_named(document: &Document, material: &MaterialId) -> String {
-    document
-        .materials
-        .iter()
-        .find(|held| held.id == *material)
-        .map_or_else(
-            || material.to_string(),
-            |held| format!("{material} {}", json::shown(&held.name)),
-        )
+    let taken = Taken {
+        item: RemovedItem::Feature(Box::new(removed.feature)),
+        index: removed.index,
+        rewired: removed.rewired,
+        material_moved: removed.material_moved,
+    };
+    Ok((taken, candidate))
 }
 
 /// The feature `id` of `checked` moved before the feature `before`, or to the end for none
 /// (docs/design/m5.0-app.md, `move_feature`: `document::chain::move_feature`): the chain's
 /// move, and the state it leads to, none for a move to where it is. Refused for a feature
 /// or a `before` the document hasn't, for each move the chain refuses (naming both
-/// features), with every error the gate finds in the document after the move, and where it
-/// would leave a body's `material` on a feature the body no longer starts at
-/// ([`stranded_material`]).
+/// features), and with every error the gate finds in the document after the move.
 pub(super) fn move_feature(
     checked: &Checked,
     id: &FeatureId,
@@ -1350,58 +1384,8 @@ pub(super) fn move_feature(
     if !moved.changed {
         return Ok((moved, None));
     }
-    if let Some((refused, without)) = stranded_material(checked.document(), id, &moved) {
-        // Judged with the material taken out: whatever else the gate refuses of the move is
-        // said first, so each edit the suggestion gives is one the gate takes.
-        candidate(&without, "feature")?;
-        return Err(Problems::from(refused));
-    }
     let candidate = candidate(&moved.document, "feature")?;
     Ok((moved, Some(candidate)))
-}
-
-/// The refusal of `moved`, `moving`'s move in `document`, where it gives the feature that
-/// holds its body's `material` a `base`, so that the body starts at another; and the
-/// document the move leads to with that `material` taken out. The gate would refuse the move
-/// too, but with advice that can't be taken: to set the `material` on the feature that then
-/// starts the body, which until the move is made still has a `base`, and so takes none.
-///
-/// SEAM (QM.2, docs/design/quantities-and-materials.md, section 3.3): the move carries the
-/// `material` to the feature that then starts the body, and says so in `rewired`; this
-/// refusal goes with that.
-fn stranded_material(
-    document: &Document,
-    moving: &FeatureId,
-    moved: &chain::Moved,
-) -> Option<(Error, Document)> {
-    let bases = || {
-        moved
-            .rewired
-            .iter()
-            .filter(|rewired| rewired.field == "base")
-    };
-    let holder = &bases().find(|rewired| rewired.from.is_none())?.feature;
-    let start = &bases().find(|rewired| rewired.to.is_none())?.feature;
-    let mut without = moved.document.clone();
-    let material = without
-        .features
-        .iter_mut()
-        .find(|feature| feature.id == *holder)?
-        .material
-        .take()?;
-    let named = material_named(document, &material);
-    let refused = Error::new(
-        ErrorCode::InvalidInput,
-        format!(
-            "{holder} holds its body's material, {named}, and once {moving} moves there the body starts at {start}, where its material goes"
-        ),
-    )
-    .with_feature(moving.as_str())
-    .with_parameter("before")
-    .with_suggestion(format!(
-        "take {holder}'s material out (set_field, null), then move {moving}; to keep the material, set {start}'s material to {material} after"
-    ));
-    Some((refused, without))
 }
 
 /// The feature `id` of `checked` suppressed, with its dependents, or unsuppressed, with what

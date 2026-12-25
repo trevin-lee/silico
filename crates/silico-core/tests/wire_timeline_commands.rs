@@ -658,7 +658,7 @@ fn the_designs_removal_is_the_sessions_own() {
     let text = written(removed.result.as_ref().unwrap());
     assert_eq!(text, example("remove_feature/result-rewired"));
     holds(&schema_of("remove_feature", "result"), &text, "removed");
-    let feature = &removed.result.as_ref().unwrap().feature;
+    let feature = removed.result.as_ref().unwrap().item.feature().unwrap();
     assert_eq!(
         document::write_feature(feature).unwrap(),
         document::write_feature(&document::read(bracket().as_bytes()).unwrap().features[3])
@@ -800,7 +800,7 @@ fn a_removal_is_undone_by_adding_the_feature_back_before_the_one_that_followed_i
     );
     assert!(removed.commit.unwrap().written);
     assert_ne!(f.file(), file);
-    let feature = unprinted(&removed.feature);
+    let feature = unprinted(removed.item.feature().unwrap());
     let added = f
         .add(&format!(
             r#"{{"session": "s1", "revision": 1, "before": "s0000003", "feature": {feature}}}"#
@@ -1007,7 +1007,7 @@ fn a_pad_roots_way_back_is_its_insert_then_the_pads_base_set() {
         removed.rewired,
         [rewired("p0000002", "base", Some("p0000001"), None)]
     );
-    let feature = unprinted(&removed.feature);
+    let feature = unprinted(removed.item.feature().unwrap());
     let added = f
         .add(&format!(
             r#"{{"session": "s1", "revision": 1, "before": "p0000002", "feature": {feature}}}"#

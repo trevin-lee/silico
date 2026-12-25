@@ -80,6 +80,8 @@ mod adversarial_warm;
 mod chain;
 #[path = "drag_session.rs"]
 mod drag_session;
+#[path = "material_edits.rs"]
+mod material_edits;
 #[path = "session_drag.rs"]
 mod session_drag;
 #[path = "sketch.rs"]

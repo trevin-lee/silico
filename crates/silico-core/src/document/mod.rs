@@ -3,6 +3,7 @@
 //! Reading checks each value on its own; whether features fit together, and the kernel can
 //! make each, is the validation gate's ([`validate`]).
 
+mod body_material;
 pub mod chain;
 mod decode;
 mod diff;
@@ -31,6 +32,7 @@ pub mod undo;
 mod validate;
 pub(crate) mod write;
 
+pub(crate) use body_material::BodyMaterials;
 pub(crate) use decode::{
     angle_suggestion, area_suggestion, field_name, length_suggestion, shown_number,
 };
@@ -151,6 +153,18 @@ pub(crate) fn read_feature(index: usize, node: json::Node) -> Result<Feature, Er
     decode::feature(index, node)
 }
 
+/// The material the reader's tree `node` holds, read as [`read`] reads each of a document's
+/// materials, its refusals' paths by its ID (`materials.s355j216.density`).
+pub(crate) fn read_material(node: json::Node) -> Result<Material, Error> {
+    decode::material(0, node, &mut material::MaterialKeys::default())
+}
+
+/// The material's ID the reader's tree `node` holds, read as [`read`] reads the document's
+/// own `material`, the part's.
+pub(crate) fn read_part_material(node: json::Node) -> Result<MaterialId, Error> {
+    decode::material_reference(node, None)
+}
+
 /// The document's canonical text: the same document always writes the same bytes. Refused
 /// if the text would be more than [`json::MAX_DOCUMENT_LEN`], as `read` would refuse it.
 pub fn write(document: &Document) -> Result<String, Error> {
@@ -175,6 +189,17 @@ pub fn write_feature(feature: &Feature) -> Result<String, Error> {
         )
         .with_feature(feature.id.as_str())
         .with_suggestion(smaller(feature))
+    })
+}
+
+/// One material's canonical text, on one line, as the document's canonical form writes it. A
+/// material of a document that was read always fits, since the document's text holds it.
+pub(crate) fn write_material(material: &Material) -> Result<String, Error> {
+    write::material_text(material, json::MAX_DOCUMENT_LEN).map_err(|write::TooLong| {
+        Error::bug(format!(
+            "material {} is longer than the document that holds it",
+            material.id
+        ))
     })
 }
 

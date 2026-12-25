@@ -55,8 +55,8 @@ use super::{
 use crate::document::json::{Member, Node, Plain, Value};
 use crate::document::write::{self, Out, text};
 use crate::document::{
-    Angle, Coordinate, ElementId, ElementKind, ElementName, Feature, FeatureId, Length, Measure,
-    NumberError, PROBLEMS_LISTED, Parameter, Position, Sketch,
+    Angle, Coordinate, ElementId, ElementKind, ElementName, Feature, FeatureId, Length, Material,
+    Measure, NumberError, PROBLEMS_LISTED, Parameter, Position, Sketch,
 };
 use crate::warnings::Warnings;
 use crate::{Error, ErrorCode, Rank, Said, Warning, WarningCode};
@@ -229,6 +229,11 @@ impl<'a> Json<'a> {
     /// A parameter as the document's canonical form writes it, by the document's own writer.
     pub fn parameter(parameter: &'a Parameter) -> Self {
         Json(write::parameter(parameter))
+    }
+
+    /// A material as the document's canonical form writes it, by the document's own writer.
+    pub fn material(material: &'a Material) -> Self {
+        Json(write::material(material))
     }
 
     /// A feature as the document's canonical form writes it, by the document's own writer.
@@ -1314,6 +1319,22 @@ impl<'a> RequestFields<'a> {
             None => Some(None),
             Some(node) => self
                 .feature_of(key, node, "a feature's ID or null")
+                .map(Some),
+        }
+    }
+
+    /// The ID of a feature or a material, which a document spells alike and never gives both.
+    pub fn feature_or_material(&mut self, key: &str) -> Option<FeatureId> {
+        let node = self.take(key)?;
+        self.feature_of(key, node, "a feature's or a material's ID")
+    }
+
+    /// As [`feature_or_material`](RequestFields::feature_or_material), or `null`.
+    pub fn nullable_feature_or_material(&mut self, key: &str) -> Option<Option<FeatureId>> {
+        match self.take_nullable(key)? {
+            None => Some(None),
+            Some(node) => self
+                .feature_of(key, node, "a feature's or a material's ID, or null")
                 .map(Some),
         }
     }

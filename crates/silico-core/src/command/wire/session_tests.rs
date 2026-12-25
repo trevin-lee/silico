@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use super::{Json, Layout, RequestFields, ToWire, write};
 use crate::command::{
     Added, Begun, CacheCleared, CheckAnswer, Committed, FieldSet, Opened, Problems, Reformatted,
-    Removed, Replaced, Revision, RolledBack, SessionId, Warnings,
+    Removed, RemovedItem, Replaced, Revision, RolledBack, SessionId, Warnings,
 };
 use crate::document::json::{Plain, read};
 use crate::document::{Feature, FeatureId};
@@ -290,6 +290,7 @@ fn the_edits_results_are_written_as_the_design_gives_them() {
             ),
             index: 3,
             rewired: Vec::new(),
+            materials: Vec::new(),
             changed: true,
             commit: None,
         },
@@ -298,10 +299,11 @@ fn the_edits_results_are_written_as_the_design_gives_them() {
         "set_field",
         "result",
         &FieldSet {
-            feature: FeatureId::new("p0000001").unwrap(),
+            feature: FeatureId::new("p0000001"),
             field: "extent.length".to_owned(),
             before: Plain::Number("6".to_owned()),
             after: Plain::Number("8".to_owned()),
+            materials: Vec::new(),
             changed: true,
             commit: Some(committed(&["p0000001", "q7m2x9kd", "f0000003"], &[])),
         },
@@ -324,16 +326,17 @@ fn the_edits_results_are_written_as_the_design_gives_them() {
 #[test]
 fn inside_a_transaction_an_edits_commit_and_replaced_text_are_null() {
     let set = FieldSet {
-        feature: FeatureId::new("p0000001").unwrap(),
+        feature: FeatureId::new("p0000001"),
         field: "note".to_owned(),
         before: Plain::String("old".to_owned()),
         after: Plain::Null,
+        materials: Vec::new(),
         changed: false,
         commit: None,
     };
     assert_eq!(
         write(&set.to_wire(), Layout::OneLine).unwrap(),
-        r#"{"feature": "p0000001", "field": "note", "before": "old", "after": null, "changed": false, "commit": null}"#
+        r#"{"feature": "p0000001", "field": "note", "before": "old", "after": null, "materials": [], "changed": false, "commit": null}"#
     );
     holds("set_field", &written(&set));
     let replaced = Replaced {
@@ -349,11 +352,12 @@ fn inside_a_transaction_an_edits_commit_and_replaced_text_are_null() {
     holds("replace_text", &written(&replaced));
     // A removed feature's place and a feature added's change, each its own.
     let removed = Removed {
-        feature: feature(
+        item: RemovedItem::Feature(Box::new(feature(
             r#"{"id": "b0000001", "type": "sphere", "v": 1, "name": "S", "position": [0, 0, 0], "radius": 1}"#,
-        ),
+        ))),
         index: 17,
         rewired: Vec::new(),
+        material_moved: None,
         changed: false,
         commit: Some(committed(&[], &[])),
     };
@@ -374,6 +378,7 @@ fn an_added_features_commit_is_written_outside_a_transaction() {
         ),
         index: 0,
         rewired: Vec::new(),
+        materials: Vec::new(),
         changed: true,
         commit: Some(committed(&["b0000001"], &[])),
     };
@@ -389,16 +394,17 @@ fn an_added_features_commit_is_written_outside_a_transaction() {
 #[test]
 fn a_boolean_fields_before_and_after_are_each_its_own() {
     let set = FieldSet {
-        feature: FeatureId::new("p0000001").unwrap(),
+        feature: FeatureId::new("p0000001"),
         field: "extent.reversed".to_owned(),
         before: Plain::Bool(false),
         after: Plain::Bool(true),
+        materials: Vec::new(),
         changed: true,
         commit: None,
     };
     assert_eq!(
         write(&set.to_wire(), Layout::OneLine).unwrap(),
-        r#"{"feature": "p0000001", "field": "extent.reversed", "before": false, "after": true, "changed": true, "commit": null}"#
+        r#"{"feature": "p0000001", "field": "extent.reversed", "before": false, "after": true, "materials": [], "changed": true, "commit": null}"#
     );
     holds("set_field", &written(&set));
 }
@@ -479,10 +485,11 @@ fn set_fields_edges_are_laid_out_as_the_feature_writer_lays_out_a_fillets() {
     );
     let names = |text: &str| Plain::of(&read(text.as_bytes()).unwrap());
     let set = FieldSet {
-        feature: FeatureId::new("f0000001").unwrap(),
+        feature: FeatureId::new("f0000001"),
         field: "edges".to_owned(),
         before: names(r#"["k7f2qx3m.box.Edge1", "k7f2qx3m.box.Edge5"]"#),
         after: names(r#"["k7f2qx3m.box.Edge1"]"#),
+        materials: Vec::new(),
         changed: true,
         commit: None,
     };
@@ -490,7 +497,7 @@ fn set_fields_edges_are_laid_out_as_the_feature_writer_lays_out_a_fillets() {
     // By hand: a name a line, as the document holds a fillet's edges.
     assert_eq!(
         result,
-        "{\n  \"feature\": \"f0000001\",\n  \"field\": \"edges\",\n  \"before\": [\n    \"k7f2qx3m.box.Edge1\",\n    \"k7f2qx3m.box.Edge5\"\n  ],\n  \"after\": [\n    \"k7f2qx3m.box.Edge1\"\n  ],\n  \"changed\": true,\n  \"commit\": null\n}\n"
+        "{\n  \"feature\": \"f0000001\",\n  \"field\": \"edges\",\n  \"before\": [\n    \"k7f2qx3m.box.Edge1\",\n    \"k7f2qx3m.box.Edge5\"\n  ],\n  \"after\": [\n    \"k7f2qx3m.box.Edge1\"\n  ],\n  \"materials\": [],\n  \"changed\": true,\n  \"commit\": null\n}\n"
     );
     holds("set_field", &result);
     // The fillet's edges as its feature writes them, a member of an object at the same depth
@@ -512,7 +519,7 @@ fn set_fields_edges_are_laid_out_as_the_feature_writer_lays_out_a_fillets() {
     };
     assert_eq!(
         written(&position),
-        "{\"feature\": \"f0000001\", \"field\": \"position\", \"before\": [0, 0, 0], \"after\": [0, 0, 5], \"changed\": true, \"commit\": null}\n"
+        "{\"feature\": \"f0000001\", \"field\": \"position\", \"before\": [0, 0, 0], \"after\": [0, 0, 5], \"materials\": [], \"changed\": true, \"commit\": null}\n"
     );
     let one = FieldSet {
         field: "edges.0".to_owned(),
@@ -522,11 +529,11 @@ fn set_fields_edges_are_laid_out_as_the_feature_writer_lays_out_a_fillets() {
     };
     assert_eq!(
         written(&one),
-        "{\"feature\": \"f0000001\", \"field\": \"edges.0\", \"before\": \"k7f2qx3m.box.Edge1\", \"after\": \"k7f2qx3m.box.Edge2\", \"changed\": true, \"commit\": null}\n"
+        "{\"feature\": \"f0000001\", \"field\": \"edges.0\", \"before\": \"k7f2qx3m.box.Edge1\", \"after\": \"k7f2qx3m.box.Edge2\", \"materials\": [], \"changed\": true, \"commit\": null}\n"
     );
     assert_eq!(
         write(&set.to_wire(), Layout::OneLine).unwrap(),
-        r#"{"feature": "f0000001", "field": "edges", "before": ["k7f2qx3m.box.Edge1", "k7f2qx3m.box.Edge5"], "after": ["k7f2qx3m.box.Edge1"], "changed": true, "commit": null}"#
+        r#"{"feature": "f0000001", "field": "edges", "before": ["k7f2qx3m.box.Edge1", "k7f2qx3m.box.Edge5"], "after": ["k7f2qx3m.box.Edge1"], "materials": [], "changed": true, "commit": null}"#
     );
 }
 

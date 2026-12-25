@@ -28,6 +28,7 @@ pub mod export;
 mod feature_read;
 pub mod logs;
 pub(crate) mod lookup;
+mod material_edit;
 pub mod measure;
 pub mod meshes;
 mod of_kind;
@@ -44,11 +45,11 @@ pub mod wire;
 
 pub use call::{Answered, Call, Calling, Command};
 pub use session::{
-    Added, Begun, CacheCleared, Cancelled, CheckAnswer, CheckModel, Closed, Committed, DiffAnswer,
+    Added, Begun, BodyMaterial, CacheCleared, Cancelled, CheckAnswer, CheckModel, Closed, Committed, DiffAnswer,
     DragBegun, DragEnded, DragFrame, DragGrab, DragOpen, ExtendBy, FieldSet, FrameEnd,
     MAX_PUBLISHED_READS, MAX_SESSIONS, ModelChoice, ModelRead, Moved, NOT_RELOADED, NewMembers,
     Opened, OutlineAnswer, ParameterPlaced, ParameterRenamed, ParameterSet, Progress, Published,
-    Read, ReadClient, Rebuild, RebuildState, Reformatted, Removed, Replaced, Response, Revision,
+    Read, ReadClient, Rebuild, RebuildState, Reformatted, Removed, RemovedItem, Replaced, Response, Revision,
     RolledBack, Running, SessionId, SessionInfo, Sessions, SketchCut, SketchEdited, SketchJoined,
     Status, Stepped, Stopper, Suppressed, TOO_LONG, TextAnswer, TimelineAnswer, Transaction,
     TryAgainBy, fault_suggestion,

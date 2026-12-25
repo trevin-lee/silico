@@ -1,7 +1,8 @@
 //! A document's timeline edited as its chains have it (the M5.0 design, section 7's chain,
 //! A9, and section 12's items 1, 2, and 5): the `base` links in the text are each body's
 //! chain, exactly as written. Inserting a feature, moving one, and removing one edit the
-//! chain in the text, and say every `base` and `tool` they changed ([`Rewired`]). Every rule
+//! chain in the text, and say every `base` and `tool` they changed ([`Rewired`]), and the
+//! body's `material` where its start changed and took it along ([`MaterialMoved`]). Every rule
 //! is a function of the text: chains by `base` links, consumers by the gate's one-consumer
 //! rule, the makers of a stored element name by parsing it.
 //!
@@ -14,7 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Checked, Document, Feature, FeatureId, Operation};
+use super::{Checked, Document, Feature, FeatureId, MaterialId, Operation};
 use crate::naming::{Maker, Name};
 use crate::references::CANDIDATES;
 use crate::{Error, ErrorCode};
@@ -30,6 +31,16 @@ pub struct Rewired {
     pub to: Option<FeatureId>,
 }
 
+/// A body's `material` an edit moved, where it changed which feature the body starts at
+/// (docs/design/quantities-and-materials.md, section 3.3): the material, the feature that
+/// held it (the one removed, for a removal), and the feature that holds it now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MaterialMoved {
+    pub material: MaterialId,
+    pub from: FeatureId,
+    pub to: FeatureId,
+}
+
 /// A feature inserted: the document with it, its place from 0, and what it rewired.
 #[derive(Debug, Clone)]
 pub struct Inserted {
@@ -39,23 +50,26 @@ pub struct Inserted {
 }
 
 /// A feature removed: the document without it, the feature as it was, its place from 0,
-/// and what its removal rewired.
+/// what its removal rewired, and the `material` it moved, if it moved one.
 #[derive(Debug, Clone)]
 pub struct Removed {
     pub document: Document,
     pub feature: Feature,
     pub index: usize,
     pub rewired: Vec<Rewired>,
+    pub material_moved: Option<MaterialMoved>,
 }
 
 /// A feature moved: the document after the move, where the feature was and where it is
-/// (from 0, `to` counted after the move), what it rewired, and whether anything changed.
+/// (from 0, `to` counted after the move), what it rewired, the `material` it moved, if it
+/// moved one, and whether anything changed.
 #[derive(Debug, Clone)]
 pub struct Moved {
     pub document: Document,
     pub from: usize,
     pub to: usize,
     pub rewired: Vec<Rewired>,
+    pub material_moved: Option<MaterialMoved>,
     pub changed: bool,
 }
 
@@ -155,7 +169,7 @@ pub fn insert_place(document: &Document, before: Option<&FeatureId>) -> Result<u
         .ok_or_else(|| {
             Error::new(
                 ErrorCode::InvalidInput,
-                format!("the document has no feature {target} to add this one before"),
+                document.no_place(target, " to add this one before"),
             )
             .with_parameter("before")
             .with_suggestion("name a feature by its ID, or give null to add at the end")
@@ -165,7 +179,8 @@ pub fn insert_place(document: &Document, before: Option<&FeatureId>) -> Result<u
 /// The feature `id` removed from `document` (the design's `remove_feature`, as A9 amends
 /// it). Its consumer, if it has one, takes its base: the field that named it now names
 /// what it named, listed in [`Removed::rewired`], or none for a pad's or revolve's base,
-/// which then begins the body. Refused, naming both features, where nothing can stand in:
+/// which then begins the body, and takes the `material` the feature held
+/// ([`Removed::material_moved`]). Refused, naming both features, where nothing can stand in:
 /// a chain's root under a feature that needs a base (or as a boolean's tool), a feature
 /// whose sketch it is, a feature that stores names of its elements (checked directly, since
 /// a removed maker's name no longer parses), a pattern that copies it, and a feature whose
@@ -188,7 +203,7 @@ pub fn remove_all(checked: &Checked, id: &FeatureId, listed: usize) -> Result<Re
     let index = Index::of(document);
     let at = index
         .place(id)
-        .ok_or_else(|| Refusals::one(no_feature(id, "feature")))?;
+        .ok_or_else(|| Refusals::one(no_feature(document, id, "feature")))?;
     let removed = &document.features[at];
     let refusals = removal_refusals(checked, id, listed);
     if refusals.total > 0 {
@@ -213,11 +228,16 @@ pub fn remove_all(checked: &Checked, id: &FeatureId, listed: usize) -> Result<Re
         .with_suggestion(format!("remove {feature} first"))));
     }
     let rewired = rewired(document, &edited);
+    let material_moved = begun(&rewired).and_then(|start| {
+        let material = removed.material.clone()?;
+        give_material(&mut edited, material, removed.id.clone(), start)
+    });
     Ok(Removed {
         document: edited,
         feature: removed.clone(),
         index: at,
         rewired,
+        material_moved,
     })
 }
 
@@ -309,7 +329,8 @@ pub fn removal_refusals(checked: &Checked, id: &FeatureId, listed: usize) -> Ref
 /// place takes it as its base, never as its tool. A move that leaves it between its base and
 /// its consumer rewires nothing; a move to where it is (before the feature after it, or to
 /// the end when it's last) changes nothing; and a move before itself is refused, naming
-/// `before`, since it names no place.
+/// `before`, since it names no place. Where the chain then starts at another feature, that
+/// one takes the `material` the old start held ([`Moved::material_moved`]).
 ///
 /// Refused, naming both features: a move that puts it before its sketch or its tool; after
 /// a feature that uses it as its sketch; one that leaves a chain's root's consumer without
@@ -333,12 +354,14 @@ pub fn move_feature(
 ) -> Result<Moved, Error> {
     let document = checked.document();
     let index = Index::of(document);
-    let from = index.place(id).ok_or_else(|| no_feature(id, "feature"))?;
+    let from = index
+        .place(id)
+        .ok_or_else(|| no_feature(document, id, "feature"))?;
     let target = match before {
         None => document.features.len(),
         Some(target) => index
             .place(target)
-            .ok_or_else(|| no_feature(target, "before"))?,
+            .ok_or_else(|| no_feature(document, target, "before"))?,
     };
     if target == from {
         return Err(Error::new(
@@ -357,6 +380,7 @@ pub fn move_feature(
             from,
             to: from,
             rewired: Vec::new(),
+            material_moved: None,
             changed: false,
         });
     }
@@ -496,12 +520,50 @@ pub fn move_feature(
         }));
     }
     let rewired = rewired(document, &edited);
+    // The feature the chain started at: the one given a `base` that had none.
+    let started = rewired
+        .iter()
+        .find(|rewired| rewired.field == "base" && rewired.from.is_none())
+        .map(|rewired| rewired.feature.clone());
+    let material_moved = started.zip(begun(&rewired)).and_then(|(from, start)| {
+        let held = edited.features.iter_mut().find(|f| f.id == from)?;
+        let material = held.material.take()?;
+        give_material(&mut edited, material, from, start)
+    });
     Ok(Moved {
         document: edited,
         from,
         to: place_to,
         rewired,
+        material_moved,
         changed: true,
+    })
+}
+
+/// The feature an edit of a chain left starting it, by what the edit `rewired`: the one whose
+/// `base` it left with none. A chain is one line, so there's at most one.
+fn begun(rewired: &[Rewired]) -> Option<FeatureId> {
+    rewired
+        .iter()
+        .find(|rewired| rewired.field == "base" && rewired.to.is_none())
+        .map(|rewired| rewired.feature.clone())
+}
+
+/// `material`, which `from` held for its body, given in `edited` to `start`, the feature the
+/// body starts at now: a body's own `material` is on the feature it starts at, and follows
+/// the body (docs/design/quantities-and-materials.md, section 3.3).
+fn give_material(
+    edited: &mut Document,
+    material: MaterialId,
+    from: FeatureId,
+    start: FeatureId,
+) -> Option<MaterialMoved> {
+    let begins = edited.features.iter_mut().find(|f| f.id == start)?;
+    begins.material = Some(material.clone());
+    Some(MaterialMoved {
+        material,
+        from,
+        to: start,
     })
 }
 
@@ -954,15 +1016,15 @@ fn come_before(moving: &Feature, parent: &FeatureId, why: &str) -> Error {
 
 /// The refusal of an edit naming a feature the document hasn't: as its `feature`, the one
 /// to remove or move, or as a move's `before`.
-fn no_feature(id: &FeatureId, parameter: &str) -> Error {
+fn no_feature(document: &Document, id: &FeatureId, parameter: &str) -> Error {
     let (message, suggestion) = if parameter == "before" {
         (
-            format!("the document has no feature {id} to move this one before"),
+            document.no_place(id, " to move this one before"),
             "name a feature by its ID, or give null to move it to the end",
         )
     } else {
         (
-            format!("the document has no feature {id}"),
+            document.no_place(id, ""),
             "name a feature by its ID, as the document holds it",
         )
     };

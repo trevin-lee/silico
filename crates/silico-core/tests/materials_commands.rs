@@ -1,12 +1,15 @@
-//! QM.1's materials through the commands (docs/design/quantities-and-materials.md, sections
+//! Materials through the commands (docs/design/quantities-and-materials.md, sections
 //! 3.5 and 6): `outline` printing them after the parameters, a line each in ID order, then
 //! the part's, and a body's own beside the feature it starts at; `diff`'s `materials`,
 //! between `parameters` and `changes`, each material added or removed and each key changed,
 //! never one moved, the part's last; `text` and `version`; the edits that reach a feature's
-//! `material` (`add_feature`, `set_field`), and `remove_feature` and `move_feature`, which
-//! refuse to take one off its body until QM.2 moves it; and an edit of any of it asking the
-//! kernel for nothing. Expected
-//! values are written out by hand, from the files' own values.
+//! `material` (`add_feature`, `set_field`); and an edit of any of it asking the kernel for
+//! nothing. And QM.2's (section 3.3): `set_field` on a material and on the part;
+//! `remove_feature` of a material, refused while something names it; a body's material going
+//! with its start as `remove_feature` and `move_feature` change it (`material_moved`); and
+//! the bodies an edit gives another material without naming one (`materials`). Every edit
+//! there is, on random documents, is held to the same in `material_edits.rs`. Expected values
+//! are written out by hand, from the files' own values.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::path::{Path, PathBuf};
@@ -14,8 +17,11 @@ use std::sync::Arc;
 
 use silico_core::cache::Cache;
 use silico_core::command::wire::{Layout, Named, ToWire, snapshot_value, write};
-use silico_core::command::{self, CheckModel, Response, Revision, SessionId, Sessions, VERSION};
-use silico_core::document::json::Node;
+use silico_core::command::{
+    self, CheckModel, RemovedItem, Response, Revision, SessionId, Sessions, VERSION,
+};
+use silico_core::document::chain::MaterialMoved;
+use silico_core::document::json::{Node, Plain};
 use silico_core::document::{self, Document, FeatureId, MaterialChange, diff, diff_materials};
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::sketch::SketchSolver;
@@ -279,7 +285,7 @@ fn a_bodys_own_material_is_a_change_of_its_feature() {
 // Through a session.
 
 struct Fixture {
-    _dir: TempDir,
+    dir: TempDir,
     kernel: Arc<FakeKernel>,
     sessions: Sessions<Arc<FakeKernel>>,
     id: SessionId,
@@ -300,11 +306,16 @@ fn opened(text: &str) -> Fixture {
     std::fs::write(path, text).unwrap();
     let id = answer(sessions.open(path, false)).session.unwrap().id;
     Fixture {
-        _dir: dir,
+        dir,
         kernel,
         sessions,
         id,
     }
+}
+
+/// `value` as the wire writes it.
+fn json(value: &Plain) -> String {
+    write(&command::wire::Json::plain(value), Layout::OneLine).unwrap()
 }
 
 /// The reader's tree of `text`, as a request's value is.
@@ -350,6 +361,30 @@ impl Fixture {
             id(feature),
             field.to_owned(),
             value(to),
+        ))
+    }
+
+    /// The part's `field` set: `set_field` with `feature` null.
+    fn set_part(&self, field: &str, to: &str) -> Response<command::FieldSet> {
+        answer(self.sessions.set_field(
+            &self.id,
+            self.revision(),
+            None,
+            field.to_owned(),
+            value(to),
+        ))
+    }
+
+    fn path(&self) -> PathBuf {
+        self.dir.path().join("a.silico")
+    }
+
+    fn add_before(&self, feature: &str, before: &str) -> Response<command::Added> {
+        answer(self.sessions.add_feature(
+            &self.id,
+            self.revision(),
+            Some(id(before)),
+            value(feature),
         ))
     }
 
@@ -649,56 +684,544 @@ fn set_field_gives_and_takes_a_bodys_material_and_offers_it_only_where_a_body_st
     assert_eq!(error.parameter(), Some("material"));
 }
 
-// `remove_feature` and `move_feature` (until QM.2).
+// `set_field` on a material and on the part.
+
+/// What a refusal says: its message, feature, parameter, suggestion, and candidates.
+fn told(error: &Error) -> (&str, Option<&str>, Option<&str>, Option<&str>, Vec<&str>) {
+    (
+        error.message(),
+        error.feature(),
+        error.parameter(),
+        error.suggestion(),
+        error.candidates().iter().map(String::as_str).collect(),
+    )
+}
+
+/// `answer` on one line, as the wire gives it.
+fn wired<T: ToWire>(answer: &T) -> String {
+    write(&answer.to_wire(), Layout::OneLine).unwrap()
+}
 
 #[test]
-fn removing_the_feature_that_holds_a_bodys_material_is_refused_and_its_advice_is_taken() {
-    // Whether or not the part has one, the same one too: what the text says of the body would
-    // go.
-    for part in [None, Some("a6082t05"), Some("s355j216")] {
-        let f = opened(&padded(part, r#", "material": "s355j216""#));
-        f.begin();
-        let (before, revision) = (f.text(), f.revision());
-        let error = refused(&f.remove("k7f2qx3m"));
+fn a_materials_key_is_set_by_the_materials_id_and_null_takes_it_out() {
+    let f = opened(&one_line(&[STEEL, ALUMINIUM], Some("s355j216"), ""));
+    f.begin();
+    let set = f.set("s355j216", "density", "7.86e3").result.unwrap();
+    // As the document writes the number, not as the request did.
+    assert_eq!(
+        wired(&set),
+        r#"{"feature": "s355j216", "field": "density", "before": 7850, "after": 7860, "materials": [], "changed": true, "commit": null}"#
+    );
+    let set = f
+        .set("s355j216", "source", r#""EN 10025-2""#)
+        .result
+        .unwrap();
+    assert_eq!(
+        wired(&set),
+        r#"{"feature": "s355j216", "field": "source", "before": null, "after": "EN 10025-2", "materials": [], "changed": true, "commit": null}"#
+    );
+    let set = f.set("s355j216", "density", "null").result.unwrap();
+    assert_eq!(
+        wired(&set),
+        r#"{"feature": "s355j216", "field": "density", "before": 7860, "after": null, "materials": [], "changed": true, "commit": null}"#
+    );
+    f.set("s355j216", "name", r#""S355J2+N""#).result.unwrap();
+    let steel = r#"{"id": "s355j216", "name": "S355J2+N", "source": "EN 10025-2"}"#;
+    assert_eq!(
+        f.text(),
+        canonical(&one_line(&[steel, ALUMINIUM], Some("s355j216"), ""))
+    );
+    // The value it has, spelled otherwise, and a key it hasn't taken out: nothing changes.
+    let revision = f.revision();
+    for (material, field, to) in [
+        ("a6082t05", "density", "2.7e3"),
+        ("a6082t05", "note", "null"),
+    ] {
+        let set = f.set(material, field, to).result.unwrap();
+        assert!(!set.changed, "{field}");
+        assert_eq!(set.before, set.after);
+        assert_eq!(f.revision(), revision);
+    }
+}
+
+#[test]
+fn a_materials_field_that_cant_be_set_is_refused_with_the_keys_it_has() {
+    let f = opened(&one_line(&[STEEL], None, ""));
+    f.begin();
+    let (text, revision) = (f.text(), f.revision());
+    let keys = vec![
+        "name",
+        "density",
+        "elastic_modulus",
+        "poisson_ratio",
+        "thermal_expansion",
+        "yield_strength",
+        "tensile_strength",
+        "shear_strength",
+        "source",
+        "library",
+        "note",
+    ];
+    for field in ["densty", "density.0", "", "material", "materials.s355j216.density"] {
+        let error = refused(&f.set("s355j216", field, "1"));
+        assert_eq!(error.code(), ErrorCode::InvalidInput);
         assert_eq!(
+            told(&error),
             (
-                error.code(),
-                error.feature(),
-                error.parameter(),
-                error.message(),
-                error.suggestion()
-            ),
-            (
-                ErrorCode::InvalidInput,
-                Some("k7f2qx3m"),
-                Some("feature"),
-                "k7f2qx3m holds its body's material, s355j216 \"S355J2\", and without k7f2qx3m the body starts at h0000002, which has none, so removing k7f2qx3m would drop it",
-                Some(
-                    "take k7f2qx3m's material out (set_field, null), then remove k7f2qx3m; to keep the material, set h0000002's material to s355j216 after"
+                format!(
+                    "a material has no field {}",
+                    // A key is shown as it's written; anything else quoted.
+                    if field == "" { "\"\"" } else { field }
                 )
+                .as_str(),
+                None,
+                Some("field"),
+                Some("name one of the material's fields"),
+                keys.clone()
             )
         );
-        assert!(error.elements().is_empty() && error.candidates().is_empty());
-        assert_eq!((f.text(), f.revision()), (before, revision));
-        // Its advice, each step taken: the document without the box, the pad starting the
-        // body and holding its material.
-        f.set("k7f2qx3m", "material", "null").result.unwrap();
+    }
+    for field in ["id", "id.0"] {
+        assert_eq!(
+            told(&refused(&f.set("s355j216", field, r#""s355j217""#))),
+            (
+                "a material's id can't be set",
+                None,
+                Some("field"),
+                Some("add a material with the ID you want, and remove this one"),
+                vec![]
+            )
+        );
+    }
+    // A value the document refuses is refused in its words, by the material's ID.
+    for (field, to, parameter) in [
+        ("name", "null", "materials.s355j216.name"),
+        ("density", "0", "materials.s355j216.density"),
+        ("density", "1e999", "materials.s355j216.density"),
+        ("density", r#""heavy""#, "materials.s355j216.density"),
+        ("poisson_ratio", "0.5", "materials.s355j216.poisson_ratio"),
+        ("note", "[]", "materials.s355j216.note"),
+    ] {
+        let error = refused(&f.set("s355j216", field, to));
+        assert_eq!(
+            (error.code(), error.parameter(), error.feature()),
+            (ErrorCode::InvalidInput, Some(parameter), None),
+            "{field} {to}: {error:?}"
+        );
+    }
+    // An ID nothing has.
+    assert_eq!(
+        told(&refused(&f.set("zzzzzzzz", "density", "1"))),
+        (
+            "the document has no feature or material zzzzzzzz",
+            None,
+            Some("feature"),
+            Some("name a feature or a material by its ID, as the document holds it"),
+            vec![]
+        )
+    );
+    assert_eq!((f.text(), f.revision()), (text, revision));
+}
+
+#[test]
+fn a_feature_of_null_sets_the_parts_material_alone() {
+    let f = opened(&one_line(&[STEEL, ALUMINIUM], None, ""));
+    f.begin();
+    let set = f.set_part("material", r#""s355j216""#).result.unwrap();
+    assert_eq!(
+        wired(&set),
+        r#"{"feature": null, "field": "material", "before": null, "after": "s355j216", "materials": [], "changed": true, "commit": null}"#
+    );
+    assert_eq!(
+        f.text(),
+        canonical(&one_line(&[STEEL, ALUMINIUM], Some("s355j216"), ""))
+    );
+    assert!(!f.set_part("material", r#""s355j216""#).result.unwrap().changed);
+    let set = f.set_part("material", "null").result.unwrap();
+    assert_eq!((json(&set.before), json(&set.after)), (r#""s355j216""#.into(), "null".into()));
+    let (text, revision) = (f.text(), f.revision());
+    assert_eq!(text, canonical(&one_line(&[STEEL, ALUMINIUM], None, "")));
+
+    // An ID none has, and a value that's no ID, in the document's own words.
+    let error = refused(&f.set_part("material", r#""zzzzzzzz""#));
+    assert_eq!(
+        (error.code(), error.parameter(), error.feature()),
+        (ErrorCode::ReferenceBroken, Some("material"), None)
+    );
+    for not in ["7", r#""S355J2""#, "[]"] {
+        let error = refused(&f.set_part("material", not));
+        assert_eq!(
+            (error.code(), error.parameter(), error.feature()),
+            (ErrorCode::InvalidInput, Some("material"), None),
+            "{not}"
+        );
+    }
+    // Every other field: what does set it.
+    let parameters = "use add_parameter, set_parameter, rename_parameter, or remove_parameter, or replace_text";
+    let features = "give feature the ID of the feature whose field you mean, or add one with add_feature";
+    let materials = "give feature the ID of the material whose key you mean, or add one with replace_text";
+    let whole = "replace_text sets it, with the document's whole text";
+    for (field, suggestion) in [
+        (
+            "materials.s355j216.density",
+            r#"give feature "s355j216" and field "density": a material's key is set by the material's ID"#,
+        ),
+        ("materials", materials),
+        ("materials.zzzzzzzz.density", materials),
+        ("materials.s355j216.densty", materials),
+        ("materials.s355j216.density.0", materials),
+        ("parameters", parameters),
+        ("parameters.w.value", parameters),
+        ("features", features),
+        ("features.0.length", features),
+        ("silico", whole),
+        ("units.length", whole),
+        ("naming", whole),
+    ] {
+        assert_eq!(
+            told(&refused(&f.set_part(field, "1"))),
+            (
+                format!("{field} isn't set with set_field").as_str(),
+                None,
+                Some("field"),
+                Some(suggestion),
+                vec![]
+            )
+        );
+    }
+    for field in ["extent.length", "density", "material.0"] {
+        assert_eq!(
+            told(&refused(&f.set_part(field, "1"))),
+            (
+                format!("the document has no field {field} of its own").as_str(),
+                None,
+                Some("field"),
+                Some(
+                    "give feature the ID of the feature or material whose field it is: null is for the part's material alone"
+                ),
+                vec!["material"]
+            )
+        );
+    }
+    assert_eq!((f.text(), f.revision()), (text, revision));
+}
+
+#[test]
+fn a_material_set_outside_a_transaction_is_saved_and_answered_as_saved() {
+    let f = opened(&one_line(&[STEEL], None, ""));
+    let set = f.set("s355j216", "density", "7860").result.unwrap();
+    assert_eq!((json(&set.before), json(&set.after)), ("7850".into(), "7860".into()));
+    let commit = set.commit.unwrap();
+    assert!(commit.written && commit.refingerprinted.is_empty());
+    let set = f.set_part("material", r#""s355j216""#).result.unwrap();
+    assert_eq!((json(&set.before), json(&set.after)), ("null".into(), r#""s355j216""#.into()));
+    let commit = set.commit.unwrap();
+    assert!(commit.written && commit.refingerprinted.is_empty());
+    let denser = STEEL.replace("7850", "7860");
+    let want = canonical(&one_line(&[&denser], Some("s355j216"), ""));
+    assert_eq!(f.text(), want);
+    assert_eq!(std::fs::read_to_string(f.path()).unwrap(), want);
+    // A material nothing names, taken out and saved.
+    f.set_part("material", "null").result.unwrap();
+    let removed = f.remove("s355j216").result.unwrap();
+    assert!(removed.commit.unwrap().written);
+    assert_eq!(
+        std::fs::read_to_string(f.path()).unwrap(),
+        canonical(&one_line(&[], None, "").replace(r#""materials": [], "#, ""))
+    );
+}
+
+// `remove_feature` of a material.
+
+#[test]
+fn a_material_in_use_isnt_removed_naming_the_part_then_each_feature_that_holds_it() {
+    let ball = |id: &str, held: &str| {
+        format!(
+            r#"{{"id": "{id}", "type": "sphere", "v": 1, "name": "Ball", "position": [0, 0, 50], "radius": 5{held}}}"#
+        )
+    };
+    let steel = r#", "material": "s355j216""#;
+    let balls = |part: Option<&str>| {
+        let text = one_line(&[STEEL, ALUMINIUM], part, steel);
+        let end = text.strip_suffix("]}").unwrap();
+        format!(
+            "{end}, {}, {}]}}",
+            ball("b0000009", steel),
+            ball("b0000001", r#", "material": "a6082t05""#)
+        )
+    };
+    let f = opened(&balls(Some("s355j216")));
+    f.begin();
+    let (text, revision) = (f.text(), f.revision());
+    let response = f.remove("s355j216");
+    let problems = response.result.as_ref().unwrap_err();
+    assert_eq!(problems.total(), 3);
+    assert_eq!(
+        problems.errors().iter().map(told).collect::<Vec<_>>(),
+        [
+            (
+                "the part's material is s355j216 \"S355J2\", so s355j216 can't be removed",
+                None,
+                Some("material"),
+                Some("set the part's material to another, or null for none"),
+                vec![]
+            ),
+            (
+                "k7f2qx3m's material is s355j216 \"S355J2\", so s355j216 can't be removed",
+                Some("k7f2qx3m"),
+                Some("material"),
+                Some("give k7f2qx3m another material, or null for the part's"),
+                vec![]
+            ),
+            (
+                "b0000009's material is s355j216 \"S355J2\", so s355j216 can't be removed",
+                Some("b0000009"),
+                Some("material"),
+                Some("give b0000009 another material, or null for the part's"),
+                vec![]
+            ),
+        ]
+    );
+    assert_eq!((f.text(), f.revision()), (text, revision));
+    // The part without one: null is for none.
+    let f = opened(&balls(None));
+    f.begin();
+    assert_eq!(
+        told(&refused(&f.remove("a6082t05"))),
+        (
+            "b0000001's material is a6082t05 \"EN AW-6082-T6\", so a6082t05 can't be removed",
+            Some("b0000001"),
+            Some("material"),
+            Some("give b0000001 another material, or null for none"),
+            vec![]
+        )
+    );
+    // Each error's feature, parameter, and null are an edit the session takes, and then the
+    // material goes, answered with every key it had, at its place in ID order.
+    f.set("b0000001", "material", "null").result.unwrap();
+    let removed = f.remove("a6082t05").result.unwrap();
+    assert_eq!(
+        wired(&removed),
+        format!(
+            r#"{{"feature": null, "material": {ALUMINIUM}, "index": 0, "rewired": [], "material_moved": null, "changed": true, "commit": null}}"#
+        )
+    );
+    assert!(f.text().contains(STEEL) && !f.text().contains("a6082t05"));
+    // An ID nothing has now.
+    assert_eq!(
+        told(&refused(&f.remove("a6082t05"))).0,
+        "the document has no feature or material a6082t05"
+    );
+}
+
+#[test]
+fn more_users_than_an_answer_lists_are_counted_whole() {
+    let ball = |n: usize| {
+        format!(
+            r#"{{"id": "b{n:07}", "type": "sphere", "v": 1, "name": "Ball", "position": [0, 0, 50], "radius": 5, "material": "s355j216"}}"#
+        )
+    };
+    let text = one_line(&[STEEL], Some("s355j216"), "");
+    let end = text.strip_suffix("]}").unwrap();
+    let balls: Vec<String> = (0..150).map(ball).collect();
+    let f = opened(&format!("{end}, {}]}}", balls.join(", ")));
+    f.begin();
+    let response = f.remove("s355j216");
+    let problems = response.result.as_ref().unwrap_err();
+    // The part and 150 balls; the first hundred listed, the part's first.
+    assert_eq!((problems.total(), problems.errors().len()), (151, 100));
+    assert_eq!(problems.errors()[0].feature(), None);
+    assert_eq!(problems.errors()[99].feature(), Some("b0000098"));
+}
+
+#[test]
+fn a_removed_materials_place_is_its_place_in_id_order_whatever_the_files() {
+    // Written back to front: the file's order is by ID all the same (section 3.2).
+    let f = opened(&one_line(&[TITANIUM, STEEL, ALUMINIUM], None, ""));
+    f.begin();
+    for (id, index) in [("t6a4v005", 2), ("a6082t05", 0), ("s355j216", 0)] {
+        let removed = f.remove(id).result.unwrap();
+        assert_eq!(removed.index, index, "{id}");
+        let RemovedItem::Material(material) = removed.item else {
+            panic!("a feature");
+        };
+        assert_eq!(material.id.as_str(), id);
+    }
+}
+
+#[test]
+fn the_only_material_removed_undone_and_redone_is_the_document_byte_for_byte() {
+    // With no parameters and no material of the part's, the head goes from more than bare to
+    // bare, and back.
+    let f = opened(&one_line(&[STEEL], None, ""));
+    f.begin();
+    let with = f.text();
+    f.remove("s355j216").result.unwrap();
+    let without = f.text();
+    assert_eq!(
+        without,
+        canonical(&one_line(&[], None, "").replace(r#""materials": [], "#, ""))
+    );
+    answer(f.sessions.undo(&f.id, f.revision(), None)).result.unwrap();
+    assert_eq!(f.text(), with);
+    answer(f.sessions.redo(&f.id, f.revision(), None)).result.unwrap();
+    assert_eq!(f.text(), without);
+}
+
+#[test]
+fn a_material_has_no_place_in_the_timeline_to_move_suppress_or_add_before() {
+    let f = opened(&padded(None, ""));
+    f.begin();
+    let (text, revision) = (f.text(), f.revision());
+    let says = "s355j216 is a material, which has no place in the timeline";
+    let error = refused(&f.shift("s355j216", None));
+    assert_eq!(
+        told(&error),
+        (
+            says,
+            None,
+            Some("feature"),
+            Some("name a feature by its ID, as the document holds it"),
+            vec![]
+        )
+    );
+    let error = refused(&f.shift("h0000002", Some("s355j216")));
+    assert_eq!(
+        told(&error),
+        (
+            says,
+            None,
+            Some("before"),
+            Some("name a feature by its ID, or give null to move it to the end"),
+            vec![]
+        )
+    );
+    for suppressed in [true, false] {
+        let suppress = f
+            .sessions
+            .suppress_feature(&f.id, revision, id("s355j216"), suppressed);
+        assert_eq!(told(&refused(&answer(suppress))).0, says);
+    }
+    let ball = r#"{"type": "sphere", "name": "Ball", "position": [0, 0, 50], "radius": 5}"#;
+    let error = refused(&f.add_before(ball, "s355j216"));
+    assert_eq!(
+        told(&error),
+        (
+            says,
+            None,
+            Some("before"),
+            Some("name a feature by its ID, or give null to add at the end"),
+            vec![]
+        )
+    );
+    assert_eq!((f.text(), f.revision()), (text, revision));
+}
+
+// `remove_feature` and `move_feature`: a body's material goes with the body's start.
+
+/// The box and the pad, the pad as `pad` writes it, or without its base where it has none.
+fn pad_alone(part: Option<&str>, held: &str) -> String {
+    let pad = PADDED
+        .replace(r#""base": "k7f2qx3m", "#, "")
+        .replace(r#""reversed": false}}"#, &format!(r#""reversed": false}}{held}}}"#));
+    let part = part.map_or(String::new(), |p| format!(r#""material": "{p}", "#));
+    format!(
+        r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 11, "materials": [{STEEL}, {ALUMINIUM}], {part}"features": [{pad}]}}"#
+    )
+}
+
+/// The box as the document holds it in [`padded`], holding the steel.
+fn held_box() -> String {
+    let held = document::read(padded(None, r#", "material": "s355j216""#).as_bytes()).unwrap();
+    document::write_feature(&held.features[0]).unwrap()
+}
+
+#[test]
+fn a_material_goes_to_the_feature_its_body_starts_at_once_its_start_is_removed() {
+    // Whether or not the part has one, the same one too: the body's own stays the body's.
+    for part in [None, Some("a6082t05"), Some("s355j216")] {
+        let steel = r#", "material": "s355j216""#;
+        let f = opened(&padded(part, steel));
+        let base = f.begin();
+        let before = f.text();
         let removed = f.remove("k7f2qx3m").result.unwrap();
-        assert_eq!(removed.feature.material, None);
-        f.set("h0000002", "material", r#""s355j216""#)
+        assert_eq!(
+            wired(&removed),
+            format!(
+                r#"{{"feature": {}, "material": null, "index": 0, "rewired": [{{"feature": "h0000002", "field": "base", "from": "k7f2qx3m", "to": null}}], "material_moved": {{"material": "s355j216", "from": "k7f2qx3m", "to": "h0000002"}}, "changed": true, "commit": null}}"#,
+                held_box()
+            )
+        );
+        assert_eq!(f.text(), canonical(&pad_alone(part, steel)));
+        // A reviewer sees it as the pad's field given.
+        let diffed = answer(f.sessions.diff(&f.id, Some(Named::Revision(base)), None))
             .result
             .unwrap();
-        let pad = PADDED.replace(r#""base": "k7f2qx3m", "#, "").replace(
-            r#""reversed": false}}"#,
-            r#""reversed": false}, "material": "s355j216"}"#,
+        assert!(diffed.materials.is_empty());
+        let changes: Vec<String> = diffed.changes.iter().map(wired).collect();
+        assert!(
+            changes.contains(
+                &r#"{"feature": "h0000002", "name": "Rib", "field": "material", "before": null, "after": "s355j216"}"#
+                    .to_owned()
+            ),
+            "{changes:?}"
         );
-        let part = part.map_or(String::new(), |p| format!(r#""material": "{p}", "#));
-        let want = format!(
-            r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 11, "materials": [{STEEL}, {ALUMINIUM}], {part}"features": [{pad}]}}"#
-        );
-        let want = document::read(want.as_bytes()).unwrap();
-        assert_eq!(f.text(), document::write(&want).unwrap());
+
+        // The way back the answer's words give, a step at a time, byte for byte: the box
+        // without its fingerprint, before the sketch; the pad's material taken off; and its
+        // base set.
+        let gone = removed.item.feature().unwrap().clone();
+        let bare = document::write_feature(&document::Feature {
+            fingerprint: None,
+            ..gone
+        })
+        .unwrap();
+        let added = f.add_before(&bare, "s0000001").result.unwrap();
+        assert!(added.rewired.is_empty() && added.materials.is_empty());
+        // The pad can't take its base back while it holds the material.
+        let error = refused(&f.set("h0000002", "base", r#""k7f2qx3m""#));
+        assert_eq!(error.parameter(), Some("material"));
+        f.set("h0000002", "material", "null").result.unwrap();
+        f.set("h0000002", "base", r#""k7f2qx3m""#).result.unwrap();
+        assert_eq!(f.text(), before);
+        // Or undone, in one step.
+        f.remove("k7f2qx3m").result.unwrap();
+        answer(f.sessions.undo(&f.id, f.revision(), None)).result.unwrap();
+        assert_eq!(f.text(), before);
     }
+}
+
+#[test]
+fn a_removal_that_moves_a_material_asks_the_kernel_for_nothing_the_removal_didnt() {
+    // The pad alone, of the steel or not, is one build: the moved material's no reach.
+    let calls = |held: &str| {
+        let f = opened(&padded(None, held));
+        let removed = f.remove("k7f2qx3m").result.unwrap();
+        let commit = removed.commit.unwrap();
+        assert!(commit.written);
+        (f.kernel.calls().len(), commit.refingerprinted)
+    };
+    assert_eq!(calls(r#", "material": "s355j216""#), calls(""));
+}
+
+#[test]
+fn a_removed_feature_that_starts_no_body_moves_no_material() {
+    // The middle one of three pads: the third takes its base, and the steel stays on the first.
+    let f = opened(&pads(&[
+        ("h0000001", None, true),
+        ("h0000002", Some("h0000001"), false),
+        ("h0000003", Some("h0000002"), false),
+    ]));
+    f.begin();
+    let removed = f.remove("h0000002").result.unwrap();
+    assert_eq!((removed.rewired.len(), removed.material_moved), (1, None));
+    assert_eq!(
+        f.text(),
+        canonical(&pads(&[
+            ("h0000001", None, true),
+            ("h0000003", Some("h0000001"), false),
+        ]))
+    );
 }
 
 /// A document of the triangle's sketch, then `pads` of it, each an ID, its base, and whether
@@ -727,7 +1250,7 @@ fn canonical(text: &str) -> String {
 }
 
 #[test]
-fn a_move_that_starts_a_body_at_another_feature_is_refused_and_its_advice_is_taken() {
+fn a_material_goes_to_the_feature_its_body_starts_at_after_a_move_and_comes_back() {
     // Three pads in one chain, the first holding its body's steel.
     let chain = pads(&[
         ("h0000001", None, true),
@@ -735,8 +1258,8 @@ fn a_move_that_starts_a_body_at_another_feature_is_refused_and_its_advice_is_tak
         ("h0000003", Some("h0000002"), false),
     ]);
     // The holder moved to the end, the second starting the body; and the third moved before
-    // the holder, starting it. Each move's own chain after it, by hand.
-    for (moving, before, start, want) in [
+    // the holder, starting it. Each move's own chain after it, by hand, and the move back.
+    for (moving, before, start, want, back) in [
         (
             "h0000001",
             None,
@@ -746,6 +1269,7 @@ fn a_move_that_starts_a_body_at_another_feature_is_refused_and_its_advice_is_tak
                 ("h0000003", Some("h0000002"), false),
                 ("h0000001", Some("h0000003"), false),
             ]),
+            Some("h0000002"),
         ),
         (
             "h0000003",
@@ -756,42 +1280,42 @@ fn a_move_that_starts_a_body_at_another_feature_is_refused_and_its_advice_is_tak
                 ("h0000001", Some("h0000003"), false),
                 ("h0000002", Some("h0000001"), false),
             ]),
+            None,
         ),
     ] {
         let f = opened(&chain);
         f.begin();
-        let (text, revision) = (f.text(), f.revision());
-        let error = refused(&f.shift(moving, before));
-        assert_eq!(
-            (error.code(), error.feature(), error.parameter()),
-            (ErrorCode::InvalidInput, Some(moving), Some("before"))
-        );
-        assert_eq!(
-            error.message(),
-            format!(
-                "h0000001 holds its body's material, s355j216 \"S355J2\", and once {moving} moves there the body starts at {start}, where its material goes"
-            )
-        );
-        assert_eq!(
-            error.suggestion(),
-            Some(
-                format!(
-                    "take h0000001's material out (set_field, null), then move {moving}; to keep the material, set {start}'s material to s355j216 after"
-                )
-                .as_str()
-            )
-        );
-        assert_eq!((f.text(), f.revision()), (text, revision));
-        // Its advice, each step taken.
-        f.set("h0000001", "material", "null").result.unwrap();
-        assert!(f.shift(moving, before).result.unwrap().changed);
-        f.set(start, "material", r#""s355j216""#).result.unwrap();
+        let text = f.text();
+        let moved = f.shift(moving, before).result.unwrap();
+        let goes = |from: &str, to: &str| {
+            Some(MaterialMoved {
+                material: document::read(chain.as_bytes()).unwrap().materials[0]
+                    .id
+                    .clone(),
+                from: id(from),
+                to: id(to),
+            })
+        };
+        assert_eq!(moved.material_moved, goes("h0000001", start));
         assert_eq!(f.text(), canonical(&want));
+        let moved = f.shift(moving, back).result.unwrap();
+        assert_eq!(moved.material_moved, goes(start, "h0000001"));
+        assert_eq!(f.text(), text);
     }
+    // On the wire, after what was rewired.
+    let f = opened(&pads(&[
+        ("h0000001", None, true),
+        ("h0000002", Some("h0000001"), false),
+    ]));
+    f.begin();
+    assert_eq!(
+        wired(&f.shift("h0000001", None).result.unwrap()),
+        r#"{"feature": "h0000001", "from": 1, "to": 2, "rewired": [{"feature": "h0000002", "field": "base", "from": "h0000001", "to": null}, {"feature": "h0000001", "field": "base", "from": null, "to": "h0000002"}], "material_moved": {"material": "s355j216", "from": "h0000001", "to": "h0000002"}, "changed": true, "commit": null}"#
+    );
 }
 
 #[test]
-fn a_move_the_gate_refuses_for_more_than_its_material_is_refused_for_that_first() {
+fn a_move_the_gate_refuses_moves_no_material() {
     // The second pad suppressed, a pocket on it: the first moved to the end leaves nothing
     // unsuppressed under the pocket, material or none.
     let chain = pads(&[
@@ -820,12 +1344,9 @@ fn a_move_that_leaves_a_bodys_start_where_it_was_keeps_its_material() {
         ("h0000003", Some("h0000002"), false),
     ]));
     f.begin();
-    assert!(
-        f.shift("h0000003", Some("h0000002"))
-            .result
-            .unwrap()
-            .changed
-    );
+    let moved = f.shift("h0000003", Some("h0000002")).result.unwrap();
+    assert!(moved.changed);
+    assert_eq!(moved.material_moved, None);
     let want = pads(&[
         ("h0000001", None, true),
         ("h0000003", Some("h0000001"), false),
@@ -838,7 +1359,9 @@ fn a_move_that_leaves_a_bodys_start_where_it_was_keeps_its_material() {
         ("h0000002", Some("h0000001"), false),
     ]));
     f.begin();
-    assert!(f.shift("h0000001", None).result.unwrap().changed);
+    let moved = f.shift("h0000001", None).result.unwrap();
+    assert!(moved.changed);
+    assert_eq!(moved.material_moved, None);
     let want = pads(&[
         ("h0000002", None, false),
         ("h0000001", Some("h0000002"), false),
@@ -851,11 +1374,13 @@ fn a_feature_holding_a_material_nothing_builds_on_is_removed_with_it_in_the_answ
     let f = opened(&one_line(&[STEEL], None, r#", "material": "s355j216""#));
     f.begin();
     let removed = f.remove("k7f2qx3m").result.unwrap();
+    let gone = removed.item.feature().unwrap();
     assert_eq!(
-        removed.feature.material.as_ref().map(ToString::to_string),
+        gone.material.as_ref().map(ToString::to_string),
         Some("s355j216".to_owned())
     );
     assert!(removed.rewired.is_empty());
+    assert_eq!(removed.material_moved, None);
     let left = document::read(f.text().as_bytes()).unwrap();
     // Its material stays in the document, named by nothing.
     assert_eq!((left.features.len(), left.materials.len()), (0, 1));
@@ -870,4 +1395,150 @@ fn a_feature_holding_a_material_nothing_builds_on_is_removed_with_it_in_the_answ
         .map(|r| (&r.feature, r.field, r.to.as_ref()))
         .collect();
     assert_eq!(rewired, [(&id("h0000002"), "base", None)]);
+    assert_eq!(removed.material_moved, None);
+    assert_eq!(f.text(), canonical(&pad_alone(Some("a6082t05"), "")));
+}
+
+// `materials`: the bodies an edit changed without naming a material.
+
+/// Two pads, `b0000001` holding `first` and `p0000001` holding `second`, in a part of `part`:
+/// each of a body of its own, or the second on the first where `on`.
+fn two(part: Option<&str>, first: Option<&str>, second: Option<&str>, on: bool) -> String {
+    let (sketch, _) = PADDED.split_once(r#", {"id": "h0000002""#).unwrap();
+    let pad = |id: &str, name: &str, base: &str, held: Option<&str>| {
+        let held = held.map_or(String::new(), |m| format!(r#", "material": "{m}""#));
+        format!(
+            r#"{{"id": "{id}", "type": "pad", "v": 1, "name": "{name}", {base}"sketch": "s0000001", "extent": {{"type": "one_side", "length": 5, "reversed": false}}{held}}}"#
+        )
+    };
+    let base = if on { r#""base": "b0000001", "# } else { "" };
+    let part = part.map_or(String::new(), |p| format!(r#""material": "{p}", "#));
+    format!(
+        r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 11, "materials": [{STEEL}, {ALUMINIUM}], {part}"features": [{sketch}, {}, {}]}}"#,
+        pad("b0000001", "Plate", "", first),
+        pad("p0000001", "Post", base, second)
+    )
+}
+
+/// The case the coordinator asked of (Fable, 2026-12-25): the post holds the steel, and is
+/// given the plate as its `base`, whose body holds `plate`, in a part of `part`. Refused, the
+/// document as it was; then its advice, a step at a time, each answer saying what went.
+#[track_caller]
+fn joined(part: Option<&str>, plate: Option<&str>, holds: &str, listed: &str) {
+    let f = opened(&two(part, plate, Some("s355j216"), false));
+    f.begin();
+    let (text, revision) = (f.text(), f.revision());
+    let error = refused(&f.set("p0000001", "base", r#""b0000001""#));
+    assert_eq!(error.code(), ErrorCode::InvalidInput);
+    assert_eq!(
+        told(&error),
+        (
+            "p0000001 builds on b0000001, where its body starts, and a body's material is set there",
+            Some("p0000001"),
+            Some("material"),
+            Some(
+                format!(
+                    "take p0000001's material out (set_field, null); the body's material is set on b0000001, which holds {holds}"
+                )
+                .as_str()
+            ),
+            vec![]
+        )
+    );
+    assert_eq!((f.text(), f.revision()), (text, revision));
+    let out = f.set("p0000001", "material", "null").result.unwrap();
+    assert_eq!(
+        wired(&out),
+        r#"{"feature": "p0000001", "field": "material", "before": "s355j216", "after": null, "materials": [], "changed": true, "commit": null}"#
+    );
+    assert_eq!(f.text(), canonical(&two(part, plate, None, false)));
+    let on = f.set("p0000001", "base", r#""b0000001""#).result.unwrap();
+    assert_eq!(
+        wired(&on),
+        format!(
+            r#"{{"feature": "p0000001", "field": "base", "before": null, "after": "b0000001", "materials": [{listed}], "changed": true, "commit": null}}"#
+        )
+    );
+    assert_eq!(f.text(), canonical(&two(part, plate, None, true)));
+}
+
+#[test]
+fn a_body_joined_to_another_loses_its_own_material_only_as_an_answer_says() {
+    // Joined to one of aluminium: from none, its own just taken out, to the aluminium.
+    joined(
+        None,
+        Some("a6082t05"),
+        r#"a6082t05 "EN AW-6082-T6""#,
+        r#"{"feature": "p0000001", "from": null, "to": "a6082t05"}"#,
+    );
+    // To one that holds none, in a part of aluminium: the part's before and after.
+    joined(Some("a6082t05"), None, "none", "");
+    // And where nothing but the post had any.
+    joined(None, None, "none", "");
+    // The part's before, and the plate's own after.
+    joined(
+        Some("s355j216"),
+        Some("a6082t05"),
+        r#"a6082t05 "EN AW-6082-T6""#,
+        r#"{"feature": "p0000001", "from": "s355j216", "to": "a6082t05"}"#,
+    );
+}
+
+#[test]
+fn a_body_cut_loose_from_its_start_is_listed_with_the_material_it_has_now() {
+    for (part, listed) in [
+        (None, r#"{"feature": "p0000001", "from": "s355j216", "to": null}"#),
+        (
+            Some("a6082t05"),
+            r#"{"feature": "p0000001", "from": "s355j216", "to": "a6082t05"}"#,
+        ),
+        // The part's is the same: nothing changed.
+        (Some("s355j216"), ""),
+    ] {
+        let f = opened(&two(part, Some("s355j216"), None, true));
+        f.begin();
+        let set = f.set("p0000001", "base", "null").result.unwrap();
+        assert_eq!(
+            wired(&set),
+            format!(
+                r#"{{"feature": "p0000001", "field": "base", "before": "b0000001", "after": null, "materials": [{listed}], "changed": true, "commit": null}}"#
+            )
+        );
+    }
+}
+
+#[test]
+fn a_union_inserted_on_another_body_lists_the_body_it_starts_elsewhere() {
+    // The post on the plate of aluminium, and a block of steel before them: a union of the
+    // block and the plate, inserted before the post, starts the post's body at the block.
+    let text = two(None, Some("a6082t05"), None, true);
+    let (head, rest) = text.split_once(r#""features": ["#).unwrap();
+    let block = r#"{"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 40, "width": 20, "height": 10, "material": "s355j216"}"#;
+    let f = opened(&format!(r#"{head}"features": [{block}, {rest}"#));
+    f.begin();
+    let union = |base: &str, tool: &str| {
+        format!(r#"{{"id": "u0000001", "type": "fuse", "name": "Both", "base": "{base}", "tool": "{tool}"}}"#)
+    };
+    let added = f
+        .add_before(&union("k7f2qx3m", "b0000001"), "p0000001")
+        .result
+        .unwrap();
+    assert_eq!(
+        wired(&added),
+        r#"{"feature": {"id": "u0000001", "type": "fuse", "v": 1, "name": "Both", "base": "k7f2qx3m", "tool": "b0000001"}, "index": 3, "rewired": [{"feature": "p0000001", "field": "base", "from": "b0000001", "to": "u0000001"}], "materials": [{"feature": "p0000001", "from": "a6082t05", "to": "s355j216"}], "changed": true, "commit": null}"#
+    );
+    // The other way round the plate still starts it, and what's left at the end lists none: a
+    // new body, of its base's.
+    answer(f.sessions.undo(&f.id, f.revision(), None)).result.unwrap();
+    let added = f
+        .add_before(&union("b0000001", "k7f2qx3m"), "p0000001")
+        .result
+        .unwrap();
+    assert!(!added.rewired.is_empty() && added.materials.is_empty());
+    answer(f.sessions.undo(&f.id, f.revision(), None)).result.unwrap();
+    let added = f.add(&union("k7f2qx3m", "p0000001")).result.unwrap();
+    assert!(added.rewired.is_empty() && added.materials.is_empty());
+    // Nor does its tool set to another body: no body starts elsewhere.
+    let set = f.set("u0000001", "base", r#""p0000001""#);
+    assert_eq!(refused(&set).parameter(), Some("tool"));
 }

@@ -159,6 +159,10 @@ codes! {
         /// asked, as a plate's holes past its edge are: the points paste into a sketch
         /// command, to move them or make them construction.
         HolesChangedNothing = "holes_changed_nothing",
+        /// A union or an intersection whose tool's body is of another material than its base's
+        /// (docs/design/quantities-and-materials.md, section 3.4): a body has one material, its
+        /// base's, so the tool's isn't said of what they make, and neither is its mass.
+        ToolMaterialDropped = "tool_material_dropped",
     }
 }
 

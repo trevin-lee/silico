@@ -291,7 +291,7 @@ fn materials(node: Node) -> Result<Vec<Material>, Error> {
 /// The material at `index`: its ID first, which names the rest in their paths. Whether each
 /// value is in its range, and each text as long as it may be, is the gate's to say, but for
 /// a number no quantity holds, refused here in its range's words.
-fn material(index: usize, node: Node, keys: &mut MaterialKeys) -> Result<Material, Error> {
+pub(super) fn material(index: usize, node: Node, keys: &mut MaterialKeys) -> Result<Material, Error> {
     let placed = format!("materials.{index}");
     let mut fields =
         Fields::of(node, None, Some(&placed), &format!("material {index}"))?.under(&placed);
@@ -350,7 +350,7 @@ fn material_id(
 
 /// A `material`: the ID of one of the document's materials, the part's or, for `feature`,
 /// the body's it starts. Whether a material has it is the gate's to say.
-fn material_reference(node: Node, feature: Option<&str>) -> Result<MaterialId, Error> {
+pub(super) fn material_reference(node: Node, feature: Option<&str>) -> Result<MaterialId, Error> {
     material_id(
         node,
         feature,
