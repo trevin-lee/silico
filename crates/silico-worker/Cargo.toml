@@ -13,6 +13,7 @@ test_ops = []
 
 [dependencies]
 libc.workspace = true
+rustix.workspace = true
 silico-protocol.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

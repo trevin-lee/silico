@@ -16,9 +16,9 @@ use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::ExitStatusExt;
+use std::os::unix::process::{CommandExt as _, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
+use std::process::{ChildStderr, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -33,6 +33,9 @@ use silico_protocol::{
 
 use crate::references::ListedNames;
 use crate::{Error, ErrorCode};
+
+mod process;
+use process::Process;
 
 /// How many of a worker's last log lines a crash report carries.
 const STDERR_TAIL_LINES: usize = 20;
@@ -95,16 +98,20 @@ pub enum WorkerKind {
     Render,
     /// OCCT's STEP writer (silico-kernel's silico-step-worker).
     Step,
+    /// What runs CalculiX's solver, a program of its own (silico-simulation).
+    Simulation,
 }
 
 impl WorkerKind {
-    /// As errors name it: "kernel worker", "sketch worker", "render worker", "STEP worker".
+    /// As errors name it: "kernel worker", "sketch worker", "render worker", "STEP worker",
+    /// "simulation worker".
     pub fn noun(self) -> &'static str {
         match self {
             WorkerKind::Kernel => "kernel worker",
             WorkerKind::Sketch => "sketch worker",
             WorkerKind::Render => "render worker",
             WorkerKind::Step => "STEP worker",
+            WorkerKind::Simulation => "simulation worker",
         }
     }
 
@@ -115,7 +122,14 @@ impl WorkerKind {
             WorkerKind::Sketch => "the sketch solver",
             WorkerKind::Render => "the renderer",
             WorkerKind::Step => "the STEP writer",
+            WorkerKind::Simulation => "the solver",
         }
+    }
+
+    /// Whether it starts a program of its own, which outlives a worker killed by its ID
+    /// alone. Such a worker leads a process group, and the group is killed with it.
+    fn starts_a_program(self) -> bool {
+        self == WorkerKind::Simulation
     }
 }
 
@@ -285,7 +299,7 @@ pub struct Worker {
     kind: WorkerKind,
     /// Shared with [`WorkerKiller`]s, behind a lock taken for every kill and every reap, so a
     /// killer never signals a process that's been reaped (whose ID may be someone else's).
-    child: Arc<Mutex<Child>>,
+    child: Arc<Mutex<Process>>,
     socket: UnixStream,
     replies: Receiver<Result<Response, FrameError>>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
@@ -363,6 +377,9 @@ impl Worker {
                 child_fd: WORKER_FD,
             }])
             .map_err(|e| internal(kind, "passing the socket", e))?;
+        if kind.starts_a_program() {
+            command.process_group(0);
+        }
         let child = command.spawn().map_err(|e| {
             let message = format!("couldn't start the {} {}", kind.noun(), exe.display());
             // Short of something, the worker never ran; otherwise it can't be run.
@@ -381,7 +398,7 @@ impl Worker {
         drop(command);
         drop(spawning);
         // From here on, an early return must not leave the process running.
-        let mut guard = KillOnDrop(Some(child));
+        let mut guard = KillOnDrop(Some(Process::new(child, kind.starts_a_program())));
         let pid = guard.id();
 
         let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
@@ -873,7 +890,7 @@ impl Drop for Worker {
 
 /// Kills a [`Worker`] from another thread (see [`Worker::killer`]).
 #[derive(Clone)]
-pub struct WorkerKiller(Arc<Mutex<Child>>);
+pub struct WorkerKiller(Arc<Mutex<Process>>);
 
 impl WorkerKiller {
     /// Kills the worker if it's still running, and says whether it was: false if it had
@@ -882,7 +899,7 @@ impl WorkerKiller {
     /// (or finds it reaped here, if it had exited).
     pub fn kill(&self) -> bool {
         let mut child = lock(&self.0);
-        // Once the child has been waited for its status is kept, and `Child::kill` signals
+        // Once the child has been waited for its status is kept, and `Process::kill` signals
         // nothing, so a process ID the system has given to another process is never signalled.
         match child.try_wait() {
             Ok(None) => child.kill().is_ok(),
@@ -980,7 +997,7 @@ fn wait_for(
 }
 
 /// Kills and reaps a worker that a [`WorkerKiller`] on another thread may also hold.
-fn kill_and_reap(child: &Mutex<Child>) {
+fn kill_and_reap(child: &Mutex<Process>) {
     // Does nothing once the process has been reaped (and the wait below then returns its
     // kept status at once); if the signal fails otherwise, there's nothing else to do.
     let _ = lock(child).kill();
@@ -996,26 +1013,26 @@ fn kill_and_reap(child: &Mutex<Child>) {
 }
 
 /// Kills and reaps a process nothing else holds, so its wait can block.
-fn kill_and_reap_child(child: &mut Child) {
+fn kill_and_reap_child(child: &mut Process) {
     // There's nothing else to do if either fails.
     let _ = child.kill();
     let _ = child.wait();
 }
 
 /// Holds a just-started worker so that an early return kills and reaps it.
-struct KillOnDrop(Option<Child>);
+struct KillOnDrop(Option<Process>);
 
 impl KillOnDrop {
     fn id(&self) -> u32 {
-        self.0.as_ref().map_or(0, Child::id)
+        self.0.as_ref().map_or(0, Process::id)
     }
 
     fn take_stderr(&mut self) -> Option<ChildStderr> {
-        self.0.as_mut().and_then(|child| child.stderr.take())
+        self.0.as_mut().and_then(Process::take_stderr)
     }
 
     /// Hands the process over; dropping the guard then does nothing.
-    fn release(mut self) -> Option<Child> {
+    fn release(mut self) -> Option<Process> {
         self.0.take()
     }
 }
@@ -1397,7 +1414,7 @@ enum ReadLine {
 }
 
 /// Signals a worker gets from a fault of its own. Each is named in `signal_name` too.
-const FAULTS: [i32; 7] = [
+pub(crate) const FAULTS: [i32; 7] = [
     libc::SIGSEGV,
     libc::SIGBUS,
     libc::SIGILL,
@@ -1575,11 +1592,16 @@ pub(crate) fn crash_advice(
 fn describe_exit(status: ExitStatus) -> String {
     match (status.code(), status.signal()) {
         (Some(code), _) => format!("it exited with code {code}"),
-        (None, Some(signal)) => match signal_name(signal) {
-            Some(name) => format!("it was killed by signal {signal} ({name})"),
-            None => format!("it was killed by signal {signal}"),
-        },
+        (None, Some(signal)) => format!("it was killed by {}", describe_signal(signal)),
         (None, None) => "it ended for an unknown reason".to_owned(),
+    }
+}
+
+/// `signal 11 (SIGSEGV)`, or `signal 40` for one with no name here.
+pub(crate) fn describe_signal(signal: i32) -> String {
+    match signal_name(signal) {
+        Some(name) => format!("signal {signal} ({name})"),
+        None => format!("signal {signal}"),
     }
 }
 
@@ -1749,7 +1771,10 @@ fn failure_error_with_edge_names(
         FailureKind::ResourceExhausted => (
             Error::new(
                 ErrorCode::ResourceExhausted,
-                format!("{op} ran out of memory"),
+                match failure.refusal {
+                    Refusal::DiskFull { .. } => format!("{op} ran out of room on the disk"),
+                    _ => format!("{op} ran out of memory"),
+                },
             )
             .with_cause(why),
             silico_protocol::OUT_OF_MEMORY,
@@ -3525,7 +3550,7 @@ mod tests {
         // anything expected, however loaded the machine.
         let (done, dropped) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            drop(KillOnDrop(Some(child)));
+            drop(KillOnDrop(Some(super::Process::new(child, false))));
             let _ = done.send(());
         });
         assert!(
