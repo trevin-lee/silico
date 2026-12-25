@@ -18,11 +18,12 @@ use crate::kernel::{
     Clients, EdgeCurve, EdgeDescription, ElementKind, ElementRef, FaceDescription, Kernel,
     KernelRequest, ShapeData, Surface,
 };
+use crate::lines::{line_plane_angle, lines_angle, parallel, point_to_line};
 use crate::naming::ElementMap;
 use crate::pool::Outcome;
 use crate::recompute::Model;
 use crate::{Error, ErrorCode};
-use silico_protocol::vec3::{cross, dot, sub};
+use silico_protocol::vec3::{cross, dot, norm, sub};
 
 impl<P: Clients + 'static> Sessions<P> {
     /// `mass_properties` (M4.5): the mass properties of the feature `feature`'s solid, or of
@@ -477,7 +478,7 @@ fn centre_gap(p: &Centre, q: &Centre) -> f64 {
         ) => {
             // Parallel as `angle` and `normal_distance` read lines: 0 between them at the
             // nanodegree, where the skew formula would put lines a bit apart meeting far off.
-            if lines_angle(*d1, *d2).is_some_and(|a| a.ndeg() == 0) {
+            if parallel(*d1, *d2) {
                 point_to_line(*o2, *o1, *d1)
             } else {
                 let n = cross(*d1, *d2);
@@ -627,19 +628,6 @@ fn carriers_angle(a: &Carrier, b: &Carrier) -> Option<Angle> {
         }
     };
     Angle::rounded(radians.to_degrees())
-}
-
-/// The angle between a line of direction `d` and a plane of normal `n`, 0 to 90, rounded to
-/// the nanodegree: 0 where the line is parallel to the plane.
-fn line_plane_angle(d: [f64; 3], n: [f64; 3]) -> Option<Angle> {
-    Angle::rounded(libm::atan2(dot(d, n).abs(), norm(cross(d, n))).to_degrees())
-}
-
-/// The angle between two lines of directions `d1` and `d2`, 0 to 90, rounded to the
-/// nanodegree: the one test of whether two lines are parallel, for `angle`,
-/// `normal_distance`, `center_distance`, and `center_to_element` alike.
-fn lines_angle(d1: [f64; 3], d2: [f64; 3]) -> Option<Angle> {
-    Angle::rounded(libm::atan2(norm(cross(d1, d2)), dot(d1, d2).abs()).to_degrees())
 }
 
 /// `angle` on `model` (M4.5): of the elements `names` names, found as [`find`] finds them:
@@ -801,15 +789,6 @@ fn not_angled(found: &Found<'_>) -> Error {
     .with_element(crate::references::cut_short(found.text))
     .with_cause(format!("{at} is {what}"))
     .with_suggestion(suggestion)
-}
-
-fn norm(a: [f64; 3]) -> f64 {
-    dot(a, a).sqrt()
-}
-
-/// The perpendicular distance from `p` to the line through `point` along `direction`.
-fn point_to_line(p: [f64; 3], point: [f64; 3], direction: [f64; 3]) -> f64 {
-    norm(cross(sub(p, point), direction)) / norm(direction)
 }
 
 #[cfg(test)]
