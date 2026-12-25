@@ -19,8 +19,14 @@ chmod u+w "$tmp/libarpack.a"
 ar -rs "$tmp/libarpack.a" "$SILICO_LIBM_SHIM"
 expect_fail_with "check-shim-absent (inside a library)" "libarpack.a defines what the libm shim does" bash "$check" "$SILICO_LIBM_SHIM" "$lib/libspooles.a" "$tmp/libarpack.a"
 # A program linked with the shim is what mustn't be given to anyone.
-echo 'double sin(double); int main(int n, char **v) { return (int)sin(n); }' > "$tmp/linked.c"
-"$(dirname "$SILICO_CXX")/clang" -fno-builtin -o "$tmp/linked" "$tmp/linked.c" "$SILICO_LIBM_SHIM"
+cat > "$tmp/linked.f90" <<'F'
+program linked
+  double precision :: x
+  x = command_argument_count()
+  print *, sin(x)
+end program
+F
+gfortran -o "$tmp/linked" "$tmp/linked.f90" "$SILICO_LIBM_SHIM"
 expect_fail_with "check-shim-absent (a linked program)" "linked defines what the libm shim does" bash "$check" "$SILICO_LIBM_SHIM" "$tmp/linked"
 echo "not an object" > "$tmp/junk.a"
 expect_fail_with "check-shim-absent (unreadable)" "no function in $tmp/junk.a" bash "$check" "$SILICO_LIBM_SHIM" "$tmp/junk.a"
