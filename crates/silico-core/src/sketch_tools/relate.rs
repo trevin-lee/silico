@@ -31,9 +31,9 @@
 //!   them.
 //! - **Read from the drawing,** the newest read's coordinates: a tangent's `side` (the side
 //!   of the line the round's centre is on, at Smart Dimension's nanometre), a `tangent_at`'s
-//!   or `tangent_on`'s `direction` (C3, by `sketch_edit::drawn` and `sketch_edit::leaving`,
-//!   trim's own), and Fix's values, written by Smart Dimension's own writer and rounded to
-//!   the nanometre (C2).
+//!   or `tangent_on`'s `direction` (C3, by `sketch_edit::drawn` and `sketch_edit::leaving`),
+//!   and Fix's values, written by Smart Dimension's own writer and rounded to the nanometre
+//!   (C2).
 //! - **Bounded:** a click is refused, in the gate's words, before it writes more constraints
 //!   than the sketch solver takes, and each constraint it would write is looked up among the
 //!   sketch's once, so its work is in proportion to what it writes and what the sketch holds.
@@ -277,9 +277,10 @@ enum Place<'p> {
 ///   Dimension's nanometre (an axis faces +x or +y), or for two rounds `outside` where their
 ///   centres are at least the larger radius apart, else `inside` (FreeCAD's rule); one, or
 ///   the one picked, a `tangent_at` there, `same` where `a` arriving and `b` leaving have a
-///   dot product of at least 0, or a `tangent_on` of the curve that ends there, `same` by
-///   trim's rule, which replaces each `on` that holds that end (C5): beside a `midpoint` that
-///   holds it, which stays, and C6's repeat where a `tangent_on` holds it as drawn.
+///   dot product of at least 0, or a `tangent_on` of the curve that ends there, `same` where
+///   it leaves that end as the other runs there, a dot product of at least 0 too, which
+///   replaces each `on` that holds that end (C5): beside a `midpoint` that holds it, which
+///   stays, and C6's repeat where a `tangent_on` holds it as drawn.
 /// - **Equal:** two or more lines, circles, or arcs, each with the first picked (lines with
 ///   rounds are the gate's). **Parallel:** two or more lines, likewise. **Perpendicular:**
 ///   two lines.
@@ -909,7 +910,7 @@ impl<'p> Picked<'p> {
                 let at = Reference::Element((*at).clone());
                 (
                     Form::TangentOn {
-                        direction: sketch_edit::drawn(self.read, self.read, ending, &at, held_on),
+                        direction: sketch_edit::drawn(self.read, ending, &at, held_on),
                         a: (*ending).clone(),
                         at,
                         b: (*held_on).clone(),

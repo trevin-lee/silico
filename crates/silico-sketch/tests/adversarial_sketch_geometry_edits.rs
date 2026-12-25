@@ -117,6 +117,18 @@ impl Fixture {
             .clone()
     }
 
+    /// The model's problems, and the codes of its warnings of redundant constraints.
+    fn redundant(&self) -> (Value, Vec<String>) {
+        let checked = self.ran(
+            "check",
+            r#"{"session": "s1", "model": "current", "fresh": false}"#,
+        );
+        let codes = checked["warnings"].as_array().unwrap().iter();
+        let codes = codes.map(|w| w["code"].as_str().unwrap().to_owned());
+        let redundant = codes.filter(|code| code.ends_with("redundant")).collect();
+        (checked["problems"].clone(), redundant)
+    }
+
     /// The sketch `s0000001` as the file on disk holds it.
     fn saved_sketch(&self) -> Value {
         let text = std::fs::read_to_string(self.path()).unwrap();
@@ -272,4 +284,276 @@ fn a_merge_in_a_sketch_already_redundant_elsewhere_is_no_worse_and_is_made() {
         &json!({"session": "s1", "revision": 1, "sketch": "s0000001", "points": ["pa000002", "pb000001"]}).to_string(),
     );
     assert_eq!(merged["ok"], true, "before: {}; {merged}", redundant[0]);
+}
+
+/// Line `na000001` from (0, 0) to (40, 0) and circle `ca000001` about (20, 5), radius 5, edge
+/// tangent (`kt000001`, the circle on the line's left); ps000001 at `s`, the contact as drawn,
+/// held on the line (`kh000001`), and starting the arc `ma000001` about (20, -3), a quarter
+/// turn to (17, -3), tangent on the circle there (`km000001`): it leaves (20, 0) along -x, the
+/// circle's own direction there +x.
+fn tangent_line_and_an_arc_from_the_contact(s: [f64; 2]) -> String {
+    let [x, y] = s;
+    let sketch = format!(
+        r#"{{"id": "s0000001", "type": "sketch", "v": 1, "name": "Contact", "plane": "xy", "points": [{{"id": "pa000001", "x": 0, "y": 0, "construction": false}}, {{"id": "pa000002", "x": 40, "y": 0, "construction": false}}, {{"id": "pc000001", "x": 20, "y": 5, "construction": false}}, {{"id": "pm000001", "x": 20, "y": -3, "construction": false}}, {{"id": "pm000002", "x": 17, "y": -3, "construction": false}}, {{"id": "ps000001", "x": {x:?}, "y": {y:?}, "construction": false}}], "lines": [{{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}}], "circles": [{{"id": "ca000001", "center": "pc000001", "radius": 5, "construction": false}}], "arcs": [{{"id": "ma000001", "center": "pm000001", "start": "ps000001", "end": "pm000002", "construction": false}}], "constraints": [{{"id": "km000001", "type": "tangent_on", "a": "ma000001", "at": "ps000001", "b": "ca000001", "direction": "opposite"}}, {{"id": "kh000001", "type": "on", "point": "ps000001", "curve": "na000001"}}, {{"id": "kt000001", "type": "tangent", "a": "ca000001", "b": "na000001", "side": "left"}}]}}"#
+    );
+    document(&[&sketch])
+}
+
+/// The half circle `na000001` about (20, 5), radius 5, counter-clockwise from (15, 5) under to
+/// (25, 5), edge tangent (`kt000001`) to the line `nb000001` from (10, 0) to (30, 0); ps000001
+/// at `s`, the contact as drawn, held on the arc (`kh000001`) and at the line's middle
+/// (`km000001`), and, `an_arc_starts_there`, starting the arc `ma000001` about (20, -3), a
+/// quarter turn to (17, -3), so a trim back to ps000001 ends at it, a curve's end.
+fn tangent_arc_and_a_lines_middle_at_the_contact(s: [f64; 2], an_arc_starts_there: bool) -> String {
+    let [x, y] = s;
+    let (points, arc) = if an_arc_starts_there {
+        (
+            r#"{"id": "pm000001", "x": 20, "y": -3, "construction": false}, {"id": "pm000002", "x": 17, "y": -3, "construction": false}, "#,
+            r#"{"id": "ma000001", "center": "pm000001", "start": "ps000001", "end": "pm000002", "construction": false}, "#,
+        )
+    } else {
+        ("", "")
+    };
+    let sketch = format!(
+        r#"{{"id": "s0000001", "type": "sketch", "v": 1, "name": "Middle", "plane": "xy", "points": [{{"id": "pa000001", "x": 15, "y": 5, "construction": false}}, {{"id": "pa000002", "x": 25, "y": 5, "construction": false}}, {{"id": "pb000001", "x": 10, "y": 0, "construction": false}}, {{"id": "pb000002", "x": 30, "y": 0, "construction": false}}, {{"id": "pc000001", "x": 20, "y": 5, "construction": false}}, {points}{{"id": "ps000001", "x": {x:?}, "y": {y:?}, "construction": false}}], "lines": [{{"id": "nb000001", "from": "pb000001", "to": "pb000002", "construction": false}}], "circles": [], "arcs": [{arc}{{"id": "na000001", "center": "pc000001", "start": "pa000001", "end": "pa000002", "construction": false}}], "constraints": [{{"id": "km000001", "type": "midpoint", "point": "ps000001", "line": "nb000001"}}, {{"id": "kh000001", "type": "on", "point": "ps000001", "curve": "na000001"}}, {{"id": "kt000001", "type": "tangent", "a": "na000001", "b": "nb000001", "side": "left"}}]}}"#
+    );
+    document(&[&sketch])
+}
+
+#[test]
+fn a_curve_cut_at_a_point_held_on_its_tangent_is_tangent_there_and_solves_no_worse() {
+    // docs/ports/sketch-edit.md, §3 and §4 (#593, #556): split at the contact, or trimmed back
+    // to it from either side, the curve's piece ends at ps000001, which another constraint
+    // holds on the tangent curve, so the edge tangency becomes that piece's tangent_on there.
+    // The edit's own solve judges it: it must find nothing wholly redundant or in conflict that
+    // the solve before didn't, and one constraint redundant in part, since the tangent_on and
+    // what holds the point both say it's on the curve; and the file must hold what the sketch
+    // solves to. By hand: the tangent curve runs along +x at the contact, and a piece that ends
+    // there leaves it back along -x (opposite), one that starts there along +x (same). As
+    // drawn, and with the point 1e-9 mm along and 1e-10 mm off, a solve's rounding.
+    let documents: [fn([f64; 2]) -> String; 2] = [tangent_line_and_an_arc_from_the_contact, |s| {
+        tangent_arc_and_a_lines_middle_at_the_contact(s, true)
+    }];
+    for (held, drawn) in documents.into_iter().enumerate() {
+        // On the curve either side: on the line, or 53.13° either side of straight down.
+        let sides = [[[10.0, 0.0], [30.0, 0.0]], [[16.0, 2.0], [24.0, 2.0]]][held];
+        for s in [[20.0, 0.0], [20.000000001, 1e-10]] {
+            for (edit, place, direction) in [
+                ("sketch_split", json!({"at": [s]}), "opposite"),
+                ("sketch_trim", json!({"pick": sides[1]}), "opposite"),
+                ("sketch_trim", json!({"pick": sides[0]}), "same"),
+            ] {
+                let case = format!("{held}, {s:?}, {edit} {place}");
+                let f = opened(&drawn(s));
+                if s == [20.0, 0.0] {
+                    assert_eq!(f.problems(), json!([]), "{case}");
+                }
+                let mut request = json!({"session": "s1", "revision": 1, "sketch": "s0000001", "curve": "na000001", "ids": null});
+                for (key, value) in place.as_object().unwrap() {
+                    request[key] = value.clone();
+                }
+                let done = f.call(edit, &request.to_string());
+                assert_eq!(done["ok"], true, "{case}: {done}");
+                let (problems, redundant) = f.redundant();
+                assert_eq!(problems, json!([]), "{case}");
+                assert_eq!(redundant, ["constraints_partially_redundant"], "{case}");
+                f.close();
+                f.open();
+                assert_eq!(f.problems(), json!([]), "{case}: reopened");
+                let saved = f.saved_sketch();
+                let tangent = member(&saved, "constraints", "kt000001");
+                let other = ["ca000001", "nb000001"][held];
+                for (key, value) in [
+                    ("type", "tangent_on"),
+                    ("a", "na000001"),
+                    ("at", "ps000001"),
+                    ("b", other),
+                    ("direction", direction),
+                ] {
+                    assert_eq!(tangent[key], value, "{case}: {saved}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_on_left_beside_the_tangent_on_a_cut_would_make_is_wholly_redundant() {
+    // Why a cut at a point an `on` holds on the tangent curve is refused, not converted
+    // (docs/ports/sketch-edit.md, section 3): the line up to the contact, tangent on the circle
+    // there, with the `on` that held its end left in. The tangent_on puts the end on the
+    // circle, so the `on` says nothing more: wholly redundant, not in part.
+    let sketch = r#"{"id": "s0000001", "type": "sketch", "v": 1, "name": "Contact", "plane": "xy", "points": [{"id": "pa000001", "x": 0, "y": 0, "construction": false}, {"id": "pc000001", "x": 20, "y": 5, "construction": false}, {"id": "ps000001", "x": 20, "y": 0, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "ps000001", "construction": false}], "circles": [{"id": "ca000001", "center": "pc000001", "radius": 5, "construction": false}], "arcs": [], "constraints": [{"id": "kh000001", "type": "on", "point": "ps000001", "curve": "ca000001"}, {"id": "kt000001", "type": "tangent_on", "a": "na000001", "at": "ps000001", "b": "ca000001", "direction": "opposite"}]}"#;
+    let f = opened(&document(&[sketch]));
+    let (problems, redundant) = f.redundant();
+    assert_eq!(problems, json!([]));
+    assert_eq!(redundant, ["constraints_redundant"]);
+}
+
+#[test]
+fn a_cut_keeps_the_side_the_file_gives_where_the_drawing_shows_the_other() {
+    // The circle on the line's right, and the arc leaving the contact as the circle runs there
+    // (same), but still drawn on its left, as a file edited by hand is before its next save
+    // (docs/ports/sketch-edit.md, decision 8). Split at the contact, or trimmed back to it, the
+    // piece is tangent on that side: on the right the circle runs against the line, so the
+    // piece that ends there, leaving it back, leaves it as the circle runs (same). The solve
+    // takes it, so what's saved is drawn on the right: the circle's centre is a radius from
+    // the line, clockwise of it.
+    let file = tangent_line_and_an_arc_from_the_contact([20.0, 0.0])
+        .replace(r#""side": "left""#, r#""side": "right""#)
+        .replace(r#""direction": "opposite""#, r#""direction": "same""#);
+    for (edit, place) in [
+        ("sketch_split", json!({"at": [[20.0, 0.0]]})),
+        ("sketch_trim", json!({"pick": [30.0, 0.0]})),
+    ] {
+        let f = opened(&file);
+        let mut request = json!({"session": "s1", "revision": 1, "sketch": "s0000001", "curve": "na000001", "ids": null});
+        for (key, value) in place.as_object().unwrap() {
+            request[key] = value.clone();
+        }
+        let done = f.call(edit, &request.to_string());
+        assert_eq!(done["ok"], true, "{edit}: {done}");
+        assert_eq!(f.problems(), json!([]), "{edit}");
+        let saved = f.saved_sketch();
+        let tangent = member(&saved, "constraints", "kt000001");
+        assert_eq!(tangent["direction"], "same", "{edit}: {saved}");
+        let xy = |id: &str| {
+            let p = member(&saved, "points", id);
+            [p["x"].as_f64().unwrap(), p["y"].as_f64().unwrap()]
+        };
+        let line = member(&saved, "lines", "na000001");
+        let (from, to) = (line["from"].as_str().unwrap(), line["to"].as_str().unwrap());
+        assert_eq!(to, "ps000001", "{edit}: {saved}");
+        let (from, to, centre) = (xy(from), xy(to), xy("pc000001"));
+        let radius = member(&saved, "circles", "ca000001")["radius"]
+            .as_f64()
+            .unwrap();
+        let along = [to[0] - from[0], to[1] - from[1]];
+        let out = [centre[0] - from[0], centre[1] - from[1]];
+        let left = (along[0] * out[1] - along[1] * out[0]) / libm::hypot(along[0], along[1]);
+        assert!(
+            (left + radius).abs() < 1e-6,
+            "{edit}: {left} of {radius}: {saved}"
+        );
+    }
+}
+
+#[test]
+fn a_split_at_a_held_contact_then_joined_there_solves_as_the_sketch_before_it() {
+    // The half circle on the line, split at the line's middle, where the two touch, and
+    // joined there again: the arc is whole, edge tangent to the line on its left as it was,
+    // and the point is gone with what held it (docs/ports/sketch-edit.md, section 3, *Join*).
+    // Drawn exactly as it solves, so nothing moves.
+    let f = opened(&tangent_arc_and_a_lines_middle_at_the_contact(
+        [20.0, 0.0],
+        false,
+    ));
+    let before = f.saved_sketch();
+    let split = f.ran(
+        "sketch_split",
+        &json!({"session": "s1", "revision": 1, "sketch": "s0000001", "curve": "na000001", "at": [[20.0, 0.0]], "ids": null}).to_string(),
+    );
+    assert_eq!(split["commit"]["written"], true, "{split}");
+    let joined = f.ran(
+        "sketch_join",
+        &json!({"session": "s1", "revision": 2, "sketch": "s0000001", "point": "ps000001"})
+            .to_string(),
+    );
+    assert_eq!(
+        joined["modified"],
+        json!(["na000001", "kt000001"]),
+        "{joined}"
+    );
+    assert_eq!(f.redundant(), (json!([]), Vec::new()));
+    let saved = f.saved_sketch();
+    let mut whole = before.clone();
+    for (list, gone) in [("points", "ps000001"), ("constraints", "k")] {
+        let members = whole[list].as_array_mut().unwrap();
+        members.retain(|m| m["id"] == "kt000001" || !m["id"].as_str().unwrap().starts_with(gone));
+    }
+    for list in ["points", "lines", "circles", "arcs", "constraints"] {
+        assert_eq!(saved[list], whole[list], "{list}");
+    }
+}
+
+#[test]
+fn a_trim_back_to_a_contact_beside_a_point_no_curve_ends_at_is_refused_naming_its_on() {
+    // The same half circle, but ps000001 is no curve's end, only a point held on it and at the
+    // line's middle. A trim shares a cutter's end and nothing else (docs/ports/sketch-edit.md,
+    // section 4), so the piece would end at a point of its own beside ps000001, tangent on the
+    // line there. Then the line touches the arc's circle at that end, and ps000001, on the
+    // line, can be on the circle nowhere else: its `on` repeats, wholly, as it didn't before.
+    let file = tangent_arc_and_a_lines_middle_at_the_contact([20.0, 0.0], false);
+    let f = opened(&file);
+    let before = f.saved_sketch();
+    for pick in [[24.0, 2.0], [16.0, 2.0]] {
+        let done = f.call(
+            "sketch_trim",
+            &json!({"session": "s1", "revision": 1, "sketch": "s0000001", "curve": "na000001", "pick": pick, "ids": null}).to_string(),
+        );
+        assert_eq!(done["ok"], false, "{pick:?}: {done}");
+        assert_eq!(
+            done["errors"][0]["code"], "over_constrained",
+            "{pick:?}: {done}"
+        );
+        assert_eq!(
+            done["errors"][0]["elements"],
+            json!(["kh000001"]),
+            "{pick:?}: {done}"
+        );
+        assert_eq!(f.saved_sketch(), before, "{pick:?}");
+    }
+}
+
+#[test]
+fn a_cut_tangent_to_two_curves_at_once_repeats_a_tangency_and_is_refused_naming_it() {
+    // The line touching the circle above it and one below it at one point, where the arc's end
+    // is tangent on both (core's a_cut_at_a_point_held_on_two_tangent_curves_…). Cut there, the
+    // piece is tangent on both too, and then any one of the four tangencies follows from the
+    // other three: the piece runs as the arc does, by the one circle, so the arc is tangent to
+    // the other where the piece is. Before, the line was tangent somewhere along it. So the
+    // solve finds one wholly repeated that it didn't before (which is the solver's pick), and
+    // the edit is refused naming it, the file as it was.
+    let file = tangent_line_and_an_arc_from_the_contact([20.0, 0.0])
+        .replace(
+            r#"{"id": "pm000001""#,
+            r#"{"id": "pd000001", "x": 20, "y": -5, "construction": false}, {"id": "pm000001""#,
+        )
+        .replace(
+            r#""circles": ["#,
+            r#""circles": [{"id": "cb000001", "center": "pd000001", "radius": 5, "construction": false}, "#,
+        )
+        .replace(
+            r#""constraints": ["#,
+            r#""constraints": [{"id": "kn000001", "type": "tangent_on", "a": "ma000001", "at": "ps000001", "b": "cb000001", "direction": "same"}, {"id": "kv000001", "type": "tangent", "a": "cb000001", "b": "na000001", "side": "right"}, "#,
+        );
+    let f = opened(&file);
+    assert_eq!(f.problems(), json!([]));
+    let before = f.saved_sketch();
+    for (edit, place) in [
+        ("sketch_split", json!({"at": [[20.0, 0.0]]})),
+        ("sketch_trim", json!({"pick": [30.0, 0.0]})),
+        ("sketch_trim", json!({"pick": [10.0, 0.0]})),
+    ] {
+        let mut request = json!({"session": "s1", "revision": 1, "sketch": "s0000001", "curve": "na000001", "ids": null});
+        for (key, value) in place.as_object().unwrap() {
+            request[key] = value.clone();
+        }
+        let done = f.call(edit, &request.to_string());
+        assert_eq!(done["ok"], false, "{edit} {place}: {done}");
+        assert_eq!(
+            done["errors"][0]["code"], "over_constrained",
+            "{edit} {place}: {done}"
+        );
+        let named = done["errors"][0]["elements"].as_array().unwrap();
+        let tangencies = ["kt000001", "kv000001", "km000001", "kn000001"];
+        assert!(
+            !named.is_empty()
+                && named
+                    .iter()
+                    .all(|k| tangencies.contains(&k.as_str().unwrap())),
+            "{edit} {place}: {done}"
+        );
+        assert_eq!(f.saved_sketch(), before, "{edit} {place}");
+    }
 }

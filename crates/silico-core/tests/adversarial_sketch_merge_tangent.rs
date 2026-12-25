@@ -21,7 +21,7 @@ use silico_core::document::{
     Direction, Document, ElementId, Form, Operation, Reference, Sketch, read, validate, write,
 };
 
-use crate::fixture::{arc, document, fields, line, point};
+use crate::fixture::{arc, document, fields, line, point, tangent};
 
 fn id(text: &str) -> ElementId {
     ElementId::new(text).unwrap()
@@ -74,10 +74,6 @@ fn gate(document: &Document, sketch: &Sketch) -> Vec<String> {
         Ok(_) => Vec::new(),
         Err(invalid) => invalid.errors().iter().map(|e| e.to_string()).collect(),
     }
-}
-
-fn tangent(k: &str, a: &str, b: &str, side: &str) -> String {
-    format!(r#"{{"id": "{k}", "type": "tangent", "a": "{a}", "b": "{b}", "side": "{side}"}}"#)
 }
 
 /// The constraint `k`'s form in `sketch`.
