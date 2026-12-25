@@ -1,39 +1,45 @@
 #!/usr/bin/env bash
-# The two-sided sweep, before the change and after it, on one machine.
+# The two-sided sweep, before the change and after it, on one machine: which element each name
+# names, and whether turning the pieces' ranks round puts each back.
 set -uo pipefail
 tests=8572fa7fe9eb1764f84b7a3f63c897a217daecb8 change=c5625e32e6bbd1417e5137b25a42891784f415b2
-pixi install -e oracle 2>&1 | tail -1
-worker=target/debug/silico-kernel-worker
+worker=target/debug/silico-kernel-worker; out=$PWD/probe-out; mkdir -p "$out"
 python3 probe/hand.py probe/hand && python3 probe/natural.py probe/natural
-ls probe/hand/*.silico >/tmp/hand.list; ls probe/natural/*.silico >/tmp/natural.list
-wc -l /tmp/hand.list /tmp/natural.list
-echo "FREECAD'S OWN DIRECTIONS"; bash probe/fc.sh probe/fcedges.py 2>&1 | grep -E "FC|Error|Traceback" | head -80
+for s in hand natural natural-later; do ls probe/$s/*.silico >"/tmp/$s.list"; done
+echo tests/oracle/sketch-features.silico >/tmp/oracle.list
+wc -l /tmp/*.list
+rebuild() { # NAME, SILICO_PROBE_TURN
+  date; export SILICO_PROBE_TURN="$2"
+  target/debug/examples/two_sided_names /tmp/hand.list "/tmp/hand-$1" $worker 1
+  LAST=1 timeout 25m target/debug/examples/two_sided_names /tmp/natural.list "/tmp/natural-$1" $worker 4
+  LAST=1 timeout 15m target/debug/examples/two_sided_names /tmp/natural-later.list "/tmp/later-$1" $worker 4
+  for s in hand natural later; do cat /tmp/$s-$1.? | xz -T4 -3 >"$out/$s-$1.xz"; done
+  unset SILICO_PROBE_TURN; date
+}
 side() {
   echo "=== $1: build"
   pixi run cargo build -p silico-kernel --bins --example two_sided_names 2>&1 | grep -E "^(error|warning: unused)|Finished|-->" | head -40
   echo "=== $1: the tests"
-  pixi run cargo nextest run --no-fail-fast -p silico-kernel --test all_naming -E 'test(/two_side|side_edge_runs/)' 2>&1 | grep -vE "^ +(Compiling|Downloaded|Fresh)" | tail -150
-  echo "=== $1: the hand designs"
-  target/debug/examples/two_sided_names /tmp/hand.list "/tmp/hand-$1" $worker 1
-  echo "=== $1: the oracle"
-  pixi run cargo build -p silico-kernel --bin silico-step-worker 2>&1 | tail -1
-  pixi run cargo build -p silico-sketch --bin silico-sketch-worker 2>&1 | tail -1
-  pixi run cargo run -q -p silico-oracle -- run tests/oracle 2>&1 | tail -40
-  echo "=== $1: the digests"
-  SILICO_DETERMINISM_RECORD=1 pixi run cargo nextest run -p silico-oracle --test determinism -E 'test(=every_oracle_case_builds_the_same_every_time_and_everywhere)' 2>&1 | tail -4
-  cp tests/determinism/oracle-reference.json "/tmp/digests-$1.json"
-  git diff -U0 -- tests/determinism/oracle-reference.json
-  git checkout -q -- tests/determinism/oracle-reference.json
+  pixi run cargo nextest run --no-fail-fast -p silico-kernel --test all_naming -E 'test(/two_side|side_edge_runs/)' 2>&1 | grep -E "PASS|FAIL|Summary|panicked|assert" | sort | uniq | head -80
+  echo "=== $1: the oracle's precise summaries"
+  target/debug/examples/two_sided_names /tmp/oracle.list "/tmp/oracle-$1" $worker 1
+  cp "/tmp/oracle-$1.0" "$out/"
+  echo "=== $1: every design"
+  rebuild "$1" ""
 }
+compare() { # MAIN OTHER
+  for s in hand natural later; do
+    w=-; [ $s = natural ] && w=probe/natural-want.json
+    echo "=== $s, $1 against $2"; python3 probe/match.py "/tmp/$s-$1" "/tmp/$s-$2" $w "$out/$s-$2" 2>&1 | tail -260
+  done
+}
+# On main's source, but for the probe's own switch, which does nothing there.
 git diff "$tests" "$change" -- crates | git apply -R || { echo "NOT REVERSED"; exit 1; }
 git diff --stat
 side main
-[ -n "${LINUX-}" ] && { echo "=== main: the drawn designs"; date; LAST=1 timeout 55m target/debug/examples/two_sided_names /tmp/natural.list /tmp/natural-main $worker 4; date; ls -la /tmp/natural-main.*; }
 git diff "$tests" "$change" -- crates | git apply || { echo "NOT APPLIED"; exit 1; }
 git diff --stat -- crates
 side new
-python3 probe/compare.py /tmp/hand-main /tmp/hand-new
-echo "=== the core's tests"
-pixi run cargo nextest run --no-fail-fast -p silico-core -E 'test(/sweep|naming|sketch_feature|prism|two_sid/)' 2>&1 | grep -vE "^ +(Compiling|PASS|Downloaded|Fresh)" | tail -60
-[ -n "${LINUX-}" ] && { echo "=== new: the drawn designs"; date; LAST=1 timeout 55m target/debug/examples/two_sided_names /tmp/natural.list /tmp/natural-new $worker 4; date; python3 probe/compare.py /tmp/natural-main /tmp/natural-new probe/natural-want.json; }
+compare main new
+for turn in e ea esa eswa; do rebuild "turn-$turn" $turn; compare main "turn-$turn"; done
 echo PROBEDONE

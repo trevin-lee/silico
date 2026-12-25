@@ -14,7 +14,7 @@ jobs:
   measure:
     name: a two-sided tool swept from either end, its names and digests
     runs-on: ubuntu-24.04
-    timeout-minutes: 230
+    timeout-minutes: 130
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -27,3 +27,9 @@ jobs:
         env:
           LINUX: "1"
         run: cd "$SILICO_GATE_TREE" && bash probe/run.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: probe-out
+          path: ${{ env.SILICO_GATE_TREE }}/probe-out
+          retention-days: 5

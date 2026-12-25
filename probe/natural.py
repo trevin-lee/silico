@@ -66,6 +66,7 @@ def tools(part):
     out.update({'half': box(-L, L, 0, L), 'corner': box(0, L, 0, L), 'slot': box(-L, L, 0, 3 * q), 'key': box(-L, L, -1.5 * q, 1.5 * q), 'keyway': box(0, L, -1.5 * q, 1.5 * q), 'halfx': box(0, L, -L, L), 'block': box(-L / 4, L / 4, 0, L)})
     return out
 def main(folder):
+    later = folder.rstrip('/') + '-later'; os.makedirs(later, exist_ok=True)
     os.makedirs(folder, exist_ok=True); want = {}; seen = set()
     for k, part in PARTS.items():
         R = widest(part); h = part.hi; whole = inside(part, [(-9 * R, -9 * R), (9 * R, -9 * R), (9 * R, 9 * R), (-9 * R, 9 * R)], part.lo, part.hi)
@@ -83,6 +84,11 @@ def main(folder):
                             {"id": "q0000001", "type": kind, "v": 1, "name": "Tool", "base": "r0000001", "sketch": "s0000002", "extent": {"type": "two_sides", "length": first, "length2": second}}]}
                     common = inside(part, poly, -down, up); solid = area(poly) * (up + down)
                     n = '%s_%s_%s_%s-%d' % (k, tool.replace('-', '_'), kind, z, places); json.dump(made, open('%s/%s.silico' % (folder, n), 'w'))
+                    if places == 6 and z in ('through', 'flush'):
+                        # A later groove across it: a box through the part's x > 0 side, thinner than what's on either side of the plane.
+                        made["features"] += [{"id": "k0000001", "type": "box", "v": 1, "name": "Groove", "position": [nm(0.137 * R), nm(-5 * R), nm(-h / 9)], "length": nm(9 * R), "width": nm(10 * R), "height": nm(h / 9 + h / 13)},
+                                             {"id": "d0000001", "type": "cut", "v": 1, "name": "Grooved", "base": "q0000001", "tool": "k0000001"}]
+                        json.dump(made, open('%s/%s.silico' % (later, n), 'w'))
                     want[n] = {'want': whole + solid - common if kind == 'pad' else whole - common, 'base': whole, 'tool': solid, 'inside': common, 'off': 0}
     json.dump(want, open(folder + '-want.json', 'w')); print('natural', len(want))
 if __name__ == '__main__': main(sys.argv[1])

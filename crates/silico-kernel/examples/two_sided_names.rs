@@ -1,7 +1,6 @@
 //! Probe only, never merged. Rebuilds each document of a list and writes, for every solid,
 //! its measures and each element by name: `two_sided_names LIST OUT WORKER THREADS`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 
@@ -11,11 +10,23 @@ use silico_core::fake::FakeSketches;
 use silico_core::kernel::ElementKind;
 use silico_core::pool::KernelPool;
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
-use silico_protocol::{EdgeCurve, Surface};
 
 fn engine(worker: &str) -> Recompute<KernelPool> {
     Recompute::new(KernelPool::start_workers(Path::new(worker), 1).unwrap())
         .with_sketches(FakeSketches::new())
+}
+
+/// Numbers to nine decimals: a millionth of a millimetre and less.
+fn short(v: Value) -> Value {
+    match v {
+        Value::Number(n) if n.is_f64() => {
+            let x = (n.as_f64().unwrap() * 1e9).round() / 1e9;
+            json!(if x == 0.0 { 0.0 } else { x })
+        }
+        Value::Array(a) => Value::Array(a.into_iter().map(short).collect()),
+        Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, short(v))).collect()),
+        other => other,
+    }
 }
 
 fn solids(name: &str, model: &Model) -> Vec<Value> {
@@ -28,55 +39,40 @@ fn solids(name: &str, model: &Model) -> Vec<Value> {
                 let map = model.element_map(id).unwrap();
                 let d = model.description(id);
                 let topology = built.history.as_ref().map(|h| &h.topology);
-                let mut lowest: BTreeMap<u32, u32> = BTreeMap::new();
-                for (f, edges) in topology.iter().flat_map(|t| t.face_edges.iter().enumerate()) {
-                    for &e in edges {
-                        lowest.entry(e).or_insert(f as u32 + 1);
-                    }
-                }
-                let mut faces: BTreeMap<u32, String> = BTreeMap::new();
-                for (e, names) in map.iter() {
-                    if e.kind == ElementKind::Face {
-                        faces.insert(e.index, names[0].to_string());
-                    }
-                }
                 let mut elements = serde_json::Map::new();
                 for (e, names) in map.iter() {
                     let n = e.index as usize - 1;
                     let place = d.map(|d| match e.kind {
                         ElementKind::Face => {
                             let f = &d.faces[n];
-                            let axis = match &f.surface {
-                                Surface::Cylinder { axis, .. }
-                                | Surface::Cone { axis, .. }
-                                | Surface::Sphere { axis, .. }
-                                | Surface::Torus { axis, .. } => Some(axis.direction),
-                                _ => None,
-                            };
-                            json!({"at": f.centroid, "size": f.area, "axis": axis})
+                            json!([f.area, f.centroid, f.surface])
                         }
                         ElementKind::Edge => {
                             let x = &d.edges[n];
-                            let axis = match &x.curve {
-                                EdgeCurve::Circle { axis, .. } => Some(axis.direction),
-                                _ => None,
-                            };
-                            json!({"at": x.middle, "size": x.length, "start": x.start, "end": x.end, "axis": axis,
-                                   "face": lowest.get(&e.index).and_then(|f| faces.get(f))})
+                            json!([x.length, x.middle, x.start, x.end, x.curve])
                         }
-                        ElementKind::Vertex => json!({"at": d.vertices[n], "size": 0.0}),
+                        ElementKind::Vertex => json!([0.0, d.vertices[n]]),
                         ElementKind::Solid => json!(null),
                     });
                     let name = &names[0];
                     elements.insert(
                         name.to_string(),
-                        json!({"n": e.to_string(), "unstable": map.is_unstable(name), "place": place,
-                               "also": names[1..].iter().map(ToString::to_string).collect::<Vec<_>>()}),
+                        json!([
+                            e.to_string(),
+                            i32::from(map.is_unstable(name)),
+                            short(json!(place)),
+                            names[1..]
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect::<Vec<_>>()
+                        ]),
                     );
                 }
                 out.push(json!({"doc": name, "feature": id.as_str(), "type": feature.operation.type_name(),
-                    "volume": s.map(|s| s.volume), "area": s.map(|s| s.area), "center": s.map(|s| s.center),
-                    "bounds": s.and_then(|s| s.bounds), "valid": s.map(|s| s.valid), "solids": topology.map(|t| t.solid_faces.len()),
+                    "volume": s.map(|s| s.volume), "area": s.map(|s| s.area), "bounds": s.and_then(|s| s.bounds),
+                    "summary": s.map(|s| format!("{s:?}")), "valid": s.map(|s| s.valid),
+                    "solids": topology.map(|t| t.solid_faces.len()),
+                    "face_edges": topology.map(|t| &t.face_edges), "edge_vertices": topology.map(|t| &t.edge_vertices),
                     "elements": elements}));
             }
             Some(FeatureOutcome::Failed(e)) => {
@@ -87,9 +83,6 @@ fn solids(name: &str, model: &Model) -> Vec<Value> {
             }
             Some(FeatureOutcome::Blocked { .. }) => {
                 out.push(json!({"doc": name, "feature": id.as_str(), "refused": "blocked"}));
-            }
-            Some(FeatureOutcome::Plane(at)) => {
-                out.push(json!({"doc": name, "feature": id.as_str(), "plane": [at.normal[0], at.normal[1], at.normal[2], at.offset]}));
             }
             _ => {}
         }
@@ -119,13 +112,16 @@ fn main() {
                     }
                     let name = Path::new(path).file_stem().unwrap().to_str().unwrap();
                     let text = std::fs::read(path).unwrap();
-                    let mut rows = match read(&text).map_err(|e| e.to_string()).and_then(|d| {
-                        Checked::new(d).map_err(|e| format!("{:?}", e.errors()))
-                    }) {
+                    let mut rows = match read(&text)
+                        .map_err(|e| e.to_string())
+                        .and_then(|d| Checked::new(d).map_err(|e| format!("{:?}", e.errors())))
+                    {
                         Err(why) => vec![json!({"doc": name, "refused": "gate", "why": why})],
                         Ok(document) => match running.start(document).wait() {
                             Ok(RunOutcome::Published(model)) => solids(name, &model),
-                            other => vec![json!({"doc": name, "refused": "run", "why": format!("{other:?}")})],
+                            other => vec![
+                                json!({"doc": name, "refused": "run", "why": format!("{other:?}")}),
+                            ],
                         },
                     };
                     if last && rows.len() > 1 {

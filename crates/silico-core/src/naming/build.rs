@@ -1064,6 +1064,86 @@ impl PartialOrd for Candidate {
     }
 }
 
+/// Probe only, never merged: which groups of pieces a two-sided feature's far-end sweep
+/// turns round, by the letters of `SILICO_PROBE_TURN`: `e` its side edges' pieces, `s` its
+/// walls' section edges, `w` its walls' pieces, `a` in later features' steps too. A
+/// one-sided feature's ID starts with `1` in the probe's documents.
+mod probe {
+    use super::{ElementKind, Name, Relation, sources};
+    use std::sync::LazyLock;
+
+    static LETTERS: LazyLock<String> =
+        LazyLock::new(|| std::env::var("SILICO_PROBE_TURN").unwrap_or_default());
+
+    /// Whether an edge's name has a wall among its sources.
+    fn on_a_wall(text: &str) -> bool {
+        [".pad.Face(G ", ".pocket.Face(G "].iter().any(|face| {
+            text.match_indices(face).any(|(at, _)| {
+                text.get(at + face.len() + 8..)
+                    .is_some_and(|rest| rest.starts_with(".sketch.Edge"))
+            })
+        })
+    }
+
+    /// What a source's name says it is: `e` a side edge, `w` a wall, `s` a section edge of a
+    /// wall, or a piece of one.
+    fn class(mut text: &str) -> Option<char> {
+        if text.starts_with('1') {
+            return None;
+        }
+        loop {
+            let (head, inner) = text.split_once('(')?;
+            let kind = head.rsplit('.').next()?;
+            let sketch_feature = head.contains(".pad.") || head.contains(".pocket.");
+            let rest = inner.split_once(' ')?.1;
+            if inner.starts_with(['M', 'I']) {
+                text = rest;
+                continue;
+            }
+            if !inner.starts_with('G') || !sketch_feature || head.starts_with('1') {
+                return None;
+            }
+            let from = rest.get(8..)?;
+            return match kind {
+                "Edge" if from.starts_with(".sketch.Vertex") => Some('e'),
+                "Face" if from.starts_with(".sketch.Edge") => Some('w'),
+                "Edge" if on_a_wall(text) => Some('s'),
+                _ => None,
+            };
+        }
+    }
+
+    /// Whether each of the name's sources gives its pieces turned round: a modified one if
+    /// it's turned itself (its pieces lie along it), and every generated one if any is (what
+    /// a face's list holds follows the curve or the edge that crosses it).
+    pub(super) fn turned(name: &Name) -> Vec<bool> {
+        let Name::Derived { feature, kind, .. } = name else {
+            return Vec::new();
+        };
+        let has = |c: char| LETTERS.contains(c);
+        let each: Vec<(bool, bool)> = sources(name)
+            .iter()
+            .map(|source| {
+                let text = source.name.to_string();
+                let own = text.starts_with(feature.as_str());
+                let turned = (own || has('a'))
+                    && match class(&text) {
+                        Some('e') => has('e'),
+                        Some('w') if *kind == ElementKind::Edge => has('s'),
+                        Some('w') if *kind == ElementKind::Face => has('w'),
+                        Some('s') => has('s') && !own,
+                        _ => false,
+                    };
+                (source.relation == Relation::Generated, turned)
+            })
+            .collect();
+        let made = each.iter().any(|&(generated, turned)| generated && turned);
+        each.iter()
+            .map(|&(generated, turned)| if generated { made } else { turned })
+            .collect()
+    }
+}
+
 /// Elements that came about alike (Trevin's decision, 2026-10-16): each member of a group of
 /// `m` whose names, without places, are one name gets, on each source, its rank among them
 /// in that source's OCCT list (`G1/2`, `G2/2`), as FreeCAD tells them apart by OCCT's
@@ -1075,6 +1155,11 @@ fn places(named: &mut [(ElementRef, usize, Name)]) {
             .first()
             .and_then(|&i| named.get(i))
             .map_or(0, |(_, _, name)| sources(name).len());
+        let turned = members
+            .first()
+            .and_then(|&i| named.get(i))
+            .map(|(_, _, name)| probe::turned(name))
+            .unwrap_or_default();
         for s in 0..count {
             // The members by their positions in this source's list (then element order).
             let order = members
@@ -1086,6 +1171,11 @@ fn places(named: &mut [(ElementRef, usize, Name)]) {
                 })
                 .collect();
             for (i, rank) in ranked(order) {
+                let rank = if turned.get(s).copied().unwrap_or_default() {
+                    NonZeroU32::new(size.get() + 1 - rank.get()).unwrap_or(NonZeroU32::MIN)
+                } else {
+                    rank
+                };
                 if let Some((_, _, name)) = named.get_mut(i)
                     && let Some(source) = sources_mut(name).into_iter().nth(s)
                 {
