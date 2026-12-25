@@ -201,7 +201,7 @@ The first three rows are run 51671814253's, the rest 51726020340's, which compar
 
 ## 4. Sizing
 
-Both take a size for the whole body, for a face, and for an edge, a least size, and a number of elements a turn. **Growth, the fourth number the design sends, is Netgen's alone:** see the last point below. The hole wall below is the bracket's 5.5 mm hole, its rim the circle where the wall meets the face; the default size is 2.75 mm. Lengths are of the facets' straight edges, mean, in mm. Gmsh had no optimizer and no least size here, nor in sections 5 to 7 but where they say so.
+Both take a size for the whole body, for a face, and for an edge, a least size, and a number of elements a turn. **Growth, the fourth number the design sends, is Netgen's, and Gmsh's along edges alone:** see the last point below. The hole wall below is the bracket's 5.5 mm hole, its rim the circle where the wall meets the face; the default size is 2.75 mm. Lengths are of the facets' straight edges, mean, in mm. Gmsh had no optimizer and no least size here, nor in sections 5 to 7 but where they say so.
 
 | Asked for | Gmsh: flat face, wall, rim | Nodes | Netgen: flat face, wall, rim | Nodes |
 |---|---|---|---|---|
@@ -216,7 +216,7 @@ Both take a size for the whole body, for a face, and for an edge, a least size, 
 - **A size on a named face or edge lands where it should,** so the numbers hold for edges too, not only faces. FreeCAD sets both the same ways.
 - **The size asked for is the skin's.** Inside, edges run longer, to 2.2 times the size in Gmsh and 2.9 in Netgen.
 - **Halving the size** made 5 to 7 times the nodes from Gmsh, and 3 to 13 times from Netgen (the bracket, the plate, and a cylinder). Eight would be the volume's share alone.
-- **Growth** from fine to coarse is Netgen's `grading`: 0.1, 0.3, and 0.7 gave the bracket 20,535, 12,624, and 11,872 nodes. **Gmsh has no option that is this number, and how it would honour one wasn't measured.** By default it carries the skin's sizes into the volume (`Mesh.MeshSizeExtendFromBoundary`), which is how every Gmsh mesh here was made but the size fields'. Its `Extend` field, which fades a boundary's size into `SizeMax` over a distance, is the likeliest way to a slope: not tried.
+- **Growth** from fine to coarse is Netgen's `grading`: 0.1, 0.3, and 0.7 gave the bracket 20,535, 12,624, and 11,872 nodes. **Gmsh limits it along edges alone.** There a size may grow by no more than √`Mesh.SmoothRatio` − 1 for each mm, 0.34 as Gmsh comes, so a ratio of 1.3² would make it 0.3 (`smoothPrimitive`, `src/mesh/meshGEdge.cpp`; read, not measured). Into a face or the volume it spreads the sizes of what bounds them, with no such limit (`Mesh.MeshSizeExtendFromBoundary`), which is how every Gmsh mesh here was made but the size fields'. A field could set one there: its own `Extend`, which fades a boundary's size into `SizeMax` over a distance, or one of ours. Neither was tried.
 
 ## 5. Failures
 
@@ -376,7 +376,7 @@ This is a reading of the sources, not legal advice.
 SIM.4 of docs/roadmap/simulation.md builds this. The study leaves it these:
 
 1. **The build, and the bytes checked again after it.** `ENABLE_BLOSSOM=OFF`, `ENABLE_UNTANGLE=OFF`, and `ENABLE_HXT=OFF`, for the terms above; whatever else of `contrib/` it can do without; and Gmsh's STEP reader and writer patched out.
-2. **`growth`** (section 4): whether a size field can keep to it. If none can, the request loses it.
+2. **`growth`** (section 4): `Mesh.SmoothRatio` along edges, and whether a size field can keep to it in faces and the volume. If none can, the request loses it.
 3. **The cut as a rule read from the shape:** which faces it takes, at more sizes than the default.
 4. **`helices.x0000016`**, meshed from one size on both platforms, in the determinism reference, with sizes worked on `libm` and rounded.
 5. **Torn meshes.** NIST CTC 02's AP203 file at twice the default size is one, for a test that the core refuses it.

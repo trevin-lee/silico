@@ -280,7 +280,7 @@ Two workers are new. Each is started for one job and stopped after it, as the ST
 | `size` | the document's | the greatest element, mm |
 | `least` | `size` ÷ 5 (**W2**) | without one, Gmsh crashed on four of NIST's 29 files, failed on 12 more, and tore four; with it, it meshed all 29 |
 | `per_turn` | 12 (**W2**) | elements round a full turn of a curve |
-| `growth` | 0.3 (**W2**) | how much larger an element may be for each mm away from a small one, in mm. Gmsh has no option that is this number: SIM.4 measures how it can keep to it |
+| `growth` | 0.3 (**W2**) | how much larger an element may be for each mm away from a small one, in mm. Gmsh limits it along edges alone, by `Mesh.SmoothRatio`: SIM.4 measures how it can keep to it in faces and the volume |
 
 **Choose them as if they were format.** Once documents hold `mesh.size` alone, these are what those documents mean.
 
