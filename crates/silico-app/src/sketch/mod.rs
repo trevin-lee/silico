@@ -1354,7 +1354,6 @@ impl SketchMode {
                     match dimension::edit_value(read, &sketch, &edit.constraint, form, &edit.text) {
                         Ok(value) => {
                             edit.sent = true;
-                            edit.said = None;
                             self.edited = Some(Edited::of(read, model, edit.constraint.clone()));
                             self.asks.push(Ask::Value {
                                 sketch,
@@ -1386,20 +1385,20 @@ impl SketchMode {
     }
 
     /// Whether the Modify box open, a placed dimension's or Smart Dimension's, holds text the
-    /// person changed that hasn't been sent: none if it's blank, or as the box opened.
-    pub fn typed(&self) -> bool {
-        match &self.edit_box {
-            Some(edit) => !edit.sent && edit.text != edit.was && !edit.text.trim().is_empty(),
+    /// person typed and hasn't sent: none if it's blank, or a placed dimension's as its box
+    /// opened.
+    pub fn unsent(&self) -> bool {
+        let text = match &self.edit_box {
+            Some(edit) => (!edit.sent && edit.text != edit.was).then_some(edit.text.as_str()),
             None => self.tools.typed(),
-        }
+        };
+        text.is_some_and(|text| !text.trim().is_empty())
     }
 
-    /// Whether the Modify box open says why its text can't be sent, or was refused.
-    pub fn modify_refused(&self) -> bool {
-        match &self.edit_box {
-            Some(edit) => edit.said.is_some(),
-            None => self.tools.said().is_some(),
-        }
+    /// The Modify box open let go, its text with it.
+    pub fn drop_box(&mut self) {
+        self.edit_box = None;
+        self.tools.forget_pending();
     }
 
     /// The core's answer to a placed dimension's `set_field`, the session at `made`: taken

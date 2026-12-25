@@ -4083,6 +4083,27 @@ fn held_close_given_back(h: &mut AppHarness) {
     close_window(h);
 }
 
+/// `b.silico` opened and shown beside `a.silico`, its model built, so nothing but what's asked
+/// next is running.
+fn b_opened(f: &Fixture, h: &mut AppHarness) -> PathBuf {
+    let b = f.file("b.silico", EXAMPLE);
+    open_and_wait(h, &b);
+    step_until(h, "b's features", |h| {
+        h.state().tabs()[1].timeline.is_some()
+    });
+    assert!(f.kernel.wait_idle(WAIT));
+    b
+}
+
+/// Twenty frames, no close asked about, nor the window's asked for again.
+fn no_close_asked(h: &mut AppHarness) {
+    for _ in 0..20 {
+        step(h);
+        assert!(!anywhere(h, QUIT_ASKS) && !anywhere(h, CLOSE_ASKS), "asked");
+        assert!(!window_told(h, ViewportCommand::Close), "closed");
+    }
+}
+
 /// Another program's text of `a.silico`, written at `path`, so that a name sent of the text
 /// before it is refused.
 fn written_by_another(path: &Path) -> String {
@@ -4114,22 +4135,28 @@ fn a_name_typed_as_the_window_closes_is_sent_and_asked_about_and_kept_on_cancel(
 }
 
 #[test]
-fn a_name_typed_in_a_tab_not_shown_is_saved_by_the_quits_save_all() {
+fn names_typed_in_two_tabs_are_both_in_before_the_quit_asks_and_its_save_all_saves_them() {
     let f = fixture();
-    let (mut h, path) = pin_typed_over(&f, "Dowel");
-    let b = f.file("b.silico", EXAMPLE);
-    open_and_wait(&mut h, &b);
-    step_until(&mut h, "b shown", |h| shows(h, "Timeline", "Pin"));
+    let (mut h, a) = pin_typed_over(&f, "Dowel");
+    let b = b_opened(&f, &mut h);
+    f2_typed(&mut h, "Hole", "Bore");
+    // a.silico's answered, b.silico's not yet.
+    let (hold, check) = hold_queue(&f, &h, 1);
     close_window(&mut h);
     assert!(window_told(&h, ViewportCommand::CancelClose));
+    step_until(&mut h, "a's in", |h| !h.state().tabs()[0].unsettled());
+    assert!(h.state().tabs()[0].unsaved());
+    no_close_asked(&mut h);
+    hold.release();
+    let _ = check.wait();
     held_close_given_back(&mut h);
     step_until(&mut h, "the question", |h| anywhere(h, QUIT_ASKS));
     answer_question(&mut h, "Save all");
     step_until(&mut h, "the window closing", |h| {
         window_told(h, ViewportCommand::Close)
     });
-    assert_eq!(names_in(&path), ["Block", "Dowel", "Hole"]);
-    assert_eq!(std::fs::read_to_string(&b).unwrap(), EXAMPLE);
+    assert_eq!(names_in(&a), ["Block", "Dowel", "Hole"]);
+    assert_eq!(names_in(&b), ["Block", "Pin", "Bore"]);
     assert_eq!(never_waits::waits(), 0);
 }
 
@@ -4137,11 +4164,7 @@ fn a_name_typed_in_a_tab_not_shown_is_saved_by_the_quits_save_all() {
 fn a_tabs_close_never_waits_for_a_name_typed_in_another_tab() {
     let f = fixture();
     let (mut h, _) = pin_typed_over(&f, "Dowel");
-    let b = f.file("b.silico", EXAMPLE);
-    open_and_wait(&mut h, &b);
-    step_until(&mut h, "b shown", |h| {
-        h.state().tabs()[1].timeline.is_some()
-    });
+    b_opened(&f, &mut h);
     // Nothing sent to a.silico is answered while it's held.
     let (hold, check) = hold_queue(&f, &h, 0);
     h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
@@ -4150,6 +4173,50 @@ fn a_tabs_close_never_waits_for_a_name_typed_in_another_tab() {
     hold.release();
     let _ = check.wait();
     step_until(&mut h, "renamed", |h| shows(h, "Timeline", "Dowel"));
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn the_windows_close_goes_on_though_a_tabs_is_asked_for_while_it_waits() {
+    let f = fixture();
+    let (mut h, _) = pin_typed_over(&f, "Dowel");
+    b_opened(&f, &mut h);
+    f2_typed(&mut h, "Hole", "Bore");
+    let held = [hold_queue(&f, &h, 0), hold_queue(&f, &h, 1)];
+    close_window(&mut h);
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
+    no_close_asked(&mut h);
+    for (hold, check) in held {
+        hold.release();
+        let _ = check.wait();
+    }
+    held_close_given_back(&mut h);
+    step_until(&mut h, "the question", |h| anywhere(h, QUIT_ASKS));
+    // Answered once, and b.silico's own close isn't asked about after it.
+    answer_question(&mut h, "Cancel");
+    step_until(&mut h, "the question gone", |h| !anywhere(h, QUIT_ASKS));
+    no_close_asked(&mut h);
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn a_tabs_close_that_waited_asks_once_a_question_opened_meanwhile_has_gone() {
+    let f = fixture();
+    let (mut h, _) = pin_typed_over(&f, "Dowel");
+    let (hold, check) = hold_queue(&f, &h, 0);
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
+    step(&mut h);
+    let revert = "Revert a.silico to saved?";
+    from_file_menu(&mut h, "Revert to saved");
+    step_until(&mut h, "Revert's question", |h| anywhere(h, revert));
+    hold.release();
+    let _ = check.wait();
+    step_until(&mut h, "the name in", |h| !h.state().tabs()[0].unsettled());
+    no_close_asked(&mut h);
+    assert!(anywhere(&h, revert));
+    answer_question(&mut h, "Cancel");
+    step_until(&mut h, "the close's question", |h| anywhere(h, CLOSE_ASKS));
+    assert!(!anywhere(&h, revert));
     assert_eq!(never_waits::waits(), 0);
 }
 
@@ -4168,21 +4235,15 @@ fn a_name_left_as_it_was_or_blank_doesnt_hold_the_windows_close() {
 fn a_name_refused_as_the_window_closes_calls_the_close_off_and_its_tab_says_why() {
     let f = fixture();
     let (mut h, path) = pin_typed_over(&f, "Dowel");
-    let b = f.file("b.silico", EXAMPLE);
-    open_and_wait(&mut h, &b);
+    b_opened(&f, &mut h);
+    home_button(&h).click();
+    step_until(&mut h, "Home", start_shown);
     let (hold, check) = hold_queue(&f, &h, 0);
     let theirs = written_by_another(&path);
     close_window(&mut h);
     assert!(window_told(&h, ViewportCommand::CancelClose));
     // Not yet answered: nothing asked, so nothing can be answered ahead of the refusal.
-    let nothing_asked = |h: &mut AppHarness| {
-        for _ in 0..20 {
-            step(h);
-            assert!(!anywhere(h, QUIT_ASKS), "asked");
-            assert!(!window_told(h, ViewportCommand::Close), "closed");
-        }
-    };
-    nothing_asked(&mut h);
+    no_close_asked(&mut h);
     hold.release();
     let _ = check.wait();
     // a.silico shown, as the other program wrote it, with why its name wasn't taken.
@@ -4191,9 +4252,14 @@ fn a_name_refused_as_the_window_closes_calls_the_close_off_and_its_tab_says_why(
     });
     let said = h.state().tabs()[0].message.clone().unwrap();
     assert!(in_status_bar(&h, &said), "{said}");
-    nothing_asked(&mut h);
+    no_close_asked(&mut h);
     assert_eq!(tab_names(&h), ["a.silico", "b.silico"]);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs);
+    // Called off, not put off: another tab shown stays shown.
+    h.get_by_label("b.silico").click();
+    step_until(&mut h, "b shown", |h| shows(h, "Timeline", "Hole"));
+    no_close_asked(&mut h);
+    assert!(shows(&h, "Timeline", "Hole"));
     // Closed again, it closes: nothing is unsaved.
     close_window(&mut h);
     assert!(!window_told(&h, ViewportCommand::CancelClose));
@@ -4204,56 +4270,45 @@ fn a_name_refused_as_the_window_closes_calls_the_close_off_and_its_tab_says_why(
 fn a_name_refused_as_its_tab_closes_keeps_the_tab_and_asks_nothing() {
     let f = fixture();
     let (mut h, path) = pin_typed_over(&f, "Dowel");
-    let (hold, check) = hold_queue(&f, &h, 0);
-    let theirs = written_by_another(&path);
-    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
-    for _ in 0..20 {
-        step(&mut h);
-        assert!(!anywhere(&h, CLOSE_ASKS), "asked ahead of the refusal");
-    }
-    hold.release();
-    let _ = check.wait();
-    step_until(&mut h, "said", |h| {
-        h.state().tabs()[0].message.is_some() && !h.state().tabs()[0].unsettled()
-    });
-    for _ in 0..20 {
-        step(&mut h);
-        assert!(!anywhere(&h, CLOSE_ASKS), "asked with nothing unsaved");
-    }
-    assert_eq!(tab_names(&h), ["a.silico"]);
-    assert!(h.state().tabs()[0].message.is_some());
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs);
-    assert_eq!(never_waits::waits(), 0);
+    close_called_off_by_a_refusal(&f, &mut h, &path, |_| ());
 }
 
 #[test]
-fn closes_save_keeps_the_tab_once_an_edit_it_was_to_save_is_refused() {
+fn a_tabs_close_waits_for_an_edit_on_its_way_whose_refusal_calls_it_off() {
     let f = fixture();
     let (mut h, path) = f.opened("a.silico", EXAMPLE);
     step_until(&mut h, "its features", |h| shows(h, "Timeline", "Pin"));
     select(&mut h, "Pin");
-    let (hold, check) = hold_queue(&f, &h, 0);
-    let theirs = written_by_another(&path);
-    // Typed in the property panel, which sends each edit as it's typed: asked at once.
-    type_name(&mut h, "Q");
+    close_called_off_by_a_refusal(&f, &mut h, &path, |h| {
+        // The property panel sends each edit as it's typed.
+        type_name(h, "Q");
+        assert!(!h.state().tabs()[0].edits.idle());
+    });
+}
+
+/// Ctrl+W on `a.silico`, the tab shown, after `edit`, which is refused, another program having
+/// written its file at `path`: nothing is asked ahead of the refusal, or after it, and the tab
+/// stays, saying why.
+fn close_called_off_by_a_refusal(
+    f: &Fixture,
+    h: &mut AppHarness,
+    path: &Path,
+    edit: impl FnOnce(&mut AppHarness),
+) {
+    let (hold, check) = hold_queue(f, h, 0);
+    let theirs = written_by_another(path);
+    edit(h);
     h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
-    step_until(&mut h, "the question", |h| anywhere(h, CLOSE_ASKS));
-    assert!(!h.state().tabs()[0].edits.idle(), "answered already");
-    answer_question(&mut h, "Save");
+    no_close_asked(h);
     hold.release();
     let _ = check.wait();
-    step_until(&mut h, "said", |h| {
-        h.state()
-            .tabs()
-            .first()
-            .is_none_or(|tab| tab.message.is_some() && !tab.unsettled())
+    step_until(h, "said", |h| {
+        h.state().tabs()[0].message.is_some() && !h.state().tabs()[0].unsettled()
     });
-    for _ in 0..20 {
-        step(&mut h);
-    }
-    assert_eq!(tab_names(&h), ["a.silico"]);
+    no_close_asked(h);
+    assert_eq!(tab_names(h), ["a.silico"]);
     assert!(h.state().tabs()[0].message.is_some());
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), theirs);
     assert_eq!(never_waits::waits(), 0);
 }
 
@@ -4270,8 +4325,100 @@ fn a_name_typed_is_sent_when_the_hidden_window_is_closed_which_comes_back_to_ask
     });
     assert_eq!(told, [ViewportCommand::Close]);
     assert_eq!(hidden_tick(&mut h, false, true), refused);
-    step_until(&mut h, "the question", |h| anywhere(h, QUIT_ASKS));
-    assert!(shows(&h, "Timeline", "Dowel"));
+    step_until(&mut h, "the question over the name", |h| {
+        anywhere(h, QUIT_ASKS) && shows(h, "Timeline", "Dowel")
+    });
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn a_name_refused_as_the_hidden_window_is_closed_is_said_once_its_shown() {
+    let f = fixture();
+    let (mut h, path) = pin_typed_over(&f, "Dowel");
+    written_by_another(&path);
+    let mut refused = vec![ViewportCommand::CancelClose];
+    refused.extend(BACK);
+    assert_eq!(hidden_tick(&mut h, false, true), refused);
+    let told = step_hidden_until(&mut h, "refused", |h, _| {
+        h.state().tabs()[0].message.is_some() && !h.state().tabs()[0].unsettled()
+    });
+    assert_eq!(told, []);
+    no_close_asked(&mut h);
+    let said = h.state().tabs()[0].message.clone().unwrap();
+    assert!(in_status_bar(&h, &said), "{said}");
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn a_placed_dimensions_refused_text_alone_calls_the_windows_close_off() {
+    use silico_app::sketch::dimension::ModifyAction;
+    // Refused by its box (an angle at a length), and by the core (a length of 0).
+    for text in ["9deg", "0"] {
+        let f = fixture();
+        counting(&f);
+        let mut h = boxed_length(&f);
+        open_modify_box(&f, &mut h);
+        modify_dimension(&f, &mut h, ModifyAction::Typed(text.to_owned()));
+        assert!(!h.state().tabs()[0].unsaved());
+        close_window(&mut h);
+        assert!(window_told(&h, ViewportCommand::CancelClose), "{text}");
+        settled(&mut h);
+        no_close_asked(&mut h);
+        let edit = sketch_mode(&h).unwrap().edit_box.as_ref().unwrap();
+        assert_eq!((edit.text.as_str(), edit.sent), (text, false));
+        assert!(edit.said.is_some(), "{text}");
+        assert_eq!(never_waits::waits(), 0);
+    }
+}
+
+#[test]
+fn a_dimension_typed_in_a_sketch_no_longer_there_calls_off_one_close_and_not_the_next() {
+    use silico_app::sketch::dimension::ModifyAction;
+    let f = fixture();
+    counting(&f);
+    let mut h = boxed_length(&f);
+    open_modify_box(&f, &mut h);
+    modify_dimension(&f, &mut h, ModifyAction::Typed("25".to_owned()));
+    // Another program's text, without the sketch: the value is refused, the file reloaded,
+    // and the box no longer drawn.
+    f.file("boxed.silico", EXAMPLE);
+    close_window(&mut h);
+    assert!(window_told(&h, ViewportCommand::CancelClose));
+    step_until(&mut h, "its sketch can't be read", |h| {
+        let tab = &h.state().tabs()[0];
+        tab.message.is_some() && sketch_mode(h).unwrap().drawable().is_none()
+    });
+    assert!(sketch_mode(&h).unwrap().edit_box.is_some());
+    close_window(&mut h);
+    assert!(window_told(&h, ViewportCommand::CancelClose));
+    assert!(sketch_mode(&h).unwrap().edit_box.is_none());
+    step(&mut h);
+    assert!(in_status_bar(&h, silico_app::tab::BOX_UNREAD));
+    close_window(&mut h);
+    assert!(!window_told(&h, ViewportCommand::CancelClose));
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn a_refusal_as_the_window_closes_takes_another_tabs_close_question_down() {
+    use silico_app::sketch::dimension::ModifyAction;
+    let f = fixture();
+    counting(&f);
+    let mut h = boxed_length(&f);
+    open_modify_box(&f, &mut h);
+    modify_dimension(&f, &mut h, ModifyAction::Typed("9deg".to_owned()));
+    let a = f.file("a.silico", EXAMPLE);
+    open_and_wait(&mut h, &a);
+    step_until(&mut h, "a shown", |h| shows(h, "Timeline", "Pin"));
+    pin_renamed(&mut h, "a.silico");
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
+    step_until(&mut h, "its question", |h| anywhere(h, CLOSE_ASKS));
+    // The window's own close button works over it.
+    close_window(&mut h);
+    assert!(window_told(&h, ViewportCommand::CancelClose));
+    no_close_asked(&mut h);
+    assert!(sketch_mode(&h).unwrap().edit_box.is_some());
+    assert_eq!(tab_names(&h), ["boxed.silico", "a.silico"]);
     assert_eq!(never_waits::waits(), 0);
 }
 

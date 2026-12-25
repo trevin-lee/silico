@@ -38,18 +38,10 @@ use crate::toast::Toast;
 /// requests are made against the revision its add or edit made).
 pub const OVERTAKEN: &str = "The dimension's choice wasn't applied: the sketch changed after it was placed (another edit came first), so it isn't sent again";
 
-/// Where the text a person typed in one of the tab's own fields (a name's, the Modify
-/// box's) stands once it's sent: what a close waits for ([`Tab::send_typed`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Typed {
-    /// None sent, or it was answered.
-    #[default]
-    None,
-    /// Sent, its answer awaited.
-    Sent,
-    /// Refused, as the tab's message or the box says, till the next close.
-    Refused,
-}
+/// What a close says of a dimension's text it lets go: its sketch can't be read, so there's
+/// nothing to set it on ([`Tab::send_typed`]).
+pub const BOX_UNREAD: &str =
+    "The dimension typed wasn't set: its sketch can't be read, so its box was closed";
 
 /// What a feature's mark says: its first problem's (or warning's) message, its cause and
 /// the elements it names, if it has them, and how many elements are at fault in all (more
@@ -1618,8 +1610,6 @@ pub struct Tab {
     /// A feature's name being typed in its timeline item's or browser row's own field (F2,
     /// or a menu's Rename), until Enter or a click away sends it or Esc drops it.
     pub renaming: Option<crate::feature_menu::Renaming>,
-    /// Where the text last sent from the tab's own fields stands.
-    pub typed: Typed,
     /// Where the person last selected a feature: F2 renames it there.
     pub selected_in: crate::feature_menu::Place,
     /// Find in browser asked while the browser may be collapsed: the browser's strip shows
@@ -2076,7 +2066,6 @@ impl Tab {
             renaming: None,
             selected_in: crate::feature_menu::Place::Timeline,
             reveal_browser: false,
-            typed: Typed::None,
             close_refused: false,
             replace_asked: None,
             roll_back: false,
@@ -3342,7 +3331,7 @@ impl Tab {
     /// Whether a change of the tab's is still to answer: an edit in flight or queued, or a
     /// move, a suppression, a deletion, an add, a sketch edit, or a drag, queued or running
     /// ([`changing`](Self::changing)). An undo asked meanwhile waits behind it.
-    fn change_under_way(&self) -> bool {
+    pub fn change_under_way(&self) -> bool {
         !self.edits.idle() || self.changing()
     }
 
@@ -3778,13 +3767,6 @@ impl Tab {
             });
         }
         self.advance(sessions);
-        // Sending it let go of what was said before, so what's said now is a refusal.
-        if self.typed == Typed::Sent && self.quiet() {
-            self.typed = match self.message {
-                Some(_) => Typed::Refused,
-                None => Typed::None,
-            };
-        }
     }
 
     /// The check read out answered, `gate` if it's of a document the gate refused: what it
@@ -5487,11 +5469,6 @@ impl Tab {
                         });
                     }
                 }
-                // An edit it was to save has been refused since it was asked: kept open, as
-                // one whose save is refused is, for the person to see it.
-                Queued::Save { then_close: true } if self.message.is_some() => {
-                    self.close_refused = true;
-                }
                 Queued::Save { then_close } if !self.transaction => {
                     if then_close {
                         self.send_close(sessions);
@@ -5964,24 +5941,34 @@ impl Tab {
             return false;
         }
         self.rename(sessions, feature, name);
-        self.typed = Typed::Sent;
         true
     }
 
-    /// The text typed in the tab's own fields and not yet sent, sent as each field's Enter
-    /// sends it: a name's, its field closed, and the Modify box's, left open if it's refused.
-    /// [`typed`](Self::typed) is then where it stands, or what the person sent just before
-    /// does.
+    /// What a close does first (#802): as the person's next action, the last refusal let go;
+    /// and text they typed in one of the tab's own fields and haven't sent, sent as the
+    /// field's Enter sends it. A name's field closes. The Modify box keeps text it can't
+    /// send; but one whose sketch can't be read, which isn't drawn, is let go, saying so.
     pub fn send_typed<P: Clients + 'static>(&mut self, sessions: &Arc<Sessions<P>>) {
-        if self.typed == Typed::Refused {
-            self.typed = Typed::None;
-        }
+        self.hush();
         if let Some(renaming) = self.renaming.take() {
             self.finish_rename(sessions, renaming.feature, &renaming.text);
         }
-        if self.sketch.as_ref().is_some_and(SketchMode::typed) {
+        let Some(mode) = self.sketch.as_mut().filter(|mode| mode.unsent()) else {
+            return;
+        };
+        if mode.drawable().is_some() {
             self.sketch_modify(sessions, ModifyAction::Accept);
+        } else {
+            mode.drop_box();
+            self.message = Some(BOX_UNREAD.to_owned());
         }
+    }
+
+    /// Whether a close that sent what was typed ([`send_typed`](Self::send_typed)) is called
+    /// off: an edit has been refused since, or the Modify box keeps the text it couldn't
+    /// send, saying why.
+    pub fn refuses_close(&self) -> bool {
+        self.message.is_some() || self.sketch.as_ref().is_some_and(SketchMode::unsent)
     }
 
     /// The feature `feature`'s name typed in its own field, at `place`: its timeline item's
@@ -8718,18 +8705,8 @@ impl Tab {
         sessions: &Arc<Sessions<P>>,
         action: ModifyAction,
     ) {
-        let Some(mode) = self.sketch.as_mut() else {
-            return;
-        };
-        let accepted = action == ModifyAction::Accept;
-        mode.modify(action);
-        // Accepted, it's sent, unless it's still there as typed.
-        if accepted {
-            if mode.modify_refused() {
-                self.typed = Typed::Refused;
-            } else if !mode.typed() {
-                self.typed = Typed::Sent;
-            }
+        if let Some(mode) = self.sketch.as_mut() {
+            mode.modify(action);
         }
         self.sketch_requests(sessions);
     }

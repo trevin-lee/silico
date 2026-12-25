@@ -32,7 +32,7 @@ use crate::sheet::{self, Sheet};
 use crate::shortcuts::{self, Command};
 use crate::sketch::{self, bar::BarAction};
 use crate::start::{self, Warm};
-use crate::tab::{DiskChoice, StoppedAt, Tab, TimelineStep, Typed, said};
+use crate::tab::{DiskChoice, StoppedAt, Tab, TimelineStep, said};
 use crate::theme::{self, FieldKind};
 use crate::thumbs::Thumbs;
 use crate::toast::{Toast, Toasts};
@@ -424,7 +424,7 @@ enum Asking {
     Revert(SessionId),
 }
 
-/// A close asked for that waits for the answer to text typed in a field of a tab it closes.
+/// A close asked for that waits for the answer to a change of a tab it closes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Held {
     /// The tab's of that session.
@@ -685,7 +685,7 @@ pub struct App<P: Clients + 'static> {
     /// The closes of sessions whose opens answered while a quit closed the tabs (`take_open`),
     /// never tabs: the window closes once they've answered too.
     late_closes: Vec<Running<Closed>>,
-    /// The close that waits for the answer to text typed in a field, if one does.
+    /// The close that waits for a change's answer, if one does.
     held_close: Option<Held>,
     /// The side panes' widths, as dragged, and where they're kept, if anywhere.
     columns: crate::columns::Columns,
@@ -1662,7 +1662,7 @@ impl<P: Clients + 'static> App<P> {
     }
 
     /// The window's close refused, if it's asked to while a tab holds edits, or text typed in
-    /// a field, which it never drops unasked: the person is asked, once what was typed is in,
+    /// a field, which it never drops unasked: the person is asked, once every change is in,
     /// unless a quit is already closing the tabs, which closes the window once every one has
     /// gone. Whether it was refused.
     fn refuse_close(&mut self, ctx: &egui::Context) -> bool {
@@ -2851,46 +2851,61 @@ impl<P: Clients + 'static> App<P> {
         }
     }
 
-    /// Whether `close`, just asked for, waits: text typed in a field of a tab it closes is
-    /// sent first, as the field's Enter sends it, so it's asked about as any edit is and
-    /// never dropped, and the close goes on once that's answered
-    /// ([`resume_close`](Self::resume_close)).
+    /// Whether `close`, just asked for, waits ([`waits`](Self::waits)): text typed in a field
+    /// of a tab it closes is sent first, so it's asked about as any edit is, never dropped.
     fn hold_close(&mut self, close: Held) -> bool {
-        let mut waits = false;
         for tab in self.tabs.iter_mut().filter(|tab| close.closes(tab.id)) {
             tab.send_typed(&self.sessions);
-            waits |= tab.typed != Typed::None;
         }
-        self.held_close = waits.then_some(close);
+        self.waits(close)
+    }
+
+    /// Whether `close` waits: a change of a tab it closes is still to answer, so nothing is
+    /// asked, or closed, ahead of its refusal ([`resume_close`](Self::resume_close) goes on
+    /// once it's answered). One refused calls the close off, with the close's question if
+    /// one is up, its tab shown, saying why.
+    fn waits(&mut self, close: Held) -> bool {
+        let mut closing = self.tabs.iter().filter(|tab| close.closes(tab.id));
+        if let Some(id) = closing
+            .clone()
+            .find(|tab| tab.refuses_close())
+            .map(|t| t.id)
+        {
+            self.held_close = None;
+            self.active = Some(id);
+            self.home = false;
+            if let Some(Asking::Close(_) | Asking::Quit) = self.asking {
+                self.asking = None;
+            }
+            return true;
+        }
+        let waits = closing.any(Tab::change_under_way);
+        // The window's close takes every tab's, so a tab's never stands in its place.
+        if waits && self.held_close != Some(Held::Window) {
+            self.held_close = Some(close);
+        } else if !waits && self.held_close == Some(close) {
+            self.held_close = None;
+        }
         waits
     }
 
-    /// The close that waits, asked for again once every text typed has been answered; or
-    /// called off by one refused, whose tab is shown, saying why.
+    /// The close that waits, asked for again once nothing it closes has a change to answer:
+    /// a tab's not over a question the person has opened meanwhile.
     fn resume_close(&mut self, ctx: &egui::Context) {
         let Some(close) = self.held_close else {
             return;
         };
-        let closes = |tab: &&Tab| close.closes(tab.id);
-        let mut typed = self.tabs.iter().filter(closes);
-        let refused = typed.clone().find(|tab| tab.typed == Typed::Refused);
-        let refused = refused.map(|tab| tab.id);
-        if refused.is_none() && typed.any(|tab| tab.typed == Typed::Sent) {
+        if close != Held::Window && self.asking.is_some() || self.waits(close) {
             return;
         }
-        self.held_close = None;
-        match (refused, close) {
-            (Some(id), _) => {
-                self.active = Some(id);
-                self.home = false;
-            }
-            (None, Held::Tab(id)) => self.close(id),
-            (None, Held::Window) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        match close {
+            Held::Tab(id) => self.close(id),
+            Held::Window => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
 
-    /// Close the tab of session `id`, once text typed in it is in: asking first if it holds
-    /// edits (decision 1).
+    /// Close the tab of session `id`, once its changes are in, text typed in it among them:
+    /// asking first if it holds edits (decision 1).
     fn close(&mut self, id: SessionId) {
         if self.hold_close(Held::Tab(id)) {
             return;
