@@ -1067,6 +1067,7 @@ fn a_quit_macos_asks_for_is_refused_till_the_person_has_answered_for_their_edits
                 vcx.update(|_, _| assert!(!may_end()));
                 step(vcx, &shell);
                 assert!(says(vcx, "Save changes before quitting?"));
+                assert!(read(vcx, &shell, |s, _| s.is_asking()));
                 assert!(read(vcx, &shell, |_, window| window.is_window_active()));
                 press(vcx, &shell, "asking-cancel");
                 step(vcx, &shell);
