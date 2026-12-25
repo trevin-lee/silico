@@ -1906,8 +1906,8 @@ fn a_relief_that_narrows_closes_a_hole_unless_all_of_it_as_narrow_as_that_is_cut
     // down it's as narrow as the hole, 3.4 off the axis. What's drilled across takes all of
     // that circle or it doesn't, and either way no edge about the axis is left of it.
     let lid = lid();
-    let relieved = |thick: f64| blind(thick, 10.0).bored(AT, 7.0, -26.0, -20.0);
-    let narrowing = relieved(50.0).less(&cone(AT, (-32.0, 1.0), (-26.0, 7.0)));
+    let relieved = |thick: f64, to: f64| blind(thick, 10.0).bored(AT, 7.0, to, -20.0);
+    let narrowing = relieved(50.0, -26.0).less(&cone(AT, (-32.0, 1.0), (-26.0, 7.0)));
     let foot = |base: &Part| {
         let walls = [wall(0, lid.round(AT, 4.5)), wall(1, base.round(AT, 3.4))];
         let stacks = read(&[&lid, base], &walls.map(|wall| vec![wall]), 8.0, true);
@@ -1935,11 +1935,9 @@ fn a_relief_that_narrows_closes_a_hole_unless_all_of_it_as_narrow_as_that_is_cut
         ("aside", along_x(21.0, -33.6, 5.95), true),
         ("aside, along y", along_y(19.0, -33.6, 5.94), false),
         ("aside, along y", along_y(19.0, -33.6, 5.95), true),
-        // Leaning by 30° that's 5.2498 again, and it's shown to be by √(3.4² + (4 cos 30° +
-        // 3.4 sin 30°)²) = 6.1829: between them it's as if it weren't taken, the safe way.
+        // Leaning by 30° it's 5.2498 again, at a place neither beside the port nor over it.
         ("leaning", leaning(5.24), false),
-        ("leaning", leaning(6.18), false),
-        ("leaning", leaning(6.19), true),
+        ("leaning", leaning(5.26), true),
         // 0.7 + 3.4.
         ("from below", below(4.09), false),
         ("from below", below(4.11), true),
@@ -1964,24 +1962,39 @@ fn a_relief_that_narrows_closes_a_hole_unless_all_of_it_as_narrow_as_that_is_cut
         assert_eq!(foot(&base), (!taken).then(|| mm(16.0)), "{level}");
     }
 
-    // One that narrows 1 in 4, from 14 across 16 down to 2 across 40 down, a port 14.4 across
-    // through where it starts, so it's cut away at both ends: 30.4 down it's as narrow as the
-    // hole, and what's drilled 4 under that takes it, 5.2498 off, or not. No screw goes
-    // farther than that.
-    let long = relieved(60.0).less(&cone(AT, (-50.0, 1.0), (-26.0, 7.0)));
-    let long = long.less(&along_x(20.0, -26.0, 7.2));
-    let deep = foot(&long.less(&along_x(20.0, -44.4, 5.24)));
+    // One that narrows 1 in 4, from 14 across 18 down to 2 across 42 down, a port 14.4 across
+    // through where it starts, so it's cut away at both ends: 32.4 down it's as narrow as the
+    // hole, and what's drilled 4 under that takes it, 5.2498 off, or not. No screw goes farther
+    // than that.
+    let long = relieved(60.0, -28.0).less(&cone(AT, (-52.0, 1.0), (-28.0, 7.0)));
+    let long = long.less(&along_x(20.0, -28.0, 7.2));
+    let deep = foot(&long.less(&along_x(20.0, -46.4, 5.24)));
     let deep = deep.unwrap();
-    assert!((mm(16.0)..=mm(30.4)).contains(&deep), "{deep:?}");
-    assert_eq!(foot(&long.less(&along_x(20.0, -44.4, 5.26))), None);
+    assert!((mm(18.0)..=mm(32.4)).contains(&deep), "{deep:?}");
+    assert_eq!(foot(&long.less(&along_x(20.0, -46.4, 5.26))), None);
 
     // One whose corner is rounded by 5 narrows from 11 down, and how near what's left of that
     // comes isn't worked out: it closes the hole whether or not all of it as narrow is taken.
-    let rounded = eased(&relieved(50.0), 7.0, -26.0, 5.0);
+    let rounded = eased(&relieved(50.0, -26.0), 7.0, -26.0, 5.0);
     for radius in [5.24, 5.26] {
         let deep = foot(&rounded.less(&along_x(20.0, -29.8, radius)));
         assert_eq!(deep, Some(mm(11.0)), "{radius}");
     }
+
+    // A chamfer from the hole's own width at 34.3 down out to 12 across at 37, where the hole
+    // is as wide as it was again. A port 9.356 across through its start, 1.139 aside, leaves a part
+    // of it that no edge about the axis is on where it's narrowest: that isn't in the way.
+    let widened = blind(60.0, 61.0).less(&cone(AT, (-47.0, 6.0), (-44.3, 3.4)));
+    let widened = widened.less(&along_x(18.861, -42.924, 4.678));
+    let two = lengths(&widened);
+    let [first, ..] = two[..] else {
+        panic!("{two:?}")
+    };
+    let walls = [vec![wall(0, lid.round(AT, 4.5))], vec![first]];
+    let stack = read(&[&lid, &widened], &walls, 8.0, true)
+        .unwrap()
+        .remove(0);
+    assert_eq!(tapped(&stack).deep, None);
 }
 
 #[test]
