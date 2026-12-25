@@ -124,6 +124,7 @@ fn the_tools_are_the_commands_in_their_order_each_with_mcps_fields() {
         "hole_sizes",
         "plane",
         "draft",
+        "parameters",
     ];
     let destructive = [
         "commit",
@@ -145,6 +146,10 @@ fn the_tools_are_the_commands_in_their_order_each_with_mcps_fields() {
         "sketch_merge",
         "sketch_extend",
         "sketch_join",
+        "add_parameter",
+        "set_parameter",
+        "rename_parameter",
+        "remove_parameter",
     ];
     for tool in sent["tools"].as_array().unwrap() {
         let name = tool["name"].as_str().unwrap();
@@ -234,6 +239,23 @@ fn the_tools_are_the_commands_in_their_order_each_with_mcps_fields() {
             "{name}"
         );
     }
+    for name in [
+        "add_parameter",
+        "set_parameter",
+        "rename_parameter",
+        "remove_parameter",
+    ] {
+        assert!(said(name, "Edit inside a transaction"), "{name}");
+        assert!(said(name, "`model: \"current\"`"), "{name}");
+        assert!(
+            said(name, "Give the revision the edit was made against."),
+            "{name}"
+        );
+    }
+    assert!(said("parameters", "`model: \"current\"`"));
+    // How to drive a dimension by a parameter, where an agent adds one.
+    assert!(said("add_parameter", "`\"=(width - pitch) / 2\"`"));
+    assert!(said("add_parameter", "with `set_field`"));
     assert!(!said("version", "transaction"));
 }
 
@@ -425,8 +447,11 @@ fn every_example_holds_to_its_tools_schemas() {
     // hole's `hole_sizes`, its request and its result; and M6.12's warning,
     // `holes_changed_nothing`; and Planes 2's 5, plane's: its request, its two results (a
     // plane placed and one not), and its two refusals; and M6.16's 5, draft's: its request,
-    // its two results (a tangent chain, and a face unchanged), and its two refusals.
-    assert_eq!(seen, 217);
+    // its two results (a tangent chain, and a face unchanged), and its two refusals; and
+    // M7.5's 19: parameters' request and its two results (a document taken, and one
+    // refused), add_parameter's 3, set_parameter's 4, rename_parameter's 4, and
+    // remove_parameter's 5.
+    assert_eq!(seen, 236);
 }
 
 #[test]
@@ -498,12 +523,14 @@ fn no_tools_schema_gives_a_format() {
 /// The most bytes the tool list may put in every agent's context: each tool's `name`,
 /// `description`, and `inputSchema` as one compact JSON object, summed over the tools (an
 /// `outputSchema` isn't counted: clients check results against it, and few put it before
-/// the model). Measured at 164,260 on 2026-12-18 (Fable's ruling of that day).
+/// the model). Measured at 164,260 on 2026-12-18 (Fable's ruling of that day), and at
+/// 179,870 on 2026-12-24, with M7.5's five tools: `add_parameter` 4,814, `set_parameter`
+/// 2,370, `parameters` 1,842, `rename_parameter` 1,655, and `remove_parameter` 1,480.
 ///
 /// This is a ratchet. Raising it is an ordinary reviewed edit that names the tool that
-/// grew and by how many bytes; M7 may raise it to at most 180,000 by M7.6, and a
-/// prose-only trim of the descriptions after M7.6 will lower it.
-const TOOL_LIST_CEILING: usize = 168_000;
+/// grew and by how many bytes; 180,000 is the most M7 may raise it to, and a prose-only
+/// trim of the descriptions after M7.6 will lower it.
+const TOOL_LIST_CEILING: usize = 180_000;
 
 #[test]
 fn the_tool_list_in_an_agents_context_stays_under_its_ceiling() {

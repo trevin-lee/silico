@@ -53,13 +53,18 @@ pub enum SessionCommand {
     Pattern,
     Plane,
     Draft,
+    Parameters,
+    AddParameter,
+    SetParameter,
+    RenameParameter,
+    RemoveParameter,
 }
 
 impl SessionCommand {
     /// Every command that runs in a session, in the design's order (M4.1's, then M5.0's, then
     /// `diff`, Fable's of 2026-11-04, then `pattern`, M6.5's, then `plane`, Planes 2's, then
-    /// `draft`, M6.16's).
-    pub const ALL: [SessionCommand; 42] = [
+    /// `draft`, M6.16's, then the parameters' five, M7.5's).
+    pub const ALL: [SessionCommand; 47] = [
         SessionCommand::Close,
         SessionCommand::Begin,
         SessionCommand::Commit,
@@ -102,6 +107,11 @@ impl SessionCommand {
         SessionCommand::Pattern,
         SessionCommand::Plane,
         SessionCommand::Draft,
+        SessionCommand::Parameters,
+        SessionCommand::AddParameter,
+        SessionCommand::SetParameter,
+        SessionCommand::RenameParameter,
+        SessionCommand::RemoveParameter,
     ];
 
     /// The command it is, of every command ([`Command`]).
@@ -149,6 +159,11 @@ impl SessionCommand {
             SessionCommand::Pattern => Command::Pattern,
             SessionCommand::Plane => Command::Plane,
             SessionCommand::Draft => Command::Draft,
+            SessionCommand::Parameters => Command::Parameters,
+            SessionCommand::AddParameter => Command::AddParameter,
+            SessionCommand::SetParameter => Command::SetParameter,
+            SessionCommand::RenameParameter => Command::RenameParameter,
+            SessionCommand::RemoveParameter => Command::RemoveParameter,
         }
     }
 
@@ -270,12 +285,13 @@ pub enum ReadCommand {
     Pattern,
     Plane,
     Draft,
+    Parameters,
 }
 
 impl ReadCommand {
     /// Every command that reads a model, in the design's order (that of
     /// [`SessionCommand::ALL`]).
-    pub const ALL: [ReadCommand; 13] = [
+    pub const ALL: [ReadCommand; 14] = [
         ReadCommand::Check,
         ReadCommand::Elements,
         ReadCommand::Query,
@@ -289,6 +305,7 @@ impl ReadCommand {
         ReadCommand::Pattern,
         ReadCommand::Plane,
         ReadCommand::Draft,
+        ReadCommand::Parameters,
     ];
 
     /// The session command it is.
@@ -307,6 +324,7 @@ impl ReadCommand {
             ReadCommand::Pattern => SessionCommand::Pattern,
             ReadCommand::Plane => SessionCommand::Plane,
             ReadCommand::Draft => SessionCommand::Draft,
+            ReadCommand::Parameters => SessionCommand::Parameters,
         }
     }
 

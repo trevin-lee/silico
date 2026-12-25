@@ -1,0 +1,1 @@
+{"code": "invalid_input", "message": "the document has no parameter \"widht\"", "feature": null, "elements": [], "elements_total": 0, "parameter": "parameter", "cause": null, "suggestion": "name a parameter by its name, as the document holds it", "candidates": ["width"], "ranking": [], "advice": null}
