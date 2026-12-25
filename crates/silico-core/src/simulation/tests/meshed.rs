@@ -352,7 +352,7 @@ fn an_open_side_names_the_faces_it_reaches() {
 /// none is open and none is a facet. The second time they're in the same order, or with the
 /// last three turned round once, or inside out. No side joins either to the pyramid, and
 /// neither has a node on a face. There are as many of them as of the pyramid's, whose sides
-/// come first, so they're the ones apart.
+/// come first, so they're the ones apart, whichever elements do.
 #[test]
 fn an_element_given_twice_by_itself_is_refused() {
     for second in [
@@ -360,13 +360,16 @@ fn an_element_given_twice_by_itself_is_refused() {
         [14, 16, 17, 15, 20, 23, 21, 18, 19, 22],
         [15, 14, 16, 17, 18, 20, 19, 22, 21, 23],
     ] {
-        let twice = refused(|mesh| {
-            mesh.nodes.extend(one_element().nodes());
-            mesh.elements.push([14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
-            mesh.elements.push(second);
-        });
-        let apart = "elements of a study's mesh aren't joined to the rest by any side: 2 of 4";
-        assert_eq!(twice, because(apart, &[]));
+        for by in 0..4 {
+            let twice = refused(|mesh| {
+                mesh.nodes.extend(one_element().nodes());
+                mesh.elements.push([14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+                mesh.elements.push(second);
+                mesh.elements.rotate_left(by);
+            });
+            let apart = "elements of a study's mesh aren't joined to the rest by any side: 2 of 4";
+            assert_eq!(twice, because(apart, &[]), "turned round by {by}");
+        }
     }
 }
 
@@ -508,6 +511,31 @@ fn an_element_off_by_itself_is_refused() {
             because(apart, &[1])
         );
     }
+}
+
+/// Every piece but the one with the most elements is apart: here two elements, each by
+/// itself, one's sides on the base and the other's on the first of the sides round it.
+#[test]
+fn elements_each_by_itself_are_all_apart() {
+    let strays = refused(|mesh| {
+        for face in [1, 2] {
+            let first = mesh.nodes.len() as u32;
+            mesh.nodes.extend(one_element().nodes());
+            let has = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+            mesh.elements.push(has.map(|node| first + node));
+            for nodes in [
+                [0, 1, 2, 4, 5, 6],
+                [0, 1, 3, 4, 8, 7],
+                [1, 2, 3, 5, 9, 8],
+                [2, 0, 3, 6, 7, 9],
+            ] {
+                let nodes = nodes.map(|node| first + node);
+                mesh.facets.push((1, Facet { face, nodes }));
+            }
+        }
+    });
+    let apart = "elements of a study's mesh aren't joined to the rest by any side: 2 of 4";
+    assert_eq!(strays, because(apart, &[1, 2]));
 }
 
 /// Every face without a facet is named, whether its facets say they're on another or the body
