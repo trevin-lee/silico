@@ -1,0 +1,104 @@
+# The simulation worker on macOS (docs/design/simulation.md, section 4.2): how it starts a
+# solver, watches it, and leaves nothing behind is the system's processes, sockets, and files,
+# which differ from Linux's, where the gate runs the same tests. Rust alone: no OCCT, no pixi,
+# and a small program in the solver's place. Advisory, not part of silico/gate.
+name: simulation on macOS
+
+on:
+  pull_request:
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - crates/silico-simulation/**
+      - crates/silico-worker/**
+      - crates/silico-protocol/src/deck.rs
+      - crates/silico-protocol/src/refusal.rs
+      - crates/silico-core/src/simulation_worker.rs
+      - crates/silico-core/src/worker.rs
+      - crates/silico-core/src/worker/**
+      # Its tests build these.
+      - crates/silico-core/tests/common/test_programs.rs
+      - crates/silico-kernel/tests/common/wait.rs
+      - .github/workflows/simulation-macos.yml
+  push:
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - crates/silico-simulation/**
+      - crates/silico-worker/**
+      - crates/silico-protocol/src/deck.rs
+      - crates/silico-protocol/src/refusal.rs
+      - crates/silico-core/src/simulation_worker.rs
+      - crates/silico-core/src/worker.rs
+      - crates/silico-core/src/worker/**
+      # Its tests build these.
+      - crates/silico-core/tests/common/test_programs.rs
+      - crates/silico-kernel/tests/common/wait.rs
+      - .github/workflows/simulation-macos.yml
+  workflow_dispatch:
+
+concurrency:
+  group: simulation-macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  NEXTEST_VERSION: 0.9.146
+
+jobs:
+  worker:
+    name: the simulation worker on macOS ARM
+    # A fork's pull request is skipped, as the gate's is (gate.yml says why).
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # rust-toolchain.toml's toolchain, and nextest at .github/tools.sh's version (keep the
+      # two alike) in a directory of the job's own.
+      - name: The toolchains
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustc --version
+          bin=$RUNNER_TEMP/bin
+          mkdir -p "$bin"
+          for attempt in 1 2 3 4 5; do
+            curl --connect-timeout 30 --speed-limit 1024 --speed-time 60 -fLsS \
+              "https://get.nexte.st/$NEXTEST_VERSION/mac" | tar zxf - -C "$bin" && break
+            [ "$attempt" = 5 ] && exit 1
+            sleep $((attempt * 10))
+          done
+          echo "$bin" >>"$GITHUB_PATH"
+          "$bin/cargo-nextest" nextest --version
+
+      # The crate's own tests, the worker with a small program in the solver's place, and those
+      # of what it stands on: the request loop, and the core's client. Each is listed first, and
+      # the run fails if one selects no test.
+      - name: The simulation worker's tests
+        env:
+          SELECTION: -p silico-simulation -p silico-worker -p silico-core
+          FILTER: >-
+            package(silico-simulation) | package(silico-worker) |
+            (package(silico-core) & kind(lib) & test(/^(worker::process|simulation_worker)::/))
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086
+          cargo nextest list $SELECTION --lib --bins --test all_simulation \
+            -E "$FILTER" --message-format oneline | tee "$RUNNER_TEMP/listed"
+          for group in 'silico-simulation::all_simulation solve::' \
+            'silico-simulation::all_simulation left_behind::' 'silico-simulation program::' \
+            'silico-worker ' 'silico-core worker::process::' 'silico-core simulation_worker::'; do
+            grep -qF "$group" "$RUNNER_TEMP/listed" || { echo "no test selected for $group" >&2; exit 1; }
+          done
+          # shellcheck disable=SC2086
+          cargo nextest run --no-fail-fast --no-tests=fail $SELECTION --lib --bins \
+            --test all_simulation -E "$FILTER"

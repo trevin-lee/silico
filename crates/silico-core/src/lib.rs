@@ -53,6 +53,7 @@ pub mod render;
 pub mod selection;
 mod shell;
 pub mod simulation;
+pub mod simulation_worker;
 pub mod sketch;
 pub mod sketch_feature;
 pub mod sketch_judge;

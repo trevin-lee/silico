@@ -10,6 +10,7 @@
 mod chamfer;
 mod classify;
 mod copies;
+mod deck;
 mod describe;
 mod distance;
 mod draft;
@@ -40,6 +41,7 @@ pub use classify::{MAX_CLASSIFY_COORDINATE, PointPlace, check_classify_point};
 pub use copies::{
     CopiesOp, CopiesRefused, MAX_COPIES, MAX_INSTANCES, Placement, Rigid, check_copies,
 };
+pub use deck::{DECK_JOB, DeckSolved, MAX_PRINTED, MemoryWatch, Printed, ProgramEnd, SolveDeck};
 pub use describe::{
     DESCRIBE_BATCH, Description, EdgeCurve, EdgeDescription, FaceDescription, FaceOrientation,
     Impossible, Quantity, Surface, What, batches, describe_in_batches,
@@ -453,6 +455,10 @@ pub enum Op {
         ruled: bool,
         closed: bool,
     },
+    /// A deck solved by CalculiX's solver, a program of its own the simulation worker runs in
+    /// a directory the core made, boxed, as it's the deck's bytes. The values are checked by
+    /// [`SolveDeck::check`]. Replies with [`Reply::DeckSolved`].
+    SolveDeck(Box<SolveDeck>),
 }
 
 impl Op {
@@ -477,6 +483,7 @@ impl Op {
             Op::Classify { .. } => "Classify",
             Op::PointDistance { .. } => "PointDistance",
             Op::Solve(_) => "Solve",
+            Op::SolveDeck(_) => "SolveDeck",
             Op::DragBegin(_) => "DragBegin",
             Op::DragMove { .. } => "DragMove",
             Op::DragEnd => "DragEnd",
@@ -693,6 +700,9 @@ pub enum Reply {
     DescribedAll(Description),
     /// A draft's result ([`Op::Draft`]): the shape, its history, and the faces drafted.
     Drafted(DraftedData),
+    /// How a deck's solver ended, and what it left ([`Op::SolveDeck`]), boxed, as it's its
+    /// files.
+    DeckSolved(Box<DeckSolved>),
 }
 
 impl Reply {
@@ -714,6 +724,7 @@ impl Reply {
             Reply::DescribedAll(_) => "DescribedAll",
             Reply::Drafted(_) => "Drafted",
             Reply::Solved(_) => "Solved",
+            Reply::DeckSolved(_) => "DeckSolved",
             Reply::DragStarted { .. } => "DragStarted",
             Reply::Moved(_) => "Moved",
             Reply::MovedOnce(_) => "MovedOnce",

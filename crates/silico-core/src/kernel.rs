@@ -1594,7 +1594,7 @@ fn unexpected(op: &str, reply: &Reply) -> Error {
 }
 
 /// The worker of `kind` answered `op` with the wrong kind of reply: a bug in that worker.
-fn unexpected_of(kind: crate::worker::WorkerKind, op: &str, reply: &Reply) -> Error {
+pub(crate) fn unexpected_of(kind: crate::worker::WorkerKind, op: &str, reply: &Reply) -> Error {
     Error::new(
         ErrorCode::ProtocolError,
         format!(

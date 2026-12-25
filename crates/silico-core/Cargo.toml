@@ -17,7 +17,7 @@ hmac.workspace = true
 libc.workspace = true
 libm.workspace = true
 postcard.workspace = true
-rustix = { workspace = true, features = ["fs"] }
+rustix = { workspace = true, features = ["fs", "process"] }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
