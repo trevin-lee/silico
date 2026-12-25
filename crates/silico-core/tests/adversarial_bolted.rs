@@ -579,9 +579,8 @@ fn sound(strength: &Strength) -> Result<(), TestCaseError> {
             prop_assert!(number(under.pull) && known(&under.screw_most), "{under:?}");
             let most = under.screw_most.as_ref();
             prop_assert!(most.map_or(true, |most| *most >= under.pull), "{under:?}");
-            let bent = under.may_pry.iter();
             let sound = |bends: &Bends| number(bends.bends_from) && bends.body.nm() > 0;
-            prop_assert!(bent.all(sound), "{under:?}");
+            prop_assert!(under.may_pry.iter().all(sound), "{under:?}");
         }
         for value in [clamp.nominal, clamp.least, clamp.most, clamp.settling] {
             prop_assert!(number(value), "{clamp:?}");
