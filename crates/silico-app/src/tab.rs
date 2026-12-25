@@ -14627,7 +14627,9 @@ mod tests {
         // disk, the toast says so.
         let (_dir, sessions, _path, mut tab) = opened_watching(BLOCK);
         tab.rename(&sessions, FeatureId::new("a91cw0de").unwrap(), "PinA");
-        polled_until(&mut tab, &sessions, |tab| tab.quiet() && tab.undoable());
+        polled_until(&mut tab, &sessions, |tab| {
+            tab.quiet() && tab.undoable() && tab.synced()
+        });
         tab.take_toasts();
         tab.step(&sessions, true);
         assert!(tab.unsaved());
@@ -14817,8 +14819,17 @@ mod tests {
         tab.nothing_to_step(false);
         tab.nothing_to_save();
         assert_eq!(toasts_said(tab.take_toasts()), []);
-        // Answered: Undo has the rename to take back, Redo nothing, and Save the rename.
-        polled_until(&mut tab, &sessions, |tab| tab.quiet() && tab.undoable());
+        // Answered, but no `status` of the rename's revision read yet (as when it answers
+        // between a poll's `status` and its answers): Undo is on, and what there is to redo
+        // isn't counted yet, so nothing said.
+        taken_until(&mut tab, &sessions, Tab::quiet);
+        assert!(tab.undoable() && !tab.synced());
+        tab.nothing_to_step(false);
+        assert_eq!(toasts_said(tab.take_toasts()), []);
+        // Its status read: Undo has the rename to take back, Redo nothing, and Save the
+        // rename.
+        polled_until(&mut tab, &sessions, |tab| tab.quiet() && tab.synced());
+        assert!(tab.undoable());
         tab.nothing_to_step(true);
         tab.nothing_to_save();
         assert_eq!(toasts_said(tab.take_toasts()), []);
@@ -14881,7 +14892,10 @@ mod tests {
         let (_dir, sessions, mut tab) = opened_on(BLOCK, |_| {});
         polled_until(&mut tab, &sessions, |tab| tab.timeline.is_some());
         tab.rename(&sessions, FeatureId::new("a91cw0de").unwrap(), "PinA");
-        polled_until(&mut tab, &sessions, |tab| tab.quiet() && tab.undoable());
+        // Its status read, so the undo is sent as it's asked.
+        polled_until(&mut tab, &sessions, |tab| {
+            tab.quiet() && tab.undoable() && tab.synced()
+        });
         tab.take_toasts();
         tab.step(&sessions, true);
         assert!(tab.stepping());
@@ -14891,7 +14905,7 @@ mod tests {
             toasts_said(tab.take_toasts()),
             [("Undid: Rename Pin".to_owned(), Info)]
         );
-        polled_until(&mut tab, &sessions, |tab| tab.quiet() && tab.redoable());
+        polled_until(&mut tab, &sessions, undone_and_read);
         tab.step(&sessions, false);
         assert!(tab.stepping());
         assert_eq!(toasts_said(tab.take_toasts()), []);
@@ -15022,11 +15036,13 @@ mod tests {
         );
     }
 
-    /// Polled until nothing of the tab's is under way and a timeline lists the revision the
-    /// session is at.
+    /// Polled until nothing of the tab's is under way, and a timeline lists the revision the
+    /// session is at and a `status` of it is read: an undo asked before that status waits for
+    /// it, and is never sent by a test that then takes answers and reads none.
     fn polled_until_listed(tab: &mut Tab, sessions: &FakeSessions) {
         polled_until(tab, sessions, |tab| {
             tab.quiet()
+                && tab.synced()
                 && tab
                     .timeline
                     .as_ref()
