@@ -1135,3 +1135,179 @@ fn a_sketch_made_edge_runs_as_its_profile_walks_and_a_pattern_along_it_goes_that
     assert_close("low y", low[1], -18.0, 1e-12);
     assert_close("high y", high[1], 22.0, 1e-12);
 }
+
+/// The block 40 x 20 from the origin on xy, `s0000001`, padded by `extent`, `p0000001`.
+fn block_padded(extent: &str) -> [String; 2] {
+    [
+        rectangle("s0000001", "xy", [0.0, 0.0], 40.0, 20.0),
+        pad("p0000001", None, "s0000001", extent),
+    ]
+}
+
+/// [`block_padded`]'s corner edge at the origin, which its sketch's point (0, 0) sweeps.
+const CORNER: &str = "p0000001.pad.Edge(G s0000001.sketch.Vertex.pa000001)";
+
+/// 10 up and 5 down: a two-sided pad's extent.
+const TEN_AND_FIVE: &str = r#"{"type": "two_sides", "length": 10, "length2": 5}"#;
+
+/// That the described edge `name` of `feature`'s solid runs from `start` to `end`.
+#[track_caller]
+fn assert_runs(model: &Model, feature: &str, name: &str, start: [f64; 3], end: [f64; 3]) {
+    let edge = described_edge(model, feature, name);
+    assert!(
+        (0..3).all(|k| (edge.start[k] - start[k]).abs() < 1e-9
+            && (edge.end[k] - end[k]).abs() < 1e-9),
+        "{name} runs {:?} to {:?}, not {start:?} to {end:?}",
+        edge.start,
+        edge.end
+    );
+}
+
+#[test]
+fn a_side_edge_runs_from_where_its_pads_sweep_starts_to_where_it_ends() {
+    // Decision 3's edges (docs/ports/patterns.md): the edge a profile's point sweeps is
+    // OCCT's line from where the sweep starts, along it. The corner at the origin, by hand:
+    // one side starts on the plane, symmetric half its length back, and two sides at `length`'s
+    // end, as FreeCAD 1.1.3's (docs/design/m3.6-sketch-features.md, S3).
+    for (extent, start, end) in [
+        (up("10"), 0.0, 10.0),
+        (down("10"), 0.0, -10.0),
+        (
+            r#"{"type": "symmetric", "length": 10}"#.to_owned(),
+            -5.0,
+            5.0,
+        ),
+        (TEN_AND_FIVE.to_owned(), 10.0, -5.0),
+    ] {
+        let model = built(&block_padded(&extent));
+        assert_runs(
+            &model,
+            "p0000001",
+            CORNER,
+            [0.0, 0.0, start],
+            [0.0, 0.0, end],
+        );
+    }
+}
+
+#[test]
+fn a_pattern_along_a_two_sided_pads_side_edge_goes_the_way_the_edge_runs() {
+    // The whole block, 15 high, copied 15 along its corner edge: 40 x 20 x 30 = 24,000 either
+    // way, so its box is what says which way. A one-sided block 15 high goes up, z = 0 to 30,
+    // and a two-sided one down from `length`'s end, z = 10 to -20.
+    for (extent, low, high) in [
+        (up("15"), 0.0, 30.0),
+        (TEN_AND_FIVE.to_owned(), -20.0, 10.0),
+    ] {
+        let [sketch, padded] = block_padded(&extent);
+        let model = built(&[
+            sketch,
+            padded,
+            linear_as(
+                "t0000001",
+                "p0000001",
+                SOLID,
+                &[direction(CORNER, "spacing", "15", 2)],
+                "[]",
+            ),
+        ]);
+        let s = summary(&model, "t0000001");
+        assert_close("volume", s.volume, 24_000.0, 1e-9);
+        let [l, h] = s.bounds.unwrap();
+        assert!((l[2] - low).abs() < 1e-7, "{extent}: {l:?}");
+        assert!((h[2] - high).abs() < 1e-7, "{extent}: {h:?}");
+    }
+}
+
+#[test]
+fn a_pattern_about_a_two_sided_pads_side_edge_turns_right_handed_about_the_way_it_runs() {
+    // The whole block turned a quarter turn about its corner edge, on the z axis, which runs
+    // down. Right-handed about -z, (x, y) goes to (y, -x): the copy lies over x = 0 to 20,
+    // y = -40 to 0. It shares a side with the block, so 2 x 12,000 in one solid.
+    let [sketch, padded] = block_padded(TEN_AND_FIVE);
+    let model = built(&[
+        sketch,
+        padded,
+        polar("t0000001", "p0000001", SOLID, CORNER, "90", 2),
+    ]);
+    let s = summary(&model, "t0000001");
+    assert_close("volume", s.volume, 24_000.0, 1e-9);
+    let [low, high] = s.bounds.unwrap();
+    for (got, want) in [(low, [0.0, -40.0, -5.0]), (high, [40.0, 20.0, 10.0])] {
+        assert!(
+            (0..3).all(|k| (got[k] - want[k]).abs() < 1e-7),
+            "{got:?}, not {want:?}"
+        );
+    }
+}
+
+#[test]
+fn a_plane_on_a_two_sided_pads_side_edge_takes_the_way_it_runs() {
+    // A plane hinged on the corner edge, 30 degrees from xz, whose normal is -Y: turned
+    // right-handed about -z, (0, -1, 0) goes to (-sin 30, -cos 30, 0) = (-1/2, -sqrt(3)/2, 0),
+    // through the origin. And the plane normal to the edge a fifth of the way along it, 3 of
+    // its 15 from its start at z = 10: at z = 7, facing -z, so n . p = -7.
+    let half_sqrt3 = 0.866_025_403_784_438_6;
+    let plane = |id: &str, method: &str| {
+        format!(
+            r#"{{"id": "{id}", "type": "plane", "v": 1, "name": "Plane", "method": {method}, "reversed": false}}"#
+        )
+    };
+    let [sketch, padded] = block_padded(TEN_AND_FIVE);
+    let model = built(&[
+        sketch,
+        padded,
+        plane(
+            "w0000001",
+            &format!(r#"{{"type": "angle", "from": "xz", "hinge": "{CORNER}", "angle": 30}}"#),
+        ),
+        plane(
+            "w0000002",
+            &format!(r#"{{"type": "normal_to_edge", "edge": "{CORNER}", "at": 0.2}}"#),
+        ),
+    ]);
+    for (plane, normal, offset) in [
+        ("w0000001", [-0.5, -half_sqrt3, 0.0], 0.0),
+        ("w0000002", [0.0, 0.0, -1.0], -7.0),
+    ] {
+        let at = model
+            .plane(&id(plane))
+            .unwrap_or_else(|| panic!("{plane}: {:?}", model.outcome(&id(plane))));
+        assert!(
+            (0..3).all(|k| (at.normal[k] - normal[k]).abs() < 1e-12)
+                && (at.offset - offset).abs() < 1e-9,
+            "{plane}: {at:?}, not {normal:?} at {offset}"
+        );
+    }
+}
+
+#[test]
+fn a_two_sided_pockets_side_edge_keeps_the_way_it_runs_where_the_cut_trims_it() {
+    // A block 40 x 20 x 10 from the origin, and the square 10 x 10 from (10, 5) on xy pocketed
+    // 3 against the normal, out of the block below, and 4 along it, into its underside: the
+    // square's corner edge from z = -3 to 4 is trimmed to 0 to 4, and runs as it did.
+    let model = built(&[
+        rectangle("s0000001", "xy", [0.0, 0.0], 40.0, 20.0),
+        pad("p0000001", None, "s0000001", &up("10")),
+        rectangle("s0000002", "xy", [10.0, 5.0], 10.0, 10.0),
+        pocket(
+            "q0000001",
+            "p0000001",
+            "s0000002",
+            r#"{"type": "two_sides", "length": 3, "length2": 4}"#,
+        ),
+    ]);
+    assert_close(
+        "volume",
+        summary(&model, "q0000001").volume,
+        8000.0 - 400.0,
+        1e-9,
+    );
+    assert_runs(
+        &model,
+        "q0000001",
+        "q0000001.pocket.Edge(G s0000002.sketch.Vertex.pa000001)",
+        [10.0, 5.0, 0.0],
+        [10.0, 5.0, 4.0],
+    );
+}

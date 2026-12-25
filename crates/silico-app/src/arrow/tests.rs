@@ -610,8 +610,10 @@ fn each_arrow_stands_where_the_cores_prism_ends_for_every_form_and_plane() {
     // #482: the arrows read the rebuild's own rule. For each form of each kind, on an origin
     // plane and a tilted face, the dialog's arrows against the prism the core makes of the
     // same extent, written here as the document would hold it: `length`'s arrow at the
-    // prism's far end (its start plus its vector), `length2`'s at its start, each over the
-    // centroid, and the arrows' way the prism's.
+    // prism's far end (its start plus its vector), each over the centroid, and the arrows'
+    // way the prism's. Two sides are swept back (`sketch_feature::sweeps_back`): `length`'s
+    // arrow at the prism's start, pointing against its vector, and `length2`'s at its far
+    // end, along it.
     use silico_core::document::{Extent, PadExtent, PocketExtent};
     let r = FRAC_1_SQRT_2;
     let planes = [
@@ -718,7 +720,8 @@ fn each_arrow_stands_where_the_cores_prism_ends_for_every_form_and_plane() {
             };
             assert_eq!(parts, expected, "{kind:?} {form}");
             for d in &h.distances {
-                let (end, way) = if d.part == LENGTH {
+                let at_far_end = (d.part == LENGTH) != (form == "two_sides");
+                let (end, way) = if at_far_end {
                     (far, unit(span.vector))
                 } else {
                     (near_end, unit(span.vector).map(|c| -c))
