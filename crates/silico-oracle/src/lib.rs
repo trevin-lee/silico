@@ -163,9 +163,9 @@ pub struct Validity {
 }
 
 /// Runs `cases` through Silico and FreeCAD, each compared to its shape's [`Tolerance`]. A
-/// boolean of curved shapes that differs is compared again with each side's shape measured
-/// precisely ([`precisely`]), which says whether the shapes differ or only FreeCAD's way of
-/// measuring them.
+/// boolean of curved shapes that differs in its volume, area, or center alone is compared
+/// again with each side's shape measured precisely ([`precisely`]), which says whether the
+/// shapes differ or only FreeCAD's way of measuring them.
 pub fn run(cases: &[Case]) -> Result<Report, String> {
     let mut report = Report::default();
     for (case, (ours, theirs)) in cases.iter().zip(outcomes(cases)?) {

@@ -53,9 +53,9 @@ impl Tolerance {
     ///
     /// FreeCAD's way of measuring isn't good to that on every such shape: on a face trimmed by
     /// an intersection curve it can be off by 1.2%, and by another amount for each side's curve.
-    /// So a case past this is compared again, both sides' shapes measured precisely, to this
-    /// same tolerance ([`precisely`](crate::precisely)), which is then the shapes' own
-    /// difference (#538).
+    /// So a case past this in its volume, area, or center alone is compared again, both sides'
+    /// shapes measured precisely, to this same tolerance ([`precisely`](crate::precisely)),
+    /// which is then the shapes' own difference (#538).
     pub const CURVED_BOOLEAN: Tolerance = Tolerance {
         relative: 1e-5,
         bounds: 1e-7,

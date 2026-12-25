@@ -945,7 +945,9 @@ fn a_curved_boolean_freecad_builds_otherwise_is_reported_measured_precisely_or_n
     // times 1e-3 more taken out, 1.1e-4 of the volume left at 10 and 1.3e-4 at 11, the bounding
     // box the box's on both sides. Compared again with both shapes measured precisely, the
     // first still differs; FreeCAD killed as it builds the second again, that one's own
-    // difference stays, saying why it's no more than that.
+    // difference stays, saying why it's no more than that. The third FreeCAD builds as Silico
+    // does, but only if it's asked again: killed on it the first time, it's a crash, which a
+    // second build that agrees would hide.
     let temp = scratch("precise-otherwise");
     let dir = temp.path();
     let freecad = freecad_hooked(
@@ -962,10 +964,11 @@ def _holes(shape):
                     yield from _holes(value)
 with open(os.environ["SILICO_ORACLE_CASES"], encoding="utf-8") as _f:
     _cases = json.load(_f)
-_killed = [bool(c.get("brep")) and any(s["radius"] == 11.0 for s in _holes(c["shape"])) for c in _cases]
+_killed = [any(s["radius"] == (11.0 if c.get("brep") else 12.0) for s in _holes(c["shape"])) for c in _cases]
 for _c in _cases:
     for _s in _holes(_c["shape"]):
-        _s["radius"] += 1e-3
+        if _s["radius"] != 12.0:
+            _s["radius"] += 1e-3
 os.environ["SILICO_ORACLE_CASES"] += ".larger"
 with open(os.environ["SILICO_ORACLE_CASES"], "w", encoding="utf-8") as _f:
     json.dump(_cases, _f)
@@ -991,7 +994,11 @@ FreeCAD.newDocument = _hooked
     std::fs::create_dir_all(&cases).unwrap();
     write_cases(
         &cases,
-        &[case("larger", cut(10.0)), case("killed", cut(11.0))],
+        &[
+            case("larger", cut(10.0)),
+            case("killed", cut(11.0)),
+            case("crashed", cut(12.0)),
+        ],
     );
     let ran = cli(
         dir,
@@ -1000,7 +1007,7 @@ FreeCAD.newDocument = _hooked
         Duration::from_secs(120),
     );
     let lines: Vec<&str> = ran.stdout.lines().collect();
-    assert_eq!(lines.len(), 3, "{}{}", ran.stdout, ran.stderr);
+    assert_eq!(lines.len(), 4, "{}{}", ran.stdout, ran.stderr);
     assert!(
         lines[0].starts_with("larger: volume: Silico ")
             && lines[0].contains(" (both measured precisely)"),
@@ -1014,7 +1021,13 @@ FreeCAD.newDocument = _hooked
         "{}",
         lines[1]
     );
-    assert_eq!(lines[2], "2 of 2 cases differ from FreeCAD");
+    assert!(
+        lines[2].starts_with("crashed: Silico built it; FreeCAD failed: FreeCAD crashed")
+            && !lines[2].contains("measured precisely"),
+        "{}",
+        lines[2]
+    );
+    assert_eq!(lines[3], "3 of 3 cases differ from FreeCAD");
     assert_eq!(ran.status.and_then(|s| s.code()), Some(1));
 }
 
