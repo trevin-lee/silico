@@ -4817,7 +4817,8 @@ fn a_change_sent_while_the_question_is_up_is_waited_for_and_its_refusal_calls_th
     hold.release();
     let _ = check.wait();
     step_until(&mut h, "refused", |h| h.state().tabs()[0].message.is_some());
-    assert!(!anywhere(&h, CLOSE_ASKS));
+    // The question goes at that frame's end.
+    step(&mut h);
     no_close_asked(&mut h);
     assert!(h.state().tabs()[0].unsaved(), "Pin's name dropped");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), EXAMPLE);
