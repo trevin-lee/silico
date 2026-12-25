@@ -5,8 +5,8 @@
 
 use proptest::prelude::*;
 use silico_core::bolted::{
-    Check, End, Joint, Known, Load, Part, Plate, Preload, Roughness, Screw, Strength, Temperatures,
-    Thread, Tightening, Turned, Unfit, Washer, Whose, shown, strength,
+    Bends, Check, End, Joint, Known, Load, Part, Plate, Preload, Recess, Roughness, Screw,
+    Strength, Temperatures, Thread, Tightening, Turned, Unfit, Washer, Whose, shown, strength,
 };
 use silico_core::document::Length;
 
@@ -32,7 +32,7 @@ fn joint() -> Joint {
             thermal_expansion: Some(11.5),
         },
         head_seat: len(11.0),
-        head_sunk: len(0.0),
+        head_sunk: Vec::new(),
         head_washer: Some(Washer {
             inner_diameter: len(10.5),
             outer_diameter: len(20.0),
@@ -49,7 +49,7 @@ fn joint() -> Joint {
         }],
         end: End::Nut {
             seat: len(11.0),
-            sunk: len(0.0),
+            sunk: Vec::new(),
             washer: None,
             bearing_diameter: len(14.6),
             proof_load: Some(60_300.0),
@@ -305,21 +305,38 @@ fn a_length_of_nothing_or_less_is_refused_by_its_name() {
         End::Nut { seat, .. } => seat,
         End::Tapped { .. } => unreachable!(),
     };
-    let nut_sunk: Reach = |j| match &mut j.end {
-        End::Nut { sunk, .. } => sunk,
-        End::Tapped { .. } => unreachable!(),
+    // Either part of what the head's sunk in, and the nut.
+    let recess = Recess {
+        across: len(18.0),
+        depth: len(2.0),
     };
+    let sunk = || {
+        let mut joint = doubled();
+        joint.head_sunk = vec![recess; 2];
+        *nut_sunk(&mut joint) = vec![recess; 2];
+        joint
+    };
+    fn nut_sunk(j: &mut Joint) -> &mut Vec<Recess> {
+        match &mut j.end {
+            End::Nut { sunk, .. } => sunk,
+            End::Tapped { .. } => unreachable!(),
+        }
+    }
     let nut_bearing: Reach = |j| match &mut j.end {
         End::Nut {
             bearing_diameter, ..
         } => bearing_diameter,
         End::Tapped { .. } => unreachable!(),
     };
-    let lengths: [(Whose, &str, Reach); 18] = [
+    let lengths: [(Whose, &str, Reach); 26] = [
         (SCREW, "diameter", |j| &mut j.screw.thread.diameter),
         (SCREW, "pitch", |j| &mut j.screw.thread.pitch),
         (SCREW, "bearing_diameter", |j| &mut j.screw.bearing_diameter),
         (SCREW, "seat", |j| &mut j.head_seat),
+        (SCREW, "across", |j| &mut j.head_sunk[0].across),
+        (SCREW, "depth", |j| &mut j.head_sunk[0].depth),
+        (SCREW, "across", |j| &mut j.head_sunk[1].across),
+        (SCREW, "depth", |j| &mut j.head_sunk[1].depth),
         (HEAD_WASHER, "inner_diameter", |j| {
             &mut head_washer(j).inner_diameter
         }),
@@ -340,6 +357,10 @@ fn a_length_of_nothing_or_less_is_refused_by_its_name() {
         (NUT_WASHER, "thickness", |j| &mut nut_washer(j).thickness),
         (NUT, "seat", nut_seat),
         (NUT, "bearing_diameter", nut_bearing),
+        (NUT, "across", |j| &mut nut_sunk(j)[0].across),
+        (NUT, "depth", |j| &mut nut_sunk(j)[0].depth),
+        (NUT, "across", |j| &mut nut_sunk(j)[1].across),
+        (NUT, "depth", |j| &mut nut_sunk(j)[1].depth),
         (Whose::Preload, "width", |j| &mut preload(j).width),
         (Whose::Preload, "edge", |j| &mut preload(j).edge),
     ];
@@ -353,21 +374,27 @@ fn a_length_of_nothing_or_less_is_refused_by_its_name() {
     };
     for (whose, name, reach) in lengths {
         for nm in [0, -1, i64::MIN, 1_000_000_000_001, i64::MAX] {
-            let mut joint = doubled();
+            let mut joint = sunk();
             *reach(&mut joint) = Length::from_nm(nm);
             named(&joint, whose, name);
         }
     }
     // A kilometre is as long as a length gets, the shank, a counterbore, and the thread in a
-    // plate too; and those may be nothing, and not less.
+    // plate too; and the shank and the thread may be nothing, and not less.
     let kilometre = Length::from_nm(1_000_000_000_000);
     let mut far = joint();
     preload(&mut far).width = kilometre;
     preload(&mut far).edge = kilometre;
     far.plates[0].thickness = kilometre;
     far.screw.shank = kilometre;
-    far.head_sunk = kilometre;
-    *nut_sunk(&mut far) = kilometre;
+    let recess = Recess {
+        across: kilometre,
+        depth: kilometre,
+    };
+    far.head_sunk = vec![recess; 100];
+    *nut_sunk(&mut far) = vec![recess; 100];
+    far.screw.bearing_diameter = kilometre;
+    *nut_bearing(&mut far) = kilometre;
     assert!(strength(&far).is_ok());
     let mut held = pulled();
     let mut engage = |engaged: Length| {
@@ -392,12 +419,6 @@ fn a_length_of_nothing_or_less_is_refused_by_its_name() {
         named(&walled(Length::from_nm(nm)), TAPPED, "wall");
     }
     for nm in [-1, 1_000_000_000_001] {
-        let mut sunk = joint();
-        sunk.head_sunk = Length::from_nm(nm);
-        named(&sunk, SCREW, "sunk");
-        let mut sunk = joint();
-        *nut_sunk(&mut sunk) = Length::from_nm(nm);
-        named(&sunk, NUT, "sunk");
         far.screw.shank = Length::from_nm(nm);
         named(&far, SCREW, "shank");
         named(&engage(Length::from_nm(nm)), TAPPED, "engaged");
@@ -558,8 +579,8 @@ fn sound(strength: &Strength) -> Result<(), TestCaseError> {
             prop_assert!(number(under.pull) && known(&under.screw_most), "{under:?}");
             let most = under.screw_most.as_ref();
             prop_assert!(most.map_or(true, |most| *most >= under.pull), "{under:?}");
-            let bent = under.may_pry.iter();
-            prop_assert!(bent.map(|bends| bends.bends_from).all(number), "{under:?}");
+            let sound = |bends: &Bends| number(bends.bends_from) && bends.body.nm() > 0;
+            prop_assert!(under.may_pry.iter().all(sound), "{under:?}");
         }
         for value in [clamp.nominal, clamp.least, clamp.most, clamp.settling] {
             prop_assert!(number(value), "{clamp:?}");
@@ -673,15 +694,16 @@ prop_compose! {
     }
 }
 
-/// A length, or as often nothing.
-fn or_none() -> impl Strategy<Value = Length> {
-    prop_oneof![Just(len(0.0)), length()]
+/// What a seat's sunk in.
+fn sunk() -> impl Strategy<Value = Vec<Recess>> {
+    let recess = (length(), length()).prop_map(|(across, depth)| Recess { across, depth });
+    prop::collection::vec(recess, 0..3)
 }
 
 fn end() -> impl Strategy<Value = End> {
     let nut = (
         length(),
-        or_none(),
+        sunk(),
         washer(),
         length(),
         maybe(1e-6, 1e13),
@@ -778,7 +800,7 @@ proptest! {
         mut preload in prop::option::weighted(0.9, preloaded()),
         mut loads in prop::collection::vec(load(), 0..3),
         at in prop::option::of((number(-273.15, 1e4), number(-273.15, 1e4), number(0.0, 1.0))),
-        head_sunk in or_none(),
+        head_sunk in sunk(),
         fits in prop::bool::weighted(0.9),
         reaches in prop::bool::weighted(0.8),
     ) {

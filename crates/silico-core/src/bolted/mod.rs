@@ -40,9 +40,11 @@ pub struct Joint {
     pub screw: Screw,
     /// How far across the hole is where the head's side sits: the seat's inner edge.
     pub head_seat: Length,
-    /// How far the head's seat is sunk in its plate, from the face the hole opens in: a
-    /// counterbore's depth, or nothing.
-    pub head_sunk: Length,
+    /// What the head's seat is sunk in, going out from it to the face the hole opens in: each
+    /// part of its hole there, however wide or shallow, since which of them count as plate is
+    /// worked out here, up to the first whose depth isn't the same all round, which is left out
+    /// with all past it. None where the seat is that face.
+    pub head_sunk: Vec<Recess>,
     pub head_washer: Option<Washer>,
     /// The plates clamped, from the head; a tapped plate isn't one of them.
     pub plates: Vec<Plate>,
@@ -91,6 +93,7 @@ pub struct Washer {
 /// A plate the screw clamps.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plate {
+    /// What's clamped of it: under the head or the nut, only what's left below the seat.
     pub thickness: Length,
     /// Its hole's wall, across; a chamfer is left out.
     pub hole: Length,
@@ -98,6 +101,14 @@ pub struct Plate {
     pub thermal_expansion: Option<f64>,
     /// Read of the plate under the head and the one under a nut, and of no plate between.
     pub yield_strength: Option<f64>,
+}
+
+/// A part of a hole past the seat of a head or a nut: a counterbore, or the chamfer at its
+/// mouth, as wide as it is at its widest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Recess {
+    pub across: Length,
+    pub depth: Length,
 }
 
 /// What the screw turns into.
@@ -115,7 +126,7 @@ pub enum End {
         /// As [`Joint::head_seat`], at the nut's side.
         seat: Length,
         /// As [`Joint::head_sunk`].
-        sunk: Length,
+        sunk: Vec<Recess>,
         washer: Option<Washer>,
         bearing_diameter: Length,
         /// The load the nut is proved to, N.
@@ -339,9 +350,10 @@ pub struct Under {
     /// By its place in [`Joint::loads`]; none for no load.
     pub load: Option<usize>,
     /// How far from the screw's axis the plates press on each other once it has tipped them
-    /// open on one side, mm: no farther than their edge, nor than 1.5 of the thickness of the
-    /// thinner it pulls apart, past which they bend away. That's from plates meshed, not from
-    /// a standard (docs/study/bolted-joints.md). None for no load.
+    /// open on one side, mm: no farther than their edge, nor than 1.5 of what the thinner it
+    /// pulls apart is taken as, of a counterbored one what counts ([`Bends::body`]), past which
+    /// they bend away. That's from plates meshed, not from a standard
+    /// (docs/study/bolted-joints.md). None for no load.
     pub heel: Option<f64>,
     /// What it comes to on the screw's axis, N: the load along it, and its moment over the
     /// heel, since the screw then holds the heel's press too.
@@ -352,8 +364,8 @@ pub struct Under {
     /// meshes), of which [`Assumes::PlatesFlat`] is all that's said.
     pub screw_most: Known,
     /// The plates it's on that may bend under it and lever on the screw, which then carries
-    /// more than `screw_most`: each thinner through its body at the hole than the screw's
-    /// diameter, and pulled past its `bends_from`, as shown.
+    /// more than `screw_most`: each taken as thinner at the hole than the screw's diameter, and
+    /// pulled past its `bends_from`, as shown.
     pub may_pry: Vec<Bends>,
 }
 
@@ -362,6 +374,9 @@ pub struct Under {
 pub struct Bends {
     /// By its place in [`Joint::plates`].
     pub plate: usize,
+    /// How thick it's taken to be, which is under the screw's diameter: what's clamped of it,
+    /// and as much as counts of what the head or the nut is sunk in there.
+    pub body: Length,
     /// The pull from which it's taken to bend, N.
     pub bends_from: f64,
 }
@@ -426,6 +441,8 @@ pub enum Assumes {
     NoTwist,
     /// The plates don't bend.
     PlatesFlat,
+    /// A plate it's on is as stiff as if a counterbore in it weren't there.
+    CounterboreWhole,
     /// The preload loses 5% as its faces settle, a give not being known to count it by; and
     /// each joint worked by hand loses more.
     SettlingGuessed,
@@ -438,6 +455,7 @@ impl Assumes {
             Assumes::NoMoment => "no_moment",
             Assumes::NoTwist => "no_twist",
             Assumes::PlatesFlat => "plates_flat",
+            Assumes::CounterboreWhole => "counterbore_whole",
             Assumes::SettlingGuessed => "settling_guessed",
         }
     }
@@ -588,11 +606,27 @@ struct Seated<'a> {
     washer: Option<(Part, &'a Washer)>,
     /// The plate's hole there.
     seat: Length,
-    /// How far into the plate that is.
-    sunk: Length,
+    /// What that's sunk in, going out.
+    sunk: &'a [Recess],
 }
 
 impl Seated<'_> {
+    /// How much of what it's sunk in counts as its plate's thickness, in whole nanometres,
+    /// `left` of the plate being under it and the screw `diameter` across: each recess going
+    /// out, up to the first too wide ([`COUNTS_TO_TWICE`]), and none with too little left
+    /// ([`COUNTS_OVER_FIFTHS`]).
+    fn counted(&self, left: Length, diameter: Length) -> i128 {
+        let [left, diameter, bearing] =
+            [left, diameter, self.bearing].map(|length| i128::from(length.nm()));
+        if 5 * left < COUNTS_OVER_FIFTHS * diameter {
+            return 0;
+        }
+        let is_narrow =
+            |recess: &&Recess| 2 * i128::from(recess.across.nm()) <= COUNTS_TO_TWICE * bearing;
+        let counted = self.sunk.iter().take_while(is_narrow);
+        counted.map(|recess| i128::from(recess.depth.nm())).sum()
+    }
+
     /// The hole of what's turned against: the washer's, or the plate's.
     fn under(&self) -> Length {
         self.washer
@@ -609,7 +643,10 @@ impl Seated<'_> {
         let its = Whose::Part(self.part);
         its.long("bearing_diameter", self.bearing)?;
         its.long("seat", self.seat)?;
-        its.long_or_none("sunk", self.sunk)?;
+        for recess in self.sunk {
+            its.long("across", recess.across)?;
+            its.long("depth", recess.depth)?;
+        }
         if let Some((part, washer)) = self.washer {
             washer.check(part)?;
             if washer.outer_diameter <= self.seat {
@@ -633,7 +670,7 @@ impl Joint {
             bearing: self.screw.bearing_diameter,
             washer: washer.map(|washer| (Part::HeadWasher, washer)),
             seat: self.head_seat,
-            sunk: self.head_sunk,
+            sunk: &self.head_sunk,
         }
     }
 
@@ -652,20 +689,32 @@ impl Joint {
                 bearing: *bearing_diameter,
                 washer: washer.as_ref().map(|washer| (Part::NutWasher, washer)),
                 seat: *seat,
-                sunk: *sunk,
+                sunk,
             }),
         }
     }
 
-    /// How thick a clamped plate is at the hole from face to face, in whole nanometres: what's
-    /// clamped of it, and any counterbore over that, which is as much of the plate.
+    /// How thick a clamped plate is taken to be at the hole, in whole nanometres: what's
+    /// clamped of it, and what counts of what the head or the nut is sunk in there
+    /// ([`Seated::counted`]).
     fn body(&self, place: usize) -> i128 {
-        let clamped = self.plates.get(place).map(|plate| plate.thickness);
-        let head = (place == 0).then_some(self.head_sunk);
-        let last = place + 1 == self.plates.len();
-        let nut = self.nut().filter(|_| last).map(|nut| nut.sunk);
-        let parts = [clamped, head, nut].into_iter().flatten();
-        parts.map(|length| i128::from(length.nm())).sum()
+        let Some(clamped) = self.plates.get(place).map(|plate| plate.thickness) else {
+            return 0;
+        };
+        let head = (place == 0).then(|| self.head());
+        let nut = self.nut().filter(|_| place + 1 == self.plates.len());
+        let ends = [head, nut].into_iter().flatten();
+        let diameter = self.screw.thread.diameter;
+        let counted = ends.map(|end| end.counted(clamped, diameter));
+        i128::from(clamped.nm()) + counted.sum::<i128>()
+    }
+
+    /// Whether any of what the head or the nut is sunk in counts as a plate `load` is on.
+    fn counts_a_recess(&self, load: &Load) -> bool {
+        load.on.iter().any(|&place| {
+            let plate = self.plates.get(place);
+            plate.is_some_and(|plate| self.body(place) > i128::from(plate.thickness.nm()))
+        })
     }
 
     /// Twice how far from the axis the plates press once `load` has tipped them open on one
@@ -955,11 +1004,11 @@ const THREAD_FLATTENS: f64 = 3.0;
 /// What a preload loses in settling where its give isn't known, of the nominal.
 const SETTLING_UNCOUNTED: f64 = 0.05;
 /// How far from the axis the plates press once a load off it has parted them on its side, over
-/// the thickness of the thinner, where their edge isn't nearer, twice: 1.5. Past that they bend
-/// away. Drawn from plates meshed (docs/study/bolted-joints.md), 2 to 20 mm thick under an
-/// M10 and pulled at one side, which pressed 1.4 to 2.7 times as far out as they're thick, one
-/// of the fourteen under this; and 1.3 to 1.5 times, in plates of 5 and 10 mm, under a moment
-/// alone of twice what parts them. It's not a derivation, and not a standard's.
+/// how thick the thinner is taken to be, where their edge isn't nearer, twice: 1.5. Past that
+/// they bend away. Drawn from plates meshed (docs/study/bolted-joints.md), 2 to 20 mm thick
+/// under an M10 and pulled at one side, which pressed 1.4 to 2.7 times as far out as they're
+/// thick, one of the fourteen under this; and 1.3 to 1.5 times, in plates of 5 and 10 mm, under
+/// a moment alone of twice what parts them. It's not a derivation, and not a standard's.
 const HEEL_TWICE: i128 = 3;
 /// A plate thinner than its screw's diameter is taken to bend under a pull of more than the
 /// most preload over this, times its thickness over the diameter: a fifth of the most preload
@@ -967,6 +1016,15 @@ const HEEL_TWICE: i128 = 3;
 /// every load at which a screw first carried more than an `entry` of 1 or of a half gives, in
 /// the round joints meshed, and no more a standard's.
 const PRY_FROM: f64 = 5.0;
+/// A recess past a head's or a nut's seat counts as its plate up to this many times as wide as
+/// the head or the nut itself bears, washer or none, twice: 1.5; and only while at least so
+/// much of the plate is left under the seat, over the screw's diameter, in fifths: 0.4. Drawn
+/// from counterbores meshed in steel plates of 10 and 15 mm, under an M10's head and a load all
+/// round (docs/study/simulation-bolted-joint.md), and no more a standard's: at both limits at
+/// once, in plates of 10, the screw stayed 1% under its most here; with 2.5 left in plates of
+/// 15, it was 5.7% over.
+const COUNTS_TO_TWICE: i128 = 3;
+const COUNTS_OVER_FIFTHS: i128 = 2;
 
 /// The strength of `joint`, or why these formulas don't read it.
 pub fn strength(joint: &Joint) -> Result<Strength, Unfit> {
@@ -1054,10 +1112,15 @@ impl Tightened<'_> {
         };
         let diameter = self.joint.screw.thread.diameter.nm();
         let bends = |&plate: &usize| {
-            let body = self.joint.body(plate);
+            // One past a length isn't thin.
+            let body = i64::try_from(self.joint.body(plate)).ok()?;
             let bends_from = self.most * body as f64 / (PRY_FROM * diameter as f64);
             let past = pull > 0.0 && shown(bends_from / pull) < 1.0;
-            (body < i128::from(diameter) && past).then_some(Bends { plate, bends_from })
+            (body < diameter && past).then_some(Bends {
+                plate,
+                body: Length::from_nm(body),
+                bends_from,
+            })
         };
         Under {
             load: Some(place),
@@ -1175,8 +1238,14 @@ fn clamp(joint: &Joint, preload: &Preload, form: &Form) -> Clamp {
     }
 }
 
-/// What a check of `kind` under `load`, which comes to `pull`, takes for granted.
-fn assumes(kind: CheckKind, load: &Load, pull: f64, settling_guessed: bool) -> Vec<Assumes> {
+/// What a check of `kind` under one of `joint`'s loads, which comes to `pull`, takes for granted.
+fn assumes(
+    joint: &Joint,
+    kind: CheckKind,
+    load: &Load,
+    pull: f64,
+    settling_guessed: bool,
+) -> Vec<Assumes> {
     let slip = kind == CheckKind::Slip;
     let untipped = load.moment == 0.0 && (load.axial > 0.0 || load.shear > 0.0);
     // The value that's judged against what settling leaves, if there is one.
@@ -1189,6 +1258,10 @@ fn assumes(kind: CheckKind, load: &Load, pull: f64, settling_guessed: bool) -> V
         (Assumes::NoMoment, untipped && !slip),
         (Assumes::NoTwist, load.shear > 0.0 && slip),
         (Assumes::PlatesFlat, pull > 0.0),
+        (
+            Assumes::CounterboreWhole,
+            pull > 0.0 && joint.counts_a_recess(load),
+        ),
         (Assumes::SettlingGuessed, settling_guessed && judged > 0.0),
     ];
     let taken = all.into_iter().filter(|(_, taken)| *taken);
@@ -1251,7 +1324,7 @@ fn clamp_checks(joint: &Joint, preload: &Preload, clamp: &Clamp, form: &Form) ->
     let assumes_under = |kind, under: &Under| {
         let load = under.load.and_then(|place| joint.loads.get(place));
         load.map_or_else(Vec::new, |load| {
-            assumes(kind, load, under.pull, settling_guessed)
+            assumes(joint, kind, load, under.pull, settling_guessed)
         })
     };
     let mut screw_against = |kind, limit: Known, over: f64| {

@@ -117,7 +117,8 @@ impl Input<'_> {
             construction: self.construction,
             states: &self.read.states,
             axes: self.axes,
-            // SEAM: the document's parameters reach the app with M7.5's `parameters` read.
+            // SEAM (M7.9): the document's parameters, which the core's `parameters` read gives,
+            // aren't asked for yet.
             parameters: &[],
             expressions: &self.read.expressions,
         }
@@ -387,6 +388,10 @@ impl Tools {
             {
                 extend.asked = None;
             }
+            // SEAM: within the pick tolerance at the view's middle, not at the pointer, which
+            // differs in a perspective view across the sketch's plane: only what Extend
+            // hovers, since its click takes its own event's. Smart Dimension keeps its
+            // pointer's own (#508); Extend, moved to the GPUI app, should too.
             if extend.pressed.is_none()
                 && let Some(at) = self.last
             {

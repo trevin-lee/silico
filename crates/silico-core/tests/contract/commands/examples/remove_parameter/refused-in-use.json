@@ -1,0 +1,1 @@
+{"code": "invalid_input", "message": "pitch is read by 2 fields, so it can't be removed", "feature": null, "elements": [], "elements_total": 0, "parameter": "parameters.pitch", "cause": null, "suggestion": "write each of them without pitch first", "candidates": [], "ranking": [], "advice": null}

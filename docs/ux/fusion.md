@@ -249,6 +249,21 @@ Read on 2026-12-14 from [params], [paramref], [paramedit], [paramio], [paramunit
 - **Text parameters** put a parameter or an expression in braces: `Part number {PartNumber}` [params].
 - **The help doesn't say** how a dimension driven by an expression is drawn in the canvas, what deleting a parameter in use does, how an invalid expression or a circular reference shows, what unit a bare number takes, or any size or colour of the dialog.
 
+## Assembly relationships
+
+Read on 2026-12-24 from [asmrel], [joint], [asbuilt], [jtypes], [jorigin], [editjoint], [constrain], [contact], and [grounded], for docs/roadmap/m8-assembly.md.
+
+- **Two ideas side by side.** A joint says what two components can do: joints "define motion between components, and only leave the required degrees of freedom open to create that motion", which "differs from other approaches like constraints or mates, which lock down available degrees of freedom" [asmrel]. *Constrain Components*, newer, is Fusion's mates: *Align* (coplanar, coincident, or concentric, by what's picked), *Angle*, *Center*, and *Tangent*, in sets, each row with an offset [constrain].
+- **Where they show:** the browser's *Relationships* folder, with *Joints* and *Constraints* in it, each sub-assembly's joints in its own; and the timeline. A joint has an icon in the canvas too [asmrel].
+- **The joint dialog, in order** [joint]: *Type* (Joint, Constraints, or Rigid Groups) and *Joint Type* (Joint or As-Built Joint); *Component 1* and *Component 2*, each a position mode and a snap; *Flip Axis* (Flip X, Flip Z); *Motion Type*; *Degrees of Freedom (n)*, a table of the three translations and three rotations with *Motion*, *Animate*, and *Offset* columns; *Motion Limits*, with *Minimum*, *Maximum*, and *Rest*; then the preview's switches, *Solve All Relationships* among them. "Component 1 typically moves to Component 2."
+- **Joint types and what each leaves free** [jtypes]: Rigid 0, Revolute 1, Slider 1, Cylindrical 2, Pin-Slot 2 (a turn about one axis and a slide along another), Planar 3, Ball 3.
+- **An as-built joint** is one between components already where they belong: the two components, a type, and one joint origin; nothing moves [asbuilt].
+- **A joint origin** is a coordinate system: its planar face is XY, a white side for +Z and an orange one for −Z, red and green axes for X and Y. *Simple* snaps to a face, edge, or point; *Between Two Faces* centres it; *Two Edge Intersection* puts it where two edges would meet. One may be made on its own, for joints to use later [jorigin].
+- **Editing** [editjoint]: *Edit Relationship*; *Drive Joints*, exact values typed or dragged by a manipulator; *Edit Motion Limits*; *Lock Motion*; *Suppress*; *Animate Joint*, which "ignores other joints", and *Animate Joint Relationships*, which doesn't; *Go to Home Position*. A joint's kind of relationship can't be changed once made.
+- **Ground To Parent:** the first component made or inserted is grounded to its parent; one made Component 1 of a joint is ungrounded [grounded] [joint]. *Pin* fixes a component where it stands instead.
+- **Contact sets** stop chosen components at touch while they move, and need "more computation than a motion joint" [contact].
+- **The help doesn't say** how a relationship that can't be solved is shown, how redundant ones are treated, how many decimals a position keeps, or any size or colour.
+
 ## ViewCube and Navigation Bar
 
 - ViewCube: a cube in a corner of the canvas [cube], the top right *(diagram)* [pzo].
@@ -349,7 +364,7 @@ Read from Rerun's source at tag `0.38.1` (`crates/viewer_support/re_ui`: `src/de
 - The Data Panel, Fusion Home, the web client, hubs, projects, comments, and collaboration badges.
 - The Autodesk Assistant panel and the Marking Menu's contents.
 - Workspaces other than Design, and tabs other than Solid and Sketch.
-- Assemblies: components, joints, activation, Edit In Place.
+- Assemblies: activation, Edit In Place, inserting a component, rigid groups, motion links, and interference (the pages cited under *Assembly relationships* are all that was read).
 - Render environments, visual effects, multiple viewports, the grid's look.
 - Keyboard shortcuts beyond navigation.
 - Behavior of any tool (docs/ux/solidworks.md).
@@ -443,3 +458,12 @@ Read from Rerun's source at tag `0.38.1` (`crates/viewer_support/re_ui`: `src/de
 [paramedit]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-MODIFY-CHANGE-PARAMETERS.htm
 [paramio]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/SLD-IMPORT-EXPORT-PARAMETERS.htm
 [paramunits]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Model/files/DSN-REF-PARAMETERS-UNITS.htm
+[asmrel]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Assemble/files/ASM-JOINTS.htm
+[joint]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Assemble/files/ASM-CREATE-JOINT.htm
+[asbuilt]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Assemble/files/ASM-CREATE-AS-BUILT-JOINT.htm
+[jtypes]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Assemble/files/GUID-8818AE31-958A-4A59-989B-9875A174C67A.htm
+[jorigin]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Assemble/files/ASM-JOINT-ORIGIN.htm
+[editjoint]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Assemble/files/GUID-C0DCB65B-87F6-43AC-8A62-CC68B27EEB6E.htm
+[constrain]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Assemble/files/ASM-CONSTRAIN-COMPONENTS.htm
+[contact]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Assemble/files/ASM-CONTACT-SETS.htm
+[grounded]: https://help.autodesk.com/cloudhelp/ENU/Fusion-Assemble/files/ASM-GROUND-TO-PARENT.htm

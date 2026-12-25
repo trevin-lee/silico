@@ -3155,6 +3155,11 @@ pub mod test_ops {
         super::export_mesh_within(shape, tolerance, force_face_deflection, limit)
     }
 
+    /// The shape's largest tolerance: how far off its curves a corner, or an edge's end, can be.
+    pub fn max_tolerance(shape: &Shape) -> Result<f64, KernelError> {
+        Ok(ffi::max_tolerance(shape.get()?)?)
+    }
+
     /// Throws OCCT's `Standard_Failure` with `message` on the C++ side.
     pub fn throw_standard_failure(message: &str) -> Result<(), KernelError> {
         Ok(ffi::debug_throw_standard_failure(message)?)
