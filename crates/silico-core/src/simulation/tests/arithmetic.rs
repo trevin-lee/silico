@@ -172,7 +172,8 @@ fn pair() -> (Vec<[f64; 3]>, [[u32; 10]; 2]) {
 /// The first of the pair doesn't move, and the second is pulled along x by its distance from
 /// the face they share, so the stress jumps there: 0 on one side; and on the other, whose
 /// gradient is (1, 1, 1) along x, 3 along x, 1 along y and z, and shears of 1 in xy and zx.
-/// A node of both has the mean, and keeps each side's own size: 0, and √(4 + 6).
+/// A node of both has the mean, and keeps each side's own size, 0 and √(4 + 6), and which side
+/// the greater is.
 #[test]
 fn a_shared_node_has_the_mean_and_keeps_the_least_and_the_greatest() {
     let (nodes, elements) = pair();
@@ -185,11 +186,12 @@ fn a_shared_node_has_the_mean_and_keeps_the_least_and_the_greatest() {
     let size = 10.0_f64.sqrt();
     let (first, second) = ([0, 4, 6, 7], [10, 11, 12, 13]);
     for (node, stress) in worked.stress.iter().enumerate() {
-        let (part, least, greatest) = match node {
-            _ if first.contains(&node) => (0.0, 0.0, 0.0),
-            _ if second.contains(&node) => (1.0, size, size),
-            _ => (0.5, 0.0, size),
+        let (part, least, greatest, side) = match node {
+            _ if first.contains(&node) => (0.0, 0.0, 0.0, 0),
+            _ if second.contains(&node) => (1.0, size, size, 1),
+            _ => (0.5, 0.0, size, 1),
         };
+        assert_eq!(stress.greatest_in, side, "node {node}");
         close(&stress.mean, &full.map(|by| by * part), 1e-12);
         close(&[stress.least, stress.greatest], &[least, greatest], 1e-12);
     }

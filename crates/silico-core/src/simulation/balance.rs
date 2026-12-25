@@ -19,7 +19,7 @@ pub(super) const MOST_ROUNDING: f64 = 1e-3;
 pub(super) const MOST_MISS: f64 = 16.0;
 
 /// What a solve that counts came to.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Balance {
     /// What rounding is worth over the whole part, in newtons.
     pub rounding: f64,

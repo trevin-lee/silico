@@ -27,6 +27,7 @@ mod loads;
 mod mend;
 mod meshed;
 mod number;
+mod place;
 mod reactions;
 mod results;
 mod sizes;
@@ -49,6 +50,7 @@ pub use holds::{Fixture, Freedom, Holds, Motion, MotionKind, Nearly, RollersFace
 pub use loads::{Along, ForceLoad, Load, Loaded, Share};
 pub use mend::Straightened;
 pub use meshed::{Meshed, Piece, Sound};
+pub use place::{Greatest, Place, Within};
 pub use reactions::Reactions;
 pub use results::Answer;
 pub use sizes::{Sizes, automatic_size};
@@ -66,6 +68,22 @@ pub struct Solved {
     pub internal: Vec<[f64; 3]>,
     pub stress: Vec<NodeStress>,
     pub balance: Balance,
+}
+
+impl Solved {
+    /// What a mesh held every way at every node comes to, with no solve: nothing moves (section
+    /// 7.2).
+    pub fn still(mesh: &Mesh) -> Result<Self, Fault> {
+        let movements = vec![[0.0; 3]; mesh.nodes.len()];
+        // Of any material.
+        let worked = element::work(mesh, Lame::new(1.0, 0.0), &movements)?;
+        Ok(Self {
+            movements,
+            internal: worked.internal,
+            stress: worked.stress,
+            balance: Balance::default(),
+        })
+    }
 }
 
 /// Reads `ccx`'s `answer` to `deck`, works the stresses out from it, and judges whether they

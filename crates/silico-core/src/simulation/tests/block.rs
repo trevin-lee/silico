@@ -176,7 +176,12 @@ pub(super) const SAID: &str = "\n Job finished\n\n";
 /// The results file `ccx` 2.24 writes for `deck` with these movements, by the layout of a
 /// real one (a cantilever's, run on Linux on 2026-12-24) and of `frd.c`.
 pub(super) fn recorded(deck: &Deck, movements: &[[f64; 3]]) -> Vec<u8> {
-    let (nodes, elements) = (deck.mesh.nodes(), deck.mesh.elements());
+    recorded_of(&deck.mesh, movements)
+}
+
+/// The same for a deck of `mesh`.
+pub(super) fn recorded_of(mesh: &Mesh, movements: &[[f64; 3]]) -> Vec<u8> {
+    let (nodes, elements) = (mesh.nodes(), mesh.elements());
     let mut file = Vec::new();
     let text = |file: &mut Vec<u8>, line: String| {
         file.extend(line.as_bytes());

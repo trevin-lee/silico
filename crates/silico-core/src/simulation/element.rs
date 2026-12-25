@@ -49,6 +49,8 @@ pub struct NodeStress {
     /// The least and the greatest von Mises stress among them, which a mean hides.
     pub least: f64,
     pub greatest: f64,
+    /// The element whose the greatest is, counted from 0: the first of two alike.
+    pub greatest_in: u32,
 }
 
 /// Works out what `movements`, one for each of `mesh`'s nodes, do to a part of `material`.
@@ -64,6 +66,7 @@ pub(super) fn work(mesh: &Mesh, material: Lame, movements: &[[f64; 3]]) -> Resul
                 mean: [0.0; 6],
                 least: f64::INFINITY,
                 greatest: f64::NEG_INFINITY,
+                greatest_in: 0,
             };
             nodes
         ],
@@ -96,7 +99,9 @@ pub(super) fn work(mesh: &Mesh, material: Lame, movements: &[[f64; 3]]) -> Resul
                 *sum += part;
             }
             all.least = all.least.min(size);
-            all.greatest = all.greatest.max(size);
+            if size > all.greatest {
+                (all.greatest, all.greatest_in) = (size, element as u32);
+            }
             having[node] += 1;
         }
     }
@@ -145,6 +150,23 @@ fn share(corners: &[usize], each: f64) -> [f64; 4] {
 pub(super) fn folded(places: &[[f64; 3]; 10], judged: &[[[f64; 3]; 10]; 14]) -> bool {
     let mut at = judged.iter().map(|slopes| outer(places, slopes));
     at.any(|jacobian| determinant(&jacobian).is_none())
+}
+
+impl Mesh {
+    /// The least of an element's Jacobian determinants over the greatest, of those at the
+    /// points it's [`judged`] at: 1 with straight sides, and the nearer 0 the nearer it is to
+    /// folding. None of an element that isn't there.
+    pub fn jacobian_ratio(&self, element: u32) -> Option<f64> {
+        let has = self.elements.get(element as usize)?;
+        let places = has.map(|node| self.nodes[node as usize]);
+        let (mut least, mut greatest) = (f64::INFINITY, 0.0_f64);
+        for slopes in &judged() {
+            let there = determinant(&outer(&places, slopes)).map_or(0.0, |(_, there)| there);
+            least = least.min(there);
+            greatest = greatest.max(there);
+        }
+        Some(least / greatest)
+    }
 }
 
 /// How each corner's share changes along the element's own three axes, which run from its

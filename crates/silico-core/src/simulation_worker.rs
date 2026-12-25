@@ -78,6 +78,37 @@ pub struct SolverOutput {
     pub memory: MemoryWatch,
 }
 
+/// What stops a solve under way.
+pub type StopSolve = Box<dyn Fn() + Send + Sync>;
+
+/// What solves a study's deck.
+pub trait Solver: Send + Sync {
+    /// What `ccx` gave for `deck`, its first file the results it left. Once it has started,
+    /// `started` is given what stops it: stopped, it answers an error, and the caller knows it
+    /// asked for that.
+    fn solve_deck(
+        &self,
+        deck: Blob,
+        solving: Solving<'_>,
+        started: &dyn Fn(StopSolve),
+    ) -> Result<SolverOutput, Error>;
+}
+
+impl Solver for SimulationWorkers {
+    fn solve_deck(
+        &self,
+        deck: Blob,
+        solving: Solving<'_>,
+        started: &dyn Fn(StopSolve),
+    ) -> Result<SolverOutput, Error> {
+        self.solve(deck, &["job.frd"], solving, &|worker| {
+            started(Box::new(move || {
+                worker.kill();
+            }));
+        })
+    }
+}
+
 /// The simulation worker and the solver it runs, found once and started for each solve.
 pub struct SimulationWorkers {
     programs: Mutex<Option<Programs>>,
@@ -253,11 +284,6 @@ const LESS_MEMORY: &str = "set a larger mesh.size: fewer nodes need less memory,
 const REPORT: &str = "this is a fault in Silico or its solver, not in the study: report it with the deck, which export writes";
 
 impl Solving<'_> {
-    /// The study as messages name it: `y0000001 "Bracket under load"`.
-    fn study(&self) -> String {
-        format!("{} \"{}\"", self.id, self.name)
-    }
-
     /// `error`, which came before any answer of the worker's, as this study's.
     fn stopped(&self, error: Error, limits: SolveLimits) -> Error {
         // The solve's own time, not a worker's that never started.
@@ -267,12 +293,12 @@ impl Solving<'_> {
             return error
                 .with_message(format!(
                     "{}: the solve didn't finish in {}",
-                    self.study(),
+                    study(self.id, self.name),
                     seconds(limits.time)
                 ))
                 .reworded("set a larger mesh.size: fewer nodes are solved sooner");
         }
-        let message = format!("{}: {}", self.study(), error.message());
+        let message = format!("{}: {}", study(self.id, self.name), error.message());
         let error = error.with_message(message);
         // Its values are the core's own, so all it can be refused for is its size: of a deck no
         // request carries, or of results no reply does.
@@ -292,7 +318,7 @@ impl Solving<'_> {
                  so only the system bounded it"
             );
         }
-        let study = self.study();
+        let study = study(self.id, self.name);
         let after = seconds(Duration::from_millis(solved.millis));
         let said = text(&solved.printed);
         let complained = text(&solved.complained);
@@ -414,6 +440,11 @@ impl Solving<'_> {
             memory: solved.memory,
         })
     }
+}
+
+/// A study as messages name it: `y0000001 "Bracket under load"`.
+pub(crate) fn study(id: &str, name: &str) -> String {
+    format!("{id} \"{name}\"")
 }
 
 /// A stream's text. The solver writes ASCII, so what isn't text is shown as a replacement
