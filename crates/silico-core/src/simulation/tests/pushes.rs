@@ -5,6 +5,7 @@ use std::f64::consts::PI;
 
 use silico_protocol::{FaceDescription, FaceOrientation};
 
+use super::super::loads::volumes_of;
 use super::super::*;
 use super::block::{Case, block};
 use super::body::{facets, flat, near, round, sides};
@@ -319,6 +320,21 @@ fn gravity_is_the_bodys_weight_through_its_middle() {
         let share = if node < 4 { -0.05 } else { 0.2 };
         near(*force, [0.0, 0.0, share * 9.80665], 1e-14);
     }
+}
+
+/// What each node has of a mesh's volume, in cubic millimetres: of a tetrahedron with three
+/// edges of 10 mm that meet square, 1,000 ÷ 6 in all, a corner has −1/20 and a middle 1/5; and
+/// of a block's elements, the block's.
+#[test]
+fn the_nodes_share_their_meshs_volume() {
+    let (volumes, whole) = volumes_of(&one_element());
+    assert!((whole - 1000.0 / 6.0).abs() < 1e-12);
+    for (node, volume) in volumes.iter().enumerate() {
+        let by_hand = if node < 4 { -25.0 / 3.0 } else { 100.0 / 3.0 };
+        assert!((volume - by_hand).abs() < 1e-12, "node {node}: {volume}");
+    }
+    let bar = block([4, 1, 1], |[u, v, w]| [100.0 * u, 10.0 * v, 10.0 * w]);
+    assert!((volumes_of(&bar).1 - 10_000.0).abs() < 1e-9);
 }
 
 /// An element with a middle moved along each axis by an eighth, whose Jacobian's determinant,

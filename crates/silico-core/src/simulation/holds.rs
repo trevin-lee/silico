@@ -116,7 +116,7 @@ impl Holds {
 }
 
 /// What a node is held along by all that it's `on`.
-fn held(on: &[On]) -> Option<Held> {
+pub(super) fn held(on: &[On]) -> Option<Held> {
     let mut held: Vec<[f64; 3]> = Vec::new();
     for on in on {
         match on.along {
@@ -298,7 +298,7 @@ fn nearly(
 fn positive(direction: [f64; 3]) -> [f64; 3] {
     let first = direction.iter().find(|part| part.abs() > TOLD);
     match first {
-        Some(first) if *first < 0.0 => direction.map(|part| 0.0 - part),
+        Some(first) if first.is_sign_negative() => direction.map(|part| 0.0 - part),
         _ => direction.map(|part| part + 0.0),
     }
 }

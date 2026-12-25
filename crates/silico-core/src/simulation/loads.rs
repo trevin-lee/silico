@@ -209,7 +209,7 @@ pub(super) fn normal(body: &[FaceDescription], face: u32) -> Result<[f64; 3], Er
 }
 
 /// ∫N dV over `mesh`, N being each node's shape function, in cubic millimetres; and their sum.
-fn volumes_of(mesh: &Mesh) -> (Vec<f64>, f64) {
+pub(super) fn volumes_of(mesh: &Mesh) -> (Vec<f64>, f64) {
     let mut volumes = vec![0.0; mesh.nodes().len()];
     let points = points().map(|(at, weight)| (element::shapes(at), element::slopes(at), weight));
     for has in mesh.elements() {

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use silico_protocol::FaceDescription;
 use silico_protocol::vec3::{dot, norm};
 
-use super::super::holds::HOLDING;
+use super::super::holds::{HOLDING, adds, held};
 use super::super::*;
 use super::block::block;
 use super::body::{facets, flat, near, round, sides};
@@ -217,6 +217,20 @@ fn two_rollers_hold_two_directions_past_the_holding_angle() {
     assert!(left(&[X, tilted(8.8e-9)]).nearly.is_some());
 }
 
+/// Each limit is past what it allows: the last double that holds nothing more, that says
+/// nothing, and that settles no sign, and the next one. 8.726646259971647 × 10⁻⁹ is the double
+/// that's 0.0000005° exactly, and (−10⁻⁶, 0.9999999999995001) is a unit to the last bit.
+#[test]
+fn a_limit_itself_is_within_it() {
+    assert_eq!(adds(&[X], [1.0, HOLDING, 0.0]), None);
+    assert_eq!(adds(&[X], [1.0, HOLDING.next_up(), 0.0]), Some(Y));
+    let least = 8.726_646_259_971_647e-9_f64;
+    assert_eq!(left(&[X, [1.0, least, 0.0]]).nearly, None);
+    assert!(left(&[X, [1.0, least.next_up(), 0.0]]).nearly.is_some());
+    let turn = left(&[[-1e-6, 0.999_999_999_999_500_1, 0.0]]).motions[2];
+    assert_eq!(turn.direction, [-1e-6, 0.999_999_999_999_500_1, 0.0]);
+}
+
 /// The nearest of several to holding a direction more, and what it's near to: the one face
 /// that holds, or the line that two leave free.
 #[test]
@@ -332,6 +346,12 @@ fn faces_in_one_plane_hold_one_direction() {
     let freedom = Freedom::new(&body, &[Fixture::Roller(vec![1, 1])]).unwrap();
     assert_eq!(freedom.motions.len(), 3);
     assert_eq!(freedom.nearly, None);
+}
+
+/// What's on nothing is held along nothing, and isn't fixed.
+#[test]
+fn a_node_on_no_face_isnt_held() {
+    assert_eq!(held(&[]), None);
 }
 
 /// How many of a 3 × 3 × 3 grid's nodes are held along one direction, two, and all: 4 inside
