@@ -136,7 +136,8 @@ type Form = (&'static str, &'static str, &'static str, [f64; 3], [f64; 3]);
 fn each_pad_and_pocket_form_sweeps_from_where_its_extent_says_along_its_planes_normal() {
     // Design S3, worked by hand: a pad goes along the sketch's normal (+Z on XY, −Y on XZ,
     // +X on YZ), a pocket against it, either the other way reversed; one side starts on the
-    // plane, symmetric half its length back, two sides length2 back and sweeps their sum.
+    // plane, symmetric half its length back. Two sides are swept back, as FreeCAD's are, from
+    // length's end by their sum to length2's: every other form along its own way.
     let cases: [Form; 13] = [
         (
             "pad",
@@ -184,15 +185,15 @@ fn each_pad_and_pocket_form_sweeps_from_where_its_extent_says_along_its_planes_n
             "pad",
             "xy",
             r#"{"type": "two_sides", "length": 10, "length2": 5}"#,
-            [0.0, 0.0, -5.0],
-            [0.0, 0.0, 15.0],
+            [0.0, 0.0, 10.0],
+            [0.0, 0.0, -15.0],
         ),
         (
             "pad",
             "yz",
             r#"{"type": "two_sides", "length": 0.000001, "length2": 0.000002}"#,
-            [-0.000002, 0.0, 0.0],
-            [0.000003, 0.0, 0.0],
+            [0.000001, 0.0, 0.0],
+            [-0.000003, 0.0, 0.0],
         ),
         // Their sum taken in nanometres, rounded once: 300000 nm is 0.3, where 0.1 + 0.2 in
         // f64 is 0.30000000000000004.
@@ -200,8 +201,8 @@ fn each_pad_and_pocket_form_sweeps_from_where_its_extent_says_along_its_planes_n
             "pad",
             "xy",
             r#"{"type": "two_sides", "length": 0.1, "length2": 0.2}"#,
-            [0.0, 0.0, -0.2],
-            [0.0, 0.0, 0.3],
+            [0.0, 0.0, 0.1],
+            [0.0, 0.0, -0.3],
         ),
         (
             "pocket",
@@ -228,8 +229,8 @@ fn each_pad_and_pocket_form_sweeps_from_where_its_extent_says_along_its_planes_n
             "pocket",
             "xy",
             r#"{"type": "two_sides", "length": 6, "length2": 1}"#,
-            [0.0, 0.0, 1.0],
-            [0.0, 0.0, -7.0],
+            [0.0, 0.0, -6.0],
+            [0.0, 0.0, 7.0],
         ),
     ];
     for (kind, plane, extent, start, vector) in cases {
@@ -1299,6 +1300,53 @@ fn a_cached_sweep_is_taken_from_disk_by_a_new_session_with_no_kernel_call() {
         ),
         fingerprints
     );
+}
+
+#[test]
+fn a_two_sided_pad_kept_when_it_was_swept_forward_is_made_again_swept_back() {
+    // Two sides used to be swept forward, from length2's end: 5 and 5 on xy from z = -5 up 10,
+    // the very prism `symmetric` 10 still asks for, so a cache holding that one is a cache
+    // kept from then. A new session on it must not take it for the two-sided pad: it asks for
+    // the prism from z = 5 down 10. And a third takes that one from the disk.
+    let scratch = tempfile::Builder::new()
+        .prefix("silico-swept-back-")
+        .tempdir()
+        .unwrap();
+    let dir = scratch.path().join("cache");
+    let secret = scratch.path().join("secret");
+    let session = |extent: &str| {
+        let engine = Recompute::with_cache(
+            FakeKernel::new(2).unwrap(),
+            Cache::with_secret(&dir, &secret),
+        )
+        .with_sketches(FakeSketches::new());
+        let model = published(
+            &engine,
+            &[&sketch("xy"), &pad("pppppppp", None, "ssssssss", extent)],
+        );
+        assert!(built(&model, "pppppppp"), "{:?}", model.features());
+        engine
+    };
+    let symmetric = session(r#"{"type": "symmetric", "length": 10}"#);
+    assert_eq!(
+        the_sweep(&symmetric),
+        Sweep::Prism([0.0, 0.0, -5.0], [0.0, 0.0, 10.0])
+    );
+    drop(symmetric);
+    let two_sides = r#"{"type": "two_sides", "length": 5, "length2": 5}"#;
+    let second = session(two_sides);
+    assert_eq!(
+        the_sweep(&second),
+        Sweep::Prism([0.0, 0.0, 5.0], [0.0, 0.0, -10.0])
+    );
+    // The faces are the same, and taken from the disk.
+    assert!(
+        !names(&second).contains(&"MakeFaces"),
+        "{:?}",
+        names(&second)
+    );
+    drop(second);
+    assert_eq!(session(two_sides).kernel().calls(), []);
 }
 
 #[test]

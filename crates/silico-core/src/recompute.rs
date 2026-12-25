@@ -4148,6 +4148,10 @@ struct SketchFeatureNaming {
     /// A sweep's path, which its walls and rails are named from too; none for another
     /// sketch feature.
     path: Option<PathNaming>,
+    /// Whether the kernel sweeps it back ([`crate::sketch_feature::sweeps_back`]), so its
+    /// sweep starts at its `G` end and ends at its `M` end. The step's numbers can't say: a
+    /// pad `two_sides` 5 and 5 and a pocket `symmetric` 10 of one sketch are one prism.
+    back: bool,
 }
 
 impl SketchFeatureNaming {
@@ -4193,6 +4197,7 @@ impl SketchFeatureNaming {
             regions,
             faces: NamingKey(hash.finalize().into()),
             path: None,
+            back: false,
         }
     }
 }
@@ -4815,6 +4820,10 @@ impl Plan {
         }
         let mut naming = SketchFeatureNaming::of(kind, sketch, profile, faces);
         naming.path = path_naming;
+        naming.back = feature
+            .operation
+            .extent()
+            .is_some_and(crate::sketch_feature::sweeps_back);
         SketchFeaturePlan::Steps(steps, Arc::new(naming))
     }
 
@@ -10238,6 +10247,9 @@ fn swept_map(
         (None, OpCode::Helix | OpCode::HelixCut) => {
             ElementMap::helix(id.clone(), sweep.operation, &faces, swept)
         }
+        (None, _) if sweep.back => {
+            ElementMap::swept_back(id.clone(), sweep.operation, &faces, swept)
+        }
         (None, _) => ElementMap::swept(id.clone(), sweep.operation, &faces, swept),
     }
 }
@@ -10267,12 +10279,17 @@ fn hole_naming_hash(hash: &mut Sha256, hole: &HoleNaming) {
 }
 
 /// What a sketch feature's names come from beside its steps' histories, into a naming key's
-/// hash: its faces' map's key, and a sweep's path's IDs, which its steps' keys leave out
-/// (two paths alike but for an ID make one step and two maps).
+/// hash: its faces' map's key, a sweep's path's IDs, which its steps' keys leave out
+/// (two paths alike but for an ID make one step and two maps), and that it's swept back,
+/// which one step can be for one feature and not for another. A feature swept along its
+/// direction adds nothing for that, so its key is as it was.
 fn sketch_feature_naming_hash(hash: &mut Sha256, sweep: &SketchFeatureNaming) {
     hash.update(sweep.faces.0);
     if let Some(path) = &sweep.path {
         path.hash(hash);
+    }
+    if sweep.back {
+        hash.update(b"back\n");
     }
 }
 
@@ -13311,20 +13328,31 @@ mod tests {
     #[test]
     fn a_sweeps_naming_key_holds_its_op_code_and_its_faces_key() {
         let id = |text: &str| FeatureId::new(text).unwrap();
-        let pad = Naming::SketchFeature(Arc::new(SketchFeatureNaming {
-            operation: OpCode::Pad,
-            sketch: id("ssssssss"),
-            curves: Vec::new(),
-            points: Vec::new(),
-            regions: Vec::new(),
-            faces: NamingKey([2; 32]),
-            path: None,
-        }));
-        let key = naming_key(Key([1; 32]), &id("cccccccc"), &pad, &[NamingKey([3; 32])]);
-        assert_eq!(
-            crate::hex(&key.0),
-            "a76bd08389bf0ad5782f90974d7547c9ce01b730d2478eb33e3bec374154b523"
-        );
+        // A pad swept back says so after its faces' key, `back` and a newline; one that isn't
+        // says nothing, as every key was before a pad could be.
+        for (back, want) in [
+            (
+                false,
+                "a76bd08389bf0ad5782f90974d7547c9ce01b730d2478eb33e3bec374154b523",
+            ),
+            (
+                true,
+                "25bfca74461a8ce6bd5e56e719c545e98eeccd935b331d478bb10204f672aa29",
+            ),
+        ] {
+            let pad = Naming::SketchFeature(Arc::new(SketchFeatureNaming {
+                operation: OpCode::Pad,
+                sketch: id("ssssssss"),
+                curves: Vec::new(),
+                points: Vec::new(),
+                regions: Vec::new(),
+                faces: NamingKey([2; 32]),
+                path: None,
+                back,
+            }));
+            let key = naming_key(Key([1; 32]), &id("cccccccc"), &pad, &[NamingKey([3; 32])]);
+            assert_eq!(crate::hex(&key.0), want, "back {back}");
+        }
         // A helix's and a helix cut's, 15 and 16, so 16 and 17 (docs/ports/helix.md, 7.5).
         for (operation, want) in [
             (
@@ -13344,6 +13372,7 @@ mod tests {
                 regions: Vec::new(),
                 faces: NamingKey([2; 32]),
                 path: None,
+                back: false,
             }));
             let key = naming_key(Key([1; 32]), &id("cccccccc"), &helix, &[NamingKey([3; 32])]);
             assert_eq!(crate::hex(&key.0), want, "{operation:?}");
@@ -13398,6 +13427,7 @@ mod tests {
                     ],
                     closed: false,
                 }),
+                back: false,
             }));
             let key = naming_key(Key([1; 32]), &id("cccccccc"), &sweep, &[NamingKey([3; 32])]);
             assert_eq!(crate::hex(&key.0), want, "{operation:?}");
@@ -13490,35 +13520,45 @@ mod tests {
             crate::hex(&key.0),
             "c3c22357ebc7b2ba223af7fc1e58573b7edb1a1160c34c1b2a14fe5f70f60213"
         );
-        let linear = Naming::Pattern(Arc::new(PatternNaming {
-            operation: OpCode::LinearPattern,
-            steps: vec![CopyNaming {
-                copied: Copied::Tool,
-                original: Some((
-                    id("p0000002"),
-                    OriginalNaming::SketchFeature(Arc::new(SketchFeatureNaming {
-                        operation: OpCode::Pad,
-                        sketch: id("ssssssss"),
-                        curves: Vec::new(),
-                        points: Vec::new(),
-                        regions: Vec::new(),
-                        faces: NamingKey([2; 32]),
-                        path: None,
-                    })),
-                )),
-                instances: vec![instance(&[1]), instance(&[0, 1])].into(),
-            }],
-        }));
-        let key = naming_key(
-            Key([1; 32]),
-            &id("tttttttt"),
-            &linear,
-            &[NamingKey([3; 32])],
-        );
-        assert_eq!(
-            crate::hex(&key.0),
-            "15ec2183329a816b3efa3a8d37d4e19e028a9d487ab199adf7528f22a6e68811"
-        );
+        // And one of a pad swept back, which its original's part says.
+        for (back, want) in [
+            (
+                false,
+                "15ec2183329a816b3efa3a8d37d4e19e028a9d487ab199adf7528f22a6e68811",
+            ),
+            (
+                true,
+                "58640aeead4a959b2f5280582b9e583ee099a5ce2bad294ecf3c0be3c4145351",
+            ),
+        ] {
+            let linear = Naming::Pattern(Arc::new(PatternNaming {
+                operation: OpCode::LinearPattern,
+                steps: vec![CopyNaming {
+                    copied: Copied::Tool,
+                    original: Some((
+                        id("p0000002"),
+                        OriginalNaming::SketchFeature(Arc::new(SketchFeatureNaming {
+                            operation: OpCode::Pad,
+                            sketch: id("ssssssss"),
+                            curves: Vec::new(),
+                            points: Vec::new(),
+                            regions: Vec::new(),
+                            faces: NamingKey([2; 32]),
+                            path: None,
+                            back,
+                        })),
+                    )),
+                    instances: vec![instance(&[1]), instance(&[0, 1])].into(),
+                }],
+            }));
+            let key = naming_key(
+                Key([1; 32]),
+                &id("tttttttt"),
+                &linear,
+                &[NamingKey([3; 32])],
+            );
+            assert_eq!(crate::hex(&key.0), want, "back {back}");
+        }
     }
 
     /// A hole's naming key, pinned as a sweep's is: the scheme's line, the step's key, the
