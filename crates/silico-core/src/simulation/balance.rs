@@ -5,7 +5,8 @@
 
 use silico_protocol::vec3::dot;
 
-use super::{Deck, Fault, Worked, free, within};
+use super::element::Worked;
+use super::{Deck, Fault, free, within};
 
 /// How much a rounding is of the number it rounds, at the most: one part in 2⁵².
 const ROUNDING: f64 = f64::EPSILON;

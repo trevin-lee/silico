@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use silico_protocol::vec3::cross;
 
 use super::number::written;
-use super::{Elastic, Held, Lame, Mesh, finite, greatest};
+use super::{Elastic, Held, Lame, Mesh, greatest};
 use crate::Error;
 
 /// What a static study's deck is written from. It holds no text, so no name, note, or path of

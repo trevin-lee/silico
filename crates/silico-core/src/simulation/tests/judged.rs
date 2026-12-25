@@ -103,10 +103,12 @@ fn a_bar_on_slanted_rollers_balances_too() {
 }
 
 /// A part in a million, on a part this stout, is thousands of roundings: a load that isn't
-/// the core's, a modulus that isn't, and the turned bar's.
+/// the core's, a modulus that isn't, and the turned bar's. The two facets on the bar's end
+/// have five midnodes. Along the axes each misses one way; turned, the three that are free
+/// miss all three ways, and the two on a roller both of theirs.
 #[test]
 fn a_load_or_a_modulus_off_by_a_millionth_doesnt_balance() {
-    for set in [|at| at, turned] {
+    for (set, missing) in [((|at| at) as fn(_) -> _, 5), (turned, 13)] {
         let (case, moved) = pulled(set);
         let off = 1.0 + 1e-6;
         let mut heavier = case.clone();
@@ -123,7 +125,7 @@ fn a_load_or_a_modulus_off_by_a_millionth_doesnt_balance() {
             let Fault::Unbalanced { misses, times, .. } = fault else {
                 panic!("{fault:?}");
             };
-            assert!(misses > 10, "{misses}");
+            assert_eq!(misses, missing);
             assert!(times > 1000.0, "{times}");
         }
     }
@@ -301,10 +303,12 @@ fn the_load_is_the_sum_of_each_nodes_along_whats_free() {
     assert_eq!(loaded(Some(Held::All)), 2.0);
 }
 
-/// A force that isn't a number balances nothing, and is the worst miss there is.
+/// A force that isn't a number balances nothing along any direction, and is a worse miss than
+/// any that is, before it or after.
 #[test]
 fn a_force_that_isnt_a_number_is_the_worst_miss() {
-    let (mut case, mut worked) = made([1.0, f64::NAN, 0.0], [1.0; 3], [1.0; 3]);
+    let (mut case, mut worked) = made([1.0, 0.0, 0.0], [1.0; 3], [1.0; 3]);
+    worked.internal[2] = [0.0, f64::NAN, 0.0];
     worked.internal[3] = [1e300, 0.0, 0.0];
     case.forces[5] = [1.0, 0.0, 0.0];
     worked.internal[5] = [1.0, 0.0, 0.0];
@@ -318,6 +322,6 @@ fn a_force_that_isnt_a_number_is_the_worst_miss() {
     else {
         panic!("a force that isn't a number was let through");
     };
-    assert_eq!((misses, node), (3, 0));
+    assert_eq!((misses, node), (5, 2));
     assert!(missed.is_nan());
 }
