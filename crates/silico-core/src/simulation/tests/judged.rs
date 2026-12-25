@@ -270,10 +270,15 @@ fn a_solve_of_zeros_under_a_load_that_is_held_passes() {
             slipped: 0.0
         }
     );
-    // The same zeros under a load that isn't held are no answer.
+    // The same zeros under a load that isn't held are no answer. The end's middle node is on
+    // both its facets, each half of it, and so has a third of the load, where a 16th of 10⁻¹²
+    // of it is what rounding is worth.
     let (case, _) = pulled(|at| at);
     let fault = answered(&case.deck(), &still).unwrap_err();
-    assert!(matches!(fault, Fault::Unbalanced { times, .. } if times == 1.0 / f64::EPSILON));
+    let Fault::Unbalanced { times, .. } = fault else {
+        panic!("{fault:?}");
+    };
+    assert!((times / (16e12 / 3.0) - 1.0).abs() < 1e-12, "{times}");
 }
 
 /// Three cells in a row that nothing holds, and forces, sizes, and loads made up for the first
@@ -304,28 +309,28 @@ fn each_bound_is_kept_at_its_value_and_not_past_it() {
         movements[0] = moved;
         balance(&case.deck(), &movements, worked)
     };
-    // A miss of 16 times what rounding is worth: 1 for the movement, 2 for the shape, and 1
-    // for the load are 4 × 2⁻⁵² N, and so 64 × 2⁻⁵² is let through.
+    // A miss of 16 times what rounding is worth: 1000 for the movement, 23 for the shape, and 1
+    // for the load are 2¹⁰ × 2⁻⁵² N, and so 2¹⁴ × 2⁻⁵² is let through.
     let with = |miss: f64| {
         let (mut case, worked) = made(
             [1.0 + miss * EPSILON, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [2.0, 0.0, 0.0],
+            [1000.0, 0.0, 0.0],
+            [23.0, 0.0, 0.0],
         );
         case.forces[0] = [1.0, 0.0, 0.0];
         judged(&case, [0.0; 3], &worked)
     };
-    assert_eq!(with(64.0).unwrap().missed, 16.0);
+    assert_eq!(with(16_384.0).unwrap().missed, 16.0);
     assert_eq!(
-        with(65.0).unwrap_err(),
+        with(16_640.0).unwrap_err(),
         Fault::Unbalanced {
             misses: 1,
             of: Missed::Load,
             times: 16.25,
             node: 0,
             along: [1.0, 0.0, 0.0],
-            by: 65.0 * EPSILON,
-            worth: 4.0 * EPSILON,
+            by: 16_640.0 * EPSILON,
+            worth: 1024.0 * EPSILON,
         }
     );
     // What rounding is worth over the part: 2⁴² × 2⁻⁵² is 2⁻¹⁰ N, of 1 N loaded, which is
@@ -356,15 +361,16 @@ fn each_bound_is_kept_at_its_value_and_not_past_it() {
 /// A solver works each force from those about it, so where a node has next to no rounding of its
 /// own, a miss is judged by the mean over an element there. This one has 27 free directions, one
 /// of its ten nodes being held every way, and their sizes come to 8 × 27: 214 at the first node, 1
-/// at the second, and a load of 1 at the third. The first is judged by its own, the second by the
-/// mean, and one two cells along, which has 1 as well and no element with those, by its own.
+/// at the second, and 1 at the third, 2⁻¹⁰ of which is the load. The first is judged by its own,
+/// the second by the mean, which is less over each other element it's in, and one two cells along,
+/// which has 1 as well and no element with those, by its own.
 #[test]
 fn a_force_with_little_rounding_of_its_own_has_whats_usual_about_it() {
     let [first, second, third, held, far] =
-        [[0, 0, 0], [2, 1, 1], [1, 1, 0], [2, 0, 0], [6, 1, 1]].map(half_cells);
+        [[0, 0, 0], [2, 1, 1], [1, 0, 1], [2, 0, 0], [6, 1, 1]].map(half_cells);
     let judged = |node: usize, miss: f64| {
         let (mut case, mut worked) = made([0.0; 3], [214.0, 0.0, 0.0], [0.0; 3]);
-        let has = case.mesh.elements()[0].map(|node| node as usize);
+        let has = case.mesh.elements()[3].map(|node| node as usize);
         assert!(
             [first, second, third, held]
                 .iter()
@@ -372,8 +378,10 @@ fn a_force_with_little_rounding_of_its_own_has_whats_usual_about_it() {
         );
         worked.moving[second] = [0.0, 1.0, 0.0];
         worked.moving[far] = [0.0, 1.0, 0.0];
-        case.forces[third] = [0.0, 0.0, 1.0];
-        worked.internal[third] = [0.0, 0.0, 1.0];
+        let load = 1.0 / 1024.0;
+        worked.moving[third] = [0.0, 0.0, 1.0 - load];
+        case.forces[third] = [0.0, 0.0, load];
+        worked.internal[third] = case.forces[third];
         case.held = [(held as u32, Held::All)].into();
         worked.moving[held] = [1e6; 3];
         let along = usize::from(node != first);
@@ -400,23 +408,57 @@ fn a_force_with_little_rounding_of_its_own_has_whats_usual_about_it() {
     }
 }
 
+/// However little rounding is worth where a force is, it may miss by 10⁻¹² of the whole load.
+/// That adds up the sizes of the nodes' loads, so ones that cancel count: 5 N, which is 3 and
+/// 4, and 3 N the other way are 8. What's on a node that's held every way doesn't.
+#[test]
+fn any_force_may_miss_by_a_little_of_the_whole_load() {
+    let judged = |miss: f64| {
+        let (mut case, mut worked) = made([3.0, 4.0, 0.0], [0.0; 3], [0.0; 3]);
+        case.forces[0] = [3.0, 4.0, 0.0];
+        case.forces[1] = [-3.0, 0.0, 0.0];
+        worked.internal[1] = [-3.0, 0.0, 0.0];
+        case.forces[2] = [100.0, 0.0, 0.0];
+        case.held = [(2, Held::All)].into();
+        worked.internal[3] = [0.0, miss, 0.0];
+        let still = vec![[0.0; 3]; case.mesh.nodes().len()];
+        balance(&case.deck(), &still, &worked)
+    };
+    let most = 8.0 * 1e-12;
+    assert_eq!(judged(most).unwrap().missed, 16.0);
+    assert!(judged(most.next_up()).is_err());
+    assert_eq!(
+        judged(2.0 * most).unwrap_err(),
+        Fault::Unbalanced {
+            misses: 1,
+            of: Missed::Load,
+            times: 32.0,
+            node: 3,
+            along: [0.0, 1.0, 0.0],
+            by: 2.0 * most,
+            worth: most / 16.0,
+        }
+    );
+}
+
 /// A load and a hold that both miss are two misses, and the one that's told is the worse,
 /// whichever it is. The worse is more times what rounding is worth where it is, not the larger
-/// number: that's 4 × 2⁻⁵² N at the load, so 400 and 65 of those are 100 and 16.25 times it.
+/// number: that's 2¹⁰ × 2⁻⁵² N at the load, so 100 and 16.25 of those are that many times it.
 /// At the hold it's 2 × 2⁻⁵² along x − y, which is √2 times a unit, so 40 is 20 times it, and
 /// the node is off by 40 ÷ √2. The largest number of all is a miss of twice its rounding.
 #[test]
 fn a_load_and_a_hold_that_both_miss_are_counted_and_the_worse_is_told() {
-    let judged = |miss: f64, slip: f64| {
+    let worth = 1024.0 * EPSILON;
+    let judged = |times: f64, slip: f64| {
         let (mut case, mut worked) = made(
-            [1.0 + miss * EPSILON, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [2.0, 0.0, 0.0],
+            [1.0 + times * worth, 0.0, 0.0],
+            [1000.0, 0.0, 0.0],
+            [23.0, 0.0, 0.0],
         );
         case.forces[0] = [1.0, 0.0, 0.0];
         let far = half_cells([6, 0, 0]);
-        worked.moving[far] = [1000.0, 0.0, 0.0];
-        worked.internal[far] = [2000.0 * EPSILON, 0.0, 0.0];
+        worked.moving[far] = [1e6, 0.0, 0.0];
+        worked.internal[far] = [2e6 * EPSILON, 0.0, 0.0];
         case.held = [(1, Held::One([1.0, -1.0, 0.0]))].into();
         let mut movements = vec![[0.0; 3]; case.mesh.nodes().len()];
         movements[1] = [1.0 + slip * EPSILON, 1.0, 0.0];
@@ -431,9 +473,9 @@ fn a_load_and_a_hold_that_both_miss_are_counted_and_the_worse_is_told() {
             other => panic!("{other:?}"),
         }
     };
-    assert_eq!(judged(400.0, 40.0), (2, Missed::Load, 0, 400.0 * EPSILON));
+    assert_eq!(judged(100.0, 40.0), (2, Missed::Load, 0, 100.0 * worth));
     let slip = 40.0 * EPSILON / 2.0_f64.sqrt();
-    assert_eq!(judged(65.0, 40.0), (2, Missed::Hold, 1, slip));
+    assert_eq!(judged(16.25, 40.0), (2, Missed::Hold, 1, slip));
 }
 
 /// A node on two slanted rollers has a row like (1, 1, 0). One that moves a millionth of a

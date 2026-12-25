@@ -18,6 +18,10 @@ pub(super) const MOST_ROUNDING: f64 = 1e-3;
 /// How many times what rounding is worth a force may miss by.
 pub(super) const MOST_MISS: f64 = 16.0;
 
+/// The share of the whole load that any force may miss by, however little rounding is worth
+/// where it is.
+const LEAST_MISS: f64 = 1e-12;
+
 /// What a solve that counts came to.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Balance {
@@ -77,7 +81,7 @@ pub(super) fn balance(
                 node,
                 along,
                 parts[0] + parts[1] + parts[2],
-                size,
+                ROUNDING * size,
                 norm(along),
             );
         }
@@ -87,9 +91,13 @@ pub(super) fn balance(
         return Err(swallowed(deck, movements, rounding, loaded, roughest.0));
     }
     let usual = usual(deck, &sums);
+    // A solver carries the loads through every node it works out, so a force has some of their
+    // rounding even where nothing near it moves.
+    let least = LEAST_MISS * loaded / MOST_MISS;
     let mut loads = Misses::default();
     for (node, along, missed, size) in sums {
-        loads.judge(node, along, missed, size.max(usual[node]), 1.0);
+        let worth = ROUNDING * size.max(usual[node]);
+        loads.judge(node, along, missed, worth.max(least), 1.0);
     }
     let misses = loads.over + holds.over;
     if misses > 0 {
@@ -154,11 +162,10 @@ struct Miss {
 }
 
 impl Misses {
-    /// Takes `node`'s miss `by` along `along`, where the numbers it's a difference of come to
-    /// `size`. Both are along a line `long` times a unit, and are told along a unit.
-    fn judge(&mut self, node: usize, along: [f64; 3], by: f64, size: f64, long: f64) {
+    /// Takes `node`'s miss `by` along `along`, where rounding is `worth` that much. Both are
+    /// along a line `long` times a unit, and are told along a unit.
+    fn judge(&mut self, node: usize, along: [f64; 3], by: f64, worth: f64, long: f64) {
         let by = by.abs();
-        let worth = ROUNDING * size;
         if !within(by, MOST_MISS * worth) {
             self.over += 1;
         }
