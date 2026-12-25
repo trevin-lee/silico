@@ -289,8 +289,6 @@ enum class Fate {
   Shown,
   // OCCT makes nothing of it, and it may be of a solid.
   Left,
-  // There's no solid in what it's of.
-  Bare,
   // OCCT goes by it, wherever it comes to either of what it's between.
   Tied,
   // OCCT goes by nothing it says, so it's left out where either of what it's between is over a
@@ -523,8 +521,8 @@ public:
 
   // What the placement of a link goes by, its frames that of what's placed first: as the
   // placement has them, or, where each is an item of the other's representation, the other way
-  // round, as OCCT takes them then. Neither, where one is an item of others alone, which OCCT
-  // takes as it is, and measures in a representation it isn't said to be in.
+  // round, as OCCT takes them then. Neither, where one is an item of others alone, whose place
+  // OCCT takes all the same (`is_only_of_others`).
   Placement placement(int by, int from, int to) {
     Handle(Standard_Transient) first, second;
     const auto item = entity<StepRepr_MappedItem>(by);
@@ -564,7 +562,8 @@ public:
       const bool is_turned = !(has_item(from, source) && has_item(to, target)) &&
                              has_item(from, target) && has_item(to, source);
       const auto &its = is_turned ? target : source, &other = is_turned ? source : target;
-      if (!is_only_of_others(from, its) && !is_only_of_others(to, other)) {
+      const bool is_a_map = !item.IsNull();
+      if (!is_only_of_others(from, its, is_a_map) && !is_only_of_others(to, other, is_a_map)) {
         all.frames = {frame_of(its), frame_of(other)};
       }
     }
@@ -573,25 +572,19 @@ public:
 
   // The units of each representation that holds, is held, or measures a placement. By the
   // context's unit entities, as the reader takes them, never by a unit's name.
-  std::vector<Units> units() const {
+  std::vector<Units> units() {
     std::set<int> measured;
     for (const Link &one : links_) {
       measured.insert({one.holder, one.held, one.from, one.to});
     }
     std::vector<Units> all;
-    std::unordered_map<const Standard_Transient *, Units> by_context;
     for (const int i : measured) {
       const auto rep = i == 0 ? Handle(StepRepr_Representation)()
                               : entity<StepRepr_Representation>(i);
       if (rep.IsNull()) {
         continue;
       }
-      const auto context = rep->ContextOfItems();
-      auto found = by_context.find(context.get());
-      if (found == by_context.end()) {
-        found = by_context.emplace(context.get(), units_of(context)).first;
-      }
-      all.push_back(found->second);
+      all.push_back(units_in(rep->ContextOfItems()));
       all.back().representation = i;
     }
     return all;
@@ -951,10 +944,40 @@ private:
     return true;
   }
 
-  // Whether `item` is one of some representation's, and none of `representation`'s.
-  bool is_only_of_others(int representation, const Handle(StepRepr_RepresentationItem) & item) {
-    return !has_item(representation, item) &&
-           shared_by(item, STANDARD_TYPE(StepRepr_Representation));
+  // Whether `item`, a frame that something in `representation` is placed by, is one of others'
+  // items and none of its own: a relationship then gives one shape's place by another's frame.
+  // A mapped item says whose each of its two is, so one `of_a_map` is as good as its own, but
+  // where the others measure it in another length.
+  bool is_only_of_others(int representation, const Handle(StepRepr_RepresentationItem) & item,
+                         bool of_a_map) {
+    if (has_item(representation, item)) {
+      return false;
+    }
+    const std::set<double> &others = lengths_of(item);
+    const auto rep = entity<StepRepr_Representation>(representation);
+    return of_a_map && !rep.IsNull()
+               ? others.count(units_in(rep->ContextOfItems()).length) < others.size()
+               : !others.empty();
+  }
+
+  // The length units of the representations, or the entities of a kind OCCT doesn't know with a
+  // context, that have `item` for one of their items: gone through once.
+  const std::set<double> &lengths_of(const Handle(StepRepr_RepresentationItem) & item) {
+    const auto [found, is_new] = lengths_.emplace(at(item), std::set<double>());
+    if (is_new) {
+      for (Interface_EntityIterator by = graph().Sharings(item); by.More(); by.Next()) {
+        if (const auto rep = Handle(StepRepr_Representation)::DownCast(by.Value());
+            !rep.IsNull()) {
+          found->second.insert(units_in(rep->ContextOfItems()).length);
+        }
+        for (const auto &context :
+             named_by(by.Value(), STANDARD_TYPE(StepRepr_RepresentationContext))) {
+          found->second.insert(
+              units_in(Handle(StepRepr_RepresentationContext)::DownCast(context)).length);
+        }
+      }
+    }
+    return found->second;
   }
 
   // Whether `item` is one of a representation's, whose items are gone through once.
@@ -1369,10 +1392,8 @@ private:
     } else if (const auto shape = mapped(map); !shape.IsNull()) {
       link({at(one), at(shape), Way::Nowhere, 0, 0, 0, false, {}, at(one)});
     } else {
-      // What isn't a shape, or isn't there.
-      const bool bare = !map.IsNull() && !map->MappedRepresentation().IsNull() &&
-                        !holds_solids(map->MappedRepresentation());
-      uses_.push_back({at(one), bare ? Fate::Bare : Fate::Left});
+      // What isn't a shape, whatever it holds, or isn't there.
+      uses_.push_back({at(one), Fate::Left});
     }
   }
 
@@ -1730,6 +1751,13 @@ private:
     return found->second;
   }
 
+  // The units `context` gives, each context gone through once.
+  const Units &units_in(const Handle(StepRepr_RepresentationContext) & context) {
+    const auto found = units_.find(context.get());
+    return found != units_.end() ? found->second
+                                 : units_.emplace(context.get(), units_of(context)).first->second;
+  }
+
   // The units `context` gives, each the size OCCT's reader finds
   // (STEPControl_ActorRead::PrepareUnits). Where there are two it takes the last, and where one is
   // of something else, as an inch of 25.4 radians, it takes the number for metres or radians.
@@ -1853,6 +1881,9 @@ private:
   // asked of does, and each `is_defined_otherwise` was is, and whether a transformation goes by
   // each frame `frames_in` came to.
   std::map<int, std::unordered_set<int>> items_;
+  // The units of each context `units_in` was asked of, and the lengths `lengths_of` found.
+  std::unordered_map<const Standard_Transient *, Units> units_;
+  std::map<int, std::set<double>> lengths_;
   std::map<int, bool> holds_solids_, defined_otherwise_, placing_;
   TopoDS_Shape shape_;
   Tally tally_;

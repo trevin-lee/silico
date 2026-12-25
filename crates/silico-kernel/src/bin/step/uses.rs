@@ -114,8 +114,9 @@ enum Misread<'a> {
     Number(&'a str),
     /// A scope: where a file has one, it lets two entities have one number.
     Scope,
-    /// A comment between a text and what follows it, which it takes for more of the text.
-    Comment,
+    /// More than spaces and line ends between a text and what follows it (a comment, a tab, a
+    /// page's end), which it takes for more of the text, on to a later one's end.
+    Text,
 }
 
 impl fmt::Display for Misread<'_> {
@@ -123,7 +124,10 @@ impl fmt::Display for Misread<'_> {
         match self {
             Misread::Number(number) => write!(f, "no entity's number is {number}"),
             Misread::Scope => write!(f, "it has a &SCOPE, which STEP no longer does"),
-            Misread::Comment => write!(f, "it has a comment right after a text"),
+            Misread::Text => write!(
+                f,
+                "it has more than spaces and line ends right after a text"
+            ),
         }
     }
 }
@@ -138,7 +142,7 @@ impl Statement<'_> {
         let is_one = |kind: &&str| {
             kind.ends_with("SHAPE_REPRESENTATION")
                 && *kind != "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION"
-                || *kind == "SHAPE_REPRESENTATION_WITH_PARAMETERS"
+                || kind.contains("SHAPE_REPRESENTATION_WITH_")
         };
         self.kinds.iter().any(is_one) && !self.is_any(&["DRAUGHTING_MODEL"])
     }
@@ -146,7 +150,7 @@ impl Statement<'_> {
     /// Whether, an item, it's of a kind that's no solid, or triangles, which are counted by
     /// themselves.
     fn is_no_solid(&self) -> bool {
-        let ends = ["_CURVE", "_SHELL", "_SURFACE"];
+        let ends = ["_CURVE", "_SURFACE"];
         let is_one = |kind: &&str| {
             ends.iter().any(|end| kind.ends_with(end)) || kind.starts_with("TESSELLATED_")
         };
@@ -156,8 +160,8 @@ impl Statement<'_> {
 
 /// The kinds of item, but those [`Statement::is_no_solid`] knows by how they begin or end, that
 /// are no solid: frames, points, curves, surfaces, what's made of those and encloses nothing, and
-/// measures. An item of any other kind may be one.
-const NO_SOLIDS: [&str; 35] = [
+/// measures. An item of any other kind may be one, a closed shell among them.
+const NO_SOLIDS: [&str; 41] = [
     "ADVANCED_FACE",
     "AXIS1_PLACEMENT",
     "AXIS2_PLACEMENT_2D",
@@ -167,6 +171,8 @@ const NO_SOLIDS: [&str; 35] = [
     "B_SPLINE_SURFACE_WITH_KNOTS",
     "CARTESIAN_POINT",
     "CIRCLE",
+    "COMPLEX_TRIANGULATED_FACE",
+    "COMPLEX_TRIANGULATED_SURFACE_SET",
     "CONNECTED_EDGE_SET",
     "CONNECTED_FACE_SET",
     "COORDINATES_LIST",
@@ -182,6 +188,8 @@ const NO_SOLIDS: [&str; 35] = [
     "LINE",
     "MEASURE_REPRESENTATION_ITEM",
     "OFFSET_CURVE_3D",
+    "OPEN_SHELL",
+    "ORIENTED_OPEN_SHELL",
     "PARABOLA",
     "PLANE",
     "POLYLINE",
@@ -190,6 +198,8 @@ const NO_SOLIDS: [&str; 35] = [
     "SHELL_BASED_WIREFRAME_MODEL",
     "SURFACE_OF_LINEAR_EXTRUSION",
     "SURFACE_OF_REVOLUTION",
+    "TRIANGULATED_FACE",
+    "TRIANGULATED_SURFACE_SET",
     "VALUE_REPRESENTATION_ITEM",
     "VECTOR",
     "VERTEX_POINT",
@@ -254,17 +264,22 @@ pub(super) struct Stated {
     /// The items of its shapes that are a solid, or may be one: what's neither a use nor of a kind
     /// that's no solid. Those are more than the solids OCCT knows. It passes by an item of a kind
     /// it doesn't know, as `SWEPT_DISK_SOLID` is, or one misspelt, and says nothing of one it
-    /// knows and makes nothing of, as `BLOCK` is.
+    /// knows and makes nothing of, as `BLOCK` is. And what a definition gives for a shape that's
+    /// a drawing's, or of another kind that isn't one's: OCCT makes nothing of it, whatever it
+    /// holds.
     pub(super) items: BTreeSet<u32>,
 }
 
 /// What `file` states ([`Stated`]).
 pub(super) fn stated(file: &[u8]) -> Stated {
     let [mut maps, mut moves, mut parts, mut shapes] = [const { BTreeSet::new() }; 4];
-    let mut listed: BTreeSet<u32> = BTreeSet::new();
+    let [mut listed, mut defined] = [const { BTreeSet::<u32>::new() }; 2];
     statements(file, |one| {
         if one.is_a_shape() {
             listed.extend(&one.lists);
+        } else if one.is_any(&["SHAPE_DEFINITION_REPRESENTATION"]) {
+            // What it defines the shape of, and by what.
+            defined.extend(one.refers_to.get(1));
         }
         let of = if one.is_any(&["REPRESENTATION_MAP", "CAMERA_USAGE"]) {
             &mut maps
@@ -295,6 +310,7 @@ pub(super) fn stated(file: &[u8]) -> Stated {
         }
     });
     all.uses.extend(maps.difference(&gone_by));
+    all.items.extend(defined.difference(&shapes));
     all
 }
 
@@ -313,10 +329,10 @@ fn statements<'a>(file: &'a [u8], mut each: impl FnMut(&Statement<'a>)) {
         at += 1;
         match byte {
             b'\'' => {
-                let is_commented;
-                (at, is_commented) = past_the_text(file, at);
-                if is_commented {
-                    one.misread = one.misread.or(Some(Misread::Comment));
+                let is_misread;
+                (at, is_misread) = past_the_text(file, at);
+                if is_misread {
+                    one.misread = one.misread.or(Some(Misread::Text));
                 }
             }
             b'/' if file.get(at) == Some(&b'*') => {
@@ -387,23 +403,33 @@ fn past_the_comment(rest: &[u8]) -> usize {
     end.map_or(rest.len(), |end| end + 2)
 }
 
-/// Past the text that `from` is in, past the first apostrophe before a comma or a closing
-/// parenthesis, as OCCT has it (an apostrophe in a text is written as two, but some write one:
-/// `'5' long'`); and whether it passed one before a comment, which may be where the text ends.
+/// Past the text that `from` is in, as OCCT has it: past the first apostrophe with a comma or a
+/// closing parenthesis after it, and nothing but spaces, line ends, and quotation marks between.
+/// (An apostrophe in a text is written as two, but some write one: `'5' long'`.) And whether it
+/// passed one that may be where the text ends, by all else ISO 10303-21 lets stand there: a
+/// comment, a control character, which it has a reader pass by, or a directive to a printer.
 fn past_the_text(file: &[u8], from: usize) -> (usize, bool) {
     let mut at = from;
-    let mut is_commented = false;
+    let mut is_misread = false;
     while let Some(&byte) = file.get(at) {
         at += 1;
         if byte == b'\'' {
-            let rest = file.get(at..).unwrap_or_default().trim_ascii_start();
-            if matches!(rest.first(), Some(b',' | b')')) {
+            let rest = file.get(at..).unwrap_or_default();
+            let ends = |byte: Option<&u8>| matches!(byte, Some(b',' | b')'));
+            let is_space = |byte: &&u8| matches!(byte, b' ' | b'\r' | b'\n' | b'"');
+            if ends(rest.iter().find(|byte| !is_space(byte))) {
                 break;
             }
-            is_commented |= rest.starts_with(b"/*");
+            let is_control = |byte: &u8| is_space(&byte) || byte.is_ascii_control();
+            let next = rest.iter().position(|byte| !is_control(byte));
+            let next = next.and_then(|next| rest.get(next..)).unwrap_or_default();
+            is_misread |= ends(next.first())
+                || [&b"/*"[..], b"\\N\\", b"\\F\\"]
+                    .iter()
+                    .any(|with| next.starts_with(with));
         }
     }
-    (at, is_commented)
+    (at, is_misread)
 }
 
 fn is_of_a_word(byte: &u8) -> bool {
@@ -535,13 +561,18 @@ mod tests {
             let says = "it has a &SCOPE, which STEP no longer does";
             assert_eq!(wrong(data).as_deref(), Some(says), "{data}");
         }
-        // A comment where a text may end, however far on it's taken to go.
+        // More than spaces where a text may end, however far on it's taken to go.
         for data in [
             "#1=X('a'/*b*/,#2);#2=X('c');",
             "#1=X('a' \n /**/ );#2=X('b');",
             "#1=X(('a','b'/* ' */),'c');",
+            "#1=X('a'\t,#2);#2=X('c');",
+            "#1=X('a' \r\n\x0c)\n;#2=X('c');",
+            "#1=X('a'\"\0,#2);#2=X('c');",
+            "#1=X('a'\\N\\,#2);#2=X('c');",
+            "#1=X('a' \\F\\);#2=X('c');",
         ] {
-            let says = "it has a comment right after a text";
+            let says = "it has more than spaces and line ends right after a text";
             assert_eq!(wrong(data).as_deref(), Some(says), "{data}");
         }
         for data in [
@@ -551,6 +582,8 @@ mod tests {
             "",
             "#1=X('&SCOPE','a/*b*/',/*c*/'d',/*&SCOPE*/#2)/*e*/;/*f*/",
             "#1=SCOPE(&X,ENDSCOPE);",
+            "#1=X('a' \r\n\" ,'b'\n);",
+            "#1=X('a\t,b','5'\tlong','\\N\\',\t'c');",
         ] {
             assert_eq!(wrong(data), None, "{data}");
         }
@@ -653,6 +686,34 @@ mod tests {
     }
 
     #[test]
+    fn what_a_part_has_for_its_shape_is_named_if_its_kind_isnt_one() {
+        for (kind, is_named) in [
+            ("SHAPE_REPRESENTATION('',(),#9)", false),
+            ("( REPRESENTATION('',(),#9) SHAPE_REPRESENTATION() )", false),
+            ("REPRESENTATION('',(),#9)", true),
+            ("DRAUGHTING_MODEL('',(),#9)", true),
+            (
+                "( DRAUGHTING_MODEL() REPRESENTATION('',(),#9) SHAPE_REPRESENTATION() )",
+                true,
+            ),
+        ] {
+            for of in [
+                "SHAPE_DEFINITION_REPRESENTATION(#1,#2)",
+                "( PROPERTY_DEFINITION_REPRESENTATION(#1,#2) SHAPE_DEFINITION_REPRESENTATION() )",
+            ] {
+                let file = format!("#1=PRODUCT_DEFINITION_SHAPE('','',#8);#2={kind};#3={of};");
+                let named = if is_named { &[2][..] } else { &[] };
+                let items = stated(file.as_bytes()).items;
+                assert_eq!(items, named.iter().copied().collect(), "{kind}, {of}");
+            }
+            // Another property's may be of any kind.
+            let of = "PROPERTY_DEFINITION_REPRESENTATION(#1,#2)";
+            let file = format!("#1=PROPERTY_DEFINITION('','',#8);#2={kind};#3={of};");
+            assert_eq!(stated(file.as_bytes()).items, BTreeSet::new(), "{kind}");
+        }
+    }
+
+    #[test]
     fn an_item_of_a_shape_is_a_solid_unless_its_a_use_or_of_a_kind_that_isnt_one() {
         let items = |file: &str| {
             stated(file.as_bytes())
@@ -665,6 +726,8 @@ mod tests {
             "SWEPT_DISK_SOLID('',#9,5.,$,0.,100.)",
             "BLOCK('',#9,1.,2.,3.)",
             "XBLOCK('',#9,1.,2.,3.)",
+            "CLOSED_SHELL('',(#9))",
+            "ORIENTED_CLOSED_SHELL('',*,#9,.T.)",
             "( BLOCK(#9,1.,2.,3.) GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') )",
             "TACTILE_ITEM('')",
         ] {
@@ -673,6 +736,7 @@ mod tests {
                 "SHAPE_REPRESENTATION('',(#1),#9)",
                 "XSHAPE_REPRESENTATION('',(#8,#1),#9)",
                 "( REPRESENTATION('',(#1),#9) SHAPE_REPRESENTATION() )",
+                "TESSELLATED_SHAPE_REPRESENTATION_WITH_ACCURACY_PARAMETERS('',(#1),#9,(1.))",
             ] {
                 assert_eq!(is(shape), [1], "{may_be_one}, {shape}");
             }
@@ -692,6 +756,7 @@ mod tests {
             "TRIMMED_CURVE('',#9,(),(),.T.,.PARAMETER.)",
             "( BOUNDED_CURVE() B_SPLINE_CURVE(3,(#9),.U.,.F.,.F.) CURVE() )",
             "OPEN_SHELL('',(#9))",
+            "TRIANGULATED_FACE('',#9,3,(),$,(),((1,2,3)))",
             "TESSELLATED_SOLID('',(#9),$)",
             "( MEASURE_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') )",
         ] {

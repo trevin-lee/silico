@@ -342,7 +342,6 @@ fn say_the_rest(rest: &[StepUse], assembly: &Assembly, uses: &mut Uses) {
         let fate = match one.fate {
             StepFate::Shown => Some(Fate::Shown),
             StepFate::Left => Some(Fate::Left),
-            StepFate::Bare => Some(Fate::Bare),
             StepFate::Tied if over => Some(Fate::Placed),
             StepFate::Passed if over || ends.contains(&0) => Some(Fate::Left),
             StepFate::Tied | StepFate::Passed => Some(Fate::Bare),
@@ -884,7 +883,6 @@ mod tests {
         for (fate, ends, became) in [
             (As::Shown, [2, 13], Some(Fate::Shown)),
             (As::Left, [77, 77], Some(Fate::Left)),
-            (As::Bare, [2, 13], Some(Fate::Bare)),
             (As::Tied, [2, 77], Some(Fate::Placed)),
             (As::Tied, [77, 13], Some(Fate::Placed)),
             (As::Tied, [11, 77], Some(Fate::Bare)),
