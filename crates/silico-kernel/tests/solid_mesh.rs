@@ -10,7 +10,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use super::brep_fixture::text;
+use super::brep_fixture::{text, with_crc};
 use super::close::assert_close;
 use super::cube_elements::cube;
 use super::exported::data;
@@ -30,9 +30,9 @@ use silico_core::mesh_worker::{Mesher as _, NoMesh, StopMesh};
 use silico_core::simulation::{Piece, Sizes};
 use silico_core::worker::{Worker, WorkerKind};
 use silico_kernel::{
-    BooleanOp, Primitive, Shape, SketchPlane, boolean, describe_whole, fillet, from_text_brep,
-    helix, make, make_box, make_faces, revolution, summarize, sweep_along, test_ops, thick_solid,
-    to_brep, translate,
+    BooleanOp, Primitive, Shape, SketchPlane, boolean, describe_whole, fillet, from_brep,
+    from_text_brep, helix, make, make_box, make_faces, revolution, summarize, sweep_along,
+    test_ops, thick_solid, to_brep, translate,
 };
 use silico_protocol::vec3::{cross, dot, norm, sub};
 use silico_protocol::{
@@ -843,6 +843,20 @@ fn a_solid_that_runs_through_itself_is_refused_in_the_meshers_words() {
     assert!(
         others.iter().all(|face| last.contains(face)),
         "{at_fault:?}"
+    );
+}
+
+#[test]
+fn a_real_part_whose_skin_gmsh_folds_is_refused_and_doesnt_end_the_mesher() {
+    // NIST's CTC 02, its AP203 file, at its automatic size: nine tetrahedra round one edge make
+    // two rings, of five and of four, and Netgen's optimizer took the nine for one, with a number
+    // it had never set for a point's (Gmsh's patch 0003). What Gmsh makes of the solid is still
+    // no mesh of it, since the elements lie over one another there, and the core refuses it.
+    let shape = from_brep(&with_crc(text("nist_ctc_02_asme1_ap203.bin"))).unwrap();
+    let (cause, _) = unsound(&shape, sizes(36.114_18, 7.222_836));
+    assert!(
+        cause.contains("is inside it, between two elements"),
+        "{cause}"
     );
 }
 

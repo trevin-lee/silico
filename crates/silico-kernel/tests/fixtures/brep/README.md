@@ -46,6 +46,13 @@ BinTools::Write(box, out, false, false, BinTools_FormatVersion_CURRENT);
   restrictions" and asks for acknowledgement, which this note gives: the model is NIST's
   (the National Institute of Standards and Technology's), converted here, not Silico's.
 
+- `nist_ctc_02_asme1_ap203.bin`: the one solid of NIST's CTC 02 test part, AP203 edition, from
+  the same page and under the same terms: read from its STEP file by FreeCAD 1.1.3, made
+  Silico's by `silico-brep-convert`, and written by `to_brep` as the corpus gives it to the mesh
+  worker, less its checksum. Meshed for a study at its automatic size, it has edges whose
+  tetrahedra make two rings, on which Netgen's optimizer in Gmsh used a number it never set
+  (`third_party/gmsh/patches/0003-one-ring-round-an-edge.patch`).
+
 - `mirrored_box.brep`: a text B-rep (not binary: read with `from_text_brep`) of a 10 × 20 × 30
   box mirrored in the plane x = 0 by FreeCAD 1.1.3 (`Part.makeBox(10, 20, 30).mirror(V(0, 0, 0),
   V(1, 0, 0)).exportBrep(...)`): the mirror is in its geometry, not a location, so each plane's
