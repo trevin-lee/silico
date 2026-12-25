@@ -126,8 +126,6 @@ jobs:
           key: ${{ steps.keys.outputs.occt }}
       - name: CalculiX
         run: pixi run ccx
-      # Until cases.json has been approved, and is committed: by_hand.py writes it.
-      - run: python3 -B tests/simulation/by_hand.py --write
       - name: Its answers, by hand and as they've been
         run: pixi run test-ccx "$RUNNER_TEMP/found"
       # The simulation worker with it, through the core's client. cargo is content with a run of no
