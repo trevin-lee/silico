@@ -44,7 +44,7 @@ use ui::{
     fields_of, from_the_front, hand_clock, hover_item, image_centre, in_status_bar, is_settled,
     lavapipe_render_state, leave_sketch, leave_sketch_unsettled, left_down_at, left_up_at,
     looks_from, meshes_settled, modify, modify_field, move_to, name_field, near_point, new_part,
-    ok_enabled, on_lavapipe, open_export, pad_extent, pads_extent, place_point_in, plain_read,
+    off, ok_enabled, on_lavapipe, open_export, pad_extent, pads_extent, place_point_in, plain_read,
     plates_pad_from_the_front, pointer_away, press, prompt, redo_by_key, rename_field,
     repaint_delay, retype, reversed_ticked, revert_asked_about, revert_asking, revert_discarding,
     save_as_of, select, selected_names, settled, shapes_painted, sketch_mode, sketch_read,
@@ -3587,10 +3587,7 @@ fn the_close_questions_save_writes_the_edit_then_closes() {
         anywhere(h, "Save changes to example.silico before closing?")
     });
     // The question's Save, not the application bar's.
-    h.query_all_by_role_and_label(Role::Button, "Save")
-        .last()
-        .unwrap()
-        .click_accesskit();
+    answer_question(&mut h, "Save");
     step_until(&mut h, "the tab closed", |h| h.state().tabs().is_empty());
     assert_eq!(names_in(&path), ["Block", "Pin", "HoleS"]);
     assert_eq!(never_waits::waits(), 0);
@@ -3657,8 +3654,7 @@ fn quitting_with_two_changed_documents_and_save_all_saves_both_then_closes_the_w
     // The saves held behind a check of the first: a second close while they run is
     // cancelled too, the quit closing the window only once every tab has gone.
     let (hold, check) = hold_queue(&f, &h, 0);
-    h.get_by_role_and_label(Role::Button, "Save all")
-        .click_accesskit();
+    answer_question(&mut h, "Save all");
     step(&mut h);
     step(&mut h);
     assert!(!h.state().tabs().is_empty());
@@ -3752,8 +3748,7 @@ fn a_hidden_window_told_to_close_with_an_edit_unsaved_comes_back_and_asks() {
         step(&mut h);
         assert!(anywhere(&h, asked));
         // Agreed to, the edit is saved, and the window closes.
-        h.get_by_role_and_label(Role::Button, "Save all")
-            .click_accesskit();
+        answer_question(&mut h, "Save all");
         step_until(&mut h, "the window closing", |h| {
             window_told(h, ViewportCommand::Close)
         });
@@ -3912,8 +3907,7 @@ fn a_quits_save_all_saves_every_part_and_ends_the_app_while_the_window_is_hidden
     });
     // a.silico's save still on its way as the window is hidden.
     let (hold, check) = hold_queue(&f, &h, 0);
-    h.get_by_role_and_label(Role::Button, "Save all")
-        .click_accesskit();
+    answer_question(&mut h, "Save all");
     step_until(&mut h, "the question answered", |h| {
         !anywhere(h, "Save changes before quitting?")
     });
@@ -4070,13 +4064,6 @@ fn pin_typed_over(f: &Fixture, typed: &str) -> (AppHarness, PathBuf) {
     (h, path)
 }
 
-/// Whether the button `label` of the question up is off, or no question is up.
-fn off(h: &AppHarness, label: &str) -> bool {
-    h.query_all_by_role_and_label(Role::Button, label)
-        .last()
-        .is_none_or(|node| !is_on(&node))
-}
-
 /// The close's question `asks` up, saying `waits` of a change it closes over still to answer,
 /// its `save` off.
 fn asked_waiting(h: &mut AppHarness, asks: &str, waits: &str, save: &str) {
@@ -4130,15 +4117,21 @@ fn b_opened(f: &Fixture, h: &mut AppHarness) -> PathBuf {
     b
 }
 
-/// Twenty frames, a third of a second, no close asked about, nor the window's asked for again.
-fn no_close_asked(h: &mut AppHarness) {
-    no_close_asked_for(h, 20);
+/// The app's time stopped: every frame drawn from here is at one instant, till it's
+/// [`moved_on`]. So how long a close waits is the test's to say, however long its answers take.
+fn time_stopped(h: &mut AppHarness) {
+    h.input_mut().time = Some(h.ctx.input(|input| input.time));
 }
 
-/// As [`no_close_asked`], `frames` frames: ten are a sixth of a second, less than a close waits
-/// for an answer before it asks.
-fn no_close_asked_for(h: &mut AppHarness, frames: usize) {
-    for _ in 0..frames {
+/// The stopped time moved on by `seconds`, from the next frame.
+fn moved_on(h: &mut AppHarness, seconds: f64) {
+    let stopped = h.input_mut().time.expect("time runs on");
+    h.input_mut().time = Some(stopped + seconds);
+}
+
+/// Twenty frames, no close asked about, nor the window's asked for again.
+fn no_close_asked(h: &mut AppHarness) {
+    for _ in 0..20 {
         step(h);
         assert!(!anywhere(h, QUIT_ASKS) && !anywhere(h, CLOSE_ASKS), "asked");
         assert!(!window_told(h, ViewportCommand::Close), "closed");
@@ -4228,8 +4221,12 @@ fn the_windows_close_goes_on_though_a_tabs_is_asked_for_while_it_waits() {
     let waits = "Changes to a.silico, b.silico aren't finished yet. Save all waits for them; \
                  Don't save stops them.";
     asked_waiting(&mut h, QUIT_ASKS, waits, "Save all");
-    for (hold, check) in held {
+    // Both let go first: each holds the other's check from its next step.
+    let checks = held.map(|(hold, check)| {
         hold.release();
+        check
+    });
+    for check in checks {
         let _ = check.wait();
     }
     save_comes_on(&mut h, waits, "Save all");
@@ -4248,11 +4245,13 @@ fn a_tabs_close_that_waited_asks_once_a_question_opened_meanwhile_has_gone() {
     settled(&mut h);
     f2_typed(&mut h, "PinQ", "Dowel");
     let (hold, check) = hold_queue(&f, &h, 0);
+    time_stopped(&mut h);
     h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
     step(&mut h);
     let revert = "Revert a.silico to saved?";
     from_file_menu(&mut h, "Revert to saved");
     step_until(&mut h, "Revert's question", |h| anywhere(h, revert));
+    moved_on(&mut h, 1.0);
     no_close_asked(&mut h);
     assert!(anywhere(&h, revert));
     answer_question(&mut h, "Cancel");
@@ -4352,18 +4351,20 @@ fn close_called_off_by_a_refusal(
     let (hold, check) = hold_queue(f, h, 0);
     let theirs = written_by_another(path);
     edit(h);
+    time_stopped(h);
     h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
+    no_close_asked(h);
     if asked {
+        moved_on(h, 0.3);
         let waits = "A change to Pin isn't finished yet. Save waits for it; Don't save stops it.";
         asked_waiting(h, CLOSE_ASKS, waits, "Save");
-    } else {
-        no_close_asked_for(h, 10);
     }
     hold.release();
     let _ = check.wait();
     answered(f, h, 0);
     step(h);
     assert!(h.state().tabs()[0].message.is_some());
+    moved_on(h, 1.0);
     no_close_asked(h);
     assert_eq!(tab_names(h), ["a.silico"]);
     assert!(h.state().tabs()[0].message.is_some());
@@ -4603,16 +4604,23 @@ const SPLIT_WAITS: &str =
 fn a_close_held_a_quarter_second_asks_and_its_save_comes_on_once_the_change_is_in() {
     let f = fixture();
     let (mut h, path) = split_held(&f);
-    let command = eframe::egui::Modifiers::COMMAND;
-    h.key_press_modifiers(command, eframe::egui::Key::W);
-    no_close_asked_for(&mut h, 10);
-    // The frame it asks at is asked for: nothing else may come to wake the window.
-    assert!(repaint_delay(&h).unwrap() <= Duration::from_millis(250));
-    // Asked again, it doesn't wait longer: ten frames more are a third of a second in all.
-    h.key_press_modifiers(command, eframe::egui::Key::W);
-    for _ in 0..10 {
-        step(&mut h);
-    }
+    let close = |h: &mut AppHarness| {
+        h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
+        for _ in 0..20 {
+            step(h);
+        }
+        anywhere(h, SPLIT_ASKS)
+    };
+    time_stopped(&mut h);
+    assert!(!close(&mut h));
+    moved_on(&mut h, 0.2);
+    // Pressed again, it waits no longer for that; and the frame it asks at is asked for, as
+    // nothing else may come to wake the window.
+    assert!(!close(&mut h));
+    assert!(repaint_delay(&h).unwrap() <= Duration::from_millis(51));
+    moved_on(&mut h, 0.06);
+    step(&mut h);
+    step(&mut h);
     assert!(anywhere(&h, SPLIT_ASKS));
     asked_waiting(&mut h, SPLIT_ASKS, SPLIT_WAITS, "Save");
     // Enter is no one's, and isn't kept for when Save comes on.
@@ -4789,6 +4797,53 @@ fn a_close_names_no_feature_while_an_older_change_waits() {
 }
 
 #[test]
+fn a_change_sent_while_the_question_is_up_is_waited_for_and_its_refusal_calls_the_close_off() {
+    let f = fixture();
+    let (mut h, path) = f.opened("a.silico", EXAMPLE);
+    pin_renamed(&mut h, "a.silico");
+    settled(&mut h);
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
+    step_until(&mut h, "the question", |h| anywhere(h, CLOSE_ASKS));
+    assert!(!off(&h, "Save"));
+    // Sent by nothing a person does with the question up, as a drag's end under it is: a name
+    // the core refuses.
+    let (hold, check) = hold_queue(&f, &h, 0);
+    let sessions = Arc::clone(h.state().sessions());
+    let hole = silico_core::document::FeatureId::new("m3tq8v0z").unwrap();
+    h.state_mut().tabs_mut()[0].rename(&sessions, hole, "");
+    step(&mut h);
+    let waits = "A change to Hole isn't finished yet. Save waits for it; Don't save stops it.";
+    asked_waiting(&mut h, CLOSE_ASKS, waits, "Save");
+    hold.release();
+    let _ = check.wait();
+    step_until(&mut h, "refused", |h| h.state().tabs()[0].message.is_some());
+    assert!(!anywhere(&h, CLOSE_ASKS));
+    no_close_asked(&mut h);
+    assert!(h.state().tabs()[0].unsaved(), "Pin's name dropped");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), EXAMPLE);
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn a_body_box_held_back_in_a_tab_not_shown_is_sent_as_the_window_closes() {
+    // Another tab is shown, whose frames send nothing of this one's dialog.
+    let f = fixture();
+    let (mut h, _, hold) = body_box_held_back(&f);
+    let other = f.file("b.silico", EXAMPLE);
+    h.state_mut().open(other.to_str().unwrap(), false);
+    step_until(&mut h, "b shown", |h| tab_names(h).len() == 2);
+    close_window(&mut h);
+    let waits = "A change to between.silico isn't finished yet. Save all waits for it; Don't \
+                 save stops it.";
+    asked_waiting(&mut h, QUIT_ASKS, waits, "Save all");
+    hold.release();
+    save_comes_on(&mut h, waits, "Save all");
+    let text = text_of(&f.sessions, &h);
+    assert!(text.contains(r#""tool": "e0000001""#), "{text}");
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
 fn a_hidden_windows_close_held_waits_from_the_frame_that_shows_it() {
     let f = fixture();
     let (mut h, _) = pin_typed_over(&f, "Dowel");
@@ -4797,7 +4852,9 @@ fn a_hidden_windows_close_held_waits_from_the_frame_that_shows_it() {
     refused.extend(BACK);
     assert_eq!(hidden_tick(&mut h, false, true), refused);
     assert_eq!(hidden_tick(&mut h, false, false), []);
-    no_close_asked_for(&mut h, 10);
+    time_stopped(&mut h);
+    no_close_asked(&mut h);
+    moved_on(&mut h, 0.3);
     let waits =
         "A change to a.silico isn't finished yet. Save all waits for it; Don't save stops it.";
     asked_waiting(&mut h, QUIT_ASKS, waits, "Save all");
@@ -4874,8 +4931,7 @@ fn a_quit_whose_save_is_a_conflict_keeps_that_document_and_the_window_open() {
         h.query_by_label_contains("Save changes before quitting?")
             .is_some()
     });
-    h.get_by_role_and_label(Role::Button, "Save all")
-        .click_accesskit();
+    answer_question(&mut h, "Save all");
     step_until(&mut h, "b closed and the quit stopped", |h| {
         h.state().tabs().len() == 1
             && h.query_by_label_contains("Quit stopped: a.silico")
@@ -5494,8 +5550,7 @@ fn ctrl_z_while_quits_save_waits_never_drops_the_save_that_closes() {
     });
     // The session's queue held, so the quit's save waits behind it.
     let (hold, check) = hold_queue(&f, &h, 0);
-    h.get_by_role_and_label(Role::Button, "Save all")
-        .click_accesskit();
+    answer_question(&mut h, "Save all");
     step(&mut h);
     step(&mut h);
     h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::Z);
@@ -5654,8 +5709,7 @@ fn a_quit_while_a_save_runs_closes_once_it_has_saved() {
         h.query_by_label_contains("Save changes before quitting?")
             .is_some()
     });
-    h.get_by_role_and_label(Role::Button, "Save all")
-        .click_accesskit();
+    answer_question(&mut h, "Save all");
     step(&mut h);
     hold.release();
     let _ = check.wait();
@@ -5708,10 +5762,7 @@ fn the_name_field_is_off_while_its_tab_closes() {
     step_until(&mut h, "the question", |h| {
         anywhere(h, "Save changes to example.silico before closing?")
     });
-    h.query_all_by_role_and_label(Role::Button, "Save")
-        .last()
-        .unwrap()
-        .click_accesskit();
+    answer_question(&mut h, "Save");
     step_until(&mut h, "the save sent", |h| h.state().tabs()[0].saves == 1);
     step(&mut h);
     assert!(h.state().tabs()[0].closing(), "not closing");
@@ -5823,8 +5874,7 @@ fn a_revert_after_a_quits_save_waits_behind_it_and_the_quit_closes() {
     });
     // The session's queue held, so the quit's save waits behind it.
     let (hold, check) = hold_queue(&f, &h, 0);
-    h.get_by_role_and_label(Role::Button, "Save all")
-        .click_accesskit();
+    answer_question(&mut h, "Save all");
     step(&mut h);
     step(&mut h);
     h.get_by_label("File").click();
@@ -7230,8 +7280,7 @@ fn a_name_past_the_basic_plane_is_saved_as_typed() {
 #[test]
 fn a_quit_asked_while_a_save_waits_queued_keeps_that_save_and_closes() {
     // A keystroke in flight behind the session's held queue, then Ctrl+S (queued behind
-    // it), then a quit, its Save all off till the keystroke's in: both edits are saved, and
-    // the window closes.
+    // it), then a quit: both edits are saved, and the window closes by itself.
     let f = fixture();
     let (mut h, path) = f.opened("example.silico", EXAMPLE);
     step_until(&mut h, "its features", |h| shows(h, "Timeline", "Pin"));
@@ -7251,8 +7300,7 @@ fn a_quit_asked_while_a_save_waits_queued_keeps_that_save_and_closes() {
     asked_waiting(&mut h, QUIT_ASKS, waits, "Save all");
     hold.release();
     let _ = check.wait();
-    save_comes_on(&mut h, waits, "Save all");
-    answer_question(&mut h, "Save all");
+    // Unanswered: once the save's in, nothing is left to ask about.
     step_until_event(&mut h, |h| window_told(h, ViewportCommand::Close));
     assert_eq!(names_in(&path), ["Block", typed.as_str(), "Hole"]);
     assert_eq!(never_waits::waits(), 0);
@@ -9496,10 +9544,7 @@ fn a_dialog_and_create_are_off_while_the_tab_closes() {
     step_until(&mut h, "the question", |h| {
         anywhere(h, "Save changes to example.silico before closing?")
     });
-    h.query_all_by_role_and_label(Role::Button, "Save")
-        .last()
-        .unwrap()
-        .click_accesskit();
+    answer_question(&mut h, "Save");
     step_until(&mut h, "the save sent", |h| h.state().tabs()[0].saves == 1);
     step(&mut h);
     assert!(h.state().tabs()[0].closing());
@@ -11482,10 +11527,7 @@ fn export_is_off_while_a_feature_dialog_is_open_or_the_tab_closes() {
     step_until(&mut h, "the question", |h| {
         anywhere(h, "Save changes to example.silico before closing?")
     });
-    h.query_all_by_role_and_label(Role::Button, "Save")
-        .last()
-        .unwrap()
-        .click_accesskit();
+    answer_question(&mut h, "Save");
     step_until(&mut h, "the save sent", |h| h.state().tabs()[0].saves == 1);
     step(&mut h);
     assert!(h.state().tabs()[0].closing());
@@ -18719,8 +18761,7 @@ fn a_file_dropped_while_a_quit_closes_the_tabs_isnt_opened_and_the_window_still_
     });
     // Save all, its save held: the quit closing the tabs, no question asked.
     let (hold, check) = hold_queue(&f, &h, 0);
-    h.get_by_role_and_label(Role::Button, "Save all")
-        .click_accesskit();
+    answer_question(&mut h, "Save all");
     step_until(&mut h, "the question answered", |h| {
         h.query_by_label_contains("Save changes before quitting?")
             .is_none()
@@ -18763,8 +18804,7 @@ fn new_part_while_a_quit_closes_the_tabs(by: NewBy) {
             .is_some()
     });
     let (hold, check) = hold_queue(&f, &h, 0);
-    h.get_by_role_and_label(Role::Button, "Save all")
-        .click_accesskit();
+    answer_question(&mut h, "Save all");
     step_until(&mut h, "the question answered", |h| {
         h.query_by_label_contains("Save changes before quitting?")
             .is_none()
@@ -18884,8 +18924,7 @@ fn quit_with_save_all_held(f: &Fixture, h: &mut AppHarness) -> (Hold, Running<Ch
             .is_some()
     });
     let (hold, check) = hold_queue(f, h, 0);
-    h.get_by_role_and_label(Role::Button, "Save all")
-        .click_accesskit();
+    answer_question(h, "Save all");
     step_until(h, "the question answered", |h| {
         h.query_by_label_contains("Save changes before quitting?")
             .is_none()
@@ -38052,10 +38091,7 @@ fn closing_in_sketch(f: &Fixture) -> (AppHarness, Hold, Running<CheckAnswer>) {
     step_until(&mut h, "the question", |h| {
         anywhere(h, "Save changes to crossed.silico before closing?")
     });
-    h.query_all_by_role_and_label(Role::Button, "Save")
-        .last()
-        .unwrap()
-        .click_accesskit();
+    answer_question(&mut h, "Save");
     step_until(&mut h, "the save sent", |h| h.state().tabs()[0].saves == 1);
     step(&mut h);
     assert!(h.state().tabs()[0].closing());
@@ -47691,10 +47727,7 @@ fn the_menus_items_say_the_document_is_closing_while_it_closes() {
     step_until(&mut h, "the question", |h| {
         anywhere(h, "Save changes to example.silico before closing?")
     });
-    h.query_all_by_role_and_label(Role::Button, "Save")
-        .last()
-        .unwrap()
-        .click_accesskit();
+    answer_question(&mut h, "Save");
     step_until(&mut h, "the save sent", |h| h.state().tabs()[0].saves == 1);
     step(&mut h);
     assert!(h.state().tabs()[0].closing());
@@ -56905,10 +56938,7 @@ fn an_arrows_drag_stops_editing_once_its_tab_begins_to_close() {
     step_until(&mut h, "the question", |h| {
         anywhere(h, "Save changes to plate.silico before closing?")
     });
-    h.query_all_by_role_and_label(Role::Button, "Save")
-        .last()
-        .unwrap()
-        .click_accesskit();
+    answer_question(&mut h, "Save");
     step_until(&mut h, "closing", |h| h.state().tabs()[0].closing());
     let sent = h.state().tabs()[0].edits.sent;
     // The pointer on up the arrow: nothing more of the dialog's.
@@ -57018,10 +57048,7 @@ fn a_value_held_back_when_the_tab_begins_to_close_is_saved_as_its_field_shows() 
     step_until(&mut h, "the question", |h| {
         anywhere(h, "Save changes to plate.silico before closing?")
     });
-    h.query_all_by_role_and_label(Role::Button, "Save")
-        .last()
-        .unwrap()
-        .click_accesskit();
+    answer_question(&mut h, "Save");
     step_until(&mut h, "closing", |h| h.state().tabs()[0].closing());
     for _ in 0..5 {
         step(&mut h);
@@ -57036,25 +57063,22 @@ fn a_value_held_back_when_the_tab_begins_to_close_is_saved_as_its_field_shows() 
     assert_eq!(never_waits::waits(), 0);
 }
 
-#[test]
-fn a_body_box_held_back_behind_an_edit_when_the_tab_begins_to_close_is_saved_as_it_shows() {
-    // #483: Edit Feature on Joined, the union of Second and Third, beside a spare body made
-    // before it; the session's queue held so each edit stays out. The target box takes
-    // First (sent, unanswered); the tool box then takes Spare, held back behind that edit (a
-    // box of one body waits for its feature's edit). Close, then Save, off till both are in:
-    // the save writes the bodies the boxes show, First and Spare.
-    let f = fixture();
+/// Edit Feature on Joined, the union of Second and Third, beside a spare body made before it,
+/// in `between.silico`; the session's queue held so each edit stays out. The target box takes
+/// First (sent, unanswered); the tool box then takes Spare, held back behind that edit (a box of
+/// one body waits for its feature's edit). The harness, the file, and the hold.
+fn body_box_held_back(f: &Fixture) -> (AppHarness, PathBuf, Hold) {
     let spared = UNION_BETWEEN.replace(
         "    {\"id\": \"n0000001\"",
         "    {\"id\": \"e0000001\", \"type\": \"box\", \"v\": 1, \"name\": \"Spare\", \"position\": [0, 30, 0], \"length\": 10, \"width\": 10, \"height\": 10},\n    {\"id\": \"n0000001\"",
     );
-    let (mut h, record) = union_between_of(&f, &spared, "Spare");
+    let (mut h, record) = union_between_of(f, &spared, "Spare");
     let path = f.dir.path().join("between.silico");
     edit_from_the_timeline(&mut h, "Joined");
     step_until(&mut h, "its dialog", |h| {
         h.query_by_role_and_label(Role::Dialog, "Union").is_some()
     });
-    let (hold, _check) = hold_queue(&f, &h, 0);
+    let (hold, _check) = hold_queue(f, &h, 0);
     let first = body_of(&h, "c0000001");
     let spare = body_of(&h, "e0000001");
     click_face(&mut h, &record, first, 1);
@@ -57074,6 +57098,15 @@ fn a_body_box_held_back_behind_an_edit_when_the_tab_begins_to_close_is_saved_as_
         [Sent::Begin, Sent::Edit("base".to_owned())],
         "the tool box wasn't held back"
     );
+    (h, path, hold)
+}
+
+#[test]
+fn a_body_box_held_back_behind_an_edit_when_the_tab_begins_to_close_is_saved_as_it_shows() {
+    // #483: Close, then Save, off till both edits are in: the save writes the bodies the boxes
+    // show, First and Spare.
+    let f = fixture();
+    let (mut h, path, hold) = body_box_held_back(&f);
     h.get_by_label("Close between.silico").click_accesskit();
     let asks = "Save changes to between.silico before closing?";
     let waits = "A change to Joined isn't finished yet. Save waits for it; Don't save stops it.";
@@ -57128,10 +57161,7 @@ fn a_drags_release_in_the_frame_another_tab_is_shown_is_saved_as_its_field_shows
     step_until(&mut h, "the question", |h| {
         anywhere(h, "Save changes to plate.silico before closing?")
     });
-    h.query_all_by_role_and_label(Role::Button, "Save")
-        .last()
-        .unwrap()
-        .click_accesskit();
+    answer_question(&mut h, "Save");
     step_until(&mut h, "the plate's tab closed", |h| {
         h.state().tabs().len() == 1
     });
@@ -60511,7 +60541,7 @@ fn a_field_drawn_off_of_its_own_once_the_question_has_gone_is_given_no_focus_whe
     let folder = path.parent().unwrap().to_owned();
     let was = std::fs::metadata(&folder).unwrap().permissions();
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
-    on_button(&h, "Save").click_accesskit();
+    answer_question(&mut h, "Save");
     step_until(&mut h, "closing, the question gone", |h| {
         h.state().tabs()[0].closing() && !anywhere(h, question)
     });

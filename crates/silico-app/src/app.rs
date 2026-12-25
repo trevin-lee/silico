@@ -698,8 +698,8 @@ pub struct App<P: Clients + 'static> {
     /// The closes of sessions whose opens answered while a quit closed the tabs (`take_open`),
     /// never tabs: the window closes once they've answered too.
     late_closes: Vec<Running<Closed>>,
-    /// The close whose tabs' changes aren't all answered, if one is, and when it was asked
-    /// ([`resume_close`](App::resume_close)).
+    /// The close asked for and not yet gone on with, if one is, its tabs' changes not all
+    /// answered or its question up, and since when ([`resume_close`](App::resume_close)).
     held_close: Option<(Held, f64)>,
     /// How high its question's line of what it waits for was drawn, if it was: its room kept
     /// once the line has gone, so no button moves.
@@ -2905,8 +2905,8 @@ impl<P: Clients + 'static> App<P> {
         true
     }
 
-    /// `close`'s question asked. An export dialog it replaces is cancelled, as its Cancel
-    /// would.
+    /// `close`'s question asked, the close held till it's answered. An export dialog it
+    /// replaces is cancelled, as its Cancel would.
     fn ask_close(&mut self, close: Held) {
         if let Some(Asking::Export(id)) = self.asking
             && let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id)
@@ -2915,13 +2915,14 @@ impl<P: Clients + 'static> App<P> {
         }
         self.export = None;
         self.asking = Some(close.question());
+        self.held_close = Some((close, self.frame_time));
         self.close_line = 0.0;
     }
 
-    /// The close held gone on with (Fable, 2026-12-24, #802): once its tabs' changes are all
-    /// answered, asked for again, or left to its question, if that's up; called off by one
-    /// refused; and asked about once it has waited [`CLOSE_WAIT`], its Save off, and what it
-    /// waits for said, till they're answered.
+    /// The close held gone on with (Fable, 2026-12-24, #802): called off by a change refused;
+    /// asked about once it has waited [`CLOSE_WAIT`] for its tabs' changes, its Save off, and
+    /// what it waits for said, till they're answered; and, once they all are, asked for again,
+    /// or left to its question, if that's up and anything is unsaved.
     fn resume_close(&mut self, ctx: &egui::Context) {
         let Some((close, since)) = self.held_close else {
             return;
@@ -2955,10 +2956,10 @@ impl<P: Clients + 'static> App<P> {
             ctx.request_repaint();
             return;
         }
-        self.held_close = None;
         if asked && closing.any(Tab::unsaved) {
             return;
         }
+        self.held_close = None;
         if asked {
             self.asking = None;
         }

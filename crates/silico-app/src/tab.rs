@@ -6028,11 +6028,13 @@ impl Tab {
     }
 
     /// What a close does first (#802): as the person's next action, the last refusal let go;
-    /// and text they typed in one of the tab's own fields and haven't sent, sent as the
-    /// field's Enter sends it. A name's field closes. The Modify box keeps text it can't
-    /// send; but one whose sketch can't be read, which isn't drawn, is let go, saying so.
+    /// what a dialog holds back sent; and text they typed in one of the tab's own fields and
+    /// haven't sent, sent as the field's Enter sends it. A name's field closes. The Modify box
+    /// keeps text it can't send; but one whose sketch can't be read, which isn't drawn, is let
+    /// go, saying so.
     pub fn send_typed<P: Clients + 'static>(&mut self, sessions: &Arc<Sessions<P>>) {
         self.hush();
+        self.flush_held(sessions);
         if let Some(renaming) = self.renaming.take() {
             self.finish_rename(sessions, renaming.feature, &renaming.text);
         }
