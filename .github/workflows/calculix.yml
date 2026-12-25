@@ -1,8 +1,9 @@
 # CalculiX, the simulation workspace's solver, built from source with the deterministic recipe
 # (third_party/calculix) and held to what it's been found to give, on both platforms:
 # tests/simulation/run.sh. On GitHub's hosted runners, for a pull request or a push to main that
-# changes what it's built from or what it's held to, or on dispatch. Advisory, as the determinism
-# lane is: no crate uses CalculiX yet, so the gate doesn't build it.
+# changes what it's built from, what it's held to, or what runs it, or on dispatch. Advisory, as the
+# determinism lane is: the gate doesn't build CalculiX, and leaves out the simulation worker's tests
+# that need it (.config/nextest.toml), so they run here.
 #
 # Nothing here publishes CalculiX, compiled or linked, in a cache or an artifact, and nothing may
 # until what of it is Silico's is under a licence CalculiX's takes (third_party/calculix/README.md,
@@ -19,6 +20,12 @@ on:
       - third_party/occt/**
       - tests/golden/simulation/**
       - tests/simulation/**
+      # What the simulation worker's tests with it are of. The gate and simulation-macos.yml run
+      # the rest of what they stand on, with a small program in its place.
+      - crates/silico-core/src/simulation/**
+      - crates/silico-core/src/simulation_worker.rs
+      - crates/silico-protocol/src/deck.rs
+      - crates/silico-simulation/**
       - .github/workflows/calculix.yml
   push:
     branches: [main]
@@ -30,6 +37,12 @@ on:
       - third_party/occt/**
       - tests/golden/simulation/**
       - tests/simulation/**
+      # What the simulation worker's tests with it are of. The gate and simulation-macos.yml run
+      # the rest of what they stand on, with a small program in its place.
+      - crates/silico-core/src/simulation/**
+      - crates/silico-core/src/simulation_worker.rs
+      - crates/silico-protocol/src/deck.rs
+      - crates/silico-simulation/**
       - .github/workflows/calculix.yml
   workflow_dispatch:
 
@@ -101,6 +114,18 @@ jobs:
         run: pixi run ccx
       - name: Its answers, by hand and as they've been
         run: pixi run test-ccx "$RUNNER_TEMP/found"
+      # The simulation worker with it, through the core's client. cargo is content with a run of no
+      # tests, and this isn't.
+      - name: The simulation worker's solves with it
+        timeout-minutes: 30
+        env:
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: |
+          set -euo pipefail
+          pixi run cargo test -p silico-simulation --test ccx | tee "$RUNNER_TEMP/worker"
+          grep -E '^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; 0 filtered out' \
+            "$RUNNER_TEMP/worker"
       # What it gave, never the program.
       - if: ${{ failure() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

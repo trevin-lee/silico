@@ -1,6 +1,6 @@
 # Simulation
 
-**Status: proposed (2026-12-24). Only the core's side of SIM.3 is built, and SIM.2 but for reading memory on macOS and its test with `ccx` itself; no command reaches either, and it has no milestone number.** The maintainer pulled it forward from ROADMAP.md's stage 3 on 2026-12-24, to run beside the milestones under way: studies, then a design, then his approval of the prototype, then the app, with static stress first. Its design is docs/design/simulation.md (*the design*), decided by Fable on 2026-12-24 with the maintainer's veto open. Its sources:
+**Status: proposed (2026-12-24). Only the core's side of SIM.3 is built, and SIM.2 but for reading memory on macOS; no command reaches either, and it has no milestone number.** The maintainer pulled it forward from ROADMAP.md's stage 3 on 2026-12-24, to run beside the milestones under way: studies, then a design, then his approval of the prototype, then the app, with static stress first. Its design is docs/design/simulation.md (*the design*), decided by Fable on 2026-12-24 with the maintainer's veto open. Its sources:
 
 - **docs/ports/fem.md** (#777): what FreeCAD 1.1.3's FEM module does with CalculiX, its fixes by hash, the tests to port, and 22 questions, which the design's section 20 answers.
 - **docs/study/simulation-ux.md** (#772): what SolidWorks Simulation and Fusion do.

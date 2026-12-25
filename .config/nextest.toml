@@ -1,6 +1,11 @@
 # A test that runs past 2 minutes is treated as hung and fails.
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 4 }
+# Left out, and counted as skipped: the simulation worker's tests with CalculiX's solver itself
+# (silico-simulation's tests/ccx.rs), which fail where `pixi run ccx` hasn't built it, as in the
+# gate. The CalculiX lane runs them (.github/workflows/calculix.yml), and so does
+# `cargo nextest run --ignore-default-filter -p silico-simulation`.
+default-filter = 'not binary_id(silico-simulation::ccx)'
 
 # M5.12's scripted slice (silico-app's tests/slice.rs): the bracket built through the app on
 # the real workers and lavapipe, its exports read back by FreeCAD: about 135 s unloaded, 225 s

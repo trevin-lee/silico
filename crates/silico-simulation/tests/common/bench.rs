@@ -1,6 +1,7 @@
 //! A bench for a solve: the real worker, a small program in the solver's place
 //! (src/bin/silico-simulation-test-program.rs), a directory where its solves run, and the
 //! check that each leaves no process and no directory.
+#![allow(dead_code)]
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -113,6 +114,15 @@ impl Bench {
             within_wait(&format!("process {pid} gone"), || !runs(&pid));
         }
     }
+}
+
+/// This machine's memory, in bytes, as the system says it.
+#[cfg(target_os = "linux")]
+pub fn machine_memory() -> u64 {
+    let info = std::fs::read_to_string("/proc/meminfo").unwrap();
+    let total = info.lines().find_map(|line| line.strip_prefix("MemTotal:"));
+    let total = total.unwrap().trim().strip_suffix(" kB").unwrap();
+    total.parse::<u64>().unwrap() * 1024
 }
 
 /// Whether process `pid` runs: not gone, nor a zombie its new parent hasn't reaped.

@@ -242,7 +242,7 @@ pub fn worker_path() -> Result<PathBuf, Error> {
 
 /// CalculiX's solver: [`CCX_ENV`], or `ccx` next to the running executable.
 pub fn ccx_path() -> Result<PathBuf, Error> {
-    // SEAM: SIM.1's task, which builds it.
+    // SEAM: it's built into target/ccx, and nothing puts it beside Silico yet (SIM.9).
     crate::worker::worker_path(CCX_ENV, "ccx", "CalculiX solver", "pixi run ccx")
 }
 

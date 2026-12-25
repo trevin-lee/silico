@@ -11,6 +11,8 @@ use silico_core::simulation_worker::{
 use silico_core::{Error, ErrorCode};
 use silico_protocol::{Blob, MemoryWatch};
 
+#[cfg(target_os = "linux")]
+use crate::bench::machine_memory;
 use crate::bench::{AMPLE, BRACKET, Bench, PROGRAM, WORKER};
 
 /// `error` is this study's, of this kind, saying this.
@@ -198,10 +200,7 @@ fn a_solver_that_never_ends_is_stopped_at_its_time() {
 #[cfg(target_os = "linux")]
 fn a_solver_past_its_memory_is_stopped_saying_what_it_held() {
     const MIB: u64 = 1024 * 1024;
-    let info = std::fs::read_to_string("/proc/meminfo").unwrap();
-    let total = info.lines().find_map(|line| line.strip_prefix("MemTotal:"));
-    let total = total.unwrap().trim().strip_suffix(" kB").unwrap();
-    let total = total.parse::<u64>().unwrap() * 1024;
+    let total = machine_memory();
     let limits = SolveLimits {
         memory_share: (64 * MIB) as f64 / total as f64,
         ..AMPLE
