@@ -86,12 +86,10 @@ pub(super) fn balance(
     if !within(rounding, MOST_ROUNDING * loaded) {
         return Err(swallowed(deck, movements, rounding, loaded, roughest.0));
     }
-    // A solver works each force from those before it, so where a node hardly moves, and its own
-    // force has next to no rounding, it still has some of theirs.
-    let usual = sums.iter().map(|(.., size)| size).sum::<f64>() / sums.len() as f64;
+    let usual = usual(deck, &sums);
     let mut loads = Misses::default();
     for (node, along, missed, size) in sums {
-        loads.judge(node, along, missed, size.max(usual), 1.0);
+        loads.judge(node, along, missed, size.max(usual[node]), 1.0);
     }
     let misses = loads.over + holds.over;
     if misses > 0 {
@@ -115,6 +113,28 @@ pub(super) fn balance(
         missed: loads.worst.times,
         slipped: holds.worst.times,
     })
+}
+
+/// The size that's usual about each node: the mean over an element's free directions, of the
+/// element there that has the most. A solver works each force from those about it, so where a
+/// node hardly moves, and its own force has next to no rounding, it still has some of theirs.
+fn usual(deck: &Deck, sums: &[(usize, [f64; 3], f64, f64)]) -> Vec<f64> {
+    let mut at = vec![(0.0, 0.0); deck.forces.len()];
+    for &(node, .., size) in sums {
+        at[node].0 += size;
+        at[node].1 += 1.0;
+    }
+    let mut most = vec![0.0_f64; at.len()];
+    for element in deck.mesh.elements() {
+        let of = element.map(|node| at[node as usize]);
+        let free: f64 = of.iter().map(|(_, free)| free).sum();
+        let sizes: f64 = of.iter().map(|(sizes, _)| sizes).sum();
+        for node in element.map(|node| node as usize) {
+            // One held at every node has no mean, and `max` passes over it.
+            most[node] = most[node].max(sizes / free);
+        }
+    }
+    most
 }
 
 /// How many directions missed by more than they may, and the worst of all that were judged.

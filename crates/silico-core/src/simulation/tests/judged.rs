@@ -276,20 +276,21 @@ fn a_solve_of_zeros_under_a_load_that_is_held_passes() {
     assert!(matches!(fault, Fault::Unbalanced { times, .. } if times == 1.0 / f64::EPSILON));
 }
 
-/// One element nothing holds, and forces, sizes, and loads made up for its first node: along
-/// x, sizes that make a rounding worth 2⁻⁵² N.
+/// Three cells in a row that nothing holds, and forces, sizes, and loads made up for the first
+/// node: along x, sizes that make a rounding worth 2⁻⁵² N.
 fn made(internal: [f64; 3], moving: [f64; 3], shaping: [f64; 3]) -> (Case, Worked) {
-    let mut worked = work_of_nothing();
+    let mesh = block([3, 1, 1], |at| at);
+    let still = vec![[0.0; 3]; mesh.nodes().len()];
+    let mut worked = work(&mesh, Lame::new(1.0, 0.0), &still).unwrap();
     worked.internal[0] = internal;
     worked.moving[0] = moving;
     worked.shaping[0] = shaping;
-    (Case::new(block([1, 1, 1], |at| at)), worked)
+    (Case::new(mesh), worked)
 }
 
-fn work_of_nothing() -> Worked {
-    let mesh = block([1, 1, 1], |at| at);
-    let still = vec![[0.0; 3]; mesh.nodes().len()];
-    work(&mesh, Lame::new(1.0, 0.0), &still).unwrap()
+/// Where a node of [`made`]'s is among them, given how many half cells along it is.
+fn half_cells([x, y, z]: [usize; 3]) -> usize {
+    9 * x + 3 * y + z
 }
 
 const EPSILON: f64 = f64::EPSILON;
@@ -352,40 +353,51 @@ fn each_bound_is_kept_at_its_value_and_not_past_it() {
     assert!(with(33.0).is_err());
 }
 
-/// A solver works each force from those before it, so where a node has next to no rounding of its
-/// own, a miss is judged by the mean of what each has. Of 27 nodes one is held every way, so 78
-/// directions are free, and their sizes come to 8 × 78: 622 at the first node, 1 at the second,
-/// and a load of 1 at the third. The first is judged by its own, and the second by the mean.
+/// A solver works each force from those about it, so where a node has next to no rounding of its
+/// own, a miss is judged by the mean over an element there. This one has 27 free directions, one
+/// of its ten nodes being held every way, and their sizes come to 8 × 27: 214 at the first node, 1
+/// at the second, and a load of 1 at the third. The first is judged by its own, the second by the
+/// mean, and one two cells along, which has 1 as well and no element with those, by its own.
 #[test]
-fn a_force_with_little_rounding_of_its_own_has_the_usual() {
-    let judged = |first: f64, second: f64| {
-        let (mut case, mut worked) = made([0.0; 3], [622.0, 0.0, 0.0], [0.0; 3]);
+fn a_force_with_little_rounding_of_its_own_has_whats_usual_about_it() {
+    let [first, second, third, held, far] =
+        [[0, 0, 0], [2, 1, 1], [1, 1, 0], [2, 0, 0], [6, 1, 1]].map(half_cells);
+    let judged = |node: usize, miss: f64| {
+        let (mut case, mut worked) = made([0.0; 3], [214.0, 0.0, 0.0], [0.0; 3]);
+        let has = case.mesh.elements()[0].map(|node| node as usize);
+        assert!(
+            [first, second, third, held]
+                .iter()
+                .all(|node| has.contains(node))
+        );
+        worked.moving[second] = [0.0, 1.0, 0.0];
+        worked.moving[far] = [0.0, 1.0, 0.0];
+        case.forces[third] = [0.0, 0.0, 1.0];
+        worked.internal[third] = [0.0, 0.0, 1.0];
+        case.held = [(held as u32, Held::All)].into();
+        worked.moving[held] = [1e6; 3];
+        let along = usize::from(node != first);
+        worked.internal[node][along] = miss * EPSILON;
         let still = vec![[0.0; 3]; case.mesh.nodes().len()];
-        assert_eq!(still.len(), 27);
-        worked.moving[1] = [0.0, 1.0, 0.0];
-        case.forces[2] = [0.0, 0.0, 1.0];
-        worked.internal[2] = [0.0, 0.0, 1.0];
-        case.held = [(3, Held::All)].into();
-        worked.moving[3] = [1e6; 3];
-        worked.internal[0] = [first * EPSILON, 0.0, 0.0];
-        worked.internal[1] = [0.0, second * EPSILON, 0.0];
         balance(&case.deck(), &still, &worked)
     };
-    assert_eq!(judged(0.0, 128.0).unwrap().missed, 16.0);
-    assert_eq!(judged(622.0 * 16.0, 0.0).unwrap().missed, 16.0);
-    assert!(judged(622.0 * 16.5, 0.0).is_err());
-    assert_eq!(
-        judged(0.0, 129.0).unwrap_err(),
-        Fault::Unbalanced {
-            misses: 1,
-            of: Missed::Load,
-            times: 16.125,
-            node: 1,
-            along: [0.0, 1.0, 0.0],
-            by: 129.0 * EPSILON,
-            worth: 8.0 * EPSILON,
-        }
-    );
+    for (node, size) in [(first, 214.0), (second, 8.0), (far, 1.0)] {
+        assert_eq!(judged(node, 16.0 * size).unwrap().missed, 16.0);
+        assert_eq!(
+            judged(node, 16.5 * size).unwrap_err(),
+            Fault::Unbalanced {
+                misses: 1,
+                of: Missed::Load,
+                times: 16.5,
+                node,
+                along: std::array::from_fn(|axis| {
+                    f64::from(axis == usize::from(node != first))
+                }),
+                by: 16.5 * size * EPSILON,
+                worth: size * EPSILON,
+            }
+        );
+    }
 }
 
 /// A load and a hold that both miss are two misses, and the one that's told is the worse,
@@ -402,8 +414,9 @@ fn a_load_and_a_hold_that_both_miss_are_counted_and_the_worse_is_told() {
             [2.0, 0.0, 0.0],
         );
         case.forces[0] = [1.0, 0.0, 0.0];
-        worked.moving[2] = [300.0, 0.0, 0.0];
-        worked.internal[2] = [600.0 * EPSILON, 0.0, 0.0];
+        let far = half_cells([6, 0, 0]);
+        worked.moving[far] = [1000.0, 0.0, 0.0];
+        worked.internal[far] = [2000.0 * EPSILON, 0.0, 0.0];
         case.held = [(1, Held::One([1.0, -1.0, 0.0]))].into();
         let mut movements = vec![[0.0; 3]; case.mesh.nodes().len()];
         movements[1] = [1.0 + slip * EPSILON, 1.0, 0.0];
@@ -428,11 +441,11 @@ fn a_load_and_a_hold_that_both_miss_are_counted_and_the_worse_is_told() {
 #[test]
 fn a_slip_off_two_rollers_is_as_far_as_the_node_moved() {
     let part = std::f64::consts::FRAC_1_SQRT_2;
-    let mut case = Case::new(block([1, 1, 1], |at| at));
+    let (mut case, worked) = made([0.0; 3], [0.0; 3], [0.0; 3]);
     case.held = [(0, Held::Two([[0.0, 0.0, 1.0], [part, part, 0.0]]))].into();
     let mut moved = vec![[0.0; 3]; case.mesh.nodes().len()];
     moved[0] = [part * 1e-6, part * 1e-6, 0.0];
-    let fault = balance(&case.deck(), &moved, &work_of_nothing()).unwrap_err();
+    let fault = balance(&case.deck(), &moved, &worked).unwrap_err();
     let Fault::Unbalanced {
         by, worth, times, ..
     } = fault
