@@ -1298,10 +1298,12 @@ pub(super) fn remove_feature(
 fn dropped_material(document: &Document, removed: &chain::Removed) -> Option<Error> {
     let gone = &removed.feature.id;
     let material = removed.feature.material.as_ref()?;
+    // The feature left without a `base`: a consumer that needs its input, a boolean's `tool`
+    // among them, the chain refuses to leave without one.
     let start = removed
         .rewired
         .iter()
-        .find(|rewired| rewired.field == "base" && rewired.to.is_none())
+        .find(|rewired| rewired.to.is_none())
         .map(|rewired| &rewired.feature)?;
     let named = material_named(document, material);
     Some(

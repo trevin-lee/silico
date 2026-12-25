@@ -398,7 +398,7 @@ fn material_number<T>(
         // written: out of range, said as the gate says it.
         Err(e)
             if e == NumberError::OutOfRange
-                || (e == NumberError::NegativeZero && rule.least > 0) =>
+                || (e == NumberError::NegativeZero && rule.least.is_positive()) =>
         {
             let (message, suggestion) = rule.out_of_range(&path, &number);
             refused(message, suggestion.to_owned())
