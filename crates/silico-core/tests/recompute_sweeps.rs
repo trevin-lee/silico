@@ -9,8 +9,9 @@
 use super::model::WAIT;
 use super::sweeps;
 
-use super::fake_rebuild::{built, engine, failed, published};
+use super::fake_rebuild::{built, engine, published};
 use super::fixture;
+use super::outcomes::failed;
 
 use std::f64::consts::PI;
 

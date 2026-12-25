@@ -1505,7 +1505,7 @@ pub(crate) const CLOSEST: &str = "Closest · ";
 /// as the core ranks).
 fn worded(name: &str, rank: &silico_core::Rank) -> String {
     let listed = |names: &[String], conjunction| {
-        crate::words::listed_at_most(names, conjunction, MOST_NAMED)
+        silico_ui::words::listed_at_most(names, conjunction, MOST_NAMED)
     };
     let broken = listed(&rank.unshared, "or");
     let said = match (rank.shared.as_slice(), &rank.nearest) {
@@ -1526,7 +1526,7 @@ fn worded(name: &str, rank: &silico_core::Rank) -> String {
         ),
     };
     if rank.same_feature {
-        crate::words::capitalised(&said)
+        silico_ui::words::capitalised(&said)
     } else {
         format!("Another feature's: {said}")
     }

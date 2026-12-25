@@ -202,6 +202,15 @@ pub fn take_device_threads() -> Vec<JoinHandle<()>> {
     std::mem::take(&mut *STARTING.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
+/// Threads that have ended, joined: the message of each that panicked, in their order.
+fn reap(ended: Vec<JoinHandle<()>>) -> Vec<String> {
+    ended
+        .into_iter()
+        .filter_map(|thread| thread.join().err())
+        .map(|payload| panic_message(payload.as_ref()).to_owned())
+        .collect()
+}
+
 /// A panic's message, if it's a string, as `panic!` makes them.
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
     payload
@@ -238,13 +247,8 @@ impl Viewport {
                     threads.push(thread);
                     ended
                 };
-                for thread in ended {
-                    if let Err(payload) = thread.join() {
-                        tracing::error!(
-                            panic = panic_message(payload.as_ref()),
-                            "a thread that started a viewport's device panicked"
-                        );
-                    }
+                for panic in reap(ended) {
+                    tracing::error!(%panic, "a thread that started a viewport's device panicked");
                 }
                 Device::Starting(receive)
             }
@@ -604,8 +608,8 @@ impl Viewport {
             highlights: &highlights,
             hovered: &hovered,
             outlines: Outlines {
-                selected: theme::VIEWPORT_SELECTION_EDGE,
-                hovered: theme::VIEWPORT_HOVER_EDGE,
+                selected: theme::rgb_of(theme::VIEWPORT_SELECTION_EDGE),
+                hovered: theme::rgb_of(theme::VIEWPORT_HOVER_EDGE),
             },
             tinted: &groups,
             picking,
@@ -953,11 +957,11 @@ fn pick_centre(rect: PixelRect) -> [i32; 2] {
 /// shows selected, then the hover's; neither if it has no faces.
 fn tints<'a>(selected: &'a [(u32, Element)], hovered: &'a [(u32, Element)]) -> Vec<Tinted<'a>> {
     let selection = Tint {
-        colour: theme::VIEWPORT_SELECTION_TINT,
+        colour: theme::rgb_of(theme::VIEWPORT_SELECTION_TINT),
         amount: theme::VIEWPORT_SELECTION_TINT_AMOUNT,
     };
     let hover = Tint {
-        colour: theme::VIEWPORT_HOVER_TINT,
+        colour: theme::rgb_of(theme::VIEWPORT_HOVER_TINT),
         amount: theme::VIEWPORT_HOVER_TINT_AMOUNT,
     };
     [(selected, selection), (hovered, hover)]
@@ -987,8 +991,8 @@ fn keep_listed<V>(lines: &mut BTreeMap<FeatureId, V>, listed: &[FeatureId]) -> b
 /// edge's stroke to the selection's width, half the difference each side.
 fn look() -> Look {
     Look {
-        body: theme::VIEWPORT_BODY,
-        edge: theme::VIEWPORT_EDGE,
+        body: theme::rgb_of(theme::VIEWPORT_BODY),
+        edge: theme::rgb_of(theme::VIEWPORT_EDGE),
         edge_width: theme::VIEWPORT_EDGE_WIDTH,
         outline_reach: (theme::VIEWPORT_SELECTION_EDGE_WIDTH - theme::VIEWPORT_EDGE_WIDTH) / 2.0,
     }
@@ -1036,11 +1040,10 @@ fn sketch_lines(read: &SketchRead) -> Option<SketchLines> {
     if strips.is_empty() {
         return None;
     }
-    let [r, g, b] = theme::sketch_state_colour(read.states.state);
     Strips::new(strips.clone()).ok().map(|drawn| SketchLines {
         points: strips,
         strips: drawn,
-        colour: [r, g, b, 255],
+        colour: theme::sketch_state_colour(read.states.state),
     })
 }
 
@@ -1229,6 +1232,21 @@ mod tests {
         for thread in threads {
             thread.join().unwrap();
         }
+    }
+
+    #[test]
+    fn threads_reaped_say_the_panics_of_those_that_panicked() {
+        let threads = vec![
+            std::thread::spawn(|| {}),
+            std::thread::spawn(|| panic!("the device was lost")),
+            std::thread::spawn(|| {}),
+            std::thread::spawn(|| std::panic::panic_any(7)),
+        ];
+        assert_eq!(
+            reap(threads),
+            ["the device was lost", "a panic with no message"]
+        );
+        assert!(reap(Vec::new()).is_empty());
     }
 
     #[test]
@@ -1505,23 +1523,27 @@ mod tests {
 
     #[test]
     fn the_selections_tint_comes_before_the_hovers_and_neither_without_faces() {
+        // The prototype's: a selected face's blue (#2f7bff) at 0.55, a hovered face's white
+        // at 0.28.
+        const SELECTION_TINT: [u8; 3] = [0x2f, 0x7b, 0xff];
+        const HOVER_TINT: [u8; 3] = [0xff, 0xff, 0xff];
         let selected = [(1, Element::Face(2))];
         let hovered = [(1, Element::Face(3))];
         assert!(tints(&[], &[]).is_empty());
         let both = tints(&selected, &hovered);
         assert_eq!(both.len(), 2);
         assert_eq!(both[0].faces, &selected);
-        assert_eq!(both[0].tint.colour, theme::VIEWPORT_SELECTION_TINT);
-        assert_eq!(both[0].tint.amount, theme::VIEWPORT_SELECTION_TINT_AMOUNT);
+        assert_eq!(both[0].tint.colour, SELECTION_TINT);
+        assert_eq!(both[0].tint.amount, 0.55);
         assert_eq!(both[1].faces, &hovered);
-        assert_eq!(both[1].tint.colour, theme::VIEWPORT_HOVER_TINT);
-        assert_eq!(both[1].tint.amount, theme::VIEWPORT_HOVER_TINT_AMOUNT);
+        assert_eq!(both[1].tint.colour, HOVER_TINT);
+        assert_eq!(both[1].tint.amount, 0.28);
         let only_hovered = tints(&[], &hovered);
         assert_eq!(only_hovered.len(), 1);
-        assert_eq!(only_hovered[0].tint.colour, theme::VIEWPORT_HOVER_TINT);
+        assert_eq!(only_hovered[0].tint.colour, HOVER_TINT);
         let only_selected = tints(&selected, &[]);
         assert_eq!(only_selected.len(), 1);
-        assert_eq!(only_selected[0].tint.colour, theme::VIEWPORT_SELECTION_TINT);
+        assert_eq!(only_selected[0].tint.colour, SELECTION_TINT);
     }
 
     #[test]
@@ -1570,8 +1592,8 @@ mod tests {
         // (3.5 − 1.5) / 2: an outline a point each side of a 1.5-point stroke.
         assert_eq!(look.outline_reach, 1.0);
         assert_eq!(look.edge_width, 1.5);
-        assert_eq!(look.body, theme::VIEWPORT_BODY);
-        assert_eq!(look.edge, theme::VIEWPORT_EDGE);
+        assert_eq!(look.body, [0xb9, 0xc0, 0xca]);
+        assert_eq!(look.edge, [0x10, 0x10, 0x10]);
     }
 
     #[test]

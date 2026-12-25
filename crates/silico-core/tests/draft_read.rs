@@ -31,6 +31,7 @@ use super::cache_format::{decode, encode, entry_path};
 use super::drafts::{BOTTOM, TOP, block, draft, plane, side, sides};
 use super::example::{contract, written};
 use super::fake_named::{engine, published};
+use super::outcomes::failed;
 use super::pattern_docs::{document, map, with};
 
 fn id(text: &str) -> FeatureId {
@@ -189,13 +190,6 @@ fn plane_face(
         area: 100.0,
         centroid: location,
         orientation,
-    }
-}
-
-fn failed(model: &Model, feature: &str) -> silico_core::Error {
-    match model.outcome(&id(feature)) {
-        Some(FeatureOutcome::Failed(error)) => error.clone(),
-        other => panic!("{feature}: {other:?}"),
     }
 }
 

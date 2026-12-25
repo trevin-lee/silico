@@ -1086,25 +1086,51 @@ fn plane_reference(fields: &mut Fields, key: &str) -> Result<PlaneReference, Err
 /// gate's to say.
 fn element_name(fields: &mut Fields, key: &str) -> Result<ElementName, Error> {
     let node = fields.take(key)?;
-    let name = fields.name(key);
-    let feature = fields.feature();
-    match &node.value {
-        Value::String(text) => ElementName::new(text).ok_or_else(|| {
-            refuse(
-                feature,
-                &name,
-                node.at,
-                format!("{name} is empty"),
-                "write the element's name, as Silico names it (feature.type.Kind(...))",
-            )
-        }),
-        _ => Err(wrong_kind(
+    let parameter = fields.name(key);
+    name_value(&node, fields.feature(), &parameter, ANY_ELEMENT)
+}
+
+/// What a name is to be of, in [`name_value`]'s refusals.
+#[derive(Clone, Copy)]
+struct Wanted {
+    /// What a value that's no string isn't.
+    kind: &'static str,
+    /// What to write for an empty one.
+    suggestion: &'static str,
+}
+
+/// The name of any element.
+const ANY_ELEMENT: Wanted = Wanted {
+    kind: "an element's name, a string",
+    suggestion: "write the element's name, as Silico names it (feature.type.Kind(...))",
+};
+
+/// The name of the face a sketch is on.
+const SKETCH_FACE: Wanted = Wanted {
+    kind: "a face's name, a string",
+    suggestion: "write the face's name, as Silico names it (feature.type.Face...), of a feature before this sketch",
+};
+
+/// The element's name `node` holds, a string, not empty; refused as `parameter` otherwise,
+/// in `wanted`'s words.
+fn name_value(
+    node: &Node,
+    feature: Option<&str>,
+    parameter: &str,
+    wanted: Wanted,
+) -> Result<ElementName, Error> {
+    let Value::String(text) = &node.value else {
+        return Err(wrong_kind(feature, parameter, node, wanted.kind));
+    };
+    ElementName::new(text).ok_or_else(|| {
+        refuse(
             feature,
-            &name,
-            &node,
-            "an element's name, a string",
-        )),
-    }
+            parameter,
+            node.at,
+            format!("{parameter} is empty"),
+            wanted.suggestion,
+        )
+    })
 }
 
 /// A blind hole's `drill_point`, under its `extent`.
@@ -1306,26 +1332,7 @@ fn element_names(fields: &mut Fields, key: &str) -> Result<Vec<ElementName>, Err
     items
         .iter()
         .enumerate()
-        .map(|(i, item)| {
-            let parameter = format!("{path}.{i}");
-            match &item.value {
-                Value::String(text) => ElementName::new(text).ok_or_else(|| {
-                    refuse(
-                        feature,
-                        &parameter,
-                        item.at,
-                        format!("{parameter} is empty"),
-                        "write the element's name, as Silico names it (feature.type.Kind(...))",
-                    )
-                }),
-                _ => Err(wrong_kind(
-                    feature,
-                    &parameter,
-                    item,
-                    "an element's name, a string",
-                )),
-            }
-        })
+        .map(|(i, item)| name_value(item, feature, &format!("{path}.{i}"), ANY_ELEMENT))
         .collect()
 }
 
@@ -1868,25 +1875,7 @@ fn plane(fields: &mut Fields) -> Result<Plane, Error> {
 fn face_plane(node: Node, feature: Option<&str>) -> Result<FacePlane, Error> {
     let mut plane = Fields::of(node, feature, Some("plane"), "plane")?.under("plane");
     let face_node = plane.take("face")?;
-    let face = match &face_node.value {
-        Value::String(text) => ElementName::new(text).ok_or_else(|| {
-            refuse(
-                feature,
-                "plane.face",
-                face_node.at,
-                "plane.face is empty",
-                "write the face's name, as Silico names it (feature.type.Face...), of a feature before this sketch",
-            )
-        })?,
-        _ => {
-            return Err(wrong_kind(
-                feature,
-                "plane.face",
-                &face_node,
-                "a face's name, a string",
-            ));
-        }
-    };
+    let face = name_value(&face_node, feature, "plane.face", SKETCH_FACE)?;
     let x = axis_token(&mut plane, feature)?;
     let reversed = boolean(&mut plane, "reversed")?;
     plane.finish()?;

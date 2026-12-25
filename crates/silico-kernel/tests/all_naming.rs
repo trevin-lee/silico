@@ -26,6 +26,8 @@ mod lofts;
 mod numbers;
 #[path = "common/oracle.rs"]
 mod oracle;
+#[path = "../../silico-core/tests/common/outcomes.rs"]
+mod outcomes;
 #[path = "../../silico-core/tests/common/path_sweeps.rs"]
 mod path_sweeps;
 #[path = "../../silico-core/tests/common/patterns.rs"]

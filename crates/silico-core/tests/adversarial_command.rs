@@ -8,7 +8,8 @@
 use super::commands;
 use super::example;
 
-use commands::{check_bytes, engine, format_bytes};
+use super::fake_rebuild::engine;
+use commands::{check_bytes, format_bytes};
 use example::EXAMPLE;
 use proptest::prelude::*;
 use silico_core::command;
