@@ -321,6 +321,26 @@ fn a_real_part_is_meshed_whole_each_node_on_its_own_face() {
     checked(&shape, made).unwrap();
 }
 
+#[test]
+fn a_real_corner_with_an_edge_far_shorter_than_its_elements_is_meshed_whole() {
+    // A corner of NIST's CTC 02, as it's stored (the fixtures' README), with an edge 87 nm long. The
+    // elements there are all but flat, and Netgen's optimizer, in Gmsh, turned others inside out to
+    // be rid of them (Gmsh's patch 0003). Unpatched, the worker crashed at each of these sizes or
+    // went round for good.
+    let sent = with_crc(text("nist_ctc_02_corner.bin"));
+    let shape = from_brep(&sent).unwrap();
+    let edges = describe_whole(&shape).unwrap().edges;
+    assert!(edges.iter().any(|edge| (8e-5..9e-5).contains(&edge.length)));
+    let given = ShapeData::unchecked(Blob::inline(sent));
+    // OCCT's own volume, whose curved faces Gmsh's elements follow to so much of it.
+    let by_occt = summarize(&shape).unwrap().volume;
+    for size in [14.0, 28.891_344, 51.0, 60.0] {
+        let made = mesher().mesh(&given, sizes(size, size / 5.0), STUDY, &|_| ());
+        let sound = checked(&shape, made.unwrap()).unwrap();
+        assert_close(&format!("at {size}"), volume(sound.mesh()), by_occt, 1e-3);
+    }
+}
+
 /// NIST's CTC 01 (the fixtures' README): its one solid, without the point the file has beside it.
 /// The text's last words say which of its shapes is the whole, numbered from its last.
 fn ctc_01() -> Shape {
@@ -985,21 +1005,6 @@ fn a_solid_that_runs_through_itself_is_refused_naming_the_faces_that_cross() {
             assert!(others.iter().all(|face| last.contains(face)), "{said}");
         }
     }
-}
-
-#[test]
-fn a_real_part_whose_skin_gmsh_folds_is_refused_and_doesnt_end_the_mesher() {
-    // NIST's CTC 02, its AP203 file, at its automatic size: nine tetrahedra round one edge make
-    // two rings, of five and of four, and Netgen's optimizer took the nine for one, with a number
-    // it had never set for a point's (Gmsh's patch 0003). What Gmsh makes of the solid is still
-    // no mesh of it, since the elements lie over one another there, and the core refuses it.
-    let shape = from_brep(&with_crc(text("nist_ctc_02_asme1_ap203.bin"))).unwrap();
-    let (cause, at_fault) = unsound(&shape, sizes(36.114_18, 7.222_836));
-    assert!(
-        cause.contains("is inside it, between two elements"),
-        "{cause}"
-    );
-    assert_eq!(at_fault, [24]);
 }
 
 /// The error for `shape` at `sizes`, where it's no fault of the mesh's.

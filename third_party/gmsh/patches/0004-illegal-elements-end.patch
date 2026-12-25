@@ -1,0 +1,27 @@
+Netgen's optimizer takes a mesh as it is once it has more of the elements it calls illegal than it
+has had, in Gmsh's copy of Netgen. It gave up after ten rounds that left as many as before, and any
+other number, a greater one too, gave it ten more: NIST's CTC 02 (AP203) went round for good at some
+sizes, from 14 to 17 and back. It was what patch 0003 mends that started it, and with that no mesh
+tried has needed this; it's here since nothing else ends the loop. The rule is that of Netgen's later
+versions (RemoveIllegalElements, `nillegal_min`). Drop it once Gmsh's copy has it.
+
+--- a/contrib/Netgen/libsrc/meshing/meshfunc.cpp
++++ b/contrib/Netgen/libsrc/meshing/meshfunc.cpp
+@@ -690,6 +690,7 @@
+     mesh3d.CalcSurfacesOfNode();
+ 
+     nillegal = mesh3d.MarkIllegalElements();
++    int fewest = nillegal;
+ 
+     MeshingParameters dummymp;
+     MeshOptimize3d optmesh(dummymp);
+@@ -708,6 +709,9 @@
+ 
+ 	oldn = nillegal;
+ 	nillegal = mesh3d.MarkIllegalElements();
++	if (nillegal > fewest)
++	  break;
++	fewest = nillegal;
+ 
+ 	if (oldn != nillegal)
+ 	  it = 10;
