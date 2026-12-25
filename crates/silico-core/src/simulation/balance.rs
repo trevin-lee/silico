@@ -11,8 +11,8 @@ use super::{Deck, Fault, Missed, free, within};
 /// How much a rounding is of the number it rounds, at the most: one part in 2⁵².
 const ROUNDING: f64 = f64::EPSILON;
 
-/// The most of its loads' work that rounding may move in a solve that counts. At it a strip's
-/// movement is good to about three digits.
+/// The most of its loads' work that rounding may move in a solve that counts. At it the movement
+/// of a strip pushed at its end is good to about three digits.
 pub(super) const MOST_ROUNDING: f64 = 1e-3;
 
 /// How many times what rounding is worth a force may miss by.
@@ -62,8 +62,8 @@ pub(super) fn balance(
         let mut load_squared = 0.0;
         for along in free(&held) {
             let sizes = along.map(f64::abs);
-            // A force off by a little moves the loads' work by that times its node's movement. So
-            // a thin limb's rounding counts for what it does, whatever is on a stout part.
+            // A force off by a little moves the loads' work by that times its node's movement, so
+            // neither the rounding nor the load of a part that hardly moves counts for much.
             let far = dot(along, *moved);
             let rough = dot(sizes, worked.moving[node]) * far.abs();
             squares += rough * rough;
@@ -93,8 +93,9 @@ pub(super) fn balance(
         }
     }
     let rounding = ROUNDING * f64::sqrt(squares);
-    // Work under 0 is a movement the other way, which the balance finds.
-    if !within(rounding, MOST_ROUNDING * f64::abs(work)) {
+    // Work under 0 is a movement the other way, which the balance finds. Rounding past what a
+    // double holds isn't within work that is too.
+    if !rounding.is_finite() || !within(rounding, MOST_ROUNDING * f64::abs(work)) {
         return Err(swallowed(deck, movements, rounding, work, roughest.0));
     }
     let usual = usual(deck, &sums);

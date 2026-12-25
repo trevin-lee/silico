@@ -154,7 +154,7 @@ fn a_base_that_doesnt_move_balances_as_the_rest_does() {
 /// Two rollers 10⁻⁴ rad apart barely hold a bar along y: its end leans, so that its normal is
 /// (1, −10⁻⁴, 0). That end alone can push back along y, so 1 N that way takes 10⁴ N along x, which
 /// the other roller gives back. Each part of each push may be off by the share of itself that
-/// rounding moves of the load's work, which the balance works out: some 3 in 10⁵ here, and 3 in
+/// rounding moves of the load's work, which the balance works out: some 3 in 10⁵ here, and 2 in
 /// 10¹³ where the bar is pulled along itself.
 #[test]
 fn two_rollers_nearly_parallel_hold_what_they_can() {
