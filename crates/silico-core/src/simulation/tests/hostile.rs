@@ -100,7 +100,7 @@ fn hostile() -> impl Strategy<Value = f64> {
 }
 
 /// One of those that's a number.
-fn finite() -> impl Strategy<Value = f64> {
+pub(super) fn finite() -> impl Strategy<Value = f64> {
     hostile().prop_filter("a number", |value| value.is_finite())
 }
 
