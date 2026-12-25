@@ -330,10 +330,16 @@ fn a_real_part_is_meshed_whole_each_node_on_its_own_face() {
 fn a_whole_torus_is_meshed_as_the_one_face_it_is() {
     // Gmsh can't mesh a face that's a torus all the way round both ways, so it's given one cut
     // in four. The mesh is of the solid as it was: every facet on its one face, and pieces on its
-    // two edges alone, where it was given eight. In place, and where a move put it.
-    for (what, shape) in [
-        ("a torus", torus(10.0, 3.0)),
-        ("a moved torus", moved(&torus(10.0, 3.0), [7.0, -5.0, 11.0])),
+    // two edges alone, where it was given eight. In place, where a move put it, and swept round
+    // from half way round its ring, where its own edges are.
+    for (what, shape, volume_by_hand) in [
+        ("a torus", torus(10.0, 3.0), 180.0),
+        (
+            "a moved torus",
+            moved(&torus(10.0, 3.0), [7.0, -5.0, 11.0]),
+            180.0,
+        ),
+        ("a swept torus", far_side_torus(), 160.0),
     ] {
         let edges = describe_whole(&shape).unwrap().edges;
         assert_eq!(edges.len(), 2, "{what}");
@@ -350,20 +356,8 @@ fn a_whole_torus_is_meshed_as_the_one_face_it_is() {
             }
         }
         // 2π²Rr², less what 12 curved pieces a turn cut short of the tube and of the ring.
-        assert_close(what, volume(sound.mesh()), 180.0 * PI * PI, 5e-4);
+        assert_close(what, volume(sound.mesh()), volume_by_hand * PI * PI, 5e-4);
     }
-}
-
-#[test]
-fn a_whole_torus_that_wont_be_cut_well_is_meshed_as_it_is() {
-    // Cut in four, OCCT finds this one invalid, on either platform, and Gmsh would find its
-    // facets crossing. Which it was given is decided before it tries, by OCCT alone.
-    let shape = far_side_torus();
-    let made = made(&shape, sizes(1.2, 0.24)).unwrap();
-    assert_on_their_own("the swept torus", &shape, &made, 1);
-    let sound = checked(&shape, made).unwrap();
-    // 2π²Rr².
-    assert_close("volume", volume(sound.mesh()), 160.0 * PI * PI, 5e-4);
 }
 
 /// The circle r 2 at (−20, 0, 0) swept round the circle r 20, whose own start is half way round
@@ -626,8 +620,8 @@ fn a_mesh_is_the_same_to_the_bit_on_every_platform() {
     let real = from_text_brep(&text("nist_ctc_01_asme1_ap242-e1.brep")).unwrap();
     for (what, shape, size, sha256) in [
         ("a cylinder", cylinder(5.0, 20.0), 3.0, CYLINDER),
-        ("a cut torus", torus(10.0, 3.0), 3.0, TORUS),
-        ("a torus left whole", far_side_torus(), 1.2, WHOLE_TORUS),
+        ("a torus", torus(10.0, 3.0), 3.0, TORUS),
+        ("a swept torus", far_side_torus(), 1.2, SWEPT_TORUS),
         ("a helix on a rod", helix_on_a_rod(), 1.388_72, HELIX),
         ("NIST's CTC 01", real, 48.931_8, CTC_01),
     ] {
@@ -638,7 +632,7 @@ fn a_mesh_is_the_same_to_the_bit_on_every_platform() {
 
 const CYLINDER: &str = "";
 const TORUS: &str = "";
-const WHOLE_TORUS: &str = "";
+const SWEPT_TORUS: &str = "";
 const HELIX: &str = "";
 const CTC_01: &str = "";
 

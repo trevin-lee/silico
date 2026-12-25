@@ -6,15 +6,16 @@
 #include "silico-kernel/src/bin/silico-mesh-worker.rs.h"
 
 #include <BRepAdaptor_Surface.hxx>
-#include <BRepCheck_Analyzer.hxx>
+#include <BRepAlgoAPI_BuilderAlgo.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepGProp.hxx>
 #include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
 #include <BinTools.hxx>
 #include <GProp_GProps.hxx>
 #include <GeomAbs_SurfaceType.hxx>
-#include <ShapeBuild_ReShape.hxx>
-#include <ShapeUpgrade_ShapeDivideClosed.hxx>
+#include <Geom_Curve.hxx>
+#include <Geom_Surface.hxx>
 #include <Standard_Failure.hxx>
 #include <TopAbs_ShapeEnum.hxx>
 #include <TopExp.hxx>
@@ -43,6 +44,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -73,54 +75,71 @@ struct Given {
   TopTools_DataMapOfShapeInteger edges;
 };
 
-// Whether a face is a torus all the way round both ways, which Gmsh can't mesh at any size.
-bool whole_torus(const TopoDS_Face &face) {
+// Four arcs across a face that's a torus all the way round both ways, from its own edges to half
+// way between them and on, which cut it in four; none for any other face. Gmsh can't be counted
+// on to mesh a whole torus: most it refuses.
+void cut_across(const TopoDS_Face &face, TopTools_ListOfShape &arcs) {
   if (BRepAdaptor_Surface(face).GetType() != GeomAbs_Torus) {
-    return false;
+    return;
   }
   double u1, u2, v1, v2;
   BRepTools::UVBounds(face, u1, u2, v1, v2);
   const double round = 2 * M_PI - 1e-6;
-  return u2 - u1 > round && v2 - v1 > round;
+  if (u2 - u1 < round || v2 - v1 < round) {
+    return;
+  }
+  const double u = (u1 + u2) / 2, v = (v1 + v2) / 2;
+  const Handle(Geom_Surface) torus = BRep_Tool::Surface(face);
+  const Handle(Geom_Curve) tube = torus->UIso(u), ring = torus->VIso(v);
+  const std::tuple<Handle(Geom_Curve), double, double> halves[] = {
+      {tube, v1, v}, {tube, v, v2}, {ring, u1, u}, {ring, u, u2}};
+  for (const auto &[circle, from, to] : halves) {
+    arcs.Append(BRepBuilderAPI_MakeEdge(circle, from, to).Edge());
+  }
 }
 
-// Each of the solid's `kind`, by number, for each piece the cut `made` of it. Refused if a piece
-// is two's: its facets would be given one's number for the other's.
-void name_pieces(const TopTools_IndexedMapOfShape &own, TopAbs_ShapeEnum kind,
-                 const Handle(ShapeBuild_ReShape) & made, TopTools_DataMapOfShapeInteger &names) {
+// Each of the solid's faces or edges, by number, for each piece it was `cut` into. Refused if a
+// piece is two's: its facets would be given one's number for the other's.
+void name_pieces(const TopTools_IndexedMapOfShape &own, BRepAlgoAPI_BuilderAlgo &cut,
+                 TopTools_DataMapOfShapeInteger &names) {
   for (int number = 1; number <= own.Extent(); number++) {
-    for (TopExp_Explorer piece(made->Apply(own(number)), kind); piece.More(); piece.Next()) {
-      if (!names.Bind(piece.Current(), number) && names.Find(piece.Current()) != number) {
+    TopTools_ListOfShape pieces = cut.Modified(own(number));
+    if (pieces.IsEmpty()) {
+      pieces.Append(own(number));
+    }
+    for (const TopoDS_Shape &piece : pieces) {
+      if (!names.Bind(piece, number) && names.Find(piece) != number) {
         throw Fault{"two of the solid's elements were cut into one piece"};
       }
     }
   }
 }
 
-// The solid as Gmsh is given it: as it is, or, where a face is a whole torus, with every face
-// that's closed cut in two, so it has edges to start from. OCCT says what it cut each face and
-// edge into, and a face it doesn't account for is refused, never looked for. A copy OCCT cut and
-// itself finds invalid isn't used: a circle swept round another from half way round it comes out
-// so, and Gmsh meshes that torus as it is.
+// The solid as Gmsh is given it: as it is, or with each face that's a whole torus cut in four, so
+// it has edges to start from. OCCT says what it cut each face and edge into, and a face it
+// doesn't account for is refused, never looked for. One it can't cut is given as it is, and Gmsh
+// says what it makes of it.
 Given given_to_gmsh(const TopoDS_Shape &solid) {
   TopTools_IndexedMapOfShape faces, edges;
   TopExp::MapShapes(solid, TopAbs_FACE, faces);
   TopExp::MapShapes(solid, TopAbs_EDGE, edges);
   Given given;
-  bool cut = false;
-  for (int f = 1; f <= faces.Extent() && !cut; f++) {
-    cut = whole_torus(TopoDS::Face(faces(f)));
+  TopTools_ListOfShape together;
+  together.Append(solid);
+  for (int f = 1; f <= faces.Extent(); f++) {
+    cut_across(TopoDS::Face(faces(f)), together);
   }
-  if (cut) {
-    ShapeUpgrade_ShapeDivideClosed tool(solid);
-    tool.SetNbSplitPoints(1);
-    tool.Perform();
-    const TopoDS_Shape copy = tool.Result();
-    if (!copy.IsNull() && !tool.GetContext().IsNull() && BRepCheck_Analyzer(copy).IsValid()) {
-      given.shape = copy;
-      name_pieces(faces, TopAbs_FACE, tool.GetContext(), given.faces);
-      name_pieces(edges, TopAbs_EDGE, tool.GetContext(), given.edges);
-      for (TopExp_Explorer face(copy, TopAbs_FACE); face.More(); face.Next()) {
+  if (together.Extent() > 1) {
+    BRepAlgoAPI_BuilderAlgo cut;
+    cut.SetArguments(together);
+    cut.SetNonDestructive(true);
+    cut.SetRunParallel(false);
+    cut.Build();
+    if (!cut.HasErrors() && cut.Modified(solid).Extent() == 1) {
+      given.shape = cut.Modified(solid).First();
+      name_pieces(faces, cut, given.faces);
+      name_pieces(edges, cut, given.edges);
+      for (TopExp_Explorer face(given.shape, TopAbs_FACE); face.More(); face.Next()) {
         if (!given.faces.IsBound(face.Current())) {
           throw Fault{"OCCT doesn't say which of the solid's faces one it cut was"};
         }
