@@ -565,8 +565,13 @@ pub fn outline(document: &Document) -> String {
     for held in &sorted {
         names.entry(&held.id).or_insert(&held.name);
     }
-    // A material where one is given: its ID and its name, or `(?)` for an ID none has.
+    // A material where one is given: its ID and its name, or `(?)` for an ID none has. A name
+    // past what a material's may be, which the gate refuses, is whole on its own line and cut
+    // here, or a megabyte of one would be written again for every feature that has it.
     let named = |id: &document::MaterialId| match names.get(id) {
+        Some(name) if name.len() > document::MAX_MATERIAL_NAME_BYTES => {
+            format!("material {id} {}", document::json::shown(name))
+        }
         Some(name) => format!("material {id} {}", quoted(name)),
         None => format!("material {id} (?)"),
     };

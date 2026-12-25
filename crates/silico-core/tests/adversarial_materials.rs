@@ -240,6 +240,39 @@ fn a_long_chain_with_a_material_on_every_feature_is_refused_at_each_quickly() {
 }
 
 #[test]
+fn a_name_a_thousand_features_have_is_outlined_whole_once_and_cut_beside_each() {
+    // A name of 65 bytes, one past the most, and one of 100,000, each beside a thousand boxes:
+    // written whole at each, the second's outline would be 100 MB from a file of 250 kB, as
+    // `git diff` would print it of a file the gate refuses.
+    for bytes in [65, 100_000] {
+        let long = "n".repeat(bytes);
+        let mut document = doc(&[format!(r#"{{"id": "s355j216", "name": "{long}"}}"#)]);
+        document.material = MaterialId::new("s355j216");
+        document.features[0].material = MaterialId::new("s355j216");
+        document.features = vec![document.features[0].clone(); 1000];
+        let outlined = outline(&document);
+        let lines: Vec<&str> = outlined.lines().collect();
+        let cut = format!("material s355j216 \"{}\"…", "n".repeat(40));
+        assert_eq!(lines[1], format!("  s355j216 \"{long}\""));
+        assert_eq!(lines[2], cut);
+        for line in &lines[3..1003] {
+            assert!(line.ends_with(&format!("at (0, 0, 0), {cut}")), "{line}");
+        }
+        assert!(outlined.len() < bytes + 300_000, "{}", outlined.len());
+    }
+    // One of 64 is whole wherever it's shown.
+    let most = "n".repeat(64);
+    let mut document = doc(&[format!(r#"{{"id": "s355j216", "name": "{most}"}}"#)]);
+    document.features[0].material = MaterialId::new("s355j216");
+    let outlined = outline(&document);
+    let line = outlined.lines().nth(2).unwrap();
+    assert!(
+        line.ends_with(&format!(", material s355j216 \"{most}\"")),
+        "{line}"
+    );
+}
+
+#[test]
 fn a_document_whose_materials_take_it_to_the_limit_is_prepared_and_one_byte_more_is_refused() {
     let mut document = doc(&[steel("note", "\"\"")]);
     let empty = write(&document).unwrap().len();
