@@ -175,11 +175,13 @@ pub enum Refusal {
     /// no CPU adapter (Mesa's lavapipe, its compiled-in paths gone, or none built in).
     /// `cause` names what it looked for and what it found.
     NoAdapter { cause: String },
-    /// The simulation worker couldn't start the solver, `program`, and why: missing, or not a
-    /// program this machine runs.
-    SolverNotStarted { program: String, cause: String },
-    /// The simulation worker had no room on the disk for a deck, in the system's words.
-    DiskFull { cause: String },
+    /// The simulation worker couldn't start the solver, `program`, and the system's number for
+    /// why: missing, not a program this machine runs, or the machine short of something.
+    SolverNotStarted { program: String, errno: i32 },
+    /// The system refused a worker something it asked for, `what` it was doing, with the
+    /// system's number for why. The core sorts these, as it does its own: a full disk, or a
+    /// machine short of files or processes, is no bug.
+    SystemFailed { what: String, errno: i32 },
     /// A reply the worker made but couldn't send: `bytes` encoded, past the `limit` a frame
     /// may carry ([`crate::MAX_FRAME_LEN`]). Sent in the reply's place, so the worker goes
     /// on, rather than ending as if it had crashed.
@@ -488,8 +490,9 @@ impl Refusal {
             | Refusal::NoEdgeToRefuse { .. }
             | Refusal::FpTrapsOn { .. }
             | Refusal::SolverThrew
+            | Refusal::SystemFailed { .. }
             | Refusal::Internal { .. } => FailureKind::Internal,
-            Refusal::OutOfMemory | Refusal::DiskFull { .. } => FailureKind::ResourceExhausted,
+            Refusal::OutOfMemory => FailureKind::ResourceExhausted,
         }
     }
 
@@ -865,16 +868,19 @@ impl Refusal {
                     "build Silico in its pixi environment, which brings Mesa's lavapipe".to_owned(),
                 ),
             ),
-            Refusal::SolverNotStarted { program, cause } => (
-                format!("the solver {program} couldn't be started: {cause}"),
+            Refusal::SolverNotStarted { program, errno } => (
+                format!(
+                    "the solver {program} couldn't be started: {}",
+                    std::io::Error::from_raw_os_error(*errno)
+                ),
                 Some(
                     "check Silico's install: ccx, CalculiX's solver, goes beside Silico's workers"
                         .to_owned(),
                 ),
             ),
-            Refusal::DiskFull { cause } => (
-                format!("the disk Silico's temporary files are on is full: {cause}"),
-                Some("free some room on it, then try again".to_owned()),
+            Refusal::SystemFailed { what, errno } => (
+                format!("{what}: {}", std::io::Error::from_raw_os_error(*errno)),
+                None,
             ),
             Refusal::DistanceNotDone => (
                 "the kernel couldn't find the least distance between these elements".to_owned(),
@@ -1573,10 +1579,11 @@ mod tests {
             },
             Refusal::SolverNotStarted {
                 program: "/opt/silico/ccx".to_owned(),
-                cause: "No such file or directory (os error 2)".to_owned(),
+                errno: 2,
             },
-            Refusal::DiskFull {
-                cause: "No space left on device (os error 28)".to_owned(),
+            Refusal::SystemFailed {
+                what: "writing job.inp".to_owned(),
+                errno: 28,
             },
             Refusal::ReplyTooLarge {
                 bytes: 536_870_913,
@@ -2255,7 +2262,7 @@ mod tests {
             InvalidInput,      // ElementMissing (new with M4.5)
             Unavailable,       // NoAdapter
             Unavailable,       // SolverNotStarted (docs/design/simulation.md, 4.2)
-            ResourceExhausted, // DiskFull
+            Internal,          // SystemFailed
             InvalidInput,      // ReplyTooLarge (new with the M4 review: was a crash)
             InvalidInput,      // NotOneSolid
             InvalidInput,      // EveryFaceRemoved
@@ -2327,7 +2334,7 @@ mod tests {
             Some("second"),     // ElementMissing
             None,               // NoAdapter
             None,               // SolverNotStarted
-            None,               // DiskFull
+            None,               // SystemFailed
             None,               // ReplyTooLarge
             Some("shape"),      // NotOneSolid
             Some("faces"),      // EveryFaceRemoved

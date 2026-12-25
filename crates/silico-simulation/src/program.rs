@@ -9,6 +9,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -44,6 +45,8 @@ const ASK_EVERY: Duration = Duration::from_millis(10);
 pub(crate) enum Unsolved {
     /// Nobody waits for an answer. The program is dead and reaped.
     CoreGone,
+    /// This process was asked to end, by this signal. The program is dead and reaped.
+    Asked(i32),
     Failed(Failure),
 }
 
@@ -53,34 +56,46 @@ impl From<Failure> for Unsolved {
     }
 }
 
-/// Runs `deck` in `directory`, a new one, and gives what became of it. When the core at the
-/// other end of `core` goes, the program is killed.
+/// Runs `deck` in its directory, a new one, and gives what became of it. The program is killed
+/// when the core at the other end of `core` goes, or once `asked` holds the signal that asked
+/// this process to end.
 pub(crate) fn solve(
-    deck: &SolveDeck,
-    directory: &Path,
+    deck: SolveDeck,
     core: &UnixStream,
+    asked: &AtomicUsize,
 ) -> Result<DeckSolved, Unsolved> {
+    let SolveDeck {
+        deck,
+        directory,
+        program,
+        files: names,
+        memory_share,
+    } = deck;
+    let directory = Path::new(&directory);
     let input = format!("{DECK_JOB}.inp");
-    write_new(&directory.join(&input), deck.deck.as_bytes())
-        .map_err(|e| shortage(&e).unwrap_or_else(|| internal(format!("writing {input}: {e}"))))?;
-    let mut memory = Watch::new(deck.memory_share).map_err(internal)?;
+    write_new(&directory.join(&input), deck.as_bytes())
+        .map_err(|e| failed(format!("writing {input}"), &e))?;
+    // It can be hundreds of megabytes, and the solver reads its file.
+    drop(deck);
+    let mut memory = Watch::new(memory_share).map_err(internal)?;
     let started = Instant::now();
-    let mut running = Running(start(deck, directory)?);
+    let mut running = Running(start(Path::new(&program), directory)?);
     let mut printed = Stream::of(running.0.stdout.take().map(OwnedFd::from));
     let mut complained = Stream::of(running.0.stderr.take().map(OwnedFd::from));
     let ended = watch(
         &mut running.0,
         core,
+        asked,
         &mut memory,
         [&mut printed, &mut complained],
     )?;
     let millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let files = match ended {
-        ProgramEnd::Exited(_) => files(directory, &deck.files)?,
-        ProgramEnd::Signalled(_) | ProgramEnd::PastMemory { .. } => vec![None; deck.files.len()],
+        ProgramEnd::Exited(_) => files(directory, &names)?,
+        ProgramEnd::Signalled(_) | ProgramEnd::PastMemory { .. } => vec![None; names.len()],
     };
     let disk = rustix::fs::statvfs(directory)
-        .map_err(|e| internal(format!("measuring the disk's free space: {e}")))?;
+        .map_err(|e| failed("measuring the disk's free space".to_owned(), &e.into()))?;
     Ok(DeckSolved {
         ended,
         printed: printed.printed(),
@@ -93,7 +108,8 @@ pub(crate) fn solve(
 }
 
 /// The program, killed and reaped when it's dropped, so nothing that goes wrong here leaves it
-/// running.
+/// running. `ccx` starts no other: what one that did left behind is in this worker's group, and
+/// the core's to kill.
 struct Running(Child);
 
 impl Drop for Running {
@@ -104,8 +120,8 @@ impl Drop for Running {
     }
 }
 
-fn start(deck: &SolveDeck, directory: &Path) -> Result<Child, Failure> {
-    Command::new(&deck.program)
+fn start(program: &Path, directory: &Path) -> Result<Child, Failure> {
+    Command::new(program)
         .args(["-i", DECK_JOB])
         .current_dir(directory)
         .env_clear()
@@ -114,34 +130,40 @@ fn start(deck: &SolveDeck, directory: &Path) -> Result<Child, Failure> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| {
-            shortage(&e).unwrap_or_else(|| {
-                Failure::new(Refusal::SolverNotStarted {
-                    program: Path::new(&deck.program).display().to_string(),
-                    cause: e.to_string(),
-                })
-            })
+        .map_err(|e| match e.raw_os_error() {
+            Some(errno) => Failure::new(Refusal::SolverNotStarted {
+                program: program.display().to_string(),
+                errno,
+            }),
+            None => internal(format!("starting {}: {e}", program.display())),
         })
 }
 
 /// Waits for the program to end, reading what it prints, sampling what it holds, and watching
-/// for the core to go.
+/// for the core to go or this process to be asked to end.
 fn watch(
     child: &mut Child,
     core: &UnixStream,
+    asked: &AtomicUsize,
     memory: &mut Watch,
     mut streams: [&mut Stream; 2],
 ) -> Result<ProgramEnd, Unsolved> {
     let mut sample_at = Instant::now();
     loop {
-        let ended = child
-            .try_wait()
-            .map_err(|e| internal(format!("waiting for the solver: {e}")))?;
+        let waiting = |e: io::Error| failed("waiting for the solver".to_owned(), &e);
+        let ended = child.try_wait().map_err(waiting)?;
         if let Some(status) = ended {
             for stream in &mut streams {
                 stream.drain();
             }
             return end_of(status).map_err(Unsolved::from);
+        }
+        // Seen within a sample's time, since a signal needn't wake the wait below.
+        let signal = asked.load(Ordering::SeqCst);
+        if signal != 0 {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Unsolved::Asked(i32::try_from(signal).unwrap_or(i32::MAX)));
         }
         if Instant::now() >= sample_at {
             // It hasn't been reaped, so its number is still its own.
@@ -159,8 +181,7 @@ fn watch(
             // Nothing else says it has ended.
             wait = wait.min(ASK_EVERY);
         }
-        let [core_spoke, first, second] = ready(core, &streams, wait)
-            .map_err(|e| internal(format!("waiting for the solver: {e}")))?;
+        let [core_spoke, first, second] = ready(core, &streams, wait).map_err(waiting)?;
         // The core sends nothing while it waits for this answer, so what's there to read is the
         // end of its socket.
         if core_spoke {
@@ -283,7 +304,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Each of `names` in `directory`, whole, or none where it isn't there. Their sizes are added
 /// up first, so results no reply can carry are refused before they're read.
 fn files(directory: &Path, names: &[String]) -> Result<Vec<Option<Blob>>, Failure> {
-    let read = |name: &String, e: io::Error| internal(format!("reading {name}: {e}"));
+    let read = |name: &String, e: io::Error| failed(format!("reading {name}"), &e);
     let mut found = Vec::with_capacity(names.len());
     let mut bytes = 0u64;
     for name in names {
@@ -334,24 +355,13 @@ fn open_file(path: &Path) -> io::Result<Option<(File, u64)>> {
     Ok(found.is_file().then_some((file, found.len())))
 }
 
-/// `e` as a refusal, if it says the machine is short of something: room on the disk, memory,
-/// processes, or open files.
-fn shortage(e: &io::Error) -> Option<Failure> {
-    use io::ErrorKind::{QuotaExceeded, StorageFull};
-    if matches!(e.kind(), StorageFull | QuotaExceeded) {
-        return Some(Failure::new(Refusal::DiskFull {
-            cause: e.to_string(),
-        }));
+/// What the system refused while this worker was `what`, by its number, for the core to sort: a
+/// full disk or a machine short of files is no fault of Silico's.
+fn failed(what: String, e: &io::Error) -> Failure {
+    match e.raw_os_error() {
+        Some(errno) => Failure::new(Refusal::SystemFailed { what, errno }),
+        None => internal(format!("{what}: {e}")),
     }
-    let short = [Errno::NOMEM, Errno::AGAIN, Errno::MFILE, Errno::NFILE];
-    let raw = e.raw_os_error()?;
-    short
-        .iter()
-        .any(|errno| errno.raw_os_error() == raw)
-        .then(|| Failure {
-            refusal: Refusal::OutOfMemory,
-            cause: Some(e.to_string()),
-        })
 }
 
 #[cfg(test)]
@@ -405,20 +415,62 @@ mod tests {
     }
 
     #[test]
-    fn a_shortage_is_told_from_a_fault() {
-        let refused = |errno: Errno| shortage(&errno.into()).map(|failure| failure.refusal);
-        for full in [Errno::NOSPC, Errno::DQUOT] {
-            assert!(
-                matches!(refused(full), Some(Refusal::DiskFull { .. })),
-                "{full:?}"
-            );
-        }
-        for short in [Errno::NOMEM, Errno::AGAIN, Errno::MFILE, Errno::NFILE] {
-            assert_eq!(refused(short), Some(Refusal::OutOfMemory), "{short:?}");
-        }
-        for other in [Errno::NOENT, Errno::ACCESS, Errno::NOEXEC, Errno::IO] {
-            assert_eq!(refused(other), None, "{other:?}");
-        }
+    fn what_the_system_refused_goes_to_the_core_by_its_number() {
+        let what = || "writing job.inp".to_owned();
+        assert_eq!(
+            failed(what(), &Errno::NOSPC.into()).refusal,
+            Refusal::SystemFailed {
+                what: what(),
+                errno: Errno::NOSPC.raw_os_error()
+            }
+        );
+        let short = io::Error::new(io::ErrorKind::WriteZero, "cut short");
+        assert_eq!(
+            failed(what(), &short).refusal,
+            Refusal::Internal {
+                what: "writing job.inp: cut short".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn what_a_program_said_before_it_was_seen_to_end_is_kept() {
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+        let mut child = Command::new("sh")
+            .args(["-c", "echo out; echo err >&2; exit 4"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Ended before anything is read, and left to be reaped.
+        let ended = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+        waitid(WaitId::Pid(Pid::from_child(&child)), ended).unwrap();
+        let mut printed = Stream::of(child.stdout.take().map(OwnedFd::from));
+        let mut complained = Stream::of(child.stderr.take().map(OwnedFd::from));
+        let (core, _other) = UnixStream::pair().unwrap();
+        let ended = watch(
+            &mut child,
+            &core,
+            &AtomicUsize::new(0),
+            &mut Watch::new(1.0).unwrap(),
+            [&mut printed, &mut complained],
+        );
+        assert!(matches!(ended, Ok(ProgramEnd::Exited(4))));
+        assert_eq!(printed.printed().kept.as_bytes(), b"out\n");
+        assert_eq!(complained.printed().kept.as_bytes(), b"err\n");
+    }
+
+    #[test]
+    fn a_stream_that_never_runs_dry_is_drained_only_so_far() {
+        let zeros = File::open("/dev/zero").unwrap();
+        let mut stream = Stream::of(Some(zeros.into()));
+        stream.drain();
+        let most = PIPE_HOLDS + 64 * 1024;
+        assert!(
+            (PIPE_HOLDS..most).contains(&stream.bytes),
+            "{}",
+            stream.bytes
+        );
     }
 
     #[test]

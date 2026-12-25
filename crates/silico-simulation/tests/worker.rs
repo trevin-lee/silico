@@ -7,7 +7,7 @@ use std::path::Path;
 use silico_protocol::{Blob, DebugOp, FailureKind, Op, ProgramEnd, Refusal, Reply, SolveDeck};
 use silico_simulation::worker::Worker;
 
-use crate::solve::PROGRAM;
+use crate::bench::PROGRAM;
 
 /// A worker, and the core's end of its socket.
 fn worker() -> (Worker, UnixStream) {

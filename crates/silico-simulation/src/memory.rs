@@ -29,11 +29,13 @@ impl Watch {
         let Some(bound) = self.bound else {
             return Ok(None);
         };
-        let Some(held) = held(pid)? else {
-            return Ok(None);
-        };
+        Ok(held(pid)?.filter(|&held| self.past(held, bound)))
+    }
+
+    /// Notes that `held` bytes were held, and says whether that's more than `bound`.
+    fn past(&mut self, held: u64, bound: u64) -> bool {
         self.most = self.most.max(Some(held));
-        Ok(Some(held).filter(|&held| held > bound))
+        held > bound
     }
 
     /// What the reply says of it.
@@ -79,8 +81,9 @@ fn held(pid: u32) -> Result<Option<u64>, String> {
         e.kind() == std::io::ErrorKind::NotFound
             || e.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error())
     };
-    match std::fs::read_to_string(format!("/proc/{pid}/status")) {
-        Ok(status) => held_in(&status),
+    match std::fs::read(format!("/proc/{pid}/status")) {
+        // Its first line is the program's name cut to 15 bytes, perhaps through a character.
+        Ok(status) => held_in(&String::from_utf8_lossy(&status)),
         Err(e) if gone(&e) => Ok(None),
         Err(e) => Err(format!("/proc/{pid}/status couldn't be read: {e}")),
     }
@@ -163,15 +166,26 @@ mod tests {
         assert_eq!(share_of(16_000_000_000, 0.5), 8_000_000_000);
         assert_eq!(share_of(16_000_000_001, 1.0), 16_000_000_001);
         assert_eq!(share_of(3, 0.5), 1);
-        let watch = |bound, most| Watch { bound, most };
-        assert_eq!(
-            watch(Some(8), Some(7)).report(),
-            MemoryWatch::Watched {
-                bound: 8,
-                most: Some(7)
-            }
-        );
-        assert_eq!(watch(None, None).report(), MemoryWatch::NotMeasured);
+        let mut watch = Watch {
+            bound: Some(8),
+            most: None,
+        };
+        // The most so far is kept, past the bound or not.
+        for (held, past, most) in [(7, false, 7), (9, true, 9), (8, false, 9)] {
+            assert_eq!(watch.past(held, 8), past, "{held}");
+            assert_eq!(
+                watch.report(),
+                MemoryWatch::Watched {
+                    bound: 8,
+                    most: Some(most)
+                }
+            );
+        }
+        let unmeasured = Watch {
+            bound: None,
+            most: None,
+        };
+        assert_eq!(unmeasured.report(), MemoryWatch::NotMeasured);
     }
 
     #[test]

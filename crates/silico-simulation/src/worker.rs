@@ -4,6 +4,8 @@ use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
 
 use silico_protocol::{Failure, Op, Refusal, Reply, SolveDeck};
 
@@ -22,10 +24,11 @@ pub fn run() -> ExitCode {
         Ok(socket) => socket,
         Err(code) => return code,
     };
-    let mut worker = match Worker::new(&socket) {
+    let made = Worker::new(&socket).and_then(|worker| worker.end_when_asked().map(|()| worker));
+    let mut worker = match made {
         Ok(worker) => worker,
         Err(e) => {
-            tracing::error!("the core's socket couldn't be shared: {e}");
+            tracing::error!("the core's socket couldn't be shared, or signals watched: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -40,6 +43,8 @@ pub fn run() -> ExitCode {
 pub struct Worker {
     /// The core's socket, watched while a solver runs.
     core: UnixStream,
+    /// The signal that has asked this process to end, or 0.
+    asked: Arc<AtomicUsize>,
     /// The last solve's directory, for the worker to remove if the core has gone. The core
     /// removes it otherwise, after it has killed this worker.
     directory: Option<PathBuf>,
@@ -50,15 +55,29 @@ impl Worker {
     pub fn new(socket: &UnixStream) -> io::Result<Self> {
         Ok(Self {
             core: socket.try_clone()?,
+            asked: Arc::default(),
             directory: None,
         })
+    }
+
+    /// Has a signal that asks this process to end kill the solver and remove the directory
+    /// first. The core dies of the same signal where both are sent it (`pkill silico`), and
+    /// then nobody else would. While no solver runs it's noted alone: the core is about to end
+    /// this worker, or has gone, which ends it too. Nothing can be done about a SIGKILL to both.
+    fn end_when_asked(&self) -> io::Result<()> {
+        use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+        for signal in [SIGHUP, SIGINT, SIGTERM] {
+            let asked = Arc::clone(&self.asked);
+            signal_hook::flag::register_usize(signal, asked, signal as usize)?;
+        }
+        Ok(())
     }
 
     /// Runs a deck, or answers the echo every worker does. Anything else is another worker's
     /// (or a test operation).
     pub fn handle(&mut self, op: Op) -> Result<Reply, Failure> {
         match op {
-            Op::SolveDeck(deck) => self.solve(&deck),
+            Op::SolveDeck(deck) => self.solve(*deck),
             Op::Echo { data } => Ok(Reply::Echo { data }),
             Op::Debug(_) => Err(Failure::new(Refusal::TestOperation {
                 op: op.name().to_owned(),
@@ -69,29 +88,36 @@ impl Worker {
         }
     }
 
-    fn solve(&mut self, deck: &SolveDeck) -> Result<Reply, Failure> {
+    fn solve(&mut self, deck: SolveDeck) -> Result<Reply, Failure> {
         deck.check().map_err(|invalid| {
             Failure::new(Refusal::InvalidParameter {
                 parameter: invalid.parameter.to_owned(),
                 message: invalid.message,
             })
         })?;
-        let directory = Path::new(&deck.directory);
+        let directory = PathBuf::from(&deck.directory);
         // Before it's one to remove, with whatever is in it.
-        if let Err(problem) = new_directory(directory) {
+        if let Err(problem) = new_directory(&directory) {
             return Err(internal(format!(
                 "{} isn't a new directory: {problem}",
                 directory.display()
             )));
         }
-        self.directory = Some(directory.to_owned());
-        match program::solve(deck, directory, &self.core) {
+        self.directory = Some(directory);
+        match program::solve(deck, &self.core, &self.asked) {
             Ok(solved) => Ok(Reply::DeckSolved(Box::new(solved))),
             Err(Unsolved::Failed(failure)) => Err(failure),
             Err(Unsolved::CoreGone) => {
                 self.remove_directory();
                 // Nobody reads it. Writing it ends the loop.
                 Err(internal("the core has gone".to_owned()))
+            }
+            Err(Unsolved::Asked(signal)) => {
+                self.remove_directory();
+                // Ends this process as the signal would have, so the core, if it's there, says
+                // what ended it.
+                let _ = signal_hook::low_level::emulate_default_handler(signal);
+                Err(internal(format!("asked to end by signal {signal}")))
             }
         }
     }

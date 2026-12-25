@@ -42,8 +42,8 @@ pub struct DeckSolved {
     pub printed: Printed,
     /// What it printed on its error stream.
     pub complained: Printed,
-    /// Each file asked for, in the order asked: whole, as the program left it, or none if it
-    /// isn't there. None at all of a program that didn't end by itself.
+    /// Each file asked for, in the order asked: whole, as the program left it, or `None` if it
+    /// isn't there. A program that didn't end by itself has a `None` for each.
     pub files: Vec<Option<Blob>>,
     /// How long it ran, in milliseconds.
     pub millis: u64,
@@ -126,36 +126,37 @@ impl SolveDeck {
 }
 
 impl DeckSolved {
-    /// What's wrong with this as an answer to `deck`, if anything: a file for each it asked
-    /// for, none of a program that was stopped, and a bound that was passed where it says so.
-    pub fn misfit(&self, deck: &SolveDeck) -> Option<String> {
-        if self.files.len() != deck.files.len() {
+    /// What's wrong with this as an answer to a deck that asked for `files` files, if
+    /// anything: that many, and none of a program that didn't end by itself; no stream longer
+    /// than it counts; and a bound that was passed where it says so.
+    pub fn misfit(&self, files: usize) -> Option<String> {
+        if self.files.len() != files {
             return Some(format!(
-                "{} files, and {} were asked for",
-                self.files.len(),
-                deck.files.len()
+                "{} files, and {files} were asked for",
+                self.files.len()
             ));
         }
         if !matches!(self.ended, ProgramEnd::Exited(_)) && self.files.iter().any(Option::is_some) {
             return Some("a file of a program that didn't end by itself".to_owned());
-        }
-        if let ProgramEnd::PastMemory { held } = self.ended {
-            return match self.memory {
-                MemoryWatch::Watched { bound, .. } if held > bound => None,
-                MemoryWatch::Watched { bound, .. } => Some(format!(
-                    "a program stopped at {held} bytes, and it may hold {bound}"
-                )),
-                MemoryWatch::NotMeasured => {
-                    Some("a program stopped for memory nobody measured".to_owned())
-                }
-            };
         }
         for (stream, printed) in [("printed", &self.printed), ("complained", &self.complained)] {
             if printed.bytes < printed.kept.as_bytes().len() as u64 {
                 return Some(format!("more {stream} than it counts"));
             }
         }
-        None
+        match (self.ended, self.memory) {
+            (ProgramEnd::PastMemory { held }, MemoryWatch::Watched { bound, .. })
+                if held <= bound =>
+            {
+                Some(format!(
+                    "a program stopped at {held} bytes, and it may hold {bound}"
+                ))
+            }
+            (ProgramEnd::PastMemory { .. }, MemoryWatch::NotMeasured) => {
+                Some("a program stopped for memory nobody measured".to_owned())
+            }
+            _ => None,
+        }
     }
 }
 
@@ -248,11 +249,11 @@ mod tests {
             free: 0,
             memory: watched,
         };
-        assert_eq!(solved.misfit(&deck()), None);
+        assert_eq!(solved.misfit(2), None);
         let misfit = |change: &dyn Fn(&mut DeckSolved)| {
             let mut solved = solved.clone();
             change(&mut solved);
-            solved.misfit(&deck())
+            solved.misfit(2)
         };
         assert_eq!(
             misfit(&|s| s.files.truncate(1)).as_deref(),
@@ -279,7 +280,20 @@ mod tests {
             stopped(101, MemoryWatch::NotMeasured).as_deref(),
             Some("a program stopped for memory nobody measured")
         );
-        // A stream cut short says so; one that counts fewer than it carries is wrong.
+        // A stream cut short says so; one that counts fewer than it carries is wrong, however
+        // the program ended.
+        assert_eq!(
+            misfit(&|s| {
+                s.files = vec![None, None];
+                s.ended = ProgramEnd::PastMemory { held: 101 };
+                s.complained = Printed {
+                    kept: Blob::inline(vec![7]),
+                    bytes: 0,
+                };
+            })
+            .as_deref(),
+            Some("more complained than it counts")
+        );
         assert_eq!(misfit(&|s| s.printed.bytes = 13), None);
         assert_eq!(
             misfit(&|s| s.printed.bytes = 11).as_deref(),

@@ -663,6 +663,8 @@ impl Worker {
             sent: 0,
         };
         let written = write_message(&mut writer, &request);
+        // Sent, and it can be hundreds of megabytes: nothing here needs it for the answer.
+        drop(request);
         // A worker that took any of the request may have died of it (reading a large one,
         // say); one that took none was gone before it.
         let reached = writer.sent > 0;
@@ -1718,6 +1720,9 @@ fn failure_error_with_edge_names(
     failure: Failure,
     names: Option<&ListedNames>,
 ) -> Error {
+    if let Some(short) = system_short(op, &failure.refusal) {
+        return short;
+    }
     let named = |element: ElementRef| match (element.kind, names) {
         (silico_protocol::ElementKind::Edge, Some(names)) => names.get(element.index),
         _ => None,
@@ -1771,10 +1776,7 @@ fn failure_error_with_edge_names(
         FailureKind::ResourceExhausted => (
             Error::new(
                 ErrorCode::ResourceExhausted,
-                match failure.refusal {
-                    Refusal::DiskFull { .. } => format!("{op} ran out of room on the disk"),
-                    _ => format!("{op} ran out of memory"),
-                },
+                format!("{op} ran out of memory"),
             )
             .with_cause(why),
             silico_protocol::OUT_OF_MEMORY,
@@ -1822,6 +1824,19 @@ fn failure_error_with_edge_names(
     }
 }
 
+/// `refusal` as an error, if it's the system's for want of something: a worker sends the
+/// system's number, so it's sorted and worded here as what the system refuses the core is.
+fn system_short(op: &str, refusal: &Refusal) -> Option<Error> {
+    let (what, errno) = match refusal {
+        Refusal::SystemFailed { what, errno } => (what.clone(), errno),
+        Refusal::SolverNotStarted { program, errno } => (format!("starting {program}"), errno),
+        _ => return None,
+    };
+    let e = io::Error::from_raw_os_error(*errno);
+    let message = format!("{op} couldn't finish: {what} failed");
+    disk_full(&e, &message).or_else(|| shortage(&e, &message))
+}
+
 fn internal(kind: WorkerKind, what: &str, e: impl std::fmt::Display) -> Error {
     Error::bug(format!("couldn't start the {}: {what} failed", kind.noun()))
         .with_cause(e.to_string())
@@ -1835,6 +1850,22 @@ fn start_failed(kind: WorkerKind, what: &str, e: &io::Error) -> Error {
         &format!("couldn't start the {}: {what} failed", kind.noun()),
     )
     .unwrap_or_else(|| internal(kind, what, e))
+}
+
+/// `message` as an `io_failed` error, as every full disk is, if `e` says the disk Silico's
+/// temporary files are on has no room.
+pub(crate) fn disk_full(e: &io::Error, message: &str) -> Option<Error> {
+    let full = matches!(
+        e.kind(),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+    );
+    full.then(|| {
+        Error::new(ErrorCode::IoFailed, message)
+            .with_cause(e.to_string())
+            .with_suggestion(
+                "free some room on the disk Silico's temporary files are on, then try again",
+            )
+    })
 }
 
 /// `message` as a `resource_exhausted` error, if `e` says this process, or the system, is
@@ -2063,7 +2094,7 @@ mod tests {
     use std::process::ExitStatus;
     use std::sync::Mutex;
 
-    use silico_protocol::Failure;
+    use silico_protocol::{Failure, Refusal};
 
     use super::{
         FAULTS, KillOnDrop, MAX_LOG_LINE, STDERR_TAIL_LINES, WorkerKind, crash_advice,
@@ -3534,6 +3565,76 @@ mod tests {
             &format!("line {}", STDERR_TAIL_LINES + 4)
         );
         assert!(lines.iter().all(|l| l.len() <= MAX_LOG_LINE));
+    }
+
+    #[test]
+    fn what_the_system_refused_a_worker_is_sorted_as_what_it_refuses_the_core() {
+        let refused = |refusal| failure_error("SolveDeck", Failure::new(refusal));
+        let writing = |errno| {
+            refused(Refusal::SystemFailed {
+                what: "writing job.inp".to_owned(),
+                errno,
+            })
+        };
+        let starting = |errno| {
+            refused(Refusal::SolverNotStarted {
+                program: "/opt/silico/ccx".to_owned(),
+                errno,
+            })
+        };
+        for errno in [libc::ENOSPC, libc::EDQUOT] {
+            let full = writing(errno);
+            assert_eq!(full.code(), ErrorCode::IoFailed, "{full}");
+            assert_eq!(
+                full.message(),
+                "SolveDeck couldn't finish: writing job.inp failed"
+            );
+            let suggestion = full.suggestion().unwrap();
+            assert!(
+                suggestion.starts_with("free some room on the disk"),
+                "{full}"
+            );
+        }
+        for (errno, words) in [
+            (libc::EMFILE, "too many files open"),
+            (libc::ENFILE, "too many files open"),
+            (libc::EAGAIN, "short of processes or memory"),
+            (libc::ENOMEM, "short of processes or memory"),
+        ] {
+            for short in [writing(errno), starting(errno)] {
+                assert_eq!(short.code(), ErrorCode::ResourceExhausted, "{short}");
+                assert!(short.suggestion().unwrap().contains(words), "{short}");
+            }
+        }
+        // Neither a shortage nor the machine's install: a bug, with the system's words.
+        let bug = writing(libc::EIO);
+        assert_eq!(bug.code(), ErrorCode::Internal, "{bug}");
+        assert_eq!(
+            bug.cause(),
+            Some("writing job.inp: Input/output error (os error 5)")
+        );
+        let missing = starting(libc::ENOENT);
+        assert_eq!(missing.code(), ErrorCode::WorkerUnavailable, "{missing}");
+        assert_eq!(
+            missing.cause(),
+            Some(
+                "the solver /opt/silico/ccx couldn't be started: No such file or directory (os \
+                 error 2)"
+            )
+        );
+    }
+
+    #[test]
+    fn only_a_worker_that_starts_a_program_leads_a_group() {
+        for (kind, leads) in [
+            (WorkerKind::Kernel, false),
+            (WorkerKind::Sketch, false),
+            (WorkerKind::Render, false),
+            (WorkerKind::Step, false),
+            (WorkerKind::Simulation, true),
+        ] {
+            assert_eq!(kind.starts_a_program(), leads, "{kind:?}");
+        }
     }
 
     #[test]

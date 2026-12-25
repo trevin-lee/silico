@@ -1,125 +1,17 @@
 //! How each solver ends, and what the core says of it (docs/design/simulation.md, section
 //! 10.4). Every solve here also leaves no process and no directory.
 
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, Instant};
 
-use silico_core::simulation_worker::{Left, SimulationWorkers, SolveLimits, Solving};
-use silico_core::worker::WorkerKiller;
+use silico_core::simulation_worker::{
+    CCX_ENV, SIMULATION_WORKER_ENV, SimulationWorkers, SolveLimits,
+};
 use silico_core::{Error, ErrorCode};
 use silico_protocol::{Blob, MemoryWatch};
 
-use crate::wait::{UNREACHED, WAIT};
-
-pub const WORKER: &str = env!("CARGO_BIN_EXE_silico-simulation-worker");
-pub const PROGRAM: &str = env!("CARGO_BIN_EXE_silico-simulation-test-program");
-
-pub const BRACKET: Solving<'static> = Solving {
-    feature: "y0000001",
-    study: "y0000001 \"Bracket under load\"",
-    nodes: 120_608,
-    elements: 75_906,
-};
-
-/// Limits no test here reaches.
-pub const AMPLE: SolveLimits = SolveLimits {
-    time: UNREACHED,
-    memory_share: 1.0,
-};
-
-/// Where a test's solves run, and beside it what they say.
-pub struct Bench {
-    root: PathBuf,
-    /// Removes it, where this test made it.
-    _made: Option<tempfile::TempDir>,
-}
-
-impl Bench {
-    pub fn new() -> Self {
-        let made = tempfile::tempdir().unwrap();
-        std::fs::create_dir(made.path().join("solves")).unwrap();
-        Self {
-            root: made.path().to_owned(),
-            _made: Some(made),
-        }
-    }
-
-    /// One another process made.
-    pub fn at(root: PathBuf) -> Self {
-        Self { root, _made: None }
-    }
-
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
-    pub fn solves(&self) -> PathBuf {
-        self.root.join("solves")
-    }
-
-    /// Where a deck's `pid` line writes, outside the directory it runs in.
-    pub fn pid_file(&self) -> PathBuf {
-        self.root.join("pid")
-    }
-
-    pub fn workers(&self, limits: SolveLimits) -> SimulationWorkers {
-        SimulationWorkers::at(Path::new(WORKER), Path::new(PROGRAM))
-            .unwrap()
-            .in_directory(&self.solves())
-            .within(limits)
-    }
-
-    /// `deck` run by the test program, `started` given what stops it, with nothing left once
-    /// it has ended.
-    pub fn run(
-        &self,
-        deck: &str,
-        files: &[&str],
-        limits: SolveLimits,
-        started: &dyn Fn(WorkerKiller),
-    ) -> Result<Left, Error> {
-        let deck = Blob::inline(deck.as_bytes().to_vec());
-        let left = self.workers(limits).solve(deck, files, BRACKET, started);
-        self.assert_nothing_left();
-        left
-    }
-
-    fn solve(&self, deck: &str, files: &[&str]) -> Result<Left, Error> {
-        self.run(deck, files, AMPLE, &|_| {})
-    }
-
-    /// No directory of a solve, and, where its deck said its process ID, no process.
-    pub fn assert_nothing_left(&self) {
-        let left: Vec<_> = std::fs::read_dir(self.solves()).unwrap().collect();
-        assert!(left.is_empty(), "{left:?}");
-        if let Ok(pid) = std::fs::read_to_string(self.pid_file()) {
-            // The core's kill of the group doesn't wait for the solver to be gone.
-            within_wait(&format!("process {pid} gone"), || !runs(&pid));
-        }
-    }
-}
-
-/// Whether process `pid` runs: not gone, nor a zombie its new parent hasn't reaped.
-pub fn runs(pid: &str) -> bool {
-    let state = std::process::Command::new("ps")
-        .args(["-o", "stat=", "-p", pid])
-        .output()
-        .unwrap();
-    let state = String::from_utf8(state.stdout).unwrap();
-    !state.trim().is_empty() && !state.trim().starts_with('Z')
-}
-
-pub fn within_wait(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = std::time::Instant::now() + WAIT;
-    while !done() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "not in {WAIT:?}: {what}"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
+use crate::bench::{AMPLE, BRACKET, Bench, PROGRAM, WORKER};
 
 /// `error` is this study's, of this kind, saying this.
 fn assert_error(error: &Error, code: ErrorCode, parameter: Option<&str>, message: &str) {
@@ -140,8 +32,8 @@ fn assert_error(error: &Error, code: ErrorCode, parameter: Option<&str>, message
 #[test]
 fn a_solver_gets_one_thread_a_private_directory_and_nothing_else_of_silicos() {
     let bench = Bench::new();
-    let left = bench.solve("environment", &[]).unwrap();
-    let mut lines = left.said.lines();
+    let output = bench.solve("environment", &[]).unwrap();
+    let mut lines = output.said.lines();
     assert_eq!(lines.next(), Some("argument -i"));
     assert_eq!(lines.next(), Some("argument job"));
     let directory = lines.next().unwrap().strip_prefix("directory ").unwrap();
@@ -165,55 +57,103 @@ fn a_solver_gets_one_thread_a_private_directory_and_nothing_else_of_silicos() {
     );
 }
 
+/// The system's doing, not Silico's: it resets a program's floating-point settings as it
+/// starts, which is why the worker may leave its own unchecked (`Traps::Unchecked`).
 #[test]
 fn a_solver_starts_with_no_floating_point_trap_on() {
-    let left = Bench::new().solve("traps", &[]).unwrap();
-    assert_eq!((left.exit, left.said.trim()), (0, "[NaN, inf, inf]"));
+    let output = Bench::new().solve("traps", &[]).unwrap();
+    assert_eq!((output.exit, output.said.trim()), (0, "[NaN, inf, inf]"));
 }
 
 #[test]
 fn what_a_solver_prints_and_writes_comes_back_with_the_code_it_ended_with() {
     let bench = Bench::new();
     let deck = "say Job finished\ncomplain careful\nwrite job.frd 1C\nwrite job.dat \nexit 3";
-    let left = bench
+    let before = room(&bench.solves());
+    let output = bench
         .solve(deck, &["job.frd", "spooles.out", "job.dat", "job.inp"])
         .unwrap();
-    assert_eq!(left.exit, 3);
-    assert_eq!(left.said, "Job finished\n");
-    assert_eq!(left.complained, "careful\n");
+    let after = room(&bench.solves());
+    assert_eq!(output.exit, 3);
+    assert_eq!(output.said, "Job finished\n");
+    assert_eq!(output.complained, "careful\n");
     let some = |text: &str| Some(Blob::inline(text.as_bytes().to_vec()));
-    assert_eq!(left.files, [some("1C"), None, some(""), some(deck)]);
-    // The disk's room by another program, to within what else is written meanwhile.
-    let df = std::process::Command::new("df")
-        .args(["-Pk"])
-        .arg(bench.solves())
+    assert_eq!(output.files, [some("1C"), None, some(""), some(deck)]);
+    // What else is written meanwhile comes and goes.
+    const APART: u64 = 500_000_000;
+    let between = before.min(after).saturating_sub(APART)..=before.max(after) + APART;
+    assert!(
+        between.contains(&output.free),
+        "{} {between:?}",
+        output.free
+    );
+}
+
+/// The room on `directory`'s disk for this user, in bytes, by another program.
+fn room(directory: &Path) -> u64 {
+    let df = Command::new("df")
+        .arg("-Pk")
+        .arg(directory)
         .output()
         .unwrap();
     let df = String::from_utf8(df.stdout).unwrap();
-    let room: u64 = df
-        .lines()
-        .last()
-        .unwrap()
-        .split_whitespace()
-        .nth(3)
-        .unwrap()
-        .parse()
+    let room = df.lines().last().unwrap().split_whitespace().nth(3);
+    room.unwrap().parse::<u64>().unwrap() * 1024
+}
+
+/// Set for the process [`the_worker_and_the_solver_are_those_the_environment_names`] starts:
+/// where its solve runs.
+const FOUND: &str = "SILICO_TEST_FOUND_PROGRAMS";
+
+#[test]
+fn the_worker_and_the_solver_are_those_the_environment_names() {
+    if let Some(solves) = std::env::var_os(FOUND) {
+        let deck = Blob::inline(b"say found\nexit 3".to_vec());
+        let output = SimulationWorkers::new()
+            .in_directory(Path::new(&solves))
+            .solve(deck, &[], BRACKET, &|_| {})
+            .unwrap();
+        assert_eq!((output.exit, output.said.as_str()), (3, "found\n"));
+        return;
+    }
+    // This test again, in a process whose environment can be set.
+    let bench = Bench::new();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "solve::the_worker_and_the_solver_are_those_the_environment_names",
+        ])
+        .env(FOUND, bench.solves())
+        .env(SIMULATION_WORKER_ENV, WORKER)
+        .env(CCX_ENV, PROGRAM)
+        .status()
         .unwrap();
-    let apart = left.free.abs_diff(room * 1024);
-    assert!(apart < 5_000_000_000, "{} and {}", left.free, room * 1024);
+    assert!(status.success());
+}
+
+#[test]
+fn a_solve_says_how_long_its_solver_ran() {
+    let began = Instant::now();
+    let output = Bench::new().solve("pause 1500", &[]).unwrap();
+    let most = began.elapsed().as_millis() as u64;
+    assert!(
+        (1500..=most).contains(&output.millis),
+        "{} of {most}",
+        output.millis
+    );
 }
 
 #[test]
 fn half_a_file_comes_back_as_it_was_left_and_as_no_answer_by_itself() {
     // `ccx` exits with 0 for results a full disk cut short, so only their reader can tell.
-    let left = Bench::new()
+    let output = Bench::new()
         .solve(
             "say Job finished\nwrite job.frd  -1         1 0.00",
             &["job.frd"],
         )
         .unwrap();
-    assert_eq!(left.exit, 0);
-    let half = left.files[0].as_ref().unwrap();
+    assert_eq!(output.exit, 0);
+    let half = output.files[0].as_ref().unwrap();
     assert_eq!(half.as_bytes(), b" -1         1 0.00");
 }
 
@@ -222,21 +162,27 @@ fn a_solver_that_never_ends_is_stopped_at_its_time() {
     let bench = Bench::new();
     // Once before, so the time isn't spent on macOS checking new programs.
     bench.solve("exit 0", &[]).unwrap();
-    let limits = SolveLimits {
-        time: Duration::from_secs(5),
-        ..AMPLE
-    };
     let stop = format!("signal {}", rustix::process::Signal::STOP.as_raw());
     for last in ["sleep", "babble", &stop] {
         let deck = format!("pid {}\n{last}", bench.pid_file().display());
-        let error = bench.run(&deck, &["job.frd"], limits, &|_| {}).unwrap_err();
+        let within = |time| {
+            let limits = SolveLimits { time, ..AMPLE };
+            bench.run(&deck, &["job.frd"], limits, &|_| {}).unwrap_err()
+        };
+        let mut error = within(Duration::from_secs(4));
+        let mut said = "4.0 s";
+        if !bench.pid_file().exists() {
+            // A machine so loaded that the time went before the solver had started.
+            error = within(Duration::from_secs(40));
+            said = "40 s";
+        }
         assert_error(
             &error,
             ErrorCode::WorkerTimeout,
             None,
-            "y0000001 \"Bracket under load\": the solve didn't finish in 5.0 s",
+            &format!("y0000001 \"Bracket under load\": the solve didn't finish in {said}"),
         );
-        std::fs::remove_file(bench.pid_file()).expect("the program ran");
+        std::fs::remove_file(bench.pid_file()).expect("the solver started");
     }
 }
 
@@ -268,14 +214,14 @@ fn a_solver_past_its_memory_is_stopped_saying_what_it_held() {
     assert!((64 * MIB..600 * MIB).contains(&held), "{error}");
     assert!(bench.pid_file().exists());
 
-    // Under the same bound, one that takes less is measured and left alone.
+    // One within its bound is measured and left alone.
     let limits = SolveLimits {
         memory_share: 0.5,
         ..AMPLE
     };
-    let left = bench.run("hold 32\nexit 0", &[], limits, &|_| {}).unwrap();
-    let MemoryWatch::Watched { bound, .. } = left.memory else {
-        panic!("{:?}", left.memory);
+    let output = bench.run("hold 32\nexit 0", &[], limits, &|_| {}).unwrap();
+    let MemoryWatch::Watched { bound, .. } = output.memory else {
+        panic!("{:?}", output.memory);
     };
     assert!(bound.abs_diff(total / 2) <= 1, "{bound} of {total}");
 }
@@ -288,10 +234,10 @@ fn a_solver_whose_memory_nobody_measured_says_so() {
         memory_share: f64::MIN_POSITIVE,
         ..AMPLE
     };
-    let left = Bench::new()
+    let output = Bench::new()
         .run("hold 64\nexit 0", &[], limits, &|_| {})
         .unwrap();
-    assert_eq!(left.memory, MemoryWatch::NotMeasured);
+    assert_eq!(output.memory, MemoryWatch::NotMeasured);
 }
 
 #[test]
@@ -305,9 +251,13 @@ fn a_solver_killed_by_nobody_ran_out_of_memory_and_one_that_faulted_crashed() {
         ErrorCode::ResourceExhausted,
         Some("mesh.size"),
         "y0000001 \"Bracket under load\": the solver was killed after … s, most likely by the \
-         system for want of memory; 120,608 nodes and 75,906 elements need more",
+         system for want of memory",
     );
-    assert_eq!(killed.cause(), Some("ccx was killed by signal 9 (SIGKILL)"));
+    let cause = killed.cause().unwrap();
+    assert!(
+        cause.starts_with("ccx was killed by signal 9 (SIGKILL); "),
+        "{cause}"
+    );
 
     let crashed = bench
         .solve("say solving\ncomplain at node 7\nsignal 11", &["job.frd"])
@@ -342,46 +292,50 @@ fn a_solver_that_was_refused_memory_says_so_in_two_ways() {
         );
     }
     // 255 without those words is a matrix it couldn't solve, for the answer's reader to say.
-    let left = bench
+    let output = bench
         .solve(
             "say *ERROR in spooles\nwrite spooles.out singular\nexit 255",
             &["spooles.out"],
         )
         .unwrap();
-    assert_eq!(left.exit, 255);
-    assert_eq!(left.files[0].as_ref().unwrap().as_bytes(), b"singular");
+    assert_eq!(output.exit, 255);
+    assert_eq!(output.files[0].as_ref().unwrap().as_bytes(), b"singular");
 }
 
 #[test]
 fn a_solver_that_closed_its_streams_is_still_waited_for() {
-    let left = Bench::new()
+    let output = Bench::new()
         .solve(
             "say before\nclose\nwrite job.frd late\nexit 5",
             &["job.frd"],
         )
         .unwrap();
-    assert_eq!((left.exit, left.said.as_str()), (5, "before\n"));
-    assert_eq!(left.files[0].as_ref().unwrap().as_bytes(), b"late");
+    assert_eq!((output.exit, output.said.as_str()), (5, "before\n"));
+    assert_eq!(output.files[0].as_ref().unwrap().as_bytes(), b"late");
 }
 
 #[test]
 fn a_solver_that_printed_more_than_is_kept_gives_no_answer() {
-    // What was dropped could hold the complaint that tells a refused deck.
+    // What was dropped could hold the complaint that tells a refused deck. Each is far more than
+    // a pipe holds, so a stream nobody reads until the end would never end.
     let bench = Bench::new();
-    let error = bench.solve("print 17\nexit 0", &[]).unwrap_err();
-    assert_error(
-        &error,
-        ErrorCode::Internal,
-        None,
-        "y0000001 \"Bracket under load\": the solver printed more than Silico keeps",
-    );
-    assert_eq!(
-        error.cause(),
-        Some("17,825,792 bytes, and 16,777,216 are kept")
-    );
-    // The most that is kept, in full.
-    let left = bench.solve("print 16\nexit 0", &[]).unwrap();
-    assert_eq!(left.said.len(), 16 * 1024 * 1024);
+    for (verb, stream) in [("print", "printed"), ("rail", "complained")] {
+        let error = bench.solve(&format!("{verb} 17\nexit 0"), &[]).unwrap_err();
+        assert_error(
+            &error,
+            ErrorCode::Internal,
+            None,
+            &format!("y0000001 \"Bracket under load\": the solver {stream} more than Silico keeps"),
+        );
+        assert_eq!(
+            error.cause(),
+            Some("17,825,792 bytes, and 16,777,216 are kept")
+        );
+    }
+    // The most that is kept, in full, of both.
+    let output = bench.solve("print 16\nrail 16\nexit 0", &[]).unwrap();
+    let most = 16 * 1024 * 1024;
+    assert_eq!((output.said.len(), output.complained.len()), (most, most));
 }
 
 #[test]
@@ -398,22 +352,14 @@ fn results_no_reply_can_carry_ask_for_fewer_nodes() {
 #[test]
 fn a_solver_that_leaves_a_child_with_its_streams_neither_holds_the_answer_nor_outlives_it() {
     let bench = Bench::new();
-    let script = bench.root().join("ccx");
-    std::fs::write(
-        &script,
-        format!(
-            "#!/bin/sh\nsleep 1200 &\nprintf %s $! > '{}'\necho done\n",
-            bench.pid_file().display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let left = SimulationWorkers::at(Path::new(WORKER), &script)
-        .unwrap()
-        .in_directory(&bench.solves())
+    let workers = bench.workers_running_script(&format!(
+        "sleep 1200 &\nprintf %s $! > '{}'\necho done",
+        bench.pid_file().display()
+    ));
+    let output = workers
         .solve(Blob::inline(vec![]), &[], BRACKET, &|_| {})
         .unwrap();
-    assert_eq!((left.exit, left.said.as_str()), (0, "done\n"));
+    assert_eq!((output.exit, output.said.as_str()), (0, "done\n"));
     assert!(bench.pid_file().exists());
     bench.assert_nothing_left();
 }
@@ -428,16 +374,20 @@ fn solves_at_once_keep_to_themselves() {
             scope.spawn(move || {
                 let deck = format!("say {n}\nwrite job.frd {n}\nenvironment\nexit {n}");
                 let deck = Blob::inline(deck.into_bytes());
-                let left = workers.solve(deck, &["job.frd"], BRACKET, &|_| {}).unwrap();
-                assert_eq!(left.exit, n);
-                assert!(left.said.starts_with(&format!("{n}\n")), "{}", left.said);
+                let output = workers.solve(deck, &["job.frd"], BRACKET, &|_| {}).unwrap();
+                assert_eq!(output.exit, n);
+                assert!(
+                    output.said.starts_with(&format!("{n}\n")),
+                    "{}",
+                    output.said
+                );
                 // Nor does one hold another's socket.
                 assert!(
-                    left.said.ends_with("other descriptors 0\n"),
+                    output.said.ends_with("other descriptors 0\n"),
                     "{}",
-                    left.said
+                    output.said
                 );
-                let file = left.files[0].as_ref().unwrap();
+                let file = output.files[0].as_ref().unwrap();
                 assert_eq!(file.as_bytes(), n.to_string().as_bytes());
             });
         }
@@ -457,7 +407,7 @@ fn a_solve_runs_where_the_directorys_name_is_not_plain() {
     for name in names {
         let directory = bench.root().join(name);
         std::fs::create_dir(&directory).unwrap();
-        let left = SimulationWorkers::at(Path::new(WORKER), Path::new(PROGRAM))
+        let output = SimulationWorkers::at(Path::new(WORKER), Path::new(PROGRAM))
             .unwrap()
             .in_directory(&directory)
             .solve(
@@ -467,7 +417,7 @@ fn a_solve_runs_where_the_directorys_name_is_not_plain() {
                 &|_| {},
             )
             .unwrap();
-        assert_eq!(left.files[0].as_ref().unwrap().as_bytes(), b"1C");
+        assert_eq!(output.files[0].as_ref().unwrap().as_bytes(), b"1C");
         assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 0);
     }
 }
@@ -478,9 +428,8 @@ fn a_solver_that_is_not_there_or_does_not_run_is_an_install_to_mend() {
     let text = bench.pid_file();
     std::fs::write(&text, "not a program").unwrap();
     for ccx in [Path::new("/nowhere/ccx"), &text] {
-        let workers = SimulationWorkers::at(Path::new(WORKER), ccx).unwrap();
-        let error = workers
-            .in_directory(&bench.solves())
+        let error = bench
+            .workers_running(ccx)
             .solve(Blob::inline(vec![]), &[], BRACKET, &|_| {})
             .unwrap_err();
         assert_error(

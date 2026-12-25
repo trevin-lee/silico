@@ -11,9 +11,10 @@
 //! | `pid PATH` | writes its process ID to a file anywhere, whole at once |
 //! | `hold MIB` | takes memory and keeps it |
 //! | `grow MIB` | takes memory until it holds this much, then waits |
-//! | `print MIB` | prints this much |
+//! | `print MIB`, `rail MIB` | prints this much, on its error stream for the second |
 //! | `babble` | prints without end, and goes on when nobody reads it |
 //! | `close` | closes both its streams |
+//! | `pause MILLISECONDS` | waits this long |
 //! | `sleep` | waits longer than any test |
 //! | `signal N` | ends itself by a signal |
 //! | `exit N` | ends with a code |
@@ -77,6 +78,11 @@ fn run() -> Result<ExitCode, String> {
                     let _ = std::io::stdout().write_all(&[b'x'; MIB]);
                 }
             }
+            "rail" => {
+                for _ in 0..number()? {
+                    let _ = std::io::stderr().write_all(&[b'x'; MIB]);
+                }
+            }
             "babble" => loop {
                 let _ = std::io::stdout().write_all(b"babble\n");
             },
@@ -86,6 +92,7 @@ fn run() -> Result<ExitCode, String> {
                 rustix::stdio::dup2_stdout(null.as_fd()).map_err(|e| e.to_string())?;
                 rustix::stdio::dup2_stderr(null.as_fd()).map_err(|e| e.to_string())?;
             }
+            "pause" => std::thread::sleep(Duration::from_millis(number()? as u64)),
             "sleep" => wait(),
             "signal" => {
                 let signal = Signal::from_named_raw(number()? as i32).ok_or("no such signal")?;

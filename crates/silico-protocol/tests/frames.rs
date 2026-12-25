@@ -1145,10 +1145,11 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
         }))),
         Err(Failure::new(Refusal::SolverNotStarted {
             program: "/opt/silico/ccx".to_owned(),
-            cause: "No such file or directory (os error 2)".to_owned(),
+            errno: 2,
         })),
-        Err(Failure::new(Refusal::DiskFull {
-            cause: "No space left on device (os error 28)".to_owned(),
+        Err(Failure::new(Refusal::SystemFailed {
+            what: "writing job.inp".to_owned(),
+            errno: i32::MIN,
         })),
     ];
     let indices: std::collections::BTreeSet<usize> = results

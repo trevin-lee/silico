@@ -41,7 +41,7 @@ impl Process {
 
     /// How it ended, if it has, reaping it.
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        if !self.ends_its_group(WaitIdOptions::NOHANG)? {
+        if !self.may_be_reaped(WaitIdOptions::NOHANG)? {
             return Ok(None);
         }
         let status = self.child.try_wait()?;
@@ -51,16 +51,16 @@ impl Process {
 
     /// Waits for it to end, and reaps it.
     pub fn wait(&mut self) -> io::Result<ExitStatus> {
-        self.ends_its_group(WaitIdOptions::empty())?;
+        self.may_be_reaped(WaitIdOptions::empty())?;
         let status = self.child.wait()?;
         self.reaped = true;
         Ok(status)
     }
 
-    /// Whether it may be reaped. One that leads a group may be once it has ended and what's
-    /// left of its group is killed: it can start nothing more then. `how` says whether to wait
-    /// for its end.
-    fn ends_its_group(&mut self, how: WaitIdOptions) -> io::Result<bool> {
+    /// Whether it may be reaped, or has been. One that leads a group may be once it has ended
+    /// and what's left of its group has been killed, here: it can start nothing more then. `how`
+    /// says whether to wait for its end.
+    fn may_be_reaped(&mut self, how: WaitIdOptions) -> io::Result<bool> {
         if !self.leads_a_group || self.reaped {
             return Ok(true);
         }
@@ -136,9 +136,25 @@ mod tests {
         leader.kill().unwrap();
         assert_eq!(leader.wait().unwrap().code(), None);
         within_a_minute("the leader's program killed", || !runs(started));
-        // Reaped: asked again, it answers the same and signals nothing.
+        // Reaped: asked again, it answers the same.
         assert!(leader.try_wait().unwrap().is_some());
         leader.kill().unwrap();
+    }
+
+    #[test]
+    fn the_group_of_a_reaped_leader_is_never_signalled() {
+        // A group that still runs stands in for the stranger's that a reaped ID may name.
+        let (mut leader, started) = shell("wait");
+        leader.reaped = true;
+        leader.kill_group();
+        // Time for a wrong signal to land: one that hasn't yet passes, and no right version
+        // fails.
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(runs(leader.id()) && runs(started));
+        leader.reaped = false;
+        leader.kill().unwrap();
+        leader.wait().unwrap();
+        within_a_minute("the group killed", || !runs(started));
     }
 
     #[test]

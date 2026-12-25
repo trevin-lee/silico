@@ -3,6 +3,8 @@
 //! (src/bin/silico-simulation-test-program.rs).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "common/bench.rs"]
+mod bench;
 #[path = "../../silico-core/tests/common/test_programs.rs"]
 mod test_programs;
 #[path = "../../silico-kernel/tests/common/wait.rs"]

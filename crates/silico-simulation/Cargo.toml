@@ -12,10 +12,11 @@ autotests = false
 [features]
 # The program that stands in for CalculiX's solver in tests. This crate's own tests turn it on
 # (the dev-dependency on itself below); nothing else should.
-test_ops = []
+test_ops = ["rustix/process", "rustix/stdio"]
 
 [dependencies]
-rustix = { workspace = true, features = ["fs", "process", "stdio"] }
+rustix = { workspace = true, features = ["fs"] }
+signal-hook.workspace = true
 silico-protocol.workspace = true
 silico-worker.workspace = true
 tracing.workspace = true

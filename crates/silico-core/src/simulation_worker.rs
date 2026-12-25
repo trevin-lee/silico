@@ -13,12 +13,12 @@ use std::time::{Duration, Instant};
 
 use silico_protocol::{
     Blob, DeckSolved, Generation, MemoryWatch, Op, Printed, ProgramEnd, Reply, SolveDeck,
-    format_number,
+    format_significant,
 };
 
 use crate::worker::{
     Advice, Executable, FAULTS, Worker, WorkerKiller, WorkerKind, broken_worker, describe_signal,
-    lock, shortage,
+    disk_full, lock, shortage,
 };
 use crate::{Error, ErrorCode};
 
@@ -52,17 +52,17 @@ impl Default for SolveLimits {
 /// What's solved, as its errors say it.
 #[derive(Debug, Clone, Copy)]
 pub struct Solving<'a> {
-    /// The study's ID.
-    pub feature: &'a str,
-    /// Its ID and its name: `y0000001 "Bracket under load"`.
-    pub study: &'a str,
+    /// The study's ID, `y0000001`.
+    pub id: &'a str,
+    /// Its name, `Bracket under load`.
+    pub name: &'a str,
     pub nodes: u64,
     pub elements: u64,
 }
 
-/// What a solver that ended by itself left.
+/// What a solver that ended by itself gave.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Left {
+pub struct SolverOutput {
     /// The code it exited with. 0 isn't yet an answer: `ccx` exits with it for results cut
     /// short on a full disk.
     pub exit: i32,
@@ -89,6 +89,8 @@ pub struct SimulationWorkers {
 #[derive(Clone)]
 struct Programs {
     worker: Arc<Executable>,
+    // SEAM: a result's key takes the solver's identity too (the design, 11.2; SIM.9). Then it's
+    // held as the worker is, hashed, and checked before each solve.
     ccx: PathBuf,
 }
 
@@ -150,20 +152,22 @@ impl SimulationWorkers {
         Ok(found)
     }
 
-    /// Solves `deck`, and gives what `ccx` left, with the files named. Once it has started,
+    /// Solves `deck`, and gives what `ccx` gave, with the files named. Once it has started,
     /// `started` is given what stops it: killed, it answers an error, and the caller knows it
-    /// asked for that. Whatever happens, no process and no directory is left.
+    /// asked for that. However it ends, no process and no directory is left once this returns,
+    /// so a caller that stops a solve to exit waits for that first. A core that dies meanwhile
+    /// leaves both to the worker, which only a SIGKILL to the two of them can stop.
     pub fn solve(
         &self,
         deck: Blob,
         files: &[&str],
         solving: Solving<'_>,
         started: &dyn Fn(WorkerKiller),
-    ) -> Result<Left, Error> {
+    ) -> Result<SolverOutput, Error> {
         self.run(deck, files, started)
             .map_err(|error| solving.stopped(error, self.limits))
-            .and_then(|solved| solving.left(solved, self.limits))
-            .map_err(|error| error.with_feature(solving.feature))
+            .and_then(|solved| solving.output(solved, self.limits))
+            .map_err(|error| error.with_feature(solving.id))
     }
 
     fn run(
@@ -198,16 +202,16 @@ impl SimulationWorkers {
         request
             .check()
             .map_err(|invalid| Error::bug(invalid.message).with_parameter(invalid.parameter))?;
-        let op = Op::SolveDeck(Box::new(request.clone()));
+        let op = Op::SolveDeck(Box::new(request));
         let reply = run.worker.call(Generation(0), op, self.limits.time)?;
-        answered(reply, &request)
+        answered(reply, files.len())
     }
 }
 
-/// What the worker answered `deck`, if it's an answer to it.
-fn answered(reply: Reply, deck: &SolveDeck) -> Result<DeckSolved, Error> {
+/// What the worker answered a deck that asked for `files` files, if it's an answer to it.
+fn answered(reply: Reply, files: usize) -> Result<DeckSolved, Error> {
     match reply {
-        Reply::DeckSolved(solved) => match solved.misfit(deck) {
+        Reply::DeckSolved(solved) => match solved.misfit(files) {
             None => Ok(*solved),
             Some(misfit) => Err(Error::new(
                 ErrorCode::ProtocolError,
@@ -237,6 +241,7 @@ pub fn worker_path() -> Result<PathBuf, Error> {
 
 /// CalculiX's solver: [`CCX_ENV`], or `ccx` next to the running executable.
 pub fn ccx_path() -> Result<PathBuf, Error> {
+    // SEAM: SIM.1's task, which builds it.
     crate::worker::worker_path(CCX_ENV, "ccx", "CalculiX solver", "pixi run ccx")
 }
 
@@ -247,6 +252,11 @@ const LESS_MEMORY: &str = "set a larger mesh.size: fewer nodes need less memory,
 const REPORT: &str = "this is a fault in Silico or its solver, not in the study: report it with the deck, which export writes";
 
 impl Solving<'_> {
+    /// The study as messages name it: `y0000001 "Bracket under load"`.
+    fn study(&self) -> String {
+        format!("{} \"{}\"", self.id, self.name)
+    }
+
     /// `error`, which came before any answer of the worker's, as this study's.
     fn stopped(&self, error: Error, limits: SolveLimits) -> Error {
         // The solve's own time, not a worker's that never started.
@@ -256,12 +266,12 @@ impl Solving<'_> {
             return error
                 .with_message(format!(
                     "{}: the solve didn't finish in {}",
-                    self.study,
+                    self.study(),
                     seconds(limits.time)
                 ))
                 .reworded("set a larger mesh.size: fewer nodes are solved sooner");
         }
-        let message = format!("{}: {}", self.study, error.message());
+        let message = format!("{}: {}", self.study(), error.message());
         let error = error.with_message(message);
         // Its values are the core's own, so all it can be refused for is its size: of a deck no
         // request carries, or of results no reply does.
@@ -273,15 +283,15 @@ impl Solving<'_> {
         error
     }
 
-    /// What the solver left, if it ended by itself and for no want of memory.
-    fn left(&self, solved: DeckSolved, limits: SolveLimits) -> Result<Left, Error> {
+    /// What the solver gave, if it ended by itself and for no want of memory.
+    fn output(&self, solved: DeckSolved, limits: SolveLimits) -> Result<SolverOutput, Error> {
         if solved.memory == MemoryWatch::NotMeasured {
             tracing::warn!(
                 "the solver's memory wasn't measured: Silico can't yet read it on this platform, \
                  so only the system bounded it"
             );
         }
-        let study = self.study;
+        let study = self.study();
         let after = seconds(Duration::from_millis(solved.millis));
         let said = text(&solved.printed);
         let complained = text(&solved.complained);
@@ -290,11 +300,11 @@ impl Solving<'_> {
             grouped(self.nodes),
             grouped(self.elements)
         );
-        let exhausted = |message, cause| {
+        let exhausted = |message, cause, suggestion| {
             Err(Error::new(ErrorCode::ResourceExhausted, message)
                 .with_parameter("mesh.size")
                 .with_cause(cause)
-                .with_suggestion(LESS_MEMORY))
+                .with_suggestion(suggestion))
         };
         let exit = match solved.ended {
             ProgramEnd::Exited(exit) => exit,
@@ -316,15 +326,37 @@ impl Solving<'_> {
                         "it held {} bytes, resident and swapped{bound}",
                         grouped(held)
                     ),
+                    LESS_MEMORY.to_owned(),
                 );
             }
             ProgramEnd::Signalled(libc::SIGKILL) => {
+                // What it held says how likely that is, so it goes with it.
+                let held = match solved.memory {
+                    MemoryWatch::Watched {
+                        bound,
+                        most: Some(most),
+                    } => format!(
+                        "the most it was seen to hold was {} bytes, and it may hold {}",
+                        grouped(most),
+                        grouped(bound)
+                    ),
+                    MemoryWatch::Watched { most: None, .. } | MemoryWatch::NotMeasured => {
+                        "what it held wasn't measured".to_owned()
+                    }
+                };
                 return exhausted(
                     format!(
                         "{study}: the solver was killed after {after}, most likely by the system \
-                         for want of memory; {want}"
+                         for want of memory"
                     ),
-                    format!("ccx was killed by {}", describe_signal(libc::SIGKILL)),
+                    format!(
+                        "ccx was killed by {}; {held}",
+                        describe_signal(libc::SIGKILL)
+                    ),
+                    format!(
+                        "{LESS_MEMORY}; if it's killed at once, or on a small study too, check \
+                         Silico's install (macOS kills a program whose code signature is broken)"
+                    ),
                 );
             }
             ProgramEnd::Signalled(signal) => {
@@ -352,6 +384,7 @@ impl Solving<'_> {
             return exhausted(
                 format!("{study}: the solver ran out of memory after {after}; {want}"),
                 with_last_words(format!("ccx exited with {exit}"), &said, &complained),
+                LESS_MEMORY.to_owned(),
             );
         }
         // Its complaints are what tells a refused deck from an answer, so none may be missing.
@@ -370,7 +403,7 @@ impl Solving<'_> {
                 )));
             }
         }
-        Ok(Left {
+        Ok(SolverOutput {
             exit,
             said,
             complained,
@@ -429,7 +462,7 @@ fn share(share: f64) -> String {
     if share == 0.5 {
         "half".to_owned()
     } else {
-        format!("{}% of", format_number(share * 100.0))
+        format!("{}% of", format_significant(share * 100.0))
     }
 }
 
@@ -462,21 +495,15 @@ impl PrivateDirectory {
                 "couldn't make a directory for the solve in {}",
                 parent.display()
             );
-            if matches!(
-                e.kind(),
-                io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
-            ) {
-                return Error::new(ErrorCode::ResourceExhausted, message)
-                    .with_cause(e.to_string())
-                    .with_suggestion("free some room on its disk, then try again");
-            }
-            shortage(&e, &message).unwrap_or_else(|| {
-                Error::new(ErrorCode::IoFailed, message)
-                    .with_cause(e.to_string())
-                    .with_suggestion(
-                        "point TMPDIR at a directory Silico may write to, then start it again",
-                    )
-            })
+            disk_full(&e, &message)
+                .or_else(|| shortage(&e, &message))
+                .unwrap_or_else(|| {
+                    Error::new(ErrorCode::IoFailed, message)
+                        .with_cause(e.to_string())
+                        .with_suggestion(
+                            "point TMPDIR at a directory Silico may write to, then start it again",
+                        )
+                })
         };
         // The solver runs elsewhere than here, so a relative path would name another place.
         let parent = std::path::absolute(parent).map_err(failed)?;
@@ -532,8 +559,8 @@ mod tests {
     use super::*;
 
     const BRACKET: Solving<'static> = Solving {
-        feature: "y0000001",
-        study: "y0000001 \"Bracket under load\"",
+        id: "y0000001",
+        name: "Bracket under load",
         nodes: 120_608,
         elements: 75_906,
     };
@@ -562,7 +589,7 @@ mod tests {
     }
 
     fn refused(solved: DeckSolved, limits: SolveLimits) -> Error {
-        BRACKET.left(solved, limits).unwrap_err()
+        BRACKET.output(solved, limits).unwrap_err()
     }
 
     #[test]
@@ -652,25 +679,18 @@ mod tests {
 
     #[test]
     fn an_answer_to_another_deck_is_the_workers_fault() {
-        let deck = SolveDeck {
-            deck: Blob::inline(vec![]),
-            directory: "/tmp/one".into(),
-            program: "/opt/silico/ccx".into(),
-            files: vec!["job.frd".to_owned()],
-            memory_share: 0.5,
-        };
         let solved = solved(ProgramEnd::Exited(0), "", "");
         let reply = Reply::DeckSolved(Box::new(solved.clone()));
-        assert_eq!(answered(reply, &deck).unwrap(), solved);
+        assert_eq!(answered(reply, 1).unwrap(), solved);
         let mut two = solved;
         two.files.push(None);
-        let misfit = answered(Reply::DeckSolved(Box::new(two)), &deck).unwrap_err();
+        let misfit = answered(Reply::DeckSolved(Box::new(two)), 1).unwrap_err();
         assert_eq!(misfit.code(), ErrorCode::ProtocolError);
         assert_eq!(misfit.cause(), Some("2 files, and 1 were asked for"));
         let echo = Reply::Echo {
             data: Blob::inline(vec![]),
         };
-        let other = answered(echo, &deck).unwrap_err();
+        let other = answered(echo, 1).unwrap_err();
         assert_eq!(other.code(), ErrorCode::ProtocolError);
         assert!(other.message().contains("SolveDeck"), "{other}");
     }
@@ -683,7 +703,6 @@ mod tests {
                 SolveLimits::default(),
             )
         };
-        assert_eq!(ended(libc::SIGKILL).code(), ErrorCode::ResourceExhausted);
         for fault in FAULTS {
             let error = ended(fault);
             assert_eq!(error.code(), ErrorCode::WorkerCrashed, "{fault}");
@@ -702,9 +721,63 @@ mod tests {
     }
 
     #[test]
+    fn a_solver_nobody_says_they_killed_is_reported_with_what_it_held() {
+        // The system's most likely doing, for want of memory; but one killed holding next to
+        // nothing needs another reading, and it's there to be had.
+        let killed = |memory| {
+            let mut killed = solved(ProgramEnd::Signalled(libc::SIGKILL), "", "");
+            killed.memory = memory;
+            refused(killed, SolveLimits::default())
+        };
+        let bound = 8_000_000_000;
+        let small = killed(MemoryWatch::Watched {
+            bound,
+            most: Some(2_000_000),
+        });
+        assert_eq!(small.code(), ErrorCode::ResourceExhausted);
+        assert_eq!(small.parameter(), Some("mesh.size"));
+        assert_eq!(
+            small.message(),
+            "y0000001 \"Bracket under load\": the solver was killed after 212 s, most likely by \
+             the system for want of memory"
+        );
+        assert_eq!(
+            small.cause(),
+            Some(
+                "ccx was killed by signal 9 (SIGKILL); the most it was seen to hold was \
+                 2,000,000 bytes, and it may hold 8,000,000,000"
+            )
+        );
+        let suggestion = small.suggestion().unwrap();
+        assert!(suggestion.starts_with(LESS_MEMORY), "{suggestion}");
+        assert!(
+            suggestion.contains("on a small study too, check Silico's install"),
+            "{suggestion}"
+        );
+        let unseen = MemoryWatch::Watched { bound, most: None };
+        for memory in [unseen, MemoryWatch::NotMeasured] {
+            assert_eq!(
+                killed(memory).cause(),
+                Some("ccx was killed by signal 9 (SIGKILL); what it held wasn't measured")
+            );
+        }
+    }
+
+    #[test]
+    fn what_a_solver_prints_need_not_be_text() {
+        let mut solved = solved(ProgramEnd::Exited(0), "", "");
+        solved.printed = Printed {
+            kept: Blob::inline(b"node\xff 7\n".to_vec()),
+            bytes: 8,
+        };
+        let output = BRACKET.output(solved, SolveLimits::default()).unwrap();
+        assert_eq!(output.said, "node\u{fffd} 7\n");
+    }
+
+    #[test]
     fn only_its_own_two_words_for_it_say_a_solver_had_no_memory() {
         let ended = |exit, said: &str, complained: &str| {
-            BRACKET.left(
+            BRACKET.output(
                 solved(ProgramEnd::Exited(exit), said, complained),
                 SolveLimits::default(),
             )
@@ -721,9 +794,13 @@ mod tests {
             (0, "", allocate),
             (201, "*ERROR", ""),
         ] {
-            let left = ended(exit, said, complained).unwrap();
+            let output = ended(exit, said, complained).unwrap();
             assert_eq!(
-                (left.exit, left.said.as_str(), left.complained.as_str()),
+                (
+                    output.exit,
+                    output.said.as_str(),
+                    output.complained.as_str()
+                ),
                 (exit, said, complained)
             );
         }
@@ -789,6 +866,8 @@ mod tests {
         }
         assert_eq!(share(0.5), "half");
         assert_eq!(share(1.0), "100% of");
+        // 7.000000000000001 as doubles have it.
+        assert_eq!(share(0.07), "7% of");
     }
 
     #[test]
@@ -825,28 +904,45 @@ mod tests {
     #[test]
     fn a_directory_a_dying_solver_still_writes_to_is_removed() {
         let parent = tempfile::tempdir().unwrap();
-        let made = PrivateDirectory::new(parent.path()).unwrap();
-        let path = made.path.clone();
-        let (started, writing) = std::sync::mpsc::channel();
-        let writer = std::thread::spawn({
-            let path = path.clone();
-            move || {
+        // Many, since a removal can win the race it's retried for.
+        for _ in 0..50 {
+            let made = PrivateDirectory::new(parent.path()).unwrap();
+            let path = made.path.clone();
+            let (started, writing) = std::sync::mpsc::channel();
+            let writer = std::thread::spawn(move || {
                 // Files put back as fast as they're removed, for a while or until there's
                 // nowhere to.
-                let end = Instant::now() + Duration::from_millis(300);
-                for n in 0.. {
-                    if std::fs::write(path.join(n.to_string()), "").is_err() || Instant::now() > end
-                    {
-                        break;
-                    }
+                let end = Instant::now() + Duration::from_millis(50);
+                let mut names = 0..;
+                while Instant::now() < end
+                    && names
+                        .next()
+                        .is_some_and(|n: u32| std::fs::write(path.join(n.to_string()), "").is_ok())
+                {
                     let _ = started.send(());
                 }
+            });
+            writing.recv().unwrap();
+            drop(made);
+            writer.join().unwrap();
+            assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
+        }
+    }
+
+    #[test]
+    fn the_solver_is_looked_for_by_its_own_name_and_variable() {
+        // SILICO_CCX isn't set for tests, so it's looked for beside this build, which may have
+        // one.
+        match ccx_path() {
+            Ok(path) => assert!(path.ends_with("ccx"), "{}", path.display()),
+            Err(missing) => {
+                assert_eq!(missing.code(), ErrorCode::WorkerUnavailable, "{missing}");
+                let said = format!("{missing} {:?}", missing.suggestion());
+                for word in ["CalculiX solver", "looks for ccx", CCX_ENV, "pixi run ccx"] {
+                    assert!(said.contains(word), "{word}: {said}");
+                }
             }
-        });
-        writing.recv().unwrap();
-        drop(made);
-        writer.join().unwrap();
-        assert!(!path.exists());
+        }
     }
 
     #[test]
