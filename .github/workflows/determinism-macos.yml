@@ -42,6 +42,7 @@ on:
       - crates/silico-kernel/tests/solid_mesh.rs
       - crates/silico-kernel/tests/common/meshing.rs
       - crates/silico-kernel/src/bin/silico-mesh-worker.rs
+      - crates/silico-kernel/src/growth.rs
       - crates/silico-core/src/mesh_worker.rs
       - .github/workflows/determinism-macos.yml
   push:
@@ -71,6 +72,7 @@ on:
       - crates/silico-kernel/tests/solid_mesh.rs
       - crates/silico-kernel/tests/common/meshing.rs
       - crates/silico-kernel/src/bin/silico-mesh-worker.rs
+      - crates/silico-kernel/src/growth.rs
       - crates/silico-core/src/mesh_worker.rs
       - .github/workflows/determinism-macos.yml
   workflow_dispatch:

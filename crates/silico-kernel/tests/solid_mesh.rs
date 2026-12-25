@@ -16,6 +16,7 @@ use super::cube_elements::cube;
 use super::exported::data;
 use super::face_where::face_where;
 use super::geometry::cylinder;
+use super::helix_profiles::{Z, rectangle};
 use super::kernel::mesher;
 use super::meshing::{
     STUDY, assert_on_their_own, checked, edges_followed, made, meshed, pieces, sizes, volume,
@@ -30,11 +31,12 @@ use silico_core::simulation::{Piece, Sizes};
 use silico_core::worker::{Worker, WorkerKind};
 use silico_kernel::{
     BooleanOp, Primitive, Shape, SketchPlane, boolean, describe_whole, fillet, from_text_brep,
-    make, make_box, sweep_along, test_ops, thick_solid, to_brep, translate,
+    helix, make, make_box, make_faces, summarize, sweep_along, test_ops, thick_solid, to_brep,
+    translate,
 };
 use silico_protocol::vec3::{norm, sub};
 use silico_protocol::{
-    Blob, EdgeCurve, EdgeDescription, Generation, MeshSolid, Op, Reply, ShapeData, SolidMesh,
+    Blob, EdgeCurve, EdgeDescription, Generation, Hand, MeshSolid, Op, Reply, ShapeData, SolidMesh,
     Surface, SweepOrientation, ThickJoin,
 };
 
@@ -626,6 +628,7 @@ fn a_mesh_is_the_same_to_the_bit_on_every_platform() {
         ("a cylinder", cylinder(5.0, 20.0), 3.0, CYLINDER),
         ("a cut torus", torus(10.0, 3.0), 3.0, TORUS),
         ("a torus left whole", far_side_torus(), 1.2, WHOLE_TORUS),
+        ("a helix on a rod", helix_on_a_rod(), 1.388_72, HELIX),
         ("NIST's CTC 01", real, 48.931_8, CTC_01),
     ] {
         let mesh = answer(&mut worker(), asked(&shape, size));
@@ -636,7 +639,27 @@ fn a_mesh_is_the_same_to_the_bit_on_every_platform() {
 const CYLINDER: &str = "";
 const TORUS: &str = "";
 const WHOLE_TORUS: &str = "";
+const HELIX: &str = "";
 const CTC_01: &str = "";
+
+/// `helices.x0000016` of tests/oracle/helices.silico: a square 1 mm across swept two and a half
+/// turns about a rod of radius 10, against it. The study's two platforms gave it other meshes, by
+/// a size a last bit apart (docs/study/simulation-mesher.md, section 3). Its automatic size, to
+/// the nanometre, is the 1.38872 mm above.
+fn helix_on_a_rod() -> Shape {
+    let square = make_faces(&rectangle(10.0, 0.0, 11.0, 1.0)).unwrap();
+    let thread = helix(&square.shape, &Z, 2.0, 2, 0.5, Hand::Right, false).unwrap();
+    let rod = cylinder(10.0, 8.0);
+    let whole = boolean(BooleanOp::Fuse, &rod, &thread.shape).unwrap().shape;
+    // By hand, as the oracle's own note has them: 852.5 pi mm3, and so 1.38872 mm.
+    assert_close(
+        "the rod and its helix",
+        summarize(&whole).unwrap().volume,
+        852.5 * PI,
+        1e-5,
+    );
+    whole
+}
 
 // ---- The worker -------------------------------------------------------------------------
 
