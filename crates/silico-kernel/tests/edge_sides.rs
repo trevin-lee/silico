@@ -516,7 +516,10 @@ fn a_tip_where_an_arc_is_tangent_to_its_axis_has_the_normal_its_wall_tends_to() 
     // so that its rate says nothing. Then the circle a hair nearer the axis, and split a hair
     // to either side of the point it touches, as a solve leaves one; and a whole turn, smooth
     // along its seam, of a circle a hair farther off, a torus to OCCT (which can't build less
-    // than a whole turn of that one).
+    // than a whole turn of that one). Where the tip misses the axis by a hair, the wall's rate
+    // round it is that hair there, so it's read from where it's 10 times that from the axis on:
+    // √(66 · 1e-7) mm for the most of them, and as far again, 1.7e-3 of a radian round the arc,
+    // of which the parabola leaves 8/6 of the cube, 6.6e-9.
     let r: f64 = 3.0;
     let (quarter, whole) = ((PI / 2.0, 90.0), (2.0 * PI, 180.0));
     for ((turn, inside), off, past) in [
@@ -564,16 +567,18 @@ fn a_tip_where_an_arc_is_tangent_to_its_axis_has_the_normal_its_wall_tends_to() 
             let middle = on(PI - up * PI / 4.0 + past / 2.0);
             let arc = edge_at(&shape, [middle[0], 0.0, middle[1]]);
             for at in [middle, tip] {
-                let sides = edge_sides(&shape, arc, [at[0], 0.0, at[1]]).unwrap();
+                let place = [at[0], 0.0, at[1]];
                 let what = format!("{turn} {off} {past} {up} at {at:?}");
+                let sides = edge_sides(&shape, arc, place).unwrap();
+                let near = if off.abs() < 1e-8 { 1e-9 } else { 1e-8 };
                 // Out of the disc, away from its centre.
                 let out = [(at[0] - center[0]) / r, 0.0, (at[1] - center[1]) / r];
                 let other = match inside {
                     180.0 => [out, unit(1, -1.0)],
                     _ => [unit(1, -1.0), out.map(|c| -c)],
                 };
-                assert_sides(&what, &sides, [[out, unit(1, 1.0)], other], 1e-9);
-                assert_angle(&what, &sides, inside, 1e-7);
+                assert_sides(&what, &sides, [[out, unit(1, 1.0)], other], near);
+                assert_angle(&what, &sides, inside, near * 100.0);
             }
         }
     }

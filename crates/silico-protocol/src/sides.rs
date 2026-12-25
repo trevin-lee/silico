@@ -22,15 +22,16 @@ use crate::{ElementRef, MAX_POINT_COORDINATE, NORMAL_LENGTH_TOLERANCE, Refusal};
 /// angle between the faces is within two hundredths. Where one can't be told that near, no side
 /// is given ([`SidesTrouble::NoNormal`], [`SidesTrouble::NoDirection`]).
 ///
-/// Where a surface closes to a point, its normal there is told from a little way along the
-/// edge, on the one piece of a spline that's beside the point. What it has only nearer the
-/// point than that isn't seen: where it's no wider than 7e-7 mm (seven times the tolerance of
-/// the edge's ends, in a rough body), or, far from the origin, than 1e-10 of how far that is
-/// for each degree of a spline across it and each of its pieces across (1e-5 mm at 1e5 mm, for
-/// one of each), and more for one that's weighted unevenly or past the sixth degree. Nor is
-/// which way one of a spline's poles is from the next where a whole side of them stands for one
-/// point of the body: where the face has an edge there that's a point, or they're within 1e-7
-/// mm of one another, or within the tolerance of the edge's ends.
+/// Where a surface closes to a point, its normal there is told from a little way along the edge,
+/// on the one piece of a spline that's beside the point. What it has only nearer the point than
+/// that isn't seen: where it's no wider than 7e-7 mm, or, far from the origin, than 1e-10 of how
+/// far that is for each degree of a spline across it and each of its pieces across (1e-5 mm at 1e5
+/// mm, for one of each), and more for one that's weighted unevenly, or whose degrees come to over
+/// four. Nor, where it isn't quite a point, its poles in a file a hair apart or its profile a hair
+/// past its axis, what it has where it's narrower than as much as 50,000 such hairs, for each
+/// degree and each piece again. A wall that goes to and fro among the four places it's told from
+/// could be told wrong by chance; none of 168,000 random ones was (docs/design/simulation.md,
+/// section 8).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EdgeSides {
     pub at: [f64; 3],

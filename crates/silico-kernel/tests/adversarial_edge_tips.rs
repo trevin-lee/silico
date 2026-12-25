@@ -1,10 +1,10 @@
-//! break-it: an edge's two sides (`silico_kernel::edge_sides`) at a tip, where a surface closes
-//! to a point, and beside one, from the origin out to the ends of a document's coordinates.
-//! There its two directions are nothing or in line, and beside it so small that the rounding of
-//! its own coordinates turns them. Cusps from 20 mm wide to a hundredth, flat and twisted, and
-//! some whose poles are a rounding apart; long walls with short tips, a patch's and smoothed
-//! lofts'; a tip under an offset; and bodies made far off and moved back. Every answer is right to
-//! what `EdgeSides` promises, or there's none: `SidesTrouble::NoNormal`. Every expected value is by
+//! break-it: an edge's two sides (`silico_kernel::edge_sides`) at a tip, where a surface closes to
+//! a point, and beside one, from the origin out to the ends of a document's coordinates. There its
+//! two directions are nothing or in line, and beside it so small that the rounding of its own
+//! coordinates turns them. Cusps from 20 mm wide to a hundredth, flat and twisted, and some whose
+//! poles are a rounding apart; long walls with short tips, a patch's and smoothed lofts'; a tip
+//! under an offset; and bodies made far off and moved back. Every answer is right to what
+//! `EdgeSides` promises, or there's none: `SidesTrouble::NoNormal`. Every expected value is by
 //! hand, named where it's used, a smoothed loft's from its own poles, as FreeCAD reads them.
 
 use super::cube_elements::{edge_at, edge_where, trouble};
@@ -190,8 +190,8 @@ impl Asked {
         self.judge(what, (shape, edge), at, must, off);
     }
 
-    /// Asks which way the two faces of `edge` go at `at`, one of them square to z: `into` that
-    /// one from the edge, and `out` of the other, by hand.
+    /// Asks which way the two faces of `edge` go at `at`: `into` one from the edge, and `out` of
+    /// one of them, by hand.
     fn ways(
         &mut self,
         what: &str,
@@ -201,12 +201,12 @@ impl Asked {
         must: bool,
     ) {
         let off = |sides: &EdgeSides| {
-            let [mut flat, mut wall] = sides.sides;
-            if flat.normal[2].abs() < 0.5 {
-                (flat, wall) = (wall, flat);
-            }
-            let between = |a, b| libm::acos(dot(a, b).clamp(-1.0, 1.0)) * 180.0 / PI;
-            let off = between(flat.into, into).max(between(wall.normal, out));
+            let nearest = |is: [[f64; 3]; 2], want: [f64; 3]| {
+                let off = is.map(|way| libm::acos(dot(way, want).clamp(-1.0, 1.0)));
+                off[0].min(off[1]) * 180.0 / PI
+            };
+            let off = nearest(sides.sides.map(|side| side.into), into)
+                .max(nearest(sides.sides.map(|side| side.normal), out));
             (off, format!("{off} off, {sides:?}"))
         };
         self.judge(what, (shape, edge), at, must, off);
@@ -623,6 +623,39 @@ fn a_tip_under_an_offset_has_the_normal_the_offset_tends_to() {
 }
 
 #[test]
+fn a_smooth_tips_offset_isnt_turned_over_by_rounding_beside_it() {
+    // The flat triangle as a spline of degree 5 and 32 spans across, or of 3 and 8, and the
+    // surface 2 mm off it: flat too, down z, or up it where its u and v are exchanged, and no
+    // narrower. How fast its normal turns, which is not at all, is worked out from second rates
+    // that rounding has, over how wide it is, and so near the tip that's anything.
+    let mut asked = Asked::within(PROMISED);
+    for (rows, degree) in [(37, 5), (11, 3)] {
+        for (exchanged, up) in [(false, -2.0), (true, 2.0)] {
+            let kind = Kind {
+                degree: Some(degree),
+                offset: Some(2.0),
+                exchanged,
+                ..Kind::default()
+            };
+            let flat = triangle(rows, |_| [0.0; 3]);
+            let puts: Vec<_> = Put::all().step_by(3).collect();
+            let bodies: Vec<_> = puts.iter().map(|put| put.body(&flat, 4.0)).collect();
+            // (Four print in less than the mebibyte that's read of a FreeCAD.)
+            let made = bodies.chunks(4).flat_map(|some| swept(some, kind));
+            for (put, shape) in puts.iter().zip(made) {
+                let side = edge_at(&shape, put.point([5.0, 0.0, up]));
+                for x in beside(5.0) {
+                    let what = format!("{rows}, {exchanged}, {x} along, {put:?}");
+                    let at = put.point([x, 0.0, up]);
+                    asked.angle(&what, (&shape, side), at, 90.0, x >= 1.0);
+                }
+            }
+        }
+    }
+    asked.all_right();
+}
+
+#[test]
 fn a_tip_made_far_off_and_moved_back_keeps_the_rounding_it_was_made_with() {
     // The leaf between y = x²/10 and y = x²/20, made up to 1e6 mm from the origin and moved to
     // it: OCCT keeps the leaf where it was, and how far to move it.
@@ -956,12 +989,15 @@ made.append(text)
 
 #[test]
 fn a_tip_that_a_degenerate_edge_marks_is_a_point_however_far_apart_its_poles_are() {
-    // The triangle again, swept with its point exact, so that it has an edge marked a point
-    // there, and then one of its poles at it moved, as a file rounded to a micrometre has it:
-    // its point its first column of poles, its last, its first row, and its last, and the
-    // surface trimmed to the whole of itself. And the spindle's end, its axis moved by a
-    // micrometre from its point, which is then past it: its wall is inside out there. Neither
-    // body says how far off they are.
+    // The triangle again, swept with its point exact, so that it has an edge marked a point there,
+    // and then one of its poles at it moved, as a file rounded to a micrometre has it: its point
+    // its first column of poles, its last, its first row, and its last, and the surface trimmed to
+    // the whole of itself. Its rate across at the point is then 8 times as far as that, and out of
+    // the triangle that turns its normal by no more than 2e-5 where it's 400,000 times as wide: 4
+    // mm along for a pole 1e-5 mm off, too far on for the point's to be told from. And the
+    // spindle's end, its axis moved by a micrometre from its point, which is then past it: its
+    // wall is inside out there. And a quarter of a cone, its radius a hair less, so that its point
+    // is past its own. None of the bodies says how far off they are.
     let moves: Vec<[f64; 3]> = [2.05e-7, 1e-6, 1e-5]
         .into_iter()
         .flat_map(|by| [[0.0, -by, 0.0], [0.0, 0.0, by], [0.0, 0.0, -by]])
@@ -1009,7 +1045,8 @@ for last, exchanged, trimmed in (0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 
         let side = edge_at(shape, [5.0, 0.0, 0.0]);
         for x in [0.0, 2e-6, 2e-5, 5.0] {
             let what = format!("{which} moved {by:?}, {x} along");
-            asked.angle(&what, (shape, side), [x, 0.0, 0.0], 90.0, true);
+            let must = x > 4.0 || by[2].abs() < 5e-6;
+            asked.angle(&what, (shape, side), [x, 0.0, 0.0], 90.0, must);
         }
     }
     let shape = &shapes(
@@ -1025,6 +1062,128 @@ for last, exchanged, trimmed in (0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 
         e.middle[1].abs() < 1e-9 && matches!(e.curve, EdgeCurve::Circle { .. })
     });
     asked.angle("the spindle", (shape, side), [0.0; 3], 90.0, true);
+    let less = [1.2e-7, 1e-6, 1e-5];
+    let made = shapes(&format!(
+        "text = Part.makeCone(5, 0, 6, V(0, 0, 0), V(0, 0, 1), 90).exportBrepToString()\n\
+         cone = '\\n3 0 0 0 0 0 1 1 0 -0 -0 1 0 5\\n'\n\
+         assert text.count(cone) == 1\n\
+         for less in {less:?}:\n\
+         \x20   made.append(text.replace(cone, cone[:-2] + repr(5 - less) + '\\n'))\n"
+    ));
+    for (less, shape) in less.iter().zip(&made) {
+        let side = edge_at(shape, [2.5, 0.0, 3.0]);
+        for part in [0.0, 4e-7, 1e-6, 1e-3, 0.5] {
+            let what = format!("a cone {less} less round, {part} along");
+            let at = [5.0 * part, 0.0, 6.0 - 6.0 * part];
+            asked.angle(&what, (shape, side), at, 90.0, true);
+        }
+    }
+    asked.all_right();
+}
+
+#[test]
+fn a_tip_that_isnt_its_surfaces_first_poles_is_still_the_surfaces_own() {
+    // v times a curve of degree 2 from (10, 0, 10) by (10, 10, 10) to (0, 10, 10), as a cubic
+    // along v whose knots are even, each once: a point at v = 0, but its first poles are at
+    // v = −1. Along its side to (0, 10, 10) it's square to (0, 1, −1), and leaves it along x.
+    // Swept by (−4, −4, 4), which is out of the other way.
+    let shape = &shapes(
+        "ways = [(10, 0, 10), (10, 10, 10), (0, 10, 10)]\n\
+         rows = [[V(*way) * v for v in (-1, 0, 1, 2)] for way in ways]\n\
+         patch = Part.BSplineSurface()\n\
+         patch.buildFromPolesMultsKnots(rows, [3, 3], [1] * 8, [0, 1], \
+         [-3, -2, -1, 0, 1, 2, 3, 4], False, False, 2, 3)\n\
+         made.append(patch.toShape().extrude(V(-4, -4, 4)))\n",
+    )[0];
+    let side = edge_at(shape, [0.0, 5.0, 5.0]);
+    let half = 0.5f64.sqrt();
+    let ways = [[1.0, 0.0, 0.0], [0.0, half, -half]];
+    let mut asked = Asked::within(PROMISED / 2.0);
+    for far in [0.0, 1e-6, 0.01, 1.0, 5.0, 9.0] {
+        let what = format!("{far} along");
+        asked.ways(&what, (shape, side), [0.0, far, far], ways, true);
+    }
+    asked.all_right();
+}
+
+#[test]
+fn a_wall_with_an_end_too_small_for_its_body_is_told_as_it_is_or_not_at_all() {
+    // A wall 100 mm long, straight across from the x axis to (0, 0, 0.009) at one end and (100, 1,
+    // 0) at the other, so along (0, v, 0.009 (1 − v)) from its side at 100v. Swept by (0, 3, −4),
+    // which is to the same side of that all along. Its body is good to 1e-7 mm, or only to 0.01,
+    // where that end is a point.
+    let patch = vec![
+        vec![[0.0; 3], [100.0, 0.0, 0.0]],
+        vec![[0.0, 0.0, 0.009], [100.0, 1.0, 0.0]],
+    ];
+    let mut asked = Asked::within(PROMISED);
+    for (tolerance, must) in [(None, true), (Some(0.01), false)] {
+        let kind = Kind {
+            tolerance,
+            ..Kind::default()
+        };
+        let shape = &swept(&[(patch.clone(), [0.0, 3.0, -4.0])], kind)[0];
+        let side = edge_at(shape, [50.0, 0.0, 0.0]);
+        for x in [0.0, 10.0, 30.0, 50.0, 90.0] {
+            let v = x / 100.0;
+            let across = [v, 0.009 * (1.0 - v)];
+            let long = 5.0 * libm::hypot(across[0], across[1]);
+            let want = libm::acos((3.0 * across[0] - 4.0 * across[1]) / long) * 180.0 / PI;
+            let what = format!("{tolerance:?}, {x} along");
+            asked.angle(&what, (shape, side), [x, 0.0, 0.0], want, must);
+        }
+    }
+    asked.all_right();
+}
+
+#[test]
+fn an_edge_on_a_crease_of_a_surface_two_faces_share_has_each_ones_own_side() {
+    // A roof up at 45° and down again, one surface, a spline or a line swept, or its gable swept,
+    // each side of that a piece of one curve with a corner. Creased along its ridge, each half a
+    // face: 90° between them. And the sides of the gable, which end on the crease, have their
+    // own half's normal there, and the way into the gable square to that.
+    let made = shapes(
+        "bends = [V(-10, 0, 0), V(0, 0, 10), V(10, 0, 0)]\n\
+         patch = Part.BSplineSurface()\n\
+         patch.buildFromPolesMultsKnots([[p, p + V(0, 10, 0)] for p in bends], [2, 1, 2], \
+         [2, 2], [0, 1, 2], [0, 1], False, False, 1, 1)\n\
+         line = Part.BSplineCurve()\n\
+         line.buildFromPolesMultsKnots(bends, [2, 1, 2], [0, 1, 2], False, 1)\n\
+         swept = Part.SurfaceOfExtrusion(line, V(0, 1, 0))\n\
+         corners = [V(-10, 0, 0), V(10, 0, 0), V(10, 10, 0), V(-10, 10, 0), V(-10, 0, 0)]\n\
+         ends = [Part.Face(Part.makePolygon([p + V(0, y, 0) for p in bends + bends[:1]])) \
+         for y in (0, 10)]\n\
+         for roof, long in ((patch, 1), (swept, 10)):\n\
+         \x20   halves = [roof.toShape(0, 1, 0, long), roof.toShape(1, 2, 0, long)]\n\
+         \x20   shell = Part.makeShell(halves + ends + [Part.Face(Part.makePolygon(corners))])\n\
+         \x20   shell.sewShape()\n\
+         \x20   solid = Part.makeSolid(shell)\n\
+         \x20   solid.fix(1e-7, 1e-7, 1e-6)\n\
+         \x20   assert solid.isValid() and abs(solid.Volume - 1000) < 1e-6\n\
+         \x20   made.append(solid)\n\
+         sides = [line.toShape(0, 1), line.toShape(1, 2), Part.makeLine(bends[2], bends[0])]\n\
+         made.append(Part.Face(Part.Wire(sides)).extrude(V(0, 10, 0)))\n",
+    );
+    let half = 0.5f64.sqrt();
+    let mut asked = Asked::within(PROMISED);
+    let mut ways = Asked::within(PROMISED / 2.0);
+    for (shape, how) in made.iter().zip(["a spline", "swept", "a gable swept"]) {
+        for x in [-1.0, 1.0] {
+            let side = edge_at(shape, [5.0 * x, 0.0, 5.0]);
+            for down in [0.0, 1.0] {
+                let what = format!("{how}, the side toward {x}, {down} down");
+                let at = [x * down, 0.0, 10.0 - down];
+                let want = [[-x * half, 0.0, -half], [x * half, 0.0, half]];
+                ways.ways(&what, (shape, side), at, want, true);
+            }
+        }
+        let ridge = edge_at(shape, [0.0, 5.0, 10.0]);
+        for y in [0.0, 3.0, 5.0, 10.0] {
+            let what = format!("{how}, {y} along");
+            asked.angle(&what, (shape, ridge), [0.0, y, 10.0], 90.0, true);
+        }
+    }
+    ways.all_right();
     asked.all_right();
 }
 
@@ -1033,15 +1192,21 @@ fn a_short_nose_is_told_or_not_and_never_as_the_wall_past_it() {
     // A wall cubic along x, 100 long and 100 wide at its end, its two knots double, so that it
     // only starts as straight as it goes on: flat, y = ux, but for its second poles at a third of
     // its first span, `nose` long, as far below z = 0 as they're out in y. So it starts by going
-    // down at 45° in x and u, and is z = −ux(1 − x/nose)² to the first knot: 90° and
-    // arctan (1 − x/nose)² from the wall up z along x. Its poles at its point are up to
-    // `apart` from one another, up and down in turn, all within a vertex as rough. `out` is how
-    // far out it's told, the nose there still long beside what rounding does.
+    // down at 45° in x and u, and is z = −ux(1 − x/nose)² to the first knot: 90° and arctan (1 −
+    // x/nose)² from the wall up z along x. Its poles at its point are up to `apart` from one
+    // another, up and down in turn, all within a vertex as rough: its rate across there is as much
+    // as `apart` times its degree and its spans, and x beside it, so it can be read where x is
+    // 50,000 times that; and told short of there from four places on the nose past it, if they're
+    // near: the parabolas of a normal that turns so are 2e-5 of a radian apart from a 128th of the
+    // nose on, 1.8e-4 from a 64th. `out` is how far out it's told, the nose there still long
+    // beside what rounding does.
     let mut asked = Asked::within(PROMISED);
     for (degree, spans, nose, apart, rough, out, exchanged) in [
         (3, 1, 3.0, 1e-5, 1e-5, 1e7, false),
+        (3, 1, 5.0, 1.5e-7, 1e-5, 1e7, true),
         (3, 1, 0.5, 2e-6, 1e-5, 1e7, true),
         (5, 32, 1.0, 9e-8, 1e-7, 1.2e6, false),
+        (5, 32, 1.0, 5e-10, 1e-7, 1.2e5, true),
         (3, 8, 0.2, 9e-8, 1e-7, 1.2e6, true),
         (5, 32, 0.01, 1e-9, 1e-7, 1e4, false),
         (5, 32, 0.01, 0.0, 1e-7, 1e4, true),
@@ -1079,7 +1244,9 @@ fn a_short_nose_is_told_or_not_and_never_as_the_wall_past_it() {
                 let want = 90.0 + libm::atan((1.0 - part) * (1.0 - part)) * 180.0 / PI;
                 let what = format!("{degree}, {spans}, {nose}, {apart}, {part} along, {place:?}");
                 let at = put.point([part * nose, 0.0, 0.0]);
-                let must = dot(place, place) < out * out;
+                let read = 5e4 * f64::from(degree * spans) * apart;
+                let past = read - part * nose;
+                let must = dot(place, place) < out * out && past <= nose / 200.0;
                 asked.angle(&what, (shape, side), at, want, must);
             }
         }
