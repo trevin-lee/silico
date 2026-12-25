@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use silico_core::ErrorCode;
 use silico_core::command::render::Render;
+use silico_core::command::wire::Named;
 use silico_core::command::{CheckModel, ModelChoice, Revision, SessionId, Sessions};
 use silico_core::document::json::Node;
 use silico_core::fake::{FakeKernel, FakeRenderer};
@@ -63,7 +64,7 @@ fn outside_now(
                 .to_owned(),
         ),
         Some(
-            "put the document back inside the workspace, or close the session and open one inside it"
+            "put the document back inside the workspace, or close the session and open one inside it: closing drops the text the session holds; to keep it, read it first with text, at the revision status gives"
                 .to_owned(),
         ),
     )
@@ -247,89 +248,50 @@ fn a_candidate_works_on_the_file_the_open_asked_for_however_it_was_reached() {
 
 #[test]
 fn a_session_whose_path_leads_elsewhere_is_no_candidate_and_closed_the_file_opens() {
-    // #524: s1's `part.silico` or s2's `other.silico` changed outside its session, whose
-    // claim is left behind: s1's next command would read another file, or none, and an edit
-    // there would be saved to it. So it's named, but no candidate: closed, as the suggestion
-    // says, the file asked for opens, holding its own text.
-    // What's done in the workspace, `open`'s path and `create` then, the session named, and
-    // the text the path opens with once that's closed.
-    type Case = (
-        &'static str,
-        fn(&Path),
-        (&'static str, bool),
-        &'static str,
-        &'static str,
-    );
-    let empty = "{\n  \"silico\": 1,\n  \"units\": {\"length\": \"mm\", \"resolution\": \"1nm\"},\n  \"naming\": 11,\n  \"features\": []\n}\n";
-    let cases: [Case; 5] = [
-        (
-            "moved, another document put at its path",
-            |work| {
-                std::fs::rename(work.join("part.silico"), work.join("old.silico")).unwrap();
-                std::fs::write(work.join("part.silico"), longer()).unwrap();
-            },
-            ("old.silico", false),
-            "s1",
-            BOX,
-        ),
-        (
-            "moved, a copy of it put at its path",
-            |work| {
-                std::fs::rename(work.join("part.silico"), work.join("old.silico")).unwrap();
-                std::fs::write(work.join("part.silico"), BOX).unwrap();
-            },
-            ("old.silico", false),
-            "s1",
-            BOX,
-        ),
-        (
-            "moved",
-            |work| std::fs::rename(work.join("part.silico"), work.join("old.silico")).unwrap(),
-            ("old.silico", false),
-            "s1",
-            BOX,
-        ),
+    // #524: s1's `part.silico` changed outside its session, whose claim is left behind: its
+    // next command would read another file, or none, and an edit there would be saved to it.
+    // So it's named, but no candidate: closed, as the suggestion says, the file it was,
+    // `old.silico` now, opens, holding its own text.
+    type Case = (&'static str, fn(&Path));
+    let cases: [Case; 4] = [
+        ("moved, another document put at its path", |work| {
+            std::fs::rename(work.join("part.silico"), work.join("old.silico")).unwrap();
+            std::fs::write(work.join("part.silico"), longer()).unwrap();
+        }),
+        ("moved, a copy of it put at its path", |work| {
+            std::fs::rename(work.join("part.silico"), work.join("old.silico")).unwrap();
+            std::fs::write(work.join("part.silico"), BOX).unwrap();
+        }),
+        ("moved", |work| {
+            std::fs::rename(work.join("part.silico"), work.join("old.silico")).unwrap()
+        }),
         // Two more names for the file, one outside the workspace, where s1's path leads now:
         // the same file, but s1's every command is refused.
-        (
-            "its path led out of the workspace",
-            |work| {
-                let out = work.join("../outside/hard.silico");
-                std::fs::hard_link(work.join("part.silico"), work.join("old.silico")).unwrap();
-                std::fs::hard_link(work.join("part.silico"), &out).unwrap();
-                swap_for_link(&work.join("part.silico"), &out);
-            },
-            ("old.silico", false),
-            "s1",
-            BOX,
-        ),
-        // The new document at s2's path is the open's own, gone as it's refused.
-        (
-            "gone, and made anew",
-            |work| std::fs::remove_file(work.join("other.silico")).unwrap(),
-            ("other.silico", true),
-            "s2",
-            empty,
-        ),
+        ("its path led out of the workspace", |work| {
+            let out = work.join("../outside/hard.silico");
+            std::fs::hard_link(work.join("part.silico"), work.join("old.silico")).unwrap();
+            std::fs::hard_link(work.join("part.silico"), &out).unwrap();
+            swap_for_link(&work.join("part.silico"), &out);
+        }),
     ];
-    for (what, change, (asked, create), holder, text) in cases {
+    for (what, change) in cases {
         let f = fixture();
         f.file("part.silico", BOX);
-        f.file("other.silico", BOX);
-        f.session_of("part.silico");
-        f.session_of("other.silico");
+        let s1 = f.session_of("part.silico");
         change(&f.work);
-        let refused = answer(f.sessions.open(asked, create));
+        let refused = answer(f.sessions.open("old.silico", false));
         assert_eq!(refused.session, None, "{what}");
         assert_eq!(
-            refusal(&refused),
+            refused_with_cause(&refused),
             (
                 ErrorCode::InvalidInput,
-                format!("\"{asked}\" is already open in session {holder}"),
+                "\"old.silico\" is already open in session s1".to_owned(),
                 Some("path".to_owned()),
-                Some(format!(
-                    "close session {holder}, which this client opened, then open again: {holder} claims it, but may hold another file, or none"
-                )),
+                None,
+                Some(
+                    "close session s1, which this client opened, then open again: s1 claims it, but may hold another file, or none"
+                        .to_owned()
+                ),
             ),
             "{what}"
         );
@@ -338,12 +300,225 @@ fn a_session_whose_path_leads_elsewhere_is_no_candidate_and_closed_the_file_open
             (Some("path"), vec![]),
             "{what}"
         );
-        let holder = SessionId::parse(holder).unwrap();
-        answer(f.sessions.close(&holder)).result.unwrap();
-        let opened = answer(f.sessions.open(asked, create)).session.unwrap().id;
-        let read = answer(f.sessions.text(&opened, None)).result.unwrap();
-        assert_eq!(read.text, text, "{what}");
+        answer(f.sessions.close(&s1)).result.unwrap();
+        let old = f.session_of("old.silico");
+        let read = answer(f.sessions.text(&old, None)).result.unwrap();
+        assert_eq!(read.text, BOX, "{what}");
     }
+}
+
+/// The refusal of an `open` with `create` of `part.silico`, whose session, s1, has lost its
+/// file: what s1 holds, and to read it before s1 is closed.
+fn lost_its_file() -> (
+    ErrorCode,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+) {
+    (
+        ErrorCode::InvalidInput,
+        "\"part.silico\" is already open in session s1".to_owned(),
+        Some("path".to_owned()),
+        Some("session s1's file is gone from this path, and s1 holds its text".to_owned()),
+        Some(
+            "read that text first if it's wanted, with text at the revision status gives, since closing s1 drops it; then close s1, which this client opened, and open again"
+                .to_owned(),
+        ),
+    )
+}
+
+/// The refusal of an `open` of a path where there's no file.
+fn no_file() -> (ErrorCode, String, Option<String>, Option<String>) {
+    (
+        ErrorCode::IoFailed,
+        "couldn't be read: No such file or directory (os error 2)".to_owned(),
+        Some("path".to_owned()),
+        Some("check the file's name, and that it's a regular file this user may read".to_owned()),
+    )
+}
+
+/// A new document's text, in canonical form.
+const NEW: &str = "{\n  \"silico\": 1,\n  \"units\": {\"length\": \"mm\", \"resolution\": \"1nm\"},\n  \"naming\": 11,\n  \"features\": []\n}\n";
+
+#[test]
+fn a_new_document_where_a_sessions_file_was_deleted_says_to_read_its_text_before_closing_it() {
+    // #524: `part.silico` deleted outside s1, which holds the last copy of its text. A new
+    // document asked for there says so, and s1 is no candidate, since its next command that
+    // reads its file is refused. Following the advice, BOX is kept, then s1 closed.
+    let f = fixture();
+    let part = f.file("part.silico", BOX);
+    let s1 = f.session_of("part.silico");
+    // Rebuilt, so its cache is there, and nothing but the opens below changes the directory.
+    let check = CheckModel::Current { fresh: false };
+    answer(f.sessions.check(&s1, check)).result.unwrap();
+    std::fs::remove_file(&part).unwrap();
+    let directory = std::fs::File::open(&f.work).unwrap();
+    directory.set_modified(std::time::UNIX_EPOCH).unwrap();
+    let refused = answer(f.sessions.open("part.silico", true));
+    assert_eq!(refused.session, None);
+    assert_eq!(refused_with_cause(&refused), lost_its_file());
+    assert_eq!(field_and_candidates(&refused).1, Vec::<&str>::new());
+    // Nothing was made there, not even for an instant: s1's next command could have reloaded
+    // it, the empty document in place of the text s1 holds.
+    let modified = std::fs::metadata(&f.work).unwrap().modified().unwrap();
+    assert_eq!(modified, std::time::UNIX_EPOCH);
+    // Opened as it is, there's no file, and no session to close.
+    let plain = answer(f.sessions.open("part.silico", false));
+    assert_eq!(refusal(&plain), no_file());
+    assert_eq!(field_and_candidates(&plain).1, Vec::<&str>::new());
+    assert_eq!(
+        refusal(&answer(f.sessions.text(&s1, None))).0,
+        ErrorCode::IoFailed
+    );
+    let revision = f.sessions.status(&s1).session.unwrap().revision;
+    let kept = answer(
+        f.sessions
+            .text_at(&s1, None, Some(Named::Revision(revision))),
+    );
+    assert_eq!(kept.result.unwrap().text, BOX);
+    answer(f.sessions.close(&s1)).result.unwrap();
+    let made = answer(f.sessions.open("part.silico", true));
+    let new = made.session.unwrap().id;
+    let text = answer(f.sessions.text(&new, None)).result.unwrap().text;
+    assert_eq!(text, NEW);
+    // Made, it's its session's: opened again, that's what to go on in.
+    let again = answer(f.sessions.open("part.silico", false));
+    assert_eq!(field_and_candidates(&again).1, [new.to_string()]);
+}
+
+#[test]
+fn a_new_document_where_a_transactions_file_was_deleted_says_so_and_its_text_saves_elsewhere() {
+    // #524: as above, with an edit in s1's open transaction, 41 long: the same words, the
+    // edited text read as they say, `close` refused while it's open, and a commit elsewhere
+    // keeping it and letting `part.silico` go.
+    let f = fixture();
+    let part = f.file("part.silico", BOX);
+    let s1 = f.session_of("part.silico");
+    let base = answer(f.sessions.begin(&s1)).result.unwrap().base;
+    let set = f
+        .sessions
+        .set_field(&s1, base, id("k7f2qx3m"), "length".to_owned(), value("41"));
+    answer(set).result.unwrap();
+    std::fs::remove_file(&part).unwrap();
+    let refused = answer(f.sessions.open("part.silico", true));
+    assert_eq!(refused_with_cause(&refused), lost_its_file());
+    let revision = f.sessions.status(&s1).session.unwrap().revision;
+    let held = answer(
+        f.sessions
+            .text_at(&s1, None, Some(Named::Revision(revision))),
+    );
+    let held = held.result.unwrap().text;
+    assert!(held.contains("\"length\": 41,"), "{held}");
+    assert_eq!(
+        refusal(&answer(f.sessions.close(&s1))),
+        (
+            ErrorCode::InvalidInput,
+            "a transaction is open in session s1".to_owned(),
+            Some("session".to_owned()),
+            Some("commit or roll back the transaction, then close the session".to_owned()),
+        )
+    );
+    let saved = answer(f.sessions.save_as(&s1, "kept.silico", false));
+    assert!(saved.result.unwrap().written);
+    let kept = std::fs::read_to_string(f.work.join("kept.silico")).unwrap();
+    assert!(kept.contains("\"length\": 41,"), "{kept}");
+    let made = answer(f.sessions.open("part.silico", true));
+    assert!(made.result.unwrap().created);
+}
+
+#[test]
+fn a_save_as_where_a_sessions_file_was_deleted_says_to_read_its_text_before_closing_it() {
+    // #524: s2, an untitled part, saved as `part.silico`, deleted outside s1, which holds the
+    // last copy of its text: the refusal says so. Following it, BOX is kept, s1 closed, and
+    // s2's commit made again saves there. (With the file there, the ordinary words:
+    // session_save_as.rs.)
+    let f = fixture();
+    let part = f.file("part.silico", BOX);
+    let s1 = f.session_of("part.silico");
+    std::fs::remove_file(&part).unwrap();
+    let s2 = answer(f.sessions.open_untitled()).session.unwrap().id;
+    answer(f.sessions.begin(&s2)).result.unwrap();
+    for replace in [false, true] {
+        let refused = answer(f.sessions.save_as(&s2, "part.silico", replace));
+        assert_eq!(
+            refused_with_cause(&refused),
+            (
+                ErrorCode::InvalidInput,
+                "\"part.silico\" is open in session s1".to_owned(),
+                Some("path".to_owned()),
+                Some("session s1's file is gone from this path, and s1 holds its text".to_owned()),
+                Some(
+                    "give another path; or, to save here, read session s1's text first if it's wanted, with text at the revision its status gives, since closing s1 drops it, then close s1 and commit again"
+                        .to_owned()
+                ),
+            )
+        );
+    }
+    let revision = f.sessions.status(&s1).session.unwrap().revision;
+    let kept = answer(
+        f.sessions
+            .text_at(&s1, None, Some(Named::Revision(revision))),
+    );
+    assert_eq!(kept.result.unwrap().text, BOX);
+    answer(f.sessions.close(&s1)).result.unwrap();
+    let saved = answer(f.sessions.save_as(&s2, "part.silico", false));
+    assert!(saved.result.unwrap().written);
+    assert_eq!(std::fs::read_to_string(&part).unwrap(), NEW);
+}
+
+#[test]
+fn an_open_as_its_sessions_file_is_removed_and_written_anew_offers_the_session_or_names_none() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    // #524: a program that saves by removing the file first. An open finds no file, naming
+    // no session, or finds one and gives s1, whatever's there by the time it's asked after;
+    // and s1 goes on with what was written.
+    let f = fixture();
+    let part = f.file("part.silico", BOX);
+    let s1 = f.session_of("part.silico");
+    let (text, done) = (longer(), AtomicBool::new(false));
+    let refused: Vec<_> = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // Bounded, so a panic in the opens can't leave the scope waiting for ever.
+            for _ in 0..1_000_000 {
+                std::fs::remove_file(&part).unwrap();
+                std::fs::write(&part, &text).unwrap();
+                if done.load(Ordering::Relaxed) {
+                    break;
+                }
+            }
+        });
+        let refused = (0..400)
+            .map(|_| answer(f.sessions.open("part.silico", false)))
+            .collect();
+        done.store(true, Ordering::Relaxed);
+        refused
+    });
+    let mut offered = 0;
+    for (n, refused) in refused.iter().enumerate() {
+        let (_, _, _, cause, suggestion) = refused_with_cause(refused);
+        let candidates = field_and_candidates(refused).1;
+        if refusal(refused).0 == ErrorCode::IoFailed {
+            assert_eq!(
+                (refusal(refused), candidates),
+                (no_file(), vec![]),
+                "open {n}"
+            );
+            continue;
+        }
+        assert_eq!(candidates, ["s1"], "open {n}");
+        // Its close offered only while a file is there.
+        let gone = cause.is_some();
+        assert_eq!(
+            !gone,
+            suggestion.unwrap().ends_with("or close it first"),
+            "open {n}"
+        );
+        offered += 1;
+    }
+    assert!(offered > 0);
+    let now = answer(f.sessions.text(&s1, None)).result.unwrap();
+    assert_eq!(now.text, text);
 }
 
 #[test]

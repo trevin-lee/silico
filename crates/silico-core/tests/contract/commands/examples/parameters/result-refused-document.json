@@ -1,0 +1,30 @@
+{
+  "parameters": [
+    {"name": "width", "kind": "length", "value": 40, "expression": null, "note": null, "readers": [], "readers_total": 0, "problem": null},
+    {
+      "name": "pitch",
+      "kind": "length",
+      "value": 16,
+      "expression": null,
+      "note": null,
+      "readers": [
+        {"feature": null, "field": "parameters.hole_y.value"}
+      ],
+      "readers_total": 1,
+      "problem": null
+    },
+    {
+      "name": "hole_y",
+      "kind": "length",
+      "value": null,
+      "expression": "=(widht - pitch) / 2",
+      "note": null,
+      "readers": [
+        {"feature": null, "field": "parameters.margin.value"}
+      ],
+      "readers_total": 1,
+      "problem": {"code": "reference_broken", "message": "\"=(widht - pitch) / 2\" reads widht, which no parameter is named", "feature": null, "elements": [], "elements_total": 0, "parameter": "parameters.hole_y.value", "cause": "\"=(widht - pitch) / 2\" reads pitch = 16 mm", "suggestion": "write the name of one of the document's parameters, or add one named widht", "candidates": ["width"], "ranking": [], "advice": null}
+    },
+    {"name": "margin", "kind": "length", "value": null, "expression": "=hole_y - 2.75", "note": null, "readers": [], "readers_total": 0, "problem": null}
+  ]
+}

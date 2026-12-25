@@ -268,7 +268,7 @@ fn header(document: &Document) -> Vec<(&'static str, Out<'_>)> {
 
 /// `parameter` as the canonical form writes it: one line, its keys in the order section 3.1
 /// gives, its note only when it has one.
-fn parameter(parameter: &Parameter) -> Out<'_> {
+pub(crate) fn parameter(parameter: &Parameter) -> Out<'_> {
     let Parameter {
         name,
         kind,
