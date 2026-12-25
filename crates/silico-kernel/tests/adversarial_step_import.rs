@@ -1580,8 +1580,11 @@ fn a_statement_that_cant_be_parsed_or_a_number_given_twice_is_refused() {
     );
 }
 
-/// What refuses a file with a text that OCCT ends elsewhere than the standard has it.
-const ENDS: &str = "OCCT ends a text in it where STEP doesn't";
+/// What refuses a file with a text in its statement `of` that OCCT ends elsewhere than the standard
+/// has it.
+fn text_ends(of: Id) -> String {
+    format!("OCCT ends a text in #{of} where STEP doesn't")
+}
 
 #[test]
 fn a_text_that_occt_ends_elsewhere_is_refused_and_never_read_past() {
@@ -1611,13 +1614,41 @@ fn a_text_that_occt_ends_elsewhere_is_refused_and_never_read_past() {
         stand_at(&read, &there, &[]);
     }
     for wrong in ["''\t", "'' \n\x0c", "''\\N\\", "''/**/", "'5' wide'"] {
-        damaged(with(wrong, &spare).as_bytes(), ENDS);
+        damaged(with(wrong, &spare).as_bytes(), &text_ends(to));
     }
-    // And of two together, which write one in a text, it takes the second for the text's end: so
-    // it has the frame at the point that the text names.
+    // And of two together, which write one in a text, it takes the second for the text's end, and
+    // so one that's a letter's: so it has the frame at the point that the text names.
     let (_, others) = spare.split_once("'',").unwrap();
-    let hidden = format!("'x'',{others};\n#90002 = X('");
-    damaged(with(&hidden, "X('')").as_bytes(), ENDS);
+    for written in ["'x''", r"'\S\'"] {
+        let hidden = format!("{written},{others};\n#90002 = X('");
+        damaged(with(&hidden, "X('')").as_bytes(), &text_ends(to));
+    }
+}
+
+#[test]
+fn a_comment_that_occt_goes_on_past_is_refused_and_never_hides_a_use() {
+    // A control character says nothing, wherever it is, so a comment ends at a `*` and a `/` with
+    // a line end between them, and the use after it is one; but OCCT goes on to the next `*/`.
+    let file = used_cube();
+    let used = file.of_kind("NEXT_ASSEMBLY_USAGE_OCCURRENCE")[0];
+    let line = format!("\n#{used} = {};", file.entity(used));
+    let with = |before: &str| {
+        let text = file.text();
+        let commented = text.replace(&line, &format!("\n/* used {before}{line} /* once */"));
+        assert_ne!(commented, text);
+        commented
+    };
+    for good in ["*/", "**/", "* / */", "/* */"] {
+        let read = try_read(with(good).as_bytes());
+        let read = read.unwrap_or_else(|error| panic!("{good}: {error}"));
+        stand_at(&read, &[[105.0, 5.0, 5.0]], &[]);
+    }
+    for wrong in ["*\n/", "*\r\n/", "**\t/", "*\0/"] {
+        damaged(
+            with(wrong).as_bytes(),
+            "it has a comment that ends with a line end between its * and its /",
+        );
+    }
 }
 
 #[test]
@@ -1938,20 +1969,55 @@ fn a_part_whose_shape_is_of_another_kind_is_named() {
 }
 
 #[test]
-fn an_item_that_maps_what_isnt_a_shape_is_named_whatever_that_holds() {
+fn a_solid_in_what_isnt_a_shape_is_named_where_an_item_maps_that() {
     // Beside a cube, in an assembly's shape: a map of a representation that's no shape, with a
-    // block in it, which OCCT makes nothing of, or with nothing.
+    // block in it, which OCCT makes nothing of, or with nothing, which loses nothing.
     for holds_one in [true, false] {
         let (mut file, _) = cube();
         let shape = file.of_kind("ADVANCED_BREP_SHAPE_REPRESENTATION")[0];
         let at = unturned(&mut file, [0.0; 3]);
         let block = file.add(format!("BLOCK('',#{at},10.,10.,10.)"));
-        let other = file.representation("REPRESENTATION", if holds_one { &[block] } else { &[] });
+        let items = if holds_one { &[block][..] } else { &[] };
+        let other = file.representation("REPRESENTATION", items);
         let to = unturned(&mut file, [100.0, 0.0, 0.0]);
         let [cube, lost] = [shape, other].map(|held| file.mapped(held, to));
         file.part("Root", &[cube, lost]);
         let read = try_read(&file.bytes()).unwrap();
-        stand_at(&read, &[[5.0; 3], [105.0, 5.0, 5.0]], &[lost]);
+        stand_at(&read, &[[5.0; 3], [105.0, 5.0, 5.0]], items);
+    }
+}
+
+#[test]
+fn a_solid_in_what_a_parts_shape_is_tied_to_is_named_though_that_is_no_shape() {
+    // A cube's shape, tied to a representation that's no shape, or to one item of one made of
+    // several, of a block, which OCCT makes nothing of, or of a rod, which it doesn't know.
+    for kind in [
+        "SHAPE_REPRESENTATION_RELATIONSHIP",
+        "REPRESENTATION_RELATIONSHIP",
+    ] {
+        for (is_a_rod, is_together) in [(false, false), (true, false), (false, true)] {
+            let (mut file, _) = cube();
+            let shape = file.of_kind("ADVANCED_BREP_SHAPE_REPRESENTATION")[0];
+            let solid = if is_a_rod {
+                let along = file.line([0.0; 3], [100.0, 0.0, 0.0]);
+                file.add(format!("SWEPT_DISK_SOLID('',#{along},5.,$,0.,100.)"))
+            } else {
+                let at = unturned(&mut file, [0.0; 3]);
+                file.add(format!("BLOCK('',#{at},10.,10.,10.)"))
+            };
+            let item = if is_together {
+                file.add(format!(
+                    "COMPOUND_REPRESENTATION_ITEM('',SET_REPRESENTATION_ITEM((#{solid})))"
+                ))
+            } else {
+                solid
+            };
+            let other = file.representation("REPRESENTATION", &[item]);
+            file.add(format!("{kind}('','',#{shape},#{other})"));
+            let read = try_read(&file.bytes());
+            let read = read.unwrap_or_else(|error| panic!("{kind}, {is_a_rod}: {error}"));
+            stand_at(&read, &[[5.0; 3]], &[solid]);
+        }
     }
 }
 
@@ -2359,6 +2425,29 @@ fn frames_given_the_other_way_round_are_told_by_whose_items_they_are() {
         match x {
             Some(x) => stand_at(&try_read(&file.bytes()).unwrap(), &[[x, 5.0, 5.0]], &[]),
             None => assert_eq!(refused(&file.bytes()), others_frame(&file)),
+        }
+    }
+}
+
+#[test]
+fn a_mapped_items_frames_are_never_taken_the_other_way_round_in_silence() {
+    // A cube mapped from its own origin to 100 along x. Whose frame is which the map and the item
+    // say themselves. But where the cube's shape lists the one it's put at, and the shape that
+    // holds it the one it's put from, OCCT takes them the other way round, and puts it 100 back.
+    for is_crossed in [false, true] {
+        let mut file = StepText::new();
+        let block = file.block([0.0; 3], [10.0; 3]);
+        let [from, to] = [0.0, 100.0].map(|x| unturned(&mut file, [x, 0.0, 0.0]));
+        let its = if is_crossed { to } else { from };
+        let shape = file.representation("ADVANCED_BREP_SHAPE_REPRESENTATION", &[its, block]);
+        let map = file.add(format!("REPRESENTATION_MAP(#{from},#{shape})"));
+        let item = file.item(map, to);
+        file.part("Mapped", &[from, item]);
+        if is_crossed {
+            let says = misplaced(block, [-100, 0, 0], [100, 0, 0]);
+            assert_eq!(refused(&file.bytes()), says);
+        } else {
+            stand_at(&try_read(&file.bytes()).unwrap(), &[[105.0, 5.0, 5.0]], &[]);
         }
     }
 }
@@ -3009,9 +3098,10 @@ fn a_place_by_a_transformation_occt_passes_by_or_nothing_goes_by_is_never_silent
 }
 
 #[test]
-fn a_file_with_a_number_no_entity_can_have_is_refused_before_its_read() {
-    // A use numbered 0, which OCCT passes by, and one that refers to its part by a number that's
-    // the part's own once 2^32 is taken off it, as OCCT takes it.
+fn a_file_with_a_number_no_entity_can_have_is_refused() {
+    // A use numbered 0, which OCCT passes by, whatever it passes by before the file's first word;
+    // and one that refers to its part by a number that's the part's own once 2^32 is taken off
+    // it, as OCCT takes it.
     let good = placed_cubes().0.pop().unwrap().0;
     let used = good.of_kind("NEXT_ASSEMBLY_USAGE_OCCURRENCE")[0];
     let entity = good.entity(used);
@@ -3028,7 +3118,8 @@ fn a_file_with_a_number_no_entity_can_have_is_refused_before_its_read() {
         &entity.replace(&format!("#{part},"), &format!("#{past},")),
     );
     assert_ne!(wrapped, text);
-    for (file, number) in [(first, 0), (wrapped, past)] {
+    let after_a_nul = format!("\0{first}");
+    for (file, number) in [(first, 0), (after_a_nul, 0), (wrapped, past)] {
         assert_eq!(
             refused(file.as_bytes()),
             format!("the STEP file doesn't hold together (no entity's number is {number})")
@@ -3037,26 +3128,38 @@ fn a_file_with_a_number_no_entity_can_have_is_refused_before_its_read() {
 }
 
 #[test]
-fn a_use_by_steps_short_name_is_read_and_a_file_all_in_them_is_refused() {
-    // OCCT takes the short names of ISO 10303's kinds too. The file's text is held to what's
-    // read of it by the long ones, and by what a use refers to.
-    let text = used_cube().text();
-    let short = text
-        .replace("NEXT_ASSEMBLY_USAGE_OCCURRENCE(", "NAUO(")
-        .replace("SHAPE_REPRESENTATION_RELATIONSHIP('", "SHRPRL('");
-    assert_ne!(short, text);
-    let read = try_read(short.as_bytes()).unwrap();
-    stand_at(&read, &[[105.0, 5.0, 5.0]], &[]);
-    let every = short.replace("= PRODUCT_DEFINITION(", "= PRDDFN(");
-    assert_ne!(every, short);
-    let used = used_cube().of_kind("NEXT_ASSEMBLY_USAGE_OCCURRENCE")[0];
-    assert_eq!(
-        refused(every.as_bytes()),
-        format!(
-            "the STEP file's entity #{used} puts a part or a shape somewhere by the file's text \
-             or by OCCT's reading of it, and not by both, so what became of it isn't known"
-        )
+fn a_file_that_calls_a_kind_by_steps_short_name_is_refused_naming_it() {
+    // OCCT takes the short names of ISO 10303's kinds too, and the file's text is held to what's
+    // read of it by the long ones: so a block in a representation called by one would be lost
+    // with no word.
+    let mut file = used_cube();
+    let at = unturned(&mut file, [0.0; 3]);
+    let block = file.add(format!("BLOCK('',#{at},10.,10.,10.)"));
+    file.representation("REPRESENTATION", &[block]);
+    let text = file.text();
+    stand_at(
+        &try_read(text.as_bytes()).unwrap(),
+        &[[105.0, 5.0, 5.0]],
+        &[block],
     );
+    for (long, short) in [
+        ("= NEXT_ASSEMBLY_USAGE_OCCURRENCE(", "NAUO"),
+        ("= PRODUCT_DEFINITION(", "PRDDFN"),
+        ("= REPRESENTATION(", "RPRSNT"),
+        ("= CARTESIAN_POINT(", "CRTPNT"),
+        // One of several kinds an entity is of at once.
+        (" REPRESENTATION_RELATIONSHIP(", "RPRRLT"),
+    ] {
+        let called = text.replace(
+            long,
+            &format!("{}{short}(", &long[..=long.find(' ').unwrap()]),
+        );
+        assert_ne!(called, text, "{long}");
+        damaged(
+            called.as_bytes(),
+            &format!("it calls a kind of entity {short}, STEP's short name for it"),
+        );
+    }
 }
 
 #[test]
@@ -3076,12 +3179,17 @@ fn an_item_that_maps_a_part_onto_itself_is_shown_only_where_a_style_holds_it() {
     file.place(root, sub, to);
     let there = [[5.0; 3], [105.0, 5.0, 5.0]];
     stand_at(&try_read(&file.bytes()).unwrap(), &there, &[]);
-    // And so it is in a shape whose own kind is lost, whether or not a style holds it too.
+    // And so it is in a shape whose own kind is lost, whether or not a style holds it too, and
+    // that shape is named with it.
     let mut lost = file.clone();
     let plain = lost.entity(sub.shape).to_owned();
     let (_, said) = plain.split_once('(').unwrap();
     lost.replace(sub.shape, format!("REPRESENTATION({said}"));
-    stand_at(&try_read(&lost.bytes()).unwrap(), &there[..1], &[item]);
+    stand_at(
+        &try_read(&lost.bytes()).unwrap(),
+        &there[..1],
+        &[item, sub.shape],
+    );
     let empty = file.entity(sub.shape).replace(&format!(",#{item}"), "");
     file.replace(sub.shape, empty);
     stand_at(&try_read(&file.bytes()).unwrap(), &there[..1], &[item]);
@@ -3091,7 +3199,11 @@ fn an_item_that_maps_a_part_onto_itself_is_shown_only_where_a_style_holds_it() {
         file.add(format!("STYLED_ITEM('',(#{looks}),#{item})"));
     };
     style(&mut lost);
-    stand_at(&try_read(&lost.bytes()).unwrap(), &there[..1], &[item]);
+    stand_at(
+        &try_read(&lost.bytes()).unwrap(),
+        &there[..1],
+        &[item, sub.shape],
+    );
 
     style(&mut styled);
     stand_at(&try_read(&styled.bytes()).unwrap(), &there[..1], &[]);
@@ -3523,7 +3635,7 @@ fn a_solid_misspelt_or_lost_from_a_part_by_itself_is_named() {
         vec![holders.clone()],
         vec![items.clone()],
         vec![(states, format!("X{}", of(states)))],
-        vec![(holder, plain)],
+        vec![(holder, plain.clone())],
         vec![items.clone(), holders],
         vec![items.clone(), empty.clone()],
         vec![items, empty, (style, "TACTILE_STYLE('')".to_owned())],
@@ -3533,7 +3645,13 @@ fn a_solid_misspelt_or_lost_from_a_part_by_itself_is_named() {
             file.replace(*id, instead.clone());
         }
         let read = try_read(&file.bytes()).unwrap_or_else(|error| panic!("{changes:?}: {error}"));
-        stand_at(&read, &[[5.0; 3]], &[item]);
+        // A part's shape that's no shape is named itself too.
+        let left = if file.entity(holder) == plain {
+            &[item, holder][..]
+        } else {
+            &[item]
+        };
+        stand_at(&read, &[[5.0; 3]], left);
     }
     // And so where a drawing shows it too, which says nothing of what else held it.
     drawn.replace(holder, format!("X{}", of(holder)));

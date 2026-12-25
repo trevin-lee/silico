@@ -36,11 +36,6 @@ use uses::{Fate, Stated};
 /// refused ([`Refusal::StepNotRead`]) if it isn't STEP, or is a file Silico won't read.
 pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
     check_step_file(file.len()).map_err(super::invalid)?;
-    if let Some(what) = uses::misread(file) {
-        return Err(Failure::new(Refusal::StepNotRead {
-            fault: StepFault::Damaged { what },
-        }));
-    }
     // What holds what in it is listed only so far as it comes to more places than an assembly
     // may have.
     let mut reading = ffi::step_reading(file, MAX_STEP_PLACES).map_err(thrown)?;
@@ -87,6 +82,15 @@ fn before(
     stated: &Stated,
     mut reading: Pin<&mut ffi::StepReading>,
 ) -> Result<Result<Stands, StepFault>, Failure> {
+    if let Some(what) = stated.misread.clone() {
+        return Ok(Err(StepFault::Damaged { what }));
+    }
+    for &kind in &stated.kinds {
+        if ffi::is_short_name(kind).map_err(thrown)? {
+            let what = format!("it calls a kind of entity {kind}, STEP's short name for it");
+            return Ok(Err(StepFault::Damaged { what }));
+        }
+    }
     for noted in reading.noted().map_err(thrown)? {
         if let Some(fault) = rules::note_fault(&reading.note(noted).map_err(thrown)?) {
             return Ok(Err(fault));

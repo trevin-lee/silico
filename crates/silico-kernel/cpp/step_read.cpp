@@ -80,6 +80,8 @@ StepFate fate_of(silico_step::Fate fate) {
     return StepFate::Shown;
   case silico_step::Fate::Left:
     return StepFate::Left;
+  case silico_step::Fate::Bare:
+    return StepFate::Bare;
   case silico_step::Fate::Tied:
     return StepFate::Tied;
   case silico_step::Fate::Passed:
@@ -121,7 +123,7 @@ uint32_t StepReading::number(uint32_t index) const {
 
 rust::Vec<uint32_t> StepReading::statements() const {
   rust::Vec<uint32_t> all;
-  for (int index = 1; index <= reading_->entities(); ++index) {
+  for (int index = 1; index <= reading_->count(); ++index) {
     all.push_back(static_cast<uint32_t>(reading_->number(index)));
   }
   return all;
@@ -308,5 +310,7 @@ uint32_t StepReading::other_files() const { return reading_->other_files(); }
 std::unique_ptr<StepReading> step_reading(rust::Slice<const uint8_t> file, uint64_t most) {
   return std::make_unique<StepReading>(file, most);
 }
+
+bool is_short_name(rust::Str kind) { return silico_step::is_short_name(std::string(kind)); }
 
 } // namespace silico

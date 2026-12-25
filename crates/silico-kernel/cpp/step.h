@@ -169,5 +169,6 @@ private:
 };
 
 std::unique_ptr<StepReading> step_reading(rust::Slice<const uint8_t> file, uint64_t most);
+bool is_short_name(rust::Str kind);
 
 } // namespace silico
