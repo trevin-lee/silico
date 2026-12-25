@@ -190,8 +190,10 @@ fn an_edge_beside_a_small_hole_is_cut_as_finely_as_it_may_grow() {
     assert_eq!(low, high);
     let [left, right] = [along(0, -20.0), along(0, 20.0)];
     assert_eq!([left, right], [[left[0]; 2]; 2]);
-    // Far from the hole nothing holds an edge back: 40 mm at 8 mm.
-    assert_eq!(along(1, 40.0), [5, 5]);
+    // The two long edges far from it are held back by the upright ones alone, 10 mm each and so
+    // two pieces of 5 mm: 5 mm at each end, then 0.3 mm more for each mm, up to 8 mm. That's
+    // 2 ln(8/5) ÷ 0.3 + 20 ÷ 8 = 5.6 pieces, where nothing beside them would leave 5.
+    assert_eq!(along(1, 40.0), [6, 6]);
 }
 
 // ---- Whose each facet and piece is ------------------------------------------------------
@@ -642,9 +644,9 @@ fn a_mesh_its_caller_stops_ends_then_and_not_before() {
 fn a_mesher_refused_memory_says_so_and_not_that_the_body_is_at_fault() {
     use silico_core::mesh_worker::MeshWorkers;
 
-    // 700 MB of addresses: enough to start and to mesh a cube of a thousand nodes, and not for
-    // half a million.
-    let short = format!("ulimit -v 700000\nexec '{WORKER}' \"$@\"");
+    // 300 MB of addresses: enough to start and to mesh a cube of a thousand nodes, and not for
+    // 700,000.
+    let short = format!("ulimit -v 300000\nexec '{WORKER}' \"$@\"");
     let short = super::scripts::script("mesher-short-of-memory", &short);
     let mesher = MeshWorkers::at(&short).unwrap();
     let small = data(&cube(10.0));
