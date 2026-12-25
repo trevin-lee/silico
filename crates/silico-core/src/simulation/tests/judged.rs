@@ -102,6 +102,52 @@ fn a_bar_on_slanted_rollers_balances_too() {
     assert!((norm(total) - 10_000.0).abs() < 1e-8, "{total:?}");
 }
 
+/// No size is taken for small or large. A part 2³⁰ times as big, or as small, under the same
+/// pressures has the same stresses and the same worst miss, to the bit, since times a power
+/// of 2 nothing rounds otherwise. So has one of a modulus 2³⁰ times as great, which moves by
+/// that much less.
+#[test]
+fn a_part_of_any_size_or_stiffness_is_judged_alike() {
+    let (case, moved) = pulled(turned);
+    let judged = |size: f64, stiffness: f64| {
+        let mut deck = case.deck();
+        for at in &mut deck.mesh.nodes {
+            *at = at.map(|part| part * size);
+        }
+        for force in &mut deck.forces {
+            *force = force.map(|part| part * size * size);
+        }
+        deck.material.lambda *= stiffness;
+        deck.material.mu *= stiffness;
+        let moved: Vec<_> = moved
+            .iter()
+            .map(|by| by.map(|part| part * size / stiffness))
+            .collect();
+        let worked = work(&deck.mesh, deck.material, &moved).unwrap();
+        let balance = balance(&deck, &moved, &worked).unwrap();
+        let newtons = size * size;
+        (
+            worked.stress,
+            balance.worst,
+            balance.rounding / newtons,
+            balance.loaded / newtons,
+        )
+    };
+    let as_it_is = judged(1.0, 1.0);
+    let many = (1_u64 << 30) as f64;
+    for (size, stiffness) in [
+        (many, 1.0),
+        (1.0 / many, 1.0),
+        (1.0, many),
+        (many, 1.0 / many),
+    ] {
+        assert!(
+            judged(size, stiffness) == as_it_is,
+            "{size:e}, {stiffness:e}"
+        );
+    }
+}
+
 /// A part in a million, on a part this stout, is thousands of roundings: a load that isn't
 /// the core's, a modulus that isn't, and the turned bar's. The two facets on the bar's end
 /// have five midnodes. Along the axes each misses one way; turned, the three that are free
