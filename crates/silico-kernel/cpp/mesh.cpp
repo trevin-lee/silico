@@ -3,30 +3,21 @@
 
 #include "silico-kernel/cpp/mesh.h"
 #include "silico-kernel/cpp/bytes.h"
+#include "silico-kernel/cpp/tori.h"
 #include "silico-kernel/src/bin/silico-mesh-worker.rs.h"
 
-#include <BRepAdaptor_Surface.hxx>
-#include <BRepAlgoAPI_BuilderAlgo.hxx>
-#include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepGProp.hxx>
-#include <BRepTools.hxx>
 #include <BRep_Tool.hxx>
 #include <BinTools.hxx>
 #include <GProp_GProps.hxx>
-#include <GeomAbs_SurfaceType.hxx>
-#include <Geom_Curve.hxx>
-#include <Geom_Surface.hxx>
 #include <Standard_Failure.hxx>
 #include <TopAbs_ShapeEnum.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
-#include <TopTools_DataMapOfShapeInteger.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
-#include <TopTools_ListOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
-#include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
 
 #include <gmsh.h>
@@ -44,7 +35,6 @@
 #include <set>
 #include <stdexcept>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -65,98 +55,6 @@ struct Fault {
   const char *what;
 };
 
-// ---- The solid, as it's handed to Gmsh --------------------------------------------------
-
-// What Gmsh is given, and which of the solid's faces and edges each of its own is or is a piece
-// of, by number; none for an edge a cut made inside a face.
-struct Given {
-  TopoDS_Shape shape;
-  TopTools_DataMapOfShapeInteger faces;
-  TopTools_DataMapOfShapeInteger edges;
-};
-
-// Four arcs across a face that's a torus all the way round both ways, from its own edges to half
-// way between them and on, which cut it in four; none for any other face. Gmsh can't be counted
-// on to mesh a whole torus: most it refuses.
-void cut_across(const TopoDS_Face &face, TopTools_ListOfShape &arcs) {
-  if (BRepAdaptor_Surface(face).GetType() != GeomAbs_Torus) {
-    return;
-  }
-  double u1, u2, v1, v2;
-  BRepTools::UVBounds(face, u1, u2, v1, v2);
-  const double round = 2 * M_PI - 1e-6;
-  if (u2 - u1 < round || v2 - v1 < round) {
-    return;
-  }
-  const double u = (u1 + u2) / 2, v = (v1 + v2) / 2;
-  const Handle(Geom_Surface) torus = BRep_Tool::Surface(face);
-  const Handle(Geom_Curve) tube = torus->UIso(u), ring = torus->VIso(v);
-  const std::tuple<Handle(Geom_Curve), double, double> halves[] = {
-      {tube, v1, v}, {tube, v, v2}, {ring, u1, u}, {ring, u, u2}};
-  for (const auto &[circle, from, to] : halves) {
-    arcs.Append(BRepBuilderAPI_MakeEdge(circle, from, to).Edge());
-  }
-}
-
-// Each of the solid's faces or edges, by number, for each piece it was `cut` into. Refused if a
-// piece is two's: its facets would be given one's number for the other's.
-void name_pieces(const TopTools_IndexedMapOfShape &own, BRepAlgoAPI_BuilderAlgo &cut,
-                 TopTools_DataMapOfShapeInteger &names) {
-  for (int number = 1; number <= own.Extent(); number++) {
-    TopTools_ListOfShape pieces = cut.Modified(own(number));
-    if (pieces.IsEmpty()) {
-      pieces.Append(own(number));
-    }
-    for (const TopoDS_Shape &piece : pieces) {
-      if (!names.Bind(piece, number) && names.Find(piece) != number) {
-        throw Fault{"two of the solid's elements were cut into one piece"};
-      }
-    }
-  }
-}
-
-// The solid as Gmsh is given it: as it is, or with each face that's a whole torus cut in four, so
-// it has edges to start from. OCCT says what it cut each face and edge into, and a face it
-// doesn't account for is refused, never looked for. One it can't cut is given as it is, and Gmsh
-// says what it makes of it.
-Given given_to_gmsh(const TopoDS_Shape &solid) {
-  TopTools_IndexedMapOfShape faces, edges;
-  TopExp::MapShapes(solid, TopAbs_FACE, faces);
-  TopExp::MapShapes(solid, TopAbs_EDGE, edges);
-  Given given;
-  TopTools_ListOfShape together;
-  together.Append(solid);
-  for (int f = 1; f <= faces.Extent(); f++) {
-    cut_across(TopoDS::Face(faces(f)), together);
-  }
-  if (together.Extent() > 1) {
-    BRepAlgoAPI_BuilderAlgo cut;
-    cut.SetArguments(together);
-    cut.SetNonDestructive(true);
-    cut.SetRunParallel(false);
-    cut.Build();
-    if (!cut.HasErrors() && cut.Modified(solid).Extent() == 1) {
-      given.shape = cut.Modified(solid).First();
-      name_pieces(faces, cut, given.faces);
-      name_pieces(edges, cut, given.edges);
-      for (TopExp_Explorer face(given.shape, TopAbs_FACE); face.More(); face.Next()) {
-        if (!given.faces.IsBound(face.Current())) {
-          throw Fault{"OCCT doesn't say which of the solid's faces one it cut was"};
-        }
-      }
-      return given;
-    }
-  }
-  given.shape = solid;
-  for (int f = 1; f <= faces.Extent(); f++) {
-    given.faces.Bind(faces(f), f);
-  }
-  for (int e = 1; e <= edges.Extent(); e++) {
-    given.edges.Bind(edges(e), e);
-  }
-  return given;
-}
-
 // ---- Gmsh's numbers and the solid's -----------------------------------------------------
 
 // The solid's face or edge each of Gmsh's is of, by Gmsh's number for it (none, for an edge a
@@ -169,7 +67,7 @@ struct Numbers {
 // `given` imported, Gmsh's number for each element of it paired with the solid's own. Gmsh
 // answers with its number for each solid, face, edge, and vertex in the order OCCT explores them,
 // so exploring them again says which is which: never its own numbering, assumed to be OCCT's.
-Numbers import(const Given &given) {
+Numbers import(const CutTori &given) {
   Tags tags;
   gmsh::model::occ::importShapesNativePointer(&given.shape, tags, false);
   TopTools_IndexedDataMapOfShapeListOfShape joins;
@@ -462,7 +360,12 @@ void mesh(const TopoDS_Shape &solid, const MeshHow &how, Beside &beside, Progres
     out.end_ = end;
     out.count_ = nodes;
   };
-  const Given given = given_to_gmsh(solid);
+  const CutTori given = cut_tori(solid);
+  if (!given.uncut.empty()) {
+    out.at_fault_ = given.uncut;
+    out.words_ = "a face that's a whole torus has to be cut in four for it, and OCCT couldn't";
+    return stop(MeshEnd::Failed, 0);
+  }
   if (const uint64_t pieces = fewest_pieces(given.shape, how.size); pieces > how.most_nodes) {
     return stop(MeshEnd::Stopped, pieces);
   }
@@ -500,7 +403,8 @@ void mesh(const TopoDS_Shape &solid, const MeshHow &how, Beside &beside, Progres
     const Made made = made_so_far(1);
     beside.edges_made({made.corners.data(), made.corners.size()}, {made.of.data(), made.of.size()});
   };
-  // Each edge was made without a thought for the others, so they're all made again.
+  // Each edge was made without a thought for the others, so they're all made again, beside what
+  // the others were the first time. So none hangs on which were made again before it.
   edges_made();
   gmsh::model::mesh::getMaxNodeTag(cleared);
   gmsh::model::mesh::clear();

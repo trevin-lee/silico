@@ -177,10 +177,21 @@ fn an_edge_beside_a_small_hole_is_cut_as_finely_as_it_may_grow() {
     let block = moved(&make_box(40.0, 40.0, 10.0).unwrap(), [-20.0, 0.0, 0.0]);
     let shape = cut(&block, &drill);
     let pieces = pieces(&meshed(&shape, sizes(8.0, 0.5)).unwrap());
-    for z in [0.0, 10.0] {
-        let edge = edge_where(&shape, |at| at[1].abs() < 1e-9 && (at[2] - z).abs() < 1e-9);
-        assert!((18..=19).contains(&pieces[&edge]), "at z = {z}: {pieces:?}");
-    }
+    let along = |axis: usize, at: f64| {
+        [0.0, 10.0].map(|z| {
+            let there = |p: [f64; 3]| (p[axis] - at).abs() < 1e-9 && (p[2] - z).abs() < 1e-9;
+            pieces[&edge_where(&shape, there)]
+        })
+    };
+    let [low, high] = along(1, 0.0);
+    assert!((18..=19).contains(&low), "{pieces:?}");
+    // The block is the same upside down and left to right, and edges are cut alike there: each
+    // is held to every other's pieces as they first were, whatever the edges' order.
+    assert_eq!(low, high);
+    let [left, right] = [along(0, -20.0), along(0, 20.0)];
+    assert_eq!([left, right], [[left[0]; 2]; 2]);
+    // Far from the hole nothing holds an edge back: 40 mm at 8 mm.
+    assert_eq!(along(1, 40.0), [5, 5]);
 }
 
 // ---- Whose each facet and piece is ------------------------------------------------------
@@ -333,12 +344,91 @@ fn ctc_01() -> Shape {
 
 // ---- The cut ----------------------------------------------------------------------------
 
+/// A block 40 × 40 × 20 with a ring r 3 about a circle r 10 hollowed out inside it: seven faces,
+/// one a whole torus.
+fn hollowed_block() -> Shape {
+    let block = make_box(40.0, 40.0, 20.0).unwrap();
+    cut(&block, &moved(&torus(10.0, 3.0), [20.0, 20.0, 10.0]))
+}
+
+#[test]
+fn a_whole_torus_is_cut_in_four_and_nothing_else_of_its_solid_moves() {
+    // By hand: a torus has 4π²Rr of area round 2π²Rr², and its own two circles cross at one
+    // point. Two more, half way round from them, cut it into four of the same area and each of
+    // its own circles in half, and are in two halves themselves.
+    for (what, shape, [ring, tube]) in [
+        ("a torus", torus(10.0, 3.0), [10.0, 3.0]),
+        (
+            "a moved torus",
+            moved(&torus(10.0, 3.0), [7.0, -5.0, 11.0]),
+            [10.0, 3.0],
+        ),
+        ("a swept torus", far_side_torus(), [20.0, 2.0]),
+        (
+            "a block with one hollowed out",
+            hollowed_block(),
+            [10.0, 3.0],
+        ),
+    ] {
+        let of = test_ops::cut_tori(&shape).unwrap();
+        assert!(of.uncut.is_empty(), "{what}: {:?}", of.uncut);
+        let (was, is) = (summarize(&shape).unwrap(), summarize(&of.shape).unwrap());
+        assert!(was.valid && is.valid, "{what}");
+        assert_close(what, is.volume, was.volume, EXACT);
+        assert_close(what, is.area, was.area, EXACT);
+        let (was, is) = (
+            describe_whole(&shape).unwrap(),
+            describe_whole(&of.shape).unwrap(),
+        );
+        // Every face the solid's own, each where it was but the torus.
+        assert_eq!(is.faces.len(), was.faces.len() + 3, "{what}");
+        for (number, face) in (1..).zip(&was.faces) {
+            let pieces = is.faces.iter().zip(&of.faces);
+            let pieces: Vec<_> = pieces.filter(|&(_, &of)| of == number).collect();
+            if matches!(face.surface, Surface::Torus { .. }) {
+                assert_eq!(pieces.len(), 4, "{what}: Face{number}");
+                for (piece, _) in pieces {
+                    assert_eq!(piece.orientation, face.orientation, "{what}: Face{number}");
+                    assert_close(what, piece.area, PI * PI * ring * tube, 1e-9);
+                }
+            } else {
+                assert_eq!(pieces.len(), 1, "{what}: Face{number}");
+                assert_eq!(pieces[0].0, face, "{what}: Face{number}");
+            }
+        }
+        // And every edge, but the four halves of the two circles it was cut by.
+        assert_eq!(is.edges.len(), was.edges.len() + 6, "{what}");
+        let halves = |number: u32| {
+            let pieces = is.edges.iter().zip(&of.edges);
+            let pieces = pieces.filter(move |&(_, &of)| of == number);
+            pieces.map(|(edge, _)| edge).collect::<Vec<_>>()
+        };
+        assert_eq!(halves(0).len(), 4, "{what}");
+        for (number, edge) in (1..).zip(&was.edges) {
+            let pieces = halves(number);
+            if edge.curve == EdgeCurve::Line {
+                assert_eq!(pieces, [edge], "{what}: Edge{number}");
+            } else {
+                assert_eq!(pieces.len(), 2, "{what}: Edge{number}");
+                for half in pieces {
+                    assert_close(what, half.length, edge.length / 2.0, 1e-9);
+                }
+            }
+        }
+    }
+    // A solid without one is given as it is.
+    let cube = test_ops::cut_tori(&cube(10.0)).unwrap();
+    assert_eq!(cube.faces, [1, 2, 3, 4, 5, 6]);
+    assert_eq!(cube.edges, (1..=12).collect::<Vec<u32>>());
+}
+
 #[test]
 fn a_whole_torus_is_meshed_as_the_one_face_it_is() {
     // Gmsh can't mesh a face that's a torus all the way round both ways, so it's given one cut
     // in four. The mesh is of the solid as it was: every facet on its one face, and pieces on its
-    // two edges alone, where it was given eight. In place, where a move put it, and swept round
-    // from half way round its ring, where its own edges are.
+    // two edges alone, where it was given eight. Those two are where the torus's own coordinates
+    // begin, and `describe` has them as edges of it too. In place, where a move put it, and swept
+    // round from half way round its ring, where its own edges are.
     for (what, shape, volume_by_hand) in [
         ("a torus", torus(10.0, 3.0), 180.0),
         (
@@ -378,11 +468,7 @@ fn far_side_torus() -> Shape {
 
 #[test]
 fn a_hollow_torus_in_a_block_keeps_every_faces_number() {
-    // A block 40 × 40 × 20 with a ring r 3 about a circle r 10 hollowed out inside it: seven
-    // faces, one a whole torus, whatever number that has among them.
-    let block = make_box(40.0, 40.0, 20.0).unwrap();
-    let ring = moved(&torus(10.0, 3.0), [20.0, 20.0, 10.0]);
-    let shape = cut(&block, &ring);
+    let shape = hollowed_block();
     let faces = describe_whole(&shape).unwrap().faces;
     assert_eq!(faces.len(), 7);
     let made = made(&shape, sizes(5.0, 1.0)).unwrap();
@@ -560,7 +646,7 @@ fn a_mesher_refused_memory_says_so_and_not_that_the_body_is_at_fault() {
             "{error}"
         ),
         Err(blamed) => panic!("{blamed:?}"),
-        Ok(mesh) => panic!("meshed, with {} nodes", mesh.mesh().nodes().len()),
+        Ok(mesh) => panic!("meshed, with {} nodes", mesh.nodes.len()),
     }
 }
 

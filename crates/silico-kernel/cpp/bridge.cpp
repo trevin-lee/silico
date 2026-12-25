@@ -6,6 +6,7 @@
 #include "silico-kernel/cpp/draft.h"
 #include "silico-kernel/cpp/helix.h"
 #include "silico-kernel/cpp/loft.h"
+#include "silico-kernel/cpp/tori.h"
 #include "silico-kernel/src/lib.rs.h"
 
 #include <BOPAlgo_Alerts.hxx>
@@ -3453,6 +3454,29 @@ std::unique_ptr<Shape> debug_box_with_empty_wire_face() {
 std::unique_ptr<Shape> debug_box_with_internal_wire_face() {
   BRepBuilderAPI_MakePolygon slit(gp_Pnt(50, 2, 5), gp_Pnt(50, 8, 5));
   return box_and(square_face_with(TopoDS::Wire(slit.Wire().Oriented(TopAbs_INTERNAL))));
+}
+
+std::unique_ptr<Shape> debug_cut_tori(const Shape &shape, rust::Vec<uint32_t> &faces,
+                                      rust::Vec<uint32_t> &edges, rust::Vec<uint32_t> &uncut) {
+  const CutTori cut = cut_tori(shape.shape);
+  for (uint32_t torus : cut.uncut) {
+    uncut.push_back(torus);
+  }
+  if (!cut.uncut.empty()) {
+    return std::make_unique<Shape>();
+  }
+  ShapeMap own;
+  TopExp::MapShapes(cut.shape, TopAbs_FACE, own);
+  for (int f = 1; f <= own.Extent(); f++) {
+    faces.push_back(uint32_t(cut.faces.Find(own(f))));
+  }
+  own.Clear();
+  TopExp::MapShapes(cut.shape, TopAbs_EDGE, own);
+  for (int e = 1; e <= own.Extent(); e++) {
+    const int *of = cut.edges.Seek(own(e));
+    edges.push_back(of ? uint32_t(*of) : 0);
+  }
+  return std::make_unique<Shape>(Shape{cut.shape});
 }
 
 std::unique_ptr<Shape> debug_empty_shape() {

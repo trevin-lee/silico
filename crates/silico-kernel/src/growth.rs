@@ -453,7 +453,10 @@ mod tests {
                     [there, [there[0], -up, up], [-up, -up, 0.0]]
                 })
             });
-            points.map(|p| beside.found(p, 8.0, None).looked_at).max().unwrap()
+            points
+                .map(|p| beside.found(p, 8.0, None).looked_at)
+                .max()
+                .unwrap()
         };
         let [few, most] = [32, 512].map(dearest);
         assert!(few <= 64 && most <= 64, "{few}, then {most}");

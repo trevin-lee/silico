@@ -857,6 +857,13 @@ mod ffi {
         fn debug_box_with_empty_wire_face() -> Result<UniquePtr<Shape>>;
         #[cfg(feature = "test_ops")]
         fn debug_box_with_internal_wire_face() -> Result<UniquePtr<Shape>>;
+        #[cfg(feature = "test_ops")]
+        fn debug_cut_tori(
+            shape: &Shape,
+            faces: &mut Vec<u32>,
+            edges: &mut Vec<u32>,
+            uncut: &mut Vec<u32>,
+        ) -> Result<UniquePtr<Shape>>;
     }
 }
 
@@ -3189,6 +3196,29 @@ pub mod test_ops {
     /// STEP writer skips on purpose.
     pub fn box_with_internal_wire_face() -> Result<super::Shape, KernelError> {
         Ok(super::Shape::new(ffi::debug_box_with_internal_wire_face()?))
+    }
+
+    /// A solid as the mesher is given it (cpp/tori.h).
+    pub struct CutTori {
+        /// Each face that's a whole torus cut in four.
+        pub shape: Shape,
+        /// Which of the solid's own each of its faces is of, in order.
+        pub faces: Vec<u32>,
+        /// Each of its edges the same; 0, one a cut made.
+        pub edges: Vec<u32>,
+        /// The whole tori that couldn't be cut, and then there's no shape.
+        pub uncut: Vec<u32>,
+    }
+
+    pub fn cut_tori(shape: &Shape) -> Result<CutTori, KernelError> {
+        let (mut faces, mut edges, mut uncut) = (Vec::new(), Vec::new(), Vec::new());
+        let cut = ffi::debug_cut_tori(shape.get()?, &mut faces, &mut edges, &mut uncut)?;
+        Ok(CutTori {
+            shape: Shape::new(cut),
+            faces,
+            edges,
+            uncut,
+        })
     }
 }
 

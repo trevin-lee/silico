@@ -606,6 +606,11 @@ std::unique_ptr<Shape> debug_box_with_empty_wire_face();
 // The box and the square face with an INTERNAL wire (a slit), which OCCT's STEP writer skips
 // on purpose.
 std::unique_ptr<Shape> debug_box_with_internal_wire_face();
+// A solid as the mesher is given it (cpp/tori.h), and what each of its faces and edges is of (0
+// for an edge a cut made), in TopExp::MapShapes's order; or, in `uncut`, the whole tori that
+// couldn't be cut.
+std::unique_ptr<Shape> debug_cut_tori(const Shape &shape, rust::Vec<uint32_t> &faces,
+                                      rust::Vec<uint32_t> &edges, rust::Vec<uint32_t> &uncut);
 #endif
 
 } // namespace silico
