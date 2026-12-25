@@ -148,7 +148,7 @@ What came of it:
 | 15; 1.5; 18 | 33,569 | 33,732 | 34,422 | 35,776 | **39,854** | 39,768 | 38,650 |
 | 15; 2.5; 22.995 | 33,582 | 33,658 | 34,372 | 36,664 | **40,778** | 40,550 | 38,594 |
 
-(13,579 to 23,203 nodes. The fourth and the last are on the finer of two meshes, which agree to 11 and 45 N; the third and the last in C3D10 too, 37,381 and 40,290. The formula is docs/design/bolted-joints.md's with the whole load at the head, its cone starting from the nut's 14.6, the lesser of the two.)
+(10,795 to 23,203 nodes. The fourth and the last are on the finer of two meshes, which agree to 11 and 45 N; the third and the last in C3D10 too, 37,381 and 40,290. The formula is docs/design/bolted-joints.md's with the whole load at the head, its cone starting from the nut's 14.6, the lesser of the two.)
 
 - **The first of them, whose web is 0.64 of the screw's diameter, gains 5% at full load,** where the same model has a plate of 6.4 mm all over give it 14%.
 - **A web of a quarter of the diameter or less can put more on the screw than the formula says,** by 3.1 and 5.7% in the last two rows, with nothing to say so while a counterbore's depth was counted whole. At three quarters of the preload every one is still under it.
