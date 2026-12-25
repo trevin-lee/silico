@@ -14652,8 +14652,17 @@ mod tests {
         tab.nothing_to_step(false);
         tab.nothing_to_save();
         assert_eq!(toasts_said(tab.take_toasts()), []);
-        // Answered: Undo has the rename to take back, Redo nothing, and Save the rename.
-        polled_until(&mut tab, &sessions, |tab| tab.quiet() && tab.undoable());
+        // Answered, but no `status` of the rename's revision read yet (as when it answers
+        // between a poll's `status` and its answers): Undo is on, and what there is to redo
+        // isn't counted yet, so nothing said.
+        taken_until(&mut tab, &sessions, Tab::quiet);
+        assert!(tab.undoable() && !tab.synced());
+        tab.nothing_to_step(false);
+        assert_eq!(toasts_said(tab.take_toasts()), []);
+        // Its status read: Undo has the rename to take back, Redo nothing, and Save the
+        // rename.
+        polled_until(&mut tab, &sessions, |tab| tab.quiet() && tab.synced());
+        assert!(tab.undoable());
         tab.nothing_to_step(true);
         tab.nothing_to_save();
         assert_eq!(toasts_said(tab.take_toasts()), []);
