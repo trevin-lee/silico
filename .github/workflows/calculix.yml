@@ -143,7 +143,7 @@ jobs:
         run: |
           set -euo pipefail
           pixi run cargo build -p silico-kernel --bin silico-kernel-worker
-          pixi run cargo test -p silico-simulation --test cases -- --nocapture | tee "$RUNNER_TEMP/cases"
+          pixi run cargo test -p silico-simulation --test cases | tee "$RUNNER_TEMP/cases"
           grep -E '^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; 0 filtered out' \
             "$RUNNER_TEMP/cases"
       # What it gave, never the program.

@@ -8,7 +8,7 @@
 //! (`default-filter`, .config/nextest.toml), and the CalculiX lane runs them, on Linux and
 //! macOS (.github/workflows/calculix.yml):
 //!   pixi run ccx && pixi run cargo build -p silico-kernel --bin silico-kernel-worker &&
-//!   pixi run cargo test -p silico-simulation --test cases -- --nocapture
+//!   pixi run cargo test -p silico-simulation --test cases
 //! It prints how far each value is from its own by hand, and what each solve cost.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -28,6 +28,7 @@ mod judged;
 mod wait;
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 
 use silico_core::document::{Length, Proportion};
 use silico_core::kernel::KernelWorker;
@@ -58,6 +59,11 @@ fn mesher<'a>(name: &'a str, shape: &'a Shape, built: &'a Built) -> impl Mesher 
     Drawer { name, shape, built }
 }
 
+/// Prints a line, whole, even among those of the tests that run beside this one.
+fn say(line: &str) {
+    let _ = std::io::stderr().write_all(format!("{line}\n").as_bytes());
+}
+
 /// What the cases run on: a kernel worker, the simulation worker, and `ccx`.
 struct Road {
     kernel: KernelWorker,
@@ -82,10 +88,10 @@ impl Solver for Said {
             } => format!("{} MB", most >> 20),
             _ => "memory not seen".to_string(),
         };
-        println!(
+        say(&format!(
             "{}: {} nodes, {} elements, {} ms, {held}",
             solving.name, solving.nodes, solving.elements, output.millis
-        );
+        ));
         Ok(output)
     }
 }
@@ -181,11 +187,11 @@ fn held_to(case: &Case, road: &mut Road) -> Vec<String> {
                 }
             }
         }
-        println!(
+        say(&format!(
             "  {} loads, the worst off by {worst:.2e}, of {:.1e} allowed",
             in_turn.rows.len(),
             in_turn.bound
-        );
+        ));
         return wrong;
     }
 
@@ -193,7 +199,7 @@ fn held_to(case: &Case, road: &mut Road) -> Vec<String> {
     if let Some(refused) = &case.refused {
         return match on.run(loads, size) {
             Err(Stopped::Reading(error)) => {
-                println!("  {error}: {}", error.cause().unwrap());
+                say(&format!("  {error}: {}", error.cause().unwrap()));
                 let right =
                     error.code() == ErrorCode::InvalidResult && error.message().contains(refused);
                 if right {
@@ -233,7 +239,7 @@ fn judge(case: &Case, meshes: &[Vec<Vec<Read>>]) -> Vec<String> {
         assert_eq!(row.unit, row.what.unit(), "{}: {:?}", case.name, row.what);
         let found: Vec<_> = meshes.iter().map(|rows| rows[at].clone()).collect();
         let (line, off) = judged::judged(case, row, &found);
-        println!("{line}");
+        say(&line);
         wrong.extend(off);
     }
     wrong
@@ -373,12 +379,12 @@ fn elastic(case: &Case) -> Elastic {
 
 /// What rounding did to a solve (section 7.4).
 fn said(name: &str, balance: &Balance) {
-    println!(
+    say(&format!(
         "  {name}: the worst force off by {:.2} roundings and the worst hold by {:.2}; rounding is worth {:.1e} of the load",
         balance.missed,
         balance.slipped,
         balance.rounding / balance.loaded
-    );
+    ));
 }
 
 /// NAFEMS LE10, whose holds no study can ask for: the deck, the solve, and the stress alone.
