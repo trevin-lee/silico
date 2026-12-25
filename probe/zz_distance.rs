@@ -201,7 +201,7 @@ fn face(rng: &mut Rng, kind: &str, o: P3) -> Face {
             // An arc whose circle reaches the axis: a barrel's side.
             let (c, a) = (r * rng.within(-0.5, 0.5), rng.within(0.3, 1.0));
             let radius = c.abs() + r;
-            let end = |a: f64| [c + radius * libm::cos(a), radius * libm::sin(a)];
+            let end = move |a: f64| [c + radius * libm::cos(a), radius * libm::sin(a)];
             let (low, high) = (end(-a), end(a));
             let arc = Curve::Arc {
                 center: [c, 0.0],
