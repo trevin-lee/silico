@@ -298,7 +298,7 @@ The screw's force agrees to 0.6%, but for the load on the washers from 24,000 N 
 | Its share with every force a tenth | 0.225 | 0.401 | 0.513 |
 | Ours | 0.209 | 0.377 | 0.481 |
 
-Ours is on elements of 0.6 mm, a sixth of that at the edges the parts press on. The script's are 1.2 throughout, wider than the ring the plates press on there, and give 0.209, 0.347, and 0.479.
+Ours is on elements of 0.6 mm, and 0.1 to 0.2 at the edges the parts press on. The script's are 1.2 throughout, wider than the ring the plates press on there, and give 0.209, 0.347, and 0.479.
 
 At 0.095 of the preload, just under the line below, its screw has 33,132 N, 921 less than the formula with n = 1 gives; ours has 33,053. At 0.2, twice the line, it's still 1,189 less.
 
