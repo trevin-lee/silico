@@ -20,14 +20,39 @@ use std::fmt::Write as _;
 use std::time::Instant;
 
 /// The cases worked by hand; or, with SPIKE_FRESH, the drags made after both solvers were done.
-fn hand() -> Vec<Case> { if fresh() { fresh_drags() } else if limits() { limited_by_hand() } else { by_hand() } }
+fn hand() -> Vec<Case> {
+    if sized() {
+        sizes()
+    } else if fresh() {
+        fresh_drags()
+    } else if limits() {
+        limited_by_hand()
+    } else {
+        by_hand()
+    }
+}
+/// With SPIKE_SIZES, the lift and the chain at four sizes.
+fn sized() -> bool { std::env::var_os("SPIKE_SIZES").is_some() }
 /// With SPIKE_LIMITS, the cases with limits and held values in their loops, and those at size.
 fn limits() -> bool { std::env::var_os("SPIKE_LIMITS").is_some() }
 fn fresh() -> bool { std::env::var_os("SPIKE_FRESH").is_some() }
 
+/// With SPIKE_HALF, every case of its set that this solver holds, started halfway to where it
+/// held it: what a person told to bring the parts nearer would have.
 fn all() -> Vec<Case> {
+    if std::env::var_os("SPIKE_HALF").is_none() {
+        return whole_set();
+    }
+    let held = |c: Case| {
+        let a = solve::solve(&c.sys, &c.start);
+        (a.holds && c.drag.is_empty()).then(|| halfway(c, &a.poses))
+    };
+    whole_set().into_iter().filter_map(held).collect()
+}
+
+fn whole_set() -> Vec<Case> {
     let mut out = hand();
-    if fresh() {
+    if fresh() || sized() {
         return out;
     }
     if limits() {

@@ -1,16 +1,16 @@
-# Temporary: the comparison behind docs/roadmap/m8-assembly.md's decision 7, on this branch only.
-name: assembly solvers
+# Temporary: how soon each solver says no (docs/roadmap/m8-assembly.md), on this branch only.
+name: assembly refusals
 
 on:
   push:
-    branches: [spike/assembly-solvers]
+    branches: [spike/assembly-refusals]
     paths: ["spike/**", ".github/workflows/assembly-solvers.yml"]
 
 permissions:
   contents: read
 
 concurrency:
-  group: assembly-solvers
+  group: assembly-refusals
   cancel-in-progress: true
 
 jobs:
@@ -20,9 +20,8 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, name: linux-x86_64, arch: "" }
-          - { os: macos-15, name: macos-arm64, arch: "-arm64" }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
@@ -44,9 +43,9 @@ jobs:
           key: ${{ steps.occt.outputs.key }}
       - name: The recipe
         run: pixi run occt
-      # Limits inside loops, what can't hold at a hundred parts, and the setting the plan takes.
-      - name: Both solvers, what the comparison hadn't
-        run: pixi run -- bash spike/limits.sh "$PWD/results"
+      # How long each solver takes to say no, by size and by start, each case alone.
+      - name: What can't hold, five times each
+        run: pixi run -- bash spike/refusals.sh "$PWD/results"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

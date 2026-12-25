@@ -700,6 +700,46 @@ pub fn limited_by_hand() -> Vec<Case> {
     out
 }
 
+/// The lift and the chain at four sizes, put so they can hold and so they can't: how long each
+/// takes to say so. The largest are `limited_by_hand`'s own.
+pub fn sizes() -> Vec<Case> {
+    use Kind::{Ball, Revolute};
+    use Want::{Holds, Refused};
+    let mut out = Vec::new();
+    for parts in [10, 20, 50, 100] {
+        let stages = parts / 2;
+        let reach = 100.0 * stages as f64;
+        let what = |s: &str| format!("{s}, {parts} parts");
+        let m = jolted(scissor(stages, 40.0), 1.0, 1.0, 11);
+        out.push(m.case(&format!("lift-{parts}"), &what("the lift, each part 1 mm and 1 degree out"), Holds(any())));
+        let mut m = scissor(stages, 40.0);
+        m.joint("too-high", Ball, 0, at(0.0, 1.2 * reach, 0.0), 2 * stages, at(50.0, 0.0, 0.0), 0.0);
+        out.push(m.case(&format!("lift-{parts}-short"), &what("the lift pinned a fifth above its reach"), Refused));
+        let sixty = [50.0, reach * libm::sin(60.0 * DEG), 0.0];
+        let mut m = scissor(stages, 40.0);
+        m.joint("pinned", Ball, 0, Pose::at(sixty), 2 * stages, at(50.0, 0.0, 0.0), 0.0);
+        m.sys.joints[0].travel = Coordinate { held: None, min: Some(60.0), max: None };
+        out.push(m.case(&format!("lift-{parts}-limited"), &what("pinned where its slide's limit won't let it be"), Refused));
+        for (name, far, right) in [("short", 1.1, Refused), ("slack", 0.6, Holds(any()))] {
+            let mut m = chain(parts);
+            m.joint("shut", Revolute, 0, at(10.0 * far * parts as f64, 0.0, 0.0), parts, at(10.0, 0.0, 0.0), 0.0);
+            out.push(m.case(&format!("chain-{parts}-{name}"), &what("a chain pinned at both ends"), right));
+        }
+    }
+    out
+}
+
+/// `c` started halfway to `there`: each part halfway along its line, and halfway round.
+pub fn halfway(mut c: Case, there: &[Pose]) -> Case {
+    for (i, p) in c.start.iter_mut().enumerate() {
+        if !c.sys.bodies[i].1 {
+            let turn = p.q.back().times(there[i].q).log();
+            *p = Pose { p: mul(0.5, add(p.p, there[i].p)), q: p.q.times(Q::exp(mul(0.5, turn))).unit() };
+        }
+    }
+    c
+}
+
 /// A random assembly with a limit or a held value in a loop. Two of three have a solution, its
 /// parts then moved, a little (0 of 3) or a lot (1 of 3); in the third, each limit and held
 /// value is 5 to 30 (mm, or degrees) away from it, so another may or may not be found.

@@ -290,10 +290,22 @@ static void runCase(const Case& c) {
     std::vector<F> from = c.start, x = c.start;
     std::shared_ptr<Built> b;
     bool ok = false;
+    std::string each;  // SPIKE_TRIES: how long each start took, and how many solves it had
     auto attempt = [&] {
+        auto began = now();
+        int solves = 0;
+        struct Told {
+            std::string& each; decltype(began) from; int& solves;
+            ~Told() {
+                char b[64];
+                snprintf(b, sizeof b, " %.1f(%d)", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count(), solves);
+                each += b;
+            }
+        } told{each, began, solves};
         double last = std::numeric_limits<double>::infinity();
         for (int i = 0; i < (help & CHECK ? 10 : 1); i++) {
             b = std::make_shared<Built>(build(c, from, unit));
+            solves++;
             if (b->m.solve() != "ok") return false;
             if (help & LIMITS && limited) {
                 size_t p = 0;
@@ -320,6 +332,7 @@ static void runCase(const Case& c) {
         ok = attempt();
     }
     put(ok ? "ok" : "refused", ms(t0, now()), ok ? &x : nullptr);
+    if (getenv("SPIKE_TRIES")) fprintf(stderr, "TRIES %s %s, each start's ms (solves):%s\n", c.name.c_str(), ok ? "held" : "refused", each.c_str());
     if (!ok) return;
     for (auto& p : c.pulls) {
         auto t = now();
