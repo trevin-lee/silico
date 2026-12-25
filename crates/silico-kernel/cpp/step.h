@@ -121,6 +121,7 @@ public:
 
   bool parsed() const;
   uint32_t number(uint32_t index) const;
+  rust::Vec<uint32_t> statements() const;
   rust::Vec<StepNoted> noted() const;
   rust::Vec<StepNoted> noted_uses();
   StepNote note(StepNoted noted) const;

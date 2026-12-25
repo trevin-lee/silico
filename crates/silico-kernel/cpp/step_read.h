@@ -367,6 +367,9 @@ public:
   // The number the file knows an entity by (#214 is 214).
   int number(int index) const { return model()->IdentLabel(model()->Value(index)); }
 
+  // How many entities OCCT read, each a statement of the file's, in its order.
+  int entities() const { return model()->NbEntities(); }
+
   // ---- Before the transfer ----
 
   // What OCCT couldn't take as it read the file, each by its entity, and which it is of that

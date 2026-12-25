@@ -25,6 +25,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::iter::zip;
 
 use silico_protocol::StepUses;
 
@@ -114,8 +115,8 @@ enum Misread<'a> {
     Number(&'a str),
     /// A scope: where a file has one, it lets two entities have one number.
     Scope,
-    /// More than spaces and line ends between a text and what follows it (a comment, a tab, a
-    /// page's end), which it takes for more of the text, on to a later one's end.
+    /// A text that it ends elsewhere than ISO 10303-21 does ([`past_the_text`]), so that what's
+    /// between is lost, or is read as what it isn't.
     Text,
 }
 
@@ -124,10 +125,7 @@ impl fmt::Display for Misread<'_> {
         match self {
             Misread::Number(number) => write!(f, "no entity's number is {number}"),
             Misread::Scope => write!(f, "it has a &SCOPE, which STEP no longer does"),
-            Misread::Text => write!(
-                f,
-                "it has more than spaces and line ends right after a text"
-            ),
+            Misread::Text => write!(f, "OCCT ends a text in it where STEP doesn't"),
         }
     }
 }
@@ -257,6 +255,8 @@ fn is_step(file: &[u8]) -> bool {
 /// What `file` states, by its text alone, each by its number.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Stated {
+    /// Its statements, in order.
+    pub(super) statements: Vec<u32>,
     /// The uses of a shape: a statement of one of [`USES`]; one of any other kind that refers to
     /// what only a use does, a map, a transformation between frames, two parts, or two shapes; and
     /// a map nothing refers to, whose item is gone.
@@ -268,6 +268,20 @@ pub(super) struct Stated {
     /// a drawing's, or of another kind that isn't one's: OCCT makes nothing of it, whatever it
     /// holds.
     pub(super) items: BTreeSet<u32>,
+}
+
+impl Stated {
+    /// Where the statements OCCT `read`, in the file's order, aren't these: one that it passed
+    /// by, ran into another, or made of what isn't one. Whatever in the file led it to, the two
+    /// counts of uses would be of two files.
+    pub(super) fn unlike(&self, read: &[u32]) -> Option<String> {
+        let alike = zip(&self.statements, read).take_while(|(stated, read)| stated == read);
+        let at = alike.count();
+        let number = self.statements.get(at).or(read.get(at))?;
+        Some(format!(
+            "OCCT doesn't read the statements that are in it, from #{number} on"
+        ))
+    }
 }
 
 /// What `file` states ([`Stated`]).
@@ -300,6 +314,7 @@ pub(super) fn stated(file: &[u8]) -> Stated {
     let mut all = Stated::default();
     let mut gone_by = BTreeSet::new();
     statements(file, |one| {
+        all.statements.push(one.number);
         let to = |some: &BTreeSet<u32>| one.refers_to.iter().filter(|at| some.contains(at)).count();
         gone_by.extend(one.refers_to.iter().filter(|at| maps.contains(at)));
         if one.is_any(&USES) || to(&maps) > 0 || to(&moves) > 0 || to(&parts) > 1 || to(&shapes) > 1
@@ -314,8 +329,9 @@ pub(super) fn stated(file: &[u8]) -> Stated {
     all
 }
 
-/// Gives `each` of the statements of `file`, an exchange structure of ISO 10303-21, in order.
-/// Text and comments say nothing, and what no number names is passed by.
+/// Gives `each` of the statements of `file`, an exchange structure of ISO 10303-21, in order, its
+/// texts, comments, and brackets as the standard's grammar has them. Text and comments say
+/// nothing, and what no number names is passed by.
 fn statements<'a>(file: &'a [u8], mut each: impl FnMut(&Statement<'a>)) {
     let mut at = 0;
     let mut one = Statement::default();
@@ -395,6 +411,10 @@ fn statements<'a>(file: &'a [u8], mut each: impl FnMut(&Statement<'a>)) {
             _ => {}
         }
     }
+    // One that the file ends in is none, but for what's wrong with it.
+    if one.misread.is_some() {
+        each(&one);
+    }
 }
 
 /// How far a comment goes on in `rest`, what's after its start: past its end, or all of it.
@@ -403,33 +423,32 @@ fn past_the_comment(rest: &[u8]) -> usize {
     end.map_or(rest.len(), |end| end + 2)
 }
 
-/// Past the text that `from` is in, as OCCT has it: past the first apostrophe with a comma or a
-/// closing parenthesis after it, and nothing but spaces, line ends, and quotation marks between.
-/// (An apostrophe in a text is written as two, but some write one: `'5' long'`.) And whether it
-/// passed one that may be where the text ends, by all else ISO 10303-21 lets stand there: a
-/// comment, a control character, which it has a reader pass by, or a directive to a printer.
+/// Past the text that `from` is in, as ISO 10303-21 has it: past the first apostrophe by itself,
+/// two together being one in the text. And whether OCCT ends it elsewhere. OCCT ends one at the
+/// first apostrophe, of two or not, with a comma or a closing parenthesis after it and nothing but
+/// spaces, line ends, and quotation marks between: so it goes on past the end where a comment, a
+/// tab, or anything else is there, and stops short of it at two before a comma.
 fn past_the_text(file: &[u8], from: usize) -> (usize, bool) {
+    let ends_for_occt = |at: usize| {
+        let mut rest = file.get(at..).unwrap_or_default().iter();
+        let next = rest.find(|byte| !matches!(byte, b' ' | b'\r' | b'\n' | b'"'));
+        matches!(next, Some(b',' | b')'))
+    };
     let mut at = from;
-    let mut is_misread = false;
     while let Some(&byte) = file.get(at) {
         at += 1;
-        if byte == b'\'' {
-            let rest = file.get(at..).unwrap_or_default();
-            let ends = |byte: Option<&u8>| matches!(byte, Some(b',' | b')'));
-            let is_space = |byte: &&u8| matches!(byte, b' ' | b'\r' | b'\n' | b'"');
-            if ends(rest.iter().find(|byte| !is_space(byte))) {
-                break;
-            }
-            let is_control = |byte: &u8| is_space(&byte) || byte.is_ascii_control();
-            let next = rest.iter().position(|byte| !is_control(byte));
-            let next = next.and_then(|next| rest.get(next..)).unwrap_or_default();
-            is_misread |= ends(next.first())
-                || [&b"/*"[..], b"\\N\\", b"\\F\\"]
-                    .iter()
-                    .any(|with| next.starts_with(with));
+        if byte != b'\'' {
+            continue;
+        }
+        if file.get(at) != Some(&b'\'') {
+            return (at, !ends_for_occt(at));
+        }
+        at += 1;
+        if ends_for_occt(at) {
+            return (at, true);
         }
     }
-    (at, is_misread)
+    (at, false)
 }
 
 fn is_of_a_word(byte: &u8) -> bool {
@@ -469,9 +488,9 @@ mod tests {
                 "#1=( ONE('',#2) TWO() THREE_3((#4),#5) );",
                 one(1, &["ONE", "TWO", "THREE_3"], &[2, 5]),
             ),
-            // Its text, with an apostrophe written twice, or once, and what's text no more.
+            // Its text, with an apostrophe in it, which is written twice, and what's text no more.
             (
-                "#1=X('a;b(#2','','it''s','5' long',')(',\n '#3' ,#4,'' );",
+                "#1=X('a;b(#2','','it''s','5''',')(',\n '#3' ,#4,'' );",
                 one(1, &["X"], &[4]),
             ),
             // What's commented out, in the midst of it too, and text that isn't.
@@ -561,7 +580,8 @@ mod tests {
             let says = "it has a &SCOPE, which STEP no longer does";
             assert_eq!(wrong(data).as_deref(), Some(says), "{data}");
         }
-        // More than spaces where a text may end, however far on it's taken to go.
+        // A text that ends before more than spaces, or before anything else that ends none; and
+        // one that goes on after two apostrophes.
         for data in [
             "#1=X('a'/*b*/,#2);#2=X('c');",
             "#1=X('a' \n /**/ );#2=X('b');",
@@ -571,8 +591,13 @@ mod tests {
             "#1=X('a'\"\0,#2);#2=X('c');",
             "#1=X('a'\\N\\,#2);#2=X('c');",
             "#1=X('a' \\F\\);#2=X('c');",
+            "#1=X('5' wide',#2);",
+            "#1=X('5' wide',#2);#2=X('c');",
+            "#1=X('a' #2,'b');",
+            "#1=X('a'',#2);#3=X(',#4);",
+            "#1=X('5''' ,'(5'' \r\n\")');",
         ] {
-            let says = "it has more than spaces and line ends right after a text";
+            let says = "OCCT ends a text in it where STEP doesn't";
             assert_eq!(wrong(data).as_deref(), Some(says), "{data}");
         }
         for data in [
@@ -583,7 +608,7 @@ mod tests {
             "#1=X('&SCOPE','a/*b*/',/*c*/'d',/*&SCOPE*/#2)/*e*/;/*f*/",
             "#1=SCOPE(&X,ENDSCOPE);",
             "#1=X('a' \r\n\" ,'b'\n);",
-            "#1=X('a\t,b','5'\tlong','\\N\\',\t'c');",
+            "#1=X('a\t,b','5''\t,','\\N\\',\t'c','''','d''');",
         ] {
             assert_eq!(wrong(data), None, "{data}");
         }
@@ -683,6 +708,26 @@ mod tests {
             let stated = stated(format!("{HELD}{more}").as_bytes());
             assert_eq!(stated.uses, uses, "{more}");
         }
+    }
+
+    #[test]
+    fn the_statements_occt_read_are_those_the_file_has_each_in_its_place() {
+        let stated = stated(b"FILE_NAME('');#7=X();#5=X(#7);/*#6=X();*/#30=(A()B());");
+        assert_eq!(stated.statements, [7, 5, 30]);
+        for (read, from) in [
+            (&[7, 5, 30][..], None),
+            (&[7, 5], Some(30)),
+            (&[5, 30], Some(7)),
+            (&[7, 5, 31], Some(30)),
+            (&[7, 5, 30, 31], Some(31)),
+            (&[], Some(7)),
+        ] {
+            let says = from.map(|number| {
+                format!("OCCT doesn't read the statements that are in it, from #{number} on")
+            });
+            assert_eq!(stated.unlike(read), says, "{read:?}");
+        }
+        assert_eq!(Stated::default().unlike(&[]), None);
     }
 
     #[test]
