@@ -409,6 +409,27 @@ def cases():
     note = "Fixed on its bottom, one load at a time. The moments are about the origin, and `moment_about` about `about`. All four lower sides share an edge with the held face, so part of a load on one goes straight into the fixture. Exact on any mesh, a flat, straight-edged face's nodal forces keeping its load's force and moment: so a coarse one, for 180 solves."
     case("stepped_block", "a stepped block", EXACT, "stepped_block", STEEL, [fixed("bottom")], None, [], note, size=20, in_turn=in_turn)
 
+    # The same under several at once.
+    faces, weight = BLOCK["faces"], lambda acceleration: D(STEEL["density"]) * D(10) ** -9 * BLOCK["volume"] * acceleration
+    loads = [
+        force(300, ["lower_slant"], "normal"),
+        {"type": "pressure", "pressure": D("0.5"), "faces": ["ledge"], "reversed": False},
+        force(500, ["upper_x0"], "x"),
+        force(500, ["lower_x0"], "x", True),
+        {"type": "gravity", "acceleration": 1000, "along": "y", "reversed": True},
+        {"type": "gravity", "acceleration": 2000, "along": "z", "reversed": False},
+    ]
+    out = rests(held("bottom"), [
+        (faces["lower_slant"]["centre"], times(-300, faces["lower_slant"]["normal"])),
+        (faces["ledge"]["centre"], (0, 0, D("-0.5") * faces["ledge"]["area"])),
+        (faces["upper_x0"]["centre"], (500, 0, 0)),
+        (faces["lower_x0"]["centre"], (-500, 0, 0)),
+        (BLOCK_CENTRE, (0, -weight(1000), 0)),
+        (BLOCK_CENTRE, (0, 0, weight(2000))),
+    ], "2e-13")
+    note = "Every other case has one load, or one at a time, so a load lost among several, or added wrongly, would pass them all, and the balance too, since it would be wrong the same way twice. Here leaving one out, doubling it, or turning it round changes the force by at least 300 N. No load of a study is a moment: the two forces along x are one, of 8.6 N m, which push it no way between them, so that leaving out both changes the moment alone."
+    case("stepped_block_together", "the stepped block under six loads at once", EXACT, "stepped_block", STEEL, [fixed("bottom")], loads, out, note, size=20)
+
     # `total` over a curved face and a flat one.
     side, top = (SHAPES["cylinder"]["faces"][name]["area"] for name in ("side", "top"))
     share = [700 * side / (side + top), 700 * top / (side + top)]
@@ -472,8 +493,8 @@ def cases():
     case("pipe", "a thick cylinder", SMOOTH, "pipe_quarter", {**material, "poisson_ratio": poisson}, CORNER, [{"type": "pressure", "pressure": 1, "faces": ["bore"], "reversed": False}], out, note)
 
     # NAFEMS.
-    out = [says("stress_along", {"at": [2000, 0, 300]}, D("-5.38"), "MPa", "none: a published figure", "NAFEMS LE10 (The Standard NAFEMS Benchmarks, TNSB, Rev. 3, October 1990), as the Abaqus Benchmarks Manual 6.9, 4.2.10, cites it", "1.5e-2", along=[0, 1, 0])]
-    note = "Between the ellipses (x/2000)^2 + (y/1000)^2 = 1 and (x/3250)^2 + (y/2750)^2 = 1, x and y at least 0, from z = -300 to 300; 1 MPa down on the top. Held: y on y = 0; x on x = 0; x and y on the outer face; z along that face's line at z = 0. No study can hold it so: x and y but not z over a curved face, and one line of it. Nor would a user want the line, which holds less the finer it's meshed. So this is the deck, the solve, and the stress alone, below the road, with no shape, fixtures, or loads here. The bound is 0.013 for the source and 0.002 for the mesh. The source's: a line can't hold a solid, so the finer the mesh is along it the more it gives there, without end, and the figure is one mesh's. By spectral elements, which aren't in this folder, it's -5.404 with nodes 100 mm apart along the line, as this mesh has them, and -5.399, -5.376, -5.354, -5.332, and -5.312 at 30, 7.5, 1.9, 0.47, and 0.12 mm. The mesh's, at the point itself: -5.4165, against the first of those. A mesh that's coarse there falls short: an even one of 12 elements across gives -5.267, which this bound refuses."
+    out = [says("stress_along", {"at": [2000, 0, 300]}, D("-5.38"), "MPa", "none: a published figure", "NAFEMS LE10 (The Standard NAFEMS Benchmarks, TNSB, Rev. 3, October 1990), as the Abaqus Benchmarks Manual 6.9, 4.2.10, cites it", "1e-2", along=[0, 1, 0])]
+    note = "Between the ellipses (x/2000)^2 + (y/1000)^2 = 1 and (x/3250)^2 + (y/2750)^2 = 1, x and y at least 0, from z = -300 to 300; 1 MPa down on the top. Held: y on y = 0; x on x = 0; x and y on the outer face; z along that face's line at z = 0. No study can hold it so: x and y but not z over a curved face, and one line of it. Nor would a user want the line, which holds less the finer it's meshed. So this is the deck, the solve, and the stress alone, below the road, with no shape, fixtures, or loads here. The bound is this mesh's own miss, 0.68% (-5.4165 against -5.38), rounded up to 1%. The mesh has 23,275 nodes and 15,552 elements, finer towards the point; on the line, 49 nodes 3.75 to 208 mm apart, and beside it cells 92 and 100 mm high. Another mesh needs a bound of its own, since -5.38 is one mesh's figure: a line can't hold a solid, and gives more the finer the mesh is along it. The stress has a limit, but nears it as 1 over the logarithm of that fineness, so no mesh gets there. With the cells beside the line alone halved 1, 3, and 7 times, ccx gives -5.405, -5.382, and -5.339. A mesh that's coarse at the point falls short for its own reason: an even one of 12 elements across gives -5.267, which this bound refuses."
     case("nafems_le10", "NAFEMS LE10", PUBLISHED, None, {"density": None, "elastic_modulus": 210000, "poisson_ratio": poisson}, None, None, out, note)
 
     # Thin parts, and what holds one.
@@ -531,7 +552,7 @@ ABOUT_FILE = {
     "where": "`every node`: the worst of them all. `on`: every node on all the faces of any one list, or, of a greatest value, that its place is such a node. `at`: at this point of the skin, by the shape functions of the facet it's in, or, of a greatest value, its place. `fixture`: the one that holds this face.",
     "kind": "How a case is judged (section 16), and any row of it that has none of its own. exact: on one mesh. theory and published: on one mesh too, within the source's own error and the mesh's. smooth: at the case's size and at half of it, the finer within `bound`, and its error at most half the coarser's unless the coarser is within ten times `floor`.",
     "floor": "The reference's own relative error, or that of the six digits a result is shown to.",
-    "bound": "The most a value may miss by, as a share of its own largest part, or of `of` where that's given, a size stated by hand with why. An exact one's is ten times the worst miss of a sound solve, on Linux and macOS both, its first digit up to 1, 2, or 5. A smooth one's is at most three times the finer mesh's error, or its floor where that's greater. A theory's or a published one's is the source's own error and the mesh's.",
+    "bound": "The most a value may miss by, as a share of its own largest part, or of `of` where that's given, a size stated by hand with why. An exact one's is ten times the worst miss of a sound solve, on Linux and macOS both but for `thin_plate_200000_nodes`, which is run on Linux alone, its first digit up to 1, 2, or 5. A smooth one's is at most three times the finer mesh's error, or its floor where that's greater. A theory's or a published one's is the source's own error and the mesh's.",
 }
 
 

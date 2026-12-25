@@ -397,6 +397,14 @@ fn le10(case: &Case, solver: &dyn Solver) -> Vec<Vec<Read>> {
     };
     let mesh = between_ellipses(12).meshed(&face_edges, face);
     let mesh = mesh.check(&face_edges).unwrap();
+    // The bound is what this mesh misses by, and another mesh's would be another.
+    let size = [mesh.mesh().nodes().len(), mesh.mesh().elements().len()];
+    assert_eq!(
+        size,
+        [23_275, 15_552],
+        "{}'s bound is its mesh's",
+        case.name
+    );
 
     let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     let nodes = (0..).zip(mesh.mesh().nodes());

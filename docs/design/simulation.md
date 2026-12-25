@@ -787,7 +787,7 @@ Every expected value is from outside the code: a hand calculation, a published b
 |---|---|
 | Exact on any mesh | One mesh, within ten times the worst miss a sound solve of it shows |
 | Smooth, with an exact answer | The default size and half of it: the finer within the case's bound, **and its error at most half the coarser's,** unless the coarser is already within ten times the case's *floor*, the error of the reference itself or of the digits read. One mesh in a loose bound can pass with a load 0.3% out |
-| Published, or a theory's | One mesh, within the source's own error, which the case states |
+| Published, or a theory's | One mesh, within the source's own error and the mesh's, as the case states them |
 | Singular | The default size and half of it: it **rises** by at least 10%, and the warning says so |
 
 **16.1 By hand, through the real workers:**
@@ -799,6 +799,7 @@ Every expected value is from outside the code: a hand calculation, a published b
 | The same at ν 0 and 8,000 kg/m³, 125,000 m/s² along it | 100 − x MPa; 100 at the held end; 0.0238095 mm; reaction 10,000 N | exact |
 | The first, turned 30° about (1, 2, 2) ÷ 3, so that every normal has three components | the same, by rollers at a slant; reaction by statics | exact |
 | A stepped block, no two faces alike, fixed on one; each load kind on each other face in turn; a force in each of `along`'s forms (`normal`, an axis, a named face, a plane, a plane itself `reversed`), each with the load's `reversed` false and true; then `each` and `total` on two, a pressure beside the held face, and gravity | the reaction's force **and moment about a stated point,** by statics. `normal` on a face and `along` that same face come out opposite | exact |
+| The same block under six loads at once: a force, a pressure, two forces that push it no way between them and turn it, since no load is a moment, and two gravities | the reaction's force and moment, by statics: a load lost, counted twice, or turned round moves its force by 300 N at least | exact |
 | `total` over a cylinder's side and a flat face | each one's share, by areas worked by hand, and the reaction's force. Its moment converges with the mesh (2.1) | exact; the moment, smooth |
 | The bar under gravity across it, fixed at one end, 7,850 kg/m³ and 9.80665 m/s², ν 0.3 | a reaction of 0.769822 N, and its moment | exact |
 | A cantilever 100 × 10 × 10, 1,000 N, E 210,000, ν 0 | 1.91619 mm down at the middle of its end face, bending and shear, within 0.02%: a beam's answer, which the solid settles 0.004% under. The end turns too, so its greatest movement, 1.92151 mm, is on that face's top edge or its bottom one, which tie | theory |
@@ -807,7 +808,7 @@ Every expected value is from outside the code: a hand calculation, a published b
 | A thick cylinder, radii 30 and 50, 20 long, 1 MPa inside, E 210,000, ν 0.3, as a quarter on three rollers, one end free | at the bore: hoop stress 2.125 MPa, von Mises 2.76417, and 3.46429 × 10⁻⁴ mm outward, floor 0.0005%, the digits': the answer is the solid's own. Its highest stress is on the bore's face, at r = 30 | smooth |
 | A stress with three distinct shears, from movements set by hand | each in its own place | exact |
 | Bending on two elements, by hand | each corner its own | exact |
-| NAFEMS LE10, its deck, solve, and stress alone, since no study can hold a curved face along x and y, or a line. Until the mesher's client is in, on a mesh made in rows, which needs no solid. The mesher needs one: a B-rep FreeCAD makes, no kernel request of Silico's drawing an ellipse, its outer face split at half its height so that the line it's held along is an edge | −5.38 MPa, within 1.5%. Of that 1.3% is the source's own: a line can't hold a solid, so the figure has no limit, and falls by 0.4% for each four times the mesh is finer along it. The rest is the mesh's at the point it's read at, where it has to be fine | published |
+| NAFEMS LE10, its deck, solve, and stress alone, since no study can hold a curved face along x and y, or a line. Until the mesher's client is in, on a mesh made in rows, which needs no solid. The mesher needs one: a B-rep FreeCAD makes, no kernel request of Silico's drawing an ellipse, its outer face split at half its height so that the line it's held along is an edge | −5.38 MPa, within 1%: this mesh's own miss, 0.68%, rounded up. A line can't hold a solid, and gives more the finer the mesh is along it, so −5.38 is one mesh's figure, no mesh gets near the stress's limit, and another mesh needs a bound of its own | published |
 
 **What rounding does to a thin part** (7.4), with each one's side of the line: each held at one end and pushed down at the other: a block 60 × 40 × 30; strips 300 × 20 × 1 and 300 × 12 × 0.3; the first strip moved to (1,000, 1,000, 1,000); a bar held all round for most of its length; and a plate 200 × 200 × 4 at 2 mm, over 200,000 nodes, since a block of so many would need more memory than half a hosted runner's: all sound, each reaction by statics. A strip 500 × 10 × 0.2: refused, as too thin for its length.
 
