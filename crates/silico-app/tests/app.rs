@@ -4970,11 +4970,18 @@ fn dont_save_stops_a_dimension_set_before_a_save_still_waiting() {
     let (hold, check) = hold_queue(&f, &h, 0);
     modify_dimension(&f, &mut h, ModifyAction::Typed("25".to_owned()));
     modify_dimension(&f, &mut h, ModifyAction::Accept);
+    // Finished first: Save is off in sketch mode.
+    {
+        let sessions = Arc::clone(&f.sessions);
+        let _marked = never_waits::marked();
+        h.state_mut().tabs_mut()[0].finish_sketch(&sessions, true);
+    }
+    step(&mut h);
     h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::S);
     step(&mut h);
     assert_eq!(h.state().tabs()[0].saves, 0);
     h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
-    let waits = "A change to Sketch1 isn't finished yet. Save waits for it; Don't save stops it.";
+    let waits = "A change isn't finished yet. Save waits for it; Don't save stops it.";
     asked_waiting(&mut h, CLOSE_ASKS, waits, "Save");
     answer_question(&mut h, "Don't save");
     hold.release();
@@ -5008,6 +5015,7 @@ fn an_edit_behind_a_drags_end_already_answered_isnt_sent_as_the_part_is_reverted
             let sketch = silico_core::document::FeatureId::new("s0000001").unwrap();
             tab.rename(&sessions, sketch, "Case");
             assert!(!edits(tab), "sent ahead of the drag's end");
+            assert!(!tab.edits.idle(), "not waiting");
         }
         f.sketches.release();
         answered(&f, &h, 0);
