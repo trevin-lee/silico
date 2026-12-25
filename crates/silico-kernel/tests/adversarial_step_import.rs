@@ -1581,32 +1581,63 @@ fn a_statement_that_cant_be_parsed_or_a_number_given_twice_is_refused() {
 }
 
 #[test]
-fn a_text_with_a_comment_after_it_is_refused_and_never_read_past() {
+fn a_text_with_more_than_spaces_after_it_is_refused_and_never_read_past() {
     // OCCT takes the text to go on to the next apostrophe that ends one, past whatever's between.
+    const SAYS: &str = "it has more than spaces and line ends right after a text";
     let good = used_cube();
     let used = good.of_kind("NEXT_ASSEMBLY_USAGE_OCCURRENCE")[0];
     let entity = good.entity(used);
     let commented = entity.replacen("',", "' /* its id */,", 1);
     assert_ne!(commented, entity);
     let text = good.text().replace(entity, &commented);
-    damaged(text.as_bytes(), "it has a comment right after a text");
+    damaged(text.as_bytes(), SAYS);
     // Before one it's nothing to OCCT.
     let before = entity.replacen('\'', "/* its id */ '", 1);
     let text = good.text().replace(entity, &before);
-    stand_at(
-        &try_read(text.as_bytes()).unwrap(),
-        &[[105.0, 5.0, 5.0]],
-        &[],
-    );
+    let there = [[105.0, 5.0, 5.0]];
+    stand_at(&try_read(text.as_bytes()).unwrap(), &there, &[]);
+    // A tab does it too. Where nothing refers to the statement passed over, nothing's missed, and
+    // the one it's in goes on as that one does: a cube placed at a frame 100 along x stands at
+    // one 300 along.
+    let mut file = StepText::new();
+    let block = file.block([0.0; 3], [10.0; 3]);
+    let [cube, root] =
+        [("Cube", &[block][..]), ("Root", &[])].map(|(name, of)| file.part(name, of));
+    let [to, far] = [100.0, 300.0].map(|x| unturned(&mut file, [x, 0.0, 0.0]));
+    file.place(root, cube, to);
+    let [said, spare] = [to, far].map(|frame| file.entity(frame).to_owned());
+    file.replace(far, "DIRECTION('',(0.,0.,1.))");
+    let with = |after: &str| {
+        let two = format!(
+            "{};\n#90001 = {spare};\n",
+            said.replacen("'',", &format!("''{after},"), 1)
+        );
+        let text = file.text().replace(&format!("{said};\n"), &two);
+        assert_ne!(text, file.text());
+        text
+    };
+    for good in ["", " \r\n "] {
+        stand_at(&try_read(with(good).as_bytes()).unwrap(), &there, &[]);
+    }
+    for after in ["\t", " \n\x0c", "\\N\\", "/**/"] {
+        damaged(with(after).as_bytes(), SAYS);
+    }
 }
 
 #[test]
 fn a_part_whose_solid_occt_makes_nothing_of_is_never_left_out_in_silence() {
-    // Beside a cube used 100 along x: a rod along a curve, which OCCT doesn't know; a block and a
-    // cube less a ball, which it reads and has no case for; and a block misspelt. In a part of
-    // its own, and in the cube's.
+    // Beside a cube used 100 along x: a cube's shell with no solid round it, a block, and a cube
+    // less a ball, which OCCT reads and has no case for; a rod along a curve, which it doesn't
+    // know; and a block misspelt. In a part of its own, and in the cube's.
     type Made = fn(&mut StepText) -> Id;
-    let kinds: [(&str, Made); 4] = [
+    let kinds: [(&str, Made); 5] = [
+        ("a closed shell", |file| {
+            file.block([0.0; 3], [10.0; 3]);
+            let shell = *file.of_kind("CLOSED_SHELL").last().unwrap();
+            let solid = *file.of_kind("MANIFOLD_SOLID_BREP").last().unwrap();
+            file.replace(solid, "DIRECTION('',(0.,0.,1.))");
+            shell
+        }),
         ("a rod", |file| {
             let along = file.line([0.0; 3], [100.0, 0.0, 0.0]);
             file.add(format!("SWEPT_DISK_SOLID('',#{along},5.,$,0.,100.)"))
@@ -1790,12 +1821,126 @@ fn a_place_by_a_frame_that_is_anothers_alone_is_refused_naming_it() {
         format!("ITEM_DEFINED_TRANSFORMATION('','',#{from},#{loose})"),
     );
     stand_at(&try_read(&file.bytes()).unwrap(), &there, &[]);
+    // But not one that only a saved view has, of a kind OCCT doesn't know.
+    let context = file.context();
+    file.add(saved_view(loose, context));
+    assert_eq!(refused(&file.bytes()), says);
     // And one nothing solid stands by may be anyone's.
     let mut file = good;
     let empty = file.part("Empty", &[]);
     let by = file.add(format!("ITEM_DEFINED_TRANSFORMATION('','',#{other},#{to})"));
     file.place_by(root, empty, by);
     stand_at(&try_read(&file.bytes()).unwrap(), &there, &[]);
+}
+
+/// A saved view of `item` that's a shape too, as NIST's files have them, and so of a kind OCCT
+/// doesn't know.
+fn saved_view(item: Id, context: Id) -> String {
+    format!(
+        "( DRAUGHTING_MODEL() REPRESENTATION('Top',(#{item}),#{context}) SHAPE_REPRESENTATION() )"
+    )
+}
+
+#[test]
+fn a_map_onto_a_frame_that_another_shape_lists_is_taken_unless_its_in_two_lengths() {
+    // A cube's shape mapped into an assembly's, from a frame of its own to that frame, or to one
+    // 100 along x that only it lists, or a third part's shape. The item says whose each is, so
+    // that's where the cube stands. But where the assembly's shape is in metres, a frame that
+    // the other has in millimetres is 100 of both.
+    for (whose, x) in [
+        ("the same", 0.0),
+        ("the part's", 100.0),
+        ("a third's", 100.0),
+    ] {
+        for (metres, is_read) in [(None, true), (Some(".MILLI."), true), (Some("$"), false)] {
+            let mut file = StepText::new();
+            let block = file.block([0.0; 3], [10.0; 3]);
+            let from = unturned(&mut file, [0.0; 3]);
+            let to = if whose == "the same" {
+                from
+            } else {
+                unturned(&mut file, [100.0, 0.0, 0.0])
+            };
+            let shape = file.representation("ADVANCED_BREP_SHAPE_REPRESENTATION", &[from, block]);
+            let third = file.representation("SHAPE_REPRESENTATION", &[]);
+            let lists = if whose == "a third's" { third } else { shape };
+            if to != from {
+                list_too(&mut file, lists, to);
+            }
+            let map = file.add(format!("REPRESENTATION_MAP(#{from},#{shape})"));
+            let item = file.item(map, to);
+            if let Some(metres) = metres {
+                file.set_units(Length::Metre(metres), Angle::Radian);
+            }
+            file.part("Root", &[item]);
+            if is_read {
+                let read = try_read(&file.bytes()).unwrap();
+                stand_at(&read, &[[x + 5.0, 5.0, 5.0]], &[]);
+            } else {
+                let says = format!(
+                    "the STEP file's placement #{item} gives no two frames of the shapes it's \
+                     between to place by, nor an operator from its shape's own origin, so where it \
+                     puts a part isn't known"
+                );
+                assert_eq!(refused(&file.bytes()), says, "{whose}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_part_whose_shape_is_of_another_kind_is_named() {
+    // A cube's shape mapped 100 along x by what a second part has for its shape, which is a
+    // drawing, or no shape at all. OCCT makes nothing of it, so the cube comes where it was drawn
+    // alone. (An item only a drawing holds is shown by it; one that nothing has is named too.)
+    type Made = fn(&mut StepText, Id) -> Id;
+    let kinds: [(&str, bool, Made); 4] = [
+        ("a saved view", true, |file, item| {
+            let context = file.context();
+            file.add(saved_view(item, context))
+        }),
+        ("a drawing", true, |file, item| {
+            file.representation("DRAUGHTING_MODEL", &[item])
+        }),
+        ("a presentation", true, |file, item| {
+            let kind = "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION";
+            file.representation(kind, &[item])
+        }),
+        ("a representation", false, |file, item| {
+            file.representation("REPRESENTATION", &[item])
+        }),
+    ];
+    for (what, is_shown, made) in kinds {
+        let (mut file, _) = cube();
+        let shape = file.of_kind("ADVANCED_BREP_SHAPE_REPRESENTATION")[0];
+        let to = unturned(&mut file, [100.0, 0.0, 0.0]);
+        let item = file.mapped(shape, to);
+        let drawn = made(&mut file, item);
+        let read = try_read(&file.bytes()).unwrap();
+        let left = if is_shown { &[][..] } else { &[item] };
+        stand_at(&read, &[[5.0; 3]], left);
+        file.product("Second", drawn);
+        let read = try_read(&file.bytes()).unwrap_or_else(|error| panic!("{what}: {error}"));
+        stand_at(&read, &[[5.0; 3]], &[left, &[drawn]].concat());
+    }
+}
+
+#[test]
+fn an_item_that_maps_what_isnt_a_shape_is_named_whatever_that_holds() {
+    // Beside a cube, in an assembly's shape: a map of a representation that's no shape, with a
+    // block in it, which OCCT makes nothing of, or with nothing.
+    for holds_one in [true, false] {
+        let (mut file, _) = cube();
+        let shape = file.of_kind("ADVANCED_BREP_SHAPE_REPRESENTATION")[0];
+        let at = unturned(&mut file, [0.0; 3]);
+        let block = file.add(format!("BLOCK('',#{at},10.,10.,10.)"));
+        let other = file.representation("REPRESENTATION", if holds_one { &[block] } else { &[] });
+        let to = unturned(&mut file, [100.0, 0.0, 0.0]);
+        let [cube, lost] = [shape, other].map(|held| file.mapped(held, to));
+        file.part("Root", &[cube, lost]);
+        let read = try_read(&file.bytes()).unwrap();
+        stand_at(&read, &[[5.0; 3], [105.0, 5.0, 5.0]], &[lost]);
+    }
 }
 
 #[test]
