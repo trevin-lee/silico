@@ -163,6 +163,13 @@ fn an_elements_jacobian_says_how_nearly_it_folds() {
     let bent = Mesh::new(nodes, straight.elements().to_vec()).unwrap();
     assert!((bent.jacobian_ratio(0).unwrap() - 0.75).abs() < 1e-15);
     assert_eq!(bent.jacobian_ratio(1), None);
+    // Moved by 0.3 they turn it inside out at those three corners, and not all over.
+    let mut nodes = bent.nodes().to_vec();
+    nodes[5][2] = 0.3;
+    nodes[8][1] = 0.3;
+    nodes[9][0] = 0.3;
+    let folded = Mesh::new(nodes, straight.elements().to_vec()).unwrap();
+    assert_eq!(folded.jacobian_ratio(0), Some(0.0));
     let flat = straight.nodes().iter().map(|&[x, y, _]| [x, y, 0.0]);
     let flat = Mesh::new(flat.collect(), straight.elements().to_vec()).unwrap();
     assert_eq!(flat.jacobian_ratio(0), Some(0.0));

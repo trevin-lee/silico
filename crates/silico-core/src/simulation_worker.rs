@@ -200,11 +200,12 @@ impl SimulationWorkers {
     }
 
     /// Solves `deck`, and gives what `ccx` gave, with the files named. Once it has started,
-    /// `started` is given what stops it: killed, it answers an error, and the caller knows it
-    /// asked for that. However it ends, no process and no directory is left once this returns,
-    /// so a caller that stops a solve to exit waits for that first. A core that dies meanwhile
-    /// leaves both to the worker, which only a SIGKILL to the two of them can stop; one that
-    /// dies before the worker has read the deck leaves the directory, empty.
+    /// `started` is given what stops it. Killed, it answers an error, or what `ccx` gave if it
+    /// had just finished: the caller goes by its own having asked, and not by the answer.
+    /// However it ends, no process and no directory is left once this returns, so a caller that
+    /// stops a solve to exit waits for that first. A core that dies meanwhile leaves both to
+    /// the worker, which only a SIGKILL to the two of them can stop; one that dies before the
+    /// worker has read the deck leaves the directory, empty.
     pub fn solve(
         &self,
         deck: Blob,

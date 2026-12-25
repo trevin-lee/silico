@@ -20,9 +20,10 @@ on:
       - third_party/occt/**
       - tests/golden/simulation/**
       - tests/simulation/**
-      # What the simulation worker's tests with it are of, and what the answers by hand rest on: a
-      # body the kernel's worker builds and describes. What's left out is tested in the gate alone:
-      # the document's numbers (silico-core/src/document), the worker's client, and Cargo.lock.
+      # What the simulation worker's tests with it are of, and most of what the answers by hand rest
+      # on: a body the kernel's worker builds and describes. A change to the rest alone (Cargo.lock,
+      # silico-worker, the kernel's build files, the core's worker client and its document's numbers)
+      # meets them at this lane's next run.
       - crates/silico-core/src/simulation/**
       - crates/silico-core/src/simulation_worker.rs
       - crates/silico-core/src/mesh_worker.rs
@@ -43,9 +44,10 @@ on:
       - third_party/occt/**
       - tests/golden/simulation/**
       - tests/simulation/**
-      # What the simulation worker's tests with it are of, and what the answers by hand rest on: a
-      # body the kernel's worker builds and describes. What's left out is tested in the gate alone:
-      # the document's numbers (silico-core/src/document), the worker's client, and Cargo.lock.
+      # What the simulation worker's tests with it are of, and most of what the answers by hand rest
+      # on: a body the kernel's worker builds and describes. A change to the rest alone (Cargo.lock,
+      # silico-worker, the kernel's build files, the core's worker client and its document's numbers)
+      # meets them at this lane's next run.
       - crates/silico-core/src/simulation/**
       - crates/silico-core/src/simulation_worker.rs
       - crates/silico-core/src/mesh_worker.rs

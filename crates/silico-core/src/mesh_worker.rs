@@ -1,6 +1,6 @@
 //! What meshes a study's body (docs/design/simulation.md, section 4.1).
-// SEAM: the mesh worker's client, which is SIM.4's and has this trait word for word. It
-// replaces this file whole.
+// SEAM: the mesh worker's client, which is SIM.4's, has this trait, and replaces this file
+// whole; what's said here of a mesher that's stopped as it finishes goes with it.
 
 use silico_protocol::ShapeData;
 

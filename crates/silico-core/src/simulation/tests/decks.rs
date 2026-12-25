@@ -443,6 +443,16 @@ fn a_study_that_doesnt_fit_its_mesh_is_a_bug() {
     );
 }
 
+/// The text goes to the solver: the deck then has none, and all that its answer is judged by.
+#[test]
+fn a_decks_text_is_taken_and_not_copied() {
+    let whole = Case::new(one_element()).deck();
+    let mut deck = whole.clone();
+    assert_eq!(deck.take_text(), whole.text());
+    assert_eq!(deck.text(), "");
+    assert_eq!((deck.mesh(), deck.forces()), (whole.mesh(), whole.forces()));
+}
+
 /// `ccx` warns of a deck with nothing free, and has no answer to it (`mastruct.c`), so there's
 /// none. One node on a roller is enough to have one. What's wrong with a study is as wrong
 /// where nothing can move.
