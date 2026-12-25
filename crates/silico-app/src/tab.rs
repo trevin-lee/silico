@@ -8724,10 +8724,12 @@ impl Tab {
         let accepted = action == ModifyAction::Accept;
         mode.modify(action);
         // Accepted, it's sent, unless it's still there as typed.
-        if accepted && mode.modify_refused() {
-            self.typed = Typed::Refused;
-        } else if accepted && !mode.typed() {
-            self.typed = Typed::Sent;
+        if accepted {
+            if mode.modify_refused() {
+                self.typed = Typed::Refused;
+            } else if !mode.typed() {
+                self.typed = Typed::Sent;
+            }
         }
         self.sketch_requests(sessions);
     }

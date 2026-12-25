@@ -5492,7 +5492,12 @@ fn a_double_click_on_a_dimension_opens_its_box_with_its_value_whose_text_is_aske
     mode.value_answered(Revision::OPENED, Err("refused".to_owned()));
     let edit = mode.edit_box.as_ref().unwrap();
     assert_eq!((edit.said.as_deref(), edit.sent), (Some("refused"), false));
+    assert!(mode.typed() && mode.modify_refused());
+    // Sent again as it is: what was said of it goes.
     mode.modify(ModifyAction::Accept);
+    let edit = mode.edit_box.as_ref().unwrap();
+    assert_eq!((&edit.said, edit.sent), (&None, true));
+    assert!(!mode.typed() && !mode.modify_refused());
     mode.take_asks();
     mode.value_answered(Revision::OPENED.next().unwrap(), Ok(false));
     assert!(mode.edit_box.is_none() && mode.edited.is_none());
