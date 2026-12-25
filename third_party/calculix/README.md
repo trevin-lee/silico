@@ -37,7 +37,7 @@ conda-forge's, for its `calculix` package (its feedstock at `1685b023`, 2026-11-
 
 ## The platform's math
 
-`libm_shim` in [build.sh](build.sh) is the one switch for Silico's libm shim. **It's 0: `ccx` calls the platform's sines and powers,** until it's settled whether it needs the shim. Set to 1, the shim gives them all but three, `cabs`, `csqrt`, and `cexp`, for Fortran's complex numbers. Either way the build fails if `ccx` calls a function it isn't known to (`third_party/occt/scripts/check-math-imports.sh`).
+`libm_shim` in [build.sh](build.sh) is the one switch for Silico's libm shim. **It's 0: `ccx` calls the platform's sines and powers,** until it's settled whether it needs the shim. Set to 1, the shim gives them all but three, `cabs`, `csqrt`, and `cexp`, for Fortran's complex numbers. Either way it calls `fegetround`, which only reads how the processor rounds, and the build fails if `ccx` calls a function it isn't known to (`third_party/occt/scripts/check-math-imports.sh`).
 
 - **A static study's solve calls none of it, nor does a frequency study's but for constants:** `tests/simulation/math_calls.py` solves the generated studies on Linux and fails on any call it doesn't know, naming the routine it came from.
 - **So a study of a new kind is tried there first.** docs/study/simulation-solver.md, section 2, lists the kinds that call it as they solve. If one of them has to give the same bytes on every platform, that's what the switch is for.

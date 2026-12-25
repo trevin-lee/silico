@@ -192,7 +192,9 @@ else
 fi
 # shellcheck disable=SC2086
 gfortran $link -o "$out/ccx.new" "$lib/CalculiX.o" "$lib/libcalculix.a" "$lib/libspooles.a" "$lib/libarpack.a" "$lib/liblapack.a" "$math"
-bash "$occt_scripts/check-math-imports.sh" --allow "$known" "$out/ccx.new"
+# fegetround, too, which only reads how the processor rounds: the quad-precision runtime, linked
+# in, asks as it reads and writes numbers.
+bash "$occt_scripts/check-math-imports.sh" --allow "$known fegetround" "$out/ccx.new"
 [ "$libm_shim" = 1 ] || bash "$here/check-shim-absent.sh" "$SILICO_LIBM_SHIM" "$out/ccx.new"
 mv "$out/ccx.new" "$out/ccx"
 echo "ccx: $how (CalculiX $(read_key calculix_version), $linked, shared build ${stamp:0:12}): $out/ccx"
