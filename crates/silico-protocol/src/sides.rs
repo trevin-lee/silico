@@ -91,7 +91,8 @@ impl EdgeSides {
         for side in &self.sides {
             for (what, direction) in [("normal", side.normal), ("way into it", side.into)] {
                 // Written so NaN fails.
-                if !((norm(direction) - 1.0).abs() <= NORMAL_LENGTH_TOLERANCE) {
+                let unit = (norm(direction) - 1.0).abs() <= NORMAL_LENGTH_TOLERANCE;
+                if !unit {
                     return Some(format!(
                         "face {}'s {what} {direction:?} isn't a unit vector",
                         side.face
