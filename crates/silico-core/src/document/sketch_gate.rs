@@ -483,15 +483,33 @@ pub(super) fn check(sketch: &Sketch, refuse: Refuse<'_>, add: &mut dyn FnMut(Err
     // first tangent_on's of the pair (`tangency`). A tangent_on the gate refuses on its own,
     // for its `at` or its two lines (`tangent_on_at`, `both_lines`), holds nothing for the
     // rule, which pairs it with no edge tangent: its own refusal says what's wrong, and once
-    // it's fixed the rule judges the pair as usual.
+    // it's fixed the rule judges the pair as usual. Nor does any hold with a reference its place
+    // doesn't take, or to no element at all: the list below passes such a constraint over once
+    // it's refused, so the rule pairs it with no edge tangent whichever of the two comes later
+    // (#570: paired only with a tangent after it, a sketch was refused in one more place once a
+    // save had sorted its constraints).
     let mut holds: BTreeMap<(&Reference, &ElementId), Vec<Hold>> = BTreeMap::new();
     let mut tangent_ons: BTreeMap<(&Reference, &ElementId, &Reference), (usize, &ElementId)> =
         BTreeMap::new();
     let mut pairs: BTreeMap<(&Reference, &Reference), (usize, &ElementId)> = BTreeMap::new();
+    // What a reference resolves to; none for an ID no element holds.
+    let target_of = |reference: &Reference| match reference {
+        Reference::Origin => Some(Target::Origin),
+        Reference::XAxis | Reference::YAxis => Some(Target::Axis),
+        Reference::Element(id) => lookup(id).map(Target::Element),
+    };
     for (i, c) in sketch.constraints.iter().enumerate() {
         let Some((point, curve)) = c.form.hold() else {
             continue;
         };
+        if !c
+            .form
+            .references()
+            .iter()
+            .all(|&(_, reference, takes)| target_of(reference).is_some_and(|t| t.fits(takes)))
+        {
+            continue;
+        }
         let kind = match &c.form {
             Form::TangentOn { a, .. } => HoldKind::TangentOn(a),
             Form::Midpoint { .. } => HoldKind::Midpoint(&c.id),
@@ -537,27 +555,18 @@ pub(super) fn check(sketch: &Sketch, refuse: Refuse<'_>, add: &mut dyn FnMut(Err
         let mut resolved: Vec<Option<Target>> = Vec::with_capacity(references.len());
         for &(key, reference, takes) in &references {
             let field = format!("{at}.{key}");
-            let target = match reference {
-                Reference::Origin => Some(Target::Origin),
-                Reference::XAxis | Reference::YAxis => Some(Target::Axis),
-                Reference::Element(id) => match lookup(id) {
-                    Some(place) => Some(Target::Element(place)),
-                    None => {
-                        let near = candidates(id, &|place| Target::Element(place).fits(takes));
-                        add(refuse(
-                            &field,
-                            format!("{field} {id} isn't the ID of any element of this sketch"),
-                            with_candidates(
-                                format!("name {} in {field}", takes_noun(takes)),
-                                id,
-                                &near,
-                            ),
-                        )
-                        .with_candidates(near));
-                        None
-                    }
-                },
-            };
+            let target = target_of(reference);
+            if target.is_none()
+                && let Some(id) = reference.element()
+            {
+                let near = candidates(id, &|place| Target::Element(place).fits(takes));
+                add(refuse(
+                    &field,
+                    format!("{field} {id} isn't the ID of any element of this sketch"),
+                    with_candidates(format!("name {} in {field}", takes_noun(takes)), id, &near),
+                )
+                .with_candidates(near));
+            }
             let fits = target.is_some_and(|t| t.fits(takes));
             if let Some(target) = target.filter(|_| !fits) {
                 add(refuse(
