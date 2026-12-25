@@ -13,6 +13,7 @@ The other way, a free part's stiffness alone has no inverse, and for a small eno
 is lost in the rounding of it. CalculiX gave the right frequencies there all the same.
 """
 
+import math
 import os
 import shutil
 import sys
@@ -21,11 +22,13 @@ from cases import STEEL, timoshenko
 from fea import Deck, Mesh, read_dat, run
 
 DENSITY = 7.85e-9
+SOLID, RUBBER = (STEEL, 0.3, DENSITY), (1.0, 0.0, 1.1e-9)
 
 
-def deck(cells, size, held, density, count):
+def deck(cells, size, held, stuff, scale, count):
+    young, poisson, density = stuff
     mesh = Mesh(cells, lambda *at: tuple(a * s for a, s in zip(at, size)), "C3D10")
-    made = Deck(mesh).material(STEEL, 0.3, density)
+    made = Deck(mesh).material(young, poisson, density * scale)
     if held:
         made.nodes("HELD", mesh.plane(0, 0)).add("*BOUNDARY", "HELD, 1, 3")
     return len(mesh.xyz), made.add("*STEP", "*FREQUENCY", str(count), "*NODE FILE", "U", "*END STEP").text()
@@ -35,11 +38,18 @@ def main():
     ccx = shutil.which(sys.argv[1]) or os.path.abspath(sys.argv[1])
     by_hand = lambda free, count: ", ".join(f"{f:.2f}" for f in timoshenko(STEEL, 0.3, DENSITY, 100.0, 10.0, free, count))
     print(f"the 100 mm bar held at one end, by hand: {by_hand(False, 1)} Hz, and free, {by_hand(True, 2)}, each twice")
+    # Bernoulli's thin beams, 0.5 (z/L)^2 / pi sqrt(EI / rho A), z their equations' first roots.
+    thin = lambda z, stuff, long, thick: 0.5 * (z / long) ** 2 / math.pi * math.sqrt(stuff[0] * thick**2 / 12 / stuff[2])
+    soft, free = [thin(z, RUBBER, 400.0, 1.0) for z in (1.875104, 4.694091)], thin(4.730041, SOLID, 1000.0, 1.0)
+    print(f"the rubber strip held at one end, by hand: {soft[0]:.4g}, {soft[1]:.4g} Hz; the thin steel strip, free: {free:.5g} Hz")
     unscaled, wrong, under = {}, 0, 0
     bar, cube = (100.0, 10.0, 10.0), (10.0, 10.0, 10.0)
     small = lambda part, by: tuple(s * by for s in part)
     tens = lambda low, high: [10.0**p for p in range(low, high + 1, 2)]
-    for name, cells, size, held, count, scales in (
+    # A soft held part, whose first mode is further from an eigenvalue of 1 than its second.
+    parts = [(f"rubber strip, held, {n} asked for", (80, 4, 1), (400.0, 20.0, 1.0), True, n, [1.0], RUBBER, soft[0]) for n in (1, 2, 4)]
+    parts += [(f"thin strip, free, {n} asked for", (200, 2, 1), (1000.0, 10.0, 1.0), False, n, [1.0, 1e5], SOLID, free) for n in (7, 14)]
+    for name, cells, size, held, count, scales, stuff, first in [(*part, SOLID, None) for part in (
         ("bar, free", (20, 2, 2), bar, False, 14, tens(-12, 12)),
         ("bar, free, 8 asked for", (20, 2, 2), bar, False, 8, tens(8, 12)),
         ("bar, free, finer", (40, 4, 4), bar, False, 14, tens(-8, 10)),
@@ -52,9 +62,9 @@ def main():
         ("bar of 1 x 0.1 x 0.1, free", (40, 4, 4), small(bar, 0.01), False, 14, tens(0, 6)),
         ("bar ten times as big, free", (20, 2, 2), small(bar, 10), False, 14, tens(0, 10)),
         ("bar a hundred times as big, free", (20, 2, 2), small(bar, 100), False, 14, tens(0, 8)),
-    ):
+    )] + parts:
         for scale in scales:
-            nodes, text = deck(cells, size, held, DENSITY * scale, count)
+            nodes, text = deck(cells, size, held, stuff, scale, count)
             ran = run(ccx, text, threads=1, timeout=900)
             # `mode, eigenvalue, rad/time, cycles/time, imaginary`.
             rows = [row for row in read_dat(ran.path(".dat")) if len(row) == 5 and row[0] == int(row[0]) and row[1] == row[1]][:count] if ran.finished() else []
@@ -66,7 +76,9 @@ def main():
             # The rigid motions first, no more than a ten-thousandth of the first mode past them.
             hertz, rigid = [row[3] * scale**0.5 for row in rows], 0 if held else 6
             alike = ran.sound() and len(hertz) == count and max(hertz[:rigid], default=0.0) < 1e-4 * hertz[rigid]
-            if scale == 1.0:
+            if first:
+                alike = alike and abs(hertz[rigid] / first - 1) < 0.01
+            elif scale == 1.0:
                 unscaled[cells, size, held] = hertz
             if known := unscaled.get((cells, size, held)):
                 alike = alike and all(abs(f / g - 1) < 1e-3 for f, g in zip(hertz[rigid:], known[rigid:]))
