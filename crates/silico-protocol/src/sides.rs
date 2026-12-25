@@ -12,9 +12,18 @@ use crate::{ElementRef, MAX_POINT_COORDINATE, NORMAL_LENGTH_TOLERANCE, Refusal};
 
 /// An edge's two sides at `at`, the edge's own point nearest the one asked about, in order of
 /// their faces' numbers. A face that closes on itself along the edge (a cylinder, at its seam)
-/// is both sides, first the one it has where the edge runs along its own curve. Where a closed
-/// edge meets itself, they're the sides it has where its curve starts, which are others than
-/// where it ends if it meets itself at a corner.
+/// is both sides, first the one it has where the edge runs along its own curve. A closed edge
+/// that meets itself at a corner has other sides at that point where its curve starts than
+/// where it ends: asked there exactly, they're the start's, and a hair back from it along the
+/// end they're the end's.
+///
+/// Each direction is within a hundredth of a degree of what the edge's curve, or the face's
+/// surface, has at `at`, so the angle between the faces is within two; where it can't be told
+/// that near, it isn't given ([`SidesTrouble::NoNormal`], [`SidesTrouble::NoDirection`]). Where
+/// a surface closes to a point it's told from a little way along the edge, and what no reading
+/// shows is a shape the surface has only nearer the point than that, where it's no wider than
+/// OCCT tells two points apart (1e-7 mm; far from the origin, than rounding leaves its
+/// coordinates: some 1e-6 mm at 1e5 mm, and 1e-4 mm at 1e6).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EdgeSides {
     pub at: [f64; 3],
@@ -48,7 +57,13 @@ pub enum SidesTrouble {
         tolerance: f64,
         vertex_tolerance: f64,
     },
-    /// `face` has no normal at the point, nor one it tends to along the edge.
+    /// The edge has no direction at the point that can be told, though it isn't a point:
+    /// rounding may have turned it (one 1e-5 mm long, 1e6 mm from the origin), or its curve
+    /// turns too fast there.
+    NoDirection,
+    /// `face` has no normal at the point that can be told, nor one it tends to along the edge:
+    /// its surface is closed to a point all along it, or it's so thin beside the point that
+    /// rounding may have turned what's read of it, or it turns too fast there.
     NoNormal { face: u32 },
 }
 

@@ -590,7 +590,9 @@ impl Refusal {
             Refusal::LoopMisplaced { .. } => Some("path"),
             Refusal::EdgeSidesRefused { trouble, .. } => Some(match trouble {
                 SidesTrouble::Degenerate | SidesTrouble::NotTwo { .. } => "edge",
-                SidesTrouble::Off { .. } | SidesTrouble::NoNormal { .. } => "point",
+                SidesTrouble::Off { .. }
+                | SidesTrouble::NoDirection
+                | SidesTrouble::NoNormal { .. } => "point",
             }),
             _ => None,
         }
@@ -1479,9 +1481,13 @@ fn sides_refused(
             ),
             "ask at a point on the edge",
         ),
+        SidesTrouble::NoDirection => (
+            format!("{edge} has no direction at the point that can be told"),
+            "ask at another point of the edge",
+        ),
         SidesTrouble::NoNormal { face } => (
             format!(
-                "{} has no normal at the point, nor one it tends to along {edge}",
+                "{} has no normal at the point that can be told, nor one it tends to along {edge}",
                 name(ElementRef::face(*face))
             ),
             "ask at another point of the edge",
@@ -1777,8 +1783,15 @@ mod tests {
                 vec![edge],
             ),
             (
+                SidesTrouble::NoDirection,
+                "Edge7 has no direction at the point that can be told",
+                "ask at another point of the edge",
+                "point",
+                vec![edge],
+            ),
+            (
                 SidesTrouble::NoNormal { face: 2 },
-                "Face2 has no normal at the point, nor one it tends to along Edge7",
+                "Face2 has no normal at the point that can be told, nor one it tends to along Edge7",
                 "ask at another point of the edge",
                 "point",
                 vec![edge, ElementRef::face(2)],

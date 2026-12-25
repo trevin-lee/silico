@@ -89,6 +89,8 @@ mod adversarial_distance;
 mod adversarial_draft;
 #[path = "adversarial_edge_sides.rs"]
 mod adversarial_edge_sides;
+#[path = "adversarial_edge_tips.rs"]
+mod adversarial_edge_tips;
 #[path = "adversarial_export.rs"]
 mod adversarial_export;
 #[path = "adversarial_face_frames.rs"]

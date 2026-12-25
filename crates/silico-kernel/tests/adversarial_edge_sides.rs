@@ -638,16 +638,24 @@ fn a_face_that_closes_on_itself_at_a_corner_has_the_corners_angle() {
     let angle = inside_angle(&sides).unwrap();
     assert!((angle - 90.0).abs() < 1e-7, "{angle}");
     // The loop at z = 0 is one closed edge, and both its ends are at that corner, as near: it's
-    // read where it starts, along (1, −1)/√2 with the body to its left.
-    let sides = edge_sides(&shape, curved(&shape), [0.0; 3]).unwrap();
-    assert!(
-        has(&sides, [-d, -d, 0.0], [0.0, 0.0, 1.0], 1e-9),
-        "{sides:?}"
-    );
-    assert!(
-        has(&sides, [0.0, 0.0, -1.0], [d, d, 0.0], 1e-9),
-        "{sides:?}"
-    );
+    // read where it starts, along (1, −1)/√2 with the body to its left. A nanometre back along
+    // its other end it's read there, where it comes in along (−1, −1)/√2.
+    for (back, out, into, within) in [
+        (0.0, [-d, -d], [d, d], 1e-9),
+        (1e-6, [-d, d], [d, -d], 1e-6),
+    ] {
+        let at = [back * d, back * d, 0.0];
+        let sides = edge_sides(&shape, curved(&shape), at).unwrap();
+        let ([a, b], [c, e]) = (out, into);
+        assert!(
+            has(&sides, [a, b, 0.0], [0.0, 0.0, 1.0], within),
+            "{back}: {sides:?}"
+        );
+        assert!(
+            has(&sides, [0.0, 0.0, -1.0], [c, e, 0.0], within),
+            "{back}: {sides:?}"
+        );
+    }
 }
 
 #[test]
@@ -666,6 +674,53 @@ fn a_face_with_no_normal_all_along_an_edge_is_refused_naming_it() {
             "Face{face}"
         );
     }
+}
+
+#[test]
+fn an_edge_whose_direction_cant_be_told_is_refused_and_no_point() {
+    // A triangle swept 4 up z, its short side a Bézier curve 1e-5 mm long. At the origin its
+    // direction is as good as any's; at (6e5, 6.4e5, 4.8e5) a coordinate is kept to 1.2e-10 mm,
+    // which turns it by up to 1.2e-5 of a radian, and rounding may more in working it out. One
+    // a hundred times as long has it there too.
+    let far = [6e5, 6.4e5, 4.8e5];
+    for (long, place, told) in [
+        (1e-5, [0.0; 3], true),
+        (1e-5, far, false),
+        (1e-3, far, true),
+    ] {
+        let brep = freecad_text(&format!(
+            "at = lambda x, y: V(*{place:?}) + V(x, y, 0)\n\
+             side = Part.BezierCurve()\n\
+             side.setPoles([at(0, 0), at({long:?} / 2, 0), at({long:?}, 0)])\n\
+             rest = [Part.makeLine(at({long:?}, 0), at({long:?}, 10)), Part.makeLine(at({long:?}, 10), at(0, 0))]\n\
+             shape = Part.Face(Part.Wire([side.toShape()] + rest)).extrude(V(0, 0, 4))",
+        ));
+        let shape = from_text_brep(brep.as_bytes()).unwrap();
+        let edge = edge_where(&shape, |e| {
+            matches!(e.curve, EdgeCurve::Bezier { .. }) && e.start[2] == place[2]
+        });
+        if told {
+            let sides = edge_sides(&shape, edge, place).unwrap();
+            let angle = inside_angle(&sides).unwrap();
+            assert!((angle - 90.0).abs() < 0.02, "{long} at {place:?}: {angle}");
+        } else {
+            assert_eq!(trouble(&shape, edge, place), SidesTrouble::NoDirection);
+        }
+    }
+    // And one that starts dead and sets off along (1, −1), but has turned along x by 1e-12 mm on:
+    // 3t² (1e-3, −1e-3) + 1000t³ (1, 0), nearly. It turns too fast there to tell, and nowhere
+    // else on it.
+    let brep = freecad_text(
+        "side = Part.BezierCurve()\n\
+         side.setPoles([V(0, 0, 0), V(0, 0, 0), V(1e-3, -1e-3, 0), V(1000, 0, 0)])\n\
+         rest = [Part.makeLine(V(1000, 0, 0), V(1000, 10, 0)), Part.makeLine(V(1000, 10, 0), V(0, 0, 0))]\n\
+         shape = Part.Face(Part.Wire([side.toShape()] + rest)).extrude(V(0, 0, 4))",
+    );
+    let shape = from_text_brep(brep.as_bytes()).unwrap();
+    let edge = curved(&shape);
+    assert_eq!(trouble(&shape, edge, [0.0; 3]), SidesTrouble::NoDirection);
+    let sides = edge_sides(&shape, edge, [1000.0, 0.0, 0.0]).unwrap();
+    assert!((inside_angle(&sides).unwrap() - 90.0).abs() < 1e-7);
 }
 
 // ---- What OCCT approximates ----

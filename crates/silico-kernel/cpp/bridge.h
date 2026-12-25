@@ -156,8 +156,9 @@ DistanceOut point_distance(const Shape &shape, Kind kind, uint32_t index, const 
 // What the edge numbered `index` (from 1, in TopExp::MapShapes order) of `shape` has at its
 // point nearest `point`: how far off that is, its direction there, and each use the shape's
 // faces make of it with the face's normal there, by the face's own surface. Facts alone, for
-// Rust to tell its two sides from. Only `edges` is set if `index` isn't an edge's, and only
-// `degenerate` with it if the edge is a point.
+// Rust to tell its two sides from; the directions each within a hundredth of a degree, or not
+// given. Only `edges` is set if `index` isn't an edge's, and only `degenerate` with it if the
+// edge is a point.
 EdgeAt edge_at(const Shape &shape, uint32_t index, const Point3 &point);
 
 // A triangle mesh of a shape's faces and polylines along its edges, for display, and each

@@ -669,73 +669,194 @@ double nearest_parameter(const BRepAdaptor_Curve &curve, const gp_Pnt &point) {
   return nearest;
 }
 
-// `vector` at length 1, or (0, 0, 0), none, if it's no longer than `least`.
-gp_Vec unit_over(const gp_Vec &vector, double least) {
-  const double length = vector.Magnitude();
-  return length > least ? vector / length : gp_Vec(0.0, 0.0, 0.0);
-}
+// `edge_at` gives an edge's direction, and a surface's normal, within a hundredth of a degree of
+// what OCCT's own curve or surface has there, or not at all.
+//
+// - Each is read only where rounding can't have turned it by more than `RoundingTurns`, in
+//   radians.
+// - Where it can have, or where there's none, it's what the readings beside the point tend to
+//   (`tends_to`), if two answers from them are no more than `TendsApart` radians apart. Rounding
+//   turns such an answer by five times a reading's at most, 1e-4, and what's left of the readings'
+//   bend is a seventh of what the two are apart by, rounding's part taken in: 4.3e-5. The two
+//   are 0.0082°.
+constexpr double RoundingTurns = 2e-5;
+constexpr double TendsApart = 1e-4;
+// How far rounding puts a coordinate out, over how far from 0 the numbers it's worked out from
+// are: four roundings. (It's about one, at worst, in a spline's rates.)
+constexpr double Rounding = 4.0 * std::numeric_limits<double>::epsilon();
 
-// The unit vector `at(w)` gives at an edge's parameter `u`, or, where it gives none, the one it
-// tends to there from the side of `far`, one of the edge's ends. That's found from two places
-// on the edge, the second as far again from `u` as the first: what it turns by between them is
-// what it turns by before them, but for the square of how far off they are. The first is 2⁻¹²
-// of the way to `far`, or twice that, and so on, until both have one: nearer than that, a
-// surface that closes to a cusp is so thin that its coordinates' rounding turns it. None if
-// there's nowhere it has one.
+// A unit vector, or (0, 0, 0), none, and how far rounding may have turned it, in radians.
+struct Direction {
+  gp_Vec unit;
+  double turned = 0.0;
+  bool any() const { return unit.Magnitude() > 0.0; }
+};
+
+// The direction `at(w)` reads at an edge's parameter `u`, or, where it reads none, the one it
+// tends to there from the side of `far`, one of the edge's ends; none if that can't be told.
+// It's told from the nearest four places that are all read, each twice as far from `u` as the
+// one before: the parabola through the first three says one answer, and through the last three
+// another, and the two must agree. Where they don't, the surface turns too fast there to tell,
+// and places farther off would tell of some other part of it.
 template <typename At>
 gp_Vec tends_to(const At &at, double u, double far) {
-  const gp_Vec here = at(u);
-  if (here.Magnitude() > 0.0) {
-    return here;
+  const Direction here = at(u);
+  if (here.any()) {
+    return here.unit;
   }
-  for (double part = 0x1p-12; part < 1.0; part *= 2.0) {
-    const gp_Vec near = at(u + part * (far - u));
-    const gp_Vec next = at(u + 2.0 * part * (far - u));
-    if (near.Magnitude() > 0.0 && next.Magnitude() > 0.0) {
-      return near * 2.0 - next;
+  for (double part = 0x1p-40; part <= 0.125; part *= 2.0) {
+    gp_Vec read[4];
+    int found = 0;
+    for (double beside = part; found < 4; ++found, beside *= 2.0) {
+      const Direction there = at(u + beside * (far - u));
+      if (!there.any()) {
+        break;
+      }
+      read[found] = there.unit;
+    }
+    if (found < 4) {
+      continue;
+    }
+    auto parabola = [&](int i) {
+      return (read[i] * 8.0 - read[i + 1] * 6.0 + read[i + 2]) / 3.0;
+    };
+    const gp_Vec out = parabola(0);
+    const bool agree = (out - parabola(1)).Magnitude() <= TendsApart;
+    return agree ? out : gp_Vec(0.0, 0.0, 0.0);
+  }
+  return gp_Vec(0.0, 0.0, 0.0);
+}
+
+// The piece of a curve, or of a surface along one of its directions, that holds a parameter:
+// where it starts and ends, and how far its rate can be out for each its points are. A
+// polynomial's rate is its degree over its length, times how far apart two of its poles are.
+// Anything else here is straight or goes round, and its rate's out by no more than its points.
+struct Piece {
+  double first;
+  double last;
+  double gain;
+};
+
+// The one of those between `ends` that holds `at`; `degree` is 0 for no polynomial.
+Piece piece_holding(const TColStd_Array1OfReal &ends, int degree, double at) {
+  int i = ends.Lower();
+  while (i + 1 < ends.Upper() && at >= ends(i + 1)) {
+    ++i;
+  }
+  const double length = ends(i + 1) - ends(i);
+  return Piece{ends(i), ends(i + 1), degree > 0 ? 2.0 * degree / length : 1.0};
+}
+
+int degree_of(const Adaptor3d_Curve &curve) {
+  switch (curve.GetType()) {
+  case GeomAbs_BezierCurve:
+  case GeomAbs_BSplineCurve:
+    return curve.Degree();
+  case GeomAbs_OffsetCurve:
+  case GeomAbs_OtherCurve:
+    return Geom_BSplineCurve::MaxDegree(); // Not known, so the most.
+  default:
+    return 0;
+  }
+}
+
+// The degree of `surface` along u, or v.
+int degree_of(const Adaptor3d_Surface &surface, bool along_u) {
+  switch (surface.GetType()) {
+  case GeomAbs_BezierSurface:
+  case GeomAbs_BSplineSurface:
+    return along_u ? surface.UDegree() : surface.VDegree();
+  case GeomAbs_SurfaceOfExtrusion:
+    return along_u ? degree_of(*surface.BasisCurve()) : 0;
+  case GeomAbs_SurfaceOfRevolution:
+    return along_u ? 0 : degree_of(*surface.BasisCurve());
+  case GeomAbs_OffsetSurface:
+    return degree_of(*surface.BasisSurface(), along_u);
+  case GeomAbs_OtherSurface:
+    return Geom_BSplineCurve::MaxDegree();
+  default:
+    return 0;
+  }
+}
+
+// The unit normal of `surface`, Du × Dv, at (u, v); none where it's closed to a point or its two
+// directions have fallen into line, or where rounding may have turned it past `RoundingTurns`.
+// `moved` is how far from the origin the surface's location carries it.
+Direction normal_at(const Adaptor3d_Surface &surface, double u, double v, double moved) {
+  TColStd_Array1OfReal us(1, surface.NbUIntervals(GeomAbs_CN) + 1);
+  TColStd_Array1OfReal vs(1, surface.NbVIntervals(GeomAbs_CN) + 1);
+  surface.UIntervals(us, GeomAbs_CN);
+  surface.VIntervals(vs, GeomAbs_CN);
+  const Piece along_u = piece_holding(us, degree_of(surface, true), u);
+  const Piece along_v = piece_holding(vs, degree_of(surface, false), v);
+  gp_Pnt point;
+  gp_Vec du, dv;
+  surface.D1(u, v, point, du, dv);
+  // How far a point of it may be out: what it's worked out from reaches as far as its piece
+  // does. (A cylinder runs on for ever: as far as it does here.)
+  double reach = point.Distance(gp::Origin());
+  for (double a : {along_u.first, along_u.last}) {
+    for (double b : {along_v.first, along_v.last}) {
+      const gp_Pnt corner =
+          surface.Value(Precision::IsInfinite(a) ? u : a, Precision::IsInfinite(b) ? v : b);
+      reach = std::max(reach, corner.Distance(gp::Origin()));
     }
   }
-  return here;
+  double out = Rounding * (reach + moved);
+  if (surface.GetType() == GeomAbs_OffsetSurface) {
+    // It's off the surface under it along that one's normal, and out by what turns that.
+    const Direction under = normal_at(*surface.BasisSurface(), u, v, moved);
+    if (!under.any()) {
+      return Direction{};
+    }
+    out += std::abs(surface.OffsetValue()) * under.turned;
+  }
+  const gp_Vec cross = du.Crossed(dv);
+  const double size = cross.Magnitude();
+  const double size_u = du.Magnitude();
+  const double size_v = dv.Magnitude();
+  // It has closed to a point where, square to its other direction, the whole of one goes no
+  // farther than round a circle as small as OCCT tells two points apart (2π × 1e-7 mm, and a
+  // little for rounding). A profile may cross its axis by that much, and past it Du is of the
+  // surface's other half, and Du × Dv inside out. Where it's opened wider, it's the body's own.
+  const double closed = 7.0 * Precision::Confusion();
+  const double range_u = surface.LastUParameter() - surface.FirstUParameter();
+  const double range_v = surface.LastVParameter() - surface.FirstVParameter();
+  if (!(size * range_u > closed * size_v && size * range_v > closed * size_u)) {
+    return Direction{};
+  }
+  const double turned = out * (along_u.gain * size_v + along_v.gain * size_u) / size;
+  return turned <= RoundingTurns ? Direction{cross / size, turned} : Direction{};
 }
 
 // The normal of `face`'s surface (Du × Dv, whichever way the face is turned) at the parameter
-// `u` of `edge`, into `normal`; false if it has none. `edge` is turned as the face has it: a
-// seam has two curves on its face's surface, one for each way, and that's how OCCT tells
-// which is asked for. Where the surface closes to a point (a cone's tip, a sphere's pole), or
-// its two directions fall into line, the normal is the one it tends to along the edge from
-// the side of `far`.
+// `u` of `edge`, into `normal`; false if it has none that can be told. `edge` is turned as the
+// face has it: a seam has two curves on its face's surface, one for each way, and that's how
+// OCCT tells which is asked for. Where the surface closes to a point (a cone's tip, a sphere's
+// pole), or its two directions fall into line, the normal is the one it tends to along the edge
+// from the side of `far`.
 bool surface_normal(const TopoDS_Face &face, const TopoDS_Edge &edge, double u, double far,
                     gp_Dir &normal) {
   const BRepAdaptor_Surface surface(face, false);
   // A plane's is the same everywhere, and an edge needs no curve of its own on one.
-  Handle(Geom2d_Curve) curve;
-  if (surface.GetType() != GeomAbs_Plane) {
-    double first = 0.0;
-    double last = 0.0;
-    curve = BRep_Tool::CurveOnSurface(edge, face, first, last);
-    if (curve.IsNull()) {
-      throw Standard_Failure("an edge with no curve on its face's surface");
-    }
+  if (surface.GetType() == GeomAbs_Plane) {
+    gp_Pnt point;
+    gp_Vec du, dv;
+    surface.D1(0.0, 0.0, point, du, dv);
+    normal = gp_Dir(du.Crossed(dv));
+    return true;
   }
-  // The surface has closed to a point where Du, or Dv, over the whole range of its parameter
-  // goes no farther than round a circle as small as OCCT tells two points apart (2π × 1e-7 mm,
-  // and a little for rounding). A profile may cross its axis by that much, and past it Du is
-  // of the surface's other half, and Du × Dv inside out. Where it's opened wider, it's the
-  // body's own.
-  const double reach = 7.0 * Precision::Confusion();
-  const double least_u = reach / (surface.LastUParameter() - surface.FirstUParameter());
-  const double least_v = reach / (surface.LastVParameter() - surface.FirstVParameter());
+  double first = 0.0;
+  double last = 0.0;
+  const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, face, first, last);
+  if (curve.IsNull()) {
+    throw Standard_Failure("an edge with no curve on its face's surface");
+  }
+  const double moved = surface.Trsf().TranslationPart().Modulus();
   const gp_Vec out = tends_to(
       [&](double w) {
-        gp_Pnt2d at(0.0, 0.0);
-        if (!curve.IsNull()) {
-          curve->D0(w, at);
-        }
-        gp_Pnt point;
-        gp_Vec du, dv;
-        surface.D1(at.X(), at.Y(), point, du, dv);
-        // None where the two are in line, to a ten-millionth: more than rounding turns one by.
-        return unit_over(unit_over(du, least_u).Crossed(unit_over(dv, least_v)), 1e-7);
+        const gp_Pnt2d at = curve->Value(w);
+        return normal_at(surface, at.X(), at.Y(), moved);
       },
       u, far);
   if (!(out.Magnitude() > 0.0)) {
@@ -743,6 +864,37 @@ bool surface_normal(const TopoDS_Face &face, const TopoDS_Edge &edge, double u, 
   }
   normal = gp_Dir(out);
   return true;
+}
+
+// The direction of `curve` along itself at its parameter `u`, or the one it tends to from the
+// side of `far`; none if that can't be told. `goes` is whether it was seen to get anywhere: one
+// whose rate over the whole of it is nowhere past what OCCT tells two points apart by is a
+// point.
+gp_Vec curve_direction(const BRepAdaptor_Curve &curve, double u, double far, bool &goes) {
+  const double moved = curve.Trsf().TranslationPart().Modulus();
+  const double range = curve.LastParameter() - curve.FirstParameter();
+  TColStd_Array1OfReal ends(1, curve.NbIntervals(GeomAbs_CN) + 1);
+  curve.Intervals(ends, GeomAbs_CN);
+  goes = false;
+  return tends_to(
+      [&](double w) {
+        gp_Pnt point;
+        gp_Vec rate;
+        curve.D1(w, point, rate);
+        const double size = rate.Magnitude();
+        if (!(size * range > Precision::Confusion())) {
+          return Direction{};
+        }
+        goes = true;
+        const Piece along = piece_holding(ends, degree_of(curve), w);
+        double reach = point.Distance(gp::Origin());
+        for (double a : {along.first, along.last}) {
+          reach = std::max(reach, curve.Value(a).Distance(gp::Origin()));
+        }
+        const double turned = Rounding * (reach + moved) * along.gain / size;
+        return turned <= RoundingTurns ? Direction{rate / size, turned} : Direction{};
+      },
+      u, far);
 }
 
 // The uses of `edge` by the boundaries of `faces`, in order of their numbers, one along the
@@ -807,22 +959,16 @@ EdgeAt edge_at(const Shape &shape, uint32_t index, const Point3 &point) {
   // The end most of the edge is toward: what the edge has none of at the point is told from
   // that side.
   const double far = last - u >= u - first ? last : first;
-  // The curve's direction, none where its rate over the whole edge goes no farther than OCCT
-  // tells two points apart. One that has none anywhere is a point.
-  const double least = Precision::Confusion() / (last - first);
-  const gp_Vec direction = tends_to(
-      [&](double w) {
-        gp_Pnt here;
-        gp_Vec rate;
-        curve.D1(w, here, rate);
-        return unit_over(rate, least);
-      },
-      u, far);
-  if (!(direction.Magnitude() > 0.0)) {
+  bool goes = false;
+  const gp_Vec direction = curve_direction(curve, u, far, goes);
+  if (!goes) {
     out.degenerate = true;
     return out;
   }
-  out.direction = point3(gp_Dir(direction).XYZ());
+  out.has_direction = direction.Magnitude() > 0.0;
+  if (out.has_direction) {
+    out.direction = point3(gp_Dir(direction).XYZ());
+  }
   const gp_Pnt at = curve.Value(u);
   out.at = point3(at.XYZ());
   out.distance = at.Distance(asked);

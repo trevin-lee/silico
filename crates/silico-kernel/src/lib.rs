@@ -563,7 +563,7 @@ mod ffi {
     /// the shape has; `degenerate`, whether it's a point (where a surface closes, or a curve
     /// that gets nowhere); `at`, its point, `distance` from the one asked about, and the
     /// edge's `tolerance`, never under OCCT's 1e-7; its `vertices`; its unit `direction` there
-    /// along its own curve; and its `uses`.
+    /// along its own curve, if that can be told; and its `uses`.
     struct EdgeAt {
         edges: u32,
         degenerate: bool,
@@ -571,6 +571,7 @@ mod ffi {
         distance: f64,
         tolerance: f64,
         vertices: Vec<NearVertex>,
+        has_direction: bool,
         direction: Point3,
         uses: Vec<EdgeUse>,
     }
@@ -585,7 +586,7 @@ mod ffi {
     /// One use a face's boundary makes of an edge (`edge_at`): the face's number; whether it
     /// runs `against` the edge's own curve, round the face taken forward; whether the face is
     /// `reversed` in its solid; and its surface's unit normal at the point (Du × Dv,
-    /// whichever way the face is turned), if it has one.
+    /// whichever way the face is turned), if it has one that can be told.
     struct EdgeUse {
         face: u32,
         against: bool,

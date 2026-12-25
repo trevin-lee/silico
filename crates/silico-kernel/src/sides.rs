@@ -9,8 +9,8 @@ use crate::{KernelError, Shape, ffi, point3, thrown, xyz};
 
 /// The two sides of the edge numbered `edge` of `shape`, at its point nearest `point`: each of
 /// its two faces' outward normal there, by the face's own surface, and the way into the face
-/// from the edge. Where a surface closes to a point on the edge (a cone's tip), its normal is
-/// the one it tends to along it.
+/// from the edge, as near as [`EdgeSides`] says. Where a surface closes to a point on the edge
+/// (a cone's tip), its normal is the one it tends to along it.
 ///
 /// Refused, naming `edge` or `point`, by
 /// [`check_edge_sides`](silico_protocol::check_edge_sides); naming `edge`, for one the shape
@@ -81,6 +81,9 @@ fn sides_of(found: &ffi::EdgeAt) -> Result<EdgeSides, SidesTrouble> {
             sides: u32::try_from(found.uses.len()).unwrap_or(u32::MAX),
         });
     };
+    if !found.has_direction {
+        return Err(SidesTrouble::NoDirection);
+    }
     let turned = |v: [f64; 3], back: bool| if back { v.map(|c| -c) } else { v };
     let side = |used: &ffi::EdgeUse| {
         if !used.has_normal {
@@ -141,6 +144,7 @@ mod tests {
             distance: 0.0,
             tolerance: 1e-7,
             vertices: vec![vertex(0.75, 0.01), vertex(0.25, 0.02)],
+            has_direction: true,
             direction: point3([0.0, 1.0, 0.0]),
             uses: vec![
                 used(2, true, false, [1.0, 0.0, 0.0]),
@@ -253,6 +257,8 @@ mod tests {
         assert_eq!(trouble(&found), SidesTrouble::NoNormal { face: 2 });
         found.uses[0].has_normal = true;
         assert_eq!(trouble(&found), SidesTrouble::NoNormal { face: 6 });
+        found.has_direction = false;
+        assert_eq!(trouble(&found), SidesTrouble::NoDirection);
         found.uses.push(used(7, false, false, [0.0, 0.0, 1.0]));
         assert_eq!(trouble(&found), SidesTrouble::NotTwo { sides: 3 });
         found.uses.truncate(1);
