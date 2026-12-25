@@ -267,6 +267,13 @@ def old(by, n):
         s = [f for f in d['features'] if f['id'] == 's0000002'][0]
         for p, (a, b) in zip(s['points'], turn([(p['x'], p['y']) for p in s['points']], math.radians(-37.7))): p['x'], p['y'] = a, b
     return ('old-%s-%s' % (by.replace(' ', ''), n), d, abs(w['want'] - w['base']), w['base'], {'fam': n.split('_')[1], 'square': bool(SQUARE.match(t)), 'by': by, 'angle': 0 if by == 'as drawn' else 37.7, 'z': n.split('_')[-1].split('-')[0], 'kind': n.split('_')[-2]})
+DRAWN = {s: json.load(open('probe/drawn/%s-want.json' % s)) for s in ('chosen', 'heldout')}
+def close(s, f, far=True):
+    n = os.path.basename(f)[:-7]; w = DRAWN[s][n]; w = w if isinstance(w, dict) else {'want': w[0]}; g = D + s + '-' + n + '.silico'; json.dump(json.load(open(f)), open(g, 'w')); codes, said, x = run(g, far); o = {'name': s + '-' + n, 'file': g, 'far': far, 'said': why(said) if codes else '', 'change': 0, 'whole': 1, 'got': 0}
+    if not x: o['is'] = 'no boolean'; return o
+    b = x[-1]; v = w['want']; m = max(v, 1e-9 * w.get('base', v)); e = abs(b['v'] - v) / m; o.update(checks(b), change=v, got=b['v'], v=b['v'], fuzzy=b['fuzzy'], solids=b['solids'], whole=max(v, 1e-9), lines=[False, False, b['new_faces'] == 0], new_faces=b['new_faces'], both_faces=b['both_faces'], new_area=b['new_area'], tool_area=b['tool_area'], note={'fam': n.rsplit('-', 1)[0]}, up=b['op'] == 1, base_v=b['base_v'])
+    o['is'] = 'refused' if codes & {'kernel_failed', 'invalid_result'} else 'right' if e < 1e-6 or e < 1e-3 and abs(b['v'] - v) <= 3 * b['fuzzy'] * b['area'] else SAID[2] if e < 1e-3 else 'SILENT'; return o
+def told_of(o): return '%s | right volume %.9g Silico %s in %s solids | %s %s | points: %s wrong, %s sure, %s | C: %s, without the setting %s | no face from the feature: %s (%s new) | the result\'s own points: %s sure' % (o['name'], o['change'] if o['name'].startswith(('chosen', 'heldout')) else o['whole'] + (o['change'] if o.get('up') else -o['change']), '%.9g' % o['v'] if 'v' in o else '-', o.get('solids', 0), o['is'], o['said'], o.get('raw'), o.get('few_sure'), 'TELL' if o.get('P') else 'silent', 'TELLS' if o.get('C') else 'silent', o.get('v0'), 'YES' if o.get('new_faces') == 0 else 'no', o.get('new_faces'), o.get('own_sure'))
 names = sorted(W) if not SMOKE else [n for n in sorted(W) if n.startswith(('small_tab', 'cylinder_tab', 'barrel_rib30_left', 'barrel_slant135_out_rim'))]
 near = go('as drawn, as swept now', [old('as drawn', n) for n in names], far=False, told=False, quiet=True); far = go('as drawn', [old('as drawn', n) for n in names])
 say('OLD', len(near), 'as swept now', dict(C(o['is'] for o in near)), "FreeCAD's way", dict(C(o['is'] for o in far)), 'both', sorted(C((a['is'], b['is']) for a, b in zip(near, far) if a['is'] != b['is']).items()))
@@ -287,6 +294,14 @@ say('MOVED', len(moved), "FreeCAD's volume to 0.1%: only as swept now", sum(same
 for a, b in moved:
     if b['is'] in SAID[:2] or a['is'] in SAID[:2]: say('MOVED ROW', b['name'][len('old-asdrawn-'):], 'was', a['is'], 'its way', b['is'], '| right volume %.9g' % (b['base_v'] + (b['change'] if b['up'] else -b['change'])), 'as swept now %.9g in %d' % (a['v'], a['solids']), 'its way %.9g in %d' % (b['v'], b['solids']), 'FreeCAD %.9g in %d' % (fc[b['name']]['got']['v'], fc[b['name']]['got']['solids']), "| FreeCAD's own number" if same(b) else '')
 tidy(near); finish('as drawn', far)
+# The designs the evidence page draws, both ways; and joins that lose most of a part with nothing said.
+for far_ in (False, True):
+    way = "FreeCAD's way" if far_ else 'as swept now'
+    for by, n in (('part', 'barrel_rib150_left_wide_pocket_floor-6'), ('tool', 'small_rib90_left_wide_pad_flush-6')):
+        if n in W: o = judged(old(by, n), far=far_); say('BOARD', way, told_of(o)); tidy([o])
+    for f in sorted(glob.glob('probe/drawn/chosen/barrel-rimpad135-+0.00f.silico') + glob.glob('probe/drawn/chosen/barrelb-bodycut-*.silico')): o = close('chosen', f, far_); say('BOARD', way, told_of(o)); tidy([o])
+def loses(outs): return [o for o in outs if o['is'] == 'SILENT' and o.get('up') and o['change'] - o['got'] > 0.5 * o['base_v']]
+for o in sorted(loses(far), key=lambda o: len(o['name']))[:40]: say('JOIN LOSES A PART', told_of(o))
 # --- 2. Square features and wedges on the nine rounded parts, at ten angles: the tool turned with its
 # corners rounded, turned with them held exactly, and the part turned instead.
 parts = {k: p for k, p in PARTS.items() if k not in ('ball', 'cylinder', 'cone')}; parts = {'small': parts['small']} if SMOKE else parts; every = []
@@ -331,12 +346,6 @@ say('REPO', len(files), 'documents', len(bs), 'booleans', len(looked), 'on a rou
 # --- 6. The ones placed close on purpose, and the random ones drawn with them.
 if not SMOKE:
     for s in ('chosen', 'heldout'):
-        want = json.load(open('probe/drawn/%s-want.json' % s))
-        def close(f):
-            n = os.path.basename(f)[:-7]; w = want[n]; w = w if isinstance(w, dict) else {'want': w[0]}; g = D + s + '-' + n + '.silico'; json.dump(json.load(open(f)), open(g, 'w')); codes, said, x = run(g); o = {'name': s + '-' + n, 'file': g, 'far': True, 'said': why(said) if codes else '', 'change': 0, 'whole': 1, 'got': 0}
-            if not x: o['is'] = 'no boolean'; return o
-            b = x[-1]; v = w['want']; m = max(v, 1e-9 * w.get('base', v)); e = abs(b['v'] - v) / m; o.update(checks(b), change=v, got=b['v'], v=b['v'], fuzzy=b['fuzzy'], solids=b['solids'], whole=max(v, 1e-9), lines=[False, False, b['new_faces'] == 0], new_faces=b['new_faces'], new_area=b['new_area'], tool_area=b['tool_area'], note={'fam': n.rsplit('-', 1)[0]})
-            o['is'] = 'refused' if codes & {'kernel_failed', 'invalid_result'} else 'right' if e < 1e-6 or e < 1e-3 and abs(b['v'] - v) <= 3 * b['fuzzy'] * (b['area']) else SAID[2] if e < 1e-3 else 'SILENT'; return o
-        with ThreadPoolExecutor(N) as pool: outs = list(pool.map(close, sorted(glob.glob('probe/drawn/%s/*.silico' % s))))
-        rows('placed close, ' + s, outs); say('SET', 'placed close, ' + s, len(outs), dict(C(o['is'] for o in outs)), '%.0f s in' % (time.time() - START)); outs = [o for o in outs if 'P' in o]; tells('placed close, ' + s, outs); alarms('placed close, ' + s, outs); thin('placed close, ' + s, outs); tidy(outs)
+        with ThreadPoolExecutor(N) as pool: outs = list(pool.map(lambda f: close(s, f), sorted(glob.glob('probe/drawn/%s/*.silico' % s))))
+        rows('placed close, ' + s, outs); say('SET', 'placed close, ' + s, len(outs), dict(C(o['is'] for o in outs)), '%.0f s in' % (time.time() - START)); outs = [o for o in outs if 'P' in o]; [say('JOIN LOSES A PART', told_of(o)) for o in loses(outs)[:40]]; tells('placed close, ' + s, outs); alarms('placed close, ' + s, outs); thin('placed close, ' + s, outs); tidy(outs)
 say('NOTHINGDONE')
