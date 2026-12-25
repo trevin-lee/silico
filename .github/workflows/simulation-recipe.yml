@@ -11,6 +11,9 @@ permissions:
 concurrency:
   group: simulation-recipe
   cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
 jobs:
   recipe:
     strategy:
