@@ -171,8 +171,9 @@ pub(super) fn block(cells: [usize; 3], place: impl Fn([f64; 3]) -> [f64; 3]) -> 
 /// The words `ccx` 2.24 ends a solve that worked with.
 pub(super) const SAID: &str = "\n Job finished\n\n";
 
-/// The results file `ccx` 2.24 writes for `deck` with these movements, by the layout of a
-/// real one (a cantilever's, run on Linux on 2026-12-24) and of `frd.c`.
+/// The results file `ccx` 2.24 writes for `deck` with these movements, by the layout of
+/// `frd.c`. Past its heading it's the file `ccx` left for each golden deck
+/// (`tests/recorded.rs`).
 pub(super) fn recorded(deck: &Deck, movements: &[[f64; 3]]) -> Vec<u8> {
     let (nodes, elements) = (deck.mesh.nodes(), deck.mesh.elements());
     let mut file = Vec::new();

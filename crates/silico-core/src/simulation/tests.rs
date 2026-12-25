@@ -8,3 +8,4 @@ mod decks;
 mod golden;
 mod hostile;
 mod judged;
+mod recorded;

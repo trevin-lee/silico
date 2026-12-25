@@ -1,5 +1,6 @@
 //! The golden decks (`tests/golden/simulation/`): what this code writes for each case, byte
-//! for byte, as `job.inp` in the case's own directory.
+//! for byte, as `job.inp` in the case's own directory. Beside it is what `ccx` answered
+//! (`tests/recorded.rs`).
 
 use std::path::PathBuf;
 
@@ -41,7 +42,7 @@ fn loose(back: f64) -> Case {
     case
 }
 
-fn cases() -> Vec<(&'static str, Case)> {
+pub(super) fn cases() -> Vec<(&'static str, Case)> {
     vec![
         ("one-element", one_element()),
         ("bar", pulled(|at| at).0),
@@ -53,7 +54,7 @@ fn cases() -> Vec<(&'static str, Case)> {
     ]
 }
 
-fn directory(case: &str) -> PathBuf {
+pub(super) fn directory(case: &str) -> PathBuf {
     PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/golden/simulation"
@@ -61,19 +62,28 @@ fn directory(case: &str) -> PathBuf {
     .join(case)
 }
 
+/// What's in a case's directory, or in the one they're all in, but for what git ignores there
+/// (Finder's `.DS_Store`).
+fn listed(case: &str) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(directory(case))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    names.sort();
+    names
+}
+
 #[test]
 fn each_case_writes_its_golden_deck() {
-    let mut there: Vec<_> = std::fs::read_dir(directory("."))
-        .unwrap()
-        .map(|entry| entry.unwrap())
-        .filter(|entry| entry.file_type().unwrap().is_dir())
-        .map(|entry| entry.file_name().into_string().unwrap())
-        .collect();
-    there.sort();
     let mut names: Vec<_> = cases().iter().map(|(name, _)| *name).collect();
     names.sort_unstable();
-    assert_eq!(there, names);
+    assert_eq!(listed("."), names);
     for (name, case) in cases() {
+        assert_eq!(
+            listed(name),
+            ["ended.txt", "job.frd", "job.inp", "said.txt"]
+        );
         let path = directory(name).join("job.inp");
         let golden = std::fs::read_to_string(&path);
         let golden = golden.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
