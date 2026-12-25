@@ -70,8 +70,9 @@ const STRAYS: f64 = 4.0;
 const ONE_PLACE: f64 = 1e-6;
 
 /// How many times the gap Silico's write leaves in an arc ([`split_arcs`]) its solve's places
-/// may be from the nearest run's: the two solves start that far apart, and one that ends
-/// farther took another branch. A guard as [`STRAYS`] is, the most seen 1.07.
+/// may be from a run's: the two solves start that far apart, and one that ends farther took
+/// another branch, as FreeCAD's does in about 1 run in 20 of `extend_388_140` whatever its drag
+/// did. A guard as [`STRAYS`] is, the most seen 1.07.
 const GAPS: f64 = 2.0;
 
 /// Extends whose line FreeCAD's drag stops short of its target in every nudged run, where
@@ -185,22 +186,22 @@ pub fn settled(p: &Prepared, runs: &[Theirs]) -> Option<String> {
         return None;
     }
     let spread = Spread::of(s, &end, &solved)?;
-    let (nearest, off) = spread.compared.nearest()?;
-    let reaches = spread.compared.reaches()?;
-    let reach = *reaches.get(nearest)?;
-    let median = median(reaches)?;
-    if off > reach.min((STRAYS * median).max(ONE_PLACE))
-        || !spread.compared.gives_what_every_run_does()
-        || spread.moved.off(nearest)? > GAPS * spread.gap
-        || !all_but_places(solved.get(nearest)?)
-    {
+    let Taken {
+        run,
+        off,
+        reach,
+        median,
+        on_branch,
+        nearer,
+    } = spread.taken()?;
+    if !all_but_places(solved.get(run)?) {
         return None;
     }
     let start = if spread.split.is_empty() {
         String::new()
     } else {
         format!(
-            " (after the solve, only the points no solve moved are compared: Silico's solve starts from {}, whose two ends are at two distances from its centre, one written at the target, which FreeCAD's arc, of one radius, can't be; the rest are within {GAPS} times the {:e} mm between those distances)",
+            " (after the solve, only the points no solve moved are compared: Silico's solve starts from {}, whose two ends are at two distances from its centre, one written at the target, which FreeCAD's arc, of one radius, can't be; the rest are within {GAPS} times the {:e} mm between those distances, as {on_branch} of the runs' are, {nearer} whose drags ended nearer passed over for solves that end farther)",
             spread.split.join(", "),
             spread.gap
         )
@@ -226,6 +227,21 @@ struct Spread {
     split: Vec<String>,
     /// The most those arcs' two distances are apart.
     gap: f64,
+}
+
+/// The run Silico's answer is taken as near ([`Spread::taken`]).
+#[derive(Debug, PartialEq)]
+struct Taken {
+    run: usize,
+    /// How far Silico's drag is from its.
+    off: f64,
+    /// How far it is from its own quarter's farthest, and the median run from its.
+    reach: f64,
+    median: f64,
+    /// How many runs ended on Silico's branch, this one among them, and how many that didn't
+    /// have a drag nearer Silico's.
+    on_branch: usize,
+    nearer: usize,
 }
 
 /// Silico's numbers and each run's, in one order.
@@ -329,6 +345,39 @@ impl Spread {
             split: split.into_keys().collect(),
         })
     }
+
+    /// The run whose drag is nearest Silico's, of those whose solve ended on its branch: every
+    /// place it moved within [`GAPS`] times the gap of Silico's (every run's, where no arc is
+    /// split). None where that drag is farther from Silico's than the runs' own scatter, or
+    /// Silico's isn't at a place every run gives, both asked of all the runs.
+    fn taken(&self) -> Option<Taken> {
+        let every = 0..self.compared.runs.len();
+        let drags: Vec<f64> = every
+            .clone()
+            .map(|run| self.compared.off(run))
+            .collect::<Option<_>>()?;
+        let (on, strayed): (Vec<usize>, Vec<usize>) = every.partition(|&run| {
+            let off = self.moved.off(run);
+            off.is_some_and(|off| off <= GAPS * self.gap)
+        });
+        let run = on
+            .iter()
+            .copied()
+            .min_by(|&a, &b| drags[a].total_cmp(&drags[b]))?;
+        let off = drags[run];
+        let reaches = self.compared.reaches()?;
+        let reach = *reaches.get(run)?;
+        let median = median(reaches)?;
+        let near = off <= reach.min((STRAYS * median).max(ONE_PLACE));
+        (near && self.compared.gives_what_every_run_does()).then(|| Taken {
+            run,
+            off,
+            reach,
+            median,
+            on_branch: on.len(),
+            nearer: strayed.iter().filter(|&&run| drags[run] < off).count(),
+        })
+    }
 }
 
 impl Places {
@@ -349,15 +398,6 @@ impl Places {
     /// How far Silico's places are from run `run`'s, the farthest of them.
     fn off(&self, run: usize) -> Option<f64> {
         Some(apart(&self.ours, self.runs.get(run)?))
-    }
-
-    /// The run whose places are nearest Silico's, and how far they are.
-    fn nearest(&self) -> Option<(usize, f64)> {
-        self.runs
-            .iter()
-            .map(|run| apart(&self.ours, run))
-            .enumerate()
-            .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
     /// How far each run's places are from the farthest of the 1 in [`REACH`] runs nearest it;
@@ -501,4 +541,92 @@ fn placed_as_silicos(s: &SilicoEdited, run: &FreecadEdited) -> Option<FreecadEdi
         }
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Places, Spread, Taken};
+
+    /// Eight runs, each with its drag `drags` mm from Silico's at one place and `corner` at
+    /// another, and its solve `solves` mm off; an arc split by 1 mm, or none.
+    fn spread(drags: [f64; 8], corner: [f64; 8], solves: Option<[f64; 8]>) -> Spread {
+        let ours = |numbers: usize| vec![0.0; numbers];
+        let compared = drags.iter().zip(corner).map(|(drag, at)| vec![*drag, at]);
+        let compared = Places {
+            ours: ours(2),
+            runs: compared.collect(),
+        };
+        let (moved, gap) = match solves {
+            Some(solves) => (solves.map(|by| vec![by]).to_vec(), 1.0),
+            None => (vec![Vec::new(); 8], 0.0),
+        };
+        Spread {
+            compared,
+            moved: Places {
+                ours: ours(usize::from(solves.is_some())),
+                runs: moved,
+            },
+            split: Vec::new(),
+            gap,
+        }
+    }
+
+    const ALIKE: [f64; 8] = [0.0; 8];
+    const DRAGS: [f64; 8] = [1.0, 2.0, 5.0, 60.0, 61.0, 62.0, 63.0, 64.0];
+
+    /// Which run is taken, its distance, its reach, how many ended on Silico's branch, and how
+    /// many nearer ones didn't.
+    fn taken(spread: &Spread) -> Option<(usize, f64, f64, usize, usize)> {
+        let t: Taken = spread.taken()?;
+        assert_eq!(t.median, 2.0);
+        Some((t.run, t.off, t.reach, t.on_branch, t.nearer))
+    }
+
+    #[test]
+    fn the_run_taken_is_the_nearest_by_its_drag_whose_solve_ended_on_silicos_branch() {
+        // Each run's reach, to the second nearest of the others: 4, 3, 4, 2, 1, 1, 1 and 2.
+        let solves = |first: f64| {
+            let mut solves = [2.0; 8];
+            solves[0] = first;
+            spread(DRAGS, ALIKE, Some(solves))
+        };
+        assert_eq!(taken(&solves(2.0)), Some((0, 1.0, 4.0, 8, 0)));
+        // Past twice the gap, it took another branch: the next is taken, held to its own reach.
+        assert_eq!(taken(&solves(2.001)), Some((1, 2.0, 3.0, 7, 1)));
+        // No run on it, nothing's taken; and one alone will do.
+        assert_eq!(taken(&spread(DRAGS, ALIKE, Some([2.001; 8]))), None);
+        let mut one = [1000.0; 8];
+        one[1] = 2.0;
+        assert_eq!(
+            taken(&spread(DRAGS, ALIKE, Some(one))),
+            Some((1, 2.0, 3.0, 1, 1))
+        );
+        // No arc split: the nearest, whatever its solve.
+        assert_eq!(
+            taken(&spread(DRAGS, ALIKE, None)),
+            Some((0, 1.0, 4.0, 8, 0))
+        );
+    }
+
+    #[test]
+    fn the_run_taken_is_no_farther_than_the_runs_scatter_and_every_runs_place_is_silicos() {
+        let strayed = [1000.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0];
+        // The first strayed, the second 2.5 mm off, its reach the 1.5 mm back to the first.
+        let mut drags = DRAGS;
+        (drags[1], drags[2]) = (2.5, 3.0);
+        assert!(spread(drags, ALIKE, None).taken().is_some());
+        assert_eq!(spread(drags, ALIKE, Some(strayed)).taken(), None);
+        // Within its reach, 45 mm, but past four times the median's, 2 mm.
+        let drags = [1.0, 10.0, 55.0, 60.0, 61.0, 62.0, 63.0, 64.0];
+        assert_eq!(spread(drags, ALIKE, Some(strayed)).taken(), None);
+        // A corner 0.5 mm off in every run is one place, not Silico's; in all but the first,
+        // which strayed, it's part of the scatter.
+        let mut corner = [0.5; 8];
+        assert_eq!(spread(DRAGS, corner, Some(strayed)).taken(), None);
+        corner[0] = 0.0;
+        assert_eq!(
+            taken(&spread(DRAGS, corner, Some(strayed))),
+            Some((1, 2.0, 3.0, 7, 1))
+        );
+    }
 }

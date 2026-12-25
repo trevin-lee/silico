@@ -6361,6 +6361,99 @@ fn a_trimmed_end_two_cutters_cut_at_one_place_is_excused_only_for_freecads_other
     );
 }
 
+#[test]
+fn a_line_trimmed_in_two_at_a_contact_keeps_its_tangency_on_the_piece_ending_there_alone() {
+    // `sketch-edit-sweep --seed 137 --count 500`'s case 34: n0000005, along y = -11.632, loses
+    // the span between c0000023, which it's held tangent to where the free upright n0000016
+    // crosses it too, and c0000027. Silico holds the first piece's new end by the tangency, which
+    // leaves none for the piece past the other cut, as FreeCAD 1.1.3 does where the circle cuts;
+    // here its tie-break takes the upright, and copies the edge tangency to both pieces
+    // (#se-of-cuts-within-1e-7-mm). By hand: the contact is under c0000023's centre (13.859,
+    // -7.807), its radius 3.825 below; c0000027's centre (24.308, -8.207) is 3.425 above the
+    // line, so with its radius, 3.825, it crosses sqrt(3.825^2 - 3.425^2) to the centre's left.
+    let (p, theirs) = swept(137, 34);
+    let v = verdict(&p, theirs.as_ref());
+    agrees(&v);
+    assert!(
+        v.excused.len() == 1
+            && v.excused[0].starts_with(
+                "a trimmed end that two cutters cut at one place: Silico holds it on c0000023"
+            ),
+        "{v:?}"
+    );
+    let SilicoSide::Edited(s) = &p.silico else {
+        panic!("{:?}", p.silico);
+    };
+    let tangent = s.edited.sketch.constraints.iter();
+    let tangent: Vec<&SketchConstraint> = tangent
+        .filter(|k| {
+            matches!(
+                k.form,
+                Form::Tangent { .. } | Form::TangentOn { .. } | Form::TangentAt { .. }
+            )
+        })
+        .collect();
+    assert!(
+        matches!(&tangent[..], [k] if k.id == id("k0000024")
+            && matches!(&k.form, Form::TangentOn { a, at, b, .. }
+                if a.element() == Some(&id("n0000005"))
+                    && at.element() == Some(&id("w0000000"))
+                    && b.element() == Some(&id("c0000023")))),
+        "{tangent:?}"
+    );
+    let [before, edited, solved] = silicos_places(&p);
+    let crossing = [24.308 - 2.9_f64.sqrt(), -11.632];
+    for at in [&edited, &solved] {
+        assert!(apart(at["w0000000"], [13.859, -11.632]) <= VALUE_TOLERANCE);
+        assert!(apart(at["w0000001"], crossing) <= VALUE_TOLERANCE, "{at:?}");
+        for (id, was) in &before {
+            assert!(apart(at[id], *was) <= VALUE_TOLERANCE, "{id}: {at:?}");
+        }
+        assert_eq!(at.len(), before.len() + 2);
+    }
+    // 14 points and 2 radii, 30 unknowns, less 12 equations: a direction each from k0000009,
+    // 10, 17, and the two angles, a value each from k0000011, 12, 13, and 25, the crossing's
+    // `on`, and the end tangency's two.
+    assert_eq!(s.ours.dofs, 18);
+}
+
+#[test]
+fn a_line_trimmed_in_two_at_a_held_end_keeps_an_edge_tangency_there_on_both_pieces() {
+    // The line n0000001 from (0, 0) to (20, 0) loses the span between x = 8, where n0000002
+    // starts, held `on` it, and the circle c0000004 (centre (8, 5), radius 5) touches it, held
+    // tangent; and x = 14, where n0000003 crosses it. A cutter's held end goes before a tangency
+    // (#se-of-cuts-within-1e-7-mm, rank 1), so Silico's first piece ends at that point, and the
+    // tangency, none of its end's, goes to both of the line's pieces (#se-constraints-on-the-curve-itself),
+    // as FreeCAD's does, whose tie-break takes n0000002, the lower GeoId.
+    let case = case_of(
+        "trim_in_two_at_a_held_end_and_a_contact",
+        r#""points": [{"id": "p0000001", "x": 0, "y": 0, "construction": false}, {"id": "p0000002", "x": 20, "y": 0, "construction": false}, {"id": "p0000003", "x": 8, "y": 0, "construction": false}, {"id": "p0000004", "x": 8, "y": -6, "construction": false}, {"id": "p0000005", "x": 14, "y": -3, "construction": false}, {"id": "p0000006", "x": 14, "y": 3, "construction": false}, {"id": "p0000007", "x": 8, "y": 5, "construction": false}],
+        "lines": [{"id": "n0000001", "from": "p0000001", "to": "p0000002", "construction": false}, {"id": "n0000002", "from": "p0000003", "to": "p0000004", "construction": false}, {"id": "n0000003", "from": "p0000005", "to": "p0000006", "construction": false}],
+        "circles": [{"id": "c0000004", "center": "p0000007", "radius": 5, "construction": false}], "arcs": [],
+        "constraints": [{"id": "k0000001", "type": "on", "point": "p0000003", "curve": "n0000001"}, {"id": "k0000002", "type": "tangent", "a": "n0000001", "b": "c0000004", "side": "left"}]"#,
+        Edit::Trim {
+            curve: "n0000001".to_owned(),
+            pick: [11.0, 0.0],
+        },
+    );
+    let p = prepare(&case, &mut SketchWorker::start().unwrap()).unwrap();
+    let theirs = freecad_outcomes(std::slice::from_ref(&p)).unwrap();
+    let SilicoSide::Edited(s) = &p.silico else {
+        panic!("{:?}", p.silico);
+    };
+    let tangent = s.edited.sketch.constraints.iter();
+    let tangent: Vec<&ElementId> = tangent
+        .filter_map(|k| match &k.form {
+            Form::Tangent { a, .. } => a.element(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tangent, [&id("n0000001"), &id("w0000001")]);
+    let v = verdict(&p, theirs[0].as_ref());
+    agrees(&v);
+    assert!(v.excused.is_empty(), "{v:?}");
+}
+
 // ---- The sweeps' reruns (#541): FreeCAD varying run to run ----
 
 /// split_level_line (the level line (0, 0) to (10, 0) split at x 4), its FreeCAD outcome
