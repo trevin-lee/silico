@@ -33,8 +33,11 @@ EVIL = {
     "no unknown holder loses": [(C, "!named_by(holder, STANDARD_TYPE(StepRepr_RepresentationContext)).empty()", "false")],
     "any unknown holder loses": [(C, "!named_by(holder, STANDARD_TYPE(StepRepr_RepresentationContext)).empty()", "is_unknown(holder)")],
     "what isn't a shape is shown": [(C, "      // What isn't a shape, whatever it holds, or isn't there.\n      uses_.push_back({at(one), Fate::Left});", "      // What isn't a shape, whatever it holds, or isn't there.\n      uses_.push_back({at(one), Fate::Shown});")],
-    "more than spaces after a text let by": [(U, "            is_misread |= ends(next.first())", "            is_misread |= false && ends(next.first())")],
-    "a tab after a text ends it": [(U, "matches!(byte, b' ' | b'\\r' | b'\\n' | b'\"')", "byte.is_ascii_whitespace()")],
+    "a text OCCT goes on past let by": [(U, "return (at, !ends_for_occt(at));", "return (at, false);")],
+    "a text OCCT stops short in let by": [(U, "        if ends_for_occt(at) {\n            return (at, true);\n        }\n", "")],
+    "a tab is a space to OCCT": [(U, "!matches!(byte, b' ' | b'\\r' | b'\\n' | b'\"')", "!byte.is_ascii_whitespace()")],
+    "a statement the file ends in is right": [(U, "    if one.misread.is_some() {\n        each(&one);\n    }\n}\n", "}\n")],
+    "OCCT may read other statements": [(R, "stated.unlike(&reading.statements().map_err(thrown)?)", "stated.unlike(&stated.statements)")],
     "its own frame may be another's": [(C, "!is_only_of_others(from, its, is_a_map) && !is_only_of_others(to, other, is_a_map)", "!is_only_of_others(to, other, is_a_map)")],
     "the other's frame may be another's": [(C, "!is_only_of_others(from, its, is_a_map) && !is_only_of_others(to, other, is_a_map)", "!is_only_of_others(from, its, is_a_map)")],
     "a map's frame may be of no other": [(C, "    return of_a_map && !rep.IsNull()", "    return false && !rep.IsNull()")],
@@ -116,7 +119,7 @@ EVIL = {
     "a passed tie to nothing is bare": [(L, " if over || ends.contains(&0) =>", " if over =>")],
     "a solid left out isn't named": [(R, "for entity in left.into_iter().chain(reading.unread().map_err(thrown)?) {", "drop(left);\n    for entity in reading.unread().map_err(thrown)? {")],
     "what's unread isn't named": [(R, "left.into_iter().chain(reading.unread().map_err(thrown)?)", "left")],
-    "a use left out isn't named": [(R, "let (uses, mut left_out) = account(file, reading.as_mut(), &stands)?;", "let (uses, _) = account(file, reading.as_mut(), &stands)?;\n    let mut left_out = BTreeSet::new();")],
+    "a use left out isn't named": [(R, "let (uses, mut left_out) = account(&stated, reading.as_mut(), &stands)?;", "let (uses, _) = account(&stated, reading.as_mut(), &stands)?;\n    let mut left_out = BTreeSet::new();")],
 }
 part, parts = (int(n) for n in sys.argv[1].split("/"))
 only = list(EVIL)[part - 1::parts]
