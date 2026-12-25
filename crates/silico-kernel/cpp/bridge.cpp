@@ -590,8 +590,13 @@ bool is_elementary(GeomAbs_SurfaceType type) {
   }
 }
 
-// Whether OCCT works out where a line is nearest a surface, as `ElExtCS` does for these. On any
-// other it seeks one place, with a swarm of particles, and can miss it (`Extrema_GenExtCS`).
+// Whether OCCT can be asked how far a face on such a surface is from a whole line. Beside a
+// cylinder or a sphere, or a plane along the line, it works the nearest place out (`ElExtCS`). A
+// plane that leans on the line it seeks as it does any other surface, one place with a swarm of
+// particles, and can miss (`Extrema_GenExtCS`); but such a plane comes steadily nearer along
+// the line, so the nearest place is at an end of the line, on an edge of the face, or where
+// they cross, and OCCT measures the first two apart from that. So a line isn't to go through
+// a face: a hole's axis, in the hole, goes through none of its plate's.
 bool is_worked_out(GeomAbs_SurfaceType type) {
   return type == GeomAbs_Plane || type == GeomAbs_Cylinder || type == GeomAbs_Sphere;
 }

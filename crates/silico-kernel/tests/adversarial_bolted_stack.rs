@@ -152,7 +152,8 @@ fn seen_bodies(seen: &[Seen]) -> Bodies<'_> {
     Bodies::of(seen.iter().map(Seen::body))
 }
 
-/// The screws of `diameter` through one wall of each of `seen`.
+/// The screws of `diameter` through one wall of each of `seen`, their heads and nuts half as
+/// wide again.
 fn screws(
     seen: &[Seen],
     walls: &[u32],
@@ -162,10 +163,13 @@ fn screws(
     let entries = (0..).zip(walls);
     let entries = entries.map(|(b, &f)| Entry::Walls(vec![wall(b, f)]));
     let entries: Vec<Entry> = entries.collect();
+    let across = diameter.nm().saturating_mul(3) / 2;
+    let across = Length::from_nm(across);
     let holes = Holes {
         entries: &entries,
         diameter,
-        tapped,
+        head: across,
+        nut: (!tapped).then_some(across),
     };
     whole(stacks(&seen_bodies(seen), &holes))
 }
@@ -209,6 +213,16 @@ fn ended(seen: &[Seen], walls: &[u32]) -> Result<Ended, Vec<Fault>> {
         parts: foot.parts.clone(),
         hole: [hole.own, hole.opens, hole.toe],
     })
+}
+
+/// How thick a clamped plate is, and its hole's parts.
+type Through = (Length, [Vec<HolePart>; 2]);
+
+/// The same hole with the base clamped on a nut: how thick it is, and its parts.
+fn clamped_there(seen: &[Seen], walls: &[u32]) -> Result<Through, Vec<Fault>> {
+    let read = screws(seen, walls, mm(6.0), false).map_err(|reading| reading.faults)?;
+    let base = &read[0].plates[1];
+    Ok((base.thickness, base.parts.clone()))
 }
 
 /// Blocks under a lid whose underside is z = 0, each tapped 6.8 across and with a wall of the
@@ -295,7 +309,8 @@ proptest! {
         backward in prop::array::uniform2(any::<bool>()),
     ) {
         prop_assume!(turn.iter().map(|c| c * c).sum::<f64>() > 0.01);
-        type Made = (Seen, u32, Vec<(Seen, u32, Result<Ended, Vec<Fault>>)>);
+        type Still = (Result<Ended, Vec<Fault>>, Result<Through, Vec<Fault>>);
+        type Made = (Seen, u32, Vec<(Seen, u32, Still)>);
         thread_local! {
             static MADE: Made = {
                 let lid = bar(0.0, 10.0, 4.5);
@@ -303,10 +318,12 @@ proptest! {
                 let lid = Seen::of(&lid);
                 let bases = unevenly_ended().into_iter().map(|(base, its, deep)| {
                     let base = Seen::of(&base);
-                    let still = ended(&[lid.clone(), base.clone()], &[over, its]);
+                    let seen = [lid.clone(), base.clone()];
+                    let still = ended(&seen, &[over, its]);
                     let its_deep = still.as_ref().ok().map(|ended| ended.lengths[2]);
                     assert_eq!(its_deep, deep.map(|deep| deep.map(mm)), "{still:?}");
-                    (base, its, still)
+                    let clamped = clamped_there(&seen, &[over, its]);
+                    (base, its, (still, clamped))
                 });
                 let bases = bases.collect();
                 (lid, over, bases)
@@ -319,7 +336,8 @@ proptest! {
             for (base, its, still) in bases {
                 let base = base.clone().moved(&Motion { backward: base_back, ..motion });
                 let seen = [lid.clone(), base];
-                prop_assert_eq!(&ended(&seen, &[*over, *its]), still);
+                let walls = [*over, *its];
+                prop_assert_eq!(&(ended(&seen, &walls), clamped_there(&seen, &walls)), still);
             }
             Ok(())
         })?;

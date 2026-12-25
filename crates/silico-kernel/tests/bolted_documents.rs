@@ -70,7 +70,8 @@ fn screws(model: &Model, cover: &str, base: &str) -> Vec<Stack> {
     let holes = Holes {
         entries: &entries,
         diameter: mm(8.0),
-        tapped: true,
+        head: mm(13.0),
+        nut: None,
     };
     let reading = stacks(&Bodies::of(bodies), &holes);
     assert_eq!(reading.faults, []);

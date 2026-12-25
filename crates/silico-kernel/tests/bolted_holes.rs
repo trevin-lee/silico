@@ -8,7 +8,7 @@
 
 use super::bolted_parts::{
     AT, Part, assert_at, bar, cone, engaged, halved, hole, hole_part, mm, one, reaches, read,
-    read_listed, rod, tapped, tapped_reach, thicknesses, wall, whole_to,
+    read_across, read_listed, rod, tapped, tapped_reach, thicknesses, wall, whole_to,
 };
 use silico_core::bolted::hole::{Hole, HolePart, Wall};
 use silico_core::bolted::reach::{Bound, Reach, neighbours};
@@ -336,6 +336,49 @@ fn a_spotface_on_a_slope_is_a_seat_and_the_slope_no_edge() {
         };
         assert_eq!(found, [too_wide]);
     }
+    // Nor on the wider of two floors; and one that a groove makes no wider is as it is.
+    let narrow = plain.bored(AT, 8.0, 18.0, 30.0);
+    for (spot, over, floor) in [
+        (narrow.bored(AT, 10.0, 20.5, 30.0), 12.0, 20.0),
+        (narrow.bored(AT, 9.0, 19.0, 20.0), 9.0, 16.0),
+    ] {
+        let found = one(&[(&cap(over), 5.5), (&spot, 5.5)], 10.0, false).unwrap_err();
+        let too_wide = Fault::TooWide {
+            wall: wall(1, spot.round(AT, 5.5)),
+            side: Side::Head,
+            face: slope(&spot),
+            floor: mm(floor),
+            reaches: Some(mm(over)),
+        };
+        assert_eq!(found, [too_wide]);
+    }
+    // Nor what's under a head: as wide as the spotface, it's on it; and wider, by any odd
+    // number of nanometres, there's nothing flat for it, and it reaches half of that at least.
+    let headed = |head: f64| {
+        let listed = [(&spot, 0), (&base, 1)]
+            .map(|(part, body)| Entry::Walls(vec![wall(body, part.round(AT, 5.5))]));
+        read_across(&[&spot, &base], &listed, 10.0, head, Some(15.0))
+    };
+    assert_eq!(headed(20.0).unwrap()[0].head.face, spot.flat(2, 20.0));
+    let too_wide = Fault::TooWide {
+        wall: wall(0, spot.round(AT, 5.5)),
+        side: Side::Head,
+        face: slope(&spot),
+        floor: mm(20.0),
+        reaches: Some(mm(11.000_001)),
+    };
+    assert_eq!(headed(22.000_001).unwrap_err().faults, [too_wide]);
+    // Two that face each other by slopes, one of them spotfaced: neither has anything flat.
+    let under = across(&[[0.0, 24.0], [60.0, 30.0], [60.0, 50.0], [0.0, 50.0]])
+        .bored(AT, 5.5, 20.0, 51.0)
+        .bored(AT, 10.0, 20.0, 28.0);
+    let found = one(&[(&under, 5.5), (&plain, 5.5)], 10.0, false).unwrap_err();
+    let uneven = Fault::NotFlat {
+        wall: wall(0, under.round(AT, 5.5)),
+        side: Side::Nut,
+        face: slope(&under),
+    };
+    assert_eq!(found, [uneven]);
     // One whose edge the kernel has to measure, cut aslant by a round bar, isn't said to fit.
     let aslant = cap(9.0).less(&rod([10.0, 28.0, 18.0], [30.0, 28.0, 26.0], 2.0));
     let found = one(&[(&aslant, 5.5), (&spot, 5.5)], 10.0, false).unwrap_err();
@@ -408,6 +451,68 @@ fn a_counterbore_broken_through_a_side_seats_a_head_and_meets_no_plate() {
     }
     let found = read(&plate(0.0, 20.0), &below).unwrap_err().faults;
     assert_eq!(found, [broken(&below, 1, Side::Head)]);
+
+    // Where it only comes out over a chamfer of the plate's edge, 1 by 45° and 8.5 off where
+    // the plates meet, that's what it runs into; and a joint read by its mouth alone, uneven
+    // there, says so.
+    let at = [9.5, 20.0];
+    let bevelled = across(&[
+        [0.0, 1.0],
+        [1.0, 0.0],
+        [60.0, 0.0],
+        [60.0, 20.0],
+        [0.0, 20.0],
+    ]);
+    let bevelled = bevelled
+        .bored(at, 5.5, -1.0, 21.0)
+        .bored(at, 9.0, -1.0, 3.0);
+    let base = Part::block([0.0, 0.0, -12.0], [60.0, 40.0, 12.0]).bored(at, 5.5, -13.0, 1.0);
+    let broken = |part: &Part, at: [f64; 2], through: Option<(u32, Length)>| Fault::Broken {
+        wall: wall(0, part.round(at, 5.5)),
+        side: Side::Nut,
+        face: part.rounds(at, 9.0)[0],
+        across: mm(18.0),
+        through,
+    };
+    let walls = [
+        vec![wall(0, bevelled.round(at, 5.5))],
+        vec![wall(1, base.round(at, 5.5))],
+    ];
+    let found = super::bolted_parts::read(&[&bevelled, &base], &walls, 10.0, false);
+    let chamfer = (slope(&bevelled), mm(8.5));
+    assert_eq!(
+        found.unwrap_err().faults,
+        [broken(&bevelled, at, Some(chamfer))]
+    );
+    // Into another as deep beside it, 14 off and as wide, it's no nearer than its own wall.
+    let base = bar(-12.0, 0.0, 5.5);
+    let twice = bar(0.0, 20.0, 5.5)
+        .bored(AT, 9.0, -1.0, 3.0)
+        .bored([34.0, 20.0], 9.0, -1.0, 3.0);
+    let found = one(&[(&twice, 5.5), (&base, 5.5)], 10.0, false).unwrap_err();
+    assert_eq!(found, [broken(&twice, AT, None)]);
+    // In a corner with two sides 8 off, it's the one whose edge there has the lower number.
+    let corner = Part::block([12.0, 12.0, 0.0], [48.0, 48.0, 20.0])
+        .bored(AT, 5.5, -1.0, 21.0)
+        .bored(AT, 9.0, -1.0, 3.0);
+    let of = |face: u32| &corner.topology.face_edges[face as usize - 1];
+    let straight = |edge: &&u32| {
+        corner.description.edges[**edge as usize - 1]
+            .curve
+            .is_straight()
+    };
+    let first = of(corner.flat(2, 3.0))
+        .iter()
+        .filter(straight)
+        .min()
+        .unwrap();
+    let sides = [corner.flat(0, 12.0), corner.flat(1, 12.0)];
+    let first = sides.into_iter().find(|&side| of(side).contains(first));
+    let found = one(&[(&corner, 5.5), (&base, 5.5)], 10.0, false).unwrap_err();
+    assert_eq!(
+        found,
+        [broken(&corner, AT, Some((first.unwrap(), mm(8.0))))]
+    );
 }
 
 #[test]
@@ -574,11 +679,26 @@ fn a_hole_that_narrows_past_its_wall_is_closed_and_one_with_a_rounded_mouth_is_n
     });
     let bead = translate(&bead.unwrap(), [20.0, 20.0, 15.0]).unwrap().shape;
     let beaded = bar(0.0, 30.0, 5.5).and(&bead);
+    // And by a throat 5.5 off the axis where it starts, 25° above its narrowest, and that goes on
+    // to 80° under it: it's 5.6158 off in the middle of that, and 4.9378 at its narrowest.
+    let major = 6.0f64.mul_add(libm::cos(25f64.to_radians()), 5.5);
+    let ring = make(&Primitive::Torus {
+        major_radius: major,
+        minor_radius: 6.0,
+    });
+    let level = 6.0 * libm::sin(80f64.to_radians());
+    let ring = translate(&ring.unwrap(), [20.0, 20.0, level])
+        .unwrap()
+        .shape;
+    let foot = level + 6.0 * libm::sin(25f64.to_radians());
+    let throat = Part::rod([20.0, 20.0, 0.0], [20.0, 20.0, foot], major).less(&ring);
+    let throated = block().bored(AT, 5.5, foot, 31.0).less(&throat.shape);
     for (what, base, face) in [
         ("coned", &coned, conical(&coned)),
         ("ball-ended", &ended, sphere(&ended)),
         ("rounded below", &floored, round(&floored)),
         ("beaded", &beaded, round(&beaded)),
+        ("throated", &throated, round(&throated)),
     ] {
         // The highest of its walls, where a bead has parted it.
         let walls = base.rounds(AT, 5.5);
@@ -1250,6 +1370,117 @@ fn a_groove_round_a_hole_is_as_wide_as_its_floor() {
     );
 }
 
+#[test]
+fn a_relief_eased_at_its_ends_is_as_long_as_its_hole() {
+    // 11 across through 40, and 14 across from 12 to 28 up, a cone 2 long to it at either end.
+    let base = bar(-12.0, 0.0, 5.5);
+    let eased = bar(0.0, 40.0, 5.5)
+        .bored(AT, 7.0, 12.0, 28.0)
+        .less(&cone(AT, (10.0, 5.5), (12.0, 7.0)))
+        .less(&cone(AT, (28.0, 7.0), (30.0, 5.5)));
+    let past = vec![
+        hole_part(11.0, 14.0, 2.0),
+        hole_part(14.0, 14.0, 16.0),
+        hole_part(14.0, 14.0, 2.0),
+        hole_part(11.0, 11.0, 10.0),
+    ];
+    let read = |part: &Part, face: u32| {
+        let walls = [vec![wall(0, face)], vec![wall(1, base.round(AT, 5.5))]];
+        read(&[part, &base], &walls, 10.0, false)
+    };
+    let lengths = eased.rounds_down(AT, 5.5);
+    assert_eq!(lengths.len(), 2);
+    for (face, parts) in [
+        (lengths[0], [vec![], past.clone()]),
+        (lengths[1], [past, vec![]]),
+    ] {
+        let stack = read(&eased, face).unwrap().remove(0);
+        assert_eq!(thicknesses(&stack), [mm(40.0), mm(12.0)]);
+        assert_eq!(stack.plates[0].parts, parts);
+        assert_eq!(
+            (stack.head.face, stack.head.over),
+            (eased.flat(2, 40.0), None)
+        );
+    }
+
+    // A port 4 across from its side, that breaks the end of a relief: from the length of the
+    // wall under that, what's in the way is the port, and never the relief's end, which leaves
+    // the screw its way; nor does a head sit in the relief, though it would go in one that
+    // wide. The same where the end is a cone; and listed by both its lengths, it's in two.
+    let square = bar(0.0, 40.0, 5.5).bored(AT, 7.0, 10.0, 30.0);
+    let half =
+        bar(0.0, 40.0, 5.5)
+            .bored(AT, 7.0, 10.0, 28.0)
+            .less(&cone(AT, (28.0, 7.0), (30.0, 5.5)));
+    for (what, part, port) in [
+        ("square", &square, 30.0),
+        ("eased", &eased, 29.0),
+        ("eased at one end", &half, 29.0),
+    ] {
+        let part = part.less(&rod([20.0, 20.0, port], [61.0, 20.0, port], 2.0));
+        let its = part.face(|face| {
+            matches!(&face.surface, Surface::Cylinder { radius, .. } if (radius - 2.0).abs() < 1e-9)
+        });
+        let lengths = part.rounds_down(AT, 5.5);
+        let [upper, lower] = lengths[..] else {
+            panic!("{what}: {lengths:?}")
+        };
+        for (face, side) in [(upper, Side::Nut), (lower, Side::Head)] {
+            let uneven = Fault::NotFlat {
+                wall: wall(0, face),
+                side,
+                face: its,
+            };
+            let listed = [face, base.round(AT, 5.5)];
+            let listed = [0, 1].map(|body| Entry::Walls(vec![wall(body, listed[body])]));
+            for head in [15.0, 13.0] {
+                let found = read_across(&[&part, &base], &listed, 10.0, head, Some(15.0));
+                assert_eq!(found.unwrap_err().faults, [uneven.clone()], "{what} {head}");
+            }
+        }
+        let both = vec![wall(0, upper), wall(0, lower)];
+        let listed = [
+            Entry::Feature(both.clone()),
+            Entry::Walls(vec![wall(1, base.round(AT, 5.5))]),
+        ];
+        let found = read_listed(&[&part, &base], &listed, 10.0, false).unwrap_err();
+        assert_eq!(found.faults, [Fault::Split(both)], "{what}");
+    }
+}
+
+#[test]
+fn a_ledge_or_a_rib_partway_down_a_hole_closes_it() {
+    // A half-moon 2 high at the middle of a hole 11 across through 40, its straight side 2 off
+    // the axis: a screw 10 across is stopped by it from either end.
+    let ledge = Part::block([10.0, 10.0, 19.0], [8.0, 20.0, 2.0]);
+    let ledged = bar(0.0, 40.0, 5.5).and(&ledge.shape);
+    let base = bar(-12.0, 0.0, 5.5);
+    let closed = |wall: Wall, face: u32| Fault::Closed {
+        wall,
+        side: Side::Head,
+        face,
+    };
+    let its = wall(0, ledged.rounds(AT, 5.5)[0]);
+    let walls = [vec![its], vec![wall(1, base.round(AT, 5.5))]];
+    let found = read(&[&ledged, &base], &walls, 10.0, false).unwrap_err();
+    assert_eq!(found.faults, [closed(its, ledged.flat(2, 19.0))]);
+    // And a rib 2 wide right across a tapped one, 10.5 down: it stands in the one wall on both
+    // its sides, so no screw goes in past it, nor is any depth said.
+    let lid = lid();
+    let rib = Part::block([15.0, 19.0, -22.5], [10.0, 2.0, 2.0]);
+    let ribbed = blind(40.0, 24.0).and(&rib.shape);
+    let its = wall(1, ribbed.rounds(AT, 3.4)[0]);
+    let walls = [vec![wall(0, lid.round(AT, 4.5))], vec![its]];
+    let found = read(&[&lid, &ribbed], &walls, 8.0, true).unwrap_err();
+    assert_eq!(found.faults, [closed(its, ribbed.flat(2, -22.5))]);
+    // A pocket 3 wide cut in the hole's side partway has a flat end that faces up it and one
+    // that faces down, and neither is in a screw's way.
+    let pocket = Part::block([25.0, 18.5, 10.0], [3.0, 3.0, 20.0]);
+    let cut = bar(0.0, 40.0, 5.5).less(&pocket.shape);
+    let stack = one(&[(&cut, 5.5), (&base, 5.5)], 10.0, false).unwrap();
+    assert_eq!(thicknesses(&stack), [mm(40.0), mm(12.0)]);
+}
+
 /// How far up a face of `part` is, by its middle, in nanometres.
 fn nm_up(part: &Part, face: u32) -> i64 {
     mm(part.description.faces[face as usize - 1].centroid[2]).nm()
@@ -1430,6 +1661,42 @@ fn a_tapped_wall_with_a_groove_round_it_reads_the_same_whichever_length_is_liste
             assert_eq!((&foot.parts, &foot.cuts), (&vec![], &vec![]));
         }
     }
+    // Two of them, its wall in three lengths: whichever is listed, it's the first its thread
+    // starts in, whole for 8, and the hole 32 deep.
+    let twice = blind(40.0, 32.0)
+        .bored(AT, 4.5, -21.0, -18.0)
+        .bored(AT, 4.5, -31.0, -28.0);
+    let three = lengths(&twice);
+    assert_eq!(three.len(), 3);
+    for listed in &three {
+        let entries = [over.clone(), Entry::Walls(vec![*listed])];
+        let stacks = read_listed(&[&lid, &twice], &entries, 8.0, true).unwrap();
+        let foot = tapped(&stacks[0]);
+        assert_eq!((foot.from, foot.to), (mm(0.0), Some(mm(8.0))));
+        assert_eq!((foot.deep, foot.hole.wall), (Some(mm(32.0)), three[0]));
+    }
+
+    // The square one fed by a port 3 across from the side, about where it starts, in it, and
+    // about where it ends: its depth is the same, and its thread whole to the port or to it.
+    for (port, whole, to) in [
+        (8.0, 6.5, None),
+        (9.0, 7.5, None),
+        (10.0, 8.0, Some(8.0)),
+        (11.0, 8.0, Some(8.0)),
+    ] {
+        let level = -10.0 - port;
+        let fed = square.less(&rod([20.0, 20.0, level], [61.0, 20.0, level], 1.5));
+        let two = lengths(&fed);
+        assert_eq!(two.len(), 2);
+        for listed in [Entry::Walls(vec![two[0]]), Entry::Feature(two.clone())] {
+            let entries = [over.clone(), listed];
+            let stacks = read_listed(&[&lid, &fed], &entries, 8.0, true).unwrap();
+            let foot = tapped(&stacks[0]);
+            assert_eq!((foot.to, foot.deep), (to.map(mm), Some(mm(25.0))), "{port}");
+            let (is_whole, _) = whole_to(&[&lid, &fed], foot);
+            assert!(near(is_whole, whole), "{port}: {is_whole:?}");
+        }
+    }
 }
 
 #[test]
@@ -1463,6 +1730,28 @@ fn a_hole_is_as_deep_as_what_closes_it_though_its_edge_there_is_broken() {
         let (to, end, deep) = foot(&base.less(&oil));
         assert!(near(to, 14.5), "{what}: {to:?}");
         assert_eq!((end, deep), (None, Some(mm(16.0))), "{what}");
+    }
+    // The same with its middle over the bottom, so that its edge in the wall comes back in
+    // under its widest: from each side, and right through.
+    let ways = [
+        ([20.0, 20.0], [61.0, 20.0]),
+        ([20.0, 20.0], [-1.0, 20.0]),
+        ([20.0, 20.0], [20.0, 41.0]),
+        ([20.0, 20.0], [20.0, -1.0]),
+        ([-1.0, 20.0], [61.0, 20.0]),
+        ([20.0, -1.0], [20.0, 41.0]),
+    ];
+    for over in [0.0, 0.4, 0.75, 0.9, 1.2, 1.43] {
+        for ([a, b], [c, d]) in ways {
+            let level = -26.0 + over;
+            let oil = rod([a, b, level], [c, d, level], 1.5);
+            for base in [flat(), flat().less(&cone(AT, (-28.0, 0.0), (-26.0, 3.4)))] {
+                let (to, end, deep) = foot(&base.less(&oil));
+                let what = format!("{over} over, to ({c}, {d})");
+                assert!(near(to, 14.5 - over), "{what}: {to:?}");
+                assert_eq!((end, deep), (None, Some(mm(16.0))), "{what}");
+            }
+        }
     }
     // A ledge 2 high over half the flat bottom: a screw stops on that, 14 down.
     let ledge = Part::block([10.0, 10.0, -26.0], [10.0, 20.0, 2.0]);
@@ -1525,6 +1814,13 @@ fn a_hole_is_as_deep_as_what_closes_it_though_its_edge_there_is_broken() {
     let (to, end, deep) = foot(&hollow);
     let rim = 14.0 - 5f64.mul_add(5.0, -3.4 * 3.4).sqrt();
     assert_eq!((to, end, deep), (mm(rim), Some(mm(rim)), Some(mm(rim))));
+    // So does one that ends in the ball, a slot 2 wide cut through the ball's rim or not.
+    let hollow = blind(30.0, 12.0).less(&ball([20.0, 20.0, -24.0], 5.0));
+    let slot = Part::block([20.0, 19.0, -21.5], [41.0, 2.0, 2.0]);
+    let (to, end, deep) = foot(&hollow);
+    assert_eq!((to, end, deep), (mm(rim), Some(mm(rim)), Some(mm(rim))));
+    let (to, end, deep) = foot(&hollow.less(&slot.shape));
+    assert_eq!((to, end, deep), (mm(9.5), None, Some(mm(rim))));
 
     // Tapped right through a block with a slot undercut in it from below, 8 off the slot's
     // middle; and one undercut from its side: the wall starts again on the lip under the

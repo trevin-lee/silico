@@ -49,16 +49,16 @@ impl Part {
         Part::of(translate(&block, at).unwrap())
     }
 
-    pub fn less(self, tool: &Shape) -> Part {
+    pub fn less(&self, tool: &Shape) -> Part {
         Part::of(boolean(BooleanOp::Cut, &self.shape, tool).unwrap())
     }
 
-    pub fn and(self, tool: &Shape) -> Part {
+    pub fn and(&self, tool: &Shape) -> Part {
         Part::of(boolean(BooleanOp::Fuse, &self.shape, tool).unwrap())
     }
 
     /// A hole of `radius` along z about (x, y), from `low` to `high`.
-    pub fn bored(self, [x, y]: [f64; 2], radius: f64, low: f64, high: f64) -> Part {
+    pub fn bored(&self, [x, y]: [f64; 2], radius: f64, low: f64, high: f64) -> Part {
         self.less(&rod([x, y, low], [x, y, high], radius))
     }
 
@@ -96,6 +96,14 @@ impl Part {
         let faces = (1..).zip(&self.description.faces);
         let found = faces.filter(|(_, face)| about(face, at, radius));
         found.map(|(number, _)| number).collect()
+    }
+
+    /// The same, the highest first.
+    pub fn rounds_down(&self, at: [f64; 2], radius: f64) -> Vec<u32> {
+        let up = |face: &u32| self.description.faces[*face as usize - 1].centroid[2];
+        let mut found = self.rounds(at, radius);
+        found.sort_by(|a, b| up(b).total_cmp(&up(a)));
+        found
     }
 
     /// Its round face of `radius` about the line along z at (x, y).
@@ -224,7 +232,8 @@ pub fn whole(reading: Reading) -> Result<Vec<Stack>, Reading> {
     }
 }
 
-/// How the screws of `diameter` go through `entries`, each a plate's walls.
+/// How the screws of `diameter` go through `entries`, each a plate's walls, their heads and
+/// nuts half as wide again.
 pub fn read(
     parts: &[&Part],
     entries: &[Vec<Wall>],
@@ -242,10 +251,24 @@ pub fn read_listed(
     diameter: f64,
     tapped: bool,
 ) -> Result<Vec<Stack>, Reading> {
+    let across = 1.5 * diameter;
+    let nut = (!tapped).then_some(across);
+    read_across(parts, entries, diameter, across, nut)
+}
+
+/// The same, each head and nut as wide as is said: tapped, if no nut's is.
+pub fn read_across(
+    parts: &[&Part],
+    entries: &[Entry],
+    diameter: f64,
+    head: f64,
+    nut: Option<f64>,
+) -> Result<Vec<Stack>, Reading> {
     let holes = Holes {
         entries,
         diameter: mm(diameter),
-        tapped,
+        head: mm(head),
+        nut: nut.map(mm),
     };
     whole(stacks(&bodies(parts), &holes))
 }

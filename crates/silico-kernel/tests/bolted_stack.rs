@@ -8,11 +8,11 @@ use std::f64::consts::PI;
 
 use super::bolted_parts::{
     AT, Part, about, assert_at, bar, bar_of, bodies, cone, cornered, engaged, hole, hole_part, mm,
-    one, reaches, read, rod, tapped, tapped_reach, thicknesses, wall,
+    one, reaches, read, read_across, rod, tapped, tapped_reach, thicknesses, wall,
 };
 use silico_core::bolted::hole::{Hole, Wall};
 use silico_core::bolted::reach::{Bound, Edges};
-use silico_core::bolted::stack::{Fault, Foot, Near, Side, Stack};
+use silico_core::bolted::stack::{Entry, Fault, Foot, Near, Over, Side, Stack};
 use silico_core::document::Angle;
 use silico_kernel::{boolean, make_faces, point_distance, prism, translate};
 use silico_protocol::{BooleanOp, Curve, ElementRef, FaceRegions, Region, SketchPlane, Surface};
@@ -249,6 +249,110 @@ fn a_head_sits_on_the_first_floor_and_each_wider_part_past_it_is_said() {
     assert_eq!(nut.parts, [hole_part(18.0, 18.0, 10.6)]);
 }
 
+/// The one screw through a hole 11 across at [`AT`] in each of two plates, by the lowest
+/// length of its wall there, its head and its nut as wide as said.
+fn as_wide(upper: &Part, lower: &Part, head: f64, nut: f64) -> Stack {
+    let lowest = |body: usize, part: &Part| {
+        let walls = part.rounds_down(AT, 5.5);
+        Entry::Walls(vec![wall(body, *walls.last().unwrap())])
+    };
+    let listed = [lowest(0, upper), lowest(1, lower)];
+    let stacks = read_across(&[upper, lower], &listed, 10.0, head, Some(nut));
+    stacks.unwrap().remove(0)
+}
+
+#[test]
+fn a_head_goes_down_to_the_deepest_floor_that_takes_it_and_no_farther() {
+    // Plates 20 thick, a hole 11 across through each.
+    let base = bar(-12.0, 0.0, 5.5);
+    let plain = || bar(0.0, 20.0, 5.5);
+    let sunk = |radius: f64| plain().bored(AT, radius, 9.4, 21.0);
+    let undercut = sunk(9.0).bored(AT, 9.5, 9.4, 10.4);
+    let relieved = plain().bored(AT, 9.0, 5.0, 15.0);
+    let opened = plain().bored(AT, 9.0, 5.0, 15.0).bored(AT, 6.0, 15.0, 21.0);
+    let recessed = sunk(9.0).bored(AT, 15.0, 15.0, 21.0);
+    // Each plate, the head's width, where it sits, its seat's inner edge, and the floor it's
+    // over, if it is: how far up that is, and how wide it opens.
+    let on_floor = |part, head| (part, head, 9.4, 11.0, None::<(f64, f64)>);
+    let over = |part, head, at, inner, floor| (part, head, at, inner, Some(floor));
+    for (what, (part, head, at, inner, floor)) in [
+        ("undercut at its foot", on_floor(&undercut, 18.0)),
+        (
+            "with a ring's groove",
+            on_floor(&sunk(9.0).bored(AT, 9.5, 14.0, 15.0), 18.0),
+        ),
+        ("in a recess", on_floor(&recessed, 18.0)),
+        // A relief in the middle of a hole as wide past it is no floor; and past it wider, no
+        // head goes down to it, if a narrow one would.
+        ("relieved", (&relieved, 18.0, 20.0, 11.0, None)),
+        ("opened", over(&opened, 18.0, 20.0, 12.0, (5.0, 12.0))),
+        ("opened, narrow", (&opened, 12.0, 5.0, 11.0, None)),
+        (
+            "stepped",
+            over(
+                &plain().bored(AT, 6.0, 10.0, 21.0),
+                18.0,
+                20.0,
+                12.0,
+                (10.0, 12.0),
+            ),
+        ),
+        // Wider than a floor's opening by a half, or by a nanometre.
+        ("tight", over(&sunk(8.75), 18.0, 20.0, 17.5, (9.4, 17.5))),
+        (
+            "tight by a hair",
+            over(&sunk(9.0), 18.000_001, 20.0, 18.0, (9.4, 18.0)),
+        ),
+        (
+            "undercut, a washer",
+            over(&undercut, 20.0, 20.0, 18.0, (9.4, 18.0)),
+        ),
+        (
+            "in a recess, a washer",
+            over(&recessed, 20.0, 15.0, 18.0, (9.4, 18.0)),
+        ),
+    ] {
+        let stack = as_wide(part, &base, head, 15.0);
+        assert_eq!(thicknesses(&stack), [mm(at), mm(12.0)], "{what}");
+        let seat = &stack.head;
+        let is = (seat.face, seat.inner);
+        assert_eq!(is, (part.flat(2, at), mm(inner)), "{what}");
+        let floor = floor.map(|(up, opening)| Over {
+            face: part.flat(2, up),
+            opening: mm(opening),
+            below: mm(at - up),
+        });
+        assert_eq!(seat.over, floor, "{what}");
+    }
+    // What's in the plate's thickness is under the seat, and what's past that the seat's.
+    let washer = as_wide(&recessed, &base, 20.0, 15.0);
+    assert_eq!(
+        washer.plates[0].parts,
+        [vec![hole_part(18.0, 18.0, 5.6)], vec![]]
+    );
+    assert_eq!(washer.head.parts, [hole_part(30.0, 30.0, 5.0)]);
+    // The undercut leaves it the more room.
+    let room = |part: &Part| as_wide(part, &base, 18.0, 15.0).head.room;
+    assert_eq!(room(&undercut), Some(mm(19.0)));
+
+    // A nut 16 across its flats is 32 / √3 across its corners, to the nanometre above that.
+    let top = bar(20.0, 32.0, 5.5);
+    for (across, thick) in [(18.475_209, 9.4), (18.475_208, 20.0)] {
+        let sunk = plain().bored(AT, across / 2.0, -1.0, 10.6);
+        let stack = as_wide(&top, &sunk, 15.0, 18.475_209);
+        assert_eq!(thicknesses(&stack), [mm(12.0), mm(thick)]);
+        let Foot::Nut(nut) = &stack.foot else {
+            panic!("{:?}", stack.foot)
+        };
+        let over = Over {
+            face: sunk.flat(2, 10.6),
+            opening: mm(across),
+            below: mm(10.6),
+        };
+        assert_eq!(nut.over, (thick > 10.0).then_some(over), "{across}");
+    }
+}
+
 #[test]
 fn a_plate_that_fits_in_the_others_counterbore_meets_its_floor() {
     // A block 100 × 100 × 30, ⌀11 through it at (20, 20) of a frame moved to its middle, in
@@ -279,6 +383,16 @@ fn a_plate_that_fits_in_the_others_counterbore_meets_its_floor() {
     assert_eq!(stack.head.room, Some(mm(50.0)));
     // The same level with the rim: 20 of air under it, and not clamped.
     apart(20.0)(meets(&round(25.0, 30.0, 34.0)));
+    // Undercut 62 across at its foot, 1 high, as a register is, the recess opens no wider.
+    let undercut = Part::block([-30.0, -30.0, 0.0], [100.0, 100.0, 30.0])
+        .bored(AT, 30.0, 10.0, 31.0)
+        .bored(AT, 31.0, 10.0, 11.0)
+        .bored(AT, 5.5, -1.0, 11.0);
+    let meets_it = |cap: &Part| one(&[(cap, 5.5), (&undercut, 5.5)], 10.0, false);
+    let stack = meets_it(&round(25.0, 10.0, 14.0)).unwrap();
+    assert_eq!(thicknesses(&stack), [mm(4.0), mm(10.0)]);
+    apart(20.0)(meets_it(&round(25.0, 30.0, 34.0)));
+    apart(-20.0)(meets_it(&round(30.5, 10.0, 14.0)));
     // Exactly as wide as the recess, it fits; 4 nm wider, it doesn't, and overlaps the rim.
     let stack = meets(&round(30.0, 10.0, 14.0)).unwrap();
     assert_eq!(thicknesses(&stack), [mm(4.0), mm(10.0)]);

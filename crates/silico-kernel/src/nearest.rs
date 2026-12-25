@@ -1,7 +1,9 @@
 //! The nearest face of a shape to each of a list of lines, never said to be farther than it is.
 //!
-//! OCCT works out where a line is nearest a plane, a cylinder, or a sphere. On any other surface
-//! (a cone or a torus, or one of revolution, of extrusion, offset, or a spline's) it seeks one
+//! OCCT works out where a line is nearest a cylinder, a sphere, or a plane along it; and a line
+//! that leans on a plane is nearest it at an end of the line or on an edge of the face, unless
+//! it goes through it, as a hole's axis does through no face of its plate. On any other surface
+//! (a cone or a torus, or one of revolution, of extrusion, offset, or a spline's) OCCT seeks one
 //! place with a swarm of particles and refines that; and where that fails it has only the
 //! line's ends and the face's edges left, and says the face is farther than it is: beside a
 //! drilled hole's point, by up to 2 mm (docs/ports/measure.md). A joint would then take a plate

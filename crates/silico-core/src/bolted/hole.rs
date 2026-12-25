@@ -9,14 +9,14 @@
 //! another surface past them, and a hole's edge in it is whole where its arcs close.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 use silico_protocol::vec3::{cross, dot, norm, normalize, sub};
 use silico_protocol::{Axis, Description, EdgeCurve, EdgeDescription, Surface, Topology};
 
-use crate::document::{Angle, AxisToken, Length};
+use crate::document::{Angle, Length};
 use crate::joined::Joined;
-use crate::lines::{line_plane_angle, parallel, point_to_line};
+use crate::lines::{line_plane_angle, parallel, point_to_line, square_to};
 
 /// A finished body, as its model describes it.
 #[derive(Debug, Clone, Copy)]
@@ -289,30 +289,42 @@ pub(super) struct Way {
     pub rim: Option<Rim>,
     steps: Vec<Step>,
     pub end: End,
+    /// How near the axis what narrows it past an uneven end comes, as the end of a relief that
+    /// a port breaks does: nothing wider goes in past that.
+    lets: f64,
 }
 
 impl Way {
-    /// Its edge in each flat face a wider part rises from, and the radius of that, from the
-    /// wall out: of those a head could get to from outside, as a counterbore's floor. Past the
-    /// floor of a relief in the middle of a hole there's something narrower, and past a
-    /// groove's in a counterbore's wall.
+    /// Its floors, from the wall out: its edge in each flat face that a wider part rises from,
+    /// and that one's opening, how near the axis the hole comes from there out, where that's
+    /// farther than its edge. The end of a relief in the middle of a hole opens no wider, nor
+    /// does the side of a groove in a counterbore's wall.
     pub fn floors(&self) -> impl Iterator<Item = (&Rim, f64)> {
         let steps = self.steps.iter().enumerate();
         steps.filter_map(|(n, step)| {
-            let (flat, radius) = (step.flat.as_ref()?, step.start.radius);
-            let mut past = self.steps.iter().skip(n);
-            let is_open = past.all(|past| nm(past.narrowest - radius) >= -MEETS);
-            (is_open && nm(radius - flat.radius) > 0).then_some((flat, radius))
+            let flat = step.flat.as_ref()?;
+            let past = self.steps.iter().skip(n).map(|past| past.narrowest);
+            let opening = past.fold(self.lets, f64::min);
+            (nm(opening - flat.radius) > MEETS).then_some((flat, opening))
         })
     }
 
-    /// Its edge in the first flat face out from the wall that a head or a nut can sit on.
-    pub fn seat(&self) -> Option<&Rim> {
-        let floor = self.floors().next().map(|(rim, _)| rim);
-        floor.or(match &self.end {
-            End::Flat(rim) => Some(rim),
-            _ => None,
-        })
+    /// What something that `goes_in` an opening, given its radius, comes to rest on: the
+    /// deepest floor it gets to, or the flat face the hole opens in, none if that isn't one;
+    /// and the floor under that, the nearest, whose opening it's too wide for.
+    pub fn rest(&self, goes_in: impl Fn(f64) -> bool) -> (Option<&Rim>, Option<(&Rim, f64)>) {
+        let mut under = None;
+        // None is narrower than the one before it.
+        for (floor, opening) in self.floors() {
+            if goes_in(opening) {
+                return (Some(floor), under);
+            }
+            under = Some((floor, opening));
+        }
+        match &self.end {
+            End::Flat(rim) => (Some(rim), under),
+            _ => (None, under),
+        }
     }
 
     /// The hole's parts past its wall, going out: those in its plate, where that starts or ends
@@ -429,9 +441,8 @@ impl<'r> Bore<'r> {
 
 /// The angle about `axis` of the direction `to`, from one that's the axis's own, in radians.
 fn angle(axis: &Axis, to: [f64; 3]) -> f64 {
-    let along = normalize(axis.direction);
-    let x = normalize(cross(along, AxisToken::default_x(along).axis()));
-    libm::atan2(dot(to, cross(along, x)), dot(to, x))
+    let [x, y] = square_to(normalize(axis.direction));
+    libm::atan2(dot(to, y), dot(to, x))
 }
 
 /// The part of a turn about an axis that an edge takes, in radians: from where, and how far on
@@ -456,18 +467,19 @@ impl Turn {
     fn takes(&self, to: f64) -> bool {
         self.along(to) <= self.by.abs()
     }
+}
 
-    /// An angle in it: the middle of its longest part with none of `others` in it.
-    fn clear_of(&self, others: impl Iterator<Item = f64>) -> f64 {
-        let long = self.by.abs();
-        let others = others.map(|to| self.along(to)).filter(|&far| far < long);
-        let mut ends: Vec<f64> = [0.0, long].into_iter().chain(others).collect();
-        ends.sort_by(f64::total_cmp);
-        let parts = ends.iter().zip(ends.iter().skip(1));
-        let longest = parts.max_by(|(a, b), (c, d)| (*b - *a).total_cmp(&(*d - *c)));
-        let middle = longest.map_or(0.0, |(a, b)| (a + b) / 2.0);
-        self.from + middle.copysign(self.by)
-    }
+/// The middle of the widest gap between `angles` round a whole turn.
+fn clear_of(angles: impl Iterator<Item = f64>) -> f64 {
+    let mut angles: Vec<f64> = angles.map(|angle| angle.rem_euclid(TAU)).collect();
+    angles.sort_by(f64::total_cmp);
+    let Some(first) = angles.first() else {
+        return 0.0;
+    };
+    let past = angles.iter().skip(1).copied().chain([first + TAU]);
+    let gaps = angles.iter().zip(past);
+    let widest = gaps.max_by(|(a, b), (c, d)| (b - *a).total_cmp(&(d - *c)));
+    widest.map_or(0.0, |(a, b)| (a + b) / 2.0)
 }
 
 /// How near an edge of a flat face comes to a point of its plane, where, and how far from it
@@ -588,7 +600,7 @@ impl<'a> Read<'a> {
     }
 
     /// The face past `edge` from `face`, by the first of its pieces: none past a seam.
-    fn past(&self, edge: u32, face: u32) -> Option<u32> {
+    pub fn past(&self, edge: u32, face: u32) -> Option<u32> {
         self.pieces(self.piece_past(edge, face)?).first().copied()
     }
 
@@ -598,11 +610,25 @@ impl<'a> Read<'a> {
         past.collect::<BTreeSet<u32>>().into_iter().collect()
     }
 
-    /// Which of the faces past an uneven end to name: the first that isn't flat, or the first;
-    /// or, there being none, the hole's own `wall`.
-    pub fn named(&self, faces: &[u32], wall: u32) -> u32 {
-        let round = faces.iter().find(|&&face| !self.is_flat(face));
-        *round.or(faces.first()).unwrap_or(&wall)
+    /// Which of the faces past an uneven end of a hole about `axis` to name: the first that's
+    /// neither flat across it, as what it ought to open in is, nor about it, as its own are; or
+    /// the first; or, there being none, its own `wall`.
+    pub fn named(&self, faces: &[u32], wall: u32, axis: &Axis) -> u32 {
+        let is_its_own = |face: u32| match self.surface(face) {
+            Some(Surface::Plane { normal, .. }) => parallel(*normal, axis.direction),
+            surface => surface.is_some_and(|surface| is_about(surface, axis)),
+        };
+        let other = faces.iter().find(|&&face| !is_its_own(face));
+        *other.or(faces.first()).unwrap_or(&wall)
+    }
+
+    /// Whether `face` is flat, and faces back along `out`, if only leaning.
+    fn faces_back(&self, face: u32, out: [f64; 3]) -> bool {
+        let Some(Surface::Plane { normal, .. }) = self.surface(face) else {
+            return false;
+        };
+        let is_along = line_plane_angle(out, *normal).is_none_or(|by| by.ndeg() == 0);
+        dot(*normal, out) < 0.0 && !is_along
     }
 
     /// How far `face` goes along `out` from `axis`'s origin, by its edges' ends and middles.
@@ -672,7 +698,7 @@ impl<'a> Read<'a> {
 
     /// `edge` and those of `face`'s others that are joined to it, through each other or not, by
     /// a vertex they share.
-    fn loop_of(&self, edge: u32, face: u32) -> Vec<u32> {
+    pub fn loop_of(&self, edge: u32, face: u32) -> Vec<u32> {
         let ends = |edge: u32| {
             let ends = place(edge).and_then(|at| self.body.topology.edge_vertices.get(at));
             ends.map_or(&[][..], Vec::as_slice)
@@ -811,6 +837,36 @@ impl<'a> Read<'a> {
         })
     }
 
+    /// Where the way `out` comes out in a flat face across `axis` and in others too, as a
+    /// relief whose mouth runs into its plate's chamfer does: its edge in that face, in part a
+    /// circle, and the face of the hole it's the end of.
+    pub fn torn(&self, way: &Way, axis: &Axis, out: [f64; 3]) -> Option<(Rim, u32)> {
+        let (End::Uneven(past), Some(last)) = (&way.end, way.steps.last()) else {
+            return None;
+        };
+        let is_open = |face: &&u32| {
+            let normal = match self.surface(**face) {
+                Some(Surface::Plane { normal, .. }) => *normal,
+                _ => return false,
+            };
+            parallel(normal, axis.direction) && dot(normal, out) > 0.0
+        };
+        let face = *past.iter().find(is_open)?;
+        let edges = self.edges(face).iter().copied();
+        let edges = edges.filter(|&edge| self.past(edge, face) == Some(last.face));
+        let edges: Vec<u32> = edges.collect();
+        let at = self.edge(*edges.first()?)?.start;
+        Some((
+            Rim {
+                face,
+                edges,
+                radius: point_to_line(at, axis.origin, axis.direction),
+                center: on_axis(axis, out, dot(sub(at, axis.origin), out)),
+            },
+            last.face,
+        ))
+    }
+
     /// How far off `axis` each end and middle of `edges` is.
     fn offs(&self, edges: &[u32], axis: &Axis) -> impl Iterator<Item = f64> {
         let edges = edges.iter().filter_map(|&edge| self.edge(edge));
@@ -818,73 +874,141 @@ impl<'a> Read<'a> {
         places.map(|at| point_to_line(at, axis.origin, axis.direction))
     }
 
-    /// Whether `face`, about `axis`, comes nearer it going out along `out` from where the hole
-    /// meets it, `radius` off the axis at `from`: a drill's point, a ball's far half, a
-    /// rounded corner, or a bead.
-    fn narrows(
-        &self,
-        face: u32,
-        axis: &Axis,
-        out: [f64; 3],
-        (radius, from): (f64, [f64; 3]),
-    ) -> bool {
-        match self.surface(face) {
-            Some(Surface::Cone {
-                axis: its,
-                half_angle,
-                ..
-            }) => half_angle * dot(its.direction, out) < 0.0,
-            Some(Surface::Sphere { axis: its, .. }) => nm(dot(sub(its.origin, from), out)) <= MEETS,
-            Some(Surface::Torus { .. }) => {
-                let all = [self.edges(face), self.seams(face)];
-                let mut offs = all.into_iter().flat_map(|edges| self.offs(edges, axis));
-                offs.any(|off| nm(off - radius) < -MEETS)
+    /// How near `edge` comes to `axis`: just so if it's straight, or a circle's about a line
+    /// along it; else by its ends and its middle.
+    fn off(&self, edge: u32, axis: &Axis) -> f64 {
+        let Some(about) = self.edge(edge) else {
+            return f64::INFINITY;
+        };
+        let along = normalize(axis.direction);
+        // Seen along the axis, which is the origin.
+        let seen = |at: [f64; 3]| {
+            let to = sub(at, axis.origin);
+            sub(to, along.map(|c| c * dot(to, along)))
+        };
+        let near = self.offs(&[edge], axis).fold(f64::INFINITY, f64::min);
+        match &about.curve {
+            curve if curve.is_straight() => {
+                let (from, way) = (seen(about.start), sub(seen(about.end), seen(about.start)));
+                let part = (-dot(from, way) / dot(way, way)).clamp(0.0, 1.0);
+                // No number, if it's along the axis: as near all along it.
+                near.min(norm([0, 1, 2].map(|i| from[i] + part * way[i])))
             }
+            EdgeCurve::Circle { axis: its, radius } if parallel(its.direction, along) => {
+                let middle = seen(its.origin);
+                if self.turns_past(edge, its, middle.map(|c| -c)) {
+                    near.min((norm(middle) - radius).abs())
+                } else {
+                    near
+                }
+            }
+            _ => near,
+        }
+    }
+
+    /// Whether the flat `face`, none of whose edges `axis` meets, has it going through it: a way
+    /// out from it, seen along it, crosses the face's edges an odd number of times.
+    fn covers(&self, face: u32, axis: &Axis) -> bool {
+        let edges = self.edges(face).iter();
+        let turns: Vec<Turn> = edges.filter_map(|&edge| self.turn(edge, axis)).collect();
+        let ends = turns
+            .iter()
+            .flat_map(|turn| [turn.from, turn.from + turn.by]);
+        let way = clear_of(ends);
+        !turns
+            .iter()
+            .filter(|turn| turn.takes(way))
+            .count()
+            .is_multiple_of(2)
+    }
+
+    /// Whether `face`, which a hole of `radius` about `axis` meets at `from` as it goes out along
+    /// `out`, is in the way of it: nearer the axis than that, or right across it. A flat one is
+    /// if it faces back up the hole.
+    fn blocks(&self, face: u32, axis: &Axis, radius: f64, out: [f64; 3], from: [f64; 3]) -> bool {
+        let is_in = |off: f64| nm(off - radius) < -MEETS;
+        match self.surface(face) {
+            Some(Surface::Plane { .. }) => {
+                let mut edges = self.edges(face).iter();
+                self.faces_back(face, out)
+                    && (edges.any(|&edge| is_in(self.off(edge, axis))) || self.covers(face, axis))
+            }
+            // A ball's own edges don't say how near the axis it comes at its far side.
+            Some(Surface::Sphere { axis: its, .. }) => {
+                let level = |at: [f64; 3]| nm(dot(sub(at, from), out));
+                if level(its.origin) > MEETS {
+                    // Wider past there: a cavity, if the hole doesn't go on out of it as wide.
+                    let far = self.far_end(face, axis, out);
+                    return !far.is_ok_and(|far| level(far.center) > MEETS && !is_in(far.radius));
+                }
+                // A hole's round bottom, or the outside of a ball that it comes out of.
+                let [_, widest] = self.radii(face, axis);
+                nm(widest - point_to_line(from, axis.origin, axis.direction)) <= MEETS
+            }
+            Some(surface) if is_about(surface, axis) => is_in(self.radii(face, axis)[0]),
             _ => false,
         }
     }
 
-    /// How near `face`, about `axis`, comes to it, and how far from it, from its edge `start` to
-    /// its edge `end`, if it has one: farther than both of them in a ball or a groove, and
-    /// nearer than both on a bead.
-    fn radii(&self, face: u32, axis: &Axis, start: &Rim, end: Option<&Rim>) -> [f64; 2] {
-        let ends = [start.radius, end.unwrap_or(start).radius];
-        let [near, far] = [ends[0].min(ends[1]), ends[0].max(ends[1])];
-        match (self.surface(face), end) {
-            (Some(Surface::Sphere { axis: its, radius }), Some(end)) => {
-                let [before, after] = [start, end].map(|rim| sub(rim.center, its.origin));
-                // Its middle is between them.
-                let past = dot(before, after) < 0.0;
-                [near, if past { far.max(*radius) } else { far }]
+    /// How near `face`, about `axis`, comes to it, and how far from it: by its edges' ends and
+    /// middles, and a ball's or a ring's own middle where it goes on past that both ways.
+    fn radii(&self, face: u32, axis: &Axis) -> [f64; 2] {
+        let edges = [self.edges(face), self.seams(face)].concat();
+        let offs = self.offs(&edges, axis);
+        let [near, far] = offs.fold([f64::INFINITY, 0.0], |[near, far], off: f64| {
+            [near.min(off), far.max(off)]
+        });
+        let is_both_ways = |origin: [f64; 3]| {
+            let middle = Axis { origin, ..*axis };
+            let ways = [axis.direction, axis.direction.map(|c| -c)];
+            ways.iter()
+                .all(|&out| nm(self.goes(face, &middle, out)) > MEETS)
+        };
+        match self.surface(face) {
+            Some(Surface::Sphere { axis: its, radius }) if is_both_ways(its.origin) => {
+                [near, far.max(*radius)]
             }
-            (Some(Surface::Torus { .. }), _) => {
-                let offs = self.offs(self.seams(face), axis);
-                offs.fold([near, far], |[near, far], off| {
-                    [near.min(off), far.max(off)]
-                })
+            Some(Surface::Torus {
+                axis: its,
+                major_radius,
+                minor_radius,
+            }) if is_both_ways(its.origin) => {
+                // Through its throat, or round its outside: its seam's middle is on that side.
+                let mut middles = self.seams(face).iter().filter_map(|&edge| self.edge(edge));
+                let is_throat = middles.any(|seam| {
+                    let off = point_to_line(seam.middle, axis.origin, axis.direction);
+                    off < *major_radius
+                });
+                if is_throat {
+                    [near.min(major_radius - minor_radius), far]
+                } else {
+                    [near, far.max(major_radius + minor_radius)]
+                }
             }
             _ => [near, far],
         }
     }
 
-    /// The part of a turn about `axis` that `edge` takes. One that ends in line with its start
-    /// takes the whole turn if it's closed, and none if not, straight or out and back.
+    /// The part of a turn about `axis` that `edge` takes, none if it ends in line with its
+    /// start, unless it goes all round. It turns the short way to its middle, and from there to
+    /// its end: so one that goes out past its end and back, as a port's does in a hole's wall,
+    /// turns no farther than to that.
     fn turn(&self, edge: u32, axis: &Axis) -> Option<Turn> {
         /// So little of a turn, in radians, is none: a nanometre, a millimetre off the axis.
         const NONE: f64 = 1e-6;
         let about = self.edge(edge)?;
-        let ends = [about.start, about.middle, about.end];
-        let [from, middle, end] = ends.map(|at| angle(axis, sub(at, axis.origin)));
-        let whole = Turn { from, by: TAU };
+        let to = [about.start, about.middle, about.end].map(|at| sub(at, axis.origin));
+        let [from, middle, end] = to.map(|to| angle(axis, to));
         if self.close(&[edge]) {
-            return Some(whole);
+            // Its middle is across a circle from its start, and seen from in the circle the two
+            // are more than a quarter turn apart.
+            let along = normalize(axis.direction);
+            let [start, across, _] = to.map(|to| cross(to, along));
+            return (dot(start, across) < 0.0).then_some(Turn { from, by: TAU });
         }
-        let [middle, end] = [middle, end].map(|at| whole.along(at));
-        if end.min(TAU - end) <= NONE {
-            return None;
-        }
-        let by = if middle < end { end } else { end - TAU };
-        Some(Turn { from, by })
+        let short = |a: f64, b: f64| (b - a + PI).rem_euclid(TAU) - PI;
+        let by = short(from, middle) + short(middle, end);
+        (by.abs() > NONE).then_some(Turn { from, by })
     }
 
     /// Whether the part of a turn about `axis` that `edge` takes has the direction `to` in it.
@@ -902,6 +1026,9 @@ impl<'a> Read<'a> {
         };
         let along = |at: [f64; 3]| dot(sub(at, axis.origin), out);
         let ends = along(about.start).min(along(about.end));
+        if parallel(normal, out) {
+            return ends;
+        }
         let Some(Surface::Cylinder { radius, .. }) = self.surface(face) else {
             // Of no other is it worked out, and no place of it is nearer than where it starts.
             return -self.goes(face, axis, out.map(|c| -c));
@@ -915,81 +1042,51 @@ impl<'a> Read<'a> {
         ends.min(level + radius * norm(aside) / facing)
     }
 
-    /// Which of `around`, edges that together go all round the end of a face about `axis`, the
-    /// face starts at going out along `out`, and doesn't end at. In line with any place of one,
-    /// it starts at the first edge it has there, ends at the next, and so on: so how many come
-    /// before that one says which it is. One more does, its mouth, where that isn't among them:
-    /// where the face isn't open along its side. An edge along the axis is neither.
-    fn starts(&self, around: &[u32], is_open: bool, axis: &Axis, out: [f64; 3]) -> Vec<u32> {
-        // Each is taken to be as far along as its own middle.
-        let turns = around.iter().filter_map(|&edge| {
-            let far = dot(sub(self.edge(edge)?.middle, axis.origin), out);
-            Some((edge, self.turn(edge, axis)?, far))
-        });
-        let turns: Vec<(u32, Turn, f64)> = turns.collect();
-        let starts = turns.iter().filter(|(edge, own, far)| {
-            let others = || turns.iter().filter(|(other, ..)| other != edge);
-            // In line with where two others join, the last bits would say if one is met or both.
-            let ends = others().flat_map(|(_, turn, _)| [turn.from, turn.from + turn.by]);
-            let to = own.clear_of(ends);
-            let before = others().filter(|(_, turn, its)| turn.takes(to) && its < far);
-            (before.count() + usize::from(!is_open)).is_multiple_of(2)
-        });
-        starts.map(|(edge, ..)| *edge).collect()
-    }
-
-    /// How a hole ends where `around`, the edges at the end of its `face`, aren't one whole
-    /// circle with one face past them. It's closed by any of those past them that faces back up
-    /// it, if flat, or narrows, if about its axis: whatever is cut across it there, the rest of
-    /// that is still in a screw's way. So a flat bottom that an oil hole is drilled across
-    /// closes it. But what's past an edge the face starts at closes nothing: the face a slot is
-    /// cut in, where a slot's end is open along its side, so that the edges at its bottom go on
-    /// round to its mouth; or the lip of a T-slot, which a hole beside the slot's middle goes on
-    /// down through.
-    fn uneven(&self, around: &[u32], face: u32, axis: &Axis, out: [f64; 3]) -> End {
-        let back = out.map(|c| -c);
-        let goes = |edge: &&u32| self.edge_goes(**edge, axis, back);
-        let whole = self.edges(face).iter();
-        let mouth = whole.max_by(|a, b| goes(a).total_cmp(&goes(b)));
-        let is_open = mouth.is_some_and(|edge| around.contains(edge));
-        let starts = self.starts(around, is_open, axis, out);
-        let ends = around.iter().copied();
-        let ends: Vec<u32> = ends.filter(|edge| !starts.contains(edge)).collect();
-        let past = self.all_past(&ends, face);
+    /// What closes a hole of `radius` past `edges` of its `face`: each face past one of them
+    /// that's [in the way](Read::blocks), whatever is cut across it there, since the rest of it
+    /// is still in a screw's. So a flat bottom that an oil hole is drilled across closes it, and
+    /// a rib across a hole; and what a slot is cut in, the floor of a port, the lip of a T-slot,
+    /// and the end of a relief close nothing. One about the axis is met at the face's end.
+    fn closed_by(
+        &self,
+        edges: &[u32],
+        face: u32,
+        axis: &Axis,
+        radius: f64,
+        out: [f64; 3],
+    ) -> Option<Closed> {
+        let along = |at: [f64; 3]| dot(sub(at, axis.origin), out);
+        let end = self.goes(face, axis, out);
         let closed_at = |by: u32| -> Option<f64> {
-            let shared = ends.iter().copied();
+            let shared = edges.iter().copied();
             let shared = shared.filter(|&edge| self.past(edge, face) == Some(by));
-            match self.surface(by)? {
-                &Surface::Plane { normal, .. } => {
-                    let along = line_plane_angle(out, normal)?.ndeg() == 0;
-                    let back = dot(normal, out) < 0.0 && !along;
-                    let places = shared.map(|edge| self.meets_at(edge, face, normal, axis, out));
-                    back.then(|| places.fold(f64::INFINITY, f64::min))
-                }
-                surface if is_about(surface, axis) => {
-                    // Two faces about one axis meet in circles about it.
-                    let meets = shared.filter_map(|edge| Some(self.edge(edge)?.start));
-                    let along = |at: [f64; 3]| dot(sub(at, axis.origin), out);
-                    let from = meets.min_by(|a, b| along(*a).total_cmp(&along(*b)))?;
-                    let off = point_to_line(from, axis.origin, axis.direction);
-                    self.narrows(by, axis, out, (off, from))
-                        .then(|| along(from))
-                }
-                _ => None,
-            }
+            // Two faces about one axis meet in circles about it.
+            let meets = shared
+                .clone()
+                .filter_map(|edge| Some(self.edge(edge)?.start));
+            let from = meets.max_by(|a, b| along(*a).total_cmp(&along(*b)))?;
+            let far = match self.surface(by)? {
+                &Surface::Plane { normal, .. } => shared
+                    .map(|edge| self.meets_at(edge, face, normal, axis, out))
+                    .fold(f64::INFINITY, f64::min),
+                _ if nm(end - along(from)) <= MEETS => along(from),
+                _ => return None,
+            };
+            self.blocks(by, axis, radius, out, from).then_some(far)
         };
-        let closing = past.iter().filter_map(|&by| Some((closed_at(by)?, by)));
-        let mut closing: Vec<(f64, u32)> = closing.collect();
+        let past = self.all_past(edges, face).into_iter();
+        let mut closing: Vec<(f64, u32)> =
+            past.filter_map(|by| Some((closed_at(by)?, by))).collect();
         // Of those as near to the nanometre, the first by number, whichever way up it is.
         closing.sort_by_key(|&(far, by)| (nm(far), by));
-        match closing[..] {
-            [(far, face), ref others @ ..] => End::Closed(Closed {
-                face,
-                with: others.iter().map(|(_, face)| *face).collect(),
-                at: on_axis(axis, out, far),
-            }),
-            [] => End::Uneven(past),
-        }
+        let [(far, face), ref others @ ..] = closing[..] else {
+            return None;
+        };
+        Some(Closed {
+            face,
+            with: others.iter().map(|(_, face)| *face).collect(),
+            at: on_axis(axis, out, far),
+        })
     }
 
     /// From the hole's wall out along `out`, a unit vector, to the face it leaves its plate by,
@@ -997,17 +1094,25 @@ impl<'a> Read<'a> {
     /// narrower than the wall, and through each flat face that leaves the wall's width open and
     /// leads on from its whole edge.
     fn way(&self, wall: u32, axis: &Axis, out: [f64; 3]) -> Way {
+        let radius = match self.surface(wall) {
+            Some(Surface::Cylinder { radius, .. }) => *radius,
+            // A wall is always one.
+            _ => 0.0,
+        };
         let along = |rim: &Rim| nm(dot(sub(rim.center, axis.origin), out));
-        let mut steps: Vec<Step> = Vec::new();
-        let first = match self.far_end(wall, axis, out) {
-            Ok(rim) => rim,
-            Err(edges) => {
-                return Way {
-                    rim: None,
-                    steps,
-                    end: self.uneven(&edges, wall, axis, out),
-                };
-            }
+        let is_slim = |off: f64| nm(off - radius) < -MEETS;
+        let uneven = |edges: &[u32], face: u32| End::Uneven(self.all_past(edges, face));
+        let closed_by = |edges: &[u32], face: u32| {
+            let closed = self.closed_by(edges, face, axis, radius, out);
+            closed.map(End::Closed)
+        };
+        // By a ledge or a rib partway, or by what's left of its end where that's cut across.
+        let closed_partway = |face: u32| {
+            let rims = self.rims(face, axis);
+            let is_loose = |edge: &&u32| !rims.iter().any(|rim| rim.edges.contains(edge));
+            let loose = self.edges(face).iter().filter(is_loose);
+            let loose: Vec<u32> = loose.copied().collect();
+            closed_by(&loose, face)
         };
         let closed = |face: u32, rim: &Rim| {
             End::Closed(Closed {
@@ -1016,13 +1121,27 @@ impl<'a> Read<'a> {
                 at: rim.center,
             })
         };
-        let is_slim = |radius: f64| nm(radius - first.radius) < -MEETS;
+        let mut steps: Vec<Step> = Vec::new();
+        let first = match (self.far_end(wall, axis, out), closed_partway(wall)) {
+            (Ok(rim), None) => rim,
+            (far, closed) => {
+                let end = |edges: &Vec<u32>| uneven(edges, wall);
+                let end = closed.or_else(|| far.as_ref().err().map(end));
+                return Way {
+                    rim: far.ok(),
+                    steps,
+                    end: end.unwrap_or(End::Uneven(Vec::new())),
+                    // With no floor before it, nothing comes to that.
+                    lets: f64::INFINITY,
+                };
+            }
+        };
         let mut rim = first.clone();
         // Each turn goes farther out, so it ends.
         let end = loop {
             let past = self.all_past(&rim.edges, rim.face);
             let [next] = past[..] else {
-                break self.uneven(&rim.edges, rim.face, axis, out);
+                break closed_by(&rim.edges, rim.face).unwrap_or(End::Uneven(past));
             };
             let from = Rim {
                 face: next,
@@ -1033,53 +1152,62 @@ impl<'a> Read<'a> {
                     let back = dot(*normal, out) < 0.0;
                     match self.goes_on(&from, back, axis, out) {
                         Some((edge, on)) if !is_slim(edge.radius) => (Some(from), edge, on),
-                        _ if back => break closed(next, &from),
+                        _ if back => {
+                            break closed_by(&rim.edges, rim.face).unwrap_or(End::Uneven(past));
+                        }
                         _ => break End::Flat(from),
                     }
                 }
                 Some(surface) if is_about(surface, axis) => (None, from, next),
                 _ => break End::Uneven(past),
             };
-            let step = |end: Option<Rim>| {
-                let [narrowest, widest] = self.radii(face, axis, &start, end.as_ref());
-                Step {
-                    flat: flat.clone(),
-                    face,
-                    start: start.clone(),
-                    narrowest,
-                    widest,
-                    end,
-                }
-            };
-            match self.far_end(face, axis, out) {
-                // It goes back round the hole's mouth, as the crown of a boss does, so that's
-                // what the hole opens in.
-                Ok(far) if along(&far) <= along(&start) => break End::Uneven(vec![face]),
-                Ok(far) => {
-                    let step = step(Some(far.clone()));
-                    if is_slim(step.narrowest) {
-                        break closed(face, &start);
-                    }
-                    steps.push(step);
-                    rim = far;
-                }
-                Err(_) if self.narrows(face, axis, out, (start.radius, start.center)) => {
-                    break closed(face, &start);
-                }
-                // It's wider past its edge, and closes at its far side.
-                Err(_) if matches!(self.surface(face), Some(Surface::Sphere { .. })) => {
-                    break closed(face, &start);
-                }
-                Err(edges) => {
-                    steps.push(step(None));
-                    break self.uneven(&edges, face, axis, out);
-                }
+            let [narrowest, widest] = self.radii(face, axis);
+            let far = self.far_end(face, axis, out);
+            // It goes back round the hole's mouth, as the crown of a boss does, so that's what
+            // the hole opens in.
+            if far.as_ref().is_ok_and(|far| along(far) <= along(&start)) {
+                break End::Uneven(vec![face]);
             }
+            // A ball that nothing whole leads on out of is wider past its edge, and closes at
+            // its far side.
+            let is_ball = matches!(self.surface(face), Some(Surface::Sphere { .. }));
+            if is_slim(narrowest) || (is_ball && far.is_err()) {
+                break closed(face, &start);
+            }
+            steps.push(Step {
+                flat,
+                face,
+                start,
+                narrowest,
+                widest,
+                end: far.as_ref().ok().cloned(),
+            });
+            match (far, closed_partway(face)) {
+                (Ok(far), None) => rim = far,
+                (_, Some(end)) => break end,
+                (Err(edges), None) => break uneven(&edges, face),
+            }
+        };
+        let lets = match &end {
+            End::Uneven(past) => {
+                let near = past.iter().map(|&face| match self.surface(face) {
+                    Some(Surface::Plane { .. }) if self.faces_back(face, out) => {
+                        let edges = self.edges(face).iter();
+                        let offs = edges.map(|&edge| self.off(edge, axis));
+                        offs.fold(f64::INFINITY, f64::min)
+                    }
+                    Some(surface) if is_about(surface, axis) => self.radii(face, axis)[0],
+                    _ => f64::INFINITY,
+                });
+                near.fold(f64::INFINITY, f64::min)
+            }
+            _ => f64::INFINITY,
         };
         Way {
             rim: Some(first),
             steps,
             end,
+            lets,
         }
     }
 

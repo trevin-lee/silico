@@ -2,9 +2,9 @@
 //! and as a bolted joint reads its holes' axes, so the two agree: whether two lines are
 //! parallel, and how far a point is from one.
 
-use silico_protocol::vec3::{cross, dot, norm, sub};
+use silico_protocol::vec3::{cross, dot, norm, normalize, sub};
 
-use crate::document::Angle;
+use crate::document::{Angle, AxisToken};
 
 /// The angle between two lines of directions `d1` and `d2`, 0 to 90, rounded to the
 /// nanodegree: the one test of whether two lines are parallel, for `angle`,
@@ -28,6 +28,13 @@ pub(crate) fn line_plane_angle(d: [f64; 3], n: [f64; 3]) -> Option<Angle> {
 /// The perpendicular distance from `p` to the line through `point` along `direction`.
 pub(crate) fn point_to_line(p: [f64; 3], point: [f64; 3], direction: [f64; 3]) -> f64 {
     norm(cross(sub(p, point), direction)) / norm(direction)
+}
+
+/// Two directions square to the unit vector `along` and to each other, unit vectors too, the
+/// second a quarter turn on from the first about it: always the same two for one `along`.
+pub(crate) fn square_to(along: [f64; 3]) -> [[f64; 3]; 2] {
+    let x = normalize(cross(along, AxisToken::default_x(along).axis()));
+    [x, cross(along, x)]
 }
 
 /// How far apart two segments are, each from one end to the other, and where on `b` that is:

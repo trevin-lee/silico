@@ -157,7 +157,8 @@ DistanceOut point_distance(const Shape &shape, Kind kind, uint32_t index, const 
 // A shape's faces (in TopExp::MapShapes order), each with its box, to be asked how far they
 // are from a line or a point, each measured as `point_distance` measures an element from a
 // point: the line made an edge, and first. A plane, a cylinder, or a sphere is measured from
-// the whole line, since OCCT works out where that's nearest; any other face only from points.
+// the whole line, which goes through no face: OCCT can't miss where that's nearest
+// (`is_worked_out`). Any other face is measured only from points.
 class BoxedFaces {
 public:
   explicit BoxedFaces(const Shape &shape);
