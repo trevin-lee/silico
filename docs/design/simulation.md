@@ -97,7 +97,7 @@ The other kinds, laid out here to be read:
 | `mesh` | required | 1.5 |
 | `note` | optional | as a feature's |
 
-- **`bodies` is a list of one,** so a study written today already has the form a study of two bodies in one part will have. It names the start, not the last feature, because the start stays put while the body is worked on. Every read and error gives both, since `mass_properties` and `elements` name a body by its last.
+- **`bodies` is a list of one,** so a study written today already has the form a study of two bodies in one part will have. It names the start, not the last feature, because the start stays put while the body is worked on. Every read gives both, since `mass_properties` and `elements` name a body by its last; an error names the start.
 - **The body's material is the body's.** A study neither stores nor overrides one (U3). An override can come later as a key.
 - **A fixture's or a load's ID is unique within the study,** both lists together, as a sketch's points and constraints are. A path is `loads.00000002.force` or `fixtures.00000001.faces.0`, with the study's ID as the `feature`, in errors, `set_field`, and `diff` alike.
 - **`name` is required on each,** filled by the adder with the kind and the lowest number not in use: *Fixed 1*, *Roller 1*, *Force 1*, *Pressure 1*, *Gravity 1*.
@@ -134,7 +134,7 @@ The other kinds, laid out here to be read:
 {"id": "y0000002", "type": "frequency", "v": 1, "name": "Bracket's frequencies", "bodies": ["p0000001"], "fixtures": [], "modes": 8, "mesh": {"size": {"type": "automatic"}}}
 ```
 
-A load that does nothing would be a document that says something untrue, and it would start to count the day a preloaded study is built. Refused now, it can arrive with one meaning. FreeCAD drops such loads with no word (the port note, 2).
+That's laid out to be read, not in canonical form. A load that does nothing would be a document that says something untrue, and it would start to count the day a preloaded study is built. Refused now, it can arrive with one meaning. FreeCAD drops such loads with no word (the port note, 2).
 
 **1.7 What the gate checks, and what the model checks.** **A study never stops an edit of the model.** The gate reads a study's text alone: its forms, ranges, counts, IDs unlike each other, and expressions.
 
@@ -167,7 +167,7 @@ What that gives up should be plain. A reviewer of a pull request can't see what 
 | `remove_feature` or `move_feature` that changes where the body starts | `bodies.0` follows, exactly where a body's `material` does, and is listed in `rewired`, `from` the old start `to` the new. **Putting the start back** takes one step more, as it does for a material (the materials design, 3.3): set `bodies.0` back to `from`, once the feature is added again and before its consumer's `base` is set |
 | Any other edit that takes a face | Found at the rebuild |
 | Unsuppressing, or undo | Whole again with nothing edited, and a kept result is current again |
-| `set_field` with the study's ID | Any path but an `id`, a `type`, a `v`, and `mesh.size.type`, refused as a feature's are. Null removes a fixture or a load, and that path set to what `before` gave puts it back, its `id` and `type` as they were. (A sketch's members can't be added or removed so; a study's can, since nothing else names one) |
+| `set_field` with the study's ID | Any path but an `id`, a `type`, a `v`, and `mesh.size.type`, refused as a feature's are. A fixture or a load may be given whole at its path. Null removes it. A member's `id` must be its path's. Where that ID is there already, its `type` must be the one it has; where it isn't, the member is added, so what `before` gave puts one back. (A sketch's members can't be added or removed so; a study's can, since nothing else names one) |
 | `remove_feature` with the study's ID | Takes it out and answers with it, as `add_study` takes it back |
 | `suppress_feature` or `move_feature` on a study | Refused: it has no place in the timeline |
 | `rename_parameter`, `remove_parameter`, `parameters`' `readers`, and the sketch edits that list the names they touch | Read a study's expressions and names as any feature's |
@@ -211,7 +211,7 @@ FreeCAD and SolidWorks both let the edit through and leave the load dangling. A 
 
   ```json
   {"body": "p0000001", "motion": "slide", "axis": "y", "direction": [0, 1, 0], "point": null}
-  {"body": "p0000001", "motion": "turn", "axis": "x", "direction": [1, 0, 0], "point": [18.0196, 20, 13.014]}
+  {"body": "p0000001", "motion": "turn", "axis": "x", "direction": [1, 0, 0], "point": [18.019555, 20, 13.014015]}
   ```
 
   `direction` is a unit vector whose first component that isn't 0 is positive. `axis` is given within 10⁻⁶ rad of one. `point` is the body's centre of mass. Where two slides are free: first each global axis in their plane, in x, y, z order; then the first of x, y, z that isn't along n, less its part along n; then n crossed with that. Slides come before turns.
@@ -267,7 +267,7 @@ Two workers are new. Each is started for one job and stopped after it, as the ST
 
 **4.3 All of them or none.** `silico serve` and `silico study` start only with all six workers and `ccx` beside them, naming each one missing and where it looked, as they do with four today: an installation without one is broken. The app does too once it has the workspace, which is the GPUI app and never the egui one. It has a cost: from then on every test that starts `silico serve` needs `ccx` built in its lane.
 
-**4.4 Requests are bytes that fit a frame** (512 MiB). By arithmetic, a deck at the cap of 1,000,000 nodes is about 125 MB, some 93 MB more with gravity along a slanted plane, and its results about 92 MB. A test proves it with a made mesh and no solver (**W8**).
+**4.4 Requests are bytes that fit a frame** (512 MiB). By arithmetic, a deck at the cap of 1,000,000 nodes is about 125 MB, some 93 MB more with gravity along a slanted plane, and its results about 92 MB. A test proves it with a made mesh, gravity along a slanted plane, and no solver (**W8**).
 
 ## 5. The mesh
 
@@ -332,7 +332,7 @@ U
 ```
 
 - **Nodes and elements** in the mesh's order, from 1. `*BOUNDARY` and `*CLOAD` sorted by node, then component. A component that's exactly 0 isn't written; there's no threshold.
-- **Set names are fixed words.** `E1` and `M1` are body 1's, so a second body will add lines and move none. `H<n>` and `L<n>` are the study's *n*-th fixture and load in the document's order; gravity, which is on every node, has no set. They're declared for whoever opens the deck and used by nothing, since a node on two fixtures has one row (**W11**). A set's lines hold 16 numbers each, `ccx`'s most.
+- **Set names are fixed words.** `E1` and `M1` are body 1's, so a second body will add sets of its own and leave these as they are. `H<n>` and `L<n>` are the study's *n*-th fixture and load in the document's order; gravity, which is on every node, has no set. They're declared for whoever opens the deck and used by nothing, since a node on two fixtures has one row (**W11**). A set's lines hold 16 numbers each, `ccx`'s most.
 - **A roller at a slant** is written in the global axes, from the directions a node is held in by 2.3:
   - Held in one, n: the component where n is greatest is given by the other two, `n₁u₁ + n₂u₂ + n₃u₃ = 0`, an `*EQUATION` with that component first.
   - Held in two: what's left free is t, square to both. The component where t is greatest is free, and each of the others follows it, `uᵢ − (tᵢ ÷ tₖ) uₖ = 0`, an `*EQUATION` with uᵢ first.
@@ -349,7 +349,7 @@ U
 
 **7.1 `ccx` is asked for the movements alone,** `U` at every node, by `*NODE OUTPUT, DOUBLE`, which gave its own doubles bit for bit (measured, run 51660875699). **The core works out the stresses** from them. Three things follow:
 
-- The check below then proves that `ccx` solved the system the core meant: its nodes, their order, its material, its loads. Read from `ccx`, the stresses and the movements would be two files nothing ties together.
+- The check below then proves that `ccx` solved the system the core meant, its nodes, their order, its material, and its loads, to as many digits as the part leaves (7.4). Read from `ccx`, the stresses and the movements would be two files nothing ties together.
 - Integration-point stresses come only as seven digits of text, or in a restart file whose layout is private to one version. Neither is read.
 - `RF`, the nodal forces, isn't read either: they're the core's own, less the load.
 
@@ -370,20 +370,22 @@ It asks less of a worker and decides more in the core, so invariant 2 holds. The
 **What rounding is worth here is worked out, not chosen.** A thin part moves far under a small load, so its forces are small differences of large numbers. Over the loads, a sound solve of a block misses by 10⁻¹⁴ and one of a 0.3 mm strip by 10⁻⁵, whatever the solver: no one limit fits both. So each component has its own allowance, **R,** the most that a rounding of one part in 2⁵² can change its internal force by. It's worked in the same loop as the force, on sizes (each number's absolute value). At each of an element's four points, with J the Jacobian, G the shape functions' gradients, u the movements, x the nodes' places, g = Σ u ⊗ G, σ the stress, H(a) = |λ| tr(a) I + μ(a + aᵀ), and for each node k:
 
 - **the movements' part,** weight × det J × H(Σ |u| ⊗ |G|) · |G_k|;
-- **the shape's part,** since the core and `ccx` each work out J by sums of their own: with E = Σ |x| ⊗ |∂N/∂ξ|, P = E · |J⁻¹|, and t the trace of |J⁻¹| · E, weight × det J × (H(|g| · P) · |G_k| + |σ| · (|G_k| · P) + t |σ| · |G_k|);
+- **the shape's part,** since the core and `ccx` each work out J by sums of their own, which differ in the last bits, and that difference multiplies the whole movement: with E = Σ |x| ⊗ |∂N/∂ξ|, P = E · |J⁻¹|, and t the trace of |J⁻¹| · E, weight × det J × (H(|g| · P) · |G_k| + |σ| · (|G_k| · P) + t |σ| · |G_k|);
 - and the size of the load there. **R is 2⁻⁵² times their sum.**
 
 **S** is the sum, over the nodes, of the length of each one's load on the components nothing holds. **A solve counts only if all three hold,** the first judged first:
 
-1. **It can be worked in doubles at all:** 2⁻⁵² × the root of the sum of the squares of every free component's movement part is at most **10⁻³ × S.** Past that a strip's movement is wrong in its second digit. It's also what catches a body that slid 10¹⁰ mm.
+1. **It can be worked in doubles at all:** 2⁻⁵² × the root of the sum of the squares of every free component's movement part is at most **10⁻³ × S.** At that bound a strip's movement is good to about three digits; at seven times it the second is wrong. It's also what catches a body that slid 10¹⁰ mm.
 2. **Each free component balances:** its miss, internal force less load, is at most **16 × R** there. At a node a roller holds at a slant, the same along each free direction t: |t · miss| at most 16 × Σ |t| R.
 3. **Each held row is kept:** for every row the deck writes, |row · u| is at most 16 × 2⁻⁵² × Σ |row × u|. For a plain row that's exactly 0.
 
 A solve of zeros under loads that are all held passes all three, with no 0 ÷ 0. The leftover force and moment are sums of the same misses, so they aren't judged: they're `unbalanced`, shown as they come.
 
-**The evidence is an emulation's, not `ccx`'s:** its element at its points, with another direct solver. The worst miss over R was 0.07 to 1.9 in every sound case tried, thin or stout, at the origin or 100 m from it, under gravity, on rollers, and it grew slowly with the mesh, to 1.9 at 77,531 nodes. A modulus off by a part in a million missed by 50,000. `ccx`'s own solves set the 16 and the 10⁻³ (**W5**).
+**The evidence is an emulation's, not `ccx`'s:** its element at its points, with another direct solver. The worst miss over R was 0.07 to 1.9 in every sound case tried, thin or stout, at the origin or 100 m from it, under gravity, on rollers, and it grew slowly with the mesh, to 1.9 at 77,531 nodes. `ccx`'s own solves set the 16 and the 10⁻³ (**W5**).
 
-**What a balance can't see:** a stress of the wrong sign, or two shears swapped, or a point taken for another, since each is wrong in the same way twice. Three tests with hand values hold those (section 16).
+**What it proves is worth as many digits as the part leaves.** On a stout bar a modulus or a load off by a part in a million misses by 15,000 × R. On the thinnest strip here, 300 × 12 × 0.3, one off by 0.2% passes (the same emulation), which is about what rounding does to that strip's movement anyway.
+
+**What a balance can't see on any part:** a stress of the wrong sign, or two shears swapped, or a point taken for another, since each is wrong in the same way twice. Three tests with hand values hold those (section 16).
 
 **If `ccx`'s first sound golden case misses by more than 16 × R** (**W9**), the step stops and finds which rounding R lacks, or where the core's element isn't `ccx`'s. The limit isn't widened to pass. There's no way back by `ccx`'s printed stresses: at seven digits they make a thin part miss by thousands of times more.
 
@@ -399,7 +401,7 @@ A solve of zeros under loads that are all held passes all three, with no 0 ÷ 0.
 - **The least safety factor,** yield over von Mises, and what it's measured against. It's worked out at the read from the document's yield strength as it is then, never kept. Without one it's null, with `safety_factor_problem`, as `mass` is without a density; the read says so before a run too, so a view can draw its row. Where the stress as shown is 0 it's null as well, `the body is under no stress`. No verdict and no target (U12), and never a default strength.
 - **The reactions beside the loads** they balance.
 - **At `points`:** each place asked for is answered at the nearest point of the skin, by the facets cut into their four flat triangles, the lowest facet where two tie, with its distance, its face, and the values the facet's own shape functions give there: of the movement, and of the averaged stress tensor, whose von Mises stress is then taken. A place far from the body is answered too, and its distance says so.
-- **Six significant digits,** rounded once, written as plain decimals however small, as every number of Silico's is: 0.0000476190 mm, not a `Length`'s six decimals. (docs/design/m4.1-command-api.md's *Numbers* gains that. Areas stay `Measure`s and the mesh's sizes `Length`s.) A part that bends is good to about as many digits as `unbalanced` is small beside its loads. What's said of a number is true of it as shown: the factor is the yield strength over the stress *as shown*, past yield is said where the least factor *as shown* is under 1, and of two nodes equal as shown the lowest-numbered is the place. That's the joint design's rule (4.5).
+- **Six significant digits,** rounded once, written as plain decimals however small, as every number of Silico's is: 0.0000476190 mm, not a `Length`'s six decimals. (docs/design/m4.1-command-api.md's *Numbers* gains that. Areas stay `Measure`s, and places and the mesh's sizes `Length`s, to the nanometre.) A part that bends is good to about as many digits as `unbalanced` is small beside its loads. What's said of a number is true of it as shown: the factor is the yield strength over the stress *as shown*, past yield is said where the least factor *as shown* is under 1, and of two nodes equal as shown the lowest-numbered is the place. That's the joint design's rule (4.5).
 
 **Four warnings doubt a number.** They're listed with the result, never by `check`:
 
@@ -411,7 +413,7 @@ A solve of zeros under loads that are all held passes all three, with no 0 ÷ 0.
 | `movement_large` | The greatest movement is over a tenth of the longest side of the body's box, where the automatic drawing scale would fall under 1. It's a floor: a thin plate is past linear theory when it moves by its own thickness | none |
 
 - The two normals are the kernel's, at the point, by one new request, `Op::EdgeSides`: an edge and a point, answered with each face's outward normal there and the way into each face. A curved facet's own normal is off by about as much as 1°.
-- **Why a roller's edge, and when.** Reflected in the roller's plane, the free side beside it makes a notch of twice the inside angle, which is singular past 90°. A block pressed on a roller reads 8.89 MPa on every mesh at 90°, and 63, 82, 108, 141 as the mesh is halved at 120° (an emulation's). Between two rollers, two planes of symmetry, the peak is right at any angle, so nothing is said.
+- **Why a roller's edge, and when.** Reflected in the roller's plane, the free side beside it makes a notch of twice the inside angle between them, and a notch wider than 180° has no finite stress: so an inside angle past 90° has none. A block pressed on a roller reads 8.89 MPa on every mesh at 90°, and 63, 82, 108, 141 as the mesh is halved at 120° (an emulation's). Between two rollers, two planes of symmetry, the peak is right at any angle, so nothing is said.
 - **"Of an element with a node on"** such an edge, the 1°, and the 91° are reasoned, not measured (**W17**).
 - **`mesh_coarse` waits** (**W13**). The spread between elements is in every read, but no constant is known that leaves good meshes alone, and a warning's code can't be taken back.
 
@@ -426,19 +428,19 @@ A solve of zeros under loads that are all held passes all three, with no 0 ÷ 0.
 
 1. By the deck's density, m is 1 within 10⁻⁶, which `ccx` promises of its shapes. It ties the density, the nodes, and their order.
 2. It's a free motion's where |q| is at most 16 × ρ. Any other's q is above that.
-3. `ccx`'s own eigenvalue, from its table, is within 16 × ρ of 0 for a free motion's, and within 10⁻⁵ × q + 16 × ρ of q for any other's. The two numbers err in opposite cases, so agreeing bounds both.
+3. `ccx`'s own eigenvalue, from its table, times the 10ᵏ below (1 where nothing is free), is within 16 × ρ of 0 for a free motion's, and within 10⁻⁵ × q + 16 × ρ of q for any other's. The two numbers err in opposite cases, so agreeing bounds both.
 
-**Where a motion is free, the deck's density is scaled, so that `ccx` looks well clear of rounding.** A free 10 mm steel cube, at its own density, gets one of three equal frequencies wrong by 2 × 10⁻⁴; at 100, 10,000, and 1,000,000 times the density all are right (measured, run 51687486952). There, looking near 1 is looking within ten times the rounding of a free motion's 0.
+**Where a motion is free, the deck's density is scaled, so that `ccx` looks well clear of rounding.** A free 10 mm steel cube, at its own density, gets one of three equal frequencies wrong by 2 × 10⁻⁴; at 100, 10,000, and 1,000,000 times the density all are right (measured, run 51687486952). At the cube's own density a free motion's eigenvalue, which is 0 but for rounding, may come to as much as 0.1 to 0.4, too near the 1 that `ccx` looks around.
 
-- R₀ is the greatest ρ of the body's six rigid motions, three slides and three turns, worked from the mesh before the solve. The density is written 10ᵏ times the document's, k the least whole number at which 10ᵏ is at least 10⁵ × R₀. The deck's eigenvalues are then 10⁻ᵏ of the part's, and a line above the density says so (section 6).
-- The solver study would scale nothing, since the same bar 10¹² times too dense came back with none of its lowest modes and exit 0. That's a scale far past this rule's (10⁴ for that bar), and the next rule stops it.
-- **Where nothing is free, the density is the document's own.** Those were right at every scale short of that one.
+- R₀ is the greatest ρ of the body's six rigid motions, three slides along the axes and three turns about them through the mesh's centre, worked from the mesh before the solve. The density is written 10ᵏ times the document's, k the least whole number, under 0 if it comes to that, at which 10ᵏ is at least 10⁵ × R₀. The deck's eigenvalues are then 10⁻ᵏ of the part's, and a line above the density says so (section 6).
+- The solver study would scale nothing, since a free steel bar, 100 × 10 × 10, came back with none of its lowest modes and exit 0 at 10¹² times its density. That's far past this rule's scale, which is 10⁴ for that bar, and the next rule stops it.
+- **Where nothing is free, the density is the document's own.** A held bar's frequencies were right at every density up to 10¹⁰ times its own (the same run).
 
-**The set must be proved the lowest.** With r at 0 and the greatest of the deck's eigenvalues at least 10, it is: nothing is under 0, so whatever `ccx` lacks is farther from 1 than that. In exact arithmetic 2 would do. `ccx` lost a mode in one run whose greatest was 2.04, and in none at 2.64 or more.
+**The set must be proved the lowest.** It is when exactly r of its shapes are free motions' and the greatest of the deck's eigenvalues is at least 10. No eigenvalue is under 0, so whatever `ccx` lacks is farther from 1 than that greatest is, and so above it. In exact arithmetic 2 would do. `ccx` lost a mode in one run whose greatest was 2.04, and in none at 2.64 or more.
 
 - **More at 0 than the fixtures leave free** is no result.
 - **Otherwise it's asked again for twice as many,** the same deck but for the count, until the set is proved. A steel part in millimetres is held to it once, since its eigenvalues start in the thousands. A soft or a long one may not be: a rubber strip asked for one mode would get its second (worked by hand, 16.1), and nothing would say so.
-- Each ask has `solve_seconds` and the memory bound to itself, and the stage stays `solving`. It's never for more than the mesh's free components less one, nor than `study_mode_nodes`, 15,000,000, allows: nodes × the count asked, since each mode is 28 bytes a node and the reply must fit a frame. A set not proved by then is no result.
+- Each ask has `solve_seconds` and the memory bound to itself, and the stage stays `solving`. It's never for more than the mesh's free components less one, nor than `study_mode_nodes`, 15,000,000, allows: nodes × the count asked, since each mode is 28 bytes a node and the reply must fit a frame. Where twice as many is over a bound, the last ask is for as many as it allows. A set not proved by then is no result.
 
 **What's shown** is the lowest `modes` of those above 0, each as √q ÷ 2π, by the document's density and the core's q, not `ccx`'s seven digits. Two things none of this can see: one copy of two equal frequencies that `ccx` missed, and a frequency so low that rounding swallows it, which reads as a free motion too many, or not at all.
 
@@ -465,6 +467,8 @@ A solve of zeros under loads that are all held passes all three, with no 0 ÷ 0.
 | A value out of 1.7's range | its path | `loads.00000002.force must be above 0 and at most 1000000000 N, got -500`; `turn it round with reversed` |
 | `along` `normal` on a gravity | `loads.<id>.along` | `gravity acts on the whole body, which has no one normal`; `give x, y, z, a flat face, or a plane` |
 | A string, a bare number, or a wrong unit | its path | the materials design's section 5 |
+| A member given whole whose `id` isn't its path's; or of another `type` than the one there | `loads.00000002.id`; `loads.00000002.type` | `loads.00000002 is given a load whose id is 00000009`; `give the id its path has`. `loads.00000002 is a force, and a pressure was given in its place`; `remove it, then add the pressure with study_add` |
+| A study's `id` malformed, or another thing's | `studies.0.id` | as a material's or a joint's |
 | `studies` beside `instances` | `studies` | `an assembly holds no studies yet: make the study in the part's own file` |
 | More than a limit | `studies`, `loads` | `the document has 101 studies, more than the 100 it may have` |
 | `suppress_feature`, `move_feature` on one | `feature` | `y0000001 is a study, which has no place in the timeline` |
@@ -481,6 +485,7 @@ A solve of zeros under loads that are all held passes all three, with no 0 ÷ 0.
 | A roller's face that isn't flat: `Roller 1 holds a face along its normal, and {face} is a cylinder, which has no one normal`; `hold flat faces with a roller, or fix this one` | `invalid_input` | the first's path; every such face |
 | A `normal` force's face that isn't flat: `Force 1 acts along each face's normal, and {face} is a cylinder, which has no one normal`; `give it a direction (x, y, z, a flat face, or a plane), or use a pressure: 500 N over the face's 314.159265 mm² is 1.591549 MPa` | `invalid_input` | `loads.<id>.along`; every such face |
 | `along` a face that isn't flat | `invalid_input` | `loads.<id>.along`; the face |
+| `along` a feature that isn't a plane: `p0000001 is a pad, not a plane`; `give x, y, z, a flat face, or a plane` | `invalid_input` | `loads.<id>.along`; none |
 
 "Flat" is OCCT's type for the surface, as it is for a sketch on a face; there's no tolerance of Silico's.
 
@@ -508,10 +513,10 @@ The body that didn't build is `stops`' own row too: the first failed feature's e
 | `ccx` printed `*ERROR` or `*WARNING` on a deck Silico wrote | `internal`, its line the cause | null | yes |
 | A solve that rounding swallows (7.4's first): `{study}: the arithmetic can't carry this solve: its rounding comes to 0.017 of the 10 N loaded, and a result may carry 0.001`; `p0000001 is too thin for its length, or too loosely held, for a solid study in 16 digits: thicken it, shorten what overhangs, or hold it nearer the load`. The cause has the greatest movement, and the place where the rounding is greatest | `invalid_result` | null | yes |
 | One that doesn't balance (7.4's second and third): `{study}: the solver's answer doesn't balance the loads: 3 components miss by more than rounding, the worst by 41 times it`; `this is a fault in Silico or its solver, not in the study: report it with the deck, which export writes`. The cause has the node, the component, the miss, and its R | `invalid_result` | null | yes |
-| A singular matrix (255, and `spooles.out`); a file cut short; a value not finite; a shape whose mass isn't 1. The figure and its limit in the cause, and the same suggestion as the row above | `invalid_result` | null | yes |
+| A singular matrix (255, and `spooles.out`); a file cut short; a value not finite; a shape whose mass isn't 1, or whose q is under 0 by more than rounding. The figure and its limit in the cause, and the same suggestion as the row above | `invalid_result` | null | yes |
 | A shape and its eigenvalue apart (section 9): `{study}: mode 3's shape and the solver's frequency for it don't agree: 199730 Hz by the shape, 199690 Hz by the solver`; the same suggestion | `invalid_result` | null | yes |
 | More at 0 Hz than are free: `{study}: the solve found 7 motions at 0 Hz, and the fixtures leave 6 free`; `a part this thin for its length has a frequency the arithmetic can't tell from 0: thicken it or shorten it; if it isn't thin, report it with the deck, which export writes`. The cause has the least q above its rounding, and that rounding | `invalid_result` | null | yes |
-| A set not proved the lowest at the most that can be asked: `{study}: 56 frequencies were found, and the solver's set is known to be the lowest only once it holds all 6 of p0000001's free motions and reaches 10 times past its shift; a mesh of 280,113 nodes can be asked for no more`. With nothing free: `… were found, every one under 0.503 Hz, and the solver's set is known to be the lowest only once it reaches past that; …` (√10 ÷ 2π, fixed words); `set a larger mesh.size` | `invalid_input` | `mesh.size` | yes |
+| A set not proved the lowest at the most that can be asked: `{study}: 53 frequencies were found, and the solver's set is known to be the lowest only once it holds all 6 of p0000001's free motions and reaches 10 times past its shift; a mesh of 280,113 nodes can be asked for no more`. With nothing free: `{study}: 53 frequencies were found, every one under 0.503 Hz, and the solver's set is known to be the lowest only once it reaches past that; a mesh of 280,113 nodes can be asked for no more`, 0.503 Hz being √10 ÷ 2π, fixed words. For both: `set a larger mesh.size` | `invalid_input` | `mesh.size` | yes |
 | Stopped by `cancel`, a newer run, the study's removal, or `close` | `cancelled` | null | no |
 
 *Held* says whether the session answers the same inputs again with the same error, as recompute does for a step's failure. A fault of the machine's isn't held: asked again, it runs again. That includes a mesh that ran out of time, though a pattern's step that hangs is kept: a run is asked for, where a rebuild runs by itself. The `internal` rows aren't expected ever to be seen.
@@ -531,7 +536,7 @@ The body that didn't build is `stops`' own row too: the first failed feature's e
 - **It waits in the session's queue for the current revision's rebuild,** as `check` does, whether or not a call still waits on it. An edit sent meanwhile waits behind it, the one place an edit waits for a run. `revision` is fixed when the run reaches the head of the queue, and is null before.
 - **Then it has its model, and works out the run's key.** A kept result under that key is answered with nothing run. A run of that key going is joined. A run of the same study with other inputs is stopped, and this one takes its place. `how` says which, and is null until then. From there it goes on beside the session, off its thread, so the UI never waits (invariant 4). It asks the kernel through a client of its own, kept until it ends, so an edit's rebuild doesn't supersede what it asks.
 - **A refusal found after its call has gone** is the run's end: `run` is null, and `failure` holds the rows, which are that revision's `stops`.
-- **Stages:** `queued`, `rebuilding`, `meshing`, `solving`, `reading`. One run at a time in a process is past `rebuilding`. There's no percentage: 62 of the 64 seconds of a 50,000-node cube are one silent factorization. Each stage has its own clock.
+- **Stages:** `queued`, `rebuilding`, `meshing`, `solving`, `reading`. One run at a time in a process is past `rebuilding`, so a run can be `queued` twice: behind its session's commands, and then, its model ready and its `revision` known, behind another run. There's no percentage: 62 of the 64 seconds of a 50,000-node cube are one silent factorization. Each stage has its own clock.
 - **`solve: false` stops at the mesh,** checked and kept. It needs the body and `mesh` alone, so a study with no load can be meshed, and its node count is the one thing known of a solve's cost beforehand. A later ask with `true` carries on from it. One with `false` never cuts a solve short.
 - **What stops a run:** `cancel` with the study; `cancel` naming `rebuild`, while the run waits on it; a newer run of the same study; its study leaving the document by any way; the session's `close`. **An edit doesn't.** Nor does MCP's cancellation of the call, at any stage: it ends the wait alone. That's an exception to docs/design/m4.1-command-api.md's section 6 (decisions 10 and 34), which gains: *run_study is the one exception: the run belongs to its session and not to the call, so cancelling the call ends the wait alone, whatever the run's stage, and the rebuild a run waits on is stopped only by cancel.* A finished mesh is kept.
 - `status` gains `runs`, `[]` for none:
@@ -548,7 +553,7 @@ A new `ccx` or mesh worker therefore leaves every result outdated, with its numb
 
 **11.3 Where they're kept.** In `.silico-cache/studies/`, **never committed** (invariant 6), sealed with the user's secret as a step's result is, under a bound of their own of 2 GiB (`study_result_bytes`), so a rebuild's cheap entries can't push out a result that took minutes. The least recently used goes first, but a study's latest goes last.
 
-- An entry holds all a read needs: the skin, the values on it, every node's force, the document's text as it was run, the key of each step the run read, and the four builds' identities. The last two are what `changed` and `builds` are worked out from, since a key can't be read back.
+- An entry holds all a read needs: the skin, with the movement, the averaged stress tensor, and the elements' least and greatest at each of its nodes; every node's force; the document's text as it was run, the key of each step the run read, and the four builds' identities. The last two are what `changed` and `builds` are worked out from, since a key can't be read back.
 - A study's latest result is found by the document's file name and the study's ID, so an outdated one is still there when the file is opened again. A renamed file loses only those.
 - In memory instead, under the same bound and order: an untitled document's, until its first save; and any document's where the cache keeps nothing (no secret, or a cache directory that's a link or leads out of the workspace). `cache_clear` removes none: they aren't the rebuild's.
 - On another machine, or once the cache is deleted, a study reads as never run: `none`. Nothing in the file says otherwise.
@@ -609,9 +614,9 @@ Each is a command of the core first, then MCP's tool, the CLI's, and the app's (
 - **Moments are in N·m,** as the document writes a torque.
 - **`result` has no revision.** It outlives its session on disk, and two studies of one key share it, so a session's revision number would name another document.
 - **`run`** is the study's entry of `status.runs`, less `study`. **`failure`** is the last run's errors while the inputs are still the ones that failed: `{"revision": 12, "errors": [], "total": 1}`.
-- **`points`** are up to `study_points`, 100. Each is answered as `{"asked": [20, 0, 5], "at": [20, 0, 5], "distance": 0, "face": "…", "stress": 47.9012, "movement": [0.0031, 0.0002, -0.0713]}`. With no result there's nothing to read, so a request with any is refused, naming `points`.
+- **`points`** are up to `study_points`, 100. Each is answered as `{"asked": [20, 0, 5], "at": [20, 0, 5], "distance": 0, "face": "…", "stress": 47.9012, "movement": [0.0031, 0.0002, -0.0713]}`. With no result there's nothing to read, so a request with any is refused, `invalid_input` on `points`: `y0000001 has no result to read points from`; `run_study makes one`.
 - **One object for both types,** so every key is always there: a frequency study has `loads`, `resultant`, `safety_factor_problem`, `stress`, `movement`, `safety_factor`, `reactions`, and `points` null, and `rigid`, as `free_motions`, and `modes`: `[{"mode": 1, "frequency": 1288.95, "near": []}]`.
-- **`study: null`** lists every study: `{"studies": [{"id": "y0000001", "type": "static", "name": "Bracket under load", "stops_total": 0, "warnings_total": 0, "run": null, "result_state": "current", "result": {"highest": 88.1042}, "outdated": null}]}`, an old result's under `outdated` in the same way.
+- **`study: null`** lists every study: `{"studies": [{"id": "y0000001", "type": "static", "name": "Bracket under load", "stops_total": 0, "warnings_total": 0, "run": null, "result_state": "current", "result": {"highest": 88.1042}, "outdated": null}]}`, an old result's under `outdated` in the same way. A frequency study's `highest` is null.
 
 An old result, by the key of 11.4:
 
@@ -640,7 +645,7 @@ An old result, by the key of 11.4:
 
 **12.4 Views.** `study_shape` (`model`, `study`, `value`: `stress`, `movement`, `safety_factor`, or null; `held`) gives the skin's triangles, each run a named face, with the movement and one value at each node, packed as `meshes` packs, with `held`. Beside `meshes`' own keys it has `result_state`, `value`, and `range`, the least and greatest shown. `render` gains `study`, `{"study": "y0000001", "value": "stress", "scale": null}` or null: the body coloured by one result and bent by a scale, null for automatic, at a tenth of the body's longest side. Its answer gains `study`: `{"study", "result_state", "value", "range", "scale"}`. Both put `result_state` first, and an outdated picture is drawn dimmed, never in full colour.
 
-**12.5 `export`** gains `format` `inp`: `features` the study's one ID, `tolerance` null. It writes the deck a run of the current revision would solve, never starts a mesh, and refuses a study with none: `y0000001 has no mesh of its present inputs to write a deck from`; `run_study with solve false makes one`. Its answer gains `deck`, null for the other formats:
+**12.5 `export`** gains `format` `inp`: `features` the study's one ID, `tolerance` null. It writes the deck a run of the current revision would solve, a frequency study's as it's first asked, never starts a mesh, and refuses a study with none, `invalid_input` on `features.0`: `y0000001 has no mesh of its present inputs to write a deck from`; `run_study with solve false makes one`. Its answer gains `deck`, null for the other formats:
 
 ```json
 "deck": {"study": "y0000001", "nodes": 21044, "elements": 12870, "sets": [{"set": "H1", "fixture": "00000001", "load": null, "nodes": 412}, {"set": "L1", "fixture": null, "load": "00000002", "nodes": 233}]}
@@ -699,8 +704,8 @@ The behaviour ported is the port note's. Each difference has its reason there or
 | A force left at its default | pulls, along the first face's outward normal | `normal` pushes, into each face | 1.4 |
 | A force's direction | the first face's normal, if none is given | always given; `normal` only on flat faces, each its own | question 9 |
 | Holding a face in one axis, or moving it by an amount | `ConstraintDisplacement` | not yet: a fixed face and a roller hold a flat-faced part every way a static study needs. A curved face held in one axis, and a movement given, come as a fixture type of their own | question 11 |
-| Principal stresses, the greatest shear | worked out at each node | not yet: the safety factor needs von Mises alone. The tensor is kept nowhere but in the core's arithmetic, so a read of them needs a new run | question 15 |
-| Faces to nodes | by distance; one that finds none is written empty | by the mesher's numbers; a face with no facet fails the mesh | 6.2 |
+| Principal stresses, the greatest shear | worked out at each node | not yet: the safety factor needs von Mises alone. The skin's tensors are kept for `points`, so a read of them can come later with nothing run again | question 15 |
+| Faces to nodes | by distance; one that finds none is written empty | by the mesher's numbers; a face with no facet fails the mesh | 4.1 |
 | Loads a frequency study can't use | dropped without a word | refused | 1.6 |
 | A frequency's limits | 0 and 10⁶ Hz, which leaves out eigenvalues under 0 | the count alone | 6 |
 | A body that can move | solved | refused, each motion named | question 13 |
@@ -719,7 +724,7 @@ Contacts and bolted joints come with their own designs. This says what the first
 - **A study will name the joints it reads, never by default:** a joint in place of `faces` in a later kind of fixture (the joint design's level 1), or an entry of `connections` (levels 2 and 4). Read by default, a new joint would change an old study's answer. So no code may assume that every fixture has `faces`.
 - **A joint's reactions never reach `check`.** Results aren't on every machine, and `check` answers the same on each. A read will say which result they're from, and whether it's outdated.
 - **The kept result has every node's force,** so a reaction by hole can be read later with nothing run again.
-- **A facet belongs to a face of the shape that was meshed,** which is the body today. A ring round a screw will be a part of a face, so no read may assume that a named face is the least a facet can belong to.
+- **A facet belongs to a face of the shape that was meshed,** which is the body today. A ring round a screw will be a part of a face, so a facet may later belong to a part of a named face, and no read may assume otherwise.
 - **Two bodies that only touch are meshed in a request each.** Given both at once, Netgen refines the clearance between them: 54,389 nodes against 10,681 (measured, run 51671814253). A shared face with one set of nodes, which a bonded pair may want, needs both in one, so a request takes a list and a facet says its body.
 - **A `body` in a result is always a feature's ID.** A screw, which is no body, will get a key beside it.
 - **`static` doesn't mean linear,** or one solve. Contact is neither.
@@ -764,6 +769,7 @@ Every expected value is from outside the code: a hand calculation, a published b
 | Case | Expected | Kind |
 |---|---|---|
 | A bar 100 × 10 × 10, E 210,000, ν 0.3, its end and two sides that meet on rollers; pulled by 10,000 N, then by 100 MPa | 100 MPa everywhere, +; 0.0476190 mm; each free side in by 0.00142857 mm. With a yield of 250, a safety factor of 2.5; set to 200 with nothing run, 2, and the result still `current` | exact |
+| The same at ν 0.49, then −0.3 | 100 MPa; each free side in by 0.00233333 mm, then out by 0.00142857 | exact |
 | The same at ν 0 and 8,000 kg/m³, 125,000 m/s² along it | 100 − x MPa; 100 at the held end; 0.0238095 mm; reaction 10,000 N | exact |
 | The first, turned 30° about (1, 2, 2) ÷ 3, so that every normal has three components | the same, by rollers at a slant; reaction by statics | exact |
 | A stepped block, no two faces alike, fixed on one; each load kind on each other face in turn; a force in each of `along`'s forms (`normal`, an axis, a named face, a plane, a plane itself `reversed`), each with the load's `reversed` false and true; then `each` and `total` on two, a pressure beside the held face, and gravity | the reaction's force **and moment about a stated point,** by statics. `normal` on a face and `along` that same face come out opposite | exact |
@@ -787,11 +793,11 @@ For frequencies, a bar 1,000 long with a section 10 × 10, and others. The bar's
 | The same, on the two sides alone | one `rigid`, along the bar; 2,577.90, 5,155.80, 7,733.70 Hz | the same |
 | A block nothing holds | six `rigid`, each named, and `modes` above them | a count, exact |
 | A bar 100 × 10 × 10, 7,850 kg/m³, ν 0.3, nothing holding it | 5,134.9 and 13,356.8 Hz, each twice, Timoshenko's, within 1% | theory |
-| A free strip 1,000 × 10 × 1, one mode asked for | 5.3166 Hz, within 1%: thin, and free | theory |
-| **A rubber strip** 400 × 20 × 1, 1 MPa and 1,100 kg/m³, held at one end, one mode asked for | 0.03044 Hz, within 1%, and never its second, 0.1908: `ccx` finds the modes nearest 0.16 Hz (section 9) | theory |
+| A free strip 1,000 × 10 × 1, E 210,000, 7,850 kg/m³, ν 0.3, one mode asked for | 5.3166 Hz, within 1%: thin, and free | theory |
+| **A rubber strip** 400 × 20 × 1, 1 MPa and 1,100 kg/m³, ν 0 so that a beam's formula is the solid's, held at one end, one mode asked for | 0.03044 Hz, within 1%, and never its second, 0.1908: `ccx` finds the modes nearest 0.16 Hz (section 9) | theory |
 | A cantilever 100 × 10 × 10, 7,850 kg/m³, ν 0.3, fixed | 828.94 Hz, Timoshenko's, within 1%; modes 1 and 2 a pair, each in the other's `near` | theory |
 
-**Where they run.** The gate is Linux alone, on hosted runners. The exact cases and the golden decks' recordings run there with the real `ccx`; the two-size cases, the large mesh, and the oracle run where the stress test and the oracle do, **and never once for every mutant.** On macOS the determinism lane runs the exact cases and the reference; its path filters gain the new crate, `ccx`'s recipe, and `tests/simulation/`. Its hosted Mac has 7 GB, so the large mesh is Linux's.
+**Where they run.** The gate is Linux alone, on hosted runners. The exact cases and the golden decks' recordings run there with the real `ccx`; the two-size cases, the large mesh, and the oracle run where the stress test and the oracle do, **and never once for every mutant.** On macOS the determinism lane runs the exact cases, the thin parts, and the reference; its path filters gain the new crate, `ccx`'s recipe, and `tests/simulation/`. Its hosted Mac has 7 GB, so the large mesh is Linux's.
 
 **16.2 FreeCAD as the oracle,** on **Silico's own mesh** given to headless FreeCAD 1.1.3, so the mesh isn't what's compared. FreeCAD puts its own constraints on the same faces and writes its own deck. First the two decks are compared as what they mean: the held nodes and directions as sets; each node's load, FreeCAD's `*DLOAD` rows turned into nodal forces by the harness; the material's numbers. Then the answers, to 2 × 10⁻⁵ of the largest value on flat faces with straight edges: FreeCAD's rounded constants are off by up to 10⁻⁵ at a corner, and its six-digit file by 5 × 10⁻⁶ more. **FreeCAD's deck is solved by conda-forge's `ccx`,** a build that isn't Silico's. The oracle's environment has none today, so `pixi.lock` gains it.
 
@@ -823,7 +829,7 @@ For frequencies, a bar 1,000 long with a section 10 × 10, and others. The bar's
   | A number of 21 characters | 6, never written |
   | A card misspelled or skipped | 7.2, its warning |
   | A value not finite; a file with no end mark, or no results | 7.2 |
-  | A load or a modulus that isn't the core's | 7.4 |
+  | A load or a modulus that isn't the core's, on a stout part | 7.4 |
 
   Two of a brick's corners in one place is a deck the core can't write.
 
@@ -851,7 +857,7 @@ Listed, and **not made** here. Each lands with its step, approved there.
 
 1. `document-schema.json`: `studies`, and `Acceleration`.
 2. `error-codes.txt`: `mesh_failed`. `warning-codes.txt`: the five. `invalid_result`'s description.
-3. `commands/`: the new `add_study`, `study_add`, `study`, `run_study`, and `study_shape`, with examples; `status` (`runs`), `cancel`, `version`, `export`, `render`, `read_logs` (a study's lines), `set_field` (a study's fields); `remove_feature` (`broken`, and `rewired`'s field), `suppress_feature` (`broken`), `move_feature` (`rewired`'s field), `outline`, `diff`, `check`.
+3. `commands/`: the new `add_study`, `study_add`, `study`, `run_study`, and `study_shape`, with examples; `status` (`runs`), `cancel`, `version`, `export`, `render`, `read_logs` (a study's lines), `set_field` (a study's fields); `remove_feature` (`broken`, and `rewired`'s field), `suppress_feature` (`broken`), `move_feature` (`rewired`'s field), `outline`, `diff`, `check`; and, where a study's text is read, `parameters` (`readers`), `rename_parameter`, `remove_parameter`, and the sketch edits that list the names they touch.
 4. `tools.json`: the five tools and the widened words; `crates/silico-cli/tests/contract/study-line.json`, new.
 5. `tests/golden/studies.silico`, a document with studies; `tests/golden/simulation/<case>/`, each with its mesh, its deck, and **what `ccx` gave for it,** so a deck can't change without its recording made again; and `cases.json`, with every value by hand, its formula, its kind, **and its bound,** since a bound widened to pass is the cheapest way to go green.
 6. `tests/oracle/studies/`, documents and `cases.json`, as `tests/oracle/measures/` is; and conda-forge's `calculix` in `pixi.lock`'s oracle environment, no protected file but the oracle's own solver.
@@ -868,7 +874,7 @@ Designs whose words change with a step, none of them protected: docs/design/m4.1
 | **W2** | `least`, `per_turn`, `growth` | size ÷ 5, 12, 0.3 | the same: 1/5 and 1/20 are being tried | three constants; free until a release |
 | **W3** | The automatic size's rule | ∛V ÷ 10, √A ÷ 50 | the same. The mesher study calls it SolidWorks Simulation's; the UX study found only that its size is "based on the model volume and surface area", so until a page is cited it's Silico's own | the two constants, before the first release |
 | **W4** | The solver's bits, Linux against macOS, over many shapes | alike on four models | the reference file's step | invariant 5 falls back to (b); nothing else |
-| **W5** | The balance's 16 and 10⁻³ | an emulation's: the worst miss 1.9 × R | the step that runs the answers by hand, over section 16.1's thin parts and its 200,000 nodes, on both platforms | the 16: the least power of two at least eight times the worst sound miss over R. The 10⁻³ stands if every case it refuses is wrong in movement by more than that, and every one it lets by is wrong by less |
+| **W5** | The balance's 16 and 10⁻³ | an emulation's: the worst miss 1.9 × R | the step that runs the answers by hand, over section 16.1's thin parts, on both platforms, and its 200,000 nodes, on Linux | the 16: the least power of two at least eight times the worst sound miss over R. The 10⁻³ stands if every case the tests name as refused is wrong in movement by more than that, and every one named sound by less |
 | **W6** | The holding angle, 10⁻⁶ rad | reasoned, not measured. Three or more normals within twice that of each other can be taken in more than one way, by the document's order | the same step: a block on two rollers 10⁻³ to 10⁻⁸ rad apart | the constant; it's in no file |
 | **W7** | Section 9's constants: 10⁵ × R₀ for the shift, 10⁻⁶ for a mass, 16 × ρ for a free motion, 10⁻⁵ for the agreement, 10 for the greatest | read from one log of stout steel parts. The core's q has never been worked on `ccx`'s shapes, and no run has had a thin free part or a soft held one | the frequencies' step: the free cube at its own density, which the agreement must refuse, and by the rule, which must be right; 10³ and 10⁴ × R₀ beside 10⁵; 16.1's rubber strip and free strips; asked twice against once for as many | the constants. If the worst sound disagreement is over 10⁻⁵ at every shift, the step stops, and the choice is the maintainer's: fewer digits, or `ccx`'s shift as an input, a patch to its source |
 | **W8** | The caps, the times, and half the memory | Linux's and a hosted Mac's speeds, no cap tried at its limit | the mesher's full run, and the frame test | `version`'s values; up is free, down refuses what ran |
@@ -935,7 +941,7 @@ By Fable on 2026-12-24, on the evidence of the four studies, **the maintainer's 
 
 **Hardest to undo:** the codes; the words in the document; `modes`' meaning; and a run that outlives its call. **Fable is least sure of** `share` as a key; `normal` in while a named face points out; the 1° of a sharp corner; and half the machine's memory.
 
-**Left open:** a study's summary in the document (1.8); a study's own material; sizes on named faces; symmetry and hinges as fixtures of their own; a face held in one axis, or moved by an amount; a mass as a load; principal stresses and the greatest shear; the deck's coordinates from the mesh's middle; the tensile strength as a second criterion for the safety factor, likely the material's key; a live memory figure beside the solve's clock; stopping one of two processes that solve at once; `cache_clear` for studies; and Windows.
+**Left open:** a study's summary in the document (1.8); a study's own material; sizes on named faces; symmetry and hinges as fixtures of their own; a face held in one axis, or moved by an amount; a mass as a load; principal stresses and the greatest shear; the tensile strength as a second criterion for the safety factor, likely the material's key; a live memory figure beside the solve's clock; stopping one of two processes that solve at once; `cache_clear` for studies; and Windows.
 
 ## 20. The port note's questions, answered
 
@@ -959,7 +965,7 @@ By Fable on 2026-12-24, on the evidence of the four studies, **the maintainer's 
 | 16 | Safety factor | 8, yield over von Mises |
 | 17 | Modal | 9 |
 | 18 | Reactions | 7.4, 7.5 |
-| 19 | When a result counts | 7.2, 7.4 |
+| 19 | When a result counts | 7.2, 7.4; 9 for frequencies |
 | 20 | New numbers | the materials design; `Acceleration` here |
 | 21 | Materials | the materials design |
 | 22 | One body | 1.2 |
