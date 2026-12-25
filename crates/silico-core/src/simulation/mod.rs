@@ -33,6 +33,7 @@ mod sizes;
 mod skin;
 #[cfg(test)]
 mod tests;
+mod unsound;
 mod wrench;
 
 use silico_protocol::vec3::{cross, normalize};
@@ -47,11 +48,12 @@ pub use fault::{Fault, Missed};
 pub use holds::{Fixture, Freedom, Holds, Motion, MotionKind, Nearly, RollersFace};
 pub use loads::{Along, ForceLoad, Load, Loaded, Share};
 pub use mend::Straightened;
-pub use meshed::{Meshed, Piece, Sound, Unsound};
+pub use meshed::{Meshed, Piece, Sound};
 pub use reactions::Reactions;
 pub use results::Answer;
 pub use sizes::{Sizes, automatic_size};
 pub use skin::{Facet, Skin};
+pub use unsound::Unsound;
 pub use wrench::Wrench;
 
 /// A solve that counts.

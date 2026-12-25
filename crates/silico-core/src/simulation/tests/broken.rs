@@ -1,6 +1,8 @@
 //! Meshes no mesher should answer with: any one number of it wrong, an entry missing or given
 //! twice, nodes on top of each other, and places at the ends of what a double holds.
 
+use std::collections::BTreeSet;
+
 use proptest::prelude::*;
 
 use super::super::*;
@@ -91,7 +93,7 @@ fn a_mesh_with_any_entry_missing_or_twice_is_refused() {
         refused("a piece twice", |mesh| mesh.pieces.push(piece));
     }
     let open = refused("no facets", |mesh| mesh.facets.clear());
-    let said = "in a study's mesh, the side with corners 1, 2, 3 is on one element alone, and no \
+    let said = "in a study's mesh, the side with corners 1, 2, and 3 is on one element alone, and no \
                 facet";
     assert_eq!((open.cause.as_str(), open.faces.len()), (said, 0));
 }
@@ -174,15 +176,21 @@ fn moved() -> impl Strategy<Value = Moved> {
     ]
 }
 
+impl Moved {
+    fn put(self, at: [f64; 3]) -> [f64; 3] {
+        match self {
+            Moved::Not => at,
+            Moved::By(by) => [0, 1, 2].map(|axis| at[axis] + by[axis]),
+            Moved::To(to) => to,
+        }
+    }
+}
+
 /// The pyramid with its nodes from `first` on moved.
 fn with(first: usize, moves: &[Moved]) -> Meshed {
     let mut meshed = pyramid();
     for (at, moved) in meshed.nodes[first..].iter_mut().zip(moves) {
-        *at = match *moved {
-            Moved::Not => *at,
-            Moved::By(by) => [0, 1, 2].map(|axis| at[axis] + by[axis]),
-            Moved::To(to) => to,
-        };
+        *at = moved.put(*at);
     }
     meshed
 }
@@ -230,9 +238,77 @@ fn too_far(cause: &str, meshed: &Meshed) -> bool {
         && places.any(|c| c.abs() > 3.5e153)
 }
 
-/// A number that could be a node's, a face's, or an edge's, and some that couldn't.
-fn index() -> impl Strategy<Value = u32> {
-    prop_oneof![9 => 0..8_u32, 1 => prop::sample::select(vec![8, 13, i32::MAX as u32, u32::MAX])]
+/// A thing or two wrong with a mesh: a number, an entry of a list left out or given again, or
+/// a node's place. Each says which by a number that's taken round the list.
+#[derive(Debug, Clone, Copy)]
+enum Wrong {
+    Number(usize, u32),
+    Without(usize),
+    Again(usize),
+    Node(usize, Moved),
+}
+
+impl Wrong {
+    fn put(self, meshed: &mut Meshed) {
+        fn without<T>(list: &mut Vec<T>, at: usize) {
+            if !list.is_empty() {
+                list.remove(at % list.len());
+            }
+        }
+        fn again<T: Copy>(list: &mut Vec<T>, at: usize) {
+            list.extend(list.get(at % list.len().max(1)).copied());
+        }
+        match self {
+            Wrong::Number(at, wrong) => {
+                let mut numbers = numbers(meshed);
+                let count = numbers.len().max(1);
+                if let Some(number) = numbers.get_mut(at % count) {
+                    **number = wrong;
+                }
+            }
+            Wrong::Without(at) => match at % 3 {
+                0 => without(&mut meshed.elements, at / 3),
+                1 => without(&mut meshed.facets, at / 3),
+                _ => without(&mut meshed.pieces, at / 3),
+            },
+            Wrong::Again(at) => match at % 3 {
+                0 => again(&mut meshed.elements, at / 3),
+                1 => again(&mut meshed.facets, at / 3),
+                _ => again(&mut meshed.pieces, at / 3),
+            },
+            Wrong::Node(at, moved) => {
+                let node = &mut meshed.nodes[at % 14];
+                *node = moved.put(*node);
+            }
+        }
+    }
+}
+
+fn wrong() -> impl Strategy<Value = Wrong> {
+    let number = prop_oneof![9 => 0..14_u32, 1 => prop::sample::select(vec![14, u32::MAX])];
+    prop_oneof![
+        4 => (any::<usize>(), number).prop_map(|(at, wrong)| Wrong::Number(at, wrong)),
+        1 => any::<usize>().prop_map(Wrong::Without),
+        1 => any::<usize>().prop_map(Wrong::Again),
+        2 => (any::<usize>(), moved()).prop_map(|(at, moved)| Wrong::Node(at, moved)),
+    ]
+}
+
+/// What a mesh says, whatever order its lists are in, and its facets' and pieces' nodes.
+type Said = (
+    BTreeSet<[u32; 10]>,
+    BTreeSet<(u32, BTreeSet<u32>)>,
+    BTreeSet<(u32, BTreeSet<u32>)>,
+);
+
+fn said(elements: &[[u32; 10]], facets: &[Facet], pieces: &[Piece]) -> Said {
+    let facets = facets.iter().map(|of| (of.face, of.nodes.into()));
+    let pieces = pieces.iter().map(|of| (of.edge, of.nodes.into()));
+    (
+        elements.iter().copied().collect(),
+        facets.collect(),
+        pieces.collect(),
+    )
 }
 
 proptest! {
@@ -308,24 +384,29 @@ proptest! {
         }
     }
 
-    /// Lists of anything are refused or taken, and nothing else.
+    /// Up to four things wrong at once: the mesh is refused, or it's the same one, its lists
+    /// or a facet's or a piece's nodes in another order, with nothing folded in it.
     #[test]
-    fn a_mesh_of_anything_at_all_is_answered(
-        nodes in prop::collection::vec([finite(), finite(), finite()], 0..10),
-        elements in prop::collection::vec(prop::array::uniform10(index()), 0..4),
-        facets in prop::collection::vec((index(), index(), prop::array::uniform6(index())), 0..6),
-        pieces in prop::collection::vec((index(), prop::array::uniform3(index())), 0..4),
-        faces in prop::collection::vec(prop::collection::vec(index(), 0..4), 0..4),
+    fn a_mesh_with_a_few_things_wrong_is_refused_or_the_same(
+        wrongs in prop::collection::vec(wrong(), 1..=4),
     ) {
-        let facet = |(body, face, nodes)| (body, Facet { face, nodes });
-        let meshed = Meshed {
-            nodes,
-            elements,
-            facets: facets.into_iter().map(facet).collect(),
-            pieces: pieces.into_iter().map(|(edge, nodes)| Piece { edge, nodes }).collect(),
-        };
-        if let Err(unsound) = meshed.check(&faces) {
-            prop_assert!(unsound.cause.contains("a study's mesh"), "{}", unsound.cause);
+        let mut meshed = pyramid();
+        for wrong in wrongs {
+            wrong.put(&mut meshed);
+        }
+        match meshed.check(&sides_of_the_pyramid()) {
+            Ok(sound) => {
+                settled(&sound);
+                let given = pyramid();
+                let facets: Vec<_> = given.facets.iter().map(|(_, facet)| *facet).collect();
+                prop_assert_eq!(
+                    said(sound.mesh.elements(), &sound.facets, &sound.pieces),
+                    said(&given.elements, &facets, &given.pieces)
+                );
+            }
+            Err(Unsound { cause, .. }) => {
+                prop_assert!(cause.contains("a study's mesh"), "{cause}");
+            }
         }
     }
 }

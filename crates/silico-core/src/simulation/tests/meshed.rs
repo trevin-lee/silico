@@ -200,7 +200,7 @@ fn an_edge_has_one_middle() {
     assert_eq!(
         two,
         because(
-            "in a study's mesh, nodes 1, 3 have two middles between them, nodes 10, 15",
+            "in a study's mesh, nodes 1 and 3 have two middles between them, nodes 10 and 15",
             &[]
         )
     );
@@ -214,7 +214,7 @@ fn an_element_in_another_order_is_refused() {
     assert_eq!(
         refused(|mesh| mesh.elements[1].swap(8, 9)),
         because(
-            "in a study's mesh, node 13 is the middle between nodes 3, 5, and between nodes 4, 5",
+            "in a study's mesh, node 13 is the middle between nodes 3 and 5, and between nodes 4 and 5",
             &[]
         )
     );
@@ -226,14 +226,14 @@ fn a_middle_is_one_edges_alone() {
     assert_eq!(
         refused(|mesh| mesh.elements[0][6] = 3),
         because(
-            "in a study's mesh, node 4 is a corner, and the middle between nodes 1, 3",
+            "in a study's mesh, node 4 is a corner, and the middle between nodes 1 and 3",
             &[]
         )
     );
     assert_eq!(
         refused(|mesh| mesh.elements[0][6] = 5),
         because(
-            "in a study's mesh, node 6 is the middle between nodes 1, 2, and between nodes 1, 3",
+            "in a study's mesh, node 6 is the middle between nodes 1 and 2, and between nodes 1 and 3",
             &[]
         )
     );
@@ -297,7 +297,7 @@ fn a_mesh_is_closed() {
             mesh.facets.remove(1);
         }),
         because(
-            "in a study's mesh, the side with corners 1, 3, 4 is on one element alone, and no facet",
+            "in a study's mesh, the side with corners 1, 3, and 4 is on one element alone, and no facet",
             &[1, 2, 3, 4, 5]
         )
     );
@@ -317,7 +317,7 @@ fn a_mesh_is_closed() {
     assert_eq!(
         crowded,
         because(
-            "in a study's mesh, the side with corners 1, 3, 5 is on more than two elements",
+            "in a study's mesh, the side with corners 1, 3, and 5 is on more than two elements",
             &[1, 2, 3, 4, 5]
         )
     );
@@ -348,43 +348,35 @@ fn an_open_side_names_the_faces_it_reaches() {
     assert!(open.faces.is_empty(), "{:?}", open.faces);
 }
 
-/// A tetrahedron with none of the pyramid's nodes, given twice: every side of it is on both, so
-/// none is open and none is a facet, and neither is folded. The second time it's in the same
-/// order, or with its last three corners turned round once, which leaves it the right way out.
-/// Its corners are nodes 15 to 18, and it reaches no face. One turned inside out instead is
-/// said to be that.
+/// The same four corners given to two elements, off by themselves: every side is on both, so
+/// none is open and none is a facet. The second time they're in the same order, or with the
+/// last three turned round once, or inside out. No side joins either to the pyramid, and
+/// neither has a node on a face.
 #[test]
 fn an_element_given_twice_by_itself_is_refused() {
-    let twice = |second: [u32; 10]| {
-        refused(|mesh| {
+    for second in [
+        [14, 15, 16, 17, 18, 19, 20, 21, 22, 23],
+        [14, 16, 17, 15, 20, 23, 21, 18, 19, 22],
+        [15, 14, 16, 17, 18, 20, 19, 22, 21, 23],
+    ] {
+        let twice = refused(|mesh| {
             mesh.nodes.extend(one_element().nodes());
             mesh.elements.push([14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
             mesh.elements.push(second);
-        })
-    };
-    let overlap = because(
-        "in a study's mesh, two elements overlap, both on one side of the side with corners 15, \
-         16, 18",
-        &[],
-    );
-    assert_eq!(twice([14, 15, 16, 17, 18, 19, 20, 21, 22, 23]), overlap);
-    assert_eq!(twice([14, 16, 17, 15, 20, 23, 21, 18, 19, 22]), overlap);
-    assert_eq!(
-        twice([15, 14, 16, 17, 18, 20, 19, 22, 21, 23]),
-        because(
-            "elements of a study's mesh are inverted, folded with their edges straight: 1 of 4",
-            &[]
-        )
-    );
+        });
+        let apart = "elements of a study's mesh aren't joined to the rest by any side: 2 of 4";
+        assert_eq!(twice, because(apart, &[]));
+    }
 }
 
 /// A block whose skin is all one face, with an element more on one of its top's facets, the
 /// right way out whichever way it lies: its fourth corner is 2 mm above one of the facet's, or
 /// 2 mm below. Above, it's a part of the body. Below, it's on the same side of the facet as the
-/// element that was there, though every side is on two elements or is a facet.
+/// element that was there, though every side is on two elements or is a facet. Above but
+/// inside out, it's on that side by its corners' order too, and is said to be inverted.
 #[test]
 fn an_element_folded_back_over_the_next_is_refused() {
-    let stacked = |up: f64| {
+    let stacked = |up: f64, right_way_out: bool| {
         let mut meshed = whole([2, 2, 2], |at| at.map(|c| 16.0 * c));
         meshed.pieces.clear();
         let top = |facet: &Facet| facet.nodes.map(|node| meshed.nodes[node as usize][2]);
@@ -398,7 +390,7 @@ fn an_element_folded_back_over_the_next_is_refused() {
         let half = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|axis| (a[axis] + b[axis]) / 2.0);
         meshed.nodes.extend([s, half(p, s), half(q, s), half(r, s)]);
         let out = dot(cross(sub(q, p), sub(r, p)), sub(s, p)) > 0.0;
-        meshed.elements.push(if out {
+        meshed.elements.push(if out == right_way_out {
             [a, b, c, d, ab, bc, ca, ad, bd, cd]
         } else {
             [b, a, c, d, ab, ca, bc, bd, ad, cd]
@@ -417,16 +409,24 @@ fn an_element_folded_back_over_the_next_is_refused() {
         corners.sort_unstable();
         (meshed, corners)
     };
-    let (above, _) = stacked(2.0);
+    let (above, _) = stacked(2.0, true);
     let sound = above.clone().check(&[vec![]]).unwrap();
     assert_eq!(sound.mesh.nodes(), above.nodes);
     assert_eq!(sound.mesh.elements(), above.elements);
     assert_eq!(sound.straightened, Straightened::default());
-    let (below, [a, b, c]) = stacked(-2.0);
+    let (below, [a, b, c]) = stacked(-2.0, true);
     let of = "in a study's mesh, two elements overlap, both on one side of the side with corners";
     assert_eq!(
         below.check(&[vec![]]).unwrap_err(),
-        because(&format!("{of} {a}, {b}, {c}"), &[1])
+        because(&format!("{of} {a}, {b}, and {c}"), &[1])
+    );
+    let (inverted, _) = stacked(2.0, false);
+    assert_eq!(
+        inverted.check(&[vec![]]).unwrap_err(),
+        because(
+            "elements of a study's mesh are inverted, folded with their edges straight: 1 of 49",
+            &[1]
+        )
     );
 }
 
@@ -450,8 +450,14 @@ fn a_mesh_in_two_pieces_is_refused() {
             mesh.pieces.push(Piece { edge, nodes });
         }
     };
-    refused(twice);
-    refused(|mesh| {
+    assert_eq!(
+        refused(twice),
+        because(
+            "elements of a study's mesh aren't joined to the rest by any side: 2 of 4",
+            &[1, 2, 3, 4, 5]
+        )
+    );
+    let stray = refused(|mesh| {
         mesh.nodes.extend(one_element().nodes());
         mesh.elements.push([14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
         for nodes in [
@@ -463,6 +469,8 @@ fn a_mesh_in_two_pieces_is_refused() {
             mesh.facets.push((1, Facet { face: 1, nodes }));
         }
     });
+    let apart = "elements of a study's mesh aren't joined to the rest by any side: 1 of 3";
+    assert_eq!(stray, because(apart, &[1]));
 }
 
 /// Every face without a facet is named, whether its facets say they're on another or the body
@@ -494,8 +502,8 @@ fn a_facet_given_another_faces_number_is_found() {
     assert_eq!(
         refused(|mesh| mesh.facets[1].1.face = 2),
         because(
-            "in a study's mesh, a piece of edge 3, of nodes 3, 4, 8, lies on faces 2, 4, and \
-             that edge joins faces 1, 4",
+            "in a study's mesh, a piece of edge 3, of nodes 3, 4, and 8, lies on faces 2 and 4, \
+             and its edge on faces 1 and 4",
             &[1, 4]
         )
     );
@@ -516,7 +524,7 @@ fn a_facet_in_the_middle_of_a_face_given_anothers_number_is_found() {
     meshed.facets[at].1.face = 5;
     let found = meshed.check(&sides_of_a_block()).unwrap_err();
     assert_eq!(found.faces, [5, 6]);
-    let said = "in a study's mesh, facets on faces 5, 6 share a side, of nodes ";
+    let said = "in a study's mesh, facets on faces 5 and 6 share a side, of nodes ";
     assert!(found.cause.starts_with(said), "{}", found.cause);
 }
 
@@ -528,8 +536,8 @@ fn an_edge_has_a_piece_wherever_two_faces_meet() {
             mesh.pieces.remove(3);
         }),
         because(
-            "in a study's mesh, facets on faces 1, 5 share a side, of nodes 1, 4, 9, and no \
-             edge has a piece there",
+            "in a study's mesh, facets on faces 1 and 5 share a side, of nodes 1, 4, and 9, and \
+             no edge has a piece there",
             &[1, 5]
         )
     );
@@ -540,16 +548,16 @@ fn an_edge_has_a_piece_wherever_two_faces_meet() {
 #[test]
 fn a_piece_is_where_its_edges_faces_meet() {
     for edge in [0, 9, u32::MAX] {
-        let of = format!("in a study's mesh, a piece of edge {edge}, of nodes 2, 3, 7, and");
+        let of = format!("in a study's mesh, a piece of edge {edge}, of nodes 2, 3, and 7,");
         assert_eq!(
             refused(|mesh| mesh.pieces[1].edge = edge),
-            because(&format!("{of} its body has no such edge"), &[])
+            because(&format!("{of} is on a body that has no such edge"), &[])
         );
     }
     assert_eq!(
         refused(|mesh| mesh.pieces[0].nodes = [0, 1, 6]),
         because(
-            "in a study's mesh, a piece of edge 1, of nodes 1, 2, 7, is no facet's side",
+            "in a study's mesh, a piece of edge 1, of nodes 1, 2, and 7, is no facet's side",
             &[1, 2]
         )
     );
@@ -557,8 +565,8 @@ fn a_piece_is_where_its_edges_faces_meet() {
     assert_eq!(
         refused(|mesh| mesh.pieces[0].nodes = [0, 2, 9]),
         because(
-            "in a study's mesh, a piece of edge 1, of nodes 1, 3, 10, lies on faces 1, and that \
-             edge joins faces 1, 2",
+            "in a study's mesh, a piece of edge 1, of nodes 1, 3, and 10, lies on face 1, and \
+             its edge on faces 1 and 2",
             &[1, 2]
         )
     );
@@ -570,8 +578,8 @@ fn a_piece_is_where_its_edges_faces_meet() {
     assert_eq!(
         swapped,
         because(
-            "in a study's mesh, a piece of edge 2, of nodes 1, 2, 6, lies on faces 1, 2, and \
-             that edge joins faces 1, 3",
+            "in a study's mesh, a piece of edge 2, of nodes 1, 2, and 6, lies on faces 1 and 2, \
+             and its edge on faces 1 and 3",
             &[1, 3]
         )
     );
@@ -582,7 +590,7 @@ fn a_piece_is_where_its_edges_faces_meet() {
     assert_eq!(
         refused(|mesh| mesh.pieces.push(again)),
         because(
-            "in a study's mesh, a piece of edge 1, of nodes 6, 2, 1, is where another is",
+            "in a study's mesh, a piece of edge 1, of nodes 6, 2, and 1, is where another is",
             &[1, 2]
         )
     );
@@ -642,8 +650,8 @@ fn a_cones_seam_and_tip_are_told_from_its_rim() {
     assert_eq!(
         cone.check(&faces).unwrap_err(),
         because(
-            "in a study's mesh, a piece of edge 2, of nodes 1, 2, 5, lies on faces 1, 2, and \
-             that edge joins faces 1",
+            "in a study's mesh, a piece of edge 2, of nodes 1, 2, and 5, lies on faces 1 and 2, \
+             and its edge on face 1",
             &[1]
         )
     );

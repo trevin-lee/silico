@@ -17,21 +17,23 @@ pub struct Sizes {
     pub growth: f64,
 }
 
-/// The least size, as a part of the greatest.
-const LEAST: i64 = 5;
+/// How many times the least size goes into the greatest.
+const LEAST_IN_SIZE: i64 = 5;
+const PER_TURN: u32 = 12;
+const GROWTH: f64 = 0.3;
 
 impl Sizes {
     /// The sizes a study's `size` asks for: its own length, or [`automatic_size`]'s.
     pub fn new(size: Length) -> Self {
-        // To the nearest, which a fifth is never halfway to.
-        let up = i64::from(size.nm() % LEAST > LEAST / 2);
-        let least = size.nm() / LEAST + up;
+        // To the nearest nanometre, and up from halfway between two.
+        let up = i64::from(size.nm() % LEAST_IN_SIZE * 2 >= LEAST_IN_SIZE);
+        let least = size.nm() / LEAST_IN_SIZE + up;
         Self {
             size,
             // A mesher takes 0 for no least size, and follows every small feature.
             least: Length::from_nm(least.max(1)),
-            per_turn: 12,
-            growth: 0.3,
+            per_turn: PER_TURN,
+            growth: GROWTH,
         }
     }
 }

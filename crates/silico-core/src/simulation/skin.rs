@@ -6,13 +6,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use silico_protocol::vec3::{cross, norm};
 
 use super::Mesh;
-use super::meshed::{Unsound, said};
+use super::unsound::{Unsound, from_1};
 use crate::Error;
 
 /// One of the skin's triangles: the number of the body's face it's on, and its three corners
 /// and the middles of its three sides, in any order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Facet {
+    pub face: u32,
+    pub nodes: [u32; 6],
+}
+
+/// A facet as the element it's a side of has it, seen from outside: its nodes are its corners,
+/// and then the middles of the sides from each to the next.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Outward {
     pub face: u32,
     pub nodes: [u32; 6],
 }
@@ -44,12 +52,8 @@ impl<'m> Skin<'m> {
         let facets = outward(mesh, facets).map_err(|unsound| Error::bug(unsound.cause))?;
         let points = points().map(|(at, weight)| (shapes(at), slopes(at), weight));
         let mut faces: BTreeMap<u32, BTreeMap<u32, Part>> = BTreeMap::new();
-        for Facet {
-            face,
-            nodes: outward,
-        } in facets
-        {
-            let places = outward.map(|node| mesh.nodes()[node as usize]);
+        for Outward { face, nodes } in facets {
+            let places = nodes.map(|node| mesh.nodes()[node as usize]);
             let parts = faces.entry(face).or_default();
             for (shapes, slopes, weight) in &points {
                 let [along, across] = [0, 1].map(|axis| {
@@ -63,7 +67,7 @@ impl<'m> Skin<'m> {
                 });
                 let normal = cross(along, across);
                 let area = norm(normal);
-                for (node, shape) in outward.iter().zip(shapes) {
+                for (node, shape) in nodes.iter().zip(shapes) {
                     let part = parts.entry(*node).or_default();
                     part.area += weight * shape * area;
                     for (sum, component) in part.outward.iter_mut().zip(normal) {
@@ -94,10 +98,9 @@ impl<'m> Skin<'m> {
     }
 }
 
-/// `facets`, the nodes of each as the element it's a side of has them, seen from outside: its
-/// corners, and then the middles of the sides from each to the next. They're in the order of
-/// their nodes' numbers. Each has to be given once, and be a side of one element alone.
-pub(super) fn outward(mesh: &Mesh, facets: &[Facet]) -> Result<Vec<Facet>, Unsound> {
+/// `facets` from outside, in the order of their nodes' numbers. Each has to be given once, and
+/// be a side of one element alone.
+pub(super) fn outward(mesh: &Mesh, facets: &[Facet]) -> Result<Vec<Outward>, Unsound> {
     let mut sides = BTreeMap::new();
     for &facet in facets {
         let nodes = sorted(facet.nodes);
@@ -118,7 +121,7 @@ pub(super) fn outward(mesh: &Mesh, facets: &[Facet]) -> Result<Vec<Facet>, Unsou
     }
     let sides = sides.into_iter().map(|(nodes, (face, outward))| {
         let nodes = outward.ok_or_else(|| stray(Facet { face, nodes }, "is no element's side"))?;
-        Ok(Facet { face, nodes })
+        Ok(Outward { face, nodes })
     });
     sides.collect()
 }
@@ -128,7 +131,7 @@ pub(super) fn stray(facet: Facet, what: &str) -> Unsound {
     Unsound {
         cause: format!(
             "a facet of a study's mesh, of nodes {}, {what}",
-            said(facet.nodes)
+            from_1(&facet.nodes).join(", ")
         ),
         faces: vec![facet.face],
     }
@@ -139,6 +142,12 @@ pub(super) fn touched(nodes: &BTreeSet<u32>, facets: &[Facet]) -> Vec<u32> {
     let on = |facet: &&Facet| facet.nodes.iter().any(|node| nodes.contains(node));
     let faces: BTreeSet<_> = facets.iter().filter(on).map(|facet| facet.face).collect();
     faces.into_iter().collect()
+}
+
+/// The faces that have a node of any of `elements`.
+pub(super) fn touching(mesh: &Mesh, elements: &[usize], facets: &[Facet]) -> Vec<u32> {
+    let nodes = elements.iter().flat_map(|&element| mesh.elements[element]);
+    touched(&nodes.collect(), facets)
 }
 
 /// `faces`, each once, where it first is: two names can find one face (section 2.1).
