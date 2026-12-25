@@ -254,7 +254,7 @@ A balance is the strongest check there is on a static solve, and it's cheap. `RF
 
 **In doubles, the limit is worked out from the arithmetic, force by force,** as the design has it (docs/design/simulation.md, 7.4), since what one part misses by says nothing of a thinner one. A node's force is a sum of many products that mostly cancel, of its elements' stiffness and their nodes' movements. R is what rounding is worth in that sum: 2⁻⁵² of all that's added up, taken without signs, for the movements and for the shape, and of the load put there. The design refuses a miss of more than 16 R, a part where rounding comes to more than 10⁻³ of its load in all, and a held node that moves. The 16 is a margin over R, and it does come from a measurement: it's the least power of two at least eight times the worst miss of a sound solve, which was 1.9 R in the design's emulation of ccx. The design left both numbers to ccx's own solves to try.
 
-`check.py`, `measure.py studies`, and `thin.py` judge by that, along each axis, at every free node. They judge the supports' total too, which the design shows and leaves unjudged, since it's the sum of the same misses. It's allowed 16 times the root of the sum of every node's R squared, as roundings that have nothing to do with one another add. Each is judged twice, on the forces ccx gives and on those its movements come to, worked again by the design's formulas. The worst of both, from the build without the shim, is the same on both platforms (run 51729627711; `thin.py` printed its rows there and judged none, as it does now):
+`check.py`, `measure.py studies`, and `thin.py` judge by that, along each axis, at every free node. They judge the supports' total too, which the design shows and leaves unjudged, since it's the sum of the same misses. It's allowed 16 times the root of the sum of every node's R squared, as roundings that have nothing to do with one another add. Each is judged twice, on the forces ccx gives and on those its movements come to, worked again by the design's formulas. The worst of both, from the build without the shim, is the same on both platforms (run 51729627711; and run 51735608270, on Linux, with the scripts as they are now):
 
 | Held at one end, pushed at the other | Largest miss at a free node | Miss over the supports | What rounding is worth, over the load |
 |---|---|---|---|
@@ -354,7 +354,7 @@ How each of the rules is met:
 
 ## 8. Runs, and what wasn't measured
 
-Every run was on GitHub's hosted runners, from a temporary workflow on this branch at the commit given, unless the table says it was another. The last three were on `spike/simulation-recipe`, which goes once this is merged. The first two of those show as failed: a fixed limit of 10⁻⁹ of the load, since dropped, refused the long bar's sound 6.9 × 10⁻⁹ (section 4), and in 51693025771 check 7's old one refused the thin strip. GitHub drops a run's log and files after 90 days, from 24 March 2027 on. The scripts here give most of the figures again. These wait for SIM.1 or the joint's study: ccx without the shim, the count of its calls, CalculiX's own decks, and the joint. PaStiX's, and `ERROR`'s, which `measure.py` no longer reads, are in the logs alone.
+Every run was on GitHub's hosted runners, from a temporary workflow on this branch at the commit given, unless the table says it was another. The last four were on `spike/simulation-recipe`, which goes once this is merged. The first two of those show as failed: a fixed limit of 10⁻⁹ of the load, since dropped, refused the long bar's sound 6.9 × 10⁻⁹ (section 4), and in 51693025771 check 7's old one refused the thin strip. GitHub drops a run's log and files after 90 days, from 24 March 2027 on. The scripts here give most of the figures again. These wait for SIM.1 or the joint's study: ccx without the shim, the count of its calls, CalculiX's own decks, and the joint. PaStiX's, and `ERROR`'s, which `measure.py` no longer reads, are in the logs alone.
 
 | Run | Commit | What it measured |
 |---|---|---|
@@ -372,6 +372,7 @@ Every run was on GitHub's hosted runners, from a temporary workflow on this bran
 | 51693025771 | f3f17f0d | Linux: the build from source without glibc's vector math, its answers, repeatability, failures, and frequencies, the 54 studies, and the joint in contact (its macOS job never got a runner) |
 | 51704458497 | 7d82e77f | Both platforms. With the shim and without: the 54 studies and the joint. With it: the answers, failures, frequencies, and macOS's repeatability. Without it: CalculiX's own 643 decks, and on Linux what a solve calls of the platform's math |
 | 51729627711 | 7ab830cc | Both platforms, without the shim: the balance in what rounding is worth, on section 3's decks, the 54 studies, and thin parts |
+| 51735608270 | f0bf2283 | Linux, without the shim: `check.py`, the 54 studies, `thin.py`, and `modes.py` as they are here |
 
 **Not measured, and worth knowing before the design relies on it:**
 
