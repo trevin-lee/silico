@@ -284,7 +284,7 @@ Two workers are new. Each is started for one job and stopped after it, as the ST
 
 **Choose them as if they were format.** Once documents hold `mesh.size` alone, these are what those documents mean.
 
-**5.2 Folded elements are straightened, and said.** A second-order element can fold where a curve is tight: 5 of Netgen's 22 meshes at its defaults had one to four. `ccx` solves such a mesh and answers with 1.09 or 1.29 times the movement, in perfect balance (measured, a 10 mm cube with one element folded two ways). That looks right, so it must never arrive.
+**5.2 Folded elements are straightened, and said.** A second-order element can fold where a curve is tight: 5 of Netgen's 22 meshes at its defaults had one to four. `ccx` solves such a mesh and answers with 1.09 or 1.29 times the movement, in perfect balance (measured on a 10 mm cube: 1.29 with a midnode 4 mm out of place, 1.09 with one element's corners swapped). That looks right, so it must never arrive.
 
 1. An element is bad if its Jacobian's determinant isn't above 0 at any of fourteen points: its ten nodes, and the four `ccx` integrates at.
 2. A pass finds every bad element, then sets all six midnodes of each to the middle of their edges. Finding first and moving after keeps the elements' order out of it.
@@ -383,7 +383,7 @@ A solve of zeros under loads that are all held passes all three, with no 0 ÷ 0.
 
 **The evidence is an emulation's, not `ccx`'s:** its element at its points, with another direct solver. The worst miss over R was 0.07 to 1.9 in every sound case tried, thin or stout, at the origin or 100 m from it, under gravity, on rollers, and it grew slowly with the mesh, to 1.9 at 77,531 nodes. `ccx`'s own solves set the 16 and the 10⁻³ (**W5**).
 
-**What it proves is worth as many digits as the part leaves.** On a stout bar a modulus or a load off by a part in a million misses by thousands of times R. On the thinnest strip here, 300 × 12 × 0.3, one off by 0.2% passes, and 1% a metre from the origin (the same emulation), where rounding itself moves that strip by a part in 30,000. So a wrong modulus or load is caught on stout parts, by the tests, and on a thin part only once it's gross.
+**What it proves is worth as many digits as the part leaves.** On a stout bar a modulus or a load off by a part in a million misses by thousands of times R. On the thinnest strip here, 300 × 12 × 0.3, one off by 0.2% passes, and one off by 0.8% a metre from the origin (by emulation), where rounding itself moves that strip by a part in 30,000 to one in 3,000 as the mesh is refined. So a small error in a modulus or a load shows on a stout part, and on the thinnest only one of some tenths of a percent does.
 
 **What a balance can't see on any part:** a stress of the wrong sign, or two shears swapped, or a point taken for another, since each is wrong in the same way twice. Three tests with hand values hold those (section 16).
 
@@ -430,7 +430,7 @@ A solve of zeros under loads that are all held passes all three, with no 0 ÷ 0.
 2. It's a free motion's where |q| is at most 16 × ρ. Any other's q is above that.
 3. `ccx`'s own eigenvalue, from its table, times the 10ᵏ below (1 where nothing is free), is within 16 × ρ of 0 for a free motion's, and within 10⁻⁵ × q + 16 × ρ of q for any other's. The two numbers err in opposite cases, so agreeing bounds both.
 
-**Where a motion is free, the deck's density is scaled, so that `ccx` looks well clear of rounding.** A free 10 mm steel cube, at its own density, gets one of three equal frequencies wrong by 2 × 10⁻⁴; at 100, 10,000, and 1,000,000 times the density all are right (measured, run 51687486952). At the cube's own density rounding may be worth 0.4 to 1.6 in a free motion's eigenvalue, by R₀ below, too near the 1 that `ccx` looks around. (An emulation's figure, for 729 and 4,913 nodes. `ccx`'s own eigenvalues came to 0.009 at most.)
+**Where a motion is free, the deck's density is scaled, so that `ccx` looks well clear of rounding.** A free 10 mm steel cube, at its own density, gets one of three equal frequencies wrong by 2 × 10⁻⁴; at 100, 10,000, and 1,000,000 times the density all are right (measured, run 51687486952). At the cube's own density rounding may be worth 0.4 to 1.5 in a free motion's eigenvalue, by R₀ below, too near the 1 that `ccx` looks around. (An emulation's figure, for 729 and 4,913 nodes. `ccx`'s own eigenvalues came to 0.009 at most.)
 
 - R₀ is the greatest ρ of the body's six rigid motions, three slides along the axes and three turns about them through the mesh's centre, worked from the mesh before the solve. The density is written 10ᵏ times the document's, k the least whole number, under 0 if it comes to that, at which 10ᵏ is at least 10⁵ × R₀. The deck's eigenvalues are then 10⁻ᵏ of the part's, and a line above the density says so (section 6).
 - Scaling isn't safe by itself, as the solver study warns: a free steel bar, 100 × 10 × 10, came back with none of its lowest modes and exit 0 at 10¹² times its density. That's far past this rule's scale, which is 10⁴ for that bar. What's trusted is what the next rule finds of the answer, never the scale.
