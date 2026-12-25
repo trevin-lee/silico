@@ -161,6 +161,7 @@ The methods, as Fusion names them:
 | `normal_to_edge` | `edge`, a straight or circular edge by its stable name; `at`, a proportion of the edge's length from its start, from 0 to 1 | Square to the edge at that point, its normal along the edge (decision 5) |
 
 - **Numbers:** `distance` is a length and `angle` an angle, as the document has them. `at` is a new kind of number, a proportion, a plain number with at most nine decimals; the helix's `turns` takes the same kind (decision 6).
+- **An edge's start and direction** are its curve's, as `describe` gives them (docs/ports/patterns.md, decision 3, *Edges*). A pad's or pocket's side edge starts where its sweep starts, at `length`'s end on `two_sides`. So changing the feature to or from `two_sides`, or its `reversed`, moves an `at` to the edge's other end and turns an `angle` the other way.
 - **No size, no colour, and no visibility** in the file: the app draws a plane at the model's box, padded, as SolidWorks' automatic sizing does ("5% larger than the bounding box"); FreeCAD's size is display only too (section 1). Hiding is the app's, as an origin plane's is.
 - **Canonical form** (D7): the feature holds an object, so its members are written one to a line, `method` on its line.
 
