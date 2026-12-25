@@ -257,7 +257,7 @@ fn drawn(name: &str, shape: &Shape, size: f64) -> Drawn {
                     let (x, y) = (u + v / 2.0, v * 0.75_f64.sqrt());
                     let out = match ring {
                         0.0 => 0.0,
-                        _ => radius * (ring / f64::from(rings)) / f64::hypot(x, y),
+                        _ => radius * (ring / f64::from(rings)) / libm::hypot(x, y),
                     };
                     [x * out, y * out, z]
                 }),
@@ -278,7 +278,7 @@ fn drawn(name: &str, shape: &Shape, size: f64) -> Drawn {
         }
         // Four corners' own: how far along the first side and the last.
         (_, [pad], &[Step::To(a), Step::To(b), Step::To(c), Step::To(d)]) => {
-            let side = |a: [f64; 2], b: [f64; 2]| f64::hypot(b[0] - a[0], b[1] - a[1]);
+            let side = |a: [f64; 2], b: [f64; 2]| libm::hypot(b[0] - a[0], b[1] - a[1]);
             let even = |long: f64| cuts(&[0.0, 1.0], size / long);
             let along = even(side(a, b).max(side(d, c)));
             let (points, triangles) = grid(&along, &even(side(b, c).max(side(a, d))));
@@ -323,7 +323,7 @@ fn round(x: f64, y: f64, turn: f64, z: f64) -> [f64; 3] {
     match turn {
         0.0 => [x, 0.0, z],
         FRAC_PI_2 => [0.0, y, z],
-        _ => [x * turn.cos(), y * turn.sin(), z],
+        _ => [x * libm::cos(turn), y * libm::sin(turn), z],
     }
 }
 
@@ -392,7 +392,7 @@ fn halved(
 ) -> (Vec<[f64; 2]>, Vec<[usize; 3]>) {
     let long = |points: &[[f64; 2]], [a, b, c]: [usize; 3]| {
         let side = |a: usize, b: usize| {
-            f64::hypot(points[a][0] - points[b][0], points[a][1] - points[b][1])
+            libm::hypot(points[a][0] - points[b][0], points[a][1] - points[b][1])
         };
         side(a, b).max(side(b, c)).max(side(c, a))
     };

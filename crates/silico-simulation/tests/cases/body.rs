@@ -125,7 +125,7 @@ fn pad(kernel: &mut KernelWorker, pad: &Pad) -> BuiltData {
 }
 
 fn arc(center: [f64; 2], start: [f64; 2], end: [f64; 2], clockwise: bool) -> Curve {
-    let angle = |at: [f64; 2]| f64::atan2(at[1] - center[1], at[0] - center[0]);
+    let angle = |at: [f64; 2]| libm::atan2(at[1] - center[1], at[0] - center[0]);
     let (start_angle, mut end_angle) = (angle(start), angle(end));
     if clockwise && end_angle > start_angle {
         end_angle -= std::f64::consts::TAU;
@@ -137,7 +137,7 @@ fn arc(center: [f64; 2], start: [f64; 2], end: [f64; 2], clockwise: bool) -> Cur
         center,
         start,
         end,
-        radius: f64::hypot(start[0] - center[0], start[1] - center[1]),
+        radius: libm::hypot(start[0] - center[0], start[1] - center[1]),
         start_angle,
         end_angle,
     }

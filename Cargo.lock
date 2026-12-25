@@ -9036,6 +9036,7 @@ dependencies = [
 name = "silico-simulation"
 version = "0.0.0"
 dependencies = [
+ "libm",
  "rustix 1.1.6",
  "serde",
  "serde_json",

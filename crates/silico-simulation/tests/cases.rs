@@ -404,7 +404,8 @@ fn le10(case: &Case, solver: &dyn Solver) -> Vec<Vec<Read>> {
     let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     let nodes = (0..).zip(mesh.mesh().nodes());
     let held = nodes.filter_map(|(node, &[x, y, z])| {
-        let outer = ((x / 3250.0).powi(2) + (y / 2750.0).powi(2) - 1.0).abs() < 1e-9;
+        let (out, round) = (x / 3250.0, y / 2750.0);
+        let outer = (out * out + round * round - 1.0).abs() < 1e-9;
         let stops = [x == 0.0 || outer, y == 0.0 || outer, outer && z == 0.0];
         let along: Vec<_> = axes
             .into_iter()
