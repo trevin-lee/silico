@@ -10,9 +10,10 @@ A study for the simulation workspace, ahead of its design. It answers six questi
 
 - **Use it.** CalculiX gives the right answers for the workspace's first studies. Every answer by hand is met, or missed by an amount that shrinks as the mesh is refined, but for the stress where a support ends, which theory leaves without a limit. Of two published benchmarks, one is met to within 1%; in the other the modes its line supports carry drift away from the reference, by 7% at most, and the one they don't carry is met (section 3).
 - **Build it from source.** Under the deterministic recipe it's one 7.5 MB program, built in 80 seconds with gfortran added to the toolchain, and gives the conda-forge package's answers to every printed digit (section 1).
-- **Run it on one thread, with its own direct solver, SPOOLES.** Built from source, that gives the same bytes on Linux x86-64 and macOS ARM, every double of every model tried, so a study's results can keep invariant 5 (section 2). On four threads the package doesn't agree even with itself.
+- **Run it on one thread, with its own direct solver, SPOOLES.** Built from source, that gives the same bytes on Linux x86-64 and macOS ARM: every movement, stress, and force of 42 static studies, and every eigenvalue and shape of 12 frequency ones. So a study's solve can keep invariant 5, given the same mesh (section 2). On four threads the package doesn't agree even with itself.
 - **Run it as a program of its own,** started for each solve by a worker of Silico's, in a private directory (section 6).
-- **One licence question has to be settled before the build from source ships.** ccx may be under the GPL's version 2 alone. As a program of its own that doesn't touch Silico, but the recipe links Silico's `libm` shim, which is AGPL, into ccx itself. The maintainer can settle it with a second licence for the shim (section 1).
+- **It's built without Silico's `libm` shim,** on each platform's own math library (ruled for the maintainer on 24 December 2026, his veto open). A static study's solve calls none of that library's inexact functions, and a frequency study's takes two constants from it, which any sound library gives as the same doubles, so there's nothing for the shim to make alike (section 2). With it and without, all 54 of those studies gave the same bytes, on both platforms. And it had a cost: it's AGPL, most of ccx grants the GPL's version 2 alone, and a program with both in it can't be given to anyone.
+- **One licence question has to be settled before the build from source ships.** The GPL's version 2 counts the scripts that build a program as part of its source, so Silico's own, and its patches to ccx, have to be under terms version 2 takes. The maintainer can grant them (section 1).
 - **Never take its word that it succeeded.** It exits 0 for a body flying off, for stresses that aren't numbers, and for a results file cut short by a full disk. Seven checks catch what can be caught, and in a static study a balance of the forces is the best of them (section 4).
 - **It's quick enough for a bracket and not for an engine block.** 10,000 nodes take a second or two, 100,000 take half a minute as a thin wall and five minutes as a solid block, and we don't expect 500,000 nodes of solid to fit in 16 GB (section 5).
 
@@ -43,11 +44,11 @@ The recipe (ARCHITECTURE.md, Determinism) is a pinned clang, `-O2 -ffp-contract=
 
 - **gfortran 15.3.0 is on conda-forge for both platforms.** LLVM's flang isn't: 21.1.8, the recipe's clang's own version, is there for Linux x86-64 and not for macOS ARM. So the Fortran would be GCC's and the C clang's, with `-ffp-contract=off` for both, and gfortran's runtime linked in statically.
 - **The cost of the toolchain** is 1.7 GB on disk on Linux for clang and gfortran together, and 0.9 GB on macOS.
-- **The build** needs no configure step: SPOOLES (317 files), the reference BLAS and LAPACK in place of OpenBLAS (685), ARPACK (32), and CalculiX (1,174), compiled side by side and linked with the recipe's `libm` shim into one binary. That was about 80 seconds on Linux's 4 CPUs and 130 on macOS's 3, against OCCT's three minutes.
-- **It carried none of conda-forge's patches,** and only the package was put through section 4's failures. The ones to SPOOLES are for threads it was built without; the ones to ccx's reader matter less where only Silico writes the decks, but a build to ship should have them.
+- **The build** needs no configure step: SPOOLES (317 files), the reference BLAS and LAPACK in place of OpenBLAS (685), ARPACK (32), and CalculiX (1,174), compiled side by side and linked into one binary, with the recipe's `libm` shim or without. That was about 80 seconds on Linux's 4 CPUs and 130 on macOS's 3, against OCCT's three minutes.
+- **It carried none of conda-forge's patches.** The ones to SPOOLES are for threads it was built without. Without the ones to ccx's reader it ends as the package does on every one of section 4's decks but two that aren't decks at all: given an empty file or one of noise, which the package refuses, it crashed on Linux, and on macOS said it had finished and left no results (run 51704458497). Silico would write neither, but a build to ship should have the patches.
 - **What it needed.** SPOOLES's 1999 C has pointer conversions clang 21 refuses unless told not to, and without OpenMP one function ccx's Fortran calls (`omp_get_thread_num`) has to be supplied.
 - **What came out** is one binary, 7.5 MB on Linux and 6.3 on macOS, which needs the platform's C library and gfortran's quad-precision runtime (`libquadmath`), and nothing else. Its values for section 3's cases are the package's to the last digit printed, on both platforms. It's no slower on one thread: LE10's 54,145 nodes take 40.5 seconds, where the package took 45 on another runner.
-- **The import check finds calls it doesn't allow,** `cabs` and `csqrt`, and `cexp` on macOS, which Fortran's complex arithmetic makes. ccx makes them for rotating and cyclic models, not for a static or a plain modal study. The recipe's shim would have to give them.
+- **The import check finds calls it doesn't allow.** With the shim it's `cabs` and `csqrt`, and `cexp` on macOS, which Fortran's complex arithmetic makes, for rotating and cyclic models. Without it it's sixteen functions on macOS and as many on Linux, `sin`, `pow`, and `log` among them. Section 2 says which of them a study's solve comes to: none whose argument depends on the study. So the check would hold ccx to a list of its own, and a new kind of study to that section's.
 - **gfortran also called glibc's vector math, and that check can't see it.** The first Linux build took sines, cosines, exponentials, logarithms, and powers, at 17 places, from `libmvec`, a library beside `libm` whose functions are rounded otherwise, whose code is picked by the processor, and which macOS doesn't have. None of the places is on a linear static or plain modal study's path (a trace of the binary puts them in cyclic symmetry, crystal and Mohr-Coulomb materials, sensitivity, and shells). `-fno-tree-vectorize` stops it, and `build-ccx.sh` now fails if it comes back. Built so, Linux still gives section 2's four models the bytes macOS does (run 51693025771).
 - **And gfortran's own `matmul` picks its code by the processor** (AVX, AVX2 with fused multiplication, AVX-512). Seven of CalculiX's files use it, its own shells and one material law. No study in the first version's scope does, but one of shells would.
 
@@ -68,10 +69,11 @@ This is a reading of the sources, not legal advice.
 - **The authors say two things.** The project's page (`http://www.calculix.de/`) gives the program under the GPL, "either version 2 of the License, or (at your option) any later version", and conda-forge labels it so. In the source, 1,142 files say "published by the Free Software Foundation(version 2)" and grant no later one; 13 mention a later version.
 - **Why it matters.** Silico is AGPL-3.0-or-later. Code under the GPL's version 2 alone can't be linked into it; code under version 2 or later can.
 - **A program of its own keeps Silico clear of it.** Started as a separate program and spoken to through files, ccx is distributed beside Silico, not combined with it, and either reading allows that. Silico would ship ccx's source, or an offer of it, with the binary, and its licence's text.
-- **But the build from source puts Silico's code into ccx.** The recipe links the `libm` shim (`third_party/occt/libm-shim`), which is AGPL-3.0-or-later as the rest of Silico is. If ccx is under version 2 alone, that one binary can be built and run, and not given to anyone, since no terms satisfy both. Either of two things settles it: the maintainer, whose code the shim is, also offers it under terms version 2 accepts (MIT, as the `libm` crate under it is), or the author says "or any later version". Until then only a ccx without the shim, such as conda-forge's, can ship. **This is the maintainer's to decide.**
+- **The shim would put Silico's own code into ccx.** `third_party/occt/libm-shim` is AGPL-3.0-or-later, as the rest of Silico is. If ccx is under version 2 alone, a program with both in it can be built and run, and not given to anyone, since no terms satisfy both. So it's left out, since no study in scope needs it (section 2). Should a later kind need it, the maintainer, whose code it is, would first have to offer that file under terms version 2 accepts too, MIT say.
+- **So would the scripts that build it, in their way.** Version 2 counts as a program's source "the scripts used to control compilation and installation of the executable" (its section 3). Silico's build of ccx and its patches to it are Silico's, and AGPL until he grants them. Under GPL-2.0-or-later they'd satisfy ccx either way. **This is the maintainer's to decide,** and until he has, no linked ccx goes into a release, an artifact, or a cache that others can read.
 - **What else it links.** SPOOLES is in the public domain, and ARPACK and LAPACK are BSD, so conda-forge's build raises nothing more. The build from source adds gfortran's runtime, GPL-3.0 with an exception for programs it's linked into, and `libquadmath`, LGPL-2.1 or later, shipped beside it as a library of its own. PaStiX is LGPL-3.0, which can't be combined with version 2 alone, so shipping ccx with PaStiX does depend on the authors' "any later version". PARDISO is Intel's, and not free software.
 - **One file to leave out:** `cubtri.f`, which works out radiation view factors, is ACM's Algorithm 584, under ACM's non-commercial terms. A build of our own could drop it with the radiation routines that call it.
-- **Worth asking.** One line from the author saying "version 2 or later" would settle all of this, the shim and PaStiX with it. A draft is for the maintainer to send, if he wants it.
+- **Worth asking.** One line from the author saying "version 2 or later" would settle all of this, the scripts, the shim, and PaStiX with it. A draft is for the maintainer to send, if he wants it.
 
 ## 2. Do the results repeat?
 
@@ -108,11 +110,54 @@ Models: a cantilever (6,561 nodes), NAFEMS LE10 (54,145), and a thick cylinder (
 - **It repeats at any thread count,** because its SPOOLES has no threads of its own, which is where the package's differences came from. Each count still has its own answer, so the count has to be fixed: one.
 - **It isn't the package's to the bit:** up to 1.7 × 10⁻¹¹ of the greatest stress away (LE10), from another BLAS and another compiler. The direct solver's differences in this section are all of that size, and nothing an engineer would see.
 
-**So invariant 5 can hold for a study, and we recommend that it does,** for linear static and modal ones: the recipe's build, one thread, on the platforms Silico checks. The render worker's way out, a rule that nothing it returns reaches a result, isn't needed. What it takes:
+**Fifty-four generated studies, on both platforms, with the shim and without** (run 51704458497, each platform's two programs linked from the same objects). 36 blocks pushed out of shape and pulled, a third of them under a pressure too and a third under their own weight; 6 thick cylinders; and the 12 lowest frequencies of 12 blocks, half of them held. They have 125 to 2,535 nodes, and `measure.py studies` makes them again. How many gave the same bytes, every double compared:
 
-- **A reference, as the other solvers have.** Four models agreeing is strong evidence and not proof: OCCT's stress test has hundreds, for good reason. A few dozen generated studies, their doubles' digests in a file, checked on both platforms' CI.
-- **Both compilers pinned,** clang and gfortran, and the three complex functions given by the shim or left out with the code that calls them.
-- **Contact kept outside it until tried on this build.** With the package it turns a last-bit difference into the fifth digit (measured in the bolted joint's study, docs/study/simulation-bolted-joint.md, which follows this one), so there a difference of any size would show.
+| | Movements | Nodal stresses | Forces | Frequencies: eigenvalues, shapes, and both matrices |
+|---|---|---|---|---|
+| **Without the shim, Linux against macOS** | **42 of 42** | **42 of 42** | **42 of 42** | **12 of 12** |
+| With it, Linux against macOS | 42 of 42 | 42 of 42 | 42 of 42 | 12 of 12 |
+| Linux, without against with | 42 of 42 | 42 of 42 | 42 of 42 | 12 of 12 |
+| macOS, without against with | 42 of 42 | 42 of 42 | 42 of 42 | 12 of 12 |
+
+- **`ERROR` is each platform's own without the shim:** ccx's estimate of its stresses' error, which a deck that asks for stresses gets unasked (section 6), is alike in 10 of 42. It's worked out after the solve, with a cosine and an arctangent. Nothing should read it.
+- **One bolted joint in contact gave the same bytes on both platforms, with the shim and without:** its text results, and all 30,669 records of its restart file. That's one joint, its two meshes nearly matched, solved at three loads. The package's results for a joint differ between platforms in the fifth digit.
+- **Two processors gave the same bytes on Linux,** an AMD EPYC 7763 in this run and an Intel Xeon 6975P-C in run 51693025771: the 54 studies and the joint. That was by chance and not a test of many. The Mac was an Apple M1.
+
+### Does a study need the shim?
+
+**No study of the first version's scope does, because of what its solve calls,** and not because the bytes agreed: a solve that calls no inexact math can't differ by it. A library put ahead of `libm` counted the calls and where each came from, on Linux:
+
+| Solve | Calls |
+|---|---|
+| The 42 static studies, asked for movements alone | none. Writing the results file takes `atan` for π, and `log10` for how many digits a heading's time has: neither reaches a number the core reads |
+| The 12 frequency studies | the same, and two constants, whatever is solved: atan(1), for π, and ARPACK's limit on what counts as 0, 2⁻⁵³ to the double nearest 2/3 |
+| The joint in contact, asked for stresses | `pow` 576 times, of how many points a contact face has, in a sort (`bsort_`): **an argument that changes with the study.** Besides, what a static one does, and the error estimate's `cos` and `atan2` |
+
+**The two constants are the same double from any sound library.** Worked by hand to 90 digits, the first lies 0.276 of a unit in the last place above `0x1.921fb54442d18p-1`, and the second 0.230 above `0x1.965fea53d6e46p-36`, so a library gives another double only if it errs by more than 0.72 of a unit there. macOS's calls weren't counted: the source is the same, and there the bytes are the evidence.
+
+**CalculiX's own test decks bear it out.** All 643 were solved on both platforms without the shim, and ended alike: 633 with exit 0, and ten not, on inputs that are bad or incomplete. The text results of the 632 that said they finished, compared whole:
+
+| What the solve calls | Decks | `.dat` alike | `.frd` alike |
+|---|---|---|---|
+| No inexact math but those constants, the headings', and the error estimate's | 296 | **296** | **296** |
+| Some | 336 | 304 | 319 |
+
+- **The first row** has 225 decks with a static step, 20 with frequencies, 34 with contact, 34 with dynamics, 21 with heat, and 7 with a preloaded bolt.
+- **The second row is what would bring the question back.** 46 of its decks differ in one file or both. Read from ccx's source and those decks, these call sines or powers as they solve: large-strain plasticity, creep, rubber, contact (40 of the 74 decks with it: an exponential pressure, nodes against faces, and faces with enough points to sort), cyclic symmetry and gyroscopic loads, modal and steady-state dynamics, radiation in a cavity, rigid bodies, some shells and beams, directions given by a rotation, flow networks, and crack growth.
+- **These call none,** with nothing of that list beside them: gravity, a steady spin, given temperatures, heat flow, small-strain plasticity without creep, prestress, and buckling, but for ARPACK's constant. A nonlinear step that needs many iterations calls `log` to guess how many are left (13 decks).
+
+**So the shim is left out, for static and frequency studies** (Fable for the maintainer, 24 December 2026, on these measurements, his veto open). The merged design still has it linked in (docs/design/simulation.md, section 4), and SIM.1 of docs/roadmap/simulation.md, the build, changes that. What takes the shim's place comes with it:
+
+- **Each deck's calls are counted,** by `math_calls.py`, seconds a deck, on Linux. A call from any routine but those of the constants and the headings fails, and a study of a new kind goes through it before it's offered.
+- **The two constants are held to those doubles on both platforms,** and what the program asks of the platform's library to a fixed list.
+- **A kind whose solve calls more isn't offered inside invariant 5 on this build.** Agreeing on the machines tried isn't enough, since glibc picks its code for these functions by the processor. The maintainer would choose: the shim linked in, with its file's licence, or that kind outside the invariant. **Contact is such a kind.**
+
+**So invariant 5 can hold for a study's solve, and we recommend that it does,** for linear static and modal ones: the recipe's build, one thread, on the platforms Silico checks. The render worker's way out, a rule that nothing it returns reaches a result, isn't needed. What it takes:
+
+- **The same mesh, to the bit.** ccx gives each deck one answer, and a last bit of a node's place gives another deck. That's the mesher study's question.
+- **A reference, as the other solvers have.** 54 studies agreeing is strong evidence and not proof: OCCT's stress test has hundreds, for good reason. Their digests in a file, checked on both platforms' CI, are the start of one.
+- **Both compilers pinned,** clang and gfortran, and ccx's calls of the platform's math held to those known, as above.
+- **Contact outside it.** Its solve calls the platform's `pow` with an argument that changes with the study. One bolted joint gave the same bytes on both platforms, with the shim and without, and that's all we know. With the package, contact turns a last-bit difference into the fifth digit (measured in the bolted joint's study, docs/study/simulation-bolted-joint.md, which follows this one), so there a difference of any size would show.
 
 ## 3. Are they right?
 
@@ -276,9 +321,9 @@ How each of the rules is met:
 - **From source, not from conda-forge.** The package gives the same answers, and is the way to start. But its results may depend on the processor through OpenBLAS, it holds Silico to conda-forge's timing for a program whose source has already been replaced in place once, and it can't be put under the recipe. The build costs 80 seconds and a pinned gfortran.
 - **SPOOLES, not PaStiX or an iterative solver.** It's the one that is right for every study tried and repeats to the bit. PaStiX is 2 to 6 times faster at 100,000 nodes, and is worth a second look when a user's studies are too slow, once somebody has built it from source on both platforms and its modal results are right. The iterative solvers' stresses are off by up to 2.5 × 10⁻³.
 - **One thread.** On four, the package's SPOOLES is 1.5 times as fast for twice the memory, and never gives the same bits twice.
-- **Inside the recipe, and invariant 5 with it,** for static and modal studies, held by a reference file (section 2). Contact outside it until it's tried.
+- **By the recipe's compilers and flags, on each platform's own math library, and inside invariant 5,** for static and modal studies on a mesh that repeats, held by the calls their solves make and by a reference file (section 2). Not contact.
 - **C3D10 only.** Not C3D4, whose movement came 21 to 65% short and looked fine.
-- **Settle the shim's licence before the build ships** (section 1).
+- **Settle the licence of the scripts that build it before the build is given to anyone** (section 1).
 - **The core judges every solve,** by section 4's seven checks. ccx's exit code isn't enough: it's 0 for a body flying off, for NaN, and for a full disk.
 - **The core estimates the cost before it starts,** from the matrix and not the node count, and refuses what won't fit.
 
