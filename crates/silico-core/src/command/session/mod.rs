@@ -105,7 +105,7 @@ mod types;
 mod undo;
 mod waking;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
@@ -483,6 +483,7 @@ impl<P: Clients + 'static> Sessions<P> {
                     opening: BTreeMap::new(),
                     files: BTreeMap::new(),
                     paths: BTreeMap::new(),
+                    writing: BTreeSet::new(),
                     caches: BTreeMap::new(),
                     threads: Threads::new(),
                     released: Threads::new(),
@@ -499,6 +500,8 @@ impl<P: Clients + 'static> Sessions<P> {
                 disk_interval: DISK_CHECK_INTERVAL,
                 undo_bytes: crate::document::undo::UNDO_BYTES,
                 disk_stand_in: None,
+                #[cfg(test)]
+                making: Gate::default(),
                 waker: Arc::default(),
             }),
         }
@@ -687,7 +690,7 @@ impl<P: Clients + 'static> Sessions<P> {
     /// in another session of this process (by any path to it), that session the refusal's
     /// one candidate where going on in it is working on this file (#524: not where its own
     /// path no longer leads here, or leads here at another session's path, nor during its
-    /// Save As, nor with `create`),
+    /// Save As, nor with `create`, which says what the session holds if its file is gone),
     /// if [`MAX_SESSIONS`] are open or opening, or if `path` isn't UTF-8 (a response
     /// couldn't name it exactly). The session's ID is taken when the open is asked for,
     /// since its thread is named by it: an open refused on that thread (no such file, open

@@ -6,8 +6,9 @@
 //!
 //! A worker whose output is a result keeps floating-point traps off: the C++ it links
 //! decides how they're read and switched off, so it passes them in as its [`Platform`]'s
-//! [`Traps::Checked`]. A worker whose output is no result (the render worker's pixels) says
-//! it doesn't check them, [`Traps::Unchecked`].
+//! [`Traps::Checked`]. A worker whose output is no result (the render worker's pixels), or
+//! that computes none itself (the simulation worker, whose solver is a program of its own),
+//! says it doesn't check them, [`Traps::Unchecked`].
 
 // Takes ownership of the inherited descriptor and closes the others: `unsafe` for those
 // system calls only, the exception ARCHITECTURE.md's invariant 8 names (inherited
@@ -53,9 +54,11 @@ pub enum Traps {
         disable: fn() -> Result<(), String>,
     },
     /// Not read: a worker whose output is no result (the render worker's pixels), which
-    /// *Deterministic kernel*'s rules don't bind. Logged at startup at info level (seen in
-    /// the app's log with `SILICO_LOG=info`; the default shows warnings), never stubbed as a
-    /// mask of 0, which would say every trap is off rather than that none was looked at.
+    /// *Deterministic kernel*'s rules don't bind, or one that computes none itself (the
+    /// simulation worker, whose solver is a program of its own). Logged at startup at info
+    /// level (seen in the app's log with `SILICO_LOG=info`; the default shows warnings),
+    /// never stubbed as a mask of 0, which would say every trap is off rather than that none
+    /// was looked at.
     Unchecked,
 }
 
@@ -316,7 +319,14 @@ fn inherited_socket() -> Result<UnixStream, String> {
     // use (WORKER_FD_ENV says so), and nothing else in this process opens or closes it.
     let file = File::from(unsafe { OwnedFd::from_raw_fd(fd) });
     match file.metadata() {
-        Ok(meta) if meta.file_type().is_socket() => Ok(UnixStream::from(OwnedFd::from(file))),
+        Ok(meta) if meta.file_type().is_socket() => {
+            // It came open across this worker's exec, and a program the worker starts would
+            // have it too. Held there, it would never close when the worker dies, so a
+            // crashed worker would look like a slow one.
+            rustix::io::fcntl_setfd(&file, rustix::io::FdFlags::CLOEXEC)
+                .map_err(|e| format!("descriptor {fd} couldn't be closed on exec: {e}"))?;
+            Ok(UnixStream::from(OwnedFd::from(file)))
+        }
         Ok(_) => Err(format!("descriptor {fd} isn't a socket")),
         Err(e) => {
             // Not an open descriptor: don't let the drop close a number this process
@@ -354,13 +364,22 @@ fn close_inherited_descriptors() {
     }
 }
 
-/// The worker process: logging to stderr as JSON lines (filtered by `SILICO_LOG`), which
-/// the core re-emits at each line's own level with the request's trace; floating-point
-/// traps off (or refuse to run); then serve the inherited socket.
+/// The worker process: [`start`], then serve the core's socket until it closes.
 pub fn run<F>(platform: &Platform, handle: F) -> ExitCode
 where
     F: FnMut(RequestId, Generation, Op, &mut dyn Write) -> Result<Reply, Failure>,
 {
+    match start(platform) {
+        Ok(socket) => ended(serve(socket, platform, handle)),
+        Err(code) => code,
+    }
+}
+
+/// What a worker process does before it serves: logging to stderr as JSON lines (filtered by
+/// `SILICO_LOG`), which the core re-emits at each line's own level with the request's trace,
+/// and floating-point traps off (or refuse to run). Gives the core's socket, or the code to
+/// exit with.
+pub fn start(platform: &Platform) -> Result<UnixStream, ExitCode> {
     close_inherited_descriptors();
     let filter = worker_filter(std::env::var("SILICO_LOG").ok().as_deref());
     let _ = tracing_subscriber::fmt()
@@ -370,17 +389,20 @@ where
         .try_init();
 
     if traps_at_start(platform.traps).is_err() {
-        return ExitCode::from(3);
+        return Err(ExitCode::from(3));
     }
-    let socket = match inherited_socket() {
-        Ok(socket) => socket,
-        Err(problem) => {
-            tracing::error!("{problem}");
-            return ExitCode::from(2);
-        }
-    };
+    let socket = inherited_socket().map_err(|problem| {
+        tracing::error!("{problem}");
+        ExitCode::from(2)
+    })?;
     tracing::debug!(built_from = platform.built_from, "worker ready");
-    match serve(socket, platform, handle) {
+    Ok(socket)
+}
+
+/// The code to exit with once [`serve`] is over, logging why if the core didn't close the
+/// socket itself.
+pub fn ended(served: Result<(), FrameError>) -> ExitCode {
+    match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!("stopping: {e}");
