@@ -1,6 +1,6 @@
 # Design: simulation
 
-**Status: a design, for review. It changes the document's format, so every choice marked FORMAT is for the maintainer's veto;** Fable decided them on 2026-12-24 (section 19). Only a static deck and the judgement of its answer (section 6, and 7.1 to 7.4) are built, in the core, where no command reaches them, and `ccx` itself (section 4), which nothing starts yet. Nothing here is in the app: the workspace waits for the prototype (#782) the maintainer approves. The steps are in docs/roadmap/simulation.md.
+**Status: a design, for review. It changes the document's format, so every choice marked FORMAT is for the maintainer's veto;** Fable decided them on 2026-12-24 (section 19). Only a static deck and the judgement of its answer (section 6, and 7.1 to 7.4) are built, in the core, where no command reaches them. Nothing here is in the app: the workspace waits for the prototype (#782) the maintainer approves. The steps are in docs/roadmap/simulation.md.
 
 A study says how one body is held and loaded, and answers how far it moves and how hard it's stressed: a linear static stress study first, then its natural frequencies. CalculiX's solver, `ccx`, does the solving, as FreeCAD's module has it do. Contacts and bolted joints come later, and section 14 says where they fit.
 
