@@ -1,0 +1,175 @@
+patch C3D4, 2x2x2: worst nodal stress: 2000
+patch C3D4, 2x2x2: worst stress at an integration point: 2000
+patch C3D4, 2x2x2: integration points: 48
+patch C3D4, 2x2x2: worst inside displacement: 0.00200000437
+patch C3D10, 2x2x2: worst nodal stress: 2000.02
+patch C3D10, 2x2x2: worst stress at an integration point: 2000
+patch C3D10, 2x2x2: integration points: 192
+patch C3D10, 2x2x2: worst inside displacement: 0.00200000493
+patch C3D8, 2x2x2: worst nodal stress: 2000.08
+patch C3D8, 2x2x2: worst stress at an integration point: 2000
+patch C3D8, 2x2x2: integration points: 64
+patch C3D8, 2x2x2: worst inside displacement: 0.00200000437
+patch C3D20, 2x2x2: worst nodal stress: 2000.1
+patch C3D20, 2x2x2: worst stress at an integration point: 2000
+patch C3D20, 2x2x2: integration points: 216
+patch C3D20, 2x2x2: worst inside displacement: 0.00200000493
+patch C3D20R, 2x2x2: worst nodal stress: 2000.08
+patch C3D20R, 2x2x2: worst stress at an integration point: 2000
+patch C3D20R, 2x2x2: integration points: 64
+patch C3D20R, 2x2x2: worst inside displacement: 0.00200000493
+bar C3D10, 4x1x1: end's displacement: 0.047619
+bar C3D10, 4x1x1: side's displacement: -0.00142857
+bar C3D10, 4x1x1: worst nodal stress: 100.001
+bar C3D10, 4x1x1: loads held, and free nodes miss by: 3.33333333e-07
+bar C3D10, 4x1x1: supports miss by, holding 1 loads: 1e-06
+bar C3D20R, 1x1x1: end's displacement: 0.047619
+bar C3D20R, 1x1x1: side's displacement: -0.00142857
+bar C3D20R, 1x1x1: worst nodal stress: 100.004
+cantilever C3D10 nu=0.3, 10x1x1: tip deflection: 1.87285
+cantilever C3D10 nu=0.3, 10x1x1: stress at mid-length: 307.774
+cantilever C3D10 nu=0.3, 10x1x1: stress one depth from the root: 538.015
+cantilever C3D10 nu=0.3, 10x1x1: stress at the root (its peak: singular): 634.491
+cantilever C3D10 nu=0.3, 10x1x1: loads held, and free nodes miss by: 3.333333e-07
+cantilever C3D10 nu=0.3, 10x1x1: supports miss by, holding 49.1 loads: 6e-06
+cantilever C3D10 nu=0.3, 20x2x2: tip deflection: 1.89825
+cantilever C3D10 nu=0.3, 20x2x2: stress at mid-length: 302.48
+cantilever C3D10 nu=0.3, 20x2x2: stress one depth from the root: 544.699
+cantilever C3D10 nu=0.3, 20x2x2: stress at the root (its peak: singular): 613.44
+cantilever C3D10 nu=0.3, 20x2x2: loads held, and free nodes miss by: 3.333333e-08
+cantilever C3D10 nu=0.3, 20x2x2: supports miss by, holding 44.2 loads: 1.14e-05
+cantilever C3D10 nu=0.3, 40x4x4: tip deflection: 1.90406
+cantilever C3D10 nu=0.3, 40x4x4: stress at mid-length: 300.638
+cantilever C3D10 nu=0.3, 40x4x4: stress one depth from the root: 542.322
+cantilever C3D10 nu=0.3, 40x4x4: stress at the root (its peak: singular): 657.385
+cantilever C3D10 nu=0.3, 40x4x4: loads held, and free nodes miss by: 3.333333e-08
+cantilever C3D10 nu=0.3, 40x4x4: supports miss by, holding 39.3 loads: 7.9000008e-07
+cantilever C3D10 nu=0.3, 80x8x8: tip deflection: 1.90572
+cantilever C3D10 nu=0.3, 80x8x8: stress at mid-length: 300.158
+cantilever C3D10 nu=0.3, 80x8x8: stress one depth from the root: 541.678
+cantilever C3D10 nu=0.3, 80x8x8: stress at the root (its peak: singular): 748.177
+cantilever C3D10 nu=0.3, 80x8x8: loads held, and free nodes miss by: 3.333333e-09
+cantilever C3D10 nu=0.3, 80x8x8: supports miss by, holding 38.1 loads: 4.2513e-06
+cantilever C3D10 nu=0.0, 10x1x1: tip deflection: 1.91319
+cantilever C3D10 nu=0.0, 10x1x1: stress at mid-length: 307.454
+cantilever C3D10 nu=0.0, 10x1x1: stress one depth from the root: 547.437
+cantilever C3D10 nu=0.0, 10x1x1: stress at the root: 588.589
+cantilever C3D10 nu=0.0, 10x1x1: loads held, and free nodes miss by: 3.333333e-07
+cantilever C3D10 nu=0.0, 10x1x1: supports miss by, holding 25 loads: 6.2e-06
+cantilever C3D10 nu=0.0, 20x2x2: tip deflection: 1.91585
+cantilever C3D10 nu=0.0, 20x2x2: stress at mid-length: 302.564
+cantilever C3D10 nu=0.0, 20x2x2: stress one depth from the root: 542.575
+cantilever C3D10 nu=0.0, 20x2x2: stress at the root: 602.943
+cantilever C3D10 nu=0.0, 20x2x2: loads held, and free nodes miss by: 3.333333e-08
+cantilever C3D10 nu=0.0, 20x2x2: supports miss by, holding 31.3 loads: 2.767e-06
+cantilever C3D10 nu=0.0, 40x4x4: tip deflection: 1.91609
+cantilever C3D10 nu=0.0, 40x4x4: stress at mid-length: 300.65
+cantilever C3D10 nu=0.0, 40x4x4: stress one depth from the root: 540.643
+cantilever C3D10 nu=0.0, 40x4x4: stress at the root: 610.713
+cantilever C3D10 nu=0.0, 40x4x4: loads held, and free nodes miss by: 3.333333e-08
+cantilever C3D10 nu=0.0, 40x4x4: supports miss by, holding 31.1 loads: 2.5092e-06
+cantilever C3D10 nu=0.0, 80x8x8: tip deflection: 1.91611
+cantilever C3D10 nu=0.0, 80x8x8: stress at mid-length: 300.161
+cantilever C3D10 nu=0.0, 80x8x8: stress one depth from the root: 540.154
+cantilever C3D10 nu=0.0, 80x8x8: stress at the root: 616.371
+cantilever C3D10 nu=0.0, 80x8x8: loads held, and free nodes miss by: 3.333333e-09
+cantilever C3D10 nu=0.0, 80x8x8: supports miss by, holding 30.9 loads: 3.86301e-06
+results as doubles, 20x2x2: nodes whose displacement is the restart's: 1025
+results as doubles, 20x2x2: results, and an end: 5
+results as doubles, 20x2x2: tip deflection: 1.89825455
+results as doubles, 20x2x2: stress at mid-length: 302.480087
+results as doubles, 20x2x2: stress one depth from the root: 544.698597
+results as doubles, 20x2x2: stress at the root (its peak: singular): 613.439849
+results as doubles, 20x2x2: loads held, and free nodes miss by: 2.70087819e-12
+results as doubles, 20x2x2: supports miss by, holding 44.2 loads: 3.30715011e-12
+cantilever, its own weight, 20x2x2: tip deflection: 0.000554331
+cantilever, its own weight, 20x2x2: stress at mid-length: 0.0586843
+cantilever, its own weight, 20x2x2: stress one depth from the root: 0.188858
+cantilever, its own weight, 20x2x2: stress at the root: 0.233115
+cantilever, its own weight, 20x2x2: loads held, and free nodes miss by: 4.63770697e-09
+cantilever, its own weight, 20x2x2: supports miss by, holding 11.5 loads: 1.60835678e-06
+cantilever, slender, 100x2x2: tip deflection: 1904.86
+cantilever, slender, 100x2x2: stress at mid-length: 3005.52
+cantilever, slender, 100x2x2: stress one depth from the root: 5945.66
+cantilever, slender, 100x2x2: stress at the root: 5995.14
+cantilever, slender, 100x2x2: loads held, and free nodes miss by: 3.333333e-08
+cantilever, slender, 100x2x2: supports miss by, holding 306 loads: 2.8306e-05
+the same, as doubles, 100x2x2: nodes whose displacement is the restart's: 5025
+the same, as doubles, 100x2x2: results, and an end: 5
+the same, as doubles, 100x2x2: tip deflection: 1904.8643
+the same, as doubles, 100x2x2: stress at mid-length: 3005.52495
+the same, as doubles, 100x2x2: stress one depth from the root: 5945.66436
+the same, as doubles, 100x2x2: stress at the root: 5995.14171
+the same, as doubles, 100x2x2: loads held, and free nodes miss by: 6.86099677e-09
+the same, as doubles, 100x2x2: supports miss by, holding 306 loads: 9.12548325e-08
+block on a slope, 3x3x3: the slope's push, by the .frd: 866.025709
+block on a slope, 3x3x3: the stop's, by the .frd: 499.999915
+block on a slope, 3x3x3: the slope's push, by the .dat: 866.025365
+block on a slope, 3x3x3: the stop's, by the .dat: 499.999983
+block on a slope, 3x3x3: the largest miss at a free node: 3.7037037e-08
+cantilever C3D4 nu=0.3, 10x2x2: tip deflection: 0.674367
+cantilever C3D4 nu=0.3, 10x2x2: stress at mid-length: 78.3244
+cantilever C3D4 nu=0.3, 10x2x2: stress one depth from the root: 150.962
+cantilever C3D4 nu=0.3, 10x2x2: stress at the root (its peak: singular): 240.872
+cantilever C3D4 nu=0.3, 10x2x2: loads held, and free nodes miss by: 3.333333e-08
+cantilever C3D4 nu=0.3, 10x2x2: supports miss by, holding 39.4 loads: 1.1e-05
+cantilever C3D4 nu=0.3, 40x4x4: tip deflection: 1.51098
+cantilever C3D4 nu=0.3, 40x4x4: stress at mid-length: 207.49
+cantilever C3D4 nu=0.3, 40x4x4: stress one depth from the root: 375.211
+cantilever C3D4 nu=0.3, 40x4x4: stress at the root (its peak: singular): 525.579
+cantilever C3D4 nu=0.3, 40x4x4: loads held, and free nodes miss by: 3.333333e-08
+cantilever C3D4 nu=0.3, 40x4x4: supports miss by, holding 38.8 loads: 3.1e-05
+cylinder C3D10, 2x4x2: bore's displacement: 0.00905713277
+cylinder C3D10, 2x4x2: hoop stress at the bore: 162.45005
+cylinder C3D10, 2x4x2: radial stress at the bore: -94.66795
+cylinder C3D10, 4x8x2: bore's displacement: 0.00907485287
+cylinder C3D10, 4x8x2: hoop stress at the bore: 165.13425
+cylinder C3D10, 4x8x2: radial stress at the bore: -98.15375
+cylinder C3D10, 8x16x2: bore's displacement: 0.00907833183
+cylinder C3D10, 8x16x2: hoop stress at the bore: 166.18975
+cylinder C3D10, 8x16x2: radial stress at the bore: -99.44825
+cylinder C3D10, 16x32x2: bore's displacement: 0.00907912379
+cylinder C3D10, 16x32x2: hoop stress at the bore: 166.53155
+cylinder C3D10, 16x32x2: radial stress at the bore: -99.85045
+cylinder C3D20R, 2x4x2: bore's displacement: 0.00908314016
+cylinder C3D20R, 2x4x2: hoop stress at the bore: 163.84
+cylinder C3D20R, 2x4x2: radial stress at the bore: -97.176
+cylinder C3D20R, 4x8x2: bore's displacement: 0.00907963291
+cylinder C3D20R, 4x8x2: hoop stress at the bore: 165.352
+cylinder C3D20R, 4x8x2: radial stress at the bore: -98.688
+cylinder C3D20R, 8x16x2: bore's displacement: 0.00907937835
+cylinder C3D20R, 8x16x2: hoop stress at the bore: 166.213
+cylinder C3D20R, 8x16x2: radial stress at the bore: -99.549
+cylinder C3D20R, 16x32x2: bore's displacement: 0.00907936421
+cylinder C3D20R, 16x32x2: hoop stress at the bore: 166.529
+cylinder C3D20R, 16x32x2: radial stress at the bore: -99.865
+frequency C3D10, 10x1x1: first frequency: 841.6196
+frequency C3D10, 10x1x1: second frequency: 843.4468
+frequency C3D10, 20x2x2: first frequency: 834.92
+frequency C3D10, 20x2x2: second frequency: 835.2764
+frequency C3D10, 40x4x4: first frequency: 833.3689
+frequency C3D10, 40x4x4: second frequency: 833.4407
+LE10 C3D10, 3x4x2: sigma_yy at D: -5.36073
+LE10 C3D10, 6x8x2: sigma_yy at D: -5.27468
+LE10 C3D10, 12x16x4: sigma_yy at D: -5.29827
+LE10 C3D10, 24x32x8: sigma_yy at D: -5.33794
+LE10 C3D20R, 3x4x2: sigma_yy at D: -5.46818
+LE10 C3D20R, 6x8x2: sigma_yy at D: -5.56924
+LE10 C3D20R, 12x16x4: sigma_yy at D: -5.46827
+LE10 C3D20R, 24x32x8: sigma_yy at D: -5.40264
+FV52 C3D10, 8x8x2: largest rigid frequency: 1.096273e-05
+FV52 C3D10, 8x8x2: mode 4: 44.1009
+FV52 C3D10, 8x8x2: mode 5: 106.6167
+FV52 C3D10, 8x8x2: mode 6: 107.0779
+FV52 C3D10, 8x8x2: mode 7: 162.0416
+FV52 C3D10, 8x8x2: mode 8: 193.6458
+FV52 C3D10, 8x8x2: mode 9: 202.2408
+FV52 C3D10, 8x8x2: mode 10: 202.7626
+FV52 C3D10, 16x16x2: largest rigid frequency: 2.529892e-05
+FV52 C3D10, 16x16x2: mode 4: 43.49243
+FV52 C3D10, 16x16x2: mode 5: 104.6494
+FV52 C3D10, 16x16x2: mode 6: 104.7024
+FV52 C3D10, 16x16x2: mode 7: 156.7118
+FV52 C3D10, 16x16x2: mode 8: 193.595
+FV52 C3D10, 16x16x2: mode 9: 195.8417
+FV52 C3D10, 16x16x2: mode 10: 196.5116
