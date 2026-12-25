@@ -24,6 +24,7 @@ on:
       - pixi.toml
       - pixi.lock
       - third_party/occt/**
+      - third_party/gmsh/**
       - third_party/planegcs/**
       - crates/silico-kernel/build.rs
       - crates/silico-kernel/recipe.rs
@@ -48,6 +49,7 @@ on:
       - pixi.toml
       - pixi.lock
       - third_party/occt/**
+      - third_party/gmsh/**
       - third_party/planegcs/**
       - crates/silico-kernel/build.rs
       - crates/silico-kernel/recipe.rs
@@ -85,7 +87,7 @@ jobs:
     # real guard is).
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: macos-15
-    # A cold run: OCCT, PlaneGCS, and five packages' tests built on three CPUs.
+    # A cold run: OCCT, Gmsh, PlaneGCS, and five packages' tests built on three CPUs.
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -120,11 +122,13 @@ jobs:
 
       # OCCT's build cache, keyed as the gate's prepare keys it (.github/actions/prepare),
       # by the recipe's inputs and the runner's image.
-      - name: OCCT's cache key
+      - name: OCCT's and Gmsh's cache keys
         id: occt
         run: |
           recipe=$(git rev-parse HEAD:third_party/occt HEAD:pixi.toml HEAD:pixi.lock HEAD:rust-toolchain.toml | shasum -a 256 | cut -c1-16)
           echo "key=occt-v1-$ImageOS-$(uname -m)-$recipe" >>"$GITHUB_OUTPUT"
+          gmsh=$(git rev-parse HEAD:third_party/gmsh | cut -c1-16)
+          echo "gmsh=gmsh-v1-$ImageOS-$(uname -m)-$recipe-$gmsh" >>"$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: occt-cache
         with:
@@ -137,6 +141,20 @@ jobs:
         with:
           path: ~/.cache/silico/occt
           key: ${{ steps.occt.outputs.key }}
+
+      # Gmsh's library, as the gate's prepare caches it: never the archive it's built from.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gmsh-cache
+        with:
+          path: ~/.cache/silico/gmsh
+          key: ${{ steps.occt.outputs.gmsh }}
+      - name: Gmsh
+        run: pixi run gmsh && rm -rf ~/.cache/silico/gmsh/v1/downloads
+      - if: ${{ steps.gmsh-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/silico/gmsh
+          key: ${{ steps.occt.outputs.gmsh }}
 
       - name: The stress test, ten runs against stress-reference.json
         run: pixi run stress

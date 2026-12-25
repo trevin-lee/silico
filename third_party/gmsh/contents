@@ -1,0 +1,26 @@
+# What may be in libgmsh.a, and under what terms (README.md, Licences). build.sh fails on anything
+# compiled in that isn't here and isn't Gmsh's own by its notice, and on a line here that nothing
+# compiled in matches. A path ending in / is a directory and all in it.
+#
+# path | licence | what it is
+contrib/ALGLIB/ | GPL-2.0-or-later | ALGLIB: where on a face a point is
+contrib/Netgen/ | LGPL-2.1 | Netgen, from 2011: the optimizer run last
+contrib/eigen/ | MPL-2.0, and BSD-3-Clause, Apache-2.0, or public domain where a file says so | Eigen: small matrices. Its files under the LGPL are refused by the compiler (EIGEN_MPL2_ONLY)
+silico/rand.c | AGPL-3.0-or-later | Silico's: one sequence of random numbers on every platform
+src/common/GmshSocket.h | MIT-like | a solver's connection, never opened
+src/common/avl.cpp | UC Berkeley's, as X11's | a balanced tree
+src/common/avl.h | UC Berkeley's, as X11's | a balanced tree
+src/common/libol1.c | MIT | libOL: an octree of a surface's triangles
+src/common/libol1.h | MIT | libOL
+src/common/onelab.h | MIT-like | a solver's parameters, never used
+src/common/picojson.h | BSD-2-Clause | JSON, for onelab.h
+src/common/robin_hood.h | MIT | a hash table
+src/common/rtree.h | "Entirely free for all uses" | a tree of boxes
+src/mesh/alphaShapes.cpp | GPL-2.0-or-later | Gmsh's own: it has no notice, so LICENSE.txt's is its
+src/mesh/meshMesquite.cpp | GPL-2.0-or-later | Gmsh's own: it has no notice, so LICENSE.txt's is its
+src/mesh/meshRenumber.cpp | GPL-2.0-or-later | Gmsh's own, one function "adapted from GmshFEM", by Gmsh's authors among others
+src/mesh/meshUntangle.cpp | GPL-2.0-or-later | Gmsh's own: it has no notice, so LICENSE.txt's is its
+src/mesh/tetgenBR.cxx | GPL-2.0-or-later | TetGen's boundary recovery: "relicensed under the terms of LICENSE.txt for use in Gmsh thanks to a Software License Agreement" with its owner
+src/mesh/tetgenBR.h | GPL-2.0-or-later | TetGen's boundary recovery, as tetgenBR.cxx
+src/numeric/nanoflann.hpp | BSD-2-Clause | nanoflann: the points nearest a point
+src/numeric/robustPredicates.cpp | public domain | Shewchuk's: which side of a plane a point is on, exactly

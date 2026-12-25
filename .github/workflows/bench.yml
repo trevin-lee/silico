@@ -49,7 +49,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/bench"
           echo "Measuring $(git log -1 --format='%h %s')"
-          pixi run occt
+          pixi run gmsh
           set -o pipefail
           pixi run cargo bench -p silico-sketch --bench drag | tee "$RUNNER_TEMP/bench/drag.txt"
           {
@@ -112,7 +112,7 @@ jobs:
       - name: Warm start bench
         run: |
           echo "Measuring $(git log -1 --format='%h %s')"
-          pixi run occt
+          pixi run gmsh
           pixi run cargo build --release -p silico-sketch --bin silico-sketch-worker
           set -o pipefail
           SILICO_SKETCH_WORKER="$PWD/target/release/silico-sketch-worker" \
@@ -145,7 +145,7 @@ jobs:
             echo "no B-rep of CTC 02 at $part: run the corpus (pixi run corpus) on this runner first" >&2
             exit 1
           fi
-          pixi run occt
+          pixi run gmsh
           pixi run cargo build --release -p silico-kernel --bin silico-kernel-worker --bin silico-brep-convert
           target/release/silico-brep-convert <"$part" >"$RUNNER_TEMP/ctc02.brep"
           set -o pipefail
@@ -184,7 +184,7 @@ jobs:
             echo "no B-rep of CTC 02 at $part: run the corpus (pixi run corpus) on this runner first" >&2
             exit 1
           fi
-          pixi run occt
+          pixi run gmsh
           pixi run cargo build --release -p silico-kernel --bin silico-kernel-worker --bin silico-brep-convert
           target/release/silico-brep-convert <"$part" >"$RUNNER_TEMP/ctc02.brep"
           set -o pipefail

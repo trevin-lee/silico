@@ -120,7 +120,7 @@ if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
 # shellcheck source=tests/committed-tree.sh
 source "$(dirname "${BASH_SOURCE[0]}")/committed-tree.sh"
 
-pixi run occt
+pixi run gmsh
 pixi install -e oracle
 # cargo-mutants' baseline builds and tests only the mutated packages, and their tests start
 # other packages' workers (silico-oracle's start the kernel's): build the whole workspace's

@@ -1,0 +1,254 @@
+No STEP and no IGES: Gmsh is handed the body in memory, and reads and writes no file.
+
+Without this it links OCCT's TKDEIGES, which Silico doesn't build, and TKDESTEP, which the STEP
+worker alone links (docs/ports/step-export.md). Nothing but the readers and writers goes, and what
+only they call. Silico's own, not for upstream.
+
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1325,8 +1325,6 @@
+   elseif(OCC_INC)
+     if(OCC_VERSION AND OCC_VERSION VERSION_GREATER_EQUAL "7.8.0")
+       set(OCC_LIBS_REQUIRED
+-          # subset of DataExchange
+-          TKDESTEP TKDEIGES TKXSBase
+           # ModelingAlgorithms
+           TKOffset TKFeat TKFillet TKBool TKMesh TKHLR TKBO TKPrim TKShHealing
+           TKTopAlgo TKGeomAlgo
+--- a/src/geo/GModelIO_OCC.cpp
+@@ -80,21 +80,10 @@
+ #include <Geom_Plane.hxx>
+ #include <Geom_Surface.hxx>
+ #include <Geom_TrimmedCurve.hxx>
+-#include <IGESControl_Reader.hxx>
+-#include <IGESControl_Writer.hxx>
+-#include <Interface_Static.hxx>
+ #include <Poly_PolygonOnTriangulation.hxx>
+ #include <Poly_Triangle.hxx>
+ #include <Poly_Triangulation.hxx>
+ #include <ProjLib_ProjectedCurve.hxx>
+-#include <STEPControl_Reader.hxx>
+-#include <STEPControl_Writer.hxx>
+-#include <StepData_StepModel.hxx>
+-#include <Interface_EntityIterator.hxx>
+-#include <HeaderSection_FileName.hxx>
+-#include <HeaderSection_FileDescription.hxx>
+-#include <HeaderSection_FileSchema.hxx>
+-#include <APIHeaderSection_MakeHeader.hxx>
+ #include <ShapeAnalysis_Edge.hxx>
+ #include <ShapeBuild_ReShape.hxx>
+ #include <ShapeExtend_WireData.hxx>
+@@ -147,7 +136,6 @@
+ #endif
+ 
+ #if defined(HAVE_OCC_CAF)
+-#include <IGESCAFControl_Reader.hxx>
+ #include <Quantity_Color.hxx>
+ #include <STEPCAFControl_Reader.hxx>
+ #include <TDF_ChildIterator.hxx>
+@@ -4515,105 +4503,6 @@
+   return ret;
+ }
+ 
+-static void setTargetUnit(const std::string &unit)
+-{
+-  if(unit.empty()) return; // use unit specified in the file
+-  if(!Interface_Static::SetCVal("xstep.cascade.unit", unit.c_str()))
+-    Msg::Error("Could not set OpenCASCADE target unit '%s'", unit.c_str());
+-}
+-
+-static Handle_Interface_HArray1OfHAsciiString strToOccStrArray(std::string str)
+-{
+-  Handle_Interface_HArray1OfHAsciiString array =
+-    new Interface_HArray1OfHAsciiString(1, 1);
+-  array->SetValue(1, new TCollection_HAsciiString(str.c_str()));
+-  return array;
+-}
+-
+-static Handle_TCollection_HAsciiString strToOccStr(std::string str)
+-{
+-  return new TCollection_HAsciiString(str.c_str());
+-}
+-
+-static void setOCCStepHeaderFileName(Handle_HeaderSection_FileName &hfname)
+-{
+-  if(!CTX::instance()->geom.occStepModelName.empty()) {
+-    hfname->SetName(strToOccStr(CTX::instance()->geom.occStepModelName));
+-  }
+-  if(!CTX::instance()->geom.occStepTimeStamp.empty()) {
+-    hfname->SetTimeStamp(strToOccStr(CTX::instance()->geom.occStepTimeStamp));
+-  }
+-  if(!CTX::instance()->geom.occStepAuthor.empty()) {
+-    hfname->SetAuthor(strToOccStrArray(CTX::instance()->geom.occStepAuthor));
+-  }
+-  if(!CTX::instance()->geom.occStepOrganization.empty()) {
+-    hfname->SetOrganization(
+-      strToOccStrArray(CTX::instance()->geom.occStepOrganization));
+-  }
+-  if(!CTX::instance()->geom.occStepPreprocessorVersion.empty()) {
+-    hfname->SetPreprocessorVersion(
+-      strToOccStr(CTX::instance()->geom.occStepPreprocessorVersion));
+-  }
+-  if(!CTX::instance()->geom.occStepOriginatingSystem.empty()) {
+-    hfname->SetOriginatingSystem(
+-      strToOccStr(CTX::instance()->geom.occStepOriginatingSystem));
+-  }
+-  if(!CTX::instance()->geom.occStepAuthorization.empty()) {
+-    hfname->SetAuthorisation(
+-      strToOccStr(CTX::instance()->geom.occStepAuthorization));
+-  }
+-}
+-
+-static void
+-setOCCSTEPHeaderDescription(Handle_HeaderSection_FileDescription &hdesc)
+-{
+-  if(!CTX::instance()->geom.occStepDescription.empty()) {
+-    hdesc->SetDescription(
+-      strToOccStrArray(CTX::instance()->geom.occStepDescription));
+-  }
+-  if(!CTX::instance()->geom.occStepImplementationLevel.empty()) {
+-    hdesc->SetImplementationLevel(
+-      strToOccStr(CTX::instance()->geom.occStepImplementationLevel));
+-  }
+-}
+-
+-static void setOCCSTEPHeaderSchema(Handle_HeaderSection_FileSchema &hschema,
+-                                   const Interface_EntityIterator &header)
+-{
+-  if(!CTX::instance()->geom.occStepSchemaIdentifier.empty()) {
+-    hschema->SetSchemaIdentifiers(
+-      strToOccStrArray(CTX::instance()->geom.occStepSchemaIdentifier));
+-  }
+-  else {
+-    for(auto It = header; It.More(); It.Next()) {
+-      const Handle_Standard_Transient &entity = It.Value();
+-      if(entity->IsKind(STANDARD_TYPE(HeaderSection_FileSchema))) {
+-        hschema = Handle_HeaderSection_FileSchema::DownCast(entity);
+-        break;
+-      }
+-    }
+-  }
+-}
+-
+-static void setOCCSTEPHeader(STEPControl_Writer &writer)
+-{
+-  Handle_StepData_StepModel model = writer.Model().get();
+-  APIHeaderSection_MakeHeader header = APIHeaderSection_MakeHeader();
+-
+-  Handle_HeaderSection_FileName hfname = header.FnValue();
+-  Handle_HeaderSection_FileDescription hdesc = header.FdValue();
+-  Handle_HeaderSection_FileSchema hschema = header.FsValue();
+-
+-  setOCCStepHeaderFileName(hfname);
+-  setOCCSTEPHeaderDescription(hdesc);
+-  setOCCSTEPHeaderSchema(hschema, model->Header());
+-
+-  model->ClearHeader();
+-  model->AddHeaderEntity(hfname);
+-  model->AddHeaderEntity(hdesc);
+-  model->AddHeaderEntity(hschema);
+-}
+-
+ #if defined(HAVE_OCC_CAF)
+ 
+ static void getColorRGB(const Quantity_Color &col, double &r, double &g,
+@@ -4824,54 +4713,6 @@
+       BRep_Builder aBuilder;
+       BRepTools::Read(result, fileName.c_str(), aBuilder);
+     }
+-    else if(format == "step" || split[2] == ".step" || split[2] == ".stp" ||
+-            split[2] == ".STEP" || split[2] == ".STP") {
+-      STEPControl_Reader reader;
+-      setTargetUnit(CTX::instance()->geom.occTargetUnit);
+-      Interface_Static::SetIVal("read.step.ideas", 1);
+-      Interface_Static::SetIVal("read.step.nonmanifold", 1);
+-#if defined(HAVE_OCC_CAF)
+-      // Interface_Static::SetIVal("read.stepcaf.subshapes.name", 1);
+-      STEPCAFControl_Reader cafreader;
+-      if(cafreader.ReadFile(fileName.c_str()) != IFSelect_RetDone) {
+-        Msg::Error("Could not read file '%s'", fileName.c_str());
+-        return false;
+-      }
+-      if(CTX::instance()->geom.occImportLabels)
+-        readAttributes(_attributes, cafreader, "STEP-XCAF");
+-      reader = cafreader.ChangeReader();
+-#else
+-      if(reader.ReadFile(fileName.c_str()) != IFSelect_RetDone) {
+-        Msg::Error("Could not read file '%s'", fileName.c_str());
+-        return false;
+-      }
+-#endif
+-      reader.NbRootsForTransfer();
+-      reader.TransferRoots();
+-      result = reader.OneShape();
+-    }
+-    else if(format == "iges" || split[2] == ".iges" || split[2] == ".igs" ||
+-            split[2] == ".IGES" || split[2] == ".IGS") {
+-      setTargetUnit(CTX::instance()->geom.occTargetUnit);
+-#if defined(HAVE_OCC_CAF)
+-      IGESCAFControl_Reader reader;
+-      if(reader.ReadFile(fileName.c_str()) != IFSelect_RetDone) {
+-        Msg::Error("Could not read file '%s'", fileName.c_str());
+-        return false;
+-      }
+-      if(CTX::instance()->geom.occImportLabels)
+-        readAttributes(_attributes, reader, "IGES-XCAF");
+-#else
+-      IGESControl_Reader reader;
+-      if(reader.ReadFile(fileName.c_str()) != IFSelect_RetDone) {
+-        Msg::Error("Could not read file '%s'", fileName.c_str());
+-        return false;
+-      }
+-#endif
+-      reader.NbRootsForTransfer();
+-      reader.TransferRoots();
+-      result = reader.OneShape();
+-    }
+     else {
+       Msg::Error("Unknown file type '%s'", fileName.c_str());
+       return false;
+@@ -5140,44 +4981,6 @@
+     }
+     else if(format == "xao" || split[2] == ".xao" || split[2] == ".XAO") {
+       _writeXAO(c, model, fileName);
+-    }
+-    else if(format == "step" || split[2] == ".step" || split[2] == ".stp" ||
+-            split[2] == ".STEP" || split[2] == ".STP") {
+-      STEPControl_Writer writer;
+-      setTargetUnit(CTX::instance()->geom.occTargetUnit);
+-      setOCCSTEPHeader(writer);
+-
+-#if 0
+-      // this does not seem to solve the issue that entities get duplicated when
+-      // exporting STEP files (see issue #906), and leads to some regressions
+-      // (see issue #2673) - so leaving it out for now:
+-      Interface_Static::SetIVal("write.step.nonmanifold", 1);
+-#endif
+-
+-      if(writer.Transfer(c, STEPControl_AsIs) == IFSelect_RetDone) {
+-        if(writer.Write(fileName.c_str()) != IFSelect_RetDone) {
+-          Msg::Error("Could not create file '%s'", fileName.c_str());
+-          return false;
+-        }
+-      }
+-      else {
+-        Msg::Error("Could not create STEP data");
+-        return false;
+-      }
+-    }
+-    else if(format == "iges" || split[2] == ".iges" || split[2] == ".igs" ||
+-            split[2] == ".IGES" || split[2] == ".IGS") {
+-      IGESControl_Writer writer;
+-      if(writer.AddShape(c)) {
+-        if(writer.Write(fileName.c_str()) != true) {
+-          Msg::Error("Could not create file '%s'", fileName.c_str());
+-          return false;
+-        }
+-      }
+-      else {
+-        Msg::Error("Could not create IGES data");
+-        return false;
+-      }
+     }
+     else {
+       Msg::Error("Unknown format to export OpenCASCADE shapes: %s",
