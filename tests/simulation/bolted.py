@@ -53,7 +53,7 @@ class Joint:
     """The joint's mesh, body by body: node numbers are shared inside a body alone, so the
     plates and the bolt meet only through ties or contact."""
 
-    def __init__(self, plate, grip, head, thick, around=4, layers=4, kind="C3D10", cut="wedges", shank=SHANK, hole=HOLE, nut=None, washer=None, bracket=None, counterbore=None, sharp=0):
+    def __init__(self, plate, grip, head, thick, around=4, layers=4, kind="C3D10", cut="wedges", shank=SHANK, hole=HOLE, nut=None, washer=None, bracket=None, counterbore=None, sharp=0, ringed=None):
         # Radii: the `plate`'s, the `head`'s, the `nut`'s at the other end (or as the head's),
         # the `shank`'s, and the `hole`'s. `washer`, if any, is (bore, outside, thickness), one
         # under each head and inside the `grip`; the plates share the rest of it evenly.
@@ -67,6 +67,7 @@ class Joint:
         # the axis, `back` behind it, `far` in front, with a row of nodes across them at x = `line`.
         # `counterbore` (radius, left, ring) lets the head down into the plate under it, which has
         # `left` of its thickness below the head and no washer there; a circle of nodes is at `ring`.
+        # `ringed` puts a circle of nodes at that radius of the plates, for a load that starts there.
         # `sharp` halves the ring of elements beside each edge that bears when a joint pries (the
         # hole's, the head's and nut's, the washers') that many times: what presses there is a
         # ring a few tenths of a millimetre wide.
@@ -98,7 +99,8 @@ class Joint:
         if bracket:
             wall = self.ring(radii, around) + self.square(seat, *bracket, around, size)
         elif plate > seat:
-            wall = self.ring(radii + self.grade(seat, plate, size)[1:], around)
+            to = [seat, *([ringed] if ringed else []), plate]
+            wall = self.ring(radii + [r for a, b in zip(to, to[1:]) for r in self.grade(a, b, size)[1:]], around)
         else:
             wall = self.ring(radii, around)
         if counterbore:
@@ -768,6 +770,17 @@ def m10(ccx, threads, only=""):
             name = f"pried, {of}: {mesh}"
             if re.search(only, name):
                 good &= solve(ccx, f"M10, {name}", made(around, layers, 40.0, 5.0, kind=kind, sharp=sharp), preload, services, plates=young, foreseen=foreseen if sharp else None, **how)
+    # Those meshes have no circle of nodes at 20, so their load starts at the next one out, 22.1;
+    # these have it. ccx finds contact on the parts as they've moved, so what presses turns with
+    # the plates; at a tenth of every force it hardly turns, and a joint that never turned would
+    # share both alike. Foreseen by the same other model, whose contact never turns.
+    ringed = made(6, 6, 40.0, 5.0, kind="C3D8I", sharp=3, ringed=20.0)
+    for part, what in ((1.0, "whole"), (0.1, "a tenth of every force")):
+        name = f"from 20, steel: C3D8I, edges, {what}"
+        if re.search(only, name):
+            forces = [round(part * service, 2) for service in services]
+            told_of = [part * preload + share * force for share, force in zip((0.209, 0.377, 0.481), forces)]
+            good &= solve(ccx, f"M10, pried {name}", ringed, part * preload, forces, foreseen=told_of, **how)
     return good
 
 
