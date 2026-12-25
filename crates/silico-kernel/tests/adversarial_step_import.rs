@@ -1580,25 +1580,15 @@ fn a_statement_that_cant_be_parsed_or_a_number_given_twice_is_refused() {
     );
 }
 
+/// What refuses a file with a text that OCCT ends elsewhere than the standard has it.
+const ENDS: &str = "OCCT ends a text in it where STEP doesn't";
+
 #[test]
-fn a_text_with_more_than_spaces_after_it_is_refused_and_never_read_past() {
-    // OCCT takes the text to go on to the next apostrophe that ends one, past whatever's between.
-    const SAYS: &str = "it has more than spaces and line ends right after a text";
-    let good = used_cube();
-    let used = good.of_kind("NEXT_ASSEMBLY_USAGE_OCCURRENCE")[0];
-    let entity = good.entity(used);
-    let commented = entity.replacen("',", "' /* its id */,", 1);
-    assert_ne!(commented, entity);
-    let text = good.text().replace(entity, &commented);
-    damaged(text.as_bytes(), SAYS);
-    // Before one it's nothing to OCCT.
-    let before = entity.replacen('\'', "/* its id */ '", 1);
-    let text = good.text().replace(entity, &before);
-    let there = [[105.0, 5.0, 5.0]];
-    stand_at(&try_read(text.as_bytes()).unwrap(), &there, &[]);
-    // A tab does it too. Where nothing refers to the statement passed over, nothing's missed, and
-    // the one it's in goes on as that one does: a cube placed at a frame 100 along x stands at
-    // one 300 along.
+fn a_text_that_occt_ends_elsewhere_is_refused_and_never_read_past() {
+    // A cube placed at a frame 100 along x. By the standard its text goes to the first apostrophe
+    // by itself, whatever's after it; but OCCT goes on to one with a comma or a bracket after it.
+    // Where nothing refers to the statement it goes on through, nothing's missed, and the frame's
+    // statement goes on as that one does, at a point 300 along.
     let mut file = StepText::new();
     let block = file.block([0.0; 3], [10.0; 3]);
     let [cube, root] =
@@ -1607,21 +1597,43 @@ fn a_text_with_more_than_spaces_after_it_is_refused_and_never_read_past() {
     file.place(root, cube, to);
     let [said, spare] = [to, far].map(|frame| file.entity(frame).to_owned());
     file.replace(far, "DIRECTION('',(0.,0.,1.))");
-    let with = |after: &str| {
-        let two = format!(
-            "{};\n#90001 = {spare};\n",
-            said.replacen("'',", &format!("''{after},"), 1)
-        );
-        let text = file.text().replace(&format!("{said};\n"), &two);
-        assert_ne!(text, file.text());
-        text
+    let with = |text: &str, spare: &str| {
+        let text = said.replacen("''", text, 1);
+        let two = format!("{text};\n#90001 = {spare};\n");
+        let both = file.text().replace(&format!("{said};\n"), &two);
+        assert_ne!(both, file.text());
+        both
     };
-    for good in ["", " \r\n "] {
-        stand_at(&try_read(with(good).as_bytes()).unwrap(), &there, &[]);
+    let there = [[105.0, 5.0, 5.0]];
+    for good in ["''", "'' \r\n ", "'it''s'", "''''", "/* '',#1 */ ''"] {
+        let read = try_read(with(good, &spare).as_bytes());
+        let read = read.unwrap_or_else(|error| panic!("{good}: {error}"));
+        stand_at(&read, &there, &[]);
     }
-    for after in ["\t", " \n\x0c", "\\N\\", "/**/"] {
-        damaged(with(after).as_bytes(), SAYS);
+    for wrong in ["''\t", "'' \n\x0c", "''\\N\\", "''/**/", "'5' wide'"] {
+        damaged(with(wrong, &spare).as_bytes(), ENDS);
     }
+    // And of two together, which write one in a text, it takes the second for the text's end: so
+    // it has the frame at the point that the text names.
+    let (_, others) = spare.split_once("'',").unwrap();
+    let hidden = format!("'x'',{others};\n#90002 = X('");
+    damaged(with(&hidden, "X('')").as_bytes(), ENDS);
+}
+
+#[test]
+fn what_is_past_the_files_end_is_refused_and_never_passed_by() {
+    // A second file after the first, each of its numbers one of the first's too; or a statement.
+    // OCCT stops where the first ends, and says nothing.
+    let (file, _) = cube();
+    let twice = file.text().repeat(2);
+    let first = file.ids().next().unwrap();
+    let says = |number: Id| format!("the statements that are in it, from #{number} on");
+    damaged(twice.as_bytes(), &says(first));
+    let more = file.text() + "#90001 = CARTESIAN_POINT('',(0.,0.,0.));\n";
+    damaged(more.as_bytes(), &says(90001));
+    // But not what's no statement.
+    let more = file.text() + "\n/* #90001 = X(); */ \n";
+    stand_at(&try_read(more.as_bytes()).unwrap(), &[[5.0; 3]], &[]);
 }
 
 #[test]

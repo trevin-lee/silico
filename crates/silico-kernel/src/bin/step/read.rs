@@ -30,7 +30,7 @@ mod uses;
 
 use places::{Facts, Stands};
 use rules::{Assembly, Reached};
-use uses::Fate;
+use uses::{Fate, Stated};
 
 /// `file`'s solids, each sound or what it came as instead, and what in it isn't a solid;
 /// refused ([`Refusal::StepNotRead`]) if it isn't STEP, or is a file Silico won't read.
@@ -50,11 +50,12 @@ pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
     if !reading.parsed() {
         return Err(refused(&reading, StepFault::NotStep));
     }
-    let stands = match before(reading.as_mut())? {
+    let stated = uses::stated(file);
+    let stands = match before(&stated, reading.as_mut())? {
         Ok(stands) => stands,
         Err(fault) => return Err(refused(&reading, fault)),
     };
-    let (uses, mut left_out) = account(file, reading.as_mut(), &stands)?;
+    let (uses, mut left_out) = account(&stated, reading.as_mut(), &stands)?;
     let numbered = reading.as_mut().transfer(MAX_STEP_PLACES).map_err(thrown)?;
     let left = match after(&reading, numbered, &stands)? {
         Ok(left) => left,
@@ -80,12 +81,19 @@ pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
     })
 }
 
-/// Where the file puts its solids; or what keeps it from being transferred at all.
-fn before(mut reading: Pin<&mut ffi::StepReading>) -> Result<Result<Stands, StepFault>, Failure> {
+/// Where the file, which states what's `stated`, puts its solids; or what keeps it from being
+/// transferred at all.
+fn before(
+    stated: &Stated,
+    mut reading: Pin<&mut ffi::StepReading>,
+) -> Result<Result<Stands, StepFault>, Failure> {
     for noted in reading.noted().map_err(thrown)? {
         if let Some(fault) = rules::note_fault(&reading.note(noted).map_err(thrown)?) {
             return Ok(Err(fault));
         }
+    }
+    if let Some(what) = stated.unlike(&reading.statements().map_err(thrown)?) {
+        return Ok(Err(StepFault::Damaged { what }));
     }
     let far = reading.far_point(MAX_STEP_COORDINATE).map_err(thrown)?;
     if far.entity != 0 {
@@ -151,12 +159,12 @@ fn facts(
     })
 }
 
-/// What became of the uses of a shape that `file` states, counted, and the numbers of those left
+/// What became of the uses of a shape that are `stated`, counted, and the numbers of those left
 /// out, one that isn't written as its kind is among them, and of the items of its shapes that may
 /// be a solid and aren't one OCCT knows; refused if the file's text states a use that `stands` has
 /// no account of, or it goes by one that the text doesn't state ([`uses`], the rule).
 fn account(
-    file: &[u8],
+    stated: &Stated,
     mut reading: Pin<&mut ffi::StepReading>,
     stands: &Stands,
 ) -> Result<(StepUses, BTreeSet<u32>), Failure> {
@@ -166,7 +174,6 @@ fn account(
             misread.insert(noted.entity);
         }
     }
-    let stated = uses::stated(file);
     let accounted = stands.uses().iter();
     let accounted = accounted
         .map(|(entity, fate)| {

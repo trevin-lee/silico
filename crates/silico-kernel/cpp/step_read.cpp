@@ -119,6 +119,14 @@ uint32_t StepReading::number(uint32_t index) const {
   return static_cast<uint32_t>(reading_->number(index_of(index)));
 }
 
+rust::Vec<uint32_t> StepReading::statements() const {
+  rust::Vec<uint32_t> all;
+  for (int index = 1; index <= reading_->entities(); ++index) {
+    all.push_back(static_cast<uint32_t>(reading_->number(index)));
+  }
+  return all;
+}
+
 rust::Vec<StepNoted> StepReading::noted() const { return of(reading_->noted()); }
 
 rust::Vec<StepNoted> StepReading::noted_uses() { return of(reading_->noted_uses()); }
