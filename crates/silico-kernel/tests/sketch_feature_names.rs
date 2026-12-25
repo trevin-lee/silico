@@ -1537,7 +1537,7 @@ fn a_sketch_on_each_end_face_of_a_two_sided_feature_lies_on_that_end() {
     // out to z = −4 and 8; from the notch's floor and ceiling pocketed 1 in, to z = −7 and 3.
     let engine = engine();
     let on_face = |face: &str, at: [f64; 2]| {
-        rectangle("uuuuuuuu", "xy", at, 1.0, 1.0).replace(
+        rectangle("vvvvvvvv", "xy", at, 1.0, 1.0).replace(
             r#""plane": "xy""#,
             &format!(r#""plane": {{"face": "{face}", "x": "+x", "reversed": false}}"#),
         )
@@ -1550,18 +1550,18 @@ fn a_sketch_on_each_end_face_of_a_two_sided_feature_lies_on_that_end() {
                 &uneven("xy"),
                 &pad("pppppppp", None, "ssssssss", &two_sides("7", "3")),
                 &on_face(&face, at),
-                &pad("tttttttt", Some("pppppppp"), "uuuuuuuu", &one_side("1")),
+                &pad("tttttttt", Some("pppppppp"), "vvvvvvvv", &one_side("1")),
             ],
         );
         assert_eq!(errors(&model), []);
-        let frame = SketchPlane::Face(*model.frame(&id("uuuuuuuu")).unwrap());
+        let frame = SketchPlane::Face(*model.frame(&id("vvvvvvvv")).unwrap());
         assert_eq!(frame.origin(), [0.0, 0.0, z], "{face}");
         assert_eq!(frame.y_axis(), [0.0, up, 0.0], "{face}");
         assert_eq!(frame.normal(), [0.0, 0.0, up], "{face}");
         assert_close(volume(&model, "tttttttt"), 121.0, &face);
         assert_between(
             &named(&model, "tttttttt"),
-            "tttttttt.pad.Face(G uuuuuuuu.sketch.Face1)",
+            "tttttttt.pad.Face(G vvvvvvvv.sketch.Face1)",
             [2.0, 3.0, z + up],
             [3.0, 4.0, z + up],
         );
@@ -1576,18 +1576,18 @@ fn a_sketch_on_each_end_face_of_a_two_sided_feature_lies_on_that_end() {
                 &sketch,
                 &notch,
                 &on_face(&face, at),
-                &pocket("tttttttt", "qqqqqqqq", "uuuuuuuu", &one_side("1")),
+                &pocket("tttttttt", "qqqqqqqq", "vvvvvvvv", &one_side("1")),
             ],
         );
         assert_eq!(errors(&model), []);
-        let frame = SketchPlane::Face(*model.frame(&id("uuuuuuuu")).unwrap());
+        let frame = SketchPlane::Face(*model.frame(&id("vvvvvvvv")).unwrap());
         assert_eq!(frame.origin(), [0.0, 0.0, z], "{face}");
         assert_eq!(frame.y_axis(), [0.0, up, 0.0], "{face}");
         assert_eq!(frame.normal(), [0.0, 0.0, up], "{face}");
         assert_close(volume(&model, "tttttttt"), 2000.0 - 129.0, &face);
         assert_between(
             &named(&model, "tttttttt"),
-            "tttttttt.pocket.Face(G uuuuuuuu.sketch.Face1)",
+            "tttttttt.pocket.Face(G vvvvvvvv.sketch.Face1)",
             [7.0, 4.0, z - up],
             [8.0, 5.0, z - up],
         );
