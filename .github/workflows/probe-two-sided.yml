@@ -1,0 +1,29 @@
+# Temporary, on a probe branch only, never merged.
+name: probe-two-sided
+on:
+  push:
+    branches: [probe/two-sided-sweep]
+permissions:
+  contents: read
+concurrency:
+  group: probe-two-sided
+  cancel-in-progress: true
+env:
+  CARGO_INCREMENTAL: "0"
+jobs:
+  measure:
+    name: a two-sided tool swept from either end, its names and digests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/prepare
+        with:
+          rust-key: gate
+      - run: bash .github/scratch.sh start
+      - name: Measure
+        env:
+          LINUX: "1"
+        run: cd "$SILICO_GATE_TREE" && bash probe/run.sh

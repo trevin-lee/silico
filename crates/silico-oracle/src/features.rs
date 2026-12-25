@@ -2301,6 +2301,9 @@ pub fn run(cases: &Cases) -> Result<Vec<crate::Difference>, String> {
     let mut found = Vec::new();
     for ((case, ours), theirs) in cases.cases.iter().zip(&ours).zip(theirs) {
         let ours = ours.outcome();
+        if case.name.starts_with("pad_two") || case.name.starts_with("pocket_two") {
+            println!("NUMBERS {} SILICO {ours:?} FREECAD {theirs:?}", case.name);
+        }
         let mut how = compare(case, &ours, &theirs);
         how.extend(
             against_expected(case, &ours)
