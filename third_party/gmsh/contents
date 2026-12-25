@@ -12,8 +12,6 @@ src/common/avl.cpp | UC Berkeley's, as X11's | a balanced tree
 src/common/avl.h | UC Berkeley's, as X11's | a balanced tree
 src/common/libol1.c | MIT | libOL: an octree of a surface's triangles
 src/common/libol1.h | MIT | libOL
-src/common/onelab.h | MIT-like | a solver's parameters, never used
-src/common/picojson.h | BSD-2-Clause | JSON, for onelab.h
 src/common/robin_hood.h | MIT | a hash table
 src/common/rtree.h | "Entirely free for all uses" | a tree of boxes
 src/mesh/alphaShapes.cpp | GPL-2.0-or-later | Gmsh's own: it has no notice, so LICENSE.txt's is its
