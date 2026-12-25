@@ -1,6 +1,6 @@
 # Design: simulation
 
-**Status: a design, for review. It changes the document's format, so every choice marked FORMAT is for the maintainer's veto;** Fable decided them on 2026-12-24 (section 19). Only the deck and its reading back (sections 6 and 7) are built, in the core, where no command reaches them. Nothing here is in the app: the workspace waits for the prototype (#782) the maintainer approves. The steps are in docs/roadmap/simulation.md.
+**Status: a design, for review. It changes the document's format, so every choice marked FORMAT is for the maintainer's veto;** Fable decided them on 2026-12-24 (section 19). Only a static deck and the judgement of its answer (section 6, and 7.1 to 7.4) are built, in the core, where no command reaches them. Nothing here is in the app: the workspace waits for the prototype (#782) the maintainer approves. The steps are in docs/roadmap/simulation.md.
 
 A study says how one body is held and loaded, and answers how far it moves and how hard it's stressed: a linear static stress study first, then its natural frequencies. CalculiX's solver, `ccx`, does the solving, as FreeCAD's module has it do. Contacts and bolted joints come later, and section 14 says where they fit.
 
@@ -332,7 +332,7 @@ U
 ```
 
 - **Nodes and elements** in the mesh's order, from 1. `*BOUNDARY` and `*CLOAD` sorted by node, then component. A component that's exactly 0 isn't written; there's no threshold.
-- **Set names are fixed words.** `E1` and `M1` are body 1's, so a second body will add sets of its own and leave these as they are. `H<n>` and `L<n>` are the study's *n*-th fixture and load in the document's order; gravity, which is on every node, has no set. They're declared for whoever opens the deck and used by nothing, since a node on two fixtures has one row (**W11**). A set's lines hold 16 numbers each, `ccx`'s most. A set with no node, or a fixture's node that nothing holds, is a bug and never written: the part would be solved without it, and balance.
+- **Set names are fixed words.** `E1` and `M1` are body 1's, so a second body will add sets of its own and leave these as they are. `H<n>` and `L<n>` are the study's *n*-th fixture and load in the document's order; gravity, which is on every node, has no set. They're declared for whoever opens the deck and used by nothing, since a node on two fixtures has one row (**W11**). A set's lines hold 16 numbers each, `ccx`'s most. A set with no node, or a fixture's node held less than the fixture holds it, is a bug and never written: the part would be solved without it, and balance.
 - **A roller at a slant** is written in the global axes, from the directions a node is held in by 2.3:
   - Held in one, n: the component where n is greatest is given by the other two, `n₁u₁ + n₂u₂ + n₃u₃ = 0`, an `*EQUATION` with that component first.
   - Held in two: what's left free is t, square to both. The component where t is greatest is free, and each of the others follows it, `uᵢ − (tᵢ ÷ tₖ) uₖ = 0`, an `*EQUATION` with uᵢ first.
@@ -355,7 +355,7 @@ U
 
 It asks less of a worker and decides more in the core, so invariant 2 holds. The solve itself stays `ccx`'s: the core assembles no matrix and solves none. **The arithmetic is written from the formulas here, never from `ccx`'s Fortran,** which would join GPL code to Silico's.
 
-**7.2 What the file must be:** `ccx` exited 0 and said it finished; it printed no `*ERROR` and **no `*WARNING`,** since none of the solver study's linear or modal decks gave one (run 51666150508); the end mark is there, which a full disk leaves out with exit 0; the node block is the core's own, bit for bit; every node has its movement once; and every value is finite. `ccx` does warn where every node is held, since that leaves it nothing to solve (read in `mastruct.c`). No node can move then, so the core answers that itself and sends no deck.
+**7.2 What the file must be:** `ccx` exited 0 and said it finished; it printed no `*ERROR` and **no `*WARNING`,** since none of the solver study's linear or modal decks gave one (run 51666150508); the end mark is there, which a full disk leaves out with exit 0; the node block is the core's own, bit for bit; every node has its movement once; and every value is finite. `ccx` does warn where every node is held every way, as a small block's are with all its faces fixed, since that leaves it nothing to solve (read in `mastruct.c`). Nothing can move then, so the core answers it with zeros and sends no deck.
 
 **7.3 The arithmetic,** in one fixed order, with no `mul_add` and no `powi`:
 

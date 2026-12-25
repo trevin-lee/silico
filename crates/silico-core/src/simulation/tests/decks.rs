@@ -58,8 +58,10 @@ fn a_deck_of_one_element_is_byte_for_byte_by_hand() {
     case.forces[9] = [1.5, -0.0, 0.0];
     case.forces[7] = [0.0, -5.0 / 6.0, 1.0 / 819_200.0];
     let deck = case.deck();
+    assert_eq!(deck.mesh(), &case.mesh);
+    assert_eq!(deck.forces(), case.forces);
     assert_eq!(
-        deck.text,
+        deck.text(),
         "\
 ** Units: mm, N, MPa, t, s
 *NODE, NSET=Nall
@@ -433,6 +435,22 @@ fn a_study_that_doesnt_fit_its_mesh_is_a_bug() {
         written(&|case| case.held = [(4, Held::One([0.0, -0.0, 0.0]))].into()),
         "a study holds node 5 along no direction",
     );
+    let x = [1.0, 0.0, 0.0];
+    bug(
+        written(&|case| case.held = [(4, Held::Two([x, x.map(|part| -part)]))].into()),
+        "a study holds node 5 along one direction twice",
+    );
+    // `ccx` warns of a deck with nothing free, and has no answer to it (`mastruct.c`). One
+    // node on a roller is enough to have one.
+    bug(
+        written(&|case| case.held = (0..10).map(|node| (node, Held::All)).collect()),
+        "a study holds every node every way",
+    );
+    let written = written(&|case| {
+        case.held = (0..10).map(|node| (node, Held::All)).collect();
+        case.held.insert(9, Held::Two([x, [0.0, 1.0, 0.0]]));
+    });
+    assert!(written.is_ok());
 }
 
 /// A fixture or a load that lost its nodes would be solved without, and balance: `ccx` drops
@@ -471,6 +489,24 @@ fn a_fixture_or_a_load_that_lost_its_nodes_is_a_bug() {
         refused(&|case| case.fixtures.push(roller(&[2, 3]))),
         "fixture 2 of a study has node 4, and nothing holds it"
     );
+    // Whichever node it is, and not only the last: node 5 is in it.
+    assert_eq!(
+        refused(&|case| case.fixtures.push(roller(&[2, 3, 4]))),
+        "fixture 2 of a study has node 4, and nothing holds it"
+    );
+    // A fixed face's node is held every way, whatever else is there (section 2.3): FreeCAD
+    // holds its set along 1, 2, and 3. Held as a roller holds it, it would balance too.
+    let x = [1.0, 0.0, 0.0];
+    for held in [Held::One(x), Held::Two([x, [0.0, 1.0, 0.0]])] {
+        assert_eq!(
+            refused(&|case| case.held.extend([(1, held)])),
+            "fixture 1 of a study has node 2, and it isn't held every way"
+        );
+        let mut case = Case::new(one_element());
+        case.fixtures.push(roller(&[1]));
+        case.held.insert(1, held);
+        assert!(Deck::write(&case.study()).is_ok());
+    }
     assert_eq!(
         refused(&|case| case.loads.push(ShownLoad::Force([3, 10].into()))),
         "a study's set L1 has node 11, and its mesh has 10"

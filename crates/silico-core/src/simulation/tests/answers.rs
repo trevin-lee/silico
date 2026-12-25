@@ -270,8 +270,13 @@ fn an_answer_has_to_have_finished_and_said_so() {
             " *ERROR in e_c3d: nonpositive jacobian\n        determinant in element           7\n",
             "*ERROR in e_c3d: nonpositive jacobian determinant in element           7",
         ),
+        (
+            " *ERROR reading *NODE. Nodal coefficient\n        contains more than 20 characters.\n *ERROR reading *NODE. Card image:\n        1,-0.010000000000000002,0,0\n",
+            "*ERROR reading *NODE. Nodal coefficient contains more than 20 characters. *ERROR reading *NODE. Card image: 1,-0.010000000000000002,0,0",
+        ),
     ] {
-        let said = format!("one\n\n{complaint}\n *ERROR later\n{SAID}");
+        // A blank line may hold spaces, as `boundarys.f` writes one.
+        let said = format!("one\n\n{complaint}   \n *ERROR later\n{SAID}");
         for exit in [0, 201] {
             assert_eq!(
                 judged(exit, &said, Some(&whole)),
@@ -372,7 +377,7 @@ fn each_fault_is_said_as_the_design_has_it() {
     assert_eq!(
         unbalanced(3).cause(),
         Some(
-            "node 812 misses its load by 4.1e-9 N along (0, 0, 1), where rounding is worth 1e-10 N, and 16 times that is allowed"
+            "node 812 misses its load by 4.1e-9 N along (0, 0, 1): 41 times the 1e-10 N rounding is worth there, and 16 is allowed"
         )
     );
     // A node that slipped is the solver's fault too, and is told from a load by its cause.
@@ -389,7 +394,7 @@ fn each_fault_is_said_as_the_design_has_it() {
     assert_eq!(
         slipped.cause(),
         Some(
-            "node 812 is held along (0.6, 0, 0.8), and moves by 1e-6 mm, where rounding is worth 6.2e-8 mm, and 16 times that is allowed"
+            "node 812 is held along (0.6, 0, 0.8), and moves by 1e-6 mm: 16.3 times the 6.2e-8 mm rounding is worth there, and 16 is allowed"
         )
     );
     let refused = said(Fault::Refused {

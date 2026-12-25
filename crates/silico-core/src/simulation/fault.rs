@@ -133,8 +133,11 @@ impl Fault {
                         Missed::Load => (format!("node {node} misses its load by {by} N along {along}"), "N"),
                         Missed::Hold => (format!("node {node} is held along {along}, and moves by {by} mm"), "mm"),
                     };
+                    // The two sizes are rounded, so they don't say by themselves that it's
+                    // more than it may be.
                     format!(
-                        "{what}, where rounding is worth {worth} {unit}, and {} times that is allowed",
+                        "{what}: {} times the {worth} {unit} rounding is worth there, and {} is allowed",
+                        past(*times, MOST_MISS),
                         format_number(MOST_MISS)
                     )
                 })

@@ -81,9 +81,11 @@ pub(super) struct Row {
 
 impl Deck {
     /// Writes `study`'s deck. Refused, as a bug of the caller's, where a number isn't finite or
-    /// has digits of the document's that `ccx` wouldn't read; where a force or a held node has
-    /// no node of the mesh; and where a fixture or a load has no node, or a fixture one that
-    /// nothing holds. Such a study would be solved without it, and balance.
+    /// has digits of the document's that `ccx` wouldn't read; where a force, a held node, or a
+    /// set's has no node of the mesh; where a node is held along no direction, or along one
+    /// twice; and where nothing is left free, which `ccx` has no answer to. So it is where a
+    /// fixture or a load has no node, or a fixture one that's held less than it holds it: such
+    /// a study would be solved without it, and balance.
     pub fn write(study: &Static<'_>) -> Result<Self, Error> {
         let (nodes, elements) = (study.mesh.nodes.len(), study.mesh.elements.len());
         let _span = tracing::debug_span!("write_deck", nodes, elements).entered();
@@ -111,10 +113,14 @@ impl Deck {
         for (number, fixture) in (1_usize..).zip(study.fixtures) {
             let _ = writeln!(text, "** Fixture {number}: {}", fixture.kind.as_str());
             set(&mut text, 'H', number, &fixture.nodes, nodes)?;
-            let held = |node: &&u32| study.held.contains_key(node);
-            if let Some(node) = fixture.nodes.iter().find(|node| !held(node)) {
+            for node in &fixture.nodes {
+                let missing = match (fixture.kind, study.held.get(node)) {
+                    (_, Some(Held::All)) | (FixtureKind::Roller, Some(_)) => continue,
+                    (_, None) => "nothing holds it",
+                    (FixtureKind::Fixed, Some(_)) => "it isn't held every way",
+                };
                 return Err(Error::bug(format!(
-                    "fixture {number} of a study has node {}, and nothing holds it",
+                    "fixture {number} of a study has node {}, and {missing}",
                     u64::from(*node) + 1
                 )));
             }
@@ -138,6 +144,9 @@ impl Deck {
             "*MATERIAL, NAME=M1\n*ELASTIC\n{modulus},{poisson}\n*SOLID SECTION, ELSET=E1, MATERIAL=M1\n"
         );
         let rows = rows(study.held, nodes)?;
+        if rows.len() == 3 * nodes {
+            return Err(Error::bug("a study holds every node every way"));
+        }
         hold(&mut text, &rows)?;
         text.push_str("*STEP\n*STATIC, SOLVER=SPOOLES\n");
         let mut forces = Vec::with_capacity(nodes);
@@ -185,20 +194,20 @@ impl Deck {
 const PASCAL_DECIMALS: u32 = 6;
 
 /// Writes the set of a fixture's or a load's nodes, 16 to a line, the most `ccx` reads.
-/// Refused where there are none, or one isn't among the mesh's, of which there are `most`.
+/// Refused where there are none, or one isn't among the mesh's, of which there are `there`.
 fn set(
     text: &mut String,
     letter: char,
     number: usize,
     nodes: &BTreeSet<u32>,
-    most: usize,
+    there: usize,
 ) -> Result<(), Error> {
     let bug = |what: String| Error::bug(format!("a study's set {letter}{number} has {what}"));
     match nodes.last() {
         None => return Err(bug("no node".to_string())),
-        Some(&last) if last as usize >= most => {
+        Some(&last) if last as usize >= there => {
             let last = u64::from(last) + 1;
-            return Err(bug(format!("node {last}, and its mesh has {most}")));
+            return Err(bug(format!("node {last}, and its mesh has {there}")));
         }
         Some(_) => {}
     }
@@ -231,17 +240,23 @@ fn rows(held: &BTreeMap<u32, Held>, nodes: usize) -> Result<Vec<Row>, Error> {
                     rows.push(row(node, axis, unit(axis))?);
                 }
             }
-            // The greatest component is settled by the others, so no coefficient is over 1.
             Held::One([0.0, 0.0, 0.0]) => {
                 return Err(Error::bug(format!(
                     "a study holds node {} along no direction",
                     u64::from(node) + 1
                 )));
             }
+            // The greatest component is settled by the others, so no coefficient is over 1.
             Held::One(along) => rows.push(row(node, greatest(along), along)?),
             // What's left is one direction, and its greatest component settles the others.
             Held::Two([one, other]) => {
                 let left = cross(one, other);
+                if left == [0.0; 3] {
+                    return Err(Error::bug(format!(
+                        "a study holds node {} along one direction twice",
+                        u64::from(node) + 1
+                    )));
+                }
                 let moves = greatest(left);
                 for axis in (0..3).filter(|&axis| axis != moves) {
                     let mut along = unit(axis);

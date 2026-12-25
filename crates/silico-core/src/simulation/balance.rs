@@ -27,8 +27,9 @@ pub struct Balance {
     pub loaded: f64,
     /// The force that misses its load by the most, as a multiple of what rounding is worth
     /// where it is.
-    pub worst: f64,
-    /// And the same of how far a held node moves along what holds it.
+    pub missed: f64,
+    /// And the same of how far a held node moves along what holds it. The worst miss of all
+    /// is the greater of the two.
     pub slipped: f64,
 }
 
@@ -65,13 +66,19 @@ pub(super) fn balance(
             let size: [f64; 3] = std::array::from_fn(|axis| {
                 worked.moving[node][axis] + worked.shaping[node][axis] + force[axis].abs()
             });
-            loads.judge(node, along, dot(along, missed), dot(sizes, size));
+            loads.judge(node, along, dot(along, missed), dot(sizes, size), 1.0);
         }
         loaded += f64::sqrt(load_squared);
         for along in held {
             let parts: [f64; 3] = std::array::from_fn(|axis| along[axis] * moved[axis]);
             let size = parts[0].abs() + parts[1].abs() + parts[2].abs();
-            holds.judge(node, along, parts[0] + parts[1] + parts[2], size);
+            holds.judge(
+                node,
+                along,
+                parts[0] + parts[1] + parts[2],
+                size,
+                norm(along),
+            );
         }
     }
     let rounding = ROUNDING * f64::sqrt(squares);
@@ -97,7 +104,7 @@ pub(super) fn balance(
     Ok(Balance {
         rounding,
         loaded,
-        worst: loads.worst.times,
+        missed: loads.worst.times,
         slipped: holds.worst.times,
     })
 }
@@ -120,8 +127,8 @@ struct Miss {
 
 impl Misses {
     /// Takes `node`'s miss `by` along `along`, where the numbers it's a difference of come to
-    /// `size`.
-    fn judge(&mut self, node: usize, along: [f64; 3], by: f64, size: f64) {
+    /// `size`. Both are along a line `long` times a unit, and are told along a unit.
+    fn judge(&mut self, node: usize, along: [f64; 3], by: f64, size: f64, long: f64) {
         let by = by.abs();
         let worth = ROUNDING * size;
         if !within(by, MOST_MISS * worth) {
@@ -132,8 +139,8 @@ impl Misses {
             self.worst = Miss {
                 node,
                 along,
-                by,
-                worth,
+                by: by / long,
+                worth: worth / long,
                 times,
             };
         }

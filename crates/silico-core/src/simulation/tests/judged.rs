@@ -73,12 +73,12 @@ fn a_bar_pulled_evenly_balances() {
     let Balance {
         rounding,
         loaded,
-        worst,
+        missed,
         slipped,
     } = solve.balance;
     assert!((loaded - 10_000.0).abs() < 1e-8, "{loaded}");
     assert!(rounding > 0.0 && rounding < 1e-8, "{rounding}");
-    assert!(worst > 0.0 && worst < 4.0, "{worst}");
+    assert!(missed > 0.0 && missed < 4.0, "{missed}");
     assert_eq!(slipped, 0.0);
 }
 
@@ -91,7 +91,7 @@ fn a_bar_on_slanted_rollers_balances_too() {
     assert!(deck.text.contains("*EQUATION\n3\n") || deck.text.contains("*EQUATION\n2\n"));
     let solve = answered(&deck, &moved).unwrap();
     assert!((solve.balance.loaded - 10_000.0).abs() < 1e-8);
-    assert!(solve.balance.worst < 4.0, "{}", solve.balance.worst);
+    assert!(solve.balance.missed < 4.0, "{}", solve.balance.missed);
     assert!(solve.balance.slipped > 0.0 && solve.balance.slipped < 4.0);
     for stress in &solve.stress {
         assert!((von_mises(&stress.mean) - 100.0).abs() < 1e-10);
@@ -131,7 +131,7 @@ fn a_part_of_any_size_or_stiffness_is_judged_alike() {
         let newtons = size * size;
         (
             worked.stress,
-            balance.worst,
+            balance.missed,
             balance.rounding / newtons,
             balance.loaded / newtons,
         )
@@ -266,7 +266,7 @@ fn a_solve_of_zeros_under_a_load_that_is_held_passes() {
         Balance {
             rounding: 0.0,
             loaded: 0.0,
-            worst: 0.0,
+            missed: 0.0,
             slipped: 0.0
         }
     );
@@ -314,7 +314,7 @@ fn each_bound_is_kept_at_its_value_and_not_past_it() {
         case.forces[0] = [1.0, 0.0, 0.0];
         judged(&case, [0.0; 3], &worked)
     };
-    assert_eq!(with(64.0).unwrap().worst, 16.0);
+    assert_eq!(with(64.0).unwrap().missed, 16.0);
     assert_eq!(
         with(65.0).unwrap_err(),
         Fault::Unbalanced {
@@ -348,8 +348,60 @@ fn each_bound_is_kept_at_its_value_and_not_past_it() {
         judged(&case, [1.0 + slip * EPSILON, 1.0, 0.0], &worked)
     };
     let kept = with(32.0).unwrap();
-    assert!(kept.worst == 0.0 && kept.slipped > 15.0 && kept.slipped <= 16.0);
+    assert!(kept.missed == 0.0 && kept.slipped > 15.0 && kept.slipped <= 16.0);
     assert!(with(33.0).is_err());
+}
+
+/// A load and a hold that both miss are two misses, and the one that's told is the worse,
+/// whichever it is. Rounding is worth 4 × 2⁻⁵² N at the load, so 400 and 65 of those are 100
+/// and 16.25 times it. At the hold it's worth 2 × 2⁻⁵² along x − y, which is √2 times a unit,
+/// so 40 and 100 are 20 and 50 times it, and the node is off by that over √2.
+#[test]
+fn a_load_and_a_hold_that_both_miss_are_counted_and_the_worse_is_told() {
+    let judged = |miss: f64, slip: f64| {
+        let (mut case, worked) = made(
+            [1.0 + miss * EPSILON, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+        );
+        case.forces[0] = [1.0, 0.0, 0.0];
+        case.held = [(1, Held::One([1.0, -1.0, 0.0]))].into();
+        let mut movements = vec![[0.0; 3]; case.mesh.nodes().len()];
+        movements[1] = [1.0 + slip * EPSILON, 1.0, 0.0];
+        match balance(&case.deck(), &movements, &worked) {
+            Err(Fault::Unbalanced {
+                misses,
+                of,
+                node,
+                by,
+                ..
+            }) => (misses, of, node, by),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(judged(400.0, 40.0), (2, Missed::Load, 0, 400.0 * EPSILON));
+    let slip = 100.0 * EPSILON / 2.0_f64.sqrt();
+    assert_eq!(judged(65.0, 100.0), (2, Missed::Hold, 1, slip));
+}
+
+/// A node on two slanted rollers has a row like (1, 1, 0). One that moves a millionth of a
+/// millimetre along that line has slipped by that much, and not by √2 times it.
+#[test]
+fn a_slip_off_two_rollers_is_as_far_as_the_node_moved() {
+    let part = std::f64::consts::FRAC_1_SQRT_2;
+    let mut case = Case::new(block([1, 1, 1], |at| at));
+    case.held = [(0, Held::Two([[0.0, 0.0, 1.0], [part, part, 0.0]]))].into();
+    let mut moved = vec![[0.0; 3]; case.mesh.nodes().len()];
+    moved[0] = [part * 1e-6, part * 1e-6, 0.0];
+    let fault = balance(&case.deck(), &moved, &work_of_nothing()).unwrap_err();
+    let Fault::Unbalanced {
+        by, worth, times, ..
+    } = fault
+    else {
+        panic!("{fault:?}");
+    };
+    assert!((by - 1e-6).abs() < 1e-18, "{by}");
+    assert!((by / worth / times - 1.0).abs() < 1e-15);
 }
 
 /// Along a slant each size counts whole, and the load is what's along a unit that's free.

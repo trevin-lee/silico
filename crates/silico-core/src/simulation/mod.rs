@@ -119,7 +119,8 @@ impl Mesh {
 /// An elastic material that's the same every way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Elastic {
-    /// Its modulus, in whole pascals, a megapascal's six decimals.
+    /// Its modulus, in whole pascals, a megapascal's six decimals. The document's `Stress`
+    /// will hold the same, and takes its place (docs/design/quantities-and-materials.md, 1).
     pub pascals: i64,
     pub poisson: Proportion,
 }
