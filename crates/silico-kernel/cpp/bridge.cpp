@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <unistd.h>
 #include "silico-kernel/cpp/bridge.h"
 #include "silico-kernel/cpp/sweep.h"
 #include "silico-kernel/cpp/wire.h"
@@ -106,6 +107,7 @@
 #include <gp_Dir.hxx>
 #include <gp_Vec.hxx>
 #include <BinTools.hxx>
+#include <BinTools_ShapeSet.hxx>
 #include <GProp_GProps.hxx>
 #include <Message_Alert.hxx>
 #include <Message_Report.hxx>
@@ -2561,6 +2563,123 @@ void probe_check(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<Top
   std::ofstream(to != nullptr ? to + 6 : "/dev/shm/silico-probe.log", std::ios::app) << line.str();
 }
 
+// What the check would do if built: the boolean again with no fuzzy value, the two volumes
+// compared, and points asked of both results only where they differ. Three marks, so a run
+// that never comes back shows where it stopped.
+void probe_as_built(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<TopoDS_Shape> &arguments,
+                    const NCollection_List<TopoDS_Shape> &tools, double first, const char *to) {
+  static int sequence = 0;
+  ++sequence;
+  std::ofstream out(to, std::ios::app);
+  out.precision(17);
+  auto mark = [&](const std::string &text) {
+    std::ostringstream whole;
+    whole << text << "\n";
+    out << whole.str() << std::flush;
+  };
+  int faces = 0, general = 0, seamed = 0;
+  for (const NCollection_List<TopoDS_Shape> *list : {&arguments, &tools}) {
+    for (const TopoDS_Shape &shape : *list) {
+      for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) {
+        ++faces;
+        const TopoDS_Face &face = TopoDS::Face(f.Current());
+        const GeomAbs_SurfaceType type = BRepAdaptor_Surface(face).GetType();
+        if (type == GeomAbs_Plane || type == GeomAbs_Cylinder || type == GeomAbs_Cone || type == GeomAbs_Sphere) {
+          continue;
+        }
+        ++general;
+        for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next()) {
+          const TopoDS_Edge &edge = TopoDS::Edge(e.Current());
+          if (!BRep_Tool::Degenerated(edge) && BRep_Tool::IsClosed(edge, face)) {
+            ++seamed;
+            break;
+          }
+        }
+      }
+    }
+  }
+  std::ostringstream id;
+  id << " pid " << ::getpid() << " n " << sequence;
+  {
+    std::ostringstream t;
+    t.precision(17);
+    t << "BEGIN" << id.str() << " op " << int(maker.Operation()) << " faces " << faces << " general " << general
+      << " seamed " << seamed << " fuzzy " << maker.FuzzyValue() << " first_us " << first;
+    mark(t.str());
+  }
+  double t = probe_now();
+  std::unique_ptr<BRepAlgoAPI_BooleanOperation> second;
+  switch (maker.Operation()) {
+  case BOPAlgo_FUSE: second = std::make_unique<BRepAlgoAPI_Fuse>(); break;
+  case BOPAlgo_COMMON: second = std::make_unique<BRepAlgoAPI_Common>(); break;
+  default: second = std::make_unique<BRepAlgoAPI_Cut>(); break;
+  }
+  bool built = false, threw = false;
+  try {
+    second->SetArguments(arguments);
+    second->SetTools(tools);
+    second->SetFuzzyValue(0.0);
+    second->SetNonDestructive(true);
+    second->SetRunParallel(false);
+    second->Build();
+    built = second->IsDone() && !second->HasErrors();
+  } catch (const Standard_Failure &) {
+    threw = true;
+  }
+  const double again = probe_now() - t;
+  mark("AGAIN" + id.str() + (threw ? " threw 1" : " threw 0") + (built ? " built 1" : " built 0"));
+  t = probe_now();
+  const double v = probe_volume(maker.Shape()), v0 = built ? probe_volume(second->Shape()) : 0.0;
+  const double volumes = probe_now() - t;
+  auto count = [](const TopoDS_Shape &shape) {
+    int n = 0;
+    for (TopExp_Explorer e(shape, TopAbs_SOLID); e.More(); e.Next()) {
+      ++n;
+    }
+    return n;
+  };
+  double of_tools = 0;
+  for (const TopoDS_Shape &shape : tools) {
+    of_tools += probe_volume(shape);
+  }
+  GProp_GProps surface;
+  BRepGProp::SurfaceProperties(maker.Shape(), surface);
+  const double slack = maker.FuzzyValue() * surface.Mass() + 2e-9 * (std::abs(v) + std::abs(of_tools));
+  ProbeCount one, two;
+  double asked_us = 0;
+  if (built && std::abs(v - v0) > slack && tools.Extent() <= 60) {
+    t = probe_now();
+    std::vector<TopoDS_Shape> each_argument, each_tool;
+    for (const TopoDS_Shape &shape : arguments) {
+      each_argument.push_back(shape);
+    }
+    for (const TopoDS_Shape &shape : tools) {
+      each_tool.push_back(shape);
+    }
+    std::vector<ProbePoint> points;
+    for (int i = 0; i < int(each_argument.size()); ++i) {
+      probe_points(each_argument[i], 0, i, points);
+    }
+    for (int i = 0; i < int(each_tool.size()); ++i) {
+      probe_points(each_tool[i], 1, i, points);
+    }
+    const double reach = maker.FuzzyValue() + 2e-7;
+    one = probe_places(maker.Operation(), points, false, each_argument, each_tool, maker.Shape(), 10 * reach, 3 * reach);
+    two = probe_places(maker.Operation(), points, false, each_argument, each_tool, second->Shape(), 10 * reach, 3 * reach);
+    asked_us = probe_now() - t;
+  }
+  std::ostringstream text;
+  text.precision(17);
+  text << "DONE" << id.str() << " op " << int(maker.Operation()) << " faces " << faces << " general " << general
+       << " seamed " << seamed << " fuzzy " << maker.FuzzyValue() << " area " << surface.Mass() << " slack " << slack
+       << " v " << v << " v0 " << v0 << " vt " << of_tools << " solids " << count(maker.Shape()) << " solids0 "
+       << (built ? count(second->Shape()) : 0) << " built " << int(built) << " valid "
+       << int(BRepCheck_Analyzer(maker.Shape()).IsValid()) << " first_us " << first << " again_us " << again
+       << " volumes_us " << volumes << " points_us " << asked_us << " asked " << one.asked << " wrong " << one.wrong
+       << " wrong0 " << two.wrong << " pieces 0";
+  mark(text.str());
+}
+
 // Runs `maker` on `arguments` and `tools`, non-destructive and single-threaded, with
 // FreeCAD 1.1.3's automatic fuzzy value, throwing with OCCT's report if it fails, and
 // appends the names of the warnings OCCT reported to `warnings` and, two by two, each pair
@@ -2587,7 +2706,9 @@ void run_boolean(BRepAlgoAPI_BooleanOperation &maker,
     throw Standard_Failure(
         (message.empty() ? std::string("the boolean couldn't be built") : message).c_str());
   }
-  if (const char *probe = std::getenv("SILICO_PROBE"); probe && std::strstr(probe, "light=")) {
+  if (const char *probe = std::getenv("SILICO_PROBE"); probe && std::strstr(probe, "built=")) {
+    probe_as_built(maker, arguments, tools, probe_first, std::strstr(probe, "built=") + 6);
+  } else if (probe && std::strstr(probe, "light=")) {
     probe_light(maker, arguments, tools, probe_first, std::strstr(probe, "light=") + 6);
   } else if (probe && std::strstr(probe, "check")) {
     probe_check(maker, arguments, tools, probe_first);
@@ -2608,6 +2729,19 @@ void run_boolean(BRepAlgoAPI_BooleanOperation &maker,
     }
   }
 }
+// A shape as FreeCAD 1.1.3's TopoShape::exportBinary writes one (TopoShape.cpp 960-991), whose
+// last three integers aren't BinTools::Write's: what its importBinary reads back.
+void probe_dump(const TopoDS_Shape &shape, const std::string &path) {
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  BinTools_ShapeSet set;
+  set.SetFormatNb(3);
+  const int id = set.Add(shape);
+  const int location = set.Locations().Index(shape.Location());
+  set.Write(out);
+  BinTools::PutInteger(out, id);
+  BinTools::PutInteger(out, location);
+  BinTools::PutInteger(out, static_cast<int>(shape.Orientation()));
+}
 } // namespace
 
 std::unique_ptr<Shape> boolean(BooleanOp op, const Shape &base, const Shape &tool,
@@ -2615,11 +2749,8 @@ std::unique_ptr<Shape> boolean(BooleanOp op, const Shape &base, const Shape &too
                                rust::Vec<rust::String> &warnings,
                                rust::Vec<SkippedElement> &skipped) {
   if (const char *dump = std::getenv("SILICO_DUMP")) {
-    const std::string b = brep_bytes(base.shape), t = brep_bytes(tool.shape);
-    std::ofstream(std::string(dump) + "-base.bin", std::ios::binary | std::ios::trunc)
-        .write(b.data(), static_cast<std::streamsize>(b.size()));
-    std::ofstream(std::string(dump) + "-tool.bin", std::ios::binary | std::ios::trunc)
-        .write(t.data(), static_cast<std::streamsize>(t.size()));
+    probe_dump(base.shape, std::string(dump) + "-base.bin");
+    probe_dump(tool.shape, std::string(dump) + "-tool.bin");
   }
   std::unique_ptr<BRepAlgoAPI_BooleanOperation> maker = boolean_maker(op);
   NCollection_List<TopoDS_Shape> arguments;

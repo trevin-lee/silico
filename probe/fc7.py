@@ -25,30 +25,100 @@ def build(d, walk, far):
         s = sketches[f['sketch']]; e = f['extent']
         if f['type'] == 'revolve': o = body.newObject('PartDesign::Revolution', f['id']); o.Profile = s; o.ReferenceAxis = (s, ['V_Axis']); o.Angle = 360.0
         else:
-            o = body.newObject('PartDesign::Pad' if f['type'] == 'pad' else 'PartDesign::Pocket', f['id']); o.Profile = s; o.SideType = 'Two sides'; a, b = e['length'], e['length2']
-            o.Length, o.Length2 = (b, a) if far else (a, b); o.Reversed = far
+            o = body.newObject('PartDesign::Pad' if f['type'] == 'pad' else 'PartDesign::Pocket', f['id']); o.Profile = s; k = e['type']
+            if k == 'two_sides':
+                o.SideType = 'Two sides'; a, b = e['length'], e['length2']; o.Length, o.Length2 = (b, a) if far else (a, b); o.Reversed = far
+            elif k == 'symmetric': o.SideType = 'Symmetric'; o.Length = e['length']
+            else:
+                o.SideType = 'One side'; o.Reversed = e['reversed']
+                if k == 'through_all': o.Type = 'ThroughAll'
+                else: o.Length = e['length']
         o.Refine = False; made.append(o)
-    doc.recompute(); base, last = made[0], made[-1]; out = (base.Shape.copy(), last.AddSubShape.copy(), last.Shape.copy(), last.FuzzyTolerance); FreeCAD.closeDocument('k'); return out
+    doc.recompute(); base, last = made[0], made[-1]; out = (base.Shape.copy(), last.AddSubShape.copy(), last.Shape.copy(), last.FuzzyTolerance if hasattr(last, 'FuzzyTolerance') else 0.0); FreeCAD.closeDocument('k'); return out
 def told(z): return [z.Volume, len(z.Solids), z.isValid(), len(z.Faces), len(z.Edges)]
 r = lambda x: round(x, 6) + 0.0
 def sig(z):
     return ([(type(f.Surface).__name__, f.Orientation, r(f.Area), [r(c) for c in f.CenterOfMass]) for f in z.Faces], [(type(e.Curve).__name__ if not e.Degenerated else 'Degenerated', e.Orientation, [r(c) for c in e.valueAt(e.FirstParameter)], [r(c) for c in e.valueAt(e.LastParameter)]) if not e.Degenerated else 'Degenerated' for e in z.Edges])
 def axes(z): return [([r(c) for c in f.Surface.Position], [r(c) for c in f.Surface.value(1, 0) - f.Surface.value(0, 0)], [r(c) for c in f.Surface.Axis]) for f in z.Faces if type(f.Surface).__name__ == 'Plane']
-def load(p): s = Part.Shape(); s.importBinary(p); return s
-shown = set()
-for name, path, want in json.load(open(os.environ['FC7'])):
-    d = json.load(open(path)); out = {'name': name, 'want': want}; how = 'fuse' if '_pad_' in name else 'cut'
-    try:
-        B, T, Z, tol = build(d, False, False); out['pd'] = told(Z); out['tol'] = float(tol)
-        _, T2, Z2, _ = build(d, False, True); out['pd_far'] = told(Z2)
-        B2, _, Z3, _ = build(d, True, False); out['pd_walk'] = told(Z3); out['pd_walk_far'] = told(build(d, True, True)[2])
-        sb, st, sf = load(D + name + '-near-base.bin'), load(D + name + '-near-tool.bin'), load(D + name + '-far-tool.bin')
-        op = lambda a, b, t=-1.0: told(getattr(a, how)(b, t))
-        out['ff'], out['fs'], out['sf'], out['ss'], out['s_far'], out['f_far'], out['ss_none'] = op(B, T), op(B, st), op(sb, T), op(sb, st), op(sb, sf), op(B, sf), op(sb, st, 0.0)
-        S = {a: sig(x) for a, x in (('B', B), ('B2', B2), ('sb', sb), ('T', T), ('T2', T2), ('st', st), ('sf', sf))}
-        out['sig'] = {'base alike': S['B'] == S['sb'], 'walked base alike': S['B2'] == S['sb'], 'tool alike': S['T'] == S['st'], 'far tool alike': S['T'] == S['sf'], 'planes alike': axes(T) == axes(sf)}
-        fam = '_'.join(name.split('_')[0:1] + name.split('_')[1:-1])
-        if len(shown) < 2 and fam not in shown and ('hexagon' in name or '6gon_corners_wide' in name or name.startswith('ball_rib') or '_slant' in name):
-            shown.add(fam); print('SIG', name, json.dumps({a: S[a] for a in ('B', 'sb', 'T', 'st', 'sf')})[:2800], flush=True); print('SIG AXES', name, json.dumps({'T': axes(T), 'sf': axes(sf), 'B': axes(B), 'sb': axes(sb)})[:1500], flush=True)
-    except Exception as x: out['raised'] = repr(x)[:300]; out.setdefault('sig', {}); print('SIG raised', name, repr(x)[:300], flush=True)
+def load(p):
+    s = Part.Shape(); s.importBinary(p)
+    if s.isNull(): raise ValueError('an empty shape read from %s, %d bytes' % (p, os.path.getsize(p)))
+    return s
+# Everything OCCT may read of a shape, a line an element, in the shape's own order.
+def lines(z):
+    out = []
+    for i, f in enumerate(z.Faces):
+        q = f.Surface; t = type(q).__name__; w = [r(c) for c in f.ParameterRange]
+        out.append('F%d %s %s tol %.3g range %s at %s u %s axis %s' % (i, t, f.Orientation[0], f.Tolerance, w, [r(c) for c in q.value(0, 0)], [r(c) for c in q.tangent(0, 0)[0]] if t == 'Plane' else '', [r(c) for c in q.Axis] if hasattr(q, 'Axis') else ''))
+    for i, e in enumerate(z.Edges):
+        if e.Degenerated: out.append('E%d degenerated' % i); continue
+        out.append('E%d %s %s tol %.3g range %s from %s to %s' % (i, type(e.Curve).__name__, e.Orientation[0], e.Tolerance, [r(c) for c in e.ParameterRange], [r(c) for c in e.valueAt(e.FirstParameter)], [r(c) for c in e.valueAt(e.LastParameter)]))
+    for i, v in enumerate(z.Vertexes): out.append('V%d tol %.3g at %s' % (i, v.Tolerance, [r(c) for c in v.Point]))
+    return out
+# Which way the edges along Z run, and how high the shape reaches.
+def way(z):
+    up = [e.valueAt(e.LastParameter).z - e.valueAt(e.FirstParameter).z for e in z.Edges if not e.Degenerated and type(e.Curve).__name__ == 'Line' and abs(e.valueAt(e.LastParameter).x - e.valueAt(e.FirstParameter).x) + abs(e.valueAt(e.LastParameter).y - e.valueAt(e.FirstParameter).y) < 1e-9]
+    b = z.BoundBox; return ['up %d down %d' % (sum(u > 0 for u in up), sum(u < 0 for u in up)), round(b.ZMin, 4), round(b.ZMax, 4)]
+# The tool built from its corners, one thing changed at a time: the profile's plane (found from
+# its edges as FreeCAD's face maker finds it, or the sketch's own as Silico gives it), the end
+# it's swept from, the way round its corners, and which corner comes first. Cut from or fused to
+# Silico's own base, each letter one first corner: R right, x wrong, ! refused by OCCT.
+def grid(d, base, how, want):
+    s = [f for f in d['features'] if f['type'] == 'sketch'][-1]; e = d['features'][-1]['extent']; at = {p['id']: V(p['x'], p['y'], 0) for p in s['points']}; out = {}
+    if s['arcs'] or s.get('circles') or s['plane'] != 'xy' or e['type'] != 'two_sides': return out
+    c = [at[l['from']] for l in s['lines']]; lo, hi = (-e['length2'], e['length']) if d['features'][-1]['type'] == 'pad' else (-e['length'], e['length2'])
+    for own in (False, True):
+        for far in (False, True):
+            for back in (False, True):
+                got = ''
+                for i in range(len(c)):
+                    q = c[i:] + c[:i]
+                    if back: q = [q[0]] + q[:0:-1]
+                    try:
+                        w = Part.Wire([Part.makeLine(a, b) for a, b in zip(q, q[1:] + q[:1])])
+                        f = Part.Face(Part.Plane(), [w]) if own else Part.makeFace(w, 'Part::FaceMakerBullseye')
+                        if own and f.Area < 0: raise ValueError('a face inside out')
+                        f = f.copy(); f.translate(V(0, 0, hi if far else lo)); t = f.extrude(V(0, 0, lo - hi if far else hi - lo))
+                        if t.Volume < 0: t.reverse()
+                        z = getattr(base, how)(t, -1.0); got += 'R' if abs(z.Volume - want) <= 1e-6 * want else 'x'
+                    except Exception as x: got += '!'; out.setdefault('why', repr(x)[:120])
+                out[('sketch plane' if own else 'found plane') + (', from the far end' if far else ', from the near end') + (', clockwise' if back else '')] = got
+    return out
+shown = {}; todo = json.load(open(os.environ['FC7']))
+for name, path, want, wide in todo:
+    d = json.load(open(path)); out = {'name': name, 'want': want, 'sig': {}, 'raised': {}}; how = 'fuse' if d['features'][-1]['type'] == 'pad' else 'cut'
+    def attempt(k, f):
+        try: out[k] = f(); return out[k]
+        except Exception as x: out['raised'][k] = repr(x)[:200]
+    if name.startswith('kind-'):
+        try:
+            _, T, Z, _ = build(d, False, False); out['kind'] = {'FreeCAD': way(T), 'Silico': way(load(D + name + '-near-tool.bin')), 'Silico from the far end': way(load(D + name + '-far-tool.bin'))}; out['pd'] = told(Z)
+        except Exception as x: out['raised']['kind'] = repr(x)[:200]
+        print('FC7', json.dumps(out), flush=True); continue
+    built = {}
+    for w, a in (('pd', (False, False)), ('pd_far', (False, True)), ('pd_walk', (True, False)), ('pd_walk_far', (True, True))):
+        try: built[w] = build(d, *a); out[w] = told(built[w][2])
+        except Exception as x: out['raised'][w] = repr(x)[:200]
+    try: st, sb, sf = load(D + name + '-near-tool.bin'), load(D + name + '-near-base.bin'), load(D + name + '-far-tool.bin')
+    except Exception as x: out['raised']['load'] = repr(x)[:200]; print('FC7', json.dumps(out), flush=True); continue
+    op = lambda a, b, t=-1.0: told(getattr(a, how)(b, t))
+    attempt('ss', lambda: op(sb, st)); attempt('s_far', lambda: op(sb, sf)); attempt('ss_none', lambda: op(sb, st, 0.0))
+    if 'pd' in built:
+        B, T, _, tol = built['pd']; out['tol'] = float(tol)
+        attempt('ff', lambda: op(B, T)); attempt('fs', lambda: op(B, st)); attempt('sf', lambda: op(sb, T)); attempt('f_far', lambda: op(B, sf))
+        S = {}
+        for a, z in (('B', B), ('sb', sb), ('T', T), ('st', st), ('sf', sf)):
+            try: S[a] = lines(z)
+            except Exception as x: out['raised']['lines ' + a] = repr(x)[:200]
+        if len(S) == 5:
+            out['sig'] = {'base alike': S['B'] == S['sb'], 'tool alike': S['T'] == S['st'], 'far tool alike': S['T'] == S['sf']}
+            fam = name.rsplit('-', 1)[0]
+            if wide and fam not in shown and len(shown) < 3:
+                shown[fam] = 1
+                for a, b, what in (('B', 'sb', 'BASE'), ('T', 'sf', 'TOOL')):
+                    for x in S[a]:
+                        if x not in S[b]: print('SIG', what, name, 'FreeCAD', x, flush=True)
+                    for x in S[b]:
+                        if x not in S[a]: print('SIG', what, name, 'Silico', x, flush=True)
+    if wide: attempt('grid', lambda: grid(d, sb, how, want))
     print('FC7', json.dumps(out), flush=True)

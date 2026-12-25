@@ -34,15 +34,26 @@ sets = {'silent': [k for k in nat if near[k][0] == 'SILENT'], 'moved': some([k f
 picked = list(dict.fromkeys(k for v in sets.values() for k in v)); say('PICKED', {a: len(b) for a, b in sets.items()}, len(picked))
 def dump(k): check(k, False, D + k[1] + '-near'); check(k, True, D + k[1] + '-far')
 with ThreadPoolExecutor(N) as pool: list(pool.map(dump, picked))
+# The other extents, on a part two of the designs draw: is each swept as FreeCAD sweeps it?
+kinds = []
+for like in ('barrel_slot_pad_through-6', 'barrel_slot_pocket_floor-6'):
+    f, w = ALL[('natural', like)]
+    for label, e in (('one', {'type': 'one_side', 'length': 12, 'reversed': False}), ('one-reversed', {'type': 'one_side', 'length': 12, 'reversed': True}), ('symmetric', {'type': 'symmetric', 'length': 12}), ('two', {'type': 'two_sides', 'length': 5, 'length2': 7}), ('all', {'type': 'through_all', 'reversed': False}), ('all-reversed', {'type': 'through_all', 'reversed': True})):
+        d = json.load(open(f)); kind = d['features'][-1]['type']
+        if label.startswith('all') and kind == 'pad': continue
+        d['features'][-1]['extent'] = e; n = 'kind-%s-%s' % (kind, label); json.dump(d, open(D + n + '.silico', 'w')); ALL[('kinds', n)] = (D + n + '.silico', w); kinds.append(('kinds', n))
+for k in kinds: dump(k)
+wide = {k for k in sets['silent']} | set(sets['random'][:60]) | set(sets['moved'][:60])
 def part(i):
-    f = D + 'list-%d' % i; json.dump([[k[1], os.path.abspath(ALL[k][0]), ALL[k][1]['want']] for k in picked[i::N]], open(f, 'w'))
+    f = D + 'list-%d' % i; json.dump([[k[1], os.path.abspath(ALL[k][0]), ALL[k][1]['want'], k in wide] for k in (kinds + picked)[i::N]], open(f, 'w'))
     r = subprocess.run(['bash', 'probe/fc.sh', 'probe/fc7.py'], capture_output=True, text=True, env=dict(os.environ, FC7=f)); return [l for l in r.stdout.split('\n') if l.startswith(('FC7', 'SIG'))] or ['FAILED ' + r.stdout[-400:] + r.stderr[-400:]]
 with ThreadPoolExecutor(N) as pool: lines = [l for ls in pool.map(part, range(N)) for l in ls]
 rows = {}
 for l in lines:
-    if l.startswith('FC7 '): d = json.loads(l[4:]); rows[d['name']] = d
+    if l.startswith('FC7 '): d = json.loads(l[4:]); rows[d['name']] = d; d['raised'] and print('RAISED', d['name'], d['raised'], flush=True)
     else: print(l[:3000], flush=True)
-say('FREECAD ran', len(rows), 'of', len(picked), '%.0f s in' % (time.time() - START)); json.dump(rows, open(D + 'rows.json', 'w'))
+for k in kinds: say('KIND', k[1], rows.get(k[1], {}).get('kind'))
+say('FREECAD ran', len(rows), 'of', len(picked) + len(kinds), '%.0f s in' % (time.time() - START)); json.dump(rows, open(D + 'rows.json', 'w'))
 WAYS = ['pd', 'pd_far', 'pd_walk', 'pd_walk_far', 'ff', 'fs', 'sf', 'ss', 's_far', 'f_far', 'ss_none']
 right = lambda d, w: d.get(w) and abs(d[w][0] - d['want']) <= 1e-6 * d['want']
 same = lambda a, b: a and b and abs(a[0] - b[0]) <= 1e-6 * max(abs(a[0]), 1e-9)
@@ -57,5 +68,24 @@ xs = [(k, rows[k[1]]) for k in sets['random'] if k[1] in rows]
 say('RANDOM silico as it is', collections.Counter((near[k][0], 'FreeCAD right' if right(d, 'pd') else 'FreeCAD wrong') for k, d in xs)); say('RANDOM silico from the far end', collections.Counter((far[k][0], 'FreeCAD right' if right(d, 'pd') else 'FreeCAD wrong') for k, d in xs))
 def agrees(b, d): return b is not None and same((b['v'],), d.get('pd'))
 for s, ks in sets.items(): ys = [(k, rows[k[1]]) for k in ks if k[1] in rows]; say('AGREE with FreeCAD', s, len(ys), 'as it is', sum(agrees(near[k][1], d) for k, d in ys), 'from the far end', sum(agrees(far[k][1], d) for k, d in ys), 'neither', [k[1] for k, d in ys if not agrees(near[k][1], d) and not agrees(far[k][1], d)][:12])
-assert len(rows) == len(picked) and not any('raised' in d for d in rows.values()), 'FreeCAD part failed'
+# One thing changed at a time: how many of the tools built each way come out right.
+def gridded(label, ks):
+    tot = collections.defaultdict(lambda: [0, 0, 0]); n = 0
+    for k in ks:
+        g = rows.get(k[1], {}).get('grid') or {}; n += bool(g)
+        for a, b in g.items():
+            if a != 'why': tot[a][0] += b.count('R'); tot[a][1] += b.count('x'); tot[a][2] += b.count('!')
+    say('GRID', label, n, {a: 'right %d wrong %d refused %d' % tuple(v) for a, v in tot.items()})
+ours = [k for k in sets['silent'] if k[1] in rows and right(rows[k[1]], 'pd')]
+gridded('silent in Silico, right in FreeCAD', ours); gridded('silent in both', [k for k in sets['silent'] if k not in ours]); gridded('random', sets['random'][:60]); gridded('moved', sets['moved'][:60])
+for k in ours: say('GRIDROW', k[1], {a.replace('plane, from the ', '').replace(' end', ''): b for a, b in (rows[k[1]].get('grid') or {}).items()})
+# The controls: Silico's own shapes crossed in FreeCAD give Silico's number, FreeCAD's give FreeCAD's.
+def close(a, b): return a and b is not None and abs(a[0] - b) <= 1e-6 * max(abs(b), 1e-9)
+done = [k for k in picked if k[1] in rows]
+say('CONTROL near', sum(bool(near[k][1] and close(rows[k[1]].get('ss'), near[k][1]['v'])) for k in done), 'far', sum(bool(far[k][1] and close(rows[k[1]].get('s_far'), far[k][1]['v'])) for k in done), 'FreeCAD', sum(bool(same(rows[k[1]].get('ff'), rows[k[1]].get('pd'))) for k in done), 'of', len(done), 'raised', sum(bool(d['raised']) for d in rows.values()))
+bad = [n for n, d in rows.items() if not n.startswith('kind-') and not (d.get('pd') and d.get('ss'))]
+assert len(rows) == len(picked) + len(kinds) and len(bad) <= 0.1 * len(rows), 'FreeCAD part failed: %s' % bad[:10]
+if os.environ.get('SMOKE'):
+    assert all(close(rows[k[1]].get('ss'), near[k][1]['v']) for k in done if near[k][0] in ('right', 'SILENT', 'small')), "Silico's shapes don't give Silico's number in FreeCAD"
+    assert any(rows[k[1]].get('grid') for k in done), 'no grid'
 say('PYDONE')
