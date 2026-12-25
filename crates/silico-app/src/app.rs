@@ -4237,27 +4237,27 @@ impl<P: Clients + 'static> App<P> {
 impl<P: Clients + 'static> eframe::App for App<P> {
     /// Before each frame, and alone, with no frame drawn, while the window is minimized or
     /// covered whole, where the platform says so (Wayland doesn't, and calls neither): then at
-    /// each of the core's wakes. What has been answered is taken here, so a save asked before
-    /// the window was hidden is sent once the edits before it are in, and a quit goes on to
-    /// its end. The window is brought back once a quit stops or needs an answer, and when it's
-    /// told to close (by a taskbar's Close, say) with edits unsaved, which eframe would do
-    /// with nothing asked: refused here, for its next frame to ask. A window that's seen has
-    /// its close judged at its frame's end (`after_drawing`), after the edits made in that
-    /// frame.
+    /// each wake of the core's or a file dialog's. What has been answered is taken here, so a
+    /// save asked before the window was hidden is sent once the edits before it are in, and a
+    /// quit goes on to its end. The window is brought back once a quit stops or comes to need
+    /// an answer, and when it's told to close (by a taskbar's Close, say) with edits unsaved,
+    /// which eframe would do with nothing asked: refused here, for its next frame to ask,
+    /// unless a quit is closing the tabs already. A window that's seen has its close judged at
+    /// its frame's end (`after_drawing`), after the edits made in that frame.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if ctx.input(|input| input.viewport().visible()) != Some(false) {
             return;
         }
-        let asks = |app: &Self| app.asking.is_some() || app.browsing.is_some();
         let quitting = self.quitting;
         // What's said now is shown from the next frame drawn (`Toasts::show`).
         self.frame_time = f64::INFINITY;
         self.take_browsed();
-        let asked = asks(self);
+        let (asking, browsing) = (self.asking.is_some(), self.browsing.is_some());
         self.poll(self.frame_time);
         self.next_quit_save(ctx);
         self.end_quit(ctx);
-        let held_up = quitting && (!self.quitting || (asks(self) && !asked));
+        let asks = !asking && self.asking.is_some() || !browsing && self.browsing.is_some();
+        let held_up = quitting && (!self.quitting || asks);
         if self.refuse_close(ctx) || held_up {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
