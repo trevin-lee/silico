@@ -67,7 +67,9 @@ class Joint:
         # the axis, `back` behind it, `far` in front, with a row of nodes across them at x = `line`.
         # `counterbore` (radius, left, ring, foot) lets the head down into the plate under it, which
         # has `left` of its thickness below the head and no washer there; a circle of nodes is at
-        # `ring`. With `foot`, `sharp` divides that plate's own rings at its hole and the counterbore.
+        # `ring`. With `foot`, for a web thin enough to bend over the head, circles of nodes are at
+        # the head's edge too, and `sharp` divides that plate's rings there, at its hole, and at the
+        # counterbore's foot.
         # `ringed` puts a circle of nodes at that radius of the plates, for a load that starts there.
         # `sharp` halves the ring of elements beside each edge that bears when a joint pries (the
         # hole's, the head's and nut's, the washers') that many times: what presses there is a
@@ -106,10 +108,13 @@ class Joint:
             wall = self.ring(radii, around)
         if counterbore:
             deep, _, ring, foot = counterbore
-            near = self.edged if foot else lambda radii, *_: radii
             wall = self.ring(radii + self.grade(seat, ring, size)[1:] + self.grade(ring, plate, size)[1:], around)
-            wide = self.ring(near(self.grade(deep, ring, size), deep) + self.grade(ring, plate, size)[1:], around)
-            wall_low = self.ring(near(self.grade(hole, deep, size), hole, deep), around) + wide
+            past, web = self.grade(deep, ring, size), self.grade(hole, deep, size)
+            if foot:
+                past = self.edged(past, deep)
+                web = self.edged(self.grade(hole, head, size), hole, head) + self.edged(self.grade(head, deep, size), head, deep)[1:]
+            wide = self.ring(past + self.grade(ring, plate, size)[1:], around)
+            wall_low = self.ring(web, around) + wide
             self.stack("lower", wide, rows(self.outer[0], 0, layers))
             self.stack("lower", wall_low, rows(0, split, layers))
             self.stack("upper", wall, rows(split, grip - under, layers))
@@ -819,16 +824,26 @@ def pry(ccx, threads, only=""):
             name = f"bracket 5 thick, small loads at {line:g}: {mesh}"
             if re.search(only, name) and mesh in ("C3D8I, edges", "C3D8I, edges, fine"):
                 good &= solve(ccx, name, Joint(20.0, 14.0, 7.665, 10.0, bracket=(20.0, line + 10, line, 20.0), **made), preload, [round(preload * part, 1) for part in small], load_to="across", **how)
-        name = f"counterbored: {mesh}"
-        if re.search(only, name) and mesh in ("C3D8I, edges", "C3D10"):
-            by_model = [33478.0, 33402.0, 33486.0, 34007.0, 35274.0]
-            joint = Joint(40.0, 23.4, 7.665, 10.0, counterbore=(9.0, 6.4, 20.0, False), **made)
-            good &= solve(ccx, name, joint, preload, services, load_to=(20.0, 40.0), foreseen=by_model, **how)
-        name = f"counterbored to 2.5: {mesh}"
-        if re.search(only, name) and mesh in ("C3D8I, edges", "C3D10"):
-            by_model = [33538.0, 33611.0, 34080.0, 35192.0, 37471.0]
-            joint = Joint(40.0, 19.5, 7.665, 10.0, counterbore=(9.0, 2.5, 20.0, True), **made)
-            good &= solve(ccx, name, joint, preload, services, load_to=(20.0, 40.0), foreseen=by_model, **how)
+        # A plate `whole` thick, sunk to leave `left` under the head over a radius `deep`, on one as
+        # thick; and what the other model gives.
+        one, two, finer = ("C3D8I, edges",), ("C3D8I, edges", "C3D10"), ("C3D8I, edges", "C3D8I, edges, fine")
+        for what, whole, left, deep, foot, on, by_model in (
+            ("counterbored", 15.0, 6.4, 9.0, False, two, [33478.0, 33402.0, 33486.0, 34007.0, 35274.0]),
+            ("counterbored to 2.5", 15.0, 2.5, 9.0, True, two, [33538.0, 33611.0, 34080.0, 35192.0, 37471.0]),
+            ("counterbored to 2.5, 23 across", 15.0, 2.5, 11.4975, True, (*finer, "C3D10"), [33514.0, 33574.0, 34248.0, 36500.0, 40550.0]),
+            ("counterbored to 1.5", 15.0, 1.5, 9.0, True, one, [33571.0, 33732.0, 34416.0, 35779.0, 39768.0]),
+            ("counterbored to 4, 23 across", 15.0, 4.0, 11.4975, True, one, [33500.0, 33484.0, 33833.0, 34902.0, 37003.0]),
+            ("counterbored to 4, 23 across, 10 thick", 10.0, 4.0, 11.4975, True, finer, [33358.0, 33211.0, 33717.0, 35338.0, 38172.0]),
+            ("counterbored to 2.5, 10 thick", 10.0, 2.5, 9.0, True, one, [33443.0, 33414.0, 33978.0, 35588.0, 38624.0]),
+        ):
+            name = f"{what}: {mesh}"
+            if re.search(only, name) and mesh in on:
+                joint = Joint(40.0, 2 + left + whole, 7.665, 10.0, counterbore=(deep, left, 20.0, foot), **made)
+                good &= solve(ccx, name, joint, preload, services, load_to=(20.0, 40.0), foreseen=by_model, **how)
+        name = f"round, 5 thick, small loads: {mesh}"
+        if re.search(only, name) and mesh == "C3D8I, edges":
+            joint, small = Joint(40.0, 14.0, 7.665, 10.0, ringed=20.0, **made), [round(preload * part, 1) for part in (0.05, 0.095, 0.15, 0.2)]
+            good &= solve(ccx, name, joint, preload, small, load_to=(20.0, 40.0), foreseen=[33247.0, 33053.0, 32988.0, 33112.0], **how)
     return good
 
 
