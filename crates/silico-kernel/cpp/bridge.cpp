@@ -57,6 +57,9 @@
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <GeomAbs_JoinType.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepLProp_CLProps.hxx>
+#include <Extrema_ExtPC.hxx>
+#include <Extrema_POnCurv.hxx>
 #include <BRepGProp.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
@@ -639,6 +642,209 @@ DistanceOut point_distance(const Shape &shape, Kind kind, uint32_t index, const 
     out.pairs.push_back(point3(extrema.PointOnShape1(i).XYZ()));
     out.pairs.push_back(point3(extrema.PointOnShape2(i).XYZ()));
   }
+  return out;
+}
+
+namespace {
+// A side a face has on an edge: the face's number, and whether the edge runs against its own
+// curve round the face, the face taken forward.
+struct EdgeUse {
+  int face;
+  bool against;
+};
+
+// The sides `faces` have on `edge`, in order of their numbers, a face's side along the edge's
+// curve before the one against it. A face that closes on itself along the edge has one of
+// each, and so has a face the edge lies inside (an internal edge, which a boolean can leave).
+// A face that bounds nothing (one internal or external to its solid) has none, nor has a face
+// the edge lies outside.
+std::vector<EdgeUse> edge_uses(const ShapeMap &faces, const TopoDS_Edge &edge) {
+  std::vector<EdgeUse> uses;
+  for (int number = 1; number <= faces.Extent(); ++number) {
+    const TopAbs_Orientation out = faces(number).Orientation();
+    if (out != TopAbs_FORWARD && out != TopAbs_REVERSED) {
+      continue;
+    }
+    size_t along = 0;
+    size_t against = 0;
+    for (TopExp_Explorer on(faces(number).Oriented(TopAbs_FORWARD), TopAbs_EDGE); on.More();
+         on.Next()) {
+      if (!on.Current().IsSame(edge)) {
+        continue;
+      }
+      const TopAbs_Orientation way = on.Current().Orientation();
+      if (way == TopAbs_FORWARD || way == TopAbs_INTERNAL) {
+        ++along;
+      }
+      if (way == TopAbs_REVERSED || way == TopAbs_INTERNAL) {
+        ++against;
+      }
+    }
+    uses.insert(uses.end(), along, EdgeUse{number, false});
+    uses.insert(uses.end(), against, EdgeUse{number, true});
+  }
+  return uses;
+}
+
+// The parameter of the point of `curve` nearest `point`: the least of its two ends and of
+// every foot of a perpendicular OCCT finds from the point, the first of those as near.
+double nearest_parameter(const BRepAdaptor_Curve &curve, const gp_Pnt &point) {
+  const double first = curve.FirstParameter();
+  const double last = curve.LastParameter();
+  double nearest = first;
+  double least = curve.Value(first).SquareDistance(point);
+  auto consider = [&](double parameter) {
+    const double distance = curve.Value(parameter).SquareDistance(point);
+    if (distance < least) {
+      nearest = parameter;
+      least = distance;
+    }
+  };
+  consider(last);
+  const Extrema_ExtPC feet(point, curve, first, last);
+  if (feet.IsDone()) {
+    for (int i = 1; i <= feet.NbExt(); ++i) {
+      consider(std::min(std::max(feet.Point(i).Parameter(), first), last));
+    }
+  }
+  return nearest;
+}
+
+// Whether `point` is within the tolerance of one of `edge`'s vertices, or `least` where
+// that's more, of the vertex's point.
+bool at_a_vertex(const TopoDS_Edge &edge, const gp_Pnt &point, double least) {
+  for (TopExp_Explorer at(edge, TopAbs_VERTEX); at.More(); at.Next()) {
+    const TopoDS_Vertex &vertex = TopoDS::Vertex(at.Current());
+    if (BRep_Tool::Pnt(vertex).Distance(point) <=
+        std::max(BRep_Tool::Tolerance(vertex), least)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Whether `cross`, the cross product of two vectors of these lengths, is nothing beside them:
+// one is nothing, or they lie along one line.
+bool vanishes(const gp_Vec &cross, double a, double b) {
+  return !(cross.Magnitude() > 1e-12 * a * b);
+}
+
+// The normal of `face`'s surface (Du × Dv, whichever way the face is turned), where `edge`
+// has the parameter `u`, into `normal`; false if it has none. Where the surface closes to a
+// point (a cone's tip, a sphere's pole) or its two directions fall into line, it's the one
+// the surface's normal tends to along the edge, from the side of `u` where `onward` says
+// most of the edge is.
+bool surface_normal(const TopoDS_Face &face, const TopoDS_Edge &edge, double u, bool onward,
+                    gp_Dir &normal) {
+  const BRepAdaptor_Surface surface(face, false);
+  // A plane's is the same everywhere, and an edge needs no curve of its own on one.
+  gp_Pnt2d at(0.0, 0.0);
+  gp_Vec2d along(0.0, 0.0);
+  if (surface.GetType() != GeomAbs_Plane) {
+    double first = 0.0;
+    double last = 0.0;
+    const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, face, first, last);
+    if (curve.IsNull()) {
+      throw Standard_Failure("an edge with no curve on its face's surface");
+    }
+    curve->D1(u, at, along);
+  }
+  gp_Pnt point;
+  gp_Vec du, dv;
+  surface.D1(at.X(), at.Y(), point, du, dv);
+  gp_Vec across = du.Crossed(dv);
+  // How far the point would move over the whole of the surface at this rate, either way.
+  const double by_u = du.Magnitude() * (surface.LastUParameter() - surface.FirstUParameter());
+  const double by_v = dv.Magnitude() * (surface.LastVParameter() - surface.FirstVParameter());
+  if (by_u <= Precision::Confusion() || by_v <= Precision::Confusion() ||
+      vanishes(across, du.Magnitude(), dv.Magnitude())) {
+    // Du × Dv is nothing here, and beside here it grows as its derivative along the edge.
+    gp_Vec duu, dvv, duv;
+    surface.D2(at.X(), at.Y(), point, du, dv, duu, dvv, duv);
+    const gp_Vec du_along = duu * along.X() + duv * along.Y();
+    const gp_Vec dv_along = duv * along.X() + dvv * along.Y();
+    across = du_along.Crossed(dv) + du.Crossed(dv_along);
+    if (vanishes(across, 1.0,
+                 du_along.Magnitude() * dv.Magnitude() + du.Magnitude() * dv_along.Magnitude())) {
+      return false;
+    }
+    if (!onward) {
+      across.Reverse();
+    }
+  }
+  normal = gp_Dir(across);
+  return true;
+}
+} // namespace
+
+EdgeSidesOut edge_sides(const Shape &shape, uint32_t index, const Point3 &point, double least) {
+  EdgeSidesOut out{};
+  out.status = SidesStatus::NoEdge;
+  ShapeMap edges;
+  TopExp::MapShapes(shape.shape, TopAbs_EDGE, edges);
+  out.edges = static_cast<uint32_t>(edges.Extent());
+  if (index == 0 || index > out.edges) {
+    return out;
+  }
+  // Forward: along its own curve.
+  const TopoDS_Edge edge =
+      TopoDS::Edge(edges(static_cast<int>(index)).Oriented(TopAbs_FORWARD));
+  if (BRep_Tool::Degenerated(edge)) {
+    out.status = SidesStatus::Degenerate;
+    return out;
+  }
+  ShapeMap faces;
+  TopExp::MapShapes(shape.shape, TopAbs_FACE, faces);
+  const std::vector<EdgeUse> uses = edge_uses(faces, edge);
+  out.uses = static_cast<uint32_t>(uses.size());
+  if (uses.size() != 2) {
+    out.status = SidesStatus::NotTwo;
+    return out;
+  }
+  const BRepAdaptor_Curve curve(edge);
+  const double first = curve.FirstParameter();
+  const double last = curve.LastParameter();
+  const gp_Pnt asked(point.x, point.y, point.z);
+  const double u = nearest_parameter(curve, asked);
+  const gp_Pnt at = curve.Value(u);
+  out.at = point3(at.XYZ());
+  out.distance = at.Distance(asked);
+  out.tolerance = std::max(BRep_Tool::Tolerance(edge), least);
+  if (!(out.distance <= out.tolerance) && !at_a_vertex(edge, asked, least)) {
+    out.status = SidesStatus::Off;
+    return out;
+  }
+  // The curve's direction: its first derivative, or, where that's nothing (it would take the
+  // point under Precision::Confusion() along the whole edge), the next that isn't, turned the
+  // way the curve goes.
+  BRepLProp_CLProps local(curve, u, 1, Precision::Confusion() / (last - first));
+  if (!local.IsTangentDefined()) {
+    out.status = SidesStatus::NoDirection;
+    return out;
+  }
+  gp_Dir tangent;
+  local.Tangent(tangent);
+  const bool onward = last - u >= u - first;
+  for (const EdgeUse &use : uses) {
+    const TopoDS_Face face = TopoDS::Face(faces(use.face).Oriented(TopAbs_FORWARD));
+    const TopoDS_Edge way =
+        TopoDS::Edge(edge.Oriented(use.against ? TopAbs_REVERSED : TopAbs_FORWARD));
+    gp_Dir normal;
+    if (!surface_normal(face, way, u, onward, normal)) {
+      out.status = SidesStatus::NoNormal;
+      out.face = static_cast<uint32_t>(use.face);
+      return out;
+    }
+    // A face lies to the left of its edges as they run round it, looked at down its surface's
+    // normal; and its surface's normal is out of the body unless the face is reversed.
+    const gp_Dir into = normal.Crossed(use.against ? tangent.Reversed() : tangent);
+    if (faces(use.face).Orientation() == TopAbs_REVERSED) {
+      normal.Reverse();
+    }
+    out.sides.push_back(EdgeSideOut{static_cast<uint32_t>(use.face), point3(normal.XYZ()),
+                                    point3(into.XYZ())});
+  }
+  out.status = SidesStatus::Found;
   return out;
 }
 

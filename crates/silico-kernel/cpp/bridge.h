@@ -51,6 +51,7 @@ struct Amounts;
 struct FreecadMeasures;
 struct DescribeOut;
 struct DistanceOut;
+struct EdgeSidesOut;
 struct HistoryEntry;
 struct LoftFace;
 struct LoftEnd;
@@ -151,6 +152,13 @@ DistanceOut distance(const Shape &first_shape, Kind first_kind, uint32_t first,
 // element), in OCCT's order. The vertex is the first element (`first_total` 1), the element
 // the second; if `index` isn't an element's, `found` is false and only the totals are set.
 DistanceOut point_distance(const Shape &shape, Kind kind, uint32_t index, const Point3 &point);
+
+// The two sides of the edge numbered `index` (from 1, in TopExp::MapShapes order) of
+// `shape`, at the edge's point nearest `point`: each of its two faces' outward normal there,
+// and the way into the face from the edge, by the faces' own surfaces; or, as `status`, why
+// it hasn't them. A point is on the edge within its tolerance, or `least` where that's more,
+// or within a tolerance of one of its vertices, as OCCT has it.
+EdgeSidesOut edge_sides(const Shape &shape, uint32_t index, const Point3 &point, double least);
 
 // A triangle mesh of a shape's faces and polylines along its edges, for display, and each
 // vertex's point. Faces, edges, and vertices are in TopExp::MapShapes order (edges numbered

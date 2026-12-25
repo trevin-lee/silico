@@ -559,6 +559,41 @@ mod ffi {
         pairs: Vec<Point3>,
     }
 
+    /// How `edge_sides` ended.
+    #[repr(u8)]
+    enum SidesStatus {
+        Found,
+        NoEdge,
+        Degenerate,
+        NotTwo,
+        Off,
+        NoDirection,
+        NoNormal,
+    }
+
+    /// One side of an edge (`edge_sides`): the face's number, its outward unit normal, and the
+    /// unit vector from the edge into it.
+    struct EdgeSideOut {
+        face: u32,
+        normal: Point3,
+        into: Point3,
+    }
+
+    /// An edge's two sides (`edge_sides`), and how it ended. `edges`, how many the shape has;
+    /// `uses`, how many sides faces have on the edge; `at`, its point nearest the one asked
+    /// about, `distance` from it, and the edge's `tolerance`; `face`, the one with no normal
+    /// (`NoNormal`). Each is set as far as it got, and `sides` holds two if they're found.
+    struct EdgeSidesOut {
+        status: SidesStatus,
+        edges: u32,
+        uses: u32,
+        at: Point3,
+        distance: f64,
+        tolerance: f64,
+        face: u32,
+        sides: Vec<EdgeSideOut>,
+    }
+
     /// How many distinct faces, edges, vertices, and solids a shape has.
     struct Counts {
         faces: u32,
@@ -779,6 +814,12 @@ mod ffi {
             index: u32,
             point: &Point3,
         ) -> Result<DistanceOut>;
+        fn edge_sides(
+            shape: &Shape,
+            index: u32,
+            point: &Point3,
+            least: f64,
+        ) -> Result<EdgeSidesOut>;
         fn is_valid_where_changed(input: &Shape, result: &Shape) -> Result<bool>;
         fn is_valid_where_changed_from_two(
             first: &Shape,
@@ -1525,6 +1566,90 @@ pub fn point_distance(
         }));
     }
     measured(out)
+}
+
+/// The two sides of the edge numbered `edge` of `shape`, at its point nearest `point`: each of
+/// its two faces' outward normal there, by the face's own surface, and the way into the face
+/// from the edge, which is the normal crossed with the edge's direction. Where a surface
+/// closes to a point on the edge (a cone's tip), its normal is the one it tends to along it.
+///
+/// Refused, naming `edge` or `point`, by
+/// [`check_edge_sides`](silico_protocol::check_edge_sides); naming `edge`, for one the shape
+/// hasn't; for one that hasn't two sides, or none at the point, or a point off it
+/// ([`Refusal::EdgeSidesRefused`](silico_protocol::Refusal::EdgeSidesRefused)); and as an
+/// impossible description for sides no solid's edge has
+/// ([`EdgeSides::fault`](silico_protocol::EdgeSides::fault)), one face inside out against the
+/// other among them. A point is on the edge within its tolerance, or
+/// [`LENGTH_TOLERANCE`](silico_protocol::LENGTH_TOLERANCE) where that's more, or within a
+/// tolerance of one of its vertices.
+pub fn edge_sides(
+    shape: &Shape,
+    edge: u32,
+    point: [f64; 3],
+) -> Result<silico_protocol::EdgeSides, KernelError> {
+    use silico_protocol::SidesTrouble;
+    silico_protocol::check_edge_sides(edge, point).map_err(KernelError::new)?;
+    let out = ffi::edge_sides(
+        shape.get()?,
+        edge,
+        &point3(point),
+        silico_protocol::LENGTH_TOLERANCE,
+    )?;
+    let refused = |trouble| {
+        Err(KernelError::new(Refusal::EdgeSidesRefused {
+            edge,
+            trouble,
+        }))
+    };
+    match out.status {
+        ffi::SidesStatus::Found => {}
+        ffi::SidesStatus::NoEdge => {
+            return Err(KernelError::new(Refusal::ElementMissing {
+                parameter: "edge".to_owned(),
+                element: silico_protocol::ElementRef::edge(edge),
+                count: out.edges,
+            }));
+        }
+        ffi::SidesStatus::Degenerate => return refused(SidesTrouble::Degenerate),
+        ffi::SidesStatus::NotTwo => return refused(SidesTrouble::Faces { count: out.uses }),
+        ffi::SidesStatus::Off => {
+            return refused(SidesTrouble::Off {
+                distance: out.distance,
+                tolerance: out.tolerance,
+            });
+        }
+        ffi::SidesStatus::NoDirection => return refused(SidesTrouble::NoDirection),
+        ffi::SidesStatus::NoNormal => return refused(SidesTrouble::NoNormal { face: out.face }),
+        // The bridge gives only the seven; any other is the bridge's bug.
+        other => {
+            return Err(KernelError::new(Refusal::Internal {
+                what: format!("the bridge ended with a status it hasn't ({})", other.repr),
+            }));
+        }
+    }
+    let point = |p: &ffi::Point3| [p.x, p.y, p.z];
+    let side = |side: &ffi::EdgeSideOut| silico_protocol::EdgeSide {
+        face: side.face,
+        normal: point(&side.normal),
+        into: point(&side.into),
+    };
+    let [a, b] = &out.sides[..] else {
+        return Err(KernelError::new(Refusal::Internal {
+            what: format!("the bridge gave an edge {} sides", out.sides.len()),
+        }));
+    };
+    let sides = silico_protocol::EdgeSides {
+        at: point(&out.at),
+        sides: [side(a), side(b)],
+    };
+    match sides.fault() {
+        None => Ok(sides),
+        Some(problem) => Err(KernelError::new(Refusal::DescriptionImpossible {
+            kind: ElementKind::Edge,
+            number: edge,
+            problem,
+        })),
+    }
 }
 
 /// The bridge's kind for an element: a solid is refused before the bridge is asked, and the

@@ -43,8 +43,9 @@
 //! too (below). A helix reports the worker's raw form (OCCT's answers and each vertex's start), which the
 //! core pairs by turn from the topology the fake gives (`History::paired_helix`). It
 //! answers making primitives and faces, moving shapes, booleans, sweeps of faces,
-//! summaries, descriptions (symbolic: each element stands for its number, `described`), and
-//! echoes; anything else is refused as an internal error.
+//! summaries, descriptions (symbolic: each element stands for its number, `described`), an
+//! edge's sides (`edge_sides`, as symbolic), and echoes; anything else is refused as an
+//! internal error.
 //!
 //! The real kernel writes some primitives (a cylinder, a torus) differently when it makes
 //! them than once it has read them back, so their bytes change once, on the first operation
@@ -1123,6 +1124,11 @@ fn answer(op: &Op) -> Result<Reply, Error> {
             element,
             point,
         } => point_distance(&Symbolic::read(shape)?.counts(), *element, *point),
+        Op::EdgeSides { shape, edge, point } => {
+            let made = Symbolic::read(shape)?;
+            let faces = made.topology().face_edges;
+            edge_sides(&faces, made.counts().edges, *edge, *point)
+        }
         Op::Echo { data } => Ok(Reply::Echo { data: data.clone() }),
         Op::ExportStep(export) => step_file(export),
         other => Err(Error::new(
@@ -1299,6 +1305,65 @@ fn point_distance(
         to: at,
         solutions: 1,
     }))
+}
+
+/// The fake's sides of the edge numbered `edge` at `point`, of a shape of `count` edges whose
+/// faces have the edges `faces` lists: the edge runs from (n, 0, 0) to (n, 1, 0), its number
+/// `n`, as its description has it (`described`). An edge two faces
+/// have is a box's outer edge, the first face up its top and the second its side, 90° inside;
+/// one that's one face's alone is taken for a seam in a flat face (a sphere's pole too, which
+/// the fake doesn't tell apart). An edge on no face or on more than two, one the shape hasn't,
+/// and a point off the edge are refused as a worker refuses them, in the same words.
+fn edge_sides(faces: &[Vec<u32>], count: u32, edge: u32, point: [f64; 3]) -> Result<Reply, Error> {
+    use silico_protocol::{EdgeSide, EdgeSides, LENGTH_TOLERANCE, Refusal, SidesTrouble};
+    let refused = |refusal| {
+        Err(crate::worker::failure_error(
+            "EdgeSides",
+            silico_protocol::Failure::new(refusal),
+        ))
+    };
+    if let Err(refusal) = silico_protocol::check_edge_sides(edge, point) {
+        return refused(refusal);
+    }
+    if edge > count {
+        return refused(Refusal::ElementMissing {
+            parameter: "edge".to_owned(),
+            element: ElementRef::edge(edge),
+            count,
+        });
+    }
+    let on: Vec<u32> = (1u32..)
+        .zip(faces)
+        .filter(|(_, edges)| edges.contains(&edge))
+        .map(|(face, _)| face)
+        .collect();
+    let (x, up) = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let (back, down) = ([-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]);
+    let side = |face, normal, into| EdgeSide { face, normal, into };
+    let sides = match on[..] {
+        [face] => [side(face, up, back), side(face, up, x)],
+        [top, beside] => [side(top, up, back), side(beside, x, down)],
+        _ => {
+            let count = u32::try_from(on.len()).unwrap_or(u32::MAX);
+            return refused(Refusal::EdgeSidesRefused {
+                edge,
+                trouble: SidesTrouble::Faces { count },
+            });
+        }
+    };
+    let at = [f64::from(edge), point[1].clamp(0.0, 1.0), 0.0];
+    let off = sub(point, at);
+    let distance = dot(off, off).sqrt();
+    if distance > LENGTH_TOLERANCE {
+        return refused(Refusal::EdgeSidesRefused {
+            edge,
+            trouble: SidesTrouble::Off {
+                distance,
+                tolerance: LENGTH_TOLERANCE,
+            },
+        });
+    }
+    Ok(Reply::EdgeSides(EdgeSides { at, sides }))
 }
 
 /// Every element of a shape of `counts` described ([`Op::DescribeAll`]), each as
@@ -4919,6 +4984,82 @@ fn parse_curves(words: &[&str]) -> Option<Vec<Curve>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edges_sides_are_a_corner_of_its_two_faces_or_a_seam_of_its_one() {
+        use silico_protocol::{EdgeSide, EdgeSides};
+        // Edge 1 on no face, 2 on one, 3 on two, and 4 on three.
+        let faces = [vec![2, 4], vec![3, 4], vec![4, 3]];
+        let asked = |edge, point| edge_sides(&faces, 4, edge, point);
+        let sides = |edge, point| match asked(edge, point) {
+            Ok(Reply::EdgeSides(sides)) => sides,
+            other => panic!("{other:?}"),
+        };
+        let side = |face, normal, into| EdgeSide { face, normal, into };
+        let up = [0.0, 0.0, 1.0];
+        assert_eq!(
+            sides(3, [3.0, 0.25, 0.0]),
+            EdgeSides {
+                at: [3.0, 0.25, 0.0],
+                sides: [
+                    side(2, up, [-1.0, 0.0, 0.0]),
+                    side(3, [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+                ],
+            }
+        );
+        assert_eq!(
+            sides(2, [2.0, 1.0, 5e-8]),
+            EdgeSides {
+                at: [2.0, 1.0, 0.0],
+                sides: [side(1, up, [-1.0, 0.0, 0.0]), side(1, up, [1.0, 0.0, 0.0])],
+            }
+        );
+        // Each is sides an edge can have: a box's outer edge, and a smooth one.
+        for (edge, angle) in [(3, 90.0), (2, 180.0)] {
+            let sides = sides(edge, [f64::from(edge), 0.0, 0.0]);
+            assert_eq!(sides.fault(), None);
+            assert_eq!(crate::simulation::inside_angle(&sides), Some(angle));
+        }
+        // An edge on none or on three, one past the last, and a point off the edge past its
+        // end, by 3-4-5, are refused; just within its tolerance of its end isn't.
+        for (edge, point, message) in [
+            (
+                1,
+                [1.0, 0.0, 0.0],
+                "Edge1 is on no face, so it has no sides",
+            ),
+            (
+                4,
+                [4.0, 0.0, 0.0],
+                "faces lie on 3 sides of Edge4, not 2 (solids touch along it)",
+            ),
+            (
+                5,
+                [5.0, 0.0, 0.0],
+                "edge, edge 5, doesn't exist: its shape has edges 1 to 4",
+            ),
+            (
+                0,
+                [0.0; 3],
+                "elements are numbered from 1, so edge can't be 0",
+            ),
+            (
+                3,
+                [3.0, -3.0, 4.0],
+                "the point is 5 mm from Edge3, and a point is on it within 1e-7 mm",
+            ),
+            (
+                3,
+                [3.0, 4.0, 4.0],
+                "the point is 5 mm from Edge3, and a point is on it within 1e-7 mm",
+            ),
+        ] {
+            let e = asked(edge, point).unwrap_err();
+            assert_eq!(e.message(), message);
+            assert_eq!(e.code(), ErrorCode::InvalidInput);
+        }
+        assert_eq!(sides(3, [3.0, -9e-8, 0.0]).at, [3.0, 0.0, 0.0]);
+    }
 
     #[test]
     fn a_moved_placement_moves_first_then_places_and_reads_back_from_its_word() {

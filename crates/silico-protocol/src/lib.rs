@@ -26,6 +26,7 @@ mod primitive;
 mod profile;
 mod refusal;
 mod render;
+mod sides;
 mod sketch;
 mod step;
 mod sweep;
@@ -107,6 +108,7 @@ pub use render::{
     field_of_view_range, least_view_height, points_box, pyramid_slope, reach_of_box,
     reach_of_points,
 };
+pub use sides::{EdgeSide, EdgeSides, SidesTrouble, check_edge_sides};
 pub use sketch::{
     Algorithm, DragBegin, Dragged, Follow, Geometry, MAX_DRAG_UNKNOWNS, MAX_JACOBIAN_ENTRIES,
     MAX_SKETCH_CONSTRAINTS, MAX_SKETCH_GEOMETRY, MAX_SKETCH_UNKNOWNS, MAX_SKETCH_VALUES, MAX_TAG,
@@ -459,6 +461,20 @@ pub enum Op {
     /// a directory the core made, boxed, as it's the deck's bytes. The values are checked by
     /// [`SolveDeck::check`]. Replies with [`Reply::DeckSolved`].
     SolveDeck(Box<SolveDeck>),
+    /// The two sides of an edge of `shape` at `point` (docs/design/simulation.md, section 8):
+    /// each of its two faces' outward normal there and the way into that face from the edge,
+    /// by the kernel's own curve and surfaces. The edge is numbered from 1 in
+    /// `TopExp::MapShapes` order, and the values are checked by [`check_edge_sides`]. The
+    /// point is one on the edge, a mesh's node: it's projected onto the edge, and refused
+    /// farther from it than the edge's own tolerance, or [`LENGTH_TOLERANCE`] where that's
+    /// more, unless it's within one of the edge's vertices' tolerances of that vertex. Replies
+    /// with [`Reply::EdgeSides`]; an edge that hasn't two sides is refused
+    /// ([`Refusal::EdgeSidesRefused`]).
+    EdgeSides {
+        shape: ShapeData,
+        edge: u32,
+        point: [f64; 3],
+    },
 }
 
 impl Op {
@@ -484,6 +500,7 @@ impl Op {
             Op::PointDistance { .. } => "PointDistance",
             Op::Solve(_) => "Solve",
             Op::SolveDeck(_) => "SolveDeck",
+            Op::EdgeSides { .. } => "EdgeSides",
             Op::DragBegin(_) => "DragBegin",
             Op::DragMove { .. } => "DragMove",
             Op::DragEnd => "DragEnd",
@@ -703,6 +720,8 @@ pub enum Reply {
     /// How a deck's solver ended, and what it left ([`Op::SolveDeck`]), boxed, as it's its
     /// files.
     DeckSolved(Box<DeckSolved>),
+    /// An edge's two sides at a point ([`Op::EdgeSides`]).
+    EdgeSides(EdgeSides),
 }
 
 impl Reply {
@@ -725,6 +744,7 @@ impl Reply {
             Reply::Drafted(_) => "Drafted",
             Reply::Solved(_) => "Solved",
             Reply::DeckSolved(_) => "DeckSolved",
+            Reply::EdgeSides(_) => "EdgeSides",
             Reply::DragStarted { .. } => "DragStarted",
             Reply::Moved(_) => "Moved",
             Reply::MovedOnce(_) => "MovedOnce",

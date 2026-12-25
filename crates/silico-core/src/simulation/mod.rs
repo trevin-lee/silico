@@ -7,13 +7,15 @@
 //! `ccx` is asked for the movements alone. The arithmetic after them is written from the
 //! design's formulas, and never from `ccx`'s source, whose licence isn't Silico's. It runs in
 //! one fixed order on addition, multiplication, division, and square roots, so the same
-//! movements give the same bits on every platform.
+//! movements give the same bits on every platform. (An edge's inside angle, which two of the
+//! warnings are judged by, is `libm`'s arctangent beside them.)
 //!
 //! Lengths are in millimetres, forces in newtons, and stresses in megapascals. Nodes and
 //! elements are counted from 0 here, and from 1 in the deck.
 
 mod balance;
 mod deck;
+mod edges;
 mod element;
 mod fault;
 mod number;
@@ -28,6 +30,7 @@ use crate::document::Proportion;
 
 pub use balance::Balance;
 pub use deck::{Deck, FixtureKind, ShownFixture, ShownLoad, Static};
+pub use edges::inside_angle;
 pub use element::{NodeStress, Tensor, von_mises};
 pub use fault::{Fault, Missed};
 pub use results::Answer;

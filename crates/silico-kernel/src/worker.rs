@@ -82,6 +82,11 @@ pub fn handle(op: Op) -> Result<Reply, Failure> {
             distance_finite(&distance)?;
             Ok(Reply::Distance(distance))
         }
+        Op::EdgeSides { shape, edge, point } => {
+            let shape = shape_of(&shape)?;
+            let sides = crate::edge_sides(&shape, edge, point).map_err(failure)?;
+            Ok(Reply::EdgeSides(sides))
+        }
         Op::Fillet {
             shape,
             edges,

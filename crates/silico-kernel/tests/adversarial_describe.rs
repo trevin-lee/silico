@@ -707,14 +707,14 @@ fn flat_sums(d: &Description) -> (f64, f64, f64) {
 }
 
 /// A unit vector from two angles.
-fn direction(polar: f64, azimuth: f64) -> [f64; 3] {
+pub fn direction(polar: f64, azimuth: f64) -> [f64; 3] {
     let (sp, cp) = (libm::sin(polar), libm::cos(polar));
     [sp * libm::cos(azimuth), sp * libm::sin(azimuth), cp]
 }
 
 /// A convex polygon of `n` corners on a circle of radius `r` about `origin`, in the plane
 /// of normal `n̂`, counterclockwise seen from its tip.
-fn polygon(origin: [f64; 3], normal: [f64; 3], r: f64, corners: usize, turn: f64) -> Profile {
+pub fn polygon(origin: [f64; 3], normal: [f64; 3], r: f64, corners: usize, turn: f64) -> Profile {
     let helper = if normal[0].abs() < 0.9 {
         [1.0, 0.0, 0.0]
     } else {

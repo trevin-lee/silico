@@ -27,6 +27,7 @@ use silico_protocol::{Curve, Distance, FaceFrame, FaceRegions, Region, SketchPla
 use silico_protocol::{DeckSolved, MemoryWatch, Printed, ProgramEnd, SolveDeck};
 use silico_protocol::{Description, EdgeCurve, EdgeDescription, FaceDescription, Surface};
 use silico_protocol::{DraftStatus, DraftedData, ImageFault};
+use silico_protocol::{EdgeSide, EdgeSides, SidesTrouble};
 use silico_protocol::{FaceOffset, Hand, LooseElements, OffsetStatus, ThickJoin};
 use silico_protocol::{PipeStatus, SweepOrientation, SweepPath};
 
@@ -515,6 +516,11 @@ fn every_op() -> Vec<Op> {
             files: vec!["job.frd".to_owned(), String::new()],
             memory_share: f64::MIN_POSITIVE,
         })),
+        Op::EdgeSides {
+            shape: ShapeData::unchecked(Blob::inline(vec![4, 0xff])),
+            edge: u32::MAX,
+            point: [-0.0, f64::MIN_POSITIVE, f64::NEG_INFINITY],
+        },
     ];
     let indices: std::collections::BTreeSet<usize> = ops
         .iter()
@@ -618,9 +624,10 @@ fn every_op() -> Vec<Op> {
             Op::Loft { closed: false, .. } => 59,
             Op::Loft { closed: true, .. } => 60,
             Op::SolveDeck(_) => 61,
+            Op::EdgeSides { .. } => 62,
         })
         .collect();
-    assert_eq!(indices, (0..62).collect(), "an operation has no case");
+    assert_eq!(indices, (0..63).collect(), "an operation has no case");
     ops
 }
 
@@ -1151,6 +1158,32 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
             what: "writing job.inp".to_owned(),
             errno: i32::MIN,
         })),
+        Ok(Reply::EdgeSides(EdgeSides {
+            at: [1e-300, -0.0, 1e12],
+            sides: [
+                EdgeSide {
+                    face: 1,
+                    normal: [0.6, -0.0, 0.8],
+                    into: [-0.8, 0.0, 0.6],
+                },
+                EdgeSide {
+                    face: u32::MAX,
+                    normal: [f64::MAX, f64::INFINITY, 0.0],
+                    into: [0.0, 1.0, f64::MIN_POSITIVE],
+                },
+            ],
+        })),
+        Err(Failure::new(Refusal::EdgeSidesRefused {
+            edge: 12,
+            trouble: SidesTrouble::Off {
+                distance: f64::MAX,
+                tolerance: 1e-7,
+            },
+        })),
+        Err(Failure::new(Refusal::EdgeSidesRefused {
+            edge: u32::MAX,
+            trouble: SidesTrouble::Faces { count: 0 },
+        })),
     ];
     let indices: std::collections::BTreeSet<usize> = results
         .iter()
@@ -1176,6 +1209,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
             Ok(Reply::MovedOnce(_)) => 25,
             Ok(Reply::Drafted(_)) => 26,
             Ok(Reply::DeckSolved(_)) => 27,
+            Ok(Reply::EdgeSides(_)) => 28,
             Err(failure) => match failure.kind() {
                 FailureKind::InvalidInput => 5,
                 FailureKind::KernelFailed => 6,
@@ -1189,7 +1223,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
         .collect();
     assert_eq!(
         indices,
-        (0..28).collect(),
+        (0..29).collect(),
         "a reply or failure kind has no case"
     );
     results
@@ -1646,6 +1680,7 @@ fn every_op_has_its_own_name() {
             "Sweep",
             "Sweep",
             "SolveDeck",
+            "EdgeSides",
         ]
     );
 }

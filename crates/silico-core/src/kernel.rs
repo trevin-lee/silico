@@ -13,11 +13,11 @@ use std::time::Duration;
 
 pub use silico_protocol::{
     Axis, Blob, BooleanOp, BuiltData, ChamferSize, CopiesOp, Curve, DESCRIBE_BATCH, Description,
-    Distance, DraftedData, EdgeCurve, EdgeDescription, ElementCounts, ElementFate, ElementKind,
-    ElementRef, Ends, ExportMesh, FaceDescription, FaceRegions, FreecadMeasures, Generation, Hand,
-    History, InputHistory, LoftSection, MAX_COPIES, Mesh, MeshAt, Op, Placement, Primitive,
-    Profile, Region, Reported, ShapeData, ShapeSummary, SketchPlane, Surface, SweepKind,
-    SweepOrientation, SweepPath, ThickJoin, Topology,
+    Distance, DraftedData, EdgeCurve, EdgeDescription, EdgeSide, EdgeSides, ElementCounts,
+    ElementFate, ElementKind, ElementRef, Ends, ExportMesh, FaceDescription, FaceRegions,
+    FreecadMeasures, Generation, Hand, History, InputHistory, LoftSection, MAX_COPIES, Mesh,
+    MeshAt, Op, Placement, Primitive, Profile, Region, Reported, ShapeData, ShapeSummary,
+    SketchPlane, Surface, SweepKind, SweepOrientation, SweepPath, ThickJoin, Topology,
 };
 use silico_protocol::{DebugOp, Failure, LENGTH_TOLERANCE, PointPlace, Reply, helix_turns};
 
@@ -941,6 +941,44 @@ impl KernelRequest<Distance> {
                 .with_cause(fault)
                 .with_suggestion("start a new kernel worker")),
             }
+        }))
+    }
+}
+
+impl KernelRequest<EdgeSides> {
+    /// The two sides of the edge numbered `edge` of `shape` at `point`
+    /// ([`Op::EdgeSides`], docs/design/simulation.md, section 8): each of its two faces'
+    /// outward normal there, and the way into it from the edge, by the kernel's own surfaces,
+    /// where the point is projected onto the edge. A reply no edge has is the worker's fault
+    /// ([`EdgeSides::fault`]).
+    ///
+    /// Refused before anything is sent, naming `edge` or `point`, for an edge numbered 0, or a
+    /// point that isn't finite or is past [`silico_protocol::MAX_POINT_COORDINATE`] of the
+    /// origin ([`silico_protocol::check_edge_sides`]). The worker refuses an edge that hasn't
+    /// two sides, or a point off it ([`silico_protocol::Refusal::EdgeSidesRefused`]).
+    pub fn edge_sides(shape: &ShapeData, edge: u32, point: [f64; 3]) -> Result<Self, Error> {
+        if let Err(refusal) = silico_protocol::check_edge_sides(edge, point) {
+            return Err(crate::worker::failure_error(
+                "EdgeSides",
+                Failure::new(refusal),
+            ));
+        }
+        let op = Op::EdgeSides {
+            shape: shape.clone(),
+            edge,
+            point,
+        };
+        Ok(Self::new(op, |name, reply| match reply {
+            Reply::EdgeSides(sides) => match sides.fault() {
+                None => Ok(sides),
+                Some(fault) => Err(Error::new(
+                    ErrorCode::ProtocolError,
+                    format!("the kernel worker answered {name} with sides no edge has"),
+                )
+                .with_cause(fault)
+                .with_suggestion("start a new kernel worker")),
+            },
+            other => Err(unexpected(name, &other)),
         }))
     }
 }
@@ -2111,6 +2149,67 @@ mod tests {
         }
         let e = answer(Reply::Mesh(triangle())).unwrap_err();
         assert_eq!(e.code(), ErrorCode::ProtocolError, "{e}");
+    }
+
+    #[test]
+    fn an_edges_sides_are_the_workers_and_sides_no_edge_has_its_fault() {
+        let shape = ShapeData::unchecked(Blob::inline(vec![1]));
+        let answer = |reply| {
+            KernelRequest::edge_sides(&shape, 3, [1.0, 0.0, 0.5])
+                .unwrap()
+                .answer(Ok(reply))
+        };
+        // A box's edge along y at x = 1, z = 1: its side out along x, its top out along z.
+        let side = |face, normal, into| EdgeSide { face, normal, into };
+        let good = EdgeSides {
+            at: [1.0, 0.0, 1.0],
+            sides: [
+                side(2, [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+                side(6, [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]),
+            ],
+        };
+        assert_eq!(answer(Reply::EdgeSides(good)).unwrap(), good);
+        let mut inside_out = good;
+        inside_out.sides[1].normal = [0.0, 0.0, -1.0];
+        let e = answer(Reply::EdgeSides(inside_out)).unwrap_err();
+        assert_eq!(e.code(), ErrorCode::ProtocolError, "{e}");
+        assert_eq!(
+            e.message(),
+            "the kernel worker answered EdgeSides with sides no edge has"
+        );
+        assert_eq!(
+            e.cause(),
+            Some("faces 2 and 6 run along the edge the same way, so one is inside out")
+        );
+        assert_eq!(e.suggestion(), Some("start a new kernel worker"));
+        let e = answer(Reply::Mesh(triangle())).unwrap_err();
+        assert_eq!(e.code(), ErrorCode::ProtocolError, "{e}");
+    }
+
+    #[test]
+    fn an_edge_0_or_a_point_nowhere_is_never_sent() {
+        let shape = ShapeData::unchecked(Blob::inline(vec![1]));
+        for (edge, point, parameter) in [
+            (0, [0.0; 3], "edge"),
+            (1, [0.0, f64::NAN, 0.0], "point"),
+            (1, [0.0, 0.0, -2e12], "point"),
+        ] {
+            let Err(e) = KernelRequest::edge_sides(&shape, edge, point) else {
+                panic!("{edge} at {point:?} asked");
+            };
+            assert_eq!(e.code(), ErrorCode::InvalidInput, "{e}");
+            assert_eq!(e.parameter(), Some(parameter));
+        }
+        // What's sent is what was asked.
+        let request = KernelRequest::edge_sides(&shape, 7, [1.0, 2.0, 3.0]).unwrap();
+        assert_eq!(
+            request.op,
+            Op::EdgeSides {
+                shape: shape.clone(),
+                edge: 7,
+                point: [1.0, 2.0, 3.0],
+            }
+        );
     }
 
     #[test]

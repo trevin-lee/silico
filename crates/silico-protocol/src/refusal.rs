@@ -12,7 +12,7 @@ use crate::path::loop_name;
 use crate::{
     BooleanOp, DraftStatus, ElementKind, ElementRef, FaceOffset, FailureKind, ImageFault,
     LENGTH_TOLERANCE, LoftStatus, LooseElements, OFFSET_FIELD, OffsetStatus, PipeStatus,
-    format_number, format_significant,
+    SidesTrouble, format_number, format_significant,
 };
 
 /// What to do when the kernel runs out of memory.
@@ -263,6 +263,9 @@ pub enum Refusal {
     DraftNotOneToOne { fault: ImageFault },
     /// An operation on one solid whose result has `solids` solids, not one.
     ResultNotOneSolid { operation: Operation, solids: u32 },
+    /// The sides of edge `edge` ([`crate::Op::EdgeSides`]) can't be given, and why: the edge
+    /// hasn't two, or has none at the point asked about.
+    EdgeSidesRefused { edge: u32, trouble: SidesTrouble },
 }
 
 /// What OCCT gave back nothing of.
@@ -453,7 +456,8 @@ impl Refusal {
             | Refusal::ReplyTooLarge { .. }
             | Refusal::NotOneSolid { .. }
             | Refusal::EveryFaceRemoved { .. }
-            | Refusal::LoopMisplaced { .. } => FailureKind::InvalidInput,
+            | Refusal::LoopMisplaced { .. }
+            | Refusal::EdgeSidesRefused { .. } => FailureKind::InvalidInput,
             Refusal::ResultInvalid { .. }
             | Refusal::DescriptionImpossible { .. }
             | Refusal::ReachesOutside { .. } => FailureKind::InvalidResult,
@@ -538,6 +542,11 @@ impl Refusal {
                 vec![ElementRef::face(*face), ElementRef::edge(*tip)]
             }
             Refusal::DraftNotOneToOne { fault } => fault.input_elements(),
+            Refusal::EdgeSidesRefused {
+                edge,
+                trouble: SidesTrouble::NoNormal { face },
+            } => vec![ElementRef::edge(*edge), ElementRef::face(*face)],
+            Refusal::EdgeSidesRefused { edge, .. } => vec![ElementRef::edge(*edge)],
             _ => Vec::new(),
         }
     }
@@ -579,6 +588,12 @@ impl Refusal {
             | Refusal::OffsetsOff { .. }
             | Refusal::ReachesOutside { .. } => Some("thickness"),
             Refusal::LoopMisplaced { .. } => Some("path"),
+            Refusal::EdgeSidesRefused { trouble, .. } => Some(match trouble {
+                SidesTrouble::Degenerate | SidesTrouble::Faces { .. } => "edge",
+                SidesTrouble::Off { .. }
+                | SidesTrouble::NoDirection
+                | SidesTrouble::NoNormal { .. } => "point",
+            }),
             _ => None,
         }
     }
@@ -1088,6 +1103,7 @@ impl Refusal {
                     operation.noun()
                 )),
             ),
+            Refusal::EdgeSidesRefused { edge: n, trouble } => sides_refused(*n, trouble, name),
             Refusal::ReplyTooLarge { bytes, limit } => (
                 format!(
                     "the worker's reply would be {bytes} bytes, more than the {limit} a reply may \
@@ -1417,6 +1433,61 @@ fn refused_edges(
     }
 }
 
+/// Why an edge's sides can't be given, in words, and what to ask instead.
+fn sides_refused(
+    edge: u32,
+    trouble: &SidesTrouble,
+    name: &dyn Fn(ElementRef) -> String,
+) -> (String, Option<String>) {
+    let edge = name(ElementRef::edge(edge));
+    let another_edge = "ask about an edge where two faces of a solid meet";
+    let another_point = "ask at another point of the edge";
+    let (message, suggestion) = match trouble {
+        SidesTrouble::Degenerate => (
+            format!(
+                "{edge} is degenerate (a point where a surface closes, such as a sphere's pole or a cone's tip), so it has no sides"
+            ),
+            another_edge,
+        ),
+        SidesTrouble::Faces { count: 0 } => (
+            format!("{edge} is on no face, so it has no sides"),
+            another_edge,
+        ),
+        SidesTrouble::Faces { count: 1 } => (
+            format!("{edge} has a face on one side only (the shape is open there)"),
+            another_edge,
+        ),
+        SidesTrouble::Faces { count } => (
+            format!("faces lie on {count} sides of {edge}, not 2 (solids touch along it)"),
+            another_edge,
+        ),
+        SidesTrouble::Off {
+            distance,
+            tolerance,
+        } => (
+            // Exactly: a point just past the tolerance would read as at it, rounded.
+            format!(
+                "the point is {} mm from {edge}, and a point is on it within {} mm",
+                format_number(*distance),
+                format_number(*tolerance)
+            ),
+            "ask at a point on the edge",
+        ),
+        SidesTrouble::NoDirection => (
+            format!("{edge} has no direction at the point"),
+            another_point,
+        ),
+        SidesTrouble::NoNormal { face } => (
+            format!(
+                "{} has no normal at the point, nor one it tends to along {edge}",
+                name(ElementRef::face(*face))
+            ),
+            another_point,
+        ),
+    };
+    (message, Some(suggestion.to_owned()))
+}
+
 /// `a`, `a and b`, or `a, b, and c`.
 fn listed(items: &[String]) -> String {
     match items {
@@ -1641,7 +1712,79 @@ mod tests {
                 operation: Operation::Draft,
                 solids: 2,
             },
+            Refusal::EdgeSidesRefused {
+                edge: 3,
+                trouble: SidesTrouble::NoNormal { face: 2 },
+            },
         ]
+    }
+
+    #[test]
+    fn an_edges_sides_refused_say_why_and_what_to_ask_instead() {
+        let edge = ElementRef::edge(7);
+        let cases = [
+            (
+                SidesTrouble::Degenerate,
+                "Edge7 is degenerate (a point where a surface closes, such as a sphere's pole or a cone's tip), so it has no sides",
+                "ask about an edge where two faces of a solid meet",
+                "edge",
+                vec![edge],
+            ),
+            (
+                SidesTrouble::Faces { count: 0 },
+                "Edge7 is on no face, so it has no sides",
+                "ask about an edge where two faces of a solid meet",
+                "edge",
+                vec![edge],
+            ),
+            (
+                SidesTrouble::Faces { count: 1 },
+                "Edge7 has a face on one side only (the shape is open there)",
+                "ask about an edge where two faces of a solid meet",
+                "edge",
+                vec![edge],
+            ),
+            (
+                SidesTrouble::Faces { count: 4 },
+                "faces lie on 4 sides of Edge7, not 2 (solids touch along it)",
+                "ask about an edge where two faces of a solid meet",
+                "edge",
+                vec![edge],
+            ),
+            (
+                SidesTrouble::Off {
+                    distance: 1.000_000_1e-7,
+                    tolerance: 1e-7,
+                },
+                "the point is 1.0000001e-7 mm from Edge7, and a point is on it within 1e-7 mm",
+                "ask at a point on the edge",
+                "point",
+                vec![edge],
+            ),
+            (
+                SidesTrouble::NoDirection,
+                "Edge7 has no direction at the point",
+                "ask at another point of the edge",
+                "point",
+                vec![edge],
+            ),
+            (
+                SidesTrouble::NoNormal { face: 2 },
+                "Face2 has no normal at the point, nor one it tends to along Edge7",
+                "ask at another point of the edge",
+                "point",
+                vec![edge, ElementRef::face(2)],
+            ),
+        ];
+        for (trouble, message, suggestion, parameter, elements) in cases {
+            let refused = Refusal::EdgeSidesRefused { edge: 7, trouble };
+            let said = refused.describe(None, &|e| e.to_string());
+            assert_eq!(said.message, message);
+            assert_eq!(said.suggestion.as_deref(), Some(suggestion));
+            assert_eq!(refused.parameter(), Some(parameter), "{trouble:?}");
+            assert_eq!(refused.elements(), elements, "{trouble:?}");
+            assert_eq!(refused.kind(), FailureKind::InvalidInput, "{trouble:?}");
+        }
     }
 
     #[test]
@@ -2279,6 +2422,7 @@ mod tests {
             KernelFailed,      // DraftFaceComesToAPoint (break-it: its build crashed)
             KernelFailed,      // DraftNotOneToOne (docs/ports/draft.md, §7.4)
             KernelFailed,      // ResultNotOneSolid
+            InvalidInput,      // EdgeSidesRefused (docs/design/simulation.md, section 8)
         ];
         let refusals = every_refusal();
         assert_eq!(refusals.len(), kinds.len());
@@ -2351,6 +2495,7 @@ mod tests {
             Some("faces"),      // DraftFaceComesToAPoint
             None,               // DraftNotOneToOne
             None,               // ResultNotOneSolid
+            Some("point"),      // EdgeSidesRefused, a face with no normal there
         ];
         let refusals = every_refusal();
         assert_eq!(refusals.len(), parameters.len());

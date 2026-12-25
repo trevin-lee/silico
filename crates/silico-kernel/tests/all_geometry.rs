@@ -87,6 +87,8 @@ mod adversarial_describe;
 mod adversarial_distance;
 #[path = "adversarial_draft.rs"]
 mod adversarial_draft;
+#[path = "adversarial_edge_sides.rs"]
+mod adversarial_edge_sides;
 #[path = "adversarial_export.rs"]
 mod adversarial_export;
 #[path = "adversarial_face_frames.rs"]
@@ -147,6 +149,8 @@ mod describe;
 mod distance;
 #[path = "draft.rs"]
 mod draft;
+#[path = "edge_sides.rs"]
+mod edge_sides;
 #[path = "export.rs"]
 mod export;
 #[path = "extruded_bsplines.rs"]

@@ -33,7 +33,8 @@ pub fn check_distance(first: ElementRef, second: ElementRef) -> Result<(), Refus
 }
 
 /// The farthest from the origin, in mm, along any axis, that a point measured from
-/// ([`crate::Op::PointDistance`]) may be: far past any solid the gate admits (each within a
+/// ([`crate::Op::PointDistance`]), or an edge's sides asked for at
+/// ([`crate::Op::EdgeSides`]), may be: far past any solid the gate admits (each within a
 /// kilometre, [`crate::MAX_LENGTH`]), so a centre of one is never refused, and near enough
 /// that its distance from any such solid is a length the core holds.
 pub const MAX_POINT_COORDINATE: f64 = 1e12;
@@ -45,6 +46,12 @@ pub const MAX_POINT_COORDINATE: f64 = 1e12;
 /// core's request, the worker, and the fake kernel each refuse by it.
 pub fn check_point_distance(element: ElementRef, point: [f64; 3]) -> Result<(), Refusal> {
     check_element(element, "element")?;
+    check_point(point)
+}
+
+/// Why `point` isn't one an element is measured from, if it isn't: a coordinate not finite,
+/// or past [`MAX_POINT_COORDINATE`].
+pub(crate) fn check_point(point: [f64; 3]) -> Result<(), Refusal> {
     match point_beyond("point", point, MAX_POINT_COORDINATE) {
         None => Ok(()),
         Some(message) => Err(Refusal::InvalidParameter {
@@ -56,7 +63,7 @@ pub fn check_point_distance(element: ElementRef, point: [f64; 3]) -> Result<(), 
 
 /// Why `element`, named `parameter`, isn't one a distance is measured to: a solid, or
 /// numbered 0.
-fn check_element(element: ElementRef, parameter: &str) -> Result<(), Refusal> {
+pub(crate) fn check_element(element: ElementRef, parameter: &str) -> Result<(), Refusal> {
     let message = if element.kind == ElementKind::Solid {
         format!("{parameter} must be a face, an edge, or a vertex, not a solid")
     } else if element.index == 0 {

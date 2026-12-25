@@ -68,6 +68,31 @@ fn counts(faces: u32, edges: u32, vertices: u32, solids: u32) -> ElementCounts {
 }
 
 #[test]
+fn a_shapes_edges_are_asked_for_their_sides_by_its_own_faces() {
+    // A cylinder's Edge1 is its wall's seam, Face1 alone's; its Edge3 its wall's and its other
+    // end's, Face3's. A box's Edge12 is Face4's and Face6's.
+    let kernel = FakeKernel::new(1).unwrap();
+    let cylinder = Primitive::Cylinder {
+        radius: 1.0,
+        height: 2.0,
+    };
+    for (primitive, edge, faces) in [
+        (cylinder, 1, [1, 1]),
+        (cylinder, 3, [1, 3]),
+        (block(1.0, 2.0, 3.0), 12, [4, 6]),
+    ] {
+        let shape = run(&kernel, KernelRequest::make(primitive).unwrap());
+        let at = [f64::from(edge), 0.5, 0.0];
+        let sides = run(
+            &kernel,
+            KernelRequest::edge_sides(&shape, edge, at).unwrap(),
+        );
+        assert_eq!(sides.at, at);
+        assert_eq!(sides.sides.map(|side| side.face), faces);
+    }
+}
+
+#[test]
 fn a_part_is_built_symbolically_and_described_as_built() {
     let kernel = FakeKernel::new(2).unwrap();
     let hole = holed_block(&kernel);

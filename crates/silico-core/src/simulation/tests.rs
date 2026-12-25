@@ -5,6 +5,7 @@ mod answers;
 mod arithmetic;
 mod block;
 mod decks;
+mod edges;
 mod golden;
 mod hostile;
 mod judged;
