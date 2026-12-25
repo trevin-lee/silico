@@ -2,7 +2,7 @@
   "request": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "`status`'s request: what the session holds, answered at once, even while another of its\ncommands runs. It never reads the file.",
+    "description": "`status`'s request: what the session holds, answered at once, even while another of its\ncommands runs. Its answer never waits on the file.",
     "properties": {
       "session": {
         "description": "The session's ID, as `open` gave it.",

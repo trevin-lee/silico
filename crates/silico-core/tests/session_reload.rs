@@ -3,8 +3,8 @@
 //! Before each queued command the session reads its file and compares its bytes with those it
 //! last read or wrote: outside a transaction a change is reloaded at a new revision
 //! (`reloaded: true`), and a file gone, unreadable, or another session's refuses the
-//! command; inside one only `commit` reads the file, a change its conflict; `close`,
-//! `status`, and published reads never read the file.
+//! command; inside one only `commit` reads the file, a change its conflict; `close` and
+//! published reads never read the file, and `status` never waits on it.
 //! Expected values are the design's words, documents written by hand and their bytes, and
 //! boxes' fingerprints by hand arithmetic (l × w × h, and 2(lw + lh + wh)).
 
