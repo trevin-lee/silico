@@ -5,6 +5,7 @@
 #   C  no face is moved to a crossing of its seam (PerformFF)
 #   D  the curves where a curved face crosses another are worked out with no setting (PerformFF)
 #   E  a corner is taken to lie on such a curve at the setting once, not twice (IsVertexOnLine)
+#   F  a wall's corner is taken for a crossing within 1e-7, not within the setting (FindVertex)
 #   G  no edge is forced onto a face at twice its corners' tolerance (ForceInterfEF)
 set -uo pipefail
 for p in $(cat third_party/occt/series); do sed -n 's/^+++ b/changed /p' "third_party/occt/patches/$p"; done

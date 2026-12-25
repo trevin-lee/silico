@@ -59,7 +59,7 @@ some = lambda kind, n: R.sample(by[kind], min(n, len(by[kind])))
 keys = some('SILENT', 700) + some('refused', 250) + some('right', 350) + by['small'][:50]
 say('CHOSEN', len(keys), {k: len(v) for k, v in by.items()})
 scores = {}
-for letters in ('A', 'B', 'C', 'D', 'E', 'G', 'AB', 'AE', 'BE', 'ABE', 'AD', 'DE', 'ABCEG'):
+for letters in ('A', 'B', 'C', 'D', 'E', 'F', 'G', 'AB', 'AF', 'AE', 'DE', 'ABEF', 'ABCEFG'):
     scores[letters] = against('on ' + letters, base, sweep(keys, letters))
 say('SCORES', sorted(scores.items(), key=lambda x: (-x[1], len(x[0]))))
 best = sorted(scores.items(), key=lambda x: (-x[1], len(x[0])))

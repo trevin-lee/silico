@@ -76,7 +76,7 @@ diff -ru a/src/BOPAlgo/BOPAlgo_PaveFiller_6.cxx b/src/BOPAlgo/BOPAlgo_PaveFiller
        //  and increase the chance to coincide with section curve
 diff -ru a/src/IntStart/IntStart_SearchOnBoundaries.gxx b/src/IntStart/IntStart_SearchOnBoundaries.gxx
 --- a/src/IntStart/IntStart_SearchOnBoundaries.gxx	2026-12-24 16:38:50
-+++ b/src/IntStart/IntStart_SearchOnBoundaries.gxx	2026-12-24 16:38:50
++++ b/src/IntStart/IntStart_SearchOnBoundaries.gxx	2026-12-24 16:42:38
 @@ -68,6 +68,13 @@
  #endif
  
@@ -100,6 +100,15 @@ diff -ru a/src/IntStart/IntStart_SearchOnBoundaries.gxx b/src/IntStart/IntStart_
      //
      //modified by NIZNHY-PKV Thu Apr 12 09:25:23 2001 t
      for(i=1; i<=NbEchant && aelargir;i++) { 
+@@ -1138,7 +1145,7 @@
+     TheArc A = Domain->Value();
+     if (!TheSOBTool::HasBeenSeen(A)) {
+       Func.Set(A);
+-      FindVertex(A,Domain,Func,spnt,TolBoundary);
++      FindVertex(A,Domain,Func,spnt,silicoTry('F') ? Min(TolBoundary, 1.e-7) : TolBoundary);
+       TheSOBTool::Bounds(A,PDeb,PFin);
+       if(Precision::IsNegativeInfinite(PDeb) || 
+          Precision::IsPositiveInfinite(PFin)) { 
 diff -ru a/src/IntTools/IntTools_Context.cxx b/src/IntTools/IntTools_Context.cxx
 --- a/src/IntTools/IntTools_Context.cxx	2026-12-24 16:38:50
 +++ b/src/IntTools/IntTools_Context.cxx	2026-12-24 16:38:50
