@@ -1,0 +1,1019 @@
+{
+  "about": {
+    "what": "The answers by hand of docs/design/simulation.md, 16.1 and 16.4, as by_hand.py works them. A draft: no bound is set, and nothing reads it yet.",
+    "units": "mm, N, MPa, N m, Hz, kg/m3, m/s2. Moments are about the origin unless `about` says otherwise.",
+    "faces": "By the names in `shapes`, each found in the kernel's shape by its outward normal, area, and centroid; a curved one by its radius. Normals point out of the body.",
+    "loads": "As a study's (1.4): `normal` is into the face, a named face's direction is out of it, and `reversed` turns either round.",
+    "floor": "The reference's own relative error: 0 where the formula is the solid's exact answer, null where none is known. Where a smooth case or a frequency is exact, or better than six digits, it's the 0.000005 those digits are read to.",
+    "automatic_size": "The greatest element's size under `automatic` (1.5): max(cube root of the volume / 10, root of the area / 50), to the nanometre.",
+    "bound": "Null until the step that adds the case sets it from a sound solve (W18). exact: ten times the worst miss. smooth: at most three times the finer mesh's error. theory and published: what the source is out by, its floor, and the mesh's error. singular: no bound, but a rise of 10%."
+  },
+  "shapes": {
+    "bar": {
+      "made_by": "a box",
+      "solids": [{"box": {"position": [0, 0, 0], "size": [100, 10, 10]}}],
+      "volume": 10000,
+      "area": 4200,
+      "automatic_size": 2.154435,
+      "faces": {
+        "x0": {"normal": [-1, 0, 0], "area": 100, "centre": [0, 5, 5]},
+        "x1": {"normal": [1, 0, 0], "area": 100, "centre": [100, 5, 5]},
+        "y0": {"normal": [0, -1, 0], "area": 1000, "centre": [50, 0, 5]},
+        "y1": {"normal": [0, 1, 0], "area": 1000, "centre": [50, 10, 5]},
+        "z0": {"normal": [0, 0, -1], "area": 1000, "centre": [50, 5, 0]},
+        "z1": {"normal": [0, 0, 1], "area": 1000, "centre": [50, 5, 10]}
+      }
+    },
+    "bar_1000": {
+      "made_by": "a box",
+      "solids": [{"box": {"position": [0, 0, 0], "size": [1000, 10, 10]}}],
+      "volume": 100000,
+      "area": 40200,
+      "automatic_size": 4.641589,
+      "faces": {
+        "x0": {"normal": [-1, 0, 0], "area": 100, "centre": [0, 5, 5]},
+        "x1": {"normal": [1, 0, 0], "area": 100, "centre": [1000, 5, 5]},
+        "y0": {"normal": [0, -1, 0], "area": 10000, "centre": [500, 0, 5]},
+        "y1": {"normal": [0, 1, 0], "area": 10000, "centre": [500, 10, 5]},
+        "z0": {"normal": [0, 0, -1], "area": 10000, "centre": [500, 5, 0]},
+        "z1": {"normal": [0, 0, 1], "area": 10000, "centre": [500, 5, 10]}
+      }
+    },
+    "bar_sleeved": {
+      "made_by": "two boxes fused",
+      "solids": [{"box": {"position": [0, 0, 0], "size": [250, 20, 20]}}, {"box": {"position": [250, 2, 2], "size": [50, 16, 16]}}],
+      "volume": 112800,
+      "area": 24000,
+      "automatic_size": 4.831734,
+      "faces": {
+        "end": {"normal": [1, 0, 0], "area": 256, "centre": [300, 10, 10]},
+        "free_y0": {"normal": [0, -1, 0], "area": 800, "centre": [275, 2, 10]},
+        "free_y1": {"normal": [0, 1, 0], "area": 800, "centre": [275, 18, 10]},
+        "free_z0": {"normal": [0, 0, -1], "area": 800, "centre": [275, 10, 2]},
+        "free_z1": {"normal": [0, 0, 1], "area": 800, "centre": [275, 10, 18]},
+        "step": {"normal": [1, 0, 0], "area": 144, "centre": [250, 10, 10]},
+        "x0": {"normal": [-1, 0, 0], "area": 400, "centre": [0, 10, 10]},
+        "y0": {"normal": [0, -1, 0], "area": 5000, "centre": [125, 0, 10]},
+        "y1": {"normal": [0, 1, 0], "area": 5000, "centre": [125, 20, 10]},
+        "z0": {"normal": [0, 0, -1], "area": 5000, "centre": [125, 10, 0]},
+        "z1": {"normal": [0, 0, 1], "area": 5000, "centre": [125, 10, 20]}
+      }
+    },
+    "bar_turned": {
+      "made_by": "a sketch's pad: a square on a frame square to the bar's length",
+      "solids": [{"pad": {"origin": [0, 0, 0], "x": [-0.303561200840986, 0.925569668769133, 0.226210931651361], "y": [0.36310546582568, -0.107122401681973, 0.925569668769133], "outline": [[0, 0], [10, 0], [10, 10], [0, 10]], "vector": [88.0911470030612, 36.310546582568, -30.3561200840986]}}],
+      "volume": 10000,
+      "area": 4200,
+      "automatic_size": 2.154435,
+      "axes": [[0.880911470030612, 0.36310546582568, -0.303561200840986], [-0.303561200840986, 0.925569668769133, 0.226210931651361], [0.36310546582568, -0.107122401681973, 0.925569668769133]],
+      "faces": {
+        "x0": {"normal": [-0.880911470030612, -0.36310546582568, 0.303561200840986], "area": 100, "centre": [0.29772132492347, 4.0922363354358, 5.75890300210247]},
+        "x1": {"normal": [0.880911470030612, 0.36310546582568, -0.303561200840986], "area": 100, "centre": [88.3888683279847, 40.4027829180038, -24.5972170819962]},
+        "y0": {"normal": [0.303561200840986, -0.925569668769133, -0.226210931651361], "area": 1000, "centre": [45.861100830659, 17.6196612828742, -10.5502116982037]},
+        "y1": {"normal": [-0.303561200840986, 0.925569668769133, 0.226210931651361], "area": 1000, "centre": [42.8254888222491, 26.8753579705655, -8.28810238169005]},
+        "z0": {"normal": [-0.36310546582568, 0.107122401681973, -0.925569668769133], "area": 1000, "centre": [42.5277674973257, 22.7831216351297, -14.0470053837925]},
+        "z1": {"normal": [0.36310546582568, -0.107122401681973, 0.925569668769133], "area": 1000, "centre": [46.1588221555825, 21.71189761831, -4.79130869610119]}
+      }
+    },
+    "block": {
+      "made_by": "a box",
+      "solids": [{"box": {"position": [0, 0, 0], "size": [60, 40, 30]}}],
+      "volume": 72000,
+      "area": 10800,
+      "automatic_size": 4.160168,
+      "faces": {
+        "x0": {"normal": [-1, 0, 0], "area": 1200, "centre": [0, 20, 15]},
+        "x1": {"normal": [1, 0, 0], "area": 1200, "centre": [60, 20, 15]},
+        "y0": {"normal": [0, -1, 0], "area": 1800, "centre": [30, 0, 15]},
+        "y1": {"normal": [0, 1, 0], "area": 1800, "centre": [30, 40, 15]},
+        "z0": {"normal": [0, 0, -1], "area": 2400, "centre": [30, 20, 0]},
+        "z1": {"normal": [0, 0, 1], "area": 2400, "centre": [30, 20, 30]}
+      }
+    },
+    "bracket_filleted": {
+      "made_by": "crates/silico-cli/tests/bracket/spec.md's sketch, pad, and pockets, and its fillet",
+      "solids": null,
+      "centre_of_mass": [18.019555152613, 20, 13.0140147155724],
+      "volume": 20739.4359477471,
+      "area": 9930.3981935418,
+      "automatic_size": 2.747466,
+      "faces": {
+        "back": {"normal": [-1, 0, 0], "area": 1952.48341111445, "centre": null},
+        "flat_top": {"normal": [0, 0, 1], "area": 1952.48341111445, "centre": [34.8783175605614, 20, 5]}
+      }
+    },
+    "bracket_sharp": {
+      "made_by": "crates/silico-cli/tests/bracket/spec.md's sketch, pad, and pockets",
+      "solids": null,
+      "centre_of_mass": [18.1440065651792, 20, 13.0861296188563],
+      "volume": 20524.8341111445,
+      "area": 10005.5088363527,
+      "automatic_size": 2.737957,
+      "faces": {
+        "back": {"normal": [-1, 0, 0], "area": 1952.48341111445, "centre": null},
+        "flat_top": {"normal": [0, 0, 1], "area": 2152.48341111445, "centre": [32.3344356965534, 20, 5]}
+      }
+    },
+    "cylinder": {
+      "made_by": "a cylinder",
+      "solids": [{"cylinder": {"position": [0, 0, 0], "radius": 10, "height": 30}}],
+      "volume": 9424.77796076938,
+      "area": 2513.27412287183,
+      "automatic_size": 2.112307,
+      "faces": {
+        "bottom": {"normal": [0, 0, -1], "area": 314.159265358979, "centre": [0, 0, 0]},
+        "side": {"normal": null, "radius": 10, "area": 1884.95559215388, "centre": [0, 0, 15]},
+        "top": {"normal": [0, 0, 1], "area": 314.159265358979, "centre": [0, 0, 30]}
+      }
+    },
+    "pipe_quarter": {
+      "made_by": "a sketch's pad: two lines and two arcs",
+      "solids": [{"pad": {"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0], "outline": [[30, 0], [50, 0], {"arc_about": [0, 0], "to": [0, 50]}, [0, 30], {"arc_about": [0, 0], "clockwise": true, "to": [30, 0]}], "vector": [0, 0, 20]}}],
+      "volume": 25132.7412287183,
+      "area": 5826.54824574367,
+      "automatic_size": 2.929184,
+      "faces": {
+        "bore": {"normal": null, "radius": 30, "area": 942.477796076938},
+        "outside": {"normal": null, "radius": 50, "area": 1570.7963267949},
+        "x0": {"normal": [-1, 0, 0], "area": 400, "centre": [0, 40, 10]},
+        "y0": {"normal": [0, -1, 0], "area": 400, "centre": [40, 0, 10]},
+        "z0": {"normal": [0, 0, -1], "area": 1256.63706143592, "centre": [25.9953073716762, 25.9953073716762, 0]},
+        "z1": {"normal": [0, 0, 1], "area": 1256.63706143592, "centre": [25.9953073716762, 25.9953073716762, 20]}
+      }
+    },
+    "plate_fine": {
+      "made_by": "a box",
+      "solids": [{"box": {"position": [0, 0, 0], "size": [200, 200, 4]}}],
+      "volume": 160000,
+      "area": 83200,
+      "automatic_size": 5.768882,
+      "faces": {
+        "x0": {"normal": [-1, 0, 0], "area": 800, "centre": [0, 100, 2]},
+        "x1": {"normal": [1, 0, 0], "area": 800, "centre": [200, 100, 2]},
+        "y0": {"normal": [0, -1, 0], "area": 800, "centre": [100, 0, 2]},
+        "y1": {"normal": [0, 1, 0], "area": 800, "centre": [100, 200, 2]},
+        "z0": {"normal": [0, 0, -1], "area": 40000, "centre": [100, 100, 0]},
+        "z1": {"normal": [0, 0, 1], "area": 40000, "centre": [100, 100, 4]}
+      }
+    },
+    "stepped_block": {
+      "made_by": "two sketches' pads, the second on the first's top",
+      "solids": [{"pad": {"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0], "outline": [[0, 0], [72, 0], [42, 40], [0, 40]], "vector": [0, 0, 18]}}, {"pad": {"origin": [0, 0, 18], "x": [1, 0, 0], "y": [0, 1, 0], "outline": [[22, 6], [54, 6], [30, 24], [22, 24]], "vector": [0, 0, 15]}}],
+      "centre_of_mass": [29.6279069767442, 17.6589147286822, 10.9186046511628],
+      "plane": {"points": [[54, 6, 33], [42, 40, 18], [30, 24, 33]], "normal": [0.36, 0.48, 0.8]},
+      "volume": 46440,
+      "area": 9552,
+      "automatic_size": 3.594436,
+      "faces": {
+        "bottom": {"normal": [0, 0, -1], "area": 2280, "centre": [29.1578947368421, 18.2456140350877, 0]},
+        "ledge": {"normal": [0, 0, 1], "area": 1920, "centre": [28.4, 19.1916666666667, 18]},
+        "lower_slant": {"normal": [0.8, 0.6, 0], "area": 900, "centre": [57, 20, 9]},
+        "lower_x0": {"normal": [-1, 0, 0], "area": 720, "centre": [0, 20, 9]},
+        "lower_y0": {"normal": [0, -1, 0], "area": 1296, "centre": [36, 0, 9]},
+        "lower_y1": {"normal": [0, 1, 0], "area": 756, "centre": [21, 40, 9]},
+        "top": {"normal": [0, 0, 1], "area": 360, "centre": [33.2, 13.2, 33]},
+        "upper_slant": {"normal": [0.6, 0.8, 0], "area": 450, "centre": [42, 15, 25.5]},
+        "upper_x0": {"normal": [-1, 0, 0], "area": 270, "centre": [22, 15, 25.5]},
+        "upper_y0": {"normal": [0, -1, 0], "area": 480, "centre": [38, 6, 25.5]},
+        "upper_y1": {"normal": [0, 1, 0], "area": 120, "centre": [26, 24, 25.5]}
+      }
+    },
+    "strip_1": {
+      "made_by": "a box",
+      "solids": [{"box": {"position": [0, 0, 0], "size": [300, 20, 1]}}],
+      "volume": 6000,
+      "area": 12640,
+      "automatic_size": 2.248555,
+      "faces": {
+        "x0": {"normal": [-1, 0, 0], "area": 20, "centre": [0, 10, 0.5]},
+        "x1": {"normal": [1, 0, 0], "area": 20, "centre": [300, 10, 0.5]},
+        "y0": {"normal": [0, -1, 0], "area": 300, "centre": [150, 0, 0.5]},
+        "y1": {"normal": [0, 1, 0], "area": 300, "centre": [150, 20, 0.5]},
+        "z0": {"normal": [0, 0, -1], "area": 6000, "centre": [150, 10, 0]},
+        "z1": {"normal": [0, 0, 1], "area": 6000, "centre": [150, 10, 1]}
+      }
+    },
+    "strip_1_far": {
+      "made_by": "a box",
+      "solids": [{"box": {"position": [1000, 1000, 1000], "size": [300, 20, 1]}}],
+      "volume": 6000,
+      "area": 12640,
+      "automatic_size": 2.248555,
+      "faces": {
+        "x0": {"normal": [-1, 0, 0], "area": 20, "centre": [1000, 1010, 1000.5]},
+        "x1": {"normal": [1, 0, 0], "area": 20, "centre": [1300, 1010, 1000.5]},
+        "y0": {"normal": [0, -1, 0], "area": 300, "centre": [1150, 1000, 1000.5]},
+        "y1": {"normal": [0, 1, 0], "area": 300, "centre": [1150, 1020, 1000.5]},
+        "z0": {"normal": [0, 0, -1], "area": 6000, "centre": [1150, 1010, 1000]},
+        "z1": {"normal": [0, 0, 1], "area": 6000, "centre": [1150, 1010, 1001]}
+      }
+    },
+    "strip_free": {
+      "made_by": "a box",
+      "solids": [{"box": {"position": [0, 0, 0], "size": [1000, 10, 1]}}],
+      "volume": 10000,
+      "area": 22020,
+      "automatic_size": 2.967827,
+      "faces": {
+        "x0": {"normal": [-1, 0, 0], "area": 10, "centre": [0, 5, 0.5]},
+        "x1": {"normal": [1, 0, 0], "area": 10, "centre": [1000, 5, 0.5]},
+        "y0": {"normal": [0, -1, 0], "area": 1000, "centre": [500, 0, 0.5]},
+        "y1": {"normal": [0, 1, 0], "area": 1000, "centre": [500, 10, 0.5]},
+        "z0": {"normal": [0, 0, -1], "area": 10000, "centre": [500, 5, 0]},
+        "z1": {"normal": [0, 0, 1], "area": 10000, "centre": [500, 5, 1]}
+      }
+    },
+    "strip_rubber": {
+      "made_by": "a box",
+      "solids": [{"box": {"position": [0, 0, 0], "size": [400, 20, 1]}}],
+      "volume": 8000,
+      "area": 16840,
+      "automatic_size": 2.595381,
+      "faces": {
+        "x0": {"normal": [-1, 0, 0], "area": 20, "centre": [0, 10, 0.5]},
+        "x1": {"normal": [1, 0, 0], "area": 20, "centre": [400, 10, 0.5]},
+        "y0": {"normal": [0, -1, 0], "area": 400, "centre": [200, 0, 0.5]},
+        "y1": {"normal": [0, 1, 0], "area": 400, "centre": [200, 20, 0.5]},
+        "z0": {"normal": [0, 0, -1], "area": 8000, "centre": [200, 10, 0]},
+        "z1": {"normal": [0, 0, 1], "area": 8000, "centre": [200, 10, 1]}
+      }
+    },
+    "strip_thinnest": {
+      "made_by": "a box",
+      "solids": [{"box": {"position": [0, 0, 0], "size": [300, 12, 0.3]}}],
+      "volume": 1080,
+      "area": 7387.2,
+      "automatic_size": 1.718976,
+      "faces": {
+        "x0": {"normal": [-1, 0, 0], "area": 3.6, "centre": [0, 6, 0.15]},
+        "x1": {"normal": [1, 0, 0], "area": 3.6, "centre": [300, 6, 0.15]},
+        "y0": {"normal": [0, -1, 0], "area": 90, "centre": [150, 0, 0.15]},
+        "y1": {"normal": [0, 1, 0], "area": 90, "centre": [150, 12, 0.15]},
+        "z0": {"normal": [0, 0, -1], "area": 3600, "centre": [150, 6, 0]},
+        "z1": {"normal": [0, 0, 1], "area": 3600, "centre": [150, 6, 0.3]}
+      }
+    },
+    "strip_too_thin": {
+      "made_by": "a box",
+      "solids": [{"box": {"position": [0, 0, 0], "size": [500, 10, 0.2]}}],
+      "volume": 1000,
+      "area": 10204,
+      "automatic_size": 2.020297,
+      "faces": {
+        "x0": {"normal": [-1, 0, 0], "area": 2, "centre": [0, 5, 0.1]},
+        "x1": {"normal": [1, 0, 0], "area": 2, "centre": [500, 5, 0.1]},
+        "y0": {"normal": [0, -1, 0], "area": 100, "centre": [250, 0, 0.1]},
+        "y1": {"normal": [0, 1, 0], "area": 100, "centre": [250, 10, 0.1]},
+        "z0": {"normal": [0, 0, -1], "area": 5000, "centre": [250, 5, 0]},
+        "z1": {"normal": [0, 0, 1], "area": 5000, "centre": [250, 5, 0.2]}
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "bar_force",
+      "row": "16.1, the bar",
+      "step": "SIM.6",
+      "kind": "exact",
+      "shape": "bar",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "roller", "faces": ["x0"]}, {"type": "roller", "faces": ["y0"]}, {"type": "roller", "faces": ["z0"]}],
+      "loads": [{"type": "force", "force": 10000, "share": "each", "faces": ["x1"], "along": "normal", "reversed": true}],
+      "expected": [
+        {"what": "von Mises stress", "at": "every node", "value": 100, "unit": "MPa", "formula": "F / A", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "stress, xx yy zz xy yz zx", "at": "every node", "value": [100, 0, 0, 0, 0, 0], "unit": "MPa", "formula": "F / A along the bar alone, sigma a a^T", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement along the bar", "at": "x1", "value": 0.0476190476190476, "unit": "mm", "formula": "sigma L / E", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement square to y1, outward", "at": "y1", "value": -0.00142857142857143, "unit": "mm", "formula": "-nu sigma h / E", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement square to z1, outward", "at": "z1", "value": -0.00142857142857143, "unit": "mm", "formula": "-nu sigma h / E", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement", "at": [100, 10, 10], "value": [0.0476190476190476, -0.00142857142857143, -0.00142857142857143], "unit": "mm", "formula": "the three, together", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "greatest movement", "at": [100, 10, 10], "value": 0.0476618854935281, "unit": "mm", "formula": "the root of the sum of the three's squares", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "reaction", "at": "x0", "value": {"force": [-10000, 0, 0], "moment": [0, -50, 50]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null},
+        {"what": "reaction", "at": "y0", "value": {"force": [0, 0, 0], "moment": [0, 0, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null},
+        {"what": "reaction", "at": "z0", "value": {"force": [0, 0, 0], "moment": [0, 0, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null},
+        {"what": "least safety factor", "at": "every node", "value": 2.5, "unit": "", "formula": "yield / von Mises stress", "source": "docs/design/simulation.md, 8", "floor": 0, "bound": null, "yield_strength": 250, "step": "SIM.9"},
+        {"what": "least safety factor", "at": "every node", "value": 2, "unit": "", "formula": "yield / von Mises stress", "source": "docs/design/simulation.md, 8", "floor": 0, "bound": null, "yield_strength": 200, "step": "SIM.9"}
+      ],
+      "note": "Even tension. The greatest movement is the length of all three parts at the far corner, not the 0.0476190 along the bar."
+    },
+    {
+      "name": "bar_hung",
+      "row": "16.1, at nu 0 and 8,000 kg/m3",
+      "step": "SIM.6",
+      "kind": "exact",
+      "shape": "bar",
+      "material": {"density": 8000, "elastic_modulus": 210000, "poisson_ratio": 0},
+      "fixtures": [{"type": "roller", "faces": ["x0"]}, {"type": "roller", "faces": ["y0"]}, {"type": "roller", "faces": ["z0"]}],
+      "loads": [{"type": "gravity", "acceleration": 125000, "along": "x", "reversed": false}],
+      "expected": [
+        {"what": "von Mises stress", "at": [0, 5, 5], "value": 100, "unit": "MPa", "formula": "rho g (L - x)", "source": "statics of what hangs past x; exact with nu = 0", "floor": 0, "bound": null},
+        {"what": "von Mises stress", "at": [25, 5, 5], "value": 75, "unit": "MPa", "formula": "rho g (L - x)", "source": "statics of what hangs past x; exact with nu = 0", "floor": 0, "bound": null},
+        {"what": "von Mises stress", "at": [50, 5, 5], "value": 50, "unit": "MPa", "formula": "rho g (L - x)", "source": "statics of what hangs past x; exact with nu = 0", "floor": 0, "bound": null},
+        {"what": "movement along the bar", "at": [50, 5, 5], "value": 0.0178571428571429, "unit": "mm", "formula": "rho g (L x - x^2 / 2) / E", "source": "the stress over E, summed from the held end", "floor": 0, "bound": null},
+        {"what": "movement along the bar", "at": [100, 5, 5], "value": 0.0238095238095238, "unit": "mm", "formula": "rho g (L x - x^2 / 2) / E", "source": "the stress over E, summed from the held end", "floor": 0, "bound": null},
+        {"what": "greatest movement", "at": "x1", "value": 0.0238095238095238, "unit": "mm", "formula": "rho g L^2 / 2E", "source": "the same", "floor": 0, "bound": null},
+        {"what": "reaction", "at": "x0", "value": {"force": [-10000, 0, 0], "moment": [0, -50, 50]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null}
+      ],
+      "note": "The movement is a quadratic, which a straight-sided C3D10 holds exactly, and the stress a line."
+    },
+    {
+      "name": "bar_poisson_0_49",
+      "row": "16.1, the bar at other Poisson's ratios",
+      "step": "SIM.6",
+      "kind": "exact",
+      "shape": "bar",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.49},
+      "fixtures": [{"type": "roller", "faces": ["x0"]}, {"type": "roller", "faces": ["y0"]}, {"type": "roller", "faces": ["z0"]}],
+      "loads": [{"type": "force", "force": 10000, "share": "each", "faces": ["x1"], "along": "normal", "reversed": true}],
+      "expected": [
+        {"what": "von Mises stress", "at": "every node", "value": 100, "unit": "MPa", "formula": "F / A", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "stress, xx yy zz xy yz zx", "at": "every node", "value": [100, 0, 0, 0, 0, 0], "unit": "MPa", "formula": "F / A along the bar alone, sigma a a^T", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement along the bar", "at": "x1", "value": 0.0476190476190476, "unit": "mm", "formula": "sigma L / E", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement square to y1, outward", "at": "y1", "value": -0.00233333333333333, "unit": "mm", "formula": "-nu sigma h / E", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement square to z1, outward", "at": "z1", "value": -0.00233333333333333, "unit": "mm", "formula": "-nu sigma h / E", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement", "at": [100, 10, 10], "value": [0.0476190476190476, -0.00233333333333333, -0.00233333333333333], "unit": "mm", "formula": "the three, together", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "greatest movement", "at": [100, 10, 10], "value": 0.047733244023783, "unit": "mm", "formula": "the root of the sum of the three's squares", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "reaction", "at": "x0", "value": {"force": [-10000, 0, 0], "moment": [0, -50, 50]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null},
+        {"what": "reaction", "at": "y0", "value": {"force": [0, 0, 0], "moment": [0, 0, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null},
+        {"what": "reaction", "at": "z0", "value": {"force": [0, 0, 0], "moment": [0, 0, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null}
+      ],
+      "note": "Even tension. The greatest movement is the length of all three parts at the far corner, not the 0.0476190 along the bar."
+    },
+    {
+      "name": "bar_poisson_below_0",
+      "row": "16.1, the bar at other Poisson's ratios",
+      "step": "SIM.6",
+      "kind": "exact",
+      "shape": "bar",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": -0.3},
+      "fixtures": [{"type": "roller", "faces": ["x0"]}, {"type": "roller", "faces": ["y0"]}, {"type": "roller", "faces": ["z0"]}],
+      "loads": [{"type": "force", "force": 10000, "share": "each", "faces": ["x1"], "along": "normal", "reversed": true}],
+      "expected": [
+        {"what": "von Mises stress", "at": "every node", "value": 100, "unit": "MPa", "formula": "F / A", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "stress, xx yy zz xy yz zx", "at": "every node", "value": [100, 0, 0, 0, 0, 0], "unit": "MPa", "formula": "F / A along the bar alone, sigma a a^T", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement along the bar", "at": "x1", "value": 0.0476190476190476, "unit": "mm", "formula": "sigma L / E", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement square to y1, outward", "at": "y1", "value": 0.00142857142857143, "unit": "mm", "formula": "-nu sigma h / E", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement square to z1, outward", "at": "z1", "value": 0.00142857142857143, "unit": "mm", "formula": "-nu sigma h / E", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement", "at": [100, 10, 10], "value": [0.0476190476190476, 0.00142857142857143, 0.00142857142857143], "unit": "mm", "formula": "the three, together", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "greatest movement", "at": [100, 10, 10], "value": 0.0476618854935281, "unit": "mm", "formula": "the root of the sum of the three's squares", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "reaction", "at": "x0", "value": {"force": [-10000, 0, 0], "moment": [0, -50, 50]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null},
+        {"what": "reaction", "at": "y0", "value": {"force": [0, 0, 0], "moment": [0, 0, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null},
+        {"what": "reaction", "at": "z0", "value": {"force": [0, 0, 0], "moment": [0, 0, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null}
+      ],
+      "note": "Even tension. The greatest movement is the length of all three parts at the far corner, not the 0.0476190 along the bar."
+    },
+    {
+      "name": "bar_pressure",
+      "row": "16.1, the bar",
+      "step": "SIM.6",
+      "kind": "exact",
+      "shape": "bar",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "roller", "faces": ["x0"]}, {"type": "roller", "faces": ["y0"]}, {"type": "roller", "faces": ["z0"]}],
+      "loads": [{"type": "pressure", "pressure": 100, "faces": ["x1"], "reversed": true}],
+      "expected": [
+        {"what": "von Mises stress", "at": "every node", "value": 100, "unit": "MPa", "formula": "F / A", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "stress, xx yy zz xy yz zx", "at": "every node", "value": [100, 0, 0, 0, 0, 0], "unit": "MPa", "formula": "F / A along the bar alone, sigma a a^T", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement along the bar", "at": "x1", "value": 0.0476190476190476, "unit": "mm", "formula": "sigma L / E", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement square to y1, outward", "at": "y1", "value": -0.00142857142857143, "unit": "mm", "formula": "-nu sigma h / E", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement square to z1, outward", "at": "z1", "value": -0.00142857142857143, "unit": "mm", "formula": "-nu sigma h / E", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement", "at": [100, 10, 10], "value": [0.0476190476190476, -0.00142857142857143, -0.00142857142857143], "unit": "mm", "formula": "the three, together", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "greatest movement", "at": [100, 10, 10], "value": 0.0476618854935281, "unit": "mm", "formula": "the root of the sum of the three's squares", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "reaction", "at": "x0", "value": {"force": [-10000, 0, 0], "moment": [0, -50, 50]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null},
+        {"what": "reaction", "at": "y0", "value": {"force": [0, 0, 0], "moment": [0, 0, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null},
+        {"what": "reaction", "at": "z0", "value": {"force": [0, 0, 0], "moment": [0, 0, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null}
+      ],
+      "note": "Even tension. The greatest movement is the length of all three parts at the far corner, not the 0.0476190 along the bar."
+    },
+    {
+      "name": "bar_turned",
+      "row": "16.1, the first, turned",
+      "step": "SIM.6",
+      "kind": "exact",
+      "shape": "bar_turned",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "roller", "faces": ["x0"]}, {"type": "roller", "faces": ["y0"]}, {"type": "roller", "faces": ["z0"]}],
+      "loads": [{"type": "force", "force": 10000, "share": "each", "faces": ["x1"], "along": "normal", "reversed": true}],
+      "expected": [
+        {"what": "von Mises stress", "at": "every node", "value": 100, "unit": "MPa", "formula": "F / A", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "stress, xx yy zz xy yz zx", "at": "every node", "value": [77.6005018031494, 13.1845579312484, 9.21494026560217, 31.986376967665, -11.0224731237969, -26.7410543677091], "unit": "MPa", "formula": "F / A along the bar alone, sigma a a^T", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement along the bar", "at": "x1", "value": 0.0476190476190476, "unit": "mm", "formula": "sigma L / E", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement square to y1, outward", "at": "y1", "value": -0.00142857142857143, "unit": "mm", "formula": "-nu sigma h / E", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement square to z1, outward", "at": "z1", "value": -0.00142857142857143, "unit": "mm", "formula": "-nu sigma h / E", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "movement", "at": [88.6865896529082, 44.4950192534396, -18.8383140798937], "value": [0.0418631020038605, 0.0161215260863365, -0.0161006961358858], "unit": "mm", "formula": "the three, together", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "greatest movement", "at": [88.6865896529082, 44.4950192534396, -18.8383140798937], "value": 0.0476618854935281, "unit": "mm", "formula": "the root of the sum of the three's squares", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "floor": 0, "bound": null},
+        {"what": "reaction", "at": "x0", "value": {"force": [-8809.11470030612, -3631.0546582568, 3035.61200840986], "moment": [33.3333333333333, -51.6346035225553, 34.9679368558886]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null},
+        {"what": "reaction", "at": "y0", "value": {"force": [0, 0, 0], "moment": [0, 0, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null},
+        {"what": "reaction", "at": "z0", "value": {"force": [0, 0, 0], "moment": [0, 0, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null}
+      ],
+      "note": "The bar turned 30 degrees about (1, 2, 2) / 3 through the origin, by the right hand, so every normal has three parts. Its two side rollers push on nothing."
+    },
+    {
+      "name": "bar_weight",
+      "row": "16.1, the bar under gravity",
+      "step": "SIM.6",
+      "kind": "exact",
+      "shape": "bar",
+      "material": {"density": 7850, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "fixed", "faces": ["x0"]}],
+      "loads": [{"type": "gravity", "acceleration": 9.80665, "along": "z", "reversed": true}],
+      "expected": [
+        {"what": "weight", "at": null, "value": 0.769822025, "unit": "N", "formula": "rho V g", "source": "statics", "floor": 0, "bound": null},
+        {"what": "reaction", "at": "x0", "value": {"force": [0, 0, 0.769822025], "moment": [0.003849110125, -0.03849110125, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null}
+      ],
+      "note": "The row gives neither how it's held nor which way gravity acts: here one end is fixed and gravity is along -z, so its moment tells too. Only the reaction is exact."
+    },
+    {
+      "name": "bracket_filleted",
+      "row": "16.4, the bracket",
+      "step": "SIM.12",
+      "kind": "exact",
+      "shape": "bracket_filleted",
+      "material": {"density": 2700, "elastic_modulus": 70000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "fixed", "faces": ["back"]}],
+      "loads": [{"type": "force", "force": 500, "share": "each", "faces": ["flat_top"], "along": "z", "reversed": true}],
+      "expected": [
+        {"what": "reaction", "at": "back", "value": {"force": [0, 0, 500], "moment": [10, -17.4391587802807, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null},
+        {"what": "von Mises stress", "at": [20, 0, 5], "value": 47.7079621453475, "unit": "MPa", "formula": "6M / b t^2, M = (500 / A) (40 x 40 x 20 - 2 x 23.758 x 20) N mm, what lies past x = 20", "source": "a beam's bending", "floor": 0.007, "bound": null, "kind": "theory"}
+      ],
+      "note": "500 N down on the base's flat top, spread evenly over it, the holes' area left out. The top starts where the corner ends. Spectral elements that aren't in this folder give 48.0 there (the stress along x is 47.9, and the load's own 0.256 MPa into the face adds half itself), and 43.3 halfway across, at y = 20, for nu = 0.3."
+    },
+    {
+      "name": "bracket_sharp",
+      "row": "16.4, the bracket",
+      "step": "SIM.12",
+      "kind": "exact",
+      "shape": "bracket_sharp",
+      "material": {"density": 2700, "elastic_modulus": 70000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "fixed", "faces": ["back"]}],
+      "loads": [{"type": "force", "force": 500, "share": "each", "faces": ["flat_top"], "along": "z", "reversed": true}],
+      "expected": [
+        {"what": "reaction", "at": "back", "value": {"force": [0, 0, 500], "moment": [10, -16.1672178482767, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null}
+      ],
+      "note": "500 N down on the base's flat top, spread evenly over it, the holes' area left out. The top starts where the corner ends."
+    },
+    {
+      "name": "cantilever_held_edge",
+      "row": "16.1, at nu 0.3, its held edge",
+      "step": "SIM.10",
+      "kind": "singular",
+      "shape": "bar",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "fixed", "faces": ["x0"]}],
+      "loads": [{"type": "force", "force": 1000, "share": "each", "faces": ["x1"], "along": "z", "reversed": true}],
+      "expected": [
+        {"what": "highest von Mises stress, a mesh's over one twice as coarse", "at": "x0's edges", "value": null, "unit": "", "formula": "2^(1 - l) once the mesh is fine, along an edge", "source": "Williams's corner, k sin^2(l pi/2) = (k + 1)^2/4 - l^2, k = 3 - 4 nu", "floor": null, "bound": null, "at_least": 1.1, "tends_to": 1.22164665655325}
+      ],
+      "note": "No value: it passes any bound as the mesh is refined. The design asks for a rise of 10% from the default size to half of it. Along an edge the rise tends to 22% from below, and the solver study's own at the edge's middle was 7% from 5 mm to 2.5 and 14% from 2.5 to 1.25, so 10% holds at the default 2.15 and not at a coarser size.",
+      "warning": "stress_at_fixture"
+    },
+    {
+      "name": "cantilever_one_depth",
+      "row": "16.1, one depth from the root",
+      "step": "SIM.6",
+      "kind": "smooth",
+      "shape": "bar",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0},
+      "fixtures": [{"type": "fixed", "faces": ["x0"]}],
+      "loads": [{"type": "force", "force": 1000, "share": "each", "faces": ["x1"], "along": "z", "reversed": true}],
+      "expected": [
+        {"what": "stress along x", "at": [10, 5, 10], "value": 540, "unit": "MPa", "formula": "P (L - x) c / I", "source": "beam theory; exact away from both ends", "floor": 0.00001, "bound": null},
+        {"what": "stress along x", "at": [50, 5, 10], "value": 300, "unit": "MPa", "formula": "P (L - x) c / I", "source": "beam theory; exact away from both ends", "floor": 0.00001, "bound": null},
+        {"what": "von Mises stress", "at": [10, 5, 10], "value": 540, "unit": "MPa", "formula": "the same: nothing else acts on the top", "source": "beam theory", "floor": 0.00001, "bound": null}
+      ],
+      "note": "With nu = 0 the wall stops nothing from thinning, and what it does to the shear dies out as e^(-3.7488 x / c), 0.00055 of itself one depth away. Spectral elements that aren't in this folder have 539.9955 there, 0.0008% under."
+    },
+    {
+      "name": "cantilever_tip",
+      "row": "16.1, a cantilever",
+      "step": "SIM.6",
+      "kind": "theory",
+      "shape": "bar",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0},
+      "fixtures": [{"type": "fixed", "faces": ["x0"]}],
+      "loads": [{"type": "force", "force": 1000, "share": "each", "faces": ["x1"], "along": "z", "reversed": true}],
+      "expected": [
+        {"what": "movement along z", "at": [100, 5, 5], "value": -1.91619047619048, "unit": "mm", "formula": "-(P L^3 / 3EI + P L / kGA)", "source": "Timoshenko's beam, k = 5/6", "floor": 0.00005, "bound": null},
+        {"what": "greatest movement", "at": "x1's edges at z0 and at z1, both", "value": 1.92150828889922, "unit": "mm", "formula": "the root of the tip's square and of (P L^2 / 2EI) h / 2 squared, along x", "source": "Timoshenko's beam, k = 5/6", "floor": 0.00011, "bound": null},
+        {"what": "reaction", "at": "x0", "value": {"force": [0, 0, 1000], "moment": [5, -100, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null, "kind": "exact"}
+      ],
+      "note": "The row gives no modulus: 210,000 MPa, as the bar's. The solid, by spectral elements that aren't in this folder, moves 1.916111 at the end face's middle (0.004% under), 1.916372 along its two edges (0.009% over), and 1.921705 in all there."
+    },
+    {
+      "name": "cylinder_total",
+      "row": "16.1, `total` over a cylinder's side and a flat face",
+      "step": "SIM.6",
+      "kind": "exact",
+      "shape": "cylinder",
+      "material": {"density": 7850, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "fixed", "faces": ["bottom"]}],
+      "loads": [{"type": "force", "force": 700, "share": "total", "faces": ["side", "top"], "along": "x", "reversed": false}],
+      "expected": [
+        {"what": "share", "at": "side", "value": 600, "unit": "N", "formula": "F x 2 pi r h / (2 pi r h + pi r^2) = F x 2h / (2h + r)", "source": "the areas by hand", "floor": 0, "bound": null},
+        {"what": "share", "at": "top", "value": 100, "unit": "N", "formula": "F x r / (2h + r)", "source": "the areas by hand", "floor": 0, "bound": null},
+        {"what": "reaction's force", "at": "bottom", "value": [-700, 0, 0], "unit": "N", "formula": "the load, turned round", "source": "statics", "floor": 0, "bound": null},
+        {"what": "reaction's moment", "at": "bottom", "value": [0, -12, 0], "unit": "N m", "formula": "-(600 x 15 + 100 x 30) about y", "source": "statics", "floor": 0, "bound": null, "kind": "smooth"}
+      ],
+      "note": "The shares and the reaction's force are exact on any mesh. The moment isn't: where a curved face's weights act is the mesh's (the design's 2.1). Shared half and half it would be -15.75 N m."
+    },
+    {
+      "name": "frequency_bar_free",
+      "row": "16.1, a bar nothing holds",
+      "step": "SIM.14",
+      "kind": "theory",
+      "shape": "bar",
+      "material": {"density": 7850, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [],
+      "loads": null,
+      "expected": [
+        {"what": "frequency", "at": null, "value": 5134.86056059074, "unit": "Hz", "formula": "the free beam's equation, below", "source": "Timoshenko's beam, k = 5/6, with its section's turning", "floor": 0.0007, "bound": null, "mode": 1},
+        {"what": "frequency", "at": null, "value": 5134.86056059074, "unit": "Hz", "formula": "the free beam's equation, below", "source": "Timoshenko's beam, k = 5/6, with its section's turning", "floor": 0.0007, "bound": null, "mode": 2},
+        {"what": "frequency", "at": null, "value": 13356.7592773378, "unit": "Hz", "formula": "the free beam's equation, below", "source": "Timoshenko's beam, k = 5/6, with its section's turning", "floor": 0.0022, "bound": null, "mode": 3},
+        {"what": "frequency", "at": null, "value": 13356.7592773378, "unit": "Hz", "formula": "the free beam's equation, below", "source": "Timoshenko's beam, k = 5/6, with its section's turning", "floor": 0.0022, "bound": null, "mode": 4}
+      ],
+      "note": "Each twice, its section being square; its first twist is near 14,700 Hz. The solid's, by spectral elements that aren't in this folder, are 5,138.2 and 13,385.",
+      "modes": 4,
+      "rigid": [{"motion": "slide", "axis": "x"}, {"motion": "slide", "axis": "y"}, {"motion": "slide", "axis": "z"}, {"motion": "turn", "axis": "x", "point": [50, 5, 5]}, {"motion": "turn", "axis": "y", "point": [50, 5, 5]}, {"motion": "turn", "axis": "z", "point": [50, 5, 5]}]
+    },
+    {
+      "name": "frequency_bar_held",
+      "row": "16.1, the bar's frequencies",
+      "step": "SIM.14",
+      "kind": "exact",
+      "shape": "bar_1000",
+      "material": {"density": 7900, "elastic_modulus": 210000, "poisson_ratio": 0},
+      "fixtures": [{"type": "roller", "faces": ["x0"]}, {"type": "roller", "faces": ["y0"]}, {"type": "roller", "faces": ["z0"]}],
+      "loads": null,
+      "expected": [
+        {"what": "frequency", "at": null, "value": 1288.95011736812, "unit": "Hz", "formula": "1 sqrt(E / rho) / 4L", "source": "a bar's waves along it, one-dimensional and exact with nu = 0", "floor": 0.000005, "bound": null, "mode": 1},
+        {"what": "frequency", "at": null, "value": 3866.85035210436, "unit": "Hz", "formula": "3 sqrt(E / rho) / 4L", "source": "a bar's waves along it, one-dimensional and exact with nu = 0", "floor": 0.000005, "bound": null, "mode": 2},
+        {"what": "frequency", "at": null, "value": 6444.7505868406, "unit": "Hz", "formula": "5 sqrt(E / rho) / 4L", "source": "a bar's waves along it, one-dimensional and exact with nu = 0", "floor": 0.000005, "bound": null, "mode": 3}
+      ],
+      "note": "On rollers on two sides that meet, its bending, its twist, and its two sides' breathing in and out below some 80 kHz are gone. The odd multiples of the first.",
+      "modes": 3,
+      "rigid": []
+    },
+    {
+      "name": "frequency_bar_sliding",
+      "row": "16.1, the same, on the two sides alone",
+      "step": "SIM.14",
+      "kind": "exact",
+      "shape": "bar_1000",
+      "material": {"density": 7900, "elastic_modulus": 210000, "poisson_ratio": 0},
+      "fixtures": [{"type": "roller", "faces": ["y0"]}, {"type": "roller", "faces": ["z0"]}],
+      "loads": null,
+      "expected": [
+        {"what": "frequency", "at": null, "value": 2577.90023473624, "unit": "Hz", "formula": "1 sqrt(E / rho) / 2L", "source": "a bar's waves along it, one-dimensional and exact with nu = 0", "floor": 0.000005, "bound": null, "mode": 1},
+        {"what": "frequency", "at": null, "value": 5155.80046947248, "unit": "Hz", "formula": "2 sqrt(E / rho) / 2L", "source": "a bar's waves along it, one-dimensional and exact with nu = 0", "floor": 0.000005, "bound": null, "mode": 2},
+        {"what": "frequency", "at": null, "value": 7733.70070420872, "unit": "Hz", "formula": "3 sqrt(E / rho) / 2L", "source": "a bar's waves along it, one-dimensional and exact with nu = 0", "floor": 0.000005, "bound": null, "mode": 3}
+      ],
+      "note": "The whole multiples of the first.",
+      "modes": 3,
+      "rigid": [{"motion": "slide", "axis": "x"}]
+    },
+    {
+      "name": "frequency_block_free",
+      "row": "16.1, a block nothing holds",
+      "step": "SIM.14",
+      "kind": "exact",
+      "shape": "block",
+      "material": {"density": 7850, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [],
+      "loads": null,
+      "expected": [
+        {"what": "free motions", "at": null, "value": 6, "unit": "", "formula": "three slides, and three turns about its centre of mass", "source": "statics", "floor": 0, "bound": null}
+      ],
+      "note": "Slides before turns. `modes` counts from the first above them.",
+      "modes": 8,
+      "rigid": [{"motion": "slide", "axis": "x"}, {"motion": "slide", "axis": "y"}, {"motion": "slide", "axis": "z"}, {"motion": "turn", "axis": "x", "point": [30, 20, 15]}, {"motion": "turn", "axis": "y", "point": [30, 20, 15]}, {"motion": "turn", "axis": "z", "point": [30, 20, 15]}]
+    },
+    {
+      "name": "frequency_cantilever",
+      "row": "16.1, a cantilever's",
+      "step": "SIM.14",
+      "kind": "theory",
+      "shape": "bar",
+      "material": {"density": 7850, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "fixed", "faces": ["x0"]}],
+      "loads": null,
+      "expected": [
+        {"what": "frequency", "at": null, "value": 828.943626933222, "unit": "Hz", "formula": "the held beam's equation, below", "source": "Timoshenko's beam, k = 5/6, with its section's turning", "floor": 0.0045, "bound": null, "mode": 1},
+        {"what": "frequency", "at": null, "value": 828.943626933222, "unit": "Hz", "formula": "the held beam's equation, below", "source": "Timoshenko's beam, k = 5/6, with its section's turning", "floor": 0.0045, "bound": null, "mode": 2}
+      ],
+      "note": "A pair, each in the other's `near`. The wall also stops the section from thinning, which the beam leaves out: the solid's, by spectral elements that aren't in this folder, is 832.7, 0.45% over.",
+      "modes": 2,
+      "rigid": [],
+      "near": [[1, 2]]
+    },
+    {
+      "name": "frequency_strip_free",
+      "row": "16.1, a free strip",
+      "step": "SIM.14",
+      "kind": "theory",
+      "shape": "strip_free",
+      "material": {"density": 7850, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [],
+      "loads": null,
+      "expected": [
+        {"what": "frequency", "at": null, "value": 5.31660127632597, "unit": "Hz", "formula": "z^2 / (2 pi L^2) sqrt(E / rho) h / sqrt(12), cos z cosh z = 1, z = 4.7300407", "source": "Euler and Bernoulli's beam", "floor": 0.0001, "bound": null, "mode": 1}
+      ],
+      "note": "Shear and turning take 4 parts in a million off it.",
+      "modes": 1,
+      "rigid": [{"motion": "slide", "axis": "x"}, {"motion": "slide", "axis": "y"}, {"motion": "slide", "axis": "z"}, {"motion": "turn", "axis": "x", "point": [500, 5, 0.5]}, {"motion": "turn", "axis": "y", "point": [500, 5, 0.5]}, {"motion": "turn", "axis": "z", "point": [500, 5, 0.5]}]
+    },
+    {
+      "name": "frequency_strip_rubber",
+      "row": "16.1, a rubber strip",
+      "step": "SIM.14",
+      "kind": "theory",
+      "shape": "strip_rubber",
+      "material": {"density": 1100, "elastic_modulus": 1, "poisson_ratio": 0},
+      "fixtures": [{"type": "fixed", "faces": ["x0"]}],
+      "loads": null,
+      "expected": [
+        {"what": "frequency", "at": null, "value": 0.0304413519139712, "unit": "Hz", "formula": "z^2 / (2 pi L^2) sqrt(E / rho) h / sqrt(12), cos z cosh z = -1, z = 1.8751041", "source": "Euler and Bernoulli's beam", "floor": 0.0001, "bound": null, "mode": 1},
+        {"what": "frequency", "at": null, "value": 0.190772696004696, "unit": "Hz", "formula": "z^2 / (2 pi L^2) sqrt(E / rho) h / sqrt(12), cos z cosh z = -1, z = 4.6940911", "source": "Euler and Bernoulli's beam", "floor": 0.0001, "bound": null, "mode": 2, "never_first": true}
+      ],
+      "note": "Asked for one mode, the first is the answer. `ccx` looks nearest an eigenvalue of 1, 0.1592 Hz, and the second is nearer.",
+      "modes": 1,
+      "rigid": []
+    },
+    {
+      "name": "nafems_le10",
+      "row": "16.1, NAFEMS LE10",
+      "step": "SIM.6",
+      "kind": "published",
+      "shape": null,
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": null,
+      "loads": null,
+      "expected": [
+        {"what": "stress along y", "at": [2000, 0, 300], "value": -5.38, "unit": "MPa", "formula": "none: a published figure", "source": "NAFEMS LE10 (The Standard NAFEMS Benchmarks, TNSB, Rev. 3, October 1990), as the Abaqus Benchmarks Manual 6.9, 4.2.10, cites it", "floor": null, "bound": null}
+      ],
+      "note": "In mm: between the ellipses (x/2000)^2 + (y/1000)^2 = 1 and (x/3250)^2 + (y/2750)^2 = 1, x and y at least 0, from z = -300 to 300. Held: y on y = 0; x on x = 0; x and y on the outer face; z along that face's line at z = 0. 1 MPa down on the top. Spectral elements that aren't in this folder come to between -5.34 and -5.36, and the solver study's finest meshes to -5.34 and -5.40, so the figure itself may be some 0.6% over. The solid needs no ellipse drawn: a circle of 3,250 on a frame tipped about x, padded along z, is the outer wall (its tip's cosine 2750/3250), one of 2,000 tipped 60 degrees the inner, each cut square by a box, and two halves fused at z = 0 leave the line it's held along an edge."
+    },
+    {
+      "name": "pipe",
+      "row": "16.1, a thick cylinder",
+      "step": "SIM.6",
+      "kind": "smooth",
+      "shape": "pipe_quarter",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "roller", "faces": ["x0"]}, {"type": "roller", "faces": ["y0"]}, {"type": "roller", "faces": ["z0"]}],
+      "loads": [{"type": "pressure", "pressure": 1, "faces": ["bore"], "reversed": false}],
+      "expected": [
+        {"what": "hoop stress", "at": "r = 30", "value": 2.125, "unit": "MPa", "formula": "p (b^2 + a^2) / (b^2 - a^2)", "source": "Lame's thick cylinder, its ends free: exact for the solid, since sigma_r + sigma_theta is even", "floor": 0.000005, "bound": null},
+        {"what": "radial stress", "at": "r = 30", "value": -1, "unit": "MPa", "formula": "-p", "source": "Lame's thick cylinder, its ends free: exact for the solid, since sigma_r + sigma_theta is even", "floor": 0.000005, "bound": null},
+        {"what": "von Mises stress", "at": "r = 30", "value": 2.764168048437, "unit": "MPa", "formula": "sqrt(((s_t - s_r)^2 + s_r^2 + s_t^2) / 2)", "source": "Lame's thick cylinder, its ends free: exact for the solid, since sigma_r + sigma_theta is even", "floor": 0.000005, "bound": null},
+        {"what": "hoop stress", "at": "r = 50", "value": 1.125, "unit": "MPa", "formula": "2 p a^2 / (b^2 - a^2)", "source": "Lame's thick cylinder, its ends free: exact for the solid, since sigma_r + sigma_theta is even", "floor": 0.000005, "bound": null},
+        {"what": "movement outward", "at": "r = 30", "value": 0.000346428571428571, "unit": "mm", "formula": "(a / E) (s_t - nu s_r)", "source": "Lame's thick cylinder, its ends free: exact for the solid, since sigma_r + sigma_theta is even", "floor": 0.000005, "bound": null},
+        {"what": "movement outward", "at": "r = 50", "value": 0.000267857142857143, "unit": "mm", "formula": "(b / E) s_t", "source": "Lame's thick cylinder, its ends free: exact for the solid, since sigma_r + sigma_theta is even", "floor": 0.000005, "bound": null},
+        {"what": "movement along z", "at": "z1", "value": -0.0000321428571428571, "unit": "mm", "formula": "-nu (s_r + s_t) L / E", "source": "Lame's thick cylinder, its ends free: exact for the solid, since sigma_r + sigma_theta is even", "floor": 0.000005, "bound": null},
+        {"what": "greatest movement", "at": "r = 30 on z1", "value": 0.000347916539370216, "unit": "mm", "formula": "the root of the outward's and z's squares", "source": "Lame's thick cylinder, its ends free: exact for the solid, since sigma_r + sigma_theta is even", "floor": 0.000005, "bound": null},
+        {"what": "reaction's force", "at": "x0", "value": [-600, 0, 0], "unit": "N", "formula": "-p a L, the pressure on the bore as seen along x", "source": "statics; exact on any mesh, as the bore's four edges lie in the planes they should", "floor": 0, "bound": null, "kind": "exact"},
+        {"what": "reaction's force", "at": "y0", "value": [0, -600, 0], "unit": "N", "formula": "-p a L", "source": "statics", "floor": 0, "bound": null, "kind": "exact"},
+        {"what": "reaction's force", "at": "z0", "value": [0, 0, 0], "unit": "N", "formula": "nothing acts along z", "source": "statics", "floor": 0, "bound": null, "kind": "exact"},
+        {"what": "reaction's moment, all three", "at": "all", "value": [6, -6, 0], "unit": "N m", "formula": "(p a L^2 / 2, -p a L^2 / 2, 0): the push passes through the axis at half the height", "source": "statics", "floor": 0, "bound": null}
+      ],
+      "note": "A quarter, on rollers on its two cuts and one end. Its highest stress is on the bore. With a roller on both ends it would be another answer (plane strain)."
+    },
+    {
+      "name": "stepped_block",
+      "row": "16.1, a stepped block",
+      "step": "SIM.6",
+      "kind": "exact",
+      "shape": "stepped_block",
+      "material": {"density": 7850, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "fixed", "faces": ["bottom"]}],
+      "loads": null,
+      "expected": [],
+      "note": "Fixed on its bottom, one load at a time. Each load's resultant acts at its face's centroid, or the body's; the moments are about the origin, and `moment_about` about `about`. All four lower sides share an edge with the held face, so part of a load on one goes straight into the fixture. Any mesh: a flat, straight-edged face's nodal forces keep its load's force and moment, and the solve keeps both.",
+      "about": [10, -20, 30],
+      "rows": [
+        {"name": "gravity-face", "load": {"type": "gravity", "acceleration": 9.80665, "along": {"face": "lower_slant"}, "reversed": false}, "step": "SIM.8", "force": [-2.86004278728, -2.14503209046, 0], "moment": [0.02342075735979, -0.03122767647972, -0.01304755953732], "moment_about": [-0.04093020535401, 0.05457360713868, 0.06560361711288]},
+        {"name": "gravity-face-reversed", "load": {"type": "gravity", "acceleration": 9.80665, "along": {"face": "lower_slant"}, "reversed": true}, "step": "SIM.8", "force": [2.86004278728, 2.14503209046, 0], "moment": [-0.02342075735979, 0.03122767647972, 0.01304755953732], "moment_about": [0.04093020535401, -0.05457360713868, -0.06560361711288]},
+        {"name": "gravity-plane", "load": {"type": "gravity", "acceleration": 9.80665, "along": {"plane": "through_corners"}, "reversed": false}, "step": "SIM.8", "force": [-1.287019254276, -1.716025672368, -2.86004278728], "moment": [-0.031768645813128, 0.070684627235166, -0.028114885725192], "moment_about": [-0.140450271729768, 0.080694776990646, 0.014785756084008]},
+        {"name": "gravity-plane-reversed", "load": {"type": "gravity", "acceleration": 9.80665, "along": {"plane": "through_corners"}, "reversed": true}, "step": "SIM.8", "force": [1.287019254276, 1.716025672368, 2.86004278728], "moment": [0.031768645813128, -0.070684627235166, 0.028114885725192], "moment_about": [0.140450271729768, -0.080694776990646, -0.014785756084008]},
+        {"name": "gravity-plane_reversed", "load": {"type": "gravity", "acceleration": 9.80665, "along": {"plane": "through_corners", "plane_reversed": true}, "reversed": false}, "step": "SIM.8", "force": [1.287019254276, 1.716025672368, 2.86004278728], "moment": [0.031768645813128, -0.070684627235166, 0.028114885725192], "moment_about": [0.140450271729768, -0.080694776990646, -0.014785756084008]},
+        {"name": "gravity-plane_reversed-reversed", "load": {"type": "gravity", "acceleration": 9.80665, "along": {"plane": "through_corners", "plane_reversed": true}, "reversed": true}, "step": "SIM.8", "force": [-1.287019254276, -1.716025672368, -2.86004278728], "moment": [-0.031768645813128, 0.070684627235166, -0.028114885725192], "moment_about": [-0.140450271729768, 0.080694776990646, 0.014785756084008]},
+        {"name": "gravity-x", "load": {"type": "gravity", "acceleration": 9.80665, "along": "x", "reversed": false}, "step": "SIM.6", "force": [-3.5750534841, 0, 0], "moment": [0, -0.03903459559965, 0.0631315646262], "moment_about": [0, 0.06821700892335, 0.1346326343082]},
+        {"name": "gravity-x-reversed", "load": {"type": "gravity", "acceleration": 9.80665, "along": "x", "reversed": true}, "step": "SIM.6", "force": [3.5750534841, 0, 0], "moment": [0, 0.03903459559965, -0.0631315646262], "moment_about": [0, -0.06821700892335, -0.1346326343082]},
+        {"name": "gravity-y", "load": {"type": "gravity", "acceleration": 9.80665, "along": "y", "reversed": false}, "step": "SIM.6", "force": [0, -3.5750534841, 0], "moment": [0.03903459559965, 0, -0.1059213520638], "moment_about": [-0.06821700892335, 0, -0.0701708172228]},
+        {"name": "gravity-y-reversed", "load": {"type": "gravity", "acceleration": 9.80665, "along": "y", "reversed": true}, "step": "SIM.6", "force": [0, 3.5750534841, 0], "moment": [-0.03903459559965, 0, 0.1059213520638], "moment_about": [0.06821700892335, 0, 0.0701708172228]},
+        {"name": "gravity-z", "load": {"type": "gravity", "acceleration": 9.80665, "along": "z", "reversed": false}, "step": "SIM.6", "force": [0, 0, -3.5750534841], "moment": [-0.0631315646262, 0.1059213520638, 0], "moment_about": [-0.1346326343082, 0.0701708172228, 0]},
+        {"name": "gravity-z-reversed", "load": {"type": "gravity", "acceleration": 9.80665, "along": "z", "reversed": true}, "step": "SIM.6", "force": [0, 0, 3.5750534841], "moment": [0.0631315646262, -0.1059213520638, 0], "moment_about": [0.1346326343082, -0.0701708172228, 0]},
+        {"name": "ledge-force-face", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["ledge"], "reversed": false}, "step": "SIM.8", "force": [-800, -600, 0], "moment": [10.8, -14.4, -1.68666666666667], "moment_about": [-7.2, 9.6, 20.3133333333333]},
+        {"name": "ledge-force-face-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["ledge"], "reversed": true}, "step": "SIM.8", "force": [800, 600, 0], "moment": [-10.8, 14.4, 1.68666666666667], "moment_about": [7.2, -9.6, -20.3133333333333]},
+        {"name": "ledge-force-normal", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["ledge"], "reversed": false}, "step": "SIM.6", "force": [0, 0, 1000], "moment": [19.1916666666667, -28.4, 0], "moment_about": [39.1916666666667, -18.4, 0]},
+        {"name": "ledge-force-normal-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["ledge"], "reversed": true}, "step": "SIM.6", "force": [0, 0, -1000], "moment": [-19.1916666666667, 28.4, 0], "moment_about": [-39.1916666666667, 18.4, 0]},
+        {"name": "ledge-force-plane", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["ledge"], "reversed": false}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [-6.71333333333333, 16.24, -6.723], "moment_about": [-37.1133333333333, 19.04, 5.277]},
+        {"name": "ledge-force-plane-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["ledge"], "reversed": true}, "step": "SIM.8", "force": [360, 480, 800], "moment": [6.71333333333333, -16.24, 6.723], "moment_about": [37.1133333333333, -19.04, -5.277]},
+        {"name": "ledge-force-plane_reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["ledge"], "reversed": false}, "step": "SIM.8", "force": [360, 480, 800], "moment": [6.71333333333333, -16.24, 6.723], "moment_about": [37.1133333333333, -19.04, -5.277]},
+        {"name": "ledge-force-plane_reversed-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["ledge"], "reversed": true}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [-6.71333333333333, 16.24, -6.723], "moment_about": [-37.1133333333333, 19.04, 5.277]},
+        {"name": "ledge-force-x", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["ledge"], "reversed": false}, "step": "SIM.6", "force": [-1000, 0, 0], "moment": [0, -18, 19.1916666666667], "moment_about": [0, 12, 39.1916666666667]},
+        {"name": "ledge-force-x-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["ledge"], "reversed": true}, "step": "SIM.6", "force": [1000, 0, 0], "moment": [0, 18, -19.1916666666667], "moment_about": [0, -12, -39.1916666666667]},
+        {"name": "ledge-force-y", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["ledge"], "reversed": false}, "step": "SIM.6", "force": [0, -1000, 0], "moment": [18, 0, -28.4], "moment_about": [-12, 0, -18.4]},
+        {"name": "ledge-force-y-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["ledge"], "reversed": true}, "step": "SIM.6", "force": [0, 1000, 0], "moment": [-18, 0, 28.4], "moment_about": [12, 0, 18.4]},
+        {"name": "ledge-force-z", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["ledge"], "reversed": false}, "step": "SIM.6", "force": [0, 0, -1000], "moment": [-19.1916666666667, 28.4, 0], "moment_about": [-39.1916666666667, 18.4, 0]},
+        {"name": "ledge-force-z-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["ledge"], "reversed": true}, "step": "SIM.6", "force": [0, 0, 1000], "moment": [19.1916666666667, -28.4, 0], "moment_about": [39.1916666666667, -18.4, 0]},
+        {"name": "ledge-pressure", "load": {"type": "pressure", "pressure": 2, "faces": ["ledge"], "reversed": false}, "step": "SIM.6", "force": [0, 0, 3840], "moment": [73.696, -109.056, 0], "moment_about": [150.496, -70.656, 0]},
+        {"name": "ledge-pressure-reversed", "load": {"type": "pressure", "pressure": 2, "faces": ["ledge"], "reversed": true}, "step": "SIM.6", "force": [0, 0, -3840], "moment": [-73.696, 109.056, 0], "moment_about": [-150.496, 70.656, 0]},
+        {"name": "lower_slant-force-face", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["lower_slant"], "reversed": false}, "step": "SIM.8", "force": [-800, -600, 0], "moment": [5.4, -7.2, -18.2], "moment_about": [-12.6, 16.8, 3.8]},
+        {"name": "lower_slant-force-face-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["lower_slant"], "reversed": true}, "step": "SIM.8", "force": [800, 600, 0], "moment": [-5.4, 7.2, 18.2], "moment_about": [12.6, -16.8, -3.8]},
+        {"name": "lower_slant-force-normal", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["lower_slant"], "reversed": false}, "step": "SIM.6", "force": [800, 600, 0], "moment": [-5.4, 7.2, 18.2], "moment_about": [12.6, -16.8, -3.8]},
+        {"name": "lower_slant-force-normal-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["lower_slant"], "reversed": true}, "step": "SIM.6", "force": [-800, -600, 0], "moment": [5.4, -7.2, -18.2], "moment_about": [-12.6, 16.8, 3.8]},
+        {"name": "lower_slant-force-plane", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["lower_slant"], "reversed": false}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [-11.68, 42.36, -20.16], "moment_about": [-42.08, 45.16, -8.16]},
+        {"name": "lower_slant-force-plane-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["lower_slant"], "reversed": true}, "step": "SIM.8", "force": [360, 480, 800], "moment": [11.68, -42.36, 20.16], "moment_about": [42.08, -45.16, 8.16]},
+        {"name": "lower_slant-force-plane_reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["lower_slant"], "reversed": false}, "step": "SIM.8", "force": [360, 480, 800], "moment": [11.68, -42.36, 20.16], "moment_about": [42.08, -45.16, 8.16]},
+        {"name": "lower_slant-force-plane_reversed-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["lower_slant"], "reversed": true}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [-11.68, 42.36, -20.16], "moment_about": [-42.08, 45.16, -8.16]},
+        {"name": "lower_slant-force-x", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["lower_slant"], "reversed": false}, "step": "SIM.6", "force": [-1000, 0, 0], "moment": [0, -9, 20], "moment_about": [0, 21, 40]},
+        {"name": "lower_slant-force-x-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["lower_slant"], "reversed": true}, "step": "SIM.6", "force": [1000, 0, 0], "moment": [0, 9, -20], "moment_about": [0, -21, -40]},
+        {"name": "lower_slant-force-y", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["lower_slant"], "reversed": false}, "step": "SIM.6", "force": [0, -1000, 0], "moment": [9, 0, -57], "moment_about": [-21, 0, -47]},
+        {"name": "lower_slant-force-y-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["lower_slant"], "reversed": true}, "step": "SIM.6", "force": [0, 1000, 0], "moment": [-9, 0, 57], "moment_about": [21, 0, 47]},
+        {"name": "lower_slant-force-z", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["lower_slant"], "reversed": false}, "step": "SIM.6", "force": [0, 0, -1000], "moment": [-20, 57, 0], "moment_about": [-40, 47, 0]},
+        {"name": "lower_slant-force-z-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["lower_slant"], "reversed": true}, "step": "SIM.6", "force": [0, 0, 1000], "moment": [20, -57, 0], "moment_about": [40, -47, 0]},
+        {"name": "lower_slant-pressure", "load": {"type": "pressure", "pressure": 2, "faces": ["lower_slant"], "reversed": false}, "step": "SIM.6", "force": [1440, 1080, 0], "moment": [-9.72, 12.96, 32.76], "moment_about": [22.68, -30.24, -6.84]},
+        {"name": "lower_slant-pressure-reversed", "load": {"type": "pressure", "pressure": 2, "faces": ["lower_slant"], "reversed": true}, "step": "SIM.6", "force": [-1440, -1080, 0], "moment": [9.72, -12.96, -32.76], "moment_about": [-22.68, 30.24, 6.84]},
+        {"name": "lower_x0-force-face", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["lower_x0"], "reversed": false}, "step": "SIM.8", "force": [-800, -600, 0], "moment": [5.4, -7.2, 16], "moment_about": [-12.6, 16.8, 38]},
+        {"name": "lower_x0-force-face-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["lower_x0"], "reversed": true}, "step": "SIM.8", "force": [800, 600, 0], "moment": [-5.4, 7.2, -16], "moment_about": [12.6, -16.8, -38]},
+        {"name": "lower_x0-force-normal", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["lower_x0"], "reversed": false}, "step": "SIM.6", "force": [-1000, 0, 0], "moment": [0, -9, 20], "moment_about": [0, 21, 40]},
+        {"name": "lower_x0-force-normal-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["lower_x0"], "reversed": true}, "step": "SIM.6", "force": [1000, 0, 0], "moment": [0, 9, -20], "moment_about": [0, -21, -40]},
+        {"name": "lower_x0-force-plane", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["lower_x0"], "reversed": false}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [-11.68, -3.24, 7.2], "moment_about": [-42.08, -0.44, 19.2]},
+        {"name": "lower_x0-force-plane-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["lower_x0"], "reversed": true}, "step": "SIM.8", "force": [360, 480, 800], "moment": [11.68, 3.24, -7.2], "moment_about": [42.08, 0.44, -19.2]},
+        {"name": "lower_x0-force-plane_reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["lower_x0"], "reversed": false}, "step": "SIM.8", "force": [360, 480, 800], "moment": [11.68, 3.24, -7.2], "moment_about": [42.08, 0.44, -19.2]},
+        {"name": "lower_x0-force-plane_reversed-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["lower_x0"], "reversed": true}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [-11.68, -3.24, 7.2], "moment_about": [-42.08, -0.44, 19.2]},
+        {"name": "lower_x0-force-x", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["lower_x0"], "reversed": false}, "step": "SIM.6", "force": [-1000, 0, 0], "moment": [0, -9, 20], "moment_about": [0, 21, 40]},
+        {"name": "lower_x0-force-x-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["lower_x0"], "reversed": true}, "step": "SIM.6", "force": [1000, 0, 0], "moment": [0, 9, -20], "moment_about": [0, -21, -40]},
+        {"name": "lower_x0-force-y", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["lower_x0"], "reversed": false}, "step": "SIM.6", "force": [0, -1000, 0], "moment": [9, 0, 0], "moment_about": [-21, 0, 10]},
+        {"name": "lower_x0-force-y-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["lower_x0"], "reversed": true}, "step": "SIM.6", "force": [0, 1000, 0], "moment": [-9, 0, 0], "moment_about": [21, 0, -10]},
+        {"name": "lower_x0-force-z", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["lower_x0"], "reversed": false}, "step": "SIM.6", "force": [0, 0, -1000], "moment": [-20, 0, 0], "moment_about": [-40, -10, 0]},
+        {"name": "lower_x0-force-z-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["lower_x0"], "reversed": true}, "step": "SIM.6", "force": [0, 0, 1000], "moment": [20, 0, 0], "moment_about": [40, 10, 0]},
+        {"name": "lower_x0-pressure", "load": {"type": "pressure", "pressure": 2, "faces": ["lower_x0"], "reversed": false}, "step": "SIM.6", "force": [-1440, 0, 0], "moment": [0, -12.96, 28.8], "moment_about": [0, 30.24, 57.6]},
+        {"name": "lower_x0-pressure-reversed", "load": {"type": "pressure", "pressure": 2, "faces": ["lower_x0"], "reversed": true}, "step": "SIM.6", "force": [1440, 0, 0], "moment": [0, 12.96, -28.8], "moment_about": [0, -30.24, -57.6]},
+        {"name": "lower_y0-force-face", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["lower_y0"], "reversed": false}, "step": "SIM.8", "force": [-800, -600, 0], "moment": [5.4, -7.2, -21.6], "moment_about": [-12.6, 16.8, 0.4]},
+        {"name": "lower_y0-force-face-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["lower_y0"], "reversed": true}, "step": "SIM.8", "force": [800, 600, 0], "moment": [-5.4, 7.2, 21.6], "moment_about": [12.6, -16.8, -0.4]},
+        {"name": "lower_y0-force-normal", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["lower_y0"], "reversed": false}, "step": "SIM.6", "force": [0, -1000, 0], "moment": [9, 0, -36], "moment_about": [-21, 0, -26]},
+        {"name": "lower_y0-force-normal-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["lower_y0"], "reversed": true}, "step": "SIM.6", "force": [0, 1000, 0], "moment": [-9, 0, 36], "moment_about": [21, 0, 26]},
+        {"name": "lower_y0-force-plane", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["lower_y0"], "reversed": false}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [4.32, 25.56, -17.28], "moment_about": [-26.08, 28.36, -5.28]},
+        {"name": "lower_y0-force-plane-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["lower_y0"], "reversed": true}, "step": "SIM.8", "force": [360, 480, 800], "moment": [-4.32, -25.56, 17.28], "moment_about": [26.08, -28.36, 5.28]},
+        {"name": "lower_y0-force-plane_reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["lower_y0"], "reversed": false}, "step": "SIM.8", "force": [360, 480, 800], "moment": [-4.32, -25.56, 17.28], "moment_about": [26.08, -28.36, 5.28]},
+        {"name": "lower_y0-force-plane_reversed-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["lower_y0"], "reversed": true}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [4.32, 25.56, -17.28], "moment_about": [-26.08, 28.36, -5.28]},
+        {"name": "lower_y0-force-x", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["lower_y0"], "reversed": false}, "step": "SIM.6", "force": [-1000, 0, 0], "moment": [0, -9, 0], "moment_about": [0, 21, 20]},
+        {"name": "lower_y0-force-x-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["lower_y0"], "reversed": true}, "step": "SIM.6", "force": [1000, 0, 0], "moment": [0, 9, 0], "moment_about": [0, -21, -20]},
+        {"name": "lower_y0-force-y", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["lower_y0"], "reversed": false}, "step": "SIM.6", "force": [0, -1000, 0], "moment": [9, 0, -36], "moment_about": [-21, 0, -26]},
+        {"name": "lower_y0-force-y-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["lower_y0"], "reversed": true}, "step": "SIM.6", "force": [0, 1000, 0], "moment": [-9, 0, 36], "moment_about": [21, 0, 26]},
+        {"name": "lower_y0-force-z", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["lower_y0"], "reversed": false}, "step": "SIM.6", "force": [0, 0, -1000], "moment": [0, 36, 0], "moment_about": [-20, 26, 0]},
+        {"name": "lower_y0-force-z-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["lower_y0"], "reversed": true}, "step": "SIM.6", "force": [0, 0, 1000], "moment": [0, -36, 0], "moment_about": [20, -26, 0]},
+        {"name": "lower_y0-pressure", "load": {"type": "pressure", "pressure": 2, "faces": ["lower_y0"], "reversed": false}, "step": "SIM.6", "force": [0, -2592, 0], "moment": [23.328, 0, -93.312], "moment_about": [-54.432, 0, -67.392]},
+        {"name": "lower_y0-pressure-reversed", "load": {"type": "pressure", "pressure": 2, "faces": ["lower_y0"], "reversed": true}, "step": "SIM.6", "force": [0, 2592, 0], "moment": [-23.328, 0, 93.312], "moment_about": [54.432, 0, 67.392]},
+        {"name": "lower_y1-force-face", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["lower_y1"], "reversed": false}, "step": "SIM.8", "force": [-800, -600, 0], "moment": [5.4, -7.2, 19.4], "moment_about": [-12.6, 16.8, 41.4]},
+        {"name": "lower_y1-force-face-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["lower_y1"], "reversed": true}, "step": "SIM.8", "force": [800, 600, 0], "moment": [-5.4, 7.2, -19.4], "moment_about": [12.6, -16.8, -41.4]},
+        {"name": "lower_y1-force-normal", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["lower_y1"], "reversed": false}, "step": "SIM.6", "force": [0, 1000, 0], "moment": [-9, 0, 21], "moment_about": [21, 0, 11]},
+        {"name": "lower_y1-force-normal-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["lower_y1"], "reversed": true}, "step": "SIM.6", "force": [0, -1000, 0], "moment": [9, 0, -21], "moment_about": [-21, 0, -11]},
+        {"name": "lower_y1-force-plane", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["lower_y1"], "reversed": false}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [-27.68, 13.56, 4.32], "moment_about": [-58.08, 16.36, 16.32]},
+        {"name": "lower_y1-force-plane-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["lower_y1"], "reversed": true}, "step": "SIM.8", "force": [360, 480, 800], "moment": [27.68, -13.56, -4.32], "moment_about": [58.08, -16.36, -16.32]},
+        {"name": "lower_y1-force-plane_reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["lower_y1"], "reversed": false}, "step": "SIM.8", "force": [360, 480, 800], "moment": [27.68, -13.56, -4.32], "moment_about": [58.08, -16.36, -16.32]},
+        {"name": "lower_y1-force-plane_reversed-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["lower_y1"], "reversed": true}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [-27.68, 13.56, 4.32], "moment_about": [-58.08, 16.36, 16.32]},
+        {"name": "lower_y1-force-x", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["lower_y1"], "reversed": false}, "step": "SIM.6", "force": [-1000, 0, 0], "moment": [0, -9, 40], "moment_about": [0, 21, 60]},
+        {"name": "lower_y1-force-x-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["lower_y1"], "reversed": true}, "step": "SIM.6", "force": [1000, 0, 0], "moment": [0, 9, -40], "moment_about": [0, -21, -60]},
+        {"name": "lower_y1-force-y", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["lower_y1"], "reversed": false}, "step": "SIM.6", "force": [0, -1000, 0], "moment": [9, 0, -21], "moment_about": [-21, 0, -11]},
+        {"name": "lower_y1-force-y-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["lower_y1"], "reversed": true}, "step": "SIM.6", "force": [0, 1000, 0], "moment": [-9, 0, 21], "moment_about": [21, 0, 11]},
+        {"name": "lower_y1-force-z", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["lower_y1"], "reversed": false}, "step": "SIM.6", "force": [0, 0, -1000], "moment": [-40, 21, 0], "moment_about": [-60, 11, 0]},
+        {"name": "lower_y1-force-z-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["lower_y1"], "reversed": true}, "step": "SIM.6", "force": [0, 0, 1000], "moment": [40, -21, 0], "moment_about": [60, -11, 0]},
+        {"name": "lower_y1-pressure", "load": {"type": "pressure", "pressure": 2, "faces": ["lower_y1"], "reversed": false}, "step": "SIM.6", "force": [0, 1512, 0], "moment": [-13.608, 0, 31.752], "moment_about": [31.752, 0, 16.632]},
+        {"name": "lower_y1-pressure-reversed", "load": {"type": "pressure", "pressure": 2, "faces": ["lower_y1"], "reversed": true}, "step": "SIM.6", "force": [0, -1512, 0], "moment": [13.608, 0, -31.752], "moment_about": [-31.752, 0, -16.632]},
+        {"name": "top-force-face", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["top"], "reversed": false}, "step": "SIM.8", "force": [-800, -600, 0], "moment": [19.8, -26.4, -9.36], "moment_about": [1.8, -2.4, 12.64]},
+        {"name": "top-force-face-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["top"], "reversed": true}, "step": "SIM.8", "force": [800, 600, 0], "moment": [-19.8, 26.4, 9.36], "moment_about": [-1.8, 2.4, -12.64]},
+        {"name": "top-force-normal", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["top"], "reversed": false}, "step": "SIM.6", "force": [0, 0, 1000], "moment": [13.2, -33.2, 0], "moment_about": [33.2, -23.2, 0]},
+        {"name": "top-force-normal-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["top"], "reversed": true}, "step": "SIM.6", "force": [0, 0, -1000], "moment": [-13.2, 33.2, 0], "moment_about": [-33.2, 23.2, 0]},
+        {"name": "top-force-plane", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["top"], "reversed": false}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [5.28, 14.68, -11.184], "moment_about": [-25.12, 17.48, 0.816]},
+        {"name": "top-force-plane-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["top"], "reversed": true}, "step": "SIM.8", "force": [360, 480, 800], "moment": [-5.28, -14.68, 11.184], "moment_about": [25.12, -17.48, -0.816]},
+        {"name": "top-force-plane_reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["top"], "reversed": false}, "step": "SIM.8", "force": [360, 480, 800], "moment": [-5.28, -14.68, 11.184], "moment_about": [25.12, -17.48, -0.816]},
+        {"name": "top-force-plane_reversed-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["top"], "reversed": true}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [5.28, 14.68, -11.184], "moment_about": [-25.12, 17.48, 0.816]},
+        {"name": "top-force-x", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["top"], "reversed": false}, "step": "SIM.6", "force": [-1000, 0, 0], "moment": [0, -33, 13.2], "moment_about": [0, -3, 33.2]},
+        {"name": "top-force-x-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["top"], "reversed": true}, "step": "SIM.6", "force": [1000, 0, 0], "moment": [0, 33, -13.2], "moment_about": [0, 3, -33.2]},
+        {"name": "top-force-y", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["top"], "reversed": false}, "step": "SIM.6", "force": [0, -1000, 0], "moment": [33, 0, -33.2], "moment_about": [3, 0, -23.2]},
+        {"name": "top-force-y-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["top"], "reversed": true}, "step": "SIM.6", "force": [0, 1000, 0], "moment": [-33, 0, 33.2], "moment_about": [-3, 0, 23.2]},
+        {"name": "top-force-z", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["top"], "reversed": false}, "step": "SIM.6", "force": [0, 0, -1000], "moment": [-13.2, 33.2, 0], "moment_about": [-33.2, 23.2, 0]},
+        {"name": "top-force-z-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["top"], "reversed": true}, "step": "SIM.6", "force": [0, 0, 1000], "moment": [13.2, -33.2, 0], "moment_about": [33.2, -23.2, 0]},
+        {"name": "top-pressure", "load": {"type": "pressure", "pressure": 2, "faces": ["top"], "reversed": false}, "step": "SIM.6", "force": [0, 0, 720], "moment": [9.504, -23.904, 0], "moment_about": [23.904, -16.704, 0]},
+        {"name": "top-pressure-reversed", "load": {"type": "pressure", "pressure": 2, "faces": ["top"], "reversed": true}, "step": "SIM.6", "force": [0, 0, -720], "moment": [-9.504, 23.904, 0], "moment_about": [-23.904, 16.704, 0]},
+        {"name": "two-faces-each-normal", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["lower_y0", "upper_slant"], "reversed": false}, "step": "SIM.6", "force": [600, -200, 0], "moment": [-11.4, 15.3, -11.4], "moment_about": [-17.4, -2.7, -21.4]},
+        {"name": "two-faces-each-normal-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["lower_y0", "upper_slant"], "reversed": true}, "step": "SIM.6", "force": [-600, 200, 0], "moment": [11.4, -15.3, 11.4], "moment_about": [17.4, 2.7, 21.4]},
+        {"name": "two-faces-each-z", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["lower_y0", "upper_slant"], "reversed": false}, "step": "SIM.6", "force": [0, 0, -2000], "moment": [-15, 78, 0], "moment_about": [-55, 58, 0]},
+        {"name": "two-faces-each-z-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["lower_y0", "upper_slant"], "reversed": true}, "step": "SIM.6", "force": [0, 0, 2000], "moment": [15, -78, 0], "moment_about": [55, -58, 0]},
+        {"name": "two-faces-total-normal", "load": {"type": "force", "force": 1000, "share": "total", "along": "normal", "faces": ["lower_y0", "upper_slant"], "reversed": false}, "step": "SIM.6", "force": [154.639175257732, -536.082474226804, 0], "moment": [1.42268041237113, 3.94329896907216, -20.3814432989691], "moment_about": [-14.659793814433, -0.695876288659794, -18.1134020618557]},
+        {"name": "two-faces-total-normal-reversed", "load": {"type": "force", "force": 1000, "share": "total", "along": "normal", "faces": ["lower_y0", "upper_slant"], "reversed": true}, "step": "SIM.6", "force": [-154.639175257732, 536.082474226804, 0], "moment": [-1.42268041237113, -3.94329896907216, 20.3814432989691], "moment_about": [14.659793814433, 0.695876288659794, 18.1134020618557]},
+        {"name": "two-faces-total-z", "load": {"type": "force", "force": 1000, "share": "total", "along": "z", "faces": ["lower_y0", "upper_slant"], "reversed": false}, "step": "SIM.6", "force": [0, 0, -1000], "moment": [-3.8659793814433, 37.5463917525773, 0], "moment_about": [-23.8659793814433, 27.5463917525773, 0]},
+        {"name": "two-faces-total-z-reversed", "load": {"type": "force", "force": 1000, "share": "total", "along": "z", "faces": ["lower_y0", "upper_slant"], "reversed": true}, "step": "SIM.6", "force": [0, 0, 1000], "moment": [3.8659793814433, -37.5463917525773, 0], "moment_about": [23.8659793814433, -27.5463917525773, 0]},
+        {"name": "upper_slant-force-face", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["upper_slant"], "reversed": false}, "step": "SIM.8", "force": [-800, -600, 0], "moment": [15.3, -20.4, -13.2], "moment_about": [-2.7, 3.6, 8.8]},
+        {"name": "upper_slant-force-face-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["upper_slant"], "reversed": true}, "step": "SIM.8", "force": [800, 600, 0], "moment": [-15.3, 20.4, 13.2], "moment_about": [2.7, -3.6, -8.8]},
+        {"name": "upper_slant-force-normal", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["upper_slant"], "reversed": false}, "step": "SIM.6", "force": [600, 800, 0], "moment": [-20.4, 15.3, 24.6], "moment_about": [3.6, -2.7, 4.6]},
+        {"name": "upper_slant-force-normal-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["upper_slant"], "reversed": true}, "step": "SIM.6", "force": [-600, -800, 0], "moment": [20.4, -15.3, -24.6], "moment_about": [-3.6, 2.7, -4.6]},
+        {"name": "upper_slant-force-plane", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["upper_slant"], "reversed": false}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [0.24, 24.42, -14.76], "moment_about": [-30.16, 27.22, -2.76]},
+        {"name": "upper_slant-force-plane-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["upper_slant"], "reversed": true}, "step": "SIM.8", "force": [360, 480, 800], "moment": [-0.24, -24.42, 14.76], "moment_about": [30.16, -27.22, 2.76]},
+        {"name": "upper_slant-force-plane_reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["upper_slant"], "reversed": false}, "step": "SIM.8", "force": [360, 480, 800], "moment": [-0.24, -24.42, 14.76], "moment_about": [30.16, -27.22, 2.76]},
+        {"name": "upper_slant-force-plane_reversed-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["upper_slant"], "reversed": true}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [0.24, 24.42, -14.76], "moment_about": [-30.16, 27.22, -2.76]},
+        {"name": "upper_slant-force-x", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["upper_slant"], "reversed": false}, "step": "SIM.6", "force": [-1000, 0, 0], "moment": [0, -25.5, 15], "moment_about": [0, 4.5, 35]},
+        {"name": "upper_slant-force-x-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["upper_slant"], "reversed": true}, "step": "SIM.6", "force": [1000, 0, 0], "moment": [0, 25.5, -15], "moment_about": [0, -4.5, -35]},
+        {"name": "upper_slant-force-y", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["upper_slant"], "reversed": false}, "step": "SIM.6", "force": [0, -1000, 0], "moment": [25.5, 0, -42], "moment_about": [-4.5, 0, -32]},
+        {"name": "upper_slant-force-y-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["upper_slant"], "reversed": true}, "step": "SIM.6", "force": [0, 1000, 0], "moment": [-25.5, 0, 42], "moment_about": [4.5, 0, 32]},
+        {"name": "upper_slant-force-z", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["upper_slant"], "reversed": false}, "step": "SIM.6", "force": [0, 0, -1000], "moment": [-15, 42, 0], "moment_about": [-35, 32, 0]},
+        {"name": "upper_slant-force-z-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["upper_slant"], "reversed": true}, "step": "SIM.6", "force": [0, 0, 1000], "moment": [15, -42, 0], "moment_about": [35, -32, 0]},
+        {"name": "upper_slant-pressure", "load": {"type": "pressure", "pressure": 2, "faces": ["upper_slant"], "reversed": false}, "step": "SIM.6", "force": [540, 720, 0], "moment": [-18.36, 13.77, 22.14], "moment_about": [3.24, -2.43, 4.14]},
+        {"name": "upper_slant-pressure-reversed", "load": {"type": "pressure", "pressure": 2, "faces": ["upper_slant"], "reversed": true}, "step": "SIM.6", "force": [-540, -720, 0], "moment": [18.36, -13.77, -22.14], "moment_about": [-3.24, 2.43, -4.14]},
+        {"name": "upper_x0-force-face", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["upper_x0"], "reversed": false}, "step": "SIM.8", "force": [-800, -600, 0], "moment": [15.3, -20.4, -1.2], "moment_about": [-2.7, 3.6, 20.8]},
+        {"name": "upper_x0-force-face-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["upper_x0"], "reversed": true}, "step": "SIM.8", "force": [800, 600, 0], "moment": [-15.3, 20.4, 1.2], "moment_about": [2.7, -3.6, -20.8]},
+        {"name": "upper_x0-force-normal", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["upper_x0"], "reversed": false}, "step": "SIM.6", "force": [-1000, 0, 0], "moment": [0, -25.5, 15], "moment_about": [0, 4.5, 35]},
+        {"name": "upper_x0-force-normal-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["upper_x0"], "reversed": true}, "step": "SIM.6", "force": [1000, 0, 0], "moment": [0, 25.5, -15], "moment_about": [0, -4.5, -35]},
+        {"name": "upper_x0-force-plane", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["upper_x0"], "reversed": false}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [0.24, 8.42, -5.16], "moment_about": [-30.16, 11.22, 6.84]},
+        {"name": "upper_x0-force-plane-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["upper_x0"], "reversed": true}, "step": "SIM.8", "force": [360, 480, 800], "moment": [-0.24, -8.42, 5.16], "moment_about": [30.16, -11.22, -6.84]},
+        {"name": "upper_x0-force-plane_reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["upper_x0"], "reversed": false}, "step": "SIM.8", "force": [360, 480, 800], "moment": [-0.24, -8.42, 5.16], "moment_about": [30.16, -11.22, -6.84]},
+        {"name": "upper_x0-force-plane_reversed-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["upper_x0"], "reversed": true}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [0.24, 8.42, -5.16], "moment_about": [-30.16, 11.22, 6.84]},
+        {"name": "upper_x0-force-x", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["upper_x0"], "reversed": false}, "step": "SIM.6", "force": [-1000, 0, 0], "moment": [0, -25.5, 15], "moment_about": [0, 4.5, 35]},
+        {"name": "upper_x0-force-x-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["upper_x0"], "reversed": true}, "step": "SIM.6", "force": [1000, 0, 0], "moment": [0, 25.5, -15], "moment_about": [0, -4.5, -35]},
+        {"name": "upper_x0-force-y", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["upper_x0"], "reversed": false}, "step": "SIM.6", "force": [0, -1000, 0], "moment": [25.5, 0, -22], "moment_about": [-4.5, 0, -12]},
+        {"name": "upper_x0-force-y-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["upper_x0"], "reversed": true}, "step": "SIM.6", "force": [0, 1000, 0], "moment": [-25.5, 0, 22], "moment_about": [4.5, 0, 12]},
+        {"name": "upper_x0-force-z", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["upper_x0"], "reversed": false}, "step": "SIM.6", "force": [0, 0, -1000], "moment": [-15, 22, 0], "moment_about": [-35, 12, 0]},
+        {"name": "upper_x0-force-z-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["upper_x0"], "reversed": true}, "step": "SIM.6", "force": [0, 0, 1000], "moment": [15, -22, 0], "moment_about": [35, -12, 0]},
+        {"name": "upper_x0-pressure", "load": {"type": "pressure", "pressure": 2, "faces": ["upper_x0"], "reversed": false}, "step": "SIM.6", "force": [-540, 0, 0], "moment": [0, -13.77, 8.1], "moment_about": [0, 2.43, 18.9]},
+        {"name": "upper_x0-pressure-reversed", "load": {"type": "pressure", "pressure": 2, "faces": ["upper_x0"], "reversed": true}, "step": "SIM.6", "force": [540, 0, 0], "moment": [0, 13.77, -8.1], "moment_about": [0, -2.43, -18.9]},
+        {"name": "upper_y0-force-face", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["upper_y0"], "reversed": false}, "step": "SIM.8", "force": [-800, -600, 0], "moment": [15.3, -20.4, -18], "moment_about": [-2.7, 3.6, 4]},
+        {"name": "upper_y0-force-face-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["upper_y0"], "reversed": true}, "step": "SIM.8", "force": [800, 600, 0], "moment": [-15.3, 20.4, 18], "moment_about": [2.7, -3.6, -4]},
+        {"name": "upper_y0-force-normal", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["upper_y0"], "reversed": false}, "step": "SIM.6", "force": [0, -1000, 0], "moment": [25.5, 0, -38], "moment_about": [-4.5, 0, -28]},
+        {"name": "upper_y0-force-normal-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["upper_y0"], "reversed": true}, "step": "SIM.6", "force": [0, 1000, 0], "moment": [-25.5, 0, 38], "moment_about": [4.5, 0, 28]},
+        {"name": "upper_y0-force-plane", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["upper_y0"], "reversed": false}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [7.44, 21.22, -16.08], "moment_about": [-22.96, 24.02, -4.08]},
+        {"name": "upper_y0-force-plane-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["upper_y0"], "reversed": true}, "step": "SIM.8", "force": [360, 480, 800], "moment": [-7.44, -21.22, 16.08], "moment_about": [22.96, -24.02, 4.08]},
+        {"name": "upper_y0-force-plane_reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["upper_y0"], "reversed": false}, "step": "SIM.8", "force": [360, 480, 800], "moment": [-7.44, -21.22, 16.08], "moment_about": [22.96, -24.02, 4.08]},
+        {"name": "upper_y0-force-plane_reversed-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["upper_y0"], "reversed": true}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [7.44, 21.22, -16.08], "moment_about": [-22.96, 24.02, -4.08]},
+        {"name": "upper_y0-force-x", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["upper_y0"], "reversed": false}, "step": "SIM.6", "force": [-1000, 0, 0], "moment": [0, -25.5, 6], "moment_about": [0, 4.5, 26]},
+        {"name": "upper_y0-force-x-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["upper_y0"], "reversed": true}, "step": "SIM.6", "force": [1000, 0, 0], "moment": [0, 25.5, -6], "moment_about": [0, -4.5, -26]},
+        {"name": "upper_y0-force-y", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["upper_y0"], "reversed": false}, "step": "SIM.6", "force": [0, -1000, 0], "moment": [25.5, 0, -38], "moment_about": [-4.5, 0, -28]},
+        {"name": "upper_y0-force-y-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["upper_y0"], "reversed": true}, "step": "SIM.6", "force": [0, 1000, 0], "moment": [-25.5, 0, 38], "moment_about": [4.5, 0, 28]},
+        {"name": "upper_y0-force-z", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["upper_y0"], "reversed": false}, "step": "SIM.6", "force": [0, 0, -1000], "moment": [-6, 38, 0], "moment_about": [-26, 28, 0]},
+        {"name": "upper_y0-force-z-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["upper_y0"], "reversed": true}, "step": "SIM.6", "force": [0, 0, 1000], "moment": [6, -38, 0], "moment_about": [26, -28, 0]},
+        {"name": "upper_y0-pressure", "load": {"type": "pressure", "pressure": 2, "faces": ["upper_y0"], "reversed": false}, "step": "SIM.6", "force": [0, -960, 0], "moment": [24.48, 0, -36.48], "moment_about": [-4.32, 0, -26.88]},
+        {"name": "upper_y0-pressure-reversed", "load": {"type": "pressure", "pressure": 2, "faces": ["upper_y0"], "reversed": true}, "step": "SIM.6", "force": [0, 960, 0], "moment": [-24.48, 0, 36.48], "moment_about": [4.32, 0, 26.88]},
+        {"name": "upper_y1-force-face", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["upper_y1"], "reversed": false}, "step": "SIM.8", "force": [-800, -600, 0], "moment": [15.3, -20.4, 3.6], "moment_about": [-2.7, 3.6, 25.6]},
+        {"name": "upper_y1-force-face-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"face": "lower_slant"}, "faces": ["upper_y1"], "reversed": true}, "step": "SIM.8", "force": [800, 600, 0], "moment": [-15.3, 20.4, -3.6], "moment_about": [2.7, -3.6, -25.6]},
+        {"name": "upper_y1-force-normal", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["upper_y1"], "reversed": false}, "step": "SIM.6", "force": [0, 1000, 0], "moment": [-25.5, 0, 26], "moment_about": [4.5, 0, 16]},
+        {"name": "upper_y1-force-normal-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "normal", "faces": ["upper_y1"], "reversed": true}, "step": "SIM.6", "force": [0, -1000, 0], "moment": [25.5, 0, -26], "moment_about": [-4.5, 0, -16]},
+        {"name": "upper_y1-force-plane", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["upper_y1"], "reversed": false}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [-6.96, 11.62, -3.84], "moment_about": [-37.36, 14.42, 8.16]},
+        {"name": "upper_y1-force-plane-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners"}, "faces": ["upper_y1"], "reversed": true}, "step": "SIM.8", "force": [360, 480, 800], "moment": [6.96, -11.62, 3.84], "moment_about": [37.36, -14.42, -8.16]},
+        {"name": "upper_y1-force-plane_reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["upper_y1"], "reversed": false}, "step": "SIM.8", "force": [360, 480, 800], "moment": [6.96, -11.62, 3.84], "moment_about": [37.36, -14.42, -8.16]},
+        {"name": "upper_y1-force-plane_reversed-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": {"plane": "through_corners", "plane_reversed": true}, "faces": ["upper_y1"], "reversed": true}, "step": "SIM.8", "force": [-360, -480, -800], "moment": [-6.96, 11.62, -3.84], "moment_about": [-37.36, 14.42, 8.16]},
+        {"name": "upper_y1-force-x", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["upper_y1"], "reversed": false}, "step": "SIM.6", "force": [-1000, 0, 0], "moment": [0, -25.5, 24], "moment_about": [0, 4.5, 44]},
+        {"name": "upper_y1-force-x-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "x", "faces": ["upper_y1"], "reversed": true}, "step": "SIM.6", "force": [1000, 0, 0], "moment": [0, 25.5, -24], "moment_about": [0, -4.5, -44]},
+        {"name": "upper_y1-force-y", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["upper_y1"], "reversed": false}, "step": "SIM.6", "force": [0, -1000, 0], "moment": [25.5, 0, -26], "moment_about": [-4.5, 0, -16]},
+        {"name": "upper_y1-force-y-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "y", "faces": ["upper_y1"], "reversed": true}, "step": "SIM.6", "force": [0, 1000, 0], "moment": [-25.5, 0, 26], "moment_about": [4.5, 0, 16]},
+        {"name": "upper_y1-force-z", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["upper_y1"], "reversed": false}, "step": "SIM.6", "force": [0, 0, -1000], "moment": [-24, 26, 0], "moment_about": [-44, 16, 0]},
+        {"name": "upper_y1-force-z-reversed", "load": {"type": "force", "force": 1000, "share": "each", "along": "z", "faces": ["upper_y1"], "reversed": true}, "step": "SIM.6", "force": [0, 0, 1000], "moment": [24, -26, 0], "moment_about": [44, -16, 0]},
+        {"name": "upper_y1-pressure", "load": {"type": "pressure", "pressure": 2, "faces": ["upper_y1"], "reversed": false}, "step": "SIM.6", "force": [0, 240, 0], "moment": [-6.12, 0, 6.24], "moment_about": [1.08, 0, 3.84]},
+        {"name": "upper_y1-pressure-reversed", "load": {"type": "pressure", "pressure": 2, "faces": ["upper_y1"], "reversed": true}, "step": "SIM.6", "force": [0, -240, 0], "moment": [6.12, 0, -6.24], "moment_about": [-1.08, 0, -3.84]}
+      ],
+      "formula": "reaction = -(F, c x F)",
+      "source": "statics",
+      "floor": 0,
+      "bound": null
+    },
+    {
+      "name": "thin_bar_sleeved",
+      "row": "16.1, what rounding does to a thin part",
+      "step": "SIM.6",
+      "kind": "exact",
+      "shape": "bar_sleeved",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "fixed", "faces": ["x0", "y0", "y1", "z0", "z1"]}],
+      "loads": [{"type": "force", "force": 100, "share": "each", "faces": ["end"], "along": "z", "reversed": true}],
+      "expected": [
+        {"what": "reaction", "at": "all", "value": {"force": [0, 0, 100], "moment": [1, -30, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null}
+      ],
+      "note": "The row gives no load: here one end is fixed and the other pushed down. Sound: held on every side for 250 of its 300.",
+      "ends": "sound"
+    },
+    {
+      "name": "thin_block",
+      "row": "16.1, what rounding does to a thin part",
+      "step": "SIM.6",
+      "kind": "exact",
+      "shape": "block",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "fixed", "faces": ["x0"]}],
+      "loads": [{"type": "force", "force": 1000, "share": "each", "faces": ["x1"], "along": "z", "reversed": true}],
+      "expected": [
+        {"what": "reaction", "at": "all", "value": {"force": [0, 0, 1000], "moment": [20, -60, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null}
+      ],
+      "note": "The row gives no load: here one end is fixed and the other pushed down. Sound: the stout one the others are set against.",
+      "ends": "sound"
+    },
+    {
+      "name": "thin_plate_200000_nodes",
+      "row": "16.1, what rounding does to a thin part",
+      "step": "SIM.6",
+      "kind": "exact",
+      "shape": "plate_fine",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "fixed", "faces": ["x0"]}],
+      "loads": [{"type": "force", "force": 100, "share": "each", "faces": ["x1"], "along": "z", "reversed": true}],
+      "expected": [
+        {"what": "reaction", "at": "all", "value": {"force": [0, 0, 100], "moment": [10, -20, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null}
+      ],
+      "note": "The row gives no load: here one end is fixed and the other pushed down. Sound, at a size that gives at least 200,000 nodes: about 2 mm. A plate and not a block, since a block of so many needs more memory than half a hosted runner's 16 GB.",
+      "ends": "sound"
+    },
+    {
+      "name": "thin_strip_1",
+      "row": "16.1, what rounding does to a thin part",
+      "step": "SIM.6",
+      "kind": "exact",
+      "shape": "strip_1",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "fixed", "faces": ["x0"]}],
+      "loads": [{"type": "force", "force": 0.1, "share": "each", "faces": ["x1"], "along": "z", "reversed": true}],
+      "expected": [
+        {"what": "reaction", "at": "all", "value": {"force": [0, 0, 0.1], "moment": [0.001, -0.03, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null}
+      ],
+      "note": "The row gives no load: here one end is fixed and the other pushed down. Sound: 300 times as long as deep.",
+      "ends": "sound"
+    },
+    {
+      "name": "thin_strip_1_far",
+      "row": "16.1, what rounding does to a thin part",
+      "step": "SIM.6",
+      "kind": "exact",
+      "shape": "strip_1_far",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "fixed", "faces": ["x0"]}],
+      "loads": [{"type": "force", "force": 0.1, "share": "each", "faces": ["x1"], "along": "z", "reversed": true}],
+      "expected": [
+        {"what": "reaction", "at": "all", "value": {"force": [0, 0, 0.1], "moment": [0.101, -0.13, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null}
+      ],
+      "note": "The row gives no load: here one end is fixed and the other pushed down. Sound: the same, its corner at (1000, 1000, 1000).",
+      "ends": "sound"
+    },
+    {
+      "name": "thin_strip_refused",
+      "row": "16.1, what rounding does to a thin part",
+      "step": "SIM.6",
+      "kind": "exact",
+      "shape": "strip_too_thin",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "fixed", "faces": ["x0"]}],
+      "loads": [{"type": "force", "force": 0.001, "share": "each", "faces": ["x1"], "along": "z", "reversed": true}],
+      "expected": [
+        {"what": "reaction", "at": "all", "value": {"force": [0, 0, 0.001], "moment": [0.000005, -0.0005, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null}
+      ],
+      "note": "The row gives no load: here one end is fixed and the other pushed down. Refused, as too thin for its length, 2,500 times: rounding is worth more than a thousandth of its load. These are the reactions it would have had.",
+      "ends": "refused"
+    },
+    {
+      "name": "thin_strip_thinnest",
+      "row": "16.1, what rounding does to a thin part",
+      "step": "SIM.6",
+      "kind": "exact",
+      "shape": "strip_thinnest",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "fixed", "faces": ["x0"]}],
+      "loads": [{"type": "force", "force": 0.01, "share": "each", "faces": ["x1"], "along": "z", "reversed": true}],
+      "expected": [
+        {"what": "reaction", "at": "all", "value": {"force": [0, 0, 0.01], "moment": [0.00006, -0.003, 0]}, "unit": "N, N m", "formula": "the loads' force and moment, turned round", "source": "statics", "floor": 0, "bound": null}
+      ],
+      "note": "The row gives no load: here one end is fixed and the other pushed down. Sound: 1,000 times as long as deep. Rounding may be worth some 0.0004 of the load here, so its reactions are good to three or four digits, not six.",
+      "ends": "sound"
+    },
+    {
+      "name": "three_shears",
+      "row": "16.1, a stress with three distinct shears",
+      "step": "SIM.3",
+      "kind": "exact",
+      "shape": null,
+      "material": {"density": null, "elastic_modulus": 200000, "poisson_ratio": 0.25},
+      "fixtures": null,
+      "loads": null,
+      "expected": [
+        {"what": "stress, xx yy zz xy yz zx", "at": "every node", "value": [64, 80, 96, 10, 20, 40], "unit": "MPa", "formula": "lambda tr(e) I + 2 mu e, lambda = mu = 80,000", "source": "Hooke's law", "floor": 0, "bound": null},
+        {"what": "von Mises stress", "at": "every node", "value": 84.0713982279348, "unit": "MPa", "formula": "sqrt(((sx - sy)^2 + (sy - sz)^2 + (sz - sx)^2) / 2 + 3 (txy^2 + tyz^2 + tzx^2))", "source": "von Mises", "floor": 0, "bound": null}
+      ],
+      "note": "Every node of any mesh of any shape moved by u = g x, its gradient's rows below: six stresses all unlike, and a gradient that isn't its own transpose, so a shear in another's place shows. No solver.",
+      "gradient": [[0.0001, 0.000125, 0], [0, 0.0002, 0.00025], [0.0005, 0, 0.0003]]
+    },
+    {
+      "name": "two_elements_bent",
+      "row": "16.1, bending on two elements",
+      "step": "SIM.3",
+      "kind": "exact",
+      "shape": null,
+      "material": {"density": null, "elastic_modulus": 200000, "poisson_ratio": 0.3},
+      "fixtures": null,
+      "loads": null,
+      "expected": [
+        {"what": "stress along x, the only one", "at": [0, 0, 0], "value": 0, "unit": "MPa", "formula": "E (k_z z + k_y y)", "source": "bending with no shear, Saint-Venant's: exact in three dimensions", "floor": 0, "bound": null},
+        {"what": "stress along x, the only one", "at": [10, 0, 1], "value": 2, "unit": "MPa", "formula": "E (k_z z + k_y y)", "source": "bending with no shear, Saint-Venant's: exact in three dimensions", "floor": 0, "bound": null},
+        {"what": "stress along x, the only one", "at": [1, 10, 0], "value": 30, "unit": "MPa", "formula": "E (k_z z + k_y y)", "source": "bending with no shear, Saint-Venant's: exact in three dimensions", "floor": 0, "bound": null},
+        {"what": "stress along x, the only one", "at": [0, 2, 10], "value": 26, "unit": "MPa", "formula": "E (k_z z + k_y y)", "source": "bending with no shear, Saint-Venant's: exact in three dimensions", "floor": 0, "bound": null},
+        {"what": "stress along x, the only one", "at": [9, 8, 9], "value": 42, "unit": "MPa", "formula": "E (k_z z + k_y y)", "source": "bending with no shear, Saint-Venant's: exact in three dimensions", "floor": 0, "bound": null}
+      ],
+      "note": "Two straight C3D10s, (1, 2, 3, 4) and (2, 3, 4, 5) of the five corners below, midnodes halfway, each node moved by u_x = x (k_z z + k_y y); u_y = -k_y (x^2 + nu (y^2 - z^2)) / 2 - nu k_z y z; u_z = -k_z (x^2 + nu (z^2 - y^2)) / 2 - nu k_y y z; k_z = 1e-5 and k_y = 1.5e-5 a mm. Each corner has its own stress, the same from both elements; a midnode has the mean of its two. No solver.",
+      "corners": [[0, 0, 0], [10, 0, 1], [1, 10, 0], [0, 2, 10], [9, 8, 9]]
+    }
+  ]
+}
