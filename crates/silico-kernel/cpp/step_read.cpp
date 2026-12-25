@@ -44,6 +44,14 @@ StepFrame of(const silico_step::Frame &one) {
   return {index_of(one.entity), of(one.origin), of(one.axis), of(one.reference)};
 }
 
+rust::Vec<StepBetween> of(const std::vector<silico_step::Between> &some) {
+  rust::Vec<StepBetween> all;
+  for (const silico_step::Between &one : some) {
+    all.push_back({index_of(one.entity), index_of(one.first), index_of(one.second)});
+  }
+  return all;
+}
+
 StepWay way_of(silico_step::Way way) {
   switch (way) {
   case silico_step::Way::Within:
@@ -65,9 +73,9 @@ StepWay way_of(silico_step::Way way) {
 }
 } // namespace
 
-StepReading::StepReading(rust::Slice<const uint8_t> file)
+StepReading::StepReading(rust::Slice<const uint8_t> file, uint64_t most)
     : reading_(std::make_unique<silico_step::Reading>(
-          std::string_view(reinterpret_cast<const char *>(file.data()), file.size()))) {}
+          std::string_view(reinterpret_cast<const char *>(file.data()), file.size()), most)) {}
 
 StepReading::~StepReading() = default;
 
@@ -77,9 +85,9 @@ uint32_t StepReading::number(uint32_t index) const {
   return static_cast<uint32_t>(reading_->number(index_of(index)));
 }
 
-rust::Vec<StepNoted> StepReading::noted(uint64_t most) {
+rust::Vec<StepNoted> StepReading::noted() const {
   rust::Vec<StepNoted> all;
-  for (const auto &[entity, nth] : reading_->noted(most)) {
+  for (const auto &[entity, nth] : reading_->noted()) {
     all.push_back({index_of(entity), index_of(nth)});
   }
   return all;
@@ -104,13 +112,23 @@ rust::Vec<uint32_t> StepReading::stated() const {
   return all;
 }
 
-rust::Vec<StepLink> StepReading::links(uint64_t most) {
+rust::Vec<StepLink> StepReading::links() const {
   rust::Vec<StepLink> all;
-  for (const silico_step::Link &one : reading_->links(most)) {
+  for (const silico_step::Link &one : reading_->links()) {
     all.push_back({index_of(one.holder), index_of(one.held), way_of(one.way), index_of(one.by),
                    index_of(one.from), index_of(one.to)});
   }
   return all;
+}
+
+rust::Vec<StepBetween> StepReading::passed_by() const { return of(reading_->passed_by()); }
+
+rust::Vec<StepBetween> StepReading::shared(rust::Slice<const uint32_t> representations) const {
+  std::vector<int> all;
+  for (const uint32_t one : representations) {
+    all.push_back(index_of(one));
+  }
+  return of(reading_->shared(all));
 }
 
 rust::Vec<uint32_t> StepReading::roots() {
@@ -129,7 +147,7 @@ rust::Vec<StepFrame> StepReading::frames_in(uint32_t representation) const {
   return all;
 }
 
-StepPlacement StepReading::placement(uint32_t by, uint32_t from, uint32_t to) const {
+StepPlacement StepReading::placement(uint32_t by, uint32_t from, uint32_t to) {
   const silico_step::Placement placement =
       reading_->placement(index_of(by), index_of(from), index_of(to));
   StepPlacement out;
@@ -146,9 +164,9 @@ StepPlacement StepReading::placement(uint32_t by, uint32_t from, uint32_t to) co
   return out;
 }
 
-rust::Vec<StepUnits> StepReading::units(uint64_t most) {
+rust::Vec<StepUnits> StepReading::units() const {
   rust::Vec<StepUnits> all;
-  for (const silico_step::Units &one : reading_->units(most)) {
+  for (const silico_step::Units &one : reading_->units()) {
     all.push_back({index_of(one.representation), one.length, one.angle});
   }
   return all;
@@ -247,8 +265,8 @@ uint32_t StepReading::triangulated() const { return reading_->triangulated(); }
 
 uint32_t StepReading::other_files() const { return reading_->other_files(); }
 
-std::unique_ptr<StepReading> step_reading(rust::Slice<const uint8_t> file) {
-  return std::make_unique<StepReading>(file);
+std::unique_ptr<StepReading> step_reading(rust::Slice<const uint8_t> file, uint64_t most) {
+  return std::make_unique<StepReading>(file, most);
 }
 
 } // namespace silico

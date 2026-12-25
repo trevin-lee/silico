@@ -99,6 +99,7 @@ struct StepNoted;
 struct StepNote;
 struct StepFar;
 struct StepUnits;
+struct StepBetween;
 struct StepFrame;
 struct StepPlacement;
 struct StepCounts;
@@ -110,23 +111,26 @@ struct StepPlaced;
 // numbered. An entity, by its index in the file's model, from 1, with 0 for none (`number` is
 // the one the file knows it by); a shape, what came of an entity's solid, from 0; and a
 // solid, a shape at one of its places, from 0. `brep`, `brep_there`, and `closed` answer only
-// for a shape that `came`. The file's bytes must outlive it.
+// for a shape that `came`. The file's bytes must outlive it. What holds what in it is listed
+// (`links`) past `most` and no further.
 class StepReading {
 public:
-  explicit StepReading(rust::Slice<const uint8_t> file);
+  StepReading(rust::Slice<const uint8_t> file, uint64_t most);
   ~StepReading();
 
   bool parsed() const;
   uint32_t number(uint32_t index) const;
-  rust::Vec<StepNoted> noted(uint64_t most);
+  rust::Vec<StepNoted> noted() const;
   StepNote note(StepNoted noted) const;
   StepFar far_point(double limit) const;
   rust::Vec<uint32_t> stated() const;
-  rust::Vec<StepLink> links(uint64_t most);
+  rust::Vec<StepLink> links() const;
+  rust::Vec<StepBetween> passed_by() const;
+  rust::Vec<StepBetween> shared(rust::Slice<const uint32_t> representations) const;
   rust::Vec<uint32_t> roots();
   rust::Vec<StepFrame> frames_in(uint32_t representation) const;
-  StepPlacement placement(uint32_t by, uint32_t from, uint32_t to) const;
-  rust::Vec<StepUnits> units(uint64_t most);
+  StepPlacement placement(uint32_t by, uint32_t from, uint32_t to);
+  rust::Vec<StepUnits> units() const;
   uint32_t angle_in(uint32_t representation);
 
   bool transfer(uint64_t most);
@@ -161,6 +165,6 @@ private:
   std::vector<uint32_t> shape_of_;
 };
 
-std::unique_ptr<StepReading> step_reading(rust::Slice<const uint8_t> file);
+std::unique_ptr<StepReading> step_reading(rust::Slice<const uint8_t> file, uint64_t most);
 
 } // namespace silico

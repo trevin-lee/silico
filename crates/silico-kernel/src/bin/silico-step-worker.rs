@@ -42,8 +42,9 @@ mod ffi {
     enum StepWay {
         /// Where it was drawn.
         Within,
-        /// So too, the shape of a part or one tied to that: where nothing uses the part, OCCT
-        /// moves it by a frame among its items.
+        /// So too, the shape of a part or one a plain relationship ties to that: where nothing
+        /// uses the part, OCCT moves it by a frame among its items, as it doesn't one of an
+        /// aspect of the part, or that a drawing's tie brings, which are `Within`.
         Own,
         /// Where a placement puts it.
         Placed,
@@ -60,7 +61,8 @@ mod ffi {
 
     /// That one of a file's entities holds another (step.h says what the reader's numbers
     /// are). `by` is the placement, its frames measured in the representations `from`, what's
-    /// placed, and `to`; or the use whose place is lost. Each 0 for none.
+    /// placed, and `to`; or the use whose place is lost, `from` then the shape its place is
+    /// stated of. Each 0 for none.
     #[derive(Debug, Clone, Copy)]
     struct StepLink {
         holder: u32,
@@ -103,6 +105,15 @@ mod ffi {
         angle: f64,
     }
 
+    /// An entity, and the two of others it's between: a relationship and what it ties, or what
+    /// the solids of two representations are both made of.
+    #[derive(Debug, Clone, Copy)]
+    struct StepBetween {
+        entity: u32,
+        first: u32,
+        second: u32,
+    }
+
     /// A direction, if it's given: the ratios it's written with.
     #[derive(Debug, Clone)]
     struct StepDirection {
@@ -129,8 +140,8 @@ mod ffi {
         axes: Vec<StepDirection>,
     }
 
-    /// What a placement goes by: two frames, from the first to the second; or one operator; or
-    /// nothing OCCT knows.
+    /// What a placement goes by: two frames, from the first to the second; or one operator, and
+    /// beside it the frame a map says it's moved from, if a map's it is; or nothing OCCT knows.
     #[derive(Debug, Clone)]
     struct StepPlacement {
         frames: Vec<StepFrame>,
@@ -180,18 +191,25 @@ mod ffi {
         fn bounds_written(self: &StepOut) -> u64;
 
         type StepReading<'a>;
-        fn step_reading<'a>(file: &'a [u8]) -> Result<UniquePtr<StepReading<'a>>>;
+        fn step_reading<'a>(file: &'a [u8], most: u64) -> Result<UniquePtr<StepReading<'a>>>;
         fn parsed(self: &StepReading) -> bool;
         fn number(self: &StepReading, entity: u32) -> Result<u32>;
-        fn noted(self: Pin<&mut StepReading>, most: u64) -> Result<Vec<StepNoted>>;
+        fn noted(self: &StepReading) -> Result<Vec<StepNoted>>;
         fn note(self: &StepReading, noted: StepNoted) -> Result<StepNote>;
         fn far_point(self: &StepReading, limit: f64) -> Result<StepFar>;
         fn stated(self: &StepReading) -> Result<Vec<u32>>;
-        fn links(self: Pin<&mut StepReading>, most: u64) -> Result<Vec<StepLink>>;
+        fn links(self: &StepReading) -> Result<Vec<StepLink>>;
+        fn passed_by(self: &StepReading) -> Result<Vec<StepBetween>>;
+        fn shared(self: &StepReading, representations: &[u32]) -> Result<Vec<StepBetween>>;
         fn roots(self: Pin<&mut StepReading>) -> Result<Vec<u32>>;
         fn frames_in(self: &StepReading, representation: u32) -> Result<Vec<StepFrame>>;
-        fn placement(self: &StepReading, by: u32, from: u32, to: u32) -> Result<StepPlacement>;
-        fn units(self: Pin<&mut StepReading>, most: u64) -> Result<Vec<StepUnits>>;
+        fn placement(
+            self: Pin<&mut StepReading>,
+            by: u32,
+            from: u32,
+            to: u32,
+        ) -> Result<StepPlacement>;
+        fn units(self: &StepReading) -> Result<Vec<StepUnits>>;
         fn angle_in(self: Pin<&mut StepReading>, representation: u32) -> Result<u32>;
         fn transfer(self: Pin<&mut StepReading>, most: u64) -> Result<bool>;
         fn counts(self: &StepReading) -> Result<StepCounts>;

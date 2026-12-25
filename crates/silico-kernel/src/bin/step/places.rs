@@ -2,8 +2,8 @@
 //! *The worker*): every way down to it from a part nothing uses, each placement on the way a turn
 //! and a move worked out here, from its two frames or its operator, as ISO 10303-42 and -43 have
 //! them. A placement that's neither, or that scales or mirrors, refuses the file before OCCT is
-//! let near it. What OCCT then placed is held to the rest: a solid anywhere else refuses the file,
-//! and a place no solid came to is counted ([`Stands::left`]).
+//! let near it, if a solid stands by it. What OCCT then placed is held to the rest: a solid
+//! anywhere else refuses the file, and a place no solid came to is counted ([`Stands::left`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter::zip;
@@ -11,8 +11,8 @@ use std::iter::zip;
 use silico_protocol::vec3::{cross, dot, norm, normalize};
 use silico_protocol::{StepFault, StepPlace};
 
-use super::rules::{Assembly, By};
-use crate::ffi::{StepDirection, StepFrame, StepOperator, StepPlacement, StepWay};
+use super::rules::{Assembly, Placement, Reached};
+use crate::ffi::{StepBetween, StepDirection, StepFrame, StepOperator, StepPlacement, StepWay};
 
 /// How far a placement's scale may be from 1: a rounding of it.
 const ROUNDING: f64 = 1e-14;
@@ -26,21 +26,39 @@ const APART: f64 = 1e-6;
 /// (`Precision::IsInfinite`).
 const NO_RATIO: f64 = 1e100;
 
-/// How far apart two places may be and be one: each entry of their turns; and their moves, in
-/// mm, by as much of the lengths that went into them besides.
+/// How far apart two places may be and be one: each entry of their turns by `TURN`; and their
+/// moves by `MOVE`, in mm, and by `TURN` of the lengths that went into them besides, but never
+/// by more than `FARTHEST`, however far their frames are.
 const TURN: f64 = 1e-9;
 const MOVE: f64 = 1e-6;
+const FARTHEST: f64 = 1e-3;
+
+/// How near OCCT takes a frame for the world's own: its origin, in mm, and each of its axes, in
+/// radians (`Precision::Confusion`, `Precision::Angular`).
+const WORLDS: f64 = 1e-7;
+const WORLDS_AXES: f64 = 1e-12;
 
 /// What the file says of where its solids stand, each entity by its index in the model.
 pub(super) struct Facts {
-    /// The parts nothing uses.
-    pub(super) roots: BTreeSet<u32>,
+    /// What OCCT comes to from the parts nothing uses.
+    pub(super) reached: Reached,
     /// Each representation's unit of length, in mm.
     pub(super) units: BTreeMap<u32, f64>,
-    /// What each of [`Assembly::placements`] goes by.
-    pub(super) placements: BTreeMap<By, StepPlacement>,
-    /// The frames among the items of each of [`Assembly::shapes_of`] the roots.
+    /// What each placement reached goes by.
+    pub(super) placements: BTreeMap<Placement, StepPlacement>,
+    /// The frames among the items of each of [`Assembly::shapes_of`] the parts nothing uses.
     pub(super) frames: BTreeMap<u32, Vec<StepFrame>>,
+    /// The places no use goes by, each between what it ties.
+    pub(super) passed_by: Vec<StepBetween>,
+}
+
+impl Facts {
+    fn unit(&self, representation: u32) -> Result<f64, StepFault> {
+        let unit = self.units.get(&representation).copied();
+        unit.ok_or(StepFault::NoLengthUnit {
+            entity: representation,
+        })
+    }
 }
 
 /// A turn and a move, and the lengths that went into the move, in mm.
@@ -98,7 +116,7 @@ impl Place {
         zip(self.at.0, there.0).all(|(one, other)| {
             zip([0, 1, 2, 3], zip(one, other)).all(|(k, (a, b))| {
                 let within = if k == 3 {
-                    MOVE + TURN * self.lengths
+                    (MOVE + TURN * self.lengths).min(FARTHEST)
                 } else {
                     TURN
                 };
@@ -106,6 +124,21 @@ impl Place {
             })
         })
     }
+
+    /// Whether OCCT takes a frame here for the world's own, and moves nothing by it.
+    fn is_the_worlds(&self) -> bool {
+        let rows = &self.at.0;
+        let column = |k: usize| rows.map(|row| row[k]);
+        let along = |k: usize, axis: [f64; 3]| {
+            dot(column(k), axis) > 0.0 && norm(cross(column(k), axis)) <= WORLDS_AXES
+        };
+        norm(column(3)) < WORLDS && along(0, [1.0, 0.0, 0.0]) && along(2, [0.0, 0.0, 1.0])
+    }
+}
+
+/// How far `place` moves the origin along each axis, in mm.
+fn moves(place: &StepPlace) -> [f64; 3] {
+    place.0.map(|row| row[3])
 }
 
 /// The direction `given` says, or `unsaid` if none is given; none if it's no direction: other
@@ -193,31 +226,40 @@ fn operator(entity: u32, by: &StepOperator, unit: f64) -> Result<Place, StepFaul
     Ok(Place::new(turn, at))
 }
 
-/// Where the placement `one` puts what it places, in what holds it.
-fn placed(one: By, by: &StepPlacement, facts: &Facts) -> Result<Place, StepFault> {
-    let unit = |representation: u32| facts.units.get(&representation).copied().unwrap_or(1.0);
-    match (by.frames.as_slice(), by.operators.as_slice()) {
-        ([from, to], _) => {
-            Ok(frame(to, unit(one.to))?.then(&frame(from, unit(one.from))?.undone()))
+/// Where the placement `one`, by `goes_by`, puts what it places, in what holds it. Refused if
+/// it's by neither two frames nor an operator; or by an operator, of what a map says is moved
+/// from a frame that isn't its shape's own origin, since OCCT makes nothing of that and others
+/// take it first.
+fn placed(one: Placement, goes_by: &StepPlacement, facts: &Facts) -> Result<Place, StepFault> {
+    let [from, to] = [facts.unit(one.from)?, facts.unit(one.to)?];
+    match (goes_by.frames.as_slice(), goes_by.operators.as_slice()) {
+        ([first, second], []) => Ok(frame(second, to)?.then(&frame(first, from)?.undone())),
+        ([], [with]) => operator(one.entity, with, to),
+        ([origin], [with]) if Place::HERE.is(&frame(origin, from)?.at) => {
+            operator(one.entity, with, to)
         }
-        (_, [with]) => operator(one.by, with, unit(one.to)),
-        _ => Err(StepFault::NoFrames { entity: one.by }),
+        _ => Err(StepFault::NoFrames { entity: one.entity }),
     }
 }
 
 /// Where a way down has come to.
 #[derive(Debug, Clone, Copy)]
 enum Stand {
-    /// In no part: what stands here isn't said to stand anywhere, but what's placed here is.
+    /// In no part, where OCCT never comes. A solid held here is said to stand nowhere, and isn't
+    /// counted; one that's placed here is a copy that never comes (`Nowhere`), and is.
     Outside,
     Nowhere,
     At(Place),
 }
 
-/// Each solid the file states, and each place it gives it, or none for one it says it's in and
-/// not where.
+/// Where the file puts its solids.
 #[derive(Debug)]
-pub(super) struct Stands(BTreeMap<u32, Vec<Option<Place>>>);
+pub(super) struct Stands {
+    /// Each it states, and each place it gives it, or none for one it says it's in and not where.
+    places: BTreeMap<u32, Vec<Option<Place>>>,
+    /// The places that nothing goes by of what has a solid in it.
+    passed_by: u64,
+}
 
 /// Where the solids of `assembly` stand by `facts`; or the first placement one stands by that
 /// doesn't say, or that OCCT wouldn't make.
@@ -225,11 +267,11 @@ pub(super) fn stands(assembly: &Assembly, facts: &Facts) -> Result<Stands, StepF
     let placements = facts
         .placements
         .iter()
-        .map(|(&one, by)| Ok((one, placed(one, by, facts)?)))
-        .collect::<Result<BTreeMap<By, Place>, StepFault>>()?;
+        .map(|(&one, goes_by)| Ok((one, placed(one, goes_by, facts)?)))
+        .collect::<Result<BTreeMap<Placement, Place>, StepFault>>()?;
     let mut all: BTreeMap<u32, Vec<Option<Place>>> = BTreeMap::new();
     for top in assembly.tops() {
-        let start = if facts.roots.contains(&top) {
+        let start = if facts.reached.roots.contains(&top) {
             Stand::At(moved(top, assembly, facts)?)
         } else {
             Stand::Outside
@@ -237,14 +279,12 @@ pub(super) fn stands(assembly: &Assembly, facts: &Facts) -> Result<Stands, StepF
         let mut next = vec![(top, start)];
         while let Some((at, stand)) = next.pop() {
             for link in assembly.down(at) {
-                let by = placements.get(&By::of(link));
-                let there = match (link.way, stand) {
-                    (StepWay::Within | StepWay::Own, stand) => stand,
-                    (StepWay::Placed, Stand::At(place)) => {
-                        by.map_or(Stand::Nowhere, |by| Stand::At(place.then(by)))
-                    }
-                    (StepWay::Backwards, Stand::At(place)) => {
-                        by.map_or(Stand::Nowhere, |by| Stand::At(place.then(&by.undone())))
+                let put = placements.get(&Placement::of(link));
+                let there = match (link.way, stand, put) {
+                    (StepWay::Within | StepWay::Own, stand, _) => stand,
+                    (StepWay::Placed, Stand::At(place), Some(put)) => Stand::At(place.then(put)),
+                    (StepWay::Backwards, Stand::At(place), Some(put)) => {
+                        Stand::At(place.then(&put.undone()))
                     }
                     _ => Stand::Nowhere,
                 };
@@ -260,20 +300,27 @@ pub(super) fn stands(assembly: &Assembly, facts: &Facts) -> Result<Stands, StepF
             }
         }
     }
-    Ok(Stands(all))
+    let over = |entity: u32| assembly.is_over_a_solid(entity);
+    let passed_by = facts.passed_by.iter();
+    Ok(Stands {
+        places: all,
+        passed_by: passed_by
+            .filter(|one| over(one.first) || over(one.second))
+            .count() as u64,
+    })
 }
 
 /// Where OCCT puts a part nothing uses: at the last of the frames among its shape's items that
-/// isn't the world's own. It moves each of its shapes by that one's, and nothing else of the
-/// part, so all of it is said to go with the first that has a solid: what doesn't then stands
-/// elsewhere.
+/// isn't the world's own, one a map or an item of one uses among them, as FreeCAD has it too. It
+/// moves each of its shapes by that one's, and nothing else of the part, so all of it is said to
+/// go with the first that has a solid: what doesn't then stands elsewhere.
 fn moved(root: u32, assembly: &Assembly, facts: &Facts) -> Result<Place, StepFault> {
     let mut to = None;
     for shape in assembly.shapes_of(root) {
         let mut last = Place::HERE;
         for one in facts.frames.get(&shape).into_iter().flatten() {
-            let place = frame(one, facts.units.get(&shape).copied().unwrap_or(1.0))?;
-            if !Place::HERE.is(&place.at) {
+            let place = frame(one, facts.unit(shape)?)?;
+            if !place.is_the_worlds() {
                 last = place;
             }
         }
@@ -283,27 +330,50 @@ fn moved(root: u32, assembly: &Assembly, facts: &Facts) -> Result<Place, StepFau
 }
 
 impl Stands {
+    /// How many solids the file puts somewhere, each as often as it's put in another place. Two
+    /// ways to one place that come to it by the same numbers are one, which OCCT may make of
+    /// two; past those, this is what it makes at the least.
+    pub(super) fn solids(&self) -> u64 {
+        let apart = |places: &Vec<Option<Place>>| {
+            let bits = places.iter().flatten();
+            let bits = bits.map(|place| place.at.0.map(|row| row.map(f64::to_bits)));
+            bits.collect::<BTreeSet<_>>().len() as u64
+        };
+        self.places.values().map(apart).sum()
+    }
+
     /// How many of the places the file gives its `solids` none came to, `came` being each that
-    /// did and where; one that it gives none and that came nowhere counted once. Refused if one
-    /// came where the file doesn't put it, or more often than it does.
+    /// did and where; one that it gives none and that came nowhere counted once, and so each
+    /// place that nothing goes by. Refused if one came where the file doesn't put it, or more
+    /// often than it does.
     pub(super) fn left(&self, solids: &[u32], came: &[(u32, StepPlace)]) -> Result<u64, StepFault> {
         let mut there: BTreeMap<u32, Vec<&StepPlace>> = BTreeMap::new();
         for (solid, place) in came {
             there.entry(*solid).or_default().push(place);
         }
-        let mut left = 0;
+        let mut left = self.passed_by;
         for &entity in solids {
-            let stands = self.0.get(&entity).map_or(&[][..], Vec::as_slice);
+            let stands = self.places.get(&entity).map_or(&[][..], Vec::as_slice);
             let came = there.get(&entity).map_or(&[][..], Vec::as_slice);
             let is = |stand: &Option<Place>, there: &StepPlace| {
                 stand.is_some_and(|place| place.is(there))
             };
             let mut open: Vec<&Option<Place>> = stands.iter().collect();
             for there in came {
-                let Some(at) = open.iter().position(|stand| is(stand, there)) else {
-                    return Err(StepFault::Misplaced { entity });
-                };
-                open.swap_remove(at);
+                if let Some(at) = open.iter().position(|stand| is(stand, there)) {
+                    open.swap_remove(at);
+                } else if stands.iter().any(|stand| is(stand, there)) {
+                    return Err(StepFault::Repeated { entity });
+                } else {
+                    // Rather one that nothing came to.
+                    let said = || stands.iter().flatten();
+                    let put = said().find(|place| !came.iter().any(|there| place.is(there)));
+                    return Err(StepFault::Misplaced {
+                        entity,
+                        came: moves(there),
+                        put: put.or_else(|| said().next()).map(|place| moves(&place.at)),
+                    });
+                }
             }
             // One the file puts twice in one place, by two uses or two ties, is one solid
             // there where OCCT makes it one.
@@ -411,6 +481,7 @@ mod tests {
         for (axis, reference) in [
             (Some(&[0.0, 0.0, -1.0][..]), None),
             (Some(&[1e-9, 0.0, 1.0]), None),
+            (Some(&[0.0, 1e-9, 1.0]), None),
             (Some(&X), None),
             (Some(&Z), Some(&Z[..])),
             (Some(&Z), Some(&[0.0, 0.0, -2.0])),
@@ -564,13 +635,18 @@ mod tests {
     /// The part 1, a root, of the shape 11 in inches, uses 2, of the shape 12 in millimetres,
     /// by the placement 50, and 12 holds the solid 90; and what ties another shape, 13, of the
     /// solid 91, to 12, is that it's in 2 too.
+    #[derive(Clone)]
     struct Used {
         links: Vec<StepLink>,
-        facts: Facts,
+        roots: Vec<u32>,
+        units: [(u32, f64); 3],
+        placements: BTreeMap<Placement, StepPlacement>,
+        frames: BTreeMap<u32, Vec<StepFrame>>,
+        passed_by: Vec<StepBetween>,
     }
 
-    const BY: By = By {
-        by: 50,
+    const BY: Placement = Placement {
+        entity: 50,
         from: 12,
         to: 11,
     };
@@ -581,7 +657,7 @@ mod tests {
             holder,
             held,
             way,
-            by: if by { BY.by } else { 0 },
+            by: if by { BY.entity } else { 0 },
             from: if by { BY.from } else { 0 },
             to: if by { BY.to } else { 0 },
         }
@@ -598,18 +674,53 @@ mod tests {
                     link(StepWay::Own, 2, 13),
                     link(StepWay::Within, 13, 91),
                 ],
-                facts: Facts {
-                    roots: BTreeSet::from([1]),
-                    units: BTreeMap::from([(11, 25.4), (12, 1.0), (13, 1.0)]),
-                    placements: BTreeMap::from([(BY, placement)]),
-                    frames: BTreeMap::new(),
-                },
+                roots: vec![1],
+                units: [(11, 25.4), (12, 1.0), (13, 1.0)],
+                placements: BTreeMap::from([(BY, placement)]),
+                frames: BTreeMap::new(),
+                passed_by: Vec::new(),
             }
         }
 
+        /// Asked, as the reader is, only of the placements that are reached.
         fn stands(&self) -> Result<Stands, StepFault> {
-            stands(&Assembly::new(self.links.clone(), &[90, 91]), &self.facts)
+            let assembly = Assembly::new(self.links.clone(), &[90, 91]);
+            let reached = assembly.reached(&self.roots);
+            let mut placements = self.placements.clone();
+            placements.retain(|one, _| reached.placements.contains(one));
+            let facts = Facts {
+                reached,
+                units: BTreeMap::from(self.units),
+                placements,
+                frames: self.frames.clone(),
+                passed_by: self.passed_by.clone(),
+            };
+            stands(&assembly, &facts)
         }
+    }
+
+    /// What's said of a solid that came at `came`, where the file puts it at `put`.
+    fn misplaced(entity: u32, came: StepPlace, put: Option<StepPlace>) -> StepFault {
+        StepFault::Misplaced {
+            entity,
+            came: moves(&came),
+            put: put.map(|put| moves(&put)),
+        }
+    }
+
+    /// Whether `fault` is `want`, its moves to a millionth of a millimetre.
+    #[track_caller]
+    fn is_fault(fault: Result<u64, StepFault>, want: &StepFault) {
+        let round = |by: [f64; 3]| by.map(|x| (x * 1e6).round() / 1e6 + 0.0);
+        let rounded = |fault: StepFault| match fault {
+            StepFault::Misplaced { entity, came, put } => StepFault::Misplaced {
+                entity,
+                came: round(came),
+                put: put.map(round),
+            },
+            fault => fault,
+        };
+        assert_eq!(rounded(fault.unwrap_err()), rounded(want.clone()));
     }
 
     fn frames(from: StepFrame, to: StepFrame) -> StepPlacement {
@@ -645,14 +756,75 @@ mod tests {
         assert_eq!(left(&[(90, QUARTER), (91, QUARTER)]), Ok(0));
         assert_eq!(left(&[(90, QUARTER)]), Ok(1));
         assert_eq!(left(&[]), Ok(2));
-        // One left where it was drawn, one moved the other way, and one that comes twice.
-        for came in [
-            &[(90, QUARTER), (91, StepPlace::HERE)][..],
-            &[(90, QUARTER), (91, move_by([25.4, -10.0, 0.0]))],
-            &[(91, QUARTER), (90, QUARTER), (91, QUARTER)],
-        ] {
-            assert_eq!(left(came), Err(StepFault::Misplaced { entity: 91 }));
+        // One left where it was drawn, one moved and not turned, and one that comes twice.
+        for there in [StepPlace::HERE, move_by([25.4, -10.0, 0.0])] {
+            is_fault(
+                left(&[(90, QUARTER), (91, there)]),
+                &misplaced(91, there, Some(QUARTER)),
+            );
         }
+        assert_eq!(
+            left(&[(91, QUARTER), (90, QUARTER), (91, QUARTER)]),
+            Err(StepFault::Repeated { entity: 91 })
+        );
+    }
+
+    #[test]
+    fn a_solid_misplaced_is_said_to_belong_where_none_came() {
+        // Its first place is come to, and its second isn't.
+        let mut apart = Used::new(StepWay::Placed, quarter());
+        apart.links.insert(0, link(StepWay::Within, 1, 2));
+        let all = apart.stands().unwrap();
+        let elsewhere = move_by([1.0, 2.0, 3.0]);
+        for (came, put) in [
+            (vec![(90, StepPlace::HERE), (90, elsewhere)], QUARTER),
+            (vec![(90, elsewhere), (90, QUARTER)], StepPlace::HERE),
+        ] {
+            is_fault(all.left(&[90], &came), &misplaced(90, elsewhere, Some(put)));
+        }
+        // Each come to, and one more.
+        let came = [(90, StepPlace::HERE), (90, QUARTER), (90, elsewhere)];
+        assert!(matches!(
+            all.left(&[90], &came),
+            Err(StepFault::Misplaced {
+                entity: 90,
+                put: Some(_),
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn the_solids_a_file_places_are_counted_one_for_each_place() {
+        // 90 and 91 each once; each at two places; and each twice at one.
+        let mut used = Used::new(StepWay::Placed, quarter());
+        assert_eq!(used.stands().unwrap().solids(), 2);
+        used.links.push(link(StepWay::Within, 1, 2));
+        assert_eq!(used.stands().unwrap().solids(), 4);
+        used.links.push(link(StepWay::Placed, 1, 2));
+        assert_eq!(used.stands().unwrap().solids(), 4);
+        // Not one used and not placed.
+        let nowhere = Used::new(StepWay::Nowhere, quarter());
+        assert_eq!(nowhere.stands().unwrap().solids(), 0);
+    }
+
+    #[test]
+    fn a_place_nothing_goes_by_is_counted_if_a_solid_is_at_either_end() {
+        let mut used = Used::new(StepWay::Placed, quarter());
+        let between = |first: u32, second: u32| StepBetween {
+            entity: 60,
+            first,
+            second,
+        };
+        // The part 2 and the shape 13 each have a solid; the shape 11 and 77 have none.
+        used.passed_by = vec![
+            between(2, 11),
+            between(77, 13),
+            between(2, 13),
+            between(11, 77),
+        ];
+        let all = used.stands().unwrap();
+        assert_eq!(all.left(&[90], &[(90, QUARTER)]), Ok(3));
     }
 
     #[test]
@@ -677,11 +849,16 @@ mod tests {
         assert!(one(5.0).is(&move_by([5.0 + 0.9e-6, 0.0, 0.0])));
         assert!(!one(5.0).is(&move_by([5.0 + 1.1e-6, 0.0, 0.0])));
         assert!(!one(5.0).is(&move_by([5.0, 0.0, 1.1e-6])));
-        // By as much of the lengths that made it: 1e-3 mm at a kilometre.
-        assert!(one(1e6).is(&move_by([1e6 + 0.9e-3, 0.0, 0.0])));
-        assert!(!one(1e6).is(&move_by([1e6 + 1.1e-3, 0.0, 0.0])));
-        let long = one(1e6).then(&one(-1e6));
-        assert!(long.is(&move_by([1.9e-3, 0.0, 0.0])) && !long.is(&move_by([2.1e-3, 0.0, 0.0])));
+        // And by 1e-9 of the lengths that made it: 1e-4 mm at a hundred metres.
+        assert!(one(1e5).is(&move_by([1e5 + 1.005e-4, 0.0, 0.0])));
+        assert!(!one(1e5).is(&move_by([1e5 + 1.015e-4, 0.0, 0.0])));
+        let long = one(1e5).then(&one(-1e5));
+        assert!(
+            long.is(&move_by([2.005e-4, 0.0, 0.0])) && !long.is(&move_by([2.015e-4, 0.0, 0.0]))
+        );
+        // But by no more than 1e-3 mm, however far.
+        let far = one(1e9).then(&one(-1e9));
+        assert!(far.is(&move_by([0.99e-3, 0.0, 0.0])) && !far.is(&move_by([1.01e-3, 0.0, 0.0])));
         let mut turned = StepPlace::HERE;
         turned.0[1][0] = 0.9e-9;
         assert!(Place::HERE.is(&turned));
@@ -703,9 +880,59 @@ mod tests {
         // The last is in nothing at all.
         for all in [used, outside] {
             let came = [(90, StepPlace::HERE)];
-            let fault = StepFault::Misplaced { entity: 90 };
+            let fault = misplaced(90, StepPlace::HERE, None);
             assert_eq!(all.left(&[90, 92], &came), Err(fault));
             assert_eq!(all.left(&[92], &[]), Ok(1));
+        }
+    }
+
+    #[test]
+    fn a_copy_placed_in_no_part_never_comes_and_is_counted_and_its_placement_never_judged() {
+        // 12 is the root 2's; and 30, in no part, maps it by a scale.
+        let twice = StepPlacement {
+            frames: vec![at([0.0; 3])],
+            operators: vec![StepOperator {
+                scale: 2.0,
+                ..by([None; 3])
+            }],
+        };
+        let mut used = Used::new(StepWay::Placed, twice);
+        used.links = vec![
+            link(StepWay::Own, 2, 12),
+            link(StepWay::Within, 12, 90),
+            link(StepWay::Placed, 30, 12),
+        ];
+        used.roots = vec![2];
+        let all = used.stands().unwrap();
+        assert_eq!(all.left(&[90], &[(90, StepPlace::HERE)]), Ok(1));
+        // So too below a part used and not placed; and where one is a root's, it's refused.
+        used.links = vec![
+            link(StepWay::Nowhere, 1, 30),
+            link(StepWay::Placed, 30, 12),
+            link(StepWay::Within, 12, 90),
+        ];
+        used.roots = vec![1];
+        assert_eq!(used.stands().unwrap().left(&[90], &[]), Ok(1));
+        used.roots = vec![30];
+        used.links.remove(0);
+        assert_eq!(
+            used.stands().unwrap_err(),
+            StepFault::Scales {
+                entity: 50,
+                scale: 2.0
+            }
+        );
+    }
+
+    #[test]
+    fn a_unit_that_isnt_known_is_never_taken_for_a_millimetre() {
+        for (k, missing) in [(0, 11), (1, 12)] {
+            let mut used = Used::new(StepWay::Placed, quarter());
+            used.units[k].0 = 99;
+            assert_eq!(
+                used.stands().unwrap_err(),
+                StepFault::NoLengthUnit { entity: missing }
+            );
         }
     }
 
@@ -733,7 +960,7 @@ mod tests {
     fn a_part_nothing_uses_goes_with_the_last_frame_in_its_shape_that_isnt_the_worlds() {
         let mut used = Used::new(StepWay::Placed, frames(at([0.0; 3]), at([0.0; 3])));
         // 12 is the root's now, in millimetres, and 13 as much its shape.
-        used.facts.roots = BTreeSet::from([2]);
+        used.roots = vec![2];
         used.links = used.links.split_off(2);
         let stand = |used: &Used, place: StepPlace| {
             used.stands()
@@ -748,46 +975,105 @@ mod tests {
                 vec![at([1.0, 2.0, 3.0]), at([4.0, 0.0, 0.0]), at([0.0; 3])],
                 move_by([4.0, 0.0, 0.0]),
             ),
+            // The world's own to OCCT within 1e-7 mm and 1e-12 of a turn, and no further.
+            (
+                vec![at([4.0, 0.0, 0.0]), at([0.9e-7, 0.0, 0.0])],
+                move_by([4.0, 0.0, 0.0]),
+            ),
+            (
+                vec![at([4.0, 0.0, 0.0]), at([0.0, 1.1e-7, 0.0])],
+                StepPlace::HERE,
+            ),
+            (
+                vec![
+                    at([4.0, 0.0, 0.0]),
+                    turned([0.0; 3], Some(&[0.0, 1e-10, 1.0]), Some(&X)),
+                ],
+                StepPlace::HERE,
+            ),
+            (
+                vec![
+                    at([4.0, 0.0, 0.0]),
+                    turned([0.0; 3], Some(&Z), Some(&[1.0, 1e-10, 0.0])),
+                ],
+                StepPlace::HERE,
+            ),
+            (
+                vec![
+                    at([4.0, 0.0, 0.0]),
+                    turned([0.0; 3], Some(&Z), Some(&[1.0, 1e-13, 0.0])),
+                ],
+                move_by([4.0, 0.0, 0.0]),
+            ),
+            // Its axes one after the other turned half round: each is the other way.
+            (
+                vec![turned([0.0; 3], Some(&[0.0, 0.0, -1.0]), Some(&X))],
+                StepPlace([
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, -1.0, 0.0, 0.0],
+                    [0.0, 0.0, -1.0, 0.0],
+                ]),
+            ),
+            (
+                vec![turned([0.0; 3], Some(&Z), Some(&[-1.0, 0.0, 0.0]))],
+                StepPlace([
+                    [-1.0, 0.0, 0.0, 0.0],
+                    [0.0, -1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ]),
+            ),
         ] {
-            used.facts.frames = BTreeMap::from([(12, of_it)]);
+            used.frames = BTreeMap::from([(12, of_it)]);
             assert_eq!(stand(&used, place), Ok(0));
             // It's all the part that goes: 13, which has no such frame, with it.
+            let elsewhere = move_by([9.0; 3]);
             let shape_alone = used
                 .stands()
                 .unwrap()
-                .left(&[90, 91], &[(90, place), (91, move_by([9.0; 3]))]);
-            assert_eq!(shape_alone, Err(StepFault::Misplaced { entity: 91 }));
+                .left(&[90, 91], &[(90, place), (91, elsewhere)]);
+            is_fault(shape_alone, &misplaced(91, elsewhere, Some(place)));
         }
+        // In inches.
+        used.frames = BTreeMap::from([(12, vec![at([2.0, 0.0, 0.0])])]);
+        used.units[1].1 = 25.4;
+        assert_eq!(stand(&used, move_by([50.8, 0.0, 0.0])), Ok(0));
         // One of them that doesn't say its axes.
-        used.facts.frames = BTreeMap::from([(12, vec![turned([0.0; 3], Some(&X), None)])]);
+        used.frames = BTreeMap::from([(12, vec![turned([0.0; 3], Some(&X), None)])]);
         assert_eq!(
             used.stands().unwrap_err(),
             StepFault::AxesUnsaid { entity: 31 }
         );
         // A part something uses isn't moved so.
         let mut used = Used::new(StepWay::Placed, quarter());
-        used.facts.frames = BTreeMap::from([(12, vec![at([4.0, 0.0, 0.0])])]);
+        used.frames = BTreeMap::from([(12, vec![at([4.0, 0.0, 0.0])])]);
         assert_eq!(stand(&used, QUARTER), Ok(0));
     }
 
     #[test]
     fn a_placement_by_an_operator_is_taken_and_one_by_nothing_known_refused() {
-        let operators = vec![by([None; 3])];
-        let with = StepPlacement {
-            frames: Vec::new(),
-            operators,
-        };
-        let all = Used::new(StepWay::Placed, with).stands().unwrap();
-        // 5, 6, 7 in, the unit of what it's placed in.
-        let there = move_by([127.0, 152.4, 177.8]);
-        assert_eq!(all.left(&[90, 91], &[(90, there), (91, there)]), Ok(0));
-        let nothing = StepPlacement {
-            frames: Vec::new(),
-            operators: Vec::new(),
-        };
-        assert_eq!(
-            Used::new(StepWay::Placed, nothing).stands().unwrap_err(),
-            StepFault::NoFrames { entity: 50 }
-        );
+        // A relationship's; and a map's, from its shape's own origin.
+        for frames in [Vec::new(), vec![at([0.0; 3])]] {
+            let with = StepPlacement {
+                frames,
+                operators: vec![by([None; 3])],
+            };
+            let all = Used::new(StepWay::Placed, with).stands().unwrap();
+            // 5, 6, 7 in, the unit of what it's placed in.
+            let there = move_by([127.0, 152.4, 177.8]);
+            assert_eq!(all.left(&[90, 91], &[(90, there), (91, there)]), Ok(0));
+        }
+        // A map's from another frame, moved or turned; one frame alone; and nothing.
+        let elsewhere = [at([1.0, 0.0, 0.0]), turned([0.0; 3], Some(&Z), Some(&Y))];
+        let moved_from = elsewhere.map(|frame| (vec![frame], vec![by([None; 3])]));
+        for (frames, operators) in moved_from
+            .into_iter()
+            .chain([(vec![at([0.0; 3])], Vec::new()), (Vec::new(), Vec::new())])
+        {
+            let none = StepPlacement { frames, operators };
+            assert_eq!(
+                Used::new(StepWay::Placed, none).stands().unwrap_err(),
+                StepFault::NoFrames { entity: 50 }
+            );
+        }
     }
 }

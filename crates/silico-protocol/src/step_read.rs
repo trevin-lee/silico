@@ -75,10 +75,11 @@ pub struct StepRead {
     pub solids: Vec<StepSolid>,
     /// What came in no solid.
     pub loose: LooseShapes,
-    /// The places the file gives its solids that none came to, a solid it gives none counted
-    /// once: one in no product, or in one an assembly says it uses without saying where, or of
-    /// a kind OCCT reads only as part of another; and those written so that OCCT doesn't know
-    /// them for solids.
+    /// The places the file gives its solids that none came to, one that OCCT passes by and a
+    /// view of a part's shape in no part among them; a solid it gives none counted once: one in
+    /// no product, or in one an assembly says it uses without saying where, or of a kind OCCT
+    /// reads only as part of another; and those written so that OCCT doesn't know them for
+    /// solids.
     pub unplaced: u64,
     /// The solids and shells the file holds as triangles, which aren't read.
     pub triangulated: u32,
@@ -182,8 +183,8 @@ pub enum StepFault {
     /// entities have, or a statement that can't be parsed (OCCT passes it by).
     Damaged { what: String },
     /// Something a solid rests on that isn't written as its kind is: a number that isn't one, a
-    /// reference to nothing or to another kind, or too few of what it's made of, as OCCT says
-    /// (`what`).
+    /// reference to nothing or to another kind, or too few of what it's made of (`what`, OCCT's
+    /// words where it noted it).
     Unread { entity: u32, what: String },
     /// A point with a coordinate that isn't a finite number, or is past
     /// [`MAX_STEP_COORDINATE`].
@@ -201,6 +202,9 @@ pub enum StepFault {
     LengthUnit { entity: u32, millimetres: f64 },
     /// A representation whose unit of angle is outside [`STEP_ANGLE_UNITS`].
     AngleUnit { entity: u32, radians: f64 },
+    /// A solid, or what bounds one, that representations of two units hold: OCCT reads it once,
+    /// in one of them.
+    TwoUnits { entity: u32 },
     /// A placement that scales what it places, by `scale`: OCCT places it unscaled.
     Scales { entity: u32, scale: f64 },
     /// A placement that mirrors what it places: OCCT places it unmirrored.
@@ -208,16 +212,27 @@ pub enum StepFault {
     /// A placement, or a frame one goes by, that gives only some of its axes, or not two or
     /// three ways: OCCT fills in the rest by a rule that isn't the standard's.
     AxesUnsaid { entity: u32 },
-    /// A placement that's neither from a frame to a frame nor by an operator: OCCT leaves what
-    /// it places where it was drawn.
+    /// A placement that's neither from a frame to a frame nor by an operator, for which OCCT
+    /// leaves what it places where it was drawn; or that's by an operator from a frame other
+    /// than its shape's own origin, which OCCT makes nothing of.
     NoFrames { entity: u32 },
     /// A use of a part whose place is stated of a shape that's no part's: OCCT leaves it where
     /// it was drawn, or out.
     NoPart { entity: u32 },
-    /// A solid OCCT read somewhere the file doesn't put it, or more often than it does: where
-    /// the shape it's in is tied to one that's mapped, OCCT moves only the mapped one, and of
-    /// the places a use gives a part it takes one part's shape and the last's place.
-    Misplaced { entity: u32 },
+    /// A solid OCCT read somewhere the file doesn't put it: `came`, how far along each axis its
+    /// own origin was moved there, in mm; `put`, the same of a place the file does give it, or
+    /// none if it gives it none. Where the shape it's in is tied to one that's mapped, OCCT moves
+    /// only the mapped one; from one frame to another, neither of them the world's, it takes the
+    /// two turns in the wrong order; and of the places a use gives, the first of another part's
+    /// shape, it takes that part and the last's place.
+    Misplaced {
+        entity: u32,
+        came: [f64; 3],
+        put: Option<[f64; 3]>,
+    },
+    /// A solid OCCT read more often in one place than the file puts it there, as where a drawing
+    /// is tied to the shape a map maps.
+    Repeated { entity: u32 },
     /// The solids come to more than [`MAX_STEP_SOLIDS`].
     TooManySolids { solids: u64 },
     /// Marked where they stand, the solids that failed change the order of the rest, so
@@ -319,8 +334,16 @@ impl StepFault {
     /// What it says, and what to try.
     pub fn describe(&self) -> (String, String) {
         const EXPORT: &str = "export the file again as STEP (AP203, AP214, or AP242)";
+        const EACH: &str = "export each part to a STEP file of its own (AP203, AP214, or AP242)";
+        const AS_ONE: &str = "export the solids where they stand as one part, with no assembly, \
+                              mapped shape, or drawing, to STEP (AP203, AP214, or AP242)";
         const FEWER: &str = "export the parts you need, or fewer of them at a time";
         let damaged = || format!("the file is damaged: {EXPORT}");
+        // To a millionth of a millimetre, nearer than two places that differ.
+        let moved = |by: &[f64; 3]| {
+            let [x, y, z] = by.map(|x| format_number((x * 1e6).round() / 1e6 + 0.0));
+            format!("({x}, {y}, {z}) mm")
+        };
         let unit = |entity: u32, what: &str, size: f64, name: &str, [least, most]: [f64; 2]| {
             format!(
                 "the STEP file's unit of {what} for its representation #{entity} is {} {name}, \
@@ -393,6 +416,13 @@ impl StepFault {
                 unit(*entity, "angle", *radians, "radians", STEP_ANGLE_UNITS),
                 damaged(),
             ),
+            StepFault::TwoUnits { entity } => (
+                format!(
+                    "the STEP file's entity #{entity} is of solids measured in two different \
+                     units, so it has two sizes"
+                ),
+                EACH.to_owned(),
+            ),
             StepFault::Scales { entity, scale } => (
                 format!(
                     "the STEP file's placement #{entity} scales what it places by {}, and a part \
@@ -419,7 +449,7 @@ impl StepFault {
             StepFault::NoFrames { entity } => (
                 format!(
                     "the STEP file's placement #{entity} gives no two frames to place by, nor an \
-                     operator, so where it puts a part isn't known"
+                     operator from its shape's own origin, so where it puts a part isn't known"
                 ),
                 "place the part itself in the program that made it, and export it again".to_owned(),
             ),
@@ -430,12 +460,37 @@ impl StepFault {
                 ),
                 damaged(),
             ),
-            StepFault::Misplaced { entity } => (
+            StepFault::Misplaced {
+                entity,
+                came,
+                put: Some(put),
+            } => (
                 format!(
-                    "the STEP file's solid #{entity} was read where the file doesn't put it, or \
-                     more often than it does"
+                    "the STEP file's solid #{entity} was read moved by {}, and by the file's \
+                     placements and frames it's moved by {}, or turned another way",
+                    moved(came),
+                    moved(put)
                 ),
-                format!("export the part it's in to a file of its own: {EXPORT}"),
+                AS_ONE.to_owned(),
+            ),
+            StepFault::Misplaced {
+                entity,
+                came,
+                put: None,
+            } => (
+                format!(
+                    "the STEP file's solid #{entity} was read moved by {}, and the file doesn't \
+                     say where it stands",
+                    moved(came)
+                ),
+                AS_ONE.to_owned(),
+            ),
+            StepFault::Repeated { entity } => (
+                format!(
+                    "the STEP file's solid #{entity} was read more often in one place than the \
+                     file puts it there"
+                ),
+                AS_ONE.to_owned(),
             ),
             StepFault::TooManySolids { solids } => (
                 format!(
@@ -446,7 +501,7 @@ impl StepFault {
             ),
             StepFault::Unnumbered => (
                 "the STEP file's solids can't be told apart from those that failed".to_owned(),
-                format!("export each part to a file of its own: {EXPORT}"),
+                EACH.to_owned(),
             ),
         }
     }
@@ -728,6 +783,9 @@ mod tests {
         let export = "export the file again as STEP (AP203, AP214, or AP242)";
         let damaged = format!("the file is damaged: {export}");
         let fewer = "export the parts you need, or fewer of them at a time";
+        let each = "export each part to a STEP file of its own (AP203, AP214, or AP242)";
+        let as_one = "export the solids where they stand as one part, with no assembly, mapped \
+                      shape, or drawing, to STEP (AP203, AP214, or AP242)";
         let said = [
             (
                 StepFault::NotStep,
@@ -757,12 +815,38 @@ mod tests {
                  stands there isn't known",
                 &damaged,
             ),
+            // To a millionth, and no −0.
             (
-                StepFault::Misplaced { entity: 214 },
-                "the STEP file's solid #214 was read where the file doesn't put it, or more \
-                 often than it does",
-                "export the part it's in to a file of its own: export the file again as STEP \
-                 (AP203, AP214, or AP242)",
+                StepFault::Misplaced {
+                    entity: 214,
+                    came: [0.0, -0.0, 12.000_000_4],
+                    put: Some([-4e-7, 25.4, -0.000_002]),
+                },
+                "the STEP file's solid #214 was read moved by (0, 0, 12) mm, and by the file's \
+                 placements and frames it's moved by (0, 25.4, -2e-6) mm, or turned another way",
+                as_one,
+            ),
+            (
+                StepFault::Misplaced {
+                    entity: 214,
+                    came: [1.5, 0.0, -1e9],
+                    put: None,
+                },
+                "the STEP file's solid #214 was read moved by (1.5, 0, -1e9) mm, and the file \
+                 doesn't say where it stands",
+                as_one,
+            ),
+            (
+                StepFault::Repeated { entity: 214 },
+                "the STEP file's solid #214 was read more often in one place than the file puts \
+                 it there",
+                as_one,
+            ),
+            (
+                StepFault::TwoUnits { entity: 214 },
+                "the STEP file's entity #214 is of solids measured in two different units, so it \
+                 has two sizes",
+                each,
             ),
             (
                 StepFault::FarPoint {
@@ -839,8 +923,8 @@ mod tests {
             ),
             (
                 StepFault::NoFrames { entity: 88 },
-                "the STEP file's placement #88 gives no two frames to place by, nor an operator, \
-                 so where it puts a part isn't known",
+                "the STEP file's placement #88 gives no two frames to place by, nor an operator \
+                 from its shape's own origin, so where it puts a part isn't known",
                 "place the part itself in the program that made it, and export it again",
             ),
             (
@@ -908,8 +992,7 @@ mod tests {
             (
                 StepFault::Unnumbered,
                 "the STEP file's solids can't be told apart from those that failed",
-                "export each part to a file of its own: export the file again as STEP (AP203, \
-                 AP214, or AP242)",
+                each,
             ),
         ];
         for (fault, message, suggestion) in said {

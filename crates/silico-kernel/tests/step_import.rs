@@ -227,15 +227,17 @@ fn parts_in_two_units_each_come_in_their_own() {
 fn a_part_in_inches_is_placed_in_millimetres_by_frames_each_in_its_own_units() {
     // A cube of 1 in, from 1 in along its x to 100 along its assembly's: its centre is half an
     // inch short of that, and half an inch up and along. By its use, and by a mapped item; by
-    // frames, and by an operator, which is in the units of what it places the cube in. And in an
-    // assembly in inches, 2 in along that one's y, that's placed so itself.
+    // frames, and by an operator, which is in the units of what it places the cube in, and
+    // places it from its own origin, so half an inch past. And in an assembly in inches, 2 in
+    // along that one's y, that's placed so itself.
     let half = 12.7;
     let (inches, millimetres) = (Length::Converted("INCH", 25.4), Length::Metre(".MILLI."));
     let (z, x) = ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
     for way in 0..4 {
         let mut file = StepText::in_units(inches, Angle::Radian);
         let block = file.block([0.0; 3], [1.0; 3]);
-        let from = file.placement([1.0, 0.0, 0.0], z, x);
+        let from = if way == 2 { 0.0 } else { 1.0 };
+        let from = file.placement([from, 0.0, 0.0], z, x);
         let mut part = file.part("Inch", &[block]);
         if way == 3 {
             let pair = file.part("Inches", &[]);
@@ -251,7 +253,7 @@ fn a_part_in_inches_is_placed_in_millimetres_by_frames_each_in_its_own_units() {
                 let to = if way == 1 {
                     to
                 } else {
-                    want[0] += 25.4;
+                    want[0] = 100.0 + half;
                     file.operator([100.0, 0.0, 0.0], 1.0, [None; 3])
                 };
                 let map = file.add(format!("REPRESENTATION_MAP(#{from},#{})", part.shape));

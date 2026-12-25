@@ -1,13 +1,13 @@
 //! `ReadStep`: a STEP file's bytes read to its solids by OCCT's plain reader
 //! (docs/ports/step-import.md, *The worker*). A step at a time, each before anything it keeps
 //! OCCT from: the file parsed; what its solids rest on, its points, its assembly, its units,
-//! and its frames checked, before anything is transferred, since OCCT hangs or crashes on some
-//! and guesses at the rest; the whole transferred, healed; its solids counted, before any is
-//! measured, and held to where the file puts them; and what came of each checked, once however
-//! often it's placed. What a file is refused for is decided in [`rules`] and [`places`], from
-//! facts the C++ gives.
+//! and its frames checked, and its solids counted by where it puts them, before anything is
+//! transferred, since OCCT hangs or crashes on some and guesses at the rest; the whole
+//! transferred, healed; its solids counted again as they came, before any is measured, and held
+//! to where the file puts them; and what came of each checked, once however often it's placed.
+//! What a file is refused for is decided in [`rules`] and [`places`], from facts the C++ gives.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::pin::Pin;
 
 use silico_kernel::worker::{check_description, check_finite};
@@ -26,13 +26,15 @@ mod places;
 mod rules;
 
 use places::{Facts, Stands};
-use rules::Assembly;
+use rules::{Assembly, Reached};
 
 /// `file`'s solids, each sound or what it came as instead, and what in it isn't a solid;
 /// refused ([`Refusal::StepNotRead`]) if it isn't STEP, or is a file Silico won't read.
 pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
     check_step_file(file.len()).map_err(super::invalid)?;
-    let mut reading = ffi::step_reading(file).map_err(thrown)?;
+    // What holds what in it is listed only so far as it comes to more places than an assembly
+    // may have.
+    let mut reading = ffi::step_reading(file, MAX_STEP_PLACES).map_err(thrown)?;
     let Some(mut reading) = reading.as_mut() else {
         return Err(super::internal("the STEP reader couldn't be made"));
     };
@@ -66,9 +68,7 @@ pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
 
 /// Where the file puts its solids; or what keeps it from being transferred at all.
 fn before(mut reading: Pin<&mut ffi::StepReading>) -> Result<Result<Stands, StepFault>, Failure> {
-    // Listed only so far as they come to more places than an assembly may have.
-    let links = reading.as_mut().links(MAX_STEP_PLACES).map_err(thrown)?;
-    for noted in reading.as_mut().noted(MAX_STEP_PLACES).map_err(thrown)? {
+    for noted in reading.noted().map_err(thrown)? {
         if let Some(fault) = rules::note_fault(&reading.note(noted).map_err(thrown)?) {
             return Ok(Err(fault));
         }
@@ -80,52 +80,62 @@ fn before(mut reading: Pin<&mut ffi::StepReading>) -> Result<Result<Stands, Step
             value: far.value,
         }));
     }
+    let links = reading.links().map_err(thrown)?;
     let assembly = Assembly::new(links, &reading.stated().map_err(thrown)?);
     if let Some(fault) = assembly.fault() {
         return Ok(Err(fault));
     }
-    let units = reading.as_mut().units(MAX_STEP_PLACES).map_err(thrown)?;
-    let fault = assembly
-        .units_fault(&units, |representation| {
+    let reached = assembly.reached(&reading.as_mut().roots().map_err(thrown)?);
+    let units = reading.units().map_err(thrown)?;
+    let entities: Vec<u32> = reached.entities.iter().copied().collect();
+    let shared = reading.shared(&entities).map_err(thrown)?;
+    let fault = reached
+        .units_fault(&units, &shared, |representation| {
             reading.as_mut().angle_in(representation)
         })
         .map_err(thrown)?;
     if let Some(fault) = fault {
         return Ok(Err(fault));
     }
-    let facts = facts(reading, &assembly, &units)?;
-    Ok(places::stands(&assembly, &facts))
+    let facts = facts(reading, &assembly, reached, &units)?;
+    Ok(places::stands(&assembly, &facts).and_then(|stands| {
+        let solids = stands.solids();
+        if solids > u64::from(MAX_STEP_SOLIDS) {
+            return Err(StepFault::TooManySolids { solids });
+        }
+        Ok(stands)
+    }))
 }
 
 /// What the file says of where `assembly`'s solids stand.
 fn facts(
     mut reading: Pin<&mut ffi::StepReading>,
     assembly: &Assembly,
+    reached: Reached,
     units: &[ffi::StepUnits],
 ) -> Result<Facts, Failure> {
-    let roots: BTreeSet<u32> = reading
-        .as_mut()
-        .roots()
-        .map_err(thrown)?
-        .into_iter()
-        .collect();
     let mut placements = BTreeMap::new();
-    for one in assembly.placements() {
-        let by = reading.placement(one.by, one.from, one.to);
-        placements.insert(one, by.map_err(thrown)?);
+    for &one in &reached.placements {
+        let goes_by = reading.as_mut().placement(one.entity, one.from, one.to);
+        placements.insert(one, goes_by.map_err(thrown)?);
     }
     let mut frames = BTreeMap::new();
-    for shape in roots.iter().flat_map(|&root| assembly.shapes_of(root)) {
+    for shape in reached
+        .roots
+        .iter()
+        .flat_map(|&root| assembly.shapes_of(root))
+    {
         frames.insert(shape, reading.frames_in(shape).map_err(thrown)?);
     }
     Ok(Facts {
-        roots,
+        reached,
         units: units
             .iter()
             .map(|one| (one.representation, one.length))
             .collect(),
         placements,
         frames,
+        passed_by: reading.passed_by().map_err(thrown)?,
     })
 }
 
