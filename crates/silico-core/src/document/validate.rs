@@ -1494,8 +1494,8 @@ impl Checked {
 
     /// `document`, if it passes the gate; if not, the document back with every problem with
     /// it, for a client that keeps a document the gate refuses (a session holds one, so it
-    /// can be mended).
-    pub fn try_new(document: Document) -> Result<Self, (Document, Invalid)> {
+    /// can be mended). It comes back boxed: the refusal is a pointer and its problems.
+    pub fn try_new(document: Document) -> Result<Self, (Box<Document>, Invalid)> {
         match gate(&document) {
             Ok((parameters, settled)) => {
                 let mut document = document;
@@ -1518,7 +1518,7 @@ impl Checked {
                     parameters,
                 })
             }
-            Err(invalid) => Err((document, invalid)),
+            Err(invalid) => Err((Box::new(document), invalid)),
         }
     }
 

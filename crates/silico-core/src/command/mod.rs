@@ -331,7 +331,7 @@ impl Gated {
             Err(error) => Gated::Unread(Problems::from(error)),
             Ok(read) => match Checked::try_new(read) {
                 Ok(checked) => Gated::Checked(Arc::new(checked)),
-                Err((read, invalid)) => Gated::Refused(read, Problems::from(invalid)),
+                Err((read, invalid)) => Gated::Refused(*read, Problems::from(invalid)),
             },
         }
     }
