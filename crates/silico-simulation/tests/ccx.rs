@@ -305,10 +305,9 @@ fn cube(side: usize) -> String {
     text
 }
 
-/// How many bricks the long solves' cube has along each edge: 68,921 nodes, whose whole solve
-/// took 70 s and 2.7 GB on talos (x86, one thread, 2026-12-25), and which held 0.4 GB after
-/// 1.5 s and 0.8 GB after 6 s.
-const LONG: usize = 40;
+/// How many bricks the long solves' cube has along each edge: 132,651 nodes. Its whole solve
+/// takes several times [`WAIT`], so one that nothing stopped is still at it when that's up.
+const LONG: usize = 50;
 
 /// The cube solved within `limits` by a solve that has to be stopped: its error, and what
 /// `look` made of `ccx` at it, given its process ID and what stops the solve. It's gone, and
@@ -317,9 +316,11 @@ fn stopped<T: Send + 'static>(
     limits: SolveLimits,
     look: impl FnOnce(&str, &WorkerKiller) -> T + Send + 'static,
 ) -> (Error, T) {
-    promptly("the stopped solve", move || {
+    // Once before, so the time isn't spent on macOS checking new programs.
+    run(golden::deck("one-element").text(), &[]);
+    let (bench, error, seen) = promptly("the stopped solve", move || {
         let bench = Bench::new();
-        let (seen, solver) = mpsc::channel();
+        let (sees, seen) = mpsc::channel();
         let look = Mutex::new(Some(look));
         let error = bench
             .workers_running(&ccx())
@@ -329,7 +330,7 @@ fn stopped<T: Send + 'static>(
                 &["job.frd"],
                 study("Cube"),
                 &|worker| {
-                    let (seen, look) = (seen.clone(), look.lock().unwrap().take().unwrap());
+                    let (sees, look) = (sees.clone(), look.lock().unwrap().take().unwrap());
                     std::thread::spawn(move || {
                         let mut pid = None;
                         within_wait("ccx started", || {
@@ -338,17 +339,20 @@ fn stopped<T: Send + 'static>(
                         });
                         let pid = pid.unwrap();
                         let looked = look(&pid, &worker);
-                        seen.send((pid, looked)).unwrap();
+                        sees.send((pid, looked)).unwrap();
                     });
                 },
             )
             .unwrap_err();
-        let (pid, looked) = solver.recv_timeout(WAIT).expect("ccx seen at the solve");
-        // The core's kill of the group doesn't wait for the solver to be gone.
-        within_wait("ccx gone", || !runs(&pid));
-        bench.assert_nothing_left();
-        (error, looked)
-    })
+        // Seen while it ran, or never.
+        let seen = seen.recv_timeout(WAIT / 6);
+        (bench, error, seen)
+    });
+    let (pid, looked) = seen.unwrap_or_else(|_| panic!("ccx wasn't seen at the solve: {error}"));
+    // The core's kill of the group doesn't wait for the solver to be gone.
+    within_wait("ccx gone", || !runs(&pid));
+    bench.assert_nothing_left();
+    (error, looked)
 }
 
 /// The `ccx` that `worker` has started, once it is that program and no longer the worker's
@@ -442,14 +446,14 @@ fn ccx_has_one_thread_whatever_silicos_own_environment_says() {
 #[test]
 fn a_solve_past_its_time_is_stopped_partway() {
     let limits = SolveLimits {
-        time: Duration::from_secs(6),
+        time: Duration::from_secs(10),
         ..AMPLE
     };
     let (error, ()) = stopped(limits, |_, _| ());
     assert_eq!(error.code(), ErrorCode::WorkerTimeout, "{error}");
     assert_eq!(
         error.message(),
-        "y0000001 \"Cube\": the solve didn't finish in 6.0 s"
+        "y0000001 \"Cube\": the solve didn't finish in 10 s"
     );
 }
 
