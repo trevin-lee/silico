@@ -1272,31 +1272,36 @@ def edit_trim(s, e, applied):
         applied.append("se-trim-s-the-cut-is-the")
     # An edge tangency with the cutter a new end is at, which 1.1.3 makes that end's, no other
     # piece getting it, but leaves on both of a line's pieces where its tie-break holds the end
-    # on another cutter there. Silico's rule holds the end by the tangency, but where a cutter's
+    # `on` another cutter there. Silico's rule holds the end by the tangency, but where a cutter's
     # end is held on the curve there (#se-of-cuts-within-1e-7-mm, ranks 1 and 2): so the other
-    # piece's copy comes off. Two cutters' tangencies at one cut are left as they are.
+    # piece's copy comes off. Where 1.1.3 holds the end by a tangency, another cutter's touching
+    # there is on both pieces on both sides, and stays; and where two touch there, which of them
+    # Silico takes isn't told here, and both stay.
     if kind == "line" and len(pieces) == 2:
         far = index_of(s, next(p for p in pieces if p != keep))
-        cuts = {g: s.getPoint(g, 2), far: s.getPoint(far, 1)}
         at_held = [s.getPoint(index_of(s, r), pos) for r, pos in held
-                   if curve_kind(s.Geometry[index_of(s, r)]) != "point"]
+                   if r >= 0 and curve_kind(s.Geometry[index_of(s, r)]) != "point"]
         tangent = {}
         for i, c in enumerate(s.Constraints):
             refs = refs_of(c)
             if c.Type == "Tangent" and len(refs) == 2 and all(pos == 0 for _, pos in refs):
                 for (piece, _), (cutter, _) in (refs, refs[::-1]):
-                    if piece in cuts:
+                    if piece in (g, far):
                         tangent.setdefault(cutter, {}).setdefault(piece, []).append(i)
         copies = []
-        for piece, end in cuts.items():
+        for piece, pos, other in ((g, 2, far), (far, 1, g)):
+            end = s.getPoint(piece, pos)
+            ons = [refs_of(c)[1][0] for c in s.Constraints
+                   if c.Type == "PointOnObject" and refs_of(c)[0] == [piece, pos]]
             there = []
             for cutter, on in tangent.items():
-                other = s.Geometry[cutter]
-                if (len(on) == 2 and (contact(s.Geometry[piece], other) - end).Length <= EDIT_TOLERANCE
-                        and other.toShape().distToShape(Part.Vertex(end))[0] <= EDIT_TOLERANCE):
-                    there.append(on)
-            if len(there) == 1 and not any((q - end).Length <= EDIT_TOLERANCE for q in at_held):
-                copies += [i for p, held_by in there[0].items() if p != piece for i in held_by]
+                curve = s.Geometry[cutter]
+                if (len(on) == 2 and (contact(s.Geometry[piece], curve) - end).Length <= EDIT_TOLERANCE
+                        and curve.toShape().distToShape(Part.Vertex(end))[0] <= EDIT_TOLERANCE):
+                    there.append(cutter)
+            if (len(there) == 1 and ons and there[0] not in ons
+                    and not any((q - end).Length <= EDIT_TOLERANCE for q in at_held)):
+                copies += tangent[there[0]][other]
         if copies:
             drop(s, copies)
             applied.append("se-of-cuts-within-1e-7-mm")

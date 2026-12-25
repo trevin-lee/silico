@@ -6417,41 +6417,137 @@ fn a_line_trimmed_in_two_at_a_contact_keeps_its_tangency_on_the_piece_ending_the
     assert_eq!(s.ours.dofs, 18);
 }
 
-#[test]
-fn a_line_trimmed_in_two_at_a_held_end_keeps_an_edge_tangency_there_on_both_pieces() {
-    // The line n0000001 from (0, 0) to (20, 0) loses the span between x = 8, where n0000002
-    // starts, held `on` it, and the circle c0000004 (centre (8, 5), radius 5) touches it, held
-    // tangent; and x = 14, where n0000003 crosses it. A cutter's held end goes before a tangency
-    // (#se-of-cuts-within-1e-7-mm, rank 1), so Silico's first piece ends at that point, and the
-    // tangency, none of its end's, goes to both of the line's pieces (#se-constraints-on-the-curve-itself),
-    // as FreeCAD's does, whose tie-break takes n0000002, the lower GeoId.
+/// The line n0000001 from (`from`, 0) to (`from` + 20, 0) trimmed in two about (`pick`, 0), in a
+/// sketch of the rest of its points, lines, and circles, and its constraints, written as
+/// `fields` but for the line's own: Silico's side, FreeCAD's, and Silico's tangencies, each with
+/// its curve and whether it's an end's.
+fn trimmed_in_two(
+    [from, pick]: [i32; 2],
+    [points, lines, circles, constraints]: [&str; 4],
+) -> (Prepared, Option<Theirs>, Vec<(String, String, bool)>) {
+    let to = from + 20;
+    let fields = format!(
+        r#""points": [{{"id": "p0000001", "x": {from}, "y": 0, "construction": false}}, {{"id": "p0000002", "x": {to}, "y": 0, "construction": false}}, {points}],
+        "lines": [{{"id": "n0000001", "from": "p0000001", "to": "p0000002", "construction": false}}, {lines}],
+        "circles": [{circles}], "arcs": [], "constraints": [{constraints}]"#
+    );
     let case = case_of(
-        "trim_in_two_at_a_held_end_and_a_contact",
-        r#""points": [{"id": "p0000001", "x": 0, "y": 0, "construction": false}, {"id": "p0000002", "x": 20, "y": 0, "construction": false}, {"id": "p0000003", "x": 8, "y": 0, "construction": false}, {"id": "p0000004", "x": 8, "y": -6, "construction": false}, {"id": "p0000005", "x": 14, "y": -3, "construction": false}, {"id": "p0000006", "x": 14, "y": 3, "construction": false}, {"id": "p0000007", "x": 8, "y": 5, "construction": false}],
-        "lines": [{"id": "n0000001", "from": "p0000001", "to": "p0000002", "construction": false}, {"id": "n0000002", "from": "p0000003", "to": "p0000004", "construction": false}, {"id": "n0000003", "from": "p0000005", "to": "p0000006", "construction": false}],
-        "circles": [{"id": "c0000004", "center": "p0000007", "radius": 5, "construction": false}], "arcs": [],
-        "constraints": [{"id": "k0000001", "type": "on", "point": "p0000003", "curve": "n0000001"}, {"id": "k0000002", "type": "tangent", "a": "n0000001", "b": "c0000004", "side": "left"}]"#,
+        "trim_in_two",
+        &fields,
         Edit::Trim {
             curve: "n0000001".to_owned(),
-            pick: [11.0, 0.0],
+            pick: [f64::from(pick), 0.0],
         },
     );
     let p = prepare(&case, &mut SketchWorker::start().unwrap()).unwrap();
-    let theirs = freecad_outcomes(std::slice::from_ref(&p)).unwrap();
+    let theirs = freecad_outcomes(std::slice::from_ref(&p))
+        .unwrap()
+        .remove(0);
     let SilicoSide::Edited(s) = &p.silico else {
         panic!("{:?}", p.silico);
     };
-    let tangent = s.edited.sketch.constraints.iter();
-    let tangent: Vec<&ElementId> = tangent
+    let named = |r: &Reference| r.element().unwrap().as_str().to_owned();
+    let constraints = s.edited.sketch.constraints.iter();
+    let tangent = constraints
         .filter_map(|k| match &k.form {
-            Form::Tangent { a, .. } => a.element(),
+            Form::Tangent { a, b, .. } => Some((named(a), named(b), false)),
+            Form::TangentOn { a, b, .. } => Some((named(a), named(b), true)),
             _ => None,
         })
         .collect();
-    assert_eq!(tangent, [&id("n0000001"), &id("w0000001")]);
-    let v = verdict(&p, theirs[0].as_ref());
+    (p, theirs, tangent)
+}
+
+/// `curve`'s tangency with `cutter`, an end's or edge to edge, as [`trimmed_in_two`] has it.
+fn touching(curve: &str, cutter: &str, end: bool) -> (String, String, bool) {
+    (curve.to_owned(), cutter.to_owned(), end)
+}
+
+#[test]
+fn a_line_trimmed_in_two_at_a_held_end_keeps_an_edge_tangency_there_on_both_pieces() {
+    // The span lost is between x = 8, where the free upright n0000002 crosses the line,
+    // n0000003 starts, held `on` it, and the circle c0000005 (centre (8, 5), radius 5) touches it,
+    // held tangent; and x = 14, where n0000004 crosses it. A cutter's held end goes before a
+    // tangency (#se-of-cuts-within-1e-7-mm, rank 1), so Silico's first piece ends at that point,
+    // and the tangency, not its end's, goes to both of the line's pieces
+    // (#se-constraints-on-the-curve-itself), as FreeCAD's does, whose tie-break takes the upright.
+    let (p, theirs, tangent) = trimmed_in_two(
+        [0, 11],
+        [
+            r#"{"id": "p0000003", "x": 8, "y": -3, "construction": false}, {"id": "p0000004", "x": 8, "y": 3, "construction": false}, {"id": "p0000005", "x": 8, "y": 0, "construction": false}, {"id": "p0000006", "x": 4, "y": -6, "construction": false}, {"id": "p0000007", "x": 14, "y": -3, "construction": false}, {"id": "p0000008", "x": 14, "y": 3, "construction": false}, {"id": "p0000009", "x": 8, "y": 5, "construction": false}"#,
+            r#"{"id": "n0000002", "from": "p0000003", "to": "p0000004", "construction": false}, {"id": "n0000003", "from": "p0000005", "to": "p0000006", "construction": false}, {"id": "n0000004", "from": "p0000007", "to": "p0000008", "construction": false}"#,
+            r#"{"id": "c0000005", "center": "p0000009", "radius": 5, "construction": false}"#,
+            r#"{"id": "k0000001", "type": "on", "point": "p0000005", "curve": "n0000001"}, {"id": "k0000002", "type": "tangent", "a": "n0000001", "b": "c0000005", "side": "left"}"#,
+        ],
+    );
+    let each = ["n0000001", "w0000001"].map(|piece| touching(piece, "c0000005", false));
+    assert_eq!(tangent, each);
+    let v = verdict(&p, theirs.as_ref());
+    agrees(&v);
+    assert!(
+        v.excused.len() == 1
+            && v.excused[0].starts_with(
+                "a trimmed end that two cutters cut at one place: Silico's is the cutter's own end p0000005"
+            ),
+        "{v:?}"
+    );
+}
+
+#[test]
+fn a_line_trimmed_in_two_where_two_circles_touch_it_keeps_the_others_tangency_on_both_pieces() {
+    // c0000003 below the line and c0000004 above it, radius 5, touch it at (8, 0), each held
+    // tangent; n0000002 crosses it at x = 14. Both sides take c0000003, Silico by its ID, and make
+    // its tangency the end's; the other's is with no cutter of a new end, so it goes to both of
+    // the line's pieces. (With the two circles the other way up, FreeCAD's tie-break takes
+    // c0000004, and the case is reported.)
+    let circles = r#"{"id": "c0000003", "center": "p0000005", "radius": 5, "construction": false}, {"id": "c0000004", "center": "p0000006", "radius": 5, "construction": false}"#;
+    let (p, theirs, tangent) = trimmed_in_two(
+        [0, 11],
+        [
+            r#"{"id": "p0000003", "x": 14, "y": -3, "construction": false}, {"id": "p0000004", "x": 14, "y": 3, "construction": false}, {"id": "p0000005", "x": 8, "y": -5, "construction": false}, {"id": "p0000006", "x": 8, "y": 5, "construction": false}"#,
+            r#"{"id": "n0000002", "from": "p0000003", "to": "p0000004", "construction": false}"#,
+            circles,
+            r#"{"id": "k0000001", "type": "tangent", "a": "n0000001", "b": "c0000003", "side": "right"}, {"id": "k0000002", "type": "tangent", "a": "n0000001", "b": "c0000004", "side": "left"}"#,
+        ],
+    );
+    assert_eq!(
+        tangent,
+        [
+            touching("n0000001", "c0000003", true),
+            touching("n0000001", "c0000004", false),
+            touching("w0000002", "c0000004", false),
+        ]
+    );
+    let v = verdict(&p, theirs.as_ref());
     agrees(&v);
     assert!(v.excused.is_empty(), "{v:?}");
+}
+
+#[test]
+fn a_line_held_on_the_origin_is_trimmed_in_two_there_as_anywhere_else() {
+    // The line from (-10, 0) to (10, 0), held on the origin, which no curve ends at: where the
+    // upright n0000002 crosses it and c0000004 (centre (0, 5), radius 5) touches it, held
+    // tangent; n0000003 crosses it at x = 6. FreeCAD takes the upright, the lower GeoId, and
+    // copies the tangency to both pieces; Silico's is the first piece's end's alone.
+    let (p, theirs, tangent) = trimmed_in_two(
+        [-10, 3],
+        [
+            r#"{"id": "p0000003", "x": 0, "y": -3, "construction": false}, {"id": "p0000004", "x": 0, "y": 3, "construction": false}, {"id": "p0000005", "x": 6, "y": -3, "construction": false}, {"id": "p0000006", "x": 6, "y": 3, "construction": false}, {"id": "p0000007", "x": 0, "y": 5, "construction": false}"#,
+            r#"{"id": "n0000002", "from": "p0000003", "to": "p0000004", "construction": false}, {"id": "n0000003", "from": "p0000005", "to": "p0000006", "construction": false}"#,
+            r#"{"id": "c0000004", "center": "p0000007", "radius": 5, "construction": false}"#,
+            r#"{"id": "k0000001", "type": "on", "point": "origin", "curve": "n0000001"}, {"id": "k0000002", "type": "tangent", "a": "n0000001", "b": "c0000004", "side": "left"}"#,
+        ],
+    );
+    assert_eq!(tangent, [touching("n0000001", "c0000004", true)]);
+    let v = verdict(&p, theirs.as_ref());
+    agrees(&v);
+    assert!(
+        v.excused.len() == 1
+            && v.excused[0].starts_with(
+                "a trimmed end that two cutters cut at one place: Silico holds it on c0000004"
+            ),
+        "{v:?}"
+    );
 }
 
 // ---- The sweeps' reruns (#541): FreeCAD varying run to run ----
