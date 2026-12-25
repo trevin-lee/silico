@@ -22,8 +22,8 @@ fn peaked(from: [f64; 3]) -> (Sound, Solved) {
         |at: [f64; 3]| std::array::from_fn(|axis| from[axis] + at[axis] * (1.0 - from[axis]));
     let mesh = whole(cells, place).check(&sides_of_a_block()).unwrap();
     let f = |x: f64| 3.0 * x - x * x * x;
-    let moved: Vec<_> = mesh.mesh().nodes().iter();
-    let moved: Vec<_> = moved.map(|&[x, y, z]| [f(x), -f(y), f(z)]).collect();
+    let nodes = mesh.mesh().nodes().iter();
+    let moved: Vec<_> = nodes.map(|&[x, y, z]| [f(x), -f(y), f(z)]).collect();
     let worked = work(mesh.mesh(), Lame::new(1.0, 0.0), &moved).unwrap();
     let solved = Solved {
         movements: moved,
