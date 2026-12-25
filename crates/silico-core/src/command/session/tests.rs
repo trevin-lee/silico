@@ -1,6 +1,7 @@
 use super::cancel::{Interrupt, Ticket, Why, cancelled};
 use super::holding::Holding;
 use super::rebuilds::*;
+use super::registry::Standing;
 use super::transaction::*;
 use super::types::*;
 use super::*;
@@ -2461,6 +2462,14 @@ fn a_save_as_claims_its_path_before_it_writes_so_no_session_opens_it_meanwhile()
         problems.errors()[0].message(),
         format!("{} is already open in session {}", shown_path(&to), f.id)
     );
+    // It hasn't lost a file there: it's about to write one, so there's no text to keep.
+    assert_eq!(problems.errors()[0].cause(), None);
+    assert_eq!(
+        problems.errors()[0].suggestion(),
+        Some(
+            "close session s1, which this client opened, then open again: s1 claims it, but may hold another file, or none"
+        )
+    );
     let committed = response.result.unwrap();
     assert!(committed.written);
     assert_eq!(f.session().held.read().path(), to.to_str());
@@ -2484,15 +2493,75 @@ fn a_sessions_own_save_while_an_open_reads_its_file_leaves_it_working_on_it() {
     let [found_id, now_id] = [&found, &std::fs::File::open(&path).unwrap()]
         .map(|file| registry::FileId::of(file).unwrap());
     assert_ne!(found_id, now_id);
-    let works_on = |asked: &Path| registry::works_on(&f.sessions.registry, f.id, asked, &found);
-    assert!(works_on(&path));
+    let standing = |asked: &Path| registry::standing(&f.sessions.registry, f.id, asked, &found);
+    assert_eq!(standing(&path), Standing::WorksOnIt { gone: false });
     let moved = path.with_file_name("moved.silico");
-    assert!(!works_on(&moved));
+    assert_eq!(standing(&moved), Standing::OnlyClaims);
     // So too where s1's path has become a link to the one asked for, the file moved there: a
     // save goes through the link.
     std::fs::rename(&path, &moved).unwrap();
     std::os::unix::fs::symlink(&moved, &path).unwrap();
-    assert!(works_on(&moved));
+    assert_eq!(standing(&moved), Standing::WorksOnIt { gone: false });
+}
+
+#[test]
+fn a_session_whose_file_is_gone_since_an_open_read_it_is_that_opens_candidate() {
+    // #524: nothing is left where the open read its file, so the session holds its text, and
+    // the refusal says so and offers it, never its close: by its own path, and by a link
+    // there to the one asked for. With another document put at its path, that's what it would
+    // go on in.
+    let f = opened(STORED);
+    let path = std::fs::canonicalize(&f.path).unwrap();
+    let found = std::fs::File::open(&path).unwrap();
+    let standing = |asked: &Path| registry::standing(&f.sessions.registry, f.id, asked, &found);
+    let moved = path.with_file_name("moved.silico");
+    std::fs::rename(&path, &moved).unwrap();
+    // Moved, not gone: `moved` opens once the session's closed.
+    assert_eq!(standing(&moved), Standing::OnlyClaims);
+    std::os::unix::fs::symlink(&moved, &path).unwrap();
+    std::fs::remove_file(&moved).unwrap();
+    assert_eq!(standing(&moved), Standing::WorksOnIt { gone: true });
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(standing(&path), Standing::WorksOnIt { gone: true });
+    let problems = registry::already_open(&path, f.id, standing(&path));
+    let error = &problems.errors()[0];
+    assert_eq!(
+        (error.cause(), error.suggestion()),
+        (
+            Some("session s1's file is gone from this path, and s1 holds its text"),
+            Some("use session s1, which this client opened")
+        )
+    );
+    assert_eq!(error.candidates(), ["s1"]);
+    std::fs::write(&path, BOX).unwrap();
+    assert_eq!(standing(&moved), Standing::OnlyClaims);
+    assert_eq!(standing(&path), Standing::WorksOnIt { gone: false });
+}
+
+#[test]
+fn a_new_document_asked_for_tells_a_save_as_that_lost_its_file_from_one_under_way() {
+    // #524: s1's claims as a Save As to b.silico leaves them when what it wrote is removed
+    // before it's claimed: b's path alone. Its transaction has ended, so only the refusal
+    // says s1 holds the text. An untitled session's first save under way claims its path
+    // alone too, and has lost nothing.
+    let f = opened(STORED);
+    let [b, c] = ["b.silico", "c.silico"].map(|name| {
+        let dir = f.path.parent().unwrap();
+        std::fs::canonicalize(dir).unwrap().join(name)
+    });
+    let causes = |path: &Path| {
+        let problems = f.sessions.open(path, true).wait().result.unwrap_err();
+        problems.errors()[0].cause().map(str::to_owned)
+    };
+    assert!(reserve(&f.sessions.registry, f.id, &b).is_ok());
+    moved(&Arc::downgrade(&f.sessions.registry), f.id, &b);
+    assert_eq!(
+        causes(&b).as_deref(),
+        Some("session s1's file is gone from this path, and s1 holds its text")
+    );
+    let untitled = f.sessions.open_untitled().wait().session.unwrap().id;
+    let saved = save_as_held_of(&f, &untitled, &c, false, || assert_eq!(causes(&c), None));
+    assert!(saved.result.unwrap().written);
 }
 
 #[test]
@@ -2553,6 +2622,9 @@ fn a_save_as_whose_path_a_link_is_put_on_after_its_check_writes_nothing() {
     );
     assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "another file");
     assert_eq!(f.session().held.read().path(), f.path.to_str());
+    // Its claim given back, the session works on its own file as before (#524).
+    let again = f.sessions.open(&f.path, false).wait().result.unwrap_err();
+    assert_eq!(again.errors()[0].candidates(), [f.id.to_string()]);
 }
 
 #[test]
@@ -3261,6 +3333,32 @@ fn a_command_cancelled_before_it_kept_its_work_answers_cancelled_whatever_it_giv
     let response = running.wait();
     assert_eq!(response.result.unwrap_err().errors(), [cancelled("text")]);
     assert_eq!(response.session.unwrap().id, f.id);
+}
+
+#[test]
+fn a_new_document_is_claimed_before_its_file_is_there_so_no_other_open_takes_it() {
+    // Held with its file made and not its session's yet: another open of the path finds the
+    // file, and is refused it, naming the session making it, no candidate until it has.
+    // Taken, the file would be removed from under the session that had it, as the new
+    // document's own open was refused.
+    let f = opened(BOX);
+    let path = f.path.with_file_name("new.silico");
+    let (started, was_started) = mpsc::channel();
+    let (through, wait) = mpsc::channel();
+    f.sessions.registry.making.shut(started, wait);
+    let making = f.sessions.open(&path, true);
+    was_started.recv_timeout(WAIT).unwrap();
+    assert!(path.exists());
+    let problems = f.sessions.open(&path, false).wait().result.unwrap_err();
+    let error = &problems.errors()[0];
+    assert_eq!(
+        error.message(),
+        format!("{} is already open in session s2", shown_path(&path))
+    );
+    assert_eq!(error.candidates(), Vec::<String>::new());
+    through.send(()).unwrap();
+    assert_eq!(making.wait().session.unwrap().id, SessionId(2));
+    assert!(path.exists());
 }
 
 #[test]
