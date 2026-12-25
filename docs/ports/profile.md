@@ -190,6 +190,8 @@ Both sides build the same solid, but not the same B-rep, and OCCT's booleans can
 - **References and stored fingerprints:** a reference to such a piece could then mean the other one, and a file whose result moved would report drift.
 - **Protected files:** `tests/determinism/oracle-reference.json` is likely to move, and any proof file with a split piece could.
 
+**Making it in the sketch's plane and then placing it gains nothing** (measured 2026-12-24, on 15,140 pads and pockets on twelve turned parts drawn on XZ, each joined in FreeCAD 1.1.3 at its automatic fuzzy value). Placed by an exact quarter turn, not one result changes. Placed as FreeCAD does, whose placement is a quaternion and so a quarter turn out in its last digit, 65 wrong results come right and 77 right ones go wrong. Silico's own part turned a third about (1, 1, 1) and back, which changes its last digits alone, gives 44 and 66. So what differs is rounding, at booleans OCCT decides within its last digits, and there's nothing to match.
+
 Nothing here has been changed to match.
 
 ## What the core computes
