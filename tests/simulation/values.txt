@@ -80,8 +80,15 @@ results as doubles, 20x2x2: tip deflection: 1.89825455
 results as doubles, 20x2x2: stress at mid-length: 302.480087
 results as doubles, 20x2x2: stress one depth from the root: 544.698597
 results as doubles, 20x2x2: stress at the root (its peak: singular): 613.439849
-results as doubles, 20x2x2: loads held, and free nodes miss by: 2.70087819e-12
-results as doubles, 20x2x2: supports miss by, holding 44.2 loads: 3.30715011e-12
+results as doubles, 20x2x2: free nodes miss by 2.7e-12 loads, in roundings: 0.329608567
+results as doubles, 20x2x2: the same, by its movements: 0.339958508
+results as doubles, 20x2x2: supports miss by 3.3e-12 loads, in roundings: 0.0179583122
+results as doubles, 20x2x2: the same, by its movements: 0.0179935004
+results as doubles, 20x2x2: held nodes move by, in roundings: 0
+results as doubles, 20x2x2: what rounding is worth, over the load: 5.95513599e-11
+results as doubles, 20x2x2: one movement 1e-12 out is refused: 163 roundings: 1
+results of another deck, 20x2x2: a load 1e-08 out is refused: 124 roundings: 1
+results of another deck, 20x2x2: a modulus 1e-08 out is refused: 124 roundings: 1
 cantilever, its own weight, 20x2x2: tip deflection: 0.000554331
 cantilever, its own weight, 20x2x2: stress at mid-length: 0.0586843
 cantilever, its own weight, 20x2x2: stress one depth from the root: 0.188858
@@ -100,8 +107,15 @@ the same, as doubles, 100x2x2: tip deflection: 1904.8643
 the same, as doubles, 100x2x2: stress at mid-length: 3005.52495
 the same, as doubles, 100x2x2: stress one depth from the root: 5945.66436
 the same, as doubles, 100x2x2: stress at the root: 5995.14171
-the same, as doubles, 100x2x2: loads held, and free nodes miss by: 6.86099677e-09
-the same, as doubles, 100x2x2: supports miss by, holding 306 loads: 9.12548325e-08
+the same, as doubles, 100x2x2: free nodes miss by 6.9e-09 loads, in roundings: 0.50846743
+the same, as doubles, 100x2x2: the same, by its movements: 0.484431926
+the same, as doubles, 100x2x2: supports miss by 9.1e-08 loads, in roundings: 0.15914986
+the same, as doubles, 100x2x2: the same, by its movements: 0.159155578
+the same, as doubles, 100x2x2: held nodes move by, in roundings: 0
+the same, as doubles, 100x2x2: what rounding is worth, over the load: 1.78647056e-07
+the same, as doubles, 100x2x2: one movement 1e-12 out is refused: 163 roundings: 1
+slender, of another deck, 100x2x2: a load 1e-05 out is refused: 77 roundings: 1
+slender, of another deck, 100x2x2: a modulus 1e-05 out is refused: 77 roundings: 1
 block on a slope, 3x3x3: the slope's push, by the .frd: 866.025709
 block on a slope, 3x3x3: the stop's, by the .frd: 499.999915
 block on a slope, 3x3x3: the slope's push, by the .dat: 866.025365
