@@ -6,7 +6,13 @@
 //! Silico's own build's on Linux x86-64. On macOS ARM it left the same bytes but for the time
 //! of day in the results' heading, how long it took, and the build's name (run 51749091811),
 //! and none of the three is read. So one recording serves both.
+//!
+//! To make one: `ccx -i job` in a directory with the deck alone, by the `ccx` that
+//! `pixi run ccx` builds, on Linux x86-64, on one thread (`OMP_NUM_THREADS=1`), its output kept
+//! as `said.txt`. Of the same deck it should differ from these in those three lines and the
+//! heading's date.
 
+use sha2::{Digest, Sha256};
 use silico_protocol::vec3::{cross, dot, norm, sub};
 
 use super::super::*;
@@ -71,6 +77,29 @@ const SOUND: [&str; 6] = [
 fn near(got: [f64; 3], by_hand: [f64; 3], within: f64) {
     let off = norm(sub(got, by_hand));
     assert!(off <= within, "{got:?}, not {by_hand:?}: {off:e} off");
+}
+
+/// What's recorded is `ccx`'s answer to the deck beside it, to the byte. The other tests judge
+/// it by what the deck comes to, so they'd pass one that `ccx` never read, its numbers spelled
+/// otherwise or its solver another. A deck that changes is solved again before its hash is
+/// changed here.
+#[test]
+fn each_recording_is_of_the_deck_beside_it() {
+    let hash = |name| {
+        let deck = std::fs::read(directory(name).join("job.inp")).unwrap();
+        format!("{} {name}", crate::hex(&Sha256::digest(deck)))
+    };
+    let decks: Vec<_> = cases().iter().map(|(name, _)| hash(*name)).collect();
+    let solved = [
+        "ddd6f1a9aca87b71cb642864525cf71b24cc7ae4a53876a0758725c16cd43f72 one-element",
+        "1a3ee937e0eca8b295d1adb5dd598db4a5ae80ea1e9764c895b98218310866a7 bar",
+        "780618eadb9491c0fd199d2a8d62b8679725b8dd437656721cde3e4e7f686561 bar-turned",
+        "28df132c6def1b0208cb4ab032566d20a81bb048e49664dbfa54ab68819a6348 cantilever",
+        "85c0ff018a59467308d81b49ad609c765b94412d0fbb4709a5c481360a4d7e81 strip",
+        "deb210b015190400e4980ef25e5a4aef4897136d3f7c31ed1aa080b78fc1b193 loose",
+        "897d76c73c5debf1dec281f762d4663be41ba367c9473f76031ad394a4b77513 adrift",
+    ];
+    assert_eq!(decks, solved, "a deck that changed is to be solved again");
 }
 
 /// The files the other tests make are the ones `ccx` writes, byte for byte after the heading,
@@ -240,12 +269,13 @@ fn no_sound_answer_misses_by_more_than_the_sixteen_allows_for() {
 /// What rounding is worth of each part's load, as the solver study's own program works it out
 /// from the same files (`tests/simulation/fea.py`, `worked`), and the load on what's free to
 /// move, by hand. The body adrift is past the thousandth a result may carry, 2,700 times over.
+/// The turned bar isn't here: that program doesn't read a slanted roller, and what rounding is
+/// worth beside one depends on which two directions are taken as free there.
 #[test]
 fn rounding_is_worth_what_the_studys_program_finds() {
     for (name, loaded, part) in [
         ("one-element", 2.0 * 210_000.0_f64.sqrt(), 2.620_419e-15),
         ("bar", 10_000.0, 7.157_288e-14),
-        ("bar-turned", 10_000.0, 1.674_652e-13),
         ("cantilever", 1000.0, 5.597_779e-11),
         ("strip", 0.01, 4.630_593e-5),
         ("loose", 200.0, 1.498_966e-15),
