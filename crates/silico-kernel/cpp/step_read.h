@@ -26,11 +26,20 @@
 #include <ShapeFix.hxx>
 #include <ShapeProcess.hxx>
 #include <Standard_Failure.hxx>
+#include <StepBasic_ConversionBasedUnit.hxx>
+#include <StepBasic_ConversionBasedUnitAndLengthUnit.hxx>
+#include <StepBasic_ConversionBasedUnitAndPlaneAngleUnit.hxx>
 #include <StepBasic_DocumentFile.hxx>
+#include <StepBasic_MeasureWithUnit.hxx>
+#include <StepBasic_NamedUnit.hxx>
 #include <StepBasic_Product.hxx>
 #include <StepBasic_ProductDefinition.hxx>
 #include <StepBasic_ProductDefinitionFormation.hxx>
 #include <StepBasic_ProductDefinitionRelationship.hxx>
+#include <StepBasic_SiUnit.hxx>
+#include <StepBasic_SiUnitAndLengthUnit.hxx>
+#include <StepBasic_SiUnitAndPlaneAngleUnit.hxx>
+#include <StepBasic_Unit.hxx>
 #include <StepData_Factors.hxx>
 #include <StepData_StepModel.hxx>
 #include <StepData_UndefinedEntity.hxx>
@@ -79,7 +88,10 @@
 #include <StepShape_Vertex.hxx>
 #include <StepShape_VertexLoop.hxx>
 #include <StepVisual_CameraUsage.hxx>
+#include <StepVisual_DraughtingModel.hxx>
+#include <StepVisual_PresentationRepresentation.hxx>
 #include <StepVisual_StyledItem.hxx>
+#include <StepVisual_Template.hxx>
 #include <StepVisual_TessellatedShell.hxx>
 #include <StepVisual_TessellatedSolid.hxx>
 #include <TCollection_HAsciiString.hxx>
@@ -224,10 +236,12 @@ struct FarPoint {
 };
 
 // The units a representation's numbers are read in: a length's in millimetres and an angle's
-// in radians, 0 for one its context doesn't give.
+// in radians, 0 for one its context doesn't give; and whether each is clear: that the context
+// gives one, and of metres, or of radians.
 struct Units {
   int representation = 0;
   double length = 0, angle = 0;
+  bool length_is_clear = true, angle_is_clear = true;
 };
 
 // How one entity stands in another that holds it.
@@ -509,7 +523,8 @@ public:
 
   // What the placement of a link goes by, its frames that of what's placed first: as the
   // placement has them, or, where each is an item of the other's representation, the other way
-  // round, as OCCT takes them then.
+  // round, as OCCT takes them then. Neither, where one is an item of others alone, which OCCT
+  // takes as it is, and measures in a representation it isn't said to be in.
   Placement placement(int by, int from, int to) {
     Handle(Standard_Transient) first, second;
     const auto item = entity<StepRepr_MappedItem>(by);
@@ -546,10 +561,11 @@ public:
     }
     const auto target = Handle(StepGeom_Axis2Placement3d)::DownCast(second);
     if (!source.IsNull() && !target.IsNull()) {
-      all.frames = {frame_of(source), frame_of(target)};
-      if (!(has_item(from, source) && has_item(to, target)) && has_item(from, target) &&
-          has_item(to, source)) {
-        std::swap(all.frames.front(), all.frames.back());
+      const bool is_turned = !(has_item(from, source) && has_item(to, target)) &&
+                             has_item(from, target) && has_item(to, source);
+      const auto &its = is_turned ? target : source, &other = is_turned ? source : target;
+      if (!is_only_of_others(from, its) && !is_only_of_others(to, other)) {
+        all.frames = {frame_of(its), frame_of(other)};
       }
     }
     return all;
@@ -563,7 +579,7 @@ public:
       measured.insert({one.holder, one.held, one.from, one.to});
     }
     std::vector<Units> all;
-    std::unordered_map<const Standard_Transient *, std::pair<double, double>> by_context;
+    std::unordered_map<const Standard_Transient *, Units> by_context;
     for (const int i : measured) {
       const auto rep = i == 0 ? Handle(StepRepr_Representation)()
                               : entity<StepRepr_Representation>(i);
@@ -575,7 +591,8 @@ public:
       if (found == by_context.end()) {
         found = by_context.emplace(context.get(), units_of(context)).first;
       }
-      all.push_back({i, found->second.first, found->second.second});
+      all.push_back(found->second);
+      all.back().representation = i;
     }
     return all;
   }
@@ -934,6 +951,12 @@ private:
     return true;
   }
 
+  // Whether `item` is one of some representation's, and none of `representation`'s.
+  bool is_only_of_others(int representation, const Handle(StepRepr_RepresentationItem) & item) {
+    return !has_item(representation, item) &&
+           shared_by(item, STANDARD_TYPE(StepRepr_Representation));
+  }
+
   // Whether `item` is one of a representation's, whose items are gone through once.
   bool has_item(int representation, const Handle(StepRepr_RepresentationItem) & item) {
     const auto [found, is_new] = items_.emplace(representation, std::unordered_set<int>());
@@ -958,8 +981,7 @@ private:
   // shapes there. And the parts used by what OCCT goes by.
   struct Parts {
     std::map<int, int> first;
-    std::set<std::pair<int, int>> shapes;
-    std::multimap<int, int> with;
+    std::set<std::pair<int, int>> shapes, with;
     std::map<std::pair<int, int>, std::vector<int>> mapped;
     std::set<int> used;
 
@@ -1044,23 +1066,24 @@ private:
   }
 
   // Whether a place in `rep` may be one in `part`: a shape of the part's, an aspect's of it, or
-  // one tied to either; or of no part, where the part has no shape. Each shape's parts are asked
-  // once.
+  // one tied to either; or of no part, where the part has no shape. Each two are asked of once,
+  // and the parts of a shape, which may be many, aren't listed.
   bool may_be_in(int part, const Handle(StepRepr_Representation) & rep) {
-    const auto [found, is_new] = parts_with_.emplace(at(rep), std::set<int>());
+    const auto [found, is_new] = may_be_in_.emplace(std::make_pair(at(rep), part), false);
     if (is_new) {
-      auto add = [&](int shape) {
-        const auto [from, to] = parts_.with.equal_range(shape);
-        for (auto one = from; one != to; ++one) {
-          found->second.insert(one->second);
-        }
+      bool is_of_one = false;
+      auto is_of_it = [&](int shape) {
+        const auto first = parts_.with.lower_bound({shape, 0});
+        is_of_one = is_of_one || (first != parts_.with.end() && first->first == shape);
+        return parts_.with.count({shape, part}) != 0;
       };
-      add(at(rep));
-      for (const Tied &tied : tied_to(rep)) {
-        add(tied.shape);
-      }
+      const std::vector<Tied> &ties = tied_to(rep);
+      found->second = is_of_it(at(rep)) ||
+                      std::any_of(ties.begin(), ties.end(),
+                                  [&](const Tied &tied) { return is_of_it(tied.shape); }) ||
+                      (!is_of_one && !parts_.has_a_shape(part));
     }
-    return found->second.empty() ? !parts_.has_a_shape(part) : found->second.count(part) != 0;
+    return found->second;
   }
 
   // The part whose shape `property` is, or 0; and the aspect of a part's whose it is, or none.
@@ -1130,9 +1153,18 @@ private:
         say_of(tie);
       }
     }
+    // Each that an entity OCCT doesn't know refers to, and that entity.
+    std::multimap<int, int> gone_by_unknown;
+    for (int i = 1; i <= model()->NbEntities(); ++i) {
+      for (const auto &move :
+           named_by(model()->Value(i), STANDARD_TYPE(StepRepr_ItemDefinedTransformation))) {
+        gone_by_unknown.emplace(at(move), i);
+      }
+    }
     for (int i = 1; i <= model()->NbEntities(); ++i) {
       if (const auto move = entity<StepRepr_ItemDefinedTransformation>(i); !move.IsNull()) {
-        say_of(move);
+        const auto [from, to] = gone_by_unknown.equal_range(i);
+        say_of(move, from, to);
       }
     }
     for (size_t k = 0; k < links_.size(); ++k) {
@@ -1434,19 +1466,20 @@ private:
     }
   }
   // A transformation between two frames, by what goes by it: a relationship that moves a shape,
-  // or an entity OCCT doesn't know that refers to it. One nothing goes by is a place that's lost
-  // what it was for.
-  void say_of(const Handle(StepRepr_ItemDefinedTransformation) & move) {
-    bool is_gone_by = false;
+  // or an entity OCCT doesn't know that refers to it, those `from` and up to `to`. One nothing
+  // goes by is a place that's lost what it was for.
+  template <typename Unknown>
+  void say_of(const Handle(StepRepr_ItemDefinedTransformation) & move, Unknown from, Unknown to) {
+    const size_t before = uses_.size();
     for (Interface_EntityIterator by = graph().Sharings(move); by.More(); by.Next()) {
-      const Handle(Standard_Transient) & one = by.Value();
-      if (is_moving(one) ||
-          !named_by(one, STANDARD_TYPE(StepRepr_ItemDefinedTransformation)).empty()) {
-        uses_.push_back({at(move), Fate::By, at(one)});
-        is_gone_by = true;
+      if (is_moving(by.Value())) {
+        uses_.push_back({at(move), Fate::By, at(by.Value())});
       }
     }
-    if (!is_gone_by) {
+    for (; from != to; ++from) {
+      uses_.push_back({at(move), Fate::By, from->second});
+    }
+    if (uses_.size() == before) {
       uses_.push_back({at(move), Fate::Left});
     }
   }
@@ -1461,8 +1494,8 @@ private:
 
   // What holds an item: a shape; a drawing or another way to show one, a saved view that's a
   // shape too, and so of a kind OCCT doesn't know, among them (NIST's files have those); or what
-  // OCCT makes nothing of where it held a shape's items, a plain `REPRESENTATION` or an entity
-  // it doesn't know with a context for them.
+  // OCCT makes nothing of where it held a shape's items, a representation of any other kind or an
+  // entity it doesn't know with a context for them.
   struct Held {
     bool shape = false, drawing = false, lost = false;
 
@@ -1488,13 +1521,15 @@ private:
     }
     if (is_unknown_drawing(holder)) {
       by.drawing = true;
-    } else if (holder->DynamicType() == STANDARD_TYPE(StepRepr_Representation) ||
-               !named_by(holder, STANDARD_TYPE(StepRepr_RepresentationContext)).empty()) {
-      by.lost = true;
     } else if (holder->IsKind(STANDARD_TYPE(StepShape_ShapeRepresentation))) {
       by.shape = true;
-    } else if (holder->IsKind(STANDARD_TYPE(StepRepr_Representation))) {
+    } else if (holder->IsKind(STANDARD_TYPE(StepVisual_DraughtingModel)) ||
+               holder->IsKind(STANDARD_TYPE(StepVisual_PresentationRepresentation)) ||
+               holder->IsKind(STANDARD_TYPE(StepVisual_Template))) {
       by.drawing = true;
+    } else if (holder->IsKind(STANDARD_TYPE(StepRepr_Representation)) ||
+               !named_by(holder, STANDARD_TYPE(StepRepr_RepresentationContext)).empty()) {
+      by.lost = true;
     }
     return by;
   }
@@ -1695,10 +1730,10 @@ private:
     return found->second;
   }
 
-  // The size `context` gives a length in millimetres and an angle in radians, as OCCT's
-  // reader finds them (STEPControl_ActorRead::PrepareUnits), 0 for one it doesn't give.
-  static std::pair<double, double> units_of(const Handle(StepRepr_RepresentationContext) &
-                                            context) {
+  // The units `context` gives, each the size OCCT's reader finds
+  // (STEPControl_ActorRead::PrepareUnits). Where there are two it takes the last, and where one is
+  // of something else, as an inch of 25.4 radians, it takes the number for metres or radians.
+  static Units units_of(const Handle(StepRepr_RepresentationContext) & context) {
     Handle(StepRepr_GlobalUnitAssignedContext) units;
     if (const auto with = Handle(
             StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext)::DownCast(context);
@@ -1710,13 +1745,44 @@ private:
                !uncertain.IsNull()) {
       units = uncertain->GlobalUnitAssignedContext();
     }
+    Units all;
     if (units.IsNull() || units->Units().IsNull()) {
-      return {0., 0.};
+      return all;
     }
     STEPConstruct_UnitContext read;
     read.ComputeFactors(units, StepData_Factors());
-    return {read.LengthDone() ? read.LengthFactor() : 0.,
-            read.PlaneAngleDone() ? read.PlaneAngleFactor() : 0.};
+    all.length = read.LengthDone() ? read.LengthFactor() : 0.;
+    all.angle = read.PlaneAngleDone() ? read.PlaneAngleFactor() : 0.;
+    int lengths = 0, angles = 0;
+    for (int k = 1; k <= units->NbUnits(); ++k) {
+      const Handle(StepBasic_NamedUnit) unit = units->UnitsValue(k);
+      if (unit.IsNull()) {
+        continue;
+      }
+      if (unit->IsKind(STANDARD_TYPE(StepBasic_SiUnitAndLengthUnit)) ||
+          unit->IsKind(STANDARD_TYPE(StepBasic_ConversionBasedUnitAndLengthUnit))) {
+        const bool is_of_metres =
+            is_of(unit, STANDARD_TYPE(StepBasic_SiUnitAndLengthUnit), StepBasic_sunMetre);
+        all.length_is_clear = ++lengths == 1 && is_of_metres;
+      } else if (unit->IsKind(STANDARD_TYPE(StepBasic_SiUnitAndPlaneAngleUnit)) ||
+                 unit->IsKind(STANDARD_TYPE(StepBasic_ConversionBasedUnitAndPlaneAngleUnit))) {
+        const bool is_of_radians =
+            is_of(unit, STANDARD_TYPE(StepBasic_SiUnitAndPlaneAngleUnit), StepBasic_sunRadian);
+        all.angle_is_clear = ++angles == 1 && is_of_radians;
+      }
+    }
+    return all;
+  }
+  // Whether `unit`, or what it's so many of, is the SI unit `name`, and `kind`.
+  static bool is_of(const Handle(StepBasic_NamedUnit) & unit, const Handle(Standard_Type) & kind,
+                    StepBasic_SiUnitName name) {
+    Handle(StepBasic_NamedUnit) base = unit;
+    if (const auto by = Handle(StepBasic_ConversionBasedUnit)::DownCast(unit); !by.IsNull()) {
+      const Handle(StepBasic_MeasureWithUnit) measure = by->ConversionFactor();
+      base = measure.IsNull() ? Handle(StepBasic_NamedUnit)() : measure->UnitComponent().NamedUnit();
+    }
+    const auto si = Handle(StepBasic_SiUnit)::DownCast(base);
+    return !si.IsNull() && si->IsKind(kind) && si->Name() == name;
   }
 
   // Whether reading `one` takes an angle in the file's unit.
@@ -1781,7 +1847,7 @@ private:
   std::set<int> gone_by_, tied_by_;
   std::vector<Use> uses_;
   // What `may_be_in` and `as_holder` were asked.
-  std::map<int, std::set<int>> parts_with_;
+  std::map<std::pair<int, int>, bool> may_be_in_;
   std::map<int, Held> holders_;
   // The items of each representation `has_item` was asked of, whether each `holds_solids` was
   // asked of does, and each `is_defined_otherwise` was is, and whether a transformation goes by

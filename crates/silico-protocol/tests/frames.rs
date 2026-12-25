@@ -1088,7 +1088,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
         Ok(Reply::StepRead(Box::new(StepRead {
             shapes: vec![
                 StepShape {
-                    entity: Some(214),
+                    entity: 214,
                     product: "Kl\u{f6}tzchen".to_owned(),
                     came: StepCame::Solid(Box::new(ReadSolid {
                         shape: ShapeData::checked(Blob::inline(vec![9, 4]), true),
@@ -1114,7 +1114,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
                     })),
                 },
                 StepShape {
-                    entity: None,
+                    entity: 215,
                     product: String::new(),
                     came: StepCame::Faulty(SolidFault::Refused(Box::new(Failure {
                         refusal: Refusal::BrepDefect {
@@ -1124,7 +1124,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
                     }))),
                 },
                 StepShape {
-                    entity: Some(u32::MAX),
+                    entity: u32::MAX,
                     product: "\u{fffd}".to_owned(),
                     came: StepCame::Otherwise(ShapeCounts {
                         solids: 0,

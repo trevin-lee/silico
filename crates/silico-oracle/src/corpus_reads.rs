@@ -226,7 +226,7 @@ mod tests {
             shapes: shapes
                 .into_iter()
                 .map(|came| StepShape {
-                    entity: Some(1),
+                    entity: 1,
                     product: String::new(),
                     came,
                 })

@@ -200,7 +200,8 @@ StepPlacement StepReading::placement(uint32_t by, uint32_t from, uint32_t to) {
 rust::Vec<StepUnits> StepReading::units() const {
   rust::Vec<StepUnits> all;
   for (const silico_step::Units &one : reading_->units()) {
-    all.push_back({index_of(one.representation), one.length, one.angle});
+    all.push_back({index_of(one.representation), one.length, one.angle, one.length_is_clear,
+                   one.angle_is_clear});
   }
   return all;
 }

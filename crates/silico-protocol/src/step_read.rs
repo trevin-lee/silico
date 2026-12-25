@@ -93,8 +93,8 @@ pub struct StepRead {
 
 /// What became of the uses of a shape a STEP file states, counted: a part used in another, a
 /// shape an item maps, one a relationship ties to another or places, or a transformation that
-/// says where. Every one it states is one of these: the worker counts them in the file's text by itself, and refuses the file if
-/// it has no account of one ([`StepFault::Unaccounted`]).
+/// says where. Every one it states is one of these: the worker counts them in the file's text by
+/// itself, and refuses the file if it has no account of one ([`StepFault::Unaccounted`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepUses {
     /// Those its solids stand by.
@@ -102,7 +102,7 @@ pub struct StepUses {
     /// Those only a drawing or a style makes, or that say something else of two parts, which
     /// put nothing anywhere.
     pub shown: u32,
-    /// Those of what has no solid in it.
+    /// Those of what has no solid in it that OCCT knows.
     pub bare: u32,
     /// Those left out, each named in [`StepRead::left_out`].
     pub left: u32,
@@ -110,8 +110,9 @@ pub struct StepUses {
 
 /// What a STEP file states and its read left out, by its entities' numbers in the file: a use of
 /// a shape that puts no solid where the file says one goes, or doesn't say where; a solid that
-/// came to none of the places the file gives it, or not to each, or that it gives none; and an
-/// entity OCCT doesn't know that bounds a solid. A copy lost may be named by its item and by its
+/// came to none of the places the file gives it, or not to each, or that it gives none; an entity
+/// OCCT doesn't know that bounds a solid; and an item of a shape that may be a solid, being of no
+/// kind known to be none, and that OCCT makes nothing of. A copy lost may be named by its item and by its
 /// use, so this isn't a number of solids.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepLeftOut {
@@ -145,9 +146,8 @@ impl StepLeftOut {
 /// What came of one solid a STEP file states.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StepShape {
-    /// Its entity's number in the file (`#214`), none if OCCT made it of something the file
-    /// doesn't call a solid.
-    pub entity: Option<u32>,
+    /// Its entity's number in the file (`#214`).
+    pub entity: u32,
     /// Its product's name, or its id if it has no name, empty if it's in none or that has
     /// neither; anything that isn't UTF-8 replaced.
     pub product: String,
@@ -253,6 +253,10 @@ pub enum StepFault {
     /// A representation of solids whose angles have no unit, and `angle`, an entity of it that
     /// states one: a cone, or a curve or surface cut at an angle.
     NoAngleUnit { entity: u32, angle: u32 },
+    /// A representation of solids, or that places one, whose lengths have two units, or one
+    /// that's of something other than metres; or whose angles do, of radians, and one is stated:
+    /// OCCT takes the last of two, and the number of whatever one is of.
+    UnclearUnit { entity: u32 },
     /// A representation whose unit of length is outside [`STEP_LENGTH_UNITS`].
     LengthUnit { entity: u32, millimetres: f64 },
     /// A representation whose unit of angle is outside [`STEP_ANGLE_UNITS`].
@@ -268,8 +272,9 @@ pub enum StepFault {
     /// three ways: OCCT fills in the rest by a rule that isn't the standard's.
     AxesUnsaid { entity: u32 },
     /// A placement that's neither from a frame to a frame nor by an operator, for which OCCT
-    /// leaves what it places where it was drawn; or that's by an operator from a frame other
-    /// than its shape's own origin, which OCCT makes nothing of.
+    /// leaves what it places where it was drawn; or that's by a frame only other shapes list,
+    /// which OCCT takes as it is; or by an operator from a frame other than its shape's own
+    /// origin, which OCCT makes nothing of.
     NoFrames { entity: u32 },
     /// A use of a part whose place is stated of a shape that's no part's, which OCCT leaves
     /// where it was drawn, or out; or not a part's alone but, by a definition that's no
@@ -296,7 +301,7 @@ pub enum StepFault {
     /// The solids come to more than [`MAX_STEP_SOLIDS`].
     TooManySolids { solids: u64 },
     /// Marked where they stand, the solids that failed change the order of the rest, so
-    /// nothing can be numbered.
+    /// nothing can be numbered; or one came of nothing the file calls a solid.
     Unnumbered,
 }
 
@@ -465,6 +470,14 @@ impl StepFault {
                 ),
                 "export it again with an angle unit".to_owned(),
             ),
+            StepFault::UnclearUnit { entity } => (
+                format!(
+                    "the STEP file gives the lengths or the angles of its representation \
+                     #{entity} two units, or one that isn't of metres or of radians, so what size \
+                     they are isn't known"
+                ),
+                "export it again with one length unit and one angle unit".to_owned(),
+            ),
             StepFault::LengthUnit {
                 entity,
                 millimetres,
@@ -508,8 +521,9 @@ impl StepFault {
             ),
             StepFault::NoFrames { entity } => (
                 format!(
-                    "the STEP file's placement #{entity} gives no two frames to place by, nor an \
-                     operator from its shape's own origin, so where it puts a part isn't known"
+                    "the STEP file's placement #{entity} gives no two frames of the shapes it's \
+                     between to place by, nor an operator from its shape's own origin, so where it \
+                     puts a part isn't known"
                 ),
                 "place the part itself in the program that made it, and export it again".to_owned(),
             ),
@@ -568,7 +582,7 @@ impl StepFault {
                 FEWER.to_owned(),
             ),
             StepFault::Unnumbered => (
-                "the STEP file's solids can't be told apart from those that failed".to_owned(),
+                "the STEP file's solids can't be told apart".to_owned(),
                 EACH.to_owned(),
             ),
         }
@@ -1007,14 +1021,22 @@ mod tests {
             ),
             (
                 StepFault::NoFrames { entity: 88 },
-                "the STEP file's placement #88 gives no two frames to place by, nor an operator \
-                 from its shape's own origin, so where it puts a part isn't known",
+                "the STEP file's placement #88 gives no two frames of the shapes it's between to \
+                 place by, nor an operator from its shape's own origin, so where it puts a part \
+                 isn't known",
                 "place the part itself in the program that made it, and export it again",
             ),
             (
                 StepFault::NoLengthUnit { entity: 214 },
                 "the STEP file gives no unit for the lengths of its representation #214",
                 "export it again with a length unit",
+            ),
+            (
+                StepFault::UnclearUnit { entity: 214 },
+                "the STEP file gives the lengths or the angles of its representation #214 two \
+                 units, or one that isn't of metres or of radians, so what size they are isn't \
+                 known",
+                "export it again with one length unit and one angle unit",
             ),
             (
                 StepFault::NoAngleUnit {
@@ -1075,7 +1097,7 @@ mod tests {
             ),
             (
                 StepFault::Unnumbered,
-                "the STEP file's solids can't be told apart from those that failed",
+                "the STEP file's solids can't be told apart",
                 each,
             ),
         ];
@@ -1256,7 +1278,7 @@ mod tests {
 
     fn stated(came: StepCame) -> StepShape {
         StepShape {
-            entity: Some(1),
+            entity: 1,
             product: String::new(),
             came,
         }
