@@ -178,7 +178,7 @@ Both sides build the same solid, but not the same B-rep, and OCCT's booleans can
 | **The first curve** | The first in the sketch, then, over and over, the first left that joins what's there (`TopoShapeExpansion.cpp:3171-3213`) | The one with the smallest ID, then along the loop (`profile::walk`) |
 | **Each curve's direction** | As drawn | As walked |
 | **Where it's drawn** | In the sketch's plane, then placed by a location | Where it lies |
-| **The sweep** | On the profile itself (`TopoShapeExpansion.cpp:4449`, `:4673`); a two-sided pad's or pocket's profile is copied and moved to the far end, and swept back (`FeatureExtrude.cpp:607-640`) | On a copy (`Copy` true), and a two-sided one from the near end forward (docs/ports/sketch-features.md) |
+| **The sweep** | On the profile itself (`TopoShapeExpansion.cpp:4449`, `:4673`); a two-sided pad's or pocket's profile is copied and moved to the far end, and swept back (`FeatureExtrude.cpp:607-640`) | On a copy (`Copy` true), and a two-sided one from the far end too since #831 (docs/ports/sketch-features.md) |
 | **Where the boolean runs** | In the base feature's own frame: a feature takes its base's placement (`FeatureSketchBased.cpp:126-142`), and the base and the profile are moved into it before the sweep and the boolean (`FeatureExtrude.cpp:430-481`). A base revolved from an XZ sketch is joined a quarter turn about X from how it stands | In the model's frame |
 
 - **IDs are random, so the first curve is too.** Two drawings of one sketch can give OCCT the same loop from different starts. One file always gives the same start.
@@ -194,7 +194,7 @@ Both sides build the same solid, but not the same B-rep, and OCCT's booleans can
 
 **Sweeping a two-sided profile from the far end agrees with FreeCAD more often** (measured 2026-12-24, run 51729385207, on 24,141 pads and pockets on turned parts; wrong is off by more than 0.1% with nothing said). One-sided, reversed, symmetric, and through-all sweeps already start where FreeCAD's do.
 
-| | From the near end, as now | From the far end, as FreeCAD |
+| | From the near end, as Silico did | From the far end, as FreeCAD does |
 |---|---|---|
 | Silently wrong, of 24,141 | 738 | 612 |
 | Silently wrong, of the 15,140 at ordinary dimensions | 220 | 175 |
@@ -202,9 +202,9 @@ Both sides build the same solid, but not the same B-rep, and OCCT's booleans can
 | Refused, of those | 2,682 | 2,718 |
 | Within 0.1% of FreeCAD's volume, of the 15,039 it answered | 14,337 | 14,491 |
 
-Of the 211 ordinary designs whose verdict changes, FreeCAD's volume matches 35 swept as now and 184 swept its way, some of them both ways. It isn't all gain: 16 of them become silently wrong, 12 of those right today. The oracle's 604 cases agree with FreeCAD either way, and no file in `tests/oracle/` or `tests/golden/` reports drift or a broken reference.
+Of the 211 ordinary designs whose verdict changes, FreeCAD's volume matches 35 swept from the near end and 184 swept from the far one, some of them both ways. It isn't all gain: 16 of them become silently wrong, 12 of those right from the near end. The oracle's 604 cases agree with FreeCAD either way, and no file in `tests/oracle/` or `tests/golden/` reports drift or a broken reference.
 
-Nothing here has been changed to match.
+So a two-sided pad or pocket is swept from its far end, as FreeCAD's is, since #831. Its ends keep their names: that's the core's rule, not the kernel's (docs/design/m3.6-sketch-features.md, S4).
 
 ## What the core computes
 
