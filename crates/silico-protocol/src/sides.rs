@@ -23,11 +23,14 @@ use crate::{ElementRef, MAX_POINT_COORDINATE, NORMAL_LENGTH_TOLERANCE, Refusal};
 /// is given ([`SidesTrouble::NoNormal`], [`SidesTrouble::NoDirection`]).
 ///
 /// Where a surface closes to a point, its normal there is told from a little way along the
-/// edge. What it has only nearer the point than that isn't seen: where it's no wider than
-/// 7e-7 mm, or, far from the origin, than 1e-10 of how far that is for each degree of a spline
-/// across it (1e-5 mm at 1e5 mm, 1e-4 mm at 1e6). Nor is which way one of a spline's poles is
-/// from the next where the two stand for one point of the body, within 1e-7 mm of it or a rough
-/// vertex's own tolerance.
+/// edge, on the one piece of a spline that's beside the point. What it has only nearer the
+/// point than that isn't seen: where it's no wider than 7e-7 mm (seven times the tolerance of
+/// the edge's ends, in a rough body), or, far from the origin, than 1e-10 of how far that is
+/// for each degree of a spline across it and each of its pieces across (1e-5 mm at 1e5 mm, for
+/// one of each), and more for one that's weighted unevenly or past the sixth degree. Nor is
+/// which way one of a spline's poles is from the next where a whole side of them stands for one
+/// point of the body: where the face has an edge there that's a point, or they're within 1e-7
+/// mm of one another, or within the tolerance of the edge's ends.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EdgeSides {
     pub at: [f64; 3],

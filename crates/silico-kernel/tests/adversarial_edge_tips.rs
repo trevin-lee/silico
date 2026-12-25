@@ -19,7 +19,7 @@ use silico_kernel::{
     from_text_brep, loft, make_faces, to_brep, translate,
 };
 use silico_protocol::vec3::{cross, dot, normalize, sub};
-use silico_protocol::{EdgeCurve, SidesTrouble, Surface};
+use silico_protocol::{EdgeCurve, EdgeSides, SidesTrouble, Surface};
 
 const PI: f64 = std::f64::consts::PI;
 
@@ -49,6 +49,8 @@ struct Kind {
     degree: Option<usize>,
     /// The weight of its second row, the others' 1.
     weight: Option<f64>,
+    /// Its u and v exchanged.
+    exchanged: bool,
     /// How near two points are one to the body, everywhere.
     tolerance: Option<f64>,
 }
@@ -57,6 +59,7 @@ struct Kind {
 fn swept(bodies: &[(Poles, [f64; 3])], kind: Kind) -> Vec<Shape> {
     let (rows, ways): (Vec<_>, Vec<_>) = bodies.iter().cloned().unzip();
     let more = [
+        kind.exchanged.then(|| "patch.exchangeUV()".to_owned()),
         kind.offset
             .map(|by| format!("patch = Part.OffsetSurface(patch, {by:?})")),
         Some("body = patch.toShape().extrude(App.Vector(*way))".to_owned()),
@@ -97,14 +100,14 @@ fn swept(bodies: &[(Poles, [f64; 3])], kind: Kind) -> Vec<Shape> {
     ))
 }
 
-/// The shapes a FreeCAD's `script` puts in `made`.
+/// The shapes a FreeCAD's `script` puts in `made`, or their text.
 fn shapes(script: &str) -> Vec<Shape> {
     let made = freecad(&format!(
         "import json, Part, FreeCAD as App\n\
          V = App.Vector\n\
          made = []\n\
          {script}\
-         print(\"SILICO_ORACLE \" + json.dumps([one.exportBrepToString() for one in made]))\n"
+         print(\"SILICO_ORACLE \" + json.dumps([one if isinstance(one, str) else one.exportBrepToString() for one in made]))\n"
     ));
     made.as_array()
         .unwrap()
@@ -179,20 +182,59 @@ impl Asked {
         want: f64,
         must: bool,
     ) {
+        let off = |sides: &EdgeSides| {
+            let angle = inside_angle(sides);
+            let off = angle.map_or(f64::INFINITY, |angle| (angle - want).abs());
+            (off, format!("{angle:?}, not {want}"))
+        };
+        self.judge(what, (shape, edge), at, must, off);
+    }
+
+    /// Asks which way the two faces of `edge` go at `at`, one of them square to z: `into` that
+    /// one from the edge, and `out` of the other, by hand.
+    fn ways(
+        &mut self,
+        what: &str,
+        (shape, edge): (&Shape, u32),
+        at: [f64; 3],
+        [into, out]: [[f64; 3]; 2],
+        must: bool,
+    ) {
+        let off = |sides: &EdgeSides| {
+            let [mut flat, mut wall] = sides.sides;
+            if flat.normal[2].abs() < 0.5 {
+                (flat, wall) = (wall, flat);
+            }
+            let between = |a, b| libm::acos(dot(a, b).clamp(-1.0, 1.0)) * 180.0 / PI;
+            let off = between(flat.into, into).max(between(wall.normal, out));
+            (off, format!("{off} off, {sides:?}"))
+        };
+        self.judge(what, (shape, edge), at, must, off);
+    }
+
+    /// Judges `edge`'s sides at `at` by how far `off` they are, and what it says of them.
+    fn judge(
+        &mut self,
+        what: &str,
+        (shape, edge): (&Shape, u32),
+        at: [f64; 3],
+        must: bool,
+        off: impl Fn(&EdgeSides) -> (f64, String),
+    ) {
         let got = match edge_sides(shape, edge, at) {
-            Ok(sides) => match inside_angle(&sides) {
-                Some(angle) if (angle - want).abs() <= self.near => {
+            Ok(sides) => match off(&sides) {
+                (off, _) if off <= self.near => {
                     self.right += 1;
                     return;
                 }
-                angle => format!("{angle:?}"),
+                (_, got) => got,
             },
             Err(_) => match trouble(shape, edge, at) {
                 SidesTrouble::NoNormal { .. } | SidesTrouble::NoDirection if !must => return,
                 trouble => format!("{trouble:?}"),
             },
         };
-        self.wrong.push(format!("{what}: {got}, not {want}"));
+        self.wrong.push(format!("{what}: {got}"));
     }
 
     #[track_caller]
@@ -536,30 +578,45 @@ fn a_tip_under_an_offset_has_the_normal_the_offset_tends_to() {
     // which closes to a point too: down along (0, v, −1)/√(1 + v²) by its side u = 0, which
     // runs as (10, c, cv), c = (1 + v²)^(−3/2). Its wall up z is out along (c, −10, 0), so that
     // −10v/√((c² + 100)(1 + v²)) is between the two, and what's inside is 180° less its arccos.
-    let patch = vec![
-        vec![[0.0; 3], [5.0, 0.0, 0.0], [10.0, 0.0, 0.0]],
-        vec![[0.0; 3], [5.0, 5.0, 0.0], [10.0, 10.0, 10.0]],
-    ];
+    // And a tenth of its size, its two poles at its point 8e-10 mm apart, which OCCT takes for
+    // one where it goes off it.
     let on = |v: f64| {
         let long = libm::sqrt(1.0 + v * v);
         [10.0 * v, v / long, -1.0 / long]
     };
-    let off = Kind {
-        offset: Some(1.0),
-        ..Kind::default()
-    };
     let mut asked = Asked::within(PROMISED);
-    let bodies: Vec<_> = Put::all().map(|put| put.body(&patch, 20.0)).collect();
-    for (put, shape) in Put::all().zip(swept(&bodies, off)) {
-        let faces = describe_whole(&shape).unwrap().faces;
-        assert!(faces.iter().any(|f| f.surface == Surface::Offset));
-        let side = edge_at(&shape, put.point(on(0.5)));
-        for v in [0.0, 1e-6, 1e-3, 0.5, 1.0] {
-            let c = libm::pow(1.0 + v * v, -1.5);
-            let between = -10.0 * v / libm::sqrt((c * c + 100.0) * (1.0 + v * v));
-            let want = 180.0 - libm::acos(between) * 180.0 / PI;
-            let what = format!("{v} along, {put:?}");
-            asked.angle(&what, (&shape, side), put.point(on(v)), want, true);
+    for (scale, apart) in [(1.0, 0.0), (0.1, 8e-10)] {
+        let sized = |p: [f64; 3]| p.map(|c| c * scale);
+        let patch = vec![
+            [[0.0; 3], [5.0, 0.0, 0.0], [10.0, 0.0, 0.0]]
+                .map(sized)
+                .to_vec(),
+            [
+                [0.0, 0.0, apart / scale],
+                [5.0, 5.0, 0.0],
+                [10.0, 10.0, 10.0],
+            ]
+            .map(sized)
+            .to_vec(),
+        ];
+        let off = Kind {
+            offset: Some(scale),
+            ..Kind::default()
+        };
+        let bodies: Vec<_> = Put::all()
+            .map(|put| put.body(&patch, 20.0 * scale))
+            .collect();
+        for (put, shape) in Put::all().zip(swept(&bodies, off)) {
+            let faces = describe_whole(&shape).unwrap().faces;
+            assert!(faces.iter().any(|f| f.surface == Surface::Offset));
+            let side = edge_at(&shape, put.point(sized(on(0.5))));
+            for v in [0.0, 1e-6, 1e-3, 0.5, 1.0] {
+                let c = libm::pow(1.0 + v * v, -1.5);
+                let between = -10.0 * v / libm::sqrt((c * c + 100.0) * (1.0 + v * v));
+                let want = 180.0 - libm::acos(between) * 180.0 / PI;
+                let what = format!("{v} along, {scale} of it, {put:?}");
+                asked.angle(&what, (&shape, side), put.point(sized(on(v))), want, true);
+            }
         }
     }
     asked.all_right();
@@ -624,26 +681,25 @@ fn a_tip_whose_poles_are_apart_by_less_than_two_points_is_a_point() {
     // The triangle's poles at its point off it by no more than OCCT, or a rough file's vertex,
     // tells two points apart, across the triangle or out of it: one pole, or each other one the
     // other way. Which way one's from the next is no way the triangle goes, but it's Du at the
-    // tip, times the degree and the spans. Read where that's reckoned to turn the normal by no
-    // more than 2e-5 of a radian, it turns it by half that, and what's told at the tip by 1.75
-    // times as much: 0.001°.
+    // tip, times the degree and the spans.
     let mut asked = Asked::within(0.003);
-    for (rows, degree) in [(9, None), (11, Some(3)), (37, Some(5))] {
+    for (rows, degree, exchanged) in [
+        (9, None, false),
+        (9, None, true),
+        (11, Some(3), false),
+        (37, Some(5), true),
+    ] {
         for (by, tolerance) in [(1e-9, None), (9e-8, None), (5e-7, Some(1e-6))] {
             let kind = Kind {
                 degree,
+                exchanged,
                 tolerance,
                 ..Kind::default()
-            };
-            // The rough file's turn the smooth one by too much till it's half way over.
-            let told = match tolerance {
-                Some(_) if rows == 37 => 0.0,
-                _ => f64::INFINITY,
             };
             for way in [[0.0, -by, 0.0], [0.0, 0.0, by], [0.0, 0.0, -by]] {
                 let one = triangle(rows, |i| if i == 1 { way } else { [0.0; 3] });
                 let what = format!("one of {rows} moved {way:?}");
-                ask_triangle(&mut asked, &what, &one, kind, told);
+                ask_triangle(&mut asked, &what, &one, kind, f64::INFINITY);
             }
             let all = triangle(rows, |i| match i {
                 0 => [0.0; 3],
@@ -655,7 +711,7 @@ fn a_tip_whose_poles_are_apart_by_less_than_two_points_is_a_point() {
                 &format!("{rows} moved by {by}"),
                 &all,
                 kind,
-                told,
+                f64::INFINITY,
             );
         }
     }
@@ -669,25 +725,30 @@ fn a_tips_weights_and_its_spans_are_counted_in_what_rounding_does() {
     // its own span, 800 of them in the smooth one. All are told but, past 1e5 mm from the
     // origin, the one with a weight of 1000. (FreeCAD won't sweep the spline with one there.)
     let mut asked = Asked::within(PROMISED);
-    for (degree, weight, told) in [
-        (None, 100.0, f64::INFINITY),
-        (None, 1000.0, 1e5),
-        (Some(2), 100.0, f64::INFINITY),
-    ] {
-        let kind = Kind {
-            degree,
-            weight: Some(weight),
+    for exchanged in [false, true] {
+        for (degree, weight, told) in [
+            (None, 100.0, f64::INFINITY),
+            (None, 1000.0, 1e5),
+            (Some(2), 100.0, f64::INFINITY),
+        ] {
+            let kind = Kind {
+                degree,
+                weight: Some(weight),
+                exchanged,
+                ..Kind::default()
+            };
+            let what = format!("{degree:?}, {weight}, {exchanged}");
+            ask_triangle(&mut asked, &what, &triangle(3, |_| [0.0; 3]), kind, told);
+        }
+        let smooth = Kind {
+            degree: Some(5),
+            exchanged,
             ..Kind::default()
         };
-        let what = format!("{degree:?}, {weight}");
-        ask_triangle(&mut asked, &what, &triangle(3, |_| [0.0; 3]), kind, told);
+        let spans = triangle(805, |_| [0.0; 3]);
+        let what = format!("800 spans, {exchanged}");
+        ask_triangle(&mut asked, &what, &spans, smooth, f64::INFINITY);
     }
-    let smooth = Kind {
-        degree: Some(5),
-        ..Kind::default()
-    };
-    let spans = triangle(805, |_| [0.0; 3]);
-    ask_triangle(&mut asked, "800 spans", &spans, smooth, f64::INFINITY);
     asked.all_right();
 }
 
@@ -815,29 +876,319 @@ fn a_wall_over_a_curve_off_another_has_that_ones_angles() {
 fn a_tube_whose_wall_has_no_ends_has_its_right_angle_all_round_its_rim() {
     // A cubic that closes on itself, a pole at each corner of a hexagon 10 in radius and a knot
     // over each: there it's (1 + 4·2 + 1)/12 of the way out, 25/3. Its last spans' poles go
-    // round to the first.
+    // round to the first, along u, and along v in another.
     let corner = |k: u32, z: f64| {
         let angle = f64::from(k) * PI / 3.0;
         [10.0 * libm::cos(angle), 10.0 * libm::sin(angle), z]
     };
     let rows: Vec<_> = (0..6).map(|k| [corner(k, 0.0), corner(k, 3.0)]).collect();
-    let shape = &shapes(&format!(
+    let made = shapes(&format!(
         "rows = [[V(*p) for p in row] for row in {rows:?}]\n\
-         tube = Part.BSplineSurface()\n\
-         tube.buildFromPolesMultsKnots(rows, [1] * 7, [2, 2], [i / 6 for i in range(7)], \
+         for exchanged in False, True:\n\
+         \x20   tube = Part.BSplineSurface()\n\
+         \x20   tube.buildFromPolesMultsKnots(rows, [1] * 7, [2, 2], [i / 6 for i in range(7)], \
          [0.0, 1.0], True, False, 3, 1)\n\
-         tube = tube.toShape()\n\
-         rims = [e for e in tube.Edges if e.isClosed()]\n\
-         assert len(rims) == 2\n\
-         ends = [Part.Face(Part.Wire([rim])).reversed() for rim in rims]\n\
-         made.append(Part.makeSolid(Part.Shell([tube] + ends)))\n\
-         assert made[0].isValid()\n"
-    ))[0];
-    let rim = edge_where(shape, |e| e.middle[2].abs() < 1e-9);
+         \x20   if exchanged: tube.exchangeUV()\n\
+         \x20   tube = tube.toShape()\n\
+         \x20   rims = [e for e in tube.Edges if e.isClosed()]\n\
+         \x20   assert len(rims) == 2\n\
+         \x20   ends = [Part.Face(Part.Wire([rim])) for rim in rims]\n\
+         \x20   turned = [end.reversed() for end in ends]\n\
+         \x20   solids = [Part.makeSolid(Part.Shell([wall] + flat)) \
+         for wall in (tube, tube.reversed()) for flat in (ends, turned)]\n\
+         \x20   made.append(next(s for s in solids if s.isValid() and s.Volume > 0))\n"
+    ));
     let mut asked = Asked::within(PROMISED);
-    for k in 0..6 {
-        let at = corner(k, 0.0).map(|c| c * 5.0 / 6.0);
-        asked.angle(&format!("over {k}"), (shape, rim), at, 90.0, true);
+    for (shape, way) in made.iter().zip(["u", "v"]) {
+        let rim = edge_where(shape, |e| e.middle[2].abs() < 1e-9);
+        for k in 0..6 {
+            let at = corner(k, 0.0).map(|c| c * 5.0 / 6.0);
+            let what = format!("over {k}, round along {way}");
+            asked.angle(&what, (shape, rim), at, 90.0, true);
+        }
+    }
+    asked.all_right();
+}
+
+#[test]
+fn a_great_spindles_wall_isnt_turned_by_what_occt_takes_for_nothing() {
+    // The last 10 mm to its point of a torus that crosses its axis, its radii 5e5 and 1e6 mm. A
+    // part of a rate within ten roundings of those, 3.3e-9, OCCT makes 0: so its side `turn`, a
+    // thousandth of a radian, round from x has Du along y itself within 3.3e-6 mm of the point.
+    // The wall leaves the point along t = −(√3 r + z)/2, r the way out at `turn`, and starts off
+    // round, f. Swept along x, which is cos(turn) r − sin(turn) f, and square to t
+    // cos(turn) (r/4 − √3/4 z) − sin(turn) f: of f that has −sin(turn) of its length.
+    let turn = 1e-3;
+    // (FreeCAD makes no such torus, so it's drawn as a circle turned about its axis, by the same
+    // angles, and written as the torus it is.)
+    let script = r"
+import math, re
+tip = 2 * math.pi / 3
+at = V(0, 0, -1e6 * math.sin(tip))
+ring = Part.Circle(at + V(5e5, 0, 0), V(0, -1, 0), 1e6)
+ring.XAxis = V(1, 0, 0)
+wall = Part.SurfaceOfRevolution(ring, at, V(0, 0, 1)).toShape(TURN, 1, tip - 1e-5, tip)
+text = wall.extrude(V(4, 0, 0)).exportBrepToString()
+turned = r'\n7 0 0 (\S+) 0 0 1 *\n2 500000 0 \S+ 0 -1 0 1 0 0 -0 0 1 1000000 *(?=\n)'
+torus = r'\n5 0 0 \1 0 0 1 1 0 0 0 1 0 500000 1000000'
+text, times = re.subn(turned, torus, text)
+assert times == 1, text[:3000]
+made.append(text)
+";
+    let shape = &shapes(&script.replace("TURN", &format!("{turn:?}")))[0];
+    let faces = describe_whole(shape).unwrap().faces;
+    assert!(
+        faces
+            .iter()
+            .any(|f| matches!(f.surface, Surface::Torus { .. }))
+    );
+    let tip = 2.0 * PI / 3.0;
+    let out = 1e6 * libm::cos(tip - 5e-6) + 5e5;
+    let up = 1e6 * (libm::sin(tip - 5e-6) - libm::sin(tip));
+    let half = [out * libm::cos(turn), out * libm::sin(turn), up];
+    let side = edge_at(shape, half);
+    let (sin, cos) = (libm::sin(turn), libm::cos(turn));
+    let want = libm::acos(-sin / (cos * cos / 4.0 + sin * sin).sqrt()) * 180.0 / PI;
+    let mut asked = Asked::within(PROMISED);
+    asked.angle("at its point", (shape, side), [0.0; 3], want, true);
+    asked.all_right();
+}
+
+#[test]
+fn a_tip_that_a_degenerate_edge_marks_is_a_point_however_far_apart_its_poles_are() {
+    // The triangle again, swept with its point exact, so that it has an edge marked a point
+    // there, and then one of its poles at it moved, as a file rounded to a micrometre has it:
+    // its point its first column of poles, its last, its first row, and its last, and the
+    // surface trimmed to the whole of itself. And the spindle's end, its axis moved by a
+    // micrometre from its point, which is then past it: its wall is inside out there. Neither
+    // body says how far off they are.
+    let moves: Vec<[f64; 3]> = [2.05e-7, 1e-6, 1e-5]
+        .into_iter()
+        .flat_map(|by| [[0.0, -by, 0.0], [0.0, 0.0, by], [0.0, 0.0, -by]])
+        .collect();
+    let script = r"
+import re
+O, B = r'(?<![0-9.])0 0 0', r'(?<![0-9.])10 1\.25 0'
+at = {
+    (0, 0): r'()' + O + r'(\s+' + B + ')',
+    (1, 0): r'(' + B + r'\s+)' + O + '()',
+    (0, 1): r'(' + O + r'\s+)' + O + r'((?:\s+' + O + r'){7}\s+10 0 0\s+' + B + ')',
+    (1, 1): r'(10 10 0\s+' + O + r'\s+)' + O + r'((?:\s+' + O + '){7})',
+}
+for last, exchanged, trimmed in (0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 0, 1):
+    patch = Part.BezierSurface()
+    patch.increase(8, 1)
+    for i in range(9):
+        patch.setPole(i + 1, 1 + last, V(0, 0, 0))
+        patch.setPole(i + 1, 2 - last, V(10, 10 * i / 8, 0))
+    if exchanged:
+        patch.exchangeUV()
+    text = patch.toShape().extrude(V(0, 0, 4)).exportBrepToString()
+    if trimmed:
+        text, times = re.subn(r'\n8 0 0 ', r'\n10 0 1 0 1\n8 0 0 ', text)
+        assert times > 0
+    for x, y, z in MOVES:
+        to = rf'\g<1>{x!r} {y!r} {z!r}\g<2>'
+        moved, times = re.subn(at[last, exchanged], to, text)
+        assert times > 0, (last, exchanged, text[:2000])
+        made.append(moved)
+";
+    let made = shapes(&script.replace("MOVES", &format!("{moves:?}")));
+    let sides = [
+        "the first column",
+        "the last column",
+        "the first row",
+        "the last row",
+        "trimmed",
+    ];
+    let mut asked = Asked::within(PROMISED);
+    let bodies = sides
+        .iter()
+        .flat_map(|side| moves.iter().map(move |by| (side, by)));
+    for ((which, by), shape) in bodies.zip(&made) {
+        let side = edge_at(shape, [5.0, 0.0, 0.0]);
+        for x in [0.0, 2e-6, 2e-5, 5.0] {
+            let what = format!("{which} moved {by:?}, {x} along");
+            asked.angle(&what, (shape, side), [x, 0.0, 0.0], 90.0, true);
+        }
+    }
+    let shape = &shapes(
+        "h = 275 ** 0.5\n\
+         side = Part.Arc(V(0, 0, 0), V(-25 + 875 ** 0.5, 0, h - 5), V(5, 0, h)).toShape()\n\
+         rest = [Part.makeLine(V(5, 0, h), V(0, 0, h)), Part.makeLine(V(0, 0, h), V(0, 0, 0))]\n\
+         body = Part.Face(Part.Wire([side] + rest)).revolve(V(0, 0, 0), V(0, 0, 1), 90)\n\
+         text = body.exportBrepToString()\n\
+         assert text.count('\\n7 0 0 0 0 0 1 ') == 1, text[:3000]\n\
+         made.append(text.replace('\\n7 0 0 0 0 0 1 ', '\\n7 1e-06 0 0 0 0 1 '))\n",
+    )[0];
+    let side = edge_where(shape, |e| {
+        e.middle[1].abs() < 1e-9 && matches!(e.curve, EdgeCurve::Circle { .. })
+    });
+    asked.angle("the spindle", (shape, side), [0.0; 3], 90.0, true);
+    asked.all_right();
+}
+
+#[test]
+fn a_short_nose_is_told_or_not_and_never_as_the_wall_past_it() {
+    // A wall cubic along x, 100 long and 100 wide at its end, its two knots double, so that it
+    // only starts as straight as it goes on: flat, y = ux, but for its second poles at a third of
+    // its first span, `nose` long, as far below z = 0 as they're out in y. So it starts by going
+    // down at 45° in x and u, and is z = −ux(1 − x/nose)² to the first knot: 90° and
+    // arctan (1 − x/nose)² from the wall up z along x. Its poles at its point are up to
+    // `apart` from one another, up and down in turn, all within a vertex as rough. `out` is how
+    // far out it's told, the nose there still long beside what rounding does.
+    let mut asked = Asked::within(PROMISED);
+    for (degree, spans, nose, apart, rough, out, exchanged) in [
+        (3, 1, 3.0, 1e-5, 1e-5, 1e7, false),
+        (3, 1, 0.5, 2e-6, 1e-5, 1e7, true),
+        (5, 32, 1.0, 9e-8, 1e-7, 1.2e6, false),
+        (3, 8, 0.2, 9e-8, 1e-7, 1.2e6, true),
+        (5, 32, 0.01, 1e-9, 1e-7, 1e4, false),
+        (5, 32, 0.01, 0.0, 1e-7, 1e4, true),
+    ] {
+        for place in PLACES {
+            let shape = &shapes(&format!(
+                "p, n, k = {degree}, {spans}, {nose:?} / 100\n\
+                 along, across = [0, k, min(0.5, 8 * k), 1], [i / n for i in range(n + 1)]\n\
+                 deep = [p + 1] + [1] * (n - 1) + [p + 1]\n\
+                 flat = [0] * p + across + [1] * p\n\
+                 far = [0] * 4 + [along[1]] * 2 + [along[2]] * 2 + [1] * 4\n\
+                 rows = []\n\
+                 for i in range(n + p):\n\
+                 \x20   u = sum(flat[i + 1 : i + p + 1]) / p\n\
+                 \x20   x = [100 * sum(far[j + 1 : j + 4]) / 3 for j in range(8)]\n\
+                 \x20   row = [V(a, a * u, -a * u if j == 1 else 0) for j, a in enumerate(x)]\n\
+                 \x20   if 0 < i < n + p - 1:\n\
+                 \x20       row[0] = V(0, 0, {apart:?} * (0.5 if i % 2 else -0.5))\n\
+                 \x20   rows.append([V(*{place:?}) + pole for pole in row])\n\
+                 patch = Part.BSplineSurface()\n\
+                 patch.buildFromPolesMultsKnots(rows, deep, [4, 2, 2, 4], across, along, \
+                 False, False, p, 3)\n\
+                 if {}: patch.exchangeUV()\n\
+                 body = patch.toShape().extrude(V(0, 0, 4))\n\
+                 body.fixTolerance({rough:?})\n\
+                 made.append(body)\n",
+                if exchanged { "True" } else { "False" }
+            ))[0];
+            let put = Put { turn: 0.0, place };
+            let side = edge_where(shape, |e| {
+                let [x, y, z] = sub(e.middle, place);
+                y.abs() < 1e-6 && z.abs() < 1e-6 && x > 1.0
+            });
+            for part in [0.0, 0.01, 0.1, 0.3, 0.5, 0.9] {
+                let want = 90.0 + libm::atan((1.0 - part) * (1.0 - part)) * 180.0 / PI;
+                let what = format!("{degree}, {spans}, {nose}, {apart}, {part} along, {place:?}");
+                let at = put.point([part * nose, 0.0, 0.0]);
+                let must = dot(place, place) < out * out;
+                asked.angle(&what, (shape, side), at, want, must);
+            }
+        }
+    }
+    asked.all_right();
+}
+
+#[test]
+fn a_curve_that_stops_dead_goes_the_way_it_starts_however_short_or_no_way() {
+    // A side whose curve stops dead at the origin and starts off down at 45° for `nose` mm, to
+    // its first knot, and past it goes along x to (100, 0). Swept up z, and turned about the
+    // line x = −50 along y: at the origin its end goes up at 45° from it, and its wall's
+    // normal is out the other way.
+    let half = 0.5f64.sqrt();
+    let ways = [[half, half, 0.0], [-half, -half, 0.0]];
+    let mut asked = Asked::within(PROMISED / 2.0);
+    for (nose, out) in [(1.0, 1e7), (0.01, 1e7), (1e-4, 1e4), (1e-5, 1e4)] {
+        for place in PLACES {
+            let made = shapes(&format!(
+                "n = {nose:?}\n\
+                 side = Part.BSplineCurve()\n\
+                 poles = [(0, 0), (0, 0), (n, -n), (30, -n), (60, 0), (100, 0)]\n\
+                 at = V(*{place:?})\n\
+                 poles = [at + V(x, y, 0) for x, y in poles]\n\
+                 side.buildFromPolesMultsKnots(poles, [4, 2, 4], [0, n / 100, 1], False, 3)\n\
+                 a, b = at + V(100, 10, 0), at + V(0, 10, 0)\n\
+                 rest = [Part.makeLine(*ends) for ends in ((poles[-1], a), (a, b), (b, at))]\n\
+                 face = Part.Face(Part.Wire([side.toShape()] + rest))\n\
+                 made.append(face.extrude(V(0, 0, 4)))\n\
+                 made.append(face.revolve(at + V(-50, 0, 0), V(0, 1, 0), 90))\n"
+            ));
+            for (shape, how) in made.iter().zip(["swept", "turned"]) {
+                let side = edge_where(shape, |e| {
+                    (e.middle[2] - place[2]).abs() < 1e-6
+                        && matches!(e.curve, EdgeCurve::Bspline { .. })
+                });
+                let must = dot(place, place) < out * out;
+                let what = format!("{how}, {nose}, {place:?}");
+                asked.ways(&what, (shape, side), place, ways, must);
+            }
+        }
+    }
+    asked.all_right();
+}
+
+#[test]
+fn a_tight_bend_in_a_loose_body_has_its_own_angle() {
+    // A sheet flat for 50 mm and then round by a quarter of 0.07 mm in radius, two cubics, to its
+    // end, straight up z. Swept back and up by (−4, 0, 4), it's 135° between the sheet, down
+    // from its end, and the wall that goes by the sweep. The body's vertices are good to 0.01
+    // mm, and the round's poles no farther apart than two of those.
+    let shape = &shapes(
+        "import math\n\
+         r, quarter = 0.07, math.pi / 4\n\
+         k = 4 / 3 * math.tan(quarter / 4)\n\
+         at = lambda t: V(r * math.sin(t), 0, r - r * math.cos(t))\n\
+         way = lambda t: V(math.cos(t), 0, math.sin(t))\n\
+         line = [V(-50, 0, 0), V(-33, 0, 0), V(-17, 0, 0), V(0, 0, 0)]\n\
+         for a in (0, quarter):\n\
+         \x20   b = a + quarter\n\
+         \x20   line += [at(a) + way(a) * (k * r), at(b) - way(b) * (k * r), at(b)]\n\
+         knots = [0, 50, 50 + r * quarter, 50 + 2 * r * quarter]\n\
+         patch = Part.BSplineSurface()\n\
+         patch.buildFromPolesMultsKnots([line, [p + V(0, 10, 0) for p in line]], [2, 2], \
+         [4, 3, 3, 4], [0, 1], knots, False, False, 1, 3)\n\
+         body = patch.toShape().extrude(V(-4, 0, 4))\n\
+         body.fixTolerance(0.01)\n\
+         made.append(body)\n",
+    )[0];
+    let end = edge_at(shape, [0.07, 5.0, 0.07]);
+    let mut asked = Asked::within(PROMISED);
+    for y in [0.0, 5.0] {
+        asked.angle(&format!("{y}"), (shape, end), [0.07, y, 0.07], 135.0, true);
+    }
+    asked.all_right();
+}
+
+#[test]
+fn a_wall_of_a_high_degree_is_told_right_or_not_at_all() {
+    // A wall from (30, 0, 100) and (0, 30, 100) down to its point at the origin, straight along
+    // its one side, a, and going in and out by a tenth at each other pole of its other, b, but not
+    // at the last: so along a it starts between a and b. OCCT adds up its powers, and to the
+    // 19th they're some 1e8 times what they come to. Swept out by d, it's the angle between b
+    // and d, both square to a. (OCCT can't sweep one of degree 21 with half of that.)
+    let (a, b, d) = ([30.0, 0.0, 100.0], [0.0, 30.0, 100.0], [-3.0, -3.0, 1.0]);
+    let square = |to: [f64; 3]| {
+        let along = dot(to, a) / dot(a, a);
+        normalize(sub(to, a.map(|c| along * c)))
+    };
+    let want = libm::acos(dot(square(b), square(d))) * 180.0 / PI;
+    let mut asked = Asked::within(PROMISED);
+    for degree in [5, 9, 13, 17, 19] {
+        let row = |of: [f64; 3], by: f64| -> Vec<[f64; 3]> {
+            (0..=degree)
+                .map(|j| {
+                    let part = 1.0 - f64::from(j) / f64::from(degree);
+                    let by = if j % 2 == 1 { by } else { 0.0 };
+                    let [x, y, z] = of.map(|c| c * part);
+                    [x, y * (1.0 + by), z * (1.0 - by)]
+                })
+                .collect()
+        };
+        let patch = vec![row(a, 0.0), row(b, 0.1)];
+        let shape = &swept(&[(patch, d)], Kind::default())[0];
+        let side = edge_at(shape, a.map(|c| c / 2.0));
+        for part in [0.0, 1e-9, 1e-8, 3e-8] {
+            let what = format!("degree {degree}, {part} along");
+            asked.angle(&what, (shape, side), a.map(|c| c * part), want, degree < 10);
+        }
     }
     asked.all_right();
 }

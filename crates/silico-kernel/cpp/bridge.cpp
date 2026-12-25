@@ -685,13 +685,14 @@ double nearest_parameter(const BRepAdaptor_Curve &curve, const gp_Pnt &point) {
 constexpr double RoundingTurns = 2e-5;
 constexpr double TendsApart = 1e-4;
 // How far rounding puts a coordinate out, over the size of the numbers it's worked out from: four
-// roundings. (It's about one, at worst, in a spline's rates.)
+// roundings.
 constexpr double Rounding = 4.0 * std::numeric_limits<double>::epsilon();
 
-// A unit vector, or (0, 0, 0), none, and how far rounding may have turned it, in radians.
-struct Direction {
+// A unit vector read at a place, or (0, 0, 0), none; and which piece of its curve, or of its
+// surface each way, the place is on.
+struct Told {
   gp_Vec unit;
-  double turned = 0.0;
+  std::array<int, 2> piece;
   bool any() const { return unit.Magnitude() > 0.0; }
 };
 
@@ -699,20 +700,23 @@ struct Direction {
 // tends to there from the side of `far`, one of the edge's ends; none if that can't be told.
 // It's told from the nearest four places that are all read, each twice as far from `u` as the
 // one before: the parabola through the first three says one answer, and through the last three
-// another, and the two must agree. Where they don't, the surface turns too fast there to tell,
-// and places farther off would tell of some other part of it.
+// another, and the two must agree. Where they don't, the surface turns too fast there to tell.
+// All four must be on the piece beside `u`: past its end the surface can be any other shape,
+// and they'd agree on that one.
 template <typename At>
 gp_Vec tends_to(const At &at, double u, double far) {
-  const Direction here = at(u);
+  const Told here = at(u);
   if (here.any()) {
     return here.unit;
   }
-  for (double part = 0x1p-40; part <= 0.125; part *= 2.0) {
+  constexpr double nearest = 0x1p-40;
+  const std::array<int, 2> piece = at(u + nearest * (far - u)).piece;
+  for (double part = nearest; part <= 0.125; part *= 2.0) {
     gp_Vec read[4];
     int found = 0;
     for (double beside = part; found < 4; ++found, beside *= 2.0) {
-      const Direction there = at(u + beside * (far - u));
-      if (!there.any()) {
+      const Told there = at(u + beside * (far - u));
+      if (!there.any() || there.piece != piece) {
         break;
       }
       read[found] = there.unit;
@@ -730,10 +734,12 @@ gp_Vec tends_to(const At &at, double u, double far) {
   return gp_Vec(0.0, 0.0, 0.0);
 }
 
-// The piece of a spline that holds a parameter: the first of the degree + 1 poles it's worked out
-// from, counted from 0, and how far its rate can be out for each its poles are. A polynomial's
-// rate is its degree over its piece's length, times how far apart two of its poles are.
+// The piece of a spline that holds a parameter: its number, the first of the degree + 1 poles
+// it's worked out from, counted from 0, and how far its rate can be out for each its poles are.
+// A polynomial's rate is its degree over its piece's length, times how far apart two of its
+// poles are.
 struct Piece {
+  int number;
   int pole;
   double gain;
 };
@@ -743,7 +749,7 @@ Piece piece_at(const TColStd_Array1OfReal &knots, const TColStd_Array1OfInteger 
   int i = 0;
   double within = at;
   BSplCLib::LocateParameter(degree, knots, &mults, at, periodic, i, within);
-  return Piece{BSplCLib::PoleIndex(degree, i, periodic, mults),
+  return Piece{i, BSplCLib::PoleIndex(degree, i, periodic, mults),
                2.0 * degree / (knots(i + 1) - knots(i))};
 }
 
@@ -752,63 +758,57 @@ struct Pole {
   double weight;
 };
 
-// How far out a point of a spline may be that's worked out from `rows` × `columns` poles,
-// `pole(i, j)`:
-// - by the rounding of coordinates as far from 0 as theirs are;
-// - by as much as two neighbours are apart that may stand for one point, a tip's, each no
-//   farther from it than `together`, how near two points are one to the body. Which way one
-//   of those is from the other says nothing of the surface;
-// - and as many times that as a rational one's weights are of each other, twice over: it's
-//   worked out from its poles times their weights over a weight, and its rate from the weights'
-//   own rate over one again.
+// How far out rounding puts a point of a spline that's worked out from (`degree_u` + 1) ×
+// (`degree_v` + 1) poles, `pole(i, j)`:
+// - each pole is itself a rounding of how far from 0 it is;
+// - OCCT adds up a piece by the powers of its parameter, which can each be three times as large
+//   for each degree as the poles are apart. To 6 degrees both ways that's within the four
+//   roundings;
+// - a rational one is worked out from its poles times their weights, which don't come to how
+//   far apart they are, over a weight; and its rate from the weights' own over one again.
 template <typename At>
-double poles_out(int rows, int columns, double together, const At &pole) {
+double poles_out(int degree_u, int degree_v, const At &pole) {
+  const gp_Pnt first = pole(0, 0).at;
   double reach = 0.0;
   double apart = 0.0;
   double least = std::numeric_limits<double>::infinity();
   double most = 0.0;
-  for (int i = 0; i < rows; ++i) {
-    for (int j = 0; j < columns; ++j) {
+  for (int i = 0; i <= degree_u; ++i) {
+    for (int j = 0; j <= degree_v; ++j) {
       const Pole one = pole(i, j);
       reach = std::max(reach, one.at.Distance(gp::Origin()));
+      apart = std::max(apart, one.at.Distance(first));
       least = std::min(least, one.weight);
       most = std::max(most, one.weight);
-      auto beside = [&](const Pole &next) {
-        const double distance = one.at.Distance(next.at);
-        if (distance <= 2.0 * together) {
-          apart = std::max(apart, distance);
-        }
-      };
-      if (i + 1 < rows) {
-        beside(pole(i + 1, j));
-      }
-      if (j + 1 < columns) {
-        beside(pole(i, j + 1));
-      }
     }
   }
+  double powers = most > least ? reach : apart;
+  for (int degree = 6; degree < degree_u + degree_v; ++degree) {
+    powers *= 3.0;
+  }
   const double weighed = most / least;
-  return (Rounding * reach + apart) * weighed * weighed;
+  return Rounding * std::max(reach, powers) * weighed * weighed;
 }
 
-// How far out a point of a curve may be, and its rate; and how far its rate's own rate for each
-// its rate is.
+// How far out a point of a curve may be, and its rate; how far its rate's own rate for each its
+// rate is; and the piece of it that's of.
 struct CurveOut {
   double point;
   double rate;
   double gain;
+  int piece;
 };
 
 CurveOut spline_out(const TColgp_Array1OfPnt &poles, const TColStd_Array1OfReal *weights,
-                    int degree, const Piece &piece, double together) {
-  const double out = poles_out(degree + 1, 1, together, [&](int i, int) {
+                    int degree, const Piece &piece) {
+  const double out = poles_out(degree, 0, [&](int i, int) {
     const int at = poles.Lower() + (piece.pole + i) % poles.Length();
     return Pole{poles(at), weights == nullptr ? 1.0 : (*weights)(at)};
   });
-  return CurveOut{out, out * piece.gain, piece.gain};
+  return CurveOut{out, out * piece.gain, piece.gain, piece.number};
 }
 
-CurveOut curve_out(const Adaptor3d_Curve &curve, double u, double together) {
+CurveOut curve_out(const Adaptor3d_Curve &curve, double u) {
   gp_Pnt centre;
   switch (curve.GetType()) {
   case GeomAbs_Line:
@@ -829,22 +829,22 @@ CurveOut curve_out(const Adaptor3d_Curve &curve, double u, double together) {
   case GeomAbs_BezierCurve: {
     const Handle(Geom_BezierCurve) spline = curve.Bezier();
     return spline_out(spline->Poles(), spline->Weights(), spline->Degree(),
-                      Piece{0, 2.0 * spline->Degree()}, together);
+                      Piece{0, 0, 2.0 * spline->Degree()});
   }
   case GeomAbs_BSplineCurve: {
     const Handle(Geom_BSplineCurve) spline = curve.BSpline();
-    const Piece piece = piece_at(spline->Knots(), spline->Multiplicities(), spline->Degree(),
-                                 spline->IsPeriodic(), u);
-    return spline_out(spline->Poles(), spline->Weights(), spline->Degree(), piece, together);
+    return spline_out(spline->Poles(), spline->Weights(), spline->Degree(),
+                      piece_at(spline->Knots(), spline->Multiplicities(), spline->Degree(),
+                               spline->IsPeriodic(), u));
   }
   case GeomAbs_OffsetCurve: {
     // It's off the curve under it square to that one's direction.
     const Handle(Geom_OffsetCurve) offset = curve.OffsetCurve();
     const GeomAdaptor_Curve basis(offset->BasisCurve());
-    const CurveOut under = curve_out(basis, u, together);
+    const CurveOut under = curve_out(basis, u);
     const double turns = std::abs(offset->Offset()) / basis.DN(u, 1).Magnitude();
     return CurveOut{under.point + turns * under.rate,
-                    under.rate * (1.0 + turns * under.gain), under.gain};
+                    under.rate * (1.0 + turns * under.gain), under.gain, under.piece};
   }
   default:
     // No curve OCCT keeps in a body.
@@ -856,52 +856,47 @@ CurveOut curve_out(const Adaptor3d_Curve &curve, double u, double together) {
   curve.D1(u, point, rate);
   const double size = point.Distance(centre);
   return CurveOut{Rounding * (centre.Distance(gp::Origin()) + size),
-                  Rounding * (size + rate.Magnitude()), 1.0};
+                  Rounding * (size + rate.Magnitude()), 1.0, 0};
 }
 
-// How far out a surface's two rates may be at (u, v).
+// How far out a surface's two rates may be at (u, v), and the piece of it that's of each way.
 struct SurfaceOut {
   double u;
   double v;
+  std::array<int, 2> piece;
 };
 
 SurfaceOut spline_out(const TColgp_Array2OfPnt &poles, const TColStd_Array2OfReal *weights,
-                      int degree_u, int degree_v, const Piece &along_u, const Piece &along_v,
-                      double together) {
-  const double out =
-      poles_out(degree_u + 1, degree_v + 1, together, [&](int i, int j) {
-        const int row = poles.LowerRow() + (along_u.pole + i) % poles.ColLength();
-        const int column = poles.LowerCol() + (along_v.pole + j) % poles.RowLength();
-        return Pole{poles(row, column), weights == nullptr ? 1.0 : (*weights)(row, column)};
-      });
-  return SurfaceOut{out * along_u.gain, out * along_v.gain};
+                      int degree_u, int degree_v, const Piece &along_u,
+                      const Piece &along_v) {
+  const double out = poles_out(degree_u, degree_v, [&](int i, int j) {
+    const int row = poles.LowerRow() + (along_u.pole + i) % poles.ColLength();
+    const int column = poles.LowerCol() + (along_v.pole + j) % poles.RowLength();
+    return Pole{poles(row, column), weights == nullptr ? 1.0 : (*weights)(row, column)};
+  });
+  return SurfaceOut{out * along_u.gain, out * along_v.gain, {along_u.number, along_v.number}};
 }
 
-// `surface` isn't an offset one.
-SurfaceOut surface_out(const Adaptor3d_Surface &surface, double u, double v, double together) {
-  // The sizes the rates of one that goes round are worked out from; its centre isn't among them.
-  double size = 0.0;
+SurfaceOut surface_out(const Adaptor3d_Surface &surface, double u, double v) {
   switch (surface.GetType()) {
   case GeomAbs_Plane:
-    size = 1.0;
-    break;
   case GeomAbs_Cylinder:
-    size = surface.Cylinder().Radius();
-    break;
   case GeomAbs_Cone:
-    size = surface.Cone().RefRadius() + std::abs(v);
-    break;
   case GeomAbs_Sphere:
-    size = surface.Sphere().Radius();
-    break;
-  case GeomAbs_Torus:
-    size = surface.Torus().MajorRadius() + surface.Torus().MinorRadius();
-    break;
+    // Each rate is a length along a way worked out from the angles alone, which rounding doesn't
+    // turn.
+    return SurfaceOut{0.0, 0.0, {0, 0}};
+  case GeomAbs_Torus: {
+    // So is its, but a part of one that's within ten roundings of its two radii is made nothing.
+    const double out = 2.5 * Rounding *
+                       (surface.Torus().MajorRadius() + surface.Torus().MinorRadius());
+    return SurfaceOut{out, out, {0, 0}};
+  }
   case GeomAbs_BezierSurface: {
     const Handle(Geom_BezierSurface) spline = surface.Bezier();
     return spline_out(spline->Poles(), spline->Weights(), spline->UDegree(),
-                      spline->VDegree(), Piece{0, 2.0 * spline->UDegree()},
-                      Piece{0, 2.0 * spline->VDegree()}, together);
+                      spline->VDegree(), Piece{0, 0, 2.0 * spline->UDegree()},
+                      Piece{0, 0, 2.0 * spline->VDegree()});
   }
   case GeomAbs_BSplineSurface: {
     const Handle(Geom_BSplineSurface) spline = surface.BSpline();
@@ -910,60 +905,192 @@ SurfaceOut surface_out(const Adaptor3d_Surface &surface, double u, double v, dou
     const Piece along_v = piece_at(spline->VKnots(), spline->VMultiplicities(),
                                    spline->VDegree(), spline->IsVPeriodic(), v);
     return spline_out(spline->Poles(), spline->Weights(), spline->UDegree(),
-                      spline->VDegree(), along_u, along_v, together);
+                      spline->VDegree(), along_u, along_v);
   }
-  case GeomAbs_SurfaceOfExtrusion:
-    // The other way it's straight.
-    return SurfaceOut{curve_out(*surface.BasisCurve(), u, together).rate, Rounding};
+  case GeomAbs_SurfaceOfExtrusion: {
+    // The other way it's straight, by one unit vector everywhere.
+    const CurveOut curve = curve_out(*surface.BasisCurve(), u);
+    return SurfaceOut{curve.rate, 0.0, {curve.piece, 0}};
+  }
   case GeomAbs_SurfaceOfRevolution: {
     // Du is square to the axis and to the way from the axis's own point to the curve's.
-    const CurveOut curve = curve_out(*surface.BasisCurve(), v, together);
+    const CurveOut curve = curve_out(*surface.BasisCurve(), v);
     const gp_Pnt axis = surface.AxeOfRevolution().Location();
-    return SurfaceOut{curve.point + Rounding * axis.Distance(gp::Origin()), curve.rate};
+    return SurfaceOut{curve.point + Rounding * axis.Distance(gp::Origin()), curve.rate,
+                      {0, curve.piece}};
   }
+  case GeomAbs_OffsetSurface:
+    // Its normal is the one of the surface under it.
+    return surface_out(*surface.BasisSurface(), u, v);
   default:
     // No surface OCCT keeps in a body.
     throw Standard_Failure("a surface of an unknown kind");
   }
-  return SurfaceOut{Rounding * size, Rounding * size};
 }
 
-// The unit normal of `surface`, Du × Dv, at (u, v); none where it's closed to a point or its two
-// directions have fallen into line, or where rounding may have turned it past `RoundingTurns`.
-// `together` is how near two points are one to its body.
-Direction normal_at(const Adaptor3d_Surface &surface, double u, double v, double together) {
-  const bool offset = surface.GetType() == GeomAbs_OffsetSurface;
-  Direction under;
-  if (offset) {
-    under = normal_at(*surface.BasisSurface(), u, v, together);
-    if (!under.any()) {
-      return under;
-    }
-  }
+// Du × Dv of a surface at (u, v), how long it, Du, and Dv are, and how wide the surface is there:
+// the whole of one of its directions, square to the other, the lesser of the two.
+struct Cross {
+  gp_Vec way;
+  double size;
+  double size_u;
+  double size_v;
+  double wide;
+};
+
+Cross cross_at(const Adaptor3d_Surface &surface, double u, double v) {
   gp_Pnt point;
   gp_Vec du, dv;
   surface.D1(u, v, point, du, dv);
-  const gp_Vec cross = du.Crossed(dv);
-  const double size = cross.Magnitude();
-  const double size_u = du.Magnitude();
-  const double size_v = dv.Magnitude();
-  // It has closed to a point where, square to its other direction, the whole of one goes no
-  // farther than round a circle whose radius is `together` (2π of it, and a little for
-  // rounding). A profile may cross its axis by that much, and past it Du is of the surface's
-  // other half, and Du × Dv inside out. Where it's opened wider, it's the body's own.
-  const double closed = 7.0 * together;
+  const gp_Vec way = du.Crossed(dv);
+  const double size = way.Magnitude();
   const double range_u = surface.LastUParameter() - surface.FirstUParameter();
   const double range_v = surface.LastVParameter() - surface.FirstVParameter();
-  if (!(size * range_u > closed * size_v && size * range_v > closed * size_u)) {
-    return Direction{};
-  }
-  if (offset) {
+  const double size_u = du.Magnitude();
+  const double size_v = dv.Magnitude();
+  const double wide = size > 0.0 ? std::min(size * range_u / size_v, size * range_v / size_u) : 0.0;
+  return Cross{way, size, size_u, size_v, wide};
+}
+
+// The unit normal of `surface`, Du × Dv, at (u, v); none where it's no wider than `closed`, or
+// where rounding may have turned it past `RoundingTurns`.
+Told normal_at(const Adaptor3d_Surface &surface, double u, double v, double closed) {
+  const SurfaceOut out = surface_out(surface, u, v);
+  const Told none{gp_Vec(0.0, 0.0, 0.0), out.piece};
+  if (surface.GetType() == GeomAbs_OffsetSurface) {
     // The normal of the surface it's off, or that turned over where it has folded.
-    return cross.Dot(under.unit) > 0.0 ? under : Direction{under.unit.Reversed(), under.turned};
+    const Told under = normal_at(*surface.BasisSurface(), u, v, closed);
+    if (!under.any()) {
+      return none;
+    }
+    const Cross cross = cross_at(surface, u, v);
+    if (!(cross.wide > closed)) {
+      return none;
+    }
+    return cross.way.Dot(under.unit) > 0.0 ? under : Told{under.unit.Reversed(), out.piece};
   }
-  const SurfaceOut out = surface_out(surface, u, v, together);
-  const double turned = (out.u * size_v + out.v * size_u) / size;
-  return turned <= RoundingTurns ? Direction{cross / size, turned} : Direction{};
+  const Cross cross = cross_at(surface, u, v);
+  if (!(cross.wide > closed)) {
+    return none;
+  }
+  const double turned = (out.u * cross.size_v + out.v * cross.size_u) / cross.size;
+  return turned <= RoundingTurns ? Told{cross.way / cross.size, out.piece} : none;
+}
+
+// `spline` with each whole row of its poles, and each whole column, that's one point put together
+// at its first pole: the first and the last row where `point_u` says they are, the first and the
+// last column where `point_v` does, and any whose poles are all within `together` of the first. A
+// tip's poles in a file can be a hair apart, and which way one of them is from the next says
+// nothing of the wall, though it's all that Du is there.
+template <typename Spline>
+Handle(Spline) put_together(const Handle(Spline) &spline, const std::array<bool, 2> &point_u,
+                            const std::array<bool, 2> &point_v, double together) {
+  const Handle(Spline) out = Handle(Spline)::DownCast(spline->Copy());
+  auto put = [&](int lines, int poles, const std::array<bool, 2> &point, auto pole, auto set) {
+    for (int i = 1; i <= lines; ++i) {
+      const gp_Pnt first = pole(i, 1);
+      bool one = true;
+      for (int j = 2; j <= poles; ++j) {
+        one = one && pole(i, j).Distance(first) <= together;
+      }
+      if (one || (i == 1 && point[0]) || (i == lines && point[1])) {
+        for (int j = 2; j <= poles; ++j) {
+          set(i, j, first);
+        }
+      }
+    }
+  };
+  put(
+      out->NbUPoles(), out->NbVPoles(), point_u, [&](int i, int j) { return out->Pole(i, j); },
+      [&](int i, int j, const gp_Pnt &at) { out->SetPole(i, j, at); });
+  put(
+      out->NbVPoles(), out->NbUPoles(), point_v, [&](int i, int j) { return out->Pole(j, i); },
+      [&](int i, int j, const gp_Pnt &at) { out->SetPole(j, i, at); });
+  return out;
+}
+
+// `surface`, not a trimmed one, with each spline's points put together (`put_together`).
+Handle(Geom_Surface) with_points(const Handle(Geom_Surface) &surface,
+                                 const std::array<bool, 2> &point_u,
+                                 const std::array<bool, 2> &point_v, double together) {
+  if (surface->IsKind(STANDARD_TYPE(Geom_BSplineSurface))) {
+    return put_together(Handle(Geom_BSplineSurface)::DownCast(surface), point_u, point_v,
+                        together);
+  }
+  if (surface->IsKind(STANDARD_TYPE(Geom_BezierSurface))) {
+    return put_together(Handle(Geom_BezierSurface)::DownCast(surface), point_u, point_v,
+                        together);
+  }
+  if (surface->IsKind(STANDARD_TYPE(Geom_OffsetSurface))) {
+    // A point of its own needn't be one of the surface under it.
+    const Handle(Geom_OffsetSurface) offset = Handle(Geom_OffsetSurface)::DownCast(surface);
+    return new Geom_OffsetSurface(with_points(offset->BasisSurface(), {}, {}, together),
+                                  offset->Offset(), true);
+  }
+  return surface;
+}
+
+// A face's surface as its normals are read: where OCCT keeps it, `moved` from there with the
+// face, what the body calls a point of it made one, and no wider than `closed` where it has
+// closed to one.
+struct Wall {
+  Handle(GeomAdaptor_Surface) surface;
+  gp_Trsf moved;
+  double closed;
+};
+
+// `together` is how near two points are one to the body.
+Wall wall_of(const TopoDS_Face &face, double together) {
+  TopLoc_Location location;
+  Handle(Geom_Surface) surface = BRep_Tool::Surface(face, location);
+  while (surface->IsKind(STANDARD_TYPE(Geom_RectangularTrimmedSurface))) {
+    surface = Handle(Geom_RectangularTrimmedSurface)::DownCast(surface)->BasisSurface();
+  }
+  double u0, u1, v0, v1;
+  surface->Bounds(u0, u1, v0, v1);
+  std::array<bool, 2> point_u{};
+  std::array<bool, 2> point_v{};
+  std::vector<gp_Pnt2d> points;
+  // An edge that's a point says which of the surface's sides is one, however far apart the side's
+  // poles are. It runs a part of the side where the face is trimmed there, but the whole of it is
+  // the point: OCCT looks for no other (ShapeAnalysis_Surface).
+  for (TopExp_Explorer on(face, TopAbs_EDGE); on.More(); on.Next()) {
+    const TopoDS_Edge &edge = TopoDS::Edge(on.Current());
+    double first = 0.0;
+    double last = 0.0;
+    if (!BRep_Tool::Degenerated(edge)) {
+      continue;
+    }
+    const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, face, first, last);
+    if (curve.IsNull()) {
+      continue;
+    }
+    const gp_Pnt2d a = curve->Value(first);
+    const gp_Pnt2d b = curve->Value(last);
+    auto along = [](double one, double other, double side) {
+      return std::abs(one - side) <= Precision::PConfusion() &&
+             std::abs(other - side) <= Precision::PConfusion();
+    };
+    point_u[0] = point_u[0] || along(a.X(), b.X(), u0);
+    point_u[1] = point_u[1] || along(a.X(), b.X(), u1);
+    point_v[0] = point_v[0] || along(a.Y(), b.Y(), v0);
+    point_v[1] = point_v[1] || along(a.Y(), b.Y(), v1);
+    points.push_back(curve->Value(0.5 * (first + last)));
+  }
+  Wall out;
+  out.surface = new GeomAdaptor_Surface(with_points(surface, point_u, point_v, together));
+  out.moved = location.Transformation();
+  // It has closed to a point where the whole of it goes no farther than round a circle whose
+  // radius is `together` (2π of it, and a little for rounding). A profile may cross its axis by
+  // that much, or by as much as an edge that's a point has it, and past it Du is of the
+  // surface's other half, and Du × Dv inside out. Where it's opened wider, it's the body's own.
+  out.closed = 7.0 * together;
+  if (surface->IsKind(STANDARD_TYPE(Geom_SurfaceOfRevolution))) {
+    for (const gp_Pnt2d &at : points) {
+      out.closed = std::max(out.closed, 1.5 * cross_at(*out.surface, at.X(), at.Y()).wide);
+    }
+  }
+  return out;
 }
 
 // The normal of `face`'s surface (Du × Dv, whichever way the face is turned) at the parameter
@@ -974,13 +1101,11 @@ Direction normal_at(const Adaptor3d_Surface &surface, double u, double v, double
 // from the side of `far`.
 bool surface_normal(const TopoDS_Face &face, const TopoDS_Edge &edge, double u, double far,
                     double together, gp_Dir &normal) {
-  const BRepAdaptor_Surface placed(face, false);
-  // Where OCCT keeps it, so that how far it's then moved doesn't come into it.
-  const GeomAdaptor_Surface &surface = placed.Surface();
+  const Wall wall = wall_of(face, together);
   gp_Vec out;
-  if (surface.GetType() == GeomAbs_Plane) {
+  if (wall.surface->GetType() == GeomAbs_Plane) {
     // The same everywhere, and an edge needs no curve of its own on one.
-    out = normal_at(surface, 0.0, 0.0, together).unit;
+    out = normal_at(*wall.surface, 0.0, 0.0, wall.closed).unit;
   } else {
     double first = 0.0;
     double last = 0.0;
@@ -991,7 +1116,7 @@ bool surface_normal(const TopoDS_Face &face, const TopoDS_Edge &edge, double u, 
     out = tends_to(
         [&](double w) {
           const gp_Pnt2d at = curve->Value(w);
-          return normal_at(surface, at.X(), at.Y(), together);
+          return normal_at(*wall.surface, at.X(), at.Y(), wall.closed);
         },
         u, far);
   }
@@ -999,7 +1124,7 @@ bool surface_normal(const TopoDS_Face &face, const TopoDS_Edge &edge, double u, 
     return false;
   }
   // (No location mirrors: `from_brep` refuses one.)
-  normal = gp_Dir(out).Transformed(placed.Trsf());
+  normal = gp_Dir(out).Transformed(wall.moved);
   return true;
 }
 
@@ -1007,8 +1132,7 @@ bool surface_normal(const TopoDS_Face &face, const TopoDS_Edge &edge, double u, 
 // side of `far`; none if that can't be told. `goes` is whether it was seen to get anywhere: one
 // whose rate over the whole of it is nowhere past what OCCT tells two points apart by is a
 // point.
-gp_Vec curve_direction(const BRepAdaptor_Curve &placed, double u, double far, double together,
-                       bool &goes) {
+gp_Vec curve_direction(const BRepAdaptor_Curve &placed, double u, double far, bool &goes) {
   if (!placed.Is3DCurve()) {
     throw Standard_Failure("an edge with no curve of its own");
   }
@@ -1021,12 +1145,11 @@ gp_Vec curve_direction(const BRepAdaptor_Curve &placed, double u, double far, do
         gp_Vec rate;
         curve.D1(w, point, rate);
         const double size = rate.Magnitude();
-        if (!(size * range > Precision::Confusion())) {
-          return Direction{};
-        }
-        goes = true;
-        const double turned = curve_out(curve, w, together).rate / size;
-        return turned <= RoundingTurns ? Direction{rate / size, turned} : Direction{};
+        const bool gets = size * range > Precision::Confusion();
+        goes = goes || gets;
+        const CurveOut off = curve_out(curve, w);
+        const bool told = gets && off.rate / size <= RoundingTurns;
+        return Told{told ? rate / size : gp_Vec(0.0, 0.0, 0.0), {off.piece, 0}};
       },
       u, far);
   return out.Transformed(placed.Trsf());
@@ -1099,7 +1222,7 @@ EdgeAt edge_at(const Shape &shape, uint32_t index, const Point3 &point) {
   const double together =
       std::max(Precision::Confusion(), BRep_Tool::MaxTolerance(edge, TopAbs_VERTEX));
   bool goes = false;
-  const gp_Vec direction = curve_direction(curve, u, far, together, goes);
+  const gp_Vec direction = curve_direction(curve, u, far, goes);
   if (!goes) {
     out.degenerate = true;
     return out;
