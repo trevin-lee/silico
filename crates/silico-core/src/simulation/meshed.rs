@@ -109,10 +109,11 @@ fn sides(mesh: &Mesh) -> Vec<Side> {
     for (element, has) in mesh.elements.iter().enumerate() {
         for [a, b, c, ..] in SIDES {
             let [a, b, c] = [a, b, c].map(|node| has[node]);
+            let corners = sorted([a, b, c]);
             sides.push(Side {
-                corners: sorted([a, b, c]),
-                // An even number of the three are out of turn.
-                anticlockwise: !((a > b) ^ (b > c) ^ (a > c)),
+                corners,
+                // From whichever is the least, they're in order.
+                anticlockwise: [[a, b, c], [b, c, a], [c, a, b]].contains(&corners),
                 element,
             });
         }
