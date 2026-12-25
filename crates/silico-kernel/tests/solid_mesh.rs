@@ -544,12 +544,28 @@ fn a_wall_is_cut_near_its_sharp_point_and_nothing_else_of_its_solid_moves() {
             }
         }
     }
-    // Two points on one wall, and one inside a block.
+    // Two points on one wall: with a least of 3, a third of the way from each, so a third is left
+    // between. By hand, along its arc r 10 from −θ to θ, sin θ = 0.6, a third is 20θ/3 long, and
+    // there it's 2π·(10·cos(θ/3) − 8) round.
+    let third = libm::asin(0.6) / 3.0;
+    let round = 2.0 * PI * (10.0 * libm::cos(third) - 8.0);
+    let mut by_hand = [[round / 4.0; 8].as_slice(), &[20.0 * third; 6]].concat();
+    by_hand.sort_by(f64::total_cmp);
     for side in [-1.0, 1.0] {
-        let cut = cut_up("a lemon", &lemon(side), LEAST, 1e-9);
-        let pieces: Vec<_> = cut.faces.values().map(Vec::len).collect();
-        assert_eq!((pieces, lengths(&cut.made).len()), (vec![9], 14), "{side}");
+        for least in [LEAST, 3.0] {
+            let what = format!("a lemon at {side}, {least}");
+            let cut = cut_up(&what, &lemon(side), least, 1e-9);
+            let pieces: Vec<_> = cut.faces.values().map(Vec::len).collect();
+            let made = lengths(&cut.made);
+            assert_eq!((pieces, made.len()), (vec![9], 14), "{what}");
+            if least > LEAST {
+                for (is, by_hand) in made.iter().zip(&by_hand) {
+                    assert_close(&what, *is, *by_hand, 1e-9);
+                }
+            }
+        }
     }
+    // One inside a block.
     let block = pointed_hollow();
     let cut = cut_up("a pointed hollow", &block, LEAST, 1e-9);
     let pieces: Vec<_> = cut.faces.values().map(Vec::len).collect();
