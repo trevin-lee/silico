@@ -10,10 +10,10 @@ A companion to docs/study/simulation-solver.md, by the same means: CalculiX 2.24
 - **Never put `*PRE-TENSION SECTION` through tetrahedra.** The preload doesn't reach the bolt, and ccx says nothing and exits 0. The same cut written out as equations is right on any mesh.
 - **Two checks find every silent failure met here:** the bolt's force from its own stress against the preload asked for, and what crosses each pair of faces against the load.
 - **Where the load comes in decides what the bolt takes,** far more than the mesh does: from 0.003 of 8,000 N on the plates to 0.27 on the heads, in one M10.
-- **A load beside the screw levers on it, and thin plates make it worse.** Pulled from 40 mm to one side with the preload's own force, an M10 holds 3 times its preload through 15 mm plates and 4.7 times through 5 mm ones. The joints design's rule for that holds, on the safe side, on six brackets, a long one, a couple, and a counterbored plate made to break it (section 5).
+- **A load beside the screw levers on it, and thin plates make it worse.** Pulled from 40 mm to one side with the preload's own force, an M10 holds 3 times its preload through 15 mm plates and 4.7 times through 5 mm ones. The joints design's rule for that held on six brackets, a long one, and a couple, within what the design says it's out by. **Counterbores that leave a thin web under the head broke it:** with 2.5 mm left under an M10's head the screw holds up to 5.7% more than the rule's most. The design now counts a counterbore's depth only over a thick enough web (section 5).
 - **Report forces, not the bolt's share.** The share changes with the load, and magnifies every error in the force.
 - **It costs 2 to 5 times a tied joint a step:** 80 to 120 s for an M10 of 23,505 nodes, preloaded and loaded five times, on four threads.
-- **It isn't repeatable to the bit** on several threads or between platforms: up to 10⁻⁵ of the peak stress apart. The forces are the same to seven digits.
+- **As conda-forge builds it, it isn't repeatable to the bit** on several threads or between platforms: up to 10⁻⁵ of the peak stress apart. The forces are the same to seven digits. Built from one recipe, one joint gave the same bytes on Linux and macOS, on one thread (section 7).
 
 ## 1. How a bolt's preload is put in
 
@@ -73,7 +73,7 @@ Two steel collars as wide as the bolt's head, clamped by it with 20,000 N and pu
 
 docs/study/bolted-joints.md's joint B: an M10 through two 12 mm steel plates and two washers, tightened to 33,558 N, meshed whole. Every face can lift and slide, without friction. The bolt is a plain shank of the thread's root, tied to its head and nut.
 
-Its share of the load, at 8,000, 16,000, 24,000, 32,000 and 36,000 N. The last column is **a second model**, written by the joints study's author and sharing nothing with ccx or this script: axisymmetric, with its own elements and its own contact. Its script isn't in the repository.
+Its share of the load, at 8,000, 16,000, 24,000, 32,000 and 36,000 N. The last column is **a second model**, written by the joints study's author and sharing nothing with ccx or this script: axisymmetric, with its own elements and its own contact (docs/study/bolted-joints.py).
 
 | The load comes in | C3D10, 23,505 nodes | C3D8I, 6,211 nodes | The second model |
 |---|---|---|---|
@@ -136,15 +136,25 @@ What came of it:
 - **The published method takes the plates as rigid, and thin ones aren't.** It has one side of the 5 mm bracket, loaded 20 off, open at 0.262 of the preload. A little before, at 0.25, it gives the screw 34,562 N, where CalculiX has 38,996. For the 10 and 15 mm plates, while they're shut, it's 1.3% high at most.
 - **Small loads cost nothing.** On 5 mm plates, 0.014 to 0.045 of the preload takes up to 0.5% off the screw and never adds to it.
 
-**A counterbored plate behaves as thick as it is beside the counterbore.** A 15 mm plate, 80 across, with an 18 mm counterbore that leaves 6.4 under the head, on a plate of 15, pulled evenly from 20 mm out to its rim:
+**A counterbored plate is thick while enough is left under the head.** Two like plates, 80 across, one of them sunk under a head bearing 15.33 across, with no washer there, the pair pulled evenly from 20 mm out to their rims. What the screw holds, in newtons, by C3D8I with the elements at the edges that bear 0.15 mm wide or less:
 
-| Load, of the preload | 0.10 | 0.25 | 0.50 | 0.75 | 1.00 |
-|---|---|---|---|---|---|
-| C3D8I, 10,795 nodes | 33,476 | 33,396 | 33,465 | 33,981 | 35,326 |
-| C3D10, 33,009 nodes | 33,539 | 33,464 | 33,547 | 34,059 | 35,434 |
-| The second model, beforehand | 33,478 | 33,402 | 33,486 | 34,007 | 35,274 |
+| Plates; left under the head; across | 0.10 | 0.25 | 0.50 | 0.75 | 1.00 | The second model at 1.00, beforehand | The formula's most at 1.00 |
+|---|---|---|---|---|---|---|---|
+| 15; 6.4; 18 | 33,476 | 33,396 | 33,465 | 33,981 | 35,326 | 35,274 | 38,364 |
+| 15; 4; 22.995 | 33,566 | 33,552 | 33,905 | 34,978 | 37,079 | 37,003 | 38,507 |
+| 15; 2.5; 18 | 33,602 | 33,677 | 34,168 | 35,271 | 37,554 | 37,471 | 38,594 |
+| 10; 4; 22.995 | 33,427 | 33,278 | 33,795 | 35,497 | 38,382 | 38,172 | 38,777 |
+| 10; 2.5; 18 | 33,445 | 33,407 | 34,013 | 35,593 | 38,704 | 38,624 | 38,839 |
+| 15; 1.5; 18 | 33,569 | 33,732 | 34,422 | 35,776 | **39,854** | 39,768 | 38,650 |
+| 15; 2.5; 22.995 | 33,582 | 33,658 | 34,372 | 36,664 | **40,778** | 40,550 | 38,594 |
 
-The screw gains 5% at full load, where the same model has a plate of 6.4 mm all over give it 14%. So the thickness that counts is the plate's own, past the counterbore, and not what's left under the head.
+(13,579 to 23,203 nodes. The fourth and the last are on the finer of two meshes, which agree to 11 and 45 N; the third and the last in C3D10 too, 37,381 and 40,290. The formula is docs/design/bolted-joints.md's with the whole load at the head, its cone starting from the nut's 14.6, the lesser of the two.)
+
+- **The first of them, whose web is 0.64 of the screw's diameter, gains 5% at full load,** where the same model has a plate of 6.4 mm all over give it 14%.
+- **A web of a quarter of the diameter or less can put more on the screw than the formula says,** by 3.1 and 5.7% in the last two rows, with nothing to say so while a counterbore's depth was counted whole. At three quarters of the preload every one is still under it.
+- **So the design counts a counterbore's depth as plate only where** the recess is no wider than 1.5 times what the head bears on, and at least 0.4 of the screw's diameter is left under it; else the plate is as thick as its web, and is flagged like any thin one (its section 4.4). The fourth row is on both limits at once, 1.0% under the formula. How it would be read was written before it ran; by the limit used then, which started the cone from the head's 15.33, it came out between passing and failing, and the line was then ruled to stand.
+- **The second model foresaw every one of them within 0.6%,** mostly a little low.
+- **Steel only, a load all round, and no washer.** Aluminium, a load at one side, and a recess where the plates meet haven't been solved.
 
 **Thin plates pulled all round.** Two 5 mm plates, 80 across, pulled evenly from 20 mm out to their rims. The plates bend over the edge of the hole and press on each other there alone, on a ring a few tenths of a millimetre wide, and the screw holds the load and that press together:
 
@@ -154,7 +164,8 @@ The screw gains 5% at full load, where the same model has a plate of 6.4 mm all 
 | The same with every force a tenth, its answer times ten | 37,331 | 43,659 | 50,767 |
 | The second model, beforehand | 37,070 | 43,050 | 49,700 |
 
-- **CalculiX has 1.1, 2.6, and 3.9% more in the screw than the second model.** It isn't the mesh: with the elements at the edges halved, on the same plates loaded from 22 mm out, the screw moved by 3 N at full load.
+- **Under small loads the screw holds less than the formula's most, as the design's line for thin plates needs.** It flags such a pair from a tenth of the preload. At 0.05, 0.095, 0.15, and 0.2 of it the screw holds 33,354, 33,132, 33,153, and 33,412 N, where the second model had 33,247, 33,053, 32,988, and 33,112 beforehand. At 0.095 that's 921 N under the formula's most, and at 0.2, twice the line, 1,189.
+- **At the loads above, CalculiX has 1.1, 2.6, and 3.9% more in the screw than the second model.** It isn't the mesh: with the elements at the edges halved, on the same plates loaded from 22 mm out, the screw moved by 3 N at full load.
 - **Two fifths of that is the plates' turning.** ccx looks for contact where the plates have moved to (`gencontelem_f2f.f`), and the second model where they began. At a tenth of the force they turn a tenth as much, and the gap at full load falls from 3.9% to 2.1%.
 - **The rest, 2.1%, is unexplained.**
 - **Aluminium plates are further apart still, and that's open.** In an earlier run (51676651437), on a coarser mesh and with the load from 22 mm, the screw held 71,984 N at full load where the second model had 63,800. It wasn't run again.
@@ -181,7 +192,7 @@ One contact joint, solved again and again (runs 51650386930 and 51654418586).
 
 - **Contact turns a last-bit difference into the fifth digit.** One contact point that opens in one run and stays shut in the other is enough. A linear study's differences stay at 10⁻¹¹.
 - **The forces printed were the same to seven digits everywhere.** So the numbers a joint is judged by are steadier than its stress plot.
-- **Repeatable to the bit across platforms** would need the solver built from one recipe (docs/study/simulation-solver.md, section 2), and with contact any difference left would show.
+- **Built from one recipe it repeated to the bit across platforms.** The same joint, on CalculiX built the way docs/study/simulation-solver.md's section 2 has it, gave the same bytes on Linux and macOS, on one thread, both text results and all 30,669 records of its restart file (run 51704458497). That's one joint, evidence and not proof: with contact the solver calls the platform's own math functions with numbers that change with the study.
 
 ## 8. What this says for the design
 
@@ -192,7 +203,7 @@ One contact joint, solved again and again (runs 51650386930 and 51654418586).
 - **Report forces, not the share:** the bolt's force, what each face still presses with, and what the faces carry sideways. The M10's share is anything from 0.003 to 0.27 at the first load, by where the load comes in, and it changes with the load.
 - **Offer the tied joint as a quick look and call it that.** It's some 4 to 16 times faster. While the plates are tight it's close for a small load on the washers (0.078 against 0.078 to 0.087) and 20% low for one on or under the heads, and it can never show a joint parting or prying.
 - **Beams for bolts are for later, if at all.** They work with several elements to the bolt and the right card to join them, and fail silently otherwise.
-- **Results of a contact study are outside bit for bit repeatability** between platforms and thread counts, at 10⁻⁵ of the peak stress. Compare them with a tolerance, everywhere.
+- **Compare a contact study's results with a tolerance,** 10⁻⁵ of the peak stress, wherever the thread count or the build may differ. On one thread and one recipe the one joint tried was the same to the bit on both platforms (section 7).
 
 ## 9. Runs, and what wasn't measured
 
@@ -204,9 +215,10 @@ One contact joint, solved again and again (runs 51650386930 and 51654418586).
 | 51668243017 | 77c5fe0d | The M10 loaded on its heads and on its washers, and tighter convergence |
 | 51674179250 | 1db2949a | The M10 loaded under its heads, and on 23,991 nodes |
 | 51676651437 | e15097ed | The M10 at five loads in four places, with where each contact presses, and the 5 mm plates |
-| 51681156240 | c56453a7 | Six brackets, the counterbored plate, and the 5 mm plates on finer meshes (on a branch since deleted) |
+| 51681156240 | c56453a7 | Six brackets, the counterbored plate, and the 5 mm plates on finer meshes (on a branch never merged) |
 | 51684217401 | f4654a3f | The bracket reaching 60 behind, the couple, and small loads (the same branch) |
-| 51693025771 | f3f17f0d | The 5 mm plates with their load from 20 exactly, whole and at a tenth; the thin counterbored web; contact on the build from source, on both platforms (another branch since deleted) |
+| 51693025771 | f3f17f0d | The 5 mm plates with their load from 20 exactly, whole and at a tenth; the thin counterbored web; contact on the build from source, on both platforms (another branch never merged) |
+| 51704458497 | 7d82e77f | The counterbored plates, and the 5 mm plates under small loads (the same branch) |
 
 **Not measured:**
 
@@ -215,4 +227,4 @@ One contact joint, solved again and again (runs 51650386930 and 51654418586).
 - **Several bolts,** bending of the bolt, and a preload put in bolt by bolt.
 - **Plasticity and settling,** which decide how much preload is left. docs/study/bolted-joints.md works them by formula.
 - **A real mesher's mesh.** These are mapped, and nearly match across the contact faces.
-- **Joints on the build from source.** Everything here ran on conda-forge's.
+- **More than one joint on the build from source.** Everything else here ran on conda-forge's.
