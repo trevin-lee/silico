@@ -7,17 +7,18 @@
 //! No document is read and no kernel asked. A body is what its model keeps of it, each
 //! element's description and the topology of its last step, so a wall is a face's number,
 //! and each [`Fault`] is data, for its reader to name and word. A screw a fault keeps out
-//! takes no other's with it.
+//! takes no other's with it, but where a plate has more walls than a joint may have
+//! ([`Fault::TooMany`]): then nothing is read.
 //!
 //! Two axes are parallel, and as far apart, as `center_distance` reads them, so what a joint
 //! judges can be measured. Along a screw, each place is rounded to the nanometre once, from
 //! the head's seat, and every length after is a difference of whole nanometres: so the plates
 //! add up to the grip.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use silico_protocol::MAX_INSTANCES;
 use silico_protocol::vec3::{cross, dot, normalize, sub};
+use silico_protocol::{Axis, MAX_INSTANCES};
 
 use super::hole::{Bodies, Bore, End, Hole, MEETS, Rim, Wall, Way, Wider, length, nm, one_line};
 use crate::document::{Angle, AxisToken, Length};
@@ -26,15 +27,37 @@ use crate::lines::{lines_angle, parallel, point_to_line};
 /// The most walls one plate of a joint has, and so the most screws: a pattern's every hole.
 pub const MAX_SCREWS: usize = MAX_INSTANCES;
 
+/// One plate's holes, as its joint lists them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    /// A wall for each hole, so a hole listed by two of its walls is a mistake
+    /// ([`Fault::Twice`], [`Fault::Farther`]).
+    Walls(Vec<Wall>),
+    /// Every wall a feature made, each hole taken once, however many pieces its wall is in, and
+    /// a tapped hole once, however many lengths a port or a gap parts it into: by the first
+    /// given, or, of a tapped hole's lengths, the first along the screw.
+    Feature(Vec<Wall>),
+}
+
+impl Entry {
+    fn walls(&self) -> &[Wall] {
+        match self {
+            Entry::Walls(walls) | Entry::Feature(walls) => walls,
+        }
+    }
+}
+
 /// The holes a joint's screws go through.
 #[derive(Debug, Clone)]
 pub struct Holes<'a> {
-    /// The walls of each plate, two plates at least, from the head to the nut or the tapped
-    /// plate: a screw for each of the first's.
-    pub entries: &'a [Vec<Wall>],
+    /// Each plate's, two plates at least, from the head to the nut or the tapped plate: a screw
+    /// for each hole of the first's.
+    pub entries: &'a [Entry],
     /// The screw's thread, across.
     pub diameter: Length,
     /// The last plate's holes are tapped, so each holds its screw on its own axis.
+    /// Each is as it's drilled, the thread not modelled in it: one cut by `helix_cut` breaks
+    /// the wall it's cut in, which is then no whole wall, or whole only to the thread's start.
     pub tapped: bool,
 }
 
@@ -57,8 +80,8 @@ pub struct Clamped {
     pub ends: [[f64; 3]; 2],
     /// From the plate before, or the head's seat, to the plate after, or the nut's.
     pub thickness: Length,
-    /// The wider parts of its hole where it meets the plate before, going out toward it, and
-    /// where it meets the one after: none at a seat, which has its own.
+    /// The parts of its hole in that thickness past its wall, going out from it: toward the
+    /// head, to where the plate starts, and away from it, to where it ends.
     pub wider: [Vec<Wider>; 2],
 }
 
@@ -78,7 +101,8 @@ pub struct Seat {
     /// Its other edges, of any other curve, whose distance from the centre is the kernel's to
     /// measure.
     pub curved: Vec<u32>,
-    /// The wider parts of the hole past it, going out, the seat the first one's floor.
+    /// The parts of the hole past it, going out, the seat the first one's floor: none of the
+    /// plate's thickness.
     pub wider: Vec<Wider>,
 }
 
@@ -92,35 +116,56 @@ pub enum Foot {
 /// A tapped hole, its lengths from where its plate starts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tapped {
+    /// Named by the wall its thread starts in, and read from that alone.
     pub hole: Hole,
     /// Its edge in the face the plate before it sits on, which is where its plate starts.
     pub opening: Rim,
-    /// The wider parts of the hole there, going out.
+    /// The parts of the hole there past its wall, going out from it.
     pub wider: Vec<Wider>,
     /// Where its wall starts, past any chamfer, and its edge there.
     pub from: Length,
     pub starts: Rim,
     /// Where its wall ends, if in one whole circle: none where it comes out unevenly.
     pub to: Option<Length>,
-    /// Whether the hole goes on out of its plate, so a longer screw comes through.
-    pub through: bool,
-    /// The wall's other edges, each with the face past it: those of an uneven end, or of what's
-    /// cut through it. The thread is whole only as far as the nearest ([`Tapped::whole_to`]).
-    pub cuts: Vec<(u32, u32)>,
+    /// The wall's other edges: those of an uneven end, or of what's cut through it. The thread
+    /// is whole only as far as the nearest ([`Tapped::whole_to`]).
+    pub cuts: Vec<Cut>,
+    /// How deep the whole hole goes, through every length of it that a port or a gap parts it
+    /// into: where what closes it meets it, at the nearest. None where it goes on out of its
+    /// plate, so a longer screw comes through.
+    pub deep: Option<Length>,
+}
+
+/// An edge that ends a wall, or is cut in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cut {
+    pub edge: u32,
+    /// The face past it.
+    pub past: u32,
 }
 
 impl Tapped {
+    /// The pairs of edges whose distance apart [`whole_to`](Tapped::whole_to) needs measured:
+    /// each arc of where the wall starts, with each of [`cuts`](Tapped::cuts). A distance from
+    /// one arc alone may be to a place that another is nearer.
+    pub fn asks(&self) -> Vec<[u32; 2]> {
+        let arcs = self.starts.edges.iter();
+        let pairs = arcs.flat_map(|&arc| self.cuts.iter().map(move |cut| [arc, cut.edge]));
+        pairs.collect()
+    }
+
     /// How far the thread is whole all round: to the wall's end, or to the nearest of
-    /// [`cuts`](Tapped::cuts) and the face past it, `measured` being the least distance from
-    /// the wall's edge where it [`starts`](Tapped::starts) to each of them in turn, which is a
-    /// length along the wall, both being on its cylinder. None if they aren't each measured.
+    /// [`cuts`](Tapped::cuts) and the face past it, `measured` being the least distance between
+    /// each of [`asks`](Tapped::asks) in turn. The least from a whole circle about a cylinder
+    /// to a point of it is a length along it. None if they aren't each measured.
     pub fn whole_to(&self, measured: &[f64]) -> Option<(Length, Option<u32>)> {
-        if measured.len() != self.cuts.len() || measured.iter().any(|far| !far.is_finite()) {
+        let asked = self.starts.edges.len() * self.cuts.len();
+        if measured.len() != asked || measured.iter().any(|far| !far.is_finite()) {
             return None;
         }
         let from = self.from.nm();
-        let cuts = self.cuts.iter().zip(measured);
-        let cuts = cuts.map(|(&(_, past), &far)| (from.saturating_add(nm(far)), Some(past)));
+        let cuts = self.cuts.iter().cycle().zip(measured);
+        let cuts = cuts.map(|(cut, &far)| (from.saturating_add(nm(far)), Some(cut.past)));
         let end = self.to.map(|to| (to.nm(), None));
         let (to, past) = end.into_iter().chain(cuts).min()?;
         Some((Length::from_nm(to), past))
@@ -180,8 +225,11 @@ pub enum Fault {
     /// It's no hole's wall, the inside of a cylinder: another kind of face, or, where it is a
     /// cylinder's, a shaft's outside; or it isn't there.
     NoHole(Wall),
-    /// Two names of one wall, in one plate.
+    /// Two names of one wall, in one plate, the first listed first.
     Twice([Wall; 2]),
+    /// The second is a farther length of the tapped hole the first names, past a port or a gap
+    /// that parts it, so that hole is listed twice.
+    Farther([Wall; 2]),
     /// The plate `among` has no hole on a parallel axis near enough for one straight screw
     /// through both: `nearest` is the nearest, and none if none there is parallel.
     NoPartner {
@@ -195,8 +243,8 @@ pub enum Fault {
     NoPlace(Vec<Wall>),
     /// Two holes of one plate that one screw would go through.
     Shared([Wall; 2]),
-    /// One hole of a plate whose wall is in pieces no edge joins, as a channel's two ears are:
-    /// so the plate is several layers there.
+    /// One hole of a clamped plate whose wall is in pieces that neither an edge nor the hole's
+    /// own faces join, as a channel's two ears are: so the plate is several layers there.
     Split(Vec<Wall>),
     /// Two plates that follow each other are one body, so nothing is clamped between them.
     OneBody([Wall; 2]),
@@ -224,9 +272,10 @@ pub struct Near {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Reading {
     /// The stack at each of the first plate's walls, in their order: none for a screw that one
-    /// of `faults` keeps out.
+    /// of `faults` keeps out, nor at a wall of a hole that has its stack at another.
     pub stacks: Vec<Option<Stack>>,
-    /// All that's found at once, though of one screw's way through its plates, the first.
+    /// All that's found at once, though of one screw's way through its plates, the first. What
+    /// a hole lacks in a plate that lists a wall of no hole isn't said: it's likely that one.
     pub faults: Vec<Fault>,
     /// Of each plate, the walls that line up with one in every other, in the order of the
     /// first's: what a joint could name.
@@ -236,7 +285,7 @@ pub struct Reading {
 /// The stack of each screw through `holes`: none, and no fault, for fewer than two plates,
 /// which are no joint.
 pub fn stacks(bodies: &Bodies<'_>, holes: &Holes<'_>) -> Reading {
-    let walls: &[Wall] = holes.entries.first().map_or(&[], Vec::as_slice);
+    let walls: &[Wall] = holes.entries.first().map_or(&[], Entry::walls);
     let mut reading = Reading {
         stacks: vec![None; walls.len()],
         faults: Vec::new(),
@@ -246,37 +295,41 @@ pub fn stacks(bodies: &Bodies<'_>, holes: &Holes<'_>) -> Reading {
     if holes.entries.len() < 2 {
         return reading;
     }
-    for (entry, walls) in holes.entries.iter().enumerate() {
-        if walls.len() > MAX_SCREWS {
-            let walls = walls.len();
+    for (entry, listed) in holes.entries.iter().enumerate() {
+        if listed.walls().len() > MAX_SCREWS {
+            let walls = listed.walls().len();
             faults.push(Fault::TooMany { entry, walls });
         }
     }
     if !faults.is_empty() {
         return reading;
     }
-    let mut entries: Vec<Vec<Bore<'_>>> = Vec::new();
-    let mut readable = true;
-    for walls in holes.entries {
-        let mut bores: Vec<Bore<'_>> = Vec::new();
-        for &wall in walls {
-            if let Some(first) = bores.iter().find(|bore| bore.is(wall)) {
-                faults.push(Fault::Twice([first.hole.wall, wall]));
+    let last = holes.entries.len() - 1;
+    let plates = holes.entries.iter().enumerate().map(|(entry, listed)| {
+        let mut plate = Plate {
+            entry,
+            bores: Vec::new(),
+            whole: true,
+            tapped: holes.tapped && entry == last,
+            by_feature: matches!(listed, Entry::Feature(_)),
+        };
+        for &wall in listed.walls() {
+            if let Some(first) = plate.bores.iter().find(|bore| bore.is(wall)) {
+                if !plate.by_feature {
+                    faults.push(Fault::Twice([first.hole.wall, wall]));
+                }
             } else if let Some(bore) = bodies.bore(wall) {
-                bores.push(bore);
+                plate.bores.push(bore);
             } else {
                 faults.push(Fault::NoHole(wall));
-                readable = false;
+                plate.whole = false;
             }
         }
-        entries.push(bores);
-    }
-    // With a wall that's no hole's, what the rest lack is that one.
-    if !readable {
-        return reading;
-    }
+        plate
+    });
+    let plates: Vec<Plate<'_>> = plates.collect();
     let mut found: BTreeMap<Wall, Stack> = BTreeMap::new();
-    for bores in lined_up(&entries, holes.diameter, holes.tapped, faults) {
+    for bores in lined_up(&plates, holes.diameter, faults) {
         for (paired, bore) in reading.paired.iter_mut().zip(&bores) {
             paired.push(bore.hole.wall);
         }
@@ -289,6 +342,39 @@ pub fn stacks(bodies: &Bodies<'_>, holes: &Holes<'_>) -> Reading {
     reading
 }
 
+/// One plate's holes, each read.
+struct Plate<'r> {
+    /// Its place among the joint's.
+    entry: usize,
+    bores: Vec<Bore<'r>>,
+    /// Whether every wall it lists is a hole's.
+    whole: bool,
+    tapped: bool,
+    by_feature: bool,
+}
+
+impl Plate<'_> {
+    /// Twice how far off its own axis a hole of it lets a straight screw of `diameter` be: a
+    /// tapped one, or one that's too small, not at all.
+    fn loose(&self, bore: &Bore<'_>, diameter: Length) -> i64 {
+        if self.tapped {
+            0
+        } else {
+            bore.hole.across.nm().saturating_sub(diameter.nm()).max(0)
+        }
+    }
+}
+
+/// A screw, and the holes that take it.
+struct Screw<'b, 'r> {
+    /// The first plate's, and then one of each plate after it, as they're paired.
+    bores: Vec<&'b Bore<'r>>,
+    /// The first plate's, whatever comes of the rest.
+    first: &'b Bore<'r>,
+    /// Whether a fault keeps it out.
+    out: bool,
+}
+
 /// How far `bore`'s axis is from `screw`'s, parallel to it, as `center_distance` reads it.
 fn apart(screw: &Bore<'_>, bore: &Bore<'_>) -> i64 {
     nm(point_to_line(
@@ -298,175 +384,213 @@ fn apart(screw: &Bore<'_>, bore: &Bore<'_>) -> i64 {
     ))
 }
 
+/// The one hole of `plate` among those `at` one screw, which starts at `first`; or what they
+/// are, being more than one. None for none.
+fn one_hole<'b, 'r>(
+    plate: &Plate<'_>,
+    first: &Bore<'_>,
+    at: &[&'b Bore<'r>],
+) -> Result<Option<&'b Bore<'r>>, Fault> {
+    let (one, rest) = match at {
+        [] => return Ok(None),
+        [one] => return Ok(Some(*one)),
+        [one, rest @ ..] => (*one, rest),
+    };
+    let piece = |other: &&&Bore<'_>| {
+        one_line(&one.axis, &other.axis) && other.hole.across == one.hole.across
+    };
+    if let Some(other) = rest.iter().find(|other| !piece(other)) {
+        return Err(Fault::Shared([one.hole.wall, other.hole.wall]));
+    }
+    if !plate.tapped {
+        return Err(Fault::Split(at.iter().map(|bore| bore.hole.wall).collect()));
+    }
+    // Lengths of one tapped hole, if the nearest to the head goes on into the rest.
+    let ahead = |bore: &Bore<'_>| dot(sub(bore.middle, first.middle), first.axis.direction);
+    let down = if ahead(one) < 0.0 {
+        first.axis.direction.map(|c| -c)
+    } else {
+        first.axis.direction
+    };
+    let far = |bore: &Bore<'_>| dot(sub(bore.middle, first.middle), down);
+    let mut along = at.to_vec();
+    along.sort_by(|a, b| far(a).total_cmp(&far(b)));
+    let [near, others @ ..] = &along[..] else {
+        return Ok(None);
+    };
+    let (lengths, _) = near.farther(down);
+    let body = near.hole.wall.body;
+    let is_farther = |other: &&&Bore<'_>| {
+        let mut lengths = lengths.iter();
+        lengths.any(|&face| other.is(Wall { body, face }))
+    };
+    let shared = others.iter().find(|other| !is_farther(other));
+    match (shared, others.first()) {
+        (Some(other), _) => Err(Fault::Shared([near.hole.wall, other.hole.wall])),
+        (None, Some(other)) if !plate.by_feature => {
+            Err(Fault::Farther([near.hole.wall, other.hole.wall]))
+        }
+        _ => Ok(Some(*near)),
+    }
+}
+
 /// Which holes take one screw: for each of the first plate's, one of each plate's
 /// (section 2.2), but the screws a fault keeps out, and what does.
 fn lined_up<'b, 'r>(
-    entries: &'b [Vec<Bore<'r>>],
+    plates: &'b [Plate<'r>],
     diameter: Length,
-    tapped: bool,
     faults: &mut Vec<Fault>,
 ) -> Vec<Vec<&'b Bore<'r>>> {
-    let Some((screws, others)) = entries.split_first() else {
+    let Some((head, others)) = plates.split_first() else {
         return Vec::new();
     };
-    // Twice how far off its own axis a hole lets a straight screw be: a tapped one, or one
-    // that's too small, not at all.
-    let loose = |entry: usize, bore: &Bore<'_>| {
-        if tapped && entry + 1 == entries.len() {
-            0
-        } else {
-            bore.hole.across.nm().saturating_sub(diameter.nm()).max(0)
-        }
-    };
-    // The walls of `at`'s that no edge joins, or two holes there, where there's more than one.
-    let crowded = |at: &[&Bore<'_>]| -> Option<Fault> {
-        let (first, rest) = at.split_first()?;
-        let piece = |other: &&&Bore<'_>| {
-            one_line(&first.axis, &other.axis) && other.hole.across == first.hole.across
-        };
-        let walls = at.iter().map(|bore| bore.hole.wall);
-        match rest.iter().find(|other| !piece(other)) {
-            Some(other) => Some(Fault::Shared([first.hole.wall, other.hole.wall])),
-            None if rest.is_empty() => None,
-            None => Some(Fault::Split(walls.collect())),
-        }
-    };
-    // Which screw each of the first plate's walls is, by its place: those on one axis are one.
-    let mut out = vec![false; screws.len()];
-    let mut one_screw: Vec<usize> = Vec::new();
-    for (place, screw) in screws.iter().enumerate() {
-        let on_it = |other: &Bore<'_>| one_line(&screw.axis, &other.axis);
-        if one_screw.iter().any(|&other| on_it(&screws[other])) {
+    // The first plate's walls on one axis are one screw's.
+    let mut screws: Vec<Screw<'b, 'r>> = Vec::new();
+    for (place, first) in head.bores.iter().enumerate() {
+        let on_it = |other: &Bore<'_>| one_line(&first.axis, &other.axis);
+        if screws.iter().any(|screw| on_it(screw.first)) {
             continue;
         }
-        one_screw.push(place);
-        let same: Vec<&Bore<'_>> = screws[place..]
-            .iter()
-            .filter(|other| on_it(other))
-            .collect();
-        if let Some(fault) = crowded(&same) {
-            faults.push(fault);
-            out[place] = true;
-        }
+        let same: Vec<&Bore<'_>> = head.bores.iter().skip(place).filter(|b| on_it(b)).collect();
+        let fault = one_hole(head, first, &same).err();
+        screws.push(Screw {
+            bores: vec![first],
+            first,
+            out: fault.is_some(),
+        });
+        faults.extend(fault);
     }
-    let mut taken: Vec<Vec<Option<&'b Bore<'r>>>> = Vec::new();
-    for (entry, bores) in (1..).zip(others) {
-        let allowed =
-            |screw: &Bore<'_>, bore: &Bore<'_>| loose(0, screw).saturating_add(loose(entry, bore));
-        // Whether they're too far apart for one screw, and how far.
-        let off = |screw: &Bore<'_>, bore: &Bore<'_>| {
-            let apart = apart(screw, bore);
-            (2 * apart > allowed(screw, bore), apart)
-        };
-        let near = |screw: &Bore<'_>, bore: &Bore<'_>, wall: Wall| Near {
-            wall,
-            apart: Length::from_nm(apart(screw, bore)),
-            allowed: Length::from_nm(allowed(screw, bore) / 2),
-        };
-        let mut at: Vec<Vec<&'b Bore<'r>>> = vec![Vec::new(); screws.len()];
-        // The screws a hole near them was too far from, said once and not from both sides.
-        let mut said = vec![false; screws.len()];
-        for bore in bores {
-            let beside = one_screw
-                .iter()
-                .filter(|&&place| parallel(screws[place].axis.direction, bore.axis.direction));
-            // One it's near enough to, before one it isn't, and then the nearest.
-            let best = beside
-                .map(|&place| (off(&screws[place], bore), place))
-                .min();
-            match best {
-                Some(((false, _), place)) => at[place].push(bore),
-                Some(((true, _), place)) => {
-                    let screw = &screws[place];
-                    faults.push(Fault::NoPartner {
-                        wall: bore.hole.wall,
-                        among: 0,
-                        nearest: Some(near(screw, bore, screw.hole.wall)),
-                    });
-                    said[place] = true;
-                }
-                None => match tilted(bore, screws) {
-                    Some((place, fault)) => {
-                        faults.push(fault);
-                        said[place] = true;
-                    }
-                    None => faults.push(Fault::NoPartner {
-                        wall: bore.hole.wall,
-                        among: 0,
-                        nearest: None,
-                    }),
-                },
-            }
-        }
-        for &place in &one_screw {
-            if let Some(fault) = crowded(&at[place]) {
-                faults.push(fault);
-                out[place] = true;
-            }
-            if !at[place].is_empty() {
-                continue;
-            }
-            out[place] = true;
-            if said[place] {
-                continue;
-            }
-            let screw = &screws[place];
-            let beside = bores
-                .iter()
-                .filter(|bore| parallel(bore.axis.direction, screw.axis.direction));
-            let best = beside.min_by_key(|bore| off(screw, bore));
-            // The screw that has it, where this one would go through it too.
-            let has = best.filter(|bore| !off(screw, bore).0).and_then(|best| {
-                let has =
-                    |place: &&usize| at[**place].iter().any(|b| b.hole.wall == best.hole.wall);
-                one_screw.iter().find(has)
-            });
-            if let Some(&other) = has {
-                let both = [other.min(place), other.max(place)];
-                let shared = Fault::Shared(both.map(|place| screws[place].hole.wall));
-                if !faults.contains(&shared) {
-                    faults.push(shared);
-                }
-                out[other] = true;
-            } else {
-                faults.push(Fault::NoPartner {
-                    wall: screw.hole.wall,
-                    among: entry,
-                    nearest: best.map(|bore| near(screw, bore, bore.hole.wall)),
-                });
-            }
-        }
-        taken.push(at.iter().map(|at| at.first().copied()).collect());
+    for plate in others {
+        pair(head, plate, diameter, &mut screws, faults);
     }
     // Each screw's holes, where every plate has one and one place is in them all.
     let mut whole = Vec::new();
-    for &place in one_screw.iter().filter(|&&place| !out[place]) {
-        let others = taken.iter().map(|at| at[place]);
-        let bores = std::iter::once(Some(&screws[place])).chain(others);
-        let Some(bores) = bores.collect::<Option<Vec<&'b Bore<'r>>>>() else {
-            continue;
-        };
-        let clearances = bores.iter().enumerate();
+    for screw in screws.into_iter().filter(|screw| !screw.out) {
+        let clearances = plates.iter().zip(&screw.bores);
         let clearances: Vec<(&Bore<'_>, i64)> = clearances
-            .map(|(entry, bore)| (*bore, loose(entry, bore)))
+            .map(|(plate, bore)| (*bore, plate.loose(bore, diameter)))
             .collect();
         if one_place(&clearances) {
-            whole.push(bores);
+            whole.push(screw.bores);
         } else {
-            let walls = bores.iter().map(|bore| bore.hole.wall);
+            let walls = screw.bores.iter().map(|bore| bore.hole.wall);
             faults.push(Fault::NoPlace(walls.collect()));
         }
     }
     whole
 }
 
+/// Gives each of `screws` its hole of `plate`: the hole's nearest screw of those that go
+/// through it. A screw that gets none, or more than one, is out.
+fn pair<'b, 'r>(
+    head: &Plate<'_>,
+    plate: &'b Plate<'r>,
+    diameter: Length,
+    screws: &mut [Screw<'b, 'r>],
+    faults: &mut Vec<Fault>,
+) {
+    let allowed = |first: &Bore<'_>, bore: &Bore<'_>| {
+        let both = head.loose(first, diameter);
+        both.saturating_add(plate.loose(bore, diameter))
+    };
+    // Whether they're too far apart for one screw, and how far.
+    let off = |first: &Bore<'_>, bore: &Bore<'_>| {
+        let apart = apart(first, bore);
+        (2 * apart > allowed(first, bore), apart)
+    };
+    let near = |first: &Bore<'_>, bore: &Bore<'_>, wall: Wall| Near {
+        wall,
+        apart: Length::from_nm(apart(first, bore)),
+        allowed: Length::from_nm(allowed(first, bore) / 2),
+    };
+    let mut at: Vec<Vec<&'b Bore<'r>>> = vec![Vec::new(); screws.len()];
+    // The screws a hole near them was too far from, said once and not from both sides.
+    let mut said = vec![false; screws.len()];
+    for bore in &plate.bores {
+        let beside = screws
+            .iter()
+            .enumerate()
+            .filter(|(_, screw)| parallel(screw.first.axis.direction, bore.axis.direction));
+        // One it's near enough to, before one it isn't, and then the nearest.
+        let best = beside
+            .map(|(place, screw)| (off(screw.first, bore), place))
+            .min();
+        let lacks = |nearest: Option<Near>| Fault::NoPartner {
+            wall: bore.hole.wall,
+            among: 0,
+            nearest,
+        };
+        let (place, fault) = match best {
+            Some(((false, _), place)) => {
+                at[place].push(bore);
+                continue;
+            }
+            Some(((true, _), place)) => {
+                let first = screws[place].first;
+                (Some(place), lacks(Some(near(first, bore, first.hole.wall))))
+            }
+            None => match tilted(bore, screws) {
+                Some((place, fault)) => (Some(place), fault),
+                None => (None, lacks(None)),
+            },
+        };
+        if head.whole {
+            faults.push(fault);
+            if let Some(place) = place {
+                said[place] = true;
+            }
+        }
+    }
+    for place in 0..screws.len() {
+        let first = screws[place].first;
+        match one_hole(plate, first, &at[place]) {
+            Ok(Some(bore)) => {
+                screws[place].bores.push(bore);
+                continue;
+            }
+            Ok(None) => screws[place].out = true,
+            Err(fault) => {
+                faults.push(fault);
+                screws[place].out = true;
+                continue;
+            }
+        }
+        if said[place] {
+            continue;
+        }
+        let beside = plate.bores.iter();
+        let beside = beside.filter(|bore| parallel(bore.axis.direction, first.axis.direction));
+        let best = beside.min_by_key(|bore| off(first, bore));
+        // The screw that has it, where this one would go through it too.
+        let has = best.filter(|bore| !off(first, bore).0).and_then(|best| {
+            let its = |holes: &Vec<&Bore<'_>>| holes.iter().any(|b| b.hole.wall == best.hole.wall);
+            at.iter().position(its)
+        });
+        if let Some(other) = has {
+            let both = [other.min(place), other.max(place)];
+            let shared = Fault::Shared(both.map(|place| screws[place].first.hole.wall));
+            if !faults.contains(&shared) {
+                faults.push(shared);
+            }
+            screws[other].out = true;
+        } else if plate.whole {
+            faults.push(Fault::NoPartner {
+                wall: first.hole.wall,
+                among: plate.entry,
+                nearest: best.map(|bore| near(first, bore, bore.hole.wall)),
+            });
+        }
+    }
+}
+
 /// How far off parallel `bore` is to every one of `screws`, and the place of the one it's
 /// least off: of those as little, the nearest to its middle. None if there are none.
-fn tilted(bore: &Bore<'_>, screws: &[Bore<'_>]) -> Option<(usize, Fault)> {
-    let off = |(place, screw): (usize, &Bore<'_>)| {
-        let angle = lines_angle(screw.axis.direction, bore.axis.direction)?;
-        let gap = point_to_line(bore.middle, screw.axis.origin, screw.axis.direction);
-        Some((angle, nm(gap), place, screw.hole.wall))
+fn tilted(bore: &Bore<'_>, screws: &[Screw<'_, '_>]) -> Option<(usize, Fault)> {
+    let off = |(place, screw): (usize, &Screw<'_, '_>)| {
+        let Axis { origin, direction } = screw.first.axis;
+        let angle = lines_angle(direction, bore.axis.direction)?;
+        let gap = point_to_line(bore.middle, origin, direction);
+        Some((angle, nm(gap), place, screw.first.hole.wall))
     };
     let (angle, _, place, to) = screws
         .iter()
@@ -566,7 +690,8 @@ fn not_flat(bore: &Bore<'_>, way: &Way, side: Side) -> Fault {
     let wall = bore.hole.wall;
     let face = match &way.end {
         End::Uneven(past) => bore.read.named(past, wall.face),
-        End::Flat(Rim { face, .. }) | End::Closed(face) => *face,
+        End::Flat(Rim { face, .. }) => *face,
+        End::Closed(closed) => closed.face,
     };
     Fault::NotFlat { wall, side, face }
 }
@@ -618,11 +743,11 @@ fn stack(bores: &[&Bore<'_>], tapped: bool) -> Result<Option<Stack>, Fault> {
     }
     let through = |bore: &Bore<'_>, side: Side| {
         let toward = if side == Side::Head { out } else { down };
-        match bore.way(toward).end {
-            End::Closed(face) => Err(Fault::Closed {
+        match &bore.way(toward).end {
+            End::Closed(closed) => Err(Fault::Closed {
                 wall: bore.hole.wall,
                 side,
-                face,
+                face: closed.face,
             }),
             _ => Ok(()),
         }
@@ -639,11 +764,11 @@ fn stack(bores: &[&Bore<'_>], tapped: bool) -> Result<Option<Stack>, Fault> {
     let seated = way.seat().ok_or_else(|| not_flat(first, way, Side::Head))?;
     let on = seated.center;
     let at = move |place: [f64; 3]| nm(dot(sub(place, on), down));
-    let head = seat(first, seated, way.wider(None, at));
+    let [mut above, past] = way.parts(seated, at);
+    let head = seat(first, seated, past);
     // Each plate clamped, the start of the next taken as its end, so they add up to the grip.
     let mut plates: Vec<Clamped> = Vec::new();
     let mut start = seated;
-    let mut above = Vec::new();
     for pair in bores.windows(2) {
         let [upper, lower] = pair else { continue };
         let (way, its) = (upper.way(down), lower.way(out));
@@ -663,48 +788,54 @@ fn stack(bores: &[&Bore<'_>], tapped: bool) -> Result<Option<Stack>, Fault> {
                 by: Length::from_nm(by),
             }));
         }
+        let [below, _] = way.parts(end, at);
         plates.push(Clamped {
             hole: upper.hole.clone(),
             ends: [start.center, end.center],
             thickness: Length::from_nm(at(next.center) - at(start.center)),
-            wider: [above, way.wider(Some(end), at)],
+            wider: [above, below],
         });
-        above = its.wider(Some(next), at);
+        [above, _] = its.parts(next, at);
         start = next;
     }
     let way = bottom.way(down);
     let foot = if tapped {
-        let from = |rim: &Rim| Length::from_nm(at(rim.center) - at(start.center));
+        let from = |place: [f64; 3]| Length::from_nm(at(place) - at(start.center));
         let (read, wall) = (bottom.read, bottom.hole.wall.face);
-        let Ok(starts) = read.far_end(wall, &bottom.axis, out) else {
-            return Err(not_flat(bottom, bottom.way(out), Side::Head));
+        let up = bottom.way(out);
+        let starts = up
+            .rim
+            .clone()
+            .ok_or_else(|| not_flat(bottom, up, Side::Head))?;
+        let ends = way.rim.as_ref();
+        let is_end = |edge: &u32| {
+            starts.edges.contains(edge) || ends.is_some_and(|rim| rim.edges.contains(edge))
         };
-        let ends = read.far_end(wall, &bottom.axis, down).ok();
-        let rims = starts
-            .edges
-            .iter()
-            .chain(ends.iter().flat_map(|rim| &rim.edges));
-        let rims: BTreeSet<u32> = rims.copied().collect();
-        let cuts = read.edges(wall).iter().filter(|edge| !rims.contains(edge));
-        let cuts = cuts.map(|&edge| (edge, read.past(edge, wall).unwrap_or(wall)));
+        let cuts = read.edges(wall).iter().filter(|edge| !is_end(edge));
+        let cuts = cuts.map(|&edge| Cut {
+            edge,
+            past: read.piece_past(edge, wall).unwrap_or(wall),
+        });
+        let (_, closed) = bottom.farther(down);
         Foot::Tapped(Box::new(Tapped {
             hole: bottom.hole.clone(),
             opening: start.clone(),
             wider: above,
-            from: from(&starts),
-            to: ends.as_ref().map(from),
-            through: !matches!(way.end, End::Closed(_)),
+            from: from(starts.center),
+            to: ends.map(|rim| from(rim.center)),
             cuts: cuts.collect(),
+            deep: closed.map(from),
             starts,
         }))
     } else {
         let seated = way.seat().ok_or_else(|| not_flat(bottom, way, Side::Nut))?;
-        let nut = seat(bottom, seated, way.wider(None, at));
+        let [below, past] = way.parts(seated, at);
+        let nut = seat(bottom, seated, past);
         plates.push(Clamped {
             hole: bottom.hole.clone(),
             ends: [start.center, nut.center],
             thickness: Length::from_nm(at(nut.center) - at(start.center)),
-            wider: [above, Vec::new()],
+            wider: [above, below],
         });
         Foot::Nut(nut)
     };

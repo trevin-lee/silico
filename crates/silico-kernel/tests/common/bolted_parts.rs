@@ -2,9 +2,11 @@
 //! adversarial_bolted_stack.rs): plates cut by the real kernel, each kept as its model keeps
 //! it, and their holes and reaches read off them.
 
-use silico_core::bolted::hole::{Bodies, Body, Hole, Wall};
+use silico_core::bolted::hole::{Bodies, Body, Hole, Wall, Wider};
 use silico_core::bolted::reach::{Edges, Reach, clamped, from_axis, neighbours};
-use silico_core::bolted::stack::{Clamped, Fault, Foot, Holes, Reading, Stack, Tapped, stacks};
+use silico_core::bolted::stack::{
+    Clamped, Cut, Entry, Fault, Foot, Holes, Reading, Stack, Tapped, stacks,
+};
 use silico_core::document::Length;
 use silico_kernel::{
     Built, Primitive, Shape, boolean, describe_whole, distance, make, make_faces, nearest_faces,
@@ -168,6 +170,40 @@ pub fn bar(low: f64, high: f64, radius: f64) -> Part {
 
 pub const AT: [f64; 2] = [20.0, 20.0];
 
+/// A plate 100 square and 10 thick, its hole ⌀11 at [`AT`], 60 and 30 from its near sides,
+/// its far corner rounded by 30 about a middle 41.23 from the hole: so 30 to the near side,
+/// and never 41.23 − 30 = 11.23 to the arc, which is on that middle's far side.
+pub fn cornered() -> Part {
+    let (left, low) = (AT[0] - 60.0, AT[1] - 30.0);
+    let middle = |z: f64| [left + 70.0, low + 70.0, z];
+    let corner = Part::block(middle(-1.0), [31.0, 31.0, 12.0]);
+    let corner = corner.less(&rod(middle(-2.0), middle(12.0), 30.0));
+    let square = Part::block([left, low, 0.0], [100.0, 100.0, 10.0]).less(&corner.shape);
+    let arc = |face: &&FaceDescription| matches!(face.surface, Surface::Cylinder { radius, .. } if radius > 29.0);
+    assert_eq!(square.description.faces.iter().filter(arc).count(), 1);
+    square.bored(AT, 5.5, -1.0, 11.0)
+}
+
+/// `part` cut in two along y = 20, through the hole at [`AT`] and its seam, and joined again:
+/// every face that crosses there is in two pieces.
+pub fn halved(part: &Part) -> Part {
+    let half = |low: f64| {
+        let away = Part::block([-200.0, low, -200.0], [400.0, 200.0, 400.0]);
+        boolean(BooleanOp::Cut, &part.shape, &away.shape).unwrap()
+    };
+    let (near, far) = (half(AT[1]), half(AT[1] - 200.0));
+    Part::of(near).and(&far.shape)
+}
+
+/// A part of a hole past its wall.
+pub fn wider(from: f64, across: f64, depth: f64) -> Wider {
+    Wider {
+        from: mm(from),
+        across: mm(across),
+        depth: Some(mm(depth)),
+    }
+}
+
 pub fn bodies<'a>(parts: &[&'a Part]) -> Bodies<'a> {
     Bodies::of(parts.iter().map(|part| Body {
         description: &part.description,
@@ -192,6 +228,17 @@ pub fn whole(reading: Reading) -> Result<Vec<Stack>, Reading> {
 pub fn read(
     parts: &[&Part],
     entries: &[Vec<Wall>],
+    diameter: f64,
+    tapped: bool,
+) -> Result<Vec<Stack>, Reading> {
+    let entries: Vec<Entry> = entries.iter().cloned().map(Entry::Walls).collect();
+    read_listed(parts, &entries, diameter, tapped)
+}
+
+/// The same, each plate listed as it is.
+pub fn read_listed(
+    parts: &[&Part],
+    entries: &[Entry],
     diameter: f64,
     tapped: bool,
 ) -> Result<Vec<Stack>, Reading> {
@@ -247,7 +294,7 @@ pub fn reaches(parts: &[&Part], stack: &Stack, all: &[&Hole]) -> Vec<Reach> {
         let beside = neighbours(&plate.hole, all.iter().copied());
         let part = parts[plate.hole.wall.body];
         let nearest = nearest_faces(&part.shape, &[from_axis(plate, &beside)]).unwrap();
-        clamped(&beside, &nearest[0].unwrap())
+        clamped(&bodies(parts), plate, &beside, &nearest[0].unwrap())
     };
     stack.plates.iter().map(reach).collect()
 }
@@ -257,8 +304,8 @@ pub fn tapped_reach(parts: &[&Part], tapped: &Tapped, all: &[&Hole]) -> Reach {
     let beside = neighbours(&tapped.hole, all.iter().copied());
     let edges = Edges::of(&bodies(parts), tapped, &beside).unwrap();
     let part = parts[tapped.hole.wall.body];
-    let far = |&(edge, _): &(u32, u32)| {
-        let edge = ElementRef::edge(edge);
+    let far = |cut: &Cut| {
+        let edge = ElementRef::edge(cut.edge);
         let far = point_distance(&part.shape, edge, tapped.opening.center).unwrap();
         (far.distance, far.to)
     };
@@ -270,15 +317,11 @@ pub fn tapped_reach(parts: &[&Part], tapped: &Tapped, all: &[&Hole]) -> Reach {
 /// kernel measuring the way to each.
 pub fn whole_to(parts: &[&Part], tapped: &Tapped) -> (Length, Option<u32>) {
     let shape = &parts[tapped.hole.wall.body].shape;
-    let far = |&(cut, _): &(u32, u32)| {
-        let from = tapped.starts.edges.iter();
-        let ways = from.map(|&edge| {
-            let far = distance(shape, ElementRef::edge(edge), None, ElementRef::edge(cut));
-            far.unwrap().distance
-        });
-        ways.fold(f64::INFINITY, f64::min)
+    let far = |pair: [u32; 2]| {
+        let [arc, cut] = pair.map(ElementRef::edge);
+        distance(shape, arc, None, cut).unwrap().distance
     };
-    let measured: Vec<f64> = tapped.cuts.iter().map(far).collect();
+    let measured: Vec<f64> = tapped.asks().into_iter().map(far).collect();
     tapped.whole_to(&measured).unwrap()
 }
 

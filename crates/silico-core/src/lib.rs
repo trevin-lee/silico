@@ -38,6 +38,7 @@ pub mod file;
 pub mod helix;
 pub mod hole;
 pub mod hole_sizes;
+mod joined;
 pub mod kernel;
 mod lines;
 pub mod loft;

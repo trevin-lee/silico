@@ -9,8 +9,9 @@ use super::holes::{NONE, at, hole, pointed, through};
 use super::pattern_docs::summary;
 use super::rebuilt::{built, id};
 
-use silico_core::bolted::hole::{Bodies, Body, Wall};
-use silico_core::bolted::stack::{Foot, Holes, Stack, stacks};
+use silico_core::bolted::hole::{Bodies, Body, Hole, Wall};
+use silico_core::bolted::reach::{Edges, neighbours};
+use silico_core::bolted::stack::{Entry, Foot, Holes, Stack, stacks};
 use silico_core::document::Length;
 use silico_core::recompute::{FeatureOutcome, Model};
 use silico_protocol::Surface;
@@ -42,9 +43,9 @@ fn plates(cover: f64, under: f64, depth: &str) -> Vec<String> {
     ]
 }
 
-/// The screws through `cover`'s ⌀9 holes and into `base`'s ⌀6.8 ones, read off the model, by x.
-fn screws(model: &Model, cover: &str, base: &str) -> Vec<Stack> {
-    let body = |feature: &str| {
+/// What `model` keeps of each of `features`' bodies.
+fn bodies<'m, const N: usize>(model: &'m Model, features: [&str; N]) -> [Body<'m>; N] {
+    features.map(|feature| {
         let Some(FeatureOutcome::Built { built, .. }) = model.outcome(&id(feature)) else {
             panic!("{feature}: {:?}", model.outcome(&id(feature)))
         };
@@ -52,14 +53,18 @@ fn screws(model: &Model, cover: &str, base: &str) -> Vec<Stack> {
             description: built.description().unwrap(),
             topology: &built.history.as_ref().unwrap().topology,
         }
-    };
-    let bodies = [body(cover), body(base)];
-    let walls = |body: usize| -> Vec<Wall> {
+    })
+}
+
+/// The screws through `cover`'s ⌀9 holes and into `base`'s ⌀6.8 ones, read off the model, by x.
+fn screws(model: &Model, cover: &str, base: &str) -> Vec<Stack> {
+    let bodies = bodies(model, [cover, base]);
+    let walls = |body: usize| {
         let faces = (1u32..).zip(&bodies[body].description.faces);
-        faces
+        let walls = faces
             .filter(|(_, face)| matches!(face.surface, Surface::Cylinder { .. }))
-            .map(|(face, _)| Wall { body, face })
-            .collect()
+            .map(|(face, _)| Wall { body, face });
+        Entry::Feature(walls.collect())
     };
     let entries = [walls(0), walls(1)];
     let holes = Holes {
@@ -89,6 +94,8 @@ fn a_cover_grows_and_the_tapped_holes_under_it_stay() {
         );
         let screws = screws(&model, "h0000001", "h0000002");
         assert_eq!(screws.len(), 2);
+        let bodies = Bodies::of(bodies(&model, ["h0000001", "h0000002"]));
+        let holes: Vec<&Hole> = screws.iter().flat_map(Stack::holes).collect();
         for (screw, x) in screws.iter().zip([15.0, 45.0]) {
             assert_close("where it is", screw.head.center[0], x, 1e-9);
             assert_close("its head", screw.head.center[2], 20.0 + cover, 1e-9);
@@ -98,6 +105,11 @@ fn a_cover_grows_and_the_tapped_holes_under_it_stay() {
                 panic!("{:?}", screw.foot)
             };
             assert_eq!((tapped.from, tapped.to), (mm(0.0), Some(mm(16.0))));
+            assert_eq!(tapped.deep, Some(mm(16.0)));
+            // Each is 15 from its end of the base, and 20 from its sides.
+            let beside = neighbours(&tapped.hole, holes.iter().copied());
+            let edges = Edges::of(&bodies, tapped, &beside).unwrap();
+            assert_eq!(edges.reach(&[]).unwrap().edge, mm(15.0));
             // An M8 × 25 and a washer 1.6 thick: 13.4 in under 10, 8.4 under 15.
             let engaged = screw.engaged(mm(16.0), mm(25.0), mm(25.0), mm(1.6));
             assert_eq!(engaged, Some(mm(23.4 - cover)));

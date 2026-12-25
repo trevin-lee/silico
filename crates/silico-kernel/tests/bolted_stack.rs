@@ -7,14 +7,14 @@
 use std::f64::consts::PI;
 
 use super::bolted_parts::{
-    AT, Part, about, assert_at, bar, bar_of, cone, engaged, mm, one, reaches, read, rod, tapped,
-    tapped_reach, thicknesses, wall,
+    AT, Part, about, assert_at, bar, bar_of, bodies, cone, cornered, engaged, hole, mm, one,
+    reaches, read, rod, tapped, tapped_reach, thicknesses, wall, wider,
 };
-use silico_core::bolted::hole::{Hole, Wall, Wider};
-use silico_core::bolted::reach::Bound;
+use silico_core::bolted::hole::{Hole, Wall};
+use silico_core::bolted::reach::{Bound, Edges};
 use silico_core::bolted::stack::{Fault, Foot, Near, Side, Stack};
 use silico_core::document::Angle;
-use silico_kernel::{boolean, make_faces, point_distance, prism};
+use silico_kernel::{boolean, make_faces, point_distance, prism, translate};
 use silico_protocol::{BooleanOp, Curve, ElementRef, FaceRegions, Region, SketchPlane, Surface};
 
 #[test]
@@ -38,14 +38,14 @@ fn two_plates_and_a_nut_are_read_from_the_head() {
     assert_eq!((nut.inner, nut.room), (mm(11.0), Some(mm(40.0))));
     assert_eq!(nut.wall, wall(1, base.round(AT, 5.5)));
     let hole = &stack.plates[0].hole;
-    let mut own = vec![
-        cover.round(AT, 5.5),
-        cover.flat(2, 12.0),
-        cover.flat(2, 20.0),
-    ];
-    own.sort_unstable();
-    assert_eq!(hole.own, own);
-    assert_eq!(hole.across, mm(11.0));
+    let mut opens = vec![cover.flat(2, 12.0), cover.flat(2, 20.0)];
+    opens.sort_unstable();
+    assert_eq!(
+        (&hole.own, &hole.opens),
+        (&vec![cover.round(AT, 5.5)], &opens)
+    );
+    // Its top and its underside don't meet.
+    assert_eq!((hole.across, &hole.toe), (mm(11.0), &vec![]));
     assert_eq!(stack.plates[0].wider, [vec![], vec![]]);
     assert_at(stack.plates[0].ends[0], [20.0, 20.0, 20.0]);
     assert_at(stack.plates[0].ends[1], [20.0, 20.0, 12.0]);
@@ -69,9 +69,9 @@ fn a_tapped_hole_gives_its_thread_from_where_its_plate_starts() {
     let stack = one(&[(&cover, 4.5), (&base, 3.4)], 8.0, true).unwrap();
     assert_eq!(thicknesses(&stack), [mm(10.0)]);
     let foot = tapped(&stack);
-    assert_eq!((foot.from, foot.to), (mm(0.0), Some(mm(16.0))));
+    let bottom = Some(mm(16.0));
+    assert_eq!((foot.from, foot.to, foot.deep), (mm(0.0), bottom, bottom));
     assert_eq!((&foot.cuts, &foot.wider), (&vec![], &vec![]));
-    assert!(!foot.through);
     assert_eq!(foot.opening.face, base.flat(2, 20.0));
     assert!((foot.opening.radius - 3.4).abs() < 1e-12);
     assert_at(foot.opening.center, [20.0, 20.0, 20.0]);
@@ -102,8 +102,8 @@ fn a_tapped_hole_that_goes_through_or_starts_past_a_chamfer_says_so() {
     let through = bar(0.0, 10.0, 3.4);
     let stack = one(&[(&cover, 4.5), (&through, 3.4)], 8.0, true).unwrap();
     let foot = tapped(&stack);
-    assert!(foot.through);
-    assert_eq!((foot.from, foot.to), (mm(0.0), Some(mm(10.0))));
+    let ends = (foot.from, foot.to, foot.deep);
+    assert_eq!(ends, (mm(0.0), Some(mm(10.0)), None));
     assert_eq!(engaged(&stack, 25.0, 25.0, 1.6), mm(10.0));
 
     // Its mouth opened to ⌀8.8 over 1 mm, 45°: 1 mm of it isn't wall, and the cover still
@@ -115,11 +115,18 @@ fn a_tapped_hole_that_goes_through_or_starts_past_a_chamfer_says_so() {
     assert_eq!((foot.from, foot.to), (mm(1.0), Some(mm(10.0))));
     assert!((foot.opening.radius - 4.4).abs() < 1e-9);
     assert!((foot.starts.radius - 3.4).abs() < 1e-12);
-    // A chamfer straight off the wall is no wider part of the hole.
-    assert_eq!(foot.wider, []);
+    assert_eq!(foot.wider, [wider(6.8, 8.8, 1.0)]);
     // 25 − 1.6 − 10 = 13.4 past where the base starts: the wall's 9 of it.
     assert_eq!(engaged(&stack, 25.0, 25.0, 1.6), mm(9.0));
     assert_eq!(engaged(&stack, 15.0, 15.0, 1.6), mm(2.4));
+
+    // Relieved ⌀18 at its mouth, 3 deep: its thread starts 3 down.
+    let relieved = bar(0.0, 10.0, 3.4).bored(AT, 9.0, 7.0, 11.0);
+    let stack = one(&[(&cover, 4.5), (&relieved, 3.4)], 8.0, true).unwrap();
+    let foot = tapped(&stack);
+    assert_eq!((foot.from, foot.to), (mm(3.0), Some(mm(10.0))));
+    assert_eq!(foot.wider, [wider(18.0, 18.0, 3.0)]);
+    assert_eq!(engaged(&stack, 25.0, 25.0, 1.6), mm(7.0));
 }
 
 #[test]
@@ -141,15 +148,17 @@ fn a_sum_of_thicknesses_is_exact() {
 
 #[test]
 fn a_chamfer_or_a_counterbore_where_plates_meet_changes_no_thickness() {
-    // Both rims deburred by 0.5 where the plates meet: 8 and 12 still.
+    // Both rims deburred by 0.5 where the plates meet: 8 and 12 still, and each says so.
     let cover = bar(12.0, 20.0, 5.5).less(&cone(AT, (12.0, 6.0), (12.5, 5.5)));
     let base = bar(0.0, 12.0, 5.5).less(&cone(AT, (11.5, 5.5), (12.0, 6.0)));
     let stack = one(&[(&cover, 5.5), (&base, 5.5)], 10.0, false).unwrap();
     assert_eq!(thicknesses(&stack), [mm(8.0), mm(12.0)]);
-    // The wall, the cone, and the two flat faces.
-    assert_eq!(stack.plates[0].hole.own.len(), 4);
-    assert_eq!(stack.plates[0].wider, [vec![], vec![]]);
-    assert_eq!(stack.plates[1].wider, [vec![], vec![]]);
+    // The wall and the cone; and the two flat faces.
+    let hole = &stack.plates[0].hole;
+    assert_eq!((hole.own.len(), hole.opens.len()), (2, 2));
+    let burr = || vec![wider(11.0, 12.0, 0.5)];
+    assert_eq!(stack.plates[0].wider, [vec![], burr()]);
+    assert_eq!(stack.plates[1].wider, [burr(), vec![]]);
 
     // The cover counterbored ⌀18 from below, 3 deep, on a base that doesn't fit in it.
     let cover = bar(12.0, 20.0, 5.5).bored(AT, 9.0, 11.0, 15.0);
@@ -158,32 +167,25 @@ fn a_chamfer_or_a_counterbore_where_plates_meet_changes_no_thickness() {
     assert_eq!(thicknesses(&stack), [mm(8.0), mm(12.0)]);
     assert_eq!(stack.head.wider, []);
     // What it presses on the base with starts 9 out, and the plate says so.
-    let relief = Wider {
-        from: mm(18.0),
-        across: mm(18.0),
-        depth: mm(3.0),
-    };
-    assert_eq!(stack.plates[0].wider, [vec![], vec![relief]]);
+    let relief = vec![wider(18.0, 18.0, 3.0)];
+    assert_eq!(stack.plates[0].wider, [vec![], relief]);
     assert_eq!(stack.plates[1].wider, [vec![], vec![]]);
-    // The wall, the counterbore's floor and wall, and the two flat faces.
-    assert_eq!(stack.plates[0].hole.own.len(), 5);
+    // The wall, and the counterbore's floor and wall; and the two flat faces.
+    let hole = &stack.plates[0].hole;
+    assert_eq!((hole.own.len(), hole.opens.len()), (3, 2));
 
-    // Under the head a chamfer is in the seat's inner edge.
+    // Under the head a chamfer is in the seat's inner edge, and the plate has it too.
     let cover = bar(12.0, 20.0, 5.5).less(&cone(AT, (19.5, 5.5), (20.0, 6.0)));
     let stack = one(&[(&cover, 5.5), (&base, 5.5)], 10.0, false).unwrap();
     assert_eq!(stack.head.inner, mm(12.0));
     assert_eq!(stack.plates[0].hole.across, mm(11.0));
+    assert_eq!(stack.plates[0].wider, [burr(), vec![]]);
     assert_eq!(thicknesses(&stack), [mm(8.0), mm(12.0)]);
 }
 
 #[test]
 fn a_head_sits_on_the_first_floor_and_each_wider_part_past_it_is_said() {
     let base = bar(-12.0, 0.0, 5.5);
-    let part = |from, across, depth| Wider {
-        from: mm(from),
-        across: mm(across),
-        depth: mm(depth),
-    };
     let sunk = |cover: &Part| one(&[(cover, 5.5), (&base, 5.5)], 10.0, false).unwrap();
     // ⌀18, 10.6 deep in 20: 9.4 left under the head.
     let once = bar(0.0, 20.0, 5.5).bored(AT, 9.0, 9.4, 21.0);
@@ -192,9 +194,11 @@ fn a_head_sits_on_the_first_floor_and_each_wider_part_past_it_is_said() {
     assert_at(stack.head.center, [20.0, 20.0, 9.4]);
     assert_eq!(stack.head.inner, mm(11.0));
     assert_eq!(stack.head.room, Some(mm(18.0)));
-    assert_eq!(stack.head.wider, [part(18.0, 18.0, 10.6)]);
+    assert_eq!(stack.head.wider, [wider(18.0, 18.0, 10.6)]);
     assert_eq!(stack.plates[0].wider, [vec![], vec![]]);
-    assert_eq!(stack.plates[0].hole.own.len(), 5);
+    // The wall, and the counterbore's floor and wall; and the two flat faces.
+    let hole = &stack.plates[0].hole;
+    assert_eq!((hole.own.len(), hole.opens.len()), (3, 2));
     assert_at(stack.plates[0].ends[0], [20.0, 20.0, 9.4]);
 
     // The same at the bottom of a recess ⌀30, 5 deep: 4.4 left, two parts, each its own.
@@ -204,7 +208,7 @@ fn a_head_sits_on_the_first_floor_and_each_wider_part_past_it_is_said() {
     let stack = sunk(&twice);
     assert_eq!(thicknesses(&stack), [mm(4.4), mm(12.0)]);
     assert_eq!(stack.head.room, Some(mm(18.0)));
-    let parts = [part(18.0, 18.0, 10.6), part(30.0, 30.0, 5.0)];
+    let parts = [wider(18.0, 18.0, 10.6), wider(30.0, 30.0, 5.0)];
     assert_eq!(stack.head.wider, parts);
 
     // The chamfer at a counterbore's mouth is a part of its own, 20 across at its widest.
@@ -213,11 +217,22 @@ fn a_head_sits_on_the_first_floor_and_each_wider_part_past_it_is_said() {
             .bored(AT, 9.0, 9.4, 21.0)
             .less(&cone(AT, (19.0, 9.0), (20.0, 10.0)));
     let stack = sunk(&eased);
-    let parts = [part(18.0, 18.0, 9.6), part(18.0, 20.0, 1.0)];
+    let parts = [wider(18.0, 18.0, 9.6), wider(18.0, 20.0, 1.0)];
     assert_eq!(stack.head.wider, parts);
+    // One cut in two passes, 1 out in 2 up, is one face of it; and two slopes are two.
+    let passes = |to: f64| {
+        let once = bar(0.0, 20.0, 5.5).bored(AT, 9.0, 9.4, 21.0);
+        let once = once.less(&cone(AT, (18.0, 9.0), (19.0, 9.5)));
+        once.less(&cone(AT, (19.0, 9.5), (20.0, to)))
+    };
+    let sunk_in = wider(18.0, 18.0, 8.6);
+    let one_slope = [sunk_in, wider(18.0, 20.0, 2.0)];
+    assert_eq!(sunk(&passes(10.0)).head.wider, one_slope);
+    let two = [sunk_in, wider(18.0, 19.0, 1.0), wider(19.0, 22.0, 1.0)];
+    assert_eq!(sunk(&passes(11.0)).head.wider, two);
     // And a funnel is one part, as wide as it opens to.
     let funnel = bar(0.0, 20.0, 5.5).less(&cone(AT, (9.4, 9.0), (20.0, 14.0)));
-    assert_eq!(sunk(&funnel).head.wider, [part(18.0, 28.0, 10.6)]);
+    assert_eq!(sunk(&funnel).head.wider, [wider(18.0, 28.0, 10.6)]);
 
     // A nut sinks as a head does.
     let deep = bar(0.0, 20.0, 5.5).bored(AT, 9.0, -1.0, 10.6);
@@ -227,7 +242,7 @@ fn a_head_sits_on_the_first_floor_and_each_wider_part_past_it_is_said() {
     let Foot::Nut(nut) = &stack.foot else {
         panic!("{:?}", stack.foot)
     };
-    assert_eq!(nut.wider, [part(18.0, 18.0, 10.6)]);
+    assert_eq!(nut.wider, [wider(18.0, 18.0, 10.6)]);
 }
 
 #[test]
@@ -252,9 +267,11 @@ fn a_plate_that_fits_in_the_others_counterbore_meets_its_floor() {
             );
         }
     };
-    // A cap ⌀50, 4 thick, on the floor: 10 of the block under it.
+    // A cap ⌀50, 4 thick, on the floor: 10 of the block under it, and what's past that is
+    // round the cap, no part of the hole in those 10.
     let stack = meets(&round(25.0, 10.0, 14.0)).unwrap();
     assert_eq!(thicknesses(&stack), [mm(4.0), mm(10.0)]);
+    assert_eq!(stack.plates[1].wider, [vec![], vec![]]);
     assert_eq!(stack.head.room, Some(mm(50.0)));
     // The same level with the rim: 20 of air under it, and not clamped.
     apart(20.0)(meets(&round(25.0, 30.0, 34.0)));
@@ -265,12 +282,8 @@ fn a_plate_that_fits_in_the_others_counterbore_meets_its_floor() {
     // ⌀80, on the rim.
     let stack = meets(&round(40.0, 30.0, 38.0)).unwrap();
     assert_eq!(thicknesses(&stack), [mm(8.0), mm(30.0)]);
-    let recess = Wider {
-        from: mm(60.0),
-        across: mm(60.0),
-        depth: mm(20.0),
-    };
-    assert_eq!(stack.plates[1].wider, [vec![recess], vec![]]);
+    let recess = vec![wider(60.0, 60.0, 20.0)];
+    assert_eq!(stack.plates[1].wider, [recess, vec![]]);
 
     // A square 42 wide has its corners 21√2 = 29.70 off, so it fits.
     let square = Part::block([-1.0, -1.0, 10.0], [42.0, 42.0, 4.0]).bored(AT, 5.5, 9.0, 15.0);
@@ -308,9 +321,14 @@ fn a_plate_that_fits_in_the_others_counterbore_meets_its_floor() {
         .bored(AT, 15.0, 10.0, 21.0)
         .bored(AT, 5.5, -1.0, 11.0);
     let meets = |cap: &Part| one(&[(cap, 5.5), (&block, 5.5)], 10.0, false);
-    let thick = |cap: &Part| thicknesses(&meets(cap).unwrap());
-    assert_eq!(thick(&round(25.0, 20.0, 24.0)), [mm(4.0), mm(20.0)]);
-    assert_eq!(thick(&round(12.5, 10.0, 14.0)), [mm(4.0), mm(10.0)]);
+    // On the upper one, the ⌀30 under it is a part of the hole, 10 deep.
+    let upper = meets(&round(25.0, 20.0, 24.0)).unwrap();
+    assert_eq!(thicknesses(&upper), [mm(4.0), mm(20.0)]);
+    let under = vec![wider(30.0, 30.0, 10.0)];
+    assert_eq!(upper.plates[1].wider, [under, vec![]]);
+    let lower = meets(&round(12.5, 10.0, 14.0)).unwrap();
+    assert_eq!(thicknesses(&lower), [mm(4.0), mm(10.0)]);
+    assert_eq!(lower.plates[1].wider, [vec![], vec![]]);
     // The small one held level with the upper floor has 10 of air under it.
     apart(10.0)(meets(&round(12.5, 20.0, 24.0)));
 }
@@ -592,6 +610,19 @@ fn walls_that_are_no_joints_are_refused_each_for_its_own_reason() {
         wall(1, twice.round(near, 5.6)),
     ];
     assert_eq!(faults(&twice, &[two.to_vec()]), [Fault::Shared(two)]);
+    // And with one drill they're two holes still, and not one in two pieces.
+    let drill = bar_of(
+        [20.4, 20.0, -1.0],
+        [20.4, 20.0, 31.0],
+        5.5,
+        [-1.0, 0.0, 0.0],
+    );
+    let alike = bar(0.0, 30.0, 5.5).less(&drill.shape);
+    let same = [
+        wall(1, alike.round(AT, 5.5)),
+        wall(1, alike.round(near, 5.5)),
+    ];
+    assert_eq!(faults(&alike, &[same.to_vec()]), [Fault::Shared(same)]);
     // The same two listed first, over one hole: said once, of the plate that has them.
     let two = two.map(|its| wall(0, its.face));
     let entries = [two.to_vec(), vec![wall(1, over.face)]];
@@ -648,6 +679,58 @@ fn a_hole_that_does_not_open_in_a_flat_face_names_what_is_in_the_way() {
         .bored(AT, 5.5, 10.0, 31.0)
         .bored(AT, 3.0, -1.0, 11.0);
     assert_eq!(faults(&stepped), [closed(&stepped, stepped.flat(2, 10.0))]);
+
+    // The plate under the head is as closed. A chamber ⌀18 from 9.4 to 15 under a mouth ⌀11
+    // again: no head gets to its floor, whichever of the two walls is listed, nor a plate over
+    // a tapped one's.
+    let under = bar(-12.0, 0.0, 5.5);
+    let over = |cover: &Part, face: u32| {
+        let walls = [vec![wall(0, face)], vec![wall(1, under.round(AT, 5.5))]];
+        read(&[cover, &under], &walls, 10.0, false)
+            .unwrap_err()
+            .faults
+    };
+    let shut = |its: u32, side: Side, face: u32| {
+        let wall = wall(0, its);
+        [Fault::Closed { wall, side, face }]
+    };
+    let chamber = |radius: f64| bar(0.0, 20.0, radius).bored(AT, 9.0, 9.4, 15.0);
+    let length = |part: &Part, radius: f64, low: bool| {
+        part.face(|face| about(face, AT, radius) && (face.centroid[2] < 9.4) == low)
+    };
+    let part = chamber(5.5);
+    let (low, high) = (length(&part, 5.5, true), length(&part, 5.5, false));
+    let (floor, lip) = (part.flat(2, 9.4), part.flat(2, 15.0));
+    assert_eq!(over(&part, low), shut(low, Side::Head, lip));
+    assert_eq!(over(&part, high), shut(high, Side::Nut, floor));
+    let part = chamber(3.4);
+    let lid = bar(20.0, 30.0, 4.5);
+    let listed = wall(1, length(&part, 3.4, true));
+    let walls = [vec![wall(0, lid.round(AT, 4.5))], vec![listed]];
+    let found = read(&[&lid, &part], &walls, 8.0, true).unwrap_err().faults;
+    let closed = Fault::Closed {
+        wall: listed,
+        side: Side::Head,
+        face: part.flat(2, 15.0),
+    };
+    assert_eq!(found, [closed]);
+    // And a counterbore's wall listed for its hole's.
+    let sunk = bar(0.0, 20.0, 5.5).bored(AT, 9.0, 9.4, 21.0);
+    let wide = sunk.round(AT, 9.0);
+    assert_eq!(over(&sunk, wide), shut(wide, Side::Nut, sunk.flat(2, 9.4)));
+
+    // A groove 6 across along its top, through one side of the hole's rim: past that are the
+    // flat top and the groove, and it's the groove that's in the way.
+    let grooved = bar(0.0, 20.0, 5.5).less(&rod([20.0, 20.0, 20.0], [-1.0, 20.0, 20.0], 3.0));
+    let groove = grooved
+        .face(|face| matches!(face.surface, Surface::Cylinder { radius, .. } if radius < 3.1));
+    let its = grooved.round(AT, 5.5);
+    let uneven = Fault::NotFlat {
+        wall: wall(0, its),
+        side: Side::Head,
+        face: groove,
+    };
+    assert_eq!(over(&grooved, its), [uneven]);
 
     // Across a round bar 40 thick, whose axis is along y: the head has nowhere flat.
     let bar_across = Part::rod([20.0, 0.0, 50.0], [20.0, 40.0, 50.0], 20.0);
@@ -706,6 +789,47 @@ fn every_screw_at_fault_is_said_and_the_rest_read() {
 }
 
 #[test]
+fn a_wall_of_no_hole_keeps_no_other_screw_out() {
+    // Two holes in a cover, and a base with a hole under the first alone, a flat face of it
+    // listed for the second.
+    let two = [AT, [40.0, 20.0]];
+    let cover = bar(10.0, 20.0, 5.5).bored(two[1], 5.5, 9.0, 21.0);
+    let over = two.map(|at| wall(0, cover.round(at, 5.5)));
+    let under = |base: &Part| {
+        let (its, flat) = (wall(1, base.round(AT, 5.5)), wall(1, base.flat(2, 10.0)));
+        let entries = [over.to_vec(), vec![its, flat]];
+        let reading = read(&[&cover, base], &entries, 10.0, false).unwrap_err();
+        (its, flat, reading)
+    };
+    let (its, flat, reading) = under(&bar(0.0, 10.0, 5.5));
+    // What the second lacks isn't said: it's likely the one that's listed wrong.
+    assert_eq!(reading.faults, [Fault::NoHole(flat)]);
+    let [Some(stack), None] = &reading.stacks[..] else {
+        panic!("{:?}", reading.stacks)
+    };
+    assert_eq!(thicknesses(stack), [mm(10.0); 2]);
+    assert_eq!(reading.paired, [vec![over[0]], vec![its]]);
+    // What's wrong with the first is.
+    let blind = Part::block([0.0; 3], [60.0, 40.0, 10.0]).bored(AT, 5.5, 4.0, 11.0);
+    let (its, flat, reading) = under(&blind);
+    let closed = Fault::Closed {
+        wall: its,
+        side: Side::Nut,
+        face: blind.flat(2, 4.0),
+    };
+    assert_eq!(reading.faults, [Fault::NoHole(flat), closed]);
+
+    // The same of the first plate, the base having both.
+    let base = bar(0.0, 10.0, 5.5).bored(two[1], 5.5, -1.0, 11.0);
+    let flat = wall(0, cover.flat(2, 20.0));
+    let below = two.map(|at| wall(1, base.round(at, 5.5))).to_vec();
+    let reading = read(&[&cover, &base], &[vec![flat, over[0]], below], 10.0, false);
+    let reading = reading.unwrap_err();
+    assert_eq!(reading.faults, [Fault::NoHole(flat)]);
+    assert!(matches!(reading.stacks[..], [None, Some(_)]), "{reading:?}");
+}
+
+#[test]
 fn a_slots_end_is_no_hole() {
     // A slot 11 wide, 15 between its ends' middles.
     let line = |start, end| Curve::Line { start, end };
@@ -739,6 +863,22 @@ fn a_slots_end_is_no_hole() {
         matches!(found[..], [Fault::NotFlat { wall, side: Side::Head, .. }] if wall == end),
         "{found:?}"
     );
+    // Nothing closes it, though what it opens in at its bottom faces down as a lid on it would.
+    assert_eq!(hole(&[&slot], 0, end.face).own, [end.face]);
+    // Cut 20 deep instead, its floor does.
+    let cutter = translate(&cutter.shape, [0.0, 0.0, 11.0]).unwrap().shape;
+    let blind = Part::block([0.0; 3], [60.0, 40.0, 30.0]).less(&cutter);
+    let (end, floor) = (wall(1, blind.round(AT, 5.5)), blind.flat(2, 10.0));
+    let closed = Fault::Closed {
+        wall: end,
+        side: Side::Nut,
+        face: floor,
+    };
+    let found = one(&[(&cover, 5.5), (&blind, 5.5)], 10.0, false);
+    assert_eq!(found.unwrap_err(), [closed]);
+    let mut own = vec![end.face, floor];
+    own.sort_unstable();
+    assert_eq!(hole(&[&blind], 0, end.face).own, own);
 }
 
 #[test]
@@ -873,10 +1013,29 @@ fn a_tapped_plate_reaches_to_the_edge_of_the_face_it_is_pressed_on() {
         post.flat(1, 12.0),
         post.flat(1, 28.0),
     ];
-    assert_eq!(reach.from, Bound::Face(sides.into_iter().min().unwrap()));
-    // Where it's nearest is on that side, level with the hole, in the face it's pressed on.
-    assert!([12.0, 28.0].contains(&reach.at[0]) != [12.0, 28.0].contains(&reach.at[1]));
-    assert_eq!(reach.at[2], 30.0);
+    // Where it's nearest is on the first of those, level with the hole, in the face it's
+    // pressed on.
+    let level = [[12.0, 20.0], [28.0, 20.0], [20.0, 12.0], [20.0, 28.0]];
+    let first = (0..4).min_by_key(|&n: &usize| sides[n]).unwrap();
+    assert_eq!(reach.from, Bound::Face(sides[first]));
+    assert_at(reach.at, [level[first][0], level[first][1], 30.0]);
+
+    // A round post 30 across, the hole 5 off its middle; and an L's inner corner, 20 past the
+    // hole along each side, nearer than the sides are, 30.
+    let reach = |post: Part| {
+        let post = post.bored(AT, 3.4, 10.0, 31.0);
+        let stack = one(&[(&cover, 4.5), (&post, 3.4)], 8.0, true).unwrap();
+        let holes: Vec<&Hole> = stack.holes().collect();
+        tapped_reach(&[&cover, &post], tapped(&stack), &holes)
+    };
+    let post = reach(Part::rod([25.0, 20.0, 0.0], [25.0, 20.0, 30.0], 15.0));
+    assert_eq!((post.edge, post.width), (mm(10.0), mm(20.0)));
+    assert_at(post.at, [10.0, 20.0, 30.0]);
+    let quarter = Part::block([40.0, 40.0, -1.0], [51.0, 51.0, 32.0]);
+    let ell = Part::block([-10.0, -10.0, 0.0], [100.0, 100.0, 30.0]).less(&quarter.shape);
+    let ell = reach(ell);
+    assert_eq!((ell.edge, ell.width), (mm(28.284_271), mm(56.568_542)));
+    assert_at(ell.at, [40.0, 40.0, 30.0]);
 
     // Two tapped holes 13 apart along a bar 20 wide: the edge is the bar's side, 10 off, and
     // not the other hole; and the force's cone ends on the face, so the width is 20.
@@ -923,6 +1082,11 @@ fn a_tapped_plate_reaches_to_the_edge_of_the_face_it_is_pressed_on() {
         (reach.at[0] - 35.757_359_312_880_714).abs() < 1e-9,
         "{reach:?}"
     );
+    // One nobody measured isn't one that's nowhere near.
+    let edges = Edges::of(&bodies(&[&cover, &aslant]), tapped(&stack), &[]).unwrap();
+    assert_eq!(edges.curved.len(), 1);
+    assert_eq!(edges.reach(&[]), None);
+    assert_eq!(edges.reach(&[(f64::NAN, [0.0; 3])]), None);
 }
 
 #[test]
@@ -948,23 +1112,8 @@ fn room_is_to_the_nearest_of_lines_circles_and_arcs_and_a_curve_is_left_to_the_k
     };
     assert_eq!(room(&half(30.0)).0, Some(mm(40.0)));
     assert_eq!(room(&half(10.0)).0, Some(mm(20.0)));
-    // A square 100 wide, its far corner rounded by 30 about (70, 70) from its near one: the
-    // hole at (60, 30) is 41.23 from that middle, the arc on its other side, so 30 to the
-    // side and never 41.23 − 30 = 11.23.
-    let (left, low) = (x - 60.0, y - 30.0);
-    let corner = Part::block([left + 70.0, low + 70.0, -1.0], [31.0, 31.0, 12.0]);
-    let round = rod(
-        [left + 70.0, low + 70.0, -2.0],
-        [left + 70.0, low + 70.0, 12.0],
-        30.0,
-    );
-    let square = Part::block([left, low, 0.0], [100.0, 100.0, 10.0]);
-    let square = bored(square.less(&corner.less(&round).shape));
-    let arcs = square.description.faces.iter();
-    let arcs = arcs
-        .filter(|face| matches!(face.surface, Surface::Cylinder { radius, .. } if radius > 29.0));
-    assert_eq!(arcs.count(), 1);
-    assert_eq!(room(&square), (Some(mm(60.0)), vec![]));
+    // The arc of a rounded corner on its middle's far side is no nearer for that.
+    assert_eq!(room(&cornered()), (Some(mm(60.0)), vec![]));
 
     // An L, the far quarter of a square 100 wide cut away, the hole `at` from its near corner.
     // At (20, 60) the side is 20 off, where the inner side's line, 10 off, stops short of the

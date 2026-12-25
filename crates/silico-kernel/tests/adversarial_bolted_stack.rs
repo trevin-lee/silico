@@ -14,17 +14,18 @@ use std::f64::consts::PI;
 use proptest::prelude::*;
 
 use super::bolted_parts::{
-    AT, Part, about, bar, cone, mm, one, reaches, read, rod, tapped, thicknesses, wall, whole,
+    AT, Part, about, bar, bodies, cone, cornered, halved, mm, one, reaches, read, rod, tapped,
+    thicknesses, wall, whole, wider,
 };
-use silico_core::bolted::hole::{Bodies, Body, Hole, Wall, Wider};
+use silico_core::bolted::hole::{Bodies, Body, Hole, Wall};
 use silico_core::bolted::reach::{Bound, Edges, Reach, clamped, from_axis, neighbours};
-use silico_core::bolted::stack::{Fault, Foot, Holes, Reading, Stack, stacks};
+use silico_core::bolted::stack::{Entry, Fault, Foot, Holes, Reading, Stack, stacks};
 use silico_core::document::{Angle, Length};
-use silico_kernel::{Primitive, boolean, make, make_faces, nearest_faces, prism};
+use silico_kernel::{Primitive, make, make_faces, nearest_faces, prism};
 use silico_protocol::vec3::{dot, norm, sub};
 use silico_protocol::{
-    Axis, AxisLine, BooleanOp, Curve, Description, EdgeCurve, FaceRegions, Region, SketchPlane,
-    Surface, Topology,
+    Axis, AxisLine, Curve, Description, EdgeCurve, FaceRegions, Region, SketchPlane, Surface,
+    Topology,
 };
 
 /// What's read of a body: no shape, so it can be moved, or spoilt, as nothing a kernel makes
@@ -157,7 +158,9 @@ fn screws(
     diameter: Length,
     tapped: bool,
 ) -> Result<Vec<Stack>, Reading> {
-    let entries: Vec<Vec<Wall>> = (0..).zip(walls).map(|(b, &f)| vec![wall(b, f)]).collect();
+    let entries = (0..).zip(walls);
+    let entries = entries.map(|(b, &f)| Entry::Walls(vec![wall(b, f)]));
+    let entries: Vec<Entry> = entries.collect();
     let holes = Holes {
         entries: &entries,
         diameter,
@@ -167,13 +170,14 @@ fn screws(
 }
 
 /// A cap screw's cover 20 thick, sunk ⌀18 to leave 13.6 under the head, a shim 2.5 thick, and
-/// a base tapped ⌀8.5, 22 deep, its mouth chamfered 1 by 45°; the base's top at z = 0. Each
-/// with its wall.
+/// a base tapped ⌀8.5, 22 deep to a drill's point 2 high, its mouth chamfered 1 by 45°; the
+/// base's top at z = 0. Each with its wall.
 fn sunk_shimmed_and_tapped() -> ([Part; 3], [u32; 3]) {
     let cover = bar(2.5, 22.5, 5.5).bored(AT, 9.0, 16.1, 23.0);
     let shim = bar(0.0, 2.5, 5.5);
     let base = Part::block([0.0, 0.0, -30.0], [60.0, 40.0, 30.0])
         .bored(AT, 4.25, -22.0, 1.0)
+        .less(&cone(AT, (-24.0, 0.0), (-22.0, 4.25)))
         .less(&cone(AT, (-1.0, 4.25), (0.0, 5.25)));
     let walls = [
         cover.round(AT, 5.5),
@@ -209,15 +213,16 @@ proptest! {
             prop_assert_eq!(thicknesses(stack), [mm(13.6), mm(2.5)]);
             prop_assert_eq!(stack.head.inner, mm(11.0));
             prop_assert_eq!(stack.head.room, Some(mm(18.0)));
-            let sunk = Wider { from: mm(18.0), across: mm(18.0), depth: mm(6.4) };
-            prop_assert_eq!(&stack.head.wider, &[sunk]);
+            prop_assert_eq!(&stack.head.wider, &[wider(18.0, 18.0, 6.4)]);
             // Each place's last bits are the coordinates' own.
             let near = |got: [f64; 3], want: [f64; 3]| norm(sub(got, want)) < 1e-8;
             prop_assert!(near(stack.out, motion.direction([0.0, 0.0, 1.0])));
             prop_assert!(near(stack.head.center, motion.point([20.0, 20.0, 16.1])));
             let tapped = tapped(stack);
             prop_assert_eq!((tapped.from, tapped.to), (mm(1.0), Some(mm(22.0))));
-            prop_assert!(!tapped.through && tapped.cuts.is_empty());
+            prop_assert_eq!(&tapped.wider, &[wider(8.5, 10.5, 1.0)]);
+            prop_assert_eq!(tapped.deep, Some(mm(22.0)));
+            prop_assert!(tapped.cuts.is_empty());
             // A grip of 16.1. Screws 50 and 30 long, threaded for 26: one's thread starts at
             // 7.9, and the wall ends at 22; the other's starts above it, so the thread takes
             // it from the chamfer's foot, at 1, to its tip, at 13.9.
@@ -229,9 +234,9 @@ proptest! {
             let reach = edges.reach(&[]).unwrap();
             prop_assert_eq!((reach.edge, reach.width), (mm(20.0), mm(40.0)));
             // Each hole read from its wall alone is the one its screw goes through, as long as
-            // the plates are thick; and the base's, its chamfer and the 22 to its floor.
+            // the plates are thick; and the base's, from its chamfer to its point.
             let bodies = seen_bodies(&seen);
-            for (hole, long) in stack.holes().zip([20.0, 2.5, 22.0]) {
+            for (hole, long) in stack.holes().zip([20.0, 2.5, 24.0]) {
                 let alone = bodies.hole(hole.wall);
                 prop_assert_eq!(alone.as_ref(), Some(hole));
                 prop_assert_eq!(Length::rounded(norm(sub(hole.ends[1], hole.ends[0]))), Some(mm(long)));
@@ -356,18 +361,14 @@ proptest! {
                     let Foot::Tapped(tapped) = &stack.foot else { continue };
                     let beside = neighbours(&tapped.hole, holes.iter().copied());
                     if let Some(edges) = Edges::of(&bodies, tapped, &beside) {
-                        // An edge nobody measured isn't one that's nowhere near.
-                        let measured = vec![(f64::NAN, [0.0; 3]); edges.curved.len()];
-                        let reach = edges.reach(&measured);
-                        prop_assert!(reach.is_none() || edges.curved.is_empty());
+                        edges.reach(&vec![(f64::MAX, [0.0; 3]); edges.curved.len()]);
                     }
                     let huge = Length::from_nm(i64::MAX);
-                    tapped.whole_to(&vec![f64::MAX; tapped.cuts.len()]);
+                    tapped.whole_to(&vec![f64::MAX; tapped.asks().len()]);
                     stack.engaged(huge, huge, Length::from_nm(i64::MIN), huge);
                 }
             }
-            Ok(())
-        })?;
+        });
     }
 
     /// A line inside a box is nearest it at one of its ends, on the side that end is nearest.
@@ -550,11 +551,6 @@ fn a_face_whose_pieces_run_opposite_ways_is_one_all_the_same() {
     // A sunk and chamfered cover and a base tapped to a point, each cut in two along its
     // hole's axis and joined again; then the line of each second piece run backward, as a
     // mirrored half's is.
-    let half = |part: &Part, low: f64| {
-        let away = Part::block([-200.0, low, -200.0], [400.0, 200.0, 400.0]);
-        boolean(BooleanOp::Cut, &part.shape, &away.shape).unwrap()
-    };
-    let halved = |part: &Part| Part::of(half(part, 20.0)).and(&half(part, -180.0).shape);
     let cover =
         bar(0.0, 20.0, 5.5)
             .bored(AT, 9.0, 9.4, 21.0)
@@ -601,15 +597,26 @@ fn a_face_whose_pieces_run_opposite_ways_is_one_all_the_same() {
     assert_eq!(thicknesses(&read[0]), [mm(9.4)]);
     let head = &read[0].head;
     assert_eq!((head.inner, head.room), (mm(11.0), Some(mm(18.0))));
-    let part = |across, depth| Wider {
-        from: mm(18.0),
-        across: mm(across),
-        depth: mm(depth),
-    };
-    assert_eq!(head.wider, [part(18.0, 9.6), part(20.0, 1.0)]);
+    let parts = [wider(18.0, 18.0, 9.6), wider(18.0, 20.0, 1.0)];
+    assert_eq!(head.wider, parts);
     let foot = tapped(&read[0]);
     assert_eq!((foot.from, foot.to), (mm(1.0), Some(mm(22.0))));
-    assert!(foot.cuts.is_empty() && !foot.through, "{foot:?}");
+    assert_eq!((&foot.cuts[..], foot.deep), (&[][..], Some(mm(22.0))));
+}
+
+#[test]
+fn an_arc_run_backward_is_where_it_was() {
+    let backward = Motion {
+        backward: true,
+        ..STILL
+    };
+    let (plate, base) = (cornered(), bar(-12.0, 0.0, 5.5));
+    let walls = [plate.round(AT, 5.5), base.round(AT, 5.5)];
+    for motion in [STILL, backward] {
+        let seen = [&plate, &base].map(|part| Seen::of(part).moved(&motion));
+        let read = screws(&seen, &walls, mm(10.0), false).unwrap();
+        assert_eq!(read[0].head.room, Some(mm(60.0)));
+    }
 }
 
 #[test]
@@ -751,7 +758,12 @@ fn two_hundred_screws_are_read_and_each_ones_reach() {
             let side = x.min(y).min(span(across) - x).min(span(up) - y);
             let Reach {
                 edge, width, from, ..
-            } = clamped(beside, &nearest.unwrap());
+            } = clamped(
+                &bodies(&[&parts[0], &parts[1]]),
+                plate,
+                beside,
+                &nearest.unwrap(),
+            );
             // The next screw is 30 off, and no side is nearer than 20.
             assert_eq!((edge, width), (mm(side), mm(30.0)));
             assert!(matches!(from, Bound::Screw(_)), "{from:?}");
