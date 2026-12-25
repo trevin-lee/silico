@@ -48,7 +48,7 @@
 //! command cancelled after it answers `cancelled` with `reloaded` true and the new
 //! revision. Inside a transaction, only `commit` reads the file, and a change (or a file
 //! gone) is its conflict: every other command runs on what the session holds. `close`,
-//! `status`, and published reads never read the file.
+//! `status`, and published reads never wait on the file.
 //!
 //! A session's path is UTF-8, so every response names it exactly: `open` refuses one that
 //! isn't.
@@ -838,7 +838,7 @@ impl<P: Clients + 'static> Sessions<P> {
     }
 
     /// `session`'s status, answered on the caller's thread from what the session holds,
-    /// even while one of its commands runs: it never reads the file (decision 2). Besides
+    /// even while one of its commands runs: it never waits on the file (decision 2). Besides
     /// what it holds, the queued command running, the published reads running, and its
     /// current revision's rebuild: `faulted` if its model holds a kernel fault, kept as the
     /// revision's outcome (decision 32), `stopped` if it was cancelled.

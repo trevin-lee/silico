@@ -612,7 +612,7 @@ impl Reached {
 
     /// The features whose records only a commit writes, as `checking` says the session is
     /// as it's checked: those reached ([`get`](Self::get)) where a transaction's commit
-    /// writes them, and `format`, refused in a transaction, can't; none otherwise, where
+    /// writes them; none otherwise, where
     /// what's reached is only what's carried from a save that couldn't write it, which a
     /// `format` writes. Those whose missing fingerprint a check doesn't warn of
     /// ([`crate::warnings`]).

@@ -1055,7 +1055,7 @@ pub enum ExtendBySchema {
     NextCurve,
 }
 
-/// `sketch_extend`'s request: extend a line's or an arc's end, its other end staying.
+/// `sketch_extend`'s request: extend a line's or an arc's end.
 #[derive(JsonSchema)]
 #[schemars(rename = "SketchExtendRequest", transform = wire_shape)]
 pub struct SketchExtendRequestSchema {

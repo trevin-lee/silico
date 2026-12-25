@@ -4,7 +4,7 @@
 //! last read or wrote: outside a transaction a change is reloaded at a new revision
 //! (`reloaded: true`), and a file gone, unreadable, or another session's refuses the
 //! command; inside one only `commit` reads the file, a change its conflict; `close`,
-//! `status`, and published reads never read the file.
+//! `status`, and published reads never wait on the file.
 //! Expected values are the design's words, documents written by hand and their bytes, and
 //! boxes' fingerprints by hand arithmetic (l × w × h, and 2(lw + lh + wh)).
 

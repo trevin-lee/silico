@@ -616,7 +616,7 @@ impl CheckAnswer {
     /// ([`Checking::excepted`], which `timeline` marks by too): its problems, but the drift
     /// of a feature the session's edits reached (decision 28), and its warnings, none of a
     /// missing fingerprint for a feature spared: one an open transaction's edits reached
-    /// (its commit writes one, and `format` is refused there: decision 28), or one the
+    /// (its commit writes one: decision 28), or one the
     /// session's document stores a fingerprint for now ([`Checking::spared`]).
     pub(super) fn of(model: &Model, excepted: &Excepted) -> Self {
         CheckAnswer {
