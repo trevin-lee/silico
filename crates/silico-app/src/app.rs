@@ -670,6 +670,7 @@ pub struct App<P: Clients + 'static> {
     toasts: Toasts,
     /// egui's clock at the start of the frame being drawn: when a toast said by a call
     /// given no context (an open refused while quitting, [`open`](Self::open)) is shown.
+    /// Infinite while the window is hidden, for the next frame drawn.
     frame_time: f64,
 }
 
@@ -1595,9 +1596,7 @@ impl<P: Clients + 'static> App<P> {
         }
         self.ask(ui, &mut next_frame);
         next_frame |= self.next_quit_save(ui.ctx());
-        if self.quitting && self.tabs.is_empty() && self.late_closes.is_empty() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-        }
+        self.end_quit(ui.ctx());
         self.refuse_close(ui.ctx());
         // A modal opened or closed after the window was drawn (a click's, a quit's): the
         // window drawn again at once, inert under it or taking input again.
@@ -1611,6 +1610,13 @@ impl<P: Clients + 'static> App<P> {
         // With nothing pending, a frame each interval, whose `status` compares the files on
         // disk; with something pending, the same, the waker telling of each answer.
         ui.ctx().request_repaint_after(IDLE_FRAME);
+    }
+
+    /// The window closed, once a quit has closed every tab.
+    fn end_quit(&self, ctx: &egui::Context) {
+        if self.quitting && self.tabs.is_empty() && self.late_closes.is_empty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
 
     /// The window's close refused, if it's asked to while a tab holds edits, which it never
@@ -4189,21 +4195,29 @@ impl<P: Clients + 'static> App<P> {
 
 impl<P: Clients + 'static> eframe::App for App<P> {
     /// Before each frame, and alone, with no frame drawn, while the window is minimized or
-    /// covered whole. A close asked then (a taskbar's Close, say) would end the app with
-    /// nothing asked, as eframe closes a window whose app doesn't refuse: refused here, and
-    /// the window brought back, whose next frame asks. A window that's seen has its close
-    /// judged at its frame's end (`after_drawing`), after the edits made in that frame.
+    /// covered whole, where the platform says so (Wayland doesn't, and calls neither): then at
+    /// each wake of the core's or a file dialog's. What has been answered is taken here, so a
+    /// save asked before the window was hidden is sent once the edits before it are in, and a
+    /// quit goes on to its end. The window is brought back once a quit stops or comes to need
+    /// an answer, and when it's told to close (by a taskbar's Close, say) with edits unsaved,
+    /// which eframe would do with nothing asked: refused here, for its next frame to ask,
+    /// unless a quit is closing the tabs already. A window that's seen has its close judged at
+    /// its frame's end (`after_drawing`), after the edits made in that frame.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let closed_hidden = ctx.input(|input| {
-            input.viewport().visible() == Some(false) && input.viewport().close_requested()
-        });
-        if !closed_hidden {
+        if ctx.input(|input| input.viewport().visible()) != Some(false) {
             return;
         }
-        // No frame since it was hidden has taken what has been answered: a save, perhaps,
-        // which leaves nothing to ask about.
+        let quitting = self.quitting;
+        // What's said now is shown from the next frame drawn (`Toasts::show`).
+        self.frame_time = f64::INFINITY;
+        self.take_browsed();
+        let (asking, browsing) = (self.asking.is_some(), self.browsing.is_some());
         self.poll(self.frame_time);
-        if self.refuse_close(ctx) {
+        self.next_quit_save(ctx);
+        self.end_quit(ctx);
+        let asks = !asking && self.asking.is_some() || !browsing && self.browsing.is_some();
+        let held_up = quitting && (!self.quitting || asks);
+        if self.refuse_close(ctx) || held_up {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
