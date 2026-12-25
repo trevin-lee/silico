@@ -460,8 +460,11 @@ def misses(deck, results):
     degrees of freedom, and the worst axis of the supports' total. Roundings that have nothing
     to do with one another add as their squares do, so that total's worth is the root of the sum
     of every node's squared. Each is given twice, from ccx's `RF` and from its movements alone,
-    since RF is of whatever ccx solved. And `rounding`, what the movements' own is worth over all
+    since RF is of whatever ccx solved. Then what's held, whose movements should be 0: a movement
+    there is 2^52 of its own roundings. And `rounding`, what the movements' own is worth over all
     that's free, against the load there."""
+    if not all(math.isfinite(v) for block in ("DISP", "FORC") for row in results[block].values() for v in row):
+        raise ValueError("a result that isn't finite")
     nodes, elements, (young, poisson), loads, held = asked(deck)
     forces, moving, shaping = worked(nodes, elements, young, poisson, results["DISP"])
     none, worst = [0.0, 0.0, 0.0], {}
@@ -474,6 +477,7 @@ def misses(deck, results):
             abs(plus(miss[n][k] for n in nodes if (n, k) in held) + plus(f[k] for f in loads.values()))
             / math.sqrt(plus(worth[n][k] ** 2 for n in nodes))
             for k in XYZ)
+    worst["held nodes", "movements"] = max(abs(results["DISP"][n][k]) and 1 / ROUNDING for n, k in held)
     free = [[k for k in XYZ if (n, k) not in held] for n in nodes]
     loaded = plus(math.sqrt(plus(loads[n][k] ** 2 for k in on)) for n, on in zip(nodes, free) if n in loads)
     worst["rounding"] = ROUNDING * math.sqrt(plus(moving[n][k] ** 2 for n, on in zip(nodes, free) for k in on)) / loaded

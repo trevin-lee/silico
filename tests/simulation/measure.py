@@ -21,7 +21,7 @@ import shutil
 import struct
 import sys
 
-from cases import MOST_MISS, cantilever, cylinder, le10, ring
+from cases import MOST_MISS, MOST_ROUNDING, cantilever, cylinder, le10, ring
 from fea import Deck, Mesh, doubles, environment, frd_lines, misses, num, read_frd, read_frd_doubles, read_rout, run
 
 
@@ -193,8 +193,9 @@ def studies(ccx):
                 row[block] = short(b"".join(struct.pack(f"<i{len(v)}d", n, *v) for n, v in sorted(values.items())))
             if "*CLOAD" in deck and "*DLOAD" not in deck:
                 missed = misses(deck, found)
-                row["roundings"] = round(max(missed[of, by] for of in ("free nodes", "supports") for by in ("RF", "movements")), 3)
-                good &= row["roundings"] <= MOST_MISS
+                rounding = missed.pop("rounding")
+                row["roundings"] = round(max(missed.values()), 3)
+                good &= row["roundings"] <= MOST_MISS and rounding <= MOST_ROUNDING
         shutil.rmtree(ran.directory)
         print(json.dumps(row), flush=True)
     return good

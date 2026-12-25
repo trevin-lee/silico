@@ -3,7 +3,8 @@
 `cases()` gives (name, mesh's size, deck, read), `read(run)` a list of
 (what, value, answer, the largest relative error allowed, or of an answer of 0, the largest
 miss). A coarse mesh's error is its own, so what a mesh is allowed is what it was measured to
-miss by (`MEASURED`) and a tenth more: an error that shrank with the mesh has to go on doing so.
+miss by (`MEASURED`) and a tenth more, and 0.02%, since those are to two places: an error that
+shrank with the mesh has to go on doing so.
 """
 
 import math
@@ -61,8 +62,9 @@ def held(missed):
 
 
 # docs/design/simulation.md, 7.4: how many times what rounding is worth in a force it may miss
-# by, and how much of the load rounding may be worth over the whole part. The first is a margin
-# over a part's own roundings and not over what a case was seen to miss by.
+# by, and how much of the load rounding may be worth over the whole part. What rounding is worth is
+# worked out in each part. The 16 is a margin over that: the least power of two at least eight
+# times the worst miss of a sound solve, which was 1.9 in the design's emulation of ccx.
 MOST_MISS, MOST_ROUNDING = 16, 1e-3
 
 
@@ -75,6 +77,7 @@ def held_in_doubles(deck, found):
         ("the same, by its movements", missed["free nodes", "movements"], 0, MOST_MISS),
         (f"supports miss by {supports:.1e} loads, in roundings", missed["supports", "RF"], 0, MOST_MISS),
         ("the same, by its movements", missed["supports", "movements"], 0, MOST_MISS),
+        ("held nodes move by, in roundings", missed["held nodes", "movements"], 0, MOST_MISS),
         ("what rounding is worth, over the load", missed["rounding"], 0, MOST_ROUNDING),
     ]
 
