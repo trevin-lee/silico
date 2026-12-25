@@ -173,7 +173,7 @@ fn environment() -> Result<String, String> {
 
 /// What a floating-point trap would kill this program for.
 fn traps() -> String {
-    let zero = black_box(0.0f64);
-    let quotients = [zero / zero, 1.0 / zero, black_box(f64::MAX) * 2.0];
+    let (zero, nothing) = black_box((0.0f64, 0.0f64));
+    let quotients = [zero / nothing, 1.0 / nothing, black_box(f64::MAX) * 2.0];
     format!("{quotients:?}")
 }
