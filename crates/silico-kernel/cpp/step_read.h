@@ -67,10 +67,12 @@
 #include <StepRepr_ShapeRepresentationRelationshipWithTransformation.hxx>
 #include <StepShape_ClosedShell.hxx>
 #include <StepShape_ContextDependentShapeRepresentation.hxx>
+#include <StepShape_PolyLoop.hxx>
 #include <StepShape_ShapeDefinitionRepresentation.hxx>
 #include <StepShape_ShapeRepresentation.hxx>
 #include <StepShape_SolidModel.hxx>
 #include <StepShape_TopologicalRepresentationItem.hxx>
+#include <StepShape_Vertex.hxx>
 #include <StepVisual_CameraUsage.hxx>
 #include <StepVisual_TessellatedShell.hxx>
 #include <StepVisual_TessellatedSolid.hxx>
@@ -97,7 +99,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <functional>
 #include <istream>
 #include <limits>
 #include <map>
@@ -395,13 +396,13 @@ public:
   }
 
   // What solids of two of `representations` with different contexts are both made of: a solid,
-  // or what bounds one down to its edges' curves, which OCCT reads once and in the units of the
-  // first. One for each two contexts, since what's under it was gone through for the first.
+  // or what bounds one down to its edges' curves, each time one comes to it that another did
+  // first. OCCT keeps the solid and the curves as it read them for the first, in its units; a
+  // vertex and a loop of points it reads again for each solid. What's under one come to again
+  // isn't gone through again.
   std::vector<Between> shared(const std::vector<int> &representations) const {
     std::vector<Between> all;
     std::vector<int> of(index(model()->NbEntities()) + 1);
-    // Looked up by address and never gone through.
-    std::set<std::pair<const Standard_Transient *, const Standard_Transient *>> told;
     for (const int representation : representations) {
       const auto rep = entity<StepShape_ShapeRepresentation>(representation);
       if (rep.IsNull() || rep->Items().IsNull()) {
@@ -418,9 +419,7 @@ public:
           continue;
         }
         if (const int before = of[index(one)]; before != 0) {
-          const auto [first, second] =
-              std::minmax({context_of(before), context_of(representation)}, std::less<>());
-          if (first != second && told.emplace(first, second).second) {
+          if (context_of(before) != context_of(representation)) {
             all.push_back({one, before, representation});
           }
           continue;
@@ -428,9 +427,12 @@ public:
         of[index(one)] = representation;
         for (Interface_EntityIterator held = graph().Shareds(model()->Value(one)); held.More();
              held.Next()) {
-          if (held.Value()->IsKind(STANDARD_TYPE(StepShape_TopologicalRepresentationItem)) ||
-              held.Value()->IsKind(STANDARD_TYPE(StepGeom_Curve))) {
-            next.push_back(at(held.Value()));
+          const Handle(Standard_Transient) & under = held.Value();
+          if ((under->IsKind(STANDARD_TYPE(StepShape_TopologicalRepresentationItem)) &&
+               !under->IsKind(STANDARD_TYPE(StepShape_Vertex)) &&
+               !under->IsKind(STANDARD_TYPE(StepShape_PolyLoop))) ||
+              under->IsKind(STANDARD_TYPE(StepGeom_Curve))) {
+            next.push_back(at(under));
           }
         }
       }
@@ -449,17 +451,15 @@ public:
 
   // The frames among a representation's items that no transformation uses, in order. OCCT
   // moves the shape of a part nothing uses by the last that isn't the world's own.
-  std::vector<Frame> frames_in(int representation) const {
+  std::vector<Frame> frames_in(int representation) {
     std::vector<Frame> all;
     const auto rep = entity<StepRepr_Representation>(representation);
-    // One listed many times over is looked at once.
-    std::map<int, bool> places;
     for (int k = 1; !rep.IsNull() && !rep->Items().IsNull() && k <= rep->NbItems(); ++k) {
       const auto frame = Handle(StepGeom_Axis2Placement3d)::DownCast(rep->ItemsValue(k));
       if (frame.IsNull()) {
         continue;
       }
-      const auto [found, is_new] = places.emplace(at(frame), false);
+      const auto [found, is_new] = placing_.emplace(at(frame), false);
       if (is_new) {
         found->second = shared_by(frame, STANDARD_TYPE(StepRepr_ItemDefinedTransformation));
       }
@@ -544,10 +544,10 @@ public:
   }
 
   // The first entity that takes an angle in the file's unit when a representation's items are
-  // read, or 0: a cone, or a circle, an ellipse, or a surface cut at a parameter. What it goes
-  // through without finding one isn't gone through again for another representation.
-  int angle_in(int representation) {
-    const auto rep = entity<StepRepr_Representation>(representation);
+  // read, or an item is, or 0: a cone, or a circle, an ellipse, or a surface cut at a parameter.
+  // What it goes through without finding one isn't gone through again for another.
+  int angle_in(int entity) {
+    const auto rep = this->entity<StepRepr_Representation>(entity);
     std::vector<int> next;
     auto reach = [&](const Handle(Standard_Transient) & one) {
       if (!one.IsNull() && !one->IsKind(STANDARD_TYPE(StepRepr_Representation)) &&
@@ -555,10 +555,11 @@ public:
         next.push_back(model()->Number(one));
       }
     };
-    if (!rep.IsNull() && !rep->Items().IsNull()) {
-      for (int k = 1; k <= rep->NbItems(); ++k) {
-        reach(rep->ItemsValue(k));
-      }
+    if (rep.IsNull()) {
+      reach(model()->Value(entity));
+    }
+    for (int k = 1; !rep.IsNull() && !rep->Items().IsNull() && k <= rep->NbItems(); ++k) {
+      reach(rep->ItemsValue(k));
     }
     while (!next.empty()) {
       const int at = next.back();
@@ -645,14 +646,22 @@ public:
   // like as not, which nothing else says were in the file.
   uint32_t unread() const {
     uint32_t n = 0;
+    // Each shell, and whether only such entities hold it, asked once.
+    std::map<int, bool> shells;
     for (int i = 1; i <= model()->NbEntities(); ++i) {
       if (!model()->Value(i)->IsKind(STANDARD_TYPE(StepData_UndefinedEntity))) {
         continue;
       }
       for (Interface_EntityIterator held = graph().Shareds(model()->Value(i)); held.More();
            held.Next()) {
-        if (held.Value()->IsKind(STANDARD_TYPE(StepShape_ClosedShell)) &&
-            only_unknown_hold(held.Value())) {
+        if (!held.Value()->IsKind(STANDARD_TYPE(StepShape_ClosedShell))) {
+          continue;
+        }
+        const auto [shell, is_new] = shells.emplace(at(held.Value()), false);
+        if (is_new) {
+          shell->second = only_unknown_hold(held.Value());
+        }
+        if (shell->second) {
           ++n;
           break;
         }
@@ -835,6 +844,10 @@ private:
     return false;
   }
 
+  static bool is_unknown(const Handle(Standard_Transient) & one) {
+    return one->IsKind(STANDARD_TYPE(StepData_UndefinedEntity));
+  }
+
   static bool is_unknown_drawing(const Handle(Standard_Transient) & one) {
     // One of several kinds at once is a list of them.
     for (auto kind = Handle(StepData_UndefinedEntity)::DownCast(one); !kind.IsNull();
@@ -875,11 +888,12 @@ private:
 
   // The parts whose shapes representations are, by a definition of the part's shape, and no
   // other property's: each representation's first; and each part with each of its own; and each
-  // with a part whose shape an item of its shape maps, which is an assembly's way to place one
-  // without its use's.
+  // with a part whose shape items of its shape map, and how many do, an assembly's way to place
+  // one without its uses'.
   struct Parts {
     std::map<int, int> first;
-    std::set<std::pair<int, int>> shapes, mapped;
+    std::set<std::pair<int, int>> shapes;
+    std::map<std::pair<int, int>, int> mapped;
 
     int of(int representation) const {
       const auto found = first.find(representation);
@@ -888,7 +902,11 @@ private:
     int has(int part, int representation) const {
       return shapes.count({part, representation}) != 0 ? 1 : 0;
     }
-    bool maps(int part, int other) const { return mapped.count({part, other}) != 0; }
+    // Takes one of the items of `part`'s shape that map `other`'s, if one's left.
+    bool take(int part, int other) {
+      const auto found = mapped.find({part, other});
+      return found != mapped.end() && found->second-- > 0;
+    }
   };
   Parts parts() const {
     Parts all;
@@ -903,12 +921,14 @@ private:
     }
     for (const auto &[i, part] : all.first) {
       const auto rep = entity<StepRepr_Representation>(i);
+      std::set<int> items;
       for (int k = 1; !rep->Items().IsNull() && k <= rep->NbItems(); ++k) {
         const auto item = Handle(StepRepr_MappedItem)::DownCast(rep->ItemsValue(k));
         const auto shape =
             item.IsNull() ? Handle(StepShape_ShapeRepresentation)() : mapped(item->MappingSource());
-        if (const int other = all.of(at(shape)); other != 0) {
-          all.mapped.emplace(part, other);
+        // One listed twice is one copy, brought twice.
+        if (const int other = all.of(at(shape)); other != 0 && items.insert(at(item)).second) {
+          ++all.mapped[{part, other}];
         }
       }
     }
@@ -1041,7 +1061,8 @@ private:
       }
     }
     if (places.empty()) {
-      if (followed && !parts_.maps(in, used)) {
+      // Not said here where, nor by an item of the assembly's shape that no other use took.
+      if (followed && !parts_.take(in, used)) {
         link({in, used, Way::Nowhere, 0, 0, 0, false, {at(use)}});
       }
     } else if (followed && came == 0) {
@@ -1102,11 +1123,12 @@ private:
     }
   }
 
-  // A shape that's mapped by an item that nothing holds, or a representation that's no shape, or
-  // an entity OCCT doesn't know, and no shape or drawing; or for no item at all. A camera's map
-  // is a drawing's, and so is an item of a drawing of a kind OCCT doesn't know (a saved view
-  // that's a shape representation too, which NIST's files have). One that only a style holds,
-  // which Autodesk's files have, says how something looks and places nothing.
+  // A shape that's mapped, and by nothing OCCT makes a copy of: by an item that nothing holds,
+  // or that only a plain `REPRESENTATION` or an entity OCCT doesn't know does; by an entity it
+  // doesn't know in an item's place; or for no item at all. A camera's map is a drawing's, and
+  // so is an item of a drawing of a kind OCCT doesn't know (a saved view that's a shape
+  // representation too, which NIST's files have). One that only a style holds, which Autodesk's
+  // files have, says how something looks and places nothing.
   void link_unheld(const Handle(Standard_Transient) & one) {
     Handle(StepRepr_RepresentationMap) map;
     if (const auto item = Handle(StepRepr_MappedItem)::DownCast(one); !item.IsNull()) {
@@ -1116,17 +1138,23 @@ private:
         const bool plain = holder->DynamicType() == STANDARD_TYPE(StepRepr_Representation);
         const bool drawn = is_unknown_drawing(holder);
         held = drawn || (holder->IsKind(STANDARD_TYPE(StepRepr_Representation)) && !plain);
-        lost |= plain || holder->IsKind(STANDARD_TYPE(StepData_UndefinedEntity));
+        lost |= plain || is_unknown(holder);
         alone = false;
       }
       if (!held && (alone || lost)) {
         map = item->MappingSource();
       }
-    } else if (!one->IsKind(STANDARD_TYPE(StepVisual_CameraUsage)) &&
-               !shared_by(one, STANDARD_TYPE(StepRepr_MappedItem))) {
+    } else if (is_unknown(one)) {
+      // Whatever lists it has nothing in its place, so what that is can't be asked.
+      for (Interface_EntityIterator held = graph().Shareds(one); held.More() && map.IsNull();
+           held.Next()) {
+        map = Handle(StepRepr_RepresentationMap)::DownCast(held.Value());
+      }
+    } else if (!shared_by(one, STANDARD_TYPE(StepRepr_MappedItem)) &&
+               !shared_by(one, STANDARD_TYPE(StepData_UndefinedEntity))) {
       map = Handle(StepRepr_RepresentationMap)::DownCast(one);
     }
-    if (!map.IsNull()) {
+    if (!map.IsNull() && !map->IsKind(STANDARD_TYPE(StepVisual_CameraUsage))) {
       link({at(one), at(mapped(map)), Way::Nowhere, 0, 0, 0, false, {}});
     }
   }
@@ -1268,18 +1296,18 @@ private:
            one->IsKind(STANDARD_TYPE(StepVisual_TessellatedShell));
   }
 
-  static bool holds_solids(const Handle(StepRepr_Representation) & rep) {
-    if (rep->Items().IsNull()) {
-      return false;
-    }
-    for (int k = 1; k <= rep->NbItems(); ++k) {
+  // Whether a representation has a solid or a mapped item, each asked once.
+  bool holds_solids(const Handle(StepRepr_Representation) & rep) {
+    const auto [found, is_new] = holds_solids_.emplace(at(rep), false);
+    for (int k = 1; is_new && !rep->Items().IsNull() && k <= rep->NbItems(); ++k) {
       const auto item = rep->ItemsValue(k);
       if (!item.IsNull() && (item->IsKind(STANDARD_TYPE(StepShape_SolidModel)) ||
                              item->IsKind(STANDARD_TYPE(StepRepr_MappedItem)))) {
-        return true;
+        found->second = true;
+        break;
       }
     }
-    return false;
+    return found->second;
   }
 
   // The size `context` gives a length in millimetres and an angle in radians, as OCCT's
@@ -1365,8 +1393,10 @@ private:
   std::map<int, std::vector<size_t>> up_;
   std::map<int, std::vector<Tied>> tied_;
   std::set<int> gone_by_;
-  // The items of each representation `has_item` was asked of.
+  // The items of each representation `has_item` was asked of, whether each `holds_solids` was
+  // asked of does, and whether a transformation goes by each frame `frames_in` came to.
   std::map<int, std::unordered_set<int>> items_;
+  std::map<int, bool> holds_solids_, placing_;
   TopoDS_Shape shape_;
   Tally tally_;
 };

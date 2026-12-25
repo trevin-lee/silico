@@ -13,7 +13,7 @@ use std::iter::zip;
 use std::os::unix::fs::PermissionsExt as _;
 
 use super::kernel::step;
-use super::step_text::{Angle, Id, Length, Part, StepText, real};
+use super::step_text::{Angle, Id, Length, Part, StepText, box_of, real};
 
 use proptest::prelude::*;
 use silico_core::step_worker::{StepReader as _, StepWorker, StepWorkers};
@@ -445,6 +445,8 @@ fn a_thousand_of_one_part_are_read_and_one_more_refused() {
     let read = try_read(&row(1000)).unwrap();
     assert_eq!((tally(&read), read.unplaced), ((1000, 0), 0));
     assert_eq!(read.shapes.len(), 1);
+    // By the places the file gives; or, were they not counted before OCCT is asked for them, by
+    // what came, in the same words.
     assert_eq!(
         refused(&row(1001)),
         "the STEP file comes to 1001 solids, more than the 1000 Silico reads"
@@ -1015,9 +1017,9 @@ type PlacedCubes = (StepText, Vec<[f64; 3]>);
 
 /// A cube 100 along x and one more somewhere, or none, each file with where: by its part's use
 /// in an assembly, the part's shape apart from the solid as each of [`APART`] has it; by a
-/// mapped item, and by two in one shape, one where it was drawn; and a part used twice, 0 and
-/// 20 along y, in an assembly used 100 along x, its use said first. And the ends of the cube's
-/// own entities, which are the same in each.
+/// mapped item, and by two of one map in one shape, one where it was drawn; and a part used
+/// twice, 0 and 20 along y, in an assembly used 100 along x, its use said first. And the ends of
+/// the cube's own entities, which are the same in each.
 fn placed_cubes() -> (Vec<PlacedCubes>, [Id; 2]) {
     let one = [105.0, 5.0, 5.0];
     let cube = || {
@@ -1044,9 +1046,10 @@ fn placed_cubes() -> (Vec<PlacedCubes>, [Id; 2]) {
 
     let (mut pair, _) = cube();
     let shape = pair.representation("ADVANCED_BREP_SHAPE_REPRESENTATION", &[block]);
+    let map = pair.map(shape);
     let items = [0.0, 100.0].map(|x| {
         let there = unturned(&mut pair, [x, 0.0, 0.0]);
-        pair.mapped(shape, there)
+        pair.item(map, there)
     });
     let holder = pair.representation("SHAPE_REPRESENTATION", &items);
     pair.product("Pair", holder);
@@ -1411,6 +1414,27 @@ fn a_placement_by_what_is_no_frame_is_refused_naming_it() {
         }
         assert_eq!(changed, if kind.starts_with("ITEM") { 2 } else { 1 });
     }
+    // And a map's, from the shell to an operator, which would place the cube by itself.
+    let mut file = mapped;
+    let (map, item) = (
+        file.of_kind("REPRESENTATION_MAP")[0],
+        file.of_kind("MAPPED_ITEM")[0],
+    );
+    let (_, shape) = file.entity(map).rsplit_once(",#").unwrap();
+    let from_the_shell = format!(
+        "REPRESENTATION_MAP(#{},#{shape}",
+        file.of_kind("CLOSED_SHELL")[0]
+    );
+    file.replace(map, from_the_shell);
+    let by = file.operator([100.0, 0.0, 0.0], 1.0, [None; 3]);
+    file.replace(item, format!("MAPPED_ITEM('',#{map},#{by})"));
+    let says = refused(&file.bytes());
+    assert!(
+        says.starts_with(&format!(
+            "the STEP file's placement #{item} gives no two frames to place by"
+        )),
+        "{says}"
+    );
 }
 
 #[test]
@@ -1606,19 +1630,21 @@ fn what_no_solid_rests_on_is_no_reason_to_refuse_a_file() {
     // kind it doesn't know, stated to be the cube's shape and tied to it, one of an item it
     // doesn't know, a curve cut short in a sketch, and a context that lists another unit. And
     // what says more of a place or a shape the file gives, and gives no other: a use of a use,
-    // a camera's map, a map for how it looks, and an entity OCCT doesn't know.
+    // a camera's map and an image by one of a kind OCCT doesn't know, a map for how it looks,
+    // the cube listed in inches in no part, and an entity OCCT doesn't know.
     let good = used_cube();
     let shape = good.of_kind("SHAPE_REPRESENTATION(")[0];
     let held = good.of_kind("ADVANCED_BREP_SHAPE_REPRESENTATION")[0];
     let of = good.of_kind("PRODUCT_DEFINITION_SHAPE")[0];
     let millimetre = good.of_kind("( LENGTH_UNIT()")[0];
+    let block = good.of_kind("MANIFOLD_SOLID_BREP")[0];
     let shell = good.of_kind("CLOSED_SHELL")[0];
     let used = good.of_kind("NEXT_ASSEMBLY_USAGE_OCCURRENCE")[0];
     let [part, root] = good.of_kind("PRODUCT_DEFINITION(")[..] else {
         panic!("the part and its assembly alone");
     };
     let context = good.context();
-    let additions: [(&str, &[&str]); 14] = [
+    let additions: [(&str, &[&str]); 16] = [
         (
             "a pressure and a count",
             &[
@@ -1714,6 +1740,23 @@ fn what_no_solid_rests_on_is_no_reason_to_refuse_a_file() {
             &["CAMERA_USAGE(@frame,@held)"],
         ),
         (
+            "a camera's image of the cube's shape, of another kind",
+            &[
+                "CAMERA_USAGE(@frame,@held)",
+                "TACTILE_CAMERA_IMAGE('',@0,@frame)",
+            ],
+        ),
+        (
+            "a sheet in inches that lists the cube",
+            &[
+                "LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),@mm)",
+                "( CONVERSION_BASED_UNIT('INCH',@0) LENGTH_UNIT() NAMED_UNIT(*) )",
+                "( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((@1)) \
+                 REPRESENTATION_CONTEXT('','') )",
+                "SHAPE_REPRESENTATION('',(@block),@2)",
+            ],
+        ),
+        (
             "how a mapping of the cube's shape looks",
             &[
                 "REPRESENTATION_MAP(@frame,@held)",
@@ -1744,6 +1787,7 @@ fn what_no_solid_rests_on_is_no_reason_to_refuse_a_file() {
                 ("@context", context),
                 ("@shape", shape),
                 ("@held", held),
+                ("@block", block),
                 ("@mm", millimetre),
                 ("@of", of),
                 ("@shell", shell),
@@ -1857,15 +1901,25 @@ fn a_placement_no_use_goes_by_is_counted() {
     let mut stated = file.clone();
     stated.place(root, Part { definition, shape }, to);
     stand_at(&try_read(&stated.bytes()).unwrap(), &[[105.0, 5.0, 5.0]], 0);
-    let from = unturned(&mut file, [0.0; 3]);
-    let by = file.add(format!("ITEM_DEFINED_TRANSFORMATION('','',#{from},#{to})"));
-    file.add(format!(
-        "( REPRESENTATION_RELATIONSHIP('','',#{shape},#{}) \
-         REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{by}) \
-         SHAPE_REPRESENTATION_RELATIONSHIP() )",
-        root.shape
-    ));
-    stand_at(&try_read(&file.bytes()).unwrap(), &[[5.0; 3]], 1);
+    let unstated = |file: &mut StepText, shape: Id, root: Part| {
+        let [from, to] = [0.0, 100.0].map(|x| unturned(file, [x, 0.0, 0.0]));
+        let by = file.add(format!("ITEM_DEFINED_TRANSFORMATION('','',#{from},#{to})"));
+        file.add(format!(
+            "( REPRESENTATION_RELATIONSHIP('','',#{shape},#{}) \
+             REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{by}) \
+             SHAPE_REPRESENTATION_RELATIONSHIP() )",
+            root.shape
+        ));
+        stand_at(&try_read(&file.bytes()).unwrap(), &[[5.0; 3]], 1);
+    };
+    unstated(&mut file, shape, root);
+    // And where the cube isn't in the part's own shape, which the transformation ties, but in
+    // one tied to it.
+    let mut file = StepText::new();
+    let block = file.block([0.0; 3], [10.0; 3]);
+    let part = part_apart(&mut file, TIE, block);
+    let root = file.part("Root", &[]);
+    unstated(&mut file, part.shape, root);
 
     // The second of two uses placed by the first's, so that both are where the first is, and
     // nothing goes by its own.
@@ -1904,6 +1958,106 @@ fn an_assembly_by_mapped_items_whose_uses_say_no_place_is_whole() {
         &try_read(&file.bytes()).unwrap(),
         &[[105.0, 5.0, 5.0], [305.0, 5.0, 5.0]],
         0,
+    );
+
+    // One use that says its place and one that doesn't, whose item it is.
+    let mut file = StepText::new();
+    let block = file.block([0.0; 3], [10.0; 3]);
+    let part = file.part("Cube", &[block]);
+    let [first, second] = [100.0, 300.0].map(|x| unturned(&mut file, [x, 0.0, 0.0]));
+    let item = file.mapped(part.shape, second);
+    let root = file.part("Pair", &[item]);
+    file.place(root, part, first);
+    file.use_unplaced(root, part);
+    stand_at(
+        &try_read(&file.bytes()).unwrap(),
+        &[[105.0, 5.0, 5.0], [305.0, 5.0, 5.0]],
+        0,
+    );
+
+    // Two deep: the cube 100 along x in an assembly 1000 along y in another.
+    let mut file = StepText::new();
+    let block = file.block([0.0; 3], [10.0; 3]);
+    let cube = file.part("Cube", &[block]);
+    let along = unturned(&mut file, [100.0, 0.0, 0.0]);
+    let item = file.mapped(cube.shape, along);
+    let sub = file.part("Sub", &[item]);
+    let up = unturned(&mut file, [0.0, 1000.0, 0.0]);
+    let item = file.mapped(sub.shape, up);
+    let root = file.part("Root", &[item]);
+    file.use_unplaced(sub, cube);
+    file.use_unplaced(root, sub);
+    stand_at(
+        &try_read(&file.bytes()).unwrap(),
+        &[[105.0, 1005.0, 5.0]],
+        0,
+    );
+}
+
+#[test]
+fn a_copy_lost_from_an_assembly_by_mapped_items_is_counted() {
+    // Two cubes, 100 and 300 along x, by two items of one map, with a use for each or none. The
+    // second is lost: its item misspelt, listed no more, or the first listed in its place. A
+    // style says how it looks all the while.
+    let there = [[105.0, 5.0, 5.0], [305.0, 5.0, 5.0]];
+    for uses in [2, 0] {
+        let mut file = StepText::new();
+        let block = file.block([0.0; 3], [10.0; 3]);
+        let part = file.part("Cube", &[block]);
+        let map = file.map(part.shape);
+        let items = [100.0, 300.0].map(|x| {
+            let to = unturned(&mut file, [x, 0.0, 0.0]);
+            file.item(map, to)
+        });
+        let shape = file.representation("SHAPE_REPRESENTATION", &items);
+        let definition = file.product("Pair", shape);
+        for _ in 0..uses {
+            file.use_unplaced(Part { definition, shape }, part);
+        }
+        let looks = file.add("PRESENTATION_STYLE_ASSIGNMENT((NULL_STYLE(.NULL.)))");
+        file.add(format!("STYLED_ITEM('',(#{looks}),#{})", items[1]));
+        // With no use, the cube's own part is one nothing uses, and stands too.
+        let own = (uses == 0).then_some([5.0; 3]);
+        let placed =
+            |mapped: &[[f64; 3]]| -> Vec<[f64; 3]> { mapped.iter().copied().chain(own).collect() };
+        stand_at(&try_read(&file.bytes()).unwrap(), &placed(&there), 0);
+
+        let [first, second] = items.map(|item| format!(",#{item}"));
+        let listed = file.entity(shape).to_owned();
+        let misspelt = format!("X{}", file.entity(items[1]));
+        // Misspelt, it's missed by itself, and by the use that has no item left. A file that
+        // doesn't say how many there are has lost nothing where it lists one fewer.
+        for (id, instead, left) in [
+            (items[1], misspelt, if uses == 0 { 1 } else { 2 }),
+            (shape, listed.replace(&second, ""), uses / 2),
+            (shape, listed.replace(&second, &first), uses / 2),
+        ] {
+            let mut file = file.clone();
+            file.replace(id, instead.clone());
+            let read = try_read(&file.bytes()).unwrap_or_else(|error| panic!("{instead}: {error}"));
+            stand_at(&read, &placed(&there[..1]), left);
+        }
+    }
+
+    // The second's item another part's, which nothing says is used: that one comes there, and
+    // where it was drawn, and one of the first is missing.
+    let mut file = StepText::new();
+    let [cube, other] = [0.0, 50.0].map(|y| {
+        let block = file.block([0.0, y, 0.0], [10.0; 3]);
+        file.part("Cube", &[block])
+    });
+    let items = [(cube, 100.0), (other, 300.0)].map(|(part, x)| {
+        let to = unturned(&mut file, [x, 0.0, 0.0]);
+        file.mapped(part.shape, to)
+    });
+    let root = file.part("Pair", &items);
+    for _ in 0..2 {
+        file.use_unplaced(root, cube);
+    }
+    stand_at(
+        &try_read(&file.bytes()).unwrap(),
+        &[[105.0, 5.0, 5.0], [305.0, 55.0, 5.0], [5.0, 55.0, 5.0]],
+        1,
     );
 }
 
@@ -2133,6 +2287,109 @@ fn what_solids_in_two_units_are_both_made_of_is_refused_naming_it() {
         let read = try_read(&two(millimetres, what).0).unwrap();
         stand_at(&read, &vec![[5.0; 3]; solids], 0);
     }
+}
+
+#[test]
+fn a_cone_in_two_units_of_angle_is_refused_and_a_cube_beside_one_isnt() {
+    // A part in radians, and one after it in degrees: with the same cube and a cone of 45° of
+    // its own; or with the cube alone, and another with the cone.
+    let millimetres = Length::Metre(".MILLI.");
+    let radians = |own_cone: bool| {
+        let mut file = StepText::in_units(millimetres, Angle::Radian);
+        let cube = file.block([50.0, 0.0, 0.0], [10.0; 3]);
+        let cone = file.frustum(10.0, 5.0, PI / 4.0);
+        let both = [cube, cone];
+        file.part("First", if own_cone { &both[..1] } else { &both });
+        file.set_units(millimetres, Angle::Degree);
+        (file, cube, cone)
+    };
+    let (mut file, cube, _) = radians(true);
+    let cone = file.frustum(10.0, 5.0, 45.0);
+    file.part("Second", &[cube, cone]);
+    // A frustum's centre is (R² + 2Rr + 3r²) / 4(R² + Rr + r²) of its height up from its base:
+    // 5 · 275/700 mm.
+    let read = try_read(&file.bytes()).unwrap();
+    assert_eq!(tally(&read), (2, 0));
+    assert!(
+        is_there(&read, &[[55.0, 5.0, 5.0], [0.0, 0.0, 13.75 / 7.0]]),
+        "{:?}",
+        stand(&read)
+    );
+
+    let (mut file, cube, cone) = radians(false);
+    file.part("Second", &[cube]);
+    file.part("Third", &[cone]);
+    assert_eq!(
+        refused(&file.bytes()),
+        format!(
+            "the STEP file's entity #{cone} is of solids measured in two different units, so it \
+             has two sizes"
+        )
+    );
+}
+
+#[test]
+fn a_vertex_or_a_loop_of_points_may_be_of_solids_in_two_units() {
+    // OCCT reads either again for each solid, in its own unit: here cubes of 10 mm and of 10 in.
+    let two = || {
+        let (mut file, _) = cube();
+        file.set_units(Length::Converted("INCH", 25.4), Angle::Radian);
+        let block = file.block([0.0; 3], [10.0; 3]);
+        file.part("Inches", &[block]);
+        file
+    };
+    let come = |file: &StepText, what: &str| {
+        let read = try_read(&file.bytes()).unwrap_or_else(|error| panic!("{what}: {error}"));
+        stand_at(&read, &[[5.0; 3], [127.0; 3]], 0);
+    };
+    // The vertex at the origin, of both.
+    let mut file = two();
+    let corners = file.of_kind("VERTEX_POINT");
+    let mut changed = 0;
+    for edge in file.of_kind("EDGE_CURVE") {
+        let of = file.entity(edge).to_owned();
+        let with = of.replace(&format!("#{},", corners[8]), &format!("#{},", corners[0]));
+        changed += usize::from(with != of);
+        file.replace(edge, with);
+    }
+    assert_eq!(changed, 3);
+    come(&file, "a vertex");
+    // Each face of both bounded by the same four points.
+    let mut file = two();
+    let (corners, faces) = box_of([0.0; 3], [10.0; 3]);
+    let corners: Vec<Id> = corners.iter().map(|&at| file.point(at)).collect();
+    let bounds = file.of_kind("FACE_OUTER_BOUND");
+    for (n, face) in faces.iter().enumerate() {
+        let points: Vec<String> = face.iter().map(|&k| format!("#{}", corners[k])).collect();
+        let around = file.add(format!("POLY_LOOP('',({}))", points.join(",")));
+        for bound in [bounds[n], bounds[n + 6]] {
+            file.replace(bound, format!("FACE_OUTER_BOUND('',#{around},.T.)"));
+        }
+    }
+    come(&file, "loops of points");
+}
+
+#[test]
+fn a_solid_brought_by_another_parts_shape_in_another_unit_is_refused() {
+    // The cube's part is used 100 along x, by the place of the shape of a part in inches that
+    // has the same cube, and that something else uses and doesn't place: OCCT brings that one,
+    // 254 mm across.
+    let (mut file, block) = cube();
+    let definition = file.of_kind("PRODUCT_DEFINITION(")[0];
+    let [root, elsewhere] = ["Root", "Elsewhere"].map(|name| file.part(name, &[]));
+    let to = unturned(&mut file, [100.0, 0.0, 0.0]);
+    file.set_units(Length::Converted("INCH", 25.4), Angle::Radian);
+    let other = file.part("Other", &[block]);
+    file.use_unplaced(elsewhere, other);
+    let shape = other.shape;
+    file.place(root, Part { definition, shape }, to);
+    assert_eq!(
+        refused(&file.bytes()),
+        format!(
+            "the STEP file's entity #{block} is of solids measured in two different units, so it \
+             has two sizes"
+        )
+    );
 }
 
 #[test]

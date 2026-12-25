@@ -128,10 +128,10 @@ public:
   rust::Vec<StepBetween> passed_by() const;
   rust::Vec<StepBetween> shared(rust::Slice<const uint32_t> representations) const;
   rust::Vec<uint32_t> roots();
-  rust::Vec<StepFrame> frames_in(uint32_t representation) const;
+  rust::Vec<StepFrame> frames_in(uint32_t representation);
   StepPlacement placement(uint32_t by, uint32_t from, uint32_t to);
   rust::Vec<StepUnits> units() const;
-  uint32_t angle_in(uint32_t representation);
+  uint32_t angle_in(uint32_t entity);
 
   bool transfer(uint64_t most);
   StepCounts counts() const;

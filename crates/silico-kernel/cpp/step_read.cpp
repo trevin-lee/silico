@@ -139,7 +139,7 @@ rust::Vec<uint32_t> StepReading::roots() {
   return all;
 }
 
-rust::Vec<StepFrame> StepReading::frames_in(uint32_t representation) const {
+rust::Vec<StepFrame> StepReading::frames_in(uint32_t representation) {
   rust::Vec<StepFrame> all;
   for (const silico_step::Frame &one : reading_->frames_in(index_of(representation))) {
     all.push_back(of(one));
@@ -172,8 +172,8 @@ rust::Vec<StepUnits> StepReading::units() const {
   return all;
 }
 
-uint32_t StepReading::angle_in(uint32_t representation) {
-  return index_of(reading_->angle_in(index_of(representation)));
+uint32_t StepReading::angle_in(uint32_t entity) {
+  return index_of(reading_->angle_in(index_of(entity)));
 }
 
 bool StepReading::transfer(uint64_t most) {

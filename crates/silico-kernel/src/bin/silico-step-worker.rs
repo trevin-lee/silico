@@ -202,7 +202,7 @@ mod ffi {
         fn passed_by(self: &StepReading) -> Result<Vec<StepBetween>>;
         fn shared(self: &StepReading, representations: &[u32]) -> Result<Vec<StepBetween>>;
         fn roots(self: Pin<&mut StepReading>) -> Result<Vec<u32>>;
-        fn frames_in(self: &StepReading, representation: u32) -> Result<Vec<StepFrame>>;
+        fn frames_in(self: Pin<&mut StepReading>, representation: u32) -> Result<Vec<StepFrame>>;
         fn placement(
             self: Pin<&mut StepReading>,
             by: u32,
@@ -210,7 +210,7 @@ mod ffi {
             to: u32,
         ) -> Result<StepPlacement>;
         fn units(self: &StepReading) -> Result<Vec<StepUnits>>;
-        fn angle_in(self: Pin<&mut StepReading>, representation: u32) -> Result<u32>;
+        fn angle_in(self: Pin<&mut StepReading>, entity: u32) -> Result<u32>;
         fn transfer(self: Pin<&mut StepReading>, most: u64) -> Result<bool>;
         fn counts(self: &StepReading) -> Result<StepCounts>;
         fn shapes(self: &StepReading) -> u32;

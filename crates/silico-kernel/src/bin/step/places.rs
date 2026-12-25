@@ -245,8 +245,10 @@ fn placed(one: Placement, goes_by: &StepPlacement, facts: &Facts) -> Result<Plac
 /// Where a way down has come to.
 #[derive(Debug, Clone, Copy)]
 enum Stand {
-    /// In no part, where OCCT never comes. A solid held here is said to stand nowhere, and isn't
-    /// counted; one that's placed here is a copy that never comes (`Nowhere`), and is.
+    /// In no part that OCCT comes to by this way. A solid held here is given no place by it, and
+    /// is counted once if it has no other; one that's placed here is a copy that never comes
+    /// (`Nowhere`), and is counted, unless it's in a shape OCCT comes to some other way, which
+    /// is where the copy is judged.
     Outside,
     Nowhere,
     At(Place),
@@ -269,10 +271,19 @@ pub(super) fn stands(assembly: &Assembly, facts: &Facts) -> Result<Stands, StepF
         .iter()
         .map(|(&one, goes_by)| Ok((one, placed(one, goes_by, facts)?)))
         .collect::<Result<BTreeMap<Placement, Place>, StepFault>>()?;
+    let frames = facts.frames.iter();
+    let moved = frames
+        .map(|(&shape, frames)| Ok((shape, by_frames(shape, frames, facts)?)))
+        .collect::<Result<BTreeMap<u32, Place>, StepFault>>()?;
     let mut all: BTreeMap<u32, Vec<Option<Place>>> = BTreeMap::new();
     for top in assembly.tops() {
         let start = if facts.reached.roots.contains(&top) {
-            Stand::At(moved(top, assembly, facts)?)
+            // It moves each of its shapes by that one's, and nothing else of the part, so all of
+            // it is said to go with the first that has a solid: what doesn't then stands
+            // elsewhere.
+            let first = assembly.shapes_of(top).next();
+            let by = first.and_then(|shape| moved.get(&shape));
+            Stand::At(by.copied().unwrap_or(Place::HERE))
         } else {
             Stand::Outside
         };
@@ -294,7 +305,9 @@ pub(super) fn stands(assembly: &Assembly, facts: &Facts) -> Result<Stands, StepF
                         Stand::Nowhere => all.entry(link.held).or_default().push(None),
                         Stand::At(place) => all.entry(link.held).or_default().push(Some(place)),
                     }
-                } else {
+                } else if !matches!(there, Stand::Outside)
+                    || !facts.reached.entities.contains(&link.held)
+                {
                     next.push((link.held, there));
                 }
             }
@@ -310,23 +323,18 @@ pub(super) fn stands(assembly: &Assembly, facts: &Facts) -> Result<Stands, StepF
     })
 }
 
-/// Where OCCT puts a part nothing uses: at the last of the frames among its shape's items that
-/// isn't the world's own, one a map or an item of one uses among them, as FreeCAD has it too. It
-/// moves each of its shapes by that one's, and nothing else of the part, so all of it is said to
-/// go with the first that has a solid: what doesn't then stands elsewhere.
-fn moved(root: u32, assembly: &Assembly, facts: &Facts) -> Result<Place, StepFault> {
-    let mut to = None;
-    for shape in assembly.shapes_of(root) {
-        let mut last = Place::HERE;
-        for one in facts.frames.get(&shape).into_iter().flatten() {
-            let place = frame(one, facts.unit(shape)?)?;
-            if !place.is_the_worlds() {
-                last = place;
-            }
+/// Where OCCT puts a part nothing uses that `shape` is the shape of: at the last of the `frames`
+/// among its items that isn't the world's own, as FreeCAD has it too. One that a mapped item goes
+/// by counts, and one of an `ITEM_DEFINED_TRANSFORMATION` doesn't, and isn't among them.
+fn by_frames(shape: u32, frames: &[StepFrame], facts: &Facts) -> Result<Place, StepFault> {
+    let mut last = Place::HERE;
+    for one in frames {
+        let place = frame(one, facts.unit(shape)?)?;
+        if !place.is_the_worlds() {
+            last = place;
         }
-        to = to.or(Some(last));
     }
-    Ok(to.unwrap_or(Place::HERE))
+    Ok(last)
 }
 
 impl Stands {
@@ -922,6 +930,33 @@ mod tests {
                 scale: 2.0
             }
         );
+    }
+
+    #[test]
+    fn a_copy_in_a_shape_thats_come_to_another_way_is_judged_there() {
+        // The root 1's shape 11 maps 12, which maps 13; and 12 is the shape of 2 too, which
+        // OCCT doesn't start from.
+        let mut used = Used::new(StepWay::Placed, quarter());
+        used.links = vec![
+            link(StepWay::Own, 1, 11),
+            link(StepWay::Placed, 11, 12),
+            link(StepWay::Own, 2, 12),
+            link(StepWay::Placed, 12, 13),
+            link(StepWay::Within, 13, 91),
+        ];
+        // A quarter twice is a half: (x, y) to (−y + 25.4, x − 10), and that so again.
+        let there = StepPlace([
+            [-1.0, 0.0, 0.0, 35.4],
+            [0.0, -1.0, 0.0, 15.4],
+            [0.0, 0.0, 1.0, 0.0],
+        ]);
+        let all = used.stands().unwrap();
+        assert_eq!(all.left(&[91], &[(91, there)]), Ok(0));
+        assert_eq!(all.left(&[91], &[]), Ok(1));
+        // In nothing that's come to, it's a copy that never comes.
+        used.roots.clear();
+        used.links.remove(1);
+        assert_eq!(used.stands().unwrap().left(&[91], &[]), Ok(1));
     }
 
     #[test]

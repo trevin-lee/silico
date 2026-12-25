@@ -664,12 +664,21 @@ impl StepText {
         self.add(format!("{kind}('','',#{rep},#{held})"))
     }
 
-    /// The shapes of the representation `shape` placed as an item at `target` (a frame, or an
-    /// operator).
-    pub fn mapped(&mut self, shape: Id, target: Id) -> Id {
+    /// The representation `shape` mapped from its own origin, for any number of items.
+    pub fn map(&mut self, shape: Id) -> Id {
         let origin = self.placement([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
-        let map = self.add(format!("REPRESENTATION_MAP(#{origin},#{shape})"));
+        self.add(format!("REPRESENTATION_MAP(#{origin},#{shape})"))
+    }
+
+    /// The shapes of what `map` maps placed as an item at `target` (a frame, or an operator).
+    pub fn item(&mut self, map: Id, target: Id) -> Id {
         self.add(format!("MAPPED_ITEM('',#{map},#{target})"))
+    }
+
+    /// The same, of the representation `shape` by a map of its own.
+    pub fn mapped(&mut self, shape: Id, target: Id) -> Id {
+        let map = self.map(shape);
+        self.item(map, target)
     }
 }
 

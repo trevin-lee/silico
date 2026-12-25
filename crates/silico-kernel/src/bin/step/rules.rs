@@ -164,9 +164,10 @@ impl Assembly {
             .collect()
     }
 
-    /// What's come to from `roots`, the parts nothing uses, by where the file puts each: not a
-    /// part used and not placed, nor a view in no part of a part's shape, whose units and
-    /// placements no solid is read by.
+    /// What OCCT comes to from `roots`, the parts nothing uses: what the file puts somewhere, and
+    /// a part placed for another, whose solids are read too, wherever they belong; but not a part
+    /// used and not placed, nor a view in no part of a part's shape, whose units and placements
+    /// no solid is read by.
     pub(super) fn reached(&self, roots: &[u32]) -> Reached {
         let mut all = Reached {
             roots: roots.iter().copied().collect(),
@@ -177,9 +178,10 @@ impl Assembly {
             if !self.over.contains(&at) || !all.entities.insert(at) {
                 continue;
             }
-            for link in self.down(at) {
+            let held = self.held.get(&at).into_iter().flatten();
+            for link in held.filter(|link| self.over.contains(&link.held)) {
                 match link.way {
-                    StepWay::Within | StepWay::Own => {}
+                    StepWay::Within | StepWay::Own | StepWay::Unsaid => {}
                     StepWay::Placed | StepWay::Backwards => {
                         all.placements.insert(Placement::of(link));
                     }
@@ -302,7 +304,8 @@ impl Reached {
     /// that's missing or no size of one, for a representation of solids or one that measures a
     /// placement one stands by; such an angle unit, where `angle_in` finds an entity of the
     /// representation that states an angle (0 for none); or, of what the solids of two are both
-    /// made of (`shared`), two units, since OCCT reads it once, in the first's.
+    /// made of (`shared`), two units of length, or of angle where one is stated in it, since OCCT
+    /// keeps it as it read it first.
     pub(super) fn units_fault<E>(
         &self,
         units: &[StepUnits],
@@ -354,7 +357,7 @@ impl Reached {
             };
             let differ = |a: f64, b: f64| (a - b).abs() > ONE_UNIT * a;
             if differ(one.length, other.length)
-                || (differ(one.angle, other.angle) && angle_in(both.second)? != 0)
+                || (differ(one.angle, other.angle) && angle_in(both.entity)? != 0)
             {
                 return Ok(Some(StepFault::TwoUnits {
                     entity: both.entity,
@@ -565,8 +568,8 @@ mod tests {
 
     #[test]
     fn what_occt_comes_to_is_what_the_file_places_below_a_part_nothing_uses() {
-        // Besides: 12 seen by 53 in a shape of no part; 2 used by 7, a root, and not placed; and
-        // 8, that nothing says is a root.
+        // Besides: 12 seen by 53 in a shape of no part; 2 used by 7, a root, and not placed; 4,
+        // of no solid, used by 1 as well; and 8, that nothing says is a root.
         let mut links = a_part_that_uses_another();
         links.extend([
             places(30, 12, [53, 12, 30]),
@@ -574,13 +577,17 @@ mod tests {
                 way: StepWay::Nowhere,
                 ..link(7, 2)
             },
+            places(1, 4, [54, 14, 11]),
             link(8, 12),
         ]);
         let all = linked(links);
         let reached = all.reached(&[1, 3, 7]);
         assert_eq!(reached.roots, BTreeSet::from([1, 3, 7]));
-        // Not 11 nor 3, over no solid; nor 6, that OCCT places for 2.
-        assert_eq!(reached.entities, BTreeSet::from([1, 2, 7, 12, 90]));
+        // Not 11 nor 3, over no solid; but 6, that OCCT places for 2, and what's in it.
+        assert_eq!(
+            reached.entities,
+            BTreeSet::from([1, 2, 6, 7, 12, 16, 90, 91])
+        );
         let used = Placement {
             entity: 50,
             from: 12,
@@ -631,7 +638,7 @@ mod tests {
     };
 
     /// The fault of `units`, of an assembly linked so whose every top is a part nothing uses,
-    /// each representation in `angles` stating one at the entity beside it.
+    /// each entity in `angles` stating one at the entity beside it.
     fn units(links: &[StepLink], units: &[StepUnits], angles: &[(u32, u32)]) -> Option<StepFault> {
         units_of(links, units, &[], angles)
     }
@@ -643,8 +650,8 @@ mod tests {
         shared: &[StepBetween],
         angles: &[(u32, u32)],
     ) -> Option<StepFault> {
-        let found = |representation: u32| {
-            let at = angles.iter().find(|angle| angle.0 == representation);
+        let found = |entity: u32| {
+            let at = angles.iter().find(|angle| angle.0 == entity);
             Ok::<u32, Infallible>(at.map_or(0, |angle| angle.1))
         };
         let all = linked(links.to_vec());
@@ -673,14 +680,15 @@ mod tests {
             units_of(&holds, &two, &[shared], stated)
         };
         let refused = Some(StepFault::TwoUnits { entity: 90 });
-        assert_eq!(of([25.4, 1.0], &[(20, 33)]), None);
+        assert_eq!(of([25.4, 1.0], &[(90, 33)]), None);
         // An inch by another rounding, and one a millionth longer.
         assert_eq!(of([25.4 * (1.0 + 0.9e-9), 1.0], &[]), None);
         assert_eq!(of([25.4 * (1.0 + 1e-6), 1.0], &[]), refused);
         assert_eq!(of([1.0, 1.0], &[]), refused);
-        // In degrees, where it states an angle.
-        assert_eq!(of([25.4, 0.0175], &[(20, 33)]), refused);
-        assert_eq!(of([25.4, 0.0175], &[]), None);
+        // In degrees, where what they share states an angle, and not where only the first or the
+        // second does, of its own.
+        assert_eq!(of([25.4, 0.0175], &[(90, 33)]), refused);
+        assert_eq!(of([25.4, 0.0175], &[(10, 33), (20, 33)]), None);
     }
 
     #[test]

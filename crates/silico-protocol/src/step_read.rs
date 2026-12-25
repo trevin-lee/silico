@@ -75,11 +75,13 @@ pub struct StepRead {
     pub solids: Vec<StepSolid>,
     /// What came in no solid.
     pub loose: LooseShapes,
-    /// The places the file gives its solids that none came to, one that OCCT passes by and a
-    /// view of a part's shape in no part among them; a solid it gives none counted once: one in
-    /// no product, or in one an assembly says it uses without saying where, or of a kind OCCT
-    /// reads only as part of another; and those written so that OCCT doesn't know them for
-    /// solids.
+    /// 0 if every solid the file states came to each place it gives it; more if not, though not
+    /// how many didn't: a copy lost may be missed twice, by its item and by its use, and a place
+    /// OCCT passes by once, whatever it's of. What's counted: the places the file gives its
+    /// solids that none came to, one that OCCT passes by and a view of a part's shape in no part
+    /// among them; a solid it gives none, once: one in no product, or in one an assembly says it
+    /// uses without saying where, or of a kind OCCT reads only as part of another; and those
+    /// written so that OCCT doesn't know them for solids.
     pub unplaced: u64,
     /// The solids and shells the file holds as triangles, which aren't read.
     pub triangulated: u32,
@@ -202,8 +204,8 @@ pub enum StepFault {
     LengthUnit { entity: u32, millimetres: f64 },
     /// A representation whose unit of angle is outside [`STEP_ANGLE_UNITS`].
     AngleUnit { entity: u32, radians: f64 },
-    /// A solid, or what bounds one, that representations of two units hold: OCCT reads it once,
-    /// in one of them.
+    /// A solid, or what bounds one, that representations of two units hold, of length, or of
+    /// angle where it states one: OCCT keeps it in the units it first reads it in.
     TwoUnits { entity: u32 },
     /// A placement that scales what it places, by `scale`: OCCT places it unscaled.
     Scales { entity: u32, scale: f64 },

@@ -7,7 +7,7 @@
 //! to where the file puts them; and what came of each checked, once however often it's placed.
 //! What a file is refused for is decided in [`rules`] and [`places`], from facts the C++ gives.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;
 
 use silico_kernel::worker::{check_description, check_finite};
@@ -90,9 +90,7 @@ fn before(mut reading: Pin<&mut ffi::StepReading>) -> Result<Result<Stands, Step
     let entities: Vec<u32> = reached.entities.iter().copied().collect();
     let shared = reading.shared(&entities).map_err(thrown)?;
     let fault = reached
-        .units_fault(&units, &shared, |representation| {
-            reading.as_mut().angle_in(representation)
-        })
+        .units_fault(&units, &shared, |entity| reading.as_mut().angle_in(entity))
         .map_err(thrown)?;
     if let Some(fault) = fault {
         return Ok(Err(fault));
@@ -119,13 +117,13 @@ fn facts(
         let goes_by = reading.as_mut().placement(one.entity, one.from, one.to);
         placements.insert(one, goes_by.map_err(thrown)?);
     }
+    // Each once, however many parts it's the shape of.
+    let roots = reached.roots.iter();
+    let shapes: BTreeSet<u32> = roots.flat_map(|&root| assembly.shapes_of(root)).collect();
     let mut frames = BTreeMap::new();
-    for shape in reached
-        .roots
-        .iter()
-        .flat_map(|&root| assembly.shapes_of(root))
-    {
-        frames.insert(shape, reading.frames_in(shape).map_err(thrown)?);
+    for shape in shapes {
+        let of_it = reading.as_mut().frames_in(shape).map_err(thrown)?;
+        frames.insert(shape, of_it);
     }
     Ok(Facts {
         reached,
