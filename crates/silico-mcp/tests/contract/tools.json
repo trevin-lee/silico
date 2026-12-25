@@ -1757,7 +1757,8 @@
               "sketch",
               "pattern",
               "plane",
-              "draft"
+              "draft",
+              "parameters"
             ],
             "type": "string"
           },
@@ -1988,6 +1989,11 @@
               "pattern",
               "plane",
               "draft",
+              "parameters",
+              "add_parameter",
+              "set_parameter",
+              "rename_parameter",
+              "remove_parameter",
               "reload"
             ],
             "type": "string"
@@ -2297,6 +2303,11 @@
               "pattern",
               "plane",
               "draft",
+              "parameters",
+              "add_parameter",
+              "set_parameter",
+              "rename_parameter",
+              "remove_parameter",
               "rebuild"
             ],
             "type": "string"
@@ -2677,6 +2688,11 @@
               "pattern",
               "plane",
               "draft",
+              "parameters",
+              "add_parameter",
+              "set_parameter",
+              "rename_parameter",
+              "remove_parameter",
               "rebuild"
             ],
             "type": "string"
@@ -31444,7 +31460,7 @@
         "readOnlyHint": false,
         "title": "Extend a sketch curve"
       },
-      "description": "Extend one line's or arc's `start` or `end`: `by` a length (a line's, in mm) or an angle (an arc's, in degrees), positive to lengthen; to a point on its line or circle; or to the next curve it meets past the end, which the core finds. A line's end moves through the solver's drag, so its constraints win and curves sharing the end follow; the end is then written exactly where named and the sketch solved from there, so an end its constraints leave free stays there exactly, and one they hold off that place lands where that solve puts it, not refused: read it back with `sketch`. Nothing is added to hold it there: to join it to the curve it meets, merge the two points (`sketch_merge`). Refused if the sketch's solve is then worse than before it (a new conflict or redundancy, or no solution): a conflict the sketch had already isn't the edit's, but a line's end moves only in a sketch whose constraints agree; in one that conflicts it's refused `over_constrained`, naming the conflict, as a drag is. Give the revision the edit was made against. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "description": "Extend one line's or arc's `start` or `end`: `by` a length (a line's, in mm) or an angle (an arc's, in degrees), positive to lengthen; to a point on its line or circle; or to the next curve it meets past the end, which the core finds. A line's end moves through the solver's drag, so its constraints win and curves sharing the end follow; the end is then written exactly where named and the sketch solved from there, so an end its constraints leave free stays there exactly, and one they pull off that place lands where that solve puts it, not refused: read it back with `sketch`. An end the drag leaves where it was is refused unless that solve keeps it at the place named. Nothing is added to hold it there: to join it to the curve it meets, merge the two points (`sketch_merge`). Refused if the sketch's solve is then worse than before it (a new conflict or redundancy, or no solution): a conflict the sketch had already isn't the edit's, but a line's end moves only in a sketch whose constraints agree; in one that conflicts it's refused `over_constrained`, naming the conflict, as a drag is. Give the revision the edit was made against. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
       "inputSchema": {
         "$defs": {
           "Angle": {
@@ -36535,6 +36551,2794 @@
         "type": "object"
       },
       "title": "Read a draft"
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Read the parameters"
+      },
+      "description": "The document's parameters, the named values its expressions read, in the document's order: each one's `name`, `kind` (`length`, `angle`, or `number`), and `value` worked out (millimetres or degrees); its `expression` where it holds one, or null; its `note`; `readers`, the first 100 places that read it directly (`readers_total` counts them all), a feature's field by its path (`extent.length`, which `set_field` sets) or another parameter's value; and its `problem`, or null. Read it before changing a value, to see what will follow. A document the gate refuses is answered too, so its parameters can be mended (`replace_text`). `model: \"current\"` reads the document as it is now, waiting for no rebuild; `published` reads the newest rebuilt model's document, which may be older.",
+      "inputSchema": {
+        "$defs": {
+          "ModelChoice": {
+            "description": "Which model to read: the current one, or the newest published.",
+            "oneOf": [
+              {
+                "const": "current",
+                "description": "The session's current revision's model, rebuilt if it isn't yet: what an agent that\njust edited reads.",
+                "type": "string"
+              },
+              {
+                "const": "published",
+                "description": "The newest model published, which may be an older revision's, read at once: what a\nUI reads while a rebuild runs.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`parameters`' request: the document's parameters, as the model named holds them.",
+        "properties": {
+          "model": {
+            "$ref": "#/$defs/ModelChoice",
+            "description": "`current`: the document as the session holds it now, waiting for no rebuild;\n`published`: the newest published model's document."
+          },
+          "session": {
+            "description": "The session's ID, as `open` gave it.",
+            "pattern": "^s[1-9][0-9]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "session"
+        ],
+        "title": "ParametersRequest",
+        "type": "object"
+      },
+      "name": "parameters",
+      "outputSchema": {
+        "$defs": {
+          "Error": {
+            "additionalProperties": false,
+            "description": "Why a command was refused, or a problem it found, in Silico's error contract: a code, a\nmessage, and, where they apply, the feature, the elements at fault (the first of them, and\nhow many in all), the request's field at fault, the cause, what to do, and the names that\nmight have been meant. Every field is always present: null, or empty, where it doesn't\napply.",
+            "properties": {
+              "advice": {
+                "description": "What the suggestion advises, as data, for a kernel fault whose worker said:\n`change_the_values` (the request's values crashed the worker, and would again: change\nthem, never retry as is), `simplify_or_wait` (it ran past its time: simplify the\noperation, or try again), `try_again` (it wasn't the values: try the request again),\nor `try_once_more` (only once more: the worker may have been stopped for the memory\nthe request used). Null for any other error, and a fault whose advice is in its\nsuggestion's words alone.",
+                "enum": [
+                  "change_the_values",
+                  "simplify_or_wait",
+                  "try_again",
+                  "try_once_more",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "candidates": {
+                "description": "What might have been meant, such as the names nearest one that found nothing.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "cause": {
+                "description": "What lay under it, such as the kernel's own failure, if known.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "code": {
+                "description": "What kind of error it is: one of Silico's error codes, such as `invalid_input`.",
+                "enum": [
+                  "invalid_input",
+                  "kernel_failed",
+                  "worker_crashed",
+                  "worker_timeout",
+                  "protocol_error",
+                  "internal",
+                  "invalid_result",
+                  "resource_exhausted",
+                  "drift",
+                  "io_failed",
+                  "reference_broken",
+                  "over_constrained",
+                  "solve_failed",
+                  "conflict",
+                  "worker_unavailable",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              "elements": {
+                "description": "The elements at fault, by name: the first of them, if there are many.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "elements_total": {
+                "description": "How many elements are at fault, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "feature": {
+                "description": "The ID of the feature at fault, if one is.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message": {
+                "description": "What went wrong, in a sentence.",
+                "type": "string"
+              },
+              "parameter": {
+                "description": "The field at fault, as a dotted path (`position.2`), if one is.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "ranking": {
+                "description": "Why each candidate is where it is, one a candidate, in their order: what it's made\nfrom that the broken name is (`shared`), what of the broken name it isn't\n(`unshared`), whether it's the name's own feature's, and, for a name by number that\nfinds nothing, the nearest number and its gap. Empty where the candidates follow\nanother rule, which the suggestion states.",
+                "items": {
+                  "$ref": "#/$defs/Rank"
+                },
+                "type": "array"
+              },
+              "suggestion": {
+                "description": "What to do about it, if Silico can say.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "advice",
+              "candidates",
+              "cause",
+              "code",
+              "elements",
+              "elements_total",
+              "feature",
+              "message",
+              "parameter",
+              "ranking",
+              "suggestion"
+            ],
+            "type": "object"
+          },
+          "FeatureId": {
+            "description": "A feature's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u).",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
+          },
+          "Model": {
+            "additionalProperties": false,
+            "description": "The model the command read.",
+            "properties": {
+              "fault": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Error"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The kernel fault the model's rebuild met, if it met one: null if none."
+              },
+              "of": {
+                "$ref": "#/$defs/ModelOf"
+              },
+              "revision": {
+                "description": "The revision the model was rebuilt from.",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "fault",
+              "of",
+              "revision"
+            ],
+            "type": "object"
+          },
+          "ModelOf": {
+            "description": "Which model was read: the session's current revision's (`current`), or the newest one\npublished (`published`), which may be an older revision's.",
+            "enum": [
+              "current",
+              "published"
+            ],
+            "type": "string"
+          },
+          "Nearest": {
+            "additionalProperties": false,
+            "description": "A candidate's element numbered nearest a broken name by number.",
+            "properties": {
+              "element": {
+                "description": "The element, by its own name (`k7f2qx3m.box.Face6`).",
+                "type": "string"
+              },
+              "gap": {
+                "description": "How many numbers apart it and the broken name are.",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "element",
+              "gap"
+            ],
+            "type": "object"
+          },
+          "ParameterEntry": {
+            "additionalProperties": false,
+            "description": "One parameter: what the document holds, its value worked out, and what reads it.",
+            "properties": {
+              "expression": {
+                "description": "The expression the document holds for its value, a string starting with =, or null\nwhere it holds a number. In a document the gate refuses it may be one no expression\nmay be, unreadable or past 1000 bytes: `problem` says.",
+                "pattern": "^=",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "$ref": "#/$defs/ParameterKind"
+              },
+              "name": {
+                "description": "Its name, which expressions read it by.",
+                "type": "string"
+              },
+              "note": {
+                "description": "Its note: null for none.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "problem": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Error"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The first problem with this parameter itself, as `check` words it: null for none."
+              },
+              "readers": {
+                "description": "The first 100 places that read it directly: the parameters whose values do, in the document's\norder, then the features' fields, in timeline order. What reads it only through\nanother parameter is that parameter's reader.",
+                "items": {
+                  "$ref": "#/$defs/Reader"
+                },
+                "type": "array"
+              },
+              "readers_total": {
+                "description": "How many places read it directly, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "value": {
+                "description": "Its value: a length in millimetres or an angle in degrees, rounded to the document's 6\nor 9 decimals, or a number, never rounded. An expression that reads it takes it\nunrounded. Null where it couldn't be worked out: `problem` says why, or, where that's\nnull too, the problem is another parameter's, one it reads, or the document's own, which\n`check` gives.",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "expression",
+              "kind",
+              "name",
+              "note",
+              "problem",
+              "readers",
+              "readers_total",
+              "value"
+            ],
+            "type": "object"
+          },
+          "ParameterKind": {
+            "description": "What a parameter holds: a length in millimetres, an angle in degrees, or a number with no\nunit.",
+            "enum": [
+              "length",
+              "angle",
+              "number"
+            ],
+            "type": "string"
+          },
+          "Rank": {
+            "additionalProperties": false,
+            "description": "Why a candidate for a broken name is where it is among them. The candidates' order\nfollows from it: more `shared` first, then `same_feature`, then by name.",
+            "properties": {
+              "nearest": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Nearest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "For a name by number that finds nothing and shares nothing with any element, the\ncandidate's element numbered nearest it, and how far; null otherwise."
+              },
+              "same_feature": {
+                "description": "Whether the candidate is an element of the broken name's own feature.",
+                "type": "boolean"
+              },
+              "shared": {
+                "description": "The elements both the candidate's name and the broken one are made from, by their\nown names (a sketch's element by its ID), whole, in the names' order.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "unshared": {
+                "description": "The broken name's other elements, in the names' order: with `shared`, every element\nthe broken name is made from.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "nearest",
+              "same_feature",
+              "shared",
+              "unshared"
+            ],
+            "type": "object"
+          },
+          "Reader": {
+            "additionalProperties": false,
+            "description": "A place whose expression reads a parameter.",
+            "properties": {
+              "feature": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The feature whose field it is, by ID: null for a parameter's value."
+              },
+              "field": {
+                "description": "The field's path, as `set_field` names it (`extent.length`,\n`constraints.<id>.value`); or `parameters.<name>.value`, a parameter's value, which\n`set_parameter` sets.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "feature",
+              "field"
+            ],
+            "type": "object"
+          },
+          "Refused": {
+            "additionalProperties": false,
+            "description": "A command refused, or one that couldn't run: `ok` is false, and `errors` gives every\nreason, in the order found.",
+            "properties": {
+              "errors": {
+                "description": "The reasons, in the order found: the first 100.",
+                "items": {
+                  "$ref": "#/$defs/Error"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Model"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The model the command read: null if it read none."
+              },
+              "ok": {
+                "const": false,
+                "type": "boolean"
+              },
+              "session": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Session"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The session as the command left it: null for a command that takes no session, a\nsession that isn't open, a request whose session can't be read, or a call the server\nrefused before the core read it."
+              },
+              "total": {
+                "description": "How many reasons there are, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "errors",
+              "model",
+              "ok",
+              "session",
+              "total"
+            ],
+            "type": "object"
+          },
+          "Session": {
+            "additionalProperties": false,
+            "description": "The session as the command left it.",
+            "properties": {
+              "id": {
+                "description": "The session's ID, `s1`, `s2`, ...: give it in each request to the session.",
+                "type": "string"
+              },
+              "path": {
+                "description": "The document's path, as `open` was given it, or, after a Save As, as the `commit`\nwas. Null while the session is untitled (opened with `path` null), until a `commit`\nwith a path saves it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reloaded": {
+                "description": "Whether the session read its file again before the command, finding it changed on\ndisk.",
+                "type": "boolean"
+              },
+              "revision": {
+                "description": "The session's revision: 1 at `open`, and one more for each change to its document.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "transaction": {
+                "description": "Whether a transaction is open.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "path",
+              "reloaded",
+              "revision",
+              "transaction"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "description": "A command that ran: `ok` is true, and `result` is the command's own result.",
+            "properties": {
+              "model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Model"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The model the command read: null if it read none."
+              },
+              "ok": {
+                "const": true,
+                "type": "boolean"
+              },
+              "result": {
+                "additionalProperties": false,
+                "description": "`parameters`' result.",
+                "properties": {
+                  "parameters": {
+                    "description": "Each parameter, in the document's order.",
+                    "items": {
+                      "$ref": "#/$defs/ParameterEntry"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "parameters"
+                ],
+                "type": "object"
+              },
+              "session": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Session"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The session as the command left it: null for a command that takes no session."
+              }
+            },
+            "required": [
+              "model",
+              "ok",
+              "result",
+              "session"
+            ],
+            "type": "object"
+          },
+          {
+            "$ref": "#/$defs/Refused"
+          }
+        ],
+        "type": "object"
+      },
+      "title": "Read the parameters"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Add a parameter"
+      },
+      "description": "Add a named value, for expressions to read: `parameter` is `{\"name\": \"width\", \"kind\": \"length\", \"value\": 40}`, its `kind` `length` (millimetres), `angle` (degrees), or `number` (no unit), its `value` a number or an expression of other parameters (`\"=width / 2\"`), and a `note` if it needs one; `before` another by name, or null for the end. Then drive a dimension by it: give the expression as the value of a feature's length, angle, or count, or of a sketch's driving dimension, with `set_field`, or as you add it (`\"=width\"`, `\"=(width - pitch) / 2\"`). Give the revision the edit was made against. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "inputSchema": {
+        "$defs": {
+          "Expression": {
+            "description": "An expression: a string starting with =, worked out from the document's parameters. ASCII, spaces (U+0020) around any token. Numbers: 10, 2.5, .5, 1e3, at most 17 significant digits and a plain decimal of at most 32 characters, never a sign (-8 is minus 8) or a comma. Unit words after a number or a closing parenthesis: mm, cm, m, in, ft (lengths, held in millimetres) and deg, rad (angles, held in degrees). Operators: + - * / and ^ (above unary minus and right to left: -2^2 is -4, 2^3^2 is 512), unary minus, and parentheses. pi; parameters by name; and the functions sin, cos, tan (of an angle), asin, acos, atan, atan2 (giving an angle), sqrt, abs, min, max, floor, ceil, round (half away from zero), exp, ln, log10, pow, and hypot, their arguments separated by commas. Units must agree in +, -, min, max, hypot, and atan2, where a bare number takes the other side's length or angle unit (width - 8 is a length). The result is exactly its place's kind: a length, an angle, or a number with no unit (=40 is no length: write 40 or =40 mm). Lower-case grammar words; reserved in any case: the units, the functions, pi, e, tau, log, true, false, if, and, or, not, mod. At most 1000 bytes after its =, as given and as written, nested at most 64 deep; evaluated in f64 on libm, a parameter's value never rounded.",
+            "maxLength": 1001,
+            "pattern": "^=",
+            "type": "string"
+          },
+          "NewParameter": {
+            "additionalProperties": false,
+            "description": "A parameter as the document writes it, to add to its parameters. Its note may be left out, or given as null, which is the same.",
+            "properties": {
+              "kind": {
+                "$ref": "#/$defs/ParameterKind",
+                "description": "What it holds."
+              },
+              "name": {
+                "description": "Its name: a letter or _, then letters, digits, or _, at most 64 bytes, and no reserved\nword in any case (a unit, a function, pi, e, tau, log, true, false, if, and, or, not,\nmod). Case-sensitive, and each the document's once: two that differ only in case are\nrefused.",
+                "maxLength": 64,
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              "note": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "A note about it, kept with it (left out when there's none). Null is the same as left out."
+              },
+              "value": {
+                "$ref": "#/$defs/ParameterValue",
+                "description": "Its value: a number spelled as its kind is, or an expression."
+              }
+            },
+            "required": [
+              "name",
+              "kind",
+              "value"
+            ],
+            "type": "object"
+          },
+          "ParameterKind": {
+            "description": "What a parameter holds: a length in millimetres, an angle in degrees, or a number with no\nunit.",
+            "enum": [
+              "length",
+              "angle",
+              "number"
+            ],
+            "type": "string"
+          },
+          "ParameterValue": {
+            "description": "A parameter's value: a number, spelled as its kind is (a length in millimetres to at most 6 decimals, an angle in degrees to at most 9, or a number of at most 17 significant digits whose plain decimal is at most 32 characters), or an expression, whose result is exactly the kind's (a length, an angle, or a number with no unit).",
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "$ref": "#/$defs/Expression"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`add_parameter`'s request: add a parameter to the document, at the end or before another.",
+        "properties": {
+          "before": {
+            "description": "The parameter to add it before, by name, or null for the end. The order is for people\nalone: a value may read a parameter listed after it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parameter": {
+            "$ref": "#/$defs/NewParameter"
+          },
+          "revision": {
+            "description": "The session's revision the edit was made against: an edit against another is\nrefused as a `conflict`.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "session": {
+            "description": "The session's ID, as `open` gave it.",
+            "pattern": "^s[1-9][0-9]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "before",
+          "parameter",
+          "revision",
+          "session"
+        ],
+        "title": "AddParameterRequest",
+        "type": "object"
+      },
+      "name": "add_parameter",
+      "outputSchema": {
+        "$defs": {
+          "CommitResult": {
+            "additionalProperties": false,
+            "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
+            "properties": {
+              "path": {
+                "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
+                "type": "string"
+              },
+              "problems": {
+                "description": "What the commit couldn't fix, the first 100: failed features, and the drift of\nfeatures no edit reached, whose fingerprints it leaves as stored (only `format`\naccepts drift).",
+                "items": {
+                  "$ref": "#/$defs/Error"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "problems_total": {
+                "description": "How many problems there are, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "refingerprinted": {
+                "description": "The features the edits reached whose fingerprints were written anew, in timeline\norder.",
+                "items": {
+                  "$ref": "#/$defs/FeatureId"
+                },
+                "type": "array"
+              },
+              "resolved": {
+                "description": "The sketches the edits reached whose solves were written anew, in timeline order.",
+                "items": {
+                  "$ref": "#/$defs/FeatureId"
+                },
+                "type": "array"
+              },
+              "written": {
+                "description": "Whether the file was written: false when the document is the one the transaction\nbegan with.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path",
+              "problems",
+              "problems_total",
+              "refingerprinted",
+              "resolved",
+              "written"
+            ],
+            "type": "object"
+          },
+          "Error": {
+            "additionalProperties": false,
+            "description": "Why a command was refused, or a problem it found, in Silico's error contract: a code, a\nmessage, and, where they apply, the feature, the elements at fault (the first of them, and\nhow many in all), the request's field at fault, the cause, what to do, and the names that\nmight have been meant. Every field is always present: null, or empty, where it doesn't\napply.",
+            "properties": {
+              "advice": {
+                "description": "What the suggestion advises, as data, for a kernel fault whose worker said:\n`change_the_values` (the request's values crashed the worker, and would again: change\nthem, never retry as is), `simplify_or_wait` (it ran past its time: simplify the\noperation, or try again), `try_again` (it wasn't the values: try the request again),\nor `try_once_more` (only once more: the worker may have been stopped for the memory\nthe request used). Null for any other error, and a fault whose advice is in its\nsuggestion's words alone.",
+                "enum": [
+                  "change_the_values",
+                  "simplify_or_wait",
+                  "try_again",
+                  "try_once_more",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "candidates": {
+                "description": "What might have been meant, such as the names nearest one that found nothing.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "cause": {
+                "description": "What lay under it, such as the kernel's own failure, if known.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "code": {
+                "description": "What kind of error it is: one of Silico's error codes, such as `invalid_input`.",
+                "enum": [
+                  "invalid_input",
+                  "kernel_failed",
+                  "worker_crashed",
+                  "worker_timeout",
+                  "protocol_error",
+                  "internal",
+                  "invalid_result",
+                  "resource_exhausted",
+                  "drift",
+                  "io_failed",
+                  "reference_broken",
+                  "over_constrained",
+                  "solve_failed",
+                  "conflict",
+                  "worker_unavailable",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              "elements": {
+                "description": "The elements at fault, by name: the first of them, if there are many.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "elements_total": {
+                "description": "How many elements are at fault, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "feature": {
+                "description": "The ID of the feature at fault, if one is.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message": {
+                "description": "What went wrong, in a sentence.",
+                "type": "string"
+              },
+              "parameter": {
+                "description": "The field at fault, as a dotted path (`position.2`), if one is.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "ranking": {
+                "description": "Why each candidate is where it is, one a candidate, in their order: what it's made\nfrom that the broken name is (`shared`), what of the broken name it isn't\n(`unshared`), whether it's the name's own feature's, and, for a name by number that\nfinds nothing, the nearest number and its gap. Empty where the candidates follow\nanother rule, which the suggestion states.",
+                "items": {
+                  "$ref": "#/$defs/Rank"
+                },
+                "type": "array"
+              },
+              "suggestion": {
+                "description": "What to do about it, if Silico can say.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "advice",
+              "candidates",
+              "cause",
+              "code",
+              "elements",
+              "elements_total",
+              "feature",
+              "message",
+              "parameter",
+              "ranking",
+              "suggestion"
+            ],
+            "type": "object"
+          },
+          "Expression": {
+            "description": "An expression: a string starting with =, worked out from the document's parameters. ASCII, spaces (U+0020) around any token. Numbers: 10, 2.5, .5, 1e3, at most 17 significant digits and a plain decimal of at most 32 characters, never a sign (-8 is minus 8) or a comma. Unit words after a number or a closing parenthesis: mm, cm, m, in, ft (lengths, held in millimetres) and deg, rad (angles, held in degrees). Operators: + - * / and ^ (above unary minus and right to left: -2^2 is -4, 2^3^2 is 512), unary minus, and parentheses. pi; parameters by name; and the functions sin, cos, tan (of an angle), asin, acos, atan, atan2 (giving an angle), sqrt, abs, min, max, floor, ceil, round (half away from zero), exp, ln, log10, pow, and hypot, their arguments separated by commas. Units must agree in +, -, min, max, hypot, and atan2, where a bare number takes the other side's length or angle unit (width - 8 is a length). The result is exactly its place's kind: a length, an angle, or a number with no unit (=40 is no length: write 40 or =40 mm). Lower-case grammar words; reserved in any case: the units, the functions, pi, e, tau, log, true, false, if, and, or, not, mod. At most 1000 bytes after its =, as given and as written, nested at most 64 deep; evaluated in f64 on libm, a parameter's value never rounded.",
+            "maxLength": 1001,
+            "pattern": "^=",
+            "type": "string"
+          },
+          "FeatureId": {
+            "description": "A feature's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u).",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
+          },
+          "Model": {
+            "additionalProperties": false,
+            "description": "The model the command read.",
+            "properties": {
+              "fault": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Error"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The kernel fault the model's rebuild met, if it met one: null if none."
+              },
+              "of": {
+                "$ref": "#/$defs/ModelOf"
+              },
+              "revision": {
+                "description": "The revision the model was rebuilt from.",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "fault",
+              "of",
+              "revision"
+            ],
+            "type": "object"
+          },
+          "ModelOf": {
+            "description": "Which model was read: the session's current revision's (`current`), or the newest one\npublished (`published`), which may be an older revision's.",
+            "enum": [
+              "current",
+              "published"
+            ],
+            "type": "string"
+          },
+          "Nearest": {
+            "additionalProperties": false,
+            "description": "A candidate's element numbered nearest a broken name by number.",
+            "properties": {
+              "element": {
+                "description": "The element, by its own name (`k7f2qx3m.box.Face6`).",
+                "type": "string"
+              },
+              "gap": {
+                "description": "How many numbers apart it and the broken name are.",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "element",
+              "gap"
+            ],
+            "type": "object"
+          },
+          "Parameter": {
+            "additionalProperties": false,
+            "description": "A parameter: a named value of one kind, which the document's expressions read by its name.",
+            "properties": {
+              "kind": {
+                "$ref": "#/$defs/ParameterKind",
+                "description": "What it holds."
+              },
+              "name": {
+                "description": "Its name: a letter or _, then letters, digits, or _, at most 64 bytes, and no reserved\nword in any case (a unit, a function, pi, e, tau, log, true, false, if, and, or, not,\nmod). Case-sensitive, and each the document's once: two that differ only in case are\nrefused.",
+                "maxLength": 64,
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              "note": {
+                "description": "A note about it, kept with it (left out when there's none).",
+                "type": "string"
+              },
+              "value": {
+                "$ref": "#/$defs/ParameterValue",
+                "description": "Its value: a number spelled as its kind is, or an expression."
+              }
+            },
+            "required": [
+              "name",
+              "kind",
+              "value"
+            ],
+            "type": "object"
+          },
+          "ParameterKind": {
+            "description": "What a parameter holds: a length in millimetres, an angle in degrees, or a number with no\nunit.",
+            "enum": [
+              "length",
+              "angle",
+              "number"
+            ],
+            "type": "string"
+          },
+          "ParameterValue": {
+            "description": "A parameter's value: a number, spelled as its kind is (a length in millimetres to at most 6 decimals, an angle in degrees to at most 9, or a number of at most 17 significant digits whose plain decimal is at most 32 characters), or an expression, whose result is exactly the kind's (a length, an angle, or a number with no unit).",
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "$ref": "#/$defs/Expression"
+              }
+            ]
+          },
+          "Rank": {
+            "additionalProperties": false,
+            "description": "Why a candidate for a broken name is where it is among them. The candidates' order\nfollows from it: more `shared` first, then `same_feature`, then by name.",
+            "properties": {
+              "nearest": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Nearest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "For a name by number that finds nothing and shares nothing with any element, the\ncandidate's element numbered nearest it, and how far; null otherwise."
+              },
+              "same_feature": {
+                "description": "Whether the candidate is an element of the broken name's own feature.",
+                "type": "boolean"
+              },
+              "shared": {
+                "description": "The elements both the candidate's name and the broken one are made from, by their\nown names (a sketch's element by its ID), whole, in the names' order.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "unshared": {
+                "description": "The broken name's other elements, in the names' order: with `shared`, every element\nthe broken name is made from.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "nearest",
+              "same_feature",
+              "shared",
+              "unshared"
+            ],
+            "type": "object"
+          },
+          "Refused": {
+            "additionalProperties": false,
+            "description": "A command refused, or one that couldn't run: `ok` is false, and `errors` gives every\nreason, in the order found.",
+            "properties": {
+              "errors": {
+                "description": "The reasons, in the order found: the first 100.",
+                "items": {
+                  "$ref": "#/$defs/Error"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Model"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The model the command read: null if it read none."
+              },
+              "ok": {
+                "const": false,
+                "type": "boolean"
+              },
+              "session": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Session"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The session as the command left it: null for a command that takes no session, a\nsession that isn't open, a request whose session can't be read, or a call the server\nrefused before the core read it."
+              },
+              "total": {
+                "description": "How many reasons there are, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "errors",
+              "model",
+              "ok",
+              "session",
+              "total"
+            ],
+            "type": "object"
+          },
+          "Session": {
+            "additionalProperties": false,
+            "description": "The session as the command left it.",
+            "properties": {
+              "id": {
+                "description": "The session's ID, `s1`, `s2`, ...: give it in each request to the session.",
+                "type": "string"
+              },
+              "path": {
+                "description": "The document's path, as `open` was given it, or, after a Save As, as the `commit`\nwas. Null while the session is untitled (opened with `path` null), until a `commit`\nwith a path saves it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reloaded": {
+                "description": "Whether the session read its file again before the command, finding it changed on\ndisk.",
+                "type": "boolean"
+              },
+              "revision": {
+                "description": "The session's revision: 1 at `open`, and one more for each change to its document.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "transaction": {
+                "description": "Whether a transaction is open.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "path",
+              "reloaded",
+              "revision",
+              "transaction"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "description": "A command that ran: `ok` is true, and `result` is the command's own result.",
+            "properties": {
+              "model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Model"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The model the command read: null if it read none."
+              },
+              "ok": {
+                "const": true,
+                "type": "boolean"
+              },
+              "result": {
+                "additionalProperties": false,
+                "description": "`add_parameter`'s result.",
+                "properties": {
+                  "changed": {
+                    "description": "Whether the document changed: always, a parameter added.",
+                    "type": "boolean"
+                  },
+                  "commit": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/CommitResult"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Outside a transaction, the commit that saved the edit; null inside one."
+                  },
+                  "index": {
+                    "description": "Its place among the parameters, from 0.",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "parameter": {
+                    "$ref": "#/$defs/Parameter",
+                    "description": "The parameter as the document now holds it."
+                  }
+                },
+                "required": [
+                  "changed",
+                  "commit",
+                  "index",
+                  "parameter"
+                ],
+                "type": "object"
+              },
+              "session": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Session"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The session as the command left it: null for a command that takes no session."
+              }
+            },
+            "required": [
+              "model",
+              "ok",
+              "result",
+              "session"
+            ],
+            "type": "object"
+          },
+          {
+            "$ref": "#/$defs/Refused"
+          }
+        ],
+        "type": "object"
+      },
+      "title": "Add a parameter"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Set a parameter"
+      },
+      "description": "Set one parameter's `value` (a number, or an expression starting with `=`) or its `note` (null removes it), by its name: every field and parameter that reads it follows, and the model is rebuilt from them. `readers` lists the first 100 that read it directly, `readers_total` counting them all. Refused whole if any of them can't take its new value, each naming the field and why. A number replaces an expression, exactly as given. Its `kind` can't be set, and `rename_parameter` changes its name. Give the revision the edit was made against. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "inputSchema": {
+        "$defs": {
+          "FieldValue": {
+            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or a note removed). Where the field takes an expression, a string starting with = is one."
+          },
+          "SettableField": {
+            "description": "Which of the parameter's fields to set: its value or its note. Its kind can't be set, and its name is `rename_parameter`'s.",
+            "enum": [
+              "value",
+              "note"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`set_parameter`'s request: set a parameter's value or its note.",
+        "properties": {
+          "field": {
+            "$ref": "#/$defs/SettableField"
+          },
+          "parameter": {
+            "description": "The parameter, by its name, exactly as the document writes it.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "The session's revision the edit was made against: an edit against another is\nrefused as a `conflict`.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "session": {
+            "description": "The session's ID, as `open` gave it.",
+            "pattern": "^s[1-9][0-9]*$",
+            "type": "string"
+          },
+          "value": {
+            "$ref": "#/$defs/FieldValue",
+            "description": "The field's new value, as the document writes that field: for `value`, a number\nspelled as the parameter's kind is, or an expression; for `note`, a string, or null to\nremove it."
+          }
+        },
+        "required": [
+          "field",
+          "parameter",
+          "revision",
+          "session",
+          "value"
+        ],
+        "title": "SetParameterRequest",
+        "type": "object"
+      },
+      "name": "set_parameter",
+      "outputSchema": {
+        "$defs": {
+          "CommitResult": {
+            "additionalProperties": false,
+            "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
+            "properties": {
+              "path": {
+                "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
+                "type": "string"
+              },
+              "problems": {
+                "description": "What the commit couldn't fix, the first 100: failed features, and the drift of\nfeatures no edit reached, whose fingerprints it leaves as stored (only `format`\naccepts drift).",
+                "items": {
+                  "$ref": "#/$defs/Error"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "problems_total": {
+                "description": "How many problems there are, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "refingerprinted": {
+                "description": "The features the edits reached whose fingerprints were written anew, in timeline\norder.",
+                "items": {
+                  "$ref": "#/$defs/FeatureId"
+                },
+                "type": "array"
+              },
+              "resolved": {
+                "description": "The sketches the edits reached whose solves were written anew, in timeline order.",
+                "items": {
+                  "$ref": "#/$defs/FeatureId"
+                },
+                "type": "array"
+              },
+              "written": {
+                "description": "Whether the file was written: false when the document is the one the transaction\nbegan with.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path",
+              "problems",
+              "problems_total",
+              "refingerprinted",
+              "resolved",
+              "written"
+            ],
+            "type": "object"
+          },
+          "Error": {
+            "additionalProperties": false,
+            "description": "Why a command was refused, or a problem it found, in Silico's error contract: a code, a\nmessage, and, where they apply, the feature, the elements at fault (the first of them, and\nhow many in all), the request's field at fault, the cause, what to do, and the names that\nmight have been meant. Every field is always present: null, or empty, where it doesn't\napply.",
+            "properties": {
+              "advice": {
+                "description": "What the suggestion advises, as data, for a kernel fault whose worker said:\n`change_the_values` (the request's values crashed the worker, and would again: change\nthem, never retry as is), `simplify_or_wait` (it ran past its time: simplify the\noperation, or try again), `try_again` (it wasn't the values: try the request again),\nor `try_once_more` (only once more: the worker may have been stopped for the memory\nthe request used). Null for any other error, and a fault whose advice is in its\nsuggestion's words alone.",
+                "enum": [
+                  "change_the_values",
+                  "simplify_or_wait",
+                  "try_again",
+                  "try_once_more",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "candidates": {
+                "description": "What might have been meant, such as the names nearest one that found nothing.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "cause": {
+                "description": "What lay under it, such as the kernel's own failure, if known.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "code": {
+                "description": "What kind of error it is: one of Silico's error codes, such as `invalid_input`.",
+                "enum": [
+                  "invalid_input",
+                  "kernel_failed",
+                  "worker_crashed",
+                  "worker_timeout",
+                  "protocol_error",
+                  "internal",
+                  "invalid_result",
+                  "resource_exhausted",
+                  "drift",
+                  "io_failed",
+                  "reference_broken",
+                  "over_constrained",
+                  "solve_failed",
+                  "conflict",
+                  "worker_unavailable",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              "elements": {
+                "description": "The elements at fault, by name: the first of them, if there are many.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "elements_total": {
+                "description": "How many elements are at fault, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "feature": {
+                "description": "The ID of the feature at fault, if one is.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message": {
+                "description": "What went wrong, in a sentence.",
+                "type": "string"
+              },
+              "parameter": {
+                "description": "The field at fault, as a dotted path (`position.2`), if one is.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "ranking": {
+                "description": "Why each candidate is where it is, one a candidate, in their order: what it's made\nfrom that the broken name is (`shared`), what of the broken name it isn't\n(`unshared`), whether it's the name's own feature's, and, for a name by number that\nfinds nothing, the nearest number and its gap. Empty where the candidates follow\nanother rule, which the suggestion states.",
+                "items": {
+                  "$ref": "#/$defs/Rank"
+                },
+                "type": "array"
+              },
+              "suggestion": {
+                "description": "What to do about it, if Silico can say.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "advice",
+              "candidates",
+              "cause",
+              "code",
+              "elements",
+              "elements_total",
+              "feature",
+              "message",
+              "parameter",
+              "ranking",
+              "suggestion"
+            ],
+            "type": "object"
+          },
+          "FeatureId": {
+            "description": "A feature's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u).",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
+          },
+          "FieldValue": {
+            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or a note removed). Where the field takes an expression, a string starting with = is one."
+          },
+          "Model": {
+            "additionalProperties": false,
+            "description": "The model the command read.",
+            "properties": {
+              "fault": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Error"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The kernel fault the model's rebuild met, if it met one: null if none."
+              },
+              "of": {
+                "$ref": "#/$defs/ModelOf"
+              },
+              "revision": {
+                "description": "The revision the model was rebuilt from.",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "fault",
+              "of",
+              "revision"
+            ],
+            "type": "object"
+          },
+          "ModelOf": {
+            "description": "Which model was read: the session's current revision's (`current`), or the newest one\npublished (`published`), which may be an older revision's.",
+            "enum": [
+              "current",
+              "published"
+            ],
+            "type": "string"
+          },
+          "Nearest": {
+            "additionalProperties": false,
+            "description": "A candidate's element numbered nearest a broken name by number.",
+            "properties": {
+              "element": {
+                "description": "The element, by its own name (`k7f2qx3m.box.Face6`).",
+                "type": "string"
+              },
+              "gap": {
+                "description": "How many numbers apart it and the broken name are.",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "element",
+              "gap"
+            ],
+            "type": "object"
+          },
+          "Rank": {
+            "additionalProperties": false,
+            "description": "Why a candidate for a broken name is where it is among them. The candidates' order\nfollows from it: more `shared` first, then `same_feature`, then by name.",
+            "properties": {
+              "nearest": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Nearest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "For a name by number that finds nothing and shares nothing with any element, the\ncandidate's element numbered nearest it, and how far; null otherwise."
+              },
+              "same_feature": {
+                "description": "Whether the candidate is an element of the broken name's own feature.",
+                "type": "boolean"
+              },
+              "shared": {
+                "description": "The elements both the candidate's name and the broken one are made from, by their\nown names (a sketch's element by its ID), whole, in the names' order.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "unshared": {
+                "description": "The broken name's other elements, in the names' order: with `shared`, every element\nthe broken name is made from.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "nearest",
+              "same_feature",
+              "shared",
+              "unshared"
+            ],
+            "type": "object"
+          },
+          "Reader": {
+            "additionalProperties": false,
+            "description": "A place whose expression reads a parameter.",
+            "properties": {
+              "feature": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The feature whose field it is, by ID: null for a parameter's value."
+              },
+              "field": {
+                "description": "The field's path, as `set_field` names it (`extent.length`,\n`constraints.<id>.value`); or `parameters.<name>.value`, a parameter's value, which\n`set_parameter` sets.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "feature",
+              "field"
+            ],
+            "type": "object"
+          },
+          "Refused": {
+            "additionalProperties": false,
+            "description": "A command refused, or one that couldn't run: `ok` is false, and `errors` gives every\nreason, in the order found.",
+            "properties": {
+              "errors": {
+                "description": "The reasons, in the order found: the first 100.",
+                "items": {
+                  "$ref": "#/$defs/Error"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Model"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The model the command read: null if it read none."
+              },
+              "ok": {
+                "const": false,
+                "type": "boolean"
+              },
+              "session": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Session"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The session as the command left it: null for a command that takes no session, a\nsession that isn't open, a request whose session can't be read, or a call the server\nrefused before the core read it."
+              },
+              "total": {
+                "description": "How many reasons there are, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "errors",
+              "model",
+              "ok",
+              "session",
+              "total"
+            ],
+            "type": "object"
+          },
+          "Session": {
+            "additionalProperties": false,
+            "description": "The session as the command left it.",
+            "properties": {
+              "id": {
+                "description": "The session's ID, `s1`, `s2`, ...: give it in each request to the session.",
+                "type": "string"
+              },
+              "path": {
+                "description": "The document's path, as `open` was given it, or, after a Save As, as the `commit`\nwas. Null while the session is untitled (opened with `path` null), until a `commit`\nwith a path saves it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reloaded": {
+                "description": "Whether the session read its file again before the command, finding it changed on\ndisk.",
+                "type": "boolean"
+              },
+              "revision": {
+                "description": "The session's revision: 1 at `open`, and one more for each change to its document.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "transaction": {
+                "description": "Whether a transaction is open.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "path",
+              "reloaded",
+              "revision",
+              "transaction"
+            ],
+            "type": "object"
+          },
+          "SettableField": {
+            "description": "Which of the parameter's fields to set: its value or its note. Its kind can't be set, and its name is `rename_parameter`'s.",
+            "enum": [
+              "value",
+              "note"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "description": "A command that ran: `ok` is true, and `result` is the command's own result.",
+            "properties": {
+              "model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Model"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The model the command read: null if it read none."
+              },
+              "ok": {
+                "const": true,
+                "type": "boolean"
+              },
+              "result": {
+                "additionalProperties": false,
+                "description": "`set_parameter`'s result.",
+                "properties": {
+                  "after": {
+                    "$ref": "#/$defs/FieldValue",
+                    "description": "The field's value after, as the document writes it."
+                  },
+                  "before": {
+                    "$ref": "#/$defs/FieldValue",
+                    "description": "The field's value before, as the document wrote it (an expression as its string): null\nfor no note."
+                  },
+                  "changed": {
+                    "description": "Whether the document changed: false for a field given the value it had, which makes\nno new revision and writes nothing.",
+                    "type": "boolean"
+                  },
+                  "commit": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/CommitResult"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Outside a transaction, the commit that saved the edit; null inside one, or if\nnothing changed."
+                  },
+                  "field": {
+                    "$ref": "#/$defs/SettableField"
+                  },
+                  "parameter": {
+                    "description": "The parameter, as the request named it.",
+                    "type": "string"
+                  },
+                  "readers": {
+                    "description": "The first 100 places that read the parameter directly, as `parameters` lists them:\nwhere a new value reaches first.",
+                    "items": {
+                      "$ref": "#/$defs/Reader"
+                    },
+                    "type": "array"
+                  },
+                  "readers_total": {
+                    "description": "How many places read it directly, listed or not.",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "after",
+                  "before",
+                  "changed",
+                  "commit",
+                  "field",
+                  "parameter",
+                  "readers",
+                  "readers_total"
+                ],
+                "type": "object"
+              },
+              "session": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Session"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The session as the command left it: null for a command that takes no session."
+              }
+            },
+            "required": [
+              "model",
+              "ok",
+              "result",
+              "session"
+            ],
+            "type": "object"
+          },
+          {
+            "$ref": "#/$defs/Refused"
+          }
+        ],
+        "type": "object"
+      },
+      "title": "Set a parameter"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Rename a parameter"
+      },
+      "description": "Rename one parameter, and rewrite its name in every expression that reads it, as one edit; the first 100 places rewritten are in `rewritten`, `rewritten_total` counting them all. No value changes, so no fingerprint is rewritten. Refused, naming `to`, for a name that's reserved (a unit, a function, `pi`), or another parameter's in any case. Give the revision the edit was made against. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`rename_parameter`'s request: rename a parameter, in every expression that reads it too.",
+        "properties": {
+          "parameter": {
+            "description": "The parameter, by its name, exactly as the document writes it.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "The session's revision the edit was made against: an edit against another is\nrefused as a `conflict`.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "session": {
+            "description": "The session's ID, as `open` gave it.",
+            "pattern": "^s[1-9][0-9]*$",
+            "type": "string"
+          },
+          "to": {
+            "description": "Its new name: a letter or _, then letters, digits, or _, at most 64 bytes, no reserved\nword, and no other parameter's in any case.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "parameter",
+          "revision",
+          "session",
+          "to"
+        ],
+        "title": "RenameParameterRequest",
+        "type": "object"
+      },
+      "name": "rename_parameter",
+      "outputSchema": {
+        "$defs": {
+          "CommitResult": {
+            "additionalProperties": false,
+            "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
+            "properties": {
+              "path": {
+                "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
+                "type": "string"
+              },
+              "problems": {
+                "description": "What the commit couldn't fix, the first 100: failed features, and the drift of\nfeatures no edit reached, whose fingerprints it leaves as stored (only `format`\naccepts drift).",
+                "items": {
+                  "$ref": "#/$defs/Error"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "problems_total": {
+                "description": "How many problems there are, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "refingerprinted": {
+                "description": "The features the edits reached whose fingerprints were written anew, in timeline\norder.",
+                "items": {
+                  "$ref": "#/$defs/FeatureId"
+                },
+                "type": "array"
+              },
+              "resolved": {
+                "description": "The sketches the edits reached whose solves were written anew, in timeline order.",
+                "items": {
+                  "$ref": "#/$defs/FeatureId"
+                },
+                "type": "array"
+              },
+              "written": {
+                "description": "Whether the file was written: false when the document is the one the transaction\nbegan with.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path",
+              "problems",
+              "problems_total",
+              "refingerprinted",
+              "resolved",
+              "written"
+            ],
+            "type": "object"
+          },
+          "Error": {
+            "additionalProperties": false,
+            "description": "Why a command was refused, or a problem it found, in Silico's error contract: a code, a\nmessage, and, where they apply, the feature, the elements at fault (the first of them, and\nhow many in all), the request's field at fault, the cause, what to do, and the names that\nmight have been meant. Every field is always present: null, or empty, where it doesn't\napply.",
+            "properties": {
+              "advice": {
+                "description": "What the suggestion advises, as data, for a kernel fault whose worker said:\n`change_the_values` (the request's values crashed the worker, and would again: change\nthem, never retry as is), `simplify_or_wait` (it ran past its time: simplify the\noperation, or try again), `try_again` (it wasn't the values: try the request again),\nor `try_once_more` (only once more: the worker may have been stopped for the memory\nthe request used). Null for any other error, and a fault whose advice is in its\nsuggestion's words alone.",
+                "enum": [
+                  "change_the_values",
+                  "simplify_or_wait",
+                  "try_again",
+                  "try_once_more",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "candidates": {
+                "description": "What might have been meant, such as the names nearest one that found nothing.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "cause": {
+                "description": "What lay under it, such as the kernel's own failure, if known.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "code": {
+                "description": "What kind of error it is: one of Silico's error codes, such as `invalid_input`.",
+                "enum": [
+                  "invalid_input",
+                  "kernel_failed",
+                  "worker_crashed",
+                  "worker_timeout",
+                  "protocol_error",
+                  "internal",
+                  "invalid_result",
+                  "resource_exhausted",
+                  "drift",
+                  "io_failed",
+                  "reference_broken",
+                  "over_constrained",
+                  "solve_failed",
+                  "conflict",
+                  "worker_unavailable",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              "elements": {
+                "description": "The elements at fault, by name: the first of them, if there are many.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "elements_total": {
+                "description": "How many elements are at fault, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "feature": {
+                "description": "The ID of the feature at fault, if one is.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message": {
+                "description": "What went wrong, in a sentence.",
+                "type": "string"
+              },
+              "parameter": {
+                "description": "The field at fault, as a dotted path (`position.2`), if one is.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "ranking": {
+                "description": "Why each candidate is where it is, one a candidate, in their order: what it's made\nfrom that the broken name is (`shared`), what of the broken name it isn't\n(`unshared`), whether it's the name's own feature's, and, for a name by number that\nfinds nothing, the nearest number and its gap. Empty where the candidates follow\nanother rule, which the suggestion states.",
+                "items": {
+                  "$ref": "#/$defs/Rank"
+                },
+                "type": "array"
+              },
+              "suggestion": {
+                "description": "What to do about it, if Silico can say.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "advice",
+              "candidates",
+              "cause",
+              "code",
+              "elements",
+              "elements_total",
+              "feature",
+              "message",
+              "parameter",
+              "ranking",
+              "suggestion"
+            ],
+            "type": "object"
+          },
+          "FeatureId": {
+            "description": "A feature's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u).",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
+          },
+          "Model": {
+            "additionalProperties": false,
+            "description": "The model the command read.",
+            "properties": {
+              "fault": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Error"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The kernel fault the model's rebuild met, if it met one: null if none."
+              },
+              "of": {
+                "$ref": "#/$defs/ModelOf"
+              },
+              "revision": {
+                "description": "The revision the model was rebuilt from.",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "fault",
+              "of",
+              "revision"
+            ],
+            "type": "object"
+          },
+          "ModelOf": {
+            "description": "Which model was read: the session's current revision's (`current`), or the newest one\npublished (`published`), which may be an older revision's.",
+            "enum": [
+              "current",
+              "published"
+            ],
+            "type": "string"
+          },
+          "Nearest": {
+            "additionalProperties": false,
+            "description": "A candidate's element numbered nearest a broken name by number.",
+            "properties": {
+              "element": {
+                "description": "The element, by its own name (`k7f2qx3m.box.Face6`).",
+                "type": "string"
+              },
+              "gap": {
+                "description": "How many numbers apart it and the broken name are.",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "element",
+              "gap"
+            ],
+            "type": "object"
+          },
+          "Rank": {
+            "additionalProperties": false,
+            "description": "Why a candidate for a broken name is where it is among them. The candidates' order\nfollows from it: more `shared` first, then `same_feature`, then by name.",
+            "properties": {
+              "nearest": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Nearest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "For a name by number that finds nothing and shares nothing with any element, the\ncandidate's element numbered nearest it, and how far; null otherwise."
+              },
+              "same_feature": {
+                "description": "Whether the candidate is an element of the broken name's own feature.",
+                "type": "boolean"
+              },
+              "shared": {
+                "description": "The elements both the candidate's name and the broken one are made from, by their\nown names (a sketch's element by its ID), whole, in the names' order.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "unshared": {
+                "description": "The broken name's other elements, in the names' order: with `shared`, every element\nthe broken name is made from.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "nearest",
+              "same_feature",
+              "shared",
+              "unshared"
+            ],
+            "type": "object"
+          },
+          "Reader": {
+            "additionalProperties": false,
+            "description": "A place whose expression reads a parameter.",
+            "properties": {
+              "feature": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/FeatureId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The feature whose field it is, by ID: null for a parameter's value."
+              },
+              "field": {
+                "description": "The field's path, as `set_field` names it (`extent.length`,\n`constraints.<id>.value`); or `parameters.<name>.value`, a parameter's value, which\n`set_parameter` sets.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "feature",
+              "field"
+            ],
+            "type": "object"
+          },
+          "Refused": {
+            "additionalProperties": false,
+            "description": "A command refused, or one that couldn't run: `ok` is false, and `errors` gives every\nreason, in the order found.",
+            "properties": {
+              "errors": {
+                "description": "The reasons, in the order found: the first 100.",
+                "items": {
+                  "$ref": "#/$defs/Error"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Model"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The model the command read: null if it read none."
+              },
+              "ok": {
+                "const": false,
+                "type": "boolean"
+              },
+              "session": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Session"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The session as the command left it: null for a command that takes no session, a\nsession that isn't open, a request whose session can't be read, or a call the server\nrefused before the core read it."
+              },
+              "total": {
+                "description": "How many reasons there are, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "errors",
+              "model",
+              "ok",
+              "session",
+              "total"
+            ],
+            "type": "object"
+          },
+          "Session": {
+            "additionalProperties": false,
+            "description": "The session as the command left it.",
+            "properties": {
+              "id": {
+                "description": "The session's ID, `s1`, `s2`, ...: give it in each request to the session.",
+                "type": "string"
+              },
+              "path": {
+                "description": "The document's path, as `open` was given it, or, after a Save As, as the `commit`\nwas. Null while the session is untitled (opened with `path` null), until a `commit`\nwith a path saves it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reloaded": {
+                "description": "Whether the session read its file again before the command, finding it changed on\ndisk.",
+                "type": "boolean"
+              },
+              "revision": {
+                "description": "The session's revision: 1 at `open`, and one more for each change to its document.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "transaction": {
+                "description": "Whether a transaction is open.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "path",
+              "reloaded",
+              "revision",
+              "transaction"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "description": "A command that ran: `ok` is true, and `result` is the command's own result.",
+            "properties": {
+              "model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Model"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The model the command read: null if it read none."
+              },
+              "ok": {
+                "const": true,
+                "type": "boolean"
+              },
+              "result": {
+                "additionalProperties": false,
+                "description": "`rename_parameter`'s result.",
+                "properties": {
+                  "changed": {
+                    "description": "Whether the document changed: false for the name it had, which makes no new revision\nand writes nothing.",
+                    "type": "boolean"
+                  },
+                  "commit": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/CommitResult"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Outside a transaction, the commit that saved the edit; null inside one, or if\nnothing changed."
+                  },
+                  "parameter": {
+                    "description": "The parameter's name before, as the request named it.",
+                    "type": "string"
+                  },
+                  "rewritten": {
+                    "description": "The first 100 places whose expressions read it, now written with its new name, as\n`parameters` lists its readers.",
+                    "items": {
+                      "$ref": "#/$defs/Reader"
+                    },
+                    "type": "array"
+                  },
+                  "rewritten_total": {
+                    "description": "How many places it rewrote, listed or not.",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "to": {
+                    "description": "Its name after.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "changed",
+                  "commit",
+                  "parameter",
+                  "rewritten",
+                  "rewritten_total",
+                  "to"
+                ],
+                "type": "object"
+              },
+              "session": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Session"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The session as the command left it: null for a command that takes no session."
+              }
+            },
+            "required": [
+              "model",
+              "ok",
+              "result",
+              "session"
+            ],
+            "type": "object"
+          },
+          {
+            "$ref": "#/$defs/Refused"
+          }
+        ],
+        "type": "object"
+      },
+      "title": "Rename a parameter"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Remove a parameter"
+      },
+      "description": "Remove one parameter that nothing reads; it's returned, with its `index`. Refused while any expression reads it, naming every place that does: write each of those without it first, as a number or another expression. To put it back, give `add_parameter` the returned parameter, `before` the one that followed it. Give the revision the edit was made against. Edit inside a transaction: `begin`, the edits, then `commit` to save them or `rollback` to undo them all. An edit made outside one is saved to the file at once, with no undo but another edit. After an edit, read with `model: \"current\"`, which waits for the edit's rebuild; `published` answers at once from the newest model rebuilt, which may be older.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "`remove_parameter`'s request: remove a parameter nothing reads.",
+        "properties": {
+          "parameter": {
+            "description": "The parameter, by its name, exactly as the document writes it. Refused while any\nexpression reads it, each one named.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "The session's revision the edit was made against: an edit against another is\nrefused as a `conflict`.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "session": {
+            "description": "The session's ID, as `open` gave it.",
+            "pattern": "^s[1-9][0-9]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "parameter",
+          "revision",
+          "session"
+        ],
+        "title": "RemoveParameterRequest",
+        "type": "object"
+      },
+      "name": "remove_parameter",
+      "outputSchema": {
+        "$defs": {
+          "CommitResult": {
+            "additionalProperties": false,
+            "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
+            "properties": {
+              "path": {
+                "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
+                "type": "string"
+              },
+              "problems": {
+                "description": "What the commit couldn't fix, the first 100: failed features, and the drift of\nfeatures no edit reached, whose fingerprints it leaves as stored (only `format`\naccepts drift).",
+                "items": {
+                  "$ref": "#/$defs/Error"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "problems_total": {
+                "description": "How many problems there are, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "refingerprinted": {
+                "description": "The features the edits reached whose fingerprints were written anew, in timeline\norder.",
+                "items": {
+                  "$ref": "#/$defs/FeatureId"
+                },
+                "type": "array"
+              },
+              "resolved": {
+                "description": "The sketches the edits reached whose solves were written anew, in timeline order.",
+                "items": {
+                  "$ref": "#/$defs/FeatureId"
+                },
+                "type": "array"
+              },
+              "written": {
+                "description": "Whether the file was written: false when the document is the one the transaction\nbegan with.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path",
+              "problems",
+              "problems_total",
+              "refingerprinted",
+              "resolved",
+              "written"
+            ],
+            "type": "object"
+          },
+          "Error": {
+            "additionalProperties": false,
+            "description": "Why a command was refused, or a problem it found, in Silico's error contract: a code, a\nmessage, and, where they apply, the feature, the elements at fault (the first of them, and\nhow many in all), the request's field at fault, the cause, what to do, and the names that\nmight have been meant. Every field is always present: null, or empty, where it doesn't\napply.",
+            "properties": {
+              "advice": {
+                "description": "What the suggestion advises, as data, for a kernel fault whose worker said:\n`change_the_values` (the request's values crashed the worker, and would again: change\nthem, never retry as is), `simplify_or_wait` (it ran past its time: simplify the\noperation, or try again), `try_again` (it wasn't the values: try the request again),\nor `try_once_more` (only once more: the worker may have been stopped for the memory\nthe request used). Null for any other error, and a fault whose advice is in its\nsuggestion's words alone.",
+                "enum": [
+                  "change_the_values",
+                  "simplify_or_wait",
+                  "try_again",
+                  "try_once_more",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "candidates": {
+                "description": "What might have been meant, such as the names nearest one that found nothing.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "cause": {
+                "description": "What lay under it, such as the kernel's own failure, if known.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "code": {
+                "description": "What kind of error it is: one of Silico's error codes, such as `invalid_input`.",
+                "enum": [
+                  "invalid_input",
+                  "kernel_failed",
+                  "worker_crashed",
+                  "worker_timeout",
+                  "protocol_error",
+                  "internal",
+                  "invalid_result",
+                  "resource_exhausted",
+                  "drift",
+                  "io_failed",
+                  "reference_broken",
+                  "over_constrained",
+                  "solve_failed",
+                  "conflict",
+                  "worker_unavailable",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              "elements": {
+                "description": "The elements at fault, by name: the first of them, if there are many.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "elements_total": {
+                "description": "How many elements are at fault, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "feature": {
+                "description": "The ID of the feature at fault, if one is.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "message": {
+                "description": "What went wrong, in a sentence.",
+                "type": "string"
+              },
+              "parameter": {
+                "description": "The field at fault, as a dotted path (`position.2`), if one is.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "ranking": {
+                "description": "Why each candidate is where it is, one a candidate, in their order: what it's made\nfrom that the broken name is (`shared`), what of the broken name it isn't\n(`unshared`), whether it's the name's own feature's, and, for a name by number that\nfinds nothing, the nearest number and its gap. Empty where the candidates follow\nanother rule, which the suggestion states.",
+                "items": {
+                  "$ref": "#/$defs/Rank"
+                },
+                "type": "array"
+              },
+              "suggestion": {
+                "description": "What to do about it, if Silico can say.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "advice",
+              "candidates",
+              "cause",
+              "code",
+              "elements",
+              "elements_total",
+              "feature",
+              "message",
+              "parameter",
+              "ranking",
+              "suggestion"
+            ],
+            "type": "object"
+          },
+          "Expression": {
+            "description": "An expression: a string starting with =, worked out from the document's parameters. ASCII, spaces (U+0020) around any token. Numbers: 10, 2.5, .5, 1e3, at most 17 significant digits and a plain decimal of at most 32 characters, never a sign (-8 is minus 8) or a comma. Unit words after a number or a closing parenthesis: mm, cm, m, in, ft (lengths, held in millimetres) and deg, rad (angles, held in degrees). Operators: + - * / and ^ (above unary minus and right to left: -2^2 is -4, 2^3^2 is 512), unary minus, and parentheses. pi; parameters by name; and the functions sin, cos, tan (of an angle), asin, acos, atan, atan2 (giving an angle), sqrt, abs, min, max, floor, ceil, round (half away from zero), exp, ln, log10, pow, and hypot, their arguments separated by commas. Units must agree in +, -, min, max, hypot, and atan2, where a bare number takes the other side's length or angle unit (width - 8 is a length). The result is exactly its place's kind: a length, an angle, or a number with no unit (=40 is no length: write 40 or =40 mm). Lower-case grammar words; reserved in any case: the units, the functions, pi, e, tau, log, true, false, if, and, or, not, mod. At most 1000 bytes after its =, as given and as written, nested at most 64 deep; evaluated in f64 on libm, a parameter's value never rounded.",
+            "maxLength": 1001,
+            "pattern": "^=",
+            "type": "string"
+          },
+          "FeatureId": {
+            "description": "A feature's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u).",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
+          },
+          "Model": {
+            "additionalProperties": false,
+            "description": "The model the command read.",
+            "properties": {
+              "fault": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Error"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The kernel fault the model's rebuild met, if it met one: null if none."
+              },
+              "of": {
+                "$ref": "#/$defs/ModelOf"
+              },
+              "revision": {
+                "description": "The revision the model was rebuilt from.",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "fault",
+              "of",
+              "revision"
+            ],
+            "type": "object"
+          },
+          "ModelOf": {
+            "description": "Which model was read: the session's current revision's (`current`), or the newest one\npublished (`published`), which may be an older revision's.",
+            "enum": [
+              "current",
+              "published"
+            ],
+            "type": "string"
+          },
+          "Nearest": {
+            "additionalProperties": false,
+            "description": "A candidate's element numbered nearest a broken name by number.",
+            "properties": {
+              "element": {
+                "description": "The element, by its own name (`k7f2qx3m.box.Face6`).",
+                "type": "string"
+              },
+              "gap": {
+                "description": "How many numbers apart it and the broken name are.",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "element",
+              "gap"
+            ],
+            "type": "object"
+          },
+          "Parameter": {
+            "additionalProperties": false,
+            "description": "A parameter: a named value of one kind, which the document's expressions read by its name.",
+            "properties": {
+              "kind": {
+                "$ref": "#/$defs/ParameterKind",
+                "description": "What it holds."
+              },
+              "name": {
+                "description": "Its name: a letter or _, then letters, digits, or _, at most 64 bytes, and no reserved\nword in any case (a unit, a function, pi, e, tau, log, true, false, if, and, or, not,\nmod). Case-sensitive, and each the document's once: two that differ only in case are\nrefused.",
+                "maxLength": 64,
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "type": "string"
+              },
+              "note": {
+                "description": "A note about it, kept with it (left out when there's none).",
+                "type": "string"
+              },
+              "value": {
+                "$ref": "#/$defs/ParameterValue",
+                "description": "Its value: a number spelled as its kind is, or an expression."
+              }
+            },
+            "required": [
+              "name",
+              "kind",
+              "value"
+            ],
+            "type": "object"
+          },
+          "ParameterKind": {
+            "description": "What a parameter holds: a length in millimetres, an angle in degrees, or a number with no\nunit.",
+            "enum": [
+              "length",
+              "angle",
+              "number"
+            ],
+            "type": "string"
+          },
+          "ParameterValue": {
+            "description": "A parameter's value: a number, spelled as its kind is (a length in millimetres to at most 6 decimals, an angle in degrees to at most 9, or a number of at most 17 significant digits whose plain decimal is at most 32 characters), or an expression, whose result is exactly the kind's (a length, an angle, or a number with no unit).",
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "$ref": "#/$defs/Expression"
+              }
+            ]
+          },
+          "Rank": {
+            "additionalProperties": false,
+            "description": "Why a candidate for a broken name is where it is among them. The candidates' order\nfollows from it: more `shared` first, then `same_feature`, then by name.",
+            "properties": {
+              "nearest": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Nearest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "For a name by number that finds nothing and shares nothing with any element, the\ncandidate's element numbered nearest it, and how far; null otherwise."
+              },
+              "same_feature": {
+                "description": "Whether the candidate is an element of the broken name's own feature.",
+                "type": "boolean"
+              },
+              "shared": {
+                "description": "The elements both the candidate's name and the broken one are made from, by their\nown names (a sketch's element by its ID), whole, in the names' order.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "unshared": {
+                "description": "The broken name's other elements, in the names' order: with `shared`, every element\nthe broken name is made from.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "nearest",
+              "same_feature",
+              "shared",
+              "unshared"
+            ],
+            "type": "object"
+          },
+          "Refused": {
+            "additionalProperties": false,
+            "description": "A command refused, or one that couldn't run: `ok` is false, and `errors` gives every\nreason, in the order found.",
+            "properties": {
+              "errors": {
+                "description": "The reasons, in the order found: the first 100.",
+                "items": {
+                  "$ref": "#/$defs/Error"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Model"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The model the command read: null if it read none."
+              },
+              "ok": {
+                "const": false,
+                "type": "boolean"
+              },
+              "session": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Session"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The session as the command left it: null for a command that takes no session, a\nsession that isn't open, a request whose session can't be read, or a call the server\nrefused before the core read it."
+              },
+              "total": {
+                "description": "How many reasons there are, listed or not.",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "errors",
+              "model",
+              "ok",
+              "session",
+              "total"
+            ],
+            "type": "object"
+          },
+          "Session": {
+            "additionalProperties": false,
+            "description": "The session as the command left it.",
+            "properties": {
+              "id": {
+                "description": "The session's ID, `s1`, `s2`, ...: give it in each request to the session.",
+                "type": "string"
+              },
+              "path": {
+                "description": "The document's path, as `open` was given it, or, after a Save As, as the `commit`\nwas. Null while the session is untitled (opened with `path` null), until a `commit`\nwith a path saves it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reloaded": {
+                "description": "Whether the session read its file again before the command, finding it changed on\ndisk.",
+                "type": "boolean"
+              },
+              "revision": {
+                "description": "The session's revision: 1 at `open`, and one more for each change to its document.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "transaction": {
+                "description": "Whether a transaction is open.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "path",
+              "reloaded",
+              "revision",
+              "transaction"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "description": "A command that ran: `ok` is true, and `result` is the command's own result.",
+            "properties": {
+              "model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Model"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The model the command read: null if it read none."
+              },
+              "ok": {
+                "const": true,
+                "type": "boolean"
+              },
+              "result": {
+                "additionalProperties": false,
+                "description": "`remove_parameter`'s result.",
+                "properties": {
+                  "changed": {
+                    "description": "Whether the document changed: always, a parameter removed.",
+                    "type": "boolean"
+                  },
+                  "commit": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/CommitResult"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Outside a transaction, the commit that saved the edit; null inside one."
+                  },
+                  "index": {
+                    "description": "The place it had among the parameters, from 0.",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "parameter": {
+                    "$ref": "#/$defs/Parameter",
+                    "description": "The parameter removed, as the document held it. To put it back, give `add_parameter`\nthis parameter, `before` the one that followed it."
+                  }
+                },
+                "required": [
+                  "changed",
+                  "commit",
+                  "index",
+                  "parameter"
+                ],
+                "type": "object"
+              },
+              "session": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Session"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The session as the command left it: null for a command that takes no session."
+              }
+            },
+            "required": [
+              "model",
+              "ok",
+              "result",
+              "session"
+            ],
+            "type": "object"
+          },
+          {
+            "$ref": "#/$defs/Refused"
+          }
+        ],
+        "type": "object"
+      },
+      "title": "Remove a parameter"
     }
   ]
 }

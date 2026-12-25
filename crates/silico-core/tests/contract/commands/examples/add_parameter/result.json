@@ -1,0 +1,6 @@
+{
+  "parameter": {"name": "corner_r", "kind": "length", "value": "=thickness / 2", "note": "Outside corners"},
+  "index": 3,
+  "changed": true,
+  "commit": null
+}

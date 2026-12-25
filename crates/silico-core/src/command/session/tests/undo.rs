@@ -330,20 +330,26 @@ fn an_edit_after_an_undo_drops_the_redo_and_its_revisions_from_the_stack() {
         )
     );
     assert!(candidates.is_empty());
-    let (words_, candidates, _) = refusal(f.undo(Some(3)));
-    assert_eq!(
-        words_,
-        words(
-            ErrorCode::InvalidInput,
-            "revision 3 isn't a state of session s1's undo stack that undo can restore: it can restore revisions 1 to 4",
-            "to",
-            Some(
-                "the stack dropped its oldest edits past its bound, or the revision is from before the transaction"
-            ),
-            "undo to a revision it can restore, or roll back to the transaction's start",
-        )
-    );
-    assert_eq!(candidates, ["4", "2", "1"]);
+    // Revision 3 was the second edit's, dropped by the third; 99, one the session hasn't
+    // reached.
+    for to in [3, 99] {
+        let (words_, candidates, _) = refusal(f.undo(Some(to)));
+        assert_eq!(
+            words_,
+            words(
+                ErrorCode::InvalidInput,
+                &format!(
+                    "revision {to} isn't a state of session s1's undo stack that undo can restore: it can restore revisions 1 to 4"
+                ),
+                "to",
+                Some(
+                    "the stack dropped its oldest edits past its bound, an edit after an undo dropped what was undone, or the revision was never one of the transaction's states"
+                ),
+                "undo to a revision it can restore, or roll back to the transaction's start",
+            )
+        );
+        assert_eq!(candidates, ["4", "2", "1"]);
+    }
     // The refusals changed nothing: two undos reach 41, then `begin`'s.
     assert_eq!(stepped(f.undo(None)), (step(2, 1, 1, 0), Revision(6)));
     assert_eq!(f.text(), box_text(41));
@@ -506,7 +512,7 @@ fn past_its_bound_the_stack_drops_its_oldest_states_counted_by_hand_and_undo_sto
                 ),
                 "to",
                 Some(
-                    "the stack dropped its oldest edits past its bound, or the revision is from before the transaction"
+                    "the stack dropped its oldest edits past its bound, an edit after an undo dropped what was undone, or the revision was never one of the transaction's states"
                 ),
                 "undo to a revision it can restore, or roll back to the transaction's start",
             )

@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::numbers;
+use super::reach::{fuzzy_of, reach_of};
 
 use std::f64::consts::PI;
 use std::path::Path;
@@ -1024,26 +1025,23 @@ proptest! {
         let vb = b.iter().product::<f64>();
         let dims: Vec<f64> = (0..3).map(|i| overlap(0.0, a[i], o[i], o[i] + b[i])).collect();
         let common = dims.iter().product::<f64>();
-        // The fuzzy value, by hand: 1e-6 of the diagonal of the box round both, and the two
-        // faces' own tolerances (1e-7 each) on top, which OCCT adds to it.
+        // Two parallel faces closer than twice OCCT's reach over the box round both, but not
+        // coincident: their planes that close, and the faces themselves meeting, or within
+        // it, along the other axes. Up to the reach they're one face; just past it, up to
+        // about 1.7 times it, OCCT can give a valid wrong result
+        // (`boxes_with_flat_faces_just_past_the_fuzzy_value_are_right_or_occts_known_wrong_answer`),
+        // as FreeCAD 1.1.3 does.
         let span = |i: usize| a[i].max(o[i] + b[i]) - 0.0f64.min(o[i]);
-        let diagonal = (span(0) * span(0) + span(1) * span(1) + span(2) * span(2)).sqrt();
-        let fuzzy = 1e-6 * diagonal + 2e-7;
-        // Two parallel faces closer than twice that but not coincident: their planes that
-        // close, and the faces themselves meeting, or within it, along the other axes. Up to
-        // the fuzzy value they're one face; just past it, up to about 1.7 times it, OCCT can
-        // give a valid wrong result (`boxes_with_flat_faces_just_past_the_fuzzy_value_are_
-        // right_or_occts_known_wrong_answer`), as FreeCAD 1.1.3 does.
-        let fuzzy = 2.0 * fuzzy;
+        let within = 2.0 * reach_of(fuzzy_of([0, 1, 2].map(span)));
         let near = (0..3).any(|i| {
             let faces_meet = (0..3)
                 .filter(|&j| j != i)
-                .all(|j| o[j] <= a[j] + fuzzy && o[j] + b[j] >= -fuzzy);
+                .all(|j| o[j] <= a[j] + within && o[j] + b[j] >= -within);
             faces_meet
                 && [0.0, a[i]].iter().any(|&p| {
                     [o[i], o[i] + b[i]].iter().any(|&q| {
                         let d = (p - q).abs();
-                        d > 0.0 && d < fuzzy
+                        d > 0.0 && d < within
                     })
                 })
         });
