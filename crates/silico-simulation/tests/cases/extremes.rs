@@ -10,6 +10,8 @@ use crate::file::{self, Case, Shape, Step};
 use crate::judged::within;
 use crate::{OnBody, Road};
 
+const STEEL: [f64; 2] = [210_000.0, 0.3];
+
 /// The file's bar, 100 × 10 × 10 mm in a corner of the axes, every length `scale` times as long.
 fn bar(scale: f64) -> Shape {
     let mut bar = file::read().shapes.remove("bar").unwrap();
@@ -31,16 +33,22 @@ fn bar(scale: f64) -> Shape {
     bar
 }
 
-/// What the bar comes to on elements of half its thickness, of `modulus` in megapascals. Run
-/// again it comes to the same, to the bit.
-fn run(scale: f64, modulus: f64, ratio: f64, fixtures: Value, loads: Value) -> Outcome {
+/// What `bar` comes to on elements of `size`, of `modulus` in megapascals. Run again it comes to
+/// the same, to the bit.
+fn run(
+    bar: Shape,
+    size: f64,
+    [modulus, ratio]: [f64; 2],
+    fixtures: Value,
+    loads: Value,
+) -> Outcome {
     let case = json!({
         "name": "extreme", "row": "", "kind": "exact", "shape": "bar", "note": "",
         "material": {"elastic_modulus": modulus, "poisson_ratio": ratio},
         "fixtures": fixtures, "loads": loads, "expected": [],
     });
     let case: Case = serde_json::from_value(case).unwrap();
-    let mut road = Road::new([("bar".to_string(), bar(scale))].into());
+    let mut road = Road::new([("bar".to_string(), bar)].into());
     let built = road.built("bar");
     let on = OnBody {
         case: &case,
@@ -49,7 +57,7 @@ fn run(scale: f64, modulus: f64, ratio: f64, fixtures: Value, loads: Value) -> O
         built: &built,
         solver: &road.solver(),
     };
-    let size = Length::rounded(5.0 * scale).unwrap();
+    let size = Length::rounded(size).unwrap();
     let run = || on.run(case.loads.as_deref().unwrap(), size).unwrap();
     let found = run();
     assert_eq!(run().outcome, found.outcome);
@@ -79,7 +87,13 @@ fn a_bar_of_any_size_and_stiffness_is_pulled_as_hooke_says() {
         let loads = json!([
             {"type": "pressure", "pressure": pull, "faces": ["x1"], "reversed": true},
         ]);
-        let outcome = run(scale, modulus, ratio, fixtures.clone(), loads);
+        let outcome = run(
+            bar(scale),
+            5.0 * scale,
+            [modulus, ratio],
+            fixtures.clone(),
+            loads,
+        );
         for node in &outcome.solved.stress {
             let off = (von_mises(&node.mean) - pull).abs() / pull;
             assert!(within(off, 1e-7), "{what}: {node:?}");
@@ -109,10 +123,65 @@ fn a_load_that_nothing_free_feels_moves_nothing() {
         (json!([pushed("y1", false), pushed("y1", true)]), [0.0; 3]),
     ] {
         let fixtures = json!([{"type": "fixed", "faces": ["x0"]}]);
-        let outcome = run(1.0, 210_000.0, 0.3, fixtures, loads);
+        let outcome = run(bar(1.0), 5.0, STEEL, fixtures, loads);
         let greatest = [&outcome.highest_stress, &outcome.greatest_movement];
         assert_eq!(greatest.map(|most| most.value), [0.0, 0.0]);
         let force = outcome.reactions.fixtures[0].force;
         assert!(within(norm(sub(force, pushes_back)), 1e-10), "{force:?}");
+    }
+}
+
+/// Pushed evenly on rollers, with a ratio of 0, a body doesn't move at its base, nor any way but
+/// down. So there a node's own force has next to no rounding, but the solver's is as much as
+/// anywhere (section 7.4): against its own alone the worst miss is 2.1 times it here, and grows as
+/// the nodes do.
+#[test]
+fn a_base_that_doesnt_move_balances_as_the_rest_does() {
+    let fixtures = json!([{"type": "roller", "faces": ["x0"]}, {"type": "roller", "faces": ["y0"]}, {"type": "roller", "faces": ["z0"]}]);
+    let loads = json!([{"type": "pressure", "pressure": 1, "faces": ["z1"], "reversed": false}]);
+    let outcome = run(bar(1.0), 2.15, [210_000.0, 0.0], fixtures, loads);
+    let missed = outcome.solved.balance.missed;
+    assert!(missed < 1.0, "{missed}");
+    let base = outcome.reactions.fixtures[2].force;
+    assert!(
+        within(norm(sub(base, [0.0, 0.0, 1000.0])), 1e-9),
+        "{base:?}"
+    );
+}
+
+/// Two rollers 10⁻⁴ rad apart barely hold a bar along y: its end leans, so that its normal is
+/// (1, −10⁻⁴, 0). That end alone can push back along y, so 1 N that way takes 10⁴ N along x, which
+/// the other roller gives back.
+#[test]
+fn two_rollers_nearly_parallel_hold_what_they_can() {
+    let lean = 1e-4;
+    let mut bar = bar(1.0);
+    let far = 100.0 + 10.0 * lean;
+    bar.pads[0].outline[2] = Step::To([far, 10.0]);
+    let slant = libm::hypot(1.0, lean);
+    let end = bar.faces.get_mut("x1").unwrap();
+    end.normal = Some([1.0 / slant, -lean / slant, 0.0]);
+    end.area *= slant;
+    end.centre[0] += 5.0 * lean;
+    let side = bar.faces.get_mut("y1").unwrap();
+    side.area = far * 10.0;
+    side.centre[0] = far / 2.0;
+    // Of a trapezium whose sides are 100 and `far` long, 10 apart.
+    let sides = 100.0 + far;
+    for name in ["z0", "z1"] {
+        let face = bar.faces.get_mut(name).unwrap();
+        face.area = sides * 5.0;
+        face.centre[0] = (100.0 * 100.0 + 100.0 * far + far * far) / (3.0 * sides);
+        face.centre[1] = 10.0 * (100.0 + 2.0 * far) / (3.0 * sides);
+    }
+    bar.volume = sides * 50.0;
+    bar.area = bar.faces.values().map(|face| face.area).sum();
+    let fixtures = json!([{"type": "roller", "faces": ["x0"]}, {"type": "roller", "faces": ["x1"]}, {"type": "roller", "faces": ["z0"]}]);
+    let loads = json!([{"type": "force", "force": 1, "share": "each", "faces": ["y1"], "along": "y", "reversed": false}]);
+    let outcome = run(bar, 5.0, [210_000.0, 0.0], fixtures, loads);
+    let by_hand = [[-1e4, 0.0, 0.0], [1e4, -1.0, 0.0], [0.0; 3]];
+    for (pushed, by_hand) in outcome.reactions.fixtures.iter().zip(by_hand) {
+        let off = norm(sub(pushed.force, by_hand)) / 1e4;
+        assert!(within(off, 1e-6), "{:?}, not {by_hand:?}", pushed.force);
     }
 }
