@@ -44,7 +44,7 @@ MEASURED = {
 def as_measured(name, size, read):
     """`read`, each row that names no allowance given its mesh's own."""
     def rows(run):
-        errors = iter(MEASURED[name][size])
+        errors = iter(MEASURED.get(name, {}).get(size, ()))
         return [(*row, 1.1 * next(errors) / 100 + 2e-4) if allowed is None else (*row, allowed) for *row, allowed in read(run)]
     return rows
 
