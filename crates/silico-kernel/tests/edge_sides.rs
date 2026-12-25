@@ -960,6 +960,25 @@ fn a_curve_that_gets_nowhere_is_a_point_and_one_that_isnt_there_is_occts_to_refu
 }
 
 #[test]
+fn an_edge_with_no_curve_on_a_curved_wall_is_occts_to_refuse() {
+    // The fixture's wall, swept 2 mm up z from a cubic whose first poles are (0, 4) and (1, 5),
+    // so it starts at 45° to the chord y = 4 that closes it: that's the angle at (0, 4, z).
+    let whole = String::from_utf8(text("extruded_bspline.brep")).unwrap();
+    let shape = from_text_brep(whole.as_bytes()).unwrap();
+    let edge = edge_at(&shape, [0.0, 4.0, 1.0]);
+    let sides = edge_sides(&shape, edge, [0.0, 4.0, 1.0]).unwrap();
+    assert_angle("where the cubic starts", &sides, 45.0, 1e-12);
+    // The same less that edge's curve on the wall's surface, by which alone its normal there is
+    // found: refused, naming the edge, and never the normal of some other place.
+    let on_the_wall = "2  1 1 0 0 2\n";
+    assert_eq!(whole.matches(on_the_wall).count(), 1);
+    let bare = from_text_brep(whole.replacen(on_the_wall, "", 1).as_bytes()).unwrap();
+    let e = edge_sides(&bare, edge, [0.0, 4.0, 1.0]).unwrap_err();
+    assert!(matches!(e.refusal(), Refusal::Occt { .. }), "{e:?}");
+    assert_eq!(e.refusal().elements(), [ElementRef::edge(edge)]);
+}
+
+#[test]
 fn an_edge_faces_dont_lie_on_two_sides_of_is_refused_saying_how_many() {
     let counted = |shape: &Shape| {
         let edges = describe_whole(shape).unwrap().edges;
