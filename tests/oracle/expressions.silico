@@ -1,0 +1,177 @@
+{
+  "silico": 1,
+  "units": {"length": "mm", "resolution": "1nm"},
+  "naming": 11,
+  "parameters": [
+    {"name": "depth", "kind": "length", "value": "=width * 2 / 3", "note": "Read before it's listed: 40"},
+    {"name": "width", "kind": "length", "value": 60},
+    {"name": "thickness", "kind": "length", "value": 8},
+    {"name": "margin", "kind": "length", "value": "=width / 2 - 20", "note": "10: the bare 20 takes width's millimetres (M7.0, decision 1)"},
+    {"name": "columns", "kind": "number", "value": 3},
+    {"name": "pitch", "kind": "length", "value": "=(width - 2 * margin) / (columns - 1)", "note": "20"},
+    {"name": "bore", "kind": "length", "value": "=0.2 in", "note": "5.08"},
+    {"name": "point", "kind": "angle", "value": "=180 deg - 62", "note": "118: the bare 62 takes the degrees beside it"}
+  ],
+  "features": [
+    {
+      "id": "s0000001",
+      "type": "sketch",
+      "v": 1,
+      "name": "driven_plate_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "p0000001", "x": 0, "y": 0, "construction": false},
+        {"id": "p0000002", "x": 60, "y": 0, "construction": false},
+        {"id": "p0000003", "x": 60, "y": 40, "construction": false},
+        {"id": "p0000004", "x": 0, "y": 40, "construction": false}
+      ],
+      "lines": [
+        {"id": "n0000001", "from": "p0000001", "to": "p0000002", "construction": false},
+        {"id": "n0000002", "from": "p0000002", "to": "p0000003", "construction": false},
+        {"id": "n0000003", "from": "p0000003", "to": "p0000004", "construction": false},
+        {"id": "n0000004", "from": "p0000004", "to": "p0000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": [
+        {"id": "k0000001", "type": "horizontal", "line": "n0000001"},
+        {"id": "k0000002", "type": "vertical", "line": "n0000002"},
+        {"id": "k0000003", "type": "horizontal", "line": "n0000003"},
+        {"id": "k0000004", "type": "vertical", "line": "n0000004"},
+        {"id": "k0000005", "type": "on", "point": "p0000001", "curve": "x_axis"},
+        {"id": "k0000006", "type": "on", "point": "p0000001", "curve": "y_axis"},
+        {"id": "k0000007", "type": "length", "line": "n0000001", "value": "=width", "driving": true},
+        {"id": "k0000008", "type": "length", "line": "n0000002", "value": "=depth", "driving": true}
+      ],
+      "note": "A rectangle from the origin, 60 by 40, both driven."
+    },
+    {
+      "id": "p0000001",
+      "type": "pad",
+      "v": 1,
+      "name": "driven_plate",
+      "sketch": "s0000001",
+      "extent": {"type": "one_side", "length": "=thickness", "reversed": true},
+      "note": "60 x 40 x 8, its top on xy. Expected: volume 19200; area 6400; faces 6; edges 12; vertices 8; box 0 0 -8 60 40 0; center 30 20 -4."
+    },
+    {
+      "id": "s0000002",
+      "type": "sketch",
+      "v": 1,
+      "name": "driven_pocket_profile",
+      "plane": "xy",
+      "points": [
+        {"id": "p0000001", "x": 10, "y": 25, "construction": false},
+        {"id": "p0000002", "x": 30, "y": 25, "construction": false},
+        {"id": "p0000003", "x": 30, "y": 35, "construction": false},
+        {"id": "p0000004", "x": 10, "y": 35, "construction": false}
+      ],
+      "lines": [
+        {"id": "n0000001", "from": "p0000001", "to": "p0000002", "construction": false},
+        {"id": "n0000002", "from": "p0000002", "to": "p0000003", "construction": false},
+        {"id": "n0000003", "from": "p0000003", "to": "p0000004", "construction": false},
+        {"id": "n0000004", "from": "p0000004", "to": "p0000001", "construction": false}
+      ],
+      "circles": [],
+      "arcs": [],
+      "constraints": [
+        {"id": "k0000001", "type": "horizontal", "line": "n0000001"},
+        {"id": "k0000002", "type": "vertical", "line": "n0000002"},
+        {"id": "k0000003", "type": "horizontal", "line": "n0000003"},
+        {"id": "k0000004", "type": "vertical", "line": "n0000004"},
+        {"id": "k0000005", "type": "distance_x", "a": "origin", "b": "p0000001", "value": "=margin", "driving": true},
+        {"id": "k0000006", "type": "distance_y", "a": "origin", "b": "p0000001", "value": "=depth - 15", "driving": true},
+        {"id": "k0000007", "type": "length", "line": "n0000001", "value": "=2 * margin", "driving": true},
+        {"id": "k0000008", "type": "length", "line": "n0000002", "value": "=margin", "driving": true}
+      ],
+      "note": "A rectangle 20 by 10 from (10, 25), its corner and its sides driven."
+    },
+    {
+      "id": "q0000001",
+      "type": "pocket",
+      "v": 1,
+      "name": "driven_pocket",
+      "base": "p0000001",
+      "sketch": "s0000002",
+      "extent": {"type": "one_side", "length": "=thickness / 4 + 1", "reversed": false},
+      "note": "20 x 10 x 3 cut from the top: 19200 - 600; its walls 60 x 3 more. Expected: volume 18600; area 6580; faces 11; edges 24; vertices 16; box 0 0 -8 60 40 0; center 30.3225806452 19.6774193548 -4.08064516129."
+    },
+    {
+      "id": "t0000001",
+      "type": "linear_pattern",
+      "v": 1,
+      "name": "driven_pocket_grid",
+      "base": "q0000001",
+      "copies": {"type": "features", "features": ["q0000001"]},
+      "directions": [
+        {
+          "along": "x",
+          "reversed": false,
+          "distribution": {"type": "extent", "length": "=pitch + margin / 2"},
+          "count": "=columns - 1"
+        },
+        {
+          "along": "y",
+          "reversed": true,
+          "distribution": {"type": "spacing", "length": "=depth / 2"},
+          "count": "=floor(columns / 2) + 1"
+        }
+      ],
+      "skip": [],
+      "note": "Two along x, 25 from first to last, and two along y, 20 apart toward the origin: 4 x 600 cut, at x 10 and 35 and y 5 and 25. Expected: volume 16800; area 7120; faces 26; edges 60; vertices 40; box 0 0 -8 60 40 0; center 29.6428571429 20 -4.35714285714."
+    },
+    {
+      "id": "s0000003",
+      "type": "sketch",
+      "v": 1,
+      "name": "driven_hole_point",
+      "plane": "xy",
+      "points": [
+        {"id": "p0000001", "x": 10, "y": 20, "construction": false}
+      ],
+      "lines": [],
+      "circles": [],
+      "arcs": [],
+      "constraints": [
+        {"id": "k0000001", "type": "distance_x", "a": "origin", "b": "p0000001", "value": "=margin", "driving": true},
+        {"id": "k0000002", "type": "distance_y", "a": "origin", "b": "p0000001", "value": "=depth / 2", "driving": true}
+      ],
+      "note": "One point, at (10, 20), between the pockets' rows."
+    },
+    {
+      "id": "h0000001",
+      "type": "hole",
+      "v": 1,
+      "name": "driven_counterbore",
+      "base": "t0000001",
+      "sketch": "s0000003",
+      "diameter": "=bore",
+      "head": {"type": "counterbore", "diameter": "=bore + 3", "depth": "=thickness / 4"},
+      "extent": {
+        "type": "blind",
+        "depth": "=thickness - 2",
+        "drill_point": {"type": "angle", "angle": "=point", "depth_to": "shoulder"},
+        "reversed": false
+      },
+      "note": "5.08 across and 6 deep to the shoulder of a 118 degree point, 2.54 / tan 59 past it, a counterbore 8.08 across and 2 deep: pi (4.04^2 x 2 + 2.54^2 x 4 + 2.54^3 / (3 tan 59)) cut; its counterbore's wall and floor, its wall, and its cone: 4 faces, 8 edges, 5 vertices more. Expected: volume 16606.0641014; area 7237.98267555; faces 30; edges 68; vertices 45; box 0 0 -8 60 40 0; center 29.8722585909 20 -4.3783616993."
+    },
+    {
+      "id": "t0000002",
+      "type": "linear_pattern",
+      "v": 1,
+      "name": "driven_hole_row",
+      "base": "h0000001",
+      "copies": {"type": "features", "features": ["h0000001"]},
+      "directions": [
+        {
+          "along": "x",
+          "reversed": false,
+          "distribution": {"type": "spacing", "length": "=pitch"},
+          "count": "=columns"
+        }
+      ],
+      "skip": [],
+      "note": "Three holes, 20 apart along x. Expected: volume 16218.1923042; area 7473.94802665; faces 38; edges 84; vertices 55; box 0 0 -8 60 40 0; center 29.6300450822 20 -4.42232178334."
+    }
+  ]
+}

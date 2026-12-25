@@ -9,15 +9,19 @@
 //! documents, and so do measures ([`measures`]: the core's `distance` and `angle` against
 //! FreeCAD's Measure, pairs of elements of a document's solids), and so do sketch edits
 //! ([`sketch_edit`]: a sketch and one edit, through Silico's `sketch_edit` and FreeCAD's
-//! Sketcher, compared modulo what docs/ports/sketch-edit.md says Silico does otherwise).
+//! Sketcher, compared modulo what docs/ports/sketch-edit.md says Silico does otherwise), and
+//! expressions ([`expressions`]: texts, each evaluated by Silico and by FreeCAD's engine;
+//! [`parametric`]: documents whose fields are expressions, FreeCAD's build driven by its own).
 
 pub mod case;
 pub mod compare;
 pub mod corpus;
+pub mod expressions;
 pub mod features;
 pub mod freecad;
 pub mod generate;
 pub mod measures;
+pub mod parametric;
 mod precise;
 pub mod silico;
 pub mod sketch;

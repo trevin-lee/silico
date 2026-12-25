@@ -5,13 +5,13 @@
 //! box (M4.6), FreeCAD-style measures, and meshes;
 //! and so does every sketch-feature case (M3.6), pattern case (M6.4), shell case (M6.10),
 //! hole case (M6.12), plane case (construction planes, Planes 3), helix case (Helix 4),
-//! draft case (M6.16), loft case (M6.L3), and sweep case (M6.S4), its document
-//! rebuilt twice by recompute,
+//! draft case (M6.16), loft case (M6.L3), sweep case (M6.S4), and parametric case (M7.7,
+//! its fields and dimensions expressions), its document rebuilt twice by recompute,
 //! and every measure case's answer (M4.5), as the command API writes it, its witness's
 //! points included, its document rebuilt twice.
-//! Their digests match a committed reference, recorded on the Mac, so CI on Linux checks
-//! that both platforms build every case the same, bit for bit. Rerecord (only with the
-//! maintainer's agreement, as for tests/determinism/stress-reference.json) with
+//! Their digests match a committed reference, recorded on one platform, so CI on Linux and
+//! on macOS ARM checks that both build every case the same, bit for bit. Rerecord (only with
+//! the maintainer's agreement, as for tests/determinism/stress-reference.json) with
 //! `SILICO_DETERMINISM_RECORD=1 cargo nextest run -p silico-oracle --test determinism`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -27,7 +27,7 @@ use silico_core::pool::KernelPool;
 use silico_core::recompute::{FeatureOutcome, Recompute};
 use silico_core::views::NAMED_VIEWS;
 use silico_oracle::measures::{self, Answer};
-use silico_oracle::{Case, features, generate, load, silico::build_with_history};
+use silico_oracle::{Case, features, generate, load, parametric, silico::build_with_history};
 use silico_protocol::{Projection, SweepKind};
 
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/oracle");
@@ -210,8 +210,8 @@ fn run(cases: &[Case]) -> Digests {
 
 /// Every sketch-feature case's digests (M3.6), every pattern case's (M6.4), every shell
 /// case's (M6.10), every hole case's (M6.12), every plane case's (Planes 3), every
-/// helix case's (Helix 4), every draft case's (M6.16), every loft case's (M6.L3), and
-/// every sweep case's (M6.S4):
+/// helix case's (Helix 4), every draft case's (M6.16), every loft case's (M6.L3), every
+/// sweep case's (M6.S4), and every parametric case's, of each of its documents (M7.7):
 /// each document rebuilt by recompute on a fresh pool and sketch worker, each case's solid
 /// as its feature built it (its last step's history), digested on a fresh worker, under
 /// the case's name.
@@ -226,6 +226,11 @@ fn run_features() -> Digests {
     let drafts = digests_of_cases(&features::load_drafts(dir).unwrap().unwrap());
     let lofts = digests_of_cases(&features::load_lofts(dir).unwrap().unwrap());
     let sweeps = digests_of_cases(&features::load_sweeps(dir).unwrap().unwrap());
+    let models = parametric::load(dir).unwrap();
+    assert_eq!(models.len(), parametric::MODELS.len());
+    let driven = models
+        .iter()
+        .flat_map(|model| digests_of_cases(&model.cases));
     for (name, found) in patterns
         .into_iter()
         .chain(shells)
@@ -235,6 +240,7 @@ fn run_features() -> Digests {
         .chain(drafts)
         .chain(lofts)
         .chain(sweeps)
+        .chain(driven)
     {
         assert!(
             digests.insert(name.clone(), found).is_none(),
