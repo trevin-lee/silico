@@ -3,7 +3,7 @@
 
 use std::f64::consts::PI;
 
-use silico_protocol::describe::{FaceDescription, FaceOrientation};
+use silico_protocol::{FaceDescription, FaceOrientation};
 
 use super::super::*;
 use super::block::{Case, block};
@@ -95,6 +95,40 @@ fn a_force_acts_through_the_middle_of_its_face() {
     }
 }
 
+/// A solid's face can be reversed, and the kernel's normal of it is out of the solid already:
+/// half of a real one's are. So a force into it is as into any other.
+#[test]
+fn a_force_into_a_reversed_face_pushes_in() {
+    let mut block = Block::new();
+    block.body[1].orientation = FaceOrientation::Reversed;
+    let into = Load::Force(force(&[1], 500.0, Share::Each, Along::Normal));
+    near(
+        block.loaded(&[into]).loads[0].force,
+        [-500.0, 0.0, 0.0],
+        1e-11,
+    );
+}
+
+/// Each node has its part of the area as the facet curves, and not a flat facet's. The bowed
+/// facet of `skins.rs` has −1/100, 1/200, 1/200, 17/75, 37/150, and 17/75 of its 7/10, so of
+/// 210 N down, whichever way it faces, they have −3, 1.5, 1.5, 68, 74, and 68.
+#[test]
+fn a_force_is_spread_as_its_facet_curves() {
+    let straight = one_element();
+    let tenth = |at: &[f64; 3]| at.map(|c| c / 10.0);
+    let mut nodes: Vec<_> = straight.nodes().iter().map(tenth).collect();
+    nodes[5] = [0.65, 0.65, 0.0];
+    let mesh = Mesh::new(nodes, straight.elements().to_vec()).unwrap();
+    let nodes = [0, 1, 2, 4, 5, 6];
+    let skin = Skin::new(&mesh, &[Facet { face: 0, nodes }]).unwrap();
+    let body = [flat([0.0, 0.0, -1.0], 0.7)];
+    let load = Load::Force(force(&[0], 210.0, Share::Each, DOWN));
+    let loaded = Loaded::new(&mesh, &skin, &body, &[load]).unwrap();
+    for (node, down) in nodes.into_iter().zip([-3.0, 1.5, 1.5, 68.0, 74.0, 68.0]) {
+        near(loaded.forces[node as usize], [0.0, 0.0, -down], 1e-11);
+    }
+}
+
 /// `each` gives every face the whole force, and `total` gives it to them by area: the end at
 /// x = 40 has 200 mm² and the side at y = 20 has 400, so of 600 N they take 200 and 400. The
 /// shares are in the study's order, and known with no mesh.
@@ -118,6 +152,8 @@ fn a_force_is_shared_as_its_study_says() {
     let into = force(&[1, 3], 600.0, Share::Total, Along::Normal);
     let loaded = block.loaded(&[Load::Force(into), Load::Force(total)]);
     near(loaded.loads[0].force, [-200.0, -400.0, 0.0], 1e-11);
+    // Both faces are shown pushed, of 5 × 3 nodes each, 3 of them on both.
+    assert!(matches!(&loaded.shown[0], ShownLoad::Force(on) if on.len() == 27));
     near(loaded.loads[1].force, [0.0, 0.0, -600.0], 1e-11);
     // 200 at (40, 10, 5) and 400 at (20, 20, 5), each down.
     let moment = [
@@ -176,6 +212,11 @@ fn a_force_on_a_round_face_is_what_was_typed() {
     let loaded = Loaded::new(&mesh, &skin, &body, &[Load::Force(both), bore]).unwrap();
     near(loaded.loads[0].force, [0.0, 0.0, -700.0], 1e-11);
     near(loaded.loads[1].force, [0.0, 0.0, -300.0], 1e-11);
+    // It acts through the bore's own middle. A quadratic arc of 30° at a radius of 30 has its
+    // centroid 29.656189 from the axis, and the three of them, at 15°, 45°, and 75°, have
+    // theirs at x = y = 19.097119. (A circle's would be 60 ÷ π, 19.098593.)
+    let moment = [-5729.136, 5729.136, 0.0];
+    near(loaded.loads[1].moment([0.0; 3]), moment, 0.01);
     let area: f64 = skin.parts(0).unwrap().values().map(|part| part.area).sum();
     let ratio = area / (300.0 * PI);
     assert!((ratio - 0.999_923_357).abs() < 1e-6, "{ratio}");
@@ -210,7 +251,7 @@ fn a_pressure_pushes_into_every_point_of_its_face() {
     near(loaded.loads[2].force, [2000.0, 2000.0, 0.0], 1e-10);
     // Down on the end, by 3 MPa on the mesh's own area of it. A quadratic arc of 30° through
     // three points of a circle has R² sin 15° (4 − cos 15°) ÷ 3 inside it, by Green's theorem,
-    // where the circle has R² π ÷ 12, 1.0001555 of that.
+    // where the circle has R² π ÷ 12, 1.0001553 of that.
     let arc = libm::sin(PI / 12.0) * (4.0 - libm::cos(PI / 12.0)) / 3.0;
     let end = 3.0 * (50.0 * 50.0 - 30.0 * 30.0) * arc;
     near(loaded.loads[3].force, [0.0, 0.0, -3.0 * end], 1e-10);

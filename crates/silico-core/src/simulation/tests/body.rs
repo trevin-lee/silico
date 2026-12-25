@@ -1,8 +1,7 @@
 //! A block's faces for the tests: which facets of its mesh are on each, and each as the
 //! kernel would describe it.
 
-use silico_protocol::Axis;
-use silico_protocol::describe::{FaceDescription, FaceOrientation, Surface};
+use silico_protocol::{Axis, FaceDescription, FaceOrientation, Surface};
 
 use super::super::*;
 use super::block::block;

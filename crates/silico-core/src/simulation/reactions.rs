@@ -64,7 +64,7 @@ impl Reactions {
 /// fixtures that share it equally. Fixed ones take it all. Where there are only rollers it's
 /// written along their normals, the smallest way there is, and what's along none of them
 /// isn't the fixtures'.
-fn shared(on: &[On], force: [f64; 3]) -> Vec<([f64; 3], BTreeSet<usize>)> {
+pub(super) fn shared(on: &[On], force: [f64; 3]) -> Vec<([f64; 3], BTreeSet<usize>)> {
     let fixed = on.iter().filter(|on| on.along.is_none());
     let fixed: BTreeSet<usize> = fixed.map(|on| on.fixture).collect();
     if !fixed.is_empty() {
@@ -95,12 +95,16 @@ fn shared(on: &[On], force: [f64; 3]) -> Vec<([f64; 3], BTreeSet<usize>)> {
     for along in &held {
         let mut row: Vec<f64> = normals.iter().map(|(n, _)| dot(*along, *n)).collect();
         let mut sum = dot(*along, force);
-        for (q, y) in &rows {
-            let by = product(&row, q);
-            for (part, q) in row.iter_mut().zip(q) {
-                *part -= by * q;
+        // Twice, as `adds` does. What a short row has left of the others after once is small
+        // beside what it was, and not beside what it is.
+        for _ in 0..2 {
+            for (q, y) in &rows {
+                let by = product(&row, q);
+                for (part, q) in row.iter_mut().zip(q) {
+                    *part -= by * q;
+                }
+                sum -= by * y;
             }
-            sum -= by * y;
         }
         let size = product(&row, &row).sqrt();
         rows.push((row.iter().map(|part| part / size).collect(), sum / size));

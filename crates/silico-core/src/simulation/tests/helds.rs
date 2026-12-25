@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use silico_protocol::describe::FaceDescription;
+use silico_protocol::FaceDescription;
 use silico_protocol::vec3::{dot, norm};
 
 use super::super::holds::HOLDING;
@@ -22,13 +22,22 @@ fn tilted(sine: f64) -> [f64; 3] {
     [(1.0 - sine * sine).sqrt(), sine, 0.0]
 }
 
+/// A face of [`left`]'s, each on a roller of its own number.
+fn own(face: u32) -> RollersFace {
+    RollersFace {
+        fixture: face as usize,
+        face,
+    }
+}
+
 /// What rollers leave free, one on each of these normals.
 pub(super) fn left(normals: &[[f64; 3]]) -> Freedom {
     let body: Vec<_> = normals.iter().map(|&normal| flat(normal, 100.0)).collect();
     let rollers: Vec<_> = (0..)
         .take(body.len())
-        .map(|face| Fixture::Roller(vec![face]));
-    Freedom::new(&body, &rollers.collect::<Vec<_>>()).unwrap()
+        .map(|face| Fixture::Roller(vec![face]))
+        .collect();
+    Freedom::new(&body, &rollers).unwrap()
 }
 
 /// Each motion as the design names it, by its axis where it has one.
@@ -52,7 +61,8 @@ fn named(freedom: &Freedom) -> Vec<String> {
 /// The design's table, each worked by hand.
 #[test]
 fn whats_left_free_is_named() {
-    let table: [(&[[f64; 3]], &[&str]); 9] = [
+    let half = 3.0_f64.sqrt() / 2.0;
+    let table: [(&[[f64; 3]], &[&str]); 12] = [
         (
             &[],
             &[
@@ -81,6 +91,16 @@ fn whats_left_free_is_named() {
                 "turns about (0.6, 0.8, 0)",
             ],
         ),
+        // The first of its components settles its sign, and not the greatest: X less its part
+        // along (−0.6, 0.8, 0) is (0.64, 0.48, 0).
+        (
+            &[[-0.6, 0.8, 0.0]],
+            &[
+                "slides along z",
+                "slides along (0.8, 0.6, 0)",
+                "turns about (0.6, -0.8, 0)",
+            ],
+        ),
         // X is in its plane, so what's left is square to both; and each is told by the way
         // that makes its first component positive.
         (
@@ -97,7 +117,14 @@ fn whats_left_free_is_named() {
             &[X, [-1.0, 0.0, 0.0]],
             &["slides along y", "slides along z", "turns about x"],
         ),
+        // Three in one plane, as a prism's sides are, hold no more than two.
+        (
+            &[X, [-0.5, half, 0.0], [-0.5, -half, 0.0]],
+            &["slides along z"],
+        ),
         (&[X, Y, Z], &[]),
+        // Neither square nor in one plane.
+        (&[X, [0.6, 0.8, 0.0], [0.0, 0.6, 0.8]], &[]),
     ];
     for (normals, free) in table {
         let left = left(normals);
@@ -124,6 +151,22 @@ fn a_slant_with_no_axis_in_it_is_told_by_x() {
     }
 }
 
+/// Two slants share a line that's no axis: (0.6, 0.8, 0) crossed with (0, 0.6, 0.8) is
+/// (0.64, −0.48, 0.36), which is (16, −12, 9) ÷ √481. It's the same in either order.
+#[test]
+fn two_slants_leave_the_line_they_share() {
+    let (one, other) = ([0.6, 0.8, 0.0], [0.0, 0.6, 0.8]);
+    let by_hand = [16.0, -12.0, 9.0].map(|c| c / 481.0_f64.sqrt());
+    for normals in [[one, other], [other, one]] {
+        let left = left(&normals);
+        let [Motion { kind, direction }] = left.motions[..] else {
+            panic!("{:?}", left.motions);
+        };
+        assert_eq!(kind, MotionKind::Slide);
+        near(direction, by_hand, 1e-15);
+    }
+}
+
 /// A fixed face holds everything, wherever it is among them.
 #[test]
 fn a_fixed_face_leaves_nothing_free() {
@@ -145,18 +188,16 @@ fn a_fixed_face_leaves_nothing_free() {
 fn two_rollers_hold_two_directions_past_the_holding_angle() {
     let (under, over) = (0.999e-6, 1.001e-6);
     assert_eq!(named(&left(&[X, tilted(over)])), ["slides along z"]);
-    let near_miss = left(&[X, tilted(under)]);
-    assert_eq!(
-        named(&near_miss),
-        ["slides along y", "slides along z", "turns about x"]
-    );
-    let nearly = near_miss.nearly.unwrap();
-    let face = |face: u32| RollersFace {
-        fixture: face as usize,
-        face,
-    };
-    assert_eq!((nearly.face, nearly.to), (face(1), vec![face(0)]));
-    assert!((nearly.degrees - under * 180.0 / std::f64::consts::PI).abs() < 1e-14);
+    for normals in [[X, tilted(under)], [tilted(under), X]] {
+        let near_miss = left(&normals);
+        assert_eq!(
+            named(&near_miss),
+            ["slides along y", "slides along z", "turns about x"]
+        );
+        let nearly = near_miss.nearly.unwrap();
+        assert_eq!((nearly.face, nearly.to), (own(1), vec![own(0)]));
+        assert!((nearly.degrees - under * 180.0 / std::f64::consts::PI).abs() < 1e-14);
+    }
     // The other way round they're as close.
     let opposite = tilted(under).map(|c| -c);
     let nearly = left(&[X, opposite]).nearly.unwrap();
@@ -167,27 +208,61 @@ fn two_rollers_hold_two_directions_past_the_holding_angle() {
     assert!(left(&[X, tilted(8.8e-9)]).nearly.is_some());
 }
 
-/// The nearest of several, and what it's near to. A third face can be far from each of two and
-/// yet all but in the plane of their normals; then it's told of both.
+/// The nearest of several to holding a direction more, and what it's near to: the one face
+/// that holds, or the line that two leave free.
 #[test]
 fn the_face_that_came_nearest_is_told_with_what_it_is_near() {
-    let face = |face: u32| RollersFace {
-        fixture: face as usize,
-        face,
-    };
     // The second is the farthest from X, but towards Y, which the last holds. Of those that
     // lean towards Z the fourth is the first of the two that lean most.
     let up = |sine: f64| [(1.0 - sine * sine).sqrt(), 0.0, sine];
     let freedom = left(&[X, tilted(9e-7), up(3e-7), up(-6e-7), up(6e-7), Y]);
     assert_eq!(named(&freedom), ["slides along z"]);
     let nearly = freedom.nearly.unwrap();
-    assert_eq!((nearly.face, nearly.to), (face(3), vec![face(0)]));
+    assert_eq!((nearly.face, nearly.to), (own(3), vec![own(0), own(5)]));
     assert!((nearly.degrees - 6e-7_f64.to_degrees()).abs() < 1e-14);
-    // (0.6, 0.8, 4 × 10⁻⁷), which is 53° from X and 37° from Y.
-    let between = [0.6, 0.8, 4e-7];
-    let nearly = left(&[X, Y, between]).nearly.unwrap();
-    assert_eq!((nearly.face, nearly.to), (face(2), vec![face(0), face(1)]));
+    // With none along Y the second is the one.
+    let nearly = left(&[X, up(3e-7), tilted(9e-7), up(-6e-7)])
+        .nearly
+        .unwrap();
+    assert_eq!((nearly.face, nearly.to), (own(2), vec![own(0)]));
+    assert!((nearly.degrees - 9e-7_f64.to_degrees()).abs() < 1e-14);
+    // (0.6, 0.8, 4 × 10⁻⁷) is 53° from X and 37° from Y, and all but square to Z.
+    let nearly = left(&[X, Y, [0.6, 0.8, 4e-7]]).nearly.unwrap();
+    assert_eq!((nearly.face, nearly.to), (own(2), vec![own(0), own(1)]));
     assert!((nearly.degrees - 4e-7_f64.to_degrees()).abs() < 1e-14);
+    // A little past the limit it holds the last.
+    assert_eq!(left(&[X, Y, [0.6, 0.8, 1.1e-6]]), Freedom::default());
+}
+
+/// A third face 5 × 10⁻⁷ from the first, but towards the second, comes no nearer to holding
+/// the way that's left than either does. So nothing is said of it, however the body is turned:
+/// here by the angle of (0.6, 0.8), where a rounding is left of it and not 0.
+#[test]
+fn a_face_near_another_isnt_blamed_for_a_slide_it_couldnt_hold() {
+    let normals = [
+        [0.6, 0.8, 0.0],
+        [0.8, -0.6, 0.0],
+        [0.6000004, 0.7999997, 0.0],
+    ];
+    let freedom = left(&normals);
+    assert_eq!(named(&freedom), ["slides along z"]);
+    assert_eq!(freedom.nearly, None);
+}
+
+/// A face is told by its own number and its roller's: here one roller on the second and the
+/// third of a body's faces, and another on the first.
+#[test]
+fn a_face_is_told_with_the_roller_that_lists_it() {
+    let body = [
+        flat(tilted(3e-7), 1.0),
+        flat(X, 1.0),
+        flat(tilted(5e-7), 1.0),
+    ];
+    let rollers = [Fixture::Roller(vec![1, 2]), Fixture::Roller(vec![0])];
+    let nearly = Freedom::new(&body, &rollers).unwrap().nearly.unwrap();
+    let of = |fixture, face| RollersFace { fixture, face };
+    assert_eq!((nearly.face, nearly.to), (of(0, 2), vec![of(0, 1)]));
+    assert!((nearly.degrees - 2.864_789e-5).abs() < 1e-11);
 }
 
 /// Three normals 0.9 × 10⁻⁶ from each other, in the order they come. From the first, the
@@ -201,6 +276,18 @@ fn three_normals_close_together_are_taken_in_their_order() {
         named(&from_the_middle),
         ["slides along y", "slides along z", "turns about x"]
     );
+    // It's the study's order, within a roller and from one to the next, and not the body's.
+    let body = [first, middle, last].map(|normal| flat(normal, 1.0));
+    let free = |rollers: &[&[u32]]| {
+        let rollers: Vec<_> = rollers
+            .iter()
+            .map(|faces| Fixture::Roller(faces.to_vec()))
+            .collect();
+        Freedom::new(&body, &rollers).unwrap().motions.len()
+    };
+    assert_eq!(free(&[&[0, 1, 2]]), 1);
+    assert_eq!(free(&[&[1, 0, 2]]), 3);
+    assert_eq!(free(&[&[1], &[0], &[2]]), 3);
 }
 
 /// A direction a rounding off an axis is that axis, and points along it: here −10⁻¹⁷ comes
@@ -226,6 +313,11 @@ fn faces_in_one_plane_hold_one_direction() {
         .map(|k| flat([bit(0.6, k % 3), bit(0.8, k % 5), 1e-17 * k as f64], 1.0))
         .collect();
     let freedom = Freedom::new(&body, &[Fixture::Roller((0..1000).collect())]).unwrap();
+    assert_eq!(freedom.motions.len(), 3);
+    assert_eq!(freedom.nearly, None);
+    // Nor does one that's listed twice hold more.
+    let body = [flat([0.36, 0.48, 0.8], 1.0)];
+    let freedom = Freedom::new(&body, &[Fixture::Roller(vec![0, 0])]).unwrap();
     assert_eq!(freedom.motions.len(), 3);
     assert_eq!(freedom.nearly, None);
 }
@@ -284,6 +376,14 @@ fn a_fixed_face_holds_its_nodes_every_way() {
         let holds = Holds::new(&skin, &body, &fixtures).unwrap();
         // 9 on each, 3 of them on both.
         assert_eq!(holds.held.len(), 15);
+        for (fixture, shown) in fixtures.iter().zip(&holds.shown) {
+            let (kind, face) = match fixture {
+                Fixture::Roller(_) => (FixtureKind::Roller, 0),
+                Fixture::Fixed(_) => (FixtureKind::Fixed, 2),
+            };
+            assert_eq!((shown.kind, shown.nodes.len()), (kind, 9));
+            assert_eq!(shown.nodes, skin.nodes(&[face]).unwrap());
+        }
         for (&node, held) in &holds.held {
             let at = mesh.nodes()[node as usize];
             let by_hand = if at[1] == 0.0 {

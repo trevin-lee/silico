@@ -2,6 +2,8 @@
 
 use silico_protocol::vec3::norm;
 
+use super::super::holds::On;
+use super::super::reactions::shared;
 use super::super::*;
 use super::block::{Case, block};
 use super::body::{facets, flat, near, sides};
@@ -197,6 +199,27 @@ fn more_normals_than_directions_take_the_smallest_shares() {
     }
 }
 
+/// Where there are more normals than directions and two rollers have one of them, the smallest
+/// is over the normals: along X, 120° from it, and 240°, a force of 6 N along X is 4, −2, and
+/// −2 of them, by two thirds of its parts. The two on X then have 2 each. (The smallest over
+/// the rollers would give those 2.4.)
+#[test]
+fn a_normal_two_rollers_have_counts_once_among_the_shares() {
+    let root = 3.0_f64.sqrt();
+    let normals = [X, [-0.5, root / 2.0, 0.0], [-0.5, -root / 2.0, 0.0]];
+    let four = [roller(&[0]), roller(&[0]), roller(&[1]), roller(&[2])];
+    let pushed = at_a_corner(normals, &four, [0.0; 3], [6.0, 0.0, 0.0]);
+    let by_hand = [
+        [2.0, 0.0, 0.0],
+        [2.0, 0.0, 0.0],
+        [1.0, -root, 0.0],
+        [1.0, root, 0.0],
+    ];
+    for (pushed, by_hand) in pushed.iter().zip(by_hand) {
+        near(*pushed, by_hand, 1e-14);
+    }
+}
+
 /// Rollers with one normal share its part equally, whichever way round each has it, and one
 /// that has it on two faces counts once. Normals 0.9 × 10⁻⁶ apart are one, the first.
 #[test]
@@ -218,6 +241,49 @@ fn rollers_with_one_normal_share_it_equally() {
     near(sum, [5.0, 6.0, 8.0], 1e-8);
 }
 
+/// Two normals 2 × 10⁻⁶ apart with a third across them. By hand 1 N along Z is 5 × 10⁵ of the
+/// third, whose part along X takes −2.5 × 10¹¹ of the second to undo, and that one's along Y
+/// 2.5 × 10¹¹ of the first. So the rows they're worked from have to be square to each other to
+/// the last bits: made so once, not twice, the parts come to 39 N along X.
+#[test]
+fn shares_past_the_limit_still_come_to_the_nodes_force() {
+    let three = [roller(&[0]), roller(&[1]), roller(&[2])];
+    let normals = [Y, [2e-6, 1.0, 0.0], [1.0, 0.0, 2e-6]];
+    let pushed = at_a_corner(normals, &three, [0.0; 3], [0.0, 0.0, 1.0]);
+    near(pushed[2], [5e5, 0.0, 1.0], 1e-3);
+    let sum: [f64; 3] = std::array::from_fn(|axis| pushed.iter().map(|part| part[axis]).sum());
+    near(sum, [0.0, 0.0, 1.0], 1e-3);
+}
+
+/// Two normals nearer each other than the limit are two all the same where the later one holds
+/// a direction those before it don't. X and Y hold two here, a third face's normal is
+/// 0.5 × 10⁻⁶ out of their plane, and a fourth's 1.2 × 10⁻⁶, which holds Z. With c₃ + c₄ = s,
+/// X has −0.6 s and Y −0.8 s, and c₃ ÷ 2 + 1.2 c₄ has to be 1.09 × 10⁶; of those the smallest
+/// is c₃ = −10⁵ and c₄ = 9.5 × 10⁵.
+#[test]
+fn a_normal_that_holds_a_direction_is_never_taken_for_another() {
+    let normals = [X, Y, [0.6, 0.8, 0.5e-6], [0.6, 0.8, 1.2e-6]];
+    let on: Vec<_> = (0..)
+        .zip(normals)
+        .map(|(fixture, normal)| On {
+            fixture,
+            along: Some(normal),
+        })
+        .collect();
+    let by_hand = [
+        [-510_000.0, 0.0, 0.0],
+        [0.0, -680_000.0, 0.0],
+        [-60_000.0, -80_000.0, -0.05],
+        [570_000.0, 760_000.0, 1.14],
+    ];
+    let shared = shared(&on, [0.0, 0.0, 1.09]);
+    assert_eq!(shared.len(), 4);
+    for (at, ((part, rollers), by_hand)) in shared.iter().zip(by_hand).enumerate() {
+        assert_eq!(*rollers, [at].into());
+        near(*part, by_hand, 1e-3);
+    }
+}
+
 /// The parts add up to what the node has along what's held, whatever the normals: a third all
 /// but in the plane of the first two holds no direction, and gives none of what's across it.
 #[test]
@@ -227,6 +293,11 @@ fn a_normal_that_holds_no_direction_gives_only_whats_held() {
     let pushed = at_a_corner([X, Y, between], &three, [0.0; 3], [100.0, -50.0, 1e6]);
     let sum: [f64; 3] = std::array::from_fn(|axis| pushed.iter().map(|part| part[axis]).sum());
     near(sum, [100.0, -50.0, 0.0], 1e-12);
+    // In that plane the smallest shares are 94, −58, and 10.
+    let by_hand = [[94.0, 0.0, 0.0], [0.0, -58.0, 0.0], [6.0, 8.0, 0.0]];
+    for (pushed, by_hand) in pushed.iter().zip(by_hand) {
+        near(*pushed, by_hand, 1e-9);
+    }
     assert!(pushed.iter().all(|part| part[2] == 0.0), "{pushed:?}");
 }
 

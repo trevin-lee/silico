@@ -201,7 +201,8 @@ proptest! {
 
     /// Three rollers that meet at a node, some of them all but parallel. What's left free is
     /// square to each normal, by the holding angle. And what the three push with adds up to
-    /// the node's force less its part along what's free, however large each one's share is.
+    /// the node's force less its part along what's free, to what rounding is worth in the
+    /// greatest share, which can be 10¹⁵ N.
     #[test]
     fn rollers_push_with_what_they_hold_and_no_more(
         from in [direction(), direction()],
@@ -229,9 +230,11 @@ proptest! {
         }
         let rollers = [0, 1, 2].map(|face| roller(&[face]));
         let pushed = at_a_corner(normals, &rollers, [0.0; 3], force);
+        let greatest = pushed.iter().flatten().fold(1e3_f64, |most, part| most.max(part.abs()));
         for axis in 0..3 {
             let sum: f64 = pushed.iter().map(|part| part[axis]).sum();
-            prop_assert!((sum - held[axis]).abs() < 1e-5, "{pushed:?}, {held:?}, {normals:?}");
+            let off = (sum - held[axis]).abs();
+            prop_assert!(off < 1e-14 * greatest, "{pushed:?}, {held:?}, {normals:?}");
         }
     }
 
@@ -281,9 +284,10 @@ proptest! {
         for (wrench, middle) in loaded.loads.iter().zip(middles) {
             for axis in 0..3 {
                 prop_assert!((wrench.force[axis] - 100.0 * along[axis]).abs() < 1e-10);
-                // 100 N at up to 17,000 mm from the origin, to 10⁻¹³ of that.
+                // At 10⁴ from the origin a place is rounded by 10⁻¹², which moves the middle
+                // of a facet 0.1 across by up to 10⁻⁸ of what 100 N acts at.
                 let turned = wrench.moment(place(middle))[axis];
-                prop_assert!(turned.abs() < 2e-7, "{turned}");
+                prop_assert!(turned.abs() < 2e-6, "{turned}");
             }
         }
         let all = Load::Pressure {

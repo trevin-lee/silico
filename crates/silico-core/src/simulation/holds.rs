@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use silico_protocol::describe::FaceDescription;
+use silico_protocol::FaceDescription;
 use silico_protocol::vec3::{cross, dot, norm, normalize, sub};
 
 use super::loads::normal;
@@ -152,10 +152,10 @@ pub struct Freedom {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Nearly {
     pub face: RollersFace,
-    /// The face whose normal its own is so close to; or the two, where it's close to neither
-    /// and yet to the plane both are in.
+    /// The faces that hold what's held: one, which it's all but parallel to; or two, and it's
+    /// all but parallel to the line they leave free.
     pub to: Vec<RollersFace>,
-    /// The angle between them.
+    /// How far from parallel it is.
     pub degrees: f64,
 }
 
@@ -176,7 +176,7 @@ impl Freedom {
     /// so the directions held settle the turns too.
     pub fn new(body: &[FaceDescription], fixtures: &[Fixture]) -> Result<Self, Error> {
         let mut held: Vec<[f64; 3]> = Vec::new();
-        // The faces that hold them, and then the rest.
+        // The faces that hold them, one each, and then the rest.
         let (mut holding, mut idle) = (Vec::new(), Vec::new());
         for (fixture, says) in fixtures.iter().enumerate() {
             match says {
@@ -184,14 +184,14 @@ impl Freedom {
                 Fixture::Roller(faces) => {
                     for &face in faces {
                         let normal = normal(body, face)?;
-                        let added = adds(&held, normal);
-                        let list = if added.is_some() {
-                            &mut holding
-                        } else {
-                            &mut idle
-                        };
-                        list.push((RollersFace { fixture, face }, normal));
-                        held.extend(added);
+                        let face = RollersFace { fixture, face };
+                        match adds(&held, normal) {
+                            Some(along) => {
+                                holding.push(face);
+                                held.push(along);
+                            }
+                            None => idle.push((face, normal)),
+                        }
                     }
                 }
             }
@@ -225,7 +225,7 @@ impl Freedom {
         };
         Ok(Self {
             motions,
-            nearly: nearly(&held, &holding, &idle),
+            nearly: nearly(&held, holding, &idle),
         })
     }
 }
@@ -244,10 +244,10 @@ fn across(along: [f64; 3]) -> [[f64; 3]; 2] {
 }
 
 /// Which of the faces that are `idle` came nearest to holding a direction more than `held`,
-/// which the faces `holding` do. None where what they leave to hold would be shown as nothing.
+/// which the faces `holding` do. None where the angle left would be shown as nothing.
 fn nearly(
     held: &[[f64; 3]],
-    holding: &[(RollersFace, [f64; 3])],
+    holding: Vec<RollersFace>,
     idle: &[(RollersFace, [f64; 3])],
 ) -> Option<Nearly> {
     let mut nearest = None;
@@ -256,19 +256,17 @@ fn nearly(
         let part = norm(square(held, normal));
         if part > most {
             most = part;
-            nearest = Some((face, normal));
+            nearest = Some(face);
         }
     }
-    let (face, normal) = nearest?;
-    let apart = |other: [f64; 3]| norm(cross(normal, other));
-    let beside = holding.iter().find(|(_, other)| apart(*other) <= HOLDING);
-    let (to, sine) = match beside {
-        Some(&(other, along)) => (vec![other], apart(along)),
-        None => (holding.iter().map(|(other, _)| *other).collect(), most),
-    };
+    let face = nearest?;
     // An angle this small is its own sine.
-    let degrees = sine.to_degrees();
-    (degrees > SHOWN).then_some(Nearly { face, to, degrees })
+    let degrees = most.to_degrees();
+    (degrees > SHOWN).then_some(Nearly {
+        face,
+        to: holding,
+        degrees,
+    })
 }
 
 const AXES: [(OriginAxis, [f64; 3]); 3] = [

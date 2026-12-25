@@ -1,8 +1,8 @@
 //! What a study's loads put on the nodes of its mesh (docs/design/simulation.md, sections 2.1
 //! and 2.2).
 
-use silico_protocol::describe::{FaceDescription, Surface};
 use silico_protocol::vec3::{cross, dot};
+use silico_protocol::{FaceDescription, Surface};
 
 use super::element::{self, outer};
 use super::skin::{Skin, once};
