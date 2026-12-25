@@ -1,0 +1,6 @@
+{
+  "session": "s1",
+  "revision": 1,
+  "parameter": {"name": "corner_r", "kind": "length", "value": "=thickness / 2", "note": "Outside corners"},
+  "before": "hole_d"
+}

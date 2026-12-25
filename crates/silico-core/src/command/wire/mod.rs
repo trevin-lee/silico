@@ -39,7 +39,9 @@
 //! `distance`, and `angle`; [`render`]; [`export`]; [`drag`], for `drag_begin`,
 //! `drag_move`, and `drag_end`; [`meshes`]; [`sketch`]; and [`sketch_edits`], for `sketch_add`,
 //! `sketch_remove`, `sketch_split`, `sketch_trim`, `sketch_unjoin`, `sketch_merge`,
-//! `sketch_extend`, and `sketch_join`; [`pattern`]; [`hole_sizes`]; [`plane`]; and [`draft`]).
+//! `sketch_extend`, and `sketch_join`; [`pattern`]; [`hole_sizes`]; [`plane`]; [`draft`]; and [`parameters`], for
+//! `parameters`, `add_parameter`, `set_parameter`, `rename_parameter`, and
+//! `remove_parameter`).
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -54,7 +56,7 @@ use crate::document::json::{Member, Node, Plain, Value};
 use crate::document::write::{self, Out, text};
 use crate::document::{
     Angle, Coordinate, ElementId, ElementKind, ElementName, Feature, FeatureId, Length, Measure,
-    NumberError, PROBLEMS_LISTED, Position, Sketch,
+    NumberError, PROBLEMS_LISTED, Parameter, Position, Sketch,
 };
 use crate::warnings::Warnings;
 use crate::{Error, ErrorCode, Rank, Said, Warning, WarningCode};
@@ -222,6 +224,11 @@ impl<'a> Json<'a> {
     /// Features' IDs, in order.
     pub fn ids(ids: &'a [FeatureId]) -> Self {
         Json::array(ids.iter().map(ToWire::to_wire))
+    }
+
+    /// A parameter as the document's canonical form writes it, by the document's own writer.
+    pub fn parameter(parameter: &'a Parameter) -> Self {
+        Json(write::parameter(parameter))
     }
 
     /// A feature as the document's canonical form writes it, by the document's own writer.
@@ -2055,6 +2062,33 @@ const fn snapshot_of(command: Command) -> MakeSnapshot {
         }
         Command::Plane => command_schema::<plane::PlaneRequestSchema, plane::PlaneResultSchema>,
         Command::Draft => command_schema::<draft::DraftRequestSchema, draft::DraftResultSchema>,
+        Command::Parameters => {
+            command_schema::<parameters::ParametersRequestSchema, parameters::ParametersResultSchema>
+        }
+        Command::AddParameter => {
+            command_schema::<
+                parameters::AddParameterRequestSchema,
+                parameters::AddParameterResultSchema,
+            >
+        }
+        Command::SetParameter => {
+            command_schema::<
+                parameters::SetParameterRequestSchema,
+                parameters::SetParameterResultSchema,
+            >
+        }
+        Command::RenameParameter => {
+            command_schema::<
+                parameters::RenameParameterRequestSchema,
+                parameters::RenameParameterResultSchema,
+            >
+        }
+        Command::RemoveParameter => {
+            command_schema::<
+                parameters::RemoveParameterRequestSchema,
+                parameters::RemoveParameterResultSchema,
+            >
+        }
     }
 }
 
@@ -2153,6 +2187,7 @@ pub mod hole_sizes;
 pub mod logs;
 pub mod measure;
 pub mod meshes;
+pub mod parameters;
 pub mod pattern;
 pub mod plane;
 pub mod reads;

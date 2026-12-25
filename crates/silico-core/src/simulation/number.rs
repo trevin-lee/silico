@@ -34,7 +34,7 @@ pub(super) fn written(value: f64) -> Option<(String, f64)> {
         };
         let (head, exponent) = text.split_once('e')?;
         let digits: String = head.chars().filter(char::is_ascii_digit).collect();
-        let text = laid_out(value < 0.0, &digits, exponent.parse().ok()?)?;
+        let text = laid_out(value.is_sign_negative(), &digits, exponent.parse().ok()?)?;
         // The greatest doubles round up to one past them all.
         let read: f64 = text.parse().ok()?;
         read.is_finite().then_some((text, read))
@@ -66,7 +66,7 @@ fn laid_out(negative: bool, digits: &str, exponent: i32) -> Option<String> {
     let room = MOST - sign.len();
     let plain = match usize::try_from(exponent) {
         // Zeros up to the point, or the point among the digits.
-        Ok(whole) if whole < MOST => match digits.split_at_checked(whole + 1) {
+        Ok(whole) => match digits.split_at_checked(whole + 1) {
             None | Some((_, "")) => {
                 let width = whole + 1;
                 Some(format!("{digits:0<width$}"))
