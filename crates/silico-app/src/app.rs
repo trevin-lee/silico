@@ -689,6 +689,7 @@ pub struct App<P: Clients + 'static> {
     toasts: Toasts,
     /// egui's clock at the start of the frame being drawn: when a toast said by a call
     /// given no context (an open refused while quitting, [`open`](Self::open)) is shown.
+    /// Infinite while the window is hidden, for the next frame drawn.
     frame_time: f64,
 }
 
@@ -4235,21 +4236,29 @@ impl<P: Clients + 'static> App<P> {
 
 impl<P: Clients + 'static> eframe::App for App<P> {
     /// Before each frame, and alone, with no frame drawn, while the window is minimized or
-    /// covered whole: then at each of the core's wakes. What's been answered is taken here, so
-    /// a save asked before the window was hidden is sent once the edits before it are in, and
-    /// a quit goes on to its end. A close asked then (a taskbar's Close, say) would end the app
-    /// with nothing asked, as eframe closes a window whose app doesn't refuse: refused here,
-    /// and the window brought back, whose next frame asks. A window that's seen has its close
-    /// judged at its frame's end (`after_drawing`), after the edits made in that frame.
+    /// covered whole, where the platform says so (Wayland doesn't, and calls neither): then at
+    /// each of the core's wakes. What has been answered is taken here, so a save asked before
+    /// the window was hidden is sent once the edits before it are in, and a quit goes on to
+    /// its end. The window is brought back once a quit stops or needs an answer, and when it's
+    /// told to close (by a taskbar's Close, say) with edits unsaved, which eframe would do
+    /// with nothing asked: refused here, for its next frame to ask. A window that's seen has
+    /// its close judged at its frame's end (`after_drawing`), after the edits made in that
+    /// frame.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if ctx.input(|input| input.viewport().visible()) != Some(false) {
             return;
         }
+        let asks = |app: &Self| app.asking.is_some() || app.browsing.is_some();
+        let quitting = self.quitting;
+        // What's said now is shown from the next frame drawn (`Toasts::show`).
+        self.frame_time = f64::INFINITY;
+        self.take_browsed();
+        let asked = asks(self);
         self.poll(self.frame_time);
-        // Each save sent now: no next frame comes to send the next.
-        while self.next_quit_save(ctx) {}
+        self.next_quit_save(ctx);
         self.end_quit(ctx);
-        if self.refuse_close(ctx) {
+        let held_up = quitting && (!self.quitting || (asks(self) && !asked));
+        if self.refuse_close(ctx) || held_up {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
