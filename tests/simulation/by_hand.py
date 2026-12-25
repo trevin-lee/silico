@@ -246,7 +246,7 @@ def quarter(inner, outer, high):
         "z0": face([0, 0, -1], end, [out, out, 0]),
         "z1": face([0, 0, 1], end, [out, out, high]),
     }
-    outline = [(a, 0), (b, 0), {"arc_about": [0, 0], "clockwise": False, "to": [0, b]}, (0, a), {"arc_about": [0, 0], "clockwise": True, "to": [a, 0]}]
+    outline = [(b, 0), {"arc_about": [0, 0], "clockwise": False, "to": [0, b]}, (0, a), {"arc_about": [0, 0], "clockwise": True, "to": [a, 0]}]
     return shape([pad(outline, [0, 0, high])], faces, end * high, 2 * end + 2 * (b - a) * high + PI * (a + b) * high / 2)
 
 
