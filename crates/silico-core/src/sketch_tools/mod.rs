@@ -155,6 +155,9 @@ pub struct Context<'a> {
     pub sketch_id: &'a FeatureId,
     pub revision: Revision,
     pub sketch: &'a Sketch,
+    /// How near the pointer, in millimetres, a pick or a snap reaches, at the pointer's place
+    /// (in a perspective view it differs across the view). Read with a pointer event alone:
+    /// with none (a read, a key), Smart Dimension keeps the last one's.
     pub tolerance: f64,
     pub automatic_relations: bool,
     /// SolidWorks' *For construction* (X): every line, circle, and arc a tool adds is
@@ -175,9 +178,9 @@ pub struct Context<'a> {
     /// hover, and a drawing tool's snaps (an `on` of an axis, a crossing with one, an `on`
     /// beside a line's middle) and what its preview shows of them. The viewport allows each
     /// only where it draws it within the pick's points of the pointer on the screen, which
-    /// the core can't see; with no pointer event (a read, a key), the allowance of the last
-    /// one. [`Axes::BOTH`] in a view square to the plane, where the pick's millimetres are
-    /// its points.
+    /// the core can't see. Read with a pointer event alone, as `tolerance` is.
+    /// [`Axes::BOTH`] in a view square to the plane, where the pick's millimetres are its
+    /// points.
     pub axes: Axes,
     /// The document's parameters, as Smart Dimension's Modify box reads them
     /// ([`read_typed`]): an expression typed is worked out over them, and a name typed that

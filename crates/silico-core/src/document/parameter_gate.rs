@@ -111,6 +111,37 @@ fn refusal(path: String, message: String, suggestion: impl Into<String>) -> Erro
         .with_suggestion(suggestion)
 }
 
+/// What a refusal of a parameter's name suggests, the gate's and an edit's alike.
+pub(crate) const ANOTHER_NAME: &str = "give it another name";
+
+/// Why `name` isn't spelled as a parameter's name may be ([`well_formed_name`]), if it isn't:
+/// the words after what names it (section 4.2). Cut short, as the reader shows a document's
+/// strings: a name refused for its length is never repeated whole.
+pub(crate) fn misspelling(name: &str) -> Option<String> {
+    (!well_formed_name(name)).then(|| {
+        format!(
+            "{} isn't a name: a letter or _, then letters, digits, or _, at most {MAX_NAME_BYTES} bytes",
+            shown(name)
+        )
+    })
+}
+
+/// Why `name` can't name a parameter, if it's a word the language keeps (section 4.2).
+pub(crate) fn reservation(name: &str) -> Option<String> {
+    Reserved::of(name).map(|reserved| {
+        format!(
+            "{} is reserved ({}), and can't name a parameter",
+            quoted(name),
+            reserved.what()
+        )
+    })
+}
+
+/// What [`run`] hands each problem to, as it's found: the place of the parameter whose it is
+/// (none for the document's count of them), and what makes its error, so one that isn't
+/// listed is never made.
+type Found<'a> = &'a mut dyn FnMut(Option<usize>, &mut dyn FnMut() -> Error);
+
 /// Each problem with `parameters`, added to `problems` in list order (each parameter's
 /// name's, then its value's), after the document's count; and every parameter's value,
 /// evaluated, in list order, where none has a problem.
@@ -120,7 +151,7 @@ pub(super) fn check(parameters: &[Parameter], problems: &mut Problems) -> Evalua
     Evaluated(
         parameters
             .iter()
-            .zip(run(parameters, problems))
+            .zip(run(parameters, &mut |_, error| problems.add(error)))
             .filter_map(|(parameter, value)| value.map(|value| (parameter.name.clone(), value)))
             .collect(),
     )
@@ -136,17 +167,35 @@ pub(super) fn check(parameters: &[Parameter], problems: &mut Problems) -> Evalua
 pub fn evaluate(parameters: &[Parameter]) -> Vec<Option<Quantity>> {
     let _span =
         tracing::debug_span!("parameters_evaluate", parameters = parameters.len()).entered();
-    run(parameters, &mut Problems::default())
+    run(parameters, &mut |_, _| {})
 }
 
-/// [`check`]'s work: each problem added to `problems`, and each parameter's value or `None`,
+/// Each of `parameters`' values as [`evaluate`] gives them, with the first problem [`check`]
+/// finds at that parameter's own path, if it finds one: what the `parameters` read says of
+/// each (docs/design/m7.0-parameters.md, section 6.1). A parameter that only reads one
+/// refused, or a cycle's members past the one that names it, has neither; nor does any where
+/// there are more than [`MAX_PARAMETERS`], whose one problem is the document's.
+pub(crate) fn judged(parameters: &[Parameter]) -> Vec<(Option<Quantity>, Option<Error>)> {
+    let _span = tracing::debug_span!("parameters_judge", parameters = parameters.len()).entered();
+    let mut first: Vec<Option<Error>> = parameters.iter().map(|_| None).collect();
+    let values = run(parameters, &mut |index, error| {
+        if let Some(slot) = index.and_then(|index| first.get_mut(index))
+            && slot.is_none()
+        {
+            *slot = Some(error());
+        }
+    });
+    values.into_iter().zip(first).collect()
+}
+
+/// [`check`]'s work: each problem handed to `found`, and each parameter's value or `None`,
 /// in list order.
-fn run(parameters: &[Parameter], problems: &mut Problems) -> Vec<Option<Quantity>> {
+fn run(parameters: &[Parameter], found: Found<'_>) -> Vec<Option<Quantity>> {
     let count = parameters.len();
     if count > MAX_PARAMETERS {
         // The rest go unchecked: the document can't be taken until it has fewer, and a
         // document of a million costs no more to refuse than to read.
-        problems.add(|| {
+        found(None, &mut || {
             refusal(
                 "parameters".to_owned(),
                 format!(
@@ -170,36 +219,23 @@ fn run(parameters: &[Parameter], problems: &mut Problems) -> Vec<Option<Quantity
     let mut misspelt: BTreeSet<&str> = BTreeSet::new();
     for (index, parameter) in parameters.iter().enumerate() {
         let name = parameter.name.as_str();
-        if !well_formed_name(name) {
+        if let Some(fault) = misspelling(name) {
             faults.push((
                 index,
                 Fault::Refused(refusal(
                     path(index, "name"),
-                    format!(
-                        "parameter {index}'s name {} isn't a name: a letter or _, then letters, digits, or _, at most {MAX_NAME_BYTES} bytes",
-                        // Cut short, as the reader shows a document's strings: a name refused
-                        // for its length is never repeated whole.
-                        shown(name)
-                    ),
-                    "give it another name",
+                    format!("parameter {index}'s name {fault}"),
+                    ANOTHER_NAME,
                 )),
             ));
             misnamed[index] = true;
             misspelt.insert(name);
             continue;
         }
-        if let Some(reserved) = Reserved::of(name) {
+        if let Some(fault) = reservation(name) {
             faults.push((
                 index,
-                Fault::Refused(refusal(
-                    path(index, "name"),
-                    format!(
-                        "{} is reserved ({}), and can't name a parameter",
-                        quoted(name),
-                        reserved.what()
-                    ),
-                    "give it another name",
-                )),
+                Fault::Refused(refusal(path(index, "name"), fault, ANOTHER_NAME)),
             ));
             misnamed[index] = true;
             continue;
@@ -451,10 +487,10 @@ fn run(parameters: &[Parameter], problems: &mut Problems) -> Vec<Option<Quantity
     faults.sort_by_key(|&(index, _)| index);
     for (index, fault) in faults {
         match fault {
-            Fault::Refused(error) => problems.add(|| error),
+            Fault::Refused(error) => found(Some(index), &mut || error.clone()),
             Fault::Unknown(name) => {
                 if let Value::Expression(expression) = &values[index] {
-                    problems.add(|| {
+                    found(Some(index), &mut || {
                         expression
                             .broken(&name, &known)
                             .with_parameter(path(index, "value"))

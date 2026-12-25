@@ -922,20 +922,45 @@ fn a_parameters_edit_reaches_its_readers_alone_and_one_read_by_none_reaches_noth
         [id("b0000001")]
     );
     assert!(reached(&before, &three("10", "5", "2", r#""=w""#)).is_empty());
-    // The same value another way reaches nothing; an expression rewritten to the same value
-    // reaches its feature by its text.
+    // The same value another way reaches nothing (section 5.2): the parameter's, the field's
+    // expression's, or the number in its place, and back.
     assert!(reached(&before, &three(r#""=5 mm * 2""#, "5", "1", r#""=w""#)).is_empty());
-    assert_eq!(
-        reached(&before, &three("10", "5", "1", r#""=w + 0 mm""#)),
-        [id("a0000001")]
-    );
-    assert_eq!(
-        reached(&before, &three("10", "5", "1", "10")),
-        [id("a0000001")]
-    );
+    assert!(reached(&before, &three("10", "5", "1", r#""=w + 0 mm""#)).is_empty());
+    let plain = three("10", "5", "1", "10");
+    assert!(reached(&before, &plain).is_empty());
+    assert!(reached(&plain, &before).is_empty());
+    // A number, or an expression, of another value reaches it.
+    for other in ["11", r#""=w + 1""#] {
+        assert_eq!(
+            reached(&before, &three("10", "5", "1", other)),
+            [id("a0000001")]
+        );
+    }
     // A parameter that stops reading: its reader's value is gone, so it's reached.
     assert_eq!(
         reached(&before, &three(r#""=zz""#, "5", "1", r#""=w""#)),
+        [id("a0000001")]
+    );
+    // Though the value was 0, which a field with no value holds too.
+    let at = |x: &str| {
+        let moved = format!(
+            r#"{{"id": "a0000001", "type": "box", "v": 1, "name": "Box", "position": [{x}, 0, 0], "length": 1, "width": 1, "height": 1}}"#
+        );
+        read(
+            text(
+                &[r#"{"name": "x", "kind": "length", "value": 0}"#],
+                &[moved],
+            )
+            .as_bytes(),
+        )
+        .unwrap()
+    };
+    assert_eq!(reached(&at(r#""=x""#), &at(r#""=zz""#)), [id("a0000001")]);
+    // With a value on neither side, its text decides.
+    let broken = three("10", "5", "1", r#""=zz""#);
+    assert!(reached(&broken, &three("10", "5", "1", r#""=zz""#)).is_empty());
+    assert_eq!(
+        reached(&broken, &three("10", "5", "1", r#""=yy""#)),
         [id("a0000001")]
     );
 }
