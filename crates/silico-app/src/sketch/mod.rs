@@ -878,6 +878,7 @@ impl SketchMode {
         self.edit_boxes += 1;
         self.edit_box = Some(EditBox {
             constraint: found.id,
+            was: text.clone(),
             text,
             unit,
             at: on,
@@ -1381,6 +1382,23 @@ impl SketchMode {
             ModifyAction::Skip => DimensionEvent::Escape,
         };
         self.tools.dimension(&input, event);
+    }
+
+    /// Whether the Modify box open, a placed dimension's or Smart Dimension's, holds text the
+    /// person typed and hasn't sent: none if it's blank, or a placed dimension's as its box
+    /// opened.
+    pub fn unsent(&self) -> bool {
+        let text = match &self.edit_box {
+            Some(edit) => (!edit.sent && edit.text != edit.was).then_some(edit.text.as_str()),
+            None => self.tools.typed(),
+        };
+        text.is_some_and(|text| !text.trim().is_empty())
+    }
+
+    /// The Modify box open let go, its text with it.
+    pub fn drop_box(&mut self) {
+        self.edit_box = None;
+        self.tools.forget_pending();
     }
 
     /// The core's answer to a placed dimension's `set_field`, the session at `made`: taken
