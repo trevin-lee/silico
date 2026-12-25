@@ -75,16 +75,18 @@ This is the part not to port.
 
 ### 1.8 Run
 
-Two hosted runs of 1.1.3, on 2026-12-25 (51754792029 and 51759694898), from a branch that's since gone. The second is still queued.
+Hosted runs of 1.1.3 on 2026-12-25 (51754792029 and 51759694898), from a branch that's since gone.
 
-**An edge that moves.** A block 40 wide, a circle in a sketch on its top held 5 from the right edge, at x = 35. The width is then edited once:
+**An edge that moves.** A block 40 wide, and a sketch on its top held to its right edge. The width is then edited once:
 
-| Width | 60 | 50 | 42 | 36 | 34 | 30 | 20 |
-|---|---|---|---|---|---|---|---|
-| The circle ends at | 55 | 45 | 37 | 31 | **39** | **35** | **25** |
-| It should | 55 | 45 | 37 | 31 | 29 | 25 | 15 |
+| Width | 100 | 80 | 60 | 50 | 42 | 36 | 34 | 30 | 20 |
+|---|---|---|---|---|---|---|---|---|---|
+| A circle's centre 5 inside the edge ends at | 95 | 75 | 55 | 45 | 37 | 31 | **39** | **35** | **25** |
+| It should | 95 | 75 | 55 | 45 | 37 | 31 | 29 | 25 | 15 |
 
-Every narrowing by more than the 5 puts it on the other side of the edge, and FreeCAD calls each one valid. Taken down a millimetre at a time, 20 gives 15.
+A circle tangent to the edge does the same, and so does the side of a rectangle 5 inside it. Every narrowing by more than the 5 puts the sketch on the other side of the edge, and FreeCAD calls each one valid. Taken down a millimetre at a time, 20 gives 15.
+
+**A corner that moves.** The same block, and a sketch held to its top corner at (40, 0, 10): a point 5 from it, one a `DistanceX` of 5 from it, one 5 from it on the edge, and a tab starting on it. **None of them moved, at any width.** The tab stays at 40 to 50 while the block goes to 100 or 20, and the sketch is up to date and valid. Why isn't known: the import reads as if a corner follows (SO:9249, 9360).
 
 **An edge that goes.** A circle's centre on a round pocket's rim, the pocket then made square: the link is gone from `ExternalGeometry`, the circle is still at the old centre, both constraints are still there, and the sketch is valid (section 1.7).
 
@@ -308,7 +310,7 @@ The block narrowed or widened from 40 in one edit, as worked by hand from the ro
 | A point 5 from a corner, `on` an edge through it, stored at x = 45 | 50 | 45, already 5 away: **the same** | 55 |
 | A circle tangent to the edge | as the hole | as the hole | as the hole |
 
-Any narrowing by more than the dimension is refused, and any row met by chance is wrong without a word. The second can't even be seen as drift, since the sketch's numbers don't change. FreeCAD does the same (section 1.8).
+Any narrowing by more than the dimension is refused, and any row met by chance is wrong without a word. The second can't even be seen as drift, since the sketch's numbers don't change. FreeCAD ends on the wrong side of an edge the same way, and calls it valid (section 1.8).
 
 **So the file holds where each reference was last seen, and the sketch is carried from there.** If every reference is where the file has it, bit for bit, the sketch is solved once. If any has moved:
 
@@ -343,7 +345,12 @@ Between the two places every point goes straight: a vertex, a centre, each end o
 - *A line kept as a point and a direction.* While an edge turns, the line and a corner on it part company, and a hole held to both is refused, or ends wrong.
 - *The last place kept in the session's memory.* The same file would build two parts.
 
-**What was tried.** **The real solver's run of the carry is still queued** (51759694898, on FreeCAD 1.1.3's PlaneGCS). Its counts go here, and EG.1 doesn't start before them.
+**What was tried.** On the solver itself, FreeCAD 1.1.3's build of it *(run)*, each step a new sketch on fixed externals:
+
+- A hole and a circle 5 inside an edge, a tab 10 out from its corner, and a hole and a tab at 0.5, the edge moved to 17 widths from 1 to 5,000, or turned by steps of 15° to 90 either way while it moved by up to 300 mm and got up to ten times shorter or longer: **265 of 265 right,** in at most 14 solves for a dimension of 5 or 10, and 64 for 0.5.
+- A point where two circles cross, and one where a line and a circle do, moved, resized, and turned at random: under a quarter turn, 116 of 120 right and 4 refused; from there to half a turn, 77 of 120 right and 43 refused. **None wrong.**
+- The sketch's plane reversed: a point held from two corners is refused, and one held off a line and a corner goes to its mirror's place.
+- A sketch with no answer where its references last were is refused, though a plain solve finds one where they are.
 
 In a copy of PlaneGCS's DogLeg, in Python:
 
@@ -583,7 +590,7 @@ Expected values are by hand; none comes from Silico.
 
 **FreeCAD's tests** as section 3 has them.
 
-**The oracle** (protected; the maintainer adds its cases). FreeCAD 1.1.3 builds the same block, its sketch's externals added by geometry, as the harness already finds edges, and both are compared in volume, area, centre, box, and counts, at 40 and rebuilt at 50. Widths where FreeCAD's own start puts the hole on the wrong side (section 6.2) can't be oracle cases, and are held by hand.
+**The oracle** (protected; the maintainer adds its cases). FreeCAD 1.1.3 builds the same block, its sketch's externals added by geometry, as the harness already finds edges, and both are compared in volume, area, centre, box, and counts, at 40 and rebuilt at 50. Widths where FreeCAD's own start puts the hole on the wrong side can't be oracle cases, and are held by hand. Nor can a corner on a vertex, edited, while FreeCAD's sketch doesn't follow one (section 1.8): build it at each width instead.
 
 ## Proposed steps
 
@@ -623,7 +630,7 @@ Ruled by Fable on 2026-12-25, in a fresh agent, under the maintainer's standing 
 
 **Hard to reverse once files hold it:** the list, its keys, and its IDs; the four words and what they mean; `along`; the last place, its keys, and that it's never a result; curves that name a reference, whose ID then stands in names downstream; and seams.
 
-**Least sure,** by the ruling's own word: `along` (Q5). It ties a line's direction to the sketch's frame, so a body that a parameter turns in its own plane is refused as its edge passes the square. And the carry, until the real solver has run it (section 6.2).
+**Least sure,** by the ruling's own word: `along` (Q5). It ties a line's direction to the sketch's frame, so a body that a parameter turns in its own plane is refused as its edge passes the square. And the carry on Silico's own sketch worker, which hasn't run it. FreeCAD's build of the same solver has (section 6.2).
 
 **Not ruled, and settled in EG.3:** what an edit does to a sketch whose references moved since its last save. An agent reads the sketch as solved, adds a hole where it sees room, and the file's other numbers are from before the move; the carry would then take the new hole along by a move it has already had. The recommendation: an edit first brings the sketch's own numbers up to the solve it was read from, as a drag's release does. The same looks possible today after a dimension's edit, with no reference; that's read from the commands' design, not run.
 
