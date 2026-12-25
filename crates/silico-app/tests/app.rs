@@ -4023,6 +4023,9 @@ fn a_quit_held_up_at_a_save_panel_answered_while_the_window_is_hidden_brings_it_
         browser.answer((!cancelled).then_some(one.as_path()));
         let told = step_hidden_until(&mut h, "brought back", |_, told| !told.is_empty());
         assert_eq!(told, BACK, "cancelled: {cancelled}");
+        // Minimized again, over the question or with the quit stopped: left so.
+        let told = hidden_tick(&mut h, false, false);
+        assert!(told.is_empty(), "cancelled: {cancelled}: {told:?}");
         step(&mut h);
         if cancelled {
             assert_eq!(
