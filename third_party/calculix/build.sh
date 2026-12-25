@@ -2,8 +2,8 @@
 # Builds CalculiX's solver, ccx, with Silico's deterministic recipe (ARCHITECTURE.md,
 # Deterministic kernel), as docs/study/simulation-solver.md measured it: pinned sources, each
 # checked; pinned patches; the recipe's clang and flags for the C and a pinned gfortran for the
-# Fortran; the reference BLAS and LAPACK; no OpenMP; and the libm shim in place of the
-# platform's math.
+# Fortran; the reference BLAS and LAPACK; no OpenMP; and, if it's switched on below, the libm
+# shim in place of the platform's math.
 #
 # Run through pixi, which puts the pinned gfortran on PATH and builds OCCT first, whose
 # recipe.env has the compiler, its flags, and the shim:  pixi run ccx
@@ -16,10 +16,9 @@
 #   target/ccx/src      -> the entry's patched sources
 #   target/ccx/ccx      the program, linked here
 #
-# **The link is kept out of the cache on purpose.** The shim is AGPL-3.0-or-later, and most of
-# CalculiX is under the GPL's version 2 alone, so the linked program mustn't be given to anyone
-# until the shim's owner licenses it otherwise (README.md, Licences), and anyone can read what
-# CI's cache holds. A check below fails if anything cached has the shim in it.
+# **The link is kept out of the cache on purpose,** since anyone can read what CI's cache holds,
+# and a program linked with the shim mustn't be given to anyone (README.md, Licences). A check
+# below fails if anything cached has the shim in it.
 set -euo pipefail
 export LC_ALL=C
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -30,6 +29,10 @@ occt_scripts=$root/third_party/occt/scripts
 # SILICO_CXX, SILICO_CXXFLAGS, SILICO_LIBM_SHIM: there only while OCCT's checks pass.
 # shellcheck disable=SC1091
 . "$root/target/occt/recipe.env"
+
+# The one switch for Silico's libm shim: 1 links it in place of the platform's math, 0 leaves it
+# out. It's 0 until it's settled whether ccx needs it (README.md, The platform's math).
+libm_shim=0
 
 out=$root/target/ccx
 layout=v1
@@ -174,10 +177,22 @@ lib=$out/install/lib
 bash "$here/check-shim-absent.sh" "$SILICO_LIBM_SHIM" "$lib"/*.a "$lib/CalculiX.o"
 
 # The link, in this checkout alone. The new program replaces the old at once, or not at all.
+if [ "$libm_shim" = 1 ]; then
+  math=$SILICO_LIBM_SHIM
+  # Fortran's complex numbers call these of the platform's, and only a model of a rotating or a
+  # cyclic part comes to them.
+  known="cabs csqrt cexp"
+  linked="with the libm shim"
+else
+  math=-lm
+  # All it calls of the platform's math. tests/simulation/math_calls.py says which of them a
+  # study's solve comes to.
+  known="acos asin atan atan2 cabs cexp cos csqrt exp log log10 logf pow sin sincos __sincos_stret tan tanh"
+  linked="with the platform's math"
+fi
 # shellcheck disable=SC2086
-gfortran $link -o "$out/ccx.new" "$lib/CalculiX.o" "$lib/libcalculix.a" "$lib/libspooles.a" "$lib/libarpack.a" "$lib/liblapack.a" "$SILICO_LIBM_SHIM"
-# Fortran's complex numbers call three functions of the platform's. Only models of rotating and
-# cyclic parts come to them (README.md, What it calls).
-bash "$occt_scripts/check-math-imports.sh" --allow "cabs csqrt cexp" "$out/ccx.new"
+gfortran $link -o "$out/ccx.new" "$lib/CalculiX.o" "$lib/libcalculix.a" "$lib/libspooles.a" "$lib/libarpack.a" "$lib/liblapack.a" "$math"
+bash "$occt_scripts/check-math-imports.sh" --allow "$known" "$out/ccx.new"
+[ "$libm_shim" = 1 ] || bash "$here/check-shim-absent.sh" "$SILICO_LIBM_SHIM" "$out/ccx.new"
 mv "$out/ccx.new" "$out/ccx"
-echo "ccx: $how (CalculiX $(read_key calculix_version), shared build ${stamp:0:12}): $out/ccx"
+echo "ccx: $how (CalculiX $(read_key calculix_version), $linked, shared build ${stamp:0:12}): $out/ccx"

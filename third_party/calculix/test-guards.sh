@@ -18,8 +18,10 @@ cp "$lib/libarpack.a" "$tmp/libarpack.a"
 chmod u+w "$tmp/libarpack.a"
 ar -rs "$tmp/libarpack.a" "$SILICO_LIBM_SHIM"
 expect_fail_with "check-shim-absent (inside a library)" "libarpack.a defines what the libm shim does" bash "$check" "$SILICO_LIBM_SHIM" "$lib/libspooles.a" "$tmp/libarpack.a"
-# The linked program, stripped or not, is what mustn't be cached.
-expect_fail "check-shim-absent (the linked program)" bash "$check" "$SILICO_LIBM_SHIM" "$root/target/ccx/ccx"
+# A program linked with the shim is what mustn't be given to anyone.
+echo 'double sin(double); int main(int n, char **v) { return (int)sin(n); }' > "$tmp/linked.c"
+"$(dirname "$SILICO_CXX")/clang" -fno-builtin -o "$tmp/linked" "$tmp/linked.c" "$SILICO_LIBM_SHIM"
+expect_fail_with "check-shim-absent (a linked program)" "linked defines what the libm shim does" bash "$check" "$SILICO_LIBM_SHIM" "$tmp/linked"
 echo "not an object" > "$tmp/junk.a"
 expect_fail_with "check-shim-absent (unreadable)" "no function in $tmp/junk.a" bash "$check" "$SILICO_LIBM_SHIM" "$tmp/junk.a"
 expect_fail_with "check-shim-absent (unreadable shim)" "no function in the shim" bash "$check" "$tmp/junk.a" "$lib/libarpack.a"

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Fails if any of the given objects or static libraries has Silico's libm shim in it: if one of
-# them defines a function the shim defines. What's cached, and so can be read by anyone, must
-# never hold the shim beside CalculiX (README.md, Licences).
-# Usage: check-shim-absent.sh <the shim's object> <object or static library>...
+# Fails if any of the given files has Silico's libm shim in it: if one of them defines a function
+# the shim defines. What's cached, and so can be read by anyone, must never hold the shim beside
+# CalculiX, and nor must a program that's given to anyone (README.md, Licences).
+# Usage: check-shim-absent.sh <the shim's object> <object, static library, or program>...
 set -euo pipefail
 export LC_ALL=C
 defined() { nm "$1" 2>/dev/null | awk 'NF == 3 && $2 ~ /^[A-TV-Z]$/ { print $3 }' | sort -u; }

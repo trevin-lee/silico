@@ -4,9 +4,9 @@
 # changes what it's built from or what it's held to, or on dispatch. Advisory, as the determinism
 # lane is: no crate uses CalculiX yet, so the gate doesn't build it.
 #
-# Nothing here publishes the linked program, in a cache or an artifact, and nothing may until the
-# licence of the libm shim linked into it is settled (third_party/calculix/README.md, Licences).
-# The cache is of what's linked, without the shim, which the build checks.
+# Nothing here publishes the linked program, in a cache or an artifact, and nothing may until what
+# of it is Silico's is under a licence CalculiX's takes (third_party/calculix/README.md, Licences).
+# The cache is of what's linked, which the build checks has no libm shim in it.
 name: CalculiX
 
 on:
