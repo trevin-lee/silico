@@ -302,14 +302,22 @@ fn drawn(name: &str, shape: &Shape, size: f64) -> Drawn {
 }
 
 /// NAFEMS LE10's quarter between two ellipses, `out` elements across it, twice as many round it,
-/// and half as many through it.
+/// half as many through its upper half, and a quarter through its lower. All but the last are
+/// finer towards the point it's read at, (2000, 0, 300): the k-th cut of n is k² ÷ n² of the way
+/// from there.
 pub fn between_ellipses(out: usize) -> Drawn {
-    let even = |to: f64, many: usize| cuts(&[0.0, to], to / many as f64);
-    let (points, triangles) = grid(&even(1.0, out), &even(FRAC_PI_2, 2 * out));
+    let away = |to: f64, many: usize| -> Vec<f64> {
+        let shares = (0..=many).map(|cut| cut as f64 / many as f64);
+        shares.map(|share| to * share * share).collect()
+    };
+    let (points, triangles) = grid(&away(1.0, out), &away(FRAC_PI_2, 2 * out));
+    let mut levels = cuts(&[-300.0, 0.0], 1200.0 / out as f64);
+    let down = away(300.0, out / 2);
+    levels.extend(down.iter().rev().skip(1).map(|down| 300.0 - down));
     Drawn {
         points,
         triangles,
-        levels: cuts(&[-300.0, 0.0, 300.0], 1200.0 / out as f64),
+        levels,
         has: Box::new(|_, _| true),
         place: Box::new(|[out, turn, z]| {
             round(2000.0 + 1250.0 * out, 1000.0 + 1750.0 * out, turn, z)
