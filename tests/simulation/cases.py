@@ -2,7 +2,8 @@
 
 `cases()` gives (name, mesh's size, deck, read), `read(run)` a list of
 (what, value, answer, the largest relative error allowed, or of an answer of 0, the largest
-miss).
+miss). A coarse mesh's error is its own, so what a mesh is allowed is what it was measured to
+miss by (`MEASURED`) and a tenth more: an error that shrank with the mesh has to go on doing so.
 """
 
 import math
@@ -19,6 +20,44 @@ STRESS = ["*EL FILE", "S"]
 ROUNDED = 1.3 * 4.1e-5
 # How many integration points an element of each kind has.
 POINTS = {"C3D4": 1, "C3D10": 4, "C3D8": 8, "C3D20": 27, "C3D20R": 8}
+
+
+# How far each mesh's values were from their answers, in percent, in the order its case reads
+# them (run 51674156077, conda-forge's build; the build from source gives the same).
+MEASURED = {
+    "cantilever C3D10 nu=0.3": {"10x1x1": (2.44, 2.59, 0.37, 5.75), "20x2x2": (1.11, 0.83, 0.87, 2.24), "40x4x4": (0.81, 0.21, 0.43, 9.56), "80x8x8": (0.72, 0.05, 0.31, 24.70)},
+    "cantilever C3D10 nu=0.0": {"10x1x1": (0.16, 2.48, 1.38, 1.90), "20x2x2": (0.02, 0.85, 0.48, 0.49), "40x4x4": (0.01, 0.22, 0.12, 1.79), "80x8x8": (0.00, 0.05, 0.03, 2.73)},
+    "cantilever C3D4 nu=0.3": {"10x2x2": (64.87, 73.89, 72.04, 59.85), "40x4x4": (21.29, 30.84, 30.52, 12.40)},
+    "results as doubles": {"20x2x2": (1.11, 0.83, 0.87, 2.24)},
+    "cantilever, its own weight": {"20x2x2": (5.0, 5.0, 5.0, 5.0)},
+    "cantilever, slender": {"100x2x2": (5.0, 5.0, 5.0, 5.0)},
+    "the same, as doubles": {"100x2x2": (5.0, 5.0, 5.0, 5.0)},
+    "cylinder C3D10": {"2x4x2": (0.24, 2.53, 5.33), "4x8x2": (0.05, 0.92, 1.85), "8x16x2": (0.01, 0.29, 0.55), "16x32x2": (0.00, 0.08, 0.15)},
+    "cylinder C3D20R": {"2x4x2": (0.04, 1.70, 2.82), "4x8x2": (0.00, 0.79, 1.31), "8x16x2": (0.00, 0.27, 0.45), "16x32x2": (0.00, 0.08, 0.13)},
+    "frequency C3D10": {"10x1x1": (1.53, 1.75), "20x2x2": (0.72, 0.76), "40x4x4": (0.53, 0.54)},
+    "LE10 C3D10": {"3x4x2": (0.36,), "6x8x2": (1.96,), "12x16x4": (1.52,), "24x32x8": (0.78,)},
+    "LE10 C3D20R": {"3x4x2": (1.64,), "6x8x2": (3.52,), "12x16x4": (1.64,), "24x32x8": (0.42,)},
+    "FV52 C3D10": {"8x8x2": (3.91, 2.58, 2.16, 3.48, 0.03, 1.92, 1.66), "16x16x2": (5.24, 4.38, 4.33, 6.66, 0.00, 5.02, 4.69)},
+}
+
+
+def as_measured(name, size, read):
+    """`read`, each row that names no allowance given its mesh's own."""
+    def rows(run):
+        errors = iter(MEASURED[name][size])
+        return [(*row, 1.1 * next(errors) / 100 + 2e-4) if allowed is None else (*row, allowed) for *row, allowed in read(run)]
+    return rows
+
+
+def held(missed, digits):
+    """The rows for a `balance` found in values given to so many `digits`: each force the
+    supports hold is off by half a last digit at most, so their sum by that of all they hold."""
+    most = 5 * 10.0**-digits
+    hold = max(missed["supports hold"], 1.0)
+    return [
+        ("loads held, and free nodes miss by", missed["free nodes miss by"], 0, most),
+        (f"supports miss by, holding {hold:.3g} loads", missed["supports miss by"], 0, most * hold),
+    ]
 
 
 def static(deck, *cards):
@@ -73,6 +112,8 @@ def bar(cells, kind):
     deck.nodes("X0", mesh.plane(0, 0)).nodes("Y0", mesh.plane(1, 0)).nodes("Z0", mesh.plane(2, 0))
     deck.add("*BOUNDARY", "X0, 1, 1", "Y0, 2, 2", "Z0, 3, 3")
     pull = [f"{element}, P{face}, -100." for element, face, _ in mesh.faces(mesh.plane(0, 1))]
+    # What that pressure comes to at each node, which RF should give back.
+    by_node = {n: (f, 0.0, 0.0) for n, f in mesh.shared(mesh.plane(0, 1), 100.0 * 10 * 10).items()} if kind == "C3D10" else None
     corner = mesh.at[tuple(2 * c for c in cells)]
 
     def read(run):
@@ -83,53 +124,61 @@ def bar(cells, kind):
             ("end's displacement", along, 100 * 100 / STEEL, 1e-5),
             ("side's displacement", side, -0.3 * 100 * 10 / STEEL, 1e-5),
             ("worst nodal stress", 100 + off, 100, ROUNDED),
+            *(held(balance(text, found, by_node), 6) if by_node else []),
         ]
 
-    return static(deck, "*DLOAD", *pull), read
+    text = static(deck, "*DLOAD", *pull)
+    return text, read
 
 
-def cantilever(cells, poisson, kind="C3D10"):
-    """A 100 x 10 x 10 cantilever, one end held whole, 1000 N shared over the other.
+def cantilever(cells, poisson, kind="C3D10", length=100.0, weight=False):
+    """A 100 x 10 x 10 cantilever, or another `length`, one end held whole, 1000 N shared over
+    the other; or nothing but its own `weight`, by *DLOAD.
 
-    Timoshenko's beam: the tip moves PL^3/3EI + PL/kGA, k = 5/6. The bending stress at x is
-    P (L - x) c / I, exact where Saint-Venant's solution holds, so away from both ends; at the
-    held end itself only with nu = 0, where the wall doesn't keep the section from thinning.
+    Timoshenko's beam: the tip moves PL^3/3EI + PL/kGA, k = 5/6, and under a load q along it,
+    qL^4/8EI + qL^2/2kGA. The bending stress at x is P (L - x) c / I, or q (L - x)^2 c / 2I,
+    exact where Saint-Venant's solution holds, so away from both ends; at the held end itself
+    only with nu = 0, where the wall doesn't keep the section from thinning.
     """
-    length, side, force = 100.0, 10.0, 1000.0
+    side, force, density, gravity = 10.0, 1000.0, 7.85e-9, 9810.0
     mesh = Mesh(cells, lambda u, v, w: (length * u, side * v, side * w), kind)
-    deck = Deck(mesh).material(STEEL, poisson).nodes("HELD", mesh.plane(0, 0)).add("*BOUNDARY", "HELD, 1, 3")
-    down = [f"{n}, 3, {num(-f)}" for n, f in mesh.shared(mesh.plane(0, 1), force).items() if f]
+    deck = Deck(mesh).material(STEEL, poisson, density if weight else None)
+    deck.nodes("HELD", mesh.plane(0, 0)).add("*BOUNDARY", "HELD, 1, 3")
     second = side**4 / 12
     shear = STEEL / (2 * (1 + poisson))
-    tip = force * length**3 / (3 * STEEL * second) + force * length / (5 / 6 * shear * side**2)
-    bending = lambda x: force * (length - x) * side / 2 / second
+    if weight:
+        q = density * gravity * side**2
+        down, by_node = ["*DLOAD", f"EALL, GRAV, {num(gravity)}, 0., 0., -1."], {n: (0.0, 0.0, -f) for n, f in mesh.weighed(density * gravity).items()}
+        tip = q * length**4 / (8 * STEEL * second) + q * length**2 / (2 * 5 / 6 * shear * side**2)
+        bending = lambda x: q * (length - x) ** 2 / 2 * side / 2 / second
+    else:
+        down, by_node = ["*CLOAD", *(f"{n}, 3, {num(-f)}" for n, f in mesh.shared(mesh.plane(0, 1), force).items() if f)], None
+        tip = force * length**3 / (3 * STEEL * second) + force * length / (5 / 6 * shear * side**2)
+        bending = lambda x: force * (length - x) * side / 2 / second
     nx, ny, nz = cells
     at_tip, at_middle = mesh.at[(2 * nx, ny, nz)], mesh.at[(nx, ny, 2 * nz)]
     # One depth from the wall, and at the wall.
-    at_depth, at_wall = mesh.at[(2 * nx // 10, ny, 2 * nz)], mesh.at[(0, ny, 2 * nz)]
+    at_depth, at_wall = mesh.at[(round(2 * nx * side / length), ny, 2 * nz)], mesh.at[(0, ny, 2 * nz)]
 
     def read(run, results=read_frd):
         found = results(run.path(".frd"))[0]
         stress = lambda n: found["STRESS"][n][0]
-        missed = balance(text, found)
-        # First-order tetrahedra are here to show how wrong they are: too stiff by 65% at first.
-        loose = 0.8 if kind == "C3D4" else 0.2
         return [
-            ("tip deflection", -found["DISP"][at_tip][2], tip, loose),
-            ("stress at mid-length", stress(at_middle), bending(50), loose),
-            ("stress one depth from the root", stress(at_depth), bending(10), loose),
-            ("stress at the root" + (" (its peak: singular)" if poisson else ""), stress(at_wall), bending(0), 1.0 if poisson else loose),
-            *((f"loads held, and {what}", by, 0, 1e-4) for what, by in missed.items()),
+            ("tip deflection", -found["DISP"][at_tip][2], tip, None),
+            ("stress at mid-length", stress(at_middle), bending(length / 2), None),
+            ("stress one depth from the root", stress(at_depth), bending(side), None),
+            ("stress at the root" + (" (its peak: singular)" if poisson else ""), stress(at_wall), bending(0), None),
+            # Ten digits of a double's sixteen, the rest the solve's own rounding.
+            *held(balance(text, found, by_node), 6 if results is read_frd else 10),
         ]
 
-    text = static(deck, "*CLOAD", *down)
+    text = static(deck, *down)
     return text, read
 
 
-def in_full():
-    """A cantilever's results as `*NODE OUTPUT, DOUBLE` writes them: the same bits as the
+def in_full(deck, by_hand):
+    """A static case's results as `*NODE OUTPUT, DOUBLE` writes them: the same bits as the
     restart file's, and in better balance than six digits can show."""
-    deck, by_hand = cantilever((20, 2, 2), 0.3)
     deck = deck.replace("*STATIC", "*RESTART, WRITE\n*STATIC").replace("*NODE FILE", "*NODE OUTPUT, DOUBLE").replace("*EL FILE", "*ELEMENT OUTPUT, DOUBLE")
 
     def read(run):
@@ -140,7 +189,6 @@ def in_full():
             ("nodes whose displacement is the restart's", same, len(held) / 4, 0),
             # Movements, forces, stresses, and the estimate of their error ccx gives with them.
             ("results, and an end", len(found) + ended, 5, 0),
-            *((f"loads held, and {what}, in full", by, 0, 1e-9) for what, by in balance(deck, found).items()),
             *by_hand(run, read_frd_doubles),
         ]
 
@@ -204,18 +252,18 @@ def cylinder(cells, kind):
         hoop, radial = (xx + yy) / 2 - xy, (xx + yy) / 2 + xy
         out = p * a * a / (b * b - a * a) * (1 + nu) / STEEL * ((1 - 2 * nu) * a + b * b / a)
         return [
-            ("bore's displacement", (ux + uy) / math.sqrt(2), out, 0.2),
-            ("hoop stress at the bore", hoop, p * (a * a + b * b) / (b * b - a * a), 0.2),
-            ("radial stress at the bore", radial, -p, 0.5),
+            ("bore's displacement", (ux + uy) / math.sqrt(2), out, None),
+            ("hoop stress at the bore", hoop, p * (a * a + b * b) / (b * b - a * a), None),
+            ("radial stress at the bore", radial, -p, None),
         ]
 
     return static(deck, "*DLOAD", *push), read
 
 
-def timoshenko(young, poisson, density, length, side):
-    """A clamped-free Timoshenko beam's first frequency in Hz, k = 5/6: the least at which the
-    moment and shear at the free end can both be nothing, its four first-order equations
-    stepped from the wall by their matrix exponential."""
+def timoshenko(young, poisson, density, length, side, free=False, count=1):
+    """A Timoshenko beam's first `count` frequencies in Hz, k = 5/6, clamped at one end or
+    `free` at both: those at which the moment and shear at its far end can both be nothing, its
+    four first-order equations stepped from the near one by their matrix exponential."""
     area, second = side**2, side**4 / 12
     bend, shear = young * second, 5 / 6 * young / (2 * (1 + poisson)) * area
 
@@ -227,7 +275,7 @@ def timoshenko(young, poisson, density, length, side):
             [0, -density * second * w2, 0, -1], [-density * area * w2, 0, 0, 0],
         ]
         ends = []
-        for start in ([0, 0, 1, 0], [0, 0, 0, 1]):
+        for start in ([1, 0, 0, 0], [0, 1, 0, 0]) if free else ([0, 0, 1, 0], [0, 0, 0, 1]):
             state, steps = list(map(float, start)), 50
             for _ in range(steps):
                 term, total = state, state
@@ -239,13 +287,17 @@ def timoshenko(young, poisson, density, length, side):
         (_, _, m1, q1), (_, _, m2, q2) = ends
         return m1 * q2 - m2 * q1
 
-    low, high = 1.0, 1.0
-    while free_end(low) * free_end(high) > 0:
-        high *= 1.05
-    for _ in range(80):
-        middle = (low + high) / 2
-        low, high = (middle, high) if free_end(low) * free_end(middle) > 0 else (low, middle)
-    return (low + high) / 2
+    found, low = [], 1.0
+    while len(found) < count:
+        high = low * 1.05
+        if free_end(low) * free_end(high) <= 0:
+            under, over = low, high
+            for _ in range(80):
+                middle = (under + over) / 2
+                under, over = (middle, over) if free_end(under) * free_end(middle) > 0 else (under, middle)
+            found.append((under + over) / 2)
+        low = high
+    return found
 
 
 def ring(cells, poisson=0.3, kind="C3D10"):
@@ -254,11 +306,11 @@ def ring(cells, poisson=0.3, kind="C3D10"):
     mesh = Mesh(cells, lambda u, v, w: (100 * u, 10 * v, 10 * w), kind)
     deck = Deck(mesh).material(STEEL, poisson, density).nodes("HELD", mesh.plane(0, 0)).add("*BOUNDARY", "HELD, 1, 3")
     deck.add("*STEP", "*FREQUENCY", "4", "*NODE FILE", "U", "*END STEP")
-    answer = timoshenko(STEEL, poisson, density, 100.0, 10.0)
+    (answer,) = timoshenko(STEEL, poisson, density, 100.0, 10.0)
 
     def read(run):
         hertz = eigenvalues(run)
-        return [("first frequency", hertz[0], answer, 0.2), ("second frequency", hertz[1], answer, 0.2)]
+        return [("first frequency", hertz[0], answer, None), ("second frequency", hertz[1], answer, None)]
 
     return deck.text(), read
 
@@ -292,7 +344,7 @@ def le10(cells, kind):
     d = mesh.at[(0, 0, 2 * nz)]
 
     def read(run):
-        return [("sigma_yy at D", read_frd(run.path(".frd"))[0]["STRESS"][d][1], -5.38, 0.5)]
+        return [("sigma_yy at D", read_frd(run.path(".frd"))[0]["STRESS"][d][1], -5.38, None)]
 
     return static(deck, "*DLOAD", *push), read
 
@@ -311,15 +363,20 @@ def fv52(cells, kind):
 
     def read(run):
         hertz = eigenvalues(run)
-        rows = [("largest rigid frequency", 1 + max(abs(h) for h in hertz[:3]), 1, 1.0)]
+        rows = [("largest rigid frequency", max(abs(h) for h in hertz[:3]), 0, 1e-3)]
         for mode, answer in zip(range(3, 10), (45.897, 109.44, 109.44, 167.89, 193.59, 206.19, 206.19)):
-            rows.append((f"mode {mode + 1}", hertz[mode], answer, 0.2))
+            rows.append((f"mode {mode + 1}", hertz[mode], answer, None))
         return rows
 
     return deck.text(), read
 
 
 def cases():
+    for name, size, deck, read in every():
+        yield name, size, deck, as_measured(name, size, read)
+
+
+def every():
     for kind in ("C3D4", "C3D10", "C3D8", "C3D20", "C3D20R"):
         yield (f"patch {kind}", "2x2x2", *patch(kind))
     for kind, cells in (("C3D10", (4, 1, 1)), ("C3D20R", (1, 1, 1))):
@@ -327,7 +384,11 @@ def cases():
     for poisson in (0.3, 0.0):
         for cells in ((10, 1, 1), (20, 2, 2), (40, 4, 4), (80, 8, 8)):
             yield (f"cantilever C3D10 nu={poisson}", "x".join(map(str, cells)), *cantilever(cells, poisson))
-    yield ("results as doubles", "20x2x2", *in_full())
+    yield ("results as doubles", "20x2x2", *in_full(*cantilever((20, 2, 2), 0.3)))
+    yield ("cantilever, its own weight", "20x2x2", *cantilever((20, 2, 2), 0.0, weight=True))
+    slender = cantilever((100, 2, 2), 0.0, length=1000.0)
+    yield ("cantilever, slender", "100x2x2", *slender)
+    yield ("the same, as doubles", "100x2x2", *in_full(*slender))
     yield ("block on a slope", "3x3x3", *slider())
     for cells in ((10, 2, 2), (40, 4, 4)):
         yield ("cantilever C3D4 nu=0.3", "x".join(map(str, cells)), *cantilever(cells, 0.3, "C3D4"))

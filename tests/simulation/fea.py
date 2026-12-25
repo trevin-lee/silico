@@ -133,6 +133,20 @@ class Mesh:
                 forces[n] = forces.get(n, 0.0) + size / len(takes)
         return {n: total * share / area for n, share in sorted(forces.items())}
 
+    def weighed(self, by_volume):
+        """A body force of `by_volume` as the forces on the nodes its shape functions give:
+        a straight C3D10's midnodes take a fifth of its own each, and its corners a twentieth
+        the other way."""
+        if self.kind != "C3D10":
+            raise ValueError(f"no weight for {self.kind}")
+        forces = {}
+        for element in self.elements:
+            a, b, c, d = (self.xyz[n] for n in element[:4])
+            volume = triple(sub(b, a), sub(c, a), sub(d, a)) / 6
+            for at, n in enumerate(element):
+                forces[n] = forces.get(n, 0.0) + by_volume * volume * (-1 / 20 if at < 4 else 1 / 5)
+        return forces
+
 
 def num(value):
     """A number for a deck: at most 20 characters, since CalculiX reads no more of one, and
@@ -216,6 +230,10 @@ class Run:
 
     def finished(self):
         return "Job finished" in self.said
+
+    def sound(self):
+        """Whether it ended as a solve that worked does, by all ccx says of one."""
+        return self.code == 0 and self.finished() and "*ERROR" not in self.said and "*WARNING" not in self.said
 
 
 def environment(threads, **more):
@@ -321,11 +339,13 @@ def read_frd_doubles(path):
     return results, ended
 
 
-def balance(deck, results):
-    """How far a static solve is from holding its loads, from the deck's *CLOADs and what
-    `RF` gave: the largest miss at a free degree of freedom, where RF is the load itself, and
-    of the held nodes' total against the loads', each over the loads' greatest total."""
-    sets, loads, held, forces, card = {}, {}, set(), results["FORC"], ""
+def balance(deck, results, more=None):
+    """How far a static solve is from holding its loads, from the deck's *CLOADs, the loads by
+    node it has besides them (`more`: a pressure's, or a weight's), and what `RF` gave: the
+    largest miss at a free degree of freedom, where RF is the load itself, and of the held
+    nodes' total against the loads', each over the loads' greatest total; and what the supports
+    hold in all, each force without its sign, over the same."""
+    sets, loads, held, forces, card = {}, {n: list(f) for n, f in (more or {}).items()}, set(), results["FORC"], ""
     for line in deck.splitlines():
         fields = [f.strip() for f in line.split(",")]
         if line.startswith("*"):
@@ -344,7 +364,27 @@ def balance(deck, results):
     scale = max(sum(abs(f[axis]) for f in loads.values()) for axis in range(3))
     miss = max((abs(f[axis] - loads.get(n, none)[axis]) for n, f in forces.items() for axis in range(3) if (n, axis) not in held), default=0.0)
     pushed = [sum(forces[n][axis] - loads.get(n, none)[axis] for n, a in held if a == axis) for axis in range(3)]
-    return {"free nodes miss by": miss / scale, "supports miss by": max(abs(p + t) for p, t in zip(pushed, total)) / scale}
+    return {
+        "free nodes miss by": miss / scale, "supports miss by": max(abs(p + t) for p, t in zip(pushed, total)) / scale,
+        "supports hold": sum(abs(forces[n][axis] - loads.get(n, none)[axis]) for n, axis in held) / scale,
+    }
+
+
+def least_jacobian(points):
+    """The least of a C3D10's Jacobian determinants at its ten nodes, over what a straight one
+    of its corners would have everywhere. CalculiX looks only at four points inside."""
+    corners = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]
+    spots = corners + [tuple((corners[i][k] + corners[j][k]) / 2 for k in range(3)) for i, j in TET_MIDS]
+    slopes = [(-1, -1, -1), (1, 0, 0), (0, 1, 0), (0, 0, 1)]
+    straight = triple(*(sub(p, points[0]) for p in points[1:4]))
+    least = math.inf
+    for spot in spots:
+        at = (1 - sum(spot), *spot)
+        by = [[(4 * at[i] - 1) * s for s in slopes[i]] for i in range(4)]
+        by += [[4 * (at[i] * slopes[j][k] + at[j] * slopes[i][k]) for k in range(3)] for i, j in TET_MIDS]
+        columns = [[sum(d[k] * p[c] for d, p in zip(by, points)) for c in range(3)] for k in range(3)]
+        least = min(least, triple(*columns) / abs(straight))
+    return least
 
 
 def number(text):
@@ -403,8 +443,3 @@ def read_rout(path):
 
 def doubles(raw):
     return struct.unpack(f"<{len(raw) // 8}d", raw)
-
-
-def mises(s):
-    xx, yy, zz, xy, yz, zx = s[:6]
-    return math.sqrt(((xx - yy) ** 2 + (yy - zz) ** 2 + (zz - xx) ** 2) / 2 + 3 * (xy**2 + yz**2 + zx**2))

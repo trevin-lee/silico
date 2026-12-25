@@ -2,7 +2,9 @@
 
 `python3 modes.py CCX` solves each part as it is and with its density multiplied by powers of
 ten, which divides every frequency by the root of that. The frequencies are printed multiplied
-back, so every row of a part should read alike: six of nothing for a free part, then its own.
+back, so every row of a part should read alike: six of nothing for a free part, then its own. It
+fails if a row whose greatest eigenvalue is over 10 doesn't, and counts those under it: they may
+be wrong, and some are.
 
 CalculiX finds the modes nearest an eigenvalue of 1 (`sigma` in arpack.c), which is 0.16 Hz,
 whatever the part's own are. So the modes it gives are the lowest only if the greatest of them
@@ -31,8 +33,9 @@ def deck(cells, size, held, density, count):
 
 def main():
     ccx = shutil.which(sys.argv[1]) or os.path.abspath(sys.argv[1])
-    print("the 100 mm bar held at one end, by hand:", round(timoshenko(STEEL, 0.3, DENSITY, 100.0, 10.0), 2), "Hz")
-    print("and free, by hand (Timoshenko's beam): 5134.86 and 13356.76 Hz, each twice")
+    by_hand = lambda free, count: ", ".join(f"{f:.2f}" for f in timoshenko(STEEL, 0.3, DENSITY, 100.0, 10.0, free, count))
+    print(f"the 100 mm bar held at one end, by hand: {by_hand(False, 1)} Hz, and free, {by_hand(True, 2)}, each twice")
+    unscaled, wrong, under = {}, 0, 0
     bar, cube = (100.0, 10.0, 10.0), (10.0, 10.0, 10.0)
     small = lambda part, by: tuple(s * by for s in part)
     tens = lambda low, high: [10.0**p for p in range(low, high + 1, 2)]
@@ -60,6 +63,20 @@ def main():
             print("    Hz:", " ".join(f"{row[3] * scale**0.5:.5g}" for row in rows))
             print("    eigenvalues as solved:", " ".join(f"{row[1]:.2g}" for row in rows[:8]), "to", *(f"{row[1]:.3g}" for row in rows[-1:]), flush=True)
             shutil.rmtree(ran.directory)
+            # The rigid motions first, no more than a ten-thousandth of the first mode past them.
+            hertz, rigid = [row[3] * scale**0.5 for row in rows], 0 if held else 6
+            alike = ran.sound() and len(hertz) == count and max(hertz[:rigid], default=0.0) < 1e-4 * hertz[rigid]
+            if scale == 1.0:
+                unscaled[cells, size, held] = hertz
+            if known := unscaled.get((cells, size, held)):
+                alike = alike and all(abs(f / g - 1) < 1e-3 for f, g in zip(hertz[rigid:], known[rigid:]))
+            if rows and rows[-1][1] <= 10:
+                under += not alike
+            elif not alike:
+                wrong += 1
+                print("    WRONG", flush=True)
+    print(f"{wrong} wrong of those over 10; {under} wrong of those under it")
+    sys.exit(1 if wrong else 0)
 
 
 if __name__ == "__main__":

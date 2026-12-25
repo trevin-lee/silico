@@ -1,5 +1,7 @@
 """Decks and circumstances CalculiX should fail on, and what it does instead: its exit status,
-what it says, and the files it leaves. `python3 edges.py CCX [THREADS]` prints a row for each.
+what it says, and the files it leaves. `python3 edges.py CCX [THREADS]` prints a row for each:
+it tells and doesn't judge. With SMALL_DISK set to a directory on a file system of some 16 MB, it
+fills that disk too, and says so where it's left out.
 
 Each deck is a 10 mm steel cube, held at its foot and pulled at its top, with one thing wrong.
 """
@@ -7,7 +9,6 @@ Each deck is a 10 mm steel cube, held at its foot and pulled at its top, with on
 import json
 import math
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -15,7 +16,7 @@ import sys
 import tempfile
 import time
 
-from fea import Deck, Mesh, balance, environment, read_frd, run
+from fea import Deck, Mesh, balance, environment, least_jacobian, read_frd, run
 
 HELD = ["*BOUNDARY", "FOOT, 1, 3"]
 PULL = ["*CLOAD", "TOP, 3, 250."]
@@ -63,8 +64,24 @@ def turned_inside_out(kind, whole=True):
     return "\n".join(lines)
 
 
+def shaped(deck):
+    """The least Jacobian at the nodes of a deck's C3D10s, over a straight one's: what the core
+    can work out before a solve, and CalculiX doesn't."""
+    points, least, card = {}, [], ""
+    for line in deck.splitlines():
+        fields = [f.strip() for f in line.split(",") if f.strip()]
+        if line.startswith("*"):
+            card = line.upper()
+        elif card.startswith("*NODE,"):
+            points[int(fields[0])] = tuple(map(float, fields[1:4]))
+        elif card.startswith("*ELEMENT, TYPE=C3D10"):
+            least.append(least_jacobian([points[int(n)] for n in fields[1:]]))
+    return round(min(least), 3) if least else None
+
+
 def decks():
     yield "sound", cube()
+    yield "sound, C3D10", cube("C3D10")
     # What holds it.
     yield "nothing held", cube(held=[])
     yield "nothing held, load balanced", cube(held=[], load=["*CLOAD", "TOP, 3, 250.", "FOOT, 3, -250."])
@@ -266,7 +283,8 @@ def main():
     ccx = shutil.which(sys.argv[1]) or os.path.abspath(sys.argv[1])
     threads = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     for name, deck in decks():
-        show(name, look(run(ccx, deck, threads=threads, timeout=60), deck))
+        folds = shaped(deck) if isinstance(deck, str) and "C3D10" in deck else None
+        show(name, {**look(run(ccx, deck, threads=threads, timeout=60), deck), **({} if folds is None else {"least Jacobian at a node": folds})})
     show("no such deck", look(run(ccx, None, threads=threads)))
     long_name = "n" * 129
     show("a name of 129 letters", look(run(ccx, None, threads=threads, name=long_name)))
@@ -292,6 +310,8 @@ def main():
     if small:
         for name, row in full_disk(ccx, threads, small).items():
             show(f"disk with {name}", row)
+    else:
+        print("no SMALL_DISK, so no full disk tried", file=sys.stderr)
 
 
 if __name__ == "__main__":

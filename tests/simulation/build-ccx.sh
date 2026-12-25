@@ -2,7 +2,10 @@
 # CalculiX, SPOOLES, ARPACK, and the reference BLAS and LAPACK from source under the flags of
 # Silico's recipe (third_party/occt/build.sh), into one binary, WORK/ccx-recipe, as
 # docs/study/simulation-solver.md measured it. Evidence for that note and a start on a real
-# build, which would pin every archive by its hash and carry conda-forge's patches.
+# build, which would carry conda-forge's patches. It fails if a source or a compiler isn't the one
+# measured, or if the binary calls platform math the study doesn't know of.
+# The shim it links is Silico's, AGPL-3.0-or-later: the study's section 1 says what that means for
+# giving the binary to anyone.
 # Usage: build-ccx.sh TOOLS WORK, TOOLS a pixi environment with clang 21.1.8 and gfortran 15.3.0.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -14,7 +17,9 @@ jobs=$(getconf _NPROCESSORS_ONLN)
 list=$root/third_party/occt/scripts/inexact-math.txt
 no_builtins=$(awk '!/^#/ && NF {printf "-fno-builtin-%s -fno-builtin-%sf -fno-builtin-%sl ", $1, $1, $1}' "$list")
 cflags="-O2 -ffp-contract=off -fmath-errno $no_builtins"
-fflags="-O2 -ffp-contract=off -std=legacy -fallow-argument-mismatch -w"
+# Unvectorized, since gfortran's vectorizer calls glibc's vector sines and powers (libmvec), which
+# are rounded otherwise than the shim's, picked by the processor, and Linux's alone.
+fflags="-O2 -ffp-contract=off -fno-tree-vectorize -std=legacy -fallow-argument-mismatch -w"
 if [ "$(uname)" = Darwin ]; then
   triple=aarch64-apple-darwin
   sysroot="-isysroot $(xcrun --show-sdk-path)"
@@ -23,20 +28,19 @@ else
   triple=x86_64-unknown-linux-gnu
   sysroot="--sysroot=$tools/x86_64-conda-linux-gnu/sysroot"
 fi
-clang --version | head -1
-gfortran --version | head -1
+clang --version | grep -F 'version 21.1.8'
+gfortran --version | grep -F ' 15.3.0'
 
 fetch() { curl -fsSL --retry 5 -o "$1" "$2" && echo "$3  $1" | shasum -a 256 -c -; }
 fetch spooles.tgz http://www.netlib.org/linalg/spooles/spooles.2.2.tgz a84559a0e987a1e423055ef4fdf3035d55b65bbe4bf915efaa1a35bef7f8c5dd
-curl -fsSL --retry 5 -o lapack.tgz https://github.com/Reference-LAPACK/lapack/archive/refs/tags/v3.12.1.tar.gz
-curl -fsSL --retry 5 -o arpack.tgz https://github.com/opencollab/arpack-ng/archive/refs/tags/3.9.1.tar.gz
-shasum -a 256 lapack.tgz arpack.tgz
+fetch lapack.tgz https://github.com/Reference-LAPACK/lapack/archive/refs/tags/v3.12.1.tar.gz 2ca6407a001a474d4d4d35f3a61550156050c48016d949f0da0529c0aa052422
+fetch arpack.tgz https://github.com/opencollab/arpack-ng/archive/refs/tags/3.9.1.tar.gz f6641deb07fa69165b7815de9008af3ea47eb39b2bb97521fbf74c97aba6e844
 mkdir -p spooles lapack arpack obj/{spooles,lapack,arpack,ccx}
 tar -xzf spooles.tgz -C spooles
 tar -xzf lapack.tgz -C lapack --strip-components=1
 tar -xzf arpack.tgz -C arpack --strip-components=1
 git clone -q --depth 1 --branch v2.24 https://github.com/Dhondtguido/CalculiX ccx
-git -C ccx rev-parse HEAD
+[ "$(git -C ccx rev-parse HEAD)" = 57a4e718102da4af484911f9c3cd753849d454ab ]
 
 SECONDS=0
 took() { echo "== $1: ${SECONDS} s on $jobs CPUs"; SECONDS=0; }
@@ -91,5 +95,18 @@ else
 fi
 took "the link"
 ls -l ccx-recipe
-bash "$root/third_party/occt/scripts/check-math-imports.sh" "$work/ccx-recipe" || echo "IMPORTS platform math"
 "$work/ccx-recipe" -v || true
+
+# What it calls of the platform's math: the three complex functions the study names, and no more.
+# The check knows libm alone, so libmvec, a library of its own, is looked for besides.
+found=$(bash "$root/third_party/occt/scripts/check-math-imports.sh" "$work/ccx-recipe" 2>&1 || true)
+echo "$found"
+case "$found" in *'imports of inexact platform math'* | OK:*) ;; *) echo "the import check didn't run" >&2; exit 1 ;; esac
+if echo "$found" | grep -E '^  ' | grep -vE ': (cabs|csqrt|cexp)$'; then
+  echo "calls platform math the study doesn't know of" >&2
+  exit 1
+fi
+if [ "$(uname)" = Linux ] && readelf -d ccx-recipe | grep libmvec; then
+  echo "calls glibc's vector math" >&2
+  exit 1
+fi
