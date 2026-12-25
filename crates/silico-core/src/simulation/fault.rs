@@ -23,9 +23,9 @@ pub enum Fault {
     Folded { element: usize },
     /// Rounding may move too much of the answer for any solver's to count.
     Swallowed {
-        /// How far it may move the work the loads do, and that work, in newton millimetres.
+        /// How far it may move what the loads do, and that: `Balance`'s `done`.
         rounding: f64,
-        work: f64,
+        done: f64,
         /// The greatest movement, in millimetres, and where that is.
         moved: f64,
         moved_at: [f64; 3],
@@ -81,16 +81,16 @@ impl Fault {
             }
             Fault::Swallowed {
                 rounding,
-                work,
+                done,
                 moved,
                 moved_at,
                 roughest_at,
             } => Error::new(
                 ErrorCode::InvalidResult,
                 format!(
-                    "{study}: the arithmetic can't carry this solve: its rounding {} the work its loads do, and a result may carry {}",
-                    // Loads that do none, or a movement so large that its forces overflow.
-                    match rounding / work.abs() {
+                    "{study}: the arithmetic can't carry this solve: its rounding {} its answer, and a result may carry {}",
+                    // Loads that do nothing, or a movement so large that its forces overflow.
+                    match rounding / done.abs() {
                         part if part.is_finite() => {
                             format!("comes to {} of", past(part, MOST_ROUNDING))
                         }

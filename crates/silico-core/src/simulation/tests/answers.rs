@@ -304,7 +304,7 @@ fn each_fault_is_said_as_the_design_has_it() {
     let report = "this is a fault in Silico or its solver, not in the study: report it with the deck, which export writes";
     let swallowed = said(Fault::Swallowed {
         rounding: 0.1744,
-        work: 10.0,
+        done: 10.0,
         moved: 81.25,
         moved_at: [500.0, 0.0, 0.2],
         roughest_at: [2.5, 10.0, 0.1],
@@ -312,7 +312,7 @@ fn each_fault_is_said_as_the_design_has_it() {
     assert_eq!(swallowed.code(), ErrorCode::InvalidResult);
     assert_eq!(
         swallowed.message(),
-        "y0000001 \"Bracket under load\": the arithmetic can't carry this solve: its rounding comes to 0.017 of the work its loads do, and a result may carry 0.001"
+        "y0000001 \"Bracket under load\": the arithmetic can't carry this solve: its rounding comes to 0.017 of its answer, and a result may carry 0.001"
     );
     assert_eq!(
         swallowed.suggestion(),
@@ -326,30 +326,30 @@ fn each_fault_is_said_as_the_design_has_it() {
             "it moves by up to 81.25 mm, at (500, 0, 0.2), and rounding is worth the most at (2.5, 10, 0.1)"
         )
     );
-    for (rounding, work) in [(1e-9, 0.0), (f64::NAN, 10.0)] {
+    for (rounding, done) in [(1e-9, 0.0), (f64::NAN, 10.0)] {
         let swallowed = said(Fault::Swallowed {
             rounding,
-            work,
+            done,
             moved: 1e300,
             moved_at: [0.0; 3],
             roughest_at: [0.0; 3],
         });
-        let words = ": its rounding outweighs the work its loads do, and ";
+        let words = ": its rounding outweighs its answer, and ";
         assert!(swallowed.message().contains(words), "{swallowed}");
     }
     // A share just past the limit is given the digits that show it.
     let part = |rounding: f64| {
         let swallowed = said(Fault::Swallowed {
             rounding,
-            work: -1.0,
+            done: -1.0,
             moved: 1.0,
             moved_at: [0.0; 3],
             roughest_at: [0.0; 3],
         });
         swallowed.message().to_string()
     };
-    assert!(part(0.001_04).contains(" comes to 0.00104 of the work its loads do, "));
-    assert!(part(0.001_000_4).contains(" comes to 0.0010004 of the work its loads do, "));
+    assert!(part(0.001_04).contains(" comes to 0.00104 of its answer, "));
+    assert!(part(0.001_000_4).contains(" comes to 0.0010004 of its answer, "));
     let unbalanced = |misses: u64| {
         said(Fault::Unbalanced {
             misses,

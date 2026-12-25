@@ -72,15 +72,23 @@ fn a_bar_pulled_evenly_balances() {
     assert!((along + 10_000.0).abs() < 1e-8, "{along}");
     let Balance {
         rounding,
-        work,
+        done,
         loaded,
         missed,
         slipped,
     } = solve.balance;
     assert!((loaded - 10_000.0).abs() < 1e-8, "{loaded}");
-    // Those 10,000 N move by 1 ÷ 21 mm.
-    assert!((work - 10_000.0 / 21.0).abs() < 1e-10, "{work}");
-    assert!(rounding > 0.0 && rounding < 1e-9, "{rounding}");
+    // Those 10,000 N move by 1 ÷ 21 mm along the bar. They're on the middles of its two end facets'
+    // sides, a sixth of them for each, and one of those is √s mm from the axis the rollers leave,
+    // so it moves in by 0.3 × √s ÷ 100 of that as well.
+    let reach = |s: f64| f64::sqrt(1.0 + 0.09 * s / 1e4) / 21.0;
+    let mean = [25.0, 25.0, 50.0, 50.0, 125.0, 125.0]
+        .map(reach)
+        .iter()
+        .sum::<f64>()
+        / 6.0;
+    assert!((done - 10_000.0 / 21.0 * mean).abs() < 1e-11, "{done}");
+    assert!(rounding > 0.0 && rounding < 1e-10, "{rounding}");
     assert!(missed > 0.0 && missed < 4.0, "{missed}");
     assert_eq!(slipped, 0.0);
 }
@@ -132,12 +140,13 @@ fn a_part_of_any_size_or_stiffness_is_judged_alike() {
         let worked = work(&deck.mesh, deck.material, &moved).unwrap();
         let balance = balance(&deck, &moved, &worked).unwrap();
         let newtons = size * size;
-        let work = newtons * size / stiffness;
+        let far = size / stiffness;
+        let done = newtons * far * far;
         (
             worked.stress,
             balance.missed,
-            balance.rounding / work,
-            balance.work / work,
+            balance.rounding / done,
+            balance.done / done,
             balance.loaded / newtons,
         )
     };
@@ -241,11 +250,12 @@ fn a_body_that_slid_far_is_refused_as_past_what_doubles_carry() {
         by[1] += 1e10;
     }
     let fault = answered(&case.deck(), &moved).unwrap_err();
-    let Fault::Swallowed { work, moved, .. } = fault else {
+    let Fault::Swallowed { done, moved, .. } = fault else {
         panic!("{fault:?}");
     };
-    // The load is across the slide, which does no work.
-    assert!((work - 10_000.0 / 21.0).abs() < 1e-10);
+    // The load is across the slide, which adds nothing to its work. How far each node moves, which
+    // that's counted by, is the slide's.
+    assert!((done / (1e10 * 10_000.0 / 21.0) - 1.0).abs() < 1e-12);
     assert!((moved - 1e10).abs() < 1.0);
     let error = fault.error("y0000001", "y0000001 \"Bar\"", "p0000001");
     assert_eq!(error.code(), ErrorCode::InvalidResult);
@@ -271,7 +281,7 @@ fn a_solve_of_zeros_under_a_load_that_is_held_passes() {
         solve.balance,
         Balance {
             rounding: 0.0,
-            work: 0.0,
+            done: 0.0,
             loaded: 0.0,
             missed: 0.0,
             slipped: 0.0
@@ -340,28 +350,29 @@ fn each_bound_is_kept_at_its_value_and_not_past_it() {
             worth: 1024.0 * EPSILON,
         }
     );
-    // What rounding moves of the loads' work, 2 N by half a millimetre: 2⁴³ × 2⁻⁵² N by that is
-    // 2⁻¹⁰ of it, which is under a thousandth; and 3 × 2⁴⁰ by 1 mm at one node and 2 × 2⁴⁰ by 2
-    // at another, whichever way each is, come to √(3² + 4²) × 2⁴⁰ × 2⁻⁵², 5 × 2⁻¹², which is over.
+    // What rounding moves of what the loads do. 2 N that move 2 mm, where a node moves 3 in all,
+    // do 12 N mm², and 2⁴³ × 2⁻⁵² N there do 2⁻¹⁰ of that, which is under a thousandth. 6 × 2⁴¹ by
+    // 1 mm there, and 2⁴¹ by 4 where one moves 6, whichever way each is, come to √(18² + 24²) ×
+    // 2⁴¹ × 2⁻⁵², 15 × 2⁻¹⁰, which is over.
     let with = |first: [f64; 3], last: [f64; 3]| {
         let (mut case, mut worked) = made([2.0, 0.0, 0.0], first, [0.0; 3]);
         case.forces[0] = [2.0, 0.0, 0.0];
         let mut movements = vec![[0.0; 3]; case.mesh.nodes().len()];
-        for (node, moving) in [(0, first), (half_cells([6, 2, 2]), last)] {
+        for (node, moving, far) in [(0, first, 1.0), (half_cells([6, 2, 2]), last, 2.0)] {
             worked.moving[node] = moving;
-            movements[node] = [0.5, -1.0, 2.0];
+            movements[node] = [2.0 * far, -far, 2.0 * far];
         }
         balance(&case.deck(), &movements, &worked)
     };
-    let size = (1_u64 << 40) as f64;
-    let balance = with([8.0 * size, 0.0, 0.0], [0.0; 3]).unwrap();
-    assert_eq!((balance.rounding, balance.work), (1.0 / 1024.0, 1.0));
-    let Err(Fault::Swallowed { rounding, work, .. }) =
-        with([0.0, 3.0 * size, 0.0], [0.0, 0.0, 2.0 * size])
+    let size = (1_u64 << 41) as f64;
+    let balance = with([4.0 * size, 0.0, 0.0], [0.0; 3]).unwrap();
+    assert_eq!((balance.rounding, balance.done), (12.0 / 1024.0, 12.0));
+    let Err(Fault::Swallowed { rounding, done, .. }) =
+        with([0.0, 6.0 * size, 0.0], [0.0, 0.0, size])
     else {
         panic!("a solve lost in rounding was let through");
     };
-    assert_eq!((rounding, work), (5.0 / 4096.0, 1.0));
+    assert_eq!((rounding, done), (15.0 / 1024.0, 12.0));
     // A held row, x − y = 0 here: its two products come to 2, so 32 × 2⁻⁵² is let through.
     let with = |slip: f64| {
         let (mut case, worked) = made([0.0; 3], [0.0; 3], [0.0; 3]);
@@ -469,12 +480,12 @@ fn any_force_may_miss_by_a_little_of_the_whole_load() {
     );
 }
 
-/// Rounding is measured against what the loads do, and not how large they are: a node that moves
-/// 1 mm under 1 N, by a rounding worth a 512th of that, is refused alone, and beside a million
-/// newtons that move theirs by 10⁻⁹ mm. A node that stands still may have as much rounding as it
-/// will, since it does nothing with it.
+/// Rounding is measured where the body moves far, whatever is pushed hard elsewhere: a node that
+/// moves 1 mm under 1 N, by a rounding worth a 512th of that, is refused alone, and beside a million
+/// newtons that move theirs by 10⁻⁴ mm, though they do a hundred times its work. A node that stands
+/// still may have as much rounding as it will, since it does nothing with it.
 #[test]
-fn a_load_that_hardly_moves_doesnt_excuse_the_rounding_of_one_that_does() {
+fn a_load_on_what_hardly_moves_doesnt_excuse_the_rounding_of_what_does() {
     let judged = |limp: f64, elsewhere: f64| {
         let (mut case, mut worked) = made([1.0, 0.0, 0.0], [limp, 0.0, 0.0], [0.0; 3]);
         case.forces[0] = [1.0, 0.0, 0.0];
@@ -484,7 +495,7 @@ fn a_load_that_hardly_moves_doesnt_excuse_the_rounding_of_one_that_does() {
         worked.moving[still] = [(1_u64 << 50) as f64; 3];
         let mut movements = vec![[0.0; 3]; case.mesh.nodes().len()];
         movements[0] = [1.0, 0.0, 0.0];
-        movements[stout] = [0.0, 1e-9, 0.0];
+        movements[stout] = [0.0, 1e-4, 0.0];
         balance(&case.deck(), &movements, &worked)
     };
     let limp = (1_u64 << 43) as f64;
@@ -514,28 +525,28 @@ fn loads_whose_work_cancels_dont_excuse_rounding() {
         balance(&case.deck(), &movements, &worked)
     };
     let limp = (1_u64 << 43) as f64;
-    assert_eq!(judged(limp / 4.0).unwrap().work, 1.0);
+    assert_eq!(judged(limp / 4.0).unwrap().done, 1.0);
     let fault = judged(limp).unwrap_err();
     assert!(
-        matches!(fault, Fault::Swallowed { work: 1.0, .. }),
+        matches!(fault, Fault::Swallowed { done: 1.0, .. }),
         "{fault:?}"
     );
 }
 
-/// Rounding and work that are both past what a double holds are refused, though neither is more
-/// than the other.
+/// Rounding that's past what a double holds is refused, though what the loads do is past it too,
+/// and so neither is more than the other.
 #[test]
-fn work_past_what_a_double_holds_is_refused() {
+fn rounding_past_what_a_double_holds_is_refused() {
     let huge = [1e200, 0.0, 0.0];
     let (mut case, worked) = made(huge, huge, [0.0; 3]);
     case.forces[0] = huge;
     let mut movements = vec![[0.0; 3]; case.mesh.nodes().len()];
     movements[0] = huge;
     let fault = balance(&case.deck(), &movements, &worked).unwrap_err();
-    let Fault::Swallowed { rounding, work, .. } = fault else {
+    let Fault::Swallowed { rounding, done, .. } = fault else {
         panic!("{fault:?}");
     };
-    assert_eq!((rounding, work), (f64::INFINITY, f64::INFINITY));
+    assert_eq!((rounding, done), (f64::INFINITY, f64::INFINITY));
 }
 
 /// A load and a hold that both miss are two misses, and the one that's told is the worse,
@@ -596,9 +607,10 @@ fn a_slip_off_two_rollers_is_as_far_as_the_node_moved() {
 }
 
 /// Along a slant each size counts whole, and the load and the movement are what's along a unit
-/// that's free. Held along (0.6, 0, 0.8), y and (−0.8, 0, 0.6) are free: sizes of 5, 24, and 5 are
-/// 24 and 7 there, so 25 where it moves 1 mm along each. Held along z and (0.8, 0.6, 0),
-/// (−0.6, 0.8, 0) is: 3 + 4, and 1.8 + 3.2 N.
+/// that's free. Held along (0.6, 0, 0.8), y and (−0.8, 0, 0.6) are free: sizes of 5, 7, and 5 are 7
+/// along each, and it moves 4 mm along the one and 3 along the other, so 5 in all: 140 and 105,
+/// which make 175. Held along z and (0.8, 0.6, 0), (−0.6, 0.8, 0) is: 3 + 4 again, and 1.8 + 3.2 N,
+/// where it moves 5 mm.
 #[test]
 fn rounding_and_the_load_are_taken_along_whats_free() {
     let judged = |held: Held, force: [f64; 3], moving: [f64; 3], moved: [f64; 3]| {
@@ -612,14 +624,15 @@ fn rounding_and_the_load_are_taken_along_whats_free() {
     };
     let part = 1.0 / (1_u64 << 32) as f64;
     let slant = Held::One([0.6, 0.0, 0.8]);
-    let one = judged(slant, [0.0, 1.0, 0.0], [5.0, 24.0, 5.0], [-0.8, 1.0, 0.6]);
-    assert_eq!((one.loaded, one.work), (1.0, 1.0));
-    assert!((one.rounding - 25.0 * part).abs() < 1e-20, "{one:?}");
+    let one = judged(slant, [0.0, 1.0, 0.0], [5.0, 7.0, 5.0], [-2.4, 4.0, 1.8]);
+    assert_eq!(one.loaded, 1.0);
+    assert!((one.done - 20.0).abs() < 1e-13, "{one:?}");
+    assert!((one.rounding - 175.0 * part).abs() < 1e-20, "{one:?}");
     let two = Held::Two([[0.0, 0.0, 1.0], [0.8, 0.6, 0.0]]);
-    let two = judged(two, [-3.0, 4.0, 12.0], [5.0, 5.0, 9.0], [-0.6, 0.8, 0.0]);
+    let two = judged(two, [-3.0, 4.0, 12.0], [5.0, 5.0, 9.0], [-3.0, 4.0, 0.0]);
     assert!((two.loaded - 5.0).abs() < 1e-14, "{two:?}");
-    assert!((two.work - 5.0).abs() < 1e-14, "{two:?}");
-    assert!((two.rounding - 7.0 * part).abs() < 1e-20, "{two:?}");
+    assert!((two.done - 125.0).abs() < 1e-12, "{two:?}");
+    assert!((two.rounding - 175.0 * part).abs() < 1e-20, "{two:?}");
 }
 
 /// A refusal has the place of the greatest movement, and that where rounding moves the most,
