@@ -19,7 +19,9 @@ pub use silico_protocol::{
     Profile, Region, Reported, ShapeData, ShapeSummary, SketchPlane, Surface, SweepKind,
     SweepOrientation, SweepPath, ThickJoin, Topology,
 };
-use silico_protocol::{DebugOp, Failure, LENGTH_TOLERANCE, PointPlace, Reply, helix_turns};
+use silico_protocol::{
+    AxisLine, DebugOp, Failure, LENGTH_TOLERANCE, Nearest, PointPlace, Reply, helix_turns,
+};
 
 use crate::pool::Pending;
 use crate::references::ListedNames;
@@ -943,6 +945,65 @@ impl KernelRequest<Distance> {
             }
         }))
     }
+}
+
+impl KernelRequest<Vec<Option<Nearest>>> {
+    /// The nearest face of `shape` to each of `lines`, in turn, the faces it leaves out not
+    /// counted (how far a bolted joint's plates reach about their screws; [`Op::NearestFaces`]);
+    /// none for a line that leaves out every face. The reply is checked before it's returned
+    /// ([`nearest_fault`]).
+    ///
+    /// Refused, naming the line, by [`silico_protocol::check_lines`].
+    pub fn nearest_faces(shape: &ShapeData, lines: Vec<AxisLine>) -> Result<Self, Error> {
+        if let Err(refusal) = silico_protocol::check_lines(&lines, None) {
+            return Err(crate::worker::failure_error(
+                "NearestFaces",
+                Failure::new(refusal),
+            ));
+        }
+        let op = Op::NearestFaces {
+            shape: shape.clone(),
+            lines: lines.clone(),
+        };
+        Ok(Self::new(op, move |name, reply| match reply {
+            Reply::NearestFaces(nearest) => match nearest_fault(&lines, &nearest) {
+                None => Ok(nearest),
+                Some(fault) => Err(Error::new(
+                    ErrorCode::ProtocolError,
+                    format!("the kernel worker answered {name} with a face the lines haven't"),
+                )
+                .with_cause(fault)
+                .with_suggestion("start a new kernel worker")),
+            },
+            other => Err(unexpected(name, &other)),
+        }))
+    }
+}
+
+/// What's wrong with `nearest`, the answer to `lines`, if it's not one they could have: not
+/// one answer a line; a face numbered 0 or one the line leaves out; a distance that isn't
+/// finite or is negative; or a point that isn't finite.
+fn nearest_fault(lines: &[AxisLine], nearest: &[Option<Nearest>]) -> Option<String> {
+    if lines.len() != nearest.len() {
+        let (asked, given) = (lines.len(), nearest.len());
+        return Some(format!("{asked} lines asked of, {given} answered"));
+    }
+    let mut both = lines.iter().zip(nearest).enumerate();
+    both.find_map(|(n, (line, near))| {
+        let near = (*near)?;
+        let fault = if near.face == 0 {
+            "its face is numbered 0".to_owned()
+        } else if line.except.contains(&near.face) {
+            format!("its face, {}, is one it leaves out", near.face)
+        } else if !(near.distance.is_finite() && near.distance >= 0.0) {
+            format!("its distance is {}", near.distance)
+        } else if !near.at.iter().all(|c| c.is_finite()) {
+            format!("its point is {:?}", near.at)
+        } else {
+            return None;
+        };
+        Some(format!("lines.{n}: {fault}"))
+    })
 }
 
 /// [`Reply::Distance`], checked ([`distance_fault`]), as the answer to the request `name`.

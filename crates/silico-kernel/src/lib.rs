@@ -559,6 +559,16 @@ mod ffi {
         pairs: Vec<Point3>,
     }
 
+    /// A face measured to a line (`BoxedFaces::near`): its number, whether OCCT found the
+    /// distance, its value, and each pair of points where OCCT found it met, two points a
+    /// pair (on the line, then on the face), in OCCT's order.
+    struct LineToFace {
+        face: u32,
+        done: bool,
+        value: f64,
+        pairs: Vec<Point3>,
+    }
+
     /// How many distinct faces, edges, vertices, and solids a shape has.
     struct Counts {
         faces: u32,
@@ -779,6 +789,16 @@ mod ffi {
             index: u32,
             point: &Point3,
         ) -> Result<DistanceOut>;
+        type BoxedFaces;
+        fn boxed_faces(shape: &Shape) -> Result<UniquePtr<BoxedFaces>>;
+        fn count(self: &BoxedFaces) -> u32;
+        fn near(
+            self: &BoxedFaces,
+            from: &Point3,
+            to: &Point3,
+            except: &[u32],
+            margin: f64,
+        ) -> Result<Vec<LineToFace>>;
         fn is_valid_where_changed(input: &Shape, result: &Shape) -> Result<bool>;
         fn is_valid_where_changed_from_two(
             first: &Shape,
@@ -1527,6 +1547,57 @@ pub fn point_distance(
     measured(out)
 }
 
+/// The nearest face of `shape` to each of `lines`, in turn, as bounded: an edge made of the
+/// line, and OCCT's `BRepExtrema_DistShapeShape` from it to each face but those it leaves
+/// out, on one thread; the nearest by [`nearest_of`](silico_protocol::nearest_of), and where
+/// on it, chosen as [`distance`] chooses. A face whose box is more than a nanometre farther
+/// than a face already measured isn't measured, and can't be the nearest. None for a line that
+/// leaves out every face. Refused, naming the line, by
+/// [`check_lines`](silico_protocol::check_lines), and if OCCT finds no distance to a face it
+/// measures.
+pub fn nearest_faces(
+    shape: &Shape,
+    lines: &[silico_protocol::AxisLine],
+) -> Result<Vec<Option<silico_protocol::Nearest>>, KernelError> {
+    // The lines first, by what can be told of them alone.
+    silico_protocol::check_lines(lines, None).map_err(KernelError::new)?;
+    let faces = ffi::boxed_faces(shape.get()?)?;
+    let boxed = faces
+        .as_ref()
+        .ok_or_else(|| KernelError::new(Refusal::NoShape))?;
+    silico_protocol::check_lines(lines, Some(boxed.count())).map_err(KernelError::new)?;
+    lines.iter().map(|line| nearest_face(boxed, line)).collect()
+}
+
+/// [`nearest_faces`]'s answer to one line.
+fn nearest_face(
+    faces: &ffi::BoxedFaces,
+    line: &silico_protocol::AxisLine,
+) -> Result<Option<silico_protocol::Nearest>, KernelError> {
+    /// A nanometre, in millimetres: what `nearest_of` tells two distances apart by.
+    const NANOMETRE: f64 = 1e-6;
+    let near = faces.near(
+        &point3(line.from),
+        &point3(line.to),
+        &line.except,
+        NANOMETRE,
+    )?;
+    let mut measured = Vec::with_capacity(near.len());
+    for out in &near {
+        measured.push((out.face, met_at(out.done, out.value, &out.pairs)?));
+    }
+    let ways = measured.iter().map(|(face, met)| (*face, met.distance));
+    let Some((nearest, distance)) = silico_protocol::nearest_of(ways) else {
+        return Ok(None);
+    };
+    let met = measured.iter().find(|(face, _)| *face == nearest);
+    Ok(met.map(|(face, met)| silico_protocol::Nearest {
+        face: *face,
+        distance,
+        at: met.to,
+    }))
+}
+
 /// The bridge's kind for an element: a solid is refused before the bridge is asked, and the
 /// bridge refuses one too.
 fn bridge_kind(element: silico_protocol::ElementRef) -> ffi::Kind {
@@ -1538,26 +1609,34 @@ fn bridge_kind(element: silico_protocol::ElementRef) -> ffi::Kind {
     }
 }
 
-/// A distance the bridge found, both elements found: refused if OCCT isn't done or found no
-/// pair; otherwise its value, its witness among the pairs within OCCT's precision of it
-/// ([`silico_protocol::witness_within`]), and how many pairs there were.
+/// A distance the bridge found, both elements found ([`met_at`]).
 fn measured(out: ffi::DistanceOut) -> Result<silico_protocol::Distance, KernelError> {
-    if !out.done {
+    met_at(out.done, out.value, &out.pairs)
+}
+
+/// A distance OCCT was asked for: refused if it isn't `done` or found no pair; otherwise its
+/// `value`, its witness among the `pairs` (two points a pair) within OCCT's precision of it
+/// ([`silico_protocol::witness_within`]), and how many pairs there were.
+fn met_at(
+    done: bool,
+    value: f64,
+    pairs: &[ffi::Point3],
+) -> Result<silico_protocol::Distance, KernelError> {
+    if !done {
         return Err(KernelError::caused(
             Refusal::DistanceNotDone,
             Some("BRepExtrema_DistShapeShape: not done".to_owned()),
         ));
     }
     let point = |p: &ffi::Point3| [p.x, p.y, p.z];
-    let pairs: Vec<[[f64; 3]; 2]> = out
-        .pairs
+    let pairs: Vec<[[f64; 3]; 2]> = pairs
         .as_chunks::<2>()
         .0
         .iter()
         .map(|pair| [point(&pair[0]), point(&pair[1])])
         .collect();
     let Some([from, to]) =
-        silico_protocol::witness_within(&pairs, out.value, silico_protocol::LENGTH_TOLERANCE)
+        silico_protocol::witness_within(&pairs, value, silico_protocol::LENGTH_TOLERANCE)
     else {
         return Err(KernelError::caused(
             Refusal::DistanceNotDone,
@@ -1565,7 +1644,7 @@ fn measured(out: ffi::DistanceOut) -> Result<silico_protocol::Distance, KernelEr
         ));
     };
     Ok(silico_protocol::Distance {
-        distance: out.value,
+        distance: value,
         from,
         to,
         solutions: u32::try_from(pairs.len()).unwrap_or(u32::MAX),

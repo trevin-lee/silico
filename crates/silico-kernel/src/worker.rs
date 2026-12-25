@@ -82,6 +82,14 @@ pub fn handle(op: Op) -> Result<Reply, Failure> {
             distance_finite(&distance)?;
             Ok(Reply::Distance(distance))
         }
+        Op::NearestFaces { shape, lines } => {
+            let shape = shape_of(&shape)?;
+            let nearest = crate::nearest_faces(&shape, &lines).map_err(failure)?;
+            for near in nearest.iter().flatten() {
+                nearest_finite(near)?;
+            }
+            Ok(Reply::NearestFaces(nearest))
+        }
         Op::Fillet {
             shape,
             edges,
@@ -400,6 +408,19 @@ fn distance_finite(d: &silico_protocol::Distance) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+/// Whether a nearest face's distance and point are all finite, naming the first that isn't.
+fn nearest_finite(near: &silico_protocol::Nearest) -> Result<(), Failure> {
+    let point = near.at.iter().map(|&c| ("nearest face's point", c));
+    let mut values = std::iter::once(("nearest face's distance", near.distance)).chain(point);
+    match values.find(|(_, value)| !value.is_finite()) {
+        None => Ok(()),
+        Some((quantity, value)) => Err(Failure::new(Refusal::NotFinite {
+            quantity: quantity.to_owned(),
+            value,
+        })),
+    }
 }
 
 /// As [`check_finite`], for a shape measured as FreeCAD measures it.

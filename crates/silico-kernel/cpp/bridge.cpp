@@ -642,6 +642,71 @@ DistanceOut point_distance(const Shape &shape, Kind kind, uint32_t index, const 
   return out;
 }
 
+BoxedFaces::BoxedFaces(const Shape &shape) {
+  TopTools_IndexedMapOfShape faces;
+  TopExp::MapShapes(shape.shape, TopAbs_FACE, faces);
+  for (int i = 1; i <= faces.Extent(); ++i) {
+    // From the geometry, never a mesh the face may carry, and by the face's tolerance more.
+    Bnd_Box box;
+    BRepBndLib::Add(faces(i), box, Standard_False);
+    faces_.push_back(faces(i));
+    boxes_.push_back(box);
+  }
+}
+
+std::unique_ptr<BoxedFaces> boxed_faces(const Shape &shape) {
+  return std::make_unique<BoxedFaces>(shape);
+}
+
+rust::Vec<LineToFace> BoxedFaces::near(const Point3 &from, const Point3 &to,
+                                       rust::Slice<const uint32_t> except, double margin) const {
+  const gp_Pnt start(from.x, from.y, from.z);
+  const gp_Pnt end(to.x, to.y, to.z);
+  Bnd_Box around;
+  around.Add(start);
+  around.Add(end);
+  std::vector<bool> left_out(faces_.size() + 1, false);
+  for (uint32_t face : except) {
+    left_out.at(face) = true;
+  }
+  // The nearest box first, so that few faces are measured.
+  std::vector<std::pair<double, uint32_t>> order;
+  for (uint32_t face = 1; face <= count(); ++face) {
+    if (!left_out[face]) {
+      order.emplace_back(around.Distance(boxes_[face - 1]), face);
+    }
+  }
+  std::sort(order.begin(), order.end());
+
+  const TopoDS_Edge edge = BRepBuilderAPI_MakeEdge(start, end);
+  rust::Vec<LineToFace> out;
+  double least = std::numeric_limits<double>::infinity();
+  for (const auto &[at_least, face] : order) {
+    if (at_least > least + margin) {
+      break;
+    }
+    BRepExtrema_DistShapeShape extrema;
+    extrema.SetMultiThread(Standard_False);
+    extrema.LoadS1(edge);
+    extrema.LoadS2(faces_[face - 1]);
+    extrema.Perform();
+    LineToFace found;
+    found.face = face;
+    found.done = extrema.IsDone();
+    found.value = 0.0;
+    if (found.done) {
+      found.value = extrema.Value();
+      least = std::min(least, found.value);
+      for (int i = 1; i <= extrema.NbSolution(); ++i) {
+        found.pairs.push_back(point3(extrema.PointOnShape1(i).XYZ()));
+        found.pairs.push_back(point3(extrema.PointOnShape2(i).XYZ()));
+      }
+    }
+    out.push_back(std::move(found));
+  }
+  return out;
+}
+
 double bounding_diagonal(const Shape &shape) {
   Bnd_Box box;
   BRepBndLib::Add(shape.shape, box);

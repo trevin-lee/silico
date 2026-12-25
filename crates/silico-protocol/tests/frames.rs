@@ -15,6 +15,7 @@ use silico_protocol::{
     Refusal, Reply, Reported, Request, RequestId, Response, ShapeData, ShapeSummary, Topology,
     TraceId, write_message,
 };
+use silico_protocol::{AxisLine, Nearest};
 use silico_protocol::{
     Camera, EDGE_BIT, Projection, RenderBody, RenderScene, StepCount, StepFile, StepPart,
     StepUnwritten,
@@ -503,6 +504,21 @@ fn every_op() -> Vec<Op> {
             orientation: SweepOrientation::Fixed,
             placement: f64::INFINITY,
         },
+        Op::NearestFaces {
+            shape: ShapeData::checked(Blob::inline(vec![9, 4]), true),
+            lines: vec![
+                AxisLine {
+                    from: [-0.0, 1e12, 5e-324],
+                    to: [0.0, -1e12, 5.0],
+                    except: vec![0, u32::MAX],
+                },
+                AxisLine {
+                    from: [1.0; 3],
+                    to: [2.0; 3],
+                    except: vec![],
+                },
+            ],
+        },
     ];
     let indices: std::collections::BTreeSet<usize> = ops
         .iter()
@@ -605,9 +621,10 @@ fn every_op() -> Vec<Op> {
             } => 58,
             Op::Loft { closed: false, .. } => 59,
             Op::Loft { closed: true, .. } => 60,
+            Op::NearestFaces { .. } => 61,
         })
         .collect();
-    assert_eq!(indices, (0..61).collect(), "an operation has no case");
+    assert_eq!(indices, (0..62).collect(), "an operation has no case");
     ops
 }
 
@@ -1006,6 +1023,14 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
             },
             drafted: vec![1, u32::MAX],
         })),
+        Ok(Reply::NearestFaces(vec![
+            None,
+            Some(Nearest {
+                face: u32::MAX,
+                distance: 5e-324,
+                at: [-0.0, 1e12, 0.1],
+            }),
+        ])),
         Err(Failure::new(Refusal::NotOneSolid {
             operation: Operation::Draft,
             solids: 2,
@@ -1102,6 +1127,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
             Ok(Reply::DescribedAll(_)) => 24,
             Ok(Reply::MovedOnce(_)) => 25,
             Ok(Reply::Drafted(_)) => 26,
+            Ok(Reply::NearestFaces(_)) => 27,
             Err(failure) => match failure.kind() {
                 FailureKind::InvalidInput => 5,
                 FailureKind::KernelFailed => 6,
@@ -1115,7 +1141,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
         .collect();
     assert_eq!(
         indices,
-        (0..27).collect(),
+        (0..28).collect(),
         "a reply or failure kind has no case"
     );
     results
@@ -1571,6 +1597,7 @@ fn every_op_has_its_own_name() {
             "HelixSweep",
             "Sweep",
             "Sweep",
+            "NearestFaces",
         ]
     );
 }

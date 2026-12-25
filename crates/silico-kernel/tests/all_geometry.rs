@@ -167,6 +167,8 @@ mod loft;
 mod mesh;
 #[path = "mesh_floor.rs"]
 mod mesh_floor;
+#[path = "nearest_faces.rs"]
+mod nearest_faces;
 #[path = "point_distance.rs"]
 mod point_distance;
 #[path = "primitive_numbers.rs"]

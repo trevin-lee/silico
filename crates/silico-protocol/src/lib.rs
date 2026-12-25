@@ -20,6 +20,7 @@ mod helix;
 mod history;
 mod loft;
 mod loft_history;
+mod nearest;
 mod path;
 mod primitive;
 mod profile;
@@ -80,6 +81,7 @@ pub use loft::{
     check_loft, check_loft_points, loft_sections_refusal,
 };
 pub use loft_history::loft_built_ruled;
+pub use nearest::{AxisLine, MAX_LINES, Nearest, check_lines, nearest_of};
 pub use path::{
     MAX_SWEEP_PATH_CURVES, MAX_SWEEP_PROFILE_EDGES, MAX_SWEEP_SIDES, PipeStatus, SweepOrientation,
     SweepPath, check_sweep, check_sweep_sides,
@@ -453,6 +455,16 @@ pub enum Op {
         ruled: bool,
         closed: bool,
     },
+    /// The nearest face of `shape` to each of `lines`, the faces it leaves out not counted
+    /// (how far a bolted joint's plates reach about their screws, docs/design/bolted-joints.md,
+    /// section 5): OCCT's `BRepExtrema_DistShapeShape` from an edge made of the line to each
+    /// face, on one thread, at its default precision, but the faces whose boxes are farther
+    /// than a nearer one found; the nearest by [`nearest_of`], met where [`witness`] says. The
+    /// values are checked by [`check_lines`]. Replies with [`Reply::NearestFaces`].
+    NearestFaces {
+        shape: ShapeData,
+        lines: Vec<AxisLine>,
+    },
 }
 
 impl Op {
@@ -495,6 +507,7 @@ impl Op {
             Op::Draft { .. } => "Draft",
             Op::HelixSweep { .. } => "HelixSweep",
             Op::Loft { .. } => "Loft",
+            Op::NearestFaces { .. } => "NearestFaces",
             Op::Echo { .. } => "Echo",
             Op::Debug(op) => op.name(),
         }
@@ -693,6 +706,9 @@ pub enum Reply {
     DescribedAll(Description),
     /// A draft's result ([`Op::Draft`]): the shape, its history, and the faces drafted.
     Drafted(DraftedData),
+    /// The nearest face to each line asked of, in turn ([`Op::NearestFaces`]); none for a line
+    /// that leaves out every face.
+    NearestFaces(Vec<Option<Nearest>>),
 }
 
 impl Reply {
@@ -713,6 +729,7 @@ impl Reply {
             Reply::MeshAt { .. } => "MeshAt",
             Reply::DescribedAll(_) => "DescribedAll",
             Reply::Drafted(_) => "Drafted",
+            Reply::NearestFaces(_) => "NearestFaces",
             Reply::Solved(_) => "Solved",
             Reply::DragStarted { .. } => "DragStarted",
             Reply::Moved(_) => "Moved",
