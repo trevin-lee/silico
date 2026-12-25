@@ -269,11 +269,12 @@ impl Meshing<'_> {
     }
 }
 
-/// The least size, to two figures, at which a mesh of `nodes` nodes at `size` would have `limit`,
-/// if they went as a plate's do, with the square of the size. A solid block's go with its cube,
-/// so it needs less.
+/// The size, to two figures, at which a mesh of `nodes` nodes at `size` would have `limit`, if
+/// they went as an edge's do, with the size itself. A plate's go with its square and a block's
+/// with its cube, but a real part's with as little as its 0.9th power, since its holes and
+/// fillets are followed however large the size is (docs/study/simulation-mesher.md, section 2).
 fn fitting(size: Length, nodes: u64, limit: u64) -> Length {
-    let larger = size.nm() as f64 * (nodes as f64 / limit as f64).sqrt();
+    let larger = size.nm() as f64 * (nodes as f64 / limit as f64);
     let larger = larger.ceil() as u64;
     let unit = 10u64.pow(larger.max(1).ilog10().saturating_sub(1));
     Length::from_nm((larger.div_ceil(unit) * unit) as i64)
@@ -363,8 +364,8 @@ mod tests {
             whole.message(),
             "y0000001 \"Bracket under load\": at 5 mm the mesh has 1,204,118 nodes, and a study's may have 1,000,000"
         );
-        // 5 × √1.204118 = 5.4866…
-        assert_eq!(whole.suggestion(), Some("set mesh.size to 5.5 mm or more"));
+        // 5 × 1.204118 = 6.02059
+        assert_eq!(whole.suggestion(), Some("set mesh.size to 6.1 mm or more"));
         let stopped = too_many(false);
         assert_eq!(
             stopped.message(),
@@ -375,15 +376,15 @@ mod tests {
 
     #[test]
     fn a_size_that_fits_is_two_figures_and_never_under() {
-        // The size, the nodes at it, and the size for a million, by hand: 5 × √4 = 10;
-        // 5 × √4.000001 is just over; 0.02 × √9 = 0.06; 99.5 × √1.000001 is just over 99.5;
-        // 0.000001 × √2 is 1.4 nm, and lengths are whole ones.
+        // The size, the nodes at it, and the size for a million, by hand: 5 × 4 = 20;
+        // 5 × 4.000001 is just over; 0.02 × 9 = 0.18; 99.5 × 1.000001 is just over 99.5;
+        // 0.000001 × 1.5 is 1.5 nm, and lengths are whole ones.
         for (nm, nodes, fits) in [
-            (5_000_000, 4_000_000, 10_000_000),
-            (5_000_000, 4_000_001, 11_000_000),
-            (20_000, 9_000_000, 60_000),
+            (5_000_000, 4_000_000, 20_000_000),
+            (5_000_000, 4_000_001, 21_000_000),
+            (20_000, 9_000_000, 180_000),
             (99_500_000, 1_000_001, 100_000_000),
-            (1, 2_000_000, 2),
+            (1, 1_500_000, 2),
         ] {
             assert_eq!(fitting(size(nm), nodes, 1_000_000), size(fits), "{nm}");
         }
