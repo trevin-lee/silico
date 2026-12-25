@@ -637,6 +637,17 @@ fn a_face_that_closes_on_itself_at_a_corner_has_the_corners_angle() {
     assert!(has(&sides, [-d, d, 0.0], [d, d, 0.0], 1e-9), "{sides:?}");
     let angle = inside_angle(&sides).unwrap();
     assert!((angle - 90.0).abs() < 1e-7, "{angle}");
+    // The loop at z = 0 is one closed edge, and both its ends are at that corner, as near: it's
+    // read where it starts, along (1, −1)/√2 with the body to its left.
+    let sides = edge_sides(&shape, curved(&shape), [0.0; 3]).unwrap();
+    assert!(
+        has(&sides, [-d, -d, 0.0], [0.0, 0.0, 1.0], 1e-9),
+        "{sides:?}"
+    );
+    assert!(
+        has(&sides, [0.0, 0.0, -1.0], [d, d, 0.0], 1e-9),
+        "{sides:?}"
+    );
 }
 
 #[test]

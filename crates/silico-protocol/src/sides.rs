@@ -12,7 +12,9 @@ use crate::{ElementRef, MAX_POINT_COORDINATE, NORMAL_LENGTH_TOLERANCE, Refusal};
 
 /// An edge's two sides at `at`, the edge's own point nearest the one asked about, in order of
 /// their faces' numbers. A face that closes on itself along the edge (a cylinder, at its seam)
-/// is both sides, first the one it has where the edge runs along its own curve.
+/// is both sides, first the one it has where the edge runs along its own curve. Where a closed
+/// edge meets itself, they're the sides it has where its curve starts, which are others than
+/// where it ends if it meets itself at a corner.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EdgeSides {
     pub at: [f64; 3],
