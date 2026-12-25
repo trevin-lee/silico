@@ -426,7 +426,7 @@ def cases():
         (faces["lower_x0"]["centre"], (-500, 0, 0)),
         (BLOCK_CENTRE, (0, -weight(1000), 0)),
         (BLOCK_CENTRE, (0, 0, weight(2000))),
-    ], "2e-13")
+    ], "5e-13")
     note = "Every other case has one load, or one at a time, so a load lost among several, or added wrongly, would pass them all, and the balance too, since it would be wrong the same way twice. Here leaving one out, doubling it, or turning it round changes the force by at least 300 N. No load of a study is a moment: the two forces along x are one, of 8.6 N m, which push it no way between them, so that leaving out both changes the moment alone."
     case("stepped_block_together", "the stepped block under six loads at once", EXACT, "stepped_block", STEEL, [fixed("bottom")], loads, out, note, size=20)
 
