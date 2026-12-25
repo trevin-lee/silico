@@ -80,6 +80,8 @@ mod export_command;
 mod fake_kernel;
 #[path = "loft_matching_cases.rs"]
 mod loft_matching_cases;
+#[path = "nearest_faces_request.rs"]
+mod nearest_faces_request;
 #[path = "path.rs"]
 mod path;
 #[path = "pool.rs"]

@@ -125,7 +125,7 @@ mod tests {
     }
 
     #[test]
-    fn a_line_s_ends_are_finite_within_reach_and_apart() {
+    fn a_lines_ends_are_finite_within_reach_and_apart() {
         let on = |from, to| at_fault(&[unit(), line(from, to, vec![])]);
         let far = 1e12;
         assert_eq!(on([far, -far, far], [0.0; 3]), None);

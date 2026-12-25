@@ -97,7 +97,7 @@ fn plate() -> Shape {
 }
 
 #[test]
-fn a_hole_s_axis_is_nearest_a_side_or_another_hole_s_wall() {
+fn a_holes_axis_is_nearest_a_side_or_another_holes_wall() {
     let plate = plate();
     let axis = |except: &[u32]| line([30.0, 40.0, 0.0], [30.0, 40.0, 10.0], except);
     let mut own = vec![
@@ -216,7 +216,7 @@ fn a_line_that_leaves_out_every_face_has_none_and_the_others_are_answered() {
 }
 
 #[test]
-fn a_face_is_passed_over_only_where_it_can_t_be_the_nearest() {
+fn a_face_is_passed_over_only_where_it_cannot_be_the_nearest() {
     // Each line's nearest is the nearest of every face measured alone, whose boxes then keep
     // none from being measured.
     let mut body = plate();
@@ -254,7 +254,7 @@ fn a_face_is_passed_over_only_where_it_can_t_be_the_nearest() {
 }
 
 #[test]
-fn a_line_that_can_t_be_asked_is_refused_by_its_number() {
+fn a_line_that_cannot_be_asked_is_refused_by_its_number() {
     let cube = cube(10.0);
     let good = line([5.0; 3], [5.0, 5.0, 6.0], &[]);
     let refused = |bad: AxisLine| {
@@ -291,7 +291,7 @@ fn on_fake<T: Send + 'static>(
 }
 
 #[test]
-fn through_a_worker_the_answers_are_the_bridge_s_and_a_refusal_is_the_fake_s() {
+fn through_a_worker_the_answers_are_the_bridges_and_a_refusal_is_the_fakes() {
     let worker_path = Path::new(env!("CARGO_BIN_EXE_silico-kernel-worker"));
     let mut worker = KernelWorker::start_worker(worker_path).unwrap();
     let shape = cube(10.0);

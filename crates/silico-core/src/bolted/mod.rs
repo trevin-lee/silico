@@ -19,8 +19,10 @@
 //! given unrounded: [`shown`] rounds one as a reader sees it, and a check is judged on that.
 
 mod give;
+pub mod reach;
 #[cfg(test)]
 mod reference;
+pub mod stack;
 #[cfg(test)]
 mod tests;
 

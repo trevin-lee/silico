@@ -111,15 +111,17 @@ impl Edges {
     /// Of the face `tapped` opens in.
     pub fn of(bodies: &Bodies<'_>, tapped: &Tapped, beside: &[(&Hole, Length)]) -> Option<Edges> {
         let (read, opening) = (bodies.of_wall(tapped.hole.wall)?, &tapped.opening);
+        let theirs: BTreeSet<u32> = beside
+            .iter()
+            .flat_map(|(other, _)| other.own.iter().copied())
+            .collect();
         let mut edges = Edges {
             known: Vec::new(),
             curved: Vec::new(),
         };
         for &edge in read.edges(opening.face) {
             let over = read.past(edge, opening.face).unwrap_or(opening.face);
-            let neighbours = beside
-                .iter()
-                .any(|(other, _)| other.own.contains(&over) && over != opening.face);
+            let neighbours = theirs.contains(&over) && over != opening.face;
             if edge == opening.edge || neighbours {
                 continue;
             }

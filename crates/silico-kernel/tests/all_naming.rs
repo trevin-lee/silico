@@ -69,6 +69,8 @@ mod adversarial_shell_documents;
 mod adversarial_sweep_faces;
 #[path = "adversarial_type_words.rs"]
 mod adversarial_type_words;
+#[path = "bolted_documents.rs"]
+mod bolted_documents;
 #[path = "construction_planes.rs"]
 mod construction_planes;
 #[path = "draft_documents.rs"]

@@ -275,9 +275,16 @@ struct Bore<'r> {
     middle: [f64; 3],
 }
 
-/// `mm` in whole nanometres, as a length is rounded, or as far as there is.
+/// As far as a hole's places go, in nanometres: past any point the kernel makes
+/// ([`MAX_POINT_COORDINATE`](silico_protocol::MAX_POINT_COORDINATE)), and near enough that a
+/// difference of two of them, or a sum, is still a whole number of nanometres.
+const FARTHEST: i64 = i64::MAX / 4;
+
+/// `mm` in whole nanometres, as a length is rounded, or the [`FARTHEST`] there is.
 pub(super) fn nm(mm: f64) -> i64 {
-    Length::rounded(mm).map_or(i64::MAX, Length::nm)
+    let past = if mm < 0.0 { -FARTHEST } else { FARTHEST };
+    let nm = Length::rounded(mm).map_or(past, Length::nm);
+    nm.clamp(-FARTHEST, FARTHEST)
 }
 
 /// How far `bore`'s axis is from `screw`'s, parallel to it, as `center_distance` reads it.
@@ -291,11 +298,11 @@ fn apart(screw: &Bore<'_>, bore: &Bore<'_>) -> i64 {
 
 /// Which holes take one screw: for each of the first plate's, one of each plate's
 /// (section 2.2).
-fn lined_up(
-    entries: &[Vec<Bore>],
+fn lined_up<'b, 'r>(
+    entries: &'b [Vec<Bore<'r>>],
     diameter: Length,
     tapped: bool,
-) -> Result<Vec<Vec<&Bore<'_>>>, Misread> {
+) -> Result<Vec<Vec<&'b Bore<'r>>>, Misread> {
     let Some((screws, others)) = entries.split_first() else {
         return Ok(Vec::new());
     };
@@ -305,7 +312,7 @@ fn lined_up(
         if tapped && entry + 1 == entries.len() {
             0
         } else {
-            (bore.across.nm() - diameter.nm()).max(0)
+            bore.across.nm().saturating_sub(diameter.nm()).max(0)
         }
     };
     let mut faults = Vec::new();
@@ -320,7 +327,8 @@ fn lined_up(
     }
     let mut taken: Vec<Vec<Option<&Bore<'_>>>> = Vec::new();
     for (entry, bores) in (1..).zip(others) {
-        let allowed = |screw: &Bore<'_>, bore: &Bore<'_>| loose(0, screw) + loose(entry, bore);
+        let allowed =
+            |screw: &Bore<'_>, bore: &Bore<'_>| loose(0, screw).saturating_add(loose(entry, bore));
         let near = |screw: &Bore<'_>, bore: &Bore<'_>, wall| Near {
             wall,
             apart: Length::from_nm(apart(screw, bore)),
@@ -331,7 +339,11 @@ fn lined_up(
         let mut said = vec![false; screws.len()];
         for bore in bores {
             let Some((place, screw)) = nearest(bore, screws) else {
-                faults.extend(tilted(bore, screws));
+                faults.push(tilted(bore, screws).unwrap_or(Fault::NoPartner {
+                    wall: bore.wall,
+                    among: 0,
+                    nearest: None,
+                }));
                 continue;
             };
             if 2 * i128::from(apart(screw, bore)) > i128::from(allowed(screw, bore)) {
@@ -401,7 +413,7 @@ fn lined_up(
 
 /// The one of `among` on an axis parallel to `bore`'s and nearest it, the first of those as
 /// near, and its place.
-fn nearest<'b>(bore: &Bore<'_>, among: &'b [Bore]) -> Option<(usize, &'b Bore)> {
+fn nearest<'b, 'r>(bore: &Bore<'_>, among: &'b [Bore<'r>]) -> Option<(usize, &'b Bore<'r>)> {
     among
         .iter()
         .enumerate()
@@ -410,8 +422,8 @@ fn nearest<'b>(bore: &Bore<'_>, among: &'b [Bore]) -> Option<(usize, &'b Bore)> 
 }
 
 /// How far off parallel `bore` is to every one of `screws`: of those it's least off, the
-/// nearest to its middle.
-fn tilted(bore: &Bore<'_>, screws: &[Bore]) -> Option<Fault> {
+/// nearest to its middle. None if there are none.
+fn tilted(bore: &Bore<'_>, screws: &[Bore<'_>]) -> Option<Fault> {
     let off = |screw: &Bore<'_>| {
         let angle = lines_angle(screw.axis.direction, bore.axis.direction)?;
         let gap = point_to_line(bore.middle, screw.axis.origin, screw.axis.direction);
@@ -604,7 +616,7 @@ impl<'a> Read<'a> {
             read: self,
             wall,
             axis: *axis,
-            across: Length::rounded(2.0 * radius)?,
+            across: length(2.0 * radius),
             middle: face.centroid,
         })
     }
@@ -628,27 +640,32 @@ impl<'a> Read<'a> {
     }
 
     /// Where `face` ends farthest along `out`: its edge there, one whole circle about `axis`
-    /// with nothing of the face past it. Else the face past the edge that's farthest.
+    /// with nothing of the face past it. Else the face past the farthest of its edges that
+    /// have one.
     fn far_end(&self, face: u32, axis: &Axis, out: [f64; 3]) -> Result<Rim, u32> {
         let along = |at: [f64; 3]| dot(sub(at, axis.origin), out);
-        let reaches = self.edges(face).iter().filter_map(|&edge| {
+        let edges = self.edges(face);
+        let reach = |edge: u32| {
             let EdgeDescription {
                 start, end, middle, ..
             } = self.edge(edge)?;
             let far = [start, end, middle].map(|&at| along(at));
-            Some((edge, far.into_iter().fold(f64::NEG_INFINITY, f64::max)))
-        });
-        let farthest = reaches.max_by(|a, b| a.1.total_cmp(&b.1));
-        let Some((edge, far)) = farthest else {
-            return Err(face);
+            Some(far.into_iter().fold(f64::NEG_INFINITY, f64::max))
         };
-        let rims = self
-            .edges(face)
-            .iter()
-            .filter_map(|&edge| self.rim(face, edge, axis));
-        rims.max_by(|a, b| along(a.center).total_cmp(&along(b.center)))
-            .filter(|rim| nm(far - along(rim.center)) <= MEETS)
-            .ok_or_else(|| self.past(edge, face).unwrap_or(face))
+        let far = edges.iter().filter_map(|&edge| reach(edge));
+        let far = far.fold(f64::NEG_INFINITY, f64::max);
+        let rims = edges.iter().filter_map(|&edge| self.rim(face, edge, axis));
+        let rim = rims.max_by(|a, b| along(a.center).total_cmp(&along(b.center)));
+        rim.filter(|rim| nm(far - along(rim.center)) <= MEETS)
+            .ok_or_else(|| {
+                // A seam has the face itself on both sides.
+                let past = edges.iter().filter_map(|&edge| {
+                    let past = self.past(edge, face)?;
+                    Some((reach(edge)?, past))
+                });
+                let farthest = past.max_by(|a, b| a.0.total_cmp(&b.0));
+                farthest.map_or(face, |(_, past)| past)
+            })
     }
 
     /// The outer edge of the flat `face`, if it's one whole circle about `axis`, as a

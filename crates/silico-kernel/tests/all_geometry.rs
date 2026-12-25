@@ -4,6 +4,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 // Shared by the files below, each loaded once.
+#[path = "common/bolted_parts.rs"]
+mod bolted_parts;
 #[path = "common/box_edges.rs"]
 mod box_edges;
 #[path = "common/brep_fixture.rs"]
@@ -65,6 +67,8 @@ mod wait;
 
 #[path = "adversarial_arc_range.rs"]
 mod adversarial_arc_range;
+#[path = "adversarial_bolted_stack.rs"]
+mod adversarial_bolted_stack;
 #[path = "adversarial_boolean.rs"]
 mod adversarial_boolean;
 #[path = "adversarial_boolean_skipped.rs"]
@@ -127,6 +131,8 @@ mod adversarial_thick_solid;
 mod boolean;
 #[path = "boolean_degenerate_section.rs"]
 mod boolean_degenerate_section;
+#[path = "bolted_stack.rs"]
+mod bolted_stack;
 #[path = "boolean_solids.rs"]
 mod boolean_solids;
 #[path = "bridge.rs"]
