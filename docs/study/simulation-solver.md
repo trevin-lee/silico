@@ -2,9 +2,9 @@
 
 A study for the simulation workspace, ahead of its design. It answers six questions about CalculiX's solver, `ccx`, by measurement: where to get it, whether its results repeat, whether they're right, how it fails, what it costs, and how it should run under Silico's worker rules. It recommends; the design settles. The mesher, FreeCAD's module (docs/ports/fem.md), and the workspace's UX each have a study of their own.
 
-**What was measured.** CalculiX 2.24, on GitHub's hosted runners: `ubuntu-24.04` (x86-64, 4 CPUs, 16 GB) and `macos-15` (ARM, an Apple M1's 3 CPUs, 7 GB). Nothing was run on a developer's machine. Two builds: conda-forge's package, and one built from source under the deterministic recipe. Each run is cited by its ID, and section 8 lists them with the commits that held the temporary workflows, which are gone from this branch.
+**What was measured.** CalculiX 2.24, on GitHub's hosted runners: `ubuntu-24.04` (x86-64, 4 CPUs, 16 GB) and `macos-15` (ARM, an Apple M1's 3 CPUs, 7 GB). Nothing was run on a developer's machine. Two builds: conda-forge's package, and one from source by the deterministic recipe's compilers and flags, linked with Silico's `libm` shim and without it. Each run is cited by its ID, and section 8 lists them with the commits that held the temporary workflows, which are gone from this branch.
 
-**The decks and the scripts are kept**, in `tests/simulation/`: `check.py` compares ccx with the answers by hand, each mesh allowed the error it was measured to have and a tenth more; `edges.py` gives it 49 bad decks and then bad circumstances, and tells what came of each; `measure.py` measures repeatability, speed, and memory, and hashes the results of 54 generated studies; and `modes.py` finds the frequencies of parts nothing holds. Each takes the path of a `ccx` and needs only Python. `build-ccx.sh` is the build from source. They're evidence for this note and a start on the real tests; no gate runs them.
+**The decks and the scripts are kept**, in `tests/simulation/`: `check.py` compares ccx with the answers by hand, each mesh allowed the error it was measured to have and a tenth more; `edges.py` gives it 49 bad decks and then bad circumstances, and tells what came of each; `measure.py` measures repeatability, speed, and memory, and hashes the results of 54 generated studies; `modes.py` finds the frequencies of parts nothing holds; and `thin.py` judges a balance's limits on thin parts. Each takes the path of a `ccx` and needs only Python. `build-ccx.sh` is the build from source, with the shim; the program without it was linked from the same objects, by the runs' workflow. They're evidence for this note and a start on the real tests; no gate runs them. SIM.1 of docs/roadmap/simulation.md brings the build to keep, and with it what counted ccx's calls and solved CalculiX's own decks. The deck of the joint in contact comes with that joint's study.
 
 ## In brief
 
@@ -143,7 +143,7 @@ Models: a cantilever (6,561 nodes), NAFEMS LE10 (54,145), and a thick cylinder (
 | Some | 336 | 304 | 319 |
 
 - **The first row** has 225 decks with a static step, 20 with frequencies, 34 with contact, 34 with dynamics, 21 with heat, and 7 with a preloaded bolt.
-- **The second row is what would bring the question back.** 46 of its decks differ in one file or both. Read from ccx's source and those decks, these call sines or powers as they solve: large-strain plasticity, creep, rubber, contact (40 of the 74 decks with it: an exponential pressure, nodes against faces, and faces with enough points to sort), cyclic symmetry and gyroscopic loads, modal and steady-state dynamics, radiation in a cavity, rigid bodies, some shells and beams, directions given by a rotation, flow networks, and crack growth.
+- **The second row is what would bring the question back.** 46 of its decks differ in one file or both. Read from ccx's source and those decks, these call sines or powers as they solve: large-strain plasticity, creep, rubber, contact (28 of the 74 decks with it: an exponential pressure, nodes against faces, or faces with many points to sort), cyclic symmetry and gyroscopic loads, modal and steady-state dynamics, radiation in a cavity, rigid bodies, some shells and beams, directions given by a rotation, flow networks, and crack growth.
 - **These call none,** with nothing of that list beside them: gravity, a steady spin, given temperatures, heat flow, small-strain plasticity without creep, prestress, and buckling, but for ARPACK's constant. A nonlinear step that needs many iterations calls `log` to guess how many are left (13 decks).
 
 **So the shim is left out, for static and frequency studies** (Fable for the maintainer, 24 December 2026, on these measurements, his veto open). The merged design still has it linked in (docs/design/simulation.md, section 4), and SIM.1 of docs/roadmap/simulation.md, the build, changes that. What takes the shim's place comes with it:
@@ -246,8 +246,30 @@ A balance is the strongest check there is on a static solve, and it's cheap. `RF
 | The 21-character load, against the one asked for | 2.5 × 10⁴ | 10⁵ |
 
 - **What six digits miss by goes with what the supports hold, not with the load.** A slender part's supports push and pull far harder than its load. Added up without their signs, the forces that hold the bar 10 times as long as it's deep come to 25 to 49 times its load, by the mesh, and those of the one 100 times as long to 306 times.
-- **What doubles miss by is rounding, and that grows with how slender the part is:** ten times the length, and the miss is thousands of times larger. The part moves far under a small load, so its forces are small differences of large ones. Doubles are still what the core should ask for (section 6), but **no fixed limit fits every part.** One of 10⁻⁹ of all the supports hold passes that long bar three times over, and we'd expect a thinner part to fail it though it's sound. The limit has to be worked out from what rounding is worth in each part.
+- **What doubles miss by is rounding, and that grows with how slender the part is:** ten times the length, and the miss is thousands of times larger. The part moves far under a small load, so its forces are small differences of large ones. Doubles are still what the core should ask for (section 6), but **no fixed limit fits every part.** One of 10⁻⁹ of all the supports hold passes that long bar three times over, and we'd expect a thinner part to fail it though it's sound. So the limit is worked out in each part, below.
 - **A pressure and a weight balance as well, once the core knows what they come to at each node.** From the text, the bar pulled by a pressure misses by 1.0 × 10⁻⁶ over its supports, and the one bent by its own weight by 1.6 × 10⁻⁶.
+
+### How close is close enough
+
+**In doubles, the limit is worked out from the arithmetic, force by force,** as the design has it (docs/design/simulation.md, 7.4), and not from what some solve was seen to miss by. A node's force is a sum of many products that mostly cancel, of its elements' stiffness and their nodes' movements. R is what rounding is worth in that sum: 2⁻⁵² of all that's added up, taken without signs, for the movements and for the shape, and of the load put there. The design refuses a miss of more than 16 R, and a part where rounding comes to more than 10⁻³ of its load in all. It left both numbers to ccx's own solves to settle.
+
+`check.py`, `measure.py studies`, and `thin.py` judge by that, along each axis, at every free node. They judge the supports' total too, which the design shows and leaves unjudged, since it's the sum of the same misses. It's allowed 16 times the root of the sum of every node's R squared, as roundings that have nothing to do with one another add. Each is judged twice, on the forces ccx gives and on those its movements come to, worked again by the design's formulas. The worst of both, from the build without the shim (run 51729627711, macOS):
+
+| Held at one end, pushed at the other | Largest miss at a free node | Miss over the supports | What rounding is worth, over the load |
+|---|---|---|---|
+| The bar 10 times as long as it's deep | 0.34 R | 0.02 | 6 × 10⁻¹¹ |
+| The one 100 times as long | 0.51 R | 0.16 | 1.8 × 10⁻⁷ |
+| 12 of section 2's blocks, whose loads are all at nodes | up to 0.67, the worse of the two | | |
+| A stout block, 60 × 40 × 30 mm, 819 to 40,425 nodes | up to 0.90 R | up to 0.34 | up to 7 × 10⁻¹³ |
+| Strips 300 to 1,000 times as long as they're deep, 3,267 to 20,485 nodes, some a metre from the origin along each axis | up to 0.87 R | up to 0.89 | up to 4.3 × 10⁻⁴ |
+| A strip 2,500 times, 500 × 10 × 0.2 mm, 3,015 and 10,827 nodes | up to 0.63 R | up to 1.52 | 0.007 to 0.018, so refused |
+
+- **16 stands, so far.** The design takes the least power of two that's at least eight times the worst miss of a sound solve at a free node. These come to 0.90 R, on up to 40,425 nodes, which alone would give 8. The design's own emulation of ccx came to 1.9 R, on 77,531, which gives 16. A miss of ccx's above 2 R would raise it, and larger meshes haven't been tried.
+- **So does 10⁻³.** With ν = 0 a thin beam's formula is exact enough for these strips. Those the limit lets by move by the formula's to within 3 × 10⁻⁴, and the one it refuses is 2.2% and 2.5% out, on two meshes.
+- **It refuses small mistakes.** ccx solved the two bars with one number changed, and its answers were judged as if to the right deck. On the first, a load 10⁻⁸ too great misses by 124 R, and so does a modulus. On the long one, 10⁻⁵ too great misses by 77. The node that moves furthest, put a 10¹²th further on, misses by 163 on both. A wrong modulus shows only in the forces worked from the movements, since ccx's own forces balance whatever it solved.
+- **It can't see one smaller than rounding:** under about 1.3 × 10⁻⁹ of the load on the first bar, and 2 × 10⁻⁶ on the long one.
+
+### The checks
 
 **So a solve counts only if all of these that fit its study hold,** and each is the core's to check:
 
@@ -256,7 +278,7 @@ A balance is the strongest check there is on a static solve, and it's cheap. `RF
 3. Its output has no `*ERROR` and no `*WARNING`. None of section 3's cases, static or modal, gives a warning (run 51666150508), so for those studies any warning is a fault. (Contact prints one of its own on a sound deck.) 212 of the 215 places where its C code exits with 0 have just printed an `*ERROR`.
 4. The results file has its end mark, every result asked for, and every node once in each.
 5. Every value is finite, and in a static study no node moves further than the part is long. A linear study that moved it so far would mean nothing even if it were solved rightly.
-6. In a static study, the forces balance: at every free node and over the supports, from doubles, to what rounding is worth in that part.
+6. In a static study, the forces balance, in doubles: at every free node and over the supports, to 16 times what rounding is worth there, and what it's worth in the whole part is under 10⁻³ of the load.
 7. In a modal study, the greatest eigenvalue found is over 10 (0.5 Hz), or a lower mode may have been passed over. In principle 2 is enough, since a rigid motion's 0 is 1 away from the 1 that ccx looks near. In practice one case lost a rigid motion at 2.04, and none did at 2.64 or more. A part nothing holds should also begin with six rigid motions, each one's eigenvalue, either side of 0, under 10⁻⁴ of the seventh's. That's a hundredth in frequency. The nearest of the parts tried came to 2 × 10⁻⁵ (section 3), and we'd expect a strip a third as thick to come to ten times that, past the limit. A rule worked out from what rounding is worth in each part would do better than any fixed one.
 
 Anything else is an error, and ccx's own words are its evidence, never its message. Its messages are good enough to tell these apart: a bad deck (exit 201), a singular matrix (exit 255 and `spooles.out`), out of memory (exit 16, or 255 with `ALLOCATE failure`), killed (a signal). A deck Silico wrote should never give the first, so that one is a bug in Silico.
@@ -331,7 +353,7 @@ How each of the rules is met:
 
 ## 8. Runs, and what wasn't measured
 
-Every run was on GitHub's hosted runners, from a temporary workflow on this branch at the commit given, unless the table says it was another. GitHub drops a run's log and files after 90 days, from 24 March 2027 on. The scripts here give the same figures again.
+Every run was on GitHub's hosted runners, from a temporary workflow on this branch at the commit given, unless the table says it was another. The last three were on `spike/simulation-recipe`, which goes once this is merged. GitHub drops a run's log and files after 90 days, from 24 March 2027 on. The scripts here give the same figures again.
 
 | Run | Commit | What it measured |
 |---|---|---|
@@ -346,14 +368,17 @@ Every run was on GitHub's hosted runners, from a temporary workflow on this bran
 | 51674156077 | 550b108f | Reactions on a slope, stresses at integration points and as doubles, and every case of section 3 again |
 | 51666150753 | d244a80e | macOS: the package's answers, failures, and speed, and the build from source with its answers and repeatability, whose results were then compared with 51648042036's |
 | 51682038370, 51687486952 | fc1a4723, e023405d | The frequencies of parts nothing holds, their density scaled (on a branch since deleted; `modes.py` is what it ran) |
+| 51693025771 | f3f17f0d | Linux: the build from source without glibc's vector math, its answers, repeatability, failures, and frequencies, the 54 studies, and the joint in contact (its macOS job never got a runner) |
+| 51704458497 | 7d82e77f | Both platforms. With the shim and without: the 54 studies and the joint. With it: the answers, failures, frequencies, and macOS's repeatability. Without it: CalculiX's own 643 decks, and on Linux what a solve calls of the platform's math |
+| 51729627711 | 7ab830cc | Both platforms, without the shim: the balance in what rounding is worth, on section 3's decks, the 54 studies, and thin parts |
 
 **Not measured, and worth knowing before the design relies on it:**
 
 - **A modal study of a preloaded part.**
 - **Whether a mode can be missed among several that nearly coincide.** ccx has no check for one, and section 4's seventh doesn't look for it.
-- **More than four models on both platforms from the build from source,** or that build's failures. Section 4 is the package's.
 - **Windows.** The package is there; nothing here ran it.
-- **Two processors of one platform against each other,** on purpose. The runs landed on whatever GitHub gave (an EPYC 7763 and a Xeon 6975P-C among them).
+- **More than two processors of one platform,** and those two by chance (section 2). The runs land on whatever GitHub gives.
+- **What macOS's solves call of its math library.** Linux's were counted.
 - **More than 16 GB,** or a mesh of a real part: every mesh here is a mapped one, more regular than a mesher's.
 - **The estimate of cost from the matrix's fill,** which section 5 calls for. Nobody has written it.
 - **Heat, plasticity, large movement, and shells.** Out of the first version's scope.
