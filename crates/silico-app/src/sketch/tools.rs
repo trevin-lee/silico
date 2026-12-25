@@ -335,9 +335,11 @@ impl Tools {
             .filter(|_| self.dimension_preview().is_some_and(|p| p.modify.is_some()))
     }
 
-    /// Whether the Modify box open holds text the person typed.
+    /// Whether the Modify box open holds text the person typed, not blank: a value typed as
+    /// it was measured counts, its dimension not being placed yet.
     pub fn typed(&self) -> bool {
-        self.modify_typed && self.modify_at().is_some()
+        let text = self.dimension_preview().and_then(|p| p.modify.as_ref());
+        self.modify_typed && text.is_some_and(|text| !text.trim().is_empty())
     }
 
     /// The offer Smart Dimension holds open for the last dimension it placed (SD7), if it's

@@ -878,11 +878,11 @@ impl SketchMode {
         self.edit_boxes += 1;
         self.edit_box = Some(EditBox {
             constraint: found.id,
+            was: text.clone(),
             text,
             unit,
             at: on,
             opened: self.edit_boxes,
-            typed: false,
             sent: false,
             said: None,
         });
@@ -1329,7 +1329,6 @@ impl SketchMode {
             match action {
                 ModifyAction::Typed(text) if !edit.sent => {
                     edit.text = text;
-                    edit.typed = true;
                     edit.said = None;
                 }
                 ModifyAction::Typed(_) => {}
@@ -1386,10 +1385,10 @@ impl SketchMode {
     }
 
     /// Whether the Modify box open, a placed dimension's or Smart Dimension's, holds text the
-    /// person typed that hasn't been sent.
+    /// person changed that hasn't been sent: none if it's blank, or as the box opened.
     pub fn typed(&self) -> bool {
         match &self.edit_box {
-            Some(edit) => edit.typed && !edit.sent,
+            Some(edit) => !edit.sent && edit.text != edit.was && !edit.text.trim().is_empty(),
             None => self.tools.typed(),
         }
     }
@@ -1397,8 +1396,8 @@ impl SketchMode {
     /// Whether the Modify box open says why its text can't be sent, or was refused.
     pub fn modify_refused(&self) -> bool {
         match &self.edit_box {
-            Some(edit) => edit.said.is_some(),
-            None => self.tools.said().is_some(),
+            Some(edit) => !edit.sent && edit.said.is_some(),
+            None => self.tools.modify_at().is_some() && self.tools.said().is_some(),
         }
     }
 

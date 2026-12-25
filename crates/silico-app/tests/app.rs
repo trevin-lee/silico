@@ -4134,16 +4134,22 @@ fn a_name_typed_in_a_tab_not_shown_is_saved_by_the_quits_save_all() {
 }
 
 #[test]
-fn a_tabs_close_leaves_a_name_typed_in_another_tab_as_it_is() {
+fn a_tabs_close_never_waits_for_a_name_typed_in_another_tab() {
     let f = fixture();
     let (mut h, _) = pin_typed_over(&f, "Dowel");
     let b = f.file("b.silico", EXAMPLE);
     open_and_wait(&mut h, &b);
+    step_until(&mut h, "b shown", |h| {
+        h.state().tabs()[1].timeline.is_some()
+    });
+    // Nothing sent to a.silico is answered while it's held.
+    let (hold, check) = hold_queue(&f, &h, 0);
     h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
     step_until(&mut h, "b closed", |h| tab_names(h) == ["a.silico"]);
-    let tab = &h.state().tabs()[0];
-    assert_eq!(tab.renaming.as_ref().unwrap().text, "Dowel");
-    assert!(!tab.unsaved());
+    // Its name goes as its field, shown again without the focus, sends it.
+    hold.release();
+    let _ = check.wait();
+    step_until(&mut h, "renamed", |h| shows(h, "Timeline", "Dowel"));
     assert_eq!(never_waits::waits(), 0);
 }
 
@@ -4285,6 +4291,13 @@ fn a_new_dimensions_text_typed_as_the_window_closes_is_placed_and_a_refused_one_
     answer_question(&mut h, "Cancel");
     settled(&mut h);
     assert_eq!(held(&h), 0);
+    // Nor emptied.
+    modify_dimension(&f, &mut h, ModifyAction::Typed(" ".to_owned()));
+    close_window(&mut h);
+    step_until(&mut h, "the question", |h| anywhere(h, QUIT_ASKS));
+    answer_question(&mut h, "Cancel");
+    settled(&mut h);
+    assert_eq!(held(&h), 0);
     // An angle at a length: said in the box, which stays with it, and nothing asked.
     modify_dimension(&f, &mut h, ModifyAction::Typed("9deg".to_owned()));
     close_window(&mut h);
@@ -4328,6 +4341,22 @@ fn a_placed_dimensions_text_typed_as_its_tab_closes_is_set_first() {
     sketch_events(&f, &mut h, &[]);
     let at = label_of_dimension(&h, &length);
     sketch_events(&f, &mut h, &double_clicked_at(at));
+    // As it opened, typed over and back, or emptied, it's nothing to send: asked at once, the
+    // box left as it is.
+    let sent = h.state().tabs()[0].sent.clone();
+    let was = of_right(&h).2;
+    for texts in [["25", was.as_str()], ["25", ""]] {
+        for text in texts {
+            modify_dimension(&f, &mut h, ModifyAction::Typed(text.to_owned()));
+        }
+        h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
+        step_until(&mut h, "the question", |h| anywhere(h, CLOSE_ASKS));
+        answer_question(&mut h, "Cancel");
+        step_until(&mut h, "the question gone", |h| !anywhere(h, CLOSE_ASKS));
+        assert_eq!(h.state().tabs()[0].sent, sent, "{texts:?}");
+        let edit = sketch_mode(&h).unwrap().edit_box.as_ref().unwrap();
+        assert_eq!((edit.text.as_str(), &edit.said), (texts[1], &None));
+    }
     modify_dimension(&f, &mut h, ModifyAction::Typed("25".to_owned()));
     let tab = h.state().tabs()[0].id;
     let (hold, check) = hold_queue(&f, &h, 0);
@@ -58102,8 +58131,8 @@ fn behind_the_close_question_the_modify_boxs_accept_is_off_and_sends_nothing() {
     let f = fixture();
     let mut h = boxed_edited(&f);
     open_modify_box(&f, &mut h);
-    modify_dimension(&f, &mut h, ModifyAction::Typed("33".to_owned()));
     step(&mut h);
+    // Its text as it opened, which the close doesn't send (#802).
     let question = close_asked(&mut h);
     fn accept(h: &AppHarness) -> egui_kittest::Node<'_> {
         h.get_by_role_and_label(Role::Dialog, "Modify dimension")
@@ -58119,6 +58148,7 @@ fn behind_the_close_question_the_modify_boxs_accept_is_off_and_sends_nothing() {
     assert!(sketch_mode(&h).unwrap().edit_box.is_some());
     h.key_press(Key::Escape);
     step_until(&mut h, "the question gone", |h| !anywhere(h, question));
+    modify_dimension(&f, &mut h, ModifyAction::Typed("33".to_owned()));
     step(&mut h);
     assert!(is_on(&accept(&h)));
     accept(&h).click_accesskit();
@@ -58169,14 +58199,14 @@ fn a_name_typed_in_the_timeline_takes_no_key_once_a_question_comes_and_goes_as_t
     let f = fixture();
     let (mut h, _) = pins_held(&f);
     f2_typed(&mut h, "Block", "Base");
-    // The quit asked; then, in the first frame drawn under it, a key typed.
+    // The quit asked, which sends the name first (#802); then, in the frame after, a key
+    // typed.
     close_window(&mut h);
     h.event(eframe::egui::Event::Text("Z".to_owned()));
     step(&mut h);
-    // The field, drawn once more under it as its name is sent, is off.
     assert!(
-        rename_field(&h, "Block").is_some_and(|field| field.accesskit_node().is_disabled()),
-        "the rename field on under the question"
+        rename_field(&h, "Block").is_none() && rename_field(&h, "Base").is_none(),
+        "the rename field left once its name is sent"
     );
     let asked = "Save changes before quitting?";
     step_until(&mut h, "the question", |h| {
@@ -58843,6 +58873,10 @@ fn the_modify_box_takes_the_keyboard_back_once_the_close_question_has_gone() {
         sketch_mode(&h).unwrap().modify_view().unwrap().text,
         format!("{before}3")
     );
+    // Taken back, so the close has nothing of it to send (#802).
+    h.key_press(Key::Backspace);
+    step(&mut h);
+    assert_eq!(sketch_mode(&h).unwrap().modify_view().unwrap().text, before);
     let command = command_modifiers(&h);
     h.event(key_event(Key::W, command));
     step(&mut h);
@@ -58861,7 +58895,7 @@ fn the_modify_box_takes_the_keyboard_back_once_the_close_question_has_gone() {
     step(&mut h);
     assert_eq!(
         sketch_mode(&h).unwrap().modify_view().unwrap().text,
-        format!("{before}34")
+        format!("{before}4")
     );
     assert_eq!(never_waits::waits(), 0);
 }
