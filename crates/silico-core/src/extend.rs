@@ -19,10 +19,11 @@
 //!
 //! Refused, as the port note recommends: a member that isn't a line or an arc, the wrong
 //! kind of increment for it, an increment of nothing, and a result whose line or arc is
-//! 1e-7 mm or less, flipped, or a whole turn or more. A line's end the drag can't move (its
-//! constraints hold it, or the drag's frame isn't a success) is refused too, where FreeCAD
-//! returns its solver's failure, or its success with nothing moved; so is an arc's end a
-//! turn too small to move. Any result the gate would refuse (a neighbour the move
+//! 1e-7 mm or less, flipped, or a whole turn or more. A line's end the drag leaves where it
+//! was, or whose drag's frame isn't a success, is refused too, where FreeCAD returns its
+//! success with nothing moved, or its solver's failure; but where the drag only stalled, the
+//! solve from the target keeping the end there, the extend is made. So is an arc's end a
+//! turn too small to move refused. Any result the gate would refuse (a neighbour the move
 //! collapses, a radius rounding leaves at the floor) is refused as the edit's, naming what
 //! the gate names. Every member the edit changes in place is `modified`: the points it
 //! moves, a circle whose radius the drag changes, and a reference dimension it re-measures.
@@ -65,8 +66,10 @@ pub enum End {
 /// curve's carrier (a line's line, an arc's circle, as [`next_crossing`] measures it), as it
 /// gives one: a line's one move goes toward it (its constraints winning, as for a length)
 /// and its end is then written there exactly, an arc's end put there. The edit's solve,
-/// from there, keeps an end its constraints leave free exactly there, and lands one they
-/// hold off it where that solve puts it (docs/ports/sketch-edit.md#se-extend-built).
+/// from there, keeps an end its constraints leave free exactly there, and lands one the drag
+/// moves but they hold off it where that solve puts it
+/// (docs/ports/sketch-edit.md#se-extend-built); one the drag leaves where it was is refused
+/// unless that solve keeps it there (#se-a-line-s-end-that-stays).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum By {
     Length(Length),
@@ -493,9 +496,9 @@ fn extend_line(
         )
         .with_elements([curve.to_string(), moving.to_string()]));
     }
-    // The worker's own refusal of the move (a frame out of reach, past its time, a crash),
-    // said as this edit's: naming the line, its end, and the increment to change.
-    let once = solver.move_once(begin.clone(), target).map_err(|error| {
+    // The worker's own refusal of the move or its solve (a frame out of reach, past its time,
+    // a crash), said as this edit's: naming the line, its end, and the increment to change.
+    let as_this_edits = |error: Error| {
         let reach = error.code() == ErrorCode::KernelFailed;
         let error = error
             .with_elements([curve.to_string(), moving.to_string()])
@@ -505,7 +508,10 @@ fn extend_line(
         } else {
             error
         }
-    })?;
+    };
+    let once = solver
+        .move_once(begin.clone(), target)
+        .map_err(as_this_edits)?;
     let moved = match once {
         MovedOnce::Moved(moved) => moved,
         MovedOnce::Conflicting(tags) => {
@@ -584,18 +590,16 @@ fn extend_line(
     if now <= FLOOR || !same_way {
         return Err(too_short(curve, "line", now, pulled));
     }
-    let modified = changed(sketch, &edited);
-    if !modified.iter().any(|id| id == moving) {
-        return Err(Error::new(
-            ErrorCode::InvalidResult,
-            format!(
-                "extending line {curve} {said} changes nothing: its constraints hold its end {moving} where it is"
-            ),
-        )
-        .with_elements([curve.to_string(), moving.to_string()])
-        .with_parameter("by")
-        .with_suggestion("remove or change the constraints that hold the line's end"));
-    }
+    // An end the drag leaves where it was is held by its constraints, or only stalled there:
+    // the drag follows the slope of its pull, which is none where the target lies square to
+    // what the end may move along (a line through a circle's centre sent across it) or the end
+    // can move along nothing. It mostly comes back bit for bit, but can come back a rounding
+    // off, up to 7.1e-15 mm near the origin and 5.8e-11 mm 500 m out. A target within the
+    // floor (only a point can be) is a move too small for the drag to tell. Either way the
+    // solve from the target tells: made if it keeps the end there; and refused if not, since
+    // the solve that brings the end back throws the rest of the sketch about on its way.
+    let near = distance(target, p) <= FLOOR;
+    let unmoved = near || distance(p1, p) <= FLOOR;
     // The drag's frame seeds the rest of the sketch; the end is written where the request
     // named, exactly (PlaneGCS's SQP stops on its step, never checking the pin's residual,
     // so the drag leaves it short). The command's solve then settles it, moving it back only
@@ -609,12 +613,52 @@ fn extend_line(
         )
     })?;
     gated(&edited, curve)?;
+    if unmoved {
+        let kept = solved_end(&edited, moving, solver)
+            .map_err(as_this_edits)?
+            .is_some_and(|at| {
+                if near {
+                    distance(at, target) < distance(at, p)
+                } else {
+                    distance(at, target) <= FLOOR
+                }
+            });
+        if !kept {
+            return Err(Error::new(
+                ErrorCode::InvalidResult,
+                format!(
+                    "extending line {curve} {said} changes nothing: its end {moving} stays where it is, and its constraints don't keep it at the target"
+                ),
+            )
+            .with_elements([curve.to_string(), moving.to_string()])
+            .with_parameter("by")
+            .with_suggestion("remove or change the constraints that keep the line's end from the target"));
+        }
+    }
     Ok(Edited {
-        modified,
+        modified: changed(sketch, &edited),
         sketch: edited,
         added: Vec::new(),
         removed: Vec::new(),
     })
+}
+
+/// Where the solve of `edited`, a line's end `moving` written at its target, leaves that end:
+/// none where the sketch has no solution from there, or can't be solved as drawn (the end put
+/// at the centre of a circle it's `on`). An error only for the worker's own fault.
+fn solved_end(
+    edited: &Sketch,
+    moving: &ElementId,
+    solver: &mut dyn SketchSolver,
+) -> Result<Option<[f64; 2]>, Error> {
+    // Refused only for where the end is now: the drag's own translation took the rest.
+    let Ok(translation) = Translation::new(edited) else {
+        return Ok(None);
+    };
+    match translation.solve(solver)?.into_outcome() {
+        Err(error) if !error.code().is_kernel_fault() => Ok(None),
+        solution => Ok(solution?.point(moving)),
+    }
 }
 
 /// An arc's `end` moved around its circle: turned `by` an angle about its centre (its

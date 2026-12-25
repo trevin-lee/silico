@@ -1557,7 +1557,11 @@ for case in cases:
         elif "sketch_edit" in case:
             outcome = sketch_edit_outcome(doc, case["sketch_edit"])
         else:
-            outcome = json.dumps({"built": measure(build(doc, case["shape"]))}, allow_nan=False)
+            shape = build(doc, case["shape"])
+            if case.get("brep"):
+                # For Silico's kernel to measure precisely (silico-oracle's precise.rs).
+                shape.exportBrep(case["brep"])
+            outcome = json.dumps({"built": measure(shape)}, allow_nan=False)
     except Exception as e:
         outcome = json.dumps({"failed": str(e) or type(e).__name__})
     FreeCAD.closeDocument(doc.Name)

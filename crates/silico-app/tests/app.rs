@@ -3820,7 +3820,7 @@ fn a_window_hidden_while_a_quit_saves_comes_back_when_its_closed_again_and_asks_
     let (mut h, path) = f.opened("a.silico", EXAMPLE);
     pin_renamed(&mut h, "a.silico");
     let (hold, check) = quit_with_save_all_held(&f, &mut h);
-    // Brought back: hidden, no frame would take the save's answer, and the quit never end.
+    // Refused while the save is under way, and brought back.
     assert_eq!(
         hidden_tick(&mut h, false, true),
         [
@@ -3849,6 +3849,218 @@ fn a_quit_whose_save_finished_while_the_window_was_hidden_closes_when_its_closed
     let told = hidden_tick(&mut h, false, true);
     assert!(told.is_empty(), "{told:?}");
     assert_eq!(never_waits::waits(), 0);
+}
+
+/// What a hidden window is told to bring it back.
+const BACK: [ViewportCommand; 2] = [ViewportCommand::Minimized(false), ViewportCommand::Focus];
+
+/// The app's logic run alone, as eframe runs it for a minimized window, whenever a repaint is
+/// asked for (by the core's waker, a file dialog's, or the last frame) and never else, till
+/// `done`. What the window was told meanwhile.
+fn step_hidden_until(
+    h: &mut AppHarness,
+    what: &str,
+    done: impl Fn(&AppHarness, &[ViewportCommand]) -> bool,
+) -> Vec<ViewportCommand> {
+    let frames = h.state().frames();
+    let deadline = Instant::now() + WAIT;
+    let mut told = Vec::new();
+    loop {
+        if h.ctx.has_requested_repaint() {
+            told.extend(hidden_tick(h, false, false));
+        }
+        if done(h, &told) {
+            assert_eq!(h.state().frames(), frames, "a frame was drawn");
+            return told;
+        }
+        assert!(Instant::now() < deadline, "never, hidden: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_save_asked_behind_an_edit_is_written_while_the_window_is_hidden() {
+    let f = fixture();
+    let (mut h, path) = f.opened("a.silico", EXAMPLE);
+    pin_renamed(&mut h, "a.silico");
+    settled(&mut h);
+    let (hold, check) = hold_queue(&f, &h, 0);
+    type_name(&mut h, "R");
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::S);
+    step(&mut h);
+    assert_eq!(h.state().tabs()[0].saves, 0, "it waits for the edit");
+    // Minimized, so no frame is drawn from here; and the edit let go.
+    hold.release();
+    let _ = check.wait();
+    let told = step_hidden_until(&mut h, "saved", |h, _| !h.state().tabs()[0].unsaved());
+    assert!(told.is_empty(), "{told:?}");
+    assert_eq!(names_in(&path), ["Block", "PinQR", "Hole"]);
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn a_quits_save_all_saves_every_part_and_ends_the_app_while_the_window_is_hidden() {
+    let f = fixture();
+    let (mut h, a) = f.opened("a.silico", EXAMPLE);
+    pin_renamed(&mut h, "a.silico");
+    let b = f.file("b.silico", EXAMPLE);
+    open_and_wait(&mut h, &b);
+    pin_renamed(&mut h, "b.silico");
+    let (hold, check) = hold_queue(&f, &h, 0);
+    // An edit of a.silico's still on its way as the quit is asked and answered.
+    h.get_by_label("a.silico *").click();
+    step_until(&mut h, "a shown", |h| shows(h, "Timeline", "PinQ"));
+    select(&mut h, "PinQ");
+    type_name(&mut h, "R");
+    close_window(&mut h);
+    step_until(&mut h, "the question", |h| {
+        anywhere(h, "Save changes before quitting?")
+    });
+    h.get_by_role_and_label(Role::Button, "Save all")
+        .click_accesskit();
+    step_until(&mut h, "the question answered", |h| {
+        !anywhere(h, "Save changes before quitting?")
+    });
+    assert_eq!(names_in(&a), ["Block", "Pin", "Hole"]);
+    // Minimized, so no frame is drawn from here; and the edit let go.
+    hold.release();
+    let _ = check.wait();
+    let told = step_hidden_until(&mut h, "the window closing", |_, told| !told.is_empty());
+    // Ended where it was, never brought back.
+    assert_eq!(told, [ViewportCommand::Close]);
+    assert!(h.state().tabs().is_empty());
+    assert_eq!(names_in(&a), ["Block", "PinQR", "Hole"]);
+    assert_eq!(names_in(&b), ["Block", "PinQ", "Hole"]);
+    // eframe gives the close it was told back as the window's, which nothing refuses.
+    let told = hidden_tick(&mut h, false, true);
+    assert!(!told.contains(&ViewportCommand::CancelClose), "{told:?}");
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn a_quit_whose_save_is_refused_while_the_window_is_hidden_stops_and_says_so_once_shown() {
+    let f = fixture();
+    let (mut h, path) = f.opened("a.silico", EXAMPLE);
+    pin_renamed(&mut h, "a.silico");
+    // An agent's commit meanwhile: the save is a conflict.
+    let theirs = EXAMPLE.replace(r#""name": "Hole""#, r#""name": "Theirs""#);
+    std::fs::write(&path, &theirs).unwrap();
+    let (hold, check) = quit_with_save_all_held(&f, &mut h);
+    step_until(&mut h, "the save sent", |h| h.state().tabs()[0].closing());
+    hold.release();
+    let _ = check.wait();
+    let told = step_hidden_until(&mut h, "the save refused", |h, _| {
+        !h.state().tabs()[0].closing()
+    });
+    assert_eq!(told, BACK);
+    assert!(h.state().tabs()[0].unsaved(), "the edits dropped");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs);
+    step_until(&mut h, "said", |h| {
+        h.query_by_label_contains("Quit stopped: a.silico")
+            .is_some()
+    });
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn a_quits_save_all_names_each_untitled_part_and_ends_the_app_while_the_window_is_hidden() {
+    let f = fixture();
+    let browser = FakeBrowser::default();
+    let mut h = f.app_browsing(&browser);
+    step(&mut h);
+    new_part(&mut h);
+    add_sketch(&mut h, "Untitled");
+    new_part(&mut h);
+    add_sketch(&mut h, "Untitled 2");
+    close_window(&mut h);
+    step_until(&mut h, "the question", |h| {
+        anywhere(h, "Save changes before quitting?")
+    });
+    answer_question(&mut h, "Save all");
+    save_panel_asked(&mut h, &browser, 1);
+    // Minimized with the first's panel up, so no frame is drawn from here.
+    let one = f.dir.path().join("one.silico");
+    browser.answer(Some(&one));
+    let told = step_hidden_until(&mut h, "the second's panel", |_, _| {
+        browser.asked().len() == 2
+    });
+    assert_eq!(told, BACK);
+    assert_eq!(browser.asked()[1].title, "Save Untitled 2 as");
+    let two = f.dir.path().join("two.silico");
+    browser.answer(Some(&two));
+    let told = step_hidden_until(&mut h, "the window closing", |_, told| !told.is_empty());
+    assert_eq!(told, [ViewportCommand::Close]);
+    assert!(h.state().tabs().is_empty());
+    for path in [&one, &two] {
+        assert_eq!(names_in(path), ["Sketch1"], "{}", path.display());
+    }
+    assert_eq!(browser.asked().len(), 2);
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn a_quit_held_up_at_a_save_panel_answered_while_the_window_is_hidden_brings_it_back() {
+    for cancelled in [false, true] {
+        let f = fixture();
+        let browser = FakeBrowser::default();
+        let mut h = f.app_browsing(&browser);
+        step(&mut h);
+        new_part(&mut h);
+        add_sketch(&mut h, "Untitled");
+        f.file("one.silico", EXAMPLE);
+        close_window(&mut h);
+        step_until(&mut h, "the question", |h| {
+            anywhere(h, "Save changes before quitting?")
+        });
+        answer_question(&mut h, "Save all");
+        save_panel_asked(&mut h, &browser, 1);
+        // Minimized with its panel up: left so.
+        let told = hidden_tick(&mut h, false, false);
+        assert!(told.is_empty(), "{told:?}");
+        // Cancelled; or named "one", which is saved as one.silico, a file the panel didn't
+        // ask about replacing.
+        let one = f.dir.path().join("one");
+        browser.answer((!cancelled).then_some(one.as_path()));
+        let told = step_hidden_until(&mut h, "brought back", |_, told| !told.is_empty());
+        assert_eq!(told, BACK, "cancelled: {cancelled}");
+        // Minimized again, over the question or with the quit stopped: left so.
+        let told = hidden_tick(&mut h, false, false);
+        assert!(told.is_empty(), "cancelled: {cancelled}: {told:?}");
+        step(&mut h);
+        if cancelled {
+            assert_eq!(
+                h.state().message(),
+                Some("Quit stopped: Untitled wasn't closed")
+            );
+        } else {
+            assert!(anywhere(&h, "Replace the file?"));
+        }
+        assert_eq!(never_waits::waits(), 0);
+    }
+}
+
+#[test]
+fn what_is_said_while_the_window_is_hidden_is_shown_from_the_frame_that_shows_it() {
+    let f = fixture();
+    let browser = FakeBrowser::default();
+    let mut h = f.app_browsing(&browser);
+    let a = f.file("a.silico", EXAMPLE);
+    let b = f.file("b.silico", EXAMPLE);
+    open_and_wait(&mut h, &a);
+    pin_renamed(&mut h, "a.silico");
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::O);
+    open_panel_asked(&mut h, &browser, 1);
+    let (hold, check) = quit_with_save_all_held(&f, &mut h);
+    // Open's panel picks while the window is minimized: refused, as a quit is closing the tabs.
+    let hidden = h.ctx.input(|input| input.time);
+    browser.answer(Some(&b));
+    let told = step_hidden_until(&mut h, "refused", |h, _| h.state().toast().is_some());
+    assert!(told.is_empty(), "{told:?}");
+    assert_eq!(
+        refusal_said(&mut h, hidden),
+        "Quitting: b.silico not opened"
+    );
+    the_quit_ends(&mut h, &a, hold, check);
 }
 
 #[test]
@@ -30179,11 +30391,32 @@ fn extend_clicks_again_once_the_read_of_its_first_extend_has_come() {
 fn extend_clicks_again_after_the_core_refuses_its_extend() {
     // The solver holds na000001's end, pa000002, where it is, as a lock would: the fake's
     // move toward the wall at x = 30 leaves every value as it began (a move elsewhere goes
-    // as the fake's moves go). The preview finds the wall, so a click at (8, 0.2) asks the
-    // extend, and the core refuses it, the end unmoved, in its words.
+    // as the fake's moves go), and its solve with the end there fails. The preview finds the
+    // wall, so a click at (8, 0.2) asks the extend, and the core refuses it, the end unmoved,
+    // in its words.
     let f = fixture();
-    f.sketches.answer_moves(|begin, to| {
+    let held = Arc::new(Mutex::new(None::<usize>));
+    let holds = Arc::clone(&held);
+    f.sketches.answer(move |system| {
+        let mut solved = silico_core::fake::FakeSketches::as_sent(system);
+        let x = holds.lock().unwrap().and_then(|x| system.values.get(x));
+        if x.is_some_and(|x: &f64| *x > 20.0) {
+            solved.status = silico_protocol::SolveStatus::Failed;
+            solved.algorithm = None;
+        }
+        Ok(solved)
+    });
+    f.sketches.answer_moves(move |begin, to| {
         Ok(if to[0] > 20.0 {
+            let silico_protocol::Dragged::Point(point) = begin.dragged else {
+                panic!("an extend drags a point")
+            };
+            let silico_protocol::SketchGeometry::Point(at) =
+                &begin.system.geometry[point.geometry().0 as usize]
+            else {
+                panic!("a point's geometry is a point")
+            };
+            *held.lock().unwrap() = Some(at.x.0 as usize);
             silico_protocol::Moved {
                 status: silico_protocol::SolveStatus::Success,
                 values: Some(begin.system.values.clone()),
@@ -30199,7 +30432,9 @@ fn extend_clicks_again_after_the_core_refuses_its_extend() {
     settled(&mut h);
     let said = h.state().tabs()[0].message.clone().unwrap_or_default();
     assert!(
-        said.contains("changes nothing: its constraints hold its end pa000002 where it is"),
+        said.contains(
+            "changes nothing: its end pa000002 stays where it is, and its constraints don't keep it at the target"
+        ),
         "{said}"
     );
     assert!(anywhere(&h, &said));

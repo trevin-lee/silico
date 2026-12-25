@@ -1,0 +1,56 @@
+{
+  "parameters": [
+    {"name": "thickness", "kind": "length", "value": 5, "expression": null, "note": null, "readers": [], "readers_total": 0, "problem": null},
+    {
+      "name": "width",
+      "kind": "length",
+      "value": 40,
+      "expression": null,
+      "note": "Along y",
+      "readers": [
+        {"feature": null, "field": "parameters.hole_y.value"},
+        {"feature": "p0000001", "field": "extent.length"}
+      ],
+      "readers_total": 2,
+      "problem": null
+    },
+    {
+      "name": "pitch",
+      "kind": "length",
+      "value": 16,
+      "expression": null,
+      "note": null,
+      "readers": [
+        {"feature": null, "field": "parameters.hole_y.value"},
+        {"feature": "s0000002", "field": "constraints.kb000006.value"}
+      ],
+      "readers_total": 2,
+      "problem": null
+    },
+    {
+      "name": "hole_d",
+      "kind": "length",
+      "value": 5.5,
+      "expression": null,
+      "note": "M5 clearance, ISO 273 medium",
+      "readers": [
+        {"feature": "s0000002", "field": "constraints.kb000001.value"}
+      ],
+      "readers_total": 1,
+      "problem": null
+    },
+    {
+      "name": "hole_y",
+      "kind": "length",
+      "value": 12,
+      "expression": "=(width - pitch) / 2",
+      "note": null,
+      "readers": [
+        {"feature": "s0000002", "field": "constraints.kb000004.value"}
+      ],
+      "readers_total": 1,
+      "problem": null
+    },
+    {"name": "holes", "kind": "number", "value": 2, "expression": null, "note": null, "readers": [], "readers_total": 0, "problem": null}
+  ]
+}
