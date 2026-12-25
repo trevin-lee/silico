@@ -882,6 +882,7 @@ impl SketchMode {
             unit,
             at: on,
             opened: self.edit_boxes,
+            typed: false,
             sent: false,
             said: None,
         });
@@ -1328,6 +1329,7 @@ impl SketchMode {
             match action {
                 ModifyAction::Typed(text) if !edit.sent => {
                     edit.text = text;
+                    edit.typed = true;
                     edit.said = None;
                 }
                 ModifyAction::Typed(_) => {}
@@ -1381,6 +1383,23 @@ impl SketchMode {
             ModifyAction::Skip => DimensionEvent::Escape,
         };
         self.tools.dimension(&input, event);
+    }
+
+    /// Whether the Modify box open, a placed dimension's or Smart Dimension's, holds text the
+    /// person typed that hasn't been sent.
+    pub fn typed(&self) -> bool {
+        match &self.edit_box {
+            Some(edit) => edit.typed && !edit.sent,
+            None => self.tools.typed(),
+        }
+    }
+
+    /// Whether the Modify box open says why its text can't be sent, or was refused.
+    pub fn modify_refused(&self) -> bool {
+        match &self.edit_box {
+            Some(edit) => edit.said.is_some(),
+            None => self.tools.said().is_some(),
+        }
     }
 
     /// The core's answer to a placed dimension's `set_field`, the session at `made`: taken

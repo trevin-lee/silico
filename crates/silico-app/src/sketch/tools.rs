@@ -210,9 +210,11 @@ pub struct Tools {
     last: Option<[f64; 2]>,
     /// Smart Dimension's Modify box: how many times one has opened (what a box's focus is
     /// keyed on, so each new one takes the keyboard once), and where on the plane the click
-    /// that opened the one open was, where its dimension's text stays while it's open.
+    /// that opened the one open was, where its dimension's text stays while it's open; and
+    /// whether the person has typed in it.
     pub modify_opened: u64,
     modify_at: Option<[f64; 2]>,
+    modify_typed: bool,
 }
 
 impl Default for Tools {
@@ -226,6 +228,7 @@ impl Default for Tools {
             last: None,
             modify_opened: 0,
             modify_at: None,
+            modify_typed: false,
         }
     }
 }
@@ -332,6 +335,11 @@ impl Tools {
             .filter(|_| self.dimension_preview().is_some_and(|p| p.modify.is_some()))
     }
 
+    /// Whether the Modify box open holds text the person typed.
+    pub fn typed(&self) -> bool {
+        self.modify_typed && self.modify_at().is_some()
+    }
+
     /// The offer Smart Dimension holds open for the last dimension it placed (SD7), if it's
     /// the tool on and holds one.
     pub fn open_offer(&self) -> Option<&Offer> {
@@ -421,6 +429,7 @@ impl Tools {
         // What was said of the text typed before is let go with it.
         if matches!(event, DimensionEvent::Typed(_)) {
             self.said = None;
+            self.modify_typed = true;
         }
         let outcome = tool.handle(&input.context(), self.ids.as_mut(), event);
         self.dimension_took(outcome);
@@ -437,6 +446,7 @@ impl Tools {
             (Some(_), None) => {
                 self.modify_opened += 1;
                 self.modify_at = preview.pointer;
+                self.modify_typed = false;
             }
             (None, Some(_)) => self.modify_at = None,
             _ => {}

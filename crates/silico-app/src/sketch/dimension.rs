@@ -45,8 +45,9 @@ pub enum Ask {
 }
 
 /// A placed dimension's Modify box, open: the constraint, its text as typed, its unit,
-/// where on the plane it opened, its number (what its focus is keyed on), whether its text
-/// was sent and not yet answered, and what the core said of the last text sent.
+/// where on the plane it opened, its number (what its focus is keyed on), whether the person
+/// has typed in it, whether its text was sent and not yet answered, and what the core said of
+/// the last text sent.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditBox {
     pub constraint: ElementId,
@@ -54,6 +55,7 @@ pub struct EditBox {
     pub unit: &'static str,
     pub at: [f64; 2],
     pub opened: u64,
+    pub typed: bool,
     pub sent: bool,
     pub said: Option<String>,
 }

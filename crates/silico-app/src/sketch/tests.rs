@@ -6309,6 +6309,7 @@ fn edit_box(constraint: &str, text: &str, sent: bool) -> EditBox {
         unit: "mm",
         at: [20.0, -2.6],
         opened: 1,
+        typed: true,
         sent,
         said: None,
     }
