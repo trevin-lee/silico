@@ -430,6 +430,41 @@ fn an_element_folded_back_over_the_next_is_refused() {
     );
 }
 
+/// A body is one solid, so its mesh is one piece: not the pyramid twice, each with nodes of
+/// its own, which would halve every stress and balance the loads; nor the pyramid with an
+/// element by itself, whose sides are all said to be on the base.
+#[test]
+fn a_mesh_in_two_pieces_is_refused() {
+    let twice = |mesh: &mut Meshed| {
+        let more = |node: u32| node + 14;
+        let other = mesh.clone();
+        mesh.nodes.extend(other.nodes);
+        mesh.elements
+            .extend(other.elements.iter().map(|has| has.map(more)));
+        for (body, Facet { face, nodes }) in other.facets {
+            let nodes = nodes.map(more);
+            mesh.facets.push((body, Facet { face, nodes }));
+        }
+        for Piece { edge, nodes } in other.pieces {
+            let nodes = nodes.map(more);
+            mesh.pieces.push(Piece { edge, nodes });
+        }
+    };
+    refused(twice);
+    refused(|mesh| {
+        mesh.nodes.extend(one_element().nodes());
+        mesh.elements.push([14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+        for nodes in [
+            [14, 15, 16, 18, 19, 20],
+            [14, 15, 17, 18, 22, 21],
+            [15, 16, 17, 19, 23, 22],
+            [16, 14, 17, 20, 21, 23],
+        ] {
+            mesh.facets.push((1, Facet { face: 1, nodes }));
+        }
+    });
+}
+
 /// Every face without a facet is named, whether its facets say they're on another or the body
 /// has more faces than the mesh was made for.
 #[test]
@@ -574,6 +609,57 @@ fn an_edge_can_join_a_face_to_itself() {
     };
     let sound = meshed.check(&[vec![1]]).unwrap();
     assert_eq!(sound.pieces.len(), 1);
+}
+
+/// One element as a pointed cone: its side is face 1, with the rim (1), the seam (2), which
+/// joins the side to itself, and the tip (3), an edge of no length that no piece can lie on.
+/// Its base is face 2, with the rim. A piece of the rim that's given the seam's number is on
+/// the base too, where the seam isn't.
+#[test]
+fn a_cones_seam_and_tip_are_told_from_its_rim() {
+    let mesh = one_element();
+    let on = |face, nodes| (1, Facet { face, nodes });
+    let along = |edge, nodes| Piece { edge, nodes };
+    let mut cone = Meshed {
+        nodes: mesh.nodes().to_vec(),
+        elements: mesh.elements().to_vec(),
+        facets: vec![
+            on(2, [0, 1, 2, 4, 5, 6]),
+            on(1, [0, 1, 3, 4, 8, 7]),
+            on(1, [1, 2, 3, 5, 9, 8]),
+            on(1, [0, 2, 3, 6, 9, 7]),
+        ],
+        pieces: vec![
+            along(1, [0, 1, 4]),
+            along(1, [1, 2, 5]),
+            along(1, [2, 0, 6]),
+            along(2, [0, 3, 7]),
+        ],
+    };
+    let faces = [vec![1, 2, 3], vec![1]];
+    assert!(cone.clone().check(&faces).is_ok());
+    cone.pieces[0].edge = 2;
+    assert_eq!(
+        cone.check(&faces).unwrap_err(),
+        because(
+            "in a study's mesh, a piece of edge 2, of nodes 1, 2, 5, lies on faces 1, 2, and \
+             that edge joins faces 1",
+            &[1]
+        )
+    );
+}
+
+/// A mesher may give a facet's six nodes in any order.
+#[test]
+fn a_facets_nodes_can_be_in_any_order() {
+    let mut meshed = pyramid();
+    for (_, facet) in &mut meshed.facets {
+        facet.nodes.rotate_left(2);
+        facet.nodes.swap(0, 3);
+    }
+    let given = meshed.clone().facets.into_iter().map(|(_, facet)| facet);
+    let sound = meshed.check(&sides_of_the_pyramid()).unwrap();
+    assert_eq!(sound.facets, given.collect::<Vec<_>>());
 }
 
 /// `ccx` reads 20 characters of a number, so −1.2345678901234567 × 10⁻⁵ is put in a deck

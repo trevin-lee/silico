@@ -182,48 +182,85 @@ fn an_element_folded_by_straightening_another_is_straightened_too() {
     assert_eq!(sound.straightened.farthest, 3.0);
 }
 
-/// Four elements side by side round the origin, below one apex, their base's corners at (8, 0),
-/// (8, 8), (0, 8), (−8, 8), and (−8, 0). The three edges between them each set out toward the
-/// next one's corner: that to (8, 8) with its middle at (2, 4), a quarter of (8, 8) + (0, 8),
-/// so along (0, 8), and so on round. The last edge is straight, so only the last element is
-/// folded, at exactly 0. Straightening it folds the one before, and that the one before it,
-/// a pass each. The first element never is.
+/// Elements side by side round the origin, below one apex, the rest of their bases' corners
+/// 4 mm apart along a line 8 mm off. The edge to each corner but the first and the last sets
+/// out toward the next corner, its middle a quarter of the two added up, 1 mm from its place.
+/// Between two such edges, an element is what it is between straight ones. Between one and a
+/// straight one, its determinant is exactly 0 at the origin. So the last alone is folded, and
+/// straightening it folds the one before, and so on to the second, a pass each. The first
+/// never is. The second corner's edge sets out half as far again, its middle at (−4, 5, 0),
+/// √5 mm from (−2, 4, 0), and is the last to be put back. (Five of them are worked in
+/// fractions, apart from this code.) Were every element judged on every pass, three thousand
+/// would take hours.
 #[test]
 fn passes_go_on_until_none_is_folded() {
-    let round = [[8.0, 0.0], [8.0, 8.0], [0.0, 8.0], [-8.0, 8.0], [-8.0, 0.0]];
-    let round = round.map(|[x, y]| [x, y, 0.0]);
-    let apex = [0.0, 0.0, 8.0];
     let half = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|axis| (a[axis] + b[axis]) / 2.0);
-    // The origin, the base's corners from 1, and the apex, 6; the middles from the origin to
-    // each corner from 7, between each two from 12, and to the apex, 16; and from each corner
-    // to the apex from 17.
-    let mut nodes = vec![[0.0; 3]];
-    nodes.extend(round);
-    nodes.push(apex);
-    nodes.extend(round.map(|corner| half([0.0; 3], corner)));
-    nodes.extend([0, 1, 2, 3].map(|at| half(round[at], round[at + 1])));
-    nodes.push(half([0.0; 3], apex));
-    nodes.extend(round.map(|corner| half(corner, apex)));
-    let has = |n: u32| [0, 1 + n, 2 + n, 6, 7 + n, 12 + n, 8 + n, 16, 17 + n, 18 + n];
-    let straight = Mesh::new(nodes, [0, 1, 2, 3].map(has).to_vec()).unwrap();
-    let mut mesh = straight.clone();
-    mesh.nodes[8] = [2.0, 4.0, 0.0];
-    mesh.nodes[9] = [-2.0, 4.0, 0.0];
-    mesh.nodes[10] = [-4.0, 2.0, 0.0];
     let judged = judged();
-    let folds = mesh.elements.iter().map(|has| {
-        let places = has.map(|node| mesh.nodes[node as usize]);
-        folded(&places, &judged)
-    });
-    assert_eq!(folds.collect::<Vec<_>>(), [false, false, false, true]);
-    let straightened = straighten(&mut mesh, &[]).unwrap();
-    assert_eq!(mesh, straight);
+    for count in [5, 3_000] {
+        let apex = [0.0, 0.0, 8.0];
+        let corners: Vec<_> = (0..=count)
+            .map(|n| [-4.0 * f64::from(n), 8.0, 0.0])
+            .collect();
+        // The origin, the apex, and the middle between them; and then, for each corner, the
+        // corner, the middles from it to the origin and the apex, and that to the corner after.
+        let mut nodes = vec![[0.0; 3], apex, half([0.0; 3], apex)];
+        for (n, &corner) in corners.iter().enumerate() {
+            nodes.extend([corner, half([0.0; 3], corner), half(corner, apex)]);
+            nodes.extend(corners.get(n + 1).map(|next| half(corner, *next)));
+        }
+        let has = |n: u32| {
+            let [a, b] = [3 + 4 * n, 7 + 4 * n];
+            [0, a, b, 1, a + 1, a + 3, b + 1, 2, a + 2, b + 2]
+        };
+        let straight = Mesh::new(nodes, (0..count).map(has).collect()).unwrap();
+        let mut mesh = straight.clone();
+        for n in 1..count {
+            mesh.nodes[4 + 4 * n as usize][0] -= 1.0;
+        }
+        mesh.nodes[8] = [-4.0, 5.0, 0.0];
+        let folds = |has: &&[u32; 10]| {
+            let places = has.map(|node| mesh.nodes[node as usize]);
+            folded(&places, &judged)
+        };
+        let last = has(count - 1);
+        assert_eq!(
+            mesh.elements.iter().filter(folds).collect::<Vec<_>>(),
+            [&last]
+        );
+        let straightened = straighten(&mut mesh, &[]).unwrap();
+        assert_eq!(mesh, straight);
+        assert_eq!(
+            straightened,
+            Straightened {
+                elements: count as usize - 1,
+                faces: Vec::new(),
+                farthest: 5.0_f64.sqrt(),
+            }
+        );
+    }
+}
+
+/// Three elements inside the block are folded. Straightening them puts the middle at
+/// (8, 12, 12) back, and folds two that reach the least face along x. (12, 16, 16) moves the
+/// farthest, by (0, 1, 3). (Worked in fractions, apart from this code.)
+#[test]
+fn the_faces_of_every_pass_are_named() {
+    let mut bent = cells();
+    for (at, to) in [
+        ([8.0, 12.0, 12.0], [9.0, 11.0, 13.0]),
+        ([12.0, 16.0, 16.0], [12.0, 15.0, 13.0]),
+        ([4.0, 12.0, 12.0], [6.0, 12.0, 12.0]),
+    ] {
+        *bent.nodes.iter_mut().find(|node| **node == at).unwrap() = to;
+    }
+    let sound = bent.check(&sides_of_a_block()).unwrap();
+    assert_eq!(sound.mesh.nodes(), cells().nodes);
     assert_eq!(
-        straightened,
+        sound.straightened,
         Straightened {
-            elements: 3,
-            faces: Vec::new(),
-            farthest: 2.0,
+            elements: 5,
+            faces: vec![1],
+            farthest: 10.0_f64.sqrt(),
         }
     );
 }
