@@ -66,7 +66,7 @@
 #include <StepRepr_ProductDefinitionShape.hxx>
 #include <StepRepr_ShapeAspect.hxx>
 #include <StepRepr_ShapeRepresentationRelationship.hxx>
-#include <StepRepr_ShapeRepresentationRelationshipWithTransformation.hxx>
+#include <StepRepr_RepresentationRelationshipWithTransformation.hxx>
 #include <StepRepr_SpecifiedHigherUsageOccurrence.hxx>
 #include <StepRepr_SuppliedPartRelationship.hxx>
 #include <StepShape_ClosedShell.hxx>
@@ -282,7 +282,8 @@ enum class Fate {
   // OCCT goes by nothing it says, so it's left out where either of what it's between is over a
   // solid, or isn't there.
   Passed,
-  // It's `first`, an item, that puts what it's of where it goes.
+  // What became of `first` became of it: the item that puts what it's of where it goes, or what
+  // goes by it, a transformation.
   By,
 };
 
@@ -518,7 +519,7 @@ public:
       }
       second = item->MappingTarget();
     } else if (const auto tie =
-                   entity<StepRepr_ShapeRepresentationRelationshipWithTransformation>(by);
+                   entity<StepRepr_RepresentationRelationshipWithTransformation>(by);
                !tie.IsNull()) {
       second = tie->TransformationOperator().Value();
       if (const auto between = Handle(StepRepr_ItemDefinedTransformation)::DownCast(second);
@@ -957,10 +958,15 @@ private:
   // shapes there. And the parts used by what OCCT goes by.
   struct Parts {
     std::map<int, int> first;
-    std::set<std::pair<int, int>> shapes, of_aspects;
+    std::set<std::pair<int, int>> shapes;
+    std::multimap<int, int> with;
     std::map<std::pair<int, int>, std::vector<int>> mapped;
     std::set<int> used;
 
+    bool has_a_shape(int part) const {
+      const auto found = shapes.lower_bound({part, 0});
+      return found != shapes.end() && found->first == part;
+    }
     int of(int representation) const {
       const auto found = first.find(representation);
       return found == first.end() ? 0 : found->second;
@@ -995,9 +1001,12 @@ private:
       if (const int part = part_of(property); part != 0) {
         all.first.emplace(rep, part);
         all.shapes.emplace(part, rep);
+        all.with.emplace(rep, part);
       } else if (const auto aspect = aspect_of(property); !aspect.IsNull()) {
         aspects.emplace(rep, part_of(aspect->OfShape()));
-        all.of_aspects.emplace(part_of(aspect->OfShape()), rep);
+        if (const int its = part_of(aspect->OfShape()); its != 0) {
+          all.with.emplace(rep, its);
+        }
       }
     }
     // The part each representation is a shape of, its own before another's, each asked once.
@@ -1034,20 +1043,24 @@ private:
     return all;
   }
 
-  // Whether `rep` is a shape of `part`: its own, an aspect's of it, or one tied to either. Each
-  // asked once.
-  bool is_shape_of(int part, const Handle(StepRepr_Representation) & rep) {
-    const auto [found, is_new] = shape_of_.emplace(std::make_pair(part, at(rep)), false);
+  // Whether a place in `rep` may be one in `part`: a shape of the part's, an aspect's of it, or
+  // one tied to either; or of no part, where the part has no shape. Each shape's parts are asked
+  // once.
+  bool may_be_in(int part, const Handle(StepRepr_Representation) & rep) {
+    const auto [found, is_new] = parts_with_.emplace(at(rep), std::set<int>());
     if (is_new) {
-      auto is_its = [&](int shape) {
-        return parts_.has(part, shape) != 0 || parts_.of_aspects.count({part, shape}) != 0;
+      auto add = [&](int shape) {
+        const auto [from, to] = parts_.with.equal_range(shape);
+        for (auto one = from; one != to; ++one) {
+          found->second.insert(one->second);
+        }
       };
-      found->second = is_its(at(rep));
+      add(at(rep));
       for (const Tied &tied : tied_to(rep)) {
-        found->second = found->second || is_its(tied.shape);
+        add(tied.shape);
       }
     }
-    return found->second;
+    return found->second.empty() ? !parts_.has_a_shape(part) : found->second.count(part) != 0;
   }
 
   // The part whose shape `property` is, or 0; and the aspect of a part's whose it is, or none.
@@ -1102,7 +1115,7 @@ private:
         const Held by = held_by(item);
         if (by.lost || !by.shape || mapped(item->MappingSource()).IsNull()) {
           link_unheld(item, item->MappingSource(),
-                      by.is_shown() || is_a_drawings(item) || is_in_its_place(item));
+                      by.is_shown() || is_a_drawings(item) || (!by.lost && is_in_its_place(item)));
         }
       } else if (const auto map = entity<StepRepr_RepresentationMap>(i); !map.IsNull()) {
         if (gone_by.count(i) == 0) {
@@ -1115,6 +1128,11 @@ private:
     for (int i = 1; i <= model()->NbEntities(); ++i) {
       if (const auto tie = entity<StepRepr_RepresentationRelationship>(i); !tie.IsNull()) {
         say_of(tie);
+      }
+    }
+    for (int i = 1; i <= model()->NbEntities(); ++i) {
+      if (const auto move = entity<StepRepr_ItemDefinedTransformation>(i); !move.IsNull()) {
+        say_of(move);
       }
     }
     for (size_t k = 0; k < links_.size(); ++k) {
@@ -1191,10 +1209,9 @@ private:
         // differ, so does where a solid came from where the file puts it.
         const int forward = parts_.has(used, first) + parts_.has(in, second);
         const int backward = parts_.has(used, second) + parts_.has(in, first);
-        const bool is_moved =
-            tie->IsKind(STANDARD_TYPE(StepRepr_ShapeRepresentationRelationshipWithTransformation));
+        const bool is_moved = is_moving(tie);
         (is_moved ? gone_by_ : tied_by_).insert(at(tie));
-        if (!is_shape_of(in, backward > forward ? tie->Rep1() : tie->Rep2())) {
+        if (!may_be_in(in, backward > forward ? tie->Rep1() : tie->Rep2())) {
           // It's a place in what's no shape of the use's assembly, and says none in that. OCCT
           // takes it for one all the same.
           one.way = Way::Nowhere;
@@ -1373,6 +1390,7 @@ private:
   static bool is_called_a_use(const Handle(Standard_Transient) & one) {
     static constexpr std::string_view called[] = {
         "ASSEMBLY_COMPONENT_USAGE",
+        "ITEM_DEFINED_TRANSFORMATION",
         "MAKE_FROM_USAGE_OPTION",
         "MAPPED_ITEM",
         "NEXT_ASSEMBLY_USAGE_OCCURRENCE",
@@ -1406,14 +1424,30 @@ private:
     const bool of_shapes = is_shape(tie->Rep1()) && is_shape(tie->Rep2());
     const bool is_whole = !tie->Rep1().IsNull() && !tie->Rep2().IsNull();
     const bool is_use =
-        tie->IsKind(STANDARD_TYPE(StepRepr_ShapeRepresentationRelationshipWithTransformation)) ||
-        (is_plain_tie(tie) && (of_shapes || !is_whole)) ||
+        is_moving(tie) || (is_plain_tie(tie) && (of_shapes || !is_whole)) ||
         (of_shapes && tie->DynamicType() == STANDARD_TYPE(StepRepr_RepresentationRelationship));
     uses_.push_back(one);
     if (tied_by_.count(i) != 0) {
       uses_.back().fate = Fate::Tied;
     } else if (!is_use) {
       uses_.back().fate = Fate::Shown;
+    }
+  }
+  // A transformation between two frames, by what goes by it: a relationship that moves a shape,
+  // or an entity OCCT doesn't know that refers to it. One nothing goes by is a place that's lost
+  // what it was for.
+  void say_of(const Handle(StepRepr_ItemDefinedTransformation) & move) {
+    bool is_gone_by = false;
+    for (Interface_EntityIterator by = graph().Sharings(move); by.More(); by.Next()) {
+      const Handle(Standard_Transient) & one = by.Value();
+      if (is_moving(one) ||
+          !named_by(one, STANDARD_TYPE(StepRepr_ItemDefinedTransformation)).empty()) {
+        uses_.push_back({at(move), Fate::By, at(one)});
+        is_gone_by = true;
+      }
+    }
+    if (!is_gone_by) {
+      uses_.push_back({at(move), Fate::Left});
     }
   }
   static bool is_shape(const Handle(StepRepr_Representation) & rep) {
@@ -1604,6 +1638,12 @@ private:
     return on.marked;
   }
 
+  // Whether `one` ties two shapes by a transformation, whether or not OCCT goes by it: it does by
+  // no statement of that kind alone, REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION, which it
+  // reads and then takes for one that moves nothing (STEPControl_ActorRead::ComputeSRRWT).
+  static bool is_moving(const Handle(Standard_Transient) & one) {
+    return one->IsKind(STANDARD_TYPE(StepRepr_RepresentationRelationshipWithTransformation));
+  }
   // Whether `one` ties two shapes in one place; and whether it ties a drawing to one.
   static bool is_plain_tie(const Handle(Standard_Transient) & one) {
     return one->DynamicType() == STANDARD_TYPE(StepRepr_ShapeRepresentationRelationship);
@@ -1740,8 +1780,8 @@ private:
   std::map<int, std::vector<Tied>> tied_;
   std::set<int> gone_by_, tied_by_;
   std::vector<Use> uses_;
-  // What `is_shape_of` and `as_holder` were asked.
-  std::map<std::pair<int, int>, bool> shape_of_;
+  // What `may_be_in` and `as_holder` were asked.
+  std::map<int, std::set<int>> parts_with_;
   std::map<int, Held> holders_;
   // The items of each representation `has_item` was asked of, whether each `holds_solids` was
   // asked of does, and each `is_defined_otherwise` was is, and whether a transformation goes by

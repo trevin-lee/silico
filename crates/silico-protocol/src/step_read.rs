@@ -92,8 +92,8 @@ pub struct StepRead {
 }
 
 /// What became of the uses of a shape a STEP file states, counted: a part used in another, a
-/// shape an item maps, or one a relationship ties to another or places. Every one it states is
-/// one of these: the worker counts them in the file's text by itself, and refuses the file if
+/// shape an item maps, one a relationship ties to another or places, or a transformation that
+/// says where. Every one it states is one of these: the worker counts them in the file's text by itself, and refuses the file if
 /// it has no account of one ([`StepFault::Unaccounted`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepUses {

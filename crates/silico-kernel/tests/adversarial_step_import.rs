@@ -1177,7 +1177,7 @@ fn every_use() -> (PlacedCubes, [Id; 2]) {
 
 /// Every kind a statement that says where a shape goes may be taken for, and the parameters of
 /// another then its own.
-const KINDS: [&str; 24] = [
+const KINDS: [&str; 25] = [
     "ADVANCED_BREP_SHAPE_REPRESENTATION",
     "ANNOTATION_TEXT",
     "ASSEMBLY_COMPONENT_USAGE",
@@ -1198,6 +1198,7 @@ const KINDS: [&str; 24] = [
     "REPRESENTATION",
     "REPRESENTATION_MAP",
     "REPRESENTATION_RELATIONSHIP",
+    "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION",
     "SHAPE_DEFINITION_REPRESENTATION",
     "SHAPE_REPRESENTATION",
     "SHAPE_REPRESENTATION_RELATIONSHIP",
@@ -1213,6 +1214,8 @@ struct Broken {
     /// The kind of statement that says where a shape goes it is, one of whose references is
     /// broken.
     place: Option<&'static str>,
+    /// Whether it says another place than the good one's, and leaves that gone by nothing.
+    is_elsewhere: bool,
 }
 
 /// The kind of an entity, the first of them where it's of several.
@@ -1221,11 +1224,20 @@ fn kind_of(entity: &str) -> &str {
     kinds.split('(').next().unwrap()
 }
 
-/// Whether `file` says twice what `entity` refers to by `it`: which part is used in which, which
-/// a use says, and so do the two shapes its place ties, each the shape of one of the two. The
-/// `other` of `it`'s kind in one of them then says otherwise than the rest; but for another
-/// relationship of the same two shapes, which says where alone.
-fn is_said_twice(file: &StepText, entity: &str, it: Id, other: Id) -> bool {
+/// What a file says of a place with one of its references to another entity of the same kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Swapped {
+    /// Another thing altogether, as good as the first.
+    Else,
+    /// Which part is used in which, one way here and another elsewhere: a use says it, and so do
+    /// the two shapes its place ties, each the shape of one of the two.
+    Both,
+    /// Another place, which is another's too, and what said the first is gone by nothing.
+    Elsewhere,
+}
+
+/// What `file` says with the `other` entity for `it`, of its kind, where `entity` refers to it.
+fn swapped(file: &StepText, entity: &str, it: Id, other: Id) -> Swapped {
     let refers = |entity: &str, to: Id| {
         [",", ")"]
             .iter()
@@ -1241,7 +1253,7 @@ fn is_said_twice(file: &StepText, entity: &str, it: Id, other: Id) -> bool {
         let places = of_kind("( REPRESENTATION_RELATIONSHIP", shape.parse().unwrap());
         places.count() != 0
     };
-    match kind_of(entity) {
+    let is_said_twice = match kind_of(entity) {
         "NEXT_ASSEMBLY_USAGE_OCCURRENCE" => true,
         "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION" => {
             let [it, other] = [it, other].map(|id| {
@@ -1250,9 +1262,17 @@ fn is_said_twice(file: &StepText, entity: &str, it: Id, other: Id) -> bool {
                     .split_once(" REPRESENTATION_RELATIONSHIP_WITH");
                 ties.map(|(ends, _)| ends)
             });
-            it.is_none() || it != other
+            if it.is_some() && it == other {
+                return Swapped::Elsewhere;
+            }
+            true
         }
-        "REPRESENTATION_RELATIONSHIP" => kind_of(file.entity(it)) != "ITEM_DEFINED_TRANSFORMATION",
+        "REPRESENTATION_RELATIONSHIP" => {
+            if kind_of(file.entity(it)) == "ITEM_DEFINED_TRANSFORMATION" {
+                return Swapped::Elsewhere;
+            }
+            true
+        }
         "SHAPE_DEFINITION_REPRESENTATION" => is_placed(entity),
         "PRODUCT_DEFINITION_SHAPE" => {
             let property = file.ids().find(|&id| file.entity(id) == entity).unwrap();
@@ -1261,7 +1281,45 @@ fn is_said_twice(file: &StepText, entity: &str, it: Id, other: Id) -> bool {
                     .any(|states| is_placed(file.entity(states)))
         }
         _ => false,
+    };
+    if is_said_twice {
+        Swapped::Both
+    } else {
+        Swapped::Else
     }
+}
+
+/// The kinds of `entity`, one of several at once, each with its parameters.
+fn kinds_of(entity: &str) -> Vec<(&str, &str)> {
+    let kinds = entity.strip_prefix("( ").unwrap();
+    let kinds = kinds.strip_suffix(") )").unwrap().split(") ");
+    kinds.map(|one| one.split_once('(').unwrap()).collect()
+}
+
+/// `entity`, one of several kinds at once, with each of its kinds misspelt, or left out, and as
+/// one of each of [`KINDS`] alone, with all their parameters.
+fn of_fewer_kinds(entity: &str) -> Vec<String> {
+    let kinds = kinds_of(entity);
+    let written = |kinds: &[(String, &str)]| {
+        let kinds = kinds.iter().map(|(kind, said)| format!("{kind}({said})"));
+        format!("( {} )", kinds.collect::<Vec<_>>().join(" "))
+    };
+    let mut all = Vec::new();
+    for n in 0..kinds.len() {
+        let broken = kinds.iter().map(|&(kind, said)| (kind.to_owned(), said));
+        let mut broken = broken.collect::<Vec<_>>();
+        broken[n].0.insert(0, 'X');
+        all.push(written(&broken));
+        broken.remove(n);
+        all.push(written(&broken));
+    }
+    let said = kinds
+        .iter()
+        .map(|&(_, said)| said)
+        .filter(|said| !said.is_empty());
+    let said = said.collect::<Vec<_>>().join(",");
+    all.extend(KINDS.map(|kind| format!("{kind}({said})")));
+    all
 }
 
 /// Whether `other` is as good as `kind` where a statement of the kind `of` refers to it, so that
@@ -1276,11 +1334,12 @@ fn is_as_good(of: &str, kind: &str, other: &str) -> bool {
 }
 
 /// `good` with each statement but its cubes' own (those after `units`, up to `block`) broken in
-/// turn: its kind misspelt; and each entity it refers to made nothing, one that isn't in the
+/// turn: its kind misspelt, or each of them where it's of several, and made one of fewer
+/// ([`of_fewer_kinds`]); and each entity it refers to made nothing, one that isn't in the
 /// file, and the cube's shell. And each that says where a shape goes, broken every way it might
 /// be: of each other of [`KINDS`]; each entity it refers to made the first of each kind the file
-/// has, but for one that's as good there, and each other of those where the file says it twice,
-/// and listed twice where it's in a list; and itself said again, by another number.
+/// has, but for one that's as good there, and each other of those where the file then says two
+/// things, or leaves a place gone by nothing ([`Swapped`]), and listed twice where it's in a list; and itself said again, by another number.
 fn broken(good: &StepText, [units, block]: [Id; 2]) -> Vec<Broken> {
     let gone = good.ids().last().unwrap() + 1;
     let shell = good.of_kind("CLOSED_SHELL")[0];
@@ -1292,7 +1351,7 @@ fn broken(good: &StepText, [units, block]: [Id; 2]) -> Vec<Broken> {
     for id in good.ids().filter(|&id| id <= units || id > block) {
         let entity = good.entity(id).to_owned();
         let place = PLACES.into_iter().find(|kind| entity.starts_with(kind));
-        let mut push = |entity: String, place: Option<&'static str>| {
+        let mut push = |entity: String, place: Option<&'static str>, is_elsewhere: bool| {
             let mut file = good.clone();
             file.replace(id, entity.clone());
             all.push(Broken {
@@ -1300,15 +1359,16 @@ fn broken(good: &StepText, [units, block]: [Id; 2]) -> Vec<Broken> {
                 id,
                 entity,
                 place,
+                is_elsewhere,
             });
         };
-        push(
-            match entity.strip_prefix("( ") {
-                Some(rest) => format!("( X{rest}"),
-                None => format!("X{entity}"),
-            },
-            None,
-        );
+        if entity.starts_with("( ") {
+            for fewer in of_fewer_kinds(&entity) {
+                push(fewer, None, false);
+            }
+        } else {
+            push(format!("X{entity}"), None, false);
+        }
         for (at, _) in entity.match_indices('#') {
             let rest = entity[at + 1..].trim_start_matches(|c: char| c.is_ascii_digit());
             let was = &entity[at..entity.len() - rest.len()];
@@ -1321,17 +1381,23 @@ fn broken(good: &StepText, [units, block]: [Id; 2]) -> Vec<Broken> {
                     .filter(|&(other, _)| !is_as_good(of, was, other));
                 others.extend(broken.map(|(_, id)| format!("#{id}")));
                 let as_good = good.ids().filter(|&other| {
-                    other != it
-                        && is_as_good(of, was, kind_of(good.entity(other)))
-                        && is_said_twice(good, &entity, it, other)
+                    other != it && is_as_good(of, was, kind_of(good.entity(other)))
                 });
-                others.extend(as_good.map(|id| format!("#{id}")));
+                for other in as_good {
+                    match swapped(good, &entity, it, other) {
+                        Swapped::Else => {}
+                        Swapped::Both => others.push(format!("#{other}")),
+                        Swapped::Elsewhere => {
+                            push(format!("{}#{other}{rest}", &entity[..at]), None, true);
+                        }
+                    }
+                }
             }
             for other in &others {
-                push(format!("{}{other}{rest}", &entity[..at]), place);
+                push(format!("{}{other}{rest}", &entity[..at]), place, false);
             }
             if place.is_some() && rest.starts_with(",#") | rest.starts_with(")") {
-                push(format!("{}{was},{was}{rest}", &entity[..at]), None);
+                push(format!("{}{was},{was}{rest}", &entity[..at]), None, false);
             }
         }
         if place.is_none() {
@@ -1339,7 +1405,7 @@ fn broken(good: &StepText, [units, block]: [Id; 2]) -> Vec<Broken> {
         }
         if let Some((kind, said)) = entity.split_once('(').filter(|(kind, _)| !kind.is_empty()) {
             for other in KINDS.into_iter().filter(|&other| other != kind) {
-                push(format!("{other}({said}"), None);
+                push(format!("{other}({said}"), None, false);
             }
         }
         let mut file = good.clone();
@@ -1350,6 +1416,7 @@ fn broken(good: &StepText, [units, block]: [Id; 2]) -> Vec<Broken> {
             id,
             entity,
             place: None,
+            is_elsewhere: false,
         });
     }
     all
@@ -1392,13 +1459,17 @@ fn no_use_is_dropped_in_silence(
         id,
         entity,
         place,
+        is_elsewhere,
     } in broken(&good, own)
     {
         let says = format!("the STEP file's entity #{id} isn't written as its kind is (");
         match read(&mut worker, &file) {
             Err(error) if error.message().starts_with(&says) => named.extend(place),
             Err(error) if error.code() == ErrorCode::InvalidInput => {}
-            Ok(read) if is_there_or_named(&read, &placed) => {}
+            // Two cubes are then in one place, as the file has them, and what's gone by nothing is
+            // named.
+            Ok(read) if is_elsewhere && read.left_out.total > 0 => {}
+            Ok(read) if !is_elsewhere && is_there_or_named(&read, &placed) => {}
             Ok(read) => wrong.push(format!(
                 "#{id} {entity}: {:?}, {:?}",
                 stand(&read),
@@ -1970,7 +2041,7 @@ fn what_no_solid_rests_on_is_no_reason_to_refuse_a_file() {
         panic!("the part and its assembly alone");
     };
     let context = good.context();
-    let additions: [(&str, &[&str], &[usize]); 25] = [
+    let additions: [(&str, &[&str], &[usize]); 26] = [
         (
             "a pressure and a count",
             &[
@@ -2112,6 +2183,16 @@ fn what_no_solid_rests_on_is_no_reason_to_refuse_a_file() {
                 "XSHAPE_REPRESENTATION_RELATIONSHIP('','',@0,@2)",
             ],
             &[1],
+        ),
+        (
+            "a transformation nothing goes by, and one that a drawing's note does",
+            &[
+                "ITEM_DEFINED_TRANSFORMATION('','',@frame,@frame)",
+                "ITEM_DEFINED_TRANSFORMATION('','',@frame,@frame)",
+                "TACTILE_NOTE('',@1)",
+                "DRAUGHTING_MODEL('',(@2),@context)",
+            ],
+            &[0],
         ),
         (
             "a drawing's tie cut short",
@@ -2404,7 +2485,9 @@ fn a_use_whose_place_is_in_another_assembly_than_its_own_is_refused() {
             // drawn, which is where another part's shape it's tied to has it too.
             let use_of = file.of_kind("NEXT_ASSEMBLY_USAGE_OCCURRENCE")[0];
             if n < 4 && (is_moved || n != 0) {
-                let says = nowhere(block, [if is_moved { 100 } else { 0 }, 0, 0]);
+                // (It takes the cube's own shape for its part's end at the second, so backwards.)
+                let to = if n == 2 { -100 } else { 100 };
+                let says = nowhere(block, [if is_moved { to } else { 0 }, 0, 0]);
                 assert_eq!(refused(&file.bytes()), says, "{whose}, {is_moved}");
             } else {
                 let read = try_read(&file.bytes());
@@ -2415,6 +2498,62 @@ fn a_use_whose_place_is_in_another_assembly_than_its_own_is_refused() {
             }
         }
     }
+}
+
+#[test]
+fn a_use_in_an_assembly_with_no_shape_is_placed_where_it_says() {
+    // Its place is in a shape that's no part's, and nothing says otherwise.
+    let mut file = used_cube();
+    let [_, root] = file.of_kind("SHAPE_DEFINITION_REPRESENTATION")[..] else {
+        panic!("the cube's shape and the root's");
+    };
+    file.replace(root, "CARTESIAN_POINT('',(0.,0.,0.))");
+    stand_at(&try_read(&file.bytes()).unwrap(), &[[105.0, 5.0, 5.0]], &[]);
+}
+
+#[test]
+fn a_place_by_a_transformation_occt_passes_by_or_nothing_goes_by_is_never_silent() {
+    // A cube used 100 along x by a relationship of the one kind that has a transformation, and
+    // not of three at once: OCCT knows it, and doesn't move the cube.
+    let mut good = used_cube();
+    let tie = good.of_kind("( REPRESENTATION_RELATIONSHIP")[0];
+    let by = good.of_kind("ITEM_DEFINED_TRANSFORMATION")[0];
+    let kinds = kinds_of(good.entity(tie)).into_iter().map(|(_, said)| said);
+    let said = kinds.filter(|said| !said.is_empty()).collect::<Vec<_>>();
+    let one = format!(
+        "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION({})",
+        said.join(",")
+    );
+    assert!(one.ends_with(&format!(",#{by})")));
+    let mut file = good.clone();
+    file.replace(tie, one.clone());
+    let block = file.of_kind("MANIFOLD_SOLID_BREP")[0];
+    let says = misplaced(block, [0, 0, 0], [100, 0, 0]);
+    assert_eq!(refused(&file.bytes()), says);
+    // One no use has for its place moves nothing, and is named with its transformation.
+    let again = good.add(one);
+    let left = &[by, again];
+    stand_at(
+        &try_read(&good.bytes()).unwrap(),
+        &[[105.0, 5.0, 5.0]],
+        left,
+    );
+
+    // The second of two uses placed by the first's transformation: both are where the first is,
+    // as the file has it, and nothing goes by the second's own.
+    let mut file = twice_used_cube();
+    let [_, _, tie] = file.of_kind("( REPRESENTATION_RELATIONSHIP")[..] else {
+        panic!("three places");
+    };
+    let [_, first, second] = file.of_kind("ITEM_DEFINED_TRANSFORMATION")[..] else {
+        panic!("three transformations");
+    };
+    let entity = file.entity(tie);
+    let other = entity.replace(&format!("(#{second})"), &format!("(#{first})"));
+    assert_ne!(other, entity);
+    file.replace(tie, other);
+    let there = [[105.0, 5.0, 5.0]; 2];
+    stand_at(&try_read(&file.bytes()).unwrap(), &there, &[second]);
 }
 
 #[test]
@@ -2485,12 +2624,24 @@ fn an_item_that_maps_a_part_onto_itself_is_shown_only_where_a_style_holds_it() {
     file.place(root, sub, to);
     let there = [[5.0; 3], [105.0, 5.0, 5.0]];
     stand_at(&try_read(&file.bytes()).unwrap(), &there, &[]);
+    // And so it is in a shape whose own kind is lost, whether or not a style holds it too.
+    let mut lost = file.clone();
+    let plain = lost.entity(sub.shape).to_owned();
+    let (_, said) = plain.split_once('(').unwrap();
+    lost.replace(sub.shape, format!("REPRESENTATION({said}"));
+    stand_at(&try_read(&lost.bytes()).unwrap(), &there[..1], &[item]);
     let empty = file.entity(sub.shape).replace(&format!(",#{item}"), "");
     file.replace(sub.shape, empty);
     stand_at(&try_read(&file.bytes()).unwrap(), &there[..1], &[item]);
 
-    let looks = styled.add("PRESENTATION_STYLE_ASSIGNMENT((NULL_STYLE(.NULL.)))");
-    styled.add(format!("STYLED_ITEM('',(#{looks}),#{item})"));
+    let style = |file: &mut StepText| {
+        let looks = file.add("PRESENTATION_STYLE_ASSIGNMENT((NULL_STYLE(.NULL.)))");
+        file.add(format!("STYLED_ITEM('',(#{looks}),#{item})"));
+    };
+    style(&mut lost);
+    stand_at(&try_read(&lost.bytes()).unwrap(), &there[..1], &[item]);
+
+    style(&mut styled);
     stand_at(&try_read(&styled.bytes()).unwrap(), &there[..1], &[]);
     // But not where it's mapped anywhere else.
     let elsewhere = unturned(&mut styled, [100.0, 0.0, 0.0]);

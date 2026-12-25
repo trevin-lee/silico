@@ -2,8 +2,8 @@
 //! *Every use is accounted for*). **The rule the reader keeps to, wherever it makes a choice:**
 //!
 //! A use is what a file says of where a shape goes: a part used in another, an item that maps a
-//! shape, a map of one that no item goes by, or a relationship with a transformation. Each is
-//! one of these, or the file is refused:
+//! shape, a map of one that no item goes by, a relationship of two, or a transformation from
+//! frame to frame. Each is one of these, or the file is refused:
 //!
 //! - **placed** ([`Fate::Placed`]): the solids under it stand by it, where the file's own frames
 //!   put them ([`super::places`]);
@@ -120,9 +120,11 @@ impl Statement<'_> {
 
 /// The kinds of statement that are a use of a shape by what they're called: of a part in
 /// another (a `PRODUCT_DEFINITION_RELATIONSHIP` and all it's the general kind of), of a shape an
-/// item maps, and of one a relationship ties to another, in one place or moved.
-const USES: [&str; 12] = [
+/// item maps, and of one a relationship ties to another, in one place or moved; and what moves
+/// one.
+const USES: [&str; 13] = [
     "ASSEMBLY_COMPONENT_USAGE",
+    "ITEM_DEFINED_TRANSFORMATION",
     "MAKE_FROM_USAGE_OPTION",
     "MAPPED_ITEM",
     "NEXT_ASSEMBLY_USAGE_OCCURRENCE",
@@ -141,12 +143,29 @@ const USES: [&str; 12] = [
 /// remainder in 32 bits. In both it says nothing.
 pub(super) fn past_any(file: &[u8]) -> Option<String> {
     let mut past = None;
-    if file.trim_ascii_start().starts_with(b"ISO-10303-21") {
+    if is_step(file) {
         statements(file, |one| {
             past = past.take().or_else(|| one.past.map(str::to_owned));
         });
     }
     past
+}
+
+/// Whether `file` begins as OCCT takes a STEP file to: past its comments, by `ISO`, digits, and
+/// hyphens, or by `STEP`, in any case.
+fn is_step(file: &[u8]) -> bool {
+    let mut rest = file.trim_ascii_start();
+    while let Some(comment) = rest.strip_prefix(b"/*") {
+        rest = comment.get(past_the_comment(comment)..).unwrap_or_default();
+        rest = rest.trim_ascii_start();
+    }
+    let Some(end) = rest.iter().position(|&byte| byte == b';') else {
+        return false;
+    };
+    let name = rest.get(..end).unwrap_or_default().to_ascii_uppercase();
+    let is_of_a_number = |byte: &u8| byte.is_ascii_digit() || *byte == b'-';
+    let iso = name.strip_prefix(b"ISO");
+    name == b"STEP" || iso.is_some_and(|number| number.iter().all(is_of_a_number))
 }
 
 /// The uses of a shape `file` states, by its text alone, each by its number: a statement of one of
@@ -201,9 +220,7 @@ fn statements<'a>(file: &'a [u8], mut each: impl FnMut(&Statement<'a>)) {
         match byte {
             b'\'' => at = past_the_text(file, at),
             b'/' if file.get(at) == Some(&b'*') => {
-                let rest = file.get(at + 1..).unwrap_or_default();
-                let end = rest.windows(2).position(|two| two == b"*/");
-                at = end.map_or(file.len(), |end| at + 1 + end + 2);
+                at += 1 + past_the_comment(file.get(at + 1..).unwrap_or_default());
             }
             b'#' => {
                 let end = run(at, u8::is_ascii_digit);
@@ -250,6 +267,12 @@ fn statements<'a>(file: &'a [u8], mut each: impl FnMut(&Statement<'a>)) {
             _ => {}
         }
     }
+}
+
+/// How far a comment goes on in `rest`, what's after its start: past its end, or all of it.
+fn past_the_comment(rest: &[u8]) -> usize {
+    let end = rest.windows(2).position(|two| two == b"*/");
+    end.map_or(rest.len(), |end| end + 2)
 }
 
 /// Past the text that `from` is in: past the first apostrophe before a comma or a closing
@@ -373,7 +396,22 @@ mod tests {
         ] {
             assert_eq!(past(data), None, "{data}");
         }
-        assert_eq!(past_any(b"#0=X();"), None);
+        // However it begins that OCCT takes for a STEP file, and no other.
+        for (begins, is_step) in [
+            ("ISO-10303-21;", true),
+            ("iso-10303-21;", true),
+            ("STEP;", true),
+            ("/* #1 */ /***/\nStep;", true),
+            ("/* ISO-10303-21;", false),
+            ("ISO-10303-22;", true),
+            ("ISO 10303-21;", false),
+            ("ISO-10303-21", false),
+            ("STEPS;", false),
+            ("", false),
+        ] {
+            let past = past_any(format!("{begins}#0=X();").as_bytes());
+            assert_eq!(past.is_some(), is_step, "{begins}");
+        }
     }
 
     /// A map, a frame to frame, two parts, and two shapes, each of its kinds; a camera's map; and
@@ -392,16 +430,18 @@ mod tests {
     #[test]
     fn a_use_is_known_by_its_kind_or_by_what_it_refers_to() {
         let used_by = |more: &str| {
-            // Each map gone by, so that neither is a use of its own.
+            // Each map gone by, so that neither is a use of its own, and the transformation,
+            // which is one whatever goes by it.
             let gone_by = "#50=MAPPED_ITEM('',#1,#90);#51=MAPPED_ITEM('',#2,#90);";
             let mut uses = stated(format!("{HELD}{gone_by}{more}").as_bytes());
-            assert!(uses.remove(&50) && uses.remove(&51));
+            assert!(uses.remove(&3) && uses.remove(&50) && uses.remove(&51));
             uses.into_iter().collect::<Vec<_>>()
         };
         assert_eq!(used_by(""), [0; 0]);
         for is_one in [
             // By its kind, whatever it refers to.
             "MAPPED_ITEM('',$,$)",
+            "ITEM_DEFINED_TRANSFORMATION('','',$,$)",
             "NEXT_ASSEMBLY_USAGE_OCCURRENCE('','','',$,#98,$)",
             "SPECIFIED_HIGHER_USAGE_OCCURRENCE('','','',$,$,$,$,$)",
             "SUPPLIED_PART_RELATIONSHIP('','','',$,$)",
@@ -440,13 +480,13 @@ mod tests {
 
     #[test]
     fn a_map_nothing_goes_by_is_a_use_itself() {
-        assert_eq!(stated(HELD.as_bytes()), BTreeSet::from([1, 2]));
+        assert_eq!(stated(HELD.as_bytes()), BTreeSet::from([1, 2, 3]));
         // It's gone by where it's referred to itself, by whatever does, and not in a list.
         for (more, uses) in [
-            ("#60=MAPPED_ITEM('',#1,#90);", &[2, 60][..]),
-            ("#60=X(#1);", &[2, 60]),
-            ("#60=X((#1));", &[1, 2]),
-            ("#60=XCAMERA_IMAGE('',#2,#90);", &[1, 60]),
+            ("#60=MAPPED_ITEM('',#1,#90);", &[2, 3, 60][..]),
+            ("#60=X(#1);", &[2, 3, 60]),
+            ("#60=X((#1));", &[1, 2, 3]),
+            ("#60=XCAMERA_IMAGE('',#2,#90);", &[1, 3, 60]),
         ] {
             let uses = uses.iter().copied().collect();
             assert_eq!(stated(format!("{HELD}{more}").as_bytes()), uses, "{more}");
