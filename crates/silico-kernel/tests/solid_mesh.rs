@@ -724,16 +724,21 @@ fn a_mesh_is_the_same_in_any_worker_and_after_any_other() {
 fn a_mesh_is_the_same_to_the_bit_on_every_platform() {
     // The goldens: the same on macOS arm64 and Linux x86-64, as this build makes them. A change
     // to Gmsh, to the recipe, or to a setting changes them, and every study's results with them.
-    for (what, shape, size, sha256) in [
+    let goldens = [
         ("a cylinder", cylinder(5.0, 20.0), 3.0, CYLINDER),
         ("a torus", torus(10.0, 3.0), 3.0, TORUS),
         ("a swept torus", far_side_torus(), 1.2, SWEPT_TORUS),
         ("a helix on a rod", helix_on_a_rod(), 1.388_72, HELIX),
         ("NIST's CTC 01", ctc_01(), 48.931_8, CTC_01),
-    ] {
-        let mesh = answer(&mut worker(), asked(&shape, size));
-        assert_eq!(hashed(&mesh), sha256, "{what}");
-    }
+    ];
+    let is = goldens.each_ref().map(|(what, shape, size, _)| {
+        let mesh = answer(&mut worker(), asked(shape, *size));
+        format!("{what} {}", hashed(&mesh))
+    });
+    assert_eq!(
+        is,
+        goldens.map(|(what, _, _, sha256)| format!("{what} {sha256}"))
+    );
 }
 
 const CYLINDER: &str = "";
