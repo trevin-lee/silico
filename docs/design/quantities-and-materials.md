@@ -261,7 +261,7 @@ By the tool ruling: a tool for a new kind of thing, and for a noun's read. The b
 
 - **The allotment is new,** 6,000 bytes for materials and tables: three areas read materials, and charging one of them is arbitrary. `hole_sizes` stays as it is; folding it into `library` is a protected change for later.
 - **`set_field` and `remove_feature`** each gain a sentence. `remove_feature`'s description is 1,002 of its 1,024 characters, so it's shortened first, in the ruling's own pass.
-- **`add_feature`** gains one shared property, `material`: 429 bytes in QM.1, 95 of them taken back from the words beside it, so 52,350 in all, under the 52,450 Fable allowed it. `Expression`'s description, in `add_feature`, `sketch_add`, and `add_parameter`, gains about 150 for the unit words. All three are held at their own bytes by the ruling, so each step waits for its trims or asks for the bytes by name.
+- **`add_feature`** gains one shared property, `material`: 429 bytes in QM.1, 94 of them taken back from the words beside it, so 52,351 in all, under the 52,450 Fable allowed it. `Expression`'s description, in `add_feature`, `sketch_add`, and `add_parameter`, gains about 150 for the unit words. All three are held at their own bytes by the ruling, so each step waits for its trims or asks for the bytes by name.
 - **In the server's `instructions`:** "A body's material gives its mass: add_material (a row of library's, or your own values), then set_field material on the part (feature: null) or on a body's first feature." (170 characters.)
 - **Not before** M7.5's tools and the first trim have merged: today's list has 130 bytes left.
 
