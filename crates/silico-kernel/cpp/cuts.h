@@ -196,7 +196,7 @@ inline double way_round(const Geom_Surface &surface, const Tip &tip, double at) 
 // beside the line where a wall closes on itself 60° in from it, one from either side, so what's
 // left between them is the angle less 120°; and it puts no two nodes nearer than half their size,
 // 29° apart. So under about 150° the second is mostly left out, and up to 180° it sometimes is. The
-// study has how often (docs/study/simulation-mesher.md, section 4).
+// study has how often (docs/study/simulation-mesher.md, section 2).
 constexpr double SharpAngle = 4 * M_PI / 3;
 
 // What cuts `face` near `tip`: the circle across it where it's `round` long, or this `share` of the

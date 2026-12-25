@@ -662,7 +662,7 @@ fn a_wall_is_left_whole_where_the_cut_near_its_point_would_cut_another_faces_edg
 fn a_wall_round_a_sharp_point_is_meshed_as_the_one_face_it_is_at_any_size() {
     // Where only two even triangles have room round a point, Gmsh makes two with the same three
     // corners, and refuses its own skin: at 1.36 mm, twice its automatic size, for the first of
-    // these, and at every size for the second (docs/study/simulation-mesher.md, section 4).
+    // these, and at every size for the second (docs/study/simulation-mesher.md, section 2).
     let leaning = |a, b, tip| test_ops::elliptic_cone(a, b, tip).unwrap();
     for (what, shape, volume_by_hand, all) in [
         (
