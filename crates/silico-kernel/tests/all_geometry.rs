@@ -69,6 +69,8 @@ mod wait;
 
 #[path = "adversarial_arc_range.rs"]
 mod adversarial_arc_range;
+#[path = "adversarial_bolted_holes.rs"]
+mod adversarial_bolted_holes;
 #[path = "adversarial_bolted_stack.rs"]
 mod adversarial_bolted_stack;
 #[path = "adversarial_boolean.rs"]
