@@ -224,6 +224,59 @@ fn parts_in_two_units_each_come_in_their_own() {
 }
 
 #[test]
+fn a_part_in_inches_is_placed_in_millimetres_by_frames_each_in_its_own_units() {
+    // A cube of 1 in, from 1 in along its x to 100 along its assembly's: its centre is half an
+    // inch short of that, and half an inch up and along. By its use, and by a mapped item; by
+    // frames, and by an operator, which is in the units of what it places the cube in. And in an
+    // assembly in inches, 2 in along that one's y, that's placed so itself.
+    let half = 12.7;
+    let (inches, millimetres) = (Length::Converted("INCH", 25.4), Length::Metre(".MILLI."));
+    let (z, x) = ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    for way in 0..4 {
+        let mut file = StepText::in_units(inches, Angle::Radian);
+        let block = file.block([0.0; 3], [1.0; 3]);
+        let from = file.placement([1.0, 0.0, 0.0], z, x);
+        let mut part = file.part("Inch", &[block]);
+        if way == 3 {
+            let pair = file.part("Inches", &[]);
+            let up = file.placement([0.0, 2.0, 0.0], z, x);
+            file.place(pair, part, up);
+            part = pair;
+        }
+        file.set_units(millimetres, Angle::Radian);
+        let to = file.placement([100.0, 0.0, 0.0], z, x);
+        let mut want = [100.0 - half, half, half];
+        match way {
+            1 | 2 => {
+                let to = if way == 1 {
+                    to
+                } else {
+                    want[0] += 25.4;
+                    file.operator([100.0, 0.0, 0.0], 1.0, [None; 3])
+                };
+                let map = file.add(format!("REPRESENTATION_MAP(#{from},#{})", part.shape));
+                let item = file.add(format!("MAPPED_ITEM('',#{map},#{to})"));
+                file.part("Mapped", &[item]);
+            }
+            _ => {
+                let by = file.add(format!("ITEM_DEFINED_TRANSFORMATION('','',#{from},#{to})"));
+                let root = file.part("Root", &[]);
+                file.place_by(root, part, by);
+            }
+        }
+        if way == 3 {
+            want[1] += 50.8;
+        }
+        let read = read(file.bytes());
+        // Where it's mapped, its own part is one nothing uses too, and stands by itself.
+        let mut centers: Vec<[f64; 3]> = solids(&read).iter().map(|solid| solid.3).collect();
+        centers.retain(|center| (center[0] - half).abs() > 1e-9);
+        assert_eq!((centers.len(), read.unplaced), (1, 0), "{way}: {read:?}");
+        close_point(centers[0], want);
+    }
+}
+
+#[test]
 fn several_solids_of_one_product_come_in_the_files_order() {
     let mut file = StepText::new();
     // Not in order of size, so an order by anything but the file's would show.

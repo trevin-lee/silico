@@ -1609,6 +1609,22 @@ fn a_use_given_another_kind_or_place_never_puts_a_part_elsewhere_in_silence() {
     let solid = other.of_kind("MANIFOLD_SOLID_BREP")[0];
     assert_eq!(refused(&other.bytes()), misplaced(solid));
 
+    // A part of nothing, used 100 along x by one with a solid of its own, is nothing there.
+    let mut empty = StepText::new();
+    let block = empty.block([0.0; 3], [10.0; 3]);
+    let [root, nothing] = [&[block][..], &[]].map(|items| empty.part("Part", items));
+    let mut unowned = empty.clone();
+    let to = unturned(&mut empty, [100.0, 0.0, 0.0]);
+    empty.place(root, nothing, to);
+    stand_at(&try_read(&empty.bytes()).unwrap(), &[[5.0; 3]], 0);
+
+    // Its place stated of a shape that's no part's: OCCT then takes what that place ties, both
+    // shapes, and puts the first part's solid there as well.
+    let shape = unowned.representation("SHAPE_REPRESENTATION", &[]);
+    let to = unturned(&mut unowned, [100.0, 0.0, 0.0]);
+    unowned.place(root, Part { shape, ..nothing }, to);
+    assert_eq!(refused(&unowned.bytes()), misplaced(block));
+
     // Two parts used, 100 and 300 along x, and the second's place then said of the first's
     // use: OCCT puts the first there, and the second nowhere.
     let mut file = StepText::new();
@@ -1824,6 +1840,22 @@ fn a_shape_tied_to_one_thats_mapped_is_never_left_behind_or_brought_twice_in_sil
     }
     let nowhere = try_read(&mapped(TIE, false, [0.0; 3], X).0).unwrap();
     stand_at(&nowhere, &[[5.0; 3], [5.0, 55.0, 5.0]], 0);
+    // And so of a part whose own shape has nothing but a frame, its solid tied to it.
+    let hybrid = |x: f64| {
+        let mut file = StepText::new();
+        let block = file.block([0.0; 3], [10.0; 3]);
+        let held = file.representation("ADVANCED_BREP_SHAPE_REPRESENTATION", &[block]);
+        let shape = file.representation("SHAPE_REPRESENTATION", &[]);
+        file.tie(TIE, shape, held);
+        let to = unturned(&mut file, [x, 0.0, 0.0]);
+        let item = file.mapped(shape, to);
+        let holder = file.representation("SHAPE_REPRESENTATION", &[item]);
+        file.product("Mapped", holder);
+        (file.bytes(), block)
+    };
+    stand_at(&try_read(&hybrid(0.0).0).unwrap(), &[[5.0; 3]], 0);
+    let (moved, block) = hybrid(100.0);
+    assert_eq!(refused(&moved), misplaced(block));
 }
 
 #[test]
