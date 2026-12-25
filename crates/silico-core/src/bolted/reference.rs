@@ -1,8 +1,10 @@
-//! Bolted joints' determinism reference: generated joints of every shape these formulas
-//! read, some with numbers left out, each result's bits written to
-//! `tests/determinism/joint-reference.json`, which every checked platform must give byte
-//! for byte (ARCHITECTURE.md, invariant 5). The generator is integers and exact operations on
-//! them, so its joints are the same everywhere.
+//! Bolted joints' determinism reference: generated joints, some with numbers left out, each
+//! result's bits written to `tests/determinism/joint-reference.json`, which every checked
+//! platform must give byte for byte (ARCHITECTURE.md, invariant 5). The generator is integers
+//! and exact operations on them, so its joints are the same everywhere.
+//!
+//! No load here has a moment and no seat is sunk; a load's heel, pull, and plates that may
+//! pry aren't written, being arithmetic alone on lines drawn from meshed joints that may move.
 //!
 //! To write the reference again (after a deliberate change to the arithmetic, for review):
 //! `SILICO_WRITE_JOINT_REFERENCE=1 cargo nextest run -p silico-core --lib
@@ -107,7 +109,7 @@ fn joint(rng: &mut Rng) -> Joint {
         let width = about(rng, diameter, 130, 600);
         Preload {
             width,
-            // No load here is off the screw's axis, so nothing reads it.
+            // No load here has a moment, so no number written turns on it.
             edge: width,
             tightening,
             scatter: rng.below(400) as f64 / 1000.0,
@@ -214,7 +216,8 @@ fn line(strength: &Strength) -> String {
             Some(Err(_)) => "null".to_owned(),
             None => "[]".to_owned(),
         };
-        let screw_most: Vec<String> = clamp.screw_most.iter().map(bits).collect();
+        let under = clamp.under.iter();
+        let screw_most: Vec<String> = under.map(|under| bits(&under.screw_most)).collect();
         let screw_most = screw_most.join(", ");
         write!(line, "\"heat\": {heat}, \"screw_most\": [{screw_most}], ").unwrap();
     }

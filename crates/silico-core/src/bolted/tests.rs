@@ -1,7 +1,8 @@
-//! The joints docs/study/bolted-joints.md works by hand in its section 3, A to D, and the
-//! branches docs/design/bolted-joints.md works in its section 4.6. Every expected number is
-//! theirs, to the figures they show: A and D are published, and all were worked by scripts
-//! apart from this code.
+//! The joints docs/study/bolted-joints.md works by hand in its section 3, A to D, the
+//! branches docs/design/bolted-joints.md works in its section 4.6, and what loads tip and thin
+//! plates do in its section 10. Their expected numbers are theirs, to the figures they show: A
+//! and D are published, and all were worked by scripts apart from this code. A test with a
+//! number of its own says how that's worked.
 
 use proptest::prelude::*;
 
@@ -318,7 +319,7 @@ fn the_published_m6_joints_threads_strip_where_the_standard_has_them() {
     reads(form.plate_turn() * 3.0, "49.480");
     reads(form.screw_turn() * 3.0, "34.760");
     let ratio = form.plate_turn() / form.screw_turn();
-    let plate = 655.0 * form.plate_turn() * 3.0 * plate_bends(ratio) * nut;
+    let plate = 655.0 * form.plate_turn() * 3.0 * plate_thread_factor(ratio) * nut;
     reads(plate, "16789");
     // The screw's goes first.
     reads(form.strips_at(3.0, 655.0, 655.0) * nut, "14100");
@@ -337,8 +338,8 @@ fn joint_b_comes_to_its_hand_worked_numbers() {
     assert!(clamp.settling_counted);
     assert_eq!(clamp.heat, None);
     reads(clamp.left.unwrap(), "21506.6");
-    assert_eq!(clamp.screw_most.len(), 1);
-    reads(clamp.screw_most[0].clone().unwrap(), "42539.4");
+    assert_eq!(clamp.under.len(), 1);
+    reads(clamp.under[0].screw_most.clone().unwrap(), "42539.4");
     // 40 on 14.6: past 8/3.
     assert!(clamp.width_past_checked);
 
@@ -389,7 +390,7 @@ fn joint_c_comes_to_its_hand_worked_numbers() {
     reads(heat.cold, "-1148.71");
     reads(heat.hot, "1723.07");
     reads(clamp.left.unwrap(), "8380.24");
-    reads(clamp.screw_most[0].clone().unwrap(), "21826.7");
+    reads(clamp.under[0].screw_most.clone().unwrap(), "21826.7");
     // 30 on 12.33.
     assert!(!clamp.width_past_checked);
 
@@ -454,10 +455,11 @@ fn joint_of(plates: &[f64], on: &[usize], axial: f64) -> Joint {
 #[track_caller]
 fn pries(joint: &Joint) -> Vec<(usize, f64)> {
     let clamp = clamped(joint).0;
-    let [bends] = &clamp.may_pry[..] else {
+    let [under] = &clamp.under[..] else {
         panic!("one load")
     };
-    bends
+    under
+        .may_pry
         .iter()
         .map(|bends| (bends.plate, bends.bends_from))
         .collect()
@@ -485,6 +487,24 @@ fn a_plate_thinner_than_its_screw_may_pry_past_a_part_of_the_preload() {
     assert_eq!(of([4.0, 8.0], 7000.0), [(0, 3355.8), (1, 6711.6)]);
     assert_eq!(of([4.0, 20.0], 12_000.0), [(0, 3355.8)]);
     assert_eq!(of([20.0, 4.0], 12_000.0), [(1, 3355.8)]);
+}
+
+/// A plate bends from a part of what tightening leaves at the most, 41,947.5·4/50, and not of
+/// what heat adds to that: here aluminium plates at 80 °C, which grow more than their screw.
+#[test]
+fn heat_doesnt_move_what_a_plate_bends_from() {
+    let mut joint = joint_of(&[4.0, 4.0], &[0, 1], 3360.0);
+    for plate in &mut joint.plates {
+        plate.thermal_expansion = Some(23.4);
+    }
+    joint.temperatures = Some(Temperatures {
+        assembly: 20.0,
+        least: 20.0,
+        most: 80.0,
+    });
+    let clamp = clamped(&joint).0;
+    assert!(clamp.under[0].screw_most.clone().unwrap() > clamp.most);
+    assert_eq!(pries(&joint), [(0, 3355.8), (1, 3355.8)]);
 }
 
 /// A plate the load isn't on isn't bent by it: a gasket between two others, or a washer
@@ -526,6 +546,10 @@ fn a_counterbore_leaves_its_plate_as_thick() {
         panic!("the first")
     };
     reads(from, "8389.499161");
+    // The first plate's, at the head, is the first's alone: 41,947.5·6.4/50.
+    let mut joint = joint_of(&[6.4, 6.4], &[0, 1], 12_000.0);
+    joint.head_sunk = len(3.6);
+    assert_eq!(pries(&joint), [(1, 5369.28)]);
     // The second plate's, at the nut, is the second's alone.
     let mut joint = joint_of(&[6.4, 6.4], &[0, 1], 12_000.0);
     joint.end = nut_sunk(joint.end, 3.6);
@@ -558,11 +582,14 @@ fn what_may_pry_is_said_whatever_else_is_known() {
         ..joint_of(&[4.0, 4.0], &[0, 1], 0.0).loads[0].clone()
     };
     joint.loads = vec![load(12_000.0, 0.0), load(0.0, 0.5), load(12_000.0, 1.0)];
-    let bent =
-        |joint: &Joint| -> Vec<usize> { clamped(joint).0.may_pry.iter().map(Vec::len).collect() };
+    let bent = |joint: &Joint| -> Vec<usize> {
+        let clamp = clamped(joint).0;
+        let plates = clamp.under.iter().map(|under| under.may_pry.len());
+        plates.collect()
+    };
     assert_eq!(bent(&joint), [2, 0, 2]);
     joint.plates[1].elastic_modulus = None;
-    assert!(clamped(&joint).0.screw_most[2].is_err());
+    assert!(clamped(&joint).0.under[2].screw_most.is_err());
     assert_eq!(bent(&joint), [2, 0, 2]);
     joint.loads.clear();
     assert_eq!(bent(&joint), [0]);
@@ -573,15 +600,15 @@ fn what_may_pry_is_said_whatever_else_is_known() {
         thread_friction: None,
     };
     assert_eq!(pries(&parted), [(0, 300.0), (1, 300.0)]);
-    assert_eq!(clamped(&parted).0.screw_most, [Ok(5000.0)]);
+    assert_eq!(clamped(&parted).0.under[0].screw_most, Ok(5000.0));
 }
 
 /// A load that tips the joint levers about where the plates' far side presses: as far out as
 /// the plates reach, or 1.5 of their thickness where that's nearer. 18 for plates of 12.
 #[test]
 fn a_load_that_tips_the_joint_pulls_by_its_moment_over_the_heel() {
-    let pull = |joint: &Joint| clamped(joint).0.pull[0];
-    let heel = |joint: &Joint| clamped(joint).0.heel[0].unwrap();
+    let pull = |joint: &Joint| clamped(joint).0.under[0].pull;
+    let heel = |joint: &Joint| clamped(joint).0.under[0].heel.unwrap();
     // N·m, beside 2,000 N along the screw.
     let of = |plates: &[f64], on: &[usize], moment: f64, edge| {
         let mut joint = joint_of(plates, on, 2000.0);
@@ -598,6 +625,10 @@ fn a_load_that_tips_the_joint_pulls_by_its_moment_over_the_heel() {
     assert_eq!(heel(&of(&[12.0, 12.0], &[0, 1], 0.0, 17.999999)), 17.999999);
     assert_eq!(pull(&of(&[12.0, 12.0], &[0, 1], 48.0, 12.0)), 6000.0);
     assert_eq!(pull(&of(&[12.0, 12.0], &[0, 1], 48.0, 8.0)), 8000.0);
+    // Screws 20 apart leave the force 20 to spread in, and the plates press past them.
+    let mut close = of(&[12.0, 12.0], &[0, 1], 36.0, 20.0);
+    close.preload().width = len(20.0);
+    assert_eq!(pull(&close), 4000.0);
     // The thinnest of those it's on: 12 for a plate of 8, whichever it is, and not one
     // between them.
     assert_eq!(
@@ -629,17 +660,41 @@ fn a_load_that_tips_the_joint_pulls_by_its_moment_over_the_heel() {
     assert_eq!(tapped(&[12.0, 12.0], &[0, 1], 36.0, 4.0), 4000.0);
 }
 
+/// Each load is judged on the plates it pulls apart: 36 N·m over the outer two's heel of 18,
+/// and over the 6 of the thin one between them.
+#[test]
+fn each_load_levers_on_its_own_plates() {
+    let mut joint = joint_of(&[12.0, 4.0, 12.0], &[0, 2], 2000.0);
+    joint.loads[0].moment = 36_000.0;
+    let second = Load {
+        on: vec![1, 2],
+        ..joint.loads[0].clone()
+    };
+    joint.loads.push(second);
+    let of_load = |under: &Under| {
+        let bent = under.may_pry.iter().map(|bends| bends.plate).collect();
+        (under.load, under.heel, under.pull, bent)
+    };
+    let under: Vec<_> = clamped(&joint).0.under.iter().map(of_load).collect();
+    let expected = [
+        (Some(0), Some(18.0), 4000.0, vec![]),
+        (Some(1), Some(6.0), 8000.0, vec![1]),
+    ];
+    assert_eq!(under, expected);
+}
+
 /// B's 8,000 N with what acting 18 off the axis tips it by, over a heel of 18: 16,000 on the
 /// screw's axis, which its force and separation read. Slip reads the load, as before. B's
 /// numbers in 40 digits, by a script of the study's formulas alone: 21,506.64621 left, so
-/// 1.344165388 of the pull, and 41,947.51819 + 0.5·0.1479747572·16,000 at the most.
+/// 1.344165388 of the pull; and at the most 41,947.51819 + 0.1479747572·(0.5·8,000 + 8,000),
+/// what the moment pulls taken whole.
 #[test]
 fn a_moment_loads_the_screw_and_not_the_plates() {
     let mut joint = joint_b();
     joint.loads[0].moment = 144_000.0;
     let (clamp, checks) = clamped(&joint);
-    assert_eq!(clamp.pull, [16_000.0]);
-    reads(clamp.screw_most[0].clone().unwrap(), "43131.3");
+    assert_eq!(clamp.under[0].pull, 16_000.0);
+    reads(clamp.under[0].screw_most.clone().unwrap(), "43723.2");
     check_reads(
         &checks,
         CheckKind::Separation,
@@ -648,6 +703,11 @@ fn a_moment_loads_the_screw_and_not_the_plates() {
         "1.34417",
     );
     check_reads(&checks, CheckKind::Slip, "2000", "2701.33", "1.35066");
+    // An entry of 1 is the share of the 4,000 more that comes in, and 0 of as much less.
+    for (entry, most) in [(1.0, "44315.1"), (0.0, "43131.3")] {
+        joint.loads[0].entry = entry;
+        reads(clamped(&joint).0.under[0].screw_most.clone().unwrap(), most);
+    }
     // Past parting, 3,750 at the most, the screw has all of the pull.
     let mut parted = joint_of(&[12.0, 12.0], &[0, 1], 5000.0);
     parted.loads[0].moment = 90_000.0;
@@ -655,32 +715,33 @@ fn a_moment_loads_the_screw_and_not_the_plates() {
         force: 3000.0,
         thread_friction: None,
     };
-    assert_eq!(clamped(&parted).0.screw_most, [Ok(10_000.0)]);
+    assert_eq!(clamped(&parted).0.under[0].screw_most, Ok(10_000.0));
     // A thin plate's flag reads it too, over a heel of 6: 1,200 is under 4 mm's 3,355.8, and
     // 1,200 and 14,400/6 isn't.
     let mut thin = joint_of(&[4.0, 4.0], &[0, 1], 1200.0);
     assert_eq!(pries(&thin), []);
     thin.loads[0].moment = 14_400.0;
-    assert_eq!(clamped(&thin).0.pull, [3600.0]);
+    assert_eq!(clamped(&thin).0.under[0].pull, 3600.0);
     assert_eq!(pries(&thin), [(0, 3355.8), (1, 3355.8)]);
 }
 
 /// A shelf on B: 2,000 N across the screw, hung 200 out from the faces that meet, and nothing
 /// along it. By statics alone the heel, 18 out, holds the screw at 400,000/18, more than the
 /// 21,506.64621 left: it opens, though it wouldn't slip, 0.2·21,506.64621 against 2,000. The
-/// screw has 41,947.51819 + 0.5·0.1479747572·22,222.2 of its 830·57.98959690.
+/// screw has 41,947.51819 + 0.1479747572·22,222.2 = 45,235.8461 of its 830·57.98959690, at
+/// whichever `entry`, there being nothing along it to come in anywhere.
 #[test]
 fn a_load_hung_out_from_the_plates_opens_them() {
     let mut joint = joint_b();
     joint.loads[0].axial = 0.0;
     let (clamp, checks) = clamped(&joint);
-    assert_eq!(clamp.pull, [0.0]);
+    assert_eq!(clamp.under[0].pull, 0.0);
     let separation = checked(&checks, CheckKind::Separation);
     assert_eq!(separation.ratio(), None);
     assert_eq!(separation.assumes, [Assumes::NoMoment]);
     joint.loads[0].moment = 400_000.0;
     let (clamp, checks) = clamped(&joint);
-    reads(clamp.pull[0], "22222.2222222");
+    reads(clamp.under[0].pull, "22222.2222222");
     check_reads(
         &checks,
         CheckKind::Separation,
@@ -693,10 +754,41 @@ fn a_load_hung_out_from_the_plates_opens_them() {
     check_reads(
         &checks,
         CheckKind::ScrewProof,
-        "43591.7",
+        "45235.8",
         "48131.4",
-        "1.10414",
+        "1.06401",
     );
+    for entry in [0.0, 1.0] {
+        joint.loads[0].entry = entry;
+        assert_eq!(clamped(&joint).0.under, clamp.under);
+    }
+}
+
+/// Two plates of 10 at 42,000 N ± 5%, 2,000 N across and 495 N·m, so 33,000 over a heel of
+/// 15: past the screw's proof, wherever a load along it would come in. The share is 10 mm
+/// plates' by the same script, 0.1548477719, so 44,100 + 5,109.9765 against 48,131.36543.
+#[test]
+fn a_load_that_only_tips_loads_the_screw_at_any_entry() {
+    let mut joint = joint_of(&[10.0, 10.0], &[0, 1], 0.0);
+    joint.loads[0].moment = 495_000.0;
+    joint.preload().scatter = 0.05;
+    joint.preload().tightening = Tightening::Force {
+        force: 42_000.0,
+        thread_friction: None,
+    };
+    for entry in [0.0, 0.5, 1.0] {
+        joint.loads[0].entry = entry;
+        let (clamp, checks) = clamped(&joint);
+        assert_eq!(clamp.under[0].pull, 33_000.0);
+        check_reads(
+            &checks,
+            CheckKind::ScrewProof,
+            "49210.0",
+            "48131.4",
+            "0.978081",
+        );
+        assert!(checked(&checks, CheckKind::ScrewProof).past_limit());
+    }
 }
 
 /// Two M10s side by side, 16,000 N hung 36 in front of both: each has half of it and half of
@@ -706,7 +798,7 @@ fn screws_side_by_side_each_take_their_part_of_the_moment() {
     let mut joint = joint_b();
     joint.loads[0].moment = 288_000.0;
     let (clamp, checks) = clamped(&joint);
-    assert_eq!(clamp.pull, [24_000.0]);
+    assert_eq!(clamp.under[0].pull, 24_000.0);
     check_reads(
         &checks,
         CheckKind::Separation,
@@ -716,8 +808,9 @@ fn screws_side_by_side_each_take_their_part_of_the_moment() {
     );
 }
 
-/// Each check says what of its load it takes for granted, wherever there's a force: slip only
-/// that the plates stay flat, and tightening, the thread, and a check of no load, nothing.
+/// Each check says what of its load it takes for granted, wherever there's a force: slip that
+/// nothing turns the plates, if there's a force across to do it, and that they stay flat; and
+/// tightening, the thread, and a check of no load, nothing.
 #[test]
 fn a_check_says_what_it_assumes() {
     let said = |joint: &Joint| -> Vec<(&str, Option<usize>, Vec<&str>)> {
@@ -729,13 +822,17 @@ fn a_check_says_what_it_assumes() {
         });
         said.collect()
     };
-    let (untipped, flat) = ("no_moment", "plates_flat");
+    let (untipped, untwisted, flat) = ("no_moment", "no_twist", "plates_flat");
     // Along, across, and how hard it tips: what the screw's checks say, and what slip does.
     let cases: [([f64; 3], Vec<&str>, Vec<&str>); 6] = [
-        ([8000.0, 2000.0, 0.0], vec![untipped, flat], vec![flat]),
+        (
+            [8000.0, 2000.0, 0.0],
+            vec![untipped, flat],
+            vec![untwisted, flat],
+        ),
         ([8000.0, 0.0, 0.0], vec![untipped, flat], vec![flat]),
-        ([8000.0, 2000.0, 1000.0], vec![flat], vec![flat]),
-        ([0.0, 2000.0, 0.0], vec![untipped], vec![]),
+        ([8000.0, 2000.0, 1000.0], vec![flat], vec![untwisted, flat]),
+        ([0.0, 2000.0, 0.0], vec![untipped], vec![untwisted]),
         ([0.0, 0.0, 36_000.0], vec![flat], vec![flat]),
         ([0.0, 0.0, 0.0], vec![], vec![]),
     ];
@@ -763,16 +860,112 @@ fn a_check_says_what_it_assumes() {
         }
     }
     assert_eq!(said(&joint), expected);
-    assert_eq!(clamped(&joint).0.pull[4], 2000.0);
+    assert_eq!(clamped(&joint).0.under[4].pull, 2000.0);
     // C has a thread to strip, and here no load.
     let mut bare = joint_c();
     bare.loads.clear();
     let (clamp, _) = clamped(&bare);
-    assert_eq!(
-        (&clamp.pull[..], &clamp.heel[..]),
-        (&[0.0][..], &[None][..])
-    );
+    let [under] = &clamp.under[..] else {
+        panic!("no load is one case")
+    };
+    assert_eq!((under.load, under.heel, under.pull), (None, None, 0.0));
     assert!(said(&bare).iter().all(|(_, _, assumes)| assumes.is_empty()));
+}
+
+/// With no preload nothing says what a load does, so each check it'd have wants one, and only
+/// the thread is judged: C's 100,000 N on a screw that breaks at 29,286.8 is no pass.
+#[test]
+fn a_load_with_no_preload_has_checks_that_want_one() {
+    let said = |joint: &Joint| {
+        let strength = strength(joint).unwrap();
+        assert_eq!(strength.clamp, None);
+        let checks = strength.checks.into_iter();
+        let (known, wanting): (Vec<_>, Vec<_>) = checks.partition(|check| check.value.is_ok());
+        for check in &wanting {
+            let preload = Needs::from([Missing::Preload]);
+            assert_eq!(
+                (&check.value, &check.limit),
+                (&Err(preload.clone()), &Err(preload))
+            );
+            assert_eq!((&check.assumes[..], check.past_limit()), (&[][..], false));
+        }
+        let named = |checks: Vec<Check>| -> Vec<(&str, Option<usize>)> {
+            let named = checks.iter().map(|check| (check.kind.as_str(), check.load));
+            named.collect()
+        };
+        (named(known), named(wanting))
+    };
+    let mut joint = joint_c();
+    joint.preload = None;
+    joint.loads[0].axial = 100_000.0;
+    let stripping = vec![("stripping", None)];
+    let wanting = ["screw_proof", "separation", "slip", "head_pressure"];
+    let wanting: Vec<_> = wanting.iter().map(|kind| (*kind, Some(0))).collect();
+    assert_eq!(said(&joint), (stripping.clone(), wanting));
+    joint.loads.clear();
+    assert_eq!(said(&joint), (stripping, vec![]));
+    // A nut has two more, and each load all six, in the checks' order and then the loads'.
+    let mut joint = joint_b();
+    joint.preload = None;
+    joint.loads.push(joint.loads[0].clone());
+    let kinds = [
+        "screw_proof",
+        "nut_proof",
+        "separation",
+        "slip",
+        "head_pressure",
+        "nut_pressure",
+    ];
+    let wanting = kinds
+        .iter()
+        .flat_map(|kind| [(*kind, Some(0)), (*kind, Some(1))]);
+    assert_eq!(said(&joint), (vec![], wanting.collect()));
+}
+
+/// Where a modulus is missing 5% settles, more than which every joint worked loses, so what's
+/// judged against what's left says so: B's 25,168.5 less 1,677.9 against 22,500, a ratio of
+/// 1.04403, where the 3,661.86 it loses would leave 0.956. What reads no settling doesn't.
+#[test]
+fn a_check_of_whats_left_says_its_settling_is_guessed() {
+    let mut joint = joint_b();
+    joint.loads[0].axial = 22_500.0;
+    let guessed = |joint: &Joint| -> Vec<&str> {
+        let checks = clamped(joint).1;
+        let mut guessed: Vec<_> = checks
+            .iter()
+            .filter(|check| check.assumes.contains(&Assumes::SettlingGuessed))
+            .map(|check| check.kind)
+            .collect();
+        guessed.sort();
+        guessed.into_iter().map(CheckKind::as_str).collect()
+    };
+    assert_eq!(guessed(&joint), [""; 0]);
+    joint.plates[0].elastic_modulus = None;
+    assert_eq!(guessed(&joint), ["separation", "slip"]);
+    let checks = clamped(&joint).1;
+    reads(
+        checked(&checks, CheckKind::Separation).ratio().unwrap(),
+        "1.04403",
+    );
+    let assumes: Vec<_> = checked(&checks, CheckKind::Separation)
+        .assumes
+        .iter()
+        .collect();
+    let expected = [
+        Assumes::NoMoment,
+        Assumes::PlatesFlat,
+        Assumes::SettlingGuessed,
+    ];
+    assert_eq!(assumes, expected.iter().collect::<Vec<_>>());
+    // Nothing across it is nothing to slip, and nothing left known is nothing to qualify.
+    joint.loads[0].shear = 0.0;
+    assert_eq!(guessed(&joint), ["separation"]);
+    joint.temperatures = Some(Temperatures {
+        assembly: 20.0,
+        least: 0.0,
+        most: 20.0,
+    });
+    assert_eq!(guessed(&joint), [""; 0]);
 }
 
 /// The widest joint these formulas have been checked against is 100 on 37.5, 8/3 exactly
@@ -796,7 +989,7 @@ fn a_nut_with_no_washer_presses_on_its_own_ring() {
     *seat = len(10.5);
     *washer = None;
     let (clamp, checks) = clamped(&joint);
-    let most = clamp.screw_most[0].clone().unwrap();
+    let most = clamp.under[0].screw_most.clone().unwrap();
     let over = |kind| most / checked(&checks, kind).value.clone().unwrap();
     reads(over(CheckKind::NutPressure), "80.825");
     reads(over(CheckKind::HeadPressure), "219.126");
@@ -881,7 +1074,7 @@ fn a_joint_with_no_temperatures_keeps_and_carries_what_tightening_leaves() {
     let (clamp, checks) = clamped(&joint);
     assert_eq!(clamp.heat, None);
     reads(clamp.left.unwrap(), "9528.96");
-    reads(clamp.screw_most[0].clone().unwrap(), "20103.6");
+    reads(clamp.under[0].screw_most.clone().unwrap(), "20103.6");
     let ratio = |check| checked(&checks, check).ratio().unwrap();
     reads(ratio(CheckKind::ScrewProof), "1.05618");
     reads(ratio(CheckKind::Separation), "4.76448");
@@ -933,7 +1126,7 @@ fn with_no_washer_the_head_turns_and_bears_on_the_plate() {
     let (clamp, checks) = clamped(&joint);
     assert!((clamp.nominal / nominal - 1.0).abs() < 1e-6);
     let pressure = checked(&checks, CheckKind::HeadPressure);
-    let most = clamp.screw_most[0].clone().unwrap();
+    let most = clamp.under[0].screw_most.clone().unwrap();
     reads(most / pressure.value.clone().unwrap(), "55.786");
 }
 
@@ -996,9 +1189,13 @@ fn settling_is_counted_by_roughness_and_which_way_the_load_goes() {
         let mut joint = joint_c();
         joint.loads[0].shear = shear;
         joint.preload().roughness = roughness;
-        let (clamp, _) = clamped(&joint);
-        reads(clamp.settling, settling);
-        reads(clamp.left.unwrap(), left);
+        // What tips the joint slides nothing.
+        for moment in [0.0, 1000.0] {
+            joint.loads[0].moment = moment;
+            let (clamp, _) = clamped(&joint);
+            reads(clamp.settling, settling);
+            reads(clamp.left.unwrap(), left);
+        }
     }
     // One load across among others is enough; and with no load, one is allowed for.
     let mut joint = joint_c();
@@ -1033,7 +1230,7 @@ fn a_screw_that_expands_more_than_its_plates_gains_in_the_cold() {
     reads(heat.cold, "1274.33");
     reads(heat.hot, "-1911.50");
     reads(clamp.left.unwrap(), "19843.6");
-    reads(clamp.screw_most[0].clone().unwrap(), "43773.6");
+    reads(clamp.under[0].screw_most.clone().unwrap(), "43773.6");
 }
 
 /// Used only warmer than it was put together, a joint in aluminium only gains, so it keeps
@@ -1051,11 +1248,11 @@ fn heat_on_one_side_of_the_assembly_only_gains_or_only_loses() {
     };
     let warm = at(60.0, 80.0);
     reads(warm.left.unwrap(), "9528.96");
-    reads(warm.screw_most[0].clone().unwrap(), "21826.7");
+    reads(warm.under[0].screw_most.clone().unwrap(), "21826.7");
     // 9,528.96 less twice 1,148.71, as −60 is twice as far as −20.
     let cold = at(-60.0, -20.0);
     reads(cold.left.unwrap(), "7231.53");
-    reads(cold.screw_most[0].clone().unwrap(), "20103.6");
+    reads(cold.under[0].screw_most.clone().unwrap(), "20103.6");
 }
 
 /// Exactly nothing, though the layers' lengths don't add up exactly in floats.
@@ -1111,7 +1308,7 @@ fn a_load_past_parting_is_all_the_screws() {
     joint.loads[0].axial = 5000.0;
     let (clamp, checks) = clamped(&joint);
     assert_eq!(clamp.left, Ok(0.0));
-    assert_eq!(clamp.screw_most, [Ok(5000.0)]);
+    assert_eq!(clamp.under[0].screw_most, Ok(5000.0));
     for check in [CheckKind::Separation, CheckKind::Slip] {
         let check = checked(&checks, check);
         assert_eq!(check.ratio(), Some(0.0));
@@ -1185,8 +1382,9 @@ fn a_tapped_thread_strips_by_how_much_of_it_is_engaged() {
             unreachable!()
         };
         *e = len(engaged);
-        // It needs no preload, and is all that's said without one.
+        // It needs no preload and no load, and is all that's said without them.
         joint.preload = None;
+        joint.loads.clear();
         let strength = strength(&joint).unwrap();
         assert_eq!(strength.clamp, None);
         assert_eq!(strength.checks.len(), 1);
@@ -1209,18 +1407,18 @@ fn a_tapped_thread_strips_by_how_much_of_it_is_engaged() {
 fn threads_bend_by_the_strength_of_one_over_the_other() {
     let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-12, "{a} for {b}");
     // The study's joint C, R = 0.526566.
-    reads(plate_bends(0.526566), "1.045735");
-    close(plate_bends(0.4), 1.055_184);
-    close(plate_bends(0.1), 1.055_184);
-    close(plate_bends(0.9), 0.919_124);
-    close(plate_bends(1.0), 0.897);
-    close(plate_bends(3.0), 0.897);
-    close(screw_bends(0.5), 0.897);
-    close(screw_bends(1.0), 0.897);
-    close(screw_bends(1.5), 1.104_331_25);
-    close(screw_bends(2.0), 1.1668);
-    close(screw_bends(2.2), 1.187);
-    close(screw_bends(9.0), 1.187);
+    reads(plate_thread_factor(0.526566), "1.045735");
+    close(plate_thread_factor(0.4), 1.055_184);
+    close(plate_thread_factor(0.1), 1.055_184);
+    close(plate_thread_factor(0.9), 0.919_124);
+    close(plate_thread_factor(1.0), 0.897);
+    close(plate_thread_factor(3.0), 0.897);
+    close(screw_thread_factor(0.5), 0.897);
+    close(screw_thread_factor(1.0), 0.897);
+    close(screw_thread_factor(1.5), 1.104_331_25);
+    close(screw_thread_factor(2.0), 1.1668);
+    close(screw_thread_factor(2.2), 1.187);
+    close(screw_thread_factor(9.0), 1.187);
 }
 
 /// A plate as strong as the screw or stronger, so the screw's thread goes first: 480 over
@@ -1297,11 +1495,18 @@ fn a_hole_wider_than_the_force_has_no_give() {
     let (clamp, checks) = clamped(&joint);
     assert_eq!(clamp.plates_give, Err(needs.clone()));
     assert_eq!(clamp.share, Err(needs.clone()));
-    assert_eq!(clamp.screw_most, [Err(needs.clone())]);
+    assert_eq!(clamp.under[0].screw_most, Err(needs.clone()));
     // It settles by the rule of thumb, as with a modulus left out.
     assert!(!clamp.settling_counted);
     assert_eq!(clamp.settling, 0.05 * clamp.nominal);
-    assert_eq!(checked(&checks, CheckKind::ScrewProof).value, Err(needs));
+    assert_eq!(
+        checked(&checks, CheckKind::ScrewProof).value,
+        Err(needs.clone())
+    );
+    // Wider than the force is halfway, 29.016…, where the head's half of it ends and this
+    // plate starts: still only the nut's comes to it.
+    joint.plates[1].hole = len(30.0);
+    assert_eq!(clamped(&joint).0.plates_give, Err(needs));
     // Nor has a sleeve no wider than the hole.
     let mut joint = joint_c();
     joint.preload().width = len(9.0);
@@ -1484,10 +1689,16 @@ fn a_number_left_out_is_named_by_what_needs_it() {
                     clamp.heat.clone()
                 },
                 left: known(elastic || key == Key::ThermalExpansion, &clamp.left),
-                screw_most: clamp
-                    .screw_most
+                under: clamp
+                    .under
                     .iter()
-                    .map(|most| known(elastic || key == Key::ThermalExpansion, most))
+                    .map(|under| Under {
+                        screw_most: known(
+                            elastic || key == Key::ThermalExpansion,
+                            &under.screw_most,
+                        ),
+                        ..under.clone()
+                    })
                     .collect(),
                 ..clamp.clone()
             };
@@ -1524,12 +1735,13 @@ fn a_load_the_screw_feels_none_of_needs_no_share() {
     };
     joint.loads = vec![load(2000.0, 0.5), load(2000.0, 0.0), load(0.0, 0.5)];
     let (clamp, _) = clamped(&joint);
-    assert!(clamp.screw_most[0].is_err());
-    assert_eq!(clamp.screw_most[1], Ok(clamp.most));
-    assert_eq!(clamp.screw_most[2], Ok(clamp.most));
+    assert!(clamp.under[0].screw_most.is_err());
+    assert_eq!(clamp.under[1].screw_most, Ok(clamp.most));
+    assert_eq!(clamp.under[2].screw_most, Ok(clamp.most));
     joint.loads.clear();
     let (clamp, checks) = clamped(&joint);
-    assert_eq!(clamp.screw_most, [Ok(clamp.most)]);
+    assert_eq!(clamp.under.len(), 1);
+    assert_eq!(clamp.under[0].screw_most, Ok(clamp.most));
     // With no load, the screw and the plate are judged on the preload, and nothing on a load.
     let order: Vec<_> = checks.iter().map(|c| (c.kind.as_str(), c.load)).collect();
     let expected = [
@@ -1567,9 +1779,9 @@ fn loads_are_judged_one_by_one() {
     joint.loads = vec![load(0.0, 300.0), load(2000.0, 300.0), load(2000.0, 300.0)];
     let (clamp, checks) = clamped(&joint);
     let expected = [alone(0.0, 300.0), alone(2000.0, 300.0)];
-    assert_eq!(clamp.screw_most[0], expected[0].screw_most[0]);
-    assert_eq!(clamp.screw_most[1], expected[1].screw_most[0]);
-    assert_eq!(clamp.screw_most[2], expected[1].screw_most[0]);
+    assert_eq!(clamp.under[0].screw_most, expected[0].under[0].screw_most);
+    assert_eq!(clamp.under[1].screw_most, expected[1].under[0].screw_most);
+    assert_eq!(clamp.under[2].screw_most, expected[1].under[0].screw_most);
     let of = |kind| {
         let of_kind = checks.iter().filter(|c| c.kind == kind);
         of_kind.map(|c| c.load).collect::<Vec<_>>()

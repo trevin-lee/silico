@@ -97,6 +97,7 @@ fn tapped() -> End {
 fn doubled() -> Joint {
     let mut joint = joint();
     joint.plates.push(joint.plates[0].clone());
+    joint.loads[0].on = vec![0, 1];
     joint.loads.push(joint.loads[0].clone());
     let under = joint.head_washer.clone();
     let End::Nut { washer, .. } = &mut joint.end else {
@@ -411,8 +412,14 @@ fn a_joint_the_formulas_cannot_read_is_refused_and_the_last_one_they_can_is_not(
     coarse.screw.thread.pitch = len(8.150829);
     assert!(strength(&coarse).is_ok());
     coarse.screw.thread.pitch = len(8.15083);
-    let refused = strength(&coarse).unwrap_err();
-    assert!(matches!(refused, Unfit::Range { what: "pitch", .. }));
+    let rootless = |pitch| {
+        Err(Unfit::Range {
+            whose: Whose::Part(Part::Screw),
+            what: "pitch",
+            value: pitch,
+        })
+    };
+    assert_eq!(strength(&coarse), rootless(8.15083));
     // Exactly none is none, and a nanometre more is a root: 1.226869 at a pitch of 1, and
     // 19 times both, which floats have a hair over none.
     for (diameter, pitch) in [(1_226_869, 1_000_000), (23_310_511, 19_000_000)] {
@@ -421,8 +428,7 @@ fn a_joint_the_formulas_cannot_read_is_refused_and_the_last_one_they_can_is_not(
             diameter: Length::from_nm(diameter),
             pitch: Length::from_nm(pitch),
         };
-        let refused = strength(&none).unwrap_err();
-        assert!(matches!(refused, Unfit::Range { what: "pitch", .. }));
+        assert_eq!(strength(&none), rootless(pitch as f64 / 1e6));
         none.screw.thread.diameter = Length::from_nm(diameter + 1);
         assert!(strength(&none).is_ok());
     }
@@ -475,9 +481,11 @@ fn a_joint_the_formulas_cannot_read_is_refused_and_the_last_one_they_can_is_not(
     let mut post = joint();
     preload(&mut post).width = len(60.0);
     preload(&mut post).edge = len(8.0);
-    assert_eq!(strength(&post).unwrap().clamp.unwrap().heel, [Some(8.0)]);
+    let under = strength(&post).unwrap().clamp.unwrap().under;
+    assert_eq!(under[0].heel, Some(8.0));
 
-    // A load on no plate, on one twice, out of order, past the last, or on three.
+    // A load on no plate, on one twice, out of order, past the last, on three, or on one of
+    // two that a nut holds, which it can only pull apart from the other.
     let mut pulled = doubled();
     for on in [
         vec![],
@@ -486,14 +494,30 @@ fn a_joint_the_formulas_cannot_read_is_refused_and_the_last_one_they_can_is_not(
         vec![0, 2],
         vec![2],
         vec![0, 1, 1],
+        vec![0],
+        vec![1],
     ] {
         pulled.loads[1].on = on;
         assert_eq!(strength(&pulled), Err(Unfit::On(1)));
     }
+    pulled.loads[1].on = vec![0, 1];
+    assert!(strength(&pulled).is_ok());
+    // One off the tapped plate, whichever is said to be; and the only one a nut holds.
+    let mut off = pulled.clone();
+    off.end = tapped();
+    preload(&mut off).tightening = Tightening::Force {
+        force: 20_000.0,
+        thread_friction: None,
+    };
     for on in [vec![0], vec![1], vec![0, 1]] {
-        pulled.loads[1].on = on;
-        assert!(strength(&pulled).is_ok());
+        off.loads[1].on = on;
+        assert!(strength(&off).is_ok());
     }
+    pulled.plates.truncate(1);
+    for load in &mut pulled.loads {
+        load.on = vec![0];
+    }
+    assert!(strength(&pulled).is_ok());
 
     let mut bare = joint();
     bare.plates.clear();
@@ -519,28 +543,20 @@ fn sound(strength: &Strength) -> Result<(), TestCaseError> {
             &clamp.plates_give,
             &clamp.share,
             &clamp.left,
-        ]
-        .into_iter()
-        .chain(&clamp.screw_most)
-        {
+        ] {
             prop_assert!(known(value), "{clamp:?}");
         }
-        prop_assert_eq!(clamp.may_pry.len(), clamp.screw_most.len());
-        prop_assert_eq!(clamp.pull.len(), clamp.screw_most.len());
-        prop_assert_eq!(clamp.heel.len(), clamp.screw_most.len());
-        prop_assert!(
-            clamp.heel.iter().flatten().all(|&heel| heel > 0.0),
-            "{clamp:?}"
-        );
-        for bends in clamp.may_pry.iter().flatten() {
-            prop_assert!(number(bends.bends_from), "{clamp:?}");
-        }
-        for (&pull, most) in clamp.pull.iter().zip(&clamp.screw_most) {
-            prop_assert!(number(pull), "{clamp:?}");
-            prop_assert!(
-                most.as_ref().map_or(true, |most| *most >= pull),
-                "{clamp:?}"
-            );
+        prop_assert!(!clamp.under.is_empty());
+        for (place, under) in clamp.under.iter().enumerate() {
+            // Each load's, in order, or the one of no load, which has no heel.
+            prop_assert_eq!(under.load.is_some(), under.heel.is_some());
+            prop_assert_eq!(under.load.unwrap_or(0), place);
+            prop_assert!(under.heel.is_none_or(|heel| heel > 0.0), "{under:?}");
+            prop_assert!(number(under.pull) && known(&under.screw_most), "{under:?}");
+            let most = under.screw_most.as_ref();
+            prop_assert!(most.map_or(true, |most| *most >= under.pull), "{under:?}");
+            let bent = under.may_pry.iter();
+            prop_assert!(bent.map(|bends| bends.bends_from).all(number), "{under:?}");
         }
         for value in [clamp.nominal, clamp.least, clamp.most, clamp.settling] {
             prop_assert!(number(value), "{clamp:?}");
@@ -558,10 +574,12 @@ fn sound(strength: &Strength) -> Result<(), TestCaseError> {
         prop_assert!(known(&check.value) && known(&check.limit), "{check:?}");
         prop_assert!(ratio.is_none_or(number), "{check:?}");
     }
-    // The nearest its limit first, and those with none last.
-    let places: Vec<f64> = ratios
-        .iter()
-        .map(|ratio| ratio.map_or(f64::INFINITY, shown))
+    // The nearest its limit first, those with none last, and then by what's checked and
+    // under which load.
+    let ratio = |ratio: &Option<f64>| ratio.map_or(u64::MAX, |ratio| shown(ratio).to_bits());
+    let checks = strength.checks.iter().zip(&ratios);
+    let places: Vec<_> = checks
+        .map(|(check, of)| (ratio(of), check.kind, check.load))
         .collect();
     prop_assert!(places.is_sorted(), "{places:?}");
     Ok(())
