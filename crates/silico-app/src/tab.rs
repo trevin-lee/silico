@@ -1217,8 +1217,8 @@ impl Under {
         }
     }
 
-    /// Cancelled, if it's a change ([`Tab::changing`]): one that has done its work answers
-    /// all the same.
+    /// Cancelled, if it holds a close ([`Tab::holds_close`]): one that has done its work
+    /// answers all the same.
     fn stop(&self) {
         match self {
             Under::Move { running, .. } => running.cancel(),
@@ -1226,6 +1226,7 @@ impl Under {
             Under::Remove { running, .. } => running.cancel(),
             Under::Add { running, .. } | Under::AddSketch { running, .. } => running.cancel(),
             Under::Base { running, .. } => running.cancel(),
+            Under::Restore { running, .. } => running.cancel(),
             Under::Replace { running, .. } => running.cancel(),
             Under::SketchEdit { running, .. } | Under::SketchAdd { running, .. } => {
                 running.cancel()
@@ -1247,7 +1248,6 @@ impl Under {
             | Under::Close(_)
             | Under::Load { .. }
             | Under::ReloadRead { .. }
-            | Under::Restore { .. }
             | Under::Judge { .. } => false,
         };
     }
@@ -1651,8 +1651,9 @@ pub struct Tab {
     /// it again before its row is scrolled to, as SolidWorks and Fusion reveal their tree;
     /// the browser shown lets it go.
     pub reveal_browser: bool,
-    /// A save or a revert that was to close the tab was refused: the tab stays, and a quit
-    /// waiting on it stops ([`take_close_refused`](Self::take_close_refused)).
+    /// A save or a revert that was to close the tab, or a save with Don't save's close waiting
+    /// behind it, was refused: the tab stays, and a quit waiting on it stops
+    /// ([`take_close_refused`](Self::take_close_refused)).
     close_refused: bool,
     /// A Save As found a file at the path it was given, and wasn't to replace it: the path,
     /// and whether the Save As was to close the tab, for the window to ask whether to
@@ -4117,7 +4118,9 @@ impl Tab {
                         };
                         self.toasts.extend(toast);
                     }
-                    self.ended(response.result.map(|_| ()), then_close, close);
+                    let result = response.result.map(|_| ());
+                    let closes = then_close || (result.is_err() && self.call_off_revert());
+                    self.ended(result, closes, close);
                     None
                 }
                 Err(running) => Some(Under::Commit {
@@ -4151,14 +4154,15 @@ impl Tab {
                                 // canonical form): a Save, sent next, after the rollback of a
                                 // transaction it began (nothing to save then, but a close).
                                 self.edits.queue.push_front(Queued::Save { then_close });
-                            } else if advice == Some(silico_core::file::REPLACE_ADVICE) {
-                                // Whether to replace it is asked; a Cancel then refuses the
-                                // close, if it was to close.
-                                let closes = self.keep_from_revert() || then_close;
-                                self.replace_asked = Some((path, closes));
                             } else {
-                                self.message = Some(said(&problems));
-                                self.close_refused |= self.keep_from_revert() || then_close;
+                                let closes = self.call_off_revert() || then_close;
+                                if advice == Some(silico_core::file::REPLACE_ADVICE) {
+                                    // Whether to replace it is asked; a Cancel then refuses
+                                    // the close, if it was to close.
+                                    self.replace_asked = Some((path, closes));
+                                } else {
+                                    self.ended(Err(problems), closes, close);
+                                }
                             }
                         }
                     }
@@ -4877,8 +4881,7 @@ impl Tab {
 
     /// A save's, a Save As's, or a revert's answer: the transaction ended, then closed if
     /// `then_close`; or refused, said, and, if it was to close, the tab kept and that said
-    /// too. A Save As's refusal is its own to say (it may ask to replace a file, or save
-    /// again), so it comes here only answered.
+    /// too. Not a Save As's refusal that asks to replace a file, or saves again.
     fn ended(&mut self, result: Result<(), Problems>, then_close: bool, close: &mut bool) {
         match result {
             Ok(()) => {
@@ -4892,14 +4895,15 @@ impl Tab {
             }
             Err(problems) => {
                 self.message = Some(said(&problems));
-                self.close_refused |= self.keep_from_revert() || then_close;
+                self.close_refused |= then_close;
             }
         }
     }
 
-    /// A save refused with Don't save's revert queued behind it: the revert let go, so what
-    /// the save was asked for stays in the tab (Fable, 2026-12-24, #802). Whether one was.
-    fn keep_from_revert(&mut self) -> bool {
+    /// A save refused: Don't save's revert, if it waits behind it, called off with everything
+    /// else queued, so what the save was asked for stays in the tab (Fable, 2026-12-24, #802).
+    /// Whether one was.
+    fn call_off_revert(&mut self) -> bool {
         let revert = |queued: &Queued| matches!(queued, Queued::Revert { then_close: true });
         let waited = self.edits.queue.iter().any(revert);
         if waited {
@@ -4997,13 +5001,12 @@ impl Tab {
             {
                 return;
             }
-            let dropping = self.dropping();
             let Some(queued) = self.edits.queue.pop_front() else {
                 return;
             };
             // Don't save waits for no change, not even one asked before a save it lets land;
             // but a dialog's or sketch mode's close goes, so a Cancel still undoes its edits.
-            if dropping
+            if self.dropping()
                 && !matches!(
                     queued,
                     Queued::Save { .. }
@@ -6249,7 +6252,6 @@ impl Tab {
         }
         self.leave_drag();
         self.leave_sketch_mode();
-        self.drive_drag(sessions);
         let kept = self
             .edits
             .queue
@@ -6286,6 +6288,7 @@ impl Tab {
         }
         self.edits.queue.truncate(kept);
         self.edits.queue.push_back(Queued::Revert { then_close });
+        self.drive_drag(sessions);
         self.advance(sessions);
     }
 
@@ -8158,7 +8161,7 @@ impl Tab {
 
     /// [`dialog_changed`](Self::dialog_changed); its boxes of one body held back while an
     /// edit of its feature is still to answer only if `hold_bodies` (else queued behind that
-    /// edit, as a closing save needs them: [`flush_held`](Self::flush_held)).
+    /// edit, as a close needs them: [`flush_held`](Self::flush_held)).
     fn send_dialog<P: Clients + 'static>(
         &mut self,
         sessions: &Arc<Sessions<P>>,
@@ -8279,7 +8282,7 @@ impl Tab {
             if hold_bodies {
                 self.edit(sessions, edit);
             } else {
-                // Flushed for a closing save: at the back, never in place of an edit of the
+                // Flushed for a close: at the back, never in place of an edit of the
                 // same field that waits, which would move it ahead of the other box's and
                 // undo the order `Dialog::changes` planned (#501's review).
                 let step = self.edit_words(&edit);

@@ -3311,6 +3311,32 @@ fn smart_dimensions_hover_after_its_modify_box_keeps_the_pointers_allowance() {
 }
 
 #[test]
+fn a_new_dimensions_typed_text_is_unsent_till_its_box_is_let_go() {
+    // The line (10, 10) to (50, 10) picked at (30, 10), its length placed at (30, 25).
+    let mut mode = mode_at(one_line([10.0, 10.0], [50.0, 10.0]));
+    let mut dragged = None;
+    mode.tools.choose(Some(tools::Choice::Dimension));
+    frame_of(
+        &mut mode,
+        &mut dragged,
+        &press(hand([30.0, 10.0]).unwrap(), false),
+    );
+    frame_of(
+        &mut mode,
+        &mut dragged,
+        &press(hand([30.0, 25.0]).unwrap(), false),
+    );
+    assert!(mode.modify_view().is_some());
+    assert!(!mode.unsent());
+    mode.modify(ModifyAction::Typed("25".to_owned()));
+    assert!(mode.unsent());
+    mode.drop_box();
+    assert!(!mode.unsent());
+    assert_eq!(mode.modify_view(), None);
+    assert!(mode.take_asks().is_empty());
+}
+
+#[test]
 fn the_palette_says_a_refused_read_of_the_tabs_revision_and_waits_on_an_older_ones() {
     let r = |n| silico_core::command::Revision::from_number(n).unwrap();
     let refused = Problems::from(silico_core::Error::new(

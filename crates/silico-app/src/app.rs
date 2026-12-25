@@ -1682,10 +1682,11 @@ impl<P: Clients + 'static> App<P> {
         }
     }
 
-    /// The window's close refused, if it's asked to while a tab holds edits, or text typed in
-    /// a field, which it never drops unasked: the person is asked, at once or once it's been
-    /// held ([`hold_close`](Self::hold_close)), unless a quit is already closing the tabs,
-    /// which closes the window once every one has gone. Whether it was refused.
+    /// The window's close refused, if it's asked to while a tab holds edits, text typed in a
+    /// field, or a Restore still reading, which it never drops unasked: the person is asked, at
+    /// once or once it's been held ([`hold_close`](Self::hold_close)), unless a quit is already
+    /// closing the tabs, which closes the window once every one has gone. Whether it was
+    /// refused.
     fn refuse_close(&mut self, ctx: &egui::Context) -> bool {
         if !ctx.input(|input| input.viewport().close_requested()) {
             return false;
@@ -4317,7 +4318,7 @@ impl<P: Clients + 'static> App<P> {
                 let names: Vec<&str> = self
                     .tabs
                     .iter()
-                    .filter(|tab| tab.unsaved())
+                    .filter(|tab| tab.unsaved() || tab.holds_close())
                     .map(Tab::name)
                     .collect();
                 modal::head(ui, Some(Icon::Save), "Save changes before quitting?");
