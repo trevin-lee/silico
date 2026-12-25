@@ -164,11 +164,12 @@ reset_saved_cases() {
 }
 
 # A round's failed tests, sorted, each property failure run again alone at the round's seed
-# (at most most_issues of them), and written as issues (tests/proptest-failures.py). Returns
+# (at most most_issues of them), and written as issues (tests/proptest-failures.py); a third
+# argument, cut-off, leaves out the tests still running when the round was stopped. Returns
 # 1 if the round's report can't be read.
 failures() {
-  local xml=$1 this=$2 list properties n=0 kind binary test args left status result
-  list=$(python3 -I "$here/proptest-failures.py" list "$xml") || return 1
+  local xml=$1 this=$2 cut_off=${3-} list properties n=0 kind binary test args left status result
+  list=$(python3 -I "$here/proptest-failures.py" list "$xml" ${cut_off:+"$cut_off"}) || return 1
   : >"$out/reruns.tsv"
   properties=$(awk -F '\t' '$1 == "property" { n++ } END { print n + 0 }' <<<"$list")
   if [ "$properties" -gt 0 ] && [ "$properties" -le "$most_issues" ]; then
@@ -204,7 +205,7 @@ failures() {
       printf '%s\t%s\t%s\n' "$binary" "$test" "$result" >>"$out/reruns.tsv"
     done 3<<<"$list"
   fi
-  python3 -I "$here/proptest-failures.py" render "$xml" "$this" "$commit" "$out" "$out/reruns.tsv"
+  python3 -I "$here/proptest-failures.py" render "$xml" "$this" "$commit" "$out" "$out/reruns.tsv" ${cut_off:+"$cut_off"}
 }
 
 echo "proptest-explore: testing $commit"
@@ -232,9 +233,13 @@ while :; do
   printf '%s\t%s\t%s\t%s\n' "$round" "$this" "$status" "$took" >>"$out/rounds.tsv"
   if [ -f "$junit" ]; then mv "$junit" "$out/round-$round.xml"; fi
   if [ "$status" -ne 0 ]; then
-    if [ "$status" -eq 124 ]; then report "Round $round, at seed $this, was cut off at $minutes minutes"; fi
+    cut_off=
+    if [ "$status" -eq 124 ]; then
+      cut_off=cut-off
+      report "Round $round, at seed $this, was cut off at $minutes minutes"
+    fi
     if [ -f "$out/round-$round.xml" ]; then
-      failures "$out/round-$round.xml" "$this" || report "Couldn't read round-$round.xml: see the log"
+      failures "$out/round-$round.xml" "$this" "$cut_off" || report "Couldn't read round-$round.xml: see the log"
     fi
     if [ -s "$out/failures.md" ]; then
       report "Round $round failed, at seed $this:"
