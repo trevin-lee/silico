@@ -198,8 +198,9 @@ std::vector<int> numbers_after(const std::string &words, const std::string &what
 }
 
 // The solid's faces Gmsh names, a face by its number, an edge by the faces it joins: in `words`, or,
-// as those are its first error's alone, in any other it had; or, if it names none and failed at the
-// faces, the one it had last said it was meshing.
+// as those are its first error's alone, in any other it had; and, where facets cross, those the
+// corners of what crosses are inside, since it names one face of the two. Or, if there are none
+// and it failed at the faces, the one it had last said it was meshing.
 std::set<uint32_t> faces_at_fault(const std::string &words, bool at_faces,
                                   const Numbers &numbers) {
   std::set<uint32_t> faces;
@@ -219,6 +220,16 @@ std::set<uint32_t> faces_at_fault(const std::string &words, bool at_faces,
   for (const std::string &error : errors()) {
     if (faces.empty()) {
       blame(error);
+    }
+  }
+  std::vector<std::size_t> corners;
+  gmsh::model::mesh::getLastNodeError(corners);
+  for (std::size_t corner : corners) {
+    std::vector<double> at, parameters;
+    int dimension = 0, tag = 0;
+    gmsh::model::mesh::getNode(corner, at, parameters, dimension, tag);
+    if (const auto face = numbers.face.find(tag); dimension == 2 && face != numbers.face.end()) {
+      faces.insert(face->second);
     }
   }
   if (faces.empty() && at_faces) {
