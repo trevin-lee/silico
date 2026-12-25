@@ -1,14 +1,17 @@
-//! A static study, on the core's side (docs/design/simulation.md, sections 2, 6, and 7): what
-//! its loads put on each node of a mesh and what its fixtures hold; the deck written for
-//! `ccx`, CalculiX's solver; the movements read back from it, the stresses worked out from
-//! them, and whether they balance the loads; and what the fixtures push with. All of it is a
-//! function of its arguments. No worker is started here and no document read: the mesh, the
-//! body's faces as the kernel describes them, and the study's own numbers are the caller's.
+//! A static study, on the core's side (docs/design/simulation.md, sections 2 and 4 to 7): the
+//! sizes a mesher is asked for, the checks of what it answers, and the straightening of its
+//! folded elements; what the loads put on each node of a mesh and what the fixtures hold; the
+//! deck written for `ccx`, CalculiX's solver; the movements read back from it, the stresses
+//! worked out from them, and whether they balance the loads; and what the fixtures push with.
+//! All of it is a function of its arguments. No worker is started here and no document read:
+//! what the mesher answered, the body's faces as the kernel describes them, and the study's
+//! own numbers are the caller's.
 //!
 //! `ccx` is asked for the movements alone. The arithmetic after them is written from the
-//! design's formulas, and never from `ccx`'s source, whose licence isn't Silico's. It runs in
-//! one fixed order on addition, multiplication, division, and square roots, so the same
-//! movements give the same bits on every platform.
+//! design's formulas, and never from `ccx`'s source, whose licence isn't Silico's. All the
+//! arithmetic here runs in one fixed order on addition, multiplication, division, and square
+//! roots, and one cube root of `libm`'s, so the same numbers give the same bits on every
+//! platform.
 //!
 //! Lengths are in millimetres, forces in newtons, moments in newton-millimetres, and stresses
 //! in megapascals. The body's faces have their own numbers, from 1, as the kernel and the
@@ -21,12 +24,16 @@ mod element;
 mod fault;
 mod holds;
 mod loads;
+mod mend;
+mod meshed;
 mod number;
 mod reactions;
 mod results;
+mod sizes;
 mod skin;
 #[cfg(test)]
 mod tests;
+mod unsound;
 mod wrench;
 
 use silico_protocol::vec3::{cross, normalize};
@@ -40,9 +47,13 @@ pub use element::{NodeStress, Tensor, von_mises};
 pub use fault::{Fault, Missed};
 pub use holds::{Fixture, Freedom, Holds, Motion, MotionKind, Nearly, RollersFace};
 pub use loads::{Along, ForceLoad, Load, Loaded, Share};
+pub use mend::Straightened;
+pub use meshed::{Meshed, Piece, Sound};
 pub use reactions::Reactions;
 pub use results::Answer;
+pub use sizes::{Sizes, automatic_size};
 pub use skin::{Facet, Skin};
+pub use unsound::Unsound;
 pub use wrench::Wrench;
 
 /// A solve that counts.
@@ -82,7 +93,8 @@ pub struct Mesh {
 impl Mesh {
     /// The mesh of `nodes` and `elements`, which counts every node from 0. Refused where it has
     /// no element, a node that isn't finite, one no element has, or an element with a node
-    /// that isn't there. What else a mesh must be is checked as it's made (section 4.1).
+    /// that isn't there. What else a mesh must be is checked of a mesher's by
+    /// [`Meshed::check`].
     pub fn new(nodes: Vec<[f64; 3]>, elements: Vec<[u32; 10]>) -> Result<Self, Error> {
         if elements.is_empty() {
             return Err(Error::bug("a study's mesh has no element"));

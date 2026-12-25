@@ -6,12 +6,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use silico_protocol::vec3::{cross, norm};
 
 use super::Mesh;
+use super::unsound::{Unsound, nodes_said};
 use crate::Error;
 
 /// One of the skin's triangles: the number of the body's face it's on, and its three corners
 /// and the middles of its three sides, in any order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Facet {
+    pub face: u32,
+    pub nodes: [u32; 6],
+}
+
+/// A facet as the element it's a side of has it, seen from outside: its nodes are its corners,
+/// and then the middles of the sides from each to the next.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Outward {
     pub face: u32,
     pub nodes: [u32; 6],
 }
@@ -40,39 +49,11 @@ impl<'m> Skin<'m> {
     /// element alone.
     pub fn new(mesh: &'m Mesh, facets: &[Facet]) -> Result<Self, Error> {
         let _span = tracing::debug_span!("measure_skin", facets = facets.len()).entered();
-        let bug = |[a, b, c, d, e, f]: [u32; 6], what: &str| {
-            let nodes = [a, b, c, d, e, f].map(|node| (u64::from(node) + 1).to_string());
-            let nodes = nodes.join(", ");
-            Err(Error::bug(format!(
-                "a facet of a study's mesh, of nodes {nodes}, {what}"
-            )))
-        };
-        let mut sides = BTreeMap::new();
-        for facet in facets {
-            if sides
-                .insert(sorted(facet.nodes), (facet.face, None))
-                .is_some()
-            {
-                return bug(facet.nodes, "is given twice");
-            }
-        }
-        for has in mesh.elements() {
-            for side in SIDES {
-                let side = side.map(|node| has[node]);
-                if let Some((_, outward)) = sides.get_mut(&sorted(side))
-                    && outward.replace(side).is_some()
-                {
-                    return bug(side, "is inside it, between two elements");
-                }
-            }
-        }
+        let facets = outward(mesh, facets).map_err(|unsound| Error::bug(unsound.cause))?;
         let points = points().map(|(at, weight)| (shapes(at), slopes(at), weight));
         let mut faces: BTreeMap<u32, BTreeMap<u32, Part>> = BTreeMap::new();
-        for (nodes, (face, outward)) in sides {
-            let Some(outward) = outward else {
-                return bug(nodes, "is no element's side");
-            };
-            let places = outward.map(|node| mesh.nodes()[node as usize]);
+        for Outward { face, nodes } in facets {
+            let places = nodes.map(|node| mesh.nodes()[node as usize]);
             let parts = faces.entry(face).or_default();
             for (shapes, slopes, weight) in &points {
                 let [along, across] = [0, 1].map(|axis| {
@@ -86,7 +67,7 @@ impl<'m> Skin<'m> {
                 });
                 let normal = cross(along, across);
                 let area = norm(normal);
-                for (node, shape) in outward.iter().zip(shapes) {
+                for (node, shape) in nodes.iter().zip(shapes) {
                     let part = parts.entry(*node).or_default();
                     part.area += weight * shape * area;
                     for (sum, component) in part.outward.iter_mut().zip(normal) {
@@ -117,6 +98,58 @@ impl<'m> Skin<'m> {
     }
 }
 
+/// `facets` from outside, in the order of their nodes' numbers. Each has to be given once, and
+/// be a side of one element alone.
+pub(super) fn outward(mesh: &Mesh, facets: &[Facet]) -> Result<Vec<Outward>, Unsound> {
+    let mut sides = BTreeMap::new();
+    for &facet in facets {
+        let nodes = sorted(facet.nodes);
+        if sides.insert(nodes, (facet.face, None)).is_some() {
+            return Err(stray(facet, "is given twice"));
+        }
+    }
+    for has in mesh.elements() {
+        for side in SIDES {
+            let nodes = side.map(|node| has[node]);
+            if let Some((face, outward)) = sides.get_mut(&sorted(nodes))
+                && outward.replace(nodes).is_some()
+            {
+                let facet = Facet { face: *face, nodes };
+                return Err(stray(facet, "is inside it, between two elements"));
+            }
+        }
+    }
+    let sides = sides.into_iter().map(|(nodes, (face, outward))| {
+        let nodes = outward.ok_or_else(|| stray(Facet { face, nodes }, "is no element's side"))?;
+        Ok(Outward { face, nodes })
+    });
+    sides.collect()
+}
+
+/// Why `facet` can't be one of a skin's.
+pub(super) fn stray(facet: Facet, what: &str) -> Unsound {
+    Unsound {
+        cause: format!(
+            "a facet of a study's mesh, of nodes {}, {what}",
+            nodes_said(&facet.nodes)
+        ),
+        faces: vec![facet.face],
+    }
+}
+
+/// The faces that have any of `nodes`, by number, each once.
+pub(super) fn faces_of_nodes(nodes: &BTreeSet<u32>, facets: &[Facet]) -> Vec<u32> {
+    let on = |facet: &&Facet| facet.nodes.iter().any(|node| nodes.contains(node));
+    let faces: BTreeSet<_> = facets.iter().filter(on).map(|facet| facet.face).collect();
+    faces.into_iter().collect()
+}
+
+/// The faces that have a node of any of `elements`.
+pub(super) fn faces_of_elements(mesh: &Mesh, elements: &[usize], facets: &[Facet]) -> Vec<u32> {
+    let nodes = elements.iter().flat_map(|&element| mesh.elements[element]);
+    faces_of_nodes(&nodes.collect(), facets)
+}
+
 /// `faces`, each once, where it first is: two names can find one face (section 2.1).
 pub(super) fn once(faces: &[u32]) -> Vec<u32> {
     let mut seen = BTreeSet::new();
@@ -124,14 +157,14 @@ pub(super) fn once(faces: &[u32]) -> Vec<u32> {
     faces.iter().copied().filter(first).collect()
 }
 
-fn sorted(mut nodes: [u32; 6]) -> [u32; 6] {
+pub(super) fn sorted<const N: usize>(mut nodes: [u32; N]) -> [u32; N] {
     nodes.sort_unstable();
     nodes
 }
 
 /// An element's four sides, by the places of their nodes among its ten: corners
 /// anticlockwise from outside, then the middles of the sides from each to the next.
-const SIDES: [[usize; 6]; 4] = [
+pub(super) const SIDES: [[usize; 6]; 4] = [
     [0, 2, 1, 6, 5, 4],
     [0, 1, 3, 4, 8, 7],
     [1, 2, 3, 5, 9, 8],

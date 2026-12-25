@@ -251,7 +251,9 @@ Two workers are new. Each is started for one job and stopped after it, as the ST
 
 - **In:** the bodies' shapes as the BinTools bytes the core holds, never STEP, which changed the faces of 14 of NIST's 29 parts; and four numbers: `size`, `least`, `per_turn`, `growth`. The worker has no defaults, so the request is all a mesh depends on, but for the cap on nodes, a constant of the protocol's (5.3).
 - **Out:** the nodes as doubles; the ten-node elements in `ccx`'s order (the port note, 2.2); each boundary facet's six nodes, body number, and face number; and each three-node piece of a body's edge with that edge's number (**W12**). A mesher that fails gives its own words and the faces it names, by number.
-- **The core checks every mesh** before anything reads it: at least one element; every node finite and in an element; each edge's midnode one and the same in every element that has the edge, which proves the order; every facet the face of exactly one element; every other element face shared by two; every edge piece on facets of the faces that edge joins; two facets that share a side on one face, unless an edge's piece lies there, so a facet given another face's number is found; and no face of the body without a facet.
+- **The core checks every mesh** before anything reads it: at least one element; every node finite and in an element; each edge's midnode one and the same in every element that has the edge, which proves the order, and no other edge's and no corner, so straightening one edge bends no other (5.2); every facet the face of exactly one element; every other element face shared by two; the elements joined by the faces they share into one piece, since a body meshed twice over passes everything else and halves its stresses; every edge piece on facets of the faces that edge joins; two facets that share a side on one face, unless an edge's piece lies there, so a facet given another face's number is found; no face of the body without a facet; and, once folded elements are straightened, the two elements that share a face on opposite sides of it, since one folded back over the next passes everything else.
+- **An edge with no piece is taken.** Where facets of two faces meet there has to be a piece, so one that joins two faces and has none is so short that the mesher left it out. A pole and a cone's tip are edges too, of no length. What reads the pieces, as `stress_at_corner` does, finds nothing there.
+- **A piece is checked by its faces alone,** so three mistakes aren't found here, and the mesh worker's own tests have to find them: a seam's pieces left out; a piece of a seam, a pole, or a cone's tip on any side inside its face; and a piece given the number of another edge that joins the same two faces.
 - **No search by distance, anywhere.** A node is on a face because a facet says so. A whole table of FreeCAD's fixes is the cost of the search (the port note, 6.2).
 
 **4.2 `Op::SolveDeck`** (`Op::Solve` is a sketch's).
@@ -288,7 +290,7 @@ Two workers are new. Each is started for one job and stopped after it, as the ST
 
 1. An element is bad if its Jacobian's determinant isn't above 0 at any of fourteen points: its ten nodes, and the four `ccx` integrates at.
 2. A pass finds every bad element, then sets all six midnodes of each to the middle of their edges. Finding first and moving after keeps the elements' order out of it.
-3. Passes repeat until one finds none. An element still bad with six straight edges is inverted, and the mesh fails, naming the faces it touches.
+3. Passes repeat until one finds none. An element still bad with six straight edges is inverted, and the mesh fails, naming the faces it touches. So it does where a midnode is too far from the middle of its edge for the distance to be worked out, over 10¹⁵⁴ mm.
 
 The user wrote a size, not a mesh, so this fixes up no value of theirs. **It's always in the read:** how many elements, on which faces, and the farthest any node moved.
 
