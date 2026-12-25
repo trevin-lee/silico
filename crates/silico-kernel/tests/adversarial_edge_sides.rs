@@ -7,10 +7,9 @@
 //! the same request in fresh workers, and properties over wedges and cones placed anywhere.
 //! Every expected value is by hand, named where it's used.
 
-use super::adversarial_describe::{direction, polygon};
 use super::brep_fixture::text;
-use super::cube_elements::cube;
-use super::geometry::{apply, rotation};
+use super::cube_elements::{cube, edge_at, edge_where, trouble};
+use super::geometry::{apply, direction, norm, polygon, rotation, sub};
 use super::kernel::kernel;
 use super::oracle::freecad_text;
 use crate::wait::WAIT;
@@ -30,7 +29,7 @@ use silico_kernel::{
 };
 use silico_protocol::{
     Axis, Blob, BooleanOp, CopiesOp, EdgeCurve, EdgeSides, Generation, MAX_POINT_COORDINATE, Op,
-    Placement, PointPlace, Profile, Refusal, Reply, ShapeData, SidesTrouble, Surface,
+    Placement, PointPlace, Profile, Reply, ShapeData, SidesTrouble, Surface,
 };
 
 const PI: f64 = std::f64::consts::PI;
@@ -43,32 +42,12 @@ fn near(a: [f64; 3], b: [f64; 3], within: f64) -> bool {
     (0..3).all(|k| (a[k] - b[k]).abs() <= within)
 }
 
-/// The number of the one edge of `shape` whose middle is `at`.
-fn edge_at(shape: &Shape, at: [f64; 3]) -> u32 {
-    let edges = describe_whole(shape).unwrap().edges;
-    let found: Vec<u32> = (1..)
-        .zip(&edges)
-        .filter(|(_, e)| near(e.middle, at, 1e-6))
-        .map(|(n, _)| n)
-        .collect();
-    assert_eq!(found.len(), 1, "{found:?} at {at:?} of {edges:?}");
-    found[0]
-}
-
 /// Whether `sides` has a side out along `normal` and in along `into`, to `within`.
 fn has(sides: &EdgeSides, normal: [f64; 3], into: [f64; 3], within: f64) -> bool {
     sides
         .sides
         .iter()
         .any(|side| near(side.normal, normal, within) && near(side.into, into, within))
-}
-
-fn trouble(shape: &Shape, edge: u32, point: [f64; 3]) -> SidesTrouble {
-    let refused = edge_sides(shape, edge, point).unwrap_err();
-    match *refused.refusal() {
-        Refusal::EdgeSidesRefused { trouble, .. } => trouble,
-        _ => panic!("{refused:?}"),
-    }
 }
 
 /// `edge`'s sides at `point`, asked of `worker` raw, past the core's own checks.
@@ -121,11 +100,9 @@ fn edges_past_the_shape_or_of_an_empty_compound_are_refused_counted_and_the_work
         assert_eq!(e.parameter(), Some("edge"));
         assert_eq!(e.message(), message);
         assert!(e.elements().is_empty());
-        let request = KernelRequest::edge_sides(&cube, 12, [10.0, 10.0, 10.0]);
-        // The cube's last edge ends at its far corner or is off it: answered either way.
-        if let Err(e) = w.run(request.unwrap()) {
-            assert_eq!(e.parameter(), Some("point"), "{e}");
-        }
+        // The cube's last edge, along x at y = z = 10 (`adversarial_distance`), is answered.
+        let request = KernelRequest::edge_sides(&cube, 12, [4.0, 10.0, 10.0]).unwrap();
+        assert_eq!(inside_angle(&w.run(request).unwrap()), Some(90.0));
     }
 }
 
@@ -187,20 +164,20 @@ fn a_point_at_the_bound_or_at_a_circles_centre_is_off_the_edge_by_how_far() {
             assert!((distance - 4.0).abs() < 1e-12, "{distance}");
         }
     }
-    // And from every edge of a real part, splines among them: a number, and far.
-    let part = from_text_brep(&text("offsets_and_conics.brep")).unwrap();
-    for number in 1..=describe_whole(&part).unwrap().edges.len() as u32 {
-        let refused = edge_sides(&part, number, [most, -most, most]).unwrap_err();
-        match *refused.refusal() {
-            Refusal::EdgeSidesRefused {
-                trouble: SidesTrouble::Off { distance, .. },
-                ..
-            } => assert!((1.7e12..1.8e12).contains(&distance), "{distance}"),
-            Refusal::EdgeSidesRefused {
-                trouble: SidesTrouble::Faces { count },
-                ..
-            } => assert!(count < 2),
-            _ => panic!("{refused:?}"),
+    // And from every edge of a real part and of two rods' meeting, splines among them: no
+    // farther than its ends and its middle (doubles are 2.4e-4 apart at 1.7e12).
+    let part = from_text_brep(&text("nist_ctc_01_asme1_ap242-e1.brep")).unwrap();
+    for shape in [&part, &branched()] {
+        for (number, e) in (1..).zip(&describe_whole(shape).unwrap().edges) {
+            for from in [[most, -most, most], [1e4, -1e4, 1e4]] {
+                let to = |p: [f64; 3]| norm(sub(from, p));
+                let least = to(e.start).min(to(e.middle)).min(to(e.end));
+                let distance = off(shape, number, from);
+                assert!(
+                    distance <= least + 1e-3,
+                    "Edge{number}: {distance} from {from:?}, its own points within {least}"
+                );
+            }
         }
     }
 }
@@ -357,13 +334,9 @@ fn on_bezier(poles: &[f64]) -> Shape {
 
 /// The number of `on_bezier`'s curved edge at z = 0.
 fn curved(shape: &Shape) -> u32 {
-    let edges = describe_whole(shape).unwrap().edges;
-    let is = |e: &silico_protocol::EdgeDescription| {
+    edge_where(shape, |e| {
         matches!(e.curve, EdgeCurve::Bezier { .. }) && e.start[2] == 0.0
-    };
-    let found = edges.iter().position(is).unwrap();
-    assert_eq!(edges.iter().filter(|e| is(e)).count(), 1);
-    found as u32 + 1
+    })
 }
 
 #[test]
@@ -382,6 +355,51 @@ fn a_curve_that_starts_or_stops_dead_has_its_way_on_and_its_wall_the_normal_it_t
             assert!(near(sides.at, [x, 0.0, 0.0], 1e-7), "{what}");
         }
     }
+}
+
+#[test]
+fn a_revolved_curve_that_starts_dead_has_the_normal_its_wall_tends_to() {
+    // A quarter of a rod of radius 5 about z, its side a Bézier curve with two poles at z = 0:
+    // along it, not round it, is where its surface goes nowhere there. Out along x all the
+    // way up, and beside it the flat, out along −y.
+    let brep = freecad_text(
+        "side = Part.BezierCurve()\n\
+         side.setPoles([V(5, 0, 0), V(5, 0, 0), V(5, 0, 10)])\n\
+         rest = [Part.makeLine(V(5, 0, 10), V(0, 0, 10)), Part.makeLine(V(0, 0, 10), V(0, 0, 0)), Part.makeLine(V(0, 0, 0), V(5, 0, 0))]\n\
+         shape = Part.Face(Part.Wire([side.toShape()] + rest)).revolve(V(0, 0, 0), V(0, 0, 1), 90)",
+    );
+    let shape = from_text_brep(brep.as_bytes()).unwrap();
+    let edge = edge_where(&shape, |e| {
+        matches!(e.curve, EdgeCurve::Bezier { .. }) && e.middle[1].abs() < 1e-9
+    });
+    let (x, y) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    for z in [0.0, 2.5, 10.0] {
+        let sides = edge_sides(&shape, edge, [5.0, 0.0, z]).unwrap();
+        assert!(has(&sides, x, y, 1e-9), "{z}: {sides:?}");
+        let back = [x, y].map(|v| v.map(|c| -c));
+        assert!(has(&sides, back[1], back[0], 1e-9), "{z}: {sides:?}");
+    }
+}
+
+#[test]
+fn a_face_that_closes_on_itself_at_a_corner_has_the_corners_angle() {
+    // A loop of one Bézier curve, (0, 0) out toward (10, −10) and back from (10, 10), up 4:
+    // one wall, which meets itself at x = y = 0 square, by its two ways there, (1, −1)/√2
+    // and (1, 1)/√2. Out of the body to each side of the corner, and in along each way.
+    let brep = freecad_text(
+        "side = Part.BezierCurve()\n\
+         side.setPoles([V(0, 0, 0), V(10, -10, 0), V(10, 10, 0), V(0, 0, 0)])\n\
+         shape = Part.Face(Part.Wire([side.toShape()])).extrude(V(0, 0, 4))",
+    );
+    let shape = from_text_brep(brep.as_bytes()).unwrap();
+    let corner = edge_at(&shape, [0.0, 0.0, 2.0]);
+    let sides = edge_sides(&shape, corner, [0.0, 0.0, 1.0]).unwrap();
+    assert_eq!(sides.sides[0].face, sides.sides[1].face);
+    let d = 0.5f64.sqrt();
+    assert!(has(&sides, [-d, -d, 0.0], [d, -d, 0.0], 1e-9), "{sides:?}");
+    assert!(has(&sides, [-d, d, 0.0], [d, d, 0.0], 1e-9), "{sides:?}");
+    let angle = inside_angle(&sides).unwrap();
+    assert!((angle - 90.0).abs() < 1e-7, "{angle}");
 }
 
 #[test]
@@ -562,7 +580,7 @@ fn the_same_request_gives_the_same_bits_here_and_in_fresh_workers() {
 /// An angle inside a body, near nothing, a half turn, and a whole one among them.
 fn turn() -> impl Strategy<Value = f64> {
     prop_oneof![
-        Just(0.02),
+        Just(0.2),
         Just(1.0),
         Just(90.0),
         Just(91.0),
@@ -570,7 +588,7 @@ fn turn() -> impl Strategy<Value = f64> {
         Just(180.01),
         Just(181.0),
         Just(270.0),
-        Just(359.98),
+        Just(359.8),
         1.0..359.0f64,
     ]
 }

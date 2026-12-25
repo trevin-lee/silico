@@ -466,10 +466,9 @@ pub enum Op {
     /// by the kernel's own curve and surfaces. The edge is numbered from 1 in
     /// `TopExp::MapShapes` order, and the values are checked by [`check_edge_sides`]. The
     /// point is one on the edge, a mesh's node: it's projected onto the edge, and refused
-    /// farther from it than the edge's own tolerance, or [`LENGTH_TOLERANCE`] where that's
-    /// more, unless it's within one of the edge's vertices' tolerances of that vertex. Replies
-    /// with [`Reply::EdgeSides`]; an edge that hasn't two sides is refused
-    /// ([`Refusal::EdgeSidesRefused`]).
+    /// farther from it than the edge's own tolerance, unless it's within one of the edge's
+    /// vertices' tolerances of that vertex. Replies with [`Reply::EdgeSides`]; an edge that
+    /// hasn't two sides is refused, and why ([`Refusal::EdgeSidesRefused`]).
     EdgeSides {
         shape: ShapeData,
         edge: u32,

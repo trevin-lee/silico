@@ -5,7 +5,7 @@
 //! a closed form or FreeCAD's (named where it's used).
 
 use super::close;
-use super::geometry::{cross, dot, norm, sub};
+use super::geometry::{cross, direction, dot, norm, polygon, sub};
 use super::numbers;
 use super::reach::{CONFUSION, ends_off, farther_end_off};
 
@@ -704,33 +704,6 @@ fn flat_sums(d: &Description) -> (f64, f64, f64) {
         scale += f.area * dot(normal, f.centroid).abs() / 3.0;
     }
     (norm(sum) / total, volume, scale)
-}
-
-/// A unit vector from two angles.
-pub fn direction(polar: f64, azimuth: f64) -> [f64; 3] {
-    let (sp, cp) = (libm::sin(polar), libm::cos(polar));
-    [sp * libm::cos(azimuth), sp * libm::sin(azimuth), cp]
-}
-
-/// A convex polygon of `n` corners on a circle of radius `r` about `origin`, in the plane
-/// of normal `n̂`, counterclockwise seen from its tip.
-pub fn polygon(origin: [f64; 3], normal: [f64; 3], r: f64, corners: usize, turn: f64) -> Profile {
-    let helper = if normal[0].abs() < 0.9 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let u = cross(normal, helper);
-    let u = u.map(|x| x / norm(u));
-    let v = cross(normal, u);
-    let points = (0..corners)
-        .map(|i| {
-            let a = turn + 2.0 * PI * i as f64 / corners as f64;
-            let (c, s) = (r * libm::cos(a), r * libm::sin(a));
-            [0, 1, 2].map(|k| origin[k] + c * u[k] + s * v[k])
-        })
-        .collect();
-    Profile { points }
 }
 
 #[derive(Debug, Clone)]

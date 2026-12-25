@@ -559,39 +559,40 @@ mod ffi {
         pairs: Vec<Point3>,
     }
 
-    /// How `edge_sides` ended.
-    #[repr(u8)]
-    enum SidesStatus {
-        Found,
-        NoEdge,
-        Degenerate,
-        NotTwo,
-        Off,
-        NoDirection,
-        NoNormal,
-    }
-
-    /// One side of an edge (`edge_sides`): the face's number, its outward unit normal, and the
-    /// unit vector from the edge into it.
-    struct EdgeSideOut {
-        face: u32,
-        normal: Point3,
-        into: Point3,
-    }
-
-    /// An edge's two sides (`edge_sides`), and how it ended. `edges`, how many the shape has;
-    /// `uses`, how many sides faces have on the edge; `at`, its point nearest the one asked
-    /// about, `distance` from it, and the edge's `tolerance`; `face`, the one with no normal
-    /// (`NoNormal`). Each is set as far as it got, and `sides` holds two if they're found.
-    struct EdgeSidesOut {
-        status: SidesStatus,
+    /// What an edge has at its point nearest one asked about (`edge_at`). `edges`, how many
+    /// the shape has; `degenerate`, whether it's a point where a surface closes; `at`, its
+    /// point, `distance` from the one asked about, and the edge's `tolerance`, never under
+    /// OCCT's 1e-7; its `vertices`; its unit `direction` there along its own curve, if it
+    /// has one; and its `uses`.
+    struct EdgeAt {
         edges: u32,
-        uses: u32,
+        degenerate: bool,
         at: Point3,
         distance: f64,
         tolerance: f64,
+        vertices: Vec<NearVertex>,
+        has_direction: bool,
+        direction: Point3,
+        uses: Vec<EdgeUse>,
+    }
+
+    /// One of an edge's vertices (`edge_at`): its `distance` from the point asked about, and
+    /// its `tolerance`, never under OCCT's 1e-7.
+    struct NearVertex {
+        distance: f64,
+        tolerance: f64,
+    }
+
+    /// One use a face's boundary makes of an edge (`edge_at`): the face's number; whether it
+    /// runs `against` the edge's own curve, round the face taken forward; whether the face is
+    /// `reversed` in its solid; and its surface's unit normal at the point (Du × Dv,
+    /// whichever way the face is turned), if it has one.
+    struct EdgeUse {
         face: u32,
-        sides: Vec<EdgeSideOut>,
+        against: bool,
+        reversed: bool,
+        has_normal: bool,
+        normal: Point3,
     }
 
     /// How many distinct faces, edges, vertices, and solids a shape has.
@@ -814,12 +815,7 @@ mod ffi {
             index: u32,
             point: &Point3,
         ) -> Result<DistanceOut>;
-        fn edge_sides(
-            shape: &Shape,
-            index: u32,
-            point: &Point3,
-            least: f64,
-        ) -> Result<EdgeSidesOut>;
+        fn edge_at(shape: &Shape, index: u32, point: &Point3) -> Result<EdgeAt>;
         fn is_valid_where_changed(input: &Shape, result: &Shape) -> Result<bool>;
         fn is_valid_where_changed_from_two(
             first: &Shape,
@@ -916,6 +912,7 @@ mod along;
 mod draft;
 mod dressing;
 mod loft;
+mod sides;
 mod thick;
 pub mod worker;
 
@@ -923,6 +920,7 @@ pub use along::sweep_along;
 pub use draft::{Drafted, draft};
 pub use dressing::{chamfer, fillet};
 pub use loft::{LoftPart, loft};
+pub use sides::edge_sides;
 pub use thick::thick_solid;
 
 /// An operation refused or failed: why, as data (a protocol [`Refusal`]), and OCCT's own
@@ -1294,15 +1292,14 @@ pub fn disable_fp_traps() -> Result<(), KernelError> {
 /// The shape's summary: volume, area, center, topology counts, and validity.
 pub fn summarize(shape: &Shape) -> Result<ShapeSummary, KernelError> {
     let m = ffi::measure(shape.get()?, silico_protocol::MEASURE_PRECISION)?;
-    let point = |p: ffi::Point3| [p.x, p.y, p.z];
     Ok(ShapeSummary {
         volume: m.volume,
         area: m.area,
-        center: point(m.center),
+        center: xyz(&m.center),
         faces: m.faces,
         edges: m.edges,
         vertices: m.vertices,
-        bounds: m.bounded.then(|| [point(m.low), point(m.high)]),
+        bounds: m.bounded.then(|| [xyz(&m.low), xyz(&m.high)]),
         valid: shape.is_valid()?,
     })
 }
@@ -1310,12 +1307,11 @@ pub fn summarize(shape: &Shape) -> Result<ShapeSummary, KernelError> {
 /// `shape` measured as FreeCAD measures it ([`silico_protocol::FreecadMeasures`]).
 pub fn measure_as_freecad(shape: &Shape) -> Result<silico_protocol::FreecadMeasures, KernelError> {
     let m = ffi::measure_as_freecad(shape.get()?)?;
-    let point = |p: ffi::Point3| [p.x, p.y, p.z];
     Ok(silico_protocol::FreecadMeasures {
         volume: m.volume,
         area: m.area,
-        center: point(m.center),
-        bounds: m.bounded.then(|| [point(m.low), point(m.high)]),
+        center: xyz(&m.center),
+        bounds: m.bounded.then(|| [xyz(&m.low), xyz(&m.high)]),
     })
 }
 
@@ -1346,10 +1342,9 @@ pub fn describe(
         count,
         silico_protocol::MEASURE_PRECISION,
     )?;
-    let point = |p: &ffi::Point3| [p.x, p.y, p.z];
     let axis = |origin: &ffi::Point3, direction: &ffi::Point3| Axis {
-        origin: point(origin),
-        direction: point(direction),
+        origin: xyz(origin),
+        direction: xyz(direction),
     };
     let faces = d
         .faces
@@ -1374,8 +1369,8 @@ pub fn describe(
             let axis = axis(&f.origin, &f.direction);
             let surface = match f.surface {
                 ffi::SurfaceType::Plane => Surface::Plane {
-                    normal: point(&f.normal),
-                    location: point(&f.location),
+                    normal: xyz(&f.normal),
+                    location: xyz(&f.location),
                 },
                 ffi::SurfaceType::Cylinder => Surface::Cylinder {
                     axis,
@@ -1405,7 +1400,7 @@ pub fn describe(
             Ok(FaceDescription {
                 surface,
                 area: f.area,
-                centroid: point(&f.centroid),
+                centroid: xyz(&f.centroid),
                 orientation,
             })
         })
@@ -1446,9 +1441,9 @@ pub fn describe(
             EdgeDescription {
                 curve,
                 length: e.length,
-                start: point(&e.start),
-                end: point(&e.end),
-                middle: point(&e.middle),
+                start: xyz(&e.start),
+                end: xyz(&e.end),
+                middle: xyz(&e.middle),
             }
         })
         .collect();
@@ -1457,7 +1452,7 @@ pub fn describe(
         silico_protocol::Description {
             faces,
             edges,
-            vertices: d.vertices.iter().map(point).collect(),
+            vertices: d.vertices.iter().map(xyz).collect(),
         },
     ))
 }
@@ -1568,90 +1563,6 @@ pub fn point_distance(
     measured(out)
 }
 
-/// The two sides of the edge numbered `edge` of `shape`, at its point nearest `point`: each of
-/// its two faces' outward normal there, by the face's own surface, and the way into the face
-/// from the edge, which is the normal crossed with the edge's direction. Where a surface
-/// closes to a point on the edge (a cone's tip), its normal is the one it tends to along it.
-///
-/// Refused, naming `edge` or `point`, by
-/// [`check_edge_sides`](silico_protocol::check_edge_sides); naming `edge`, for one the shape
-/// hasn't; for one that hasn't two sides, or none at the point, or a point off it
-/// ([`Refusal::EdgeSidesRefused`](silico_protocol::Refusal::EdgeSidesRefused)); and as an
-/// impossible description for sides no solid's edge has
-/// ([`EdgeSides::fault`](silico_protocol::EdgeSides::fault)), one face inside out against the
-/// other among them. A point is on the edge within its tolerance, or
-/// [`LENGTH_TOLERANCE`](silico_protocol::LENGTH_TOLERANCE) where that's more, or within a
-/// tolerance of one of its vertices.
-pub fn edge_sides(
-    shape: &Shape,
-    edge: u32,
-    point: [f64; 3],
-) -> Result<silico_protocol::EdgeSides, KernelError> {
-    use silico_protocol::SidesTrouble;
-    silico_protocol::check_edge_sides(edge, point).map_err(KernelError::new)?;
-    let out = ffi::edge_sides(
-        shape.get()?,
-        edge,
-        &point3(point),
-        silico_protocol::LENGTH_TOLERANCE,
-    )?;
-    let refused = |trouble| {
-        Err(KernelError::new(Refusal::EdgeSidesRefused {
-            edge,
-            trouble,
-        }))
-    };
-    match out.status {
-        ffi::SidesStatus::Found => {}
-        ffi::SidesStatus::NoEdge => {
-            return Err(KernelError::new(Refusal::ElementMissing {
-                parameter: "edge".to_owned(),
-                element: silico_protocol::ElementRef::edge(edge),
-                count: out.edges,
-            }));
-        }
-        ffi::SidesStatus::Degenerate => return refused(SidesTrouble::Degenerate),
-        ffi::SidesStatus::NotTwo => return refused(SidesTrouble::Faces { count: out.uses }),
-        ffi::SidesStatus::Off => {
-            return refused(SidesTrouble::Off {
-                distance: out.distance,
-                tolerance: out.tolerance,
-            });
-        }
-        ffi::SidesStatus::NoDirection => return refused(SidesTrouble::NoDirection),
-        ffi::SidesStatus::NoNormal => return refused(SidesTrouble::NoNormal { face: out.face }),
-        // The bridge gives only the seven; any other is the bridge's bug.
-        other => {
-            return Err(KernelError::new(Refusal::Internal {
-                what: format!("the bridge ended with a status it hasn't ({})", other.repr),
-            }));
-        }
-    }
-    let point = |p: &ffi::Point3| [p.x, p.y, p.z];
-    let side = |side: &ffi::EdgeSideOut| silico_protocol::EdgeSide {
-        face: side.face,
-        normal: point(&side.normal),
-        into: point(&side.into),
-    };
-    let [a, b] = &out.sides[..] else {
-        return Err(KernelError::new(Refusal::Internal {
-            what: format!("the bridge gave an edge {} sides", out.sides.len()),
-        }));
-    };
-    let sides = silico_protocol::EdgeSides {
-        at: point(&out.at),
-        sides: [side(a), side(b)],
-    };
-    match sides.fault() {
-        None => Ok(sides),
-        Some(problem) => Err(KernelError::new(Refusal::DescriptionImpossible {
-            kind: ElementKind::Edge,
-            number: edge,
-            problem,
-        })),
-    }
-}
-
 /// The bridge's kind for an element: a solid is refused before the bridge is asked, and the
 /// bridge refuses one too.
 fn bridge_kind(element: silico_protocol::ElementRef) -> ffi::Kind {
@@ -1673,13 +1584,12 @@ fn measured(out: ffi::DistanceOut) -> Result<silico_protocol::Distance, KernelEr
             Some("BRepExtrema_DistShapeShape: not done".to_owned()),
         ));
     }
-    let point = |p: &ffi::Point3| [p.x, p.y, p.z];
     let pairs: Vec<[[f64; 3]; 2]> = out
         .pairs
         .as_chunks::<2>()
         .0
         .iter()
-        .map(|pair| [point(&pair[0]), point(&pair[1])])
+        .map(|pair| [xyz(&pair[0]), xyz(&pair[1])])
         .collect();
     let Some([from, to]) =
         silico_protocol::witness_within(&pairs, out.value, silico_protocol::LENGTH_TOLERANCE)
@@ -1900,6 +1810,11 @@ fn point3([x, y, z]: [f64; 3]) -> ffi::Point3 {
     ffi::Point3 { x, y, z }
 }
 
+/// [`point3`], back.
+fn xyz(p: &ffi::Point3) -> [f64; 3] {
+    [p.x, p.y, p.z]
+}
+
 /// A sweep's result, checked as any operation's ([`checked_result`]), and refused as an
 /// invalid result if it has no volume to speak of or is turned inside out ([`amount_of`], as a
 /// boolean's is): a flat "solid" OCCT calls valid, which the plane checks keep out, should
@@ -1980,11 +1895,10 @@ pub fn prism_through_all(
         ffi::tight_bounds(base_inner)?,
         ffi::tight_bounds(faces.get()?)?,
     );
-    let corners = |p: &ffi::Point3| [p.x, p.y, p.z];
     let boxes: Vec<[[f64; 3]; 2]> = [a, b]
         .iter()
         .filter(|b| b.bounded)
-        .map(|b| [corners(&b.low), corners(&b.high)])
+        .map(|b| [xyz(&b.low), xyz(&b.high)])
         .collect();
     let mut around = boxes.first().copied().unwrap_or_default();
     for [low, high] in &boxes {

@@ -7,7 +7,7 @@
 //! an edge; and every refusal. Every expected value is by hand.
 
 use super::brep_fixture::{fixture, text};
-use super::cube_elements::{cube, edge_between};
+use super::cube_elements::{cube, edge_at, edge_between, edge_where, trouble};
 use super::geometry::{apply, rotation};
 use super::kernel::kernel;
 
@@ -19,35 +19,14 @@ use silico_kernel::{
     from_text_brep, make, revolve, test_ops, to_brep, translate,
 };
 use silico_protocol::{
-    Axis, Blob, BooleanOp, CopiesOp, EdgeCurve, EdgeDescription, EdgeSide, EdgeSides, ElementKind,
-    ElementRef, FaceOrientation, Placement, Profile, Refusal, ShapeData, SidesTrouble,
+    Axis, Blob, BooleanOp, CopiesOp, EdgeCurve, EdgeSide, EdgeSides, ElementKind, ElementRef,
+    FaceOrientation, Placement, Profile, Refusal, ShapeData, SidesTrouble,
 };
 
 const PI: f64 = std::f64::consts::PI;
 const SQRT_2: f64 = std::f64::consts::SQRT_2;
 /// arccos 0.6, in degrees: the angle of a 3-4-5 triangle between its sides of 3 and 5.
 const ACOS_3_5: f64 = 53.130_102_354_155_98;
-
-/// The number of the one edge of `shape` that `is` picks.
-fn edge_where(shape: &Shape, is: impl Fn(&EdgeDescription) -> bool) -> u32 {
-    let edges = describe_whole(shape).unwrap().edges;
-    let found: Vec<u32> = (1..)
-        .zip(&edges)
-        .filter(|(_, e)| is(e))
-        .map(|(n, _)| n)
-        .collect();
-    assert_eq!(found.len(), 1, "{found:?} of {edges:?}");
-    found[0]
-}
-
-fn near(a: [f64; 3], b: [f64; 3]) -> bool {
-    (0..3).all(|k| (a[k] - b[k]).abs() < 1e-6)
-}
-
-/// The number of the one edge whose middle is `at`.
-fn edge_at(shape: &Shape, at: [f64; 3]) -> u32 {
-    edge_where(shape, |e| near(e.middle, at))
-}
 
 /// The number of the one whole circle or arc at `height` in z.
 fn rim_at(shape: &Shape, height: f64) -> u32 {
@@ -232,11 +211,11 @@ fn a_wedges_edge_has_the_wedges_angle() {
 
 #[test]
 fn a_blades_edge_and_a_slits_are_told_apart() {
-    // A blade 10 long and 0.01 thick at its back: arctan(1/1000), by its series (x − x³/3),
-    // is 0.000999999666667 rad, 0.0572957604°. A block with that blade cut out of it, its tip
-    // at (10, 10), has the rest of a turn there.
-    let thin = 0.000_999_999_666_667 * 180.0 / PI;
-    let blade = prism(&[[0.0, 0.0], [10.0, 0.0], [10.0, 0.01]], 5.0);
+    // A blade 10 long and 0.03 thick at its back: arctan(3/1000), by its series (x − x³/3 +
+    // x⁵/5), is 0.0029999910000486 rad, 0.17188682°. A block with that blade cut out of it,
+    // its tip at (10, 10), has the rest of a turn there.
+    let thin = 0.002_999_991_000_048_6 * 180.0 / PI;
+    let blade = prism(&[[0.0, 0.0], [10.0, 0.0], [10.0, 0.03]], 5.0);
     let sides = edge_sides(&blade, edge_at(&blade, [0.0, 0.0, 2.5]), [0.0, 0.0, 2.5]).unwrap();
     assert_angle("the blade", &sides, thin, 1e-11);
     let slit = prism(
@@ -245,7 +224,7 @@ fn a_blades_edge_and_a_slits_are_told_apart() {
             [20.0, 0.0],
             [20.0, 10.0],
             [10.0, 10.0],
-            [20.0, 10.01],
+            [20.0, 10.03],
             [20.0, 20.0],
             [0.0, 20.0],
         ],
@@ -467,6 +446,82 @@ fn an_edge_to_a_cones_tip_has_the_normal_the_cone_tends_to_there() {
     assert_angle("the axis at the tip", &sides, 90.0, 1e-12);
 }
 
+/// A quarter turn about z of the triangle of the axis up to `height`, `radius` out along x at
+/// its foot, and its tip `past` along x from the axis.
+fn quarter_cone(radius: f64, height: f64, past: f64) -> Shape {
+    let about_z = Axis {
+        origin: [0.0; 3],
+        direction: [0.0, 0.0, 1.0],
+    };
+    let points = vec![[0.0; 3], [radius, 0.0, 0.0], [past, 0.0, height]];
+    revolve(&Profile { points }, &about_z, 90.0).unwrap().shape
+}
+
+#[test]
+fn a_tip_has_the_normal_the_cone_tends_to_whatever_its_radius_there_rounds_to() {
+    // At a cone's tip OCCT's radius is what rounding leaves of nothing, of either sign: below
+    // it, the surface's own normal there is of the cone's other half, into the body. A right
+    // angle either way, the slant out along (h, 0, r)/√(r² + h²).
+    for radius in 1..=12 {
+        for height in 1..=12 {
+            let (r, h) = (f64::from(radius), f64::from(height));
+            let shape = quarter_cone(r, h, 0.0);
+            let slant = edge_at(&shape, [r / 2.0, 0.0, h / 2.0]);
+            let sides = edge_sides(&shape, slant, [0.0, 0.0, h]).unwrap();
+            let long = (r * r + h * h).sqrt();
+            let out = [h / long, 0.0, r / long];
+            let want = [[out, unit(1, 1.0)], [unit(1, -1.0), out.map(|c| -c)]];
+            assert_sides(&format!("{r} by {h}"), &sides, want, 1e-12);
+            assert_angle(&format!("{r} by {h}"), &sides, 90.0, 1e-10);
+        }
+    }
+}
+
+#[test]
+fn a_tip_drawn_a_hair_off_its_axis_has_the_normal_the_cone_tends_to() {
+    // Within the 1e-7 mm a profile may cross its axis by, and OCCT takes for being on it, on
+    // either side: past it, the cone's surface at the tip is its other half's, inside out.
+    for past in [-9e-8, -5e-8, -3e-8, -1e-8, 1e-8, 3e-8, 9e-8] {
+        let shape = quarter_cone(5.0, 6.0, past);
+        let slant = edge_at(&shape, [2.5, 0.0, 3.0]);
+        for at in [
+            [5.0, 0.0, 0.0],
+            [2.5 + past / 2.0, 0.0, 3.0],
+            [past, 0.0, 6.0],
+        ] {
+            let sides = edge_sides(&shape, slant, at).unwrap();
+            assert_angle(&format!("{past} at {at:?}"), &sides, 90.0, 1e-5);
+        }
+    }
+}
+
+#[test]
+fn a_whole_cones_seam_is_smooth_to_its_tip_and_a_balls_to_its_poles() {
+    // Out along the slant's normal at x > 0, (6, 0, 5)/√61, and the ball's along z.
+    let cone = make(&Primitive::Cone {
+        radius1: 5.0,
+        radius2: 0.0,
+        height: 6.0,
+    })
+    .unwrap();
+    let d = 1.0 / 61f64.sqrt();
+    let seam = edge_at(&cone, [2.5, 0.0, 3.0]);
+    let ball = make(&Primitive::Sphere { radius: 10.0 }).unwrap();
+    let round = edge_at(&ball, [10.0, 0.0, 0.0]);
+    for (shape, edge, at, out) in [
+        (&cone, seam, [0.0, 0.0, 6.0], [6.0 * d, 0.0, 5.0 * d]),
+        (&cone, seam, [5.0, 0.0, 0.0], [6.0 * d, 0.0, 5.0 * d]),
+        (&ball, round, [0.0, 0.0, 10.0], unit(2, 1.0)),
+        (&ball, round, [0.0, 0.0, -10.0], unit(2, -1.0)),
+        (&ball, round, [6.0, 0.0, 8.0], [0.6, 0.0, 0.8]),
+    ] {
+        let sides = edge_sides(shape, edge, at).unwrap();
+        let want = [[out, unit(1, 1.0)], [out, unit(1, -1.0)]];
+        assert_sides(&format!("{at:?}"), &sides, want, 1e-12);
+        assert_angle(&format!("{at:?}"), &sides, 180.0, 1e-10);
+    }
+}
+
 #[test]
 fn an_edge_over_a_spheres_poles_has_the_spheres_normal_there() {
     // A quarter of a ball of radius 10, x and y over 0: a half circle from pole to pole on
@@ -660,19 +715,15 @@ fn a_point_on_an_edge_to_its_tolerance_is_projected_onto_it_and_one_past_is_refu
         ([5.0, 0.0, 5.0], 5.0),
         ([-3.0, 4.0, 0.0], 5.0),
     ] {
-        let refused = edge_sides(&shape, edge, point).unwrap_err();
-        let Refusal::EdgeSidesRefused {
-            edge: named,
-            trouble:
-                SidesTrouble::Off {
-                    distance,
-                    tolerance,
-                },
-        } = *refused.refusal()
+        let SidesTrouble::Off {
+            distance,
+            tolerance,
+            vertex_tolerance,
+        } = trouble(&shape, edge, point)
         else {
-            panic!("{refused:?}");
+            panic!("another trouble at {point:?}");
         };
-        assert_eq!((named, tolerance), (edge, 1e-7));
+        assert_eq!((tolerance, vertex_tolerance), (1e-7, 1e-7));
         assert!((distance - off).abs() <= 1e-15 * off.max(1.0), "{distance}");
     }
 }
@@ -690,52 +741,48 @@ fn a_point_within_an_edges_or_its_vertexs_own_tolerance_is_on_it() {
         "Ed\n 1e-07 1 1 0\n1  1 0 0 30",
         "Ed\n 0.01 1 1 0\n1  1 0 0 30",
     );
-    let rough_vertex = raised("Ve\n1e-07\n0 0 30\n", "Ve\n0.01\n0 0 30\n");
+    let rough_top = raised("Ve\n1e-07\n0 0 30\n", "Ve\n0.01\n0 0 30\n");
+    let rough_foot = raised("Ve\n1e-07\n0 0 0\n", "Ve\n0.01\n0 0 0\n");
     let edge = edge_at(&rough_edge, [0.0, 0.0, 15.0]);
-    assert_eq!(edge_at(&rough_vertex, [0.0, 0.0, 15.0]), edge);
-    let off = |shape: &Shape, point| match edge_sides(shape, edge, point) {
+    for shape in [&rough_top, &rough_foot] {
+        assert_eq!(edge_at(shape, [0.0, 0.0, 15.0]), edge);
+    }
+    // Where on the edge the point's taken to be, or the tolerances it's off it by.
+    let on = |shape: &Shape, point| match edge_sides(shape, edge, point) {
         Ok(sides) => {
             assert_eq!(inside_angle(&sides), Some(90.0), "{point:?}");
             Ok(sides.at)
         }
-        Err(e) => match *e.refusal() {
-            Refusal::EdgeSidesRefused {
-                trouble: SidesTrouble::Off { tolerance, .. },
+        Err(_) => match trouble(shape, edge, point) {
+            SidesTrouble::Off {
+                tolerance,
+                vertex_tolerance,
                 ..
-            } => Err(tolerance),
-            _ => panic!("{e:?}"),
+            } => Err((tolerance, vertex_tolerance)),
+            other => panic!("{other:?}"),
         },
     };
     // The edge's own: all along it, to 0.01 and not past.
-    assert_eq!(off(&rough_edge, [0.009, 0.0, 15.0]), Ok([0.0, 0.0, 15.0]));
-    assert_eq!(off(&rough_edge, [0.0, 0.011, 15.0]), Err(0.01));
-    // The vertex's: at that end alone, and off it to either side.
-    assert_eq!(off(&rough_vertex, [0.009, 0.0, 30.0]), Ok([0.0, 0.0, 30.0]));
-    assert_eq!(
-        off(&rough_vertex, [0.006, 0.0, 29.994]),
-        Ok([0.0, 0.0, 29.994])
-    );
-    assert_eq!(off(&rough_vertex, [0.0, 0.0, 30.011]), Err(1e-7));
-    assert_eq!(off(&rough_vertex, [0.009, 0.0, 15.0]), Err(1e-7));
-    assert_eq!(off(&rough_vertex, [0.009, 0.0, 0.0]), Err(1e-7));
+    assert_eq!(on(&rough_edge, [0.009, 0.0, 15.0]), Ok([0.0, 0.0, 15.0]));
+    assert_eq!(on(&rough_edge, [0.0, 0.011, 15.0]), Err((0.01, 1e-7)));
+    // A vertex's: at that end alone, and off it to either side.
+    for (shape, rough, smooth, inward) in
+        [(&rough_top, 30.0, 0.0, -1.0), (&rough_foot, 0.0, 30.0, 1.0)]
+    {
+        assert_eq!(on(shape, [0.009, 0.0, rough]), Ok([0.0, 0.0, rough]));
+        let beside = rough + 0.006 * inward;
+        assert_eq!(on(shape, [0.006, 0.0, beside]), Ok([0.0, 0.0, beside]));
+        let past = rough - 0.011 * inward;
+        assert_eq!(on(shape, [0.0, 0.0, past]), Err((1e-7, 0.01)));
+        assert_eq!(
+            on(shape, [0.009, 0.0, rough + 1.0 * inward]),
+            Err((1e-7, 0.01))
+        );
+        assert_eq!(on(shape, [0.009, 0.0, smooth]), Err((1e-7, 1e-7)));
+    }
 }
 
 // ---- Edges that haven't two sides ----
-
-#[track_caller]
-fn trouble(shape: &Shape, edge: u32, point: [f64; 3]) -> SidesTrouble {
-    let refused = edge_sides(shape, edge, point).unwrap_err();
-    match *refused.refusal() {
-        Refusal::EdgeSidesRefused {
-            edge: named,
-            trouble,
-        } => {
-            assert_eq!(named, edge);
-            trouble
-        }
-        _ => panic!("{refused:?}"),
-    }
-}
 
 #[test]
 fn a_pole_and_a_tip_have_no_sides() {
@@ -773,9 +820,9 @@ fn an_edge_faces_dont_lie_on_two_sides_of_is_refused_saying_how_many() {
                 }
                 Err(e) => match *e.refusal() {
                     Refusal::EdgeSidesRefused {
-                        trouble: SidesTrouble::Faces { count },
+                        trouble: SidesTrouble::NotTwo { sides },
                         ..
-                    } => count,
+                    } => sides,
                     _ => panic!("{e:?}"),
                 },
             })
@@ -798,7 +845,7 @@ fn an_edge_faces_dont_lie_on_two_sides_of_is_refused_saying_how_many() {
     assert_eq!(counted(&two), [0, 0, 22, 0, 1]);
     assert_eq!(
         trouble(&two, edge_at(&two, [10.0, 10.0, 5.0]), [10.0, 10.0, 5.0]),
-        SidesTrouble::Faces { count: 4 }
+        SidesTrouble::NotTwo { sides: 4 }
     );
     // A face that's internal or external in its shell bounds nothing: no side is its.
     for name in ["box_internal_face1.bin", "box_external_face1.bin"] {
@@ -830,7 +877,7 @@ fn a_face_inside_out_against_its_neighbours_is_refused() {
                     panic!("{e:?}");
                 };
                 assert_eq!((*kind, *named), (ElementKind::Edge, number));
-                assert!(problem.ends_with("one is inside out"), "{problem}");
+                assert!(problem.ends_with("one may be inside out"), "{problem}");
                 refused += 1;
             }
         }

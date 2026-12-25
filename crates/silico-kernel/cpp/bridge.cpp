@@ -646,46 +646,6 @@ DistanceOut point_distance(const Shape &shape, Kind kind, uint32_t index, const 
 }
 
 namespace {
-// A side a face has on an edge: the face's number, and whether the edge runs against its own
-// curve round the face, the face taken forward.
-struct EdgeUse {
-  int face;
-  bool against;
-};
-
-// The sides `faces` have on `edge`, in order of their numbers, a face's side along the edge's
-// curve before the one against it. A face that closes on itself along the edge has one of
-// each, and so has a face the edge lies inside (an internal edge, which a boolean can leave).
-// A face that bounds nothing (one internal or external to its solid) has none, nor has a face
-// the edge lies outside.
-std::vector<EdgeUse> edge_uses(const ShapeMap &faces, const TopoDS_Edge &edge) {
-  std::vector<EdgeUse> uses;
-  for (int number = 1; number <= faces.Extent(); ++number) {
-    const TopAbs_Orientation out = faces(number).Orientation();
-    if (out != TopAbs_FORWARD && out != TopAbs_REVERSED) {
-      continue;
-    }
-    size_t along = 0;
-    size_t against = 0;
-    for (TopExp_Explorer on(faces(number).Oriented(TopAbs_FORWARD), TopAbs_EDGE); on.More();
-         on.Next()) {
-      if (!on.Current().IsSame(edge)) {
-        continue;
-      }
-      const TopAbs_Orientation way = on.Current().Orientation();
-      if (way == TopAbs_FORWARD || way == TopAbs_INTERNAL) {
-        ++along;
-      }
-      if (way == TopAbs_REVERSED || way == TopAbs_INTERNAL) {
-        ++against;
-      }
-    }
-    uses.insert(uses.end(), along, EdgeUse{number, false});
-    uses.insert(uses.end(), against, EdgeUse{number, true});
-  }
-  return uses;
-}
-
 // The parameter of the point of `curve` nearest `point`: the least of its two ends and of
 // every foot of a perpendicular OCCT finds from the point, the first of those as near.
 double nearest_parameter(const BRepAdaptor_Curve &curve, const gp_Pnt &point) {
@@ -710,30 +670,19 @@ double nearest_parameter(const BRepAdaptor_Curve &curve, const gp_Pnt &point) {
   return nearest;
 }
 
-// Whether `point` is within the tolerance of one of `edge`'s vertices, or `least` where
-// that's more, of the vertex's point.
-bool at_a_vertex(const TopoDS_Edge &edge, const gp_Pnt &point, double least) {
-  for (TopExp_Explorer at(edge, TopAbs_VERTEX); at.More(); at.Next()) {
-    const TopoDS_Vertex &vertex = TopoDS::Vertex(at.Current());
-    if (BRep_Tool::Pnt(vertex).Distance(point) <=
-        std::max(BRep_Tool::Tolerance(vertex), least)) {
-      return true;
-    }
-  }
-  return false;
+// Whether `cross`, a cross product or a sum of them, is nothing beside `scale`, the product
+// of the lengths of the vectors it's of (or the sum of those products): one of them is
+// nothing, or they're nearer parallel than OCCT tells two directions apart.
+bool vanishes(const gp_Vec &cross, double scale) {
+  return !(cross.Magnitude() > Precision::Angular() * scale);
 }
 
-// Whether `cross`, the cross product of two vectors of these lengths, is nothing beside them:
-// one is nothing, or they lie along one line.
-bool vanishes(const gp_Vec &cross, double a, double b) {
-  return !(cross.Magnitude() > 1e-12 * a * b);
-}
-
-// The normal of `face`'s surface (Du × Dv, whichever way the face is turned), where `edge`
-// has the parameter `u`, into `normal`; false if it has none. Where the surface closes to a
-// point (a cone's tip, a sphere's pole) or its two directions fall into line, it's the one
-// the surface's normal tends to along the edge, from the side of `u` where `onward` says
-// most of the edge is.
+// The normal of `face`'s surface (Du × Dv, whichever way the face is turned) at the parameter
+// `u` of `edge`, into `normal`; false if it has none. `edge` is turned as the face has it: a
+// seam has two curves on its face's surface, one for each way, and that's how OCCT tells
+// which is asked for. Where the surface closes to a point (a cone's tip, a sphere's pole) or
+// its two directions fall into line, the normal is the one it tends to along the edge, from
+// the side of `u` where `onward` says most of the edge is.
 bool surface_normal(const TopoDS_Face &face, const TopoDS_Edge &edge, double u, bool onward,
                     gp_Dir &normal) {
   const BRepAdaptor_Surface surface(face, false);
@@ -753,18 +702,24 @@ bool surface_normal(const TopoDS_Face &face, const TopoDS_Edge &edge, double u, 
   gp_Vec du, dv;
   surface.D1(at.X(), at.Y(), point, du, dv);
   gp_Vec across = du.Crossed(dv);
-  // How far the point would move over the whole of the surface at this rate, either way.
-  const double by_u = du.Magnitude() * (surface.LastUParameter() - surface.FirstUParameter());
-  const double by_v = dv.Magnitude() * (surface.LastVParameter() - surface.FirstVParameter());
-  if (by_u <= Precision::Confusion() || by_v <= Precision::Confusion() ||
-      vanishes(across, du.Magnitude(), dv.Magnitude())) {
+  // Whether the surface closes to a point here: going the whole way over it in one of its
+  // parameters, at the rate it has here, goes no farther than OCCT tells two points apart,
+  // or, where that way is a loop, than round a circle of that radius (2π of it, and a little
+  // for rounding). A revolved tip can be drawn that far past its axis, where Du × Dv is of
+  // the cone's other half, inside out.
+  auto closes = [](const gp_Vec &rate, double range, bool loop) {
+    return rate.Magnitude() * range <= (loop ? 7.0 : 1.0) * Precision::Confusion();
+  };
+  if (closes(du, surface.LastUParameter() - surface.FirstUParameter(), surface.IsUClosed()) ||
+      closes(dv, surface.LastVParameter() - surface.FirstVParameter(), surface.IsVClosed()) ||
+      vanishes(across, du.Magnitude() * dv.Magnitude())) {
     // Du × Dv is nothing here, and beside here it grows as its derivative along the edge.
     gp_Vec duu, dvv, duv;
     surface.D2(at.X(), at.Y(), point, du, dv, duu, dvv, duv);
     const gp_Vec du_along = duu * along.X() + duv * along.Y();
     const gp_Vec dv_along = duv * along.X() + dvv * along.Y();
     across = du_along.Crossed(dv) + du.Crossed(dv_along);
-    if (vanishes(across, 1.0,
+    if (vanishes(across,
                  du_along.Magnitude() * dv.Magnitude() + du.Magnitude() * dv_along.Magnitude())) {
       return false;
     }
@@ -775,11 +730,48 @@ bool surface_normal(const TopoDS_Face &face, const TopoDS_Edge &edge, double u, 
   normal = gp_Dir(across);
   return true;
 }
+
+// The uses of `edge` by the boundaries of `faces`, in order of their numbers, one along the
+// edge's curve before one against it. A face that closes on itself along the edge has one of
+// each, and so has a face the edge lies inside (an internal edge, which a boolean can leave).
+// A face that bounds nothing (one internal or external to its solid) has none, nor has a face
+// the edge lies outside.
+rust::Vec<EdgeUse> edge_uses(const ShapeMap &faces, const TopoDS_Edge &edge) {
+  rust::Vec<EdgeUse> uses;
+  for (int number = 1; number <= faces.Extent(); ++number) {
+    const TopAbs_Orientation out = faces(number).Orientation();
+    if (out != TopAbs_FORWARD && out != TopAbs_REVERSED) {
+      continue;
+    }
+    size_t along = 0;
+    size_t against = 0;
+    for (TopExp_Explorer on(faces(number).Oriented(TopAbs_FORWARD), TopAbs_EDGE); on.More();
+         on.Next()) {
+      if (!on.Current().IsSame(edge)) {
+        continue;
+      }
+      const TopAbs_Orientation way = on.Current().Orientation();
+      if (way == TopAbs_FORWARD || way == TopAbs_INTERNAL) {
+        ++along;
+      }
+      if (way == TopAbs_REVERSED || way == TopAbs_INTERNAL) {
+        ++against;
+      }
+    }
+    EdgeUse use{};
+    use.face = static_cast<uint32_t>(number);
+    use.reversed = out == TopAbs_REVERSED;
+    for (size_t i = 0; i < along + against; ++i) {
+      use.against = i >= along;
+      uses.push_back(use);
+    }
+  }
+  return uses;
+}
 } // namespace
 
-EdgeSidesOut edge_sides(const Shape &shape, uint32_t index, const Point3 &point, double least) {
-  EdgeSidesOut out{};
-  out.status = SidesStatus::NoEdge;
+EdgeAt edge_at(const Shape &shape, uint32_t index, const Point3 &point) {
+  EdgeAt out{};
   ShapeMap edges;
   TopExp::MapShapes(shape.shape, TopAbs_EDGE, edges);
   out.edges = static_cast<uint32_t>(edges.Extent());
@@ -789,16 +781,8 @@ EdgeSidesOut edge_sides(const Shape &shape, uint32_t index, const Point3 &point,
   // Forward: along its own curve.
   const TopoDS_Edge edge =
       TopoDS::Edge(edges(static_cast<int>(index)).Oriented(TopAbs_FORWARD));
-  if (BRep_Tool::Degenerated(edge)) {
-    out.status = SidesStatus::Degenerate;
-    return out;
-  }
-  ShapeMap faces;
-  TopExp::MapShapes(shape.shape, TopAbs_FACE, faces);
-  const std::vector<EdgeUse> uses = edge_uses(faces, edge);
-  out.uses = static_cast<uint32_t>(uses.size());
-  if (uses.size() != 2) {
-    out.status = SidesStatus::NotTwo;
+  out.degenerate = BRep_Tool::Degenerated(edge);
+  if (out.degenerate) {
     return out;
   }
   const BRepAdaptor_Curve curve(edge);
@@ -809,42 +793,37 @@ EdgeSidesOut edge_sides(const Shape &shape, uint32_t index, const Point3 &point,
   const gp_Pnt at = curve.Value(u);
   out.at = point3(at.XYZ());
   out.distance = at.Distance(asked);
-  out.tolerance = std::max(BRep_Tool::Tolerance(edge), least);
-  if (!(out.distance <= out.tolerance) && !at_a_vertex(edge, asked, least)) {
-    out.status = SidesStatus::Off;
-    return out;
+  out.tolerance = BRep_Tool::Tolerance(edge);
+  for (TopExp_Explorer on(edge, TopAbs_VERTEX); on.More(); on.Next()) {
+    const TopoDS_Vertex &vertex = TopoDS::Vertex(on.Current());
+    out.vertices.push_back(
+        NearVertex{BRep_Tool::Pnt(vertex).Distance(asked), BRep_Tool::Tolerance(vertex)});
   }
   // The curve's direction: its first derivative, or, where that's nothing (it would take the
   // point under Precision::Confusion() along the whole edge), the next that isn't, turned the
   // way the curve goes.
   BRepLProp_CLProps local(curve, u, 1, Precision::Confusion() / (last - first));
-  if (!local.IsTangentDefined()) {
-    out.status = SidesStatus::NoDirection;
-    return out;
+  out.has_direction = local.IsTangentDefined();
+  if (out.has_direction) {
+    gp_Dir direction;
+    local.Tangent(direction);
+    out.direction = point3(direction.XYZ());
   }
-  gp_Dir tangent;
-  local.Tangent(tangent);
+  ShapeMap faces;
+  TopExp::MapShapes(shape.shape, TopAbs_FACE, faces);
+  out.uses = edge_uses(faces, edge);
   const bool onward = last - u >= u - first;
-  for (const EdgeUse &use : uses) {
-    const TopoDS_Face face = TopoDS::Face(faces(use.face).Oriented(TopAbs_FORWARD));
+  for (EdgeUse &use : out.uses) {
+    const TopoDS_Face face =
+        TopoDS::Face(faces(static_cast<int>(use.face)).Oriented(TopAbs_FORWARD));
     const TopoDS_Edge way =
         TopoDS::Edge(edge.Oriented(use.against ? TopAbs_REVERSED : TopAbs_FORWARD));
     gp_Dir normal;
-    if (!surface_normal(face, way, u, onward, normal)) {
-      out.status = SidesStatus::NoNormal;
-      out.face = static_cast<uint32_t>(use.face);
-      return out;
+    use.has_normal = surface_normal(face, way, u, onward, normal);
+    if (use.has_normal) {
+      use.normal = point3(normal.XYZ());
     }
-    // A face lies to the left of its edges as they run round it, looked at down its surface's
-    // normal; and its surface's normal is out of the body unless the face is reversed.
-    const gp_Dir into = normal.Crossed(use.against ? tangent.Reversed() : tangent);
-    if (faces(use.face).Orientation() == TopAbs_REVERSED) {
-      normal.Reverse();
-    }
-    out.sides.push_back(EdgeSideOut{static_cast<uint32_t>(use.face), point3(normal.XYZ()),
-                                    point3(into.XYZ())});
   }
-  out.status = SidesStatus::Found;
   return out;
 }
 

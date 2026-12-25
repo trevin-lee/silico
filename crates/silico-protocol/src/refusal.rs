@@ -589,7 +589,7 @@ impl Refusal {
             | Refusal::ReachesOutside { .. } => Some("thickness"),
             Refusal::LoopMisplaced { .. } => Some("path"),
             Refusal::EdgeSidesRefused { trouble, .. } => Some(match trouble {
-                SidesTrouble::Degenerate | SidesTrouble::Faces { .. } => "edge",
+                SidesTrouble::Degenerate | SidesTrouble::NotTwo { .. } => "edge",
                 SidesTrouble::Off { .. }
                 | SidesTrouble::NoDirection
                 | SidesTrouble::NoNormal { .. } => "point",
@@ -1449,27 +1449,36 @@ fn sides_refused(
             ),
             another_edge,
         ),
-        SidesTrouble::Faces { count: 0 } => (
+        SidesTrouble::NotTwo { sides: 0 } => (
             format!("{edge} is on no face, so it has no sides"),
             another_edge,
         ),
-        SidesTrouble::Faces { count: 1 } => (
+        SidesTrouble::NotTwo { sides: 1 } => (
             format!("{edge} has a face on one side only (the shape is open there)"),
             another_edge,
         ),
-        SidesTrouble::Faces { count } => (
-            format!("faces lie on {count} sides of {edge}, not 2 (solids touch along it)"),
+        SidesTrouble::NotTwo { sides } => (
+            format!("faces lie on {sides} sides of {edge}, not 2 (solids touch along it)"),
             another_edge,
         ),
         SidesTrouble::Off {
             distance,
             tolerance,
+            vertex_tolerance,
         } => (
             // Exactly: a point just past the tolerance would read as at it, rounded.
             format!(
-                "the point is {} mm from {edge}, and a point is on it within {} mm",
+                "the point is {} mm from {edge}, and a point is on it within {} mm{}",
                 format_number(*distance),
-                format_number(*tolerance)
+                format_number(*tolerance),
+                if vertex_tolerance > tolerance {
+                    format!(
+                        ", or within {} mm of its nearest vertex",
+                        format_number(*vertex_tolerance)
+                    )
+                } else {
+                    String::new()
+                }
             ),
             "ask at a point on the edge",
         ),
@@ -1731,21 +1740,21 @@ mod tests {
                 vec![edge],
             ),
             (
-                SidesTrouble::Faces { count: 0 },
+                SidesTrouble::NotTwo { sides: 0 },
                 "Edge7 is on no face, so it has no sides",
                 "ask about an edge where two faces of a solid meet",
                 "edge",
                 vec![edge],
             ),
             (
-                SidesTrouble::Faces { count: 1 },
+                SidesTrouble::NotTwo { sides: 1 },
                 "Edge7 has a face on one side only (the shape is open there)",
                 "ask about an edge where two faces of a solid meet",
                 "edge",
                 vec![edge],
             ),
             (
-                SidesTrouble::Faces { count: 4 },
+                SidesTrouble::NotTwo { sides: 4 },
                 "faces lie on 4 sides of Edge7, not 2 (solids touch along it)",
                 "ask about an edge where two faces of a solid meet",
                 "edge",
@@ -1755,8 +1764,21 @@ mod tests {
                 SidesTrouble::Off {
                     distance: 1.000_000_1e-7,
                     tolerance: 1e-7,
+                    vertex_tolerance: 1e-7,
                 },
                 "the point is 1.0000001e-7 mm from Edge7, and a point is on it within 1e-7 mm",
+                "ask at a point on the edge",
+                "point",
+                vec![edge],
+            ),
+            // The vertex's tolerance is said only where it lets a point be farther.
+            (
+                SidesTrouble::Off {
+                    distance: 0.011,
+                    tolerance: 1e-7,
+                    vertex_tolerance: 0.01,
+                },
+                "the point is 0.011 mm from Edge7, and a point is on it within 1e-7 mm, or within 0.01 mm of its nearest vertex",
                 "ask at a point on the edge",
                 "point",
                 vec![edge],

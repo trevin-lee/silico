@@ -950,12 +950,13 @@ impl KernelRequest<EdgeSides> {
     /// ([`Op::EdgeSides`], docs/design/simulation.md, section 8): each of its two faces'
     /// outward normal there, and the way into it from the edge, by the kernel's own surfaces,
     /// where the point is projected onto the edge. A reply no edge has is the worker's fault
-    /// ([`EdgeSides::fault`]).
+    /// ([`EdgeSides::fault`], which can't tell whether it's of the edge asked about).
     ///
     /// Refused before anything is sent, naming `edge` or `point`, for an edge numbered 0, or a
     /// point that isn't finite or is past [`silico_protocol::MAX_POINT_COORDINATE`] of the
     /// origin ([`silico_protocol::check_edge_sides`]). The worker refuses an edge that hasn't
-    /// two sides, or a point off it ([`silico_protocol::Refusal::EdgeSidesRefused`]).
+    /// two sides, or a point off it ([`silico_protocol::Refusal::EdgeSidesRefused`]), and the
+    /// error keeps why as data ([`crate::simulation::sides_trouble`]).
     pub fn edge_sides(shape: &ShapeData, edge: u32, point: [f64; 3]) -> Result<Self, Error> {
         if let Err(refusal) = silico_protocol::check_edge_sides(edge, point) {
             return Err(crate::worker::failure_error(
@@ -2179,9 +2180,17 @@ mod tests {
         );
         assert_eq!(
             e.cause(),
-            Some("faces 2 and 6 run along the edge the same way, so one is inside out")
+            Some(
+                "faces 2 and 6 don't run along the edge against each other, as a solid's do: \
+                 one may be inside out"
+            )
         );
         assert_eq!(e.suggestion(), Some("start a new kernel worker"));
+        // An edge's point past any the core asks about, or any solid has.
+        let mut far = good;
+        far.at = [1e300, 0.0, 1.0];
+        let e = answer(Reply::EdgeSides(far)).unwrap_err();
+        assert_eq!(e.code(), ErrorCode::ProtocolError, "{e}");
         let e = answer(Reply::Mesh(triangle())).unwrap_err();
         assert_eq!(e.code(), ErrorCode::ProtocolError, "{e}");
     }

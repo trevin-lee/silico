@@ -4,20 +4,22 @@
 //!
 //! [`KernelRequest::edge_sides`]: crate::kernel::KernelRequest::edge_sides
 
-use silico_protocol::EdgeSides;
 use silico_protocol::vec3::dot;
+use silico_protocol::{EdgeSides, Refusal, SidesTrouble};
 
-/// How near nothing or a whole turn an inside angle is too near to tell which, in degrees.
+use crate::Error;
+
+/// Within this many degrees of 0 or of 360, an inside angle can't be told from the other.
 /// Either way the edge's two faces lie on each other there: the body is a blade's edge between
-/// them, or all but a slit between them, and only how each curves away says which. It's far
-/// past what the kernel's directions are off by, and far under any angle a warning is judged
-/// at.
-const TOO_NEAR: f64 = 0.01;
+/// them, or all but a slit between them, and only how each curves away says which. It's past
+/// what the kernel's directions are off by at an edge it only approximates, and a tenth of
+/// the 1° a warning is judged at.
+const TOO_NEAR: f64 = 0.1;
 
 /// The angle inside the body between an edge's two faces at a point of it, in degrees: 90 at a
 /// box's edge, 270 in the inner corner of an L, 180 where the two run smoothly into each other
 /// or are one face. An outer edge is under 180 and an inner one past it, by as much as the two
-/// outward normals turn from or toward each other. `None` where it's within 0.01° of nothing
+/// outward normals turn from or toward each other. `None` where it's within 0.1° of nothing
 /// or of a whole turn, which the faces' directions can't tell apart.
 ///
 /// The angle is turned from one face's way in to the other's, through the body. Its sine is
@@ -33,4 +35,16 @@ pub fn inside_angle(edge: &EdgeSides) -> Option<f64> {
     (TOO_NEAR..=360.0 - TOO_NEAR)
         .contains(&angle)
         .then_some(angle)
+}
+
+/// Why the kernel refused to give an edge's sides, if `error` is its refusal to: what a
+/// warning acts on, where the error's own words are for a reader.
+pub fn sides_trouble(error: &Error) -> Option<SidesTrouble> {
+    match error.worker_failure() {
+        Some(("EdgeSides", failure)) => match failure.refusal {
+            Refusal::EdgeSidesRefused { trouble, .. } => Some(trouble),
+            _ => None,
+        },
+        _ => None,
+    }
 }

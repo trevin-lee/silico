@@ -30,7 +30,7 @@ use crate::document::Proportion;
 
 pub use balance::Balance;
 pub use deck::{Deck, FixtureKind, ShownFixture, ShownLoad, Static};
-pub use edges::inside_angle;
+pub use edges::{inside_angle, sides_trouble};
 pub use element::{NodeStress, Tensor, von_mises};
 pub use fault::{Fault, Missed};
 pub use results::Answer;

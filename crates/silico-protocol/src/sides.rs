@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::distance::{check_element, check_point};
 use crate::vec3::{cross, dot, norm};
-use crate::{ElementRef, NORMAL_LENGTH_TOLERANCE, Refusal};
+use crate::{ElementRef, MAX_POINT_COORDINATE, NORMAL_LENGTH_TOLERANCE, Refusal};
 
 /// An edge's two sides at `at`, the edge's own point nearest the one asked about, in order of
 /// their faces' numbers. A face that closes on itself along the edge (a cylinder, at its seam)
@@ -35,12 +35,16 @@ pub enum SidesTrouble {
     /// The edge is a point where a surface closes (a sphere's pole, a cone's tip): it has no
     /// direction, so nothing is a side of it.
     Degenerate,
-    /// Faces lie on `count` sides of the edge, not two: none, one where the shape is open, or
-    /// more where solids touch along it. A face that closes on itself there lies on two.
-    Faces { count: u32 },
-    /// The point is `distance` mm from the edge, past the `tolerance` within which a point is
-    /// on it.
-    Off { distance: f64, tolerance: f64 },
+    /// The edge has `sides` sides, not two: none on no face, one where the shape is open, or
+    /// more where solids touch along it. A face that closes on itself there is two of them.
+    NotTwo { sides: u32 },
+    /// The point is `distance` mm from the edge, and it's on it within `tolerance` alone, or
+    /// within `vertex_tolerance` of the vertex it's nearest.
+    Off {
+        distance: f64,
+        tolerance: f64,
+        vertex_tolerance: f64,
+    },
     /// The edge's curve has no direction at the point.
     NoDirection,
     /// `face` has no normal at the point, nor one it tends to along the edge.
@@ -49,8 +53,8 @@ pub enum SidesTrouble {
 
 /// Why the sides of the edge numbered `edge` can't be asked for at `point`, if they can't
 /// ([`crate::Op::EdgeSides`]): the edge is numbered 0, which numbers nothing (edges are
-/// numbered from 1), or the point isn't finite or is past
-/// [`MAX_POINT_COORDINATE`](crate::MAX_POINT_COORDINATE) of the origin along an axis; the edge's reason first. The core's request, the worker, and the
+/// numbered from 1), or the point isn't finite or is past [`MAX_POINT_COORDINATE`] of the
+/// origin along an axis; the edge's reason first. The core's request, the worker, and the
 /// fake kernel each refuse by it.
 pub fn check_edge_sides(edge: u32, point: [f64; 3]) -> Result<(), Refusal> {
     check_element(ElementRef::edge(edge), "edge")?;
@@ -58,16 +62,24 @@ pub fn check_edge_sides(edge: u32, point: [f64; 3]) -> Result<(), Refusal> {
 }
 
 impl EdgeSides {
-    /// What's wrong with it, if it's no edge's sides: a point that isn't finite, a face
-    /// numbered 0 or out of order, a direction that isn't a unit vector (within
-    /// [`NORMAL_LENGTH_TOLERANCE`]), a way into a face that isn't square to its normal, or two
-    /// faces that run along the edge the same way. A solid's two faces run along an edge
-    /// against each other, seen each from outside, or one of them is inside out, and nothing
-    /// read from its normal would be true. The worker checks what it answers by it, and the
-    /// core what it's given.
+    /// What's wrong with it, if it's no edge's sides: a point that isn't finite or is past
+    /// [`MAX_POINT_COORDINATE`] of the origin along an axis, a face numbered 0 or out of order,
+    /// a direction that isn't a unit vector (within [`NORMAL_LENGTH_TOLERANCE`]), a way into a
+    /// face that isn't square to its normal, or two faces that don't run along the edge
+    /// against each other. A solid's do, seen each from outside; where they run the same way
+    /// one of them is inside out, and nothing read from its normal would be true. Which way is
+    /// all that's asked: an edge OCCT only approximates lies a little out of its own faces, so
+    /// the two aren't quite opposite there.
+    ///
+    /// The worker checks what it answers by it, and the core what it's given. The core has no
+    /// shape, so it can't check that `at` is on the edge asked about.
     pub fn fault(&self) -> Option<String> {
-        if !self.at.iter().all(|c| c.is_finite()) {
-            return Some(format!("its point {:?} isn't finite", self.at));
+        // Written so NaN fails.
+        if !self.at.iter().all(|c| c.abs() <= MAX_POINT_COORDINATE) {
+            return Some(format!(
+                "its point {:?} isn't within {MAX_POINT_COORDINATE} mm of the origin",
+                self.at
+            ));
         }
         let [a, b] = &self.sides;
         if a.face == 0 || a.face > b.face {
@@ -97,7 +109,8 @@ impl EdgeSides {
         let along = |side: &EdgeSide| cross(side.normal, side.into);
         (dot(along(a), along(b)) >= 0.0).then(|| {
             format!(
-                "faces {} and {} run along the edge the same way, so one is inside out",
+                "faces {} and {} don't run along the edge against each other, as a solid's do: \
+                 one may be inside out",
                 a.face, b.face
             )
         })
@@ -183,19 +196,27 @@ mod tests {
         near.sides[0].normal = [1.000_000_9, 0.0, 0.0];
         near.sides[1].into = [-1.0, 0.0, 9e-7];
         assert_eq!(near.fault(), None);
+        // Square to the tolerance itself, and as far off as a point asked about may be.
+        near.sides[1].into = [-1.0, 0.0, 1e-6];
+        near.at = [MAX_POINT_COORDINATE, -MAX_POINT_COORDINATE, 0.0];
+        assert_eq!(near.fault(), None);
     }
 
     #[test]
     fn what_no_edge_has_is_said_with_its_values() {
         type Change = fn(&mut EdgeSides);
-        let cases: [(Change, &str); 12] = [
+        let cases: [(Change, &str); 13] = [
             (
                 |s| s.at[2] = f64::NAN,
-                "its point [1.0, 0.5, NaN] isn't finite",
+                "its point [1.0, 0.5, NaN] isn't within 1000000000000 mm of the origin",
             ),
             (
                 |s| s.at[0] = f64::NEG_INFINITY,
-                "its point [-inf, 0.5, 1.0] isn't finite",
+                "its point [-inf, 0.5, 1.0] isn't within 1000000000000 mm of the origin",
+            ),
+            (
+                |s| s.at[1] = -1.000_000_000_001e12,
+                "its point [1.0, -1000000000001.0, 1.0] isn't within 1000000000000 mm of the origin",
             ),
             (
                 |s| s.sides[0].face = 0,
@@ -233,14 +254,14 @@ mod tests {
             (
                 // The top turned inside out: its normal into the box.
                 |s| s.sides[1].normal = [0.0, 0.0, -1.0],
-                "faces 1 and 2 run along the edge the same way, so one is inside out",
+                "faces 1 and 2 don't run along the edge against each other, as a solid's do: one may be inside out",
             ),
             (
                 // Neither along the other nor against it: no edge has both.
                 |s| {
                     s.sides[1].normal = [0.0, 1.0, 0.0];
                 },
-                "faces 1 and 2 run along the edge the same way, so one is inside out",
+                "faces 1 and 2 don't run along the edge against each other, as a solid's do: one may be inside out",
             ),
         ];
         for (change, said) in cases {

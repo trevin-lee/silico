@@ -1740,10 +1740,12 @@ fn failure_error_with_edge_names(
     // keeps it as data, for the core that reads it to word (no other error is cached); and
     // its refusal of a thick solid, for a shell's step to word as the shell's, its faces
     // named as the document names them (`shell::Shell::refused`), and of a draft, for a
-    // draft's alike (`draft::Draft::refused`).
+    // draft's alike (`draft::Draft::refused`); and of an edge's sides, for a study's warnings
+    // to act on the reason (`simulation::sides_trouble`).
     let words = (kind == WorkerKind::Kernel
-        && (MEASURES.contains(&op) && names.is_none() || op == "ThickSolid" || op == "Draft"))
-        .then(|| failure.clone());
+        && (MEASURES.contains(&op) && names.is_none()
+            || ["ThickSolid", "Draft", "EdgeSides"].contains(&op)))
+    .then(|| failure.clone());
     let described = failure.refusal.describe(failure.cause.as_deref(), &name);
     // Why it failed: OCCT's words where it threw; otherwise the refusal's.
     let why = failure

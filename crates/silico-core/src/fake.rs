@@ -1309,11 +1309,11 @@ fn point_distance(
 
 /// The fake's sides of the edge numbered `edge` at `point`, of a shape of `count` edges whose
 /// faces have the edges `faces` lists: the edge runs from (n, 0, 0) to (n, 1, 0), its number
-/// `n`, as its description has it (`described`). An edge two faces
-/// have is a box's outer edge, the first face up its top and the second its side, 90° inside;
-/// one that's one face's alone is taken for a seam in a flat face (a sphere's pole too, which
-/// the fake doesn't tell apart). An edge on no face or on more than two, one the shape hasn't,
-/// and a point off the edge are refused as a worker refuses them, in the same words.
+/// `n`, as its description has it (`described`). An edge two faces have is a box's outer
+/// edge, the first face up its top and the second its side, 90° inside; one that's one face's
+/// alone is taken for a seam in a flat face (a sphere's pole too, which the fake doesn't tell
+/// apart). An edge on no face or on more than two, one the shape hasn't, and a point off the
+/// edge are refused as a worker refuses them, in the same words.
 fn edge_sides(faces: &[Vec<u32>], count: u32, edge: u32, point: [f64; 3]) -> Result<Reply, Error> {
     use silico_protocol::{EdgeSide, EdgeSides, LENGTH_TOLERANCE, Refusal, SidesTrouble};
     let refused = |refusal| {
@@ -1344,10 +1344,10 @@ fn edge_sides(faces: &[Vec<u32>], count: u32, edge: u32, point: [f64; 3]) -> Res
         [face] => [side(face, up, back), side(face, up, x)],
         [top, beside] => [side(top, up, back), side(beside, x, down)],
         _ => {
-            let count = u32::try_from(on.len()).unwrap_or(u32::MAX);
+            let sides = u32::try_from(on.len()).unwrap_or(u32::MAX);
             return refused(Refusal::EdgeSidesRefused {
                 edge,
-                trouble: SidesTrouble::Faces { count },
+                trouble: SidesTrouble::NotTwo { sides },
             });
         }
     };
@@ -1360,6 +1360,7 @@ fn edge_sides(faces: &[Vec<u32>], count: u32, edge: u32, point: [f64; 3]) -> Res
             trouble: SidesTrouble::Off {
                 distance,
                 tolerance: LENGTH_TOLERANCE,
+                vertex_tolerance: LENGTH_TOLERANCE,
             },
         });
     }
@@ -5058,7 +5059,9 @@ mod tests {
             assert_eq!(e.message(), message);
             assert_eq!(e.code(), ErrorCode::InvalidInput);
         }
+        // To its tolerance of its end, and to its tolerance beside it.
         assert_eq!(sides(3, [3.0, -9e-8, 0.0]).at, [3.0, 0.0, 0.0]);
+        assert_eq!(sides(3, [3.0, 0.5, 1e-7]).at, [3.0, 0.5, 0.0]);
     }
 
     #[test]

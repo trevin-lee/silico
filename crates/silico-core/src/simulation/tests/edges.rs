@@ -1,6 +1,6 @@
 //! The angle inside a body at an edge, from the edge's two sides.
 
-use silico_protocol::{EdgeSide, EdgeSides};
+use silico_protocol::{EdgeSide, EdgeSides, Refusal, SidesTrouble};
 
 use super::super::*;
 
@@ -59,20 +59,57 @@ fn the_angle_inside_is_the_bodys_over_a_whole_turn() {
 
 #[test]
 fn faces_all_but_on_each_other_have_no_angle_to_tell() {
-    // A slope of 1 in 5,000 is 0.01146°, and of 1 in 6,000 0.00955°: either side of 0.01°.
-    // Its cosine is 1 to 2e-8, which moves the angle by nothing.
-    for (sine, told) in [(1.0 / 5000.0, true), (1.0 / 6000.0, false), (0.0, false)] {
-        for (sine, whole) in [(sine, 0.0), (-sine, 360.0)] {
-            let sides = corner(1.0, sine);
+    // A slope of 1 in 500 is 0.1146°, and of 1 in 600 0.0955°: either side of 0.1°. Its
+    // angle is its arctangent, by its series, x − x³/3.
+    for (slope, told) in [(1.0 / 500.0, true), (1.0 / 600.0, false), (0.0, false)] {
+        for (slope, whole) in [(slope, 0.0), (-slope, 360.0)] {
+            let sides = corner(1.0, slope);
             let angle = inside_angle(&sides);
-            assert_eq!(angle.is_some(), told, "{sine}: {angle:?}");
+            assert_eq!(angle.is_some(), told, "{slope}: {angle:?}");
             assert_eq!(inside_angle(&swapped(sides)), angle);
             if let Some(angle) = angle {
-                let want = whole + sine * 180.0 / std::f64::consts::PI;
-                assert!((angle - want).abs() < 1e-8, "{angle}°, not {want}°");
+                let turned = slope - slope * slope * slope / 3.0;
+                let want = whole + turned * 180.0 / std::f64::consts::PI;
+                assert!((angle - want).abs() < 1e-10, "{angle}°, not {want}°");
             }
         }
     }
     // Nor do sides that aren't numbers.
     assert_eq!(inside_angle(&corner(f64::NAN, 1.0)), None);
+}
+
+#[test]
+fn why_an_edge_has_no_sides_is_data_and_no_other_errors_reason_is_taken_for_it() {
+    use crate::worker::failure_error;
+    let failed = |op, refusal| failure_error(op, silico_protocol::Failure::new(refusal));
+    // A pinched solid's edge, on four sides of which faces lie, and a piece numbered for the
+    // wrong edge: a warning tells one from the other, and from an edge there isn't.
+    for trouble in [
+        SidesTrouble::NotTwo { sides: 4 },
+        SidesTrouble::Off {
+            distance: 5.0,
+            tolerance: 1e-7,
+            vertex_tolerance: 1e-7,
+        },
+    ] {
+        let refusal = Refusal::EdgeSidesRefused { edge: 5, trouble };
+        assert_eq!(sides_trouble(&failed("EdgeSides", refusal)), Some(trouble));
+    }
+    let missing = Refusal::ElementMissing {
+        parameter: "edge".to_owned(),
+        element: silico_protocol::ElementRef::edge(13),
+        count: 12,
+    };
+    assert_eq!(sides_trouble(&failed("EdgeSides", missing)), None);
+    let undrafted = Refusal::DraftAddRefused {
+        face: 2,
+        status: silico_protocol::DraftStatus::NoError,
+        problem: None,
+    };
+    assert_eq!(sides_trouble(&failed("Draft", undrafted)), None);
+    let edge = Refusal::EdgeSidesRefused {
+        edge: 5,
+        trouble: SidesTrouble::Degenerate,
+    };
+    assert_eq!(sides_trouble(&failed("Fillet", edge)), None);
 }

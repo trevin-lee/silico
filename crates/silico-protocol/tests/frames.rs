@@ -1178,11 +1178,12 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
             trouble: SidesTrouble::Off {
                 distance: f64::MAX,
                 tolerance: 1e-7,
+                vertex_tolerance: f64::MIN_POSITIVE,
             },
         })),
         Err(Failure::new(Refusal::EdgeSidesRefused {
             edge: u32::MAX,
-            trouble: SidesTrouble::Faces { count: 0 },
+            trouble: SidesTrouble::NotTwo { sides: 0 },
         })),
     ];
     let indices: std::collections::BTreeSet<usize> = results
