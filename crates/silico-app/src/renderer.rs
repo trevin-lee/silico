@@ -192,10 +192,9 @@ pub fn on_eframe(render_state: &egui_wgpu::RenderState) -> Result<OnGpu<Renderer
 /// `render` command's, so they're in the render worker's look, not this one: `render` takes
 /// no look.
 pub fn look() -> Look {
-    let rgb = |[r, g, b, _]: theme::Rgba8| [r, g, b];
     Look {
-        body: rgb(theme::VIEWPORT_BODY),
-        edge: rgb(theme::VIEWPORT_EDGE),
+        body: theme::rgb_of(theme::VIEWPORT_BODY),
+        edge: theme::rgb_of(theme::VIEWPORT_EDGE),
         edge_width: theme::VIEWPORT_EDGE_WIDTH,
         outline_reach: (theme::VIEWPORT_SELECTION_EDGE_WIDTH - theme::VIEWPORT_EDGE_WIDTH) / 2.0,
     }

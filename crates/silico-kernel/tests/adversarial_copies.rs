@@ -820,6 +820,13 @@ enum Volume {
     Refused,
 }
 
+/// Whether OCCT's reach takes in anything of `placements`' copies that doesn't meet
+/// ([`merged_unmet`]), so that their volume isn't held.
+fn reaches_unmet(placements: &[Placement], cut: bool) -> bool {
+    let footprints = footprints_of(placements);
+    merged_unmet(&footprints, fuzzy_value(&footprints, height(cut))).is_some()
+}
+
 /// The property, for one case: a request the check admits gives a valid result whose
 /// volume is between the base's and the base's with every copy (a fuse) or with every copy
 /// removed (a cut), or a structured refusal of the kernel's; never a crash, never a result
@@ -844,9 +851,7 @@ fn copies_are_sound(
             prop_assert_eq!(made.shape.valid(), Some(true));
             prop_assert_eq!(made.history.inputs.len(), placements.len() + 1);
             let v = k.summarize(&made.shape).unwrap().volume;
-            let footprints = footprints_of(placements);
-            let fuzzy = fuzzy_value(&footprints, height(cut));
-            if merged_unmet(&footprints, fuzzy).is_some() {
+            if reaches_unmet(placements, cut) {
                 return Ok(Volume::Unheld);
             }
             let slack = 1e-7 * 100.0;
@@ -883,24 +888,62 @@ fn random_placements_build_a_valid_result_within_the_volumes_they_could_have() {
         rng_seed: proptest::test_runner::RngSeed::Fixed(0x00c0_b1e5),
         ..ProptestConfig::default()
     };
-    proptest!(config, |(
-        placements in proptest::collection::vec(placement(), 1..5),
-        cut in any::<bool>(),
-    )| {
+    proptest!(config, |((placements, cut) in cases())| {
         prop_assume!(silico_protocol::check_copies(&placements, false).is_ok());
         let volume = copies_are_sound(&mut worker.borrow_mut(), &inputs, &placements, cut)?;
-        if matches!(volume, Volume::Unheld) {
+        if !matches!(volume, Volume::Held) {
             unheld.set(unheld.get() + 1);
         }
     });
-    // The volume is held on all but a few: a wider `merged_unmet` would empty the property.
-    // This seed's cases leave 151 of 1,000 unheld, most of them a hair (1.01e-7) apart, the
-    // generator's own edge value and the fifth counterexample's gap (random seeds, one in
-    // seven: 86,334 of 600,000).
+    // The volume is held on all but a few: the kernel refuses hardly any (none of ten seeds'
+    // 1,000), and one case in seven is within OCCT's reach
+    // (`one_random_case_in_seven_is_within_occts_reach`, which holds that rate sharply). So of
+    // 1,000 cases 143.9 are unheld on average, give or take 11.1 (√(n p (1 − p))), and more
+    // than 200 at about one seed in two million. This seed leaves 151, and the gate's 157.
     assert!(
-        unheld.get() <= 160,
+        unheld.get() <= 200,
         "{} cases' volume not held",
         unheld.get()
+    );
+}
+
+/// The random placements' cases: one to four copies, fused or cut.
+fn cases() -> impl Strategy<Value = (Vec<Placement>, bool)> {
+    (proptest::collection::vec(placement(), 1..5), any::<bool>())
+}
+
+#[test]
+fn one_random_case_in_seven_is_within_occts_reach() {
+    use proptest::strategy::ValueTree;
+    // Where `merged_unmet` says OCCT's reach takes in what doesn't meet, the property above
+    // holds no volume, so a wider rule would quietly empty it. Its rate, no kernel asked, most
+    // of them a hair (1.01e-7) apart, the generator's own edge value and the fifth
+    // counterexample's gap: 86,334 of 600,000 in random seeds and 14,420 of this one's first
+    // 100,000, so of 20,000 about 2,878, give or take 49.6 (√(n p (1 − p))). Five of those
+    // either way: a rate a tenth higher or lower fails.
+    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig {
+        failure_persistence: None,
+        rng_seed: proptest::test_runner::RngSeed::Fixed(0x00c0_b1e5),
+        ..ProptestConfig::default()
+    });
+    let (mut drawn, mut refused, mut reached) = (0_u32, 0_u32, 0_u32);
+    while drawn < 20_000 {
+        let (placements, cut) = cases().new_tree(&mut runner).unwrap().current();
+        if silico_protocol::check_copies(&placements, false).is_err() {
+            // About one draw in eleven, 2,000 or so for these 20,000 cases.
+            refused += 1;
+            assert!(
+                refused <= 2_300,
+                "check_copies refused {refused}, {drawn} taken"
+            );
+            continue;
+        }
+        drawn += 1;
+        reached += u32::from(reaches_unmet(&placements, cut));
+    }
+    assert!(
+        (2_630..=3_126).contains(&reached),
+        "{reached} of {drawn} within OCCT's reach"
     );
 }
 

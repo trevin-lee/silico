@@ -764,7 +764,7 @@ fn feature<P: Clients + 'static>(
     next_frame: &mut bool,
 ) -> properties::CardOut {
     let mut sub = properties::body(
-        &format!("{} · ", crate::timeline::kind_words(entry.kind)),
+        &format!("{} · ", silico_ui::words::kind_words(entry.kind)),
         theme::PROPERTY_HEAD_SUB,
     );
     sub.sections.iter_mut().for_each(|section| {

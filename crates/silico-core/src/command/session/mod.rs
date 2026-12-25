@@ -684,16 +684,19 @@ impl<P: Clients + 'static> Sessions<P> {
     /// the gate. The session opens even if the gate refuses the document, holding it and the
     /// gate's problems (decision 21). With `create`, writes a new, empty document at `path`
     /// in canonical form first, refusing if anything is there. Refused if the file is open
-    /// in another session of this process (by any path to it), if [`MAX_SESSIONS`] are open
-    /// or opening, or if `path` isn't UTF-8 (a response couldn't name it exactly). The
-    /// session's ID is taken when the open is asked for, since its thread is named by it:
-    /// an open refused on that thread (no such file, open already) uses an ID no session
-    /// then has, and one refused here (a path not UTF-8, too many open, the sessions
-    /// closing) uses none. From the call, the session is opening: a command naming it,
-    /// sent before the open answers, waits behind the open and runs once it opens, as if
-    /// sent after (a queued command in the session's queue, first; a published read
-    /// started as it opens), or, if it doesn't open, is refused as naming no session open,
-    /// exactly as one sent after the refusal is, whatever the open came to.
+    /// in another session of this process (by any path to it), that session the refusal's
+    /// one candidate where going on in it is working on this file (#524: not where its own
+    /// path no longer leads here, or leads here at another session's path, nor during its
+    /// Save As, nor with `create`),
+    /// if [`MAX_SESSIONS`] are open or opening, or if `path` isn't UTF-8 (a response
+    /// couldn't name it exactly). The session's ID is taken when the open is asked for,
+    /// since its thread is named by it: an open refused on that thread (no such file, open
+    /// already) uses an ID no session then has, and one refused here (a path not UTF-8, too
+    /// many open, the sessions closing) uses none. From the call, the session is opening: a
+    /// command naming it, sent before the open answers, waits behind the open and runs once
+    /// it opens, as if sent after (a queued command in the session's queue, first; a
+    /// published read started as it opens), or, if it doesn't open, is refused as naming no
+    /// session open, exactly as one sent after the refusal is, whatever the open came to.
     pub fn open(&self, path: impl Into<PathBuf>, create: bool) -> Running<Opened> {
         // Every response names the session's path exactly, so one it can't name isn't opened
         // (or made), and takes no ID; from here on it's UTF-8, as the session holds it.
@@ -811,7 +814,9 @@ impl<P: Clients + 'static> Sessions<P> {
     /// without the client saying so. It never reads the file (decision 2), so a file gone or
     /// changed never keeps it open. It doesn't cancel the command ahead of it: commands run
     /// in the order they arrive, each to its end (the design's section 3), and stopping one
-    /// is said by naming it ([`cancel`](Self::cancel)).
+    /// is said by naming it ([`cancel`](Self::cancel)). Nor does it wait for its file's
+    /// comparison on disk: one whose read hangs (a stalled network mount) holds its thread
+    /// and the session's bytes until the read ends ([`crate::disk`]).
     pub fn close(&self, session: &SessionId) -> Running<Closed> {
         let registry = Arc::downgrade(&self.registry);
         self.queued_with(

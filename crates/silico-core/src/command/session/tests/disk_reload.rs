@@ -1326,6 +1326,31 @@ fn a_comparison_stuck_reading_keeps_no_waker_alive_past_the_sessions() {
 }
 
 #[test]
+fn a_close_never_waits_for_a_comparison_whose_read_hangs() {
+    // #267: the first comparison's read held, as a stalled mount holds one: the session
+    // closes all the same, and its file opens again, that read still running.
+    let w = watched(BOX);
+    w.reader.hold();
+    assert_eq!(w.f.status().disk, None);
+    let deadline = std::time::Instant::now() + WAIT;
+    while w.reader.started() == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no comparison started"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let Ok(closed) = w.f.sessions.close(&w.f.id).wait_timeout(WAIT) else {
+        panic!("the close waited for the comparison's read");
+    };
+    closed.result.unwrap();
+    let again = w.f.sessions.open(&w.f.path, false).wait();
+    assert_ne!(again.session.unwrap().id, w.f.id);
+    assert_eq!(w.reader.ended(), 0);
+    w.reader.release();
+}
+
+#[test]
 fn a_refused_reload_isnt_tried_again_while_the_session_holding_its_file_only_reads_it() {
     // The claim that refused it unchanged (its holder's own commands claim the file it
     // holds again, which changes no hands): no reload is queued again, however many
