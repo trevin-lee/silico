@@ -3,6 +3,8 @@
 # crossed in one boolean at FreeCAD's automatic setting.
 import json, math, os, FreeCAD, Part, Sketcher
 V = FreeCAD.Vector; D = '/dev/shm/seventh/'; LINE = 1e-3  # right is within 0.1%, as Silico's results are judged
+def moved(z, by):
+    z = Part.Shape(z); z.Placement = by.multiply(z.Placement); return z
 def curves(f, walk):
     at = {p['id']: V(p['x'], p['y'], 0) for p in f['points']}; out = []
     for l in f['lines']: out.append((l['from'], l['to'], Part.LineSegment(at[l['from']], at[l['to']])))
@@ -34,7 +36,7 @@ def build(d, walk, far):
                 if k == 'through_all': o.Type = 'ThroughAll'
                 else: o.Length = e['length']
         o.Refine = False; made.append(o)
-    doc.recompute(); base, last = made[0], made[-1]; out = (base.Shape.copy(), last.AddSubShape.copy(), last.Shape.copy(), last.FuzzyTolerance if hasattr(last, 'FuzzyTolerance') else 0.0); FreeCAD.closeDocument('k'); return out
+    doc.recompute(); base, last = made[0], made[-1]; out = (Part.Shape(base.Shape), moved(last.AddSubShape, last.Placement), Part.Shape(last.Shape), last.FuzzyTolerance if hasattr(last, 'FuzzyTolerance') else 0.0, FreeCAD.Placement(last.Placement).inverse()); FreeCAD.closeDocument('k'); return out
 def told(z): return [z.Volume, len(z.Solids), z.isValid(), len(z.Faces), len(z.Edges)]
 r = lambda x: round(x, 6) + 0.0
 def sig(z):
@@ -90,40 +92,57 @@ def grid(d, base, how, want):
 # as Silico's are, and which curve comes first. Each cut or joined with Silico's own tool.
 XZ = FreeCAD.Matrix(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1)
 def based(d, tool, how, want):
-    f = d['features'][0]; out = {}
+    f = d['features'][0]; out = {}; put = FreeCAD.Placement(XZ)
     if f['plane'] != 'xz': return out
-    c = curves(f, True)
+    c = curves(f, True); ways = ('drawn and turned in place', 'drawn, placed, then turned', 'drawn and turned in its own plane, then placed', "and joined in that plane, as FreeCAD does")
     for own in (False, True):
-        for late in (True, False):
+        for way in range(4):
             got = ''
             for i in range(len(c)):
                 try:
-                    q = [g.copy() for g in c[i:] + c[:i]]; pl = Part.Plane(); pl.transform(XZ)
-                    if not late: [g.transform(XZ) for g in q]
+                    q = [g.copy() for g in c[i:] + c[:i]]; pl = Part.Plane()
+                    if way == 0: [g.transform(XZ) for g in q]
+                    if way < 2: pl.transform(XZ)
                     w = Part.Wire([g.toShape() for g in q])
-                    if late: w.Placement = FreeCAD.Placement(XZ)
+                    if way == 1: w = moved(w, put)
                     a = Part.Face(pl, [w]) if own else Part.makeFace(w, 'Part::FaceMakerBullseye')
-                    b = a.revolve(V(0, 0, 0), V(0, 0, 1), 360)
+                    b = a.revolve(V(0, 0, 0), V(0, 0, 1) if way < 2 else V(0, 1, 0), 360)
                     if b.Volume < 0: b.reverse()
-                    z = getattr(b, how)(tool, -1.0); got += 'R' if abs(z.Volume - want) <= LINE * want else 'x'
-                    n = a.normalAt(0, 0); out.setdefault('faces', {})['own' if own else 'found'] = [r(n.x), r(n.y), r(n.z)]
+                    if way == 2: b = moved(b, put)
+                    z = getattr(b, how)(moved(tool, put.inverse()) if way == 3 else tool, -1.0); got += 'R' if abs(z.Volume - want) <= LINE * want else 'x'
                 except Exception as x: got += '!'; out.setdefault('why', repr(x)[:120])
-            out[('sketch plane' if own else 'found plane') + (', drawn then placed' if late else ', drawn in place')] = got
-    first = sorted([l['id'] for l in f['lines']] + [a['id'] for a in f['arcs']])[0]; out['first in Silico'] = first
+            out[('sketch plane, ' if own else 'found plane, ') + ways[way]] = got
+    out['first in Silico'] = sorted([l['id'] for l in f['lines']] + [a['id'] for a in f['arcs']])[0]
+    return out
+# Silico's own two shapes, both turned together: nothing about the design changes.
+TURNS = {'as they are': None, 'a quarter turn about X': (V(1, 0, 0), 90), "a quarter turn back about X, FreeCAD's frame": (V(1, 0, 0), -90), 'a quarter turn about Z': (V(0, 0, 1), 90), 'a half turn about Z': (V(0, 0, 1), 180), 'a third about (1, 1, 1)': (V(1, 1, 1), 120)}
+def turned(base, tool, how, want):
+    out = {}
+    for name, t in TURNS.items():
+        try:
+            g = FreeCAD.Placement(V(0, 0, 0), FreeCAD.Rotation(*t)) if t else FreeCAD.Placement()
+            z = getattr(moved(base, g), how)(moved(tool, g), -1.0); out[name] = 'R' if abs(z.Volume - want) <= LINE * want else 'x'
+        except Exception as x: out[name] = '!'
     return out
 shown = {}; todo = json.load(open(os.environ['FC7']))
-for name, path, want, wide in todo:
+for name, path, want, level in todo:
     d = json.load(open(path)); out = {'name': name, 'want': want, 'sig': {}, 'raised': {}}; how = 'fuse' if d['features'][-1]['type'] == 'pad' else 'cut'
+    if level == 0:
+        try: z = build(d, False, False)[2]; out['pd'] = told(z)
+        except Exception as x: out['raised']['pd'] = repr(x)[:200]
+        print('FC7', json.dumps(out), flush=True); continue
     def attempt(k, f):
+        print('AT', name, k, flush=True)
         try: out[k] = f(); return out[k]
         except Exception as x: out['raised'][k] = repr(x)[:200]
     if name.startswith('kind-'):
         try:
-            _, T, Z, _ = build(d, False, False); out['kind'] = {'FreeCAD': way(T), 'Silico': way(load(D + name + '-near-tool.bin')), 'Silico from the far end': way(load(D + name + '-far-tool.bin'))}; out['pd'] = told(Z)
+            _, T, Z, _, _ = build(d, False, False); out['kind'] = {'FreeCAD': way(T), 'Silico': way(load(D + name + '-near-tool.bin')), 'Silico from the far end': way(load(D + name + '-far-tool.bin'))}; out['pd'] = told(Z)
         except Exception as x: out['raised']['kind'] = repr(x)[:200]
         print('FC7', json.dumps(out), flush=True); continue
     built = {}
     for w, a in (('pd', (False, False)), ('pd_far', (False, True)), ('pd_walk', (True, False)), ('pd_walk_far', (True, True))):
+        print('AT', name, w, flush=True)
         try: built[w] = build(d, *a); out[w] = told(built[w][2])
         except Exception as x: out['raised'][w] = repr(x)[:200]
     try: st, sb, sf = load(D + name + '-near-tool.bin'), load(D + name + '-near-base.bin'), load(D + name + '-far-tool.bin')
@@ -131,21 +150,24 @@ for name, path, want, wide in todo:
     op = lambda a, b, t=-1.0: told(getattr(a, how)(b, t))
     attempt('ss', lambda: op(sb, st)); attempt('s_far', lambda: op(sb, sf)); attempt('ss_none', lambda: op(sb, st, 0.0))
     if 'pd' in built:
-        B, T, _, tol = built['pd']; out['tol'] = float(tol)
-        attempt('ff', lambda: op(B, T)); attempt('fs', lambda: op(B, st)); attempt('sf', lambda: op(sb, T)); attempt('f_far', lambda: op(B, sf))
+        B, T, _, tol, back = built['pd']; out['tol'] = float(tol)
+        attempt('ff', lambda: op(moved(B, back), moved(T, back))); attempt('ff_model', lambda: op(B, T)); attempt('fs', lambda: op(B, st)); attempt('sf', lambda: op(sb, T)); attempt('f_far', lambda: op(B, sf))
+        attempt('ss_frame', lambda: op(moved(sb, back), moved(st, back))); attempt('s_far_frame', lambda: op(moved(sb, back), moved(sf, back))); attempt('fs_copy', lambda: op(B.copy(), st))
         S = {}
         for a, z in (('B', B), ('sb', sb), ('T', T), ('st', st), ('sf', sf)):
             try: S[a] = lines(z)
             except Exception as x: out['raised']['lines ' + a] = repr(x)[:200]
         if len(S) == 5:
-            out['sig'] = {'base alike': S['B'] == S['sb'], 'tool alike': S['T'] == S['st'], 'far tool alike': S['T'] == S['sf']}
+            bare = lambda ls: sorted(l.split(' ', 1)[1] for l in ls)
+            out['sig'] = {'base alike': S['B'] == S['sb'], 'base alike but its order': bare(S['B']) == bare(S['sb']), 'tool alike': S['T'] == S['st'], 'far tool alike': S['T'] == S['sf'], 'far tool alike but its order': bare(S['T']) == bare(S['sf'])}
             fam = name.rsplit('-', 1)[0]
-            if wide and fam not in shown and len(shown) < 3:
+            if level > 1 and fam not in shown and len(shown) < 2:
                 shown[fam] = 1
                 for a, b, what in (('B', 'sb', 'BASE'), ('T', 'sf', 'TOOL')):
                     for x in S[a]:
-                        if x not in S[b]: print('SIG', what, name, 'FreeCAD', x, flush=True)
+                        if x not in S[b] and x[0] != 'V': print('SIG', what, name, 'FreeCAD', x, flush=True)
                     for x in S[b]:
-                        if x not in S[a]: print('SIG', what, name, 'Silico', x, flush=True)
-    if wide: attempt('grid', lambda: grid(d, sb, how, want)); attempt('based', lambda: based(d, st, how, want))
+                        if x not in S[a] and x[0] != 'V': print('SIG', what, name, 'Silico', x, flush=True)
+    if level > 1:
+        attempt('turned', lambda: turned(sb, st, how, want)); attempt('grid', lambda: grid(d, sb, how, want)); attempt('based', lambda: based(d, st, how, want))
     print('FC7', json.dumps(out), flush=True)
