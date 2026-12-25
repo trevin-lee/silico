@@ -33,7 +33,8 @@
 //!   listed (`varies:`) with what of FreeCAD's answer varied, and the cases it varied on
 //!   counted.
 //! - `silico-oracle corpus DIR`: the STEP files in DIR, as FreeCAD reads them, each as it is
-//!   and moved; Silico also meshes each (`pixi run corpus` fetches them first).
+//!   and moved; Silico also meshes each, for display and for a study (`pixi run corpus` fetches
+//!   them first).
 //!
 //! Prints each case that differs, and exits 1 if any does. Needs the kernel worker beside
 //! it (`pixi run oracle` and `pixi run oracle-sweep` build it), the sketch worker for sketch
@@ -201,8 +202,8 @@ type Said = (Vec<String>, Vec<String>, Vec<String>);
 
 /// `report` less the differences known for cases from `source`, and what's said of them:
 /// the problems (a known difference that didn't show, and the corpus's files FreeCAD
-/// couldn't read and meshes Silico couldn't make), the notes (the B-reps the corpus's
-/// FreeCAD wrote), and each known difference that showed.
+/// couldn't read and meshes Silico couldn't make, for display or for a study), the notes (the
+/// B-reps the corpus's FreeCAD wrote), and each known difference that showed.
 fn without_known(
     source: Source,
     cases: &[Case],
@@ -213,6 +214,7 @@ fn without_known(
         Source::Corpus(CorpusNotes { unread, breps }) => {
             let mut problems = unread;
             problems.extend(corpus::meshes(cases)?);
+            problems.extend(corpus::study_meshes(cases)?);
             let (rest, known, missing) = corpus::without_known(
                 differences,
                 corpus::KNOWN,

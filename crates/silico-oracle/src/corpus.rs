@@ -4,8 +4,12 @@
 //! tolerances) is what the generated cases lack.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
-use silico_core::kernel::KernelWorker;
+use silico_core::document::{Fingerprint, Length};
+use silico_core::kernel::{KernelWorker, ShapeData};
+use silico_core::mesh_worker::{MeshWorkers, Mesher as _, Meshing, NoMesh};
+use silico_core::simulation::{Sizes, automatic_size};
 
 use crate::case::{Case, Shape};
 use crate::freecad;
@@ -164,6 +168,92 @@ pub fn meshes(cases: &[Case]) -> Result<Vec<String>, String> {
             replace_if_lost(&mut kernel, &e)?;
         }
     }
+    Ok(found)
+}
+
+/// A part as a study would have it.
+struct Body {
+    part: String,
+    solid: ShapeData,
+    /// Each face's edges.
+    faces: Vec<Vec<u32>>,
+    /// The study's own size for it (docs/design/simulation.md, section 5.1).
+    size: Length,
+}
+
+/// `case`'s part, if it's one solid, which is all a study takes.
+fn body(kernel: &mut KernelWorker, case: &Case) -> Result<Option<Body>, silico_core::Error> {
+    let solid = silico::build(kernel, &case.shape)?;
+    let measured = Fingerprint::of(&kernel.summarize(&solid)?);
+    // A move by nothing keeps every element's number, and says what each face's edges are.
+    let history = kernel.translate(&solid, [0.0; 3])?.history;
+    let size = measured.as_ref().and_then(automatic_size);
+    Ok(size
+        .filter(|_| history.result.solids == 1)
+        .map(|size| Body {
+            part: case.name.clone(),
+            solid,
+            faces: history.topology.face_edges,
+            size,
+        }))
+}
+
+/// Why a study would have no mesh of `body` with elements of `size`: the mesher's or the core's
+/// words, if it wouldn't.
+fn no_mesh(mesher: &MeshWorkers, body: &Body, size: Length) -> Option<String> {
+    let study = Meshing {
+        id: "y0000001",
+        name: &body.part,
+    };
+    let made = mesher.mesh(&body.solid, Sizes::new(size), study, &|_| ());
+    let sound = made.and_then(|made| made.check(&body.faces).map_err(NoMesh::Unsound));
+    Some(match sound {
+        Ok(_) => return None,
+        Err(NoMesh::Unsound(unsound)) => format!("{} (faces {:?})", unsound.cause, unsound.faces),
+        Err(NoMesh::Failed(error)) => error.to_string(),
+    })
+}
+
+/// Every part of the corpus a study couldn't mesh at the size it sets itself, and why: meshed by
+/// the mesh worker, and checked as the core checks a study's mesh. Four at a time, each a worker
+/// of its own on one thread.
+pub fn study_meshes(cases: &[Case]) -> Result<Vec<String>, String> {
+    let mut kernel = KernelWorker::start().map_err(|e| e.to_string())?;
+    let mut bodies = Vec::new();
+    for case in cases {
+        // As it is, and not moved, which changes no mesh worth the time.
+        if !matches!(case.shape, Shape::Brep { .. }) {
+            continue;
+        }
+        match body(&mut kernel, case) {
+            Ok(body) => bodies.extend(body),
+            // The comparison reports a part that isn't built or measured.
+            Err(e) => replace_if_lost(&mut kernel, &e)?,
+        }
+    }
+    let mesher = MeshWorkers::new();
+    let (next, found) = (Mutex::new(bodies.iter()), Mutex::new(Vec::new()));
+    std::thread::scope(|threads| {
+        for _ in 0..4 {
+            threads.spawn(|| {
+                loop {
+                    let Some(body) = next.lock().ok().and_then(|mut next| next.next()) else {
+                        return;
+                    };
+                    if let Some(why) = no_mesh(&mesher, body, body.size)
+                        && let Ok(mut found) = found.lock()
+                    {
+                        found.push(format!(
+                            "{}: a study can't mesh it at {} mm, its own size: {why}",
+                            body.part, body.size
+                        ));
+                    }
+                }
+            });
+        }
+    });
+    let mut found = found.into_inner().map_err(|e| e.to_string())?;
+    found.sort();
     Ok(found)
 }
 
