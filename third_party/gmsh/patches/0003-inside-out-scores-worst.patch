@@ -3,7 +3,7 @@ It gave one inside out, or with no volume, a fixed 1e24, and squared the score o
 for one nearly flat is as much as 6e43. So where a mesh has one that flat, turning another inside
 out beside it looked like a gain. No score of an element with a volume comes near 1e60.
 From NIST's CTC 02 (AP203), whose edge 87 nm long gives it such elements: by the size asked for, its
-mesh overlapped itself, crashed the optimizer, or never ended. Silico's own: Netgen's later versions
+mesh overlapped itself or crashed the optimizer. Silico's own: Netgen's later versions
 still give 1e24. Drop it once that's no longer less than another element's score can be.
 
 --- a/contrib/Netgen/libsrc/meshing/meshtool.cpp

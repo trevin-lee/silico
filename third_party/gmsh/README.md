@@ -20,17 +20,16 @@ pixi run test-gmsh-contents   # proves the check of what's in it rejects what is
 |---|---|
 | [0001](patches/0001-no-step-or-iges.patch) | Gmsh is built without its STEP and IGES readers and writers, which it has no option for. Silico hands it a shape in memory. OCCT's IGES toolkit isn't in Silico's build, and its STEP toolkits belong to `silico-step-worker` alone |
 | [0002](patches/0002-obj-reader-optional.patch) | Its option for tinyobjloader, off here, leaves the OBJ reader out. Gmsh drops the header alone, and doesn't compile |
-| [0003](patches/0003-inside-out-scores-worst.patch) | Netgen's optimizer, of which Gmsh keeps a copy, scores an element that's inside out worse than any that isn't. It scored one nearly flat worse, and turned others inside out to be rid of it: meshes that overlap themselves, a crash, or no end |
-| [0004](patches/0004-illegal-elements-end.patch) | The same optimizer stops once it has more of the elements it calls illegal than it had. It could go round for good. The rule is that of Netgen's later versions |
+| [0003](patches/0003-inside-out-scores-worst.patch) | Netgen's optimizer, of which Gmsh keeps a copy, scores an element that's inside out worse than any that isn't. It scored one nearly flat worse, and turned others inside out to be rid of it: meshes that overlap themselves, or a crash |
 
-They aren't of the kind OCCT's patch policy allows (third_party/occt/README.md). The first two change no mesh: the files they touch read and write formats. The third changes a mesh that has an element flat enough. With it, no mesh tried has needed the fourth, which is kept because nothing else ends that loop. Of 1,581 meshes asked for of Silico's shapes and NIST's parts, the two change seven, none of them for the worse, and mend three (docs/study/simulation-mesher.md, section 2). Drop the first if Gmsh gains such an option, the second once its own works, and the third and fourth once its copy of Netgen has them.
+They aren't of the kind OCCT's patch policy allows (third_party/occt/README.md). The first two change no mesh: the files they touch read and write formats. The third changes a mesh that has an element flat enough: of 1,581 asked for of Silico's shapes and NIST's parts it changes seven, none of them for the worse, and mends three (docs/study/simulation-mesher.md, section 2). Drop the first if Gmsh gains such an option, the second once its own works, and the third once its copy of Netgen scores an element inside out as the worst.
 
 ## Updating
 
 A new Gmsh changes every mesh, and so every study's results. Besides VERSION, the patches, and `contents`:
 
 - **What Silico reads in its log,** none of it an interface: `Error: ` before an error, `Meshing surface N` as it starts a face, `surface N` and `curve N` in an error (crates/silico-kernel/src/gmsh_said.rs), and `Out of memory`, from TetGen's part (cpp/mesh.cpp). A message worded otherwise fails no build: it loses the faces at fault, or takes a want of memory for a fault of the body's.
-- **What was read in its source, not in its help:** `Mesh.SmoothRatio` bounds an edge's growth by its square root; `Mesh.MeshSizeFromCurvature` is kept as an `int`; a vertex given no size gets a tenth of the solid's; and a mesh stopped by an exception in the volume leaves Gmsh locked till it's finalized.
+- **What was read in its source, not in its help:** `Mesh.SmoothRatio` bounds an edge's growth by its square root; `Mesh.MeshSizeFromCurvature` is kept as an `int`; `Mesh.MinimumCircleNodes`, 7, is the fewest pieces it cuts a circle into, whatever the least size; a vertex given no size gets a tenth of the solid's; and a mesh stopped by an exception in the volume leaves Gmsh locked till it's finalized.
 - **The tests to look at:** the goldens in crates/silico-kernel/tests/solid_mesh.rs, which are to change; those there of what can't be meshed, for its words; the corner of a real part in the same file, which only the third patch lets it mesh; and `pixi run corpus`, which fails on a part a study can't mesh at its own size.
 
 ## Licences

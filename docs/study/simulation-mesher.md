@@ -147,22 +147,23 @@ Run 51713537487, Linux: NIST's 29 parts, and the 44 of Silico's shapes most like
 
 ### Why CTC 02 broke
 
-The worker's meshes of that one file were sound at four of ten sizes. At the others they overlapped themselves or crashed Gmsh, and on corners cut from it some never ended. SIM.4 found why (run 51823888879), on the whole part at the ten sizes and on five corners at 64 sizes each:
+The worker's meshes of that one file were sound at four of ten sizes. At the others they overlapped themselves or crashed Gmsh. SIM.4 found why (run 51823888879), on the whole part at the ten sizes and on five corners at 64 sizes each:
 
 - **Gmsh's own mesh is sound,** at all 330, and still is after Gmsh's own optimizer. **Its copy of Netgen's optimizer breaks it.**
 - **Netgen scores an element inside out better than a sound one that's nearly flat.** Inside out, or with no volume, it's a fixed 10²⁴. The others' scores are squared here, and run to 6 × 10⁴³. So at an edge 87 nm long, whose elements are as good as flat, turning one inside out counts as mending it. At one swap in the whole part the seven elements round an edge scored 4.9 × 10²⁵ before and 1.0 × 10²⁴ after, one of them inside out. What it does next with such a mesh is where the crash came from.
-- **It also looped.** It goes round until no element is one it calls illegal, giving up after ten rounds that leave as many as before. Any other number, a greater one too, starts the ten again: 14, 14, 17, 14, 14, 17, and so on.
+- **Mending the crash alone made it loop.** Netgen goes round until no element is one it calls illegal, giving up after ten rounds that leave as many as before. Any other number, a greater one too, starts the ten again: 14, 14, 17, 14, 14, 17, and so on. Its later versions stop once there are more than there have been.
 
-| What's changed | Of 320 corners: sound, refused, crashed or never ended | Whole part, of 10: sound |
+| What's changed | Of 320 corners: sound, refused, crashed, never ended | Whole part, of 10: sound |
 |---|---|---|
-| nothing | 202, 66, 52 | 4 |
-| Netgen stops once there are more illegal elements than there have been, as its later versions do (with an earlier patch for the crash) | 202, 118, 0 | 4 |
-| an edge under a hundredth of `least` isn't cut in two | 320, 0, 0 | 4 |
-| **an element inside out scores worst** | **320, 0, 0** | **10** |
+| nothing | 202, 66, 52, 0 | 4 |
+| the crash alone, by an earlier patch of Silico's | 202, 103, 0, 15 | 4 |
+| the crash, and the loop as Netgen's later versions end it | 202, 118, 0, 0 | 4 |
+| an edge under a hundredth of `least` isn't cut in two, and nothing else | 320, 0, 0, 0 | 4 |
+| **an element inside out scores worst, and nothing else** | **320, 0, 0, 0** | **10** |
 
-So the worker's Gmsh has two patches (third_party/gmsh): the last, and the stop, which no mesh has needed since. A sound mesh takes at most 79 rounds of that loop, a needle's at four times its size, and the number never rose in any.
+So the worker's Gmsh has the last, and no other patch for it (third_party/gmsh). **The loop is still there.** With the score mended no mesh has met it: a sound one takes at most 79 rounds, a needle's at four times its size, and the number never rose in any. Were one ever seen to go round for good in `RemoveIllegalElements`, Netgen's later rule is the cure.
 
-**What they change:** of 1,485 meshes of Silico's 297 shapes at five sizes and 96 of NIST's 32 parts at three, three are mended, all CTC 02's, and seven others have other bytes. In none of the seven is the worst corner angle worse by over 0.01°, and in three the widest is narrower. Nothing that meshed before is refused.
+**What it changes,** against the worker with the earlier patch: of 1,485 meshes of Silico's 297 shapes at five sizes and 96 of NIST's 32 parts at three, three are mended, all CTC 02's, and seven others have other bytes. In none of the seven is the worst corner angle worse by over 0.01°, and in three the widest is narrower. Nothing that meshed before is refused.
 
 ### What never ends
 
