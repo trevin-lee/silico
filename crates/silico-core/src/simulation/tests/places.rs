@@ -14,8 +14,8 @@ use super::meshed::{sides_of_a_block, whole};
 /// along x is 3.5 at the middle, by (4 f(½) − 3 f(0) − f(1)), and 0.5 at the ends, by
 /// (3 f(1) − 4 f(½) + f(0)), with a line between; it's the same along z, and along y its
 /// opposite. At a modulus of 1 and a ratio of 0 those are the stresses, and there's no shear.
-/// The von Mises stress of (3.5, −3.5, 3.5) is 7. It's a convex function of the three, so
-/// anywhere else is less: √37 is the most with one of them 0.5.
+/// The von Mises stress of (3.5, −3.5, 3.5) is 7. The next most of any node's is where one of
+/// the three is halfway to 0.5, at 2: along x or z, √40.75.
 fn peaked(from: [f64; 3]) -> (Sound, Solved) {
     let cells = from.map(|from| if from == 0.0 { 1 } else { 2 });
     let place =
@@ -60,7 +60,9 @@ fn the_highest_stress_is_found_inside_the_body_and_on_its_skin() {
         assert!((highest.value - 7.0).abs() < 1e-12, "{}", highest.value);
         // Nowhere else comes near it.
         let sizes = solved.stress.iter().map(|at| von_mises(&at.mean));
-        let near = sizes.filter(|size| *size > 37.0_f64.sqrt() + 1e-12).count();
+        let near = sizes
+            .filter(|size| *size > 40.75_f64.sqrt() + 1e-12)
+            .count();
         assert_eq!(near, 1);
     }
 }
