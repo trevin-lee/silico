@@ -303,6 +303,18 @@ fn any_order_is_read_and_one_is_written() {
 }
 
 #[test]
+fn the_materials_are_written_after_the_parameters_and_before_the_parts_and_the_features() {
+    // Read with the header back to front.
+    let text = r#"{"features": [{"id": "k7f2qx3m", "type": "box", "v": 1, "name": "Block", "position": [0, 0, 0], "length": 40, "width": 20, "height": 10}], "material": "abs00000", "materials": [{"id": "abs00000", "name": "ABS"}], "parameters": [{"name": "wall", "kind": "length", "value": 5}], "naming": 11, "units": {"length": "mm", "resolution": "1nm"}, "silico": 1}"#;
+    let written = write(&read(text.as_bytes()).unwrap()).unwrap();
+    let want = canonical(&[ABS], Some("abs00000"), 40).replace(
+        "  \"materials\": [\n",
+        "  \"parameters\": [\n    {\"name\": \"wall\", \"kind\": \"length\", \"value\": 5}\n  ],\n  \"materials\": [\n",
+    );
+    assert_eq!(written, want);
+}
+
+#[test]
 fn an_empty_block_and_none_are_both_left_out() {
     let without = canonical(&[], None, 40);
     assert!(!without.contains("material"));

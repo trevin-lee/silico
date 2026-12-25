@@ -791,6 +791,28 @@ fn a_move_that_starts_a_body_at_another_feature_is_refused_and_its_advice_is_tak
 }
 
 #[test]
+fn a_move_the_gate_refuses_for_more_than_its_material_is_refused_for_that_first() {
+    // The second pad suppressed, a pocket on it: the first moved to the end leaves nothing
+    // unsuppressed under the pocket, material or none.
+    let chain = pads(&[
+        ("h0000001", None, true),
+        ("h0000002", Some("h0000001"), false),
+    ]);
+    let head = chain.strip_suffix("}]}").unwrap();
+    let f = opened(&format!(
+        r#"{head}, "suppressed": true}}, {{"id": "q0000001", "type": "pocket", "v": 1, "name": "Q", "base": "h0000002", "sketch": "s0000001", "extent": {{"type": "through_all", "reversed": false}}}}]}}"#
+    ));
+    f.begin();
+    let before = (f.text(), f.revision());
+    let error = refused(&f.shift("h0000001", None));
+    assert_eq!(
+        (error.feature(), error.parameter()),
+        (Some("q0000001"), Some("base"))
+    );
+    assert_eq!((f.text(), f.revision()), before);
+}
+
+#[test]
 fn a_move_that_leaves_a_bodys_start_where_it_was_keeps_its_material() {
     let f = opened(&pads(&[
         ("h0000001", None, true),

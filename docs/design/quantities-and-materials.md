@@ -245,7 +245,7 @@ Each is `invalid_input` but where it says `reference_broken`, found from the tex
 - **`undo` and `redo`** build their states from the document's head and its features, and today the head is kept only where there are parameters (`write::placed`). It's kept wherever it holds more than the bare one, or an undo would lose the materials. `text` and `replace_text` need nothing.
 - **`set_field`** takes a material's ID as its `feature` (any key but `id`; null takes an optional one out), and `feature: null` with `field: "material"` for the part's. No other key of the header is set so.
 - **`remove_feature`** takes a material's ID, refused while the part or a feature names it. It answers with the material as the document held it, which `add_material` takes back.
-- **Until QM.2,** `remove_feature` refuses to take out a feature that holds its body's `material` and leaves a consumer the body then starts at, rather than drop the `material` unsaid; the suggestion gives the three edits that carry it. `move_feature` refuses a move after which another feature starts the body, for the same reason and with its own three edits. QM.2 moves it (section 3.3) and deletes both refusals. QM.3 doesn't merge before QM.2, or a mass could change with no word.
+- **Until QM.2,** `remove_feature` refuses to take out a feature that holds its body's `material` and leaves a consumer the body then starts at, rather than drop the `material` unsaid; the suggestion gives the three edits that carry it. `move_feature` refuses a move that gives such a feature a `base`, in place of the gate's refusal, whose advice couldn't be taken before the move; its suggestion gives three edits of its own. QM.2 moves it (section 3.3) and deletes both refusals. QM.3 doesn't merge before QM.2, or a mass could change with no word.
 - **`version`**'s limits gain `materials`: 1,000, as parameters have.
 
 ## 7. Tools
@@ -261,7 +261,7 @@ By the tool ruling: a tool for a new kind of thing, and for a noun's read. The b
 
 - **The allotment is new,** 6,000 bytes for materials and tables: three areas read materials, and charging one of them is arbitrary. `hole_sizes` stays as it is; folding it into `library` is a protected change for later.
 - **`set_field` and `remove_feature`** each gain a sentence. `remove_feature`'s description is 1,002 of its 1,024 characters, so it's shortened first, in the ruling's own pass.
-- **`add_feature`** gains one shared property, `material`: 429 bytes in QM.1, 111 of them taken back from the words beside it, so 52,334 in all, under the 52,450 Fable allowed it. `Expression`'s description, in `add_feature`, `sketch_add`, and `add_parameter`, gains about 150 for the unit words. All three are held at their own bytes by the ruling, so each step waits for its trims or asks for the bytes by name.
+- **`add_feature`** gains one shared property, `material`: 429 bytes in QM.1, 95 of them taken back from the words beside it, so 52,350 in all, under the 52,450 Fable allowed it. `Expression`'s description, in `add_feature`, `sketch_add`, and `add_parameter`, gains about 150 for the unit words. All three are held at their own bytes by the ruling, so each step waits for its trims or asks for the bytes by name.
 - **In the server's `instructions`:** "A body's material gives its mass: add_material (a row of library's, or your own values), then set_field material on the part (feature: null) or on a body's first feature." (170 characters.)
 - **Not before** M7.5's tools and the first trim have merged: today's list has 130 bytes left.
 

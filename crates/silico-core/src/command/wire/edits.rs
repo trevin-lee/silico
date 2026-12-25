@@ -393,8 +393,9 @@ impl ToWire for Replaced {
 /// A feature to add: one as the document writes it, as the document's reader takes it for
 /// `add_feature` (`edit::add_feature`): its `id` and `v` left out if wanted (the core makes an
 /// ID, and gives the type's current version), and no `fingerprint`; and `null` for any
-/// member it may leave out (its `id`, `v`, `material`, and `note`, a pad's or revolve's
-/// `base`, and its fingerprint, which it can only leave out), taken as left out.
+/// member it may leave out but `suppressed` (its `id` and `v`, those
+/// `document::optional_members` names, and its fingerprint, which it can only leave out),
+/// taken as left out.
 pub struct NewFeatureSchema;
 
 impl JsonSchema for NewFeatureSchema {
@@ -411,8 +412,8 @@ impl JsonSchema for NewFeatureSchema {
                     "A feature as the document writes it, to add to the timeline. \
                      Its id may be left out, for one the core makes, and its v, for the type's \
                      current version. A fingerprint is refused, but for null: a commit writes \
-                     it. Any member the feature may leave out may be given as null, which is \
-                     the same as leaving it out."
+                     it. Any member the feature may leave out, but suppressed, may be given \
+                     as null, which is the same as leaving it out."
                         .to_owned(),
                 ),
             );

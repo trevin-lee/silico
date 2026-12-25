@@ -43,6 +43,7 @@ impl Known<'_> {
             .map(|(id, (_, material))| format!("{id} {}", shown(&material.name)))
             .collect();
         let suggestion = match (first.as_slice(), self.by_id.len()) {
+            // SEAM (QM.4): `add_material` adds one, and this names it.
             ([], _) => {
                 "the document has no materials: add one to its materials (replace_text), or take material out"
                     .to_owned()

@@ -927,8 +927,8 @@ mod tests {
                 after: Plain::String("a \"b\"\n".to_owned()),
             },
         ];
-        // A material's change, its name and its source written with escapes, and the part's,
-        // which names none.
+        // A material's change, its name and its source written with escapes; one removed; and
+        // the part's, which names none.
         let materials = vec![
             MaterialChange {
                 material: MaterialId::new("a6082t05"),
@@ -936,6 +936,13 @@ mod tests {
                 field: Some("source"),
                 before: Plain::Null,
                 after: Plain::String("a \"b\"\n".to_owned()),
+            },
+            MaterialChange {
+                material: MaterialId::new("s355j216"),
+                name: Some(Arc::from("S355J2")),
+                field: None,
+                before: number("1"),
+                after: Plain::Null,
             },
             MaterialChange {
                 material: None,
@@ -1017,7 +1024,7 @@ mod tests {
                 assert!(refusal.contains(&said), "{refusal}");
                 assert!(
                     refusal
-                        .contains("it has 8 changes, each written with the name of what changed"),
+                        .contains("it has 9 changes, each written with the name of what changed"),
                     "{refusal}"
                 );
                 // The suggestion whole.

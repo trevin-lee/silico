@@ -1360,9 +1360,9 @@ pub(super) fn move_feature(
 
 /// The refusal of `moved`, `moving`'s move in `document`, where it gives the feature that
 /// holds its body's `material` a `base`, so that the body starts at another; and the
-/// document the move leads to with that `material` taken out. The gate would refuse it too,
-/// but of the document after the move, where the `material` goes on a feature that takes
-/// none before it.
+/// document the move leads to with that `material` taken out. The gate would refuse the move
+/// too, but with advice that can't be taken: to set the `material` on the feature that then
+/// starts the body, which until the move is made still has a `base`, and so takes none.
 ///
 /// SEAM (QM.2, docs/design/quantities-and-materials.md, section 3.3): the move carries the
 /// `material` to the feature that then starts the body, and says so in `rewired`; this
