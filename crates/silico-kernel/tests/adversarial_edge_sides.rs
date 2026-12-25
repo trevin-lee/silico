@@ -391,6 +391,7 @@ fn a_curve_that_starts_dead_and_bends_has_the_way_it_starts() {
     // Poles at (0, 0) twice, (10, −10), and (10, 0): 3t²(1 − t) (10, −10) + t³ (10, 0), so it
     // starts along (1, −1)/√2, and by its middle runs along (2, −1)/√5. The body is to its
     // left: its wall is out along (−1, −1)/√2 there, and the flat under it in the other way.
+    // Read at 2⁻¹² of the way, to the square of that, 6e-8.
     let brep = freecad_text(
         "side = Part.BezierCurve()\n\
          side.setPoles([V(0, 0, 0), V(0, 0, 0), V(10, -10, 0), V(10, 0, 0)])\n\
@@ -401,9 +402,9 @@ fn a_curve_that_starts_dead_and_bends_has_the_way_it_starts() {
     let sides = edge_sides(&shape, curved(&shape), [0.0; 3]).unwrap();
     let d = 0.5f64.sqrt();
     let (out, up) = ([-d, -d, 0.0], [0.0, 0.0, 1.0]);
-    assert!(has(&sides, out, up, 1e-9), "{sides:?}");
+    assert!(has(&sides, out, up, 1e-7), "{sides:?}");
     let (down, back) = (up.map(|c| -c), out.map(|c| -c));
-    assert!(has(&sides, down, back, 1e-9), "{sides:?}");
+    assert!(has(&sides, down, back, 1e-7), "{sides:?}");
 }
 
 #[test]
@@ -436,8 +437,33 @@ fn a_revolved_curve_that_starts_dead_has_the_normal_its_wall_tends_to() {
     }
 }
 
+#[test]
+fn a_curve_that_starts_dead_has_its_way_on_whatever_its_parameter_runs_over() {
+    // The wall over the poles 0, −1e-9, and 10, over 0 to 0.001 rather than 0 to 1: it starts
+    // back at 2e-6 a unit, which is 2e-9 over all of it, and nothing.
+    let brep = freecad_text(
+        "side = Part.BSplineCurve()\n\
+         side.buildFromPolesMultsKnots([V(0, 0, 0), V(-1e-9, 0, 0), V(10, 0, 0)], [3, 3], [0, 0.001], False, 2)\n\
+         rest = [Part.makeLine(V(10, 0, 0), V(10, 10, 0)), Part.makeLine(V(10, 10, 0), V(0, 0, 0))]\n\
+         shape = Part.Face(Part.Wire([side.toShape()] + rest)).extrude(V(0, 0, 4))",
+    );
+    let shape = from_text_brep(brep.as_bytes()).unwrap();
+    let edge = edge_where(&shape, |e| {
+        matches!(e.curve, EdgeCurve::Bspline { .. }) && e.start[2] == 0.0
+    });
+    let sides = edge_sides(&shape, edge, [0.0; 3]).unwrap();
+    let (y, z) = ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    assert!(has(&sides, y.map(|c| -c), z, 1e-9), "{sides:?}");
+    assert!(has(&sides, z.map(|c| -c), y, 1e-9), "{sides:?}");
+}
+
 /// The solid 4 up z on the face of the Bézier patch of `poles`, a row for each pole along u.
 fn on_patch(poles: &[&[[f64; 3]]]) -> Shape {
+    swept_patch(poles, [0.0, 0.0, 4.0])
+}
+
+/// The face of the Bézier patch of `poles`, a row for each pole along u, swept by `way`.
+fn swept_patch(poles: &[&[[f64; 3]]], way: [f64; 3]) -> Shape {
     let brep = freecad_text(&format!(
         "poles = {poles:?}\n\
          patch = Part.BezierSurface()\n\
@@ -445,7 +471,7 @@ fn on_patch(poles: &[&[[f64; 3]]]) -> Shape {
          for i, row in enumerate(poles):\n\
          \x20   for j, pole in enumerate(row):\n\
          \x20       patch.setPole(i + 1, j + 1, V(*pole))\n\
-         shape = patch.toShape().extrude(V(0, 0, 4))"
+         shape = patch.toShape().extrude(V(*{way:?}))"
     ));
     from_text_brep(brep.as_bytes()).unwrap()
 }
@@ -506,6 +532,31 @@ fn a_patch_that_closes_to_a_cusp_has_the_normal_beside_it() {
 }
 
 #[test]
+fn a_cusp_turned_and_far_from_the_origin_has_its_right_angle_too() {
+    // The leaf between y = x²/10 and y = x²/20, x = vw and y = v²w, turned about (1, 2, 3),
+    // 100 mm and a metre from the origin, swept 4 along its own normal. A coordinate rounds by
+    // 1e-14 and 1e-13 mm there, and beside the tip its width is the square of how far it is.
+    for (place, within) in [([60.0, 64.0, 48.0], 1e-4), ([600.0, 640.0, 480.0], 1e-3)] {
+        for turn in (1..9).map(|k| 20.0 * f64::from(k)) {
+            let turned = rotation([1.0, 2.0, 3.0], turn);
+            let put = |p: [f64; 3]| apply(&turned, p, place);
+            let row = |w: f64| [[0.0; 3], [w / 2.0, 0.0, 0.0], [w, w, 0.0]].map(put);
+            let up = apply(&turned, [0.0, 0.0, 4.0], [0.0; 3]);
+            let shape = swept_patch(&[&row(10.0), &row(20.0)], up);
+            for width in [10.0, 20.0] {
+                let side = edge_at(&shape, put([width / 2.0, width / 4.0, 0.0]));
+                let sides = edge_sides(&shape, side, place).unwrap();
+                let angle = inside_angle(&sides).unwrap();
+                assert!(
+                    (angle - 90.0).abs() < within,
+                    "{width} at {place:?}, {turn}°: {angle}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_wall_that_leans_a_thousand_to_one_along_its_own_edge_has_its_normal() {
     // A triangle swept 1 up z and 1000 along x, the way its curved side runs: along that wall
     // its two directions are a thousandth of a radian apart, and it's still out along −y.
@@ -538,6 +589,33 @@ fn a_patchs_corner_where_its_two_sides_are_tangent_has_the_normal_beside_it() {
     assert!(has(&sides, z.map(|c| -c), y, 1e-6), "{sides:?}");
     let angle = inside_angle(&sides).unwrap();
     assert!((angle - 90.0).abs() < 1e-6, "{angle}");
+}
+
+#[test]
+fn a_turned_patchs_corner_where_its_two_sides_are_tangent_has_the_normal_beside_it() {
+    // A flat leaf, 10u + 6v along t = (2, 3, 6)/7 and 10 (v² − u²) along m = (3, −6, 2)/7: both
+    // its sides leave the corner along t, by 10 and by 6, so that rounding is all that's left
+    // of Du × Dv there. Beside it it's out along t × m = (6, 2, −3)/7, down. On its lower side
+    // it's in along m, and the wall up z is out along (−3, 2, 0)/√13 and in along
+    // (−12, −18, 13)/(7√13): 2/√13 between the two ways in, so arctan 3/2 inside.
+    let pole = |i: u8, j: u8| {
+        let t = f64::from(5 * i + 3 * j);
+        let m = 10.0 * (f64::from(j / 2) - f64::from(i / 2));
+        [2.0 * t + 3.0 * m, 3.0 * t - 6.0 * m, 6.0 * t + 2.0 * m].map(|c| c / 7.0)
+    };
+    let rows = [0, 1, 2].map(|i| [0, 1, 2].map(|j| pole(i, j)));
+    let shape = on_patch(&[&rows[0], &rows[1], &rows[2]]);
+    // The side's middle, u = ½, is at 5t − 2.5m.
+    let side = edge_at(&shape, [2.5, 30.0, 25.0].map(|c| c / 7.0));
+    let sides = edge_sides(&shape, side, [0.0; 3]).unwrap();
+    let root = 13f64.sqrt();
+    let leaf = [[6.0, 2.0, -3.0], [3.0, -6.0, 2.0]].map(|v| v.map(|c| c / 7.0));
+    assert!(has(&sides, leaf[0], leaf[1], 1e-6), "{sides:?}");
+    let out = [-3.0 / root, 2.0 / root, 0.0];
+    let into = [-12.0, -18.0, 13.0].map(|c| c / (7.0 * root));
+    assert!(has(&sides, out, into, 1e-6), "{sides:?}");
+    let angle = inside_angle(&sides).unwrap();
+    assert!((angle - 56.309_932_474_020_21).abs() < 1e-4, "{angle}");
 }
 
 #[test]

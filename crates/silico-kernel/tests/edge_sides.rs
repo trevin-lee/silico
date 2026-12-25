@@ -621,7 +621,8 @@ fn a_lofts_walls_have_their_angle_all_the_way_to_its_point() {
 
 #[test]
 fn a_whole_cones_seam_is_smooth_to_its_tip_and_a_balls_to_its_poles() {
-    // Out along the slant's normal at x > 0, (6, 0, 5)/√61, and the ball's along z.
+    // Out along the slant's normal at x > 0, (6, 0, 5)/√61, the same all along it, and the
+    // ball's along z at a pole, to the cube of the 8e-4 of a radian off it that it's read at.
     let cone = make(&Primitive::Cone {
         radius1: 5.0,
         radius2: 0.0,
@@ -632,16 +633,16 @@ fn a_whole_cones_seam_is_smooth_to_its_tip_and_a_balls_to_its_poles() {
     let seam = edge_at(&cone, [2.5, 0.0, 3.0]);
     let ball = make(&Primitive::Sphere { radius: 10.0 }).unwrap();
     let round = edge_at(&ball, [10.0, 0.0, 0.0]);
-    for (shape, edge, at, out) in [
-        (&cone, seam, [0.0, 0.0, 6.0], [6.0 * d, 0.0, 5.0 * d]),
-        (&cone, seam, [5.0, 0.0, 0.0], [6.0 * d, 0.0, 5.0 * d]),
-        (&ball, round, [0.0, 0.0, 10.0], unit(2, 1.0)),
-        (&ball, round, [0.0, 0.0, -10.0], unit(2, -1.0)),
-        (&ball, round, [6.0, 0.0, 8.0], [0.6, 0.0, 0.8]),
+    for (shape, edge, at, out, within) in [
+        (&cone, seam, [0.0, 0.0, 6.0], [6.0 * d, 0.0, 5.0 * d], 1e-12),
+        (&cone, seam, [5.0, 0.0, 0.0], [6.0 * d, 0.0, 5.0 * d], 1e-12),
+        (&ball, round, [0.0, 0.0, 10.0], unit(2, 1.0), 1e-9),
+        (&ball, round, [0.0, 0.0, -10.0], unit(2, -1.0), 1e-9),
+        (&ball, round, [6.0, 0.0, 8.0], [0.6, 0.0, 0.8], 1e-12),
     ] {
         let sides = edge_sides(shape, edge, at).unwrap();
         let want = [[out, unit(1, 1.0)], [out, unit(1, -1.0)]];
-        assert_sides(&format!("{at:?}"), &sides, want, 1e-12);
+        assert_sides(&format!("{at:?}"), &sides, want, within);
         assert_angle(&format!("{at:?}"), &sides, 180.0, 1e-10);
     }
 }

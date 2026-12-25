@@ -677,16 +677,18 @@ gp_Vec unit_over(const gp_Vec &vector, double least) {
 
 // The unit vector `at(w)` gives at an edge's parameter `u`, or, where it gives none, the one it
 // tends to there from the side of `far`, one of the edge's ends. That's found from two places
-// on the edge, the second as far again from `u` as the first (a billionth of the way to `far`,
-// or twice that, and so on, until both have one): what it turns by between them is what it
-// turns by before them. None if there's nowhere it has one.
+// on the edge, the second as far again from `u` as the first: what it turns by between them is
+// what it turns by before them, but for the square of how far off they are. The first is 2⁻¹²
+// of the way to `far`, or twice that, and so on, until both have one: nearer than that, a
+// surface that closes to a cusp is so thin that its coordinates' rounding turns it. None if
+// there's nowhere it has one.
 template <typename At>
 gp_Vec tends_to(const At &at, double u, double far) {
   const gp_Vec here = at(u);
   if (here.Magnitude() > 0.0) {
     return here;
   }
-  for (double part = 0x1p-30; part < 1.0; part *= 2.0) {
+  for (double part = 0x1p-12; part < 1.0; part *= 2.0) {
     const gp_Vec near = at(u + part * (far - u));
     const gp_Vec next = at(u + 2.0 * part * (far - u));
     if (near.Magnitude() > 0.0 && next.Magnitude() > 0.0) {
