@@ -21,7 +21,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 170
+    timeout-minutes: 150
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
@@ -39,6 +39,32 @@ jobs:
           bash "$GITHUB_WORKSPACE/tests/simulation/build-ccx.sh" "$PWD/.pixi/envs/default" "$RUNNER_TEMP/src"
           echo "CCX=$RUNNER_TEMP/src/ccx-recipe" >>"$GITHUB_ENV"
           shasum -a 256 "$RUNNER_TEMP/src/ccx-recipe"
+      # The same objects without Silico's libm shim: the platform's own math in its place.
+      - name: Linked without the shim
+        if: ${{ !cancelled() }}
+        run: |
+          set -euxo pipefail
+          export PATH="$RUNNER_TEMP/tools/.pixi/envs/default/bin:$PATH"
+          cd "$RUNNER_TEMP/src"
+          if [ "$(uname)" = Darwin ]; then
+            export SDKROOT=$(xcrun --show-sdk-path)
+            gfortran -static-libgfortran -static-libgcc -o ccx-plain obj/ccx/CalculiX.c.o libccx.a libspooles.a libarpack.a liblapack.a
+          else
+            gfortran -static-libgfortran -static-libgcc -o ccx-plain obj/ccx/CalculiX.c.o libccx.a libspooles.a libarpack.a liblapack.a -lpthread -lm
+          fi
+          bash "$GITHUB_WORKSPACE/third_party/occt/scripts/check-math-imports.sh" "$PWD/ccx-plain" || true
+          mkdir -p "$RUNNER_TEMP/kept" && cd "$GITHUB_WORKSPACE/tests/simulation"
+          python3 measure.py studies "$RUNNER_TEMP/src/ccx-plain" | tee "$RUNNER_TEMP/kept/studies-plain.txt"
+      - name: The math functions it calls, and from where
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          set -euxo pipefail
+          cc -O1 -fno-builtin -shared -fPIC -o "$RUNNER_TEMP/count.so" tests/simulation-spike/count.c -ldl -lpthread
+          printf '#!/bin/sh\nMATH_CALLS=%s LD_PRELOAD=%s exec %s "$@"\n' "$RUNNER_TEMP/calls.jsonl" "$RUNNER_TEMP/count.so" "$RUNNER_TEMP/src/ccx-plain" >"$RUNNER_TEMP/ccx-counted"
+          chmod +x "$RUNNER_TEMP/ccx-counted"
+          cd tests/simulation
+          python3 measure.py studies "$RUNNER_TEMP/ccx-counted" | cmp - "$RUNNER_TEMP/kept/studies-plain.txt"
+          python3 ../simulation-spike/calls.py "$RUNNER_TEMP/calls.jsonl" "$RUNNER_TEMP/kept/studies-plain.txt" "$RUNNER_TEMP/src/ccx-plain"
       - name: Answers by hand
         if: ${{ !cancelled() }}
         run: cd tests/simulation && python3 check.py "$CCX" 1
@@ -63,6 +89,16 @@ jobs:
       - name: Frequencies of parts nothing holds
         if: ${{ !cancelled() }}
         run: cd tests/simulation && python3 modes.py "$CCX"
+      - name: A joint in contact, twice
+        if: ${{ !cancelled() }}
+        run: python3 tests/simulation-spike/contact.py "$CCX" "$RUNNER_TEMP/kept"
+      # conda-forge's CalculiX, as every other joint was solved.
+      - name: The pried plates with their load from 20, whole and a tenth
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          mkdir "$RUNNER_TEMP/packaged" && cd "$RUNNER_TEMP/packaged" && pixi init . && pixi add calculix==2.24
+          cd "$GITHUB_WORKSPACE/tests/simulation-spike"
+          python3 bolted.py m10 "$RUNNER_TEMP/packaged/.pixi/envs/default/bin/ccx" 4 '^from 20'
       - name: Repeatability
         if: ${{ !cancelled() }}
         run: cd tests/simulation && python3 measure.py repeat "$CCX" "$(getconf _NPROCESSORS_ONLN)" "$RUNNER_TEMP/kept"
