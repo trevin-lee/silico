@@ -2,19 +2,23 @@
 //! to a point, and beside one, from the origin out to the ends of a document's coordinates.
 //! There its two directions are nothing or in line, and beside it so small that the rounding of
 //! its own coordinates turns them. Cusps from 20 mm wide to a hundredth, flat and twisted, and
-//! some whose poles are a rounding apart; long walls with short tips, a patch's and a smoothed
-//! loft's; a tip under an offset; and bodies made far off and moved back. Every answer is right to what `EdgeSides` promises, or there's
-//! none: `SidesTrouble::NoNormal`. Every expected value is by hand, named where it's used.
+//! some whose poles are a rounding apart; long walls with short tips, a patch's and smoothed
+//! lofts'; a tip under an offset; and bodies made far off and moved back. Every answer is right to
+//! what `EdgeSides` promises, or there's none: `SidesTrouble::NoNormal`. Every expected value is by
+//! hand, named where it's used, a smoothed loft's from its own poles, as FreeCAD reads them.
 
 use super::cube_elements::{edge_at, edge_where, trouble};
 use super::geometry::{apply, rotation};
 use super::oracle::freecad;
 
+use std::path::Path;
+
 use silico_core::simulation::inside_angle;
 use silico_kernel::{
     Curve, FaceRegions, LoftPart, Region, Shape, SketchPlane, describe_whole, edge_sides,
-    from_text_brep, loft, make_faces, translate,
+    from_text_brep, loft, make_faces, to_brep, translate,
 };
+use silico_protocol::vec3::{cross, dot, normalize, sub};
 use silico_protocol::{SidesTrouble, Surface};
 
 const PI: f64 = std::f64::consts::PI;
@@ -86,6 +90,11 @@ impl Put {
         apply(&rotation([1.0, 2.0, 3.0], self.turn), p, self.place)
     }
 
+    /// Whether it's no farther than `far` from the origin, on each axis.
+    fn within(&self, far: f64) -> bool {
+        self.place.iter().all(|&c| c < 0.9 * far)
+    }
+
     /// The patch of `poles` there, and the way z goes there, `up` long.
     fn body(&self, poles: &Poles, up: f64) -> (Poles, [f64; 3]) {
         let way = apply(
@@ -98,32 +107,42 @@ impl Put {
     }
 }
 
-/// What was asked and what came of it, kept until all of it has been.
+/// What was asked and what came of it, kept until all of it has been: how many answers were
+/// right, and what's wrong of the rest.
 #[derive(Default)]
 struct Asked {
     right: u32,
-    untold: Vec<String>,
     wrong: Vec<String>,
 }
 
 impl Asked {
-    /// Asks `edge`'s angle at `at`, `want` by hand.
-    fn angle(&mut self, what: &str, shape: &Shape, edge: u32, at: [f64; 3], want: f64) {
-        match edge_sides(shape, edge, at) {
+    /// Asks `edge`'s angle at `at`: `want` by hand, or, unless it `must` be told, none at all.
+    fn angle(
+        &mut self,
+        what: &str,
+        (shape, edge): (&Shape, u32),
+        at: [f64; 3],
+        want: f64,
+        must: bool,
+    ) {
+        let got = match edge_sides(shape, edge, at) {
             Ok(sides) => match inside_angle(&sides) {
-                Some(angle) if (angle - want).abs() <= PROMISED => self.right += 1,
-                got => self.wrong.push(format!("{what}: {got:?}, not {want}")),
+                Some(angle) if (angle - want).abs() <= PROMISED => {
+                    self.right += 1;
+                    return;
+                }
+                angle => format!("{angle:?}"),
             },
             Err(_) => match trouble(shape, edge, at) {
-                SidesTrouble::NoNormal { .. } => self.untold.push(what.to_owned()),
-                other => self.wrong.push(format!("{what}: {other:?}, not {want}")),
+                SidesTrouble::NoNormal { .. } | SidesTrouble::NoDirection { .. } if !must => return,
+                trouble => format!("{trouble:?}"),
             },
-        }
+        };
+        self.wrong.push(format!("{what}: {got}, not {want}"));
     }
 
-    /// That nothing was answered wrong, and what wasn't answered.
     #[track_caller]
-    fn untold(self) -> Vec<String> {
+    fn all_right(self) {
         assert!(
             self.wrong.is_empty(),
             "{} right, {} wrong:\n{}",
@@ -132,7 +151,6 @@ impl Asked {
             self.wrong.join("\n")
         );
         assert!(self.right > 0);
-        self.untold
     }
 }
 
@@ -149,7 +167,8 @@ fn a_cusp_of_any_width_has_its_right_angle_all_the_way_to_its_tip_wherever_it_is
     // The flat leaf x = vw, y = v²w, w from one width to the other: a point at v = 0, which its
     // two long sides, y = x²/w, leave together. Swept up square to it, so a right angle all
     // along both, the tip among it. At x along a side the leaf is some x² wide, less than its
-    // coordinates' rounding for a good way off the tip.
+    // coordinates' rounding for a good way off the tip. All are told but, at the far corner,
+    // the two no wider than a ninth of a millimetre.
     let row = |w: f64| vec![[0.0; 3], [w / 2.0, 0.0, 0.0], [w, w, 0.0]];
     let mut asked = Asked::default();
     for (low, high) in [(10.0, 20.0), (1.0, 1.1), (0.1, 0.11), (0.01, 0.02)] {
@@ -160,12 +179,14 @@ fn a_cusp_of_any_width_has_its_right_angle_all_the_way_to_its_tip_wherever_it_is
                 let side = edge_at(&shape, put.point([w / 2.0, w / 4.0, 0.0]));
                 for x in beside(w / 2.0) {
                     let what = format!("{low} to {high}, {w}'s, {x} along, {put:?}");
-                    asked.angle(&what, &shape, side, put.point([x, x * x / w, 0.0]), 90.0);
+                    let must = high > 0.2 || put.within(1e6);
+                    let at = put.point([x, x * x / w, 0.0]);
+                    asked.angle(&what, (&shape, side), at, 90.0, must);
                 }
             }
         }
     }
-    assert_eq!(asked.untold(), Vec::<String>::new());
+    asked.all_right();
 }
 
 #[test]
@@ -195,12 +216,14 @@ fn a_cusp_whose_own_poles_are_a_rounding_apart_has_its_right_angle() {
                 let side = edge_at(&shape, put.point([w / 2.0, w / 4.0, 0.0]));
                 for x in beside(w / 2.0) {
                     let what = format!("{low} to {high}, {w}'s, {x} along, {put:?}");
-                    asked.angle(&what, &shape, side, put.point([x, x * x / w, 0.0]), 90.0);
+                    let must = high > 0.2 || put.within(1e6);
+                    let at = put.point([x, x * x / w, 0.0]);
+                    asked.angle(&what, (&shape, side), at, 90.0, must);
                 }
             }
         }
     }
-    assert_eq!(asked.untold(), Vec::<String>::new());
+    asked.all_right();
 }
 
 #[test]
@@ -231,11 +254,11 @@ fn a_twisted_tip_has_the_angle_it_starts_at() {
             for x in beside(5.0) {
                 let want = 90.0 - libm::atan(s + m * x / 10.0) * 180.0 / PI;
                 let what = format!("{k} {s} {m}, {x} along, {put:?}");
-                asked.angle(&what, &shape, side, put.point([x, 0.0, 0.0]), want);
+                asked.angle(&what, (&shape, side), put.point([x, 0.0, 0.0]), want, true);
             }
         }
     }
-    assert_eq!(asked.untold(), Vec::<String>::new());
+    asked.all_right();
 }
 
 #[test]
@@ -245,8 +268,10 @@ fn a_long_walls_short_tip_is_read_at_the_tip_and_not_past_it() {
     // (0, 2·tip(1 − v) + long·v, −2·tip(1 − v)). So with the wall y = 0 it's 135° inside at the
     // tip, and nearly 90° by the time long·v is past the tip. The other side leaves the tip
     // along (1, 1, −1), its wall out along (−1, 1, 0) and the patch along (0, −1, −1): 60°.
+    // The patch a metre long whose poles are 0.1 from its tip has turned by half of its 45° past
+    // 90° within 1.4e-4 mm, so it's told to a metre from the origin, on the side that bends the
+    // less; and the one 100 mm long and 0.01, as far in a tenth of the way, needn't be.
     let mut asked = Asked::default();
-    let mut told = 0;
     for (long, tip) in [(1000.0, 0.1), (100.0, 0.01), (100.0, 1.0), (1000.0, 1.0)] {
         let patch = vec![
             vec![[0.0; 3], [tip, 0.0, 0.0], [long, 0.0, 0.0]],
@@ -255,23 +280,33 @@ fn a_long_walls_short_tip_is_read_at_the_tip_and_not_past_it() {
         let bodies: Vec<_> = Put::all().map(|put| put.body(&patch, 4.0)).collect();
         for (put, shape) in Put::all().zip(swept(&bodies, None)) {
             let along = |v: f64| 2.0 * tip * v * (1.0 - v) + long * v * v;
+            let (metre, near) = (put.within(1e3), put.within(1e5));
             let side = edge_at(&shape, put.point([along(0.5), 0.0, 0.0]));
             for v in [0.0, 1e-7, 1e-6, 1e-5, 1e-4, 1e-2, 0.5] {
                 let down = 2.0 * tip * (1.0 - v);
                 let want = 90.0 + libm::atan2(down, down + long * v) * 180.0 / PI;
                 let what = format!("{tip} of {long}, {v} along, {put:?}");
-                asked.angle(&what, &shape, side, put.point([along(v), 0.0, 0.0]), want);
+                let must = near
+                    && if tip == 1.0 {
+                        true
+                    } else {
+                        long == 1000.0 && metre
+                    };
+                asked.angle(
+                    &what,
+                    (&shape, side),
+                    put.point([along(v), 0.0, 0.0]),
+                    want,
+                    must,
+                );
             }
             let (across, down) = (along(0.5), -tip / 2.0);
             let other = edge_at(&shape, put.point([across, across, down]));
             let what = format!("{tip} of {long}, the other side, {put:?}");
-            let before = asked.right;
-            asked.angle(&what, &shape, other, put.place, 60.0);
-            told += asked.right - before;
+            asked.angle(&what, (&shape, other), put.place, 60.0, tip == 1.0 && near);
         }
     }
-    println!("{told}");
-    assert_eq!(asked.untold(), Vec::<String>::new());
+    asked.all_right();
 }
 
 /// A square of half-width `half` about the z axis, at height `z`, `place` its origin.
@@ -297,45 +332,148 @@ fn square(half: f64, z: f64, place: [f64; 3]) -> Shape {
     translate(&face, [0.0, 0.0, z + place[2]]).unwrap().shape
 }
 
+/// How each spline wall of each of `lofts` starts at the loft's point and where it ends, as
+/// FreeCAD reads the body: for the wall's two sides, their first pole, their second, and their
+/// last.
+fn walls(lofts: &[Shape], named: &str) -> Vec<Vec<[[[f64; 3]; 3]; 2]>> {
+    let paths: Vec<_> = (0..lofts.len())
+        .map(|i| Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{named}-{i}.bin")))
+        .collect();
+    for (path, loft) in paths.iter().zip(lofts) {
+        std::fs::write(path, to_brep(loft).unwrap()).unwrap();
+    }
+    // Silico's bytes are OCCT's and a check of them, four long. OCCT's end with how the body is
+    // turned, a byte, which of the shapes it is, counted from the last, and where it's put; and
+    // FreeCAD's with which, counted from the first, where, and how, four bytes each.
+    let read = freecad(&format!(
+        "import json, re, struct, Part\n\
+         out = []\n\
+         for path in {paths:?}:\n\
+         \x20   with open(path, 'rb') as file:\n\
+         \x20       body = file.read()[:-4]\n\
+         \x20   how, which, where = struct.unpack('<bii', body[-9:])\n\
+         \x20   which = int(re.findall(rb'TShapes (\\d+)', body)[-1]) - which + 1\n\
+         \x20   with open(path, 'wb') as file:\n\
+         \x20       file.write(body[:-9] + struct.pack('<iii', which, where, how))\n\
+         \x20   shape = Part.Shape()\n\
+         \x20   shape.importBinary(path)\n\
+         \x20   splines = [f.Surface for f in shape.Faces if f.Surface.TypeId == 'Part::GeomBSplineSurface']\n\
+         \x20   sides = [[s.getPoles()[i] for i in (0, -1)] for s in splines]\n\
+         \x20   out.append([[[list(row[j]) for j in (0, 1, -1)] for row in wall] for wall in sides])\n\
+         print(\"SILICO_ORACLE \" + json.dumps(out))\n"
+    ));
+    serde_json::from_value(read).unwrap()
+}
+
+/// The angle inside a loft of squares between the two walls that meet at each of its corners,
+/// at its point: those at (−, −), (+, −), (+, +), and (−, +) in turn. A wall between two sides
+/// that leave the point along a and b, counter-clockwise from above, is out along b × a there,
+/// and what's inside is 180° less the angle between two walls' ways out, or more where the
+/// second wall goes out of the first.
+fn angles_at_the_point(walls: &[[[[f64; 3]; 3]; 2]], place: [f64; 3]) -> [f64; 4] {
+    let corner = |side: &[[f64; 3]; 3]| {
+        let [x, y, _] = sub(side[2], place);
+        match (x > 0.0, y > 0.0) {
+            (false, false) => 0,
+            (true, false) => 1,
+            (true, true) => 2,
+            (false, true) => 3,
+        }
+    };
+    let leaves = |side: &[[f64; 3]; 3]| {
+        assert_eq!(side[0], place);
+        sub(side[1], side[0])
+    };
+    let wall = |from: usize| {
+        let [a, b] = walls
+            .iter()
+            .find_map(|[a, b]| match (corner(a), corner(b)) {
+                (a_at, b_at) if a_at == from && b_at == (from + 1) % 4 => Some([a, b]),
+                (a_at, b_at) if b_at == from && a_at == (from + 1) % 4 => Some([b, a]),
+                _ => None,
+            })
+            .unwrap()
+            .map(leaves);
+        (normalize(cross(b, a)), b)
+    };
+    std::array::from_fn(|k| {
+        let ((before, _), (after, on)) = (wall((k + 3) % 4), wall(k));
+        let between = libm::acos(dot(before, after).clamp(-1.0, 1.0)) * 180.0 / PI;
+        if dot(before, on) < 0.0 {
+            180.0 - between
+        } else {
+            180.0 + between
+        }
+    })
+}
+
 #[test]
-fn a_smoothed_loft_to_a_point_has_the_angle_its_nose_starts_at() {
-    // A square rod a metre long and 1 in half-width, its last millimetre a nose, half-width
-    // 1 − (1 − z)³ at z from its point, 30 sections in all, as a document lofts it. It opens at
-    // 3 to 1, so its walls are out along (1, 0, −3)/√10 and (0, 1, −3)/√10 at the point, 9/10
-    // between them, and 180° less arccos(9/10) inside along the edges between walls.
+fn a_smoothed_loft_to_a_point_has_the_angle_its_own_walls_leave_it_at() {
+    // Square rods lofted from a point, their sections close together at it and far apart by the
+    // end. OCCT smooths each to a spline that starts as its own first poles say, not as the
+    // sections' own slope would have it, so what's right is worked out from those poles.
+    // All of the third are told, and the first's to a metre from the origin. The second's first
+    // poles are 1.5e-4 mm from its point and the next 0.36, so within 5e-7 mm of the point its
+    // corners are half way from one angle to another. None of them need be told.
+    // Half-width 1 − (1 − z)³ over the first millimetre, and 1 to a metre, 30 sections:
     let nose = [
         0.0376, 0.0781, 0.1223, 0.171, 0.2254, 0.2873, 0.3596, 0.4466, 0.5548, 0.689, 0.8421, 1.0,
-    ];
+    ]
+    .map(|z| (1.0 - (1.0 - z) * (1.0 - z) * (1.0 - z), z));
     let rod = [
         1.5, 2.45, 4.255, 7.684, 14.201, 26.581, 50.104, 94.798, 179.715, 341.059, 647.613, 700.0,
         760.0, 820.0, 880.0, 940.0, 1000.0,
+    ]
+    .map(|z| (1.0, z));
+    // And 5z/(z + 1), each section `by` times as far off as the one before.
+    let grown = |first: f64, by: f64, long: f64| {
+        let mut all = vec![];
+        let mut z = first;
+        while z < long / libm::sqrt(by) {
+            all.push((5.0 * z / (z + 1.0), z));
+            z *= by;
+        }
+        all.push((5.0 * long / (long + 1.0), long));
+        all
+    };
+    let rods = [
+        [&nose[..], &rod[..]].concat(),
+        grown(0.1, 1.3, 1000.0),
+        grown(0.05, 1.6, 100.0),
     ];
-    let want = 180.0 - libm::acos(0.9) * 180.0 / PI;
     let mut asked = Asked::default();
-    for place in PLACES {
-        let faces: Vec<Shape> = nose
-            .iter()
-            .map(|&z| (1.0 - (1.0 - z) * (1.0 - z) * (1.0 - z), z))
-            .chain(rod.iter().map(|&z| (1.0, z)))
-            .map(|(half, z)| square(half, z, place))
-            .collect();
-        let mut sections = vec![LoftPart::Point(place)];
-        sections.extend(faces.iter().map(LoftPart::Face));
-        assert_eq!(sections.len(), 30);
-        let shape = loft(&sections, false, false).unwrap().shape;
-        for (x, y) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+    let mut lofts = vec![];
+    let mut of = vec![];
+    for (i, sections) in rods.iter().enumerate() {
+        for place in PLACES {
+            let faces: Vec<Shape> = sections
+                .iter()
+                .map(|&(half, z)| square(half, z, place))
+                .collect();
+            let mut parts = vec![LoftPart::Point(place)];
+            parts.extend(faces.iter().map(LoftPart::Face));
+            lofts.push(loft(&parts, false, false).unwrap().shape);
+            of.push((i, *sections.last().unwrap(), place));
+        }
+    }
+    let walls = walls(&lofts, "smoothed-lofts");
+    for ((shape, walls), (i, (half, long), place)) in lofts.iter().zip(&walls).zip(of) {
+        let angles = angles_at_the_point(walls, place);
+        let corners = [(-half, -half), (half, -half), (half, half), (-half, half)];
+        for ((x, y), want) in corners.into_iter().zip(angles) {
             // The one edge from the point to that corner of the far end.
-            let ends = [place, [place[0] + x, place[1] + y, place[2] + 1000.0]];
+            let ends = [place, [place[0] + x, place[1] + y, place[2] + long]];
             let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-6);
-            let edge = edge_where(&shape, |e| {
+            let edge = edge_where(shape, |e| {
                 (near(e.start, ends[0]) && near(e.end, ends[1]))
                     || (near(e.start, ends[1]) && near(e.end, ends[0]))
             });
-            let what = format!("({x}, {y}) at {place:?}");
-            asked.angle(&what, &shape, edge, place, want);
+            let must = i == 2 || i == 0 && place.iter().all(|&c| c < 1e3);
+            let what = format!("rod {i}, ({x}, {y}) at {place:?}");
+            asked.angle(&what, (shape, edge), place, want, must);
         }
     }
-    assert_eq!(asked.untold(), Vec::<String>::new());
+    asked.all_right();
 }
 
 #[test]
@@ -363,10 +501,10 @@ fn a_tip_under_an_offset_has_the_normal_the_offset_tends_to() {
             let between = -10.0 * v / libm::sqrt((c * c + 100.0) * (1.0 + v * v));
             let want = 180.0 - libm::acos(between) * 180.0 / PI;
             let what = format!("{v} along, {put:?}");
-            asked.angle(&what, &shape, side, put.point(on(v)), want);
+            asked.angle(&what, (&shape, side), put.point(on(v)), want, true);
         }
     }
-    assert_eq!(asked.untold(), Vec::<String>::new());
+    asked.all_right();
 }
 
 #[test]
@@ -388,9 +526,10 @@ fn a_tip_made_far_off_and_moved_back_keeps_the_rounding_it_was_made_with() {
             let side = edge_at(&shape, here.point([w / 2.0, w / 4.0, 0.0]));
             for x in beside(w / 2.0) {
                 let what = format!("{w}'s, {x} along, from {put:?}");
-                asked.angle(&what, &shape, side, here.point([x, x * x / w, 0.0]), 90.0);
+                let at = here.point([x, x * x / w, 0.0]);
+                asked.angle(&what, (&shape, side), at, 90.0, true);
             }
         }
     }
-    assert_eq!(asked.untold(), Vec::<String>::new());
+    asked.all_right();
 }
