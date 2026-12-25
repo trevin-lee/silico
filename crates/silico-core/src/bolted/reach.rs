@@ -5,8 +5,8 @@
 //! The way to a clamped plate's edge is the least distance from the hole's axis, between the
 //! plate's two ends, to a face that's neither the hole's, nor a flat one it opens in, nor a
 //! neighbouring screw's hole's: the kernel measures it, once for each hole ([`from_axis`]),
-//! and gives it up to a thousandth of a millimetre short of what it is where the face is none
-//! of a plane, a cylinder, a cone, a sphere, and a torus, and never over
+//! and gives it up to a thousandth of a millimetre short of what it is where the face isn't a
+//! plane, a cylinder, or a sphere, and never over
 //! ([`NEAREST_WITHIN`](silico_protocol::NEAREST_WITHIN)), since a joint is safe only for as
 //! much plate as there is.
 //! Where the two faces the hole opens in are flat and meet, their edge is the plate's too, and
@@ -51,7 +51,8 @@ pub enum Bound {
 /// The holes of `all` whose screws share `hole`'s plate with it: in the same body, on a
 /// parallel axis, and beside it somewhere along it, each a whole hole. Any other hole there is
 /// a face like the rest, as one across a bracket is, or one in line with this in a channel's
-/// other ear.
+/// other ear; and so is a farther length of a neighbour's tapped hole, past a port or a gap that
+/// parts it, which [`Hole`] leaves out: an edge of the plate, the safe way.
 pub fn neighbours<'h>(
     hole: &Hole,
     all: impl IntoIterator<Item = &'h Hole>,

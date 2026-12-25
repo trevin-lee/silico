@@ -81,7 +81,9 @@ pub use loft::{
     check_loft, check_loft_points, loft_sections_refusal,
 };
 pub use loft_history::loft_built_ruled;
-pub use nearest::{AxisLine, MAX_LINES, NEAREST_WITHIN, Nearest, check_lines, nearest_of};
+pub use nearest::{
+    AxisLine, MAX_LINES, NANOMETRE, NEAREST_WITHIN, Nearest, check_lines, nearest_of,
+};
 pub use path::{
     MAX_SWEEP_PATH_CURVES, MAX_SWEEP_PROFILE_EDGES, MAX_SWEEP_SIDES, PipeStatus, SweepOrientation,
     SweepPath, check_sweep, check_sweep_sides,
@@ -459,11 +461,11 @@ pub enum Op {
     /// The nearest face of `shape` to each of `lines`, the faces it leaves out not counted
     /// (how far a bolted joint's plates reach about their screws, docs/design/bolted-joints.md,
     /// section 5): OCCT's `BRepExtrema_DistShapeShape` on one thread, at its default
-    /// precision, from an edge made of the line to each face that's a plane, a cylinder, a
-    /// cone, a sphere, or a torus, and to any other from points of the line, as many as settle
-    /// how near it comes ([`NEAREST_WITHIN`]); but the faces whose boxes are farther than a
-    /// nearer one found; the nearest by [`nearest_of`], met where [`witness`] says. The values
-    /// are checked by [`check_lines`]. Replies with [`Reply::NearestFaces`].
+    /// precision, from an edge made of the line to each face that's a plane, a cylinder, or a
+    /// sphere, and to any other from points of the line, as many as settle how near it comes
+    /// ([`NEAREST_WITHIN`]); but the faces whose boxes are farther than a nearer one found; the
+    /// nearest by [`nearest_of`], met where [`witness`] says. The values are checked by
+    /// [`check_lines`]. Replies with [`Reply::NearestFaces`].
     NearestFaces {
         shape: ShapeData,
         lines: Vec<AxisLine>,

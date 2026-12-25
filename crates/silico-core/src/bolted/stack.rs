@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use silico_protocol::vec3::{cross, dot, normalize, sub};
 use silico_protocol::{Axis, MAX_INSTANCES};
 
-use super::hole::{Bodies, Bore, End, Hole, MEETS, Rim, Wall, Way, Wider, length, nm, one_line};
+use super::hole::{Bodies, Bore, End, Hole, HolePart, MEETS, Rim, Wall, Way, length, nm, one_line};
 use crate::document::{Angle, AxisToken, Length};
 use crate::lines::{lines_angle, parallel, point_to_line};
 
@@ -82,7 +82,7 @@ pub struct Clamped {
     pub thickness: Length,
     /// The parts of its hole in that thickness past its wall, going out from it: toward the
     /// head, to where the plate starts, and away from it, to where it ends.
-    pub wider: [Vec<Wider>; 2],
+    pub parts: [Vec<HolePart>; 2],
 }
 
 /// The flat face a head or a nut sits on.
@@ -103,7 +103,7 @@ pub struct Seat {
     pub curved: Vec<u32>,
     /// The parts of the hole past it, going out, the seat the first one's floor: none of the
     /// plate's thickness.
-    pub wider: Vec<Wider>,
+    pub parts: Vec<HolePart>,
 }
 
 /// What holds the screw at its far end.
@@ -116,12 +116,13 @@ pub enum Foot {
 /// A tapped hole, its lengths from where its plate starts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tapped {
-    /// Named by the wall its thread starts in, and read from that alone.
+    /// Named by the length of its wall its thread starts in, and read from that alone:
+    /// whichever of those a cavity joins the joint names.
     pub hole: Hole,
     /// Its edge in the face the plate before it sits on, which is where its plate starts.
     pub opening: Rim,
     /// The parts of the hole there past its wall, going out from it.
-    pub wider: Vec<Wider>,
+    pub parts: Vec<HolePart>,
     /// Where its wall starts, past any chamfer, and its edge there.
     pub from: Length,
     pub starts: Rim,
@@ -257,6 +258,28 @@ pub enum Fault {
     /// The hole doesn't open there in a flat face square to it, its edge one whole circle, for
     /// a head or a nut to sit on or another plate to meet: `face` is what's past its edge.
     NotFlat { wall: Wall, side: Side, face: u32 },
+    /// It doesn't there, as a spotface in a slope doesn't, `face` being what's past its edge;
+    /// and the other plate doesn't fit on the flat floor it has, `floor` across. That plate's
+    /// face `reaches` this far from this hole's axis: none said where an edge of it is neither
+    /// straight nor a circle's, and then it's taken not to fit.
+    TooWide {
+        wall: Wall,
+        side: Side,
+        face: u32,
+        floor: Length,
+        reaches: Option<Length>,
+    },
+    /// Two plates would meet there past a counterbore, `across` wide, that isn't whole: it comes
+    /// out through its plate's side, and `face` is what's left of its wall. Where it comes out
+    /// is `through`, the nearest face past its floor's edge, and how far off that edge is: none
+    /// where that's neither straight nor a circle's.
+    Broken {
+        wall: Wall,
+        side: Side,
+        face: u32,
+        across: Length,
+        through: Option<(u32, Length)>,
+    },
 }
 
 /// The nearest hole to one with no partner.
@@ -371,8 +394,7 @@ struct Screw<'b, 'r> {
     bores: Vec<&'b Bore<'r>>,
     /// The first plate's, whatever comes of the rest.
     first: &'b Bore<'r>,
-    /// Whether a fault keeps it out.
-    out: bool,
+    kept_out: bool,
 }
 
 /// How far `bore`'s axis is from `screw`'s, parallel to it, as `center_distance` reads it.
@@ -456,7 +478,7 @@ fn lined_up<'b, 'r>(
         screws.push(Screw {
             bores: vec![first],
             first,
-            out: fault.is_some(),
+            kept_out: fault.is_some(),
         });
         faults.extend(fault);
     }
@@ -465,7 +487,7 @@ fn lined_up<'b, 'r>(
     }
     // Each screw's holes, where every plate has one and one place is in them all.
     let mut whole = Vec::new();
-    for screw in screws.into_iter().filter(|screw| !screw.out) {
+    for screw in screws.into_iter().filter(|screw| !screw.kept_out) {
         let clearances = plates.iter().zip(&screw.bores);
         let clearances: Vec<(&Bore<'_>, i64)> = clearances
             .map(|(plate, bore)| (*bore, plate.loose(bore, diameter)))
@@ -548,10 +570,10 @@ fn pair<'b, 'r>(
                 screws[place].bores.push(bore);
                 continue;
             }
-            Ok(None) => screws[place].out = true,
+            Ok(None) => screws[place].kept_out = true,
             Err(fault) => {
                 faults.push(fault);
-                screws[place].out = true;
+                screws[place].kept_out = true;
                 continue;
             }
         }
@@ -572,7 +594,7 @@ fn pair<'b, 'r>(
             if !faults.contains(&shared) {
                 faults.push(shared);
             }
-            screws[other].out = true;
+            screws[other].kept_out = true;
         } else if plate.whole {
             faults.push(Fault::NoPartner {
                 wall: first.hole.wall,
@@ -662,38 +684,65 @@ fn flat_distance(a: [f64; 2], b: [f64; 2]) -> f64 {
     (dx * dx + dy * dy).sqrt()
 }
 
-/// What a head or a nut sits on, `rim` its hole's edge there.
-fn seat(bore: &Bore<'_>, rim: &Rim, wider: Vec<Wider>) -> Seat {
+/// The other edges of the flat face `rim` is in, a hole's edge there: the nearest of those that
+/// are straight or a circle's, the first by number of those as near to the nanometre, and how
+/// far it is; and those that are neither.
+fn others(bore: &Bore<'_>, rim: &Rim) -> (Option<(u32, f64)>, Vec<u32>) {
     let edges = bore.read.edges(rim.face).iter().copied();
-    let others = edges.filter(|edge| !rim.edges.contains(edge));
-    let spans: Vec<(u32, Option<f64>)> = others
-        .map(|edge| {
-            let span = bore.read.span(edge, rim.center);
-            (edge, span.map(|span| span.near))
-        })
-        .collect();
-    let known = spans.iter().filter_map(|(_, near)| *near);
-    let curved = spans.iter().filter(|(_, near)| near.is_none());
+    let (mut known, mut curved) = (Vec::new(), Vec::new());
+    for edge in edges.filter(|edge| !rim.edges.contains(edge)) {
+        match bore.read.span(edge, rim.center) {
+            Some(span) => known.push((edge, span.near)),
+            None => curved.push(edge),
+        }
+    }
+    let nearest = known
+        .into_iter()
+        .min_by_key(|(edge, near)| (nm(*near), *edge));
+    (nearest, curved)
+}
+
+/// What a head or a nut sits on, `rim` its hole's edge there.
+fn seat(bore: &Bore<'_>, rim: &Rim, parts: Vec<HolePart>) -> Seat {
+    let (nearest, curved) = others(bore, rim);
     Seat {
         wall: bore.hole.wall,
         face: rim.face,
         center: rim.center,
         inner: length(2.0 * rim.radius),
-        room: known.reduce(f64::min).map(|near| length(2.0 * near)),
-        curved: curved.map(|(edge, _)| *edge).collect(),
-        wider,
+        room: nearest.map(|(_, near)| length(2.0 * near)),
+        curved,
+        parts,
+    }
+}
+
+/// The face past `bore`'s edge where it ends, on `way`.
+fn past_end(bore: &Bore<'_>, way: &Way) -> u32 {
+    match &way.end {
+        End::Uneven(past) => bore.read.named(past, bore.hole.wall.face),
+        End::Flat(rim) => rim.face,
+        End::Closed(closed) => closed.face,
     }
 }
 
 /// That `bore` doesn't open, on `way`, as a head, a nut, or a plate needs.
 fn not_flat(bore: &Bore<'_>, way: &Way, side: Side) -> Fault {
-    let wall = bore.hole.wall;
-    let face = match &way.end {
-        End::Uneven(past) => bore.read.named(past, wall.face),
-        End::Flat(Rim { face, .. }) => *face,
-        End::Closed(closed) => closed.face,
-    };
+    let (wall, face) = (bore.hole.wall, past_end(bore, way));
     Fault::NotFlat { wall, side, face }
+}
+
+/// That `bore`'s counterbore, on whose floor `rim` is, isn't whole there: `left` is what's left
+/// of its wall, and its radius.
+fn broken(bore: &Bore<'_>, rim: &Rim, (left, radius): (u32, f64), side: Side) -> Fault {
+    let nearest = others(bore, rim).0.filter(|(_, near)| *near < radius);
+    let past = |edge| bore.read.piece_past(edge, rim.face);
+    Fault::Broken {
+        wall: bore.hole.wall,
+        side,
+        face: left,
+        across: length(2.0 * radius),
+        through: nearest.and_then(|(edge, near)| Some((past(edge)?, length(near)))),
+    }
 }
 
 /// Where two plates that follow each other meet: the hole's edge in each. They meet by the
@@ -705,20 +754,65 @@ fn meet<'w>(
     lower: (&Bore<'_>, &'w Way),
 ) -> Result<[&'w Rim; 2], Fault> {
     let on = |(bore, way): (&Bore<'_>, &'w Way), (other, its): (&Bore<'_>, &'w Way), side| {
-        let floor = way.steps.iter().find_map(|step| {
-            let End::Flat(leaves) = &its.end else {
-                return None;
+        let floors: Vec<(&Rim, f64)> = way.floors().collect();
+        // The other plate's face, where it's one that could lie on a floor.
+        let (Some((_, widest)), End::Flat(leaves)) = (floors.last(), &its.end) else {
+            return match &way.end {
+                End::Flat(rim) => Ok(rim),
+                _ => Err(not_flat(bore, way, side)),
             };
-            let floor = step.floor.as_ref()?;
-            let fits = other.read.fits(leaves.face, &bore.axis, step.start.radius);
-            fits.then_some(floor)
-        });
-        match (floor, &way.end) {
-            (Some(rim), _) | (None, End::Flat(rim)) => Ok(rim),
-            _ => Err(not_flat(bore, way, side)),
+        };
+        let reaches = other.read.farthest(leaves.face, &bore.axis);
+        let fits = |radius: f64| reaches.is_some_and(|far| nm(far - radius) <= MEETS);
+        match (floors.iter().find(|(_, radius)| fits(*radius)), &way.end) {
+            (Some(&(rim, _)), _) | (None, End::Flat(rim)) => Ok(rim),
+            _ => Err(Fault::TooWide {
+                wall: bore.hole.wall,
+                side,
+                face: past_end(bore, way),
+                floor: length(2.0 * widest),
+                reaches: reaches.map(length),
+            }),
         }
     };
     Ok([on(upper, lower, Side::Nut)?, on(lower, upper, Side::Head)?])
+}
+
+/// What holds a screw in the tapped hole `bore`, whose plate starts at `start`, `out` being the
+/// way to the head, and `at` how far from the head's seat a place is.
+fn thread(
+    bore: &Bore<'_>,
+    start: &Rim,
+    out: [f64; 3],
+    at: impl Fn([f64; 3]) -> i64 + Copy,
+) -> Result<Tapped, Fault> {
+    let from = |place: [f64; 3]| Length::from_nm(at(place) - at(start.center));
+    let (read, wall) = (bore.read, bore.hole.wall.face);
+    let down = out.map(|c| -c);
+    let (up, way) = (bore.way(out), bore.way(down));
+    let starts = up.rim.clone();
+    let starts = starts.ok_or_else(|| not_flat(bore, up, Side::Head))?;
+    let ends = way.rim.as_ref();
+    let is_end = |edge: &u32| {
+        starts.edges.contains(edge) || ends.is_some_and(|rim| rim.edges.contains(edge))
+    };
+    let cuts = read.edges(wall).iter().filter(|edge| !is_end(edge));
+    let cuts = cuts.map(|&edge| Cut {
+        edge,
+        past: read.piece_past(edge, wall).unwrap_or(wall),
+    });
+    let (_, closed) = bore.farther(down);
+    let [parts, _] = up.parts(start, at);
+    Ok(Tapped {
+        hole: bore.hole.clone(),
+        opening: start.clone(),
+        parts,
+        from: from(starts.center),
+        to: ends.map(|rim| from(rim.center)),
+        cuts: cuts.collect(),
+        deep: closed.map(from),
+        starts,
+    })
 }
 
 /// One screw's way through the walls it lines up with, one of each plate from the head: none
@@ -776,13 +870,12 @@ fn stack(bores: &[&Bore<'_>], tapped: bool) -> Result<Option<Stack>, Fault> {
         let by = at(next.center) - at(end.center);
         if by.abs() > MEETS {
             // A counterbore that breaks out through its plate's side has left it by its floor.
-            let broken = |bore: &Bore<'_>, rim: &Rim, toward, to: &Rim, side| {
-                let face = bore.read.broken(rim, &bore.axis, toward, to.center)?;
-                let wall = bore.hole.wall;
-                Some(Fault::NotFlat { wall, side, face })
+            let counterbore = |bore: &Bore<'_>, rim: &Rim, toward, to: &Rim, side| {
+                let left = bore.read.broken(rim, &bore.axis, toward, to.center)?;
+                Some(broken(bore, rim, left, side))
             };
-            let fault = broken(upper, end, down, next, Side::Nut);
-            let fault = fault.or_else(|| broken(lower, next, out, end, Side::Head));
+            let fault = counterbore(upper, end, down, next, Side::Nut);
+            let fault = fault.or_else(|| counterbore(lower, next, out, end, Side::Head));
             return Err(fault.unwrap_or(Fault::Apart {
                 walls: [upper.hole.wall, lower.hole.wall],
                 by: Length::from_nm(by),
@@ -793,41 +886,18 @@ fn stack(bores: &[&Bore<'_>], tapped: bool) -> Result<Option<Stack>, Fault> {
             hole: upper.hole.clone(),
             ends: [start.center, end.center],
             thickness: Length::from_nm(at(next.center) - at(start.center)),
-            wider: [above, below],
+            parts: [above, below],
         });
         [above, _] = its.parts(next, at);
         start = next;
     }
-    let way = bottom.way(down);
     let foot = if tapped {
-        let from = |place: [f64; 3]| Length::from_nm(at(place) - at(start.center));
-        let (read, wall) = (bottom.read, bottom.hole.wall.face);
-        let up = bottom.way(out);
-        let starts = up
-            .rim
-            .clone()
-            .ok_or_else(|| not_flat(bottom, up, Side::Head))?;
-        let ends = way.rim.as_ref();
-        let is_end = |edge: &u32| {
-            starts.edges.contains(edge) || ends.is_some_and(|rim| rim.edges.contains(edge))
-        };
-        let cuts = read.edges(wall).iter().filter(|edge| !is_end(edge));
-        let cuts = cuts.map(|&edge| Cut {
-            edge,
-            past: read.piece_past(edge, wall).unwrap_or(wall),
-        });
-        let (_, closed) = bottom.farther(down);
-        Foot::Tapped(Box::new(Tapped {
-            hole: bottom.hole.clone(),
-            opening: start.clone(),
-            wider: above,
-            from: from(starts.center),
-            to: ends.map(|rim| from(rim.center)),
-            cuts: cuts.collect(),
-            deep: closed.map(from),
-            starts,
-        }))
+        // The one its thread starts in, whichever length the joint names.
+        let first = bottom.last_length(out);
+        let bore = first.as_ref().unwrap_or(bottom);
+        Foot::Tapped(Box::new(thread(bore, start, out, at)?))
     } else {
+        let way = bottom.way(down);
         let seated = way.seat().ok_or_else(|| not_flat(bottom, way, Side::Nut))?;
         let [below, past] = way.parts(seated, at);
         let nut = seat(bottom, seated, past);
@@ -835,7 +905,7 @@ fn stack(bores: &[&Bore<'_>], tapped: bool) -> Result<Option<Stack>, Fault> {
             hole: bottom.hole.clone(),
             ends: [start.center, nut.center],
             thickness: Length::from_nm(at(nut.center) - at(start.center)),
-            wider: [above, below],
+            parts: [above, below],
         });
         Foot::Nut(nut)
     };

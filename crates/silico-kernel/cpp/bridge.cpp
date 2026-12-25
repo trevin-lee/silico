@@ -590,6 +590,12 @@ bool is_elementary(GeomAbs_SurfaceType type) {
   }
 }
 
+// Whether OCCT works out where a line is nearest a surface, as `ElExtCS` does for these. On any
+// other it seeks one place, with a swarm of particles, and can miss it (`Extrema_GenExtCS`).
+bool is_worked_out(GeomAbs_SurfaceType type) {
+  return type == GeomAbs_Plane || type == GeomAbs_Cylinder || type == GeomAbs_Sphere;
+}
+
 // `face`'s box, from its geometry (never a mesh it may carry) and by its tolerance more. OCCT
 // boxes a surface of revolution, of extrusion, or offset by points it samples, so one of
 // those may stand out of its box: it's given every place there is.
@@ -699,7 +705,7 @@ BoxedFaces::BoxedFaces(const Shape &shape) {
     const GeomAbs_SurfaceType type = BRepAdaptor_Surface(face, false).GetType();
     faces_.push_back(face);
     boxes_.push_back(box_of(face, type));
-    elementary_.push_back(is_elementary(type));
+    by_line_.push_back(is_worked_out(type));
   }
 }
 
@@ -710,7 +716,7 @@ std::unique_ptr<BoxedFaces> boxed_faces(const Shape &shape) {
 rust::Vec<uint32_t> BoxedFaces::others() const {
   rust::Vec<uint32_t> others;
   for (uint32_t face = 1; face <= count(); ++face) {
-    if (!elementary_[face - 1]) {
+    if (!by_line_[face - 1]) {
       others.push_back(face);
     }
   }
@@ -737,7 +743,7 @@ rust::Vec<FaceMet> BoxedFaces::near(const Point3 &from, const Point3 &to,
   // The nearest box first, so that few faces are measured.
   std::vector<std::pair<double, uint32_t>> order;
   for (uint32_t face = 1; face <= count(); ++face) {
-    if (elementary_[face - 1] && !left_out[face]) {
+    if (by_line_[face - 1] && !left_out[face]) {
       order.emplace_back(at_least(face, from, to), face);
     }
   }

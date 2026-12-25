@@ -2,7 +2,7 @@
 //! adversarial_bolted_stack.rs): plates cut by the real kernel, each kept as its model keeps
 //! it, and their holes and reaches read off them.
 
-use silico_core::bolted::hole::{Bodies, Body, Hole, Wall, Wider};
+use silico_core::bolted::hole::{Bodies, Body, Hole, HolePart, Wall};
 use silico_core::bolted::reach::{Edges, Reach, clamped, from_axis, neighbours};
 use silico_core::bolted::stack::{
     Clamped, Cut, Entry, Fault, Foot, Holes, Reading, Stack, Tapped, stacks,
@@ -196,8 +196,8 @@ pub fn halved(part: &Part) -> Part {
 }
 
 /// A part of a hole past its wall.
-pub fn wider(from: f64, across: f64, depth: f64) -> Wider {
-    Wider {
+pub fn hole_part(from: f64, across: f64, depth: f64) -> HolePart {
+    HolePart {
         from: mm(from),
         across: mm(across),
         depth: Some(mm(depth)),

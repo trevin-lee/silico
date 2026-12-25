@@ -1,20 +1,19 @@
 //! The nearest face of a shape to each of a list of lines, never said to be farther than it is.
 //!
-//! OCCT finds the least way from a line to a plane, a cylinder, a cone, a sphere, or a torus by
-//! a search in one variable. On any other surface (of revolution, of extrusion, offset, or a
-//! spline's) it seeks one place with a particle swarm and refines that; and where that fails it
-//! has only the line's ends and the face's edges left, and says the face is farther than it is
-//! (docs/ports/measure.md). A joint would then take a plate for wider than it is. So those faces
-//! are measured from points of the line instead, as many as show how near they can come to all
-//! of it ([`least_along`]).
+//! OCCT works out where a line is nearest a plane, a cylinder, or a sphere. On any other surface
+//! (a cone or a torus, or one of revolution, of extrusion, offset, or a spline's) it seeks one
+//! place with a swarm of particles and refines that; and where that fails it has only the
+//! line's ends and the face's edges left, and says the face is farther than it is: beside a
+//! drilled hole's point, by up to 2 mm (docs/ports/measure.md). A joint would then take a plate
+//! for wider than it is. So those faces are measured from points of the line instead, as many
+//! as show how near they can come to all of it ([`least_along`]).
 
 use silico_protocol::vec3::{norm, sub};
-use silico_protocol::{AxisLine, NEAREST_WITHIN, Nearest, Refusal, check_lines, nearest_of};
+use silico_protocol::{
+    AxisLine, NANOMETRE, NEAREST_WITHIN, Nearest, Refusal, check_lines, nearest_of,
+};
 
 use crate::{KernelError, Shape, ffi, met_at, point3};
-
-/// A nanometre, in millimetres: what [`nearest_of`] tells two distances apart by.
-const NANOMETRE: f64 = 1e-6;
 
 /// The most points of its lines a request measures from: docs/ports/measure.md has what parts
 /// take, and how long.
@@ -22,11 +21,11 @@ const MOST_POINTS: u32 = 50_000;
 
 /// The nearest face of `shape` to each of `lines`, in turn, as bounded, of those the line
 /// doesn't leave out: the nearest by [`nearest_of`], and where on it, chosen as
-/// [`distance`](crate::distance) chooses. From a plane, a cylinder, a cone, a sphere, or a
-/// torus an edge made of the line is measured by OCCT's `BRepExtrema_DistShapeShape`, on one
-/// thread; any other face is measured so from points of the line, its distance then up to
-/// [`NEAREST_WITHIN`] less than it is and never more. A face whose box is more than a nanometre
-/// farther than a face already measured isn't measured, and can't be the nearest. None for a
+/// [`distance`](crate::distance) chooses. From a plane, a cylinder, or a sphere an edge made of
+/// the line is measured by OCCT's `BRepExtrema_DistShapeShape`, on one thread; any other face
+/// is measured so from points of the line, its distance then up to [`NEAREST_WITHIN`] less than
+/// it is and never more. A face whose box is more than a nanometre farther than a face already
+/// measured isn't measured: it's nearer by [`NEAREST_WITHIN`] at most, if at all. None for a
 /// line that leaves out every face. Refused, naming the line, by [`check_lines`], if OCCT finds
 /// no distance to a face it measures, and if how near one comes isn't settled within
 /// [`MOST_POINTS`].
@@ -66,7 +65,7 @@ impl Near {
     }
 }
 
-/// [`nearest_faces`]'s answer to one line, `others` being the faces measured from its points,
+/// [`nearest_faces`]'s answer to one line, `others` being the faces measured from points of it,
 /// and `points` how many the request has measured from so far.
 fn nearest_face(
     faces: &ffi::BoxedFaces,

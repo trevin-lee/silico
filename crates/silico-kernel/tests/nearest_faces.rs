@@ -155,6 +155,18 @@ fn of_a_lofts_sides_as_near_it_s_the_first_by_number() {
         let [mut except, sides] = [ends, sides]
             .map(|of| -> Vec<u32> { of.into_iter().map(|(number, _)| number).collect() });
         assert_eq!((except.len(), sides.len()), (2, 4), "{faces:#?}");
+        // Beside the squares' axis one side is nearest, by 5 or more, whichever is numbered
+        // first: 42 − 15.
+        let (cos, sin) = (libm::cos(turn), libm::sin(turn));
+        for [x, y] in [[15.0, 10.0], [10.0, 15.0]] {
+            for [right, up] in [[1.0, 1.0], [1.0, -1.0], [-1.0, 1.0], [-1.0, -1.0]] {
+                let [x, y]: [f64; 2] = [x * right, y * up];
+                let [x, y] = [x * cos - y * sin, x * sin + y * cos];
+                let found = nearest(&shape, line([x, y, -12.0], [x, y, 17.0], &except));
+                let short = 27.0 - found.distance;
+                assert!((-1e-6..=1e-3).contains(&short), "{turn} {x} {y}: {found:?}");
+            }
+        }
         for side in sides {
             let found = nearest(&shape, line([0.0, 0.0, -12.0], [0.0, 0.0, 17.0], &except));
             assert_eq!(found.face, side, "turned {turn}, but {except:?}");
@@ -351,6 +363,71 @@ fn a_barrels_side_is_never_said_to_be_farther_than_it_is_from_a_line_along_it() 
 }
 
 #[test]
+fn a_drills_point_is_never_said_to_be_farther_than_it_is_from_a_screw_beside_it() {
+    // A block 40 thick, a hole 20 across drilled into its side at x = 100, 40 deep to its point
+    // of 118°, and a screw down through the block 10 beside its axis and 4 short of its tip.
+    // The screw's axis is √(10² + 3.9914²) = 10.7671 from the point's tip, 111.76° round from
+    // the way the point opens: 10.7671 sin(111.76° − 59°) = 8.571673 from its side, where the
+    // drilled hole itself is 10 off. However the point is turned about its own axis.
+    let tip = 60.0 - 10.0 / libm::tan(59f64.to_radians());
+    let corners = [[tip, 0.0], [101.0, 0.0], [101.0, 10.0], [60.0, 10.0]];
+    let sides = (0..4).map(|n| Curve::Line {
+        start: corners[n],
+        end: corners[(n + 1) % 4],
+    });
+    let region = Region {
+        outer: sides.collect(),
+        holes: vec![],
+    };
+    let regions = FaceRegions {
+        plane: SketchPlane::Xz,
+        regions: vec![region],
+    };
+    let faces = make_faces(&regions).unwrap().shape;
+    let axis = Axis {
+        origin: [0.0; 3],
+        direction: [1.0, 0.0, 0.0],
+    };
+    for turn in (0..12).map(|n| f64::from(n) * PI / 6.0) {
+        let drill = revolution(&faces, &axis, turn, TAU).unwrap().shape;
+        let drill = translate(&drill, [0.0, 30.0, 20.0]).unwrap().shape;
+        let block = Part::block([0.0; 3], [100.0, 60.0, 40.0]).less(&drill);
+        let ends = [block.flat(2, 0.0), block.flat(2, 40.0)];
+        let found = nearest(
+            &block.shape,
+            line([50.0, 20.0, 0.0], [50.0, 20.0, 40.0], &ends),
+        );
+        let short = 8.571_673 - found.distance;
+        assert!((-1e-6..=1e-3).contains(&short), "{turn}: {found:?}");
+        let is_point = |face: &FaceDescription| matches!(face.surface, Surface::Cone { .. });
+        assert_eq!(found.face, block.face(is_point), "{turn}");
+    }
+}
+
+#[test]
+fn a_request_that_takes_too_many_points_is_refused_and_names_the_face() {
+    // Close beside the barrel's side, where its middle is 0.01 off: some two hundred points a
+    // line, so a hundred lines are answered, and four hundred are past the 50,000 of a request.
+    let barrel = barrel(PI / 32.0);
+    let side = side_of(&barrel);
+    let count = u32::try_from(describe_whole(&barrel).unwrap().faces.len()).unwrap();
+    let others: Vec<u32> = (1..=count).filter(|&face| face != side).collect();
+    let close = line([40.01, 0.0, -5.0], [40.01, 0.0, 5.0], &others);
+    let found = nearest_faces(&barrel, &vec![close.clone(); 100]).unwrap();
+    for near in found {
+        let short = 0.01 - near.unwrap().distance;
+        assert!((-1e-9..=1e-3).contains(&short), "{near:?}");
+    }
+    let error = nearest_faces(&barrel, &vec![close; 400]).unwrap_err();
+    let refused = Refusal::NearestNotSettled {
+        face: side,
+        points: 50_000,
+    };
+    assert_eq!(error.refusal(), &refused);
+    assert!(error.cause().unwrap().starts_with("lines."), "{error:?}");
+}
+
+#[test]
 fn occt_asked_of_the_whole_line_says_the_barrel_is_farther_than_it_is() {
     // Why the side isn't measured from the line itself. This line, from 3.5 below the barrel's
     // middle to 6.5 above, is 20 off it, and OCCT gives the way from its foot instead: √(50² +
@@ -398,9 +475,33 @@ fn a_groove_round_a_plate_is_nearest_at_its_floor_whichever_way_it_is() {
         .collect();
     for ((turn, r), found) in places.zip(nearest_faces(&disc.shape, &lines).unwrap()) {
         let found = found.unwrap();
-        let off = found.distance - (75.0 - r);
-        assert!(off.abs() < 1e-7, "{turn} {r}: {found:?}");
-        assert!(found.at[2].abs() < 1e-6, "{turn} {r}: {found:?}");
+        let short = (75.0 - r) - found.distance;
+        assert!((-1e-7..=1e-3).contains(&short), "{turn} {r}: {found:?}");
+        // Met from a place of the line that's a thousandth farther at most: 0.4 up it, and so
+        // 0.03 up the groove.
+        assert!(found.at[2].abs() < 0.1, "{turn} {r}: {found:?}");
+    }
+
+    // The groove round a face instead, half round and 5 deep, a ring 80 across, and a post 8
+    // across standing in it: from the post's axis the groove starts 4 off, whichever way.
+    let ring = make(&Primitive::Torus {
+        major_radius: 40.0,
+        minor_radius: 5.0,
+    });
+    let ring = ring.unwrap();
+    for turn in (0..12).map(|n| 0.55 * f64::from(n)) {
+        let at = [40.0 * libm::cos(turn), 40.0 * libm::sin(turn)];
+        let [x, y] = at;
+        let post = Part::rod([x, y, -8.0], [x, y, 0.0], 4.0);
+        let plate = Part::block([-60.0, -60.0, -12.0], [120.0, 120.0, 12.0]);
+        let plate = plate.less(&ring).and(&post.shape);
+        let is_ring = |face: &FaceDescription| matches!(face.surface, Surface::Torus { .. });
+        let faces = (1u32..).zip(&plate.description.faces);
+        let others = faces.filter(|(_, face)| !is_ring(face));
+        let others: Vec<u32> = others.map(|(number, _)| number).collect();
+        let found = nearest(&plate.shape, line([x, y, -12.0], [x, y, 0.0], &others));
+        let short = 4.0 - found.distance;
+        assert!((-1e-5..=1e-3).contains(&short), "{turn}: {found:?}");
     }
 }
 

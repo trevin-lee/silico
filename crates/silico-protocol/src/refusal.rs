@@ -256,8 +256,8 @@ pub enum Refusal {
     DraftNotOneToOne { fault: ImageFault },
     /// An operation on one solid whose result has `solids` solids, not one.
     ResultNotOneSolid { operation: Operation, solids: u32 },
-    /// How near `face`, which is neither flat nor round, comes to a line wasn't settled when
-    /// the request had measured it from `points` points of its lines, the most it may
+    /// How near `face`, which is no plane, cylinder, or sphere, comes to a line wasn't settled
+    /// when the request had measured faces from `points` points of its lines, the most it may
     /// ([`crate::Op::NearestFaces`]). The cause says which line.
     NearestNotSettled { face: u32, points: u32 },
 }
@@ -1077,8 +1077,8 @@ impl Refusal {
                     name(ElementRef::face(*face))
                 ),
                 Some(
-                    "move the line and the face apart, which lie close beside each other, or \
-                     ask of fewer lines at once"
+                    "ask of fewer lines at once, or, of one alone, move it and the face apart, \
+                     which lie close beside each other"
                         .to_owned(),
                 ),
             ),
@@ -1629,7 +1629,7 @@ mod tests {
             },
             Refusal::NearestNotSettled {
                 face: 7,
-                points: 100_000,
+                points: 50_000,
             },
         ]
     }
@@ -2041,20 +2041,20 @@ mod tests {
     fn a_line_not_settled_names_the_face_and_how_many_points_it_was_measured_from() {
         let refusal = Refusal::NearestNotSettled {
             face: 7,
-            points: 100_000,
+            points: 50_000,
         };
         assert_eq!(refusal.elements(), [ElementRef::face(7)]);
         let said = refusal.describe(None, &|e| e.to_string());
         assert_eq!(
             said.message,
-            "how near Face7 comes to a line isn't settled from 100000 points of the lines, the \
+            "how near Face7 comes to a line isn't settled from 50000 points of the lines, the \
              most measured from at once"
         );
         assert_eq!(
             said.suggestion.as_deref(),
             Some(
-                "move the line and the face apart, which lie close beside each other, or ask of \
-                 fewer lines at once"
+                "ask of fewer lines at once, or, of one alone, move it and the face apart, \
+                 which lie close beside each other"
             )
         );
     }

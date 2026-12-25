@@ -24,12 +24,12 @@ pub struct AxisLine {
     pub except: Vec<u32>,
 }
 
-/// The nearest face to a line: its number, how far it is, and where on it that is. The
-/// distance is never more than it is, since a joint is checked by it: beside a face that's
-/// a plane, a cylinder, a cone, a sphere, or a torus it's OCCT's, and beside any other up to
-/// [`NEAREST_WITHIN`] less. Of faces as near, it's the first by number ([`nearest_of`]); two
-/// that aren't alike, and nearer to each other than that, are told apart by what's settled of
-/// each, the same on every machine.
+/// The nearest face to a line: its number, how far it is, and the nearest place found on it.
+/// The distance is never more than it is, since a joint is checked by it: beside a plane, a
+/// cylinder, or a sphere it's OCCT's, and beside any other face up to [`NEAREST_WITHIN`] less,
+/// so `at` may be that much farther from the line than `distance`. Of faces as near, it's the
+/// first by number ([`nearest_of`]); two that aren't alike, and nearer to each other than that,
+/// are told apart by what's settled of each, the same on every machine.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Nearest {
     pub face: u32,
@@ -39,6 +39,9 @@ pub struct Nearest {
 
 /// How much less than it is a [`Nearest::distance`] may be, in millimetres.
 pub const NEAREST_WITHIN: f64 = 1e-3;
+
+/// What [`nearest_of`] tells two distances apart by, in millimetres.
+pub const NANOMETRE: f64 = 1e-6;
 
 /// Why `lines` can't be asked of a body, if they can't: there are none or more than
 /// [`MAX_LINES`]; a line's end isn't finite or is past [`MAX_POINT_COORDINATE`] of the origin
@@ -91,7 +94,7 @@ pub fn check_lines(lines: &[AxisLine], faces: Option<u32>) -> Result<(), Refusal
 /// whole nanometres, and of those as near the first by number, so that a hole midway between
 /// two sides names the same one whatever the last bits of its two distances. None for none.
 pub fn nearest_of(faces: impl IntoIterator<Item = (u32, f64)>) -> Option<(u32, f64)> {
-    let nanometres = |far: f64| (far * 1e6).round();
+    let nanometres = |far: f64| (far / NANOMETRE).round();
     faces.into_iter().min_by(|(a, near), (b, far)| {
         nanometres(*near)
             .total_cmp(&nanometres(*far))

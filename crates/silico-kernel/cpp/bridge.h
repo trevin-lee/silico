@@ -156,18 +156,18 @@ DistanceOut point_distance(const Shape &shape, Kind kind, uint32_t index, const 
 
 // A shape's faces (in TopExp::MapShapes order), each with its box, to be asked how far they
 // are from a line or a point, each measured as `point_distance` measures an element from a
-// point: the line made an edge, and first. A face is elementary if its surface is a plane, a
-// cylinder, a cone, a sphere, or a torus.
+// point: the line made an edge, and first. A plane, a cylinder, or a sphere is measured from
+// the whole line, since OCCT works out where that's nearest; any other face only from points.
 class BoxedFaces {
 public:
   explicit BoxedFaces(const Shape &shape);
   uint32_t count() const { return static_cast<uint32_t>(faces_.size()); }
-  // The number of each face that isn't elementary, in order.
+  // The number of each face that's measured only from points, in order.
   rust::Vec<uint32_t> others() const;
-  // Every elementary face that may be the nearest to the line from `from` to `to`, but those
-  // numbered in `except`, measured: a face is left out only once its box is more than `margin`
-  // farther than a face already measured, the nearest box first and, of boxes as near, the
-  // first face.
+  // Every other face that may be the nearest to the line from `from` to `to`, but those
+  // numbered in `except`, measured from it: a face is left out only once its box is more than
+  // `margin` farther than a face already measured, the nearest box first and, of boxes as
+  // near, the first face.
   rust::Vec<FaceMet> near(const Point3 &from, const Point3 &to,
                           rust::Slice<const uint32_t> except, double margin) const;
   // What face `face`'s box is from the line's, which the face is no nearer than: 0 for one
@@ -179,7 +179,7 @@ public:
 private:
   std::vector<TopoDS_Shape> faces_;
   std::vector<Bnd_Box> boxes_;
-  std::vector<bool> elementary_;
+  std::vector<bool> by_line_;
 };
 std::unique_ptr<BoxedFaces> boxed_faces(const Shape &shape);
 

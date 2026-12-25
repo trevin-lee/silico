@@ -4,7 +4,8 @@
 //! two axes a hair either side of parallel; clearances and offsets at random, judged against
 //! the least a screw can miss by, worked out another way; walls that aren't there, twice, or
 //! in no plate; two holes that just touch, in every direction; a thin shim's neighbours out to a
-//! kilometre; a wall's pieces with their axes run opposite ways; descriptions and topologies with
+//! kilometre; holes that end in broken edges, or in several lengths, a thousand ways up; a
+//! wall's pieces with their axes run opposite ways; descriptions and topologies with
 //! their numbers and lengths spoilt; two hundred screws; a hole drilled across another; and lines
 //! inside a box at random. Every expected value is by hand.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -14,12 +15,12 @@ use std::f64::consts::PI;
 use proptest::prelude::*;
 
 use super::bolted_parts::{
-    AT, Part, about, bar, bodies, cone, cornered, halved, mm, one, reaches, read, rod, tapped,
-    thicknesses, wall, whole, wider,
+    AT, Part, about, bar, bodies, cone, cornered, halved, hole_part, mm, one, reaches, read, rod,
+    tapped, thicknesses, wall, whole,
 };
-use silico_core::bolted::hole::{Bodies, Body, Hole, Wall};
+use silico_core::bolted::hole::{Bodies, Body, Hole, HolePart, Wall};
 use silico_core::bolted::reach::{Bound, Edges, Reach, clamped, from_axis, neighbours};
-use silico_core::bolted::stack::{Entry, Fault, Foot, Holes, Reading, Stack, stacks};
+use silico_core::bolted::stack::{Cut, Entry, Fault, Foot, Holes, Reading, Stack, stacks};
 use silico_core::document::{Angle, Length};
 use silico_kernel::{Primitive, make, make_faces, nearest_faces, prism};
 use silico_protocol::vec3::{dot, norm, sub};
@@ -187,8 +188,142 @@ fn sunk_shimmed_and_tapped() -> ([Part; 3], [u32; 3]) {
     ([cover, shim, base], walls)
 }
 
+/// What's read of a tapped hole that isn't of where it is: how far its wall goes and how deep
+/// it is, what cuts it, the parts before it, and its faces and edges.
+#[derive(Debug, Clone, PartialEq)]
+struct Ended {
+    lengths: [Option<Length>; 3],
+    cuts: Vec<Cut>,
+    parts: Vec<HolePart>,
+    hole: [Vec<u32>; 3],
+}
+
+/// The screw's hole in `base`'s wall `its`, under `lid`, or what keeps it from being one.
+fn ended(seen: &[Seen], walls: &[u32]) -> Result<Ended, Vec<Fault>> {
+    let read = screws(seen, walls, mm(8.0), true).map_err(|reading| reading.faults)?;
+    let foot = tapped(&read[0]);
+    let hole = foot.hole.clone();
+    Ok(Ended {
+        lengths: [Some(foot.from), foot.to, foot.deep],
+        cuts: foot.cuts.clone(),
+        parts: foot.parts.clone(),
+        hole: [hole.own, hole.opens, hole.toe],
+    })
+}
+
+/// Blocks under a lid whose underside is z = 0, each tapped 6.8 across and with a wall of the
+/// hole, or one with a slot's end there; and how deep each is, if a screw goes in it.
+fn unevenly_ended() -> Vec<(Part, u32, Option<Option<f64>>)> {
+    let block = || Part::block([0.0, 0.0, -40.0], [60.0, 40.0, 40.0]);
+    let drill = |deep: f64| Part::rod([20.0, 20.0, 1.0], [20.0, 20.0, -deep], 3.4);
+    let along = |z: f64, radius: f64| rod([-1.0, 20.0, z], [61.0, 20.0, z], radius);
+    let blind = |deep: f64| block().less(&drill(deep).shape);
+    // A flat bottom 30° off square, a slot taking its nearer side as far as x = 19, so it's
+    // 16 + 2.4 tan 30° down.
+    let low = |x: f64| -16.0 - (x - 16.6) * 3f64.sqrt() / 3.0;
+    let corners = [
+        [0.0, -60.0],
+        [40.0, -60.0],
+        [40.0, low(40.0)],
+        [0.0, low(0.0)],
+    ];
+    let sides = (0..4).map(|n| Curve::Line {
+        start: corners[n],
+        end: corners[(n + 1) % 4],
+    });
+    let region = Region {
+        outer: sides.collect(),
+        holes: vec![],
+    };
+    let regions = FaceRegions {
+        plane: SketchPlane::Xz,
+        regions: vec![region],
+    };
+    let side = make_faces(&regions).unwrap().shape;
+    let under = prism(&side, [0.0; 3], [0.0, 40.0, 0.0]).unwrap().shape;
+    let slot = Part::block([5.0, -1.0, -30.0], [14.0, 42.0, 16.0]);
+    let tilted = block().less(&drill(25.0).less(&under).shape);
+    let tilted = tilted.less(&slot.shape);
+    // An oil hole across a flat bottom; a port 10 across, so that the wall's in two lengths; a
+    // relief round it, the length past that listed; and a lip it goes on past.
+    let oiled = blind(16.0).less(&along(-16.0, 1.5));
+    let ported = blind(32.0).less(&along(-25.0, 5.0));
+    let relieved = blind(25.0).bored(AT, 4.5, -11.0, -8.0);
+    let undercut = Part::block([20.0, -1.0, -32.0], [41.0, 42.0, 6.0]);
+    let undercut = undercut.and(&Part::block([22.0, -1.0, -41.0], [39.0, 42.0, 11.0]).shape);
+    let lipped = blind(41.0).less(&undercut.shape);
+    // A slot 6.8 wide and 20 deep, its end about the hole's axis, and the top 2 lower on one
+    // side of its middle.
+    let cut = drill(20.0).and(&Part::block([20.0, 16.6, -20.0], [15.0, 6.8, 21.0]).shape);
+    let step = Part::block([-1.0, 20.0, -2.0], [62.0, 21.0, 3.0]);
+    let stepped = block().less(&cut.shape).less(&step.shape);
+    // The nearest the lid of its lengths, or the farthest from it.
+    let length = |part: &Part, is_first: bool| {
+        let up = |face: &u32| part.description.faces[*face as usize - 1].centroid[2];
+        let mut walls = part.rounds(AT, 3.4);
+        walls.sort_by(|a, b| up(b).total_cmp(&up(a)));
+        if is_first {
+            walls[0]
+        } else {
+            walls[walls.len() - 1]
+        }
+    };
+    let tilted_deep = 16.0 + 2.4 * 3f64.sqrt() / 3.0;
+    [
+        (tilted, true, Some(Some(tilted_deep))),
+        (oiled, true, Some(Some(16.0))),
+        (ported, true, Some(Some(32.0))),
+        (relieved, false, Some(Some(25.0))),
+        (lipped, true, Some(None)),
+        (stepped, true, None),
+    ]
+    .map(|(part, is_first, deep)| {
+        let its = length(&part, is_first);
+        (part, its, deep)
+    })
+    .into()
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1000))]
+
+    /// Nor is a hole that ends in a broken edge, or is in several lengths.
+    #[test]
+    fn an_uneven_end_reads_the_same_whichever_way_up_it_is(
+        turn in prop::array::uniform4(-1.0f64..1.0),
+        by in prop::array::uniform3(prop_oneof![Just(0.0), -1e6..1e6f64, -100.0..100.0f64]),
+        backward in prop::array::uniform2(any::<bool>()),
+    ) {
+        prop_assume!(turn.iter().map(|c| c * c).sum::<f64>() > 0.01);
+        type Made = (Seen, u32, Vec<(Seen, u32, Result<Ended, Vec<Fault>>)>);
+        thread_local! {
+            static MADE: Made = {
+                let lid = bar(0.0, 10.0, 4.5);
+                let over = lid.round(AT, 4.5);
+                let lid = Seen::of(&lid);
+                let bases = unevenly_ended().into_iter().map(|(base, its, deep)| {
+                    let base = Seen::of(&base);
+                    let still = ended(&[lid.clone(), base.clone()], &[over, its]);
+                    let its_deep = still.as_ref().ok().map(|ended| ended.lengths[2]);
+                    assert_eq!(its_deep, deep.map(|deep| deep.map(mm)), "{still:?}");
+                    (base, its, still)
+                });
+                let bases = bases.collect();
+                (lid, over, bases)
+            };
+        }
+        MADE.with(|(lid, over, bases)| {
+            let motion = Motion { by, ..Motion::turned(turn) };
+            let [lid_back, base_back] = backward;
+            let lid = lid.clone().moved(&Motion { backward: lid_back, ..motion });
+            for (base, its, still) in bases {
+                let base = base.clone().moved(&Motion { backward: base_back, ..motion });
+                let seen = [lid.clone(), base];
+                prop_assert_eq!(&ended(&seen, &[*over, *its]), still);
+            }
+            Ok(())
+        })?;
+    }
 
     /// Nothing read is of where the bodies are, which way up, or which way OCCT ran a line.
     #[test]
@@ -213,14 +348,14 @@ proptest! {
             prop_assert_eq!(thicknesses(stack), [mm(13.6), mm(2.5)]);
             prop_assert_eq!(stack.head.inner, mm(11.0));
             prop_assert_eq!(stack.head.room, Some(mm(18.0)));
-            prop_assert_eq!(&stack.head.wider, &[wider(18.0, 18.0, 6.4)]);
+            prop_assert_eq!(&stack.head.parts, &[hole_part(18.0, 18.0, 6.4)]);
             // Each place's last bits are the coordinates' own.
             let near = |got: [f64; 3], want: [f64; 3]| norm(sub(got, want)) < 1e-8;
             prop_assert!(near(stack.out, motion.direction([0.0, 0.0, 1.0])));
             prop_assert!(near(stack.head.center, motion.point([20.0, 20.0, 16.1])));
             let tapped = tapped(stack);
             prop_assert_eq!((tapped.from, tapped.to), (mm(1.0), Some(mm(22.0))));
-            prop_assert_eq!(&tapped.wider, &[wider(8.5, 10.5, 1.0)]);
+            prop_assert_eq!(&tapped.parts, &[hole_part(8.5, 10.5, 1.0)]);
             prop_assert_eq!(tapped.deep, Some(mm(22.0)));
             prop_assert!(tapped.cuts.is_empty());
             // A grip of 16.1. Screws 50 and 30 long, threaded for 26: one's thread starts at
@@ -597,8 +732,8 @@ fn a_face_whose_pieces_run_opposite_ways_is_one_all_the_same() {
     assert_eq!(thicknesses(&read[0]), [mm(9.4)]);
     let head = &read[0].head;
     assert_eq!((head.inner, head.room), (mm(11.0), Some(mm(18.0))));
-    let parts = [wider(18.0, 18.0, 9.6), wider(18.0, 20.0, 1.0)];
-    assert_eq!(head.wider, parts);
+    let parts = [hole_part(18.0, 18.0, 9.6), hole_part(18.0, 20.0, 1.0)];
+    assert_eq!(head.parts, parts);
     let foot = tapped(&read[0]);
     assert_eq!((foot.from, foot.to), (mm(1.0), Some(mm(22.0))));
     assert_eq!((&foot.cuts[..], foot.deep), (&[][..], Some(mm(22.0))));
