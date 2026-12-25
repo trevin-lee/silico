@@ -2202,13 +2202,50 @@ void probe_light(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<Top
     ++solids;
   }
   const ProbeStages at = probe_stages(maker, arguments, tools);
+  // The result's faces that came from a tool and not from an argument, by OCCT's history.
+  NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> results, from_base, from_tool;
+  TopExp::MapShapes(maker.Shape(), TopAbs_FACE, results);
+  double tool_area = 0, base_volume = 0;
+  for (const bool tool : {false, true}) {
+    for (const TopoDS_Shape &shape : tool ? tools : arguments) {
+      if (tool) {
+        GProp_GProps whole;
+        BRepGProp::SurfaceProperties(shape, whole);
+        tool_area += whole.Mass();
+      } else {
+        base_volume += probe_volume(shape);
+      }
+      for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) {
+        NCollection_List<TopoDS_Shape> now = maker.Modified(f.Current());
+        if (now.IsEmpty() && !maker.IsDeleted(f.Current())) {
+          now.Append(f.Current());
+        }
+        for (const TopoDS_Shape &one : now) {
+          if (results.Contains(one)) {
+            (tool ? from_tool : from_base).Add(one);
+          }
+        }
+      }
+    }
+  }
+  double new_area = 0, both_area = 0;
+  int new_faces = 0, both_faces = 0;
+  for (int i = 1; i <= from_tool.Extent(); ++i) {
+    GProp_GProps face;
+    BRepGProp::SurfaceProperties(from_tool(i), face);
+    const bool both = from_base.Contains(from_tool(i));
+    (both ? both_area : new_area) += std::abs(face.Mass());
+    ++(both ? both_faces : new_faces);
+  }
   std::ofstream out(to, std::ios::app);
   out.precision(17);
   out << "LIGHT op " << int(maker.Operation()) << " v " << probe_volume(maker.Shape()) << " area "
       << surface.Mass() << " fuzzy " << maker.FuzzyValue() << " solids " << solids << " valid "
       << int(BRepCheck_Analyzer(maker.Shape()).IsValid()) << " first_us " << first << " curves "
       << at.curves << " length " << at.length << " edges " << at.edges << " pieces " << at.pieces
-      << " lost " << at.area << "\n";
+      << " lost " << at.area << " base_v " << base_volume << " tool_area " << tool_area
+      << " new_area " << new_area << " new_faces " << new_faces << " both_area " << both_area
+      << " both_faces " << both_faces << " faces " << results.Extent() << "\n";
 }
 void probe_check(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<TopoDS_Shape> &arguments,
                  const NCollection_List<TopoDS_Shape> &tools, double first) {
