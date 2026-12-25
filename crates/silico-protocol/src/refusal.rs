@@ -186,6 +186,10 @@ pub enum Refusal {
     /// solid, each once and in increasing order, or none where it named none: a face it named,
     /// or those an edge it named joins. Its words are the cause.
     MeshFailed { faces: Vec<u32> },
+    /// OCCT couldn't cut these faces of the solid, numbered and ordered as
+    /// [`Refusal::MeshFailed`]'s, and each has to be before Gmsh can mesh it: a whole torus, or a
+    /// wall round a sharp point (docs/design/simulation.md, 5.3).
+    FacesNotCut { faces: Vec<u32> },
     /// A mesh of more nodes than the `limit` one may have ([`crate::MAX_MESH_NODES`]): all of a
     /// `whole` mesh's, or as many as it was sure to pass when the worker stopped it.
     TooManyNodes { nodes: u64, limit: u64, whole: bool },
@@ -477,6 +481,7 @@ impl Refusal {
             | Refusal::SolutionOutOfReach { .. }
             | Refusal::DistanceNotDone
             | Refusal::MeshFailed { .. }
+            | Refusal::FacesNotCut { .. }
             | Refusal::OffsetNotDone { .. }
             | Refusal::NothingOffset
             | Refusal::OffsetsOff { .. }
@@ -532,7 +537,7 @@ impl Refusal {
                 kind: *kind,
                 index: *number,
             }],
-            Refusal::MeshFailed { faces } => {
+            Refusal::MeshFailed { faces } | Refusal::FacesNotCut { faces } => {
                 faces.iter().map(|&face| ElementRef::face(face)).collect()
             }
             Refusal::OffsetsOff { offsets, .. } => offsets
@@ -984,6 +989,20 @@ impl Refusal {
                         Some("mesh it at another size, or change what it names".to_owned()),
                     )
                 }
+            }
+            Refusal::FacesNotCut { faces } => {
+                let named: Vec<String> = faces
+                    .iter()
+                    .map(|&face| name(ElementRef::face(face)))
+                    .collect();
+                (
+                    format!(
+                        "the mesher couldn't mesh {}: a whole torus, or a wall round a sharp \
+                         point, has to be cut first, and OCCT couldn't cut it",
+                        listed(&named)
+                    ),
+                    Some("change what it names".to_owned()),
+                )
             }
             Refusal::TooManyNodes {
                 nodes,
@@ -1630,6 +1649,7 @@ mod tests {
             Refusal::MeshFailed {
                 faces: vec![2, 5, 9],
             },
+            Refusal::FacesNotCut { faces: vec![2, 5] },
             Refusal::TooManyNodes {
                 nodes: 1_000_001,
                 limit: 1_000_000,
@@ -2159,6 +2179,23 @@ mod tests {
     }
 
     #[test]
+    fn a_mesher_whose_faces_werent_cut_names_them_and_offers_no_other_size() {
+        let refusal = Refusal::FacesNotCut { faces: vec![2, 9] };
+        let said = refusal.describe(None, &|e| format!("<{}>", e.index));
+        assert_eq!(
+            refusal.elements(),
+            [ElementRef::face(2), ElementRef::face(9)]
+        );
+        assert_eq!(refusal.kind(), FailureKind::KernelFailed);
+        assert_eq!(
+            said.message,
+            "the mesher couldn't mesh <2> and <9>: a whole torus, or a wall round a sharp point, \
+             has to be cut first, and OCCT couldn't cut it"
+        );
+        assert_eq!(said.suggestion.as_deref(), Some("change what it names"));
+    }
+
+    #[test]
     fn a_mesher_that_fails_names_the_faces_it_was_at_fault_on_if_it_said_any() {
         let said = |faces: Vec<u32>| {
             let refusal = Refusal::MeshFailed { faces };
@@ -2359,6 +2396,7 @@ mod tests {
             Unavailable,       // SolverNotStarted (docs/design/simulation.md, 4.2)
             Internal,          // SystemFailed
             KernelFailed,      // MeshFailed (docs/design/simulation.md, 4.1)
+            KernelFailed,      // FacesNotCut (5.3)
             InvalidInput,      // TooManyNodes (5.3)
             InvalidInput,      // ReplyTooLarge (new with the M4 review: was a crash)
             InvalidInput,      // NotOneSolid
@@ -2433,6 +2471,7 @@ mod tests {
             None,               // SolverNotStarted
             None,               // SystemFailed
             None,               // MeshFailed
+            None,               // FacesNotCut
             Some("size"),       // TooManyNodes
             None,               // ReplyTooLarge
             Some("shape"),      // NotOneSolid

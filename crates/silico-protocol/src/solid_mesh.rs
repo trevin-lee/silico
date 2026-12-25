@@ -6,12 +6,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::{InvalidParameter, MAX_LENGTH, ShapeData, format_number};
 
-/// The most nodes a mesh may have. The worker counts them, and never estimates them: as they're
-/// made, so a mesh far past it is stopped early, and once the mesh is whole.
+/// The most nodes a mesh may have. The worker counts them once the mesh is whole. While it's made,
+/// it reads Gmsh's highest number for one, of the elements' corners alone, and stops a mesh once
+/// that's past this. Gmsh numbers a few points it then throws away, but a mesh has several times as
+/// many nodes as corners, so one stopped was far past it.
 pub const MAX_MESH_NODES: u32 = 1_000_000;
 
 /// A solid to mesh ([`crate::Op::MeshSolid`]). The worker has no sizes of its own, so these are
-/// all a mesh depends on, but for [`MAX_MESH_NODES`].
+/// all a mesh depends on, but for [`MAX_MESH_NODES`]. A mesh comes close to them, and none is a
+/// promise: some elements are larger than they ask.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MeshSolid {
     /// One solid, and nothing else.
@@ -22,7 +25,8 @@ pub struct MeshSolid {
     pub least: f64,
     /// How many go round a full turn of a curve.
     pub per_turn: u32,
-    /// How much larger one may be for each millimetre away from a small one, in millimetres.
+    /// How much larger one is to be, at most, for each millimetre away from a small one, in
+    /// millimetres.
     pub growth: f64,
 }
 

@@ -12,6 +12,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use silico_kernel::KernelError;
+use silico_kernel::gmsh_said::{Said, Whose};
 use silico_kernel::growth::{Growth, Small};
 use silico_protocol::{
     Failure, Generation, MAX_MESH_NODES, MeshFacet, MeshPiece, MeshSolid, Op, Operation, Refusal,
@@ -45,6 +46,8 @@ mod ffi {
         OutOfMemory = 4,
         /// What the worker counts on of Gmsh or OCCT wasn't so.
         Fault = 5,
+        /// OCCT couldn't cut a face that has to be, before Gmsh was asked for any.
+        Uncut = 6,
     }
 
     extern "Rust" {
@@ -70,7 +73,13 @@ mod ffi {
         ) -> Result<UniquePtr<MeshOut>>;
         fn end(self: &MeshOut) -> MeshEnd;
         fn words(self: &MeshOut) -> &CxxString;
-        fn at_fault(self: &MeshOut) -> &[u32];
+        fn log(self: &MeshOut) -> &CxxVector<CxxString>;
+        fn in_faces(self: &MeshOut) -> bool;
+        fn uncut(self: &MeshOut) -> &[u32];
+        fn crossed(self: &MeshOut) -> &[u32];
+        fn faces(self: &MeshOut) -> &[u32];
+        fn edges(self: &MeshOut) -> &[u32];
+        fn joined(self: &MeshOut) -> &[u32];
         fn count(self: &MeshOut) -> u64;
         fn nodes(self: &MeshOut) -> &[f64];
         fn elements(self: &MeshOut) -> &[u32];
@@ -163,7 +172,7 @@ fn mesh(asked: &MeshSolid, most_nodes: u64) -> Result<SolidMesh, Failure> {
     let Some(made) = made.as_ref() else {
         return Err(internal("the mesher's bridge returned nothing"));
     };
-    let words = made.words().to_string_lossy();
+    let mut words = made.words().to_string_lossy().into_owned();
     let refusal = match made.end() {
         ffi::MeshEnd::Meshed => return read(made),
         ffi::MeshEnd::TooMany | ffi::MeshEnd::Stopped => Refusal::TooManyNodes {
@@ -172,20 +181,50 @@ fn mesh(asked: &MeshSolid, most_nodes: u64) -> Result<SolidMesh, Failure> {
             whole: made.end() == ffi::MeshEnd::TooMany,
         },
         ffi::MeshEnd::OutOfMemory => Refusal::OutOfMemory,
-        ffi::MeshEnd::Failed => Refusal::MeshFailed {
-            faces: made.at_fault().to_vec(),
+        ffi::MeshEnd::Uncut => Refusal::FacesNotCut {
+            faces: made.uncut().to_vec(),
         },
+        ffi::MeshEnd::Failed => {
+            let whose = whose(made)?;
+            let said = Said {
+                thrown: words.clone(),
+                log: made
+                    .log()
+                    .iter()
+                    .map(|line| line.to_string_lossy().into_owned())
+                    .collect(),
+                crossed: made.crossed().to_vec(),
+                in_faces: made.in_faces(),
+            };
+            words = whose.reworded(&words);
+            Refusal::MeshFailed {
+                faces: whose.at_fault(&said),
+            }
+        }
         _ => return Err(internal(&words)),
     };
     Err(Failure {
         refusal,
-        cause: (!words.is_empty()).then(|| words.into_owned()),
+        cause: (!words.is_empty()).then_some(words),
     })
+}
+
+/// Whose each of Gmsh's surfaces and curves is.
+fn whose(made: &ffi::MeshOut) -> Result<Whose, Failure> {
+    let (faces, []) = made.faces().as_chunks::<2>() else {
+        return Err(uneven());
+    };
+    let (edges, []) = made.edges().as_chunks::<2>() else {
+        return Err(uneven());
+    };
+    let (joined, []) = made.joined().as_chunks::<2>() else {
+        return Err(uneven());
+    };
+    Ok(Whose::new(faces, edges, joined))
 }
 
 /// The bridge's mesh, its lists each cut into its elements.
 fn read(made: &ffi::MeshOut) -> Result<SolidMesh, Failure> {
-    let uneven = || internal("the mesher's bridge returned a list cut short");
     let (nodes, []) = made.nodes().as_chunks::<3>() else {
         return Err(uneven());
     };
@@ -216,6 +255,10 @@ fn read(made: &ffi::MeshOut) -> Result<SolidMesh, Failure> {
             })
             .collect(),
     })
+}
+
+fn uneven() -> Failure {
+    internal("the mesher's bridge returned a list cut short")
 }
 
 fn failure(e: KernelError) -> Failure {
@@ -302,5 +345,18 @@ mod tests {
             panic!("its skin has 10,000 nodes or fewer")
         };
         assert_eq!(too_many(CUBE, 1.0, skin), (skin + 1, false));
+    }
+
+    #[test]
+    fn a_mesh_after_one_stopped_in_the_volume_is_made_as_if_it_was_the_first() {
+        // Gmsh is left locked by whatever stops it there, and gives back nothing for the next.
+        const BLOCK: [f64; 3] = [10.0, 20.0, 30.0];
+        const CUBE: [f64; 3] = [24.0; 3];
+        let first = block(BLOCK, 5.0, u64::MAX).unwrap();
+        let Err(Refusal::TooManyNodes { nodes: skin, .. }) = block(CUBE, 1.0, 10_000) else {
+            panic!("its skin has 10,000 nodes or fewer")
+        };
+        assert_eq!(too_many(CUBE, 1.0, skin), (skin + 1, false));
+        assert_eq!(block(BLOCK, 5.0, u64::MAX).unwrap(), first);
     }
 }

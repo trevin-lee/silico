@@ -1,5 +1,6 @@
 // The mesh worker's C++: see mesh.h. The settings are docs/study/simulation-mesher.md's (section
-// 8), whose measurements are why each is what it is; changing one changes every mesh.
+// 8, and section 4 for what holds the elements' growth), which has why each is what it is; changing
+// one changes every mesh.
 
 #include "silico-kernel/cpp/mesh.h"
 #include "silico-kernel/cpp/bytes.h"
@@ -23,7 +24,6 @@
 #include <gmsh.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <exception>
@@ -57,8 +57,8 @@ struct Fault {
 
 // ---- Gmsh's numbers and the solid's -----------------------------------------------------
 
-// The solid's face or edge each of Gmsh's is of, by Gmsh's number for it (none, for an edge a
-// cut made), and the faces of the solid each of Gmsh's edges joins.
+// The solid's face or edge each of Gmsh's is of, by Gmsh's number for it (0, for an edge a cut
+// made), and the faces of the solid each of Gmsh's edges joins.
 struct Numbers {
   std::map<int, uint32_t> face, edge;
   std::map<int, std::set<uint32_t>> joined;
@@ -111,16 +111,16 @@ Numbers import(const Cut &given) {
 
 // Whether an allocation was refused since this was made. Gmsh catches what's thrown for one and
 // throws another of its own that doesn't say so, or none.
-class MemoryWatch {
+class RefusedAllocations {
 public:
-  MemoryWatch() {
+  RefusedAllocations() {
     refused = false;
     before = std::set_new_handler([] {
       refused = true;
       std::set_new_handler(nullptr); // so the allocation, tried again, throws
     });
   }
-  ~MemoryWatch() { std::set_new_handler(before); }
+  ~RefusedAllocations() { std::set_new_handler(before); }
   // `words`: Gmsh's, or OCCT's, for what it threw; some of it asks malloc and says so itself.
   bool ran_out(const std::string &words) const {
     return refused || words.find("Out of memory") != std::string::npos ||
@@ -131,7 +131,7 @@ private:
   static bool refused;
   std::new_handler before;
 };
-bool MemoryWatch::refused = false;
+bool RefusedAllocations::refused = false;
 
 // Thrown from Gmsh's size callback, whose catch throws another in its place.
 struct Stopped {};
@@ -166,8 +166,6 @@ std::size_t count_triangles() {
   return triangles.empty() ? 0 : triangles.front().size();
 }
 
-// ---- What Gmsh was at fault on ----------------------------------------------------------
-
 // Gmsh's errors since it was started, first to last.
 std::vector<std::string> errors() {
   const std::string error = "Error: ";
@@ -181,130 +179,87 @@ std::vector<std::string> errors() {
   return found;
 }
 
-// Every number `words` give right after `what`.
-std::vector<int> numbers_after(const std::string &words, const std::string &what) {
-  std::vector<int> found;
-  for (size_t at = words.find(what); at != std::string::npos; at = words.find(what, at)) {
-    at += what.size();
-    int number = 0;
-    for (; at < words.size() && std::isdigit(static_cast<unsigned char>(words[at])) != 0 &&
-           number < 100000000;
-         at++) {
-      number = number * 10 + (words[at] - '0');
-    }
-    found.push_back(number);
-  }
-  return found;
-}
-
-// The solid's faces Gmsh names, a face by its number, an edge by the faces it joins: in `words`, or,
-// as those are its first error's alone, in any other it had; and, where facets cross, those the
-// corners of what crosses are inside, since it names one face of the two. Or, if there are none
-// and it failed at the faces, the one it had last said it was meshing.
-std::set<uint32_t> faces_at_fault(const std::string &words, bool at_faces,
-                                  const Numbers &numbers) {
-  std::set<uint32_t> faces;
-  const auto blame = [&](const std::string &said) {
-    for (int tag : numbers_after(said, "surface ")) {
-      if (const auto face = numbers.face.find(tag); face != numbers.face.end()) {
-        faces.insert(face->second);
-      }
-    }
-    for (int tag : numbers_after(said, "curve ")) {
-      if (const auto edge = numbers.joined.find(tag); edge != numbers.joined.end()) {
-        faces.insert(edge->second.begin(), edge->second.end());
-      }
-    }
-  };
-  blame(words);
-  for (const std::string &error : errors()) {
-    if (faces.empty()) {
-      blame(error);
-    }
-  }
-  std::vector<std::size_t> corners;
-  gmsh::model::mesh::getLastNodeError(corners);
-  for (std::size_t corner : corners) {
-    std::vector<double> at, parameters;
-    int dimension = 0, tag = 0;
-    gmsh::model::mesh::getNode(corner, at, parameters, dimension, tag);
-    if (const auto face = numbers.face.find(tag); dimension == 2 && face != numbers.face.end()) {
-      faces.insert(face->second);
-    }
-  }
-  if (faces.empty() && at_faces) {
-    std::vector<std::string> log;
-    gmsh::logger::get(log);
-    const auto last = std::find_if(log.rbegin(), log.rend(), [](const std::string &line) {
-      return line.find("Meshing surface ") != std::string::npos;
-    });
-    if (last != log.rend()) {
-      blame(*last);
-    }
-  }
-  return faces;
-}
-
 // ---- The mesh, read back ----------------------------------------------------------------
 
+// Gmsh's nodes, in the order of its numbers for them: where each is, one after another, and each
+// one's place among them by its number.
+class Nodes {
+public:
+  Nodes() {
+    std::vector<std::size_t> tags;
+    std::vector<double> given, parameters;
+    gmsh::model::mesh::getNodes(tags, given, parameters, -1, -1, false, false);
+    std::vector<std::size_t> order(tags.size());
+    std::iota(order.begin(), order.end(), std::size_t(0));
+    std::sort(order.begin(), order.end(),
+              [&](std::size_t a, std::size_t b) { return tags[a] < tags[b]; });
+    places.assign(tags.empty() ? 0 : tags[order.back()] + 1, NONE);
+    at.reserve(given.size());
+    for (std::size_t from : order) {
+      places[tags[from]] = uint32_t(at.size() / 3);
+      at.insert(at.end(), &given[3 * from], &given[3 * from] + 3);
+    }
+  }
+  uint32_t place(std::size_t tag) const {
+    if (tag >= places.size() || places[tag] == NONE) {
+      throw Fault{"Gmsh gave an element a node that isn't in its mesh"};
+    }
+    return places[tag];
+  }
+
+  std::vector<double> at;
+
+private:
+  static constexpr uint32_t NONE = UINT32_MAX;
+  std::vector<uint32_t> places;
+};
+
 // The nodes of every element of one kind on each of Gmsh's entities of `dimension`, `each` given
-// the entity's number and the nodes of its elements, one after another, counted from 0 in the
-// order of `place`. Refused if Gmsh made an element of another kind.
+// the entity's number and the places of its elements' nodes, one after another. Refused if Gmsh
+// made an element of another kind.
 template <typename Each>
-void read_elements(int dimension, int kind, const std::vector<uint32_t> &place, Each each) {
+void read_elements(int dimension, int kind, const Nodes &nodes, Each each) {
   Tags entities;
   gmsh::model::getEntities(entities, dimension);
   for (const auto &[_, tag] : entities) {
     std::vector<int> kinds;
-    std::vector<std::vector<std::size_t>> elements, nodes;
-    gmsh::model::mesh::getElements(kinds, elements, nodes, dimension, tag);
+    std::vector<std::vector<std::size_t>> elements, of;
+    gmsh::model::mesh::getElements(kinds, elements, of, dimension, tag);
     for (size_t k = 0; k < kinds.size(); k++) {
       if (kinds[k] != kind) {
         throw Fault{"Gmsh made an element of another kind than it was asked for"};
       }
-      std::vector<uint32_t> at(nodes[k].size());
-      std::transform(nodes[k].begin(), nodes[k].end(), at.begin(),
-                     [&](std::size_t node) { return place.at(node); });
-      each(tag, at);
+      std::vector<uint32_t> places(of[k].size());
+      std::transform(of[k].begin(), of[k].end(), places.begin(),
+                     [&](std::size_t node) { return nodes.place(node); });
+      each(tag, places);
     }
   }
 }
 
 // Gmsh's mesh in the worker's terms.
 void read_mesh(const Numbers &numbers, MeshOut &out) {
-  std::vector<std::size_t> tags;
-  std::vector<double> at, parameters;
-  gmsh::model::mesh::getNodes(tags, at, parameters, -1, -1, false, false);
-  std::vector<std::size_t> order(tags.size());
-  std::iota(order.begin(), order.end(), std::size_t(0));
-  std::sort(order.begin(), order.end(),
-            [&](std::size_t a, std::size_t b) { return tags[a] < tags[b]; });
-  // Each node's place by Gmsh's number for it. A number no node has reads as no place there is,
-  // which the core refuses.
-  std::vector<uint32_t> place(tags.empty() ? 0 : tags[order.back()] + 1, UINT32_MAX);
-  for (std::size_t from : order) {
-    place[tags[from]] = uint32_t(out.nodes_.size() / 3);
-    out.nodes_.insert(out.nodes_.end(), &at[3 * from], &at[3 * from] + 3);
-  }
-  read_elements(3, TETRAHEDRON10, place, [&](int, const std::vector<uint32_t> &nodes) {
-    for (size_t i = 0; i < nodes.size(); i += 10) {
-      out.elements_.insert(out.elements_.end(), &nodes[i], &nodes[i] + 10);
+  Nodes nodes;
+  read_elements(3, TETRAHEDRON10, nodes, [&](int, const std::vector<uint32_t> &of) {
+    for (size_t i = 0; i < of.size(); i += 10) {
+      out.elements_.insert(out.elements_.end(), &of[i], &of[i] + 10);
       // Gmsh has the middle from the third corner to the fourth before the second's.
       std::swap(out.elements_.end()[-1], out.elements_.end()[-2]);
     }
   });
   const auto numbered = [&](int dimension, int kind, size_t each, uint32_t number_of_none,
                             const std::map<int, uint32_t> &number, std::vector<uint32_t> &into) {
-    read_elements(dimension, kind, place, [&](int tag, const std::vector<uint32_t> &nodes) {
+    read_elements(dimension, kind, nodes, [&](int tag, const std::vector<uint32_t> &of) {
       const uint32_t own = number.at(tag);
-      for (size_t i = 0; own != number_of_none && i < nodes.size(); i += each) {
+      for (size_t i = 0; own != number_of_none && i < of.size(); i += each) {
         into.push_back(own);
-        into.insert(into.end(), &nodes[i], &nodes[i] + each);
+        into.insert(into.end(), &of[i], &of[i] + each);
       }
     });
   };
   numbered(2, TRIANGLE6, 6, UINT32_MAX, numbers.face, out.facets_);
   numbered(1, LINE3, 3, 0, numbers.edge, out.pieces_); // none for an edge the solid hasn't
+  out.nodes_ = std::move(nodes.at);
 }
 
 // What's made so far of the edges (`dimension` 1) or of the skin (2): where the corners are of each
@@ -315,22 +270,15 @@ struct Made {
 };
 
 Made made_so_far(int dimension) {
-  std::vector<std::size_t> tags;
-  std::vector<double> at, parameters;
-  gmsh::model::mesh::getNodes(tags, at, parameters, -1, -1, false, false);
-  const auto last = std::max_element(tags.begin(), tags.end());
-  std::vector<uint32_t> place(tags.empty() ? 0 : *last + 1);
-  for (std::size_t i = 0; i < tags.size(); i++) {
-    place[tags[i]] = uint32_t(i);
-  }
+  const Nodes nodes;
   Made made;
-  read_elements(dimension, dimension == 1 ? LINE2 : TRIANGLE3, place,
-                [&](int tag, const std::vector<uint32_t> &nodes) {
-                  for (uint32_t node : nodes) {
-                    made.corners.insert(made.corners.end(), &at[3 * size_t(node)],
-                                        &at[3 * size_t(node)] + 3);
+  read_elements(dimension, dimension == 1 ? LINE2 : TRIANGLE3, nodes,
+                [&](int tag, const std::vector<uint32_t> &corners) {
+                  for (uint32_t corner : corners) {
+                    const double *at = &nodes.at[3 * size_t(corner)];
+                    made.corners.insert(made.corners.end(), at, at + 3);
                   }
-                  made.of.insert(made.of.end(), nodes.size() / size_t(dimension + 1),
+                  made.of.insert(made.of.end(), corners.size() / size_t(dimension + 1),
                                  uint32_t(tag));
                 });
   return made;
@@ -340,27 +288,27 @@ Made made_so_far(int dimension) {
 
 // How far a mesh got, for what stopped it.
 struct Progress {
-  int dimension = 0;           // what's being meshed: 1, the edges; 2, the faces; 3, the volume
-  std::size_t stopped_at = 0;  // the corners made when the worker stopped it, if it did
+  int dimension = 0;          // what's being meshed: 1, the edges; 2, the faces; 3, the volume
+  std::size_t stopped_at = 0; // the corners it was sure of when the worker stopped it, if it did
   Numbers numbers;
 };
 
-// Gmsh started, with every setting but its elements' order. It's left as it is after, since a
-// process meshes one solid, and taking a mesh of a million nodes apart takes a second. Another in
-// the same process starts as the first did.
+// Gmsh started, with every setting but its elements' order. It's left as it is after, since the
+// core has a process mesh one solid, and taking a mesh of a million nodes apart takes a second. One
+// asked for another starts Gmsh anew: a mesh stopped part way leaves it locked, and each after it
+// would be given back empty, with nothing said.
 void start_gmsh(const MeshHow &how) {
   silico_srand(1);
   if (gmsh::isInitialized() != 0) {
-    gmsh::clear();
     gmsh::logger::stop();
-  } else {
-    // Its settings are those below, and no file's or variable's. (It looks for its flags from the
-    // first word on, but takes that one for a program's name, and refuses this one after it.)
-    std::string flag = "-noenv";
-    char *words[] = {flag.data(), nullptr};
-    gmsh::initialize(1, words, false, false);
-    gmsh::option::setNumber("General.Terminal", 0); // it logs, and the worker reads that
+    gmsh::finalize();
   }
+  // Its settings are those below, and no file's or variable's. (It looks for its flags from the
+  // first word on, but takes that one for a program's name, and refuses this one after it.)
+  std::string flag = "-noenv";
+  char *words[] = {flag.data(), nullptr};
+  gmsh::initialize(1, words, false, false);
+  gmsh::option::setNumber("General.Terminal", 0); // it logs, and the worker reads that
   gmsh::logger::start();
   const std::pair<const char *, double> settings[] = {
       {"General.NumThreads", 1},
@@ -394,10 +342,8 @@ void mesh(const TopoDS_Shape &solid, const MeshHow &how, Beside &beside, Progres
   };
   const Cut given = cut_for_mesher(solid, how.least);
   if (!given.uncut.empty()) {
-    out.at_fault_ = given.uncut;
-    out.words_ = "a face that's a whole torus, or that goes round a sharp point, has to be cut "
-                 "for it, and OCCT couldn't cut one as it should";
-    return stop(MeshEnd::Failed, 0);
+    out.uncut_ = given.uncut;
+    return stop(MeshEnd::Uncut, 0);
   }
   if (const uint64_t pieces = fewest_pieces(given.shape, how.size); pieces > how.most_nodes) {
     return stop(MeshEnd::Stopped, pieces);
@@ -411,7 +357,8 @@ void mesh(const TopoDS_Shape &solid, const MeshHow &how, Beside &beside, Progres
   // Asked for the size at each point where Gmsh thinks of putting a node: what Gmsh had worked
   // out, or less, beside what's small. It's also what stops a mesh: the corners alone past the
   // cap are a mesh several times past it, and one far past it would take all the memory there
-  // is before it was done.
+  // is before it was done. They're counted by Gmsh's highest number, so with them the points it
+  // tried and threw away, which are far fewer than the middles still to come.
   std::size_t cleared = 0; // the corners of a mesh thrown away, whose numbers Gmsh goes on from
   const auto size_at = [&](int dimension, int tag, double x, double y, double z, double size) {
     std::size_t corners = 0;
@@ -472,6 +419,34 @@ void mesh(const TopoDS_Shape &solid, const MeshHow &how, Beside &beside, Progres
   out.end_ = MeshEnd::Meshed;
 }
 
+// What Gmsh has to say of a mesh it failed at, in its own numbers, and whose those are.
+void say_what_failed(const Progress &progress, MeshOut &out) {
+  for (const auto &[tag, face] : progress.numbers.face) {
+    out.faces_.insert(out.faces_.end(), {uint32_t(tag), face});
+  }
+  for (const auto &[tag, edge] : progress.numbers.edge) {
+    out.edges_.insert(out.edges_.end(), {uint32_t(tag), edge});
+  }
+  for (const auto &[tag, faces] : progress.numbers.joined) {
+    for (uint32_t face : faces) {
+      out.joined_.insert(out.joined_.end(), {uint32_t(tag), face});
+    }
+  }
+  gmsh::logger::get(out.log_);
+  out.in_faces_ = progress.dimension == 2;
+  // Where facets cross it names one face of the two, and keeps the corners of what crosses.
+  std::vector<std::size_t> corners;
+  gmsh::model::mesh::getLastNodeError(corners);
+  for (std::size_t corner : corners) {
+    std::vector<double> at, parameters;
+    int dimension = 0, tag = 0;
+    gmsh::model::mesh::getNode(corner, at, parameters, dimension, tag);
+    if (dimension == 2) {
+      out.crossed_.push_back(uint32_t(tag));
+    }
+  }
+}
+
 } // namespace
 
 std::unique_ptr<MeshOut> mesh_solid(rust::Slice<const uint8_t> brep, const MeshHow &how,
@@ -484,7 +459,7 @@ std::unique_ptr<MeshOut> mesh_solid(rust::Slice<const uint8_t> brep, const MeshH
     throw Standard_Failure("not a B-rep");
   }
   auto out = std::make_unique<MeshOut>();
-  const MemoryWatch memory;
+  const RefusedAllocations memory;
   Progress progress;
   try {
     mesh(solid, how, beside, progress, *out);
@@ -507,8 +482,9 @@ std::unique_ptr<MeshOut> mesh_solid(rust::Slice<const uint8_t> brep, const MeshH
     out->end_ = MeshEnd::OutOfMemory;
   } else {
     out->end_ = MeshEnd::Failed;
-    const auto faces = faces_at_fault(out->words_, progress.dimension == 2, progress.numbers);
-    out->at_fault_.assign(faces.begin(), faces.end());
+    if (progress.dimension > 0) { // before then, it was OCCT, and Gmsh has nothing to say
+      say_what_failed(progress, *out);
+    }
   }
   return out;
 }

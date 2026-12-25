@@ -25,13 +25,22 @@ struct Beside;
 // nodes each in CalculiX's order; its facets, a face of the solid and six nodes each; and its
 // edges' pieces, an edge of the solid and three nodes each. Nodes are counted from 0, faces and
 // edges from 1, as TopExp::MapShapes numbers them in the B-rep given. Otherwise: how many nodes
-// there were, for too many or stopped; the words Gmsh or OCCT threw; and the faces Gmsh was at
-// fault on, in increasing order, for failed.
+// there were, for too many or stopped; the faces that couldn't be cut for it, in increasing order,
+// for uncut; and for failed, the words Gmsh or OCCT threw, what Gmsh had logged, the surfaces of
+// its own that facets crossing are on, whether it was at the faces, and what its numbers are of the
+// solid's, in pairs: a surface and its face, a curve and its edge (0 for one a cut made), and a
+// curve and a face it joins.
 class MeshOut {
 public:
   MeshEnd end() const { return end_; }
   const std::string &words() const { return words_; }
-  rust::Slice<const uint32_t> at_fault() const { return {at_fault_.data(), at_fault_.size()}; }
+  const std::vector<std::string> &log() const { return log_; }
+  bool in_faces() const { return in_faces_; }
+  rust::Slice<const uint32_t> uncut() const { return {uncut_.data(), uncut_.size()}; }
+  rust::Slice<const uint32_t> crossed() const { return {crossed_.data(), crossed_.size()}; }
+  rust::Slice<const uint32_t> faces() const { return {faces_.data(), faces_.size()}; }
+  rust::Slice<const uint32_t> edges() const { return {edges_.data(), edges_.size()}; }
+  rust::Slice<const uint32_t> joined() const { return {joined_.data(), joined_.size()}; }
   uint64_t count() const { return count_; }
   rust::Slice<const double> nodes() const { return {nodes_.data(), nodes_.size()}; }
   rust::Slice<const uint32_t> elements() const { return {elements_.data(), elements_.size()}; }
@@ -40,7 +49,9 @@ public:
 
   MeshEnd end_{};
   std::string words_;
-  std::vector<uint32_t> at_fault_;
+  std::vector<std::string> log_;
+  bool in_faces_ = false;
+  std::vector<uint32_t> uncut_, crossed_, faces_, edges_, joined_;
   uint64_t count_ = 0;
   std::vector<double> nodes_;
   std::vector<uint32_t> elements_;

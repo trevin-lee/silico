@@ -10,14 +10,18 @@ pub fn assert_this_binary_imports_no_platform_math() {
     // Rust's sin is a call to the C library's `sin`; black_box keeps it from being folded.
     let s = std::hint::black_box(0.5_f64).sin();
     assert!((s - 0.479_425_538_604_203).abs() < 1e-15, "sin(0.5) = {s}");
-    let exe = std::env::current_exe().unwrap();
+    assert_imports_no_platform_math(&std::env::current_exe().unwrap());
+}
+
+/// Runs `check-math-imports.sh` on `exe`, an executable that links OCCT.
+pub fn assert_imports_no_platform_math(exe: &std::path::Path) {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../third_party/occt/scripts/check-math-imports.sh"
     );
     let out = std::process::Command::new("bash")
         .arg(script)
-        .arg(&exe)
+        .arg(exe)
         .output()
         .unwrap();
     assert!(

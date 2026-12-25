@@ -234,22 +234,10 @@ fn the_kernel_worker_writes_no_step_and_links_none_of_steps_toolkits() {
 
 #[test]
 fn the_step_worker_imports_no_platform_math() {
-    // As every executable linking OCCT: check-math-imports.sh on the STEP worker itself.
-    let script = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../third_party/occt/scripts/check-math-imports.sh"
-    );
-    let out = std::process::Command::new("bash")
-        .arg(script)
-        .arg(env!("CARGO_BIN_EXE_silico-step-worker"))
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    // As every executable linking OCCT.
+    super::imports::assert_imports_no_platform_math(std::path::Path::new(env!(
+        "CARGO_BIN_EXE_silico-step-worker"
+    )));
 }
 
 #[test]

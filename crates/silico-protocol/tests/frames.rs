@@ -1174,6 +1174,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
         Err(Failure::new(Refusal::MeshFailed {
             faces: vec![2, u32::MAX],
         })),
+        Err(Failure::new(Refusal::FacesNotCut { faces: vec![1] })),
         Err(Failure::new(Refusal::TooManyNodes {
             nodes: u64::MAX,
             limit: 1_000_000,

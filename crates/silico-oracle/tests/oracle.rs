@@ -487,7 +487,7 @@ fn a_study_meshes_a_corpus_parts_one_solid_and_nothing_beside_it() {
     assert_eq!(faces(&solids[0].shape), 6);
     let study = silico_oracle::corpus::study_meshes(&solids).unwrap();
     let all = silico_oracle::corpus::StudyMeshes {
-        meshed: 1,
+        meshed: vec!["loose.stp".to_owned()],
         ..Default::default()
     };
     assert_eq!(study, all);
@@ -498,9 +498,37 @@ fn a_study_meshes_a_corpus_parts_one_solid_and_nothing_beside_it() {
     };
     solids.push(gone);
     let study = silico_oracle::corpus::study_meshes(&solids).unwrap();
-    assert_eq!((study.meshed, study.unmeshed.len()), (1, 0), "{study:?}");
+    assert_eq!(study.meshed, all.meshed);
+    assert_eq!(study.unmeshed, Vec::<String>::new());
     assert_eq!(study.refused.len(), 1, "{study:?}");
     assert!(study.refused[0].starts_with("gone.stp: "), "{study:?}");
+}
+
+#[test]
+fn a_study_names_a_corpus_part_it_cant_mesh() {
+    // A ring 3e-7 mm through, whose tube OCCT can't cut (silico-kernel's solid_mesh), beside a box.
+    // Its own size, by hand: the root of its area, 4π² × 10 × 1.5e-7, over 50 is 0.000153906 mm.
+    let ring = Shape::Torus {
+        major_radius: 10.0,
+        minor_radius: 1.5e-7,
+    };
+    let block = Shape::Block {
+        dx: 10.0,
+        dy: 20.0,
+        dz: 30.0,
+    };
+    let study =
+        silico_oracle::corpus::study_meshes(&[part("ring", ring), part("box", block)]).unwrap();
+    assert_eq!(study.meshed, ["box"]);
+    assert_eq!(study.refused, Vec::<String>::new());
+    assert_eq!(
+        study.unmeshed,
+        [
+            "ring: a study can't mesh it at 0.000154 mm, its own size: the mesher needs a whole \
+          torus, or a wall round a sharp point, cut before it can mesh it, and OCCT couldn't cut \
+          one (faces [1])"
+        ]
+    );
 }
 
 #[test]

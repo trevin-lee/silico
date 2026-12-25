@@ -222,7 +222,9 @@ fn no_mesh(mesher: &MeshWorkers, body: &Body, size: Length) -> Option<String> {
     let sound = made.and_then(|made| made.check(&body.faces).map_err(NoMesh::Unsound));
     Some(match sound {
         Ok(_) => return None,
-        Err(NoMesh::Unsound(unsound)) => format!("{} (faces {:?})", unsound.cause, unsound.faces),
+        Err(NoMesh::Unsound(unsound) | NoMesh::Uncut(unsound)) => {
+            format!("{} (faces {:?})", unsound.cause, unsound.faces)
+        }
         Err(NoMesh::Failed(error)) => error.to_string(),
     })
 }
@@ -230,13 +232,86 @@ fn no_mesh(mesher: &MeshWorkers, body: &Body, size: Length) -> Option<String> {
 /// What a study makes of the corpus's parts that are one solid.
 #[derive(Debug, Default, PartialEq)]
 pub struct StudyMeshes {
-    /// How many it meshes.
-    pub meshed: usize,
+    /// Those it meshes, by name.
+    pub meshed: Vec<String>,
     /// Those it can't, and why.
     pub unmeshed: Vec<String>,
     /// Those Silico has no solid of to mesh, and why: the comparison's to judge, by whether
     /// FreeCAD has one.
     pub refused: Vec<String>,
+}
+
+/// A part a study can't mesh that's understood, as [`Known`] has a difference.
+#[derive(Clone, Copy)]
+pub struct Unmeshed {
+    pub part: &'static str,
+    /// What's always in the words for it: its size, and what's wrong and where. The numbers of its
+    /// nodes, which any change to a mesh changes, are left out.
+    pub words: &'static [&'static str],
+    pub why: &'static str,
+}
+
+/// The corpus's parts a study can't mesh at the size it sets itself, on every platform.
+pub const UNMESHED: &[Unmeshed] = &[Unmeshed {
+    part: "nist_ctc_02_asme1_ap203.stp",
+    words: &[
+        "at 36.11418 mm, its own size: a facet of a study's mesh, ",
+        "is inside it, between two elements (faces [24])",
+    ],
+    why: "Gmsh folds its skin beside one edge at this size and fills it with elements that \
+          overlap; at 25, 29, 40, and 45 mm it's meshed (docs/design/simulation.md, 5.3)",
+}];
+
+/// What a run says of its studies' meshes.
+#[derive(Debug, Default, PartialEq)]
+pub struct StudiesSaid {
+    /// The parts it can't mesh that aren't known, and the known ones it meshes, refuses, or can't
+    /// mesh for another reason.
+    pub problems: Vec<String>,
+    pub known: Vec<String>,
+    /// How many it meshes, and the parts it was given no solid of.
+    pub notes: Vec<String>,
+}
+
+impl StudyMeshes {
+    /// What's to be said of these, `known` those it's known a study can't mesh.
+    pub fn said(self, known: &[Unmeshed]) -> StudiesSaid {
+        let all = self.meshed.len() + self.unmeshed.len() + self.refused.len();
+        let mut notes = vec![format!(
+            "a study meshes {} of the {all} parts that are one solid",
+            self.meshed.len()
+        )];
+        let about = |said: &str, part: &str| said.split_once(": ").is_some_and(|(p, _)| p == part);
+        let is = |said: &str, known: &Unmeshed| {
+            about(said, known.part) && known.words.iter().all(|words| said.contains(words))
+        };
+        let mut out = StudiesSaid::default();
+        for said in &self.unmeshed {
+            match known.iter().find(|known| is(said, known)) {
+                Some(known) => out.known.push(format!("{said} (known: {})", known.why)),
+                None => out.problems.push(said.clone()),
+            }
+        }
+        for Unmeshed { part, words, .. } in known {
+            let meshed = self.meshed.iter().any(|name| name == part);
+            let others = self.unmeshed.iter().chain(&self.refused);
+            let mut others = others.filter(|said| about(said, part));
+            let shown = out.known.iter().any(|said| about(said, part));
+            if !shown && (meshed || others.next().is_some()) {
+                out.problems.push(format!(
+                    "{part}: a study was known not to mesh it, {:?}, and {}",
+                    words.join("…"),
+                    if meshed { "now does" } else { "it's not so" }
+                ));
+            }
+        }
+        let refused = self.refused.into_iter();
+        notes.extend(
+            refused.map(|part| format!("Silico has no solid of one for a study to mesh: {part}")),
+        );
+        out.notes = notes;
+        out
+    }
 }
 
 /// The corpus's `solids`, each meshed by the mesh worker at the size a study sets itself, and
@@ -255,7 +330,8 @@ pub fn study_meshes(solids: &[Case]) -> Result<StudyMeshes, String> {
         }
     }
     let mesher = MeshWorkers::new();
-    let (next, found) = (Mutex::new(bodies.iter()), Mutex::new(Vec::new()));
+    let found = Mutex::new((Vec::new(), Vec::new()));
+    let next = Mutex::new(bodies.iter());
     std::thread::scope(|threads| {
         for _ in 0..4 {
             threads.spawn(|| {
@@ -263,22 +339,26 @@ pub fn study_meshes(solids: &[Case]) -> Result<StudyMeshes, String> {
                     let Some(body) = next.lock().ok().and_then(|mut next| next.next()) else {
                         return;
                     };
-                    if let Some(why) = no_mesh(&mesher, body, body.size)
-                        && let Ok(mut found) = found.lock()
-                    {
-                        found.push(format!(
+                    let why = no_mesh(&mesher, body, body.size);
+                    let Ok(mut found) = found.lock() else {
+                        return;
+                    };
+                    match why {
+                        None => found.0.push(body.part.clone()),
+                        Some(why) => found.1.push(format!(
                             "{}: a study can't mesh it at {} mm, its own size: {why}",
                             body.part, body.size
-                        ));
+                        )),
                     }
                 }
             });
         }
     });
-    let mut unmeshed = found.into_inner().map_err(|e| e.to_string())?;
+    let (mut meshed, mut unmeshed) = found.into_inner().map_err(|e| e.to_string())?;
+    meshed.sort();
     unmeshed.sort();
     Ok(StudyMeshes {
-        meshed: bodies.len() - unmeshed.len(),
+        meshed,
         unmeshed,
         refused,
     })
@@ -360,7 +440,7 @@ pub fn without_known(
 
 #[cfg(test)]
 mod tests {
-    use super::{KNOWN, Known, without_known};
+    use super::{KNOWN, Known, StudyMeshes, UNMESHED, Unmeshed, without_known};
     use crate::{Difference, Outcome, Validity};
 
     fn validity(case: &str, silico: Option<bool>, freecad: Option<bool>) -> Validity {
@@ -389,6 +469,78 @@ mod tests {
             theirs: Outcome::Failed(String::new()),
             how: vec![how.to_owned()],
         }
+    }
+
+    /// What's said of a run that meshes, can't mesh, and has no solid of these, `a` being known.
+    fn studies(meshed: &[&str], unmeshed: &[&str], refused: &[&str]) -> [Vec<String>; 3] {
+        let known = [Unmeshed {
+            part: "a",
+            words: &["at 3 mm: folded, ", "(faces [2])"],
+            why: WHY,
+        }];
+        let owned = |all: &[&str]| all.iter().map(|&said| said.to_owned()).collect();
+        let meshes = StudyMeshes {
+            meshed: owned(meshed),
+            unmeshed: owned(unmeshed),
+            refused: owned(refused),
+        };
+        let said = meshes.said(&known);
+        [said.problems, said.known, said.notes]
+    }
+
+    #[test]
+    fn a_part_known_not_to_mesh_is_set_aside_and_any_other_is_a_problem() {
+        let says = "can't mesh it at 3 mm: folded, of node 7 (faces [2])";
+        let (a, b) = (format!("a: {says}"), format!("b: {says}"));
+        assert_eq!(
+            studies(&["c", "d"], &[&a, &b], &["e: no solid"]),
+            [
+                vec![b],
+                vec![format!("{a} (known: {WHY})")],
+                vec![
+                    "a study meshes 2 of the 5 parts that are one solid".to_owned(),
+                    "Silico has no solid of one for a study to mesh: e: no solid".to_owned(),
+                ],
+            ]
+        );
+    }
+
+    #[test]
+    fn a_part_known_not_to_mesh_that_does_or_fails_otherwise_is_a_problem() {
+        let was = "a: a study was known not to mesh it, \"at 3 mm: folded, …(faces [2])\", and";
+        let [problems, known, _] = studies(&["a", "b"], &[], &[]);
+        assert_eq!((problems, known), (vec![format!("{was} now does")], vec![]));
+        // Another size, other faces, or no solid of it at all.
+        for other in [
+            "a: can't mesh it at 2 mm: folded, of node 7 (faces [2])",
+            "a: can't mesh it at 3 mm: folded, of node 7 (faces [2, 3])",
+        ] {
+            let [problems, known, _] = studies(&[], &[other], &[]);
+            let both = vec![other.to_owned(), format!("{was} it's not so")];
+            assert_eq!((problems, known), (both, vec![]));
+        }
+        let [problems, known, _] = studies(&[], &[], &["a: no solid"]);
+        assert_eq!(
+            (problems, known),
+            (vec![format!("{was} it's not so")], vec![])
+        );
+        // A run without that part says nothing of it.
+        let [problems, known, _] = studies(&["ab"], &[], &[]);
+        assert_eq!((problems, known), (vec![], vec![]));
+    }
+
+    #[test]
+    fn the_one_part_nists_files_have_that_a_study_cant_mesh_is_listed() {
+        // As the run on Linux of 2026-12-25 had it.
+        let said = "nist_ctc_02_asme1_ap203.stp: a study can't mesh it at 36.11418 mm, its own \
+                    size: a facet of a study's mesh, of nodes 34953, 252, 5213, 35339, 5214, and \
+                    35338, is inside it, between two elements (faces [24])";
+        let meshes = StudyMeshes {
+            unmeshed: vec![said.to_owned()],
+            ..StudyMeshes::default()
+        };
+        let said = meshes.said(UNMESHED);
+        assert_eq!((said.problems.len(), said.known.len()), (0, 1), "{said:?}");
     }
 
     #[test]

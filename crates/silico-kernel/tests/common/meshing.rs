@@ -168,15 +168,15 @@ pub fn edges_followed(shape: &Shape, made: &Meshed) -> Result<(), String> {
     }
 }
 
-/// Fails unless every facet's six nodes are on the face the worker says, by OCCT's distance from
-/// it, for every `nth` facet of each face; and unless its pieces follow every edge.
+/// Fails unless the nodes of each face's facets are on the face the worker says, by OCCT's distance
+/// from it, every `nth` of them; and unless its pieces follow every edge.
 pub fn assert_on_their_own(what: &str, shape: &Shape, made: &Meshed, nth: usize) {
-    let mut on = BTreeMap::<u32, Vec<[u32; 6]>>::new();
+    let mut on = BTreeMap::<u32, BTreeSet<u32>>::new();
     for (_, facet) in &made.facets {
-        on.entry(facet.face).or_default().push(facet.nodes);
+        on.entry(facet.face).or_default().extend(facet.nodes);
     }
-    for (face, facets) in on {
-        for &node in facets.iter().step_by(nth).flatten() {
+    for (face, nodes) in on {
+        for &node in nodes.iter().step_by(nth) {
             let at = made.nodes[node as usize];
             let off = point_distance(shape, ElementRef::face(face), at);
             let off = off.unwrap().distance;

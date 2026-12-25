@@ -19,7 +19,7 @@ use super::kernel;
 use super::oracle;
 
 use brep_fixture::{fixture, with_crc};
-use geometry::{apart, cross, cylinder, dot, faces, norm, sub, wide};
+use geometry::{apart, cone, cross, cut, cylinder, dot, faces, moved, norm, sub, torus, wide};
 use kernel::kernel;
 use proptest::prelude::*;
 use silico_core::kernel::ShapeData;
@@ -36,31 +36,6 @@ fn unit(v: [f64; 3]) -> [f64; 3] {
 
 fn sphere(radius: f64) -> Shape {
     make(&Primitive::Sphere { radius }).unwrap()
-}
-
-fn cone(radius1: f64, radius2: f64, height: f64) -> Shape {
-    make(&Primitive::Cone {
-        radius1,
-        radius2,
-        height,
-    })
-    .unwrap()
-}
-
-fn torus(major_radius: f64, minor_radius: f64) -> Shape {
-    make(&Primitive::Torus {
-        major_radius,
-        minor_radius,
-    })
-    .unwrap()
-}
-
-fn cut(base: &Shape, tool: &Shape) -> Shape {
-    boolean(BooleanOp::Cut, base, tool).unwrap().shape
-}
-
-fn moved(shape: &Shape, offset: [f64; 3]) -> Shape {
-    translate(shape, offset).unwrap().shape
 }
 
 /// The edges (numbered from 1, as the fillet takes them) with an end at `corner`.

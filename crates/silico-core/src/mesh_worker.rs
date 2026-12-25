@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use silico_protocol::{Generation, MeshSolid, Op, Refusal, Reply, ShapeData, SolidMesh};
+use silico_protocol::{
+    Generation, MAX_LENGTH, MeshSolid, Op, Refusal, Reply, ShapeData, SolidMesh,
+};
 
 use crate::document::Length;
 use crate::simulation::{Facet, Meshed, Piece, Sizes, Unsound};
@@ -37,6 +39,9 @@ pub enum NoMesh {
     /// The mesher could make none at these sizes. It's said as an unsound one is, with the
     /// body's faces named as the document names them, which the caller knows.
     Unsound(Unsound),
+    /// It had to have these faces cut first, and OCCT couldn't cut them. It's said the same way,
+    /// but what cures it is another shape there, and seldom another size.
+    Uncut(Unsound),
     /// It ran out of time, memory, or nodes, or it crashed, or it never ran.
     Failed(Error),
 }
@@ -177,6 +182,10 @@ fn meshed(mesh: SolidMesh) -> Meshed {
     }
 }
 
+/// Why a body whose faces couldn't be cut has no mesh.
+const UNCUT: &str = "the mesher needs a whole torus, or a wall round a sharp point, cut before it \
+                     can mesh it, and OCCT couldn't cut one";
+
 /// What to do about a mesh that wanted more memory.
 const LESS_MEMORY: &str = "set a larger mesh.size: fewer nodes need less memory";
 
@@ -184,19 +193,23 @@ impl Meshing<'_> {
     /// `error`, of a mesh to `size` that had `time`, as this study's.
     fn no_mesh(&self, error: Error, size: Length, time: Duration) -> NoMesh {
         let study = study(self.id, self.name);
-        let refusal = error.worker_failure().map(|(_, failure)| failure);
-        if let Some(failure) = refusal
-            && let Refusal::MeshFailed { faces } = &failure.refusal
-        {
-            return NoMesh::Unsound(Unsound {
-                cause: match &failure.cause {
+        let failure = error.worker_failure().map(|(_, failure)| failure);
+        let words = failure.and_then(|failure| failure.cause.as_deref());
+        let refusal = failure.map(|failure| failure.refusal.clone());
+        match refusal {
+            Some(Refusal::MeshFailed { faces }) => {
+                let cause = match words {
                     Some(words) => format!("the mesher couldn't mesh it: {words}"),
                     None => "the mesher couldn't mesh it, and didn't say why".to_owned(),
-                },
-                faces: faces.clone(),
-            });
+                };
+                return NoMesh::Unsound(Unsound { cause, faces });
+            }
+            Some(Refusal::FacesNotCut { faces }) => {
+                let cause = UNCUT.to_owned();
+                return NoMesh::Uncut(Unsound { cause, faces });
+            }
+            _ => {}
         }
-        let refusal = refusal.map(|failure| failure.refusal.clone());
         let error = match (refusal, error.code(), error.advice()) {
             (
                 Some(Refusal::TooManyNodes {
@@ -217,12 +230,10 @@ impl Meshing<'_> {
                 )
                 .with_parameter("mesh.size");
                 // One stopped part way says nothing of how many it would have had.
-                error.with_suggestion(match whole {
-                    true => format!(
-                        "set mesh.size to {} mm or more",
-                        fitting(size, nodes, limit)
-                    ),
-                    false => "set a larger mesh.size".to_owned(),
+                let fits = fitting(size, nodes, limit).filter(|_| whole);
+                error.with_suggestion(match fits {
+                    Some(size) => format!("set mesh.size to {size} mm or more"),
+                    None => "set a larger mesh.size".to_owned(),
                 })
             }
             (Some(Refusal::OutOfMemory), ..) => error
@@ -270,14 +281,20 @@ impl Meshing<'_> {
 }
 
 /// The size, to two figures, at which a mesh of `nodes` nodes at `size` would have `limit`, if
-/// they went as an edge's do, with the size itself. A plate's go with its square and a block's
-/// with its cube, but a real part's with as little as its 0.9th power, since its holes and
-/// fillets are followed however large the size is (docs/study/simulation-mesher.md, section 2).
-fn fitting(size: Length, nodes: u64, limit: u64) -> Length {
+/// they went as an edge's do, with the size itself; or none, if that's past any a mesh can have. A
+/// plate's go with its square and a block's with its cube, but a real part's with anything from its
+/// 0.87th power to its 1.48th, since its holes and fillets are followed however large the size is
+/// (docs/study/simulation-mesher.md, section 4). So one may still have too many at this size, and
+/// is then given the next.
+fn fitting(size: Length, nodes: u64, limit: u64) -> Option<Length> {
     let larger = size.nm() as f64 * (nodes as f64 / limit as f64);
+    if larger.is_nan() || larger > MAX_LENGTH * 1e6 {
+        return None;
+    }
     let larger = larger.ceil() as u64;
     let unit = 10u64.pow(larger.max(1).ilog10().saturating_sub(1));
-    Length::from_nm((larger.div_ceil(unit) * unit) as i64)
+    let fits = larger.div_ceil(unit) * unit;
+    i64::try_from(fits).ok().map(Length::from_nm)
 }
 
 /// The mesh worker executable: [`MESH_WORKER_ENV`], or `silico-mesh-worker` next to the running
@@ -320,7 +337,7 @@ mod tests {
     fn failed(no_mesh: NoMesh) -> Error {
         match no_mesh {
             NoMesh::Failed(error) => error,
-            NoMesh::Unsound(unsound) => panic!("{unsound:?}"),
+            unsound => panic!("{unsound:?}"),
         }
     }
 
@@ -378,15 +395,73 @@ mod tests {
     fn a_size_that_fits_is_two_figures_and_never_under() {
         // The size, the nodes at it, and the size for a million, by hand: 5 × 4 = 20;
         // 5 × 4.000001 is just over; 0.02 × 9 = 0.18; 99.5 × 1.000001 is just over 99.5;
-        // 0.000001 × 1.5 is 1.5 nm, and lengths are whole ones.
+        // 0.000001 × 1.5 is 1.5 nm, and lengths are whole ones; and 500,000 × 2 is the longest
+        // there is.
         for (nm, nodes, fits) in [
             (5_000_000, 4_000_000, 20_000_000),
             (5_000_000, 4_000_001, 21_000_000),
             (20_000, 9_000_000, 180_000),
             (99_500_000, 1_000_001, 100_000_000),
             (1, 1_500_000, 2),
+            (500_000_000_000, 2_000_000, 1_000_000_000_000),
         ] {
-            assert_eq!(fitting(size(nm), nodes, 1_000_000), size(fits), "{nm}");
+            assert_eq!(
+                fitting(size(nm), nodes, 1_000_000),
+                Some(size(fits)),
+                "{nm}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_size_is_offered_where_none_a_mesh_can_have_would_fit() {
+        for (nm, nodes, limit) in [
+            (500_000_000_000, 2_000_001, 1_000_000),
+            (5_000_000, u64::MAX, 1),
+            (5_000_000, 5, 0),
+            (5_000_000, 0, 0),
+        ] {
+            assert_eq!(fitting(size(nm), nodes, limit), None, "{nodes} of {limit}");
+        }
+        let too_many = Refusal::TooManyNodes {
+            nodes: u64::MAX,
+            limit: 1_000_000,
+            whole: true,
+        };
+        let error = failed(refused(too_many, None));
+        assert_eq!(error.suggestion(), Some("set a larger mesh.size"));
+    }
+
+    #[test]
+    fn a_body_whose_faces_werent_cut_keeps_them_and_is_told_from_one_not_meshed() {
+        assert_eq!(
+            refused(Refusal::FacesNotCut { faces: vec![2, 9] }, None),
+            NoMesh::Uncut(Unsound {
+                cause: "the mesher needs a whole torus, or a wall round a sharp point, cut before \
+                        it can mesh it, and OCCT couldn't cut one"
+                    .to_owned(),
+                faces: vec![2, 9],
+            })
+        );
+    }
+
+    #[test]
+    fn a_size_no_mesh_can_have_is_refused_before_any_worker_is_looked_for() {
+        // The worker checks what it's asked too, but names its own request's `size`.
+        let none = MeshWorkers {
+            found: Mutex::new(None),
+            time: Duration::ZERO,
+        };
+        let solid = ShapeData::unchecked(silico_protocol::Blob::inline(vec![]));
+        for nm in [0, -1, 1_000_000_000_001] {
+            let asked = Sizes::new(size(nm));
+            let error = failed(none.mesh(&solid, asked, BRACKET, &|_| ()).unwrap_err());
+            assert_eq!(error.code(), ErrorCode::InvalidInput, "{error}");
+            assert_eq!(error.parameter(), Some("mesh.size"));
+            assert_eq!(
+                error.suggestion(),
+                Some("set mesh.size to a length above 0, no more than 1 km")
+            );
         }
     }
 

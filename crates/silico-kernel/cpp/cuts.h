@@ -3,8 +3,8 @@
 // - A face that's a torus all the way round both ways. Gmsh starts a face from its edges, and one
 //   like that has only the two circles where the torus's own coordinates begin, each on both sides
 //   of it: most, Gmsh refuses. So each is given two circles more, half way round from those, and is
-//   cut along them into four. (OCCT's own ShapeUpgrade_ShapeDivideClosed cuts a torus into a copy
-//   it then finds invalid.)
+//   cut along them into four; or nearer those, where half way would cut an edge of another face's.
+//   (OCCT's own ShapeUpgrade_ShapeDivideClosed cuts a torus into a copy it then finds invalid.)
 // - A wall that goes all the way round to a sharp point, as a cone's does. Laid flat, the wall
 //   takes less than a turn round the point, and an even triangle takes 60° of what there is. Where
 //   there's room for two, those two have the same three corners, and the skin is folded there. It's
@@ -14,7 +14,8 @@
 //
 // OCCT's general fuse cuts each such face by itself, and its pieces take its place in its shell.
 // Nothing else of the solid is touched: a wall is left whole where the cut near its point would cut
-// an edge it shares with another face. Any other cut that doesn't come out in the parts it should is
+// an edge it shares with another face, and so is a torus where every cut would, which has that edge
+// for Gmsh to start from. Any other cut that doesn't come out in the parts it should is
 // said, and the solid isn't meshed. Which faces are cut is read from the shape alone, and what each
 // piece was a piece of is OCCT's own answer, so a mesh of the copy is told as a mesh of the solid.
 //
@@ -57,6 +58,7 @@
 #include <cstdint>
 #include <map>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace silico {
@@ -72,28 +74,39 @@ struct Cut {
   std::vector<uint32_t> uncut;
 };
 
-// The two circles across a whole torus, half way round from its own, as four arcs between where
-// they cross those and each other; none for any other face.
-inline TopTools_ListOfShape across_torus(const TopoDS_Face &face) {
+// What cuts a face, and how many pieces that should leave.
+struct Cuts {
+  TopTools_ListOfShape edges;
+  int pieces = 1;
+};
+
+// How much of the way round a whole torus it's cut, from its own two circles, both ways: tried in
+// turn till neither cut meets an edge of another face's. Half way leaves four pieces alike.
+constexpr double WaysRound[] = {1.0 / 2, 11.0 / 24, 5.0 / 12, 3.0 / 8, 1.0 / 3};
+
+// The two circles across a whole torus, this much of the way round from its own, as four arcs
+// between where they cross those and each other; nothing for any other face.
+inline Cuts across_torus(const TopoDS_Face &face, double way) {
   if (BRepAdaptor_Surface(face).GetType() != GeomAbs_Torus) {
     return {};
   }
   double u1, u2, v1, v2;
   BRepTools::UVBounds(face, u1, u2, v1, v2);
-  const double round = 2 * M_PI - 1e-6;
-  if (u2 - u1 < round || v2 - v1 < round) {
+  const double whole_turn = 2 * M_PI - 1e-6;
+  if (u2 - u1 < whole_turn || v2 - v1 < whole_turn) {
     return {};
   }
-  const double u = (u1 + u2) / 2, v = (v1 + v2) / 2;
+  const double u = u1 + (u2 - u1) * way, v = v1 + (v2 - v1) * way;
   const Handle(Geom_Surface) torus = BRep_Tool::Surface(face);
   const Handle(Geom_Curve) tube = torus->UIso(u), ring = torus->VIso(v);
-  const std::tuple<Handle(Geom_Curve), double, double> halves[] = {
+  const std::tuple<Handle(Geom_Curve), double, double> parts[] = {
       {tube, v1, v}, {tube, v, v2}, {ring, u1, u}, {ring, u, u2}};
-  TopTools_ListOfShape arcs;
-  for (const auto &[circle, from, to] : halves) {
-    arcs.Append(BRepBuilderAPI_MakeEdge(circle, from, to).Edge());
+  Cuts cuts;
+  cuts.pieces = 4;
+  for (const auto &[circle, from, to] : parts) {
+    cuts.edges.Append(BRepBuilderAPI_MakeEdge(circle, from, to).Edge());
   }
-  return arcs;
+  return cuts;
 }
 
 // ---- A wall round a sharp point -----------------------------------------------------------
@@ -105,13 +118,12 @@ struct Tip {
   double from, to, at, far;
 };
 
-// How many parts a wall is cut into round one point: this many arcs, and as many lines but one,
-// since where the wall closes on itself is a line too.
+// How many parts a wall is cut into round one point.
 constexpr int PartsRound = 4;
-constexpr int CutsRound = 2 * PartsRound - 1;
 
 // The points `face` goes all the way round and no other face has (`joins`, each of the solid's
-// vertices and the faces it's on).
+// vertices and the faces it's on). Where two walls come to one point, they cross near it however
+// each is cut.
 inline std::vector<Tip> tips_of(const TopoDS_Face &face,
                                 const TopTools_IndexedDataMapOfShapeListOfShape &joins) {
   const auto same = [](double a, double b) { return std::abs(a - b) < 1e-9; };
@@ -125,23 +137,33 @@ inline std::vector<Tip> tips_of(const TopoDS_Face &face,
     if (joins.FindFromKey(vertex).Extent() != 1) {
       continue;
     }
-    gp_Pnt2d a, b;
-    BRep_Tool::UVPoints(point, face, a, b);
+    // On the face the point is a line, across the whole of its first coordinate at one place of
+    // its second.
+    gp_Pnt2d point_starts, point_ends;
+    BRep_Tool::UVPoints(point, face, point_starts, point_ends);
+    const auto [from, to] = std::minmax({point_starts.X(), point_ends.X()});
+    const double at_point = point_starts.Y();
+    if (!same(at_point, point_ends.Y())) {
+      continue;
+    }
     for (TopExp_Explorer other(face, TopAbs_EDGE); other.More(); other.Next()) {
       const TopoDS_Edge seam = TopoDS::Edge(other.Current().Oriented(TopAbs_FORWARD));
       if (BRep_Tool::Degenerated(seam) || !BRep_Tool::IsClosed(seam, face) ||
           !(TopExp::FirstVertex(seam).IsSame(vertex) || TopExp::LastVertex(seam).IsSame(vertex))) {
         continue;
       }
-      // Its two sides: where the face begins and where it ends, a line of the face's own on both.
-      gp_Pnt2d c, d, e, f;
-      BRep_Tool::UVPoints(seam, face, c, d);
-      BRep_Tool::UVPoints(TopoDS::Edge(seam.Reversed()), face, e, f);
-      const auto [from, to] = std::minmax({a.X(), b.X()});
-      const auto [first, last] = std::minmax({c.X(), e.X()});
-      if (same(a.Y(), b.Y()) && same(c.X(), d.X()) && same(e.X(), f.X()) && same(from, first) &&
-          same(to, last) && (same(c.Y(), a.Y()) || same(d.Y(), a.Y()))) {
-        tips.push_back({from, to, a.Y(), same(c.Y(), a.Y()) ? d.Y() : c.Y()});
+      // The edge the face closes on is on it twice: along the line where its first coordinate
+      // begins, and along the one where it ends.
+      gp_Pnt2d side_starts, side_ends, other_side_starts, other_side_ends;
+      BRep_Tool::UVPoints(seam, face, side_starts, side_ends);
+      BRep_Tool::UVPoints(TopoDS::Edge(seam.Reversed()), face, other_side_starts, other_side_ends);
+      const auto [begins, ends] = std::minmax({side_starts.X(), other_side_starts.X()});
+      const bool straight =
+          same(side_starts.X(), side_ends.X()) && same(other_side_starts.X(), other_side_ends.X());
+      const bool all_the_way = same(from, begins) && same(to, ends);
+      const bool starts_there = same(side_starts.Y(), at_point);
+      if (straight && all_the_way && (starts_there || same(side_ends.Y(), at_point))) {
+        tips.push_back({from, to, at_point, starts_there ? side_ends.Y() : side_starts.Y()});
         break;
       }
     }
@@ -164,8 +186,8 @@ inline double angle_round(const Geom_Surface &surface, const Tip &tip) {
   for (int step = 0; step <= StepsRound; step++) {
     const double along = tip.from + (tip.to - tip.from) * step / StepsRound;
     gp_Pnt at;
-    gp_Vec round, out;
-    surface.D1(along, tip.at, at, round, out);
+    gp_Vec across, out;
+    surface.D1(along, tip.at, at, across, out);
     const double length = out.Magnitude();
     if (length < 1e-12) {
       return 2 * M_PI;
@@ -195,23 +217,24 @@ inline double way_round(const Geom_Surface &surface, const Tip &tip, double at) 
 // The angle under which a wall is cut: four even triangles' worth. Gmsh puts its first two nodes
 // beside the line where a wall closes on itself 60° in from it, one from either side, so what's
 // left between them is the angle less 120°; and it puts no two nodes nearer than half their size,
-// 29° apart. So under about 150° the second is mostly left out, and up to 180° it sometimes is. The
-// study has how often (docs/study/simulation-mesher.md, section 2).
+// 29° apart. So under about 150° the second is mostly left out, and up to 180° it sometimes is.
+// Every wall tried from 193° up was meshed as it was (docs/study/simulation-mesher.md, section 2),
+// and this leaves room over that.
 constexpr double SharpAngle = 4 * M_PI / 3;
 
-// What cuts `face` near `tip`: the circle across it where it's `round` long, or this `share` of the
-// way to its far end if that's nearer the point, in four; and three of its own lines from the point
-// to that.
-inline void round_point(const TopoDS_Face &face, const Tip &tip, double round, double share,
-                        TopTools_ListOfShape &cuts) {
+// What cuts `face` near `tip`, added to `cuts`: the circle across it where it's `length` round, or
+// this `share` of the way to its far end if that's nearer the point, in four; and three of its own
+// lines from the point to that.
+inline void cut_near(const TopoDS_Face &face, const Tip &tip, double length, double share,
+                     TopTools_ListOfShape &cuts) {
   TopLoc_Location placed;
   const Handle(Geom_Surface) own = BRep_Tool::Surface(face, placed);
   const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
   double in = tip.at, out = tip.at + (tip.far - tip.at) * share;
-  if (way_round(*surface, tip, out) > round) {
+  if (way_round(*surface, tip, out) > length) {
     for (int half = 0; half < 50; half++) {
       const double middle = (in + out) / 2;
-      (way_round(*surface, tip, middle) < round ? in : out) = middle;
+      (way_round(*surface, tip, middle) < length ? in : out) = middle;
     }
   }
   // Each with its place on the face, which OCCT can't work out at the point, where every line is.
@@ -240,10 +263,10 @@ inline void round_point(const TopoDS_Face &face, const Tip &tip, double round, d
   }
 }
 
-// What cuts `face` near each sharp point it goes all the way round; none for a face without one.
-inline TopTools_ListOfShape
-round_points(const TopoDS_Face &face, const TopTools_IndexedDataMapOfShapeListOfShape &joins,
-             double round) {
+// What cuts `face` near each sharp point it goes all the way round, by a circle `length` round at
+// the most; nothing for a face without one.
+inline Cuts near_points(const TopoDS_Face &face,
+                        const TopTools_IndexedDataMapOfShapeListOfShape &joins, double length) {
   const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
   std::vector<Tip> sharp;
   for (const Tip &tip : tips_of(face, joins)) {
@@ -251,10 +274,11 @@ round_points(const TopoDS_Face &face, const TopTools_IndexedDataMapOfShapeListOf
       sharp.push_back(tip);
     }
   }
-  TopTools_ListOfShape cuts;
+  Cuts cuts;
   for (const Tip &tip : sharp) {
     // Half way to its far end, or a third where that's a sharp point too.
-    round_point(face, tip, round, 1.0 / double(1 + sharp.size()), cuts);
+    cut_near(face, tip, length, 1.0 / double(1 + sharp.size()), cuts.edges);
+    cuts.pieces += PartsRound;
   }
   return cuts;
 }
@@ -288,37 +312,51 @@ inline TopoDS_Shape pieced(const TopoDS_Shape &shape, const TopTools_IndexedMapO
 // What became of a face that was to be cut.
 enum class Cutting {
   Done,
-  // It would have cut an edge that's another face's too.
+  // A cut meets an edge that's another face's too.
   Shared,
   // OCCT failed, or gave other pieces than it should.
   Failed,
 };
 
-// `face` cut by `cuts` into `into` pieces, and what each of its edges came to in `cut`.
-inline Cutting cut_into(int into, const TopoDS_Face &face, TopTools_ListOfShape cuts,
-                        BRepAlgoAPI_BuilderAlgo &cut) {
-  cuts.Prepend(face);
-  cut.SetArguments(cuts);
+// A face that was to be cut: its pieces, and those of each of its edges that was cut.
+struct CutFace {
+  Cutting how = Cutting::Failed;
+  TopTools_ListOfShape pieces;
+  std::vector<std::pair<TopoDS_Shape, TopTools_ListOfShape>> edges;
+};
+
+inline CutFace cut_along(const Cuts &cuts, const TopoDS_Face &face) {
+  TopTools_ListOfShape arguments = cuts.edges;
+  arguments.Prepend(face);
+  BRepAlgoAPI_BuilderAlgo cut;
+  cut.SetArguments(arguments);
   cut.SetNonDestructive(true);
   cut.SetRunParallel(false);
   cut.Build();
+  CutFace out;
   if (cut.HasErrors()) {
-    return Cutting::Failed;
+    return out;
   }
-  for (TopExp_Explorer edge(face, TopAbs_EDGE); edge.More(); edge.Next()) {
-    const TopoDS_Edge &at = TopoDS::Edge(edge.Current());
+  for (TopExp_Explorer at(face, TopAbs_EDGE); at.More(); at.Next()) {
+    const TopoDS_Edge &edge = TopoDS::Edge(at.Current());
     // An edge where the face closes on itself, or that's a point of it, is no other face's.
-    if (!BRep_Tool::Degenerated(at) && !BRep_Tool::IsClosed(at, face) &&
-        (!cut.Modified(at).IsEmpty() || cut.IsDeleted(at))) {
-      return Cutting::Shared;
+    if (!BRep_Tool::Degenerated(edge) && !BRep_Tool::IsClosed(edge, face) &&
+        (!cut.Modified(edge).IsEmpty() || cut.IsDeleted(edge))) {
+      out.how = Cutting::Shared;
+      return out;
     }
+    out.edges.emplace_back(edge, cut.Modified(edge));
   }
-  return cut.Modified(face).Extent() == into ? Cutting::Done : Cutting::Failed;
+  out.pieces = cut.Modified(face);
+  if (out.pieces.Extent() == cuts.pieces) {
+    out.how = Cutting::Done;
+  }
+  return out;
 }
 
 // `solid` for a mesh whose elements are `least` or more: a circle that cuts a point off is where
-// the wall is four of those round, so each of its four parts ends in one, no shorter than what's
-// beside it, and past it there's room for four all the way.
+// the wall is four of those round, or nearer the point, so past it there's room for four all the
+// way. Gmsh puts at least two pieces on each quarter of it, half a `least` each.
 inline Cut cut_for_mesher(const TopoDS_Shape &solid, double least) {
   TopTools_IndexedMapOfShape faces, edges;
   TopExp::MapShapes(solid, TopAbs_FACE, faces);
@@ -333,32 +371,35 @@ inline Cut cut_for_mesher(const TopoDS_Shape &solid, double least) {
   for (int f = 1; f <= faces.Extent(); f++) {
     const TopoDS_Face face = TopoDS::Face(faces(f).Oriented(TopAbs_FORWARD));
     out.faces.Bind(face, f);
-    TopTools_ListOfShape cuts = across_torus(face);
-    int into = 4;
-    if (cuts.IsEmpty()) {
-      cuts = round_points(face, joins, PartsRound * least);
-      into = 1 + PartsRound * (cuts.Extent() / CutsRound);
+    // The ways to cut it, the first that's clear of other faces' edges taken: a ring's, or the one
+    // a wall round a point has, or none.
+    std::vector<Cuts> ways;
+    for (double way : WaysRound) {
+      ways.push_back(across_torus(face, way));
     }
-    if (cuts.IsEmpty()) {
-      continue;
-    }
-    BRepAlgoAPI_BuilderAlgo cut;
-    const Cutting how = cut_into(into, face, cuts, cut);
-    if (how == Cutting::Failed) {
-      out.uncut.push_back(uint32_t(f));
-    }
-    if (how != Cutting::Done) {
-      continue;
-    }
-    pieces[f] = cut.Modified(face);
-    for (const TopoDS_Shape &piece : pieces[f]) {
-      out.faces.Bind(piece, f);
-    }
-    for (TopExp_Explorer edge(face, TopAbs_EDGE); edge.More(); edge.Next()) {
-      for (const TopoDS_Shape &piece : cut.Modified(edge.Current())) {
-        out.edges.Bind(piece, edges.FindIndex(edge.Current()));
+    ways.push_back(near_points(face, joins, PartsRound * least));
+    CutFace cut;
+    cut.how = Cutting::Shared;
+    for (const Cuts &cuts : ways) {
+      if (cut.how == Cutting::Shared && !cuts.edges.IsEmpty()) {
+        cut = cut_along(cuts, face);
       }
     }
+    if (cut.how == Cutting::Failed) {
+      out.uncut.push_back(uint32_t(f));
+    }
+    if (cut.how != Cutting::Done) {
+      continue;
+    }
+    for (const TopoDS_Shape &piece : cut.pieces) {
+      out.faces.Bind(piece, f);
+    }
+    for (const auto &[edge, own_pieces] : cut.edges) {
+      for (const TopoDS_Shape &piece : own_pieces) {
+        out.edges.Bind(piece, edges.FindIndex(edge));
+      }
+    }
+    pieces[f] = cut.pieces;
   }
   out.shape = solid;
   if (pieces.empty() || !out.uncut.empty()) {

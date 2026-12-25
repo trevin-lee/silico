@@ -7,16 +7,16 @@
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::path::Path;
-use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::brep_fixture::{text, with_crc};
 use super::close::assert_close;
 use super::cube_elements::cube;
 use super::exported::data;
 use super::face_where::face_where;
-use super::geometry::cylinder;
+use super::geometry::{cone, cut, cylinder, moved, torus};
 use super::helix_profiles::{Z, rectangle};
+use super::imports;
 use super::kernel::mesher;
 use super::meshing::{
     STUDY, assert_on_their_own, checked, edges_followed, made, meshed, pieces, sizes, volume,
@@ -27,12 +27,12 @@ use super::wait::WAIT;
 use sha2::{Digest, Sha256};
 use silico_core::ErrorCode;
 use silico_core::mesh_worker::{Mesher as _, NoMesh, StopMesh};
-use silico_core::simulation::{Piece, Sizes};
+use silico_core::simulation::{Piece, Sizes, Unsound};
 use silico_core::worker::{Worker, WorkerKind};
 use silico_kernel::{
     BooleanOp, Primitive, Shape, SketchPlane, boolean, describe_whole, fillet, from_brep,
-    from_text_brep, helix, make, make_box, make_faces, revolution, summarize, sweep_along,
-    test_ops, thick_solid, to_brep, translate,
+    from_text_brep, helix, make, make_box, make_faces, prism, revolution, summarize, sweep_along,
+    test_ops, thick_solid, to_brep,
 };
 use silico_protocol::vec3::{cross, dot, norm, sub};
 use silico_protocol::{
@@ -45,22 +45,6 @@ const WORKER: &str = env!("CARGO_BIN_EXE_silico-mesh-worker");
 /// How far a volume or a length may be from one by hand, relative to it, where the mesh is exact:
 /// the roundings of some thousand sums.
 const EXACT: f64 = 1e-12;
-
-fn torus(major_radius: f64, minor_radius: f64) -> Shape {
-    make(&Primitive::Torus {
-        major_radius,
-        minor_radius,
-    })
-    .unwrap()
-}
-
-fn moved(shape: &Shape, by: [f64; 3]) -> Shape {
-    translate(shape, by).unwrap().shape
-}
-
-fn cut(base: &Shape, tool: &Shape) -> Shape {
-    boolean(BooleanOp::Cut, base, tool).unwrap().shape
-}
 
 // ---- What a mesh is ---------------------------------------------------------------------
 
@@ -117,8 +101,9 @@ fn a_circle_has_as_many_elements_round_it_as_are_asked_for() {
 
 #[test]
 fn a_curve_tighter_than_the_least_size_is_followed_only_to_it() {
-    // A circle r 0.5, 3.14 mm round: 12 elements of 0.26 mm where the least is 0.2, and fewer
-    // where it's 1.
+    // A circle r 0.5, 3.14 mm round: 12 elements of 0.26 mm where the least is 0.2, and 7 where
+    // it's 1, which are 0.45 mm. That's the fewest Gmsh puts round a circle, however small
+    // (`Mesh.MinimumCircleNodes`, in its help).
     let shape = cylinder(0.5, 20.0);
     let edges = describe_whole(&shape).unwrap().edges;
     let round = |least| {
@@ -129,7 +114,7 @@ fn a_curve_tighter_than_the_least_size_is_followed_only_to_it() {
         ends[0].1
     };
     assert_eq!(round(0.2), 12);
-    assert!(round(1.0) < 12);
+    assert_eq!(round(1.0), 7);
 }
 
 // ---- How fast its elements grow ---------------------------------------------------------
@@ -455,14 +440,126 @@ fn a_whole_torus_is_cut_in_four_and_nothing_else_of_its_solid_moves() {
     }
 }
 
-fn cone(radius: f64, height: f64) -> Shape {
-    let (radius1, radius2) = (radius, 0.0);
-    let cone = Primitive::Cone {
-        radius1,
-        radius2,
-        height,
-    };
-    make(&cone).unwrap()
+/// A torus r 3 about a circle r 10 with a hole r 1 drilled through it along Z at each of these
+/// places round it, in degrees.
+fn drilled_ring(at: &[f64]) -> Shape {
+    at.iter().fold(torus(10.0, 3.0), |ring, degrees| {
+        let turned = degrees.to_radians();
+        let at = [10.0 * libm::cos(turned), 10.0 * libm::sin(turned), -5.0];
+        cut(&ring, &moved(&cylinder(1.0, 10.0), at))
+    })
+}
+
+/// The volume a hole r 1 through that torus takes, worked out as a sum over the hole's disc of how
+/// much of it is in the tube there: `through` at each point.
+fn drilled(through: impl Fn(f64, f64) -> f64) -> f64 {
+    const STEPS: u32 = 400;
+    let step = |i: u32| (f64::from(i) + 0.5) / f64::from(STEPS);
+    let cells = (0..STEPS).flat_map(|i| (0..STEPS).map(move |j| (step(i), 2.0 * PI * step(j))));
+    let each = cells.map(|(r, turned)| r * through(r * libm::cos(turned), r * libm::sin(turned)));
+    each.sum::<f64>() * 2.0 * PI / f64::from(STEPS * STEPS)
+}
+
+/// The same torus drilled from its side, through the middle of its hole's far wall: along X, across
+/// both the circles half way round from its own.
+fn side_drilled_ring() -> Shape {
+    let along_x = face(SketchPlane::Yz, vec![circle([0.0, 0.0], 1.0)], Vec::new());
+    let drill = prism(&along_x, [-15.0, 0.0, 0.0], [10.0, 0.0, 0.0]).unwrap();
+    cut(&torus(10.0, 3.0), &drill.shape)
+}
+
+#[test]
+fn a_whole_torus_is_cut_clear_of_what_else_is_on_it() {
+    // By hand, the cuts are at 180° round both ways; or, where that's across a hole, at 165°, 150°,
+    // 135°, or 120°. A hole r 1 is 5.7° either way of its middle round the ring, and 19.5° round the
+    // tube.
+    for (what, shape, cut_at) in [
+        ("away from the cuts", drilled_ring(&[90.0]), 180.0),
+        ("where they'd be", drilled_ring(&[180.0]), 165.0),
+        ("in two places", drilled_ring(&[180.0, 165.0]), 150.0),
+        ("from its side", side_drilled_ring(), 150.0),
+    ] {
+        let cut = cut_up(what, &shape, LEAST, 1e-8);
+        let pieces: Vec<_> = cut.faces.values().map(Vec::len).collect();
+        assert_eq!(pieces, [4], "{what}");
+        // The two circles it's cut along: round the tube at that angle, which is where that one's
+        // middle is, and round the ring where the tube is turned as far.
+        let turned = f64::to_radians(cut_at);
+        let (across, up) = (libm::cos(turned), libm::sin(turned));
+        let round_the_tube = |p: [f64; 3]| (p[0] * up - p[1] * across).abs() < 1e-9;
+        let round_the_ring = |p: [f64; 3]| (p[2] - 3.0 * up).abs() < 1e-9;
+        for on in [
+            &round_the_tube as &dyn Fn([f64; 3]) -> bool,
+            &round_the_ring,
+        ] {
+            let along = cut.made.iter();
+            let along = along.filter(|e| [e.start, e.middle, e.end].into_iter().all(on));
+            assert_eq!(along.count(), 2, "{what}: {:?}", cut.made);
+        }
+    }
+}
+
+#[test]
+fn a_drilled_ring_is_meshed_whole() {
+    let ring = 180.0 * PI * PI;
+    // Along Z, at (x, y) of its disc, the tube is 2√(9 − (ρ − 10)²) deep, ρ from the ring's axis.
+    let down = drilled(|x, y| {
+        let out = libm::hypot(10.0 + x, y) - 10.0;
+        2.0 * (9.0 - out * out).sqrt()
+    });
+    // Along X at (y, z), it's between √((10 ± √(9 − z²))² − y²).
+    let across = drilled(|y, z| {
+        let half = (9.0 - z * z).sqrt();
+        let x = |out: f64| (out * out - y * y).sqrt();
+        x(10.0 + half) - x(10.0 - half)
+    });
+    // Drilled at every place it could be cut, it's left as it is, and has the holes' own edges for
+    // Gmsh to start from.
+    let all_five = [180.0, 165.0, 150.0, 135.0, 120.0];
+    for (what, shape, by_hand, parts) in [
+        ("away from the cuts", drilled_ring(&[90.0]), ring - down, 4),
+        ("where they'd be", drilled_ring(&[180.0]), ring - down, 4),
+        (
+            "in two places",
+            drilled_ring(&[180.0, 165.0]),
+            ring - 2.0 * down,
+            4,
+        ),
+        ("from its side", side_drilled_ring(), ring - across, 4),
+        ("at all five", drilled_ring(&all_five), ring - 5.0 * down, 1),
+    ] {
+        let of = test_ops::cut_for_mesher(&shape, 0.6).unwrap();
+        let rings = of.faces.iter().filter(|&&face| face == 1).count();
+        assert_eq!((rings, of.uncut), (parts, vec![]), "{what}");
+        let made = made(&shape, sizes(3.0, 0.6)).unwrap();
+        assert_on_their_own(what, &shape, &made, 10);
+        let sound = checked(&shape, made).unwrap();
+        assert_close(what, volume(sound.mesh()), by_hand, 2e-4);
+    }
+}
+
+#[test]
+fn a_point_two_walls_share_is_left_as_it_is_and_refused() {
+    // A cone's shell, r 5 outside and 3 inside, both walls to one point 12 up: the body is nothing
+    // thick there. With each wall cut near the point Gmsh refuses it as well, since they still
+    // cross.
+    let corners = [[3.0, 0.0], [5.0, 0.0], [0.0, 12.0]];
+    let sides = [(0, 1), (1, 2), (2, 0)].map(|(a, b)| line(corners[a], corners[b]));
+    let profile = face(SketchPlane::Xz, sides.to_vec(), Vec::new());
+    let shape = revolution(&profile, &Z, 0.0, 2.0 * PI).unwrap().shape;
+    let of = test_ops::cut_for_mesher(&shape, LEAST).unwrap();
+    assert_eq!((of.faces, of.uncut), (vec![1, 2, 3], vec![]));
+    let all = describe_whole(&shape).unwrap();
+    for size in [0.68, 1.36, 2.04, 5.0] {
+        let NoMesh::Unsound(Unsound { cause, faces }) =
+            made(&shape, sizes(size, size / 5.0)).unwrap_err()
+        else {
+            panic!("at {size}");
+        };
+        let walls = faces.iter().map(|&face| &all.faces[face as usize - 1]);
+        let walls = walls.filter(|face| !matches!(face.surface, Surface::Plane { .. }));
+        assert!(walls.count() == faces.len() && !faces.is_empty(), "{cause}");
+    }
 }
 
 /// An arc r 10 through (0, 0), (2, 6), and (0, 12), or (−2, 6), turned about the line between its
@@ -505,10 +602,10 @@ fn a_wall_is_cut_near_its_sharp_point_and_nothing_else_of_its_solid_moves() {
         height: 12.0,
     };
     for (what, shape, within) in [
-        ("a cone", cone(5.0, 12.0), 1e-9),
+        ("a cone", cone(5.0, 0.0, 12.0), 1e-9),
         (
             "a moved cone",
-            moved(&cone(5.0, 12.0), [7.0, -5.0, 11.0]),
+            moved(&cone(5.0, 0.0, 12.0), [7.0, -5.0, 11.0]),
             1e-9,
         ),
         ("one upside down", make(&upside_down).unwrap(), 1e-9),
@@ -575,7 +672,7 @@ fn a_wall_is_cut_near_its_sharp_point_and_nothing_else_of_its_solid_moves() {
 /// A block 20 × 20 × 20 with a cone r 5 and 12 high hollowed out inside it.
 fn pointed_hollow() -> Shape {
     let block = make_box(20.0, 20.0, 20.0).unwrap();
-    cut(&block, &moved(&cone(5.0, 12.0), [10.0, 10.0, 4.0]))
+    cut(&block, &moved(&cone(5.0, 0.0, 12.0), [10.0, 10.0, 4.0]))
 }
 
 /// The angle a wall from an ellipse about the origin, `a` along x and `b` along y, to `tip` takes
@@ -609,7 +706,7 @@ fn a_wall_is_cut_only_where_four_even_triangles_dont_fit_round_its_point() {
         let mut shapes = vec![test_ops::elliptic_cone(a, b, tip).unwrap()];
         if tip[0] == 0.0 && a == b {
             assert_close(what, angle, 360.0 * a / libm::hypot(a, tip[2]), 1e-6);
-            shapes.push(cone(a, tip[2]));
+            shapes.push(cone(a, 0.0, tip[2]));
         }
         for shape in shapes {
             let cut = cut_up(what, &shape, LEAST, 1e-6);
@@ -647,7 +744,7 @@ fn a_wall_is_left_whole_where_the_cut_near_its_point_would_cut_another_faces_edg
     // slot's between 3.79 and 4.88 mm from the point along the slope, so a circle 4.3 from it
     // crosses it, 2π·5·4.3/13 round: four of 2.598.
     let slot = moved(&make_box(1.0, 20.0, 1.0).unwrap(), [-0.5, -10.0, 7.5]);
-    let slotted = cut(&cone(5.0, 12.0), &slot);
+    let slotted = cut(&cone(5.0, 0.0, 12.0), &slot);
     let was = describe_whole(&slotted).unwrap();
     let of = test_ops::cut_for_mesher(&slotted, 2.598).unwrap();
     assert_eq!(of.faces, (1..=was.faces.len() as u32).collect::<Vec<_>>());
@@ -667,13 +764,13 @@ fn a_wall_round_a_sharp_point_is_meshed_as_the_one_face_it_is_at_any_size() {
     for (what, shape, volume_by_hand, all) in [
         (
             "a cone",
-            cone(5.0, 12.0),
+            cone(5.0, 0.0, 12.0),
             100.0 * PI,
             [0.68, 1.36, 2.04, 5.0],
         ),
         (
             "a needle",
-            cone(2.0, 40.0),
+            cone(2.0, 0.0, 40.0),
             160.0 / 3.0 * PI,
             [0.55, 1.1, 2.2, 4.4],
         ),
@@ -702,7 +799,7 @@ fn a_wall_round_a_sharp_point_is_meshed_as_the_one_face_it_is_at_any_size() {
         for size in all {
             let what = format!("{what} at {size}");
             let made = made(&shape, sizes(size, size / 5.0)).unwrap();
-            assert_on_their_own(&what, &shape, &made, 7);
+            assert_on_their_own(&what, &shape, &made, 10);
             let sound = checked(&shape, made).unwrap_or_else(|e| panic!("{what}: {e:?}"));
             assert!(!pieces(&sound).keys().any(point), "{what}");
             assert_close(&what, volume(sound.mesh()), volume_by_hand, 2e-3);
@@ -714,11 +811,11 @@ fn a_wall_round_a_sharp_point_is_meshed_as_the_one_face_it_is_at_any_size() {
 fn a_face_that_isnt_cut_as_it_should_be_is_refused_and_not_tried_as_it_is() {
     // A ring and a needle 3e-7 mm through: OCCT takes two points within 1e-7 of each other's
     // reach for one, so the four corners a cut makes round either run together.
-    let words = "the mesher couldn't mesh it: a face that's a whole torus, or that goes round a \
-                 sharp point, has to be cut for it, and OCCT couldn't cut one as it should";
+    let words = "the mesher needs a whole torus, or a wall round a sharp point, cut before it can \
+                 mesh it, and OCCT couldn't cut one";
     for (what, shape) in [
         ("a ring", torus(10.0, 1.5e-7)),
-        ("a needle", cone(1.5e-7, 10.0)),
+        ("a needle", cone(1.5e-7, 0.0, 10.0)),
     ] {
         let wall = 1 + describe_whole(&shape)
             .unwrap()
@@ -728,8 +825,10 @@ fn a_face_that_isnt_cut_as_it_should_be_is_refused_and_not_tried_as_it_is() {
             .unwrap() as u32;
         let of = test_ops::cut_for_mesher(&shape, LEAST).unwrap();
         assert_eq!(of.uncut, [wall], "{what}");
-        let refused = unsound(&shape, sizes(3.0, 0.6));
-        assert_eq!(refused, (words.to_owned(), vec![wall]), "{what}");
+        let cause = words.to_owned();
+        let faces = vec![wall];
+        let refused = made(&shape, sizes(3.0, 0.6)).unwrap_err();
+        assert_eq!(refused, NoMesh::Uncut(Unsound { cause, faces }), "{what}");
     }
 }
 
@@ -814,17 +913,18 @@ fn unsound(shape: &Shape, sizes: Sizes) -> (String, Vec<u32>) {
 #[test]
 fn a_solid_whose_skin_isnt_closed_is_said_to_have_no_mesh() {
     // A box with a face left out: Gmsh meshes the five it has, leaves the inside empty, and
-    // reports nothing.
+    // reports nothing, so no face is at fault.
     let open = test_ops::open_box().unwrap();
-    let (cause, _) = unsound(&open, sizes(5.0, 1.0));
-    assert!(cause.starts_with("the mesher couldn't mesh it"), "{cause}");
+    let words = "the mesher couldn't mesh it, and didn't say why";
+    assert_eq!(
+        unsound(&open, sizes(5.0, 1.0)),
+        (words.to_owned(), Vec::new())
+    );
 }
 
-#[test]
-fn a_solid_that_runs_through_itself_is_refused_in_the_meshers_words() {
-    // The circle r 2 swept up 20, round an arc r 10 through 270°, and back 9 through itself
-    // (docs/ports/sweep.md, S23): valid as OCCT judges it, with facets that cross. By hand, the
-    // last leg's wall and end, 1 to 10 along x at a height of 10, cross the first leg's wall alone.
+/// The circle r 2 swept up 20, round an arc r 10 through 270°, and back 9 through itself
+/// (docs/ports/sweep.md, S23): valid as OCCT judges it, with facets that cross.
+fn sweep_through_itself() -> Shape {
     let along = path(
         SketchPlane::Xz,
         vec![
@@ -841,9 +941,16 @@ fn a_solid_that_runs_through_itself_is_refused_in_the_meshers_words() {
         ],
     );
     let disc = face(SketchPlane::Xy, vec![circle([0.0, 0.0], 2.0)], Vec::new());
-    let shape = sweep_along(&disc, &along, SweepOrientation::Follow, 0.0)
+    sweep_along(&disc, &along, SweepOrientation::Follow, 0.0)
         .unwrap()
-        .shape;
+        .shape
+}
+
+#[test]
+fn a_solid_that_runs_through_itself_is_refused_in_the_meshers_words() {
+    // By hand, the last leg's wall and end, 1 to 10 along x at a height of 10, cross the first
+    // leg's wall alone.
+    let shape = sweep_through_itself();
     let (cause, at_fault) = unsound(&shape, sizes(1.0, 0.2));
     assert!(cause.contains("intersect"), "{cause}");
     let faces = describe_whole(&shape).unwrap().faces;
@@ -869,11 +976,12 @@ fn a_real_part_whose_skin_gmsh_folds_is_refused_and_doesnt_end_the_mesher() {
     // it had never set for a point's (Gmsh's patch 0003). What Gmsh makes of the solid is still
     // no mesh of it, since the elements lie over one another there, and the core refuses it.
     let shape = from_brep(&with_crc(text("nist_ctc_02_asme1_ap203.bin"))).unwrap();
-    let (cause, _) = unsound(&shape, sizes(36.114_18, 7.222_836));
+    let (cause, at_fault) = unsound(&shape, sizes(36.114_18, 7.222_836));
     assert!(
         cause.contains("is inside it, between two elements"),
         "{cause}"
     );
+    assert_eq!(at_fault, [24]);
 }
 
 /// The error for `shape` at `sizes`, where it's no fault of the mesh's.
@@ -893,6 +1001,8 @@ fn a_size_far_too_small_is_refused_before_anything_is_meshed() {
     assert_eq!(error.code(), ErrorCode::InvalidInput, "{message}");
     let start = "y0000001 \"Bracket under load\": at 0.00001 mm the mesh would have more than 1";
     assert!(message.starts_with(start), "{message}");
+    let end = " nodes, and a study's may have 1,000,000";
+    assert!(message.ends_with(end), "{message}");
 }
 
 #[test]
@@ -902,24 +1012,46 @@ fn what_isnt_one_solid_is_refused_as_the_kernel_refuses_it() {
     torn[last] ^= 1;
     let two = [[0.0; 3], [30.0, 0.0, 0.0]].map(|at| moved(&cube(10.0), at));
     let two = boolean(BooleanOp::Fuse, &two[0], &two[1]).unwrap().shape;
-    for (what, shape, words) in [
-        ("two cubes", data(&two), "solid"),
+    let not_one = "mesh each solid on its own, with nothing loose beside it";
+    for (what, shape, words, parameter, suggestion) in [
+        (
+            "two cubes",
+            data(&two),
+            "a mesh is made of one solid, and the shape has 2",
+            Some("shape"),
+            Some(not_one),
+        ),
         (
             "a cube and an edge",
             data(&test_ops::box_with_loose_edge().unwrap()),
-            "solid",
+            "a mesh is made of one solid and nothing else, and the shape has 1 and 1 edge and 2 \
+             vertices in no solid",
+            Some("shape"),
+            Some(not_one),
         ),
-        ("nothing", data(&test_ops::empty_shape().unwrap()), "solid"),
+        (
+            "nothing",
+            data(&test_ops::empty_shape().unwrap()),
+            "a mesh is made of one solid, and the shape has 0",
+            Some("shape"),
+            Some(not_one),
+        ),
         (
             "a B-rep cut about",
             ShapeData::unchecked(Blob::inline(torn)),
             "B-rep",
+            None,
+            None,
         ),
     ] {
         let error = failed(&shape, sizes(5.0, 1.0));
         let said = format!("{} {:?}", error.message(), error.cause());
         assert!(said.contains(words), "{what}: {said}");
-        assert_ne!(error.code(), ErrorCode::WorkerCrashed, "{what}: {said}");
+        assert_eq!(error.code(), ErrorCode::InvalidInput, "{what}: {said}");
+        if parameter.is_some() {
+            assert_eq!(error.parameter(), parameter, "{what}");
+            assert_eq!(error.suggestion(), suggestion, "{what}");
+        }
     }
 }
 
@@ -946,7 +1078,8 @@ fn a_mesh_that_takes_too_long_is_stopped_at_its_time() {
 
 #[test]
 fn a_mesh_its_caller_stops_ends_then_and_not_before() {
-    // As it starts, and 2 s into it.
+    // As it starts, and 2 s into it: killed as it was reading the request, or as it was meshing
+    // it, which is what a system short of memory does too, so it's told so.
     let at_once = |stop: StopMesh| stop();
     let later = |stop: StopMesh| {
         std::thread::spawn(move || {
@@ -955,14 +1088,23 @@ fn a_mesh_its_caller_stops_ends_then_and_not_before() {
         });
     };
     let (shape, sizes) = long();
-    let ways: [&dyn Fn(StopMesh); 2] = [&at_once, &later];
-    for started in ways {
+    let ways: [(&dyn Fn(StopMesh), Duration); 2] =
+        [(&at_once, Duration::ZERO), (&later, Duration::from_secs(2))];
+    for (started, after) in ways {
+        let began = Instant::now();
         let Err(NoMesh::Failed(error)) = mesher().mesh(&shape, sizes, STUDY, started) else {
             panic!("meshed");
         };
-        // Not refused for its nodes, as it would be once it was meshed.
-        assert_ne!(error.code(), ErrorCode::InvalidInput, "{error}");
-        assert_ne!(error.code(), ErrorCode::WorkerTimeout, "{error}");
+        let took = began.elapsed();
+        assert!(
+            took >= after && took < after + Duration::from_secs(20),
+            "{took:?}"
+        );
+        if after > Duration::ZERO {
+            assert_eq!(error.code(), ErrorCode::ResourceExhausted, "{error}");
+            let cause = error.cause().unwrap();
+            assert!(cause.contains("signal 9 (SIGKILL)"), "{error}");
+        }
     }
 }
 
@@ -1041,10 +1183,25 @@ fn a_mesh_is_the_same_in_any_worker_and_after_any_other() {
         assert_eq!(&answer(&mut one, asked(shape, 3.0)), first, "again");
         assert_eq!(&answer(&mut worker(), asked(shape, 3.0)), first, "anew");
     }
-    // One stopped part way leaves nothing either.
+    // One refused for its size, before Gmsh is asked, leaves nothing either. (One stopped once it
+    // was, in the worker's own tests.)
     let refused = one.call(Generation(1), asked(&cube(10.0), 1e-5), WAIT);
     assert_eq!(refused.unwrap_err().code(), ErrorCode::InvalidInput);
     assert_eq!(answer(&mut one, asked(&shapes[0], 3.0)), first[0]);
+}
+
+#[test]
+fn a_mesh_held_to_the_bit_is_a_sound_one() {
+    // The goldens below that no other test here meshes at their size.
+    for (what, shape, size, by_hand) in [
+        ("a swept torus", far_side_torus(), 1.2, 160.0 * PI),
+        ("a helix on a rod", helix_on_a_rod(), 1.388_72, 852.5),
+    ] {
+        let made = made(&shape, sizes(size, size / 5.0)).unwrap();
+        assert_on_their_own(what, &shape, &made, 4);
+        let sound = checked(&shape, made).unwrap();
+        assert_close(what, volume(sound.mesh()), by_hand * PI, 5e-4);
+    }
 }
 
 #[test]
@@ -1054,7 +1211,7 @@ fn a_mesh_is_the_same_to_the_bit_on_every_platform() {
     let goldens = [
         ("a cylinder", cylinder(5.0, 20.0), 3.0, CYLINDER),
         ("a torus", torus(10.0, 3.0), 3.0, TORUS),
-        ("a cone", cone(5.0, 12.0), 1.36, CONE),
+        ("a cone", cone(5.0, 0.0, 12.0), 1.36, CONE),
         ("a swept torus", far_side_torus(), 1.2, SWEPT_TORUS),
         ("a helix on a rod", helix_on_a_rod(), 1.388_72, HELIX),
         ("NIST's CTC 01", ctc_01(), 48.931_8, CTC_01),
@@ -1170,17 +1327,6 @@ fn it_alone_carries_gmsh_and_carries_none_of_steps_toolkits() {
 
 #[test]
 fn it_imports_no_platform_math() {
-    // As every executable linking OCCT: check-math-imports.sh on the mesh worker itself.
-    let script = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../third_party/occt/scripts/check-math-imports.sh"
-    );
-    let out = Command::new("bash").arg(script).arg(WORKER).output();
-    let out = out.unwrap();
-    assert!(
-        out.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    // As every executable linking OCCT.
+    imports::assert_imports_no_platform_math(Path::new(WORKER));
 }

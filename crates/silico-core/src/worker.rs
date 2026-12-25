@@ -26,9 +26,9 @@ use std::time::{Duration, Instant};
 
 use command_fds::{CommandFdExt, FdMapping};
 use silico_protocol::{
-    ElementRef, Failure, FailureKind, FrameError, FrameReader, Generation, MAX_LOG_LINE, Op,
-    Refusal, Reply, Request, RequestId, Response, TraceId, WORKER_FD, WORKER_FD_ENV, decode,
-    write_message,
+    ElementRef, Failure, FailureKind, FrameError, FrameReader, Generation, MAX_LOG_LINE,
+    MAX_MESH_NODES, Op, Refusal, Reply, Request, RequestId, Response, TraceId, WORKER_FD,
+    WORKER_FD_ENV, decode, write_message,
 };
 
 use crate::references::ListedNames;
@@ -1643,7 +1643,9 @@ pub const SILICO_BUG: &str = "this is a bug in Silico, not in the request: repor
 /// Whether a refusal fits the request it answers (`listed`, the edges a fillet or chamfer
 /// lists): every edge it names is one the request lists, each once and in increasing
 /// order, so it names no more than the request does; a refusal of edges names some; a
-/// request that lists none has none named; a face is numbered from 1. Why not, if not.
+/// request that lists none has none named. A mesher's faces are numbered from 1, each once
+/// and in increasing order, and its mesh of too many nodes has more than a mesh may. Why not,
+/// if not.
 fn refusal_fits(refusal: &Refusal, listed: Option<&[u32]>) -> Result<(), String> {
     let named: &[u32] = match refusal {
         Refusal::Occt { edges, .. } | Refusal::ResultInvalid { edges, .. } => edges,
@@ -1674,9 +1676,34 @@ fn refusal_fits(refusal: &Refusal, listed: Option<&[u32]>) -> Result<(), String>
                 "it refuses a mesh for its unmeshed faces, which only the core decides".to_owned(),
             );
         }
+        Refusal::MeshFailed { faces } => return faces_fit(faces),
+        Refusal::FacesNotCut { faces } => {
+            if faces.is_empty() {
+                return Err("it says faces couldn't be cut, but names none".to_owned());
+            }
+            return faces_fit(faces);
+        }
+        Refusal::TooManyNodes { nodes, limit, .. } => {
+            let most = u64::from(MAX_MESH_NODES);
+            return match *limit == most && *nodes > most {
+                true => Ok(()),
+                false => Err(format!(
+                    "it refuses a mesh of {nodes} nodes for having more than {limit}, and one may \
+                     have {most}"
+                )),
+            };
+        }
         _ => &[],
     };
     edges_fit(named, listed)
+}
+
+/// Whether `faces` could be a solid's: from 1, each once, in increasing order.
+fn faces_fit(faces: &[u32]) -> Result<(), String> {
+    match faces.first() != Some(&0) && faces.is_sorted_by(|a, b| a < b) {
+        true => Ok(()),
+        false => Err("it names a face 0, a face twice, or faces out of order".to_owned()),
+    }
 }
 
 /// Whether `named` edges are among those `listed`, each once, in increasing order. An
@@ -2669,6 +2696,44 @@ mod tests {
         assert!(fits(&failed(vec![2, 2]), Some(&[2])).is_err());
         assert!(fits(&failed(vec![3]), Some(&[2])).is_err());
         assert!(fits(&failed(vec![2]), None).is_err());
+    }
+
+    #[test]
+    fn a_meshers_refusal_must_be_one_a_mesher_could_give() {
+        use silico_protocol::Refusal;
+
+        let fits = |refusal: Refusal| super::refusal_fits(&refusal, None);
+        // A mesh has more nodes than a study's may, a million, or it isn't refused for them.
+        let count = |nodes, limit, whole| Refusal::TooManyNodes {
+            nodes,
+            limit,
+            whole,
+        };
+        assert_eq!(fits(count(1_000_001, 1_000_000, true)), Ok(()));
+        assert_eq!(fits(count(u64::MAX, 1_000_000, false)), Ok(()));
+        for (nodes, limit) in [
+            (1_000_000, 1_000_000),
+            (5, 0),
+            (0, 0),
+            (2_000_000, 1_000_001),
+        ] {
+            assert!(
+                fits(count(nodes, limit, true)).is_err(),
+                "{nodes} of {limit}"
+            );
+        }
+        // Faces from 1, each once and in order; and some, where they're all it says.
+        let failed = |faces| fits(Refusal::MeshFailed { faces });
+        let uncut = |faces| fits(Refusal::FacesNotCut { faces });
+        for faces in [vec![1], vec![2, 9], vec![1, 2, u32::MAX]] {
+            assert_eq!((failed(faces.clone()), uncut(faces)), (Ok(()), Ok(())));
+        }
+        for faces in [vec![0], vec![0, 3], vec![2, 2], vec![9, 2]] {
+            assert!(failed(faces.clone()).is_err(), "{faces:?}");
+            assert!(uncut(faces.clone()).is_err(), "{faces:?}");
+        }
+        assert_eq!(failed(vec![]), Ok(()));
+        assert!(uncut(vec![]).is_err());
     }
 
     #[test]
