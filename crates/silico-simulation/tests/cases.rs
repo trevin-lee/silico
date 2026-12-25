@@ -18,6 +18,8 @@ mod bench;
 mod body;
 #[path = "cases/drawn.rs"]
 mod drawn;
+#[path = "cases/extremes.rs"]
+mod extremes;
 #[path = "cases/file.rs"]
 mod file;
 #[path = "cases/found.rs"]
@@ -97,6 +99,14 @@ impl Solver for Said {
 }
 
 impl Road {
+    fn new(shapes: BTreeMap<String, Shape>) -> Self {
+        Self {
+            kernel: KernelWorker::start().unwrap(),
+            bench: Bench::new(),
+            shapes,
+        }
+    }
+
     fn solver(&self) -> Said {
         Said(self.bench.workers_running(&ccx()).within(SolveLimits {
             // What a study's own solve may have.
@@ -113,11 +123,7 @@ impl Road {
 /// Every case that `which` picks, run and judged: all that's wrong with them, or nothing.
 fn hold(which: impl Fn(&Case) -> bool) {
     let file = file::read();
-    let mut road = Road {
-        kernel: KernelWorker::start().unwrap(),
-        bench: Bench::new(),
-        shapes: file.shapes,
-    };
+    let mut road = Road::new(file.shapes);
     let picked: Vec<_> = file.cases.iter().filter(|case| which(case)).collect();
     assert!(!picked.is_empty());
     let wrong: Vec<_> = picked
