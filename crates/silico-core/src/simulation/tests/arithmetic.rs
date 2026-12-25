@@ -197,6 +197,25 @@ fn a_shared_node_has_the_mean_and_keeps_the_least_and_the_greatest() {
     }
 }
 
+/// The greatest is told from the last: here it's in the first; and where they're alike it's the
+/// first's.
+#[test]
+fn the_element_whose_the_greatest_is_neednt_be_the_last() {
+    let (nodes, [one, other]) = pair();
+    let moved: Vec<_> = nodes
+        .iter()
+        .map(|[x, y, z]| [(x + y + z - 10.0).max(0.0), 0.0, 0.0])
+        .collect();
+    let still = vec![[0.0; 3]; nodes.len()];
+    let turned = worked(&nodes, &[other, one], &moved);
+    let alike = worked(&nodes, &[one, other], &still);
+    for shared in [1, 2, 3, 5, 8, 9] {
+        assert!(turned.stress[shared].greatest > 3.0);
+        assert_eq!(turned.stress[shared].greatest_in, 0, "node {shared}");
+        assert_eq!(alike.stress[shared].greatest_in, 0, "node {shared}");
+    }
+}
+
 /// A node's force and both its sizes are sums over the elements that have it: the pair's are
 /// each one's, worked alone.
 #[test]

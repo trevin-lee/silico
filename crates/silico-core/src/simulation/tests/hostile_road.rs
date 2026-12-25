@@ -6,7 +6,7 @@ use silico_protocol::Blob;
 use super::super::*;
 use super::body::{flat, round, sides};
 use super::decks::one_element;
-use super::meshed::sides_of_a_block;
+use super::meshed::{pyramid, sides_of_a_block, sides_of_the_pyramid};
 use super::road::{BAR, ID, Meshes, Solves, bar, moved, pull, rollers, studied};
 use crate::simulation_worker::SolverOutput;
 use crate::static_study::{Outcome, Stopped};
@@ -97,6 +97,44 @@ fn a_face_that_isnt_flat_has_no_roller_and_no_normal_force() {
             "a study takes the normal of face 2 of its body, which has none"
         );
         assert_eq!(error.feature(), Some(ID));
+    }
+}
+
+/// A load that's no number, or a fixture with no face, is the caller's bug, whether or not
+/// there's anything to solve.
+#[test]
+fn a_study_with_nothing_to_solve_is_refused_as_any_is() {
+    let body: Vec<_> = (0..5).map(|_| flat([0.0, 0.0, -1.0], 64.0)).collect();
+    let press = |megapascals| Load::Pressure {
+        faces: vec![1],
+        megapascals,
+        reversed: false,
+    };
+    // The pyramid of meshed.rs held at every node, and then with its base's middle free.
+    for faces in [vec![1, 2, 3, 4, 5], vec![2, 3, 4, 5]] {
+        let refused = |more: Option<Fixture>, load: &Load| {
+            let mesher = Meshes::new(Ok(pyramid()));
+            let solver = Solves::new(Err(Error::bug("it was asked")));
+            let fixtures: Vec<_> = [Fixture::Fixed(faces.clone())]
+                .into_iter()
+                .chain(more)
+                .collect();
+            let loads = std::slice::from_ref(load);
+            let stopped = studied(&body, &sides_of_the_pyramid(), &fixtures, loads, |study| {
+                study.run(&mesher, &solver).unwrap_err()
+            });
+            let error = unsolved(stopped);
+            assert_eq!(error.code(), ErrorCode::Internal);
+            error.message().to_string()
+        };
+        assert_eq!(
+            refused(None, &press(f64::NAN)),
+            "a study's deck was given NaN"
+        );
+        assert_eq!(
+            refused(Some(Fixture::Fixed(vec![])), &press(1.0)),
+            "a study's set H2 has no node"
+        );
     }
 }
 

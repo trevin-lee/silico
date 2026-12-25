@@ -8,7 +8,7 @@ use silico_protocol::vec3::{norm, sub};
 
 use crate::file::{self, Case, Shape, Step};
 use crate::judged::within;
-use crate::{On, Road};
+use crate::{OnBody, Road};
 
 /// The file's bar, 100 × 10 × 10 mm in a corner of the axes, every length `scale` times as long.
 fn bar(scale: f64) -> Shape {
@@ -42,7 +42,7 @@ fn run(scale: f64, modulus: f64, ratio: f64, fixtures: Value, loads: Value) -> O
     let case: Case = serde_json::from_value(case).unwrap();
     let mut road = Road::new([("bar".to_string(), bar(scale))].into());
     let built = road.built("bar");
-    let on = On {
+    let on = OnBody {
         case: &case,
         name: "bar",
         shape: &road.shapes["bar"],

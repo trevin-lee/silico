@@ -36,8 +36,7 @@ use silico_core::document::{Length, Proportion};
 use silico_core::kernel::KernelWorker;
 use silico_core::mesh_worker::Mesher;
 use silico_core::simulation::{
-    Along, Answer, Balance, Deck, Elastic, Fault, Fixture, ForceLoad, Held, Load, Loaded, Mesh,
-    Share, Skin, Solved, Static, solved,
+    Along, Balance, Deck, Elastic, Fixture, ForceLoad, Held, Load, Loaded, Share, Skin, Static,
 };
 use silico_core::simulation_worker::{
     SimulationWorkers, SolveLimits, Solver, SolverOutput, Solving, StopSolve,
@@ -49,7 +48,7 @@ use silico_protocol::{Blob, FaceDescription, FaceOrientation, MemoryWatch, Surfa
 use bench::{AMPLE, Bench, ccx};
 use body::Built;
 use drawn::{Drawer, between_ellipses};
-use file::{Case, Expected, Kind, Shape, Where};
+use file::{Case, Expected, InTurn, Kind, Shape, Where};
 use found::{Found, Read, at_point};
 
 /// The case of a mesh too large for the hosted Mac: 7 GB, of which a solve may have half
@@ -74,9 +73,9 @@ struct Road {
 }
 
 /// The workers, each solve's cost said as it ends.
-struct Said(SimulationWorkers);
+struct Costed(SimulationWorkers);
 
-impl Solver for Said {
+impl Solver for Costed {
     fn solve_deck(
         &self,
         deck: Blob,
@@ -107,8 +106,8 @@ impl Road {
         }
     }
 
-    fn solver(&self) -> Said {
-        Said(self.bench.workers_running(&ccx()).within(SolveLimits {
+    fn solver(&self) -> Costed {
+        Costed(self.bench.workers_running(&ccx()).within(SolveLimits {
             // What a study's own solve may have.
             memory_share: 0.5,
             ..AMPLE
@@ -149,80 +148,22 @@ fn held_to(case: &Case, road: &mut Road) -> Vec<String> {
     let shape = &road.shapes[name];
     let solver = road.solver();
     let size = Length::rounded(case.size.unwrap_or(shape.automatic_size)).unwrap();
-    let on = On {
+    let on = OnBody {
         case,
         name,
         shape,
         built: &built,
         solver: &solver,
     };
-
     if let Some(in_turn) = &case.in_turn {
-        let mut wrong = Vec::new();
-        let mut worst: f64 = 0.0;
-        for row in &in_turn.rows {
-            let found = on.run(std::slice::from_ref(&row.load), size).unwrap();
-            let [push] = &found.outcome.reactions.fixtures[..] else {
-                panic!("{} has one fixture", case.name);
-            };
-            let in_metres = |moment: [f64; 3]| moment.map(|part| part / 1000.0);
-            for (what, came_to, by_hand, of) in [
-                ("force", push.force, row.force, row.of[0]),
-                (
-                    "moment",
-                    in_metres(push.moment([0.0; 3])),
-                    row.moment,
-                    row.of[1],
-                ),
-                (
-                    "moment about",
-                    in_metres(push.moment(in_turn.about)),
-                    row.moment_about,
-                    row.of[1],
-                ),
-            ] {
-                for (came_to, by_hand) in came_to.into_iter().zip(by_hand) {
-                    let missed = (came_to - by_hand).abs() / of;
-                    worst = worst.max(missed);
-                    if !judged::within(missed, in_turn.bound) {
-                        wrong.push(format!(
-                            "{}, {}: the {what} is {came_to}, and by hand {by_hand}, {} ({}): {missed:.2e} of {of}",
-                            case.name, row.name, in_turn.formula, in_turn.source
-                        ));
-                    }
-                }
-            }
-        }
-        say(&format!(
-            "  {} loads, the worst off by {worst:.2e}, of {:.1e} allowed",
-            in_turn.rows.len(),
-            in_turn.bound
-        ));
-        return wrong;
+        return under_each(&on, in_turn, size);
     }
-
     let loads = case.loads.as_deref().unwrap();
-    if let Some(refused) = &case.refused {
-        return match on.run(loads, size) {
-            Err(Stopped::Reading(error)) => {
-                say(&format!("  {error}: {}", error.cause().unwrap()));
-                let right =
-                    error.code() == ErrorCode::InvalidResult && error.message().contains(refused);
-                if right {
-                    Vec::new()
-                } else {
-                    vec![format!("{}: refused otherwise: {error}", case.name)]
-                }
-            }
-            other => vec![format!("{}: not refused: {:?}", case.name, other.err())],
-        };
+    if let Some(words) = &case.refused {
+        return refused(&on, loads, words, size);
     }
     let mut sizes = vec![size];
-    if case
-        .expected
-        .iter()
-        .any(|row| kind(case, row) == Kind::Smooth)
-    {
+    if case.is_smooth() {
         sizes.push(Length::rounded(size.mm() / 2.0).unwrap());
     }
     let meshes = sizes.into_iter().map(|size| {
@@ -234,8 +175,60 @@ fn held_to(case: &Case, road: &mut Road) -> Vec<String> {
     judge(case, &meshes.collect::<Vec<_>>())
 }
 
-fn kind(case: &Case, row: &Expected) -> Kind {
-    row.kind.unwrap_or(case.kind)
+/// What's wrong with what holds a body under each of `in_turn`'s loads alone.
+fn under_each(on: &OnBody<'_>, in_turn: &InTurn, size: Length) -> Vec<String> {
+    let case = on.case;
+    let mut wrong = Vec::new();
+    let mut worst: f64 = 0.0;
+    for row in &in_turn.rows {
+        let found = on.run(std::slice::from_ref(&row.load), size).unwrap();
+        let [push] = &found.outcome.reactions.fixtures[..] else {
+            panic!("{} has one fixture", case.name);
+        };
+        let in_metres = |moment: [f64; 3]| moment.map(|part| part / 1000.0);
+        let [force_of, moment_of] = row.of;
+        let moment = in_metres(push.moment([0.0; 3]));
+        let moment_about = in_metres(push.moment(in_turn.about));
+        for (what, came_to, by_hand, of) in [
+            ("force", push.force, row.force, force_of),
+            ("moment", moment, row.moment, moment_of),
+            ("moment about", moment_about, row.moment_about, moment_of),
+        ] {
+            for (came_to, by_hand) in came_to.into_iter().zip(by_hand) {
+                let missed = (came_to - by_hand).abs() / of;
+                worst = worst.max(missed);
+                if !judged::within(missed, in_turn.bound) {
+                    wrong.push(format!(
+                        "{}, {}: the {what} is {came_to}, and by hand {by_hand}, {} ({}): {missed:.2e} of {of}",
+                        case.name, row.name, in_turn.formula, in_turn.source
+                    ));
+                }
+            }
+        }
+    }
+    say(&format!(
+        "  {} loads, the worst off by {worst:.2e}, of {:.1e} allowed",
+        in_turn.rows.len(),
+        in_turn.bound
+    ));
+    wrong
+}
+
+/// What's wrong with how a case is refused, which has to be for `words`.
+fn refused(on: &OnBody<'_>, loads: &[file::Load], words: &str, size: Length) -> Vec<String> {
+    let name = &on.case.name;
+    match on.run(loads, size) {
+        Err(Stopped::Reading(error)) => {
+            say(&format!("  {error}: {}", error.cause().unwrap()));
+            let right = error.code() == ErrorCode::InvalidResult && error.message().contains(words);
+            if right {
+                Vec::new()
+            } else {
+                vec![format!("{name}: refused otherwise: {error}")]
+            }
+        }
+        other => vec![format!("{name}: not refused: {:?}", other.err())],
+    }
 }
 
 /// What's wrong with `case`, given what each mesh of it found for each of its rows.
@@ -252,7 +245,7 @@ fn judge(case: &Case, meshes: &[Vec<Vec<Read>>]) -> Vec<String> {
 }
 
 /// A case, on its body.
-struct On<'a> {
+struct OnBody<'a> {
     case: &'a Case,
     name: &'a str,
     shape: &'a Shape,
@@ -260,7 +253,7 @@ struct On<'a> {
     solver: &'a dyn Solver,
 }
 
-impl<'a> On<'a> {
+impl<'a> OnBody<'a> {
     /// The whole road, under `loads`, on a mesh of `size`.
     fn run(&self, loads: &[file::Load], size: Length) -> Result<Found<'a>, Stopped> {
         let Self {
@@ -301,7 +294,7 @@ impl<'a> On<'a> {
         };
         let (mesh, outcome) = study.run(&mesher(name, shape, built), solver)?;
         assert_eq!(mesh.straightened().elements, 0, "{}", case.name);
-        said(&case.name, &outcome.solved.balance);
+        say_balance(&case.name, &outcome.solved.balance);
         let mut shares = BTreeMap::new();
         if let [Load::Force(force)] = &loads[..] {
             for (face, share) in force.shares(&built.faces).unwrap() {
@@ -383,8 +376,8 @@ fn elastic(case: &Case) -> Elastic {
     }
 }
 
-/// What rounding did to a solve (section 7.4).
-fn said(name: &str, balance: &Balance) {
+/// Prints what rounding did to a solve (section 7.4).
+fn say_balance(name: &str, balance: &Balance) {
     say(&format!(
         "  {name}: the worst force off by {:.2} roundings and the worst hold by {:.2}; rounding is worth {:.1e} N of {:.4e}",
         balance.missed, balance.slipped, balance.rounding, balance.loaded
@@ -445,8 +438,17 @@ fn le10(case: &Case, solver: &dyn Solver) -> Vec<Vec<Read>> {
         held: &held.collect(),
         forces: &loaded.forces,
     });
-    let solve = answered(&deck.unwrap(), mesh.mesh(), &case.name, solver).unwrap();
-    said(&case.name, &solve.balance);
+    let deck = deck.unwrap().unwrap();
+    let solving = Solving {
+        id: "y0000001",
+        name: &case.name,
+        nodes: mesh.mesh().nodes().len() as u64,
+        elements: mesh.mesh().elements().len() as u64,
+    };
+    let text = Blob::inline(deck.text().as_bytes().to_vec());
+    let output = solver.solve_deck(text, solving, &|_| {}).unwrap();
+    let solve = output.read(&deck).unwrap();
+    say_balance(&case.name, &solve.balance);
     let read = |row: &Expected| match row.at {
         Where::At(point) => vec![at_point(&mesh, &solve, row, point)],
         _ => panic!("{} is read at a point", case.name),
@@ -454,36 +456,13 @@ fn le10(case: &Case, solver: &dyn Solver) -> Vec<Vec<Read>> {
     case.expected.iter().map(read).collect()
 }
 
-/// `deck` solved, and its answer read and judged by the core.
-fn answered(deck: &Deck, mesh: &Mesh, name: &str, solver: &dyn Solver) -> Result<Solved, Fault> {
-    let solving = Solving {
-        id: "y0000001",
-        name,
-        nodes: mesh.nodes().len() as u64,
-        elements: mesh.elements().len() as u64,
-    };
-    let text = Blob::inline(deck.text().as_bytes().to_vec());
-    let output = solver.solve_deck(text, solving, &|_| {}).unwrap();
-    let said = format!("{}{}", output.said, output.complained);
-    let answer = Answer {
-        exit: output.exit,
-        said: &said,
-        results: output.files[0].as_ref().map(Blob::as_bytes),
-    };
-    solved(deck, &answer)
-}
-
-/// Whether a case takes two meshes.
-fn is_smooth(case: &Case) -> bool {
-    case.expected
-        .iter()
-        .any(|row| kind(case, row) == Kind::Smooth)
-}
-
 #[test]
 fn each_exact_answer_is_met_on_one_mesh() {
     hold(|case| {
-        case.kind == Kind::Exact && !is_smooth(case) && case.in_turn.is_none() && case.name != LARGE
+        case.kind == Kind::Exact
+            && !case.is_smooth()
+            && case.in_turn.is_none()
+            && case.name != LARGE
     });
 }
 
@@ -495,12 +474,12 @@ fn a_block_under_each_load_in_turn_is_held_as_statics_say() {
 /// Half the size, and at most half the error.
 #[test]
 fn each_smooth_answer_is_neared_as_the_mesh_is_refined() {
-    hold(is_smooth);
+    hold(Case::is_smooth);
 }
 
 #[test]
 fn a_theorys_and_a_published_answer_are_met_within_their_own_error() {
-    hold(|case| !is_smooth(case) && case.kind != Kind::Exact);
+    hold(|case| !case.is_smooth() && case.kind != Kind::Exact);
 }
 
 #[test]

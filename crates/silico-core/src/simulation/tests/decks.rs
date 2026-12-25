@@ -286,6 +286,7 @@ fn a_material_is_written_by_its_own_digits() {
             poisson: Proportion::from_billionths(billionths),
         };
         Deck::write(&case.study()).map(|deck| {
+            let deck = deck.unwrap();
             let line = deck.text.split("*ELASTIC\n").nth(1).unwrap();
             (line.lines().next().unwrap().to_string(), deck.material)
         })
@@ -413,7 +414,7 @@ fn a_study_that_doesnt_fit_its_mesh_is_a_bug() {
     let written = |change: &dyn Fn(&mut Case)| {
         let mut case = Case::new(one_element());
         change(&mut case);
-        Deck::write(&case.study()).map(|_| ())
+        Deck::write(&case.study()).map(|deck| deck.map(|_| ()))
     };
     bug(
         written(&|case| case.forces.push([0.0; 3])),
@@ -440,17 +441,37 @@ fn a_study_that_doesnt_fit_its_mesh_is_a_bug() {
         written(&|case| case.held = [(4, Held::Two([x, x.map(|part| -part)]))].into()),
         "a study holds node 5 along one direction twice",
     );
-    // `ccx` warns of a deck with nothing free, and has no answer to it (`mastruct.c`). One
-    // node on a roller is enough to have one.
-    bug(
-        written(&|case| case.held = (0..10).map(|node| (node, Held::All)).collect()),
-        "a study holds every node every way",
-    );
-    let written = written(&|case| {
+}
+
+/// `ccx` warns of a deck with nothing free, and has no answer to it (`mastruct.c`), so there's
+/// none. One node on a roller is enough to have one. What's wrong with a study is as wrong
+/// where nothing can move.
+#[test]
+fn a_study_with_nothing_free_has_no_deck() {
+    let written = |change: &dyn Fn(&mut Case)| {
+        let mut case = Case::new(one_element());
         case.held = (0..10).map(|node| (node, Held::All)).collect();
-        case.held.insert(9, Held::Two([x, [0.0, 1.0, 0.0]]));
-    });
-    assert!(written.is_ok());
+        change(&mut case);
+        Deck::write(&case.study())
+    };
+    assert_eq!(written(&|_| {}), Ok(None));
+    let one_free = Held::Two([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+    let deck = written(&|case| _ = case.held.insert(9, one_free)).unwrap();
+    assert!(deck.is_some());
+
+    let bug = |refused: Result<Option<Deck>, crate::Error>, words: &str| {
+        let error = refused.unwrap_err();
+        assert_eq!(error.code(), crate::ErrorCode::Internal);
+        assert_eq!(error.message(), words);
+    };
+    bug(
+        written(&|case| case.forces[2][1] = f64::NAN),
+        "a study's deck was given NaN",
+    );
+    bug(
+        written(&|case| case.loads = vec![ShownLoad::Pressure([].into())]),
+        "a study's set L1 has no node",
+    );
 }
 
 /// A fixture or a load that lost its nodes would be solved without, and balance: `ccx` drops

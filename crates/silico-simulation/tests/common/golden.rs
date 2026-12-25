@@ -122,8 +122,8 @@ pub fn deck(name: &str) -> Deck {
         loads: &loads,
         held: &held.collect(),
         forces: &forces,
-    })
-    .unwrap();
+    });
+    let deck = deck.unwrap().unwrap();
     assert!(deck.text() == text, "{name}'s deck was misread");
     deck
 }

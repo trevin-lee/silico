@@ -194,6 +194,14 @@ fn a_bar_is_run_from_its_shape_to_its_stress() {
         asked.starts_with("99 nodes, 30 elements\n** Units"),
         "{asked}"
     );
+    for part in [
+        "\n** Fixture 1: roller\n*NSET, NSET=H1\n",
+        "\n** Fixture 3: roller\n*NSET, NSET=H3\n",
+        "\n** Load 1: pressure\n*NSET, NSET=L1\n",
+        "\n*ELASTIC\n210000,0.3\n",
+    ] {
+        assert!(asked.contains(part), "{part:?} isn't in {asked}");
+    }
 
     let highest = &outcome.highest_stress;
     assert!((highest.value - 100.0).abs() < 1e-9, "{}", highest.value);
@@ -289,6 +297,8 @@ fn unready(faces: &[FaceDescription], fixtures: &[Fixture]) -> Error {
 fn a_body_that_can_move_is_refused_before_its_meshed() {
     let mut body = sides(BAR, |at| at);
     body.push(flat([0.6, 0.8, 0.0], 100.0));
+    // Told from the last only past the millionth that an axis is said to.
+    body.push(flat([0.6, 0.8, -1e-9], 100.0));
     for (fixtures, moves) in [
         (
             vec![],
@@ -303,6 +313,10 @@ fn a_body_that_can_move_is_refused_before_its_meshed() {
             rollers(&[7]),
             "slides along Z and along (0.8, -0.6, 0), and turns about (0.6, 0.8, 0)",
         ),
+        (
+            rollers(&[8]),
+            "slides along Z and along (0.8, -0.6, 0), and turns about (0.6, 0.8, 0)",
+        ),
     ] {
         let by_hand = Error::new(
             ErrorCode::InvalidInput,
@@ -315,6 +329,31 @@ fn a_body_that_can_move_is_refused_before_its_meshed() {
         );
         assert_eq!(unready(&body, &fixtures), by_hand);
     }
+}
+
+/// A bar nothing holds, pulled at both ends: its stress is right wherever it has drifted to, and
+/// it balances. So it's refused before it's solved, whichever stages the caller runs.
+#[test]
+fn a_body_that_can_move_is_never_posed() {
+    let (mesher, solver) = (
+        Meshes::new(Ok(bar().0)),
+        Solves::new(Err(Error::bug("it was asked"))),
+    );
+    let both_ends = Load::Pressure {
+        faces: vec![1, 2],
+        megapascals: 100.0,
+        reversed: true,
+    };
+    let body = sides(BAR, |at| at);
+    let (posed, refused) = studied(&body, &sides_of_a_block(), &[], &[both_ends], |study| {
+        let mesh = study.mesh(&mesher, &|_| {}).unwrap();
+        let posed = study
+            .pose(&mesh)
+            .and_then(|posed| posed.solve(&solver, &|_| {}));
+        (posed.unwrap_err(), study.ready().unwrap_err())
+    });
+    assert_eq!(posed, refused);
+    assert_eq!(posed.parameter(), Some("fixtures"));
 }
 
 /// Where a roller all but holds the body, the cause says which, by how much, and what it's too
@@ -417,6 +456,17 @@ fn a_run_that_stops_says_at_which_stage() {
         panic!("a refused deck was read");
     };
     assert_eq!(error.cause(), Some("*ERROR in e_c3d"));
+    let ended = SolverOutput {
+        exit: 1,
+        ..output.clone()
+    };
+    let Stopped::Reading(error) = run(Ok(meshed.clone()), Ok(ended), &[pull()]) else {
+        panic!("an exit of 1 was taken for an answer");
+    };
+    assert_eq!(
+        error.cause(),
+        Some("ccx exited with 1, and said it finished")
+    );
     let nothing = SolverOutput {
         files: vec![None],
         ..output

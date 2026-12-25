@@ -13,8 +13,8 @@ use silico_protocol::{Blob, FaceDescription, ShapeData, format_number};
 use crate::document::Length;
 use crate::mesh_worker::{Mesher, Meshing, NoMesh, StopMesh};
 use crate::simulation::{
-    Answer, Deck, Elastic, Fixture, Freedom, Greatest, Holds, Load, Loaded, Motion, MotionKind,
-    Nearly, Reactions, RollersFace, Sizes, Skin, Solved, Sound, Static, Wrench, solved,
+    Deck, Elastic, Fixture, Freedom, Greatest, Holds, Load, Loaded, Motion, MotionKind, Nearly,
+    Reactions, RollersFace, Sizes, Skin, Solved, Sound, Static, Wrench,
 };
 use crate::simulation_worker::{Solver, SolverOutput, Solving, StopSolve, study};
 use crate::{Error, ErrorCode, listed};
@@ -118,9 +118,11 @@ impl<'a> StaticStudy<'a> {
     }
 
     /// The study put on `mesh`, which [`mesh`](Self::mesh) gave: what's held and loaded at each
-    /// node, and the deck that says so.
+    /// node, and the deck that says so. Refused where the study isn't [`ready`](Self::ready):
+    /// a body adrift under loads that cancel balances, wherever it's got to.
     pub fn pose<'m>(&self, mesh: &'m Sound) -> Result<Posed<'a, 'm>, Error> {
         let _span = tracing::info_span!("pose_study", study = self.called.id).entered();
+        self.ready()?;
         self.posed(mesh).map_err(|error| self.its(error))
     }
 
@@ -128,20 +130,16 @@ impl<'a> StaticStudy<'a> {
         let skin = Skin::new(mesh);
         let holds = Holds::new(&skin, self.body.faces, self.fixtures)?;
         let loaded = Loaded::new(&skin, self.body.faces, self.loads)?;
-        let deck = if holds.every_way(mesh.mesh()) {
-            None
-        } else {
-            Some(Deck::write(&Static {
-                mesh,
-                material: self.material,
-                fixtures: &holds.shown,
-                loads: &loaded.shown,
-                held: &holds.held,
-                forces: &loaded.forces,
-            })?)
-        };
+        let deck = Deck::write(&Static {
+            mesh,
+            material: self.material,
+            fixtures: &holds.shown,
+            loads: &loaded.shown,
+            held: &holds.held,
+            forces: &loaded.forces,
+        })?;
         Ok(Posed {
-            on: On {
+            on: OnMesh {
                 called: self.called,
                 mesh,
                 holds,
@@ -159,7 +157,7 @@ impl<'a> StaticStudy<'a> {
 
 /// A study on its mesh.
 #[derive(Debug, Clone)]
-struct On<'a, 'm> {
+struct OnMesh<'a, 'm> {
     called: Called<'a>,
     mesh: &'m Sound,
     holds: Holds,
@@ -169,9 +167,8 @@ struct On<'a, 'm> {
 /// A study to be solved.
 #[derive(Debug, Clone)]
 pub struct Posed<'a, 'm> {
-    on: On<'a, 'm>,
-    /// None where every node is held every way. Nothing can move, and `ccx` has no answer to
-    /// that (section 7.2).
+    on: OnMesh<'a, 'm>,
+    /// None where every node is held every way: then nothing moves, and nothing's solved.
     deck: Option<Deck>,
 }
 
@@ -192,8 +189,8 @@ impl<'a, 'm> Posed<'a, 'm> {
             nodes: on.mesh.mesh().nodes().len() as u64,
             elements: on.mesh.mesh().elements().len() as u64,
         };
-        let answer = deck.map(|deck| {
-            let text = Blob::inline(deck.text().as_bytes().to_vec());
+        let answer = deck.map(|mut deck| {
+            let text = Blob::inline(deck.take_text().into_bytes());
             let output = solver.solve_deck(text, solving, started)?;
             Ok((deck, output))
         });
@@ -207,14 +204,14 @@ impl<'a, 'm> Posed<'a, 'm> {
 /// A study with its solver's answer, not yet read.
 #[derive(Debug, Clone)]
 pub struct Answered<'a, 'm> {
-    on: On<'a, 'm>,
+    on: OnMesh<'a, 'm>,
     answer: Option<(Deck, SolverOutput)>,
 }
 
 impl Answered<'_, '_> {
     /// Reads the answer, judges whether it holds the loads, and gives what it comes to.
     pub fn read(&self) -> Result<Outcome, Error> {
-        let On {
+        let OnMesh {
             called,
             mesh,
             holds,
@@ -223,16 +220,7 @@ impl Answered<'_, '_> {
         let _span = tracing::info_span!("read_study", study = called.id).entered();
         let solved = match &self.answer {
             None => Solved::still(mesh.mesh()),
-            Some((deck, output)) => {
-                let said = format!("{}{}", output.said, output.complained);
-                let results = output.files.first().and_then(Option::as_ref);
-                let answer = Answer {
-                    exit: output.exit,
-                    said: &said,
-                    results: results.map(Blob::as_bytes),
-                };
-                solved(deck, &answer)
-            }
+            Some((deck, output)) => output.read(deck),
         };
         let solved = solved
             .map_err(|fault| fault.error(called.id, &study(called.id, called.name), called.body))?;

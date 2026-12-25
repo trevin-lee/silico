@@ -32,8 +32,8 @@ pub type StopMesh = Box<dyn Fn() + Send + Sync>;
 /// What meshes a study's body.
 pub trait Mesher: Send + Sync {
     /// A mesh of `solid`, one solid and nothing else, to `sizes`. Once it has started, `started`
-    /// is given what stops it: stopped, it answers an error, and the caller knows it asked for
-    /// that.
+    /// is given what stops it. Stopped, it answers an error, or its mesh if it had just
+    /// finished: the caller goes by its own having asked, and not by the answer.
     fn mesh(
         &self,
         solid: &ShapeData,

@@ -8,7 +8,7 @@ use silico_protocol::vec3::{cross, dot, norm, normalize, sub};
 
 use super::loads::normal;
 use super::skin::{Skin, once};
-use super::{FixtureKind, Held, Mesh, ShownFixture};
+use super::{FixtureKind, Held, ShownFixture};
 use crate::Error;
 use crate::document::OriginAxis;
 use crate::pattern::unit;
@@ -112,12 +112,6 @@ impl Holds {
             group,
             groups,
         })
-    }
-
-    /// Whether every node of `mesh`, which they hold, is held every way.
-    pub fn every_way(&self, mesh: &Mesh) -> bool {
-        let whole = self.held.values().filter(|held| **held == Held::All);
-        whole.count() == mesh.nodes().len()
     }
 }
 

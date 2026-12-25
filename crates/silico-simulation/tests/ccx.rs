@@ -22,7 +22,7 @@ use std::process::Command;
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
-use silico_core::simulation::{Answer, Deck, Fault, Solved, solved};
+use silico_core::simulation::{Deck, Fault, Solved};
 use silico_core::simulation_worker::{SolveLimits, SolverOutput, Solving};
 use silico_core::worker::WorkerKiller;
 use silico_core::{Error, ErrorCode};
@@ -80,21 +80,10 @@ fn by_itself(deck: &Deck, threads: &str) -> (String, Vec<u8>) {
     (String::from_utf8(ended.stdout).unwrap(), results)
 }
 
-/// What the core makes of `output`, whose first file is its results.
-fn judged(deck: &Deck, output: &SolverOutput) -> Result<Solved, Fault> {
-    let said = format!("{}{}", output.said, output.complained);
-    let answer = Answer {
-        exit: output.exit,
-        said: &said,
-        results: output.files[0].as_ref().map(Blob::as_bytes),
-    };
-    solved(deck, &answer)
-}
-
 /// A golden deck, and its answer where that counts.
 fn sound(name: &str) -> (Deck, Solved) {
     let deck = golden::deck(name);
-    let solve = judged(&deck, &run(deck.text(), &["job.frd"]));
+    let solve = run(deck.text(), &["job.frd"]).read(&deck);
     let solve = solve.unwrap_or_else(|fault| panic!("{name}: {fault:?}"));
     (deck, solve)
 }
@@ -128,7 +117,7 @@ fn every_golden_deck_comes_back_whole_and_is_judged_as_it_should_be() {
             "{name}'s results aren't those `ccx` leaves by itself"
         );
 
-        match judged(&deck, &output) {
+        match output.read(&deck) {
             Ok(_) => {
                 counted.insert(name);
             }
@@ -243,7 +232,7 @@ fn a_deck_the_solver_refuses_is_said_in_its_own_words() {
     let bad = deck.text().replace("*CLOAD\n", "*CLOAD\n4000,1,1\n");
     let output = run(&bad, &["job.frd"]);
     assert_eq!(output.exit, 201, "{}", output.said);
-    let Err(Fault::Refused { complaint }) = judged(&deck, &output) else {
+    let Err(Fault::Refused { complaint }) = output.read(&deck) else {
         panic!("{output:?}");
     };
     assert!(

@@ -50,6 +50,7 @@ pub struct NodeStress {
     pub least: f64,
     pub greatest: f64,
     /// The element whose the greatest is, counted from 0: the first of two alike.
+    // SEAM: SIM.10's, which judges a peak by how bent that element is (`Mesh::jacobian_ratio`).
     pub greatest_in: u32,
 }
 
@@ -155,7 +156,9 @@ pub(super) fn folded(places: &[[f64; 3]; 10], judged: &[[[f64; 3]; 10]; 14]) -> 
 impl Mesh {
     /// The least of an element's Jacobian determinants over the greatest, of those at the
     /// points it's [`judged`] at: 1 with straight sides, and the nearer 0 the nearer it is to
-    /// folding. None of an element that isn't there.
+    /// folding, down to 0 where it has. None of an element that isn't there.
+    // SEAM: SIM.10's, of the element a peak is in (`NodeStress::greatest_in`): in one that all
+    // but folds, the peak is the mesh's and not the body's.
     pub fn jacobian_ratio(&self, element: u32) -> Option<f64> {
         let has = self.elements.get(element as usize)?;
         let places = has.map(|node| self.nodes[node as usize]);
@@ -165,7 +168,11 @@ impl Mesh {
             least = least.min(there);
             greatest = greatest.max(there);
         }
-        Some(least / greatest)
+        Some(if greatest > 0.0 {
+            least / greatest
+        } else {
+            0.0
+        })
     }
 }
 

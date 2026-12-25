@@ -37,7 +37,7 @@ impl Case {
     }
 
     pub fn deck(&self) -> Deck {
-        Deck::write(&self.study()).unwrap()
+        Deck::write(&self.study()).unwrap().unwrap()
     }
 
     pub fn study(&self) -> Static<'_> {

@@ -67,6 +67,44 @@ fn the_highest_stress_is_found_inside_the_body_and_on_its_skin() {
     }
 }
 
+/// A middle between two corners is on the skin as they are: on a face, or on the edge of two.
+#[test]
+fn a_middle_is_on_its_face_and_its_edge() {
+    let (mesh, still) = peaked([-1.0; 3]);
+    let within = |point: [f64; 3]| {
+        let nodes = mesh.mesh().nodes();
+        let node = nodes.iter().position(|at| *at == point).unwrap();
+        let mut solved = still.clone();
+        solved.movements.fill([0.0; 3]);
+        solved.movements[node] = [1.0, 0.0, 0.0];
+        Greatest::movement(&mesh, &solved).place.within
+    };
+    let skin = |faces: &[u32], edges: &[u32]| Within::Skin {
+        faces: faces.iter().copied().collect(),
+        edges: edges.iter().copied().collect(),
+    };
+    assert_eq!(within([-1.0, -0.5, 0.0]), skin(&[1], &[]));
+    assert_eq!(within([-1.0, -1.0, -0.5]), skin(&[1, 3], &[1]));
+    assert_eq!(within([-0.5, 0.0, 0.0]), Within::Inside);
+}
+
+/// The highest stress is of each node's average, whatever one of its elements has alone.
+#[test]
+fn the_highest_stress_is_of_the_average_and_not_of_one_element() {
+    let (mesh, mut solved) = peaked([-1.0; 3]);
+    let at = |mean, least, greatest| NodeStress {
+        mean: [mean, 0.0, 0.0, 0.0, 0.0, 0.0],
+        least,
+        greatest,
+        greatest_in: 0,
+    };
+    solved.stress.fill(at(0.0, 0.0, 0.0));
+    solved.stress[17] = at(5.0, 4.0, 6.0);
+    solved.stress[40] = at(4.5, 4.4, 9.0);
+    let highest = Greatest::stress(&mesh, &solved);
+    assert_eq!((highest.place.node, highest.value), (17, 5.0));
+}
+
 /// The longest movement is by its length, not by any one component. Of two that read the same
 /// to the six digits shown it's the lower-numbered node's, though the other's is longer, and
 /// though the other is on the skin and it isn't.
@@ -125,4 +163,7 @@ fn an_elements_jacobian_says_how_nearly_it_folds() {
     let bent = Mesh::new(nodes, straight.elements().to_vec()).unwrap();
     assert!((bent.jacobian_ratio(0).unwrap() - 0.75).abs() < 1e-15);
     assert_eq!(bent.jacobian_ratio(1), None);
+    let flat = straight.nodes().iter().map(|&[x, y, _]| [x, y, 0.0]);
+    let flat = Mesh::new(flat.collect(), straight.elements().to_vec()).unwrap();
+    assert_eq!(flat.jacobian_ratio(0), Some(0.0));
 }

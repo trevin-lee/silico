@@ -2,7 +2,7 @@
 //! deck solved by CalculiX's solver, `ccx`, which the worker runs in a private directory. The
 //! core makes the directory and removes it, sets the time and the memory, kills the worker and
 //! `ccx` as one group, and words what went wrong. Whether what `ccx` left is an answer is for
-//! its reader to say.
+//! its reader to say ([`SolverOutput::read`]).
 
 use std::io;
 use std::os::unix::fs::DirBuilderExt as _;
@@ -16,6 +16,7 @@ use silico_protocol::{
     format_significant,
 };
 
+use crate::simulation::{Answer, Deck, Fault, Solved, solved};
 use crate::worker::{
     Advice, Executable, FAULTS, Worker, WorkerKiller, WorkerKind, broken_worker, describe_signal,
     disk_full, lock, shortage,
@@ -78,14 +79,29 @@ pub struct SolverOutput {
     pub memory: MemoryWatch,
 }
 
+impl SolverOutput {
+    /// What its first file, `ccx`'s results for `deck`, comes to, if it counts (section 7).
+    /// Whatever it says on its error stream is read as what it prints is.
+    pub fn read(&self, deck: &Deck) -> Result<Solved, Fault> {
+        let said = format!("{}{}", self.said, self.complained);
+        let results = self.files.first().and_then(Option::as_ref);
+        let answer = Answer {
+            exit: self.exit,
+            said: &said,
+            results: results.map(Blob::as_bytes),
+        };
+        solved(deck, &answer)
+    }
+}
+
 /// What stops a solve under way.
 pub type StopSolve = Box<dyn Fn() + Send + Sync>;
 
 /// What solves a study's deck.
 pub trait Solver: Send + Sync {
     /// What `ccx` gave for `deck`, its first file the results it left. Once it has started,
-    /// `started` is given what stops it: stopped, it answers an error, and the caller knows it
-    /// asked for that.
+    /// `started` is given what stops it. Stopped, it answers an error, or what it gave if it had
+    /// just finished: the caller goes by its own having asked, and not by the answer.
     fn solve_deck(
         &self,
         deck: Blob,

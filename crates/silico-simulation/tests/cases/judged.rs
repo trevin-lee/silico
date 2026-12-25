@@ -47,7 +47,7 @@ pub fn judged(case: &Case, row: &Expected, meshes: &[Vec<Read>]) -> (String, Opt
         .iter()
         .map(|found| worst(found, by_hand, of))
         .collect();
-    let kind = row.kind.unwrap_or(case.kind);
+    let kind = case.kind_of(row);
     let (last, read) = missed[missed.len() - 1];
     let wrong = match (kind, &missed[..]) {
         (Kind::Smooth, &[(coarser, _), (finer, _)]) => {

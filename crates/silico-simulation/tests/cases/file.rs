@@ -50,7 +50,7 @@ pub struct Pad {
 /// A step along an outline, anticlockwise about its plane's normal, from where the last ended:
 /// a line to a corner, or an arc to one; or a circle, the whole of it.
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum Step {
     To([f64; 2]),
     Arc {
@@ -93,6 +93,20 @@ pub struct Case {
     pub expected: Vec<Expected>,
     #[serde(rename = "note")]
     _note: String,
+}
+
+impl Case {
+    /// How `row` is judged: as the case is, unless it says otherwise.
+    pub fn kind_of(&self, row: &Expected) -> Kind {
+        row.kind.unwrap_or(self.kind)
+    }
+
+    /// Whether it takes two meshes, as one with a smooth value does.
+    pub fn is_smooth(&self) -> bool {
+        self.expected
+            .iter()
+            .any(|row| self.kind_of(row) == Kind::Smooth)
+    }
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -288,4 +302,12 @@ impl Value {
             Self::Parts(parts) => parts,
         }
     }
+}
+
+#[test]
+fn a_key_no_step_has_is_refused() {
+    let circle = r#"{"circle_about": [0, 0], "radius": 10}"#;
+    let clockwise = r#"{"circle_about": [0, 0], "radius": 10, "clockwise": true}"#;
+    assert!(serde_json::from_str::<Step>(circle).is_ok());
+    assert!(serde_json::from_str::<Step>(clockwise).is_err());
 }

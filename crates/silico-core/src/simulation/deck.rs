@@ -80,13 +80,14 @@ pub(super) struct Row {
 }
 
 impl Deck {
-    /// Writes `study`'s deck. Refused, as a bug of the caller's, where a number isn't finite or
-    /// has digits of the document's that `ccx` wouldn't read; where a force, a held node, or a
-    /// set's has no node of the mesh; where a node is held along no direction, or along one
-    /// twice; and where nothing is left free, which `ccx` has no answer to. So it is where a
-    /// fixture or a load has no node, or a fixture one that's held less than it holds it: such
-    /// a study would be solved without it, and balance.
-    pub fn write(study: &Static<'_>) -> Result<Self, Error> {
+    /// Writes `study`'s deck, or none where every node is held every way: nothing can move, and
+    /// `ccx` has no answer to that (section 7.2). Refused, as a bug of the caller's, where a
+    /// number isn't finite or has digits of the document's that `ccx` wouldn't read; where a
+    /// force, a held node, or a set's has no node of the mesh; and where a node is held along
+    /// no direction, or along one twice. So it is where a fixture or a load has no node, or a
+    /// fixture one that's held less than it holds it: such a study would be solved without it,
+    /// and balance.
+    pub fn write(study: &Static<'_>) -> Result<Option<Self>, Error> {
         let mesh = study.mesh.mesh();
         let (nodes, elements) = (mesh.nodes.len(), mesh.elements.len());
         let _span = tracing::debug_span!("write_deck", nodes, elements).entered();
@@ -145,9 +146,6 @@ impl Deck {
             "*MATERIAL, NAME=M1\n*ELASTIC\n{modulus},{poisson}\n*SOLID SECTION, ELSET=E1, MATERIAL=M1\n"
         );
         let rows = rows(study.held, nodes)?;
-        if rows.len() == 3 * nodes {
-            return Err(Error::bug("a study holds every node every way"));
-        }
         hold(&mut text, &rows)?;
         text.push_str("*STEP\n*STATIC, SOLVER=SPOOLES\n");
         let mut forces = Vec::with_capacity(nodes);
@@ -163,7 +161,10 @@ impl Deck {
             forces.push(force);
         }
         text.push_str("*NODE OUTPUT, DOUBLE\nU\n*END STEP\n");
-        Ok(Self {
+        if rows.len() == 3 * nodes {
+            return Ok(None);
+        }
+        Ok(Some(Self {
             text,
             mesh: Mesh {
                 nodes: read,
@@ -172,12 +173,18 @@ impl Deck {
             material: Lame::new(by_modulus, by_poisson),
             forces,
             rows,
-        })
+        }))
     }
 
     /// What `ccx` is given.
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The same, which the deck then has no more: it can be 200 MB, and what the answer is
+    /// judged by is all the rest.
+    pub fn take_text(&mut self) -> String {
+        std::mem::take(&mut self.text)
     }
 
     /// The mesh, each node where `ccx` reads it to be.
