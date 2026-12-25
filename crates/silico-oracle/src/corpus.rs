@@ -10,6 +10,7 @@ use silico_core::document::{Fingerprint, Length};
 use silico_core::kernel::{KernelWorker, ShapeData};
 use silico_core::mesh_worker::{MeshWorkers, Mesher as _, Meshing, NoMesh};
 use silico_core::simulation::{Sizes, automatic_size};
+use silico_core::{Error, ErrorCode};
 
 use crate::case::{Case, Shape};
 use crate::freecad;
@@ -19,7 +20,8 @@ use crate::{Difference, Validity};
 /// The cases for every STEP file directly in `dir`, in name order, the files FreeCAD
 /// couldn't read (with why), and each B-rep FreeCAD wrote, with its SHA-256 (a part's
 /// B-rep is this platform's FreeCAD's reading of it, so two platforms' can differ). Each
-/// file's B-rep is written beside it, in `dir/brep/`.
+/// file's B-rep is written beside it, in `dir/brep/`, and that of its one solid alone, if
+/// one is what it has.
 pub fn cases(dir: &Path) -> Result<Corpus, String> {
     let entries =
         std::fs::read_dir(dir).map_err(|e| format!("can't read {}: {e}", dir.display()))?;
@@ -34,7 +36,7 @@ pub fn cases(dir: &Path) -> Result<Corpus, String> {
     files.sort();
     let out = dir.join("brep");
     std::fs::create_dir_all(&out).map_err(|e| format!("can't make {}: {e}", out.display()))?;
-    let (mut cases, mut unread, mut breps) = (Vec::new(), Vec::new(), Vec::new());
+    let mut corpus = Corpus::default();
     for file in files {
         // Named for the whole file name, so `a.stp` and `a.step` don't share a case.
         let stem = file
@@ -43,36 +45,45 @@ pub fn cases(dir: &Path) -> Result<Corpus, String> {
             .ok_or_else(|| format!("{} has no name", file.display()))?
             .to_owned();
         let brep = out.join(format!("{stem}.brep"));
+        let solid = out.join(format!("{stem}.solid.brep"));
         // The paths reach Python as JSON in a string literal (whose escapes JSON's are):
         // any name is passed as it is.
-        let jobs = serde_json::to_string(&[&file, &brep])
+        let jobs = serde_json::to_string(&[&file, &brep, &solid])
             .and_then(|json| serde_json::to_string(&json))
             .map_err(|e| format!("can't write the paths: {e}"))?;
         let script = format!(
             r#"
 import json, Part
-source, target = json.loads({jobs})
+source, target, alone = json.loads({jobs})
 try:
     s = Part.Shape()
     s.read(source)
     if s.isNull() or not s.Solids:
         raise RuntimeError("it has no solid")
     s.exportBrep(target)
-    out = None
+    out = len(s.Solids) == 1
+    if out:
+        s.Solids[0].exportBrep(alone)
 except Exception as e:
     out = str(e) or type(e).__name__
 print("SILICO_ORACLE " + json.dumps(out))
 "#
         );
         match freecad::script(&script)? {
-            serde_json::Value::Null => {
+            serde_json::Value::Bool(one_solid) => {
                 let bytes = std::fs::read(&brep)
                     .map_err(|e| format!("can't read {}: {e}", brep.display()))?;
-                breps.push(format!("{stem}: B-rep SHA-256 {}", sha256(&bytes)));
-                let path = brep.to_string_lossy().into_owned();
-                let part = Shape::Brep { path };
-                cases.push(case(&stem, part.clone()));
-                cases.push(case(
+                let digest = sha256(&bytes);
+                corpus.breps.push(format!("{stem}: B-rep SHA-256 {digest}"));
+                let shape = |brep: &Path| Shape::Brep {
+                    path: brep.to_string_lossy().into_owned(),
+                };
+                let part = shape(&brep);
+                if one_solid {
+                    corpus.solids.push(case(&stem, shape(&solid)));
+                }
+                corpus.cases.push(case(&stem, part.clone()));
+                corpus.cases.push(case(
                     &format!("{stem}_moved"),
                     Shape::Translate {
                         shape: Box::new(part),
@@ -80,19 +91,22 @@ print("SILICO_ORACLE " + json.dumps(out))
                     },
                 ));
             }
-            why => unread.push(format!("{stem}: FreeCAD can't read it: {why}")),
+            why => {
+                let why = format!("{stem}: FreeCAD can't read it: {why}");
+                corpus.unread.push(why);
+            }
         }
     }
-    Ok(Corpus {
-        cases,
-        unread,
-        breps,
-    })
+    Ok(corpus)
 }
 
 /// What [`cases`] found in a directory of STEP files.
+#[derive(Default)]
 pub struct Corpus {
     pub cases: Vec<Case>,
+    /// Each part that's one solid, that solid alone, as a study has a body: most of NIST's
+    /// files have loose edges and faces beside theirs.
+    pub solids: Vec<Case>,
     /// The files FreeCAD couldn't read, with why.
     pub unread: Vec<String>,
     /// Each B-rep FreeCAD wrote, `name: B-rep SHA-256 hex`.
@@ -181,21 +195,20 @@ struct Body {
     size: Length,
 }
 
-/// `case`'s part, if it's one solid, which is all a study takes.
-fn body(kernel: &mut KernelWorker, case: &Case) -> Result<Option<Body>, silico_core::Error> {
+/// The part of `case`, one solid.
+fn body(kernel: &mut KernelWorker, case: &Case) -> Result<Body, Error> {
     let solid = silico::build(kernel, &case.shape)?;
     let measured = Fingerprint::of(&kernel.summarize(&solid)?);
-    // A move by nothing keeps every element's number, and says what each face's edges are.
-    let history = kernel.translate(&solid, [0.0; 3])?.history;
     let size = measured.as_ref().and_then(automatic_size);
-    Ok(size
-        .filter(|_| history.result.solids == 1)
-        .map(|size| Body {
-            part: case.name.clone(),
-            solid,
-            faces: history.topology.face_edges,
-            size,
-        }))
+    // A move by nothing keeps every element's number, and says what each face's edges are.
+    let faces = kernel.translate(&solid, [0.0; 3])?.history.topology;
+    let no_size = || Error::new(ErrorCode::InvalidResult, "it has no size of its own");
+    Ok(Body {
+        part: case.name.clone(),
+        solid,
+        faces: faces.face_edges,
+        size: size.ok_or_else(no_size)?,
+    })
 }
 
 /// Why a study would have no mesh of `body` with elements of `size`: the mesher's or the core's
@@ -214,25 +227,23 @@ fn no_mesh(mesher: &MeshWorkers, body: &Body, size: Length) -> Option<String> {
     })
 }
 
-/// Every part of the corpus a study couldn't mesh at the size it sets itself, and why: meshed by
-/// the mesh worker, and checked as the core checks a study's mesh. Four at a time, each a worker
-/// of its own on one thread.
-pub fn study_meshes(cases: &[Case]) -> Result<Vec<String>, String> {
+/// Each of the corpus's `solids` a study couldn't mesh at the size it sets itself, and why:
+/// meshed by the mesh worker, and checked as the core checks a study's mesh. Four at a time, each
+/// a worker of its own on one thread.
+pub fn study_meshes(solids: &[Case]) -> Result<Vec<String>, String> {
     let mut kernel = KernelWorker::start().map_err(|e| e.to_string())?;
-    let mut bodies = Vec::new();
-    for case in cases {
-        // As it is, and not moved, which changes no mesh worth the time.
-        if !matches!(case.shape, Shape::Brep { .. }) {
-            continue;
-        }
+    let (mut bodies, mut found) = (Vec::new(), Vec::new());
+    for case in solids {
         match body(&mut kernel, case) {
-            Ok(body) => bodies.extend(body),
-            // The comparison reports a part that isn't built or measured.
-            Err(e) => replace_if_lost(&mut kernel, &e)?,
+            Ok(body) => bodies.push(body),
+            Err(e) => {
+                found.push(format!("{}: a study can't have it: {e}", case.name));
+                replace_if_lost(&mut kernel, &e)?;
+            }
         }
     }
     let mesher = MeshWorkers::new();
-    let (next, found) = (Mutex::new(bodies.iter()), Mutex::new(Vec::new()));
+    let (next, found) = (Mutex::new(bodies.iter()), Mutex::new(found));
     std::thread::scope(|threads| {
         for _ in 0..4 {
             threads.spawn(|| {
@@ -258,7 +269,7 @@ pub fn study_meshes(cases: &[Case]) -> Result<Vec<String>, String> {
 }
 
 /// A new worker in place of `kernel`, if `error` says it was lost.
-fn replace_if_lost(kernel: &mut KernelWorker, error: &silico_core::Error) -> Result<(), String> {
+fn replace_if_lost(kernel: &mut KernelWorker, error: &Error) -> Result<(), String> {
     if silico::lost(error.code()) {
         *kernel = KernelWorker::start().map_err(|e| e.to_string())?;
     }

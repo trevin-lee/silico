@@ -446,6 +446,64 @@ fn a_part_the_converter_refuses_is_refused_saying_why() {
 }
 
 #[test]
+fn a_study_meshes_a_corpus_parts_one_solid_and_nothing_beside_it() {
+    // Three STEP files: a box with a square face beside it, as NIST's have loose faces and
+    // edges, whose box alone is meshed; two boxes, which a study doesn't take; and, not a file
+    // at all, a part that's gone, which is said and not passed over.
+    let temp = tempfile::Builder::new()
+        .prefix("silico-corpus-")
+        .tempdir()
+        .unwrap();
+    let dir = temp.path();
+    let write = |name: &str, shape: &str| {
+        let path = serde_json::to_string(dir.join(name).to_str().unwrap()).unwrap();
+        silico_oracle::freecad::script(&format!(
+            "import json, Part\nfrom FreeCAD import Vector\nbox = Part.makeBox(10, 20, 30)\n\
+             {shape}.exportStep({path})\nprint('SILICO_ORACLE ' + json.dumps(1))\n"
+        ))
+        .unwrap();
+    };
+    write(
+        "loose.stp",
+        "Part.makeCompound([box, Part.makePlane(5, 5, Vector(50, 0, 0))])",
+    );
+    write(
+        "two.stp",
+        "Part.makeCompound([box, box.translated(Vector(50, 0, 0))])",
+    );
+    let corpus = silico_oracle::corpus::cases(dir).unwrap();
+    assert_eq!(corpus.unread, Vec::<String>::new());
+    assert_eq!(corpus.cases.len(), 4);
+    let mut solids = corpus.solids;
+    let names: Vec<&str> = solids.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["loose.stp"]);
+    // The case the oracle compares has the loose face, and the one a study meshes doesn't.
+    let mut kernel = silico_core::kernel::KernelWorker::start().unwrap();
+    let mut faces = |shape| {
+        let shape = silico_oracle::silico::build(&mut kernel, shape).unwrap();
+        kernel.summarize(&shape).unwrap().faces
+    };
+    assert_eq!(faces(&corpus.cases[0].shape), 7);
+    assert_eq!(faces(&solids[0].shape), 6);
+    assert_eq!(
+        silico_oracle::corpus::study_meshes(&solids).unwrap(),
+        Vec::<String>::new()
+    );
+    let mut gone = solids[0].clone();
+    gone.name = "gone.stp".to_owned();
+    gone.shape = Shape::Brep {
+        path: dir.join("gone.brep").to_str().unwrap().to_owned(),
+    };
+    solids.push(gone);
+    let found = silico_oracle::corpus::study_meshes(&solids).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with("gone.stp: a study can't have it: "),
+        "{found:?}"
+    );
+}
+
+#[test]
 fn the_corpus_reads_its_step_files_and_names_those_freecad_cant() {
     // A box written as STEP (named with quotes and a space, which reach FreeCAD as they are)
     // and a file that isn't STEP: the box is two cases, as it is and moved, which Silico

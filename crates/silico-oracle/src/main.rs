@@ -204,7 +204,8 @@ type Said = (Vec<String>, Vec<String>, Vec<String>);
 /// `report` less the differences known for cases from `source`, and what's said of them:
 /// the problems (a known difference that didn't show, and the corpus's files FreeCAD
 /// couldn't read and meshes Silico couldn't make, for display or for a study), the notes (the
-/// B-reps the corpus's FreeCAD wrote), and each known difference that showed.
+/// B-reps the corpus's FreeCAD wrote, and how many parts a study meshes), and each known
+/// difference that showed.
 fn without_known(
     source: Source,
     cases: &[Case],
@@ -212,10 +213,20 @@ fn without_known(
 ) -> Result<Said, String> {
     let differences = std::mem::take(&mut report.differences);
     match source {
-        Source::Corpus(CorpusNotes { unread, breps }) => {
+        Source::Corpus(CorpusNotes {
+            unread,
+            breps: mut notes,
+            solids,
+        }) => {
             let mut problems = unread;
             problems.extend(corpus::meshes(cases)?);
-            problems.extend(corpus::study_meshes(cases)?);
+            let unmeshed = corpus::study_meshes(&solids)?;
+            notes.push(format!(
+                "a study meshes {} of the {} parts that are one solid",
+                solids.len() - unmeshed.len(),
+                solids.len()
+            ));
+            problems.extend(unmeshed);
             let (rest, known, missing) = corpus::without_known(
                 differences,
                 corpus::KNOWN,
@@ -225,7 +236,7 @@ fn without_known(
             report.differences = rest;
             problems.extend(missing);
             // What each platform's FreeCAD wrote, so two platforms' runs can be compared.
-            Ok((problems, breps, known))
+            Ok((problems, notes, known))
         }
         // Generated cases' known differences, those of the cases this run made, and
         // FreeCAD's no solid where Silico refuses it.
@@ -243,10 +254,12 @@ fn without_known(
     }
 }
 
-/// For the corpus: its files FreeCAD couldn't read, and the B-reps it wrote.
+/// For the corpus: its files FreeCAD couldn't read, the B-reps it wrote, and its parts that are
+/// one solid.
 struct CorpusNotes {
     unread: Vec<String>,
     breps: Vec<String>,
+    solids: Vec<Case>,
 }
 
 /// Where a run's cases come from, which says what of their differences is known.
@@ -306,6 +319,7 @@ fn cases() -> Result<Asked, String> {
                 let notes = CorpusNotes {
                     unread: corpus.unread,
                     breps: corpus.breps,
+                    solids: corpus.solids,
                 };
                 Ok((
                     corpus.cases,
