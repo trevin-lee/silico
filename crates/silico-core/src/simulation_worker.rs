@@ -886,12 +886,19 @@ mod tests {
             (vec![DirectoryNotEmpty; 9], Some(DirectoryNotEmpty), 4),
         ] {
             let mut tried = 0;
+            let began = Instant::now();
             let removed = removed(4, || {
                 tried += 1;
                 met.get(tried - 1).map_or(Ok(()), |&kind| Err(kind.into()))
             });
             assert_eq!(removed.err().map(|e| e.kind()), ended, "{met:?}");
             assert_eq!(tried, tries, "{met:?}");
+            // Time for a solver to end between one and the next.
+            let waits = met
+                .iter()
+                .take(3)
+                .filter(|&&kind| kind == DirectoryNotEmpty);
+            assert!(began.elapsed() >= Duration::from_millis(5) * waits.count() as u32);
         }
     }
 

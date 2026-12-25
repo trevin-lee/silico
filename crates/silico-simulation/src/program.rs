@@ -78,8 +78,12 @@ pub(crate) fn solve(
         .map_err(|e| failed(format!("writing {input}"), &e))?;
     // It can be hundreds of megabytes, and the solver reads its file.
     drop(deck);
-    let mut memory = Watch::new(memory_share)
-        .map_err(|e| failed("reading the machine's memory".to_owned(), &e))?;
+    let mut memory = Watch::new(memory_share).map_err(|e| {
+        failed(
+            "reading the machine's memory from /proc/meminfo".to_owned(),
+            &e,
+        )
+    })?;
     let started = Instant::now();
     let mut running = Running(start(Path::new(&program), directory)?);
     let mut printed = Stream::of(running.0.stdout.take().map(OwnedFd::from));
@@ -167,7 +171,8 @@ fn watch(
         }
         // It hasn't been reaped, so its number is still its own.
         let sampled = memory.sample(child.id(), Instant::now());
-        let past = sampled.map_err(|e| failed("reading what the solver holds".to_owned(), &e))?;
+        let past = sampled
+            .map_err(|e| failed("reading what the solver holds from /proc".to_owned(), &e))?;
         if let Some(held) = past {
             // It alone: this worker is in its group, and has the figure to report. The core
             // kills the group next.
@@ -350,11 +355,13 @@ fn open_file(path: &Path) -> io::Result<Option<(File, u64)>> {
 }
 
 /// What the system refused while this worker was `what`, by its number, for the core to sort: a
-/// full disk or a machine short of files is no fault of Silico's.
+/// full disk or a machine short of files is no fault of Silico's. Memory this process couldn't
+/// have for a file comes with no number.
 fn failed(what: String, e: &io::Error) -> Failure {
-    match e.raw_os_error() {
-        Some(errno) => Failure::new(Refusal::SystemFailed { what, errno }),
-        None => internal(format!("{what}: {e}")),
+    match (e.raw_os_error(), e.kind()) {
+        (Some(errno), _) => Failure::new(Refusal::SystemFailed { what, errno }),
+        (None, io::ErrorKind::OutOfMemory) => Failure::new(Refusal::OutOfMemory),
+        (None, _) => internal(format!("{what}: {e}")),
     }
 }
 
@@ -429,6 +436,8 @@ mod tests {
                 errno: Errno::NOSPC.raw_os_error()
             }
         );
+        let unroomed = io::ErrorKind::OutOfMemory.into();
+        assert_eq!(failed(what(), &unroomed).refusal, Refusal::OutOfMemory);
         let short = io::Error::new(io::ErrorKind::WriteZero, "cut short");
         assert_eq!(
             failed(what(), &short).refusal,

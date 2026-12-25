@@ -169,6 +169,8 @@ mod tests {
             status.is_some()
         });
         assert_eq!(status.and_then(|status| status.code()), Some(3));
+        // Known to be reaped, so nothing more is signalled or waited for.
+        assert!(asked.try_wait().unwrap().is_some());
         within_a_minute("what it started killed", || !runs(started));
 
         let (mut waited, started) = shell("exit 4");
