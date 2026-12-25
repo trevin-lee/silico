@@ -97,7 +97,7 @@ The other kinds, laid out here to be read:
 | `mesh` | required | 1.5 |
 | `note` | optional | as a feature's |
 
-- **`bodies` is a list of one,** so a study written today already has the form a study of two bodies in one part will have. It names the start, not the last feature, because the start stays put while the body is worked on. Every read gives both, since `mass_properties` and `elements` name a body by its last; an error names the start.
+- **`bodies` is a list of one,** so a study written today already has the form a study of two bodies in one part will have. It names the start, not the last feature, because the start stays put while the body is worked on. The `study` read gives both, since `mass_properties` and `elements` name a body by its last; an error names the start.
 - **The body's material is the body's.** A study neither stores nor overrides one (U3). An override can come later as a key.
 - **A fixture's or a load's ID is unique within the study,** both lists together, as a sketch's points and constraints are. A path is `loads.00000002.force` or `fixtures.00000001.faces.0`, with the study's ID as the `feature`, in errors, `set_field`, and `diff` alike.
 - **`name` is required on each,** filled by the adder with the kind and the lowest number not in use: *Fixed 1*, *Roller 1*, *Force 1*, *Pressure 1*, *Gravity 1*.
@@ -271,7 +271,7 @@ Two workers are new. Each is started for one job and stopped after it, as the ST
 
 ## 5. The mesh
 
-**Elements are ten-node tetrahedra (C3D10), midnodes on the curved surface, and nothing else is offered.** A four-node tetrahedron is 21 to 65% too stiff and looks right (measured).
+**Elements are ten-node tetrahedra (C3D10), midnodes on the curved surface, and nothing else is offered.** A four-node tetrahedron moves 21 to 65% too little and looks right (measured).
 
 **5.1 Sizes.** Constants, each a number in the request, in the mesh's key, and in every read:
 
@@ -284,7 +284,7 @@ Two workers are new. Each is started for one job and stopped after it, as the ST
 
 **Choose them as if they were format.** Once documents hold `mesh.size` alone, these are what those documents mean.
 
-**5.2 Folded elements are straightened, and said.** A second-order element can fold where a curve is tight: 5 of Netgen's 22 meshes at its defaults had one to four. `ccx` can solve such a mesh and answer five times the movement, in perfect balance (measured), so it must never arrive.
+**5.2 Folded elements are straightened, and said.** A second-order element can fold where a curve is tight: 5 of Netgen's 22 meshes at its defaults had one to four. `ccx` solves such a mesh and answers with 1.09 or 1.29 times the movement, in perfect balance (measured, a 10 mm cube with one element folded two ways). That looks right, so it must never arrive.
 
 1. An element is bad if its Jacobian's determinant isn't above 0 at any of fourteen points: its ten nodes, and the four `ccx` integrates at.
 2. A pass finds every bad element, then sets all six midnodes of each to the middle of their edges. Finding first and moving after keeps the elements' order out of it.
@@ -383,7 +383,7 @@ A solve of zeros under loads that are all held passes all three, with no 0 ÷ 0.
 
 **The evidence is an emulation's, not `ccx`'s:** its element at its points, with another direct solver. The worst miss over R was 0.07 to 1.9 in every sound case tried, thin or stout, at the origin or 100 m from it, under gravity, on rollers, and it grew slowly with the mesh, to 1.9 at 77,531 nodes. `ccx`'s own solves set the 16 and the 10⁻³ (**W5**).
 
-**What it proves is worth as many digits as the part leaves.** On a stout bar a modulus or a load off by a part in a million misses by 15,000 × R. On the thinnest strip here, 300 × 12 × 0.3, one off by 0.2% passes (the same emulation), which is about what rounding does to that strip's movement anyway.
+**What it proves is worth as many digits as the part leaves.** On a stout bar a modulus or a load off by a part in a million misses by thousands of times R. On the thinnest strip here, 300 × 12 × 0.3, one off by 0.2% passes, and 1% a metre from the origin (the same emulation), where rounding itself moves that strip by a part in 30,000. So a wrong modulus or load is caught on stout parts, by the tests, and on a thin part only once it's gross.
 
 **What a balance can't see on any part:** a stress of the wrong sign, or two shears swapped, or a point taken for another, since each is wrong in the same way twice. Three tests with hand values hold those (section 16).
 
@@ -430,10 +430,10 @@ A solve of zeros under loads that are all held passes all three, with no 0 ÷ 0.
 2. It's a free motion's where |q| is at most 16 × ρ. Any other's q is above that.
 3. `ccx`'s own eigenvalue, from its table, times the 10ᵏ below (1 where nothing is free), is within 16 × ρ of 0 for a free motion's, and within 10⁻⁵ × q + 16 × ρ of q for any other's. The two numbers err in opposite cases, so agreeing bounds both.
 
-**Where a motion is free, the deck's density is scaled, so that `ccx` looks well clear of rounding.** A free 10 mm steel cube, at its own density, gets one of three equal frequencies wrong by 2 × 10⁻⁴; at 100, 10,000, and 1,000,000 times the density all are right (measured, run 51687486952). At the cube's own density a free motion's eigenvalue, which is 0 but for rounding, may come to as much as 0.1 to 0.4, too near the 1 that `ccx` looks around.
+**Where a motion is free, the deck's density is scaled, so that `ccx` looks well clear of rounding.** A free 10 mm steel cube, at its own density, gets one of three equal frequencies wrong by 2 × 10⁻⁴; at 100, 10,000, and 1,000,000 times the density all are right (measured, run 51687486952). At the cube's own density rounding may be worth 0.4 to 1.6 in a free motion's eigenvalue, by R₀ below, too near the 1 that `ccx` looks around. (An emulation's figure, for 729 and 4,913 nodes. `ccx`'s own eigenvalues came to 0.009 at most.)
 
 - R₀ is the greatest ρ of the body's six rigid motions, three slides along the axes and three turns about them through the mesh's centre, worked from the mesh before the solve. The density is written 10ᵏ times the document's, k the least whole number, under 0 if it comes to that, at which 10ᵏ is at least 10⁵ × R₀. The deck's eigenvalues are then 10⁻ᵏ of the part's, and a line above the density says so (section 6).
-- The solver study would scale nothing, since a free steel bar, 100 × 10 × 10, came back with none of its lowest modes and exit 0 at 10¹² times its density. That's far past this rule's scale, which is 10⁴ for that bar, and the next rule stops it.
+- Scaling isn't safe by itself, as the solver study warns: a free steel bar, 100 × 10 × 10, came back with none of its lowest modes and exit 0 at 10¹² times its density. That's far past this rule's scale, which is 10⁴ for that bar. What's trusted is what the next rule finds of the answer, never the scale.
 - **Where nothing is free, the density is the document's own.** A held bar's frequencies were right at every density up to 10¹⁰ times its own (the same run).
 
 **The set must be proved the lowest.** It is when exactly r of its shapes are free motions' and the greatest of the deck's eigenvalues is at least 10. No eigenvalue is under 0, so whatever `ccx` lacks is farther from 1 than that greatest is, and so above it. In exact arithmetic 2 would do. `ccx` lost a mode in one run whose greatest was 2.04, and in none at 2.64 or more.
