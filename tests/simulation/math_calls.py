@@ -90,7 +90,9 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         counted = Counted(ccx, directory)
         # Every inexact function it could call is one the library notes, or its call would go unseen.
-        subprocess.run(["bash", IMPORTS, "--allow", " ".join(sorted(names("--defined-only", counted.library))), ccx], check=True)
+        # fegetround computes nothing: it reads how the processor rounds.
+        known = names("--defined-only", counted.library) | {"fegetround"}
+        subprocess.run(["bash", IMPORTS, "--allow", " ".join(sorted(known)), ccx], check=True)
         for name, deck in named:
             ran, calls = counted.run(deck, timeout=1500)
             shutil.rmtree(ran.directory)
