@@ -1644,6 +1644,32 @@ fn a_current_timeline_cancelled_while_a_close_waits_behind_it_lets_the_close_thr
 /// the sketch is solved otherwise than its file (drift) and the pad builds otherwise than
 /// its stored print (drift).
 fn sketch_and_stale_pad() -> (Fixture, silico_core::fake::FakeSketches, String) {
+    stale_pad_of(|text| text)
+}
+
+/// [`sketch_and_stale_pad`], its rectangle's first corner a parameter `w`, 20, from the
+/// y axis.
+fn driven_sketch_and_stale_pad() -> (Fixture, silico_core::fake::FakeSketches, String) {
+    stale_pad_of(|text| {
+        let driven = text
+            .replacen(
+                r#""features": ["#,
+                r#""parameters": [{"name": "w", "kind": "length", "value": 20}], "features": ["#,
+                1,
+            )
+            .replacen(
+                r#""constraints": []"#,
+                r#""constraints": [{"id": "ka000001", "type": "distance_x", "a": "origin", "b": "pa000001", "value": "=w", "driving": true}]"#,
+                1,
+            );
+        assert!(driven.contains(r#""=w""#) && driven.contains(r#""name": "w""#));
+        driven
+    })
+}
+
+fn stale_pad_of(
+    made: impl Fn(String) -> String,
+) -> (Fixture, silico_core::fake::FakeSketches, String) {
     const STALE: &str = r#", "fingerprint": {"volume": 1, "area": 1, "bbox": [0, 0, 0, 1, 1, 1], "faces": 6, "edges": 12, "vertices": 8}}"#;
     let pad = crate::sweeps::pad("p0000001", None, "s0000001", crate::sweeps::TEN);
     let pad = format!("{}{STALE}", pad.strip_suffix('}').unwrap());
@@ -1651,11 +1677,14 @@ fn sketch_and_stale_pad() -> (Fixture, silico_core::fake::FakeSketches, String) 
         crate::sweeps::rectangle("s0000001", "xy", [20.0, 0.0], 4.0, 2.0),
         pad,
     ]);
-    let (f, sketches) = opened_sketched(&text);
-    sketches.answer(|system| {
+    let (f, sketches) = opened_sketched(&made(text));
+    // The last corner's y is the last value at 2 the first solve is sent: a dimension's own
+    // values come after the points'. Kept, since a later solve is sent it at 7.
+    let corner = std::sync::OnceLock::new();
+    sketches.answer(move |system| {
         let mut solved = silico_core::fake::FakeSketches::as_sent(system);
-        let n = solved.values.len();
-        solved.values[n - 1] = 7.0;
+        let y = *corner.get_or_init(|| solved.values.iter().rposition(|v| *v == 2.0).unwrap());
+        solved.values[y] = 7.0;
         Ok(solved)
     });
     (f, sketches, STALE.trim_start_matches(", ").to_owned())
@@ -1773,4 +1802,92 @@ fn an_edit_of_a_sketch_after_a_format_in_the_transaction_reaches_its_pad() {
         pad.contains(r#""fingerprint": {"volume": 120, "area": 164, "center": [22, 1.5, 5], "bbox": [20, 0, 0, 24, 3, 10], "faces": 6, "edges": 12, "vertices": 8}"#),
         "{pad}"
     );
+}
+
+#[test]
+fn a_rename_after_a_format_in_the_transaction_reaches_nothing() {
+    // The sketch still holds what format wrote, its dimension's value the same by another
+    // name, so the pad's drift, which nobody accepted, is still told and its print kept
+    // (docs/design/m7.0-parameters.md, sections 5.2 and 6.2).
+    let (f, _sketches, stale) = driven_sketch_and_stale_pad();
+    f.begin();
+    let formatted = answer(f.sessions.format(&f.id, Some(vec![id("s0000001")]), true))
+        .result
+        .unwrap();
+    assert!(formatted.changed);
+    assert_eq!(formatted.accepted, [id("s0000001")]);
+    assert_eq!(formatted.resolved, [id("s0000001")]);
+    let renamed = answer(f.sessions.rename_parameter(
+        &f.id,
+        f.revision(),
+        "w".to_owned(),
+        "reach".to_owned(),
+    ))
+    .result
+    .unwrap();
+    assert!(renamed.changed);
+    let committed = answer(f.sessions.commit(&f.id)).result.unwrap();
+    assert!(committed.written);
+    assert_eq!(committed.refingerprinted, []);
+    assert!(
+        committed
+            .problems
+            .errors()
+            .iter()
+            .any(|e| { e.feature() == Some("p0000001") && e.code() == ErrorCode::Drift }),
+        "{:?}",
+        committed.problems.errors()
+    );
+    let pad = pad_line(&f);
+    assert!(pad.contains(r#""volume": 1,"#), "{pad} (was {stale})");
+    assert!(
+        std::fs::read_to_string(&f.path)
+            .unwrap()
+            .contains(r#""value": "=reach""#)
+    );
+}
+
+#[test]
+fn a_parameter_set_after_a_format_in_the_transaction_reaches_its_sketch_and_pad() {
+    // The sketch's text is as format wrote it, but its dimension's value isn't, so it's the
+    // edits' again, and so is its pad. The solver gives back what it's sent from then on: the
+    // corners (20, 0), (24, 0), (24, 2), and (20, 7) that format wrote, an area of
+    // 4 · (2 + 7) / 2 = 18, so the pad, 10 high, measures 180.
+    let (f, sketches, _) = driven_sketch_and_stale_pad();
+    f.begin();
+    let formatted = answer(f.sessions.format(&f.id, Some(vec![id("s0000001")]), true))
+        .result
+        .unwrap();
+    assert!(formatted.changed);
+    assert_eq!(formatted.resolved, [id("s0000001")]);
+    sketches.answer(|system| Ok(silico_core::fake::FakeSketches::as_sent(system)));
+    let thirty = silico_core::document::json::read(b"30").unwrap();
+    let set = answer(f.sessions.set_parameter(
+        &f.id,
+        f.revision(),
+        "w".to_owned(),
+        "value".to_owned(),
+        thirty,
+    ))
+    .result
+    .unwrap();
+    assert!(set.changed);
+    let committed = answer(f.sessions.commit(&f.id)).result.unwrap();
+    assert!(committed.written);
+    assert!(
+        committed.refingerprinted.contains(&id("p0000001")),
+        "{:?}",
+        committed.refingerprinted
+    );
+    assert!(
+        !committed
+            .problems
+            .errors()
+            .iter()
+            .any(|e| e.code() == ErrorCode::Drift),
+        "{:?}",
+        committed.problems.errors()
+    );
+    let pad = pad_line(&f);
+    assert!(pad.contains(r#""volume": 180,"#), "{pad}");
 }

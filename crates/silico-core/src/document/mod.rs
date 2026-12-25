@@ -20,6 +20,7 @@ mod pattern_gate;
 mod plane;
 mod quantity;
 mod reach;
+mod readers;
 mod sketch;
 pub mod sketch_edit;
 mod sketch_gate;
@@ -32,7 +33,7 @@ pub(crate) use decode::{
     angle_suggestion, area_suggestion, field_name, length_suggestion, shown_number,
 };
 
-pub(crate) use decode::{optional_members, string_refused};
+pub(crate) use decode::{new_parameter, optional_members, parameter_value, string, string_refused};
 pub use diff::{Change, ParameterChange, ParameterField, diff, diff_parameters, diff_until};
 pub use draft::{MAX_DRAFT_NDEG, MIN_DRAFT_NDEG, NeutralPlane};
 pub use fingerprint::{Difference, Fingerprint, MEASURE_DECIMALS, Measure};
@@ -55,6 +56,9 @@ pub use parameter::{
     ParameterValue, parameter_keys, well_formed_name,
 };
 pub use parameter_gate::evaluate as evaluate_parameters;
+pub(crate) use parameter_gate::{
+    ANOTHER_NAME, judged as judged_parameters, misspelling, reservation,
+};
 pub use pattern::{
     AxisReference, Copies, DirectionReference, LinearDirection, LinearDistribution, MOST_INSTANCES,
     MirrorPlane, OriginAxis, OriginOrName, PatternFeature, PolarDistribution, Skipped,
@@ -67,8 +71,10 @@ pub(crate) use quantity::number_exponent;
 pub use quantity::{
     ANGLE_DECIMALS, Angle, LENGTH_DECIMALS, Length, NumberError, PROPORTION_DECIMALS, Proportion,
 };
-pub(crate) use reach::changed as changed_features;
+pub(crate) use reach::written_features;
 pub use reach::{Before, QuotedIds, net_reach, net_reach_but, with_users};
+pub(crate) use readers::{Holder, readings, readings_of};
+pub use readers::{READERS_LISTED, Reader, Readers};
 pub use sketch::{
     AxisToken, CONSTRAINT_TYPES, Coordinate, DimensionValue, Direction, ElementId, ElementKind,
     FacePlane, FeaturePlane, Form, LineSide, OriginPlane, Plane, Reference, Sketch, SketchArc,

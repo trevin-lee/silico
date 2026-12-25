@@ -254,6 +254,7 @@ The ones that change behaviour Silico would port or avoid (all in 1.1.3):
 | `c6d87e69b5` (2022-03) | A hidden reference's loop recomputed forever | Skip unchanged values |
 | `88962a8c45` (2017-10), `c311bab053` (2023-08) | Relabel and alias rename didn't update expressions | R4 |
 | `5bdfba3a1a` (2025-05) | A renamed dynamic property left its readers dangling | — |
+| `2bf376cffb` (2025-06) | A property's rename wasn't undone or redone | — |
 | `338ca55622` (2017-03, #2894), `ffa1189634` (2024-10, #16846) | A unit, then a constant, accepted as an alias or a property name | R1: still incomplete |
 | `e5c912e0f3` (2025-08, #15558) | A conditional whose condition simplified to a small number took the wrong branch | Truthiness now differs between eval and simplify |
 | `1b9da7e423` (2025-07) | `simplify` of a function freed its arguments | — |
@@ -281,6 +282,8 @@ The bug of N6 (EX:351) is still on main.
 | `Expression.cpp`: `Evaluate.test_evaluate_simple`, `_function`, `_refer_to_var`, and the three `simplify` twins | `1 + 2` is 3, `sqrt(4)` is 2, `sqrt(2 + Var)` with Var 2 is 2, the text unchanged | Yes |
 | `tests/src/App/ExpressionParser.cpp`: `isTokenAConstant`; `functionPARSEQUANT` | Reserved words; a string read as a quantity | Yes; no |
 | `tests/src/App/PropertyExpressionEngine.cpp`: `executeCrossPropertyReference` | `parsequant` of a string property | No |
+| `tests/src/App/Property.cpp`: `RenameProperty` (14) | `renameProperty`, `updateExpressionSameContainer` and `DifferentContainer`, `renamePropertyChain`, `renamePropertyWithExpression`: the readers rewritten; `renameToExistingProperty`, `renameToInvalidProperty`: refused; `undoRenameProperty`, `redoRenameProperty`; static, locked, and other-document properties | Yes (M7.5, `rename_parameter`), but the static, locked, and other-document ones: no counterpart |
+| `tests/src/Mod/Spreadsheet/App/RenameProperty.cpp`: `renameProperty` | A cell that reads a renamed property is rewritten | Yes (M7.5) |
 | `tests/src/App/VarSet.cpp`: `createVarSet`, `addProperty` | A VarSet holds a typed property | Adapt: a parameter added and read |
 | `tests/src/Base/Unit.cpp` (28): `pow_*`, `square_root`, `cube_root`, `zero_root`, `TestPow3div2`, `overflow`, `underflow`, `string_*` | Exponent arithmetic, its bounds, its printing | Yes, if units carry exponents |
 | `tests/src/Base/Quantity.cpp` (19 plus 11 locale): `TestAdd`, `TestSub`, `TestLessOrGreater` (a mismatch throws), `TestPow*`, `TestEqual`, `TestDiv`; `psi_*`, `voltage_*` | Quantity arithmetic and unit errors; conversions | Yes for arithmetic; no for psi and volts |

@@ -141,7 +141,8 @@
           "sketch",
           "pattern",
           "plane",
-          "draft"
+          "draft",
+          "parameters"
         ],
         "type": "string"
       },
@@ -277,6 +278,11 @@
           "pattern",
           "plane",
           "draft",
+          "parameters",
+          "add_parameter",
+          "set_parameter",
+          "rename_parameter",
+          "remove_parameter",
           "reload"
         ],
         "type": "string"

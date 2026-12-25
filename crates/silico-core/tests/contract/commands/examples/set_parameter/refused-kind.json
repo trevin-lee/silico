@@ -1,0 +1,1 @@
+{"code": "invalid_input", "message": "a parameter's kind can't be set", "feature": null, "elements": [], "elements_total": 0, "parameter": "field", "cause": null, "suggestion": "add a parameter of the kind you want, and remove this one", "candidates": [], "ranking": [], "advice": null}

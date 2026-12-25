@@ -6015,11 +6015,10 @@ fn a_close_while_a_redo_waits_asks_first() {
     assert_eq!(never_waits::waits(), 0);
 }
 
-#[test]
-fn ctrl_z_held_down_undoes_once_and_says_nothing() {
-    // Two Ctrl+Z before the first answers (a key held down): Undo is off while a step is
-    // under way, so the second asks nothing, and no "nothing to undo" is said.
-    let f = fixture();
+/// Pin renamed (one edit to undo), then Ctrl+Z pressed twice with the session busy (a key
+/// held down): Undo is off while a step is under way, so the second asks nothing and isn't
+/// told there's nothing to undo. The edit's revision, and what holds the session.
+fn ctrl_z_held_down(f: &Fixture) -> (AppHarness, PathBuf, u64, SessionHeld) {
     let (mut h, path) = f.opened("example.silico", EXAMPLE);
     step_until(&mut h, "its features", |h| shows(h, "Timeline", "Pin"));
     select(&mut h, "Pin");
@@ -6027,33 +6026,77 @@ fn ctrl_z_held_down_undoes_once_and_says_nothing() {
     step_until(&mut h, "the edit answered", |h| {
         h.state().tabs()[0].edits.idle() && offered(h, "Undo")
     });
-    let before = h.state().tabs()[0].revision.number();
-    let (hold, check) = hold_queue(&f, &h, 0);
+    let edited = h.state().tabs()[0].revision.number();
+    let (hold, check) = hold_queue(f, &h, 0);
     for _ in 0..2 {
         h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::Z);
         step(&mut h);
+        assert!(!toast_shown(&h, silico_app::tab::NOTHING_TO_UNDO));
     }
     assert!(!offered(&h, "Undo"));
-    hold.release();
+    (h, path, edited, (Box::new(move || hold.release()), check))
+}
+
+/// Undo off from here on, the edit at revision `edited` undone once: nothing refused, and
+/// no "Nothing to undo" said.
+fn undone_once_unsaid(h: &mut AppHarness, path: &Path, edited: u64) {
+    for _ in 0..20 {
+        step(h);
+        assert!(!offered(h, "Undo"), "Undo offered with nothing to undo");
+        assert!(!toast_shown(h, silico_app::tab::NOTHING_TO_UNDO));
+    }
+    assert!(!anywhere(h, "example.silico *") && offered(h, "Redo"));
+    assert_eq!(h.state().tabs()[0].message, None);
+    // One step: one revision.
+    assert_eq!(h.state().tabs()[0].revision.number(), edited + 1);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), EXAMPLE);
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn ctrl_z_held_down_undoes_once_and_says_nothing() {
+    // Two Ctrl+Z before the first answers: one undo, and no "Nothing to undo" is said.
+    let f = fixture();
+    let (mut h, path, edited, (release, check)) = ctrl_z_held_down(&f);
+    release();
     let _ = check.wait();
-    // From the frame the undo's answer is taken, Undo is off: the one edit undone, before
-    // and after a status of the new revision is read.
+    // Undo is off from the frame that takes the undo's answer, the one edit undone, with one
+    // exception: if that frame read its status before the undo ran, the status still counts
+    // the edit, and Undo stays on until the next frame. Timing decides which happens here;
+    // the next test forces the exception.
     let deadline = Instant::now() + WAIT;
+    let mut moved = false;
     while !(!anywhere(&h, "example.silico *") && offered(&h, "Redo")) {
         step(&mut h);
-        if h.state().tabs()[0].revision.number() > before {
-            assert!(!offered(&h, "Undo"), "Undo offered with nothing to undo");
+        let tab = &h.state().tabs()[0];
+        if tab.revision.number() > edited {
+            let status = tab.status.as_ref().unwrap();
+            let ahead = !moved && status.rebuild.revision.number() == edited;
+            assert!(
+                ahead || !offered(&h, "Undo"),
+                "Undo offered with nothing to undo"
+            );
+            moved = true;
         }
         assert!(Instant::now() < deadline, "never undone");
     }
-    for _ in 0..20 {
-        step(&mut h);
-    }
-    assert_eq!(h.state().tabs()[0].message, None);
-    // One step: one revision.
-    assert_eq!(h.state().tabs()[0].revision.number(), before + 1);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), EXAMPLE);
-    assert_eq!(never_waits::waits(), 0);
+    undone_once_unsaid(&mut h, &path, edited);
+}
+
+#[test]
+fn ctrl_z_held_down_answered_after_a_frames_status_offers_undo_for_that_frame_alone() {
+    // The same, the undo answered between a frame's status and its taking of answers: the
+    // tab is at the undo's revision with a status that still counts one edit to undo, so
+    // Undo stays on (one pressed then waits for the next status, never let go unsaid). The
+    // next frame's status counts none: Undo is off from there on.
+    let f = fixture();
+    let (mut h, path, edited, held) = ctrl_z_held_down(&f);
+    answers_after_the_status_read(&f, &mut h, held, Vec::new());
+    let tab = &h.state().tabs()[0];
+    assert_eq!(tab.revision.number(), edited + 1, "its answer wasn't taken");
+    assert_eq!(tab.transaction().map(|counts| counts.undo), Some(1));
+    assert!(offered(&h, "Undo"));
+    undone_once_unsaid(&mut h, &path, edited);
 }
 
 #[test]
@@ -24878,9 +24921,11 @@ fn same_every_way(entry: &silico_app::shortcuts::Entry, search: bool) {
         Command::LookAt => {
             // In sketch mode, by its keys, by the Sketch Palette's Look At, and by the
             // navigation bar's, each from a view moved off: the same camera (Look At's
-            // own tests check which).
+            // own tests check which). The first meshes read before it: Look At fits their
+            // bodies too.
             let f = fixture();
             let mut h = triangle_opened(&f);
+            meshes_settled(&mut h);
             for way in ways_of(command, search) {
                 by_way(&mut h, way);
                 step(&mut h);
@@ -26747,6 +26792,7 @@ fn sketch_mode_left_alone_asks_for_no_frame_sooner_than_the_idle_one() {
     // (the bar asked nothing).
     let f = fixture();
     let mut h = triangle_in_sketch_mode(&f);
+    meshes_settled(&mut h);
     for _ in 0..10 {
         step(&mut h);
     }
@@ -30133,11 +30179,32 @@ fn extend_clicks_again_once_the_read_of_its_first_extend_has_come() {
 fn extend_clicks_again_after_the_core_refuses_its_extend() {
     // The solver holds na000001's end, pa000002, where it is, as a lock would: the fake's
     // move toward the wall at x = 30 leaves every value as it began (a move elsewhere goes
-    // as the fake's moves go). The preview finds the wall, so a click at (8, 0.2) asks the
-    // extend, and the core refuses it, the end unmoved, in its words.
+    // as the fake's moves go), and its solve with the end there fails. The preview finds the
+    // wall, so a click at (8, 0.2) asks the extend, and the core refuses it, the end unmoved,
+    // in its words.
     let f = fixture();
-    f.sketches.answer_moves(|begin, to| {
+    let held = Arc::new(Mutex::new(None::<usize>));
+    let holds = Arc::clone(&held);
+    f.sketches.answer(move |system| {
+        let mut solved = silico_core::fake::FakeSketches::as_sent(system);
+        let x = holds.lock().unwrap().and_then(|x| system.values.get(x));
+        if x.is_some_and(|x: &f64| *x > 20.0) {
+            solved.status = silico_protocol::SolveStatus::Failed;
+            solved.algorithm = None;
+        }
+        Ok(solved)
+    });
+    f.sketches.answer_moves(move |begin, to| {
         Ok(if to[0] > 20.0 {
+            let silico_protocol::Dragged::Point(point) = begin.dragged else {
+                panic!("an extend drags a point")
+            };
+            let silico_protocol::SketchGeometry::Point(at) =
+                &begin.system.geometry[point.geometry().0 as usize]
+            else {
+                panic!("a point's geometry is a point")
+            };
+            *held.lock().unwrap() = Some(at.x.0 as usize);
             silico_protocol::Moved {
                 status: silico_protocol::SolveStatus::Success,
                 values: Some(begin.system.values.clone()),
@@ -30153,7 +30220,9 @@ fn extend_clicks_again_after_the_core_refuses_its_extend() {
     settled(&mut h);
     let said = h.state().tabs()[0].message.clone().unwrap_or_default();
     assert!(
-        said.contains("changes nothing: its constraints hold its end pa000002 where it is"),
+        said.contains(
+            "changes nothing: its end pa000002 stays where it is, and its constraints don't keep it at the target"
+        ),
         "{said}"
     );
     assert!(anywhere(&h, &said));
@@ -39422,10 +39491,7 @@ fn a_measured_box(f: &Fixture) -> AppHarness {
     describes_a_real_box(f);
     measures_the_box(f);
     let (mut h, _) = f.opened("box.silico", A_BOX);
-    step_until(&mut h, "the model published", |h| {
-        h.state().tabs()[0].published.is_some()
-    });
-    step(&mut h);
+    meshes_settled(&mut h);
     h
 }
 
@@ -39604,6 +39670,7 @@ fn a_refused_document_measure_asks_a_frame_for_when_its_read_is_asked_again() {
     let (time, clock) = hand_clock();
     let (mut h, _) = f.drawn_clocked("box.silico", A_BOX, clock);
     timeline_read(&mut h);
+    meshes_settled(&mut h);
     row_until(&mut h, "Faces", "6");
     step_until(&mut h, "the volume's refusal taken", |h| {
         h.state().tabs()[0].model_measures().retry_at().is_some()
@@ -52518,6 +52585,9 @@ fn the_frame_holds_each_shown_sketchs_strips_in_its_colour_and_none_while_one_is
     let f = fixture();
     under_defined_sketches(&f);
     let (mut h, record) = f.drawn("absorbed.silico", ABSORBED_AND_LOOSE);
+    // The strips are made for the view's scale, which the first meshes set as they place it
+    // at Home: made before that, they're made again after it (the next test).
+    meshes_settled(&mut h);
     step_until(&mut h, "Loose's lines", |_| last_lines(&record).len() == 1);
     let lines = last_lines(&record);
     assert_eq!(lines[0].colour, [0x7a, 0x95, 0xff, 0xff]);
@@ -52587,6 +52657,38 @@ fn the_frame_holds_each_shown_sketchs_strips_in_its_colour_and_none_while_one_is
         last_lines(&record).is_empty()
     });
     assert!(h.state().tabs()[0].shown(&Hideable::Feature(sketch_id("s0000002"))));
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn a_shown_sketchs_strips_made_before_the_first_meshes_are_made_again_at_homes_scale() {
+    // #809. The first meshes held, so Loose's read answers before them: its strips are made
+    // for the stand-in view, 1.1 · 400/√6 = 179.6 mm high by hand (a 100 mm cube from its
+    // corner). The meshes then place the view at Home of Legs, 30 by 20 by 10: 70/√6 = 28.6
+    // mm up and 50/√2 = 35.4 across, so at most 1.1 · 35.4 = 38.9 high in a pane wider than
+    // tall. That's under half the stand-in's, so the strips' scale, a power of two, is
+    // another. Made again from the same read: the same four sides.
+    let f = fixture();
+    under_defined_sketches(&f);
+    let hold = f.kernel.hold(|op| matches!(op, Op::Tessellate { .. }));
+    let (mut h, record) = f.drawn("absorbed.silico", ABSORBED_AND_LOOSE);
+    step_until(&mut h, "Loose's lines", |_| last_lines(&record).len() == 1);
+    let read = |h: &AppHarness| {
+        let reads = &h.state().tabs()[0].sketch_reads;
+        Arc::clone(&reads.held(&sketch_id("s0000002")).unwrap().read)
+    };
+    assert!(!view(&h).placed());
+    let stand_in = ortho_height(view(&h).camera());
+    assert!((stand_in - 1.1 * 400.0 / 6f64.sqrt()).abs() < 1e-9);
+    let (first, of) = (last_lines(&record), read(&h));
+    hold.release();
+    meshes_settled(&mut h);
+    let home = ortho_height(view(&h).camera());
+    assert!(home <= 1.1 * 50.0 / 2f64.sqrt() + 1e-9, "{home}");
+    assert!(Arc::ptr_eq(&read(&h), &of), "read again");
+    let again = last_lines(&record);
+    assert!(!Arc::ptr_eq(&again[0].strips, &first[0].strips));
+    assert_eq!(again, first);
     assert_eq!(never_waits::waits(), 0);
 }
 
@@ -52984,7 +53086,7 @@ fn sketch_mode_turns_square_to_a_new_sketch_as_it_opens_and_back_to_the_view_it_
     let mut h = f.app();
     step(&mut h);
     new_part(&mut h);
-    step(&mut h);
+    step_until(&mut h, "the view placed", |h| view(h).placed());
     let before = view(&h).camera().clone();
     assert!(!looks(&h, front, z));
     begin_sketch_on(&mut h, "Untitled", "XZ plane");
@@ -53033,6 +53135,7 @@ fn a_view_moved_before_the_sketchs_first_read_is_left_as_moved_and_leaving_goes_
     let mut h = f.app();
     step(&mut h);
     new_part(&mut h);
+    step_until(&mut h, "the view placed", |h| view(h).placed());
     step_until(&mut h, "Create Sketch on", |h| {
         h.query_by_role_and_label(Role::Toolbar, "CREATE")
             .and_then(|create| create.query_by_label("Create Sketch"))
@@ -53189,6 +53292,7 @@ fn a_sketch_cancelled_before_its_first_read_never_turns_the_view_when_the_read_c
     let mut h = f.app();
     step(&mut h);
     new_part(&mut h);
+    step_until(&mut h, "the view placed", |h| view(h).placed());
     step_until(&mut h, "Create Sketch on", |h| {
         h.query_by_role_and_label(Role::Toolbar, "CREATE")
             .and_then(|create| create.query_by_label("Create Sketch"))
@@ -53447,6 +53551,8 @@ fn shown_sketches_lines_come_back_as_they_were_after_a_turned_visit_to_sketch_mo
     let f = fixture();
     under_defined_sketches(&f);
     let (mut h, record) = f.drawn("absorbed.silico", ABSORBED_AND_LOOSE);
+    // The view at Home, where the first meshes place it, before anything of it is noted.
+    meshes_settled(&mut h);
     step_until(&mut h, "Loose's lines", |_| last_lines(&record).len() == 1);
     let sides = |lines: &[silico_app::sketch::lines::FrameLines]| -> Vec<Vec<[f64; 3]>> {
         (0..lines[0].strips.len())
@@ -53454,9 +53560,6 @@ fn shown_sketches_lines_come_back_as_they_were_after_a_turned_visit_to_sketch_mo
             .collect()
     };
     let first = sides(&last_lines(&record));
-    for _ in 0..10 {
-        step(&mut h);
-    }
     let before = view(&h).camera().clone();
     double_click(&mut h, "Browser", "Loose");
     sketch_read(&mut h);
@@ -53745,6 +53848,7 @@ fn look_at_a_sketch_whose_face_broke_says_its_planes_problem_and_the_view_stays(
         .unwrap_err();
     double_click(&mut h, "Browser", "Top");
     sketch_read(&mut h);
+    meshes_settled(&mut h);
     let before = view(&h).camera().clone();
     h.key_press_modifiers(Modifiers::COMMAND, Key::Num8);
     let want = format!("Look At: {}", problem.message());
@@ -53822,9 +53926,7 @@ fn look_at_on_a_curved_face_says_to_select_a_flat_one_and_turns_to_its_flat_cap(
     let f = fixture();
     describes_a_pin(&f);
     let (mut h, _) = f.opened("pin.silico", A_PIN);
-    step_until(&mut h, "the model published", |h| {
-        h.state().tabs()[0].published.is_some()
-    });
+    meshes_settled(&mut h);
     use silico_app::selection::How;
     h.state_mut().tabs_mut()[0]
         .selection_mut()
@@ -53887,9 +53989,7 @@ fn look_at_on_a_face_the_core_couldnt_measure_says_so_and_the_view_stays() {
             .then(|| Error::new(ErrorCode::KernelFailed, "the block isn't described"))
     });
     let (mut h, _) = f.opened("box.silico", A_BOX);
-    step_until(&mut h, "the model published", |h| {
-        h.state().tabs()[0].published.is_some()
-    });
+    meshes_settled(&mut h);
     select_in_box(&mut h, &["Face6"]);
     step_until(&mut h, "its measures refused", |h| {
         let tab = &h.state().tabs()[0];
@@ -54316,9 +54416,7 @@ fn the_navigation_bars_look_at_on_a_cylindrical_face_says_so_and_the_view_stays(
     describes_the_box_as(&f, description);
     measures_the_box(&f);
     let (mut h, _) = f.opened("box.silico", A_BOX);
-    step_until(&mut h, "the model published", |h| {
-        h.state().tabs()[0].published.is_some()
-    });
+    meshes_settled(&mut h);
     select_in_box(&mut h, &["Face6"]);
     step_until(&mut h, "measured", |h| {
         shows(h, "Properties", "Cylindrical face · Block")
@@ -57864,6 +57962,8 @@ fn behind_the_shortcut_sheet_the_window_is_painted_as_it_is_with_none_open() {
     step_until(&mut h, "its features", |h| shows(h, "Timeline", "Hole"));
     pointer_away(&mut h);
     settled(&mut h);
+    // The view at Home, where the first meshes place it: the ground grid is drawn by it.
+    meshes_settled(&mut h);
     for _ in 0..5 {
         step(&mut h);
     }
@@ -62947,6 +63047,7 @@ fn s_opens_the_command_search_with_its_field_focused_anywhere_but_while_typing()
     // In a document, and not while a field has the keyboard: the S is the field's.
     let (mut h, _) = f.opened("example.silico", EXAMPLE);
     step_until(&mut h, "its features", |h| shows(h, "Timeline", "Pin"));
+    meshes_settled(&mut h);
     select(&mut h, "Pin");
     name_field(&h).focus();
     step(&mut h);
