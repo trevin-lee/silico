@@ -1,4 +1,5 @@
-//! Studies at the ends of what one may be, by the same road, each with its answer by hand.
+//! Studies the file has none like, by the same road, each with its answer by hand: at the ends of
+//! what one may be, and of two fixtures that meet.
 
 use serde_json::{Value, json};
 use silico_core::document::Length;
@@ -33,27 +34,27 @@ fn bar(scale: f64) -> Shape {
     bar
 }
 
-/// What `bar` comes to on elements of `size`, of `modulus` in megapascals. Run again it comes to
+/// What `body` comes to on elements of `size`, of `modulus` in megapascals. Run again it comes to
 /// the same, to the bit.
 fn run(
-    bar: Shape,
+    body: Shape,
     size: f64,
     [modulus, ratio]: [f64; 2],
     fixtures: Value,
     loads: Value,
 ) -> Outcome {
     let case = json!({
-        "name": "extreme", "row": "", "kind": "exact", "shape": "bar", "note": "",
+        "name": "extreme", "row": "", "kind": "exact", "shape": "body", "note": "",
         "material": {"elastic_modulus": modulus, "poisson_ratio": ratio},
         "fixtures": fixtures, "loads": loads, "expected": [],
     });
     let case: Case = serde_json::from_value(case).unwrap();
-    let mut road = Road::new([("bar".to_string(), bar)].into());
-    let built = road.built("bar");
+    let mut road = Road::new([("body".to_string(), body)].into());
+    let built = road.built("body");
     let on = OnBody {
         case: &case,
-        name: "bar",
-        shape: &road.shapes["bar"],
+        name: "body",
+        shape: &road.shapes["body"],
         built: &built,
         solver: &road.solver(),
     };
@@ -176,6 +177,7 @@ fn two_rollers_nearly_parallel_hold_what_they_can() {
     }
     bar.volume = sides * 50.0;
     bar.area = bar.faces.values().map(|face| face.area).sum();
+    bar.automatic_size = libm::cbrt(bar.volume) / 10.0;
     let fixtures = json!([{"type": "roller", "faces": ["x0"]}, {"type": "roller", "faces": ["x1"]}, {"type": "roller", "faces": ["z0"]}]);
     let loads = json!([{"type": "force", "force": 1, "share": "each", "faces": ["y1"], "along": "y", "reversed": false}]);
     let outcome = run(bar, 5.0, [210_000.0, 0.0], fixtures, loads);
@@ -184,4 +186,30 @@ fn two_rollers_nearly_parallel_hold_what_they_can() {
         let off = norm(sub(pushed.force, by_hand)) / 1e4;
         assert!(within(off, 1e-6), "{:?}, not {by_hand:?}", pushed.force);
     }
+}
+
+/// A block 60 × 40 × 30 fixed at its base by one fixture and at one end by another, and pushed by
+/// 1,000 N along −x over its top. The faces meet along an edge, whose nodes are both's. Statics
+/// has what the two push back with together: 1,000 N, and (0, 30, −20) N m about the origin. A
+/// node left out of either, or counted whole in both, would show in that.
+#[test]
+fn two_fixtures_that_meet_push_back_the_load_between_them() {
+    let block = file::read().shapes.remove("block").unwrap();
+    let fixtures = json!([{"type": "fixed", "faces": ["x0"]}, {"type": "fixed", "faces": ["z0"]}]);
+    let loads = json!([{"type": "force", "force": 1000, "share": "each", "faces": ["z1"], "along": "x", "reversed": true}]);
+    let outcome = run(block, 5.0, STEEL, fixtures, loads);
+    let [end, base] = &outcome.reactions.fixtures[..] else {
+        panic!("{:?}", outcome.reactions);
+    };
+    for both in [end, base] {
+        assert!(both.force[0] > 100.0, "{both:?}");
+    }
+    let origin = [0.0; 3];
+    let sum = |one: [f64; 3], other: [f64; 3]| std::array::from_fn(|axis| one[axis] + other[axis]);
+    let force = sum(end.force, base.force);
+    let moment = sum(end.moment(origin), base.moment(origin));
+    let off = norm(sub(force, [1000.0, 0.0, 0.0])) / 1000.0;
+    assert!(within(off, 1e-10), "{force:?}");
+    let off = norm(sub(moment, [0.0, 30_000.0, -20_000.0])) / 30_000.0;
+    assert!(within(off, 1e-10), "{moment:?}");
 }
