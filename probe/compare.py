@@ -1,9 +1,15 @@
 # The names each design's last solid has, swept as main sweeps it and as this branch does.
 import collections, glob, itertools, json, re, sys
 want = json.load(open(sys.argv[3])) if len(sys.argv) > 3 else {}
-def load(path):
-    for f in sorted(glob.glob(path + '.*'), key=lambda f: int(f.rsplit('.', 1)[1])):
-        for doc, rows in itertools.groupby((json.loads(l) for l in open(f)), key=lambda d: d['doc']): yield doc, list(rows)
+def rows(f):
+    for l in open(f):
+        try: yield json.loads(l)
+        except ValueError: return  # A run cut off by its time limit.
+def pairs(a, b):  # Each thread's file holds the same designs in the same order.
+    n = len(glob.glob(a + '.*'))
+    for t in range(n):
+        by = [itertools.groupby(rows('%s.%d' % (p, t)), key=lambda d: d['doc']) for p in (a, b)]
+        for (x, ra), (y, rb) in zip(*by): yield x, list(ra), y, list(rb)
 def judge(rows, w):
     last = rows[-1]
     if last.get('volume') is None: return 'refused'
@@ -16,7 +22,7 @@ def head(n): return re.sub(r'\b[a-z0-9]{8}\.', '', n).split(' ')[0]
 def away(a, b): return max(abs(x - y) for x, y in zip(a, b))
 tot = collections.Counter(); byname = collections.Counter(); where = collections.Counter(); turned = collections.Counter(); faced = collections.Counter(); shown = collections.defaultdict(list); swaps = collections.Counter()
 hand = []
-for (doc, ra), (other, rb) in zip(load(sys.argv[1]), load(sys.argv[2])):
+for doc, ra, other, rb in pairs(sys.argv[1], sys.argv[2]):
     assert doc == other, (doc, other)
     if not want: hand.append((doc, ra, rb))
     w = want.get(doc); kinds = (judge(ra, w), judge(rb, w)) if w else ('hand', 'hand'); tot[kinds] += 1

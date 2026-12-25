@@ -76,7 +76,7 @@ fn solids(name: &str, model: &Model) -> Vec<Value> {
                 }
                 out.push(json!({"doc": name, "feature": id.as_str(), "type": feature.operation.type_name(),
                     "volume": s.map(|s| s.volume), "area": s.map(|s| s.area), "center": s.map(|s| s.center),
-                    "bounds": s.and_then(|s| s.bounds), "valid": s.map(|s| s.valid), "solids": s.map(|s| s.solids),
+                    "bounds": s.and_then(|s| s.bounds), "valid": s.map(|s| s.valid), "solids": topology.map(|t| t.solid_faces.len()),
                     "elements": elements}));
             }
             Some(FeatureOutcome::Failed(e)) => {

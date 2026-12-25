@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The two-sided sweep, before the change and after it, on one machine.
 set -uo pipefail
-tests=8572fa7fe9eb1764f84b7a3f63c897a217daecb8 change=a1699f24ff77b9ae26aa41471c981446a5b82b0e
+tests=8572fa7fe9eb1764f84b7a3f63c897a217daecb8 change=c5625e32e6bbd1417e5137b25a42891784f415b2
 pixi install -e oracle 2>&1 | tail -1
 worker=target/debug/silico-kernel-worker
 python3 probe/hand.py probe/hand && python3 probe/natural.py probe/natural
@@ -12,7 +12,7 @@ side() {
   echo "=== $1: build"
   pixi run cargo build -p silico-kernel --bins --example two_sided_names 2>&1 | grep -E "^(error|warning: unused)|Finished|-->" | head -40
   echo "=== $1: the tests"
-  pixi run cargo nextest run --no-fail-fast -p silico-kernel --test all_naming -E 'test(/two_sided|side_edge_runs/)' 2>&1 | grep -vE "^ +(Compiling|Downloaded|Fresh)" | tail -150
+  pixi run cargo nextest run --no-fail-fast -p silico-kernel --test all_naming -E 'test(/two_side|side_edge_runs/)' 2>&1 | grep -vE "^ +(Compiling|Downloaded|Fresh)" | tail -150
   echo "=== $1: the hand designs"
   target/debug/examples/two_sided_names /tmp/hand.list "/tmp/hand-$1" $worker 1
   echo "=== $1: the oracle"
