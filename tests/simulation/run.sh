@@ -5,8 +5,8 @@
 # taken or refused by their balance as they should be (thin.py), and the platform's math the
 # studies' solves call and take constants from (math_calls.py). The two files are one build's on
 # both platforms, so passing on each is agreeing with the other.
-# What was found is left in OUT, to read or to put in those files' place once it's known why it
-# changed.
+# What was found is left in OUT. The two files are a reference, as those of tests/determinism are:
+# they're changed only once it's known why, with the maintainer's approval.
 # Run through pixi:  pixi run test-ccx
 # Usage: run.sh CCX [OUT]
 set -euo pipefail

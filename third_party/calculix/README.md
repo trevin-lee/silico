@@ -28,7 +28,7 @@ conda-forge's, for its `calculix` package (its feedstock at `1685b023`, 2026-11-
 | 0004, 0005, 0007, 0013 | Fluid networks: a table read by the wrong axis at its edges, an argument left out of a call, a neighbour not found, and two loops that tested the wrong element |
 | 0006 | Face-to-face contact with a pressure given by a table |
 | 0008 to 0012, 0014, 0015 | Malformed input that crashed, hung, or read past an array: each now ends with `*ERROR` and exit 201 |
-| 0016, Silico's | `cubtri.f` isn't called, since it's left out (*Licences*) |
+| 0016, Silico's | The one call of `cubtri.f`, which is never reached, is an error, since that file is left out (*Licences*) |
 | 0017, Silico's | Three fluid routines asked OpenMP which thread they're on |
 | spooles 0001 | Three pointers given where a number was meant |
 | 0002 | An index that overflowed past about 46,000 fronts |
@@ -61,4 +61,4 @@ A reading of the sources, not legal advice. The first four rows' texts are in `t
 - **The linked program isn't given to anyone yet:** it goes in no release, no artifact, and no cache. It can be built and run. No terms satisfy both the GPL's version 2 alone and the AGPL, so what's in it has to be under terms version 2 takes, and so do the scripts that build it, which version 2 counts as its source. The maintainer settles that by granting this directory under GPL-2.0-or-later.
 - **Nor does CI keep what's compiled,** which holds patches 0016 and 0017, in a cache that others can read. Each run compiles it again, in about two minutes.
 - **Once it can be given, its source goes with it,** or an offer of it: `target/ccx/src`, which is what was compiled, patches and all, and this directory, which compiles it.
-- **`cubtri.f` is left out.** It's ACM's Algorithm 584, whose terms are non-commercial. CalculiX calls it for the radiation between two faces that touch; such a study now ends with an error.
+- **`cubtri.f` is left out.** It's ACM's Algorithm 584, whose terms are non-commercial. CalculiX has one call of it, for radiation, behind a test that's never true in 2.24 (`factor` is 0, calcview.f), so no result changes. Patch 0016 puts an error in the call's place.

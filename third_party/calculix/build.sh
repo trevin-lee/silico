@@ -69,7 +69,7 @@ esac
 # Everything that affects what's cached, with no paths, so checkouts share builds.
 stamp=$(
   {
-    cat "$here/VERSION" "$here/series" "$0"
+    cat "$here/VERSION" "$here/series" "$here/spooles-licence.txt" "$here/patches/conda-forge-licence.txt" "$0"
     while read -r p; do cat "$here/patches/$p"; done < "$here/series"
     "$cc" --version | head -1
     ls "$CONDA_PREFIX/conda-meta" | grep '\.json$'
@@ -90,7 +90,9 @@ fetch() {
     mv "$part" "$file"
   fi
   if [ "$(sha256_of "$file" | cut -d' ' -f1)" != "$(read_key "$1_sha256")" ]; then
-    echo "ccx: checksum mismatch for $file (expected $(read_key "$1_sha256"))" >&2
+    # Not kept, so that the next build downloads it again.
+    rm -f "$file"
+    echo "ccx: what came from $(read_key "$1_url") isn't what it was: its hash isn't $(read_key "$1_sha256")" >&2
     exit 1
   fi
   mkdir -p "src/$1"
@@ -156,6 +158,8 @@ build() {
   echo "$stamp" > install/.stamp
 }
 
+# No program is left from an older build if this one fails.
+rm -f "$out/ccx"
 if use_entry; then
   how="up to date"
 else
@@ -174,7 +178,7 @@ else
   how=built
 fi
 
-# The link, in this checkout alone. The new program replaces the old at once, or not at all.
+# The link, in this checkout alone. It gets its name once it has passed its check.
 lib=$out/install/lib
 # shellcheck disable=SC2086
 gfortran $link -o "$out/ccx.new" "$lib/CalculiX.o" "$lib/libcalculix.a" "$lib/libspooles.a" "$lib/libarpack.a" "$lib/liblapack.a" -lm

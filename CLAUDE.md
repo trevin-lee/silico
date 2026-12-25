@@ -80,8 +80,8 @@ pixi run gate      # every check on the committed tree: workspace lints, cargo-d
                    # (CI runs its parts side by side: bash tests/gate.sh lint | test count:K/N | stress)
 pixi run app       # build everything in release and open the app
 pixi run ccx       # build CalculiX's solver, the simulation workspace's, from source (third_party/calculix; a minute
-                   # or two when inputs change). Never put it, or what it's compiled from, in a release, an
-                   # artifact, or CI's cache until the maintainer grants its licence (that README.md, Licences)
+                   # or two when inputs change). Never put it, compiled or linked, in a release, an artifact, or
+                   # CI's cache until the maintainer grants its licence (that README.md, Licences)
 pixi run test-ccx  # its answers compared with those by hand, and with every digit and bit it's been found to give
 pixi run view      # the kernel's parts (a box, fillets, the primitives) in Rerun, edges labelled Edge1, ...
 pixi run oracle    # every case in tests/oracle compared with FreeCAD

@@ -82,6 +82,10 @@ fi
 expect_pass "check-math-imports --allow" bash "$scripts/check-math-imports.sh" --allow "sin pow" "$tmp/libTKFake.$lib_ext"
 expect_fail_with "check-math-imports --allow (another function)" "libTKFake.$lib_ext: pow" \
   bash "$scripts/check-math-imports.sh" --allow "sin po" "$tmp/libTKFake.$lib_ext"
+expect_fail_with "check-math-imports --allow (a list over two lines)" "libTKFake.$lib_ext: pow" \
+  bash "$scripts/check-math-imports.sh" --allow $'sin\n  cos ' "$tmp/libTKFake.$lib_ext"
+expect_fail_with "check-math-imports --allow (an empty list)" "libTKFake.$lib_ext: pow" \
+  bash "$scripts/check-math-imports.sh" --allow "" "$tmp/libTKFake.$lib_ext"
 expect_pass "check-math-imports" bash "$scripts/check-math-imports.sh" "$out/install/lib"
 
 # TKernel may enable traps, but its other math is checked like any library's.

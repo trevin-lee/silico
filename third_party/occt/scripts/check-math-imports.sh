@@ -9,10 +9,10 @@
 # Usage: check-math-imports.sh [--allow "<function>..."] <file or dir>...
 set -euo pipefail
 
-allowed='^$'
+allowed=""
 named=""
 if [ "${1-}" = --allow ]; then
-  allowed="^(${2// /|})\$"
+  allowed=$(tr -s '[:space:]' '\n' <<< "$2" | sort -u)
   named=", and any of: $2"
   shift 2
 fi
@@ -94,7 +94,9 @@ fi
 bad=""
 for f in "${files[@]}"; do
   math=$(comm -12 <(imports_of "$f") <(echo "$system_math"))
-  inexact=$(echo "$math" | grep -vE "$exact" | grep -vE "$trap_enable" | grep -vE "$allowed" || true)
+  # Whole names, compared as names: a pattern made of the list lets everything by once it's
+  # malformed.
+  inexact=$(comm -23 <(echo "$math" | grep -vE "$exact" | grep -vE "$trap_enable" || true) <(echo "$allowed"))
   traps=$(echo "$math" | grep -E "$trap_enable" || true)
   case "$(basename "$f")" in libTKernel.*) traps="" ;; esac
   for s in $inexact $traps; do bad="$bad\n  $(basename "$f"): $s"; done

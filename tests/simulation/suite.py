@@ -54,9 +54,13 @@ def solve(ccx, counted, tests, files, deck):
 
 def compare(linux, other):
     a, b = ({row["deck"]: row for row in map(json.loads, open(path))} for path in (linux, other))
-    ended = sorted(deck for deck in a.keys() | b.keys() if a.get(deck, {}).get("ended") != b.get(deck, {}).get("ended"))
-    done = [deck for deck in sorted(a) if deck not in ended and a[deck]["ended"] == "exit 0" and a[deck]["finished"] and b[deck]["finished"]]
+    how = lambda rows, deck: [rows.get(deck, {}).get(what) for what in ("ended", "finished")]
+    ended = sorted(deck for deck in a.keys() | b.keys() if how(a, deck) != how(b, deck))
+    alike = [deck for deck in sorted(a) if deck not in ended]
+    done = [deck for deck in alike if how(a, deck) == ["exit 0", True]]
+    left = [deck for deck in alike if how(a, deck) == ["exit 0", False]]
     print(f"{len(a)} decks, {len(ended)} of which ended otherwise on the other: {' '.join(ended)}")
+    print(f"{len(left)} ended with exit 0 on both and never said they finished: {' '.join(left)}")
     apart = 0
     for calls, decks in (
         ("no inexact math", [deck for deck in done if not set(a[deck]["calls"]) - set(KNOWN) - ESTIMATE]),
