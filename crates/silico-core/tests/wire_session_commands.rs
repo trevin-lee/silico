@@ -1097,7 +1097,8 @@ fn a_new_feature_given_null_where_the_reader_takes_it_holds_to_its_schema_and_is
         );
     }
     // Null where the reader refuses it, the schema refuses too: a pocket's base, which it
-    // must have, and a name. Each refused by the document's reader, at its field.
+    // must have, a name, and `suppressed`, which is only ever true. Each refused by the
+    // document's reader, at its field.
     for (what, from, to, parameter) in [
         (
             "a pocket's null base",
@@ -1110,6 +1111,12 @@ fn a_new_feature_given_null_where_the_reader_takes_it_holds_to_its_schema_and_is
             r#""name": "Leg holes""#,
             r#""name": null"#,
             "name",
+        ),
+        (
+            "a null suppressed",
+            r#""name": "Leg holes""#,
+            r#""name": "Leg holes", "suppressed": null"#,
+            "suppressed",
         ),
     ] {
         let text = example("add_feature/request").replace(from, to);
