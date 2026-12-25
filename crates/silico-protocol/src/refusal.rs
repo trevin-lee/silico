@@ -186,9 +186,9 @@ pub enum Refusal {
     /// solid, each once and in increasing order, or none where it named none: a face it named,
     /// or those an edge it named joins. Its words are the cause.
     MeshFailed { faces: Vec<u32> },
-    /// A mesh of more `nodes` than the `limit` one may have ([`crate::MAX_MESH_NODES`]). `skin`,
-    /// if they're the skin's alone, the worker having stopped there.
-    TooManyNodes { nodes: u64, limit: u64, skin: bool },
+    /// A mesh of more nodes than the `limit` one may have ([`crate::MAX_MESH_NODES`]): all of a
+    /// `whole` mesh's, or as many as it was sure to pass when the worker stopped it.
+    TooManyNodes { nodes: u64, limit: u64, whole: bool },
     /// A reply the worker made but couldn't send: `bytes` encoded, past the `limit` a frame
     /// may carry ([`crate::MAX_FRAME_LEN`]). Sent in the reply's place, so the worker goes
     /// on, rather than ending as if it had crashed.
@@ -985,10 +985,14 @@ impl Refusal {
                     )
                 }
             }
-            Refusal::TooManyNodes { nodes, limit, skin } => (
+            Refusal::TooManyNodes {
+                nodes,
+                limit,
+                whole,
+            } => (
                 format!(
-                    "the mesh{} has {nodes} nodes, and one may have {limit}",
-                    if *skin { "'s skin alone" } else { "" }
+                    "the mesh {} {nodes} nodes, and one may have {limit}",
+                    if *whole { "has" } else { "would have more than" }
                 ),
                 Some("mesh it at a larger size, which makes fewer".to_owned()),
             ),
@@ -1629,7 +1633,7 @@ mod tests {
             Refusal::TooManyNodes {
                 nodes: 1_000_001,
                 limit: 1_000_000,
-                skin: false,
+                whole: true,
             },
             Refusal::ReplyTooLarge {
                 bytes: 536_870_913,
@@ -2180,22 +2184,22 @@ mod tests {
     }
 
     #[test]
-    fn too_many_nodes_says_how_many_and_whether_the_skin_alone_has_them() {
-        let said = |skin| {
+    fn too_many_nodes_says_how_many_and_whether_there_would_have_been_more() {
+        let said = |whole| {
             let refusal = Refusal::TooManyNodes {
                 nodes: 1_204_118,
                 limit: 1_000_000,
-                skin,
+                whole,
             };
             refusal.describe(None, &|e| e.to_string()).message
         };
         assert_eq!(
-            said(false),
+            said(true),
             "the mesh has 1204118 nodes, and one may have 1000000"
         );
         assert_eq!(
-            said(true),
-            "the mesh's skin alone has 1204118 nodes, and one may have 1000000"
+            said(false),
+            "the mesh would have more than 1204118 nodes, and one may have 1000000"
         );
     }
 

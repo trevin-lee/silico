@@ -1,6 +1,7 @@
 // The STEP worker's C++ (docs/ports/step-export.md): see step.h.
 
 #include "silico-kernel/cpp/step.h"
+#include "silico-kernel/cpp/bytes.h"
 #include "silico-kernel/src/bin/silico-step-worker.rs.h"
 
 #include <APIHeaderSection_MakeHeader.hxx>
@@ -51,44 +52,11 @@
 #include <cstdint>
 #include <istream>
 #include <sstream>
-#include <streambuf>
 #include <string>
 #include <vector>
 
 namespace silico {
 
-namespace {
-// Reads straight from the caller's bytes, as the kernel bridge does. Seekable, because
-// BinTools moves around in the stream as it reads.
-class ByteStreamBuf : public std::streambuf {
-public:
-  ByteStreamBuf(const char *data, size_t size) {
-    char *begin = const_cast<char *>(data);
-    setg(begin, begin, begin + size);
-  }
-
-protected:
-  pos_type seekoff(off_type off, std::ios_base::seekdir dir,
-                   std::ios_base::openmode which) override {
-    if (!(which & std::ios_base::in)) {
-      return pos_type(off_type(-1));
-    }
-    char *base = dir == std::ios_base::beg   ? eback()
-                 : dir == std::ios_base::cur ? gptr()
-                                             : egptr();
-    const off_type target = (base - eback()) + off;
-    if (target < 0 || target > egptr() - eback()) {
-      return pos_type(off_type(-1));
-    }
-    setg(eback(), eback() + target, egptr());
-    return pos_type(target);
-  }
-
-  pos_type seekpos(pos_type pos, std::ios_base::openmode which) override {
-    return seekoff(off_type(pos), std::ios_base::beg, which);
-  }
-};
-} // namespace
 // OCCT's messages, as Rust strings, any byte that isn't UTF-8 replaced: a message is never a
 // reason for the worker to stop.
 rust::Vec<rust::String> StepOut::unwritten_messages() const {

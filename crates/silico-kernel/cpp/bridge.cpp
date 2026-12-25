@@ -1,4 +1,5 @@
 #include "silico-kernel/cpp/bridge.h"
+#include "silico-kernel/cpp/bytes.h"
 #include "silico-kernel/cpp/sweep.h"
 #include "silico-kernel/cpp/wire.h"
 #include "silico-kernel/cpp/boolean.h"
@@ -2954,39 +2955,6 @@ bool is_valid(const Shape &shape) { return BRepCheck_Analyzer(shape.shape).IsVal
 std::unique_ptr<std::string> shape_to_brep(const Shape &shape) {
   return std::make_unique<std::string>(brep_bytes(shape.shape));
 }
-
-namespace {
-// Reads straight from the caller's bytes, without copying them into a string first.
-// Seekable, because BinTools moves around in the stream as it reads.
-class ByteStreamBuf : public std::streambuf {
-public:
-  ByteStreamBuf(const char *data, size_t size) {
-    char *begin = const_cast<char *>(data);
-    setg(begin, begin, begin + size);
-  }
-
-protected:
-  pos_type seekoff(off_type off, std::ios_base::seekdir dir,
-                   std::ios_base::openmode which) override {
-    if (!(which & std::ios_base::in)) {
-      return pos_type(off_type(-1));
-    }
-    char *base = dir == std::ios_base::beg   ? eback()
-                 : dir == std::ios_base::cur ? gptr()
-                                             : egptr();
-    const off_type target = (base - eback()) + off;
-    if (target < 0 || target > egptr() - eback()) {
-      return pos_type(off_type(-1));
-    }
-    setg(eback(), eback() + target, egptr());
-    return pos_type(target);
-  }
-
-  pos_type seekpos(pos_type pos, std::ios_base::openmode which) override {
-    return seekoff(off_type(pos), std::ios_base::beg, which);
-  }
-};
-} // namespace
 
 std::unique_ptr<Shape> shape_from_brep(rust::Slice<const uint8_t> brep) {
   ByteStreamBuf buffer(reinterpret_cast<const char *>(brep.data()), brep.size());

@@ -2632,6 +2632,18 @@ fn history_of(
     Ok(history)
 }
 
+/// Nothing, if `shape` is one solid with nothing loose beside it; if not, what `operation` on it
+/// is refused for.
+pub fn check_one_solid(shape: &Shape, operation: Operation) -> Result<(), KernelError> {
+    let inner = shape.get()?;
+    let counts = element_counts(&ffi::count_elements(inner)?);
+    let loose = silico_protocol::loose_elements(counts, &topology(&ffi::topology(inner)?, counts)?);
+    match silico_protocol::one_solid_refusal(operation, counts, loose, &[]) {
+        Some(refusal) => Err(KernelError::new(refusal)),
+        None => Ok(()),
+    }
+}
+
 /// The bridge's counts as the protocol's.
 fn element_counts(counts: &ffi::Counts) -> ElementCounts {
     ElementCounts {

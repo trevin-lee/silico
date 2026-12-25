@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{InvalidParameter, MAX_LENGTH, ShapeData, format_number};
 
-/// The most nodes a mesh may have. The worker counts them, once the skin is made and once the
-/// mesh is, and never estimates them.
+/// The most nodes a mesh may have. The worker counts them, and never estimates them: as they're
+/// made, so a mesh far past it is stopped early, and once the mesh is whole.
 pub const MAX_MESH_NODES: u32 = 1_000_000;
 
 /// A solid to mesh ([`crate::Op::MeshSolid`]). The worker has no sizes of its own, so these are
@@ -144,7 +144,11 @@ mod tests {
 
     #[test]
     fn a_mesh_of_one_size_and_the_ends_of_each_range_can_be_asked_for() {
-        for (size, least) in [(1.0, 1.0), (1e6, 1e-6), (f64::MIN_POSITIVE, f64::MIN_POSITIVE)] {
+        for (size, least) in [
+            (1.0, 1.0),
+            (1e6, 1e-6),
+            (f64::MIN_POSITIVE, f64::MIN_POSITIVE),
+        ] {
             let mut asked = asked();
             (asked.size, asked.least) = (size, least);
             (asked.per_turn, asked.growth) = (3, f64::MIN_POSITIVE);

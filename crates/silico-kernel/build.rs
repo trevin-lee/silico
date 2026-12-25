@@ -1,5 +1,6 @@
-//! Builds the cxx bridge with Silico's deterministic recipe (target/occt/recipe.env,
-//! written by `pixi run occt`) and links OCCT, libc++, and the libm shim.
+//! Builds the cxx bridges with Silico's deterministic recipe (target/occt/recipe.env,
+//! written by `pixi run occt`) and links OCCT, libc++, and the libm shim, and Gmsh (`pixi run
+//! gmsh`) into the mesh worker.
 //!
 //! The shim is linked into every executable of this crate (the worker, test binaries,
 //! benches, examples) as a link argument, so the bridge's math and Rust's own come from
@@ -23,6 +24,10 @@ const STEP_LIBS: &[&str] = &["TKDESTEP", "TKXCAF", "TKXSBase", "TKLCAF", "TKCDF"
 
 /// The STEP worker's executable, which alone links [`STEP_LIBS`] and the STEP bridge.
 const STEP_WORKER: &str = "silico-step-worker";
+
+/// The mesh worker's executable, which alone links Gmsh (third_party/gmsh) and its bridge. Gmsh
+/// calls no OCCT library but [`OCCT_LIBS`].
+const MESH_WORKER: &str = "silico-mesh-worker";
 
 /// The OCCT libraries the bridge calls into directly. Their own dependencies are found
 /// through the libraries themselves.
@@ -104,23 +109,55 @@ fn main() -> BuildResult<()> {
     }
     build.try_compile("silico_kernel_bridge")?;
 
-    // The STEP worker's bridge, compiled apart and linked into its executable alone (no
-    // cargo metadata: cxx_build would link it into every target).
-    let mut step = cxx_build::bridge("src/bin/silico-step-worker.rs");
-    step.file("cpp/step.cpp")
-        .compiler(cxx)
-        .std("c++17")
-        .cpp_link_stdlib(None::<&str>)
-        .cargo_metadata(false)
-        .flag("-isystem")
-        .flag(&occt_include);
-    for flag in get("SILICO_CXXFLAGS")?.split_whitespace() {
-        step.flag(flag);
-    }
-    step.try_compile("silico_step_bridge")?;
-    let out_dir = PathBuf::from(env::var("OUT_DIR")?);
+    // Gmsh's own build, as OCCT's is found: its cache's entry, so the mesh worker's bytes are of
+    // the library it was linked with.
+    let gmsh_link = root.join("target/gmsh/install");
+    let gmsh = fs::read_link(&gmsh_link).map_err(|e| {
+        format!(
+            "can't read the link {}: {e}. Run `pixi run gmsh` first.",
+            gmsh_link.display()
+        )
+    })?;
 
+    // The STEP worker's bridge and the mesh worker's, each compiled apart and linked into its
+    // executable alone (no cargo metadata: cxx_build would link it into every target).
+    let out_dir = PathBuf::from(env::var("OUT_DIR")?);
     let mut out = std::io::stdout().lock();
+    for (worker, source, library, include) in [
+        (STEP_WORKER, "cpp/step.cpp", "silico_step_bridge", None),
+        (
+            MESH_WORKER,
+            "cpp/mesh.cpp",
+            "silico_mesh_bridge",
+            Some(gmsh.join("include")),
+        ),
+    ] {
+        let mut bridge = cxx_build::bridge(format!("src/bin/{worker}.rs"));
+        bridge
+            .file(source)
+            .compiler(cxx)
+            .std("c++17")
+            .cpp_link_stdlib(None::<&str>)
+            .cargo_metadata(false);
+        for system in [Some(occt_include.clone()), include].into_iter().flatten() {
+            bridge.flag("-isystem").flag(system);
+        }
+        for flag in get("SILICO_CXXFLAGS")?.split_whitespace() {
+            bridge.flag(flag);
+        }
+        bridge.try_compile(library)?;
+        writeln!(
+            out,
+            "cargo:rustc-link-arg-bin={worker}={}",
+            out_dir.join(format!("lib{library}.a")).display()
+        )?;
+    }
+    writeln!(
+        out,
+        "cargo:rustc-link-arg-bin={MESH_WORKER}={}",
+        gmsh.join("lib/libgmsh.a").display()
+    )?;
+
     writeln!(out, "cargo:rustc-link-search=native={}", occt_lib.display())?;
     writeln!(
         out,
@@ -130,11 +167,6 @@ fn main() -> BuildResult<()> {
     for lib in OCCT_LIBS {
         writeln!(out, "cargo:rustc-link-lib=dylib={lib}")?;
     }
-    writeln!(
-        out,
-        "cargo:rustc-link-arg-bin={STEP_WORKER}={}",
-        out_dir.join("libsilico_step_bridge.a").display()
-    )?;
     for lib in STEP_LIBS {
         writeln!(out, "cargo:rustc-link-arg-bin={STEP_WORKER}=-l{lib}")?;
     }
@@ -154,8 +186,10 @@ fn main() -> BuildResult<()> {
     for path in [
         "src/lib.rs",
         "src/bin/silico-step-worker.rs",
+        "src/bin/silico-mesh-worker.rs",
         "cpp/bridge.h",
         "cpp/bridge.cpp",
+        "cpp/bytes.h",
         "cpp/arc.h",
         "cpp/sweep.h",
         "cpp/wire.h",
@@ -165,6 +199,8 @@ fn main() -> BuildResult<()> {
         "cpp/loft.h",
         "cpp/step.h",
         "cpp/step.cpp",
+        "cpp/mesh.h",
+        "cpp/mesh.cpp",
         "cxx_env.rs",
         "recipe.rs",
     ] {
@@ -178,5 +214,6 @@ fn main() -> BuildResult<()> {
         install.display()
     )?;
     writeln!(out, "cargo:rerun-if-changed={}", link.display())?;
+    writeln!(out, "cargo:rerun-if-changed={}", gmsh_link.display())?;
     Ok(())
 }

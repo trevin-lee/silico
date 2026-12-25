@@ -25,10 +25,10 @@ use silico_protocol::{
 use silico_protocol::{CopiesOp, Placement};
 use silico_protocol::{Curve, Distance, FaceFrame, FaceRegions, Region, SketchPlane};
 use silico_protocol::{DeckSolved, MemoryWatch, Printed, ProgramEnd, SolveDeck};
-use silico_protocol::{MeshFacet, MeshPiece, MeshSolid, SolidMesh};
 use silico_protocol::{Description, EdgeCurve, EdgeDescription, FaceDescription, Surface};
 use silico_protocol::{DraftStatus, DraftedData, ImageFault};
 use silico_protocol::{FaceOffset, Hand, LooseElements, OffsetStatus, ThickJoin};
+use silico_protocol::{MeshFacet, MeshPiece, MeshSolid, SolidMesh};
 use silico_protocol::{PipeStatus, SweepOrientation, SweepPath};
 
 /// One request per operation. The match gives each variant its own index and every
@@ -1177,7 +1177,7 @@ fn every_result() -> Vec<Result<Reply, Failure>> {
         Err(Failure::new(Refusal::TooManyNodes {
             nodes: u64::MAX,
             limit: 1_000_000,
-            skin: true,
+            whole: false,
         })),
         Err(Failure::new(Refusal::SolverNotStarted {
             program: "/opt/silico/ccx".to_owned(),

@@ -269,7 +269,8 @@ pub fn handle(op: Op) -> Result<Reply, Failure> {
         | Op::MoveOnce { .. }
         | Op::Render(_)
         | Op::ExportStep(_)
-        | Op::SolveDeck(_) => Err(Failure::new(Refusal::OtherWorkersOp {
+        | Op::SolveDeck(_)
+        | Op::MeshSolid(_) => Err(Failure::new(Refusal::OtherWorkersOp {
             op: op.name().to_owned(),
         })),
         Op::Debug(_) => Err(Failure::new(Refusal::TestOperation {
