@@ -40,6 +40,7 @@
 #include <Message_Messenger.hxx>
 #include <STEPControl_Reader.hxx>
 #include <STEPControl_Writer.hxx>
+#include <ShapeAnalysis_Curve.hxx>
 #include <ShapeAnalysis_Surface.hxx>
 #include <ShapeBuild_ReShape.hxx>
 #include <ShapeUpgrade_ShapeDivideClosed.hxx>
@@ -71,8 +72,10 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <numeric>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -730,6 +733,83 @@ static void joint(const string &dir) {
   printf("]}\n");
 }
 
+// The pieces of the solid's edges a mesher gave (three nodes and the edge's number each),
+// against the solid's own edges and the mesh's facets.
+static void pieces(const TopoDS_Shape &shape, const Mesh &m, const string &path, bool swap) {
+  std::ifstream in(path, std::ios::binary);
+  int64_t n = 0;
+  in.read(reinterpret_cast<char *>(&n), 8);
+  vector<std::array<int32_t, 4>> given(size_t(std::max<int64_t>(n, 0)));
+  in.read(reinterpret_cast<char *>(given.data()), n * 16);
+  if (!in) throw Standard_Failure("edge pieces cut short");
+  if (swap) for (auto &p : given) p[3] = p[3] == 1 ? 2 : p[3] == 2 ? 1 : p[3];
+  TopTools_IndexedMapOfShape edges, faces;
+  TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+  TopExp::MapShapes(shape, TopAbs_FACE, faces);
+  TopTools_IndexedDataMapOfShapeListOfShape owners;
+  TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, owners);
+  using Ends = std::pair<int32_t, int32_t>;
+  auto ends_of = [](int32_t a, int32_t b) { return Ends(std::min(a, b), std::max(a, b)); };
+  std::map<Ends, vector<Ends>> sides; // a facet's side: each facet's face, and its middle there
+  for (size_t i = 0; i < m.tris.size(); i++)
+    for (size_t k = 0; k < 3; k++) sides[ends_of(m.tris[i][k], m.tris[i][(k + 1) % 3])].push_back({m.face[i], m.tris[i][k + 3]});
+  std::set<std::pair<Ends, int32_t>> once;
+  std::set<Ends> covered;
+  vector<int64_t> count(size_t(edges.Extent()) + 1, 0);
+  vector<double> length(size_t(edges.Extent()) + 1, 0);
+  int64_t doubled = 0, out_of_range = 0, off_facets = 0, other_middle = 0, other_faces = 0, on_degenerate = 0;
+  double end_gap = 0, middle_gap = 0;
+  ShapeAnalysis_Curve near;
+  for (auto &p : given) {
+    Ends e = ends_of(p[0], p[1]);
+    if (!once.insert({e, p[3]}).second) { doubled++; continue; }
+    covered.insert(e);
+    if (p[3] < 1 || p[3] > edges.Extent()) { out_of_range++; continue; }
+    TopoDS_Edge edge = TopoDS::Edge(edges(p[3]));
+    count[size_t(p[3])]++;
+    if (BRep_Tool::Degenerated(edge)) { on_degenerate++; continue; }
+    auto here = sides.find(e);
+    if (here == sides.end()) { off_facets++; continue; }
+    std::set<int32_t> facets_on, joined;
+    for (auto &f : here->second) { facets_on.insert(f.first); other_middle += f.second != p[2]; }
+    if (const TopTools_ListOfShape *list = owners.Seek(edges(p[3])))
+      for (TopTools_ListIteratorOfListOfShape it(*list); it.More(); it.Next()) joined.insert(faces.FindIndex(it.Value()));
+    other_faces += facets_on != joined;
+    BRepAdaptor_Curve curve(edge);
+    for (size_t k = 0; k < 3; k++) {
+      const V3 &x = m.nodes[size_t(p[k])];
+      gp_Pnt on;
+      double at_parameter = 0;
+      double gap = near.Project(curve, gp_Pnt(x[0], x[1], x[2]), 1e-9, on, at_parameter);
+      (k < 2 ? end_gap : middle_gap) = std::max(k < 2 ? end_gap : middle_gap, gap);
+    }
+    const V3 &a = m.nodes[size_t(p[0])], &b = m.nodes[size_t(p[1])], &c = m.nodes[size_t(p[2])];
+    length[size_t(p[3])] += norm({c[0] - a[0], c[1] - a[1], c[2] - a[2]}) + norm({b[0] - c[0], b[1] - c[1], b[2] - c[2]});
+  }
+  // Where two facets that share a side are on different faces, a piece must lie.
+  int64_t between = 0, uncovered = 0;
+  for (auto &s : sides) {
+    bool differ = false;
+    for (auto &f : s.second) differ |= f.first != s.second[0].first;
+    between += differ;
+    uncovered += differ && !covered.count(s.first);
+  }
+  int64_t real = 0, without = 0;
+  double worst_length = 0;
+  for (int e = 1; e <= edges.Extent(); e++) {
+    if (BRep_Tool::Degenerated(TopoDS::Edge(edges(e)))) continue;
+    real++;
+    without += !count[size_t(e)];
+    GProp_GProps g;
+    BRepGProp::LinearProperties(edges(e), g);
+    if (count[size_t(e)] && g.Mass() > 0) worst_length = std::max(worst_length, std::fabs(length[size_t(e)] / g.Mass() - 1));
+  }
+  printf("{\"pieces\": %zu, \"edges\": %lld, \"degenerate\": %lld, \"doubled\": %lld, \"out_of_range\": %lld, \"on_degenerate\": %lld, \"off_facets\": %lld, \"other_middle\": %lld, \"other_faces\": %lld, "
+         "\"between_faces\": %lld, \"uncovered\": %lld, \"edges_without\": %lld, \"end_gap\": %.9g, \"middle_gap\": %.9g, \"worst_length_error\": %.9g}\n",
+         given.size(), (long long)real, (long long)(edges.Extent() - real), (long long)doubled, (long long)out_of_range, (long long)on_degenerate, (long long)off_facets, (long long)other_middle,
+         (long long)other_faces, (long long)between, (long long)uncovered, (long long)without, end_gap, middle_gap, worst_length);
+}
+
 // A copy whose closed faces (a cylinder's wall, a whole torus) are cut in two along each closed
 // way, and which of the given solid's faces each of the copy's is a piece of.
 static void split_closed(const string &in, const string &out) {
@@ -740,10 +820,17 @@ static void split_closed(const string &in, const string &out) {
   TopoDS_Shape result = tool.Result();
   if (result.IsNull()) result = shape;
   Handle(ShapeBuild_ReShape) context = tool.GetContext();
-  TopTools_IndexedMapOfShape own, now;
+  TopTools_IndexedMapOfShape own, now, own_edges, now_edges;
   TopExp::MapShapes(shape, TopAbs_FACE, own);
   TopExp::MapShapes(result, TopAbs_FACE, now);
-  vector<int> from(size_t(now.Extent()), 0);
+  TopExp::MapShapes(shape, TopAbs_EDGE, own_edges);
+  TopExp::MapShapes(result, TopAbs_EDGE, now_edges);
+  vector<int> from(size_t(now.Extent()), 0), edge_from(size_t(now_edges.Extent()), 0); // 0: a cut inside a face
+  for (int f = 1; f <= own_edges.Extent(); f++) {
+    TopoDS_Shape kept = context.IsNull() ? own_edges(f) : context->Apply(own_edges(f));
+    for (TopExp_Explorer e(kept, TopAbs_EDGE); e.More(); e.Next())
+      if (int g = now_edges.FindIndex(e.Current())) edge_from[size_t(g - 1)] = f;
+  }
   for (int f = 1; f <= own.Extent(); f++) {
     TopoDS_Shape pieces = context.IsNull() ? own(f) : context->Apply(own(f));
     for (TopExp_Explorer e(pieces, TopAbs_FACE); e.More(); e.Next())
@@ -768,6 +855,8 @@ static void split_closed(const string &in, const string &out) {
   save(result, out);
   printf("{\"valid\": %s, \"unrecorded\": %d, \"faces\": [%d, %d], \"from\": [", BRepCheck_Analyzer(result).IsValid() ? "true" : "false", unrecorded, own.Extent(), now.Extent());
   for (size_t i = 0; i < from.size(); i++) printf("%s%d", i ? ", " : "", from[i]);
+  printf("], \"edge_from\": [");
+  for (size_t i = 0; i < edge_from.size(); i++) printf("%s%d", i ? ", " : "", edge_from[i]);
   printf("]}\n");
 }
 
@@ -785,6 +874,7 @@ int main(int argc, char **argv) {
     else if (a.size() == 3 && a[0] == "convert") save(load(a[1]), a[2]);
     else if (a.size() == 3 && a[0] == "trip") trip(a[1], a[2]);
     else if (a.size() >= 3 && a[0] == "check") check(load(a[1]), read_mesh(a[2]), a.size() > 3);
+    else if (a.size() >= 4 && a[0] == "pieces") pieces(load(a[1]), read_mesh(a[2]), a[3], a.size() > 4);
     else if (a.size() == 3 && a[0] == "split") split_closed(a[1], a[2]);
     else if (a.size() == 2 && a[0] == "bad") bad(a[1]);
     else if (a.size() == 2 && a[0] == "joint") joint(a[1]);

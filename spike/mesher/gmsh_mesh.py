@@ -127,6 +127,17 @@ try:
             out.write(np.ascontiguousarray(a, kind).tobytes())
         if job.get("bodies"):  # after the rest: each tetrahedron's solid
             out.write(np.concatenate(bodies).astype("<i4").tobytes())
+    if job.get("pieces"):  # each three-node piece of an edge: its ends, its middle, and the edge's number
+        lines = [np.zeros((0, 4), dtype=np.int64)]
+        for dim, tag in gmsh.model.getEntities(1):
+            types, _, nodes = gmsh.model.mesh.getElements(1, tag)
+            for k, x in zip(types, nodes):
+                if k == 8:
+                    at = place[np.asarray(x).reshape(-1, 3)]
+                    lines.append(np.column_stack([at, np.full(len(at), tag)]))
+        lines = np.concatenate(lines)
+        with open(job["out"] + ".edges", "wb") as out:
+            out.write(np.array([len(lines)], "<i8").tobytes() + np.ascontiguousarray(lines, "<i4").tobytes())
     result["nodes"], result["tets"], result["tris"] = len(xyz), len(tets), len(tris)
 except Exception as e:
     result["error"] = result["error"] or f"reading the mesh: {e}"

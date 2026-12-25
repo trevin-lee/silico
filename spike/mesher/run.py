@@ -92,6 +92,16 @@ def renumber(path, of):
         f.write(np.array([0, *of], "<i4")[face].tobytes())
 
 
+def renumber_pieces(path, of):
+    """An edge's pieces given the edges of the solid before it was split; the cuts' own are left out."""
+    with open(path, "rb") as f:
+        p = np.frombuffer(f.read()[8:], "<i4").reshape(-1, 4).copy()
+    p[:, 3] = np.array([0, *of])[p[:, 3]]
+    p = p[p[:, 3] > 0]
+    with open(path, "wb") as f:
+        f.write(np.array([len(p)], "<i8").tobytes() + np.ascontiguousarray(p, "<i4").tobytes())
+
+
 def read_mesh(path):
     with open(path, "rb") as f:
         data = f.read()
@@ -175,6 +185,8 @@ def run(spec, check=True, keep=None, then=None):
     if have:
         if spec.get("split") and row["outcome"] == "meshed":
             renumber(out, cut["from"])
+            if job.get("pieces"):
+                renumber_pieces(f"{out}.edges", cut["edge_from"])
         with open(out, "rb") as f:
             data = f.read()
         row["sha"] = hashlib.sha256(data).hexdigest()
@@ -185,11 +197,18 @@ def run(spec, check=True, keep=None, then=None):
                 row["check"] = kit("check", f"{SHAPES}/{spec['shape']}.bin", out)
             except Exception as e:
                 row["check_error"] = str(e)[:300]
+        if job.get("pieces") and row["outcome"] == "meshed":
+            with open(f"{out}.edges", "rb") as f:
+                row["sha_edges"] = hashlib.sha256(f.read()).hexdigest()
+            try:
+                row["pieces"] = kit("pieces", f"{SHAPES}/{spec['shape']}.bin", out, f"{out}.edges", *(["swap"] if spec.get("swap") else []))
+            except Exception as e:
+                row["pieces_error"] = str(e)[:300]
         if then and row["outcome"] == "meshed":
             row["then"] = then(out)
         if keep:
             shutil.copy(out, f"{KEEP}/{keep}.mesh")
-    for f in (out, f"{out}.out", f"{out}.err"):
+    for f in (out, f"{out}.edges", f"{out}.out", f"{out}.err"):
         if os.path.exists(f):
             os.remove(f)
     return row
@@ -372,6 +391,9 @@ WHOLE = ["torus", "sketch-features.r0000013", "sketch-features.r0000014", "sketc
          "cone_apex", "naming-scheme-10.k0000006", "lofts.k0000001"]  # what either refused, once each
 
 
+WAYS = [("gmsh", BEST, 5, False), ("gmsh split", BEST, 5, True), ("netgen", N, 10, False), ("netgen split", N, 10, True)]
+
+
 def lines(name, rows, by):
     out = []
     for v in dict.fromkeys(r[by] for r in rows):
@@ -416,6 +438,33 @@ def robust_gmsh():
 
 def robust_netgen():
     robust(N, "robust_netgen")
+
+
+def everywhere():
+    """The ways left standing, on every shape and on both platforms: the edges' pieces, and the same bytes in two processes."""
+    specs, control = [], []
+    for v, base, floor, cut in WAYS:
+        job = dict(base.get("job", {}), pieces=True)
+        spec = lambda s, **kw: dict(base, variant=v, shape=s, h=default_size(s), split=cut, timeout=300, job=dict(job, max=default_size(s), min=default_size(s) / floor), **kw)
+        specs += [spec(s, times=k) for k in range(1 if MAC else 2) for s in keys()]
+        control += [spec(s, swap=True) for s in STUDY]
+    rows = everything("everywhere", specs)
+    lines("everywhere", [r for r in rows if not r["times"]], "variant")
+    out = []
+    for v in dict.fromkeys(r["variant"] for r in rows):
+        mine = [r for r in rows if r["variant"] == v]
+        p = [r["pieces"] for r in mine if r.get("pieces")]
+        by = {}
+        for r in mine:
+            by.setdefault(r["shape"], set()).add((r["outcome"], r.get("sha") if r["outcome"] == "meshed" else None, r.get("sha_edges")))
+        out.append({"variant": v, "checked": len(p), "broken": sum("pieces_error" in r for r in mine), **{k: sum(x[k] for x in p) for k in ("pieces", "doubled", "out_of_range", "on_degenerate", "off_facets", "other_middle", "other_faces", "between_faces", "uncovered", "edges_without")},
+                    **{k: max((x[k] for x in p), default=None) for k in ("end_gap", "middle_gap", "worst_length_error")}, "shapes that differ run to run": [s for s, x in by.items() if len(x) > 1]})
+    table(out, list(out[0]))
+    for r in rows:
+        x = r.get("pieces")
+        if "pieces_error" in r or (x and any(x[k] for k in ("doubled", "out_of_range", "on_degenerate", "off_facets", "other_middle", "other_faces", "uncovered", "edges_without"))):
+            print(r["variant"], r["shape"], r.get("pieces_error"), x)
+    print("edges 1 and 2 swapped:", [(r["mesher"], r["shape"], r.get("pieces")) for r in everything("everywhere_swapped", control)])
 
 
 def determinism():

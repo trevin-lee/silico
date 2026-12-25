@@ -105,6 +105,11 @@ if mesh is not None:
             out.write(np.ascontiguousarray(a, kind).tobytes())
         if job.get("bodies"):  # after the rest: each tetrahedron's solid
             out.write(tet["index"].astype("<i4").tobytes())
+    if job.get("pieces"):  # each three-node piece of an edge: its ends, its middle, and the edge's number
+        seg = mesh.Elements1D().NumPy()
+        lines = np.column_stack([seg["nodes"][:, :3].astype(np.int64) - 1, seg["edgenr"].astype(np.int64)])
+        with open(job["out"] + ".edges", "wb") as out:
+            out.write(np.array([len(lines)], "<i8").tobytes() + np.ascontiguousarray(lines, "<i4").tobytes())
     result["nodes"], result["tets"], result["tris"] = len(xyz), len(tets), len(tris)
 done("read", t)
 result["occt"] = loaded("TKernel")

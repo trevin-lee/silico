@@ -1,6 +1,6 @@
 # Temporary (docs/study/simulation-mesher.md's spike), deleted before its pull request is
-# ready: Gmsh and Netgen measured on GitHub's hosted runners, on Silico's own shapes. Linux alone,
-# after the runs on both platforms: what each refused, and other sizes.
+# ready: Gmsh and Netgen measured on GitHub's hosted runners, on Silico's own shapes. The last
+# of its runs: the ways left standing, on every shape and both platforms.
 name: mesher spike
 
 on:
@@ -11,7 +11,7 @@ on:
       - .github/workflows/mesher-spike.yml
 
 concurrency:
-  group: mesher-spike-sizes
+  group: mesher-spike-everywhere
   cancel-in-progress: true
 
 permissions:
@@ -20,12 +20,11 @@ permissions:
 
 jobs:
   bench:
-    name: ${{ matrix.part }}
+    name: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04]
-        part: [gmsh, netgen]
+        os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 355
     steps:
@@ -119,12 +118,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for attempt in $(seq 1 60); do
-            gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n shapes -D "$HOME/spike-shapes" && break
-            [ "$attempt" = 60 ] && exit 1
-            sleep 120
-          done
-      - name: What each refused tried otherwise, and other sizes
+          gh run download 51671814253 -R "$GITHUB_REPOSITORY" -n shapes -D "$HOME/spike-shapes"
+      - name: The ways left standing, on every shape
         if: ${{ !cancelled() }}
         timeout-minutes: 240
         run: |
@@ -132,11 +127,11 @@ jobs:
           results=$GITHUB_WORKSPACE/results
           mkdir -p "$results"
           cd "$TREE"
-          spike/mesher/.pixi/envs/default/bin/python -u spike/mesher/run.py "$HOME/spike-shapes" "$HOME/spike-tools" "$results" ${{ matrix.part == 'gmsh' && 'rescue robust_gmsh' || 'robust_netgen' }} 2>&1 | tee -a "$results/summary.md"
+          spike/mesher/.pixi/envs/default/bin/python -u spike/mesher/run.py "$HOME/spike-shapes" "$HOME/spike-tools" "$results" everywhere 2>&1 | tee -a "$results/summary.md"
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: sizes-${{ matrix.part }}
+          name: everywhere-${{ matrix.os }}
           path: |
             results/*.md
             results/*.jsonl
