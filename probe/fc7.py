@@ -84,6 +84,33 @@ def grid(d, base, how, want):
                     except Exception as x: got += '!'; out.setdefault('why', repr(x)[:120])
                 out[('sketch plane' if own else 'found plane') + (', from the far end' if far else ', from the near end') + (', clockwise' if back else '')] = got
     return out
+# The base built from its profile's curves, one thing changed at a time: the profile's plane (found
+# from the edges, so facing +Y, as FreeCAD's is; or the sketch's own, facing -Y, as Silico's is),
+# its curves drawn in the sketch's plane and then placed, as FreeCAD's are, or drawn where they lie,
+# as Silico's are, and which curve comes first. Each cut or joined with Silico's own tool.
+XZ = FreeCAD.Matrix(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1)
+def based(d, tool, how, want):
+    f = d['features'][0]; out = {}
+    if f['plane'] != 'xz': return out
+    c = curves(f, True)
+    for own in (False, True):
+        for late in (True, False):
+            got = ''
+            for i in range(len(c)):
+                try:
+                    q = [g.copy() for g in c[i:] + c[:i]]; pl = Part.Plane(); pl.transform(XZ)
+                    if not late: [g.transform(XZ) for g in q]
+                    w = Part.Wire([g.toShape() for g in q])
+                    if late: w.Placement = FreeCAD.Placement(XZ)
+                    a = Part.Face(pl, [w]) if own else Part.makeFace(w, 'Part::FaceMakerBullseye')
+                    b = a.revolve(V(0, 0, 0), V(0, 0, 1), 360)
+                    if b.Volume < 0: b.reverse()
+                    z = getattr(b, how)(tool, -1.0); got += 'R' if abs(z.Volume - want) <= 1e-6 * want else 'x'
+                    n = a.normalAt(0, 0); out.setdefault('faces', {})['own' if own else 'found'] = [r(n.x), r(n.y), r(n.z)]
+                except Exception as x: got += '!'; out.setdefault('why', repr(x)[:120])
+            out[('sketch plane' if own else 'found plane') + (', drawn then placed' if late else ', drawn in place')] = got
+    first = sorted([l['id'] for l in f['lines']] + [a['id'] for a in f['arcs']])[0]; out['first in Silico'] = first
+    return out
 shown = {}; todo = json.load(open(os.environ['FC7']))
 for name, path, want, wide in todo:
     d = json.load(open(path)); out = {'name': name, 'want': want, 'sig': {}, 'raised': {}}; how = 'fuse' if d['features'][-1]['type'] == 'pad' else 'cut'
@@ -120,5 +147,5 @@ for name, path, want, wide in todo:
                         if x not in S[b]: print('SIG', what, name, 'FreeCAD', x, flush=True)
                     for x in S[b]:
                         if x not in S[a]: print('SIG', what, name, 'Silico', x, flush=True)
-    if wide: attempt('grid', lambda: grid(d, sb, how, want))
+    if wide: attempt('grid', lambda: grid(d, sb, how, want)); attempt('based', lambda: based(d, st, how, want))
     print('FC7', json.dumps(out), flush=True)

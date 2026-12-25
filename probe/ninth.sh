@@ -3,6 +3,7 @@
 set -uo pipefail
 pixi run occt 2>&1 | tail -1; pixi install -e oracle 2>&1 | tail -1; mkdir -p /dev/shm/ninth
 sed "/^cd \"\$root\"/,\$d" tests/corpus/run.sh > tests/corpus/fetch-only.sh; bash tests/corpus/fetch-only.sh
+bash probe/fc.sh probe/report.py 2>&1 | grep -a "^REPORT\|Error\|error"
 n="${XDG_CACHE_HOME:-$HOME/.cache}/silico/corpus/nist"; ls "$n"/*.stp | wc -l
 SMOKE=1 NIST_FILE=$n/nist_ftc_06_asme1_rd.stp timeout 900 bash probe/fc.sh probe/nist2.py > /dev/shm/ninth-smoke 2>&1; grep -c ^NISTROW /dev/shm/ninth-smoke; grep -m3 ^NISTROW /dev/shm/ninth-smoke
 [ "$(grep -c ^NISTROW /dev/shm/ninth-smoke)" -ge 10 ] || { tail -30 /dev/shm/ninth-smoke; echo SMOKE FAILED; exit 1; }

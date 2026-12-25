@@ -69,15 +69,17 @@ say('RANDOM silico as it is', collections.Counter((near[k][0], 'FreeCAD right' i
 def agrees(b, d): return b is not None and same((b['v'],), d.get('pd'))
 for s, ks in sets.items(): ys = [(k, rows[k[1]]) for k in ks if k[1] in rows]; say('AGREE with FreeCAD', s, len(ys), 'as it is', sum(agrees(near[k][1], d) for k, d in ys), 'from the far end', sum(agrees(far[k][1], d) for k, d in ys), 'neither', [k[1] for k, d in ys if not agrees(near[k][1], d) and not agrees(far[k][1], d)][:12])
 # One thing changed at a time: how many of the tools built each way come out right.
-def gridded(label, ks):
+def gridded(label, ks, which='grid'):
     tot = collections.defaultdict(lambda: [0, 0, 0]); n = 0
     for k in ks:
-        g = rows.get(k[1], {}).get('grid') or {}; n += bool(g)
+        g = rows.get(k[1], {}).get(which) or {}; n += bool(g)
         for a, b in g.items():
-            if a != 'why': tot[a][0] += b.count('R'); tot[a][1] += b.count('x'); tot[a][2] += b.count('!')
-    say('GRID', label, n, {a: 'right %d wrong %d refused %d' % tuple(v) for a, v in tot.items()})
+            if a not in ('why', 'faces', 'first in Silico'): tot[a][0] += b.count('R'); tot[a][1] += b.count('x'); tot[a][2] += b.count('!')
+    say('GRID' if which == 'grid' else 'BASED', label, n, {a: 'right %d wrong %d refused %d' % tuple(v) for a, v in tot.items()})
 ours = [k for k in sets['silent'] if k[1] in rows and right(rows[k[1]], 'pd')]
 gridded('silent in Silico, right in FreeCAD', ours); gridded('silent in both', [k for k in sets['silent'] if k not in ours]); gridded('random', sets['random'][:60]); gridded('moved', sets['moved'][:60])
+for label, ks in (('silent in Silico, right in FreeCAD', ours), ('silent in both', [k for k in sets['silent'] if k not in ours]), ('random', sets['random'][:60]), ('moved', sets['moved'][:60])): gridded(label, ks, 'based')
+for k in ours: say('BASEROW', k[1], rows[k[1]].get('based'))
 for k in ours: say('GRIDROW', k[1], {a.replace('plane, from the ', '').replace(' end', ''): b for a, b in (rows[k[1]].get('grid') or {}).items()})
 # The controls: Silico's own shapes crossed in FreeCAD give Silico's number, FreeCAD's give FreeCAD's.
 def close(a, b): return a and b is not None and abs(a[0] - b) <= 1e-6 * max(abs(b), 1e-9)
@@ -87,5 +89,5 @@ bad = [n for n, d in rows.items() if not n.startswith('kind-') and not (d.get('p
 assert len(rows) == len(picked) + len(kinds) and len(bad) <= 0.1 * len(rows), 'FreeCAD part failed: %s' % bad[:10]
 if os.environ.get('SMOKE'):
     assert all(close(rows[k[1]].get('ss'), near[k][1]['v']) for k in done if near[k][0] in ('right', 'SILENT', 'small')), "Silico's shapes don't give Silico's number in FreeCAD"
-    assert any(rows[k[1]].get('grid') for k in done), 'no grid'
+    assert any(rows[k[1]].get('grid') for k in done) and any('R' in str((rows[k[1]].get('based') or {}).get('found plane, drawn then placed')) for k in done), 'no grid'
 say('PYDONE')
