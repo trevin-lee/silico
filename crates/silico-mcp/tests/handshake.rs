@@ -34,66 +34,54 @@ fn initialize_answers_with_the_pinned_revision_whatever_the_client_asks() {
             && at("serverInfo") < at("instructions"),
         "{line}"
     );
-    // The workspace, as relative paths resolve against it, how to make a solid (from
-    // sketches, as a person does in the app), how to repeat or mirror it, and the three
-    // things an agent most needs.
+    // Everything they say, in the order they say it: the rules an agent most needs first
+    // (Fable's ruling of 2026-12-24, item 4), how to start a part, the workspace, as
+    // relative paths resolve against it, then a tip for each kind of feature that needs one.
     let instructions = result["instructions"].as_str().unwrap();
-    let root = c.work.display().to_string();
+    let workspace = format!("The workspace is {}:", c.work.display());
+    let mut after = 0;
     for said in [
-        format!("The workspace is {root}:"),
-        "relative to it".to_owned(),
-        "Build solids from sketches".to_owned(),
-        "Edit inside a transaction".to_owned(),
-        "`model: \"current\"`".to_owned(),
-        "only as `elements` or `query` gives it".to_owned(),
+        "Edit inside a transaction: `begin`",
+        "`commit` to save them or `rollback` to undo them all",
+        "`model: \"current\"`",
+        "only as `elements` or `query` gives it",
+        "open with `path: null` and `create: true`",
+        "Build solids from sketches",
+        "(`add_parameter`)",
+        "\"=width / 2\"",
+        "`set_parameter`",
+        workspace.as_str(),
+        "relative to it",
+        // docs/design/m6.0-patterns.md, section 8.
+        "To repeat or mirror what's built",
+        "a count includes the original",
+        "`C2`, `C2,1`; `S1`",
+        "To hollow a solid into a wall",
+        "`direction` (`inside` or `outside`)",
+        "To drill holes, sketch a point",
+        "`hole_sizes`",
+        "To sketch or mirror on a plane that isn't",
+        "`plane: {\"feature\": <its ID>, \"reversed\": false}`",
+        "To sweep a coil, a spring, or a thread",
+        "To join profiles on different planes",
+        "To sweep a profile (one region) along a path",
+        // docs/design/m2.7-naming.md, N12 to N15.
+        "`Face(G wall <sketch>.sketch.Vertex.<id>)`",
+        "`Face(G turn2 <sketch>.sketch.Edge.<id>)`",
+        "`Face(G <sketch>.sketch.Edge.<id>, G <sketch>.sketch.Edge.<id>)`",
     ] {
-        assert!(instructions.contains(&said), "{said}: {instructions}");
+        let at = instructions[after..].find(said);
+        assert!(at.is_some(), "{said:?} isn't after {after}: {instructions}");
+        after += at.unwrap() + said.len();
     }
-    // How to repeat or mirror, said right after how to make a solid, which it extends
-    // (docs/design/m6.0-patterns.md, section 8).
-    let sketch_first = instructions.find("Build solids from sketches").unwrap();
-    let patterns = instructions
-        .find("To repeat or mirror what's built")
-        .unwrap();
-    // And how to hollow it (M6.10), and how to drill holes in it (M6.12), after the
-    // patterns, before the transaction rule.
-    let shells = instructions.find("To hollow a solid into a wall").unwrap();
-    let holes = instructions.find("To drill holes, sketch a point").unwrap();
-    // And how to build on a plane of one's own (construction planes), after the holes, and
-    // how to sweep a helix, after that.
-    let planes = instructions
-        .find("To sketch or mirror on a plane that isn't")
-        .unwrap();
-    let helices = instructions
-        .find("To sweep a coil, a spring, or a thread")
-        .unwrap();
-    let transaction = instructions.find("Edit inside a transaction").unwrap();
-    assert!(
-        sketch_first < patterns
-            && patterns < shells
-            && shells < holes
-            && holes < planes
-            && planes < helices
-            && helices < transaction,
-        "{instructions}"
-    );
-    assert!(
-        instructions.contains("`plane: {\"feature\": <its ID>, \"reversed\": false}`"),
-        "{instructions}"
-    );
-    assert!(
-        instructions.contains("`Face(G turn2 <sketch>.sketch.Edge.<id>)`"),
-        "{instructions}"
-    );
-    assert!(
-        instructions.contains("`direction` (`inside` or `outside`)"),
-        "{instructions}"
-    );
-    assert!(instructions.contains("`hole_sizes`"), "{instructions}");
-    assert!(
-        instructions.contains("`C2`, `C2,1`, `S1`"),
-        "{instructions}"
-    );
+    // Claude Code cuts them at 4,096 characters, so they're held to 3,800 beside the
+    // workspace's path, and what no agent may miss to their first 2,000, before the path
+    // (item 3 of the ruling). Characters as a JavaScript client counts them.
+    let characters = |text: &str| text.encode_utf16().count();
+    let fixed = characters(instructions) - characters(&c.work.display().to_string());
+    assert!(fixed <= 3_800, "{fixed} characters: {instructions}");
+    let start = characters(&instructions[..instructions.find(&workspace).unwrap()]);
+    assert!(start <= 2_000, "{start} characters: {instructions}");
     // A second initialize is answered as the first was.
     let again = c.request(2, "initialize", "{}");
     assert_eq!(again["result"], *result);
