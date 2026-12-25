@@ -11,8 +11,9 @@ use crate::Error;
 
 /// Within this many degrees of 0 or of 360, an inside angle can't be told from the other.
 /// Either way the edge's two faces lie on each other there: the body is a blade's edge between
-/// them, or all but a slit between them, and only how each curves away says which. It's past
-/// what the kernel's directions are off by at an edge it only approximates, and a tenth of
+/// them, or all but a slit between them, and only how each curves away says which. The
+/// kernel's own directions are off by under a millionth of a degree even at an edge it
+/// approximates, so this leaves room for one a STEP file holds roughly, and it's a tenth of
 /// the 1° a warning is judged at.
 const TOO_NEAR: f64 = 0.1;
 

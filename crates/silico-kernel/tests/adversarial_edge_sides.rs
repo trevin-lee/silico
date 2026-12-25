@@ -169,6 +169,10 @@ fn a_point_at_the_bound_or_at_a_circles_centre_is_off_the_edge_by_how_far() {
     let part = from_text_brep(&text("nist_ctc_01_asme1_ap242-e1.brep")).unwrap();
     for shape in [&part, &branched()] {
         for (number, e) in (1..).zip(&describe_whole(shape).unwrap().edges) {
+            if e.curve == EdgeCurve::Degenerated {
+                assert_eq!(trouble(shape, number, e.start), SidesTrouble::Degenerate);
+                continue;
+            }
             for from in [[most, -most, most], [1e4, -1e4, 1e4]] {
                 let to = |p: [f64; 3]| norm(sub(from, p));
                 let least = to(e.start).min(to(e.middle)).min(to(e.end));
@@ -456,7 +460,7 @@ fn free_curves(shape: &Shape) -> Vec<u32> {
 }
 
 #[test]
-fn an_inner_edge_occt_approximates_and_the_fillet_on_it_are_far_within_a_degree() {
+fn an_inner_edge_occt_approximates_and_the_fillet_on_it_are_within_a_millionth_of_a_degree() {
     // Where the branch meets the rod, at (√(25 − y²), y, z) with y² + z² = 9, the rod is out
     // along (x, y, 0)/5 and the branch along (0, y, z)/3, an inner corner: a whole turn less
     // the angle whose cosine is less their dot, −y²/15. 270° at (5, 0, 3).
@@ -473,13 +477,13 @@ fn an_inner_edge_occt_approximates_and_the_fillet_on_it_are_far_within_a_degree(
             };
             let want = 360.0 - libm::acos(-y * y / 15.0) * 180.0 / PI;
             let angle = inside_angle(&sides).unwrap();
-            assert!((angle - want).abs() < 1e-3, "{at:?}: {angle}°, not {want}°");
+            assert!((angle - want).abs() < 1e-6, "{at:?}: {angle}°, not {want}°");
             asked += 1;
         }
     }
     assert!(asked >= 48, "{asked}");
-    // Filleted by 1, every edge of the fillet's own faces is smooth: 180°. OCCT finds it by
-    // marching, so to its tolerance: a tenth of the 1° a warning is judged at is enough.
+    // Filleted by 1, every edge of the fillet's own faces is smooth: 180°, though OCCT finds
+    // it by marching along the two.
     let rounded = fillet(&shape, &meeting, 1.0).unwrap().shape;
     let faces = describe_whole(&rounded).unwrap().faces;
     let mut smooth = 0;
@@ -498,7 +502,7 @@ fn an_inner_edge_occt_approximates_and_the_fillet_on_it_are_far_within_a_degree(
             if of_the_fillet {
                 let angle = inside_angle(&sides).unwrap();
                 assert!(
-                    (angle - 180.0).abs() < 0.1,
+                    (angle - 180.0).abs() < 1e-6,
                     "Edge{number} at {at:?}: {angle}°"
                 );
                 smooth += 1;
@@ -518,6 +522,11 @@ fn halfway_between_a_real_parts_faces_is_inside_it_and_the_other_way_outside() {
     assert_eq!(edges.len(), 322);
     let (mut inner, mut outer) = (0, 0);
     for (number, e) in (1..).zip(&edges) {
+        // Its holes end in drill points, whose tips are edges with no sides.
+        if e.curve == EdgeCurve::Degenerated {
+            assert_eq!(trouble(&part, number, e.middle), SidesTrouble::Degenerate);
+            continue;
+        }
         let sides = edge_sides(&part, number, e.middle)
             .unwrap_or_else(|e| panic!("Edge{number}: {e} ({:?})", e.refusal()));
         let angle = inside_angle(&sides).unwrap();
@@ -634,8 +643,9 @@ proptest! {
         prop_assert!((got - angle).abs() < 1e-8, "{got}°, not {angle}°");
         let turn = |v| apply(&turned, v, [0.0; 3]);
         let [c, s, _] = at(angle);
-        prop_assert!(has(&sides, turn([0.0, -1.0, 0.0]), turn([1.0, 0.0, 0.0]), 1e-10));
-        prop_assert!(has(&sides, turn([-s, c, 0.0]), turn([c, s, 0.0]), 1e-10));
+        // And at 0.2° the wedge is 0.035 across, so its own plane is off by 1e-9 there.
+        prop_assert!(has(&sides, turn([0.0, -1.0, 0.0]), turn([1.0, 0.0, 0.0]), 1e-8));
+        prop_assert!(has(&sides, turn([-s, c, 0.0]), turn([c, s, 0.0]), 1e-8));
     }
 
     #[test]

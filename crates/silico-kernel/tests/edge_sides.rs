@@ -247,8 +247,21 @@ const ROUND: [[f64; 2]; 6] = [
     [0.96, -0.28],
 ];
 
+/// Which way OCCT has turned the face of `shape` on the upright one of `sides`.
+fn wall_of(shape: &Shape, sides: &EdgeSides) -> FaceOrientation {
+    let upright: Vec<&EdgeSide> = sides
+        .sides
+        .iter()
+        .filter(|side| side.normal[2].abs() < 0.5)
+        .collect();
+    let [wall] = upright[..] else {
+        panic!("{upright:?}")
+    };
+    describe_whole(shape).unwrap().faces[wall.face as usize - 1].orientation
+}
+
 #[test]
-fn a_cylinders_rims_are_right_angles_all_round() {
+fn a_cylinders_rims_are_right_angles_all_round_and_its_wall_a_reversed_face() {
     // Radius 4, height 10: at a rim, the flat end out along z and in toward the axis, the
     // wall out from the axis and in along z.
     let shape = make(&Primitive::Cylinder {
@@ -265,6 +278,8 @@ fn a_cylinders_rims_are_right_angles_all_round() {
             assert_sides(&format!("{at:?}"), &sides, want, 1e-14);
             assert_point("at", sides.at, at, 1e-14);
             assert_angle(&format!("{at:?}"), &sides, 90.0, 1e-13);
+            // OCCT makes the wall's surface facing the axis, and reverses the face.
+            assert_eq!(wall_of(&shape, &sides), FaceOrientation::Reversed);
         }
     }
 }
@@ -307,7 +322,7 @@ fn a_seam_is_one_face_on_both_sides_and_smooth() {
 }
 
 #[test]
-fn a_holes_rim_is_a_right_angle_and_its_wall_a_reversed_face_out_toward_the_axis() {
+fn a_holes_rim_is_a_right_angle_and_its_wall_a_forward_face_out_toward_the_axis() {
     // A 40 × 40 × 5 plate with a hole of radius 4 through (20, 20).
     let plate = boxed([40.0, 40.0, 5.0], [0.0; 3]);
     let drill = make(&Primitive::Cylinder {
@@ -317,7 +332,6 @@ fn a_holes_rim_is_a_right_angle_and_its_wall_a_reversed_face_out_toward_the_axis
     .unwrap();
     let drill = translate(&drill, [20.0, 20.0, -1.0]).unwrap().shape;
     let shape = boolean(BooleanOp::Cut, &plate, &drill).unwrap().shape;
-    let faces = describe_whole(&shape).unwrap().faces;
     for (height, out) in [(0.0, -1.0), (5.0, 1.0)] {
         let rim = rim_at(&shape, height);
         for [c, s] in ROUND {
@@ -327,18 +341,11 @@ fn a_holes_rim_is_a_right_angle_and_its_wall_a_reversed_face_out_toward_the_axis
             let want = [[unit(2, out), [c, s, 0.0]], [[-c, -s, 0.0], unit(2, -out)]];
             assert_sides(&format!("{at:?}"), &sides, want, 1e-14);
             assert_angle(&format!("{at:?}"), &sides, 90.0, 1e-12);
-            let wall = sides
-                .sides
-                .iter()
-                .find(|side| side.normal[2].abs() < 0.5)
-                .unwrap();
-            assert_eq!(
-                faces[wall.face as usize - 1].orientation,
-                FaceOrientation::Reversed
-            );
+            // The drill's wall, turned over: its surface faces the axis, and so out.
+            assert_eq!(wall_of(&shape, &sides), FaceOrientation::Forward);
         }
     }
-    // Its seam, the same face reversed: out toward the axis on both sides.
+    // Its seam: out toward the axis on both sides.
     let seam = edge_at(&shape, [24.0, 20.0, 2.5]);
     let sides = edge_sides(&shape, seam, [24.0, 20.0, 1.0]).unwrap();
     let toward = unit(0, -1.0);
@@ -481,7 +488,8 @@ fn a_tip_has_the_normal_the_cone_tends_to_whatever_its_radius_there_rounds_to() 
 fn a_tip_drawn_a_hair_off_its_axis_has_the_normal_the_cone_tends_to() {
     // Within the 1e-7 mm a profile may cross its axis by, and OCCT takes for being on it, on
     // either side: past it, the cone's surface at the tip is its other half's, inside out.
-    for past in [-9e-8, -5e-8, -3e-8, -1e-8, 1e-8, 3e-8, 9e-8] {
+    // (OCCT won't revolve one drawn 7e-8 past it.)
+    for past in [-5e-8, -3e-8, -1e-8, 1e-8, 3e-8, 1e-7] {
         let shape = quarter_cone(5.0, 6.0, past);
         let slant = edge_at(&shape, [2.5, 0.0, 3.0]);
         for at in [
@@ -633,7 +641,7 @@ fn a_mirrored_body_is_out_the_mirrors_way() {
 // ---- The kernel's own error ----
 
 #[test]
-fn an_edge_occt_approximates_is_within_a_thousandth_of_a_degree() {
+fn an_edge_occt_approximates_is_within_a_millionth_of_a_degree() {
     // A rod of radius 5 along z with a bore of radius 3 along x: where they meet, at (x, y, z)
     // with x² + y² = 25 and y² + z² = 9, OCCT's edge is a spline to its own tolerance. The rod
     // is out along (x, y, 0)/5 and the bore's wall along −(0, y, z)/3, so the cosine of the
@@ -685,7 +693,7 @@ fn an_edge_occt_approximates_is_within_a_thousandth_of_a_degree() {
         }
     }
     assert!(asked >= 96, "{asked}");
-    assert!(worst < 1e-3, "off by {worst}°");
+    assert!(worst < 1e-6, "off by {worst}°");
 }
 
 // ---- Where a point is on an edge ----
