@@ -18,9 +18,10 @@ use silico_core::mesh_worker::{Mesher as _, NoMesh};
 use silico_core::simulation::Sizes;
 use silico_core::worker::{Worker, WorkerKind};
 use silico_kernel::{
-    BooleanOp, Primitive, Shape, boolean, describe_whole, make, make_box, translate,
+    BooleanOp, CopiesOp, Primitive, Shape, boolean, copies, describe_whole, make, make_box,
+    translate,
 };
-use silico_protocol::{Blob, EdgeCurve, Generation, MeshSolid, Op, Reply, ShapeData};
+use silico_protocol::{Blob, EdgeCurve, Generation, MeshSolid, Op, Placement, Reply, ShapeData};
 
 /// `shape` meshed to `sizes`: every node on its own face or edge, and the volume `by_hand` to
 /// `within` of it.
@@ -136,6 +137,42 @@ fn two_whole_tori_in_one_solid_are_each_meshed_as_their_own_face() {
     }
     let by_hand = 32_000.0 - 188.0 * PI * PI;
     assert_meshed("two rings", &block, sizes(5.0, 1.0), by_hand, 1e-4);
+}
+
+#[test]
+fn a_sharp_point_is_meshed_wherever_it_is_however_small_and_in_a_mirror() {
+    // A cone r 5 and 12 high, 100π, at a size its wall can't be meshed at as it is.
+    let cone = |scale: f64| {
+        let [radius1, height] = [5.0, 12.0].map(|x| x * scale);
+        let cone = Primitive::Cone {
+            radius1,
+            radius2: 0.0,
+            height,
+        };
+        make(&cone).unwrap()
+    };
+    let far = translate(&cone(1.0), [500_000.0, -400_000.0, 300_000.0]);
+    let by_hand = 100.0 * PI;
+    assert_meshed(
+        "far",
+        &far.unwrap().shape,
+        sizes(1.36, 0.272),
+        by_hand,
+        2e-3,
+    );
+    let small = sizes(0.001_36, 0.000_272);
+    assert_meshed("small", &cone(1e-3), small, by_hand * 1e-9, 2e-3);
+    // A block with it hollowed out twice, once as a mirror has it, its wall's own coordinates
+    // left-handed.
+    let block = make_box(40.0, 20.0, 20.0).unwrap();
+    let tool = translate(&cone(1.0), [10.0, 10.0, 4.0]).unwrap().shape;
+    let mirror = Placement::Mirror {
+        origin: [20.0, 0.0, 0.0],
+        normal: [1.0, 0.0, 0.0],
+    };
+    let twice = copies(CopiesOp::Cut, &block, &tool, &[mirror], true).unwrap();
+    let left = 16_000.0 - 2.0 * by_hand;
+    assert_meshed("mirrored", &twice.shape, sizes(4.0, 0.8), left, 2e-3);
 }
 
 #[test]
