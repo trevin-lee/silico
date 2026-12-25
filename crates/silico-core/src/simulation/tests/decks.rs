@@ -414,7 +414,7 @@ fn a_study_that_doesnt_fit_its_mesh_is_a_bug() {
     let written = |change: &dyn Fn(&mut Case)| {
         let mut case = Case::new(one_element());
         change(&mut case);
-        Deck::write(&case.study()).map(|deck| deck.map(|_| ()))
+        Deck::write(&case.study()).map(|_| ())
     };
     bug(
         written(&|case| case.forces.push([0.0; 3])),
