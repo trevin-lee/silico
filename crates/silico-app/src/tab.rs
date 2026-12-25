@@ -1216,6 +1216,41 @@ impl Under {
             | Under::Replace { .. } => None,
         }
     }
+
+    /// Cancelled, if it's a change ([`Tab::changing`]): one that has done its work answers
+    /// all the same.
+    fn stop(&self) {
+        match self {
+            Under::Move { running, .. } => running.cancel(),
+            Under::Suppress { running, .. } => running.cancel(),
+            Under::Remove { running, .. } => running.cancel(),
+            Under::Add { running, .. } | Under::AddSketch { running, .. } => running.cancel(),
+            Under::Base { running, .. } => running.cancel(),
+            Under::Replace { running, .. } => running.cancel(),
+            Under::SketchEdit { running, .. } | Under::SketchAdd { running, .. } => {
+                running.cancel()
+            }
+            Under::SketchJoin { running, .. } => running.cancel(),
+            Under::SketchCut { running, .. } => running.cancel(),
+            Under::DimensionValue { running, .. } | Under::OfferField { running, .. } => {
+                running.cancel()
+            }
+            Under::Relate { running, .. } => match running {
+                RelateRunning::Sketch(running) => running.cancel(),
+                RelateRunning::Field(running) => running.cancel(),
+            },
+            Under::Begin { .. }
+            | Under::Commit { .. }
+            | Under::SaveAs { .. }
+            | Under::Rollback { .. }
+            | Under::Step { .. }
+            | Under::Close(_)
+            | Under::Load { .. }
+            | Under::ReloadRead { .. }
+            | Under::Restore { .. }
+            | Under::Judge { .. } => false,
+        };
+    }
 }
 
 /// The choice offered for a file changed on disk while edits are held (section 4).
@@ -3335,6 +3370,48 @@ impl Tab {
         !self.edits.idle() || self.changing()
     }
 
+    /// What the oldest change still to answer is made to, by the name the browser gives it,
+    /// if that's known: the feature an edit is of, or the sketch open.
+    pub fn change_on(&self) -> Option<String> {
+        if let Some(flying) = &self.edits.in_flight {
+            return Some(self.name_of(&flying.field.0));
+        }
+        if self.sketch.is_some() {
+            return Some(self.sketch_name());
+        }
+        self.edits.queue.iter().find_map(|queued| match queued {
+            Queued::Edit(edit, _) if !self.changing() => Some(self.name_of(&edit.feature)),
+            _ => None,
+        })
+    }
+
+    /// Each change sent and still to answer cancelled, through its own handle: it's to be
+    /// dropped (Don't save), so nothing waits for it.
+    fn stop_changes(&self) {
+        if let Some(flying) = &self.edits.in_flight {
+            flying.running.cancel();
+        }
+        for under in &self.under {
+            under.stop();
+        }
+    }
+
+    /// Whether the tab closes with its edits dropped (Don't save): what they answer till then
+    /// is said nowhere.
+    fn dropping(&self) -> bool {
+        let revert = |queued: &Queued| matches!(queued, Queued::Revert { then_close: true });
+        let rollback = |under: &Under| {
+            matches!(
+                under,
+                Under::Rollback {
+                    then_close: true,
+                    ..
+                } | Under::Close(_)
+            )
+        };
+        self.edits.queue.iter().any(revert) || self.under.iter().any(rollback)
+    }
+
     /// The name of the sketch open, as its browser row gives it ("Sketch" until it's added
     /// and listed): what the sketch bar and the status bar call it.
     pub fn sketch_name(&self) -> String {
@@ -3750,6 +3827,7 @@ impl Tab {
             self.rebuild_all(sessions);
         }
         let mut close = false;
+        let kept = self.dropping().then(|| self.message.clone());
         for under in std::mem::take(&mut self.under) {
             if let Some(under) = self.take(sessions, under, &mut close) {
                 self.under.push(under);
@@ -3767,6 +3845,11 @@ impl Tab {
             });
         }
         self.advance(sessions);
+        if let Some(message) = kept
+            && self.dropping()
+        {
+            self.message = message;
+        }
     }
 
     /// The check read out answered, `gate` if it's of a document the gate refused: what it
@@ -6156,6 +6239,9 @@ impl Tab {
         }
         self.edits.queue.truncate(kept);
         self.edits.queue.push_back(Queued::Revert { then_close });
+        if then_close {
+            self.stop_changes();
+        }
         self.advance(sessions);
     }
 
