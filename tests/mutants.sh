@@ -122,8 +122,9 @@ explore_filter="not ($skipped)"
 # mutated packages' quick tests, the others', silico-app's harness's (some 1,200 that draw its
 # window), then the slow ones (.github/mutants-slow.txt), the mutated packages' first. Every
 # test still runs unless one fails, so the order changes what a run costs, never which mutants
-# it catches. nextest takes each setting from the first override that matches, a profile's own
-# before the default's.
+# it catches: two shards run again in this order (run 51697283065, 2026-12-25) caught and
+# missed the same 34 mutants in 36 minutes, not 151, and in 114, not 284. nextest takes each
+# setting from the first override that matches, a profile's own before the default's.
 #
 #   order_of SLOW PACKAGE...    prints the overrides, for SLOW, a file of tests' names
 order_of() {
