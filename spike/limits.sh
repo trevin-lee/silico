@@ -46,10 +46,10 @@ linux=()
 [[ $(uname) == Linux ]] && linux=(-rdynamic -ldl)
 rm -rf "$work/cases.objects"
 SPIKE_MAIN=cases.cpp bash "$here/ondsel/build.sh" "$src" "$work/cases" -DNDEBUG ${linux[@]+"${linux[@]}"}
-rung() { # name, the solver's patches (Ladder.h), the caller's help (cases.cpp)
+rung() { # name, the solver's patches (Ladder.h), the caller's help (cases.cpp), the cases
     local start=$SECONDS
     rm -f "$out/$1".*
-    seq 0 $((jobs - 1)) | SPIKE_PATCHES=$2 SPIKE_HELP=$3 xargs -P "$jobs" -I{} "$work/cases" "$out/limits.txt" "$out/$1" {} "$jobs"
+    seq 0 $((jobs - 1)) | SPIKE_PATCHES=$2 SPIKE_HELP=$3 xargs -P "$jobs" -I{} "$work/cases" "$out/$4" "$out/$1" {} "$jobs"
     cat $(seq -f "$out/$1.%g" 0 $((jobs - 1))) >"$work/one"
     cat $(seq -f "$out/$1.times.%g" 0 $((jobs - 1))) >"$work/one.times"
     rm -f "$out/$1".*
@@ -57,10 +57,19 @@ rung() { # name, the solver's patches (Ladder.h), the caller's help (cases.cpp)
     mv "$work/one.times" "$out/$1.times"
     echo "$1 (patches $2, help $3) in $((SECONDS - start)) s"
 }
-rung limits-as-is 0 0
-rung limits-light 759 383
-rung limits-light-2 759 383
+rung limits-as-is 0 0 limits.txt
+rung limits-light 759 383 limits.txt
+rung limits-light-2 759 383 limits.txt
 cmp "$out/limits-light" "$out/limits-light-2" && echo "limits-light: two runs compared"
+
+# Ten runs of the comparison's own cases, as the prototype has.
+rung light 759 383 cases.txt
+for i in $(seq 2 10); do
+    rung light-again 759 383 cases.txt
+    cmp "$out/light" "$out/light-again" || echo "light: RUN $i DIFFERS"
+done
+rm -f "$out"/light-again*
+echo "light: ten runs compared"
 
 # Its drags too, one case at a time, to be judged beside the prototype's from this same run.
 drags=$(grep -h -o "^case drag-[^ ]*" "$out/cases.txt" | cut -d' ' -f2)
@@ -85,7 +94,7 @@ beside() { # the case, the set's file, its variable, rounds
 }
 {
     for c in drag-chain-20 drag-chain-50 drag-chain-100 drag-scissor drag-crank scissor-101; do beside "$c" cases.txt SPIKE_NONE 5; done
-    for c in size-limit-lift size-lift-short size-lift-pinned size-lift-limited size-chain-short size-chain-slack; do beside "$c" limits.txt SPIKE_LIMITS 3; done
+    for c in size-limit-lift size-lift-short size-lift-pinned size-lift-limited size-chain-short size-chain-slack; do beside "$c" limits.txt SPIKE_LIMITS 1; done
 } >"$out/beside"
 cut -c1-400 "$out/beside"
 

@@ -37,7 +37,7 @@ if [[ $what != own ]]; then
         rm -f "$src/OndselSolver/Ladder.h" "$src/OndselSolver/Tally.h"
         git -C "$src" apply "$here/ondsel/$2"
         rm -rf "$3.objects"
-        SPIKE_MAIN=cases.cpp bash "$here/ondsel/build.sh" "$src" "$3" -DNDEBUG "${linux[@]}"
+        SPIKE_MAIN=cases.cpp bash "$here/ondsel/build.sh" "$src" "$3" -DNDEBUG ${linux[@]+"${linux[@]}"}
     }
     solver 30e9b64e8bf881d438d4b88834f9ba3674865418 ladder.patch "$work/cases"
     solver 4be80ee ladder-latest.patch "$work/cases-latest"
