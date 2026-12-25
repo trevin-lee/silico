@@ -220,10 +220,10 @@ fn without_known(
         }) => {
             let mut problems = unread;
             problems.extend(corpus::meshes(cases)?);
-            let study = corpus::study_meshes(&solids)?.said(corpus::UNMESHED);
-            problems.extend(study.problems);
-            notes.extend(study.notes);
-            let (rest, mut known, missing) = corpus::without_known(
+            let (unmeshed, studies) = corpus::study_meshes(&solids)?.said();
+            problems.extend(unmeshed);
+            notes.extend(studies);
+            let (rest, known, missing) = corpus::without_known(
                 differences,
                 corpus::KNOWN,
                 &corpus::platform(),
@@ -231,7 +231,6 @@ fn without_known(
             );
             report.differences = rest;
             problems.extend(missing);
-            known.extend(study.known);
             // What each platform's FreeCAD wrote, so two platforms' runs can be compared.
             Ok((problems, notes, known))
         }
