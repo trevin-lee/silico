@@ -69,7 +69,7 @@ fn joint(rng: &mut Rng) -> Joint {
     let end = if nut {
         End::Nut {
             seat: seat(rng),
-            sunk: Length::from_nm(0),
+            sunk: Vec::new(),
             washer: yes(rng).then(|| washer(rng, diameter)),
             bearing_diameter: bearing(rng),
             proof_load: maybe(rng, 1000, 500_000),
@@ -162,7 +162,7 @@ fn joint(rng: &mut Rng) -> Joint {
             thermal_expansion: maybe(rng, 9, 20),
         },
         head_seat: seat(rng),
-        head_sunk: Length::from_nm(0),
+        head_sunk: Vec::new(),
         head_washer: yes(rng).then(|| washer(rng, diameter)),
         plates,
         end,

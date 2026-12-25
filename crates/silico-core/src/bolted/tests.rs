@@ -80,12 +80,12 @@ fn joint_a(tightening: Tightening) -> Joint {
             thermal_expansion: Some(16.8),
         },
         head_seat: len(6.5),
-        head_sunk: len(0.0),
+        head_sunk: Vec::new(),
         head_washer: None,
         plates: vec![plate(2.0), plate(3.0)],
         end: End::Nut {
             seat: len(6.5),
-            sunk: len(0.0),
+            sunk: Vec::new(),
             washer: None,
             bearing_diameter: len(10.0),
             proof_load: None,
@@ -146,12 +146,12 @@ fn joint_b() -> Joint {
             thermal_expansion: Some(11.5),
         },
         head_seat: len(11.0),
-        head_sunk: len(0.0),
+        head_sunk: Vec::new(),
         head_washer: Some(washer.clone()),
         plates: vec![plate.clone(), plate],
         end: End::Nut {
             seat: len(11.0),
-            sunk: len(0.0),
+            sunk: Vec::new(),
             washer: Some(washer),
             bearing_diameter: len(14.6),
             proof_load: Some(60_300.0),
@@ -199,7 +199,7 @@ fn joint_c() -> Joint {
             thermal_expansion: Some(11.5),
         },
         head_seat: len(9.0),
-        head_sunk: len(0.0),
+        head_sunk: Vec::new(),
         head_washer: Some(Washer {
             inner_diameter: len(8.4),
             outer_diameter: len(16.0),
@@ -534,40 +534,163 @@ fn only_a_plate_the_load_is_on_may_pry() {
     assert_eq!(tapped(&[0, 1]), [1]);
 }
 
+/// What a seat's sunk in: `(across, depth)` each, going out.
+fn recesses(parts: &[(f64, f64)]) -> Vec<Recess> {
+    let recess = |&(across, depth): &(f64, f64)| Recess {
+        across: len(across),
+        depth: len(depth),
+    };
+    parts.iter().map(recess).collect()
+}
+
 /// A plate is as thick as it is round the counterbore, not under the head: 6.4 and 3.6, and
 /// 6 between two of 2, against a screw of 10.
 #[test]
 fn a_counterbore_leaves_its_plate_as_thick() {
+    let deep = |depth: f64| recesses(&[(18.0, depth)]);
     let mut joint = joint_of(&[6.4, 12.0], &[0, 1], 12_000.0);
-    joint.head_sunk = len(3.6);
+    joint.head_sunk = deep(3.6);
     assert_eq!(pries(&joint), []);
-    joint.head_sunk = len(3.599999);
+    joint.head_sunk = deep(3.599999);
     let [(0, from)] = pries(&joint)[..] else {
         panic!("the first")
     };
     reads(from, "8389.499161");
     // The first plate's, at the head, is the first's alone: 41,947.5·6.4/50.
     let mut joint = joint_of(&[6.4, 6.4], &[0, 1], 12_000.0);
-    joint.head_sunk = len(3.6);
+    joint.head_sunk = deep(3.6);
     assert_eq!(pries(&joint), [(1, 5369.28)]);
     // The second plate's, at the nut, is the second's alone.
     let mut joint = joint_of(&[6.4, 6.4], &[0, 1], 12_000.0);
-    joint.end = nut_sunk(joint.end, 3.6);
+    joint.end = nut_sunk(joint.end, deep(3.6));
     assert_eq!(pries(&joint), [(0, 5369.28)]);
     let mut joint = joint_of(&[6.0], &[0], 12_000.0);
-    joint.head_sunk = len(2.0);
-    joint.end = nut_sunk(joint.end, 2.0);
+    joint.head_sunk = deep(2.0);
+    joint.end = nut_sunk(joint.end, deep(2.0));
     assert_eq!(pries(&joint), []);
-    joint.end = nut_sunk(joint.end, 1.999999);
+    joint.end = nut_sunk(joint.end, deep(1.999999));
     assert_eq!(pries(&joint).len(), 1);
 }
 
-fn nut_sunk(mut end: End, depth: f64) -> End {
+fn nut_sunk(mut end: End, parts: Vec<Recess>) -> End {
     let End::Nut { sunk, .. } = &mut end else {
         unreachable!()
     };
-    *sunk = len(depth);
+    *sunk = parts;
     end
+}
+
+/// How thick the first plate of two is taken to be, and from what part of the most preload it
+/// may bend, with `left` under a head bearing 15.33 across, or 14.6 for a nut's, sunk in
+/// `parts`: under all of that preload, a plate of 10 or more bends from none.
+fn counted(left: f64, parts: &[(f64, f64)], at_nut: bool) -> Option<(f64, f64)> {
+    let mut joint = joint_of(&[left, 12.0], &[0, 1], 41_947.5);
+    if at_nut {
+        joint.plates.reverse();
+        joint.end = nut_sunk(joint.end, recesses(parts));
+    } else {
+        joint.head_sunk = recesses(parts);
+    }
+    let clamp = clamped(&joint).0;
+    match clamp.under[0].may_pry[..] {
+        [] => None,
+        [bends] => {
+            assert_eq!(bends.plate, usize::from(at_nut));
+            Some((bends.body.mm(), shown(bends.bends_from / clamp.most)))
+        }
+        _ => panic!("the other is 12 thick"),
+    }
+}
+
+/// A recess counts as plate up to 1.5 times as wide as its head bears, 22.995 for 15.33, or as
+/// its nut does, 21.9 for 14.6; and with at least 0.4 of the screw's diameter left under it, 4 of
+/// 10. Joint B's washers, 20 across, change neither.
+#[test]
+fn a_recess_counts_as_plate_up_to_a_width_and_over_enough_of_it() {
+    assert_eq!(counted(4.0, &[(22.995, 6.0)], false), None);
+    assert_eq!(counted(4.0, &[(22.996, 6.0)], false), Some((4.0, 0.08)));
+    // 1.5 times the washer.
+    assert_eq!(counted(4.0, &[(30.0, 6.0)], false), Some((4.0, 0.08)));
+    assert_eq!(
+        counted(3.999999, &[(22.995, 6.0)], false),
+        Some((3.999999, 0.08))
+    );
+    assert_eq!(counted(4.0, &[(21.9, 6.0)], true), None);
+    assert_eq!(counted(4.0, &[(21.900001, 6.0)], true), Some((4.0, 0.08)));
+    assert_eq!(
+        counted(3.999999, &[(21.9, 6.0)], true),
+        Some((3.999999, 0.08))
+    );
+    // Going out, each part whole or not at all, to the first too wide: none past that counts,
+    // though it's narrower.
+    let parts = [(18.0, 5.0), (30.0, 5.0)];
+    assert_eq!(counted(4.0, &parts, false), Some((9.0, 0.18)));
+    let parts = [(18.0, 3.0), (20.0, 1.0), (22.996, 0.5), (18.0, 9.0)];
+    assert_eq!(counted(4.0, &parts, false), Some((8.0, 0.16)));
+    assert_eq!(counted(4.0, &[(18.0, 3.0), (22.995, 3.0)], false), None);
+}
+
+/// The counterbored plates CalculiX ran under an M10's head (docs/study/bolted-joints.md): what's
+/// left, how wide the recess is, and how deep. Each whose screw came out over its most here is
+/// said to bend from a twentieth of the preload or less, where the least load it was over at was
+/// all of it.
+#[test]
+fn a_counterbore_that_put_more_on_the_screw_is_said_to_bend() {
+    let of = |left, across, thick: f64| counted(left, &[(across, thick - left)], false);
+    assert_eq!(of(4.0, 22.995, 10.0), None);
+    assert_eq!(of(4.0, 22.995, 15.0), None);
+    assert_eq!(of(6.4, 18.0, 15.0), None);
+    assert_eq!(of(2.5, 22.995, 15.0), Some((2.5, 0.05)));
+    assert_eq!(of(1.5, 18.0, 15.0), Some((1.5, 0.03)));
+    assert_eq!(of(2.5, 18.0, 10.0), Some((2.5, 0.05)));
+    assert_eq!(of(2.5, 18.0, 15.0), Some((2.5, 0.05)));
+}
+
+/// A check under a load that pulls on a plate with a counterbore counted in it says so, and no
+/// other does: not a load across it, nor one on other plates, nor a recess that isn't counted.
+#[test]
+fn a_check_says_where_a_counterbores_depth_is_counted() {
+    let whole = |joint: &Joint| -> Vec<bool> {
+        let checks = clamped(joint).1;
+        let of_loads = checks.iter().filter(|check| check.load.is_some());
+        let says = |check: &Check| check.assumes.contains(&Assumes::CounterboreWhole);
+        let mut said: Vec<_> = of_loads.map(|check| (check.load, says(check))).collect();
+        said.sort_unstable();
+        // Every check of a load says the same.
+        said.dedup();
+        said.into_iter().map(|(_, says)| says).collect()
+    };
+    let mut joint = joint_of(&[4.0, 12.0, 12.0], &[0, 2], 8000.0);
+    joint.head_sunk = recesses(&[(18.0, 8.0)]);
+    let load = joint.loads[0].clone();
+    let across = Load {
+        axial: 0.0,
+        ..load.clone()
+    };
+    let other = Load {
+        on: vec![1, 2],
+        ..load.clone()
+    };
+    joint.loads = vec![load, across, other];
+    assert_eq!(whole(&joint), [true, false, false]);
+    joint.head_sunk = recesses(&[(23.0, 8.0)]);
+    assert_eq!(whole(&joint), [false; 3]);
+    joint.end = nut_sunk(joint.end, recesses(&[(18.0, 8.0)]));
+    assert_eq!(whole(&joint), [true, false, true]);
+    // It's after the plates that are taken to stay flat, and before a guess at settling.
+    joint.plates[0].elastic_modulus = None;
+    let checks = clamped(&joint).1;
+    let separation = checks
+        .iter()
+        .find(|check| (check.kind, check.load) == (CheckKind::Separation, Some(0)));
+    let said = separation.unwrap().assumes.iter().map(|a| a.as_str());
+    let expected = [
+        "no_moment",
+        "plates_flat",
+        "counterbore_whole",
+        "settling_guessed",
+    ];
+    assert_eq!(said.collect::<Vec<_>>(), expected);
 }
 
 /// Whether a plate may bend turns on the pull alone: not on where along the screw it comes
@@ -639,10 +762,13 @@ fn a_load_that_tips_the_joint_pulls_by_its_moment_over_the_heel() {
     assert_eq!(pull(&of(&[8.0, 12.0], &[0, 1], 24.0, 20.0)), 4000.0);
     assert_eq!(pull(&of(&[12.0, 4.0, 12.0], &[0, 2], 36.0, 20.0)), 4000.0);
     assert_eq!(pull(&of(&[12.0, 4.0, 12.0], &[1, 2], 12.0, 20.0)), 4000.0);
-    // As thick as it is round the counterbore: 6.4 and 5.6.
+    // As thick as it is round the counterbore: 6.4 and 5.6. Of one too wide, 6 and none: 9.
     let mut sunk = of(&[6.4, 12.0], &[0, 1], 36.0, 20.0);
-    sunk.head_sunk = len(5.6);
+    sunk.head_sunk = recesses(&[(18.0, 5.6)]);
     assert_eq!(pull(&sunk), 4000.0);
+    let mut wide = of(&[6.0, 12.0], &[0, 1], 36.0, 20.0);
+    wide.head_sunk = recesses(&[(23.0, 6.0)]);
+    assert_eq!(pull(&wide), 6000.0);
     // The tapped plate, as thick as its wall is long, counts where the load pulls the other
     // off it.
     let tapped = |plates: &[f64], on: &[usize], moment, long| {
@@ -1373,7 +1499,7 @@ fn a_short_rough_joint_settles_loose() {
     joint.plates = vec![plate.clone(), plate];
     joint.end = End::Nut {
         seat: len(5.5),
-        sunk: len(0.0),
+        sunk: Vec::new(),
         washer: Some(washer),
         bearing_diameter: len(6.9),
         proof_load: None,
