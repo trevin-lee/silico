@@ -1,25 +1,33 @@
-//! A static study's solve, on the core's side (docs/design/simulation.md, sections 6 and 7):
-//! the deck written for `ccx`, CalculiX's solver, the movements read back from it, the
-//! stresses worked out from them, and whether they balance the loads. All of it is a function
-//! of its arguments. No worker is started here and no document read: the mesh, the forces on
-//! its nodes, and what holds each are the caller's.
+//! A static study, on the core's side (docs/design/simulation.md, sections 2, 6, and 7): what
+//! its loads put on each node of a mesh and what its fixtures hold; the deck written for
+//! `ccx`, CalculiX's solver; the movements read back from it, the stresses worked out from
+//! them, and whether they balance the loads; and what the fixtures push with. All of it is a
+//! function of its arguments. No worker is started here and no document read: the mesh, the
+//! body's faces as the kernel describes them, and the study's own numbers are the caller's.
 //!
 //! `ccx` is asked for the movements alone. The arithmetic after them is written from the
 //! design's formulas, and never from `ccx`'s source, whose licence isn't Silico's. It runs in
 //! one fixed order on addition, multiplication, division, and square roots, so the same
 //! movements give the same bits on every platform.
 //!
-//! Lengths are in millimetres, forces in newtons, and stresses in megapascals. Nodes and
-//! elements are counted from 0 here, and from 1 in the deck.
+//! Lengths are in millimetres, forces in newtons, moments in newton-millimetres, and stresses
+//! in megapascals. The body's faces have their own numbers, from 1, as the kernel and the
+//! element map have them. Nodes, elements, fixtures, and loads are counted from 0 here, and
+//! from 1 in the deck and in what's said.
 
 mod balance;
 mod deck;
 mod element;
 mod fault;
+mod holds;
+mod loads;
 mod number;
+mod reactions;
 mod results;
+mod skin;
 #[cfg(test)]
 mod tests;
+mod wrench;
 
 use silico_protocol::vec3::{cross, normalize};
 
@@ -30,7 +38,12 @@ pub use balance::Balance;
 pub use deck::{Deck, FixtureKind, ShownFixture, ShownLoad, Static};
 pub use element::{NodeStress, Tensor, von_mises};
 pub use fault::{Fault, Missed};
+pub use holds::{Fixture, Freedom, Holds, Motion, MotionKind, Nearly, RollersFace};
+pub use loads::{Along, ForceLoad, Load, Loaded, Share};
+pub use reactions::Reactions;
 pub use results::Answer;
+pub use skin::{Facet, Skin};
+pub use wrench::Wrench;
 
 /// A solve that counts.
 #[derive(Debug, Clone, PartialEq)]

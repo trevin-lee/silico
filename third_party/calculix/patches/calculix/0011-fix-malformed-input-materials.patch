@@ -1,0 +1,321 @@
+diff --git a/src/allocation.f b/src/allocation.f
+index 4e27ac3..90aa801 100644
+--- a/src/allocation.f
++++ b/src/allocation.f
+@@ -517,6 +517,7 @@
+         enddo
+       elseif(textpart(1)(1:17).eq.'*DAMAGEINITIATION') then
+         ntmatl=0
++        nconstants=0
+ !
+         do i=2,n
+           if(textpart(i)(1:10).eq.'CRITERION=') then
+diff --git a/src/calinput.f b/src/calinput.f
+index 0585c21..afa7faf 100644
+--- a/src/calinput.f
++++ b/src/calinput.f
+@@ -1623,6 +1623,13 @@ c         endif
+         nprint=ii
+       endif
+ !     
++!     check whether any element was defined
++!     
++      if(ne.eq.0) then
++        write(*,*) '*ERROR in calinput: no elements were defined'
++        call exit(201)
++      endif
++!     
+ !     check whether a material was assigned to each active element
+ !     
+       ierror=0
+diff --git a/src/damageinitiations.f b/src/damageinitiations.f
+index 7633132..cfc33db 100644
+--- a/src/damageinitiations.f
++++ b/src/damageinitiations.f
+@@ -43,6 +43,8 @@
+          ier=1
+          return
+       endif
++!
++      itype=0
+ !
+       do i=2,n
+         if(textpart(i)(1:10).eq.'CRITERION=') then
+@@ -69,6 +71,14 @@
+      &         "*DAMAGE INITIATION%")
+         endif
+       enddo
++!
++      if(itype.eq.0) then
++        write(*,*) 
++     &       '*ERROR reading *DAMAGE INITIATION: criterion is lacking'
++        call inputerror(inpc,ipoinpc,iline,
++     &       "*DAMAGE INITIATION%",ier)
++        return
++      endif
+ !
+ !     the damage initiation is stored as a mechanical user material
+ !
+diff --git a/src/designvariabless.f b/src/designvariabless.f
+index 7458ccb..440a51b 100644
+--- a/src/designvariabless.f
++++ b/src/designvariabless.f
+@@ -82,6 +82,15 @@
+      &        "*DESIGN VARIABLES%",ier)
+          return
+       endif
++!
++      if((tieset(1,ntie)(1:10).ne.'COORDINATE').and.
++     &   (tieset(1,ntie)(1:11).ne.'ORIENTATION')) then
++         write(*,*)
++     &'*ERROR reading *DESIGN VARIABLES: unknown type'
++         call inputerror(inpc,ipoinpc,iline,
++     &        "*DESIGN VARIABLES%",ier)
++         return
++      endif
+ !
+ !     Add "D" at the end of the name of the designvariable keyword
+ !      
+diff --git a/src/elastics.f b/src/elastics.f
+index b798e00..ed49371 100644
+--- a/src/elastics.f
++++ b/src/elastics.f
+@@ -90,7 +90,14 @@
+          do
+             call getnewline(inpc,textpart,istat,n,key,iline,ipol,inl,
+      &           ipoinp,inp,ipoinpc)
+-            if((istat.lt.0).or.(key.eq.1)) return
++            if((istat.lt.0).or.(key.eq.1)) then
++               if(ntmat.eq.0) then
++                  write(*,*) 
++     &            '*ERROR reading *ELASTIC: *ELASTIC card without data'
++                  ier=1
++               endif
++               return
++            endif
+             ntmat=ntmat+1
+             nelcon(2,nmat)=ntmat
+             if(ntmat.gt.ntmat_) then
+@@ -149,7 +156,14 @@
+          do
+             call getnewline(inpc,textpart,istat,n,key,iline,ipol,inl,
+      &           ipoinp,inp,ipoinpc)
+-            if((istat.lt.0).or.(key.eq.1)) return
++            if((istat.lt.0).or.(key.eq.1)) then
++               if(ntmat.eq.0) then
++                  write(*,*) 
++     &            '*ERROR reading *ELASTIC: *ELASTIC card without data'
++                  ier=1
++               endif
++               return
++            endif
+             ntmat=ntmat+1
+             nelcon(2,nmat)=ntmat
+             if(ntmat.gt.ntmat_) then
+@@ -228,7 +242,14 @@
+          do
+             call getnewline(inpc,textpart,istat,n,key,iline,ipol,inl,
+      &           ipoinp,inp,ipoinpc)
+-            if((istat.lt.0).or.(key.eq.1)) return
++            if((istat.lt.0).or.(key.eq.1)) then
++               if(ntmat.eq.0) then
++                  write(*,*) 
++     &            '*ERROR reading *ELASTIC: *ELASTIC card without data'
++                  ier=1
++               endif
++               return
++            endif
+             ntmat=ntmat+1
+             nelcon(2,nmat)=ntmat
+             if(ntmat.gt.ntmat_) then
+diff --git a/src/elementcpuload.c b/src/elementcpuload.c
+index cbedc5d..1ce5396 100644
+--- a/src/elementcpuload.c
++++ b/src/elementcpuload.c
+@@ -42,6 +42,17 @@ void elementcpuload(ITG *neapar,ITG *nebpar,ITG *ne,ITG *ipkon,ITG *num_cpus){
+ 	    nepar++;
+ 	}
+     }
++    if(nepar==0){
++
++	/* no active elements (e.g. all deleted): one thread with
++           an empty element range */
++
++	*num_cpus=1;
++	neapar[0]=0;
++	nebpar[0]=-1;
++	SFREE(ipar);
++	return;
++    }
+     if(nepar<*num_cpus) *num_cpus=nepar;
+ 
+     /* dividing the element number range into num_cpus equal numbers of 
+diff --git a/src/films.f b/src/films.f
+index 1aef739..e709d1c 100644
+--- a/src/films.f
++++ b/src/films.f
+@@ -277,7 +277,7 @@ c     call reorderampl(amname,namta,nam)
+ !     
+         read(textpart(1)(1:10),'(i10)',iostat=istat) l
+         if(istat.eq.0) then
+-          if(l.gt.ne) then
++          if((l.gt.ne).or.(l.lt.1)) then
+             write(*,*) '*ERROR reading *FILM: element ',l
+             write(*,*) '       is not defined'
+             ier=1
+diff --git a/src/initialconditionss.f b/src/initialconditionss.f
+index 449e618..83ca52f 100644
+--- a/src/initialconditionss.f
++++ b/src/initialconditionss.f
+@@ -231,6 +231,13 @@ c                    t1(k)=temperature
+ !     
+                 do j=1,nope
+                   konl(j)=kon(indexe+j)
++                  if((konl(j).lt.1).or.(konl(j).gt.nk)) then
++                    write(*,*) '*ERROR reading *INITIAL CONDITIONS:'
++                    write(*,*) '       element ',i,' contains node ',
++     &                   konl(j),' which does not exist'
++                    ier=1
++                    return
++                  endif
+                   do k=1,3
+                     xl(k,j)=co(k,konl(j))
+                   enddo
+diff --git a/src/mohrcoulombhardenings.f b/src/mohrcoulombhardenings.f
+index 5207e18..448f5ba 100644
+--- a/src/mohrcoulombhardenings.f
++++ b/src/mohrcoulombhardenings.f
+@@ -56,7 +56,15 @@
+         ier=1
+         return
+       endif
+-!     
++!
++      if(nelcon(1,nmat).ne.-53) then
++        write(*,*) '*ERROR reading *MOHR COULOMB HARDENING:'
++        write(*,*) '       *MOHR COULOMB HARDENING should be preceded'
++        write(*,*) '       by a *MOHR COULOMB card'
++        ier=1
++        return
++      endif
++!
+       iperturb(1)=3
+ !     
+       do i=2,n
+diff --git a/src/radiates.f b/src/radiates.f
+index bf5b750..be5ddfb 100644
+--- a/src/radiates.f
++++ b/src/radiates.f
+@@ -291,7 +291,7 @@
+ !     
+         read(textpart(1)(1:10),'(i10)',iostat=istat) l
+         if(istat.eq.0) then
+-          if(l.gt.ne) then
++          if((l.gt.ne).or.(l.lt.1)) then
+             write(*,*) '*ERROR reading *RADIATE: element ',l
+             write(*,*) '       is not defined'
+             ier=1
+diff --git a/src/userelements.f b/src/userelements.f
+index b6c77c5..dff4a16 100644
+--- a/src/userelements.f
++++ b/src/userelements.f
+@@ -31,6 +31,9 @@
+      &  inl,ipol
+ !
+       four=4
++      nodes=0
++      intpoints=0
++      maxdof=0
+ !
+       do i=2,n
+          if(textpart(i)(1:6).eq.'TYPE=U') then
+@@ -63,6 +66,29 @@
+       enddo
+ !
+ !     check range
++!
++      if(intpoints.lt.1) then
++         write(*,*) '*ERROR reading *USER ELEMENT'
++         write(*,*) '       number of integration points ',intpoints,
++     &       ' is not positive'
++         ier=1
++         return
++      endif
++!
++      if(maxdof.lt.1) then
++         write(*,*) '*ERROR reading *USER ELEMENT'
++         write(*,*) '       highest degree of freedom ',maxdof,
++     &       ' is not positive'
++         ier=1
++         return
++      endif
++!
++      if(nodes.lt.1) then
++         write(*,*) '*ERROR reading *USER ELEMENT'
++         write(*,*) '       number of nodes ',nodes,' is not positive'
++         ier=1
++         return
++      endif
+ !
+       if(intpoints.gt.255) then
+          write(*,*) '*ERROR reading *USER ELEMENT'
+diff --git a/src/usermaterials.f b/src/usermaterials.f
+index f07cd1d..05cfe9f 100644
+--- a/src/usermaterials.f
++++ b/src/usermaterials.f
+@@ -54,6 +54,7 @@
+       endif
+ !
+       imech=1
++      nconstants=0
+ !
+       do i=2,n
+          if(textpart(i)(1:10).eq.'CONSTANTS=') then
+@@ -74,6 +75,15 @@
+      &"*USER MATERIAL%")
+          endif
+       enddo
++!
++      if(nconstants.le.0) then
++         write(*,*) 
++     &   '*ERROR reading *USER MATERIAL: the number of constants'
++         write(*,*) '       (parameter CONSTANTS) must be positive'
++         call inputerror(inpc,ipoinpc,iline,
++     &        "*USER MATERIAL%",ier)
++         return
++      endif
+ !
+       if(imech.eq.1) then
+ !
+diff --git a/src/usersections.f b/src/usersections.f
+index 1a80fbf..aa57962 100644
+--- a/src/usersections.f
++++ b/src/usersections.f
+@@ -47,6 +47,8 @@
+         ier=1
+         return
+       endif
++!     
++      ndprop=0
+ !     
+       do i=2,n
+         if(textpart(i)(1:9).eq.'MATERIAL=') then
+@@ -74,6 +76,18 @@
+         endif
+       enddo
+ !     
++!     the user elements take their section properties from field
++!     prop, which is only allocated if properties are defined
++!     
++      if(ndprop.le.0) then
++        write(*,*) 
++     &       '*ERROR reading *USER SECTION: the number of constants'
++        write(*,*) '       (parameter CONSTANTS) must be positive'
++        call inputerror(inpc,ipoinpc,iline,
++     &       "*USER SECTION%",ier)
++        return
++      endif
++!     
+ !     check for the existence of the set and the material
+ !     
+       do i=1,nmat
