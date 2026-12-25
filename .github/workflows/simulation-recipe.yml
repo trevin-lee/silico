@@ -51,7 +51,7 @@ jobs:
             gfortran -static-libgfortran -static-libgcc -o ccx-plain obj/ccx/CalculiX.c.o libccx.a libspooles.a libarpack.a liblapack.a -lpthread -lm
           fi
           rm ccx-recipe
-      - name: Answers by hand, and wrong ones refused
+      - name: Answers by hand, wrong ones refused, and every value
         if: ${{ !cancelled() }}
         run: cd tests/simulation && python3 --version && python3 check.py "$RUNNER_TEMP/src/ccx-plain" 1 "$RUNNER_TEMP/values.txt" && echo VALUES && cat "$RUNNER_TEMP/values.txt"
       - name: Generated studies, twice
