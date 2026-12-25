@@ -397,6 +397,70 @@ fn a_constraint_on_the_far_end_goes_with_it_to_the_joined_line() {
     );
 }
 
+#[test]
+fn a_pieces_tangent_on_at_its_far_end_is_still_the_joined_lines_there() {
+    // a from p1 (−20, 0) to s, the origin, and b from it to p2 (20, 0). Circles of radius 5
+    // stand on their far ends, y's centre over p1 and z's over p2, each running the way of +x
+    // at its lowest point: a leaves p1 along +x, `same`, and b leaves p2 along −x,
+    // `opposite`. Joined at s, a runs from p1 to p2, leaving each as before, so both are its
+    // tangent_ons still, at the points they were at: only one at s becomes edge to edge.
+    let before = doc(
+        &[
+            point("p0000001", -20.0, 0.0),
+            point("s0000000", 0.0, 0.0),
+            point("p0000002", 20.0, 0.0),
+            point("q0000001", -20.0, 5.0),
+            point("q0000002", 20.0, 5.0),
+        ]
+        .join(", "),
+        &[
+            line("a0000000", "p0000001", "s0000000"),
+            line("b0000000", "s0000000", "p0000002"),
+        ]
+        .join(", "),
+        &[
+            circle("y0000000", "q0000001", 5.0),
+            circle("z0000000", "q0000002", 5.0),
+        ]
+        .join(", "),
+        "",
+        &[
+            r#"{"id": "j0000000", "type": "tangent_at", "a": "a0000000", "b": "b0000000", "at": "s0000000", "direction": "same"}"#.to_owned(),
+            tangent_on("k0000000", "a0000000", "p0000001", "y0000000", "same"),
+            tangent_on("k0000001", "b0000000", "p0000002", "z0000000", "opposite"),
+        ]
+        .join(", "),
+    );
+    let joined = join(sketch_of(&before), &id("s0000000")).unwrap();
+    let after = with(&before, &joined.edited.sketch);
+    let constraints: Vec<(&str, &Form)> = sketch_of(&after)
+        .constraints
+        .iter()
+        .map(|c| (c.id.as_str(), &c.form))
+        .collect();
+    let held = |at: &str, on: &str, direction| Form::TangentOn {
+        a: element("a0000000"),
+        at: element(at),
+        b: element(on),
+        direction,
+    };
+    assert_eq!(
+        constraints,
+        [
+            ("k0000000", &held("p0000001", "y0000000", Direction::Same)),
+            (
+                "k0000001",
+                &held("p0000002", "z0000000", Direction::Opposite)
+            ),
+        ]
+    );
+    assert_eq!(joined.edited.modified, ids(&["a0000000", "k0000001"]));
+    assert_eq!(
+        joined.edited.removed,
+        ids(&["s0000000", "b0000000", "j0000000"])
+    );
+}
+
 // ---- arcs
 
 /// An arc a0 about c0 (1, 2), radius 5, from r0 (4, 6) counter-clockwise to r1 (1, −3),
