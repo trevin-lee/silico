@@ -110,7 +110,7 @@ CASROOT=$root/target/occt/install cmake -S "$work/src" -B "$work/build" -G Ninja
 for has in Mesh Netgen OpenCASCADE TetGen/BR 'ALGLIB\[contrib\]' 'Eigen\[contrib\]'; do
   grep -qE "Build options:.* $has( |$)" "$out/cmake.log" || { echo "gmsh: built without $has" >&2; grep "Build options" "$out/cmake.log" >&2; exit 1; }
 done
-cmake --build "$work/build" --target lib > "$out/build.log" 2>&1 || { grep -E "error|FAILED" "$out/build.log" | head -30 >&2; exit 1; }
+cmake --build "$work/build" --target lib -- -k 0 > "$out/build.log" 2>&1 || { grep -E "error|FAILED" "$out/build.log" | head -30 >&2; exit 1; }
 
 # The archive is made again from its objects, each member named by its source's whole path (its `/`
 # as `@`), so the library itself says what's in it: `ar t libgmsh.a`.
