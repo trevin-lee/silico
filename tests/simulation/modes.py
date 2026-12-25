@@ -2,9 +2,10 @@
 
 `python3 modes.py CCX` solves each part as it is and with its density multiplied by powers of
 ten, which divides every frequency by the root of that. The frequencies are printed multiplied
-back, so every row of a part should read alike: six of nothing for a free part, then its own. It
-fails if a row whose greatest eigenvalue is over 10 doesn't, and counts those under it: they may
-be wrong, and some are.
+back, so every row of a part should read alike: six of nothing for a free part, then its own,
+within 1% of a beam's by hand where it is one, and as the same shape's of another size. It fails
+if a row whose greatest eigenvalue is over 10 doesn't, and counts those under it: they may be
+wrong, and some are.
 
 CalculiX finds the modes nearest an eigenvalue of 1 (`sigma` in arpack.c), which is 0.16 Hz,
 whatever the part's own are. So the modes it gives are the lowest only if the greatest of them
@@ -42,14 +43,16 @@ def main():
     thin = lambda z, stuff, long, thick: 0.5 * (z / long) ** 2 / math.pi * math.sqrt(stuff[0] * thick**2 / 12 / stuff[2])
     soft, free = [thin(z, RUBBER, 400.0, 1.0) for z in (1.875104, 4.694091)], thin(4.730041, SOLID, 1000.0, 1.0)
     print(f"the rubber strip held at one end, by hand: {soft[0]:.4g}, {soft[1]:.4g} Hz; the thin steel strip, free: {free:.5g} Hz")
-    unscaled, wrong, under = {}, 0, 0
+    known, wrong, under = {}, 0, 0
     bar, cube = (100.0, 10.0, 10.0), (10.0, 10.0, 10.0)
     small = lambda part, by: tuple(s * by for s in part)
-    tens = lambda low, high: [10.0**p for p in range(low, high + 1, 2)]
+    # As it is first, for the others to be held to.
+    tens = lambda low, high: sorted((10.0**p for p in range(low, high + 1, 2)), key=lambda scale: scale != 1.0)
+    beam = lambda size, held: [f for f in timoshenko(STEEL, 0.3, DENSITY, *size[:2], not held, 1 if held else 2) for _ in range(2)]
     # A soft held part, whose first mode is further from an eigenvalue of 1 than its second.
-    parts = [(f"rubber strip, held, {n} asked for", (80, 4, 1), (400.0, 20.0, 1.0), True, n, [1.0], RUBBER, soft[0]) for n in (1, 2, 4)]
-    parts += [(f"thin strip, free, {n} asked for", (200, 2, 1), (1000.0, 10.0, 1.0), False, n, [1.0, 1e5], SOLID, free) for n in (7, 14)]
-    for name, cells, size, held, count, scales, stuff, first in [(*part, SOLID, None) for part in (
+    parts = [(f"rubber strip, held, {n} asked for", (80, 4, 1), (400.0, 20.0, 1.0), True, n, [1.0], RUBBER, soft) for n in (1, 2, 4)]
+    parts += [(f"thin strip, free, {n} asked for", (200, 2, 1), (1000.0, 10.0, 1.0), False, n, [1.0, 1e5], SOLID, [free]) for n in (7, 14)]
+    for name, cells, size, held, count, scales, stuff, first in [(*part, SOLID, beam(part[2], part[3]) if part[0].startswith("bar") else []) for part in (
         ("bar, free", (20, 2, 2), bar, False, 14, tens(-12, 12)),
         ("bar, free, 8 asked for", (20, 2, 2), bar, False, 8, tens(8, 12)),
         ("bar, free, finer", (40, 4, 4), bar, False, 14, tens(-8, 10)),
@@ -78,12 +81,12 @@ def main():
             # little it takes to bend it.
             hertz, rigid = [row[3] * scale**0.5 for row in rows], 0 if held else 6
             alike = ran.sound() and len(hertz) == count and all(abs(row[1]) < 1e-4 * rows[rigid][1] for row in rows[:rigid])
-            if first:
-                alike = alike and abs(hertz[rigid] / first - 1) < 0.01
-            elif scale == 1.0:
-                unscaled[cells, size, held] = hertz
-            if known := unscaled.get((cells, size, held)):
-                alike = alike and all(abs(f / g - 1) < 1e-3 for f, g in zip(hertz[rigid:], known[rigid:]))
+            alike = alike and all(abs(f / g - 1) < 0.01 for f, g in zip(hertz[rigid:], first))
+            # A frequency goes as one over the part's size.
+            shape, own = (cells, held, *(round(s / size[0], 6) for s in size)), [f * size[0] for f in hertz[rigid:]]
+            alike = alike and all(abs(f / g - 1) < 1e-3 for f, g in zip(own, known.get(shape, own)))
+            if alike and scale == 1.0 and rows[-1][1] > 10:
+                known.setdefault(shape, own)
             if rows and rows[-1][1] <= 10:
                 under += not alike
             elif not alike:

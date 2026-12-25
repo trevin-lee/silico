@@ -5,9 +5,10 @@ and on THREADS, its results compared as the doubles CalculiX held; one run of ea
 It fails if a run isn't sound, or if one thread gives two answers.
 `python3 measure.py compare A B`: two such directories, from two machines or two builds.
 `python3 measure.py studies CCX`: a line for each of a few dozen generated studies, the hash of its
-deck and of every double of its results, on one thread. Two machines agree if the lines do. Of
-those loaded at their nodes alone, also the worst any force or total misses by, in what rounding
-is worth there; it fails if that's over what cases.py allows, or if a run isn't sound.
+deck and of every double of its results but the estimate of their error, on one thread. Two
+machines agree if the lines do. Of those loaded at their nodes alone, also the worst any force or
+total misses by, in what rounding is worth there. It fails if that's over what cases.py allows,
+or if a run isn't sound.
 `python3 measure.py speed CCX SHAPE CELLS SOLVER THREADS [TIMEOUT [GIGABYTES]]`: one solve.
 """
 
@@ -20,7 +21,7 @@ import shutil
 import struct
 import sys
 
-from cases import MOST_MISS, cantilever, cylinder, le10, ring
+from cases import MOST_MISS, MOST_ROUNDING, cantilever, cylinder, le10, ring
 from fea import Deck, Mesh, doubles, environment, frd_lines, misses, num, read_frd, read_frd_doubles, read_rout, run
 
 
@@ -185,13 +186,16 @@ def studies(ccx):
             with open(ran.path(".eig"), "rb") as f:
                 row["eig"] = short(f.read())
         else:
+            # But for ccx's estimate of the stress's error: it takes the platform's sines, so it's
+            # the platform's own, and Silico doesn't read it.
             found, _ = read_frd_doubles(ran.path(".frd"))
-            for block, values in sorted(found.items()):
+            for block, values in sorted((block, values) for block, values in found.items() if block != "ERROR"):
                 row[block] = short(b"".join(struct.pack(f"<i{len(v)}d", n, *v) for n, v in sorted(values.items())))
             if "*CLOAD" in deck and "*DLOAD" not in deck:
                 missed = misses(deck, found)
-                row["roundings"] = round(max(missed[of, by] for of in ("free nodes", "supports") for by in ("RF", "movements")), 3)
-                good &= row["roundings"] <= MOST_MISS
+                rounding = missed.pop("rounding")
+                row["roundings"] = round(max(missed.values()), 3)
+                good &= row["roundings"] <= MOST_MISS and rounding <= MOST_ROUNDING
         shutil.rmtree(ran.directory)
         print(json.dumps(row), flush=True)
     return good
