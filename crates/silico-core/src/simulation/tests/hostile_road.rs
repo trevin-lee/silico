@@ -59,7 +59,7 @@ fn a_face_the_body_hasnt_is_refused_wherever_its_named() {
             (right.clone(), force(face, Share::Total, along_x)),
             (right.clone(), pressure),
         ] {
-            let error = unsolved(run(&fixtures, &[load.clone()], bar().1).unwrap_err());
+            let error = unsolved(run(&fixtures, std::slice::from_ref(&load), bar().1).unwrap_err());
             assert_eq!(
                 (error.code(), error.feature()),
                 (ErrorCode::Internal, Some(ID)),
