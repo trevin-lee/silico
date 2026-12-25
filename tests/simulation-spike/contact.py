@@ -13,6 +13,8 @@ ccx, out = sys.argv[1:]
 pulls = [round(20000.0 / (1 - bolted.SHARE) * part, 3) for part in (0.5, 0.95, 1.25)]
 text = bolted.deck(bolted.collars(), 20000.0, pulls, meets="SURFACE TO SURFACE", guided=True, stiff_heads=True, load_to=(bolted.HOLE, 10.0), keep=True)
 short = lambda raw: hashlib.sha256(raw).hexdigest()[:16]
+with open(os.path.join(out, "contact.inp"), "w") as f:
+    f.write(text)
 said = []
 for _ in range(2):
     ran = run(ccx, text, env=environment(1), timeout=1500)

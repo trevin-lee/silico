@@ -4,8 +4,16 @@
 # Arguments may be files or directories (every .dylib/.so in a directory is checked).
 # Static archives and object files are rejected: they don't record where a symbol will
 # come from, so check the linked library or executable instead.
-# Usage: check-math-imports.sh <file or dir>...
+# --allow lets the functions it names through too, for a program whose calls of them are known
+# and written down (third_party/calculix/README.md).
+# Usage: check-math-imports.sh [--allow "<function>..."] <file or dir>...
 set -euo pipefail
+
+allowed='^$'
+if [ "${1-}" = --allow ]; then
+  allowed="^(${2// /|})\$"
+  shift 2
+fi
 
 # Exact by definition, so every platform agrees.
 exact='^(sqrt|fabs|floor|ceil|trunc|round|rint|nearbyint|lrint|llrint|lround|llround|fmod|remainder|remquo|ldexp|scalbn|scalbln|frexp|modf|nextafter|nexttoward|copysign|fmin|fmax|fdim|fma|ilogb|logb|isnan|isinf|finite)[fl]?$|^__(fpclassify|isnan|isinf|isfinite|signbit|inline_)|^fe(clear|raise|test|disable|get)except$|^fe(get|set)exceptflag$'
@@ -62,7 +70,10 @@ case "$(uname -s)" in
   Linux)
     libm=$(ls /lib/*-linux-gnu/libm.so.6 /usr/lib/*-linux-gnu/libm.so.6 /lib64/libm.so.6 2>/dev/null | head -1 || true)
     [ -n "$libm" ] || { echo "FAIL: cannot find libm.so.6" >&2; exit 1; }
-    system_math=$(nm -D --defined-only "$libm" | awk '{print $3}' | sed 's/@.*//' | sort -u)
+    # libmvec, where there is one: glibc's sines and powers of several numbers at once, which a
+    # vectorizing compiler calls (_ZGVbN2v_sin), picked by the processor.
+    libmvec=${libm%/*}/libmvec.so.1
+    system_math=$({ nm -D --defined-only "$libm"; [ ! -e "$libmvec" ] || nm -D --defined-only "$libmvec"; } | awk '{print $3}' | sed 's/@.*//' | sort -u)
     # Lists weak undefined symbols too (type "w").
     imports_of() { nm -D --undefined-only "$1" | awk '{print $NF}' | sed 's/@.*//' | sort -u; }
     # Every shared library or executable has dynamic symbols.
@@ -81,7 +92,7 @@ fi
 bad=""
 for f in "${files[@]}"; do
   math=$(comm -12 <(imports_of "$f") <(echo "$system_math"))
-  inexact=$(echo "$math" | grep -vE "$exact" | grep -vE "$trap_enable" || true)
+  inexact=$(echo "$math" | grep -vE "$exact" | grep -vE "$trap_enable" | grep -vE "$allowed" || true)
   traps=$(echo "$math" | grep -E "$trap_enable" || true)
   case "$(basename "$f")" in libTKernel.*) traps="" ;; esac
   for s in $inexact $traps; do bad="$bad\n  $(basename "$f"): $s"; done
