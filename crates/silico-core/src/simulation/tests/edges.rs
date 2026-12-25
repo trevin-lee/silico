@@ -51,6 +51,10 @@ fn the_angle_inside_is_the_bodys_over_a_whole_turn() {
         // The same bits whichever face is first.
         assert_eq!(inside_angle(&swapped(sides)), Some(angle), "{want}°");
     }
+    // Nor where the faces aren't quite square to one line, as at an edge drawn roughly.
+    let mut rough = corner(0.6, 0.8);
+    rough.sides[1].into = [-0.6, 5e-7, -0.8 + 4e-7];
+    assert_eq!(inside_angle(&swapped(rough)), inside_angle(&rough));
     // A face's own seam: one normal, the ways opposite.
     let mut seam = corner(-1.0, 0.0);
     seam.sides[1].face = 1;

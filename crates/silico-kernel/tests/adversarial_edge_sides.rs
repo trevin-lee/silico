@@ -2,10 +2,11 @@
 //! (`silico_kernel::edge_sides`, `Op::EdgeSides`): edges past the shape's last and of an empty
 //! compound, points not finite, at the bound, and at a circle's centre, garbage shapes, the
 //! fake against a worker, a body a micrometre and a kilometre across and one far from the
-//! origin, an edge OCCT leaves inside a face, a cusp, curves that stop dead, a patch whose
-//! sides are tangent at its corner, a smooth fillet OCCT approximates, every edge of a real
-//! part against OCCT's own classifier, the same request in fresh workers, and properties over
-//! wedges and cones placed anywhere. Every expected value is by hand, named where it's used.
+//! origin, an edge OCCT leaves inside a face, a cusp, curves that stop dead, patches that
+//! twist or close to a cusp at a point or whose sides are tangent at a corner, a smooth fillet
+//! OCCT approximates, every edge of a real part against OCCT's own classifier, the same
+//! request in fresh workers, and properties over wedges and cones placed anywhere. Every
+//! expected value is by hand, named where it's used.
 
 use super::brep_fixture::text;
 use super::cube_elements::{cube, edge_at, edge_where, trouble};
@@ -278,6 +279,21 @@ fn a_body_a_micrometre_or_a_kilometre_across_or_far_off_has_its_right_angles() {
             }
         }
     }
+    // A rod a micrometre in radius: 0.006 mm round, far wider than a point.
+    let rod = Primitive::Cylinder {
+        radius: 1e-3,
+        height: 1e-3,
+    };
+    let rod = make(&rod).unwrap();
+    let mut rims = 0;
+    for (number, e) in (1..).zip(&describe_whole(&rod).unwrap().edges) {
+        if matches!(e.curve, EdgeCurve::Circle { .. }) {
+            let angle = inside_angle(&edge_sides(&rod, number, e.middle).unwrap()).unwrap();
+            assert!((angle - 90.0).abs() < 1e-9, "Edge{number}: {angle}");
+            rims += 1;
+        }
+    }
+    assert_eq!(rims, 2);
 }
 
 // ---- Edges and curves OCCT allows and few parts have ----
@@ -371,6 +387,26 @@ fn a_curve_that_stops_dead_has_its_way_on_and_its_wall_the_normal_it_tends_to() 
 }
 
 #[test]
+fn a_curve_that_starts_dead_and_bends_has_the_way_it_starts() {
+    // Poles at (0, 0) twice, (10, −10), and (10, 0): 3t²(1 − t) (10, −10) + t³ (10, 0), so it
+    // starts along (1, −1)/√2, and by its middle runs along (2, −1)/√5. The body is to its
+    // left: its wall is out along (−1, −1)/√2 there, and the flat under it in the other way.
+    let brep = freecad_text(
+        "side = Part.BezierCurve()\n\
+         side.setPoles([V(0, 0, 0), V(0, 0, 0), V(10, -10, 0), V(10, 0, 0)])\n\
+         rest = [Part.makeLine(V(10, 0, 0), V(10, 10, 0)), Part.makeLine(V(10, 10, 0), V(0, 0, 0))]\n\
+         shape = Part.Face(Part.Wire([side.toShape()] + rest)).extrude(V(0, 0, 4))",
+    );
+    let shape = from_text_brep(brep.as_bytes()).unwrap();
+    let sides = edge_sides(&shape, curved(&shape), [0.0; 3]).unwrap();
+    let d = 0.5f64.sqrt();
+    let (out, up) = ([-d, -d, 0.0], [0.0, 0.0, 1.0]);
+    assert!(has(&sides, out, up, 1e-9), "{sides:?}");
+    let (down, back) = (up.map(|c| -c), out.map(|c| -c));
+    assert!(has(&sides, down, back, 1e-9), "{sides:?}");
+}
+
+#[test]
 fn a_revolved_curve_that_starts_dead_has_the_normal_its_wall_tends_to() {
     // A quarter of a rod of radius 5 about z, its side a Bézier curve with two poles at z = 0:
     // along it, not round it, is where its surface goes nowhere there. Out along x all the
@@ -400,21 +436,100 @@ fn a_revolved_curve_that_starts_dead_has_the_normal_its_wall_tends_to() {
     }
 }
 
+/// The solid 4 up z on the face of the Bézier patch of `poles`, a row for each pole along u.
+fn on_patch(poles: &[&[[f64; 3]]]) -> Shape {
+    let brep = freecad_text(&format!(
+        "poles = {poles:?}\n\
+         patch = Part.BezierSurface()\n\
+         patch.increase(len(poles) - 1, len(poles[0]) - 1)\n\
+         for i, row in enumerate(poles):\n\
+         \x20   for j, pole in enumerate(row):\n\
+         \x20       patch.setPole(i + 1, j + 1, V(*pole))\n\
+         shape = patch.toShape().extrude(V(0, 0, 4))"
+    ));
+    from_text_brep(brep.as_bytes()).unwrap()
+}
+
+#[test]
+fn a_twisted_patch_closed_to_a_point_has_the_normal_it_has_there_and_no_other_places() {
+    // x = 10v, y = 10uv, z = 10uv²: a point at v = 0, and z = xy/10 beside it, so along its
+    // side on the x axis it's down along (0, x/10, −1), over √(1 + x²/100). It stands with the
+    // wall y = 0: 90° less arctan(x/10) inside, 90° at the tip, 45° at x = 10, and between
+    // them arctan 2 (63.43494882292201°).
+    let shape = on_patch(&[
+        &[[0.0; 3], [5.0, 0.0, 0.0], [10.0, 0.0, 0.0]],
+        &[[0.0; 3], [5.0, 5.0, 0.0], [10.0, 10.0, 10.0]],
+    ]);
+    let side = edge_at(&shape, [5.0, 0.0, 0.0]);
+    for (x, want) in [(0.0, 90.0), (5.0, 63.434_948_822_922_01), (10.0, 45.0)] {
+        let sides = edge_sides(&shape, side, [x, 0.0, 0.0]).unwrap();
+        let slope: f64 = x / 10.0;
+        let long = (1.0 + slope * slope).sqrt();
+        let (out, into) = (
+            [0.0, slope / long, -1.0 / long],
+            [0.0, 1.0 / long, slope / long],
+        );
+        assert!(has(&sides, out, into, 1e-9), "{x}: {sides:?}");
+        assert!(
+            has(&sides, [0.0, -1.0, 0.0], [0.0, 0.0, 1.0], 1e-9),
+            "{x}: {sides:?}"
+        );
+        let angle = inside_angle(&sides).unwrap();
+        assert!((angle - want).abs() < 1e-7, "{x}: {angle}");
+    }
+}
+
+#[test]
+fn a_patch_that_closes_to_a_cusp_has_the_normal_beside_it() {
+    // A flat leaf, x = v (10 + u) and y = v² (10 + u): a point at v = 0, which its two long
+    // sides, y = x²/10 and y = x²/11, leave together along x. Du × Dv is v² (10 + u) up z,
+    // everywhere but there. A right angle all along both, the tip among it.
+    let row = |w: f64| [[0.0; 3], [w / 2.0, 0.0, 0.0], [w, w, 0.0]];
+    let shape = on_patch(&[&row(10.0), &row(11.0)]);
+    for (width, out) in [(10.0, 1.0), (11.0, -1.0)] {
+        let middle = [width / 2.0, width / 4.0, 0.0];
+        let side = edge_at(&shape, middle);
+        for at in [middle, [0.0; 3]] {
+            let sides = edge_sides(&shape, side, at).unwrap();
+            let angle = inside_angle(&sides).unwrap();
+            assert!((angle - 90.0).abs() < 1e-7, "{width} at {at:?}: {angle}");
+        }
+        // At the tip, the wall over the upper side, y = x²/10, is out along +y, and the other −y.
+        let sides = edge_sides(&shape, side, [0.0; 3]).unwrap();
+        let (y, z) = ([0.0, out, 0.0], [0.0, 0.0, 1.0]);
+        assert!(has(&sides, y, z, 1e-6), "{width}: {sides:?}");
+        assert!(
+            has(&sides, z.map(|c| -c), y.map(|c| -c), 1e-6),
+            "{width}: {sides:?}"
+        );
+    }
+}
+
+#[test]
+fn a_wall_that_leans_a_thousand_to_one_along_its_own_edge_has_its_normal() {
+    // A triangle swept 1 up z and 1000 along x, the way its curved side runs: along that wall
+    // its two directions are a thousandth of a radian apart, and it's still out along −y.
+    let brep = freecad_text(
+        "side = Part.BezierCurve()\n\
+         side.setPoles([V(0, 0, 0), V(4, 0, 0), V(10, 0, 0)])\n\
+         rest = [Part.makeLine(V(10, 0, 0), V(10, 10, 0)), Part.makeLine(V(10, 10, 0), V(0, 0, 0))]\n\
+         shape = Part.Face(Part.Wire([side.toShape()] + rest)).extrude(V(1000, 0, 1))",
+    );
+    let shape = from_text_brep(brep.as_bytes()).unwrap();
+    let sides = edge_sides(&shape, curved(&shape), [10.0, 0.0, 0.0]).unwrap();
+    let (y, z) = ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    assert!(has(&sides, y.map(|c| -c), z, 1e-9), "{sides:?}");
+    assert!(has(&sides, z.map(|c| -c), y, 1e-9), "{sides:?}");
+}
+
 #[test]
 fn a_patchs_corner_where_its_two_sides_are_tangent_has_the_normal_beside_it() {
     // A flat leaf, x = 10 (u + v) and y = 10 (v² − u²), its sides (10u, −10u²) and (10v, 10v²)
     // both along x where they meet at the origin: Du × Dv is 200 (u + v) up z, nothing at that
     // corner alone. Up 4: along its lower side the wall there is out along −y, and the leaf
     // down, so a right angle.
-    let brep = freecad_text(
-        "leaf = Part.BezierSurface()\n\
-         leaf.increase(2, 2)\n\
-         for i in range(3):\n\
-         \x20   for j in range(3):\n\
-         \x20       leaf.setPole(i + 1, j + 1, V(5 * (i + j), 10 * ((j == 2) - (i == 2)), 0))\n\
-         shape = leaf.toShape().extrude(V(0, 0, 4))",
-    );
-    let shape = from_text_brep(brep.as_bytes()).unwrap();
+    let row = |x: f64, y: f64| [[x, y, 0.0], [x + 5.0, y, 0.0], [x + 10.0, y + 10.0, 0.0]];
+    let shape = on_patch(&[&row(0.0, 0.0), &row(5.0, 0.0), &row(10.0, -10.0)]);
     // Its middle, u = ½, is at (5, −2.5).
     let side = edge_at(&shape, [5.0, -2.5, 0.0]);
     let sides = edge_sides(&shape, side, [0.0; 3]).unwrap();

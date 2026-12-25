@@ -12,7 +12,6 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <algorithm>
-#include <utility>
 #include <limits>
 #include <Geom_Curve.hxx>
 #include <Geom2d_Curve.hxx>
@@ -670,30 +669,31 @@ double nearest_parameter(const BRepAdaptor_Curve &curve, const gp_Pnt &point) {
   return nearest;
 }
 
-// What `at(w)` is at an edge's parameter `u`, or, where that's nothing, what it tends to there
-// from the side of `far`, one of the edge's ends: its value at the first of the points a
-// billionth of the way to `far`, twice that, and so on, where it's something. False if it's
-// nothing as far as that end.
-//
-// It's read off the curve or the surface itself, not off their derivatives where it's nothing:
-// what's left of those there is rounding, or, for a tip drawn a hair past its axis, points
-// the wrong way.
-template <typename At, typename Nothing>
-bool tends_to(const At &at, const Nothing &nothing, double u, double far, gp_Vec &value) {
-  value = at(u);
-  for (double part = 0x1p-30; nothing(value); part *= 2.0) {
-    if (part > 1.0) {
-      return false;
-    }
-    value = at(u + part * (far - u));
-  }
-  return true;
+// `vector` at length 1, or (0, 0, 0), none, if it's no longer than `least`.
+gp_Vec unit_over(const gp_Vec &vector, double least) {
+  const double length = vector.Magnitude();
+  return length > least ? vector / length : gp_Vec(0.0, 0.0, 0.0);
 }
 
-// Whether a rate gets nowhere: going at it over the whole `range` of its parameter goes no
-// farther than `reach` mm.
-auto gets_nowhere(double range, double reach) {
-  return [=](const gp_Vec &rate) { return !(rate.Magnitude() * range > reach); };
+// The unit vector `at(w)` gives at an edge's parameter `u`, or, where it gives none, the one it
+// tends to there from the side of `far`, one of the edge's ends. That's found from two places
+// on the edge, the second as far again from `u` as the first (a billionth of the way to `far`,
+// or twice that, and so on, until both have one): what it turns by between them is what it
+// turns by before them. None if there's nowhere it has one.
+template <typename At>
+gp_Vec tends_to(const At &at, double u, double far) {
+  const gp_Vec here = at(u);
+  if (here.Magnitude() > 0.0) {
+    return here;
+  }
+  for (double part = 0x1p-30; part < 1.0; part *= 2.0) {
+    const gp_Vec near = at(u + part * (far - u));
+    const gp_Vec next = at(u + 2.0 * part * (far - u));
+    if (near.Magnitude() > 0.0 && next.Magnitude() > 0.0) {
+      return near * 2.0 - next;
+    }
+  }
+  return here;
 }
 
 // The normal of `face`'s surface (Du × Dv, whichever way the face is turned) at the parameter
@@ -715,47 +715,29 @@ bool surface_normal(const TopoDS_Face &face, const TopoDS_Edge &edge, double u, 
       throw Standard_Failure("an edge with no curve on its face's surface");
     }
   }
-  // Du and Dv at the edge's parameter `w`.
-  auto rates = [&](double w) {
-    gp_Pnt2d at(0.0, 0.0);
-    if (!curve.IsNull()) {
-      curve->D0(w, at);
-    }
-    gp_Pnt point;
-    std::pair<gp_Vec, gp_Vec> out;
-    surface.D1(at.X(), at.Y(), point, out.first, out.second);
-    return out;
-  };
-  // A surface closes to a point where one of its two gets nowhere: no farther than round a
-  // circle as small as OCCT tells two points apart (2π × 1e-7 mm, and a little for rounding).
-  // A profile may cross its axis by that much, and past it Du is of the surface's other half,
-  // and Du × Dv inside out. Where it's opened wider, it's the body's own.
+  // The surface has closed to a point where Du, or Dv, over the whole range of its parameter
+  // goes no farther than round a circle as small as OCCT tells two points apart (2π × 1e-7 mm,
+  // and a little for rounding). A profile may cross its axis by that much, and past it Du is
+  // of the surface's other half, and Du × Dv inside out. Where it's opened wider, it's the
+  // body's own.
   const double reach = 7.0 * Precision::Confusion();
-  gp_Vec du, dv;
-  if (!tends_to([&](double w) { return rates(w).first; },
-                gets_nowhere(surface.LastUParameter() - surface.FirstUParameter(), reach), u, far,
-                du) ||
-      !tends_to([&](double w) { return rates(w).second; },
-                gets_nowhere(surface.LastVParameter() - surface.FirstVParameter(), reach), u, far,
-                dv)) {
+  const double least_u = reach / (surface.LastUParameter() - surface.FirstUParameter());
+  const double least_v = reach / (surface.LastVParameter() - surface.FirstVParameter());
+  const gp_Vec out = tends_to(
+      [&](double w) {
+        gp_Pnt2d at(0.0, 0.0);
+        if (!curve.IsNull()) {
+          curve->D0(w, at);
+        }
+        gp_Pnt point;
+        gp_Vec du, dv;
+        surface.D1(at.X(), at.Y(), point, du, dv);
+        // None where the two are in line, to a ten-millionth: more than rounding turns one by.
+        return unit_over(unit_over(du, least_u).Crossed(unit_over(dv, least_v)), 1e-7);
+      },
+      u, far);
+  if (!(out.Magnitude() > 0.0)) {
     return false;
-  }
-  // The two in line, to a ten-millionth: far over what a coordinate's rounding turns one by.
-  auto in_line = [](const gp_Vec &across) { return !(across.Magnitude() > 1e-7); };
-  auto across = [](const gp_Vec &a, const gp_Vec &b) {
-    const double size = a.Magnitude() * b.Magnitude();
-    return size > 0.0 ? a.Crossed(b) / size : gp_Vec(0.0, 0.0, 0.0);
-  };
-  gp_Vec out = across(du, dv);
-  if (in_line(out)) {
-    // A patch's corner whose two sides are tangent, say: its normal beside it, along the edge.
-    auto beside = [&](double w) {
-      const std::pair<gp_Vec, gp_Vec> both = rates(w);
-      return across(both.first, both.second);
-    };
-    if (!tends_to(beside, in_line, u, far, out)) {
-      return false;
-    }
   }
   normal = gp_Dir(out);
   return true;
@@ -820,17 +802,21 @@ EdgeAt edge_at(const Shape &shape, uint32_t index, const Point3 &point) {
   const double last = curve.LastParameter();
   const gp_Pnt asked(point.x, point.y, point.z);
   const double u = nearest_parameter(curve, asked);
-  // The end most of the edge is toward, from which what's nothing at the point is told.
+  // The end most of the edge is toward: what the edge has none of at the point is told from
+  // that side.
   const double far = last - u >= u - first ? last : first;
-  // The curve's direction. One that gets nowhere all the way there is a point.
-  auto rate = [&](double w) {
-    gp_Pnt here;
-    gp_Vec out_of_here;
-    curve.D1(w, here, out_of_here);
-    return out_of_here;
-  };
-  gp_Vec direction;
-  if (!tends_to(rate, gets_nowhere(last - first, Precision::Confusion()), u, far, direction)) {
+  // The curve's direction, none where its rate over the whole edge goes no farther than OCCT
+  // tells two points apart. One that has none anywhere is a point.
+  const double least = Precision::Confusion() / (last - first);
+  const gp_Vec direction = tends_to(
+      [&](double w) {
+        gp_Pnt here;
+        gp_Vec rate;
+        curve.D1(w, here, rate);
+        return unit_over(rate, least);
+      },
+      u, far);
+  if (!(direction.Magnitude() > 0.0)) {
     out.degenerate = true;
     return out;
   }

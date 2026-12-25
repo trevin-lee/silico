@@ -62,8 +62,7 @@ fn sides_of(found: &ffi::EdgeAt) -> Result<EdgeSides, SidesTrouble> {
     if found.degenerate {
         return Err(SidesTrouble::Degenerate);
     }
-    // Before the edge's own sides: a point numbered for the wrong edge is told as that,
-    // whatever that edge is.
+    // Before its sides are counted, so that a point asked of the wrong edge is told as that.
     let on = found.distance <= found.tolerance
         || found.vertices.iter().any(|v| v.distance <= v.tolerance);
     if !on {
@@ -245,8 +244,8 @@ mod tests {
     }
 
     #[test]
-    fn an_edge_without_two_sides_at_the_point_is_told_why_the_points_place_first() {
-        // Each wrong in turn, all the rest still wrong with it.
+    fn an_edge_without_two_sides_is_told_why_in_order() {
+        // Each wrong in turn, all the rest still wrong with it, the first looked at last.
         let mut found = corner();
         found.uses[0].has_normal = false;
         found.uses[1].has_normal = false;
