@@ -575,8 +575,8 @@ fn laid_flat(a: f64, b: f64, tip: [f64; 3]) -> f64 {
 fn a_wall_is_cut_only_where_four_even_triangles_dont_fit_round_its_point() {
     // Read from the shape alone, so a cone and a wall of any other shape are told alike.
     for (what, a, b, tip) in [
-        ("a cone's half angle 41°", 5.0, 5.0, [0.0, 0.0, 5.7518]),
-        ("42.5°", 5.0, 5.0, [0.0, 0.0, 5.4565]),
+        ("a cone of 239.9°", 5.0, 5.0, [0.0, 0.0, 5.5944]),
+        ("a cone of 240.1°", 5.0, 5.0, [0.0, 0.0, 5.5860]),
         ("a flat ellipse", 10.0, 2.0, [0.0, 0.0, 6.7]),
         ("a flat ellipse, blunter", 10.0, 2.0, [0.0, 0.0, 6.4]),
         ("leaning", 5.0, 5.0, [4.0, 0.0, 4.4]),

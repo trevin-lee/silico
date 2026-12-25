@@ -152,7 +152,8 @@ constexpr int StepsRound = 360;
 // the point in turns, all the way round. A cone's is a whole turn times the sine of half its angle,
 // and a wall of any other shape is a cone where it's near enough to its point, so its directions
 // there, which are its surface's own slopes, say it for them all. A whole turn, which is a smooth
-// face's, where a slope is none.
+// face's, where a slope is none. Square roots alone, of slopes OCCT works out on Silico's libm, so
+// it's the same number on every platform.
 inline double angle_round(const Geom_Surface &surface, const Tip &tip) {
   double angle = 0;
   gp_Vec before;
