@@ -2247,7 +2247,7 @@
         "readOnlyHint": false,
         "title": "Cancel a command"
       },
-      "description": "Stop the command named, if it's running in the session (its queued command, and every read of the published model of that name), or, named `rebuild`, the session's rebuild while `status` says it's running, answered at once. A rebuild and the command waiting on it stop together, whichever is named. The command stopped answers too: `cancelled` if it left no trace, or its real result if it had already done its work. Refused, naming what is running, if what's named isn't, so a cancel that comes late never stops the command after it.",
+      "description": "Stop the command named, if it's running in the session (its queued command, a drag's moves, and every read of the published model of that name), or, named `rebuild`, the session's rebuild while `status` says it's running, answered at once. A rebuild and the command waiting on it stop together, whichever is named. The command stopped answers too: `cancelled` if it left no trace, or its real result if it had already done its work. Refused, naming what is running, if what's named isn't, so a cancel that comes late never stops the command after it.",
       "inputSchema": {
         "$defs": {
           "SessionCommand": {
