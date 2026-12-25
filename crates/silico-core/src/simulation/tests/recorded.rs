@@ -9,8 +9,9 @@
 //!
 //! To make one: `ccx -i job` in a directory with the deck alone, by the `ccx` that
 //! `pixi run ccx` builds, on Linux x86-64, on one thread (`OMP_NUM_THREADS=1`), its output kept
-//! as `said.txt`. Of the same deck it should differ from these in those three lines and the
-//! heading's date.
+//! as `said.txt`. `ended.txt` is written beside them: the exit, then the version, the first 12
+//! characters of `target/ccx/install/.stamp`, that it has no `libm` shim, and the platform. Of
+//! the same deck it should differ from these in those three lines and the heading's date.
 
 use sha2::{Digest, Sha256};
 use silico_protocol::vec3::{cross, dot, norm, sub};
@@ -79,10 +80,10 @@ fn near(got: [f64; 3], by_hand: [f64; 3], within: f64) {
     assert!(off <= within, "{got:?}, not {by_hand:?}: {off:e} off");
 }
 
-/// What's recorded is `ccx`'s answer to the deck beside it, to the byte. The other tests judge
-/// it by what the deck comes to, so they'd pass one that `ccx` never read, its numbers spelled
-/// otherwise or its solver another. A deck that changes is solved again before its hash is
-/// changed here.
+/// The deck beside each recording is the one `ccx` was given, to the byte. The other tests judge
+/// a recording by what its deck comes to, so they'd pass beside one that `ccx` never read, its
+/// numbers spelled otherwise or its solver another. A deck that changes is solved again before
+/// its hash is changed here, which nothing but its approval sees to.
 #[test]
 fn each_recording_is_of_the_deck_beside_it() {
     let hash = |name| {
