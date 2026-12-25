@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use silico_core::document::Proportion;
 use silico_core::simulation::{
-    Deck, Elastic, FixtureKind, Held, Mesh, ShownFixture, ShownLoad, Static,
+    Deck, Elastic, Facet, FixtureKind, Held, Meshed, ShownFixture, ShownLoad, Sound, Static,
 };
 
 fn directory() -> PathBuf {
@@ -116,7 +116,7 @@ pub fn deck(name: &str) -> Deck {
         forces[node as usize][axis as usize] = force;
     }
     let deck = Deck::write(&Static {
-        mesh: &Mesh::new(nodes, elements).unwrap(),
+        mesh: &sound(nodes, elements),
         material: material.unwrap(),
         fixtures: &fixtures,
         loads: &loads,
@@ -126,6 +126,37 @@ pub fn deck(name: &str) -> Deck {
     .unwrap();
     assert!(deck.text() == text, "{name}'s deck was misread");
     deck
+}
+
+/// The mesh of these, checked as a mesher's is, of a body with one face all round it and so no
+/// edge: a deck says nothing of either.
+fn sound(nodes: Vec<[f64; 3]>, elements: Vec<[u32; 10]>) -> Sound {
+    // Each side of an element, by its corners: a skin's is one element's alone.
+    let mut sides: BTreeMap<[u32; 3], Vec<[u32; 6]>> = BTreeMap::new();
+    for has in &elements {
+        for side in [
+            [0, 1, 2, 4, 5, 6],
+            [0, 1, 3, 4, 8, 7],
+            [1, 2, 3, 5, 9, 8],
+            [0, 2, 3, 6, 9, 7],
+        ] {
+            let side = side.map(|at| has[at]);
+            let mut corners = [side[0], side[1], side[2]];
+            corners.sort_unstable();
+            sides.entry(corners).or_default().push(side);
+        }
+    }
+    let skin = sides.into_values().filter_map(|alike| match alike[..] {
+        [nodes] => Some((1, Facet { face: 1, nodes })),
+        _ => None,
+    });
+    let meshed = Meshed {
+        nodes,
+        elements,
+        facets: skin.collect(),
+        pieces: Vec::new(),
+    };
+    meshed.check(&[Vec::new()]).unwrap()
 }
 
 /// The kind that a numbered comment starting so gives.

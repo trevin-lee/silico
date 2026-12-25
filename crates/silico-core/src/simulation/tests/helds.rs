@@ -361,7 +361,8 @@ fn a_node_is_held_along_the_normals_of_the_faces_its_on() {
     for set in [|at| at, turned] {
         let cells = [1, 1, 1];
         let mesh = block(cells, |at| set(at.map(|c| 10.0 * c)));
-        let skin = Skin::new(&mesh, &facets(cells)).unwrap();
+        let sound = Sound::unchecked(&mesh, &facets(cells));
+        let skin = Skin::new(&sound);
         let body = sides([10.0; 3], set);
         let rollers = [Fixture::Roller(vec![1, 3]), Fixture::Roller(vec![5])];
         let holds = Holds::new(&skin, &body, &rollers).unwrap();
@@ -403,7 +404,8 @@ fn a_node_is_held_along_the_normals_of_the_faces_its_on() {
 fn a_fixed_face_holds_its_nodes_every_way() {
     let cells = [1, 1, 1];
     let mesh = block(cells, |at| at);
-    let skin = Skin::new(&mesh, &facets(cells)).unwrap();
+    let sound = Sound::unchecked(&mesh, &facets(cells));
+    let skin = Skin::new(&sound);
     let body = sides([1.0; 3], |at| at);
     let (roller, fixed) = (Fixture::Roller(vec![1]), Fixture::Fixed(vec![3]));
     for fixtures in [[roller.clone(), fixed.clone()], [fixed, roller]] {
@@ -437,7 +439,8 @@ fn a_fixed_face_holds_its_nodes_every_way() {
 fn the_directions_held_are_square_to_each_other() {
     let cells = [1, 1, 1];
     let mesh = block(cells, |at| at);
-    let skin = Skin::new(&mesh, &facets(cells)).unwrap();
+    let sound = Sound::unchecked(&mesh, &facets(cells));
+    let skin = Skin::new(&sound);
     let listed = |one, other, faces: [u32; 2]| {
         let mut body = sides([1.0; 3], |at| at);
         body[0] = flat(one, 1.0);
@@ -473,7 +476,8 @@ fn the_directions_held_are_square_to_each_other() {
 fn a_roller_on_a_round_face_is_a_bug() {
     let cells = [1, 1, 1];
     let mesh = block(cells, |at| at);
-    let skin = Skin::new(&mesh, &facets(cells)).unwrap();
+    let sound = Sound::unchecked(&mesh, &facets(cells));
+    let skin = Skin::new(&sound);
     let mut body = sides([1.0; 3], |at| at);
     body[1] = round(5.0, 1.0);
     let rollers = [Fixture::Roller(vec![1, 2])];
@@ -487,6 +491,7 @@ fn a_roller_on_a_round_face_is_a_bug() {
     let fixed = [Fixture::Fixed(vec![2])];
     assert_eq!(Holds::new(&skin, &body, &fixed).unwrap().held.len(), 9);
     // A face with no facet would hold nothing, and nobody would see it.
-    let bare = Skin::new(&mesh, &[]).unwrap();
+    let bare = Sound::unchecked(&mesh, &[]);
+    let bare = Skin::new(&bare);
     assert!(Holds::new(&bare, &body, &fixed).is_err());
 }

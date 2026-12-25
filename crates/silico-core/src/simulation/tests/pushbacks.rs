@@ -23,7 +23,8 @@ fn pulled(set: impl Fn([f64; 3]) -> [f64; 3] + Copy, load: Load) -> (Reactions, 
     let cells = [5, 1, 1];
     let straight = |[u, v, w]: [f64; 3]| [100.0 * u, 10.0 * v, 10.0 * w];
     let mesh = block(cells, |at| set(straight(at)));
-    let skin = Skin::new(&mesh, &facets(cells)).unwrap();
+    let sound = Sound::unchecked(&mesh, &facets(cells));
+    let skin = Skin::new(&sound);
     let body = sides([100.0, 10.0, 10.0], set);
     let rollers = [1, 3, 5].map(|face| Fixture::Roller(vec![face]));
     let holds = Holds::new(&skin, &body, &rollers).unwrap();
@@ -107,7 +108,8 @@ pub(super) fn at_a_corner(
         .zip(SQUARE)
         .map(|(face, nodes)| Facet { face, nodes })
         .collect();
-    let skin = Skin::new(&mesh, &facets).unwrap();
+    let sound = Sound::unchecked(&mesh, &facets);
+    let skin = Skin::new(&sound);
     let body = normals.map(|normal| flat(normal, 50.0));
     let holds = Holds::new(&skin, &body, fixtures).unwrap();
     let at_the_corner = |force| {
@@ -164,7 +166,8 @@ fn a_body_held_at_every_node_pushes_back_all_its_loads() {
         .zip(SQUARE)
         .map(|(face, nodes)| Facet { face, nodes })
         .collect();
-    let skin = Skin::new(&mesh, &facets).unwrap();
+    let sound = Sound::unchecked(&mesh, &facets);
+    let skin = Skin::new(&sound);
     let body = [Z, Y, X].map(|normal| flat(normal.map(|c| -c), 50.0));
     let holds = Holds::new(&skin, &body, &[Fixture::Fixed(vec![1, 2, 3])]).unwrap();
     assert_eq!(holds.held.len(), 10);
@@ -388,7 +391,8 @@ fn a_moment_is_about_the_point_asked_for() {
 fn holds_of_another_mesh_are_a_bug() {
     let cells = [2, 2, 2];
     let mesh = block(cells, |at| at);
-    let skin = Skin::new(&mesh, &facets(cells)).unwrap();
+    let sound = Sound::unchecked(&mesh, &facets(cells));
+    let skin = Skin::new(&sound);
     let holds = Holds::new(&skin, &sides([1.0; 3], |at| at), &[roller(&[2])]).unwrap();
     let one = one_element();
     let still = |nodes: usize| vec![[0.0; 3]; nodes];
@@ -397,7 +401,8 @@ fn holds_of_another_mesh_are_a_bug() {
         loads: Vec::new(),
         shown: Vec::new(),
     };
-    let nothing = Holds::new(&Skin::new(&one, &[]).unwrap(), &[], &[]).unwrap();
+    let bare = Sound::unchecked(&one, &[]);
+    let nothing = Holds::new(&Skin::new(&bare), &[], &[]).unwrap();
     // The least that's past this one: its eleventh node.
     let past = Holds {
         group: [(10, 0)].into(),

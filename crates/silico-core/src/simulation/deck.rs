@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use silico_protocol::vec3::cross;
 
 use super::number::{exact, written};
-use super::{Elastic, Held, Lame, Mesh, greatest};
+use super::{Elastic, Held, Lame, Mesh, Sound, greatest};
 use crate::Error;
 use crate::document::write_decimal;
 
@@ -14,7 +14,7 @@ use crate::document::write_decimal;
 /// the document's can reach `ccx`, whose `*INCLUDE` reads any file.
 #[derive(Debug, Clone, Copy)]
 pub struct Static<'a> {
-    pub mesh: &'a Mesh,
+    pub mesh: &'a Sound,
     pub material: Elastic,
     /// In the document's order, as `loads` are.
     pub fixtures: &'a [ShownFixture],
@@ -87,7 +87,8 @@ impl Deck {
     /// fixture or a load has no node, or a fixture one that's held less than it holds it: such
     /// a study would be solved without it, and balance.
     pub fn write(study: &Static<'_>) -> Result<Self, Error> {
-        let (nodes, elements) = (study.mesh.nodes.len(), study.mesh.elements.len());
+        let mesh = study.mesh.mesh();
+        let (nodes, elements) = (mesh.nodes.len(), mesh.elements.len());
         let _span = tracing::debug_span!("write_deck", nodes, elements).entered();
         if study.forces.len() != nodes {
             return Err(Error::bug(format!(
@@ -97,13 +98,13 @@ impl Deck {
         }
         let mut text = String::from("** Units: mm, N, MPa, t, s\n*NODE, NSET=Nall\n");
         let mut read = Vec::with_capacity(nodes);
-        for (node, at) in study.mesh.nodes.iter().enumerate() {
+        for (node, at) in mesh.nodes.iter().enumerate() {
             let (texts, at) = three(*at)?;
             let _ = writeln!(text, "{},{}", node + 1, texts.join(","));
             read.push(at);
         }
         text.push_str("*ELEMENT, TYPE=C3D10, ELSET=E1\n");
-        for (element, has) in study.mesh.elements.iter().enumerate() {
+        for (element, has) in mesh.elements.iter().enumerate() {
             let _ = write!(text, "{}", element + 1);
             for node in has {
                 let _ = write!(text, ",{}", u64::from(*node) + 1);
@@ -166,7 +167,7 @@ impl Deck {
             text,
             mesh: Mesh {
                 nodes: read,
-                elements: study.mesh.elements.clone(),
+                elements: mesh.elements.clone(),
             },
             material: Lame::new(by_modulus, by_poisson),
             forces,

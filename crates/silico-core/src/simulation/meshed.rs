@@ -40,6 +40,8 @@ pub struct Piece {
 pub struct Sound {
     mesh: Mesh,
     facets: Vec<Facet>,
+    /// The same, by their nodes' numbers.
+    pub(super) outward: Vec<Outward>,
     pieces: Vec<Piece>,
     straightened: Straightened,
 }
@@ -60,6 +62,20 @@ impl Sound {
 
     pub fn straightened(&self) -> &Straightened {
         &self.straightened
+    }
+
+    /// `mesh` with `facets` on it, and no more checked than that each is a side of one element.
+    /// The tests of what's worked from a mesh have one facet of a skin, or none, and shapes no
+    /// mesher makes.
+    #[cfg(test)]
+    pub(super) fn unchecked(mesh: &Mesh, facets: &[Facet]) -> Self {
+        Self {
+            outward: outward(mesh, facets).unwrap(),
+            mesh: mesh.clone(),
+            facets: facets.to_vec(),
+            pieces: Vec::new(),
+            straightened: Straightened::default(),
+        }
     }
 }
 
@@ -89,6 +105,7 @@ impl Meshed {
         Ok(Sound {
             mesh,
             facets,
+            outward: skin,
             pieces: self.pieces,
             straightened,
         })

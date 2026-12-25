@@ -11,6 +11,7 @@ use super::super::*;
 #[derive(Debug, Clone)]
 pub(super) struct Case {
     pub mesh: Mesh,
+    sound: Sound,
     pub material: Elastic,
     pub fixtures: Vec<ShownFixture>,
     pub loads: Vec<ShownLoad>,
@@ -23,6 +24,7 @@ impl Case {
     pub fn new(mesh: Mesh) -> Self {
         Self {
             forces: vec![[0.0; 3]; mesh.nodes().len()],
+            sound: Sound::unchecked(&mesh, &[]),
             mesh,
             material: Elastic {
                 pascals: 210_000_000_000,
@@ -40,7 +42,7 @@ impl Case {
 
     pub fn study(&self) -> Static<'_> {
         Static {
-            mesh: &self.mesh,
+            mesh: &self.sound,
             material: self.material,
             fixtures: &self.fixtures,
             loads: &self.loads,

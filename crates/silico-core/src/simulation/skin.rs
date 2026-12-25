@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use silico_protocol::vec3::{cross, norm};
 
-use super::Mesh;
 use super::unsound::{Unsound, nodes_said};
+use super::{Mesh, Sound};
 use crate::Error;
 
 /// One of the skin's triangles: the number of the body's face it's on, and its three corners
@@ -19,7 +19,7 @@ pub struct Facet {
 
 /// A facet as the element it's a side of has it, seen from outside: its nodes are its corners,
 /// and then the middles of the sides from each to the next.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Outward {
     pub face: u32,
     pub nodes: [u32; 6],
@@ -43,16 +43,13 @@ pub struct Skin<'m> {
 }
 
 impl<'m> Skin<'m> {
-    /// The skin `mesh` has where `facets` say, each taken as it curves. Which side of one is
-    /// out comes from the element it's a side of, so the order of its nodes says nothing.
-    /// Refused, as a bug of the caller's, where a facet is given twice, or isn't a side of one
-    /// element alone.
-    pub fn new(mesh: &'m Mesh, facets: &[Facet]) -> Result<Self, Error> {
+    /// The skin of `sound`, each facet taken as it curves.
+    pub fn new(sound: &'m Sound) -> Self {
+        let (mesh, facets) = (sound.mesh(), &sound.outward);
         let _span = tracing::debug_span!("measure_skin", facets = facets.len()).entered();
-        let facets = outward(mesh, facets).map_err(|unsound| Error::bug(unsound.cause))?;
         let points = points().map(|(at, weight)| (shapes(at), slopes(at), weight));
         let mut faces: BTreeMap<u32, BTreeMap<u32, Part>> = BTreeMap::new();
-        for Outward { face, nodes } in facets {
+        for &Outward { face, nodes } in facets {
             let places = nodes.map(|node| mesh.nodes()[node as usize]);
             let parts = faces.entry(face).or_default();
             for (shapes, slopes, weight) in &points {
@@ -76,7 +73,7 @@ impl<'m> Skin<'m> {
                 }
             }
         }
-        Ok(Self { mesh, faces })
+        Self { mesh, faces }
     }
 
     /// What each node on `face` has of it.
@@ -99,7 +96,8 @@ impl<'m> Skin<'m> {
 }
 
 /// `facets` from outside, in the order of their nodes' numbers. Each has to be given once, and
-/// be a side of one element alone.
+/// be a side of one element alone, which is what says where outside is: the order of its nodes
+/// says nothing.
 pub(super) fn outward(mesh: &Mesh, facets: &[Facet]) -> Result<Vec<Outward>, Unsound> {
     let mut sides = BTreeMap::new();
     for &facet in facets {

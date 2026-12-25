@@ -254,7 +254,8 @@ proptest! {
         };
         let cells = [1, 2, 1];
         let mesh = block(cells, place);
-        let skin = Skin::new(&mesh, &facets(cells)).unwrap();
+        let sound = Sound::unchecked(&mesh, &facets(cells));
+        let skin = Skin::new(&sound);
         // What each measures and faces isn't asked of any of these.
         let body = vec![flat([1.0, 0.0, 0.0], 1.0); 6];
         let direct = |face| Load::Force(ForceLoad {

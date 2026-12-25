@@ -30,7 +30,8 @@ impl Block {
     }
 
     fn loaded(&self, loads: &[Load]) -> Loaded {
-        let skin = Skin::new(&self.mesh, &facets(self.cells)).unwrap();
+        let sound = Sound::unchecked(&self.mesh, &facets(self.cells));
+        let skin = Skin::new(&sound);
         Loaded::new(&skin, &self.body, loads).unwrap()
     }
 }
@@ -135,7 +136,8 @@ fn a_force_is_spread_as_its_facet_curves() {
     nodes[5] = [0.65, 0.65, 0.0];
     let mesh = Mesh::new(nodes, straight.elements().to_vec()).unwrap();
     let nodes = [0, 1, 2, 4, 5, 6];
-    let skin = Skin::new(&mesh, &[Facet { face: 1, nodes }]).unwrap();
+    let sound = Sound::unchecked(&mesh, &[Facet { face: 1, nodes }]);
+    let skin = Skin::new(&sound);
     let body = [flat([0.0, 0.0, -1.0], 0.7)];
     let load = Load::Force(force(&[1], 210.0, Share::Each, DOWN));
     let loaded = Loaded::new(&skin, &body, &[load]).unwrap();
@@ -219,7 +221,8 @@ fn quarter() -> (Mesh, Vec<FaceDescription>) {
 #[test]
 fn a_force_on_a_round_face_is_what_was_typed() {
     let (mesh, body) = quarter();
-    let skin = Skin::new(&mesh, &facets(QUARTER)).unwrap();
+    let sound = Sound::unchecked(&mesh, &facets(QUARTER));
+    let skin = Skin::new(&sound);
     let both = force(&[1, 6], 700.0, Share::Total, DOWN);
     let shares = both.shares(&body).unwrap();
     near(shares[0].1, [0.0, 0.0, -300.0], 1e-12);
@@ -245,7 +248,8 @@ fn a_force_on_a_round_face_is_what_was_typed() {
 #[test]
 fn a_pressure_pushes_into_every_point_of_its_face() {
     let (mesh, body) = quarter();
-    let skin = Skin::new(&mesh, &facets(QUARTER)).unwrap();
+    let sound = Sound::unchecked(&mesh, &facets(QUARTER));
+    let skin = Skin::new(&sound);
     let pressure = |face, megapascals, reversed| Load::Pressure {
         faces: vec![face],
         megapascals,
@@ -295,7 +299,8 @@ fn a_pressure_pushes_into_every_point_of_its_face() {
 fn gravity_is_the_bodys_weight_through_its_middle() {
     let cells = [4, 1, 1];
     let mesh = block(cells, |[u, v, w]| [100.0 * u, 10.0 * v, 10.0 * w]);
-    let skin = Skin::new(&mesh, &facets(cells)).unwrap();
+    let sound = Sound::unchecked(&mesh, &facets(cells));
+    let skin = Skin::new(&sound);
     let body = sides([100.0, 10.0, 10.0], |at| at);
     let gravity = |kilograms, reversed| Load::Gravity {
         kilograms,
@@ -314,7 +319,8 @@ fn gravity_is_the_bodys_weight_through_its_middle() {
     near(summed(&mesh, &loaded).0, [0.0, 0.0, weight], 1e-13);
     assert_eq!(loaded.shown, [ShownLoad::Gravity, ShownLoad::Gravity]);
     let one = one_element();
-    let none = Skin::new(&one, &[]).unwrap();
+    let none = Sound::unchecked(&one, &[]);
+    let none = Skin::new(&none);
     let loaded = Loaded::new(&none, &[], &[gravity(1.0, true)]).unwrap();
     for (node, force) in loaded.forces.iter().enumerate() {
         let share = if node < 4 { -0.05 } else { 0.2 };
@@ -352,7 +358,8 @@ fn a_curved_elements_weight_is_worked_exactly() {
     nodes[8][1] = 0.125;
     nodes[9][0] = 0.125;
     let mesh = Mesh::new(nodes, one_element().elements().to_vec()).unwrap();
-    let skin = Skin::new(&mesh, &[]).unwrap();
+    let sound = Sound::unchecked(&mesh, &[]);
+    let skin = Skin::new(&sound);
     let load = Load::Gravity {
         kilograms: 2.0,
         acceleration: 5.0,
@@ -392,7 +399,8 @@ fn a_face_found_twice_is_pushed_once() {
 #[test]
 fn a_load_its_study_should_have_refused_is_a_bug() {
     let (mesh, body) = quarter();
-    let skin = Skin::new(&mesh, &facets(QUARTER)).unwrap();
+    let sound = Sound::unchecked(&mesh, &facets(QUARTER));
+    let skin = Skin::new(&sound);
     let refused = |force: ForceLoad| {
         let error = Loaded::new(&skin, &body, &[Load::Force(force)]).unwrap_err();
         assert_eq!(error.code(), crate::ErrorCode::Internal);
@@ -430,7 +438,8 @@ fn a_load_its_study_should_have_refused_is_a_bug() {
             .is_err()
     );
     // One the mesh has no facet of.
-    let bare = Skin::new(&mesh, &facets(QUARTER)[..1]).unwrap();
+    let bare = Sound::unchecked(&mesh, &facets(QUARTER)[..1]);
+    let bare = Skin::new(&bare);
     let on = |face| {
         Loaded::new(
             &bare,

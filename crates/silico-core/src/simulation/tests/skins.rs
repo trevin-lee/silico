@@ -3,7 +3,7 @@
 
 use silico_protocol::vec3::dot;
 
-use super::super::skin::Part;
+use super::super::skin::{Part, outward};
 use super::super::*;
 use super::block::block;
 use super::body::{facets, near};
@@ -15,7 +15,8 @@ const SLANTED: [u32; 6] = [1, 2, 3, 5, 9, 8];
 
 /// What each of a facet's nodes has of it, in the order they're given.
 fn parts(mesh: &Mesh, nodes: [u32; 6]) -> Vec<Part> {
-    let skin = Skin::new(mesh, &[Facet { face: 7, nodes }]).unwrap();
+    let sound = Sound::unchecked(mesh, &[Facet { face: 7, nodes }]);
+    let skin = Skin::new(&sound);
     let parts = skin.parts(7).unwrap();
     let on: Vec<u32> = parts.keys().copied().collect();
     let mut by_number = nodes;
@@ -144,7 +145,8 @@ fn a_closed_skin_holds_the_volume_within_it() {
         [x, y, z + x * x / 200.0 - y / 5.0]
     };
     for mesh in [block(cells, straight), block(cells, bent)] {
-        let skin = Skin::new(&mesh, &facets(cells)).unwrap();
+        let sound = Sound::unchecked(&mesh, &facets(cells));
+        let skin = Skin::new(&sound);
         let (mut all, mut volume) = ([0.0; 3], 0.0);
         for face in 1..=6 {
             for (&node, part) in skin.parts(face).unwrap() {
@@ -159,14 +161,10 @@ fn a_closed_skin_holds_the_volume_within_it() {
     }
 }
 
-/// Each is Silico's own mistake or the mesher's, and none a panic or a face with no load.
+/// Each is the mesher's mistake, and none a panic or a face with no load.
 #[test]
-fn a_facet_that_isnt_a_side_of_one_element_is_a_bug() {
-    let refused = |mesh: &Mesh, facets: &[Facet]| {
-        let error = Skin::new(mesh, facets).unwrap_err();
-        assert_eq!(error.code(), crate::ErrorCode::Internal);
-        error.message().to_string()
-    };
+fn a_facet_that_isnt_a_side_of_one_element_is_refused() {
+    let refused = |mesh: &Mesh, facets: &[Facet]| outward(mesh, facets).unwrap_err().cause;
     let facet = |nodes| Facet { face: 1, nodes };
     let mesh = one_element();
     // The middle of another side of the element, and a node past the mesh.
@@ -194,8 +192,9 @@ fn a_facet_that_isnt_a_side_of_one_element_is_a_bug() {
     let elements = vec![mesh.elements()[0], [1, 2, 3, 10, 5, 9, 8, 11, 12, 13]];
     let two = Mesh::new(nodes, elements).unwrap();
     assert!(refused(&two, &[facet(SLANTED)]).ends_with(" is inside it, between two elements"));
-    assert!(Skin::new(&two, &[facet(BOTTOM)]).is_ok());
-    let one = Skin::new(&mesh, &[facet(BOTTOM)]).unwrap();
+    assert!(outward(&two, &[facet(BOTTOM)]).is_ok());
+    let one = Sound::unchecked(&mesh, &[facet(BOTTOM)]);
+    let one = Skin::new(&one);
     assert_eq!(
         one.parts(4).unwrap_err().message(),
         "a study's mesh has no facet on face 4 of its body"
