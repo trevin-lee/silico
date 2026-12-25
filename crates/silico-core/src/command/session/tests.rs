@@ -1,6 +1,7 @@
 use super::cancel::{Interrupt, Ticket, Why, cancelled};
 use super::holding::Holding;
 use super::rebuilds::*;
+use super::registry::Standing;
 use super::transaction::*;
 use super::types::*;
 use super::*;
@@ -2420,11 +2421,23 @@ fn save_as_held(
     replace: bool,
     meanwhile: impl FnOnce(),
 ) -> Response<Committed> {
-    f.sessions.begin(&f.id).wait().result.unwrap();
+    save_as_held_of(f, &f.id, to, replace, meanwhile)
+}
+
+/// [`save_as_held`], of `f`'s session `id`.
+fn save_as_held_of(
+    f: &Fixture,
+    id: &SessionId,
+    to: &Path,
+    replace: bool,
+    meanwhile: impl FnOnce(),
+) -> Response<Committed> {
+    f.sessions.begin(id).wait().result.unwrap();
     let (started, was_started) = mpsc::channel();
     let (through, wait) = mpsc::channel();
-    f.session().writing.shut(started, wait);
-    let saving = f.sessions.save_as(&f.id, to, replace);
+    let session = f.sessions.find(id).unwrap();
+    session.writing.shut(started, wait);
+    let saving = f.sessions.save_as(id, to, replace);
     was_started.recv_timeout(WAIT).unwrap();
     meanwhile();
     through.send(()).unwrap();
@@ -2449,12 +2462,143 @@ fn a_save_as_claims_its_path_before_it_writes_so_no_session_opens_it_meanwhile()
         problems.errors()[0].message(),
         format!("{} is already open in session {}", shown_path(&to), f.id)
     );
+    // It hasn't lost a file there: it's about to write one, so there's no text to keep.
+    assert_eq!(problems.errors()[0].cause(), None);
+    assert_eq!(
+        problems.errors()[0].suggestion(),
+        Some(
+            "close session s1, which this client opened, then open again: s1 claims it, but may hold another file, or none"
+        )
+    );
     let committed = response.result.unwrap();
     assert!(committed.written);
     assert_eq!(f.session().held.read().path(), to.to_str());
     assert_eq!(
         std::fs::read(&to).unwrap(),
         f.session().held.read().text.as_slice()
+    );
+}
+
+#[test]
+fn a_sessions_own_save_while_an_open_reads_its_file_leaves_it_working_on_it() {
+    // #524: an `open` of s1's path has its file open when s1's own save puts a new one there
+    // by a rename, so what it found is no longer what's at the path: s1's document all the
+    // same, by its path. Asked for by another name, that old file is no session's.
+    let f = opened(STORED);
+    let path = std::fs::canonicalize(&f.path).unwrap();
+    let found = std::fs::File::open(&path).unwrap();
+    f.begin();
+    f.edit(&longer());
+    assert!(f.sessions.commit(&f.id).wait().result.unwrap().written);
+    let [found_id, now_id] = [&found, &std::fs::File::open(&path).unwrap()]
+        .map(|file| registry::FileId::of(file).unwrap());
+    assert_ne!(found_id, now_id);
+    let standing = |asked: &Path| registry::standing(&f.sessions.registry, f.id, asked, &found);
+    assert_eq!(standing(&path), Standing::WorksOnIt { gone: false });
+    let moved = path.with_file_name("moved.silico");
+    assert_eq!(standing(&moved), Standing::OnlyClaims);
+    // So too where s1's path has become a link to the one asked for, the file moved there: a
+    // save goes through the link.
+    std::fs::rename(&path, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &path).unwrap();
+    assert_eq!(standing(&moved), Standing::WorksOnIt { gone: false });
+}
+
+#[test]
+fn a_session_whose_file_is_gone_since_an_open_read_it_is_that_opens_candidate() {
+    // #524: nothing is left where the open read its file, so the session holds its text, and
+    // the refusal says so and offers it, never its close: by its own path, and by a link
+    // there to the one asked for. With another document put at its path, that's what it would
+    // go on in.
+    let f = opened(STORED);
+    let path = std::fs::canonicalize(&f.path).unwrap();
+    let found = std::fs::File::open(&path).unwrap();
+    let standing = |asked: &Path| registry::standing(&f.sessions.registry, f.id, asked, &found);
+    let moved = path.with_file_name("moved.silico");
+    std::fs::rename(&path, &moved).unwrap();
+    // Moved, not gone: `moved` opens once the session's closed.
+    assert_eq!(standing(&moved), Standing::OnlyClaims);
+    std::os::unix::fs::symlink(&moved, &path).unwrap();
+    std::fs::remove_file(&moved).unwrap();
+    assert_eq!(standing(&moved), Standing::WorksOnIt { gone: true });
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(standing(&path), Standing::WorksOnIt { gone: true });
+    let problems = registry::already_open(&path, f.id, standing(&path));
+    let error = &problems.errors()[0];
+    assert_eq!(
+        (error.cause(), error.suggestion()),
+        (
+            Some("session s1's file is gone from this path, and s1 holds its text"),
+            Some("use session s1, which this client opened")
+        )
+    );
+    assert_eq!(error.candidates(), ["s1"]);
+    std::fs::write(&path, BOX).unwrap();
+    assert_eq!(standing(&moved), Standing::OnlyClaims);
+    assert_eq!(standing(&path), Standing::WorksOnIt { gone: false });
+}
+
+#[test]
+fn a_new_document_asked_for_tells_a_save_as_that_lost_its_file_from_one_under_way() {
+    // #524: s1's claims as a Save As to b.silico leaves them when what it wrote is removed
+    // before it's claimed: b's path alone. Its transaction has ended, so only the refusal
+    // says s1 holds the text. An untitled session's first save under way claims its path
+    // alone too, and has lost nothing.
+    let f = opened(STORED);
+    let [b, c] = ["b.silico", "c.silico"].map(|name| {
+        let dir = f.path.parent().unwrap();
+        std::fs::canonicalize(dir).unwrap().join(name)
+    });
+    let causes = |path: &Path| {
+        let problems = f.sessions.open(path, true).wait().result.unwrap_err();
+        problems.errors()[0].cause().map(str::to_owned)
+    };
+    assert!(reserve(&f.sessions.registry, f.id, &b).is_ok());
+    moved(&Arc::downgrade(&f.sessions.registry), f.id, &b);
+    assert_eq!(
+        causes(&b).as_deref(),
+        Some("session s1's file is gone from this path, and s1 holds its text")
+    );
+    let untitled = f.sessions.open_untitled().wait().session.unwrap().id;
+    let saved = save_as_held_of(&f, &untitled, &c, false, || assert_eq!(causes(&c), None));
+    assert!(saved.result.unwrap().written);
+}
+
+#[test]
+fn a_session_saving_as_is_no_opens_candidate_until_the_save_ends() {
+    // #524: s1 (a.silico) saved as b.silico, a document there already, held before it
+    // writes: b opened meanwhile is refused, s1 named, but no candidate, since the save may
+    // yet fail and leave s1 on a.silico; nor is it for a.silico, which it's leaving. Ended,
+    // it's b's. And the same of an untitled session's first save, onto c.silico.
+    let f = opened(STORED);
+    let [b, c] = ["b.silico", "c.silico"].map(|name| f.path.with_file_name(name));
+    for path in [&b, &c] {
+        std::fs::write(path, BOX).unwrap();
+    }
+    let refused = |path: &Path| {
+        let problems = f.sessions.open(path, false).wait().result.unwrap_err();
+        let error = &problems.errors()[0];
+        (error.message().to_owned(), error.candidates().to_vec())
+    };
+    let open_in = |path: &Path, id: &SessionId| {
+        format!("{} is already open in session {id}", shown_path(path))
+    };
+    let saved = save_as_held(&f, &b, true, || {
+        for path in [&b, &f.path] {
+            assert_eq!(refused(path), (open_in(path, &f.id), vec![]));
+        }
+    });
+    assert!(saved.result.unwrap().written);
+    assert_eq!(refused(&b), (open_in(&b, &f.id), vec![f.id.to_string()]));
+
+    let untitled = f.sessions.open_untitled().wait().session.unwrap().id;
+    let saved = save_as_held_of(&f, &untitled, &c, true, || {
+        assert_eq!(refused(&c), (open_in(&c, &untitled), vec![]));
+    });
+    assert!(saved.result.unwrap().written);
+    assert_eq!(
+        refused(&c),
+        (open_in(&c, &untitled), vec![untitled.to_string()])
     );
 }
 
@@ -2478,6 +2622,9 @@ fn a_save_as_whose_path_a_link_is_put_on_after_its_check_writes_nothing() {
     );
     assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "another file");
     assert_eq!(f.session().held.read().path(), f.path.to_str());
+    // Its claim given back, the session works on its own file as before (#524).
+    let again = f.sessions.open(&f.path, false).wait().result.unwrap_err();
+    assert_eq!(again.errors()[0].candidates(), [f.id.to_string()]);
 }
 
 #[test]
@@ -3186,6 +3333,32 @@ fn a_command_cancelled_before_it_kept_its_work_answers_cancelled_whatever_it_giv
     let response = running.wait();
     assert_eq!(response.result.unwrap_err().errors(), [cancelled("text")]);
     assert_eq!(response.session.unwrap().id, f.id);
+}
+
+#[test]
+fn a_new_document_is_claimed_before_its_file_is_there_so_no_other_open_takes_it() {
+    // Held with its file made and not its session's yet: another open of the path finds the
+    // file, and is refused it, naming the session making it, no candidate until it has.
+    // Taken, the file would be removed from under the session that had it, as the new
+    // document's own open was refused.
+    let f = opened(BOX);
+    let path = f.path.with_file_name("new.silico");
+    let (started, was_started) = mpsc::channel();
+    let (through, wait) = mpsc::channel();
+    f.sessions.registry.making.shut(started, wait);
+    let making = f.sessions.open(&path, true);
+    was_started.recv_timeout(WAIT).unwrap();
+    assert!(path.exists());
+    let problems = f.sessions.open(&path, false).wait().result.unwrap_err();
+    let error = &problems.errors()[0];
+    assert_eq!(
+        error.message(),
+        format!("{} is already open in session s2", shown_path(&path))
+    );
+    assert_eq!(error.candidates(), Vec::<String>::new());
+    through.send(()).unwrap();
+    assert_eq!(making.wait().session.unwrap().id, SessionId(2));
+    assert!(path.exists());
 }
 
 #[test]
@@ -4303,6 +4476,10 @@ fn status_names_each_command_running_and_cancel_by_that_name_stops_it() {
                 ReadCommand::Draft,
                 Box::new(move || erased(s.draft(at, model, id("k7f2qx3m")))),
             ),
+            (
+                ReadCommand::Parameters,
+                Box::new(move || erased(s.parameters(at, model))),
+            ),
         ]
     };
     let mut queued: Vec<(SessionCommand, Start<'_>)> = vec![
@@ -4358,6 +4535,7 @@ fn status_names_each_command_running_and_cancel_by_that_name_stops_it() {
                         | ReadCommand::Pattern
                         | ReadCommand::Plane
                         | ReadCommand::Draft
+                        | ReadCommand::Parameters
                 )
             });
     queued.extend(
@@ -4391,11 +4569,15 @@ fn status_names_each_command_running_and_cancel_by_that_name_stops_it() {
         SessionCommand::SuppressFeature,
         Box::new(|| erased(s.suppress_feature(at, Revision::OPENED, id("k7f2qx3m"), true))),
     ));
-    // M6.5's `pattern`, then Planes 2's `plane`, then M6.16's `draft`, after `diff`, last.
+    // M6.5's `pattern`, then Planes 2's `plane`, then M6.16's `draft`, then M7.5's
+    // `parameters`, after `diff`.
     let (m6_reads, m5_reads): (Vec<_>, Vec<_>) = m5_reads.into_iter().partition(|(read, _)| {
         matches!(
             read,
-            ReadCommand::Pattern | ReadCommand::Plane | ReadCommand::Draft
+            ReadCommand::Pattern
+                | ReadCommand::Plane
+                | ReadCommand::Draft
+                | ReadCommand::Parameters
         )
     });
     queued.extend(
@@ -4515,6 +4697,33 @@ fn status_names_each_command_running_and_cancel_by_that_name_stops_it() {
             .into_iter()
             .map(|(read, start)| (SessionCommand::from(read), start)),
     );
+    // M7.5's edits of the parameters, last.
+    queued.push((
+        SessionCommand::AddParameter,
+        Box::new(|| erased(s.add_parameter(at, Revision::OPENED, length(), None))),
+    ));
+    queued.push((
+        SessionCommand::SetParameter,
+        Box::new(|| {
+            erased(s.set_parameter(
+                at,
+                Revision::OPENED,
+                "width".to_owned(),
+                "value".to_owned(),
+                length(),
+            ))
+        }),
+    ));
+    queued.push((
+        SessionCommand::RenameParameter,
+        Box::new(|| {
+            erased(s.rename_parameter(at, Revision::OPENED, "width".to_owned(), "depth".to_owned()))
+        }),
+    ));
+    queued.push((
+        SessionCommand::RemoveParameter,
+        Box::new(|| erased(s.remove_parameter(at, Revision::OPENED, "width".to_owned()))),
+    ));
     // M5.3's queued drag commands, after `timeline`, as the design lists them: `drag_move`
     // runs beside the queue, on the drag, and its cancel is the drag's tests'.
     let after_timeline = queued

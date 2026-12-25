@@ -172,6 +172,32 @@ impl Expression {
         }
     }
 
+    /// The expression's canonical text, with its `=`, as it reads once the parameter `from`
+    /// is named `to`: each word that names `from` replaced, and nothing else (decision 7), or
+    /// none where it doesn't read `from`. Only the text: a longer name can take it past
+    /// [`MAX_BYTES`], which its field's gate refuses.
+    pub(crate) fn renamed(&self, from: &str, to: &str) -> Option<String> {
+        if !self.names().contains(&from) {
+            return None;
+        }
+        let mut tree = self.tree.clone();
+        let mut stack = vec![&mut tree];
+        while let Some(node) = stack.pop() {
+            match &mut node.kind {
+                Form::Name(name) => {
+                    if name == from {
+                        to.clone_into(name);
+                    }
+                }
+                Form::Number { .. } | Form::Pi => {}
+                Form::Group { inner, .. } | Form::Negate(inner) => stack.push(inner),
+                Form::Call { arguments, .. } => stack.extend(arguments),
+                Form::Binary { left, right, .. } => stack.extend([&mut **left, &mut **right]),
+            }
+        }
+        Some(format!("={}", print::print(&tree)))
+    }
+
     /// Whether the expression is a number with a unit word and nothing else, negated or not
     /// (`=6 mm`, `=-1 in`): what a value box reads as a plain number (section 7).
     pub fn is_unit_literal(&self) -> bool {
@@ -494,7 +520,7 @@ const TWO_TO_THE_63: f64 = 9_223_372_036_854_775_808.0;
 /// The parameters within [`EDITS`] edits of `name` (each an insertion, a deletion, or a
 /// substitution, after ASCII lower-casing), nearest first, ties in `names`' order, at most
 /// [`CANDIDATES`] (section 4.3).
-fn nearest(name: &str, names: &[&str]) -> Vec<String> {
+pub(crate) fn nearest(name: &str, names: &[&str]) -> Vec<String> {
     let wanted = name.to_ascii_lowercase();
     let mut near: Vec<(usize, usize, &str)> = names
         .iter()

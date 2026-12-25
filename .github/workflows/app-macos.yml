@@ -13,6 +13,7 @@ on:
       - Cargo.lock
       - crates/silico-app-gpui/**
       - crates/silico-surface/**
+      - crates/silico-ui/**
       - crates/silico-render/**
       - .github/workflows/app-macos.yml
       - .github/mutants-triaged.txt
@@ -26,6 +27,7 @@ on:
       - Cargo.lock
       - crates/silico-app-gpui/**
       - crates/silico-surface/**
+      - crates/silico-ui/**
       - crates/silico-render/**
       - .github/workflows/app-macos.yml
       - .github/mutants-triaged.txt
