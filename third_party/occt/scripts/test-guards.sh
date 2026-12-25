@@ -66,6 +66,22 @@ CPP
   clang++ -shared -fPIC $SILICO_CXXFLAGS $SILICO_LDFLAGS "$tmp/traps.cpp" -o "$tmp/libTKTraps.$lib_ext"
   expect_fail "check-math-imports (traps outside TKernel)" bash "$scripts/check-math-imports.sh" "$tmp/libTKTraps.$lib_ext"
 fi
+# glibc's math for several numbers at once, in a library of its own.
+if [ "$(uname -s)" = Linux ]; then
+  cat > "$tmp/vector.cpp" <<'CPP'
+#include <emmintrin.h>
+extern "C" __m128d _ZGVbN2v_sin(__m128d);
+extern "C" __m128d two_sines(__m128d x) { return _ZGVbN2v_sin(x); }
+CPP
+  # shellcheck disable=SC2086
+  clang++ -shared -fPIC $SILICO_CXXFLAGS $SILICO_LDFLAGS "$tmp/vector.cpp" -o "$tmp/libTKVector.$lib_ext"
+  expect_fail_with "check-math-imports (glibc's vector math)" "libTKVector.$lib_ext: _ZGVbN2v_sin" \
+    bash "$scripts/check-math-imports.sh" "$tmp/libTKVector.$lib_ext"
+fi
+# --allow lets through the functions it names, whole, and no others.
+expect_pass "check-math-imports --allow" bash "$scripts/check-math-imports.sh" --allow "sin pow" "$tmp/libTKFake.$lib_ext"
+expect_fail_with "check-math-imports --allow (another function)" "libTKFake.$lib_ext: pow" \
+  bash "$scripts/check-math-imports.sh" --allow "sin po" "$tmp/libTKFake.$lib_ext"
 expect_pass "check-math-imports" bash "$scripts/check-math-imports.sh" "$out/install/lib"
 
 # TKernel may enable traps, but its other math is checked like any library's.
