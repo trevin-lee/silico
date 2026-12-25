@@ -31,13 +31,13 @@ use silico_core::simulation::{Piece, Sizes};
 use silico_core::worker::{Worker, WorkerKind};
 use silico_kernel::{
     BooleanOp, Primitive, Shape, SketchPlane, boolean, describe_whole, fillet, from_text_brep,
-    helix, make, make_box, make_faces, summarize, sweep_along, test_ops, thick_solid, to_brep,
-    translate,
+    helix, make, make_box, make_faces, revolution, summarize, sweep_along, test_ops, thick_solid,
+    to_brep, translate,
 };
-use silico_protocol::vec3::{norm, sub};
+use silico_protocol::vec3::{cross, dot, norm, sub};
 use silico_protocol::{
-    Blob, EdgeCurve, EdgeDescription, Generation, Hand, MeshSolid, Op, Reply, ShapeData, SolidMesh,
-    Surface, SweepOrientation, ThickJoin,
+    Blob, EdgeCurve, EdgeDescription, FaceDescription, Generation, Hand, MeshSolid, Op, Reply,
+    ShapeData, SolidMesh, Surface, SweepOrientation, ThickJoin,
 };
 
 const WORKER: &str = env!("CARGO_BIN_EXE_silico-mesh-worker");
@@ -344,7 +344,71 @@ fn ctc_01() -> Shape {
     from_text_brep(format!("{before}+4 0 ").as_bytes()).unwrap()
 }
 
-// ---- The cut ----------------------------------------------------------------------------
+// ---- The cuts ---------------------------------------------------------------------------
+
+/// The least element a solid is cut for, where a test isn't about it.
+const LEAST: f64 = 0.5;
+
+/// The angle by hand under which a wall is cut near its point: four even triangles'.
+const FOUR: f64 = 240.0;
+
+/// What a solid's faces and edges were cut into, by their numbers, and the edges the cuts made.
+struct CutUp {
+    faces: BTreeMap<u32, Vec<FaceDescription>>,
+    edges: BTreeMap<u32, Vec<EdgeDescription>>,
+    made: Vec<EdgeDescription>,
+}
+
+/// What `shape` is cut into for elements of `least` or more. It has to be as sound as it was, of
+/// the same volume and area to `within`, and every face and edge that isn't cut the one it was.
+fn cut_up(what: &str, shape: &Shape, least: f64, within: f64) -> CutUp {
+    let of = test_ops::cut_for_mesher(shape, least).unwrap();
+    assert!(of.uncut.is_empty(), "{what}: {:?}", of.uncut);
+    let (was, is) = (summarize(shape).unwrap(), summarize(&of.shape).unwrap());
+    assert!(was.valid && is.valid, "{what}");
+    assert_close(what, is.volume, was.volume, within);
+    assert_close(what, is.area, was.area, within);
+    let (was, is) = (
+        describe_whole(shape).unwrap(),
+        describe_whole(&of.shape).unwrap(),
+    );
+    let (mut faces, mut edges) = (BTreeMap::<_, Vec<_>>::new(), BTreeMap::<_, Vec<_>>::new());
+    for (&number, face) in of.faces.iter().zip(is.faces) {
+        faces.entry(number).or_default().push(face);
+    }
+    for (&number, edge) in of.edges.iter().zip(is.edges) {
+        edges.entry(number).or_default().push(edge);
+    }
+    let made = edges.remove(&0).unwrap_or_default();
+    for (number, face) in (1..).zip(&was.faces) {
+        let pieces = &faces[&number];
+        if pieces.len() == 1 {
+            assert_eq!(&pieces[0], face, "{what}: Face{number}");
+            faces.remove(&number);
+            continue;
+        }
+        for piece in pieces {
+            assert_eq!(piece.orientation, face.orientation, "{what}: Face{number}");
+        }
+        let whole = pieces.iter().map(|piece| piece.area).sum();
+        assert_close(what, whole, face.area, within);
+    }
+    for (number, edge) in (1..).zip(&was.edges) {
+        let pieces = &edges[&number];
+        if pieces.len() == 1 {
+            assert_eq!(&pieces[0], edge, "{what}: Edge{number}");
+            edges.remove(&number);
+            continue;
+        }
+        let whole: f64 = pieces.iter().map(|piece| piece.length).sum();
+        assert!((whole - edge.length).abs() < 1e-9, "{what}: Edge{number}");
+    }
+    // None of a number the solid hasn't.
+    let over = |numbers: Vec<&u32>, of: usize| numbers.iter().any(|&&n| n == 0 || n as usize > of);
+    assert!(!over(faces.keys().collect(), was.faces.len()), "{what}");
+    assert!(!over(edges.keys().collect(), was.edges.len()), "{what}");
+    CutUp { faces, edges, made }
+}
 
 /// A block 40 × 40 × 20 with a ring r 3 about a circle r 10 hollowed out inside it: seven faces,
 /// one a whole torus.
@@ -372,56 +436,256 @@ fn a_whole_torus_is_cut_in_four_and_nothing_else_of_its_solid_moves() {
             [10.0, 3.0],
         ),
     ] {
-        let of = test_ops::cut_tori(&shape).unwrap();
-        assert!(of.uncut.is_empty(), "{what}: {:?}", of.uncut);
-        let (was, is) = (summarize(&shape).unwrap(), summarize(&of.shape).unwrap());
-        assert!(was.valid && is.valid, "{what}");
-        assert_close(what, is.volume, was.volume, EXACT);
-        assert_close(what, is.area, was.area, EXACT);
-        let (was, is) = (
-            describe_whole(&shape).unwrap(),
-            describe_whole(&of.shape).unwrap(),
-        );
-        // Every face the solid's own, each where it was but the torus.
-        assert_eq!(is.faces.len(), was.faces.len() + 3, "{what}");
-        for (number, face) in (1..).zip(&was.faces) {
-            let pieces = is.faces.iter().zip(&of.faces);
-            let pieces: Vec<_> = pieces.filter(|&(_, &of)| of == number).collect();
-            if matches!(face.surface, Surface::Torus { .. }) {
-                assert_eq!(pieces.len(), 4, "{what}: Face{number}");
-                for (piece, _) in pieces {
-                    assert_eq!(piece.orientation, face.orientation, "{what}: Face{number}");
-                    assert_close(what, piece.area, PI * PI * ring * tube, 1e-9);
-                }
-            } else {
-                assert_eq!(pieces.len(), 1, "{what}: Face{number}");
-                assert_eq!(pieces[0].0, face, "{what}: Face{number}");
-            }
+        let faces = describe_whole(&shape).unwrap().faces;
+        let whole = |face: &FaceDescription| matches!(face.surface, Surface::Torus { .. });
+        let own = 1 + faces.iter().position(whole).unwrap() as u32;
+        let cut = cut_up(what, &shape, LEAST, EXACT);
+        assert_eq!(cut.faces.keys().collect::<Vec<_>>(), [&own], "{what}");
+        assert_eq!(cut.faces[&own].len(), 4, "{what}");
+        for piece in &cut.faces[&own] {
+            assert_close(what, piece.area, PI * PI * ring * tube, 1e-9);
         }
-        // And every edge, but the four halves of the two circles it was cut by.
-        assert_eq!(is.edges.len(), was.edges.len() + 6, "{what}");
-        let halves = |number: u32| {
-            let pieces = is.edges.iter().zip(&of.edges);
-            let pieces = pieces.filter(move |&(_, &of)| of == number);
-            pieces.map(|(edge, _)| edge).collect::<Vec<_>>()
-        };
-        assert_eq!(halves(0).len(), 4, "{what}");
-        for (number, edge) in (1..).zip(&was.edges) {
-            let pieces = halves(number);
-            if edge.curve == EdgeCurve::Line {
-                assert_eq!(pieces, [edge], "{what}: Edge{number}");
-            } else {
-                assert_eq!(pieces.len(), 2, "{what}: Edge{number}");
-                for half in pieces {
-                    assert_close(what, half.length, edge.length / 2.0, 1e-9);
-                }
+        // Its two circles in halves, and the four halves of the two it was cut by.
+        assert_eq!(cut.edges.len(), 2, "{what}");
+        for halves in cut.edges.values() {
+            assert_eq!(halves.len(), 2, "{what}");
+            assert_close(what, halves[0].length, halves[1].length, 1e-9);
+        }
+        assert_eq!(cut.made.len(), 4, "{what}");
+    }
+}
+
+fn cone(radius: f64, height: f64) -> Shape {
+    let (radius1, radius2) = (radius, 0.0);
+    let cone = Primitive::Cone {
+        radius1,
+        radius2,
+        height,
+    };
+    make(&cone).unwrap()
+}
+
+/// An arc r 10 through (0, 0), (2, 6), and (0, 12), turned about the line between its ends: one
+/// wall, with a point at either end.
+fn lemon() -> Shape {
+    let half = libm::asin(0.6);
+    let round = arc([-8.0, 6.0], 10.0, -half, half, [0.0, 0.0], [0.0, 12.0]);
+    let outer = vec![round, line([0.0, 12.0], [0.0, 0.0])];
+    let profile = face(SketchPlane::Xz, outer, Vec::new());
+    revolution(&profile, &Z, 0.0, 2.0 * PI).unwrap().shape
+}
+
+/// Its volume: x² = (√(100 − t²) − 8)² turned about its axis, for t from −6 to 6.
+fn lemons_volume() -> f64 {
+    PI * (164.0 * 12.0 - 144.0 - 16.0 * (48.0 + 100.0 * libm::asin(0.6)))
+}
+
+/// The lengths of `edges` but those that are points, least first.
+fn lengths(edges: &[EdgeDescription]) -> Vec<f64> {
+    let mut lengths: Vec<f64> = edges.iter().map(|edge| edge.length).collect();
+    lengths.retain(|&length| length > 0.0);
+    lengths.sort_by(f64::total_cmp);
+    lengths
+}
+
+#[test]
+fn a_wall_is_cut_near_its_sharp_point_and_nothing_else_of_its_solid_moves() {
+    // By hand, for a cone r 5 and 12 high, 13 along its slope: `s` from its point, it's
+    // 2π·5s/13 round, and has 5πs²/13 of area to there. It's cut where it's four of the least
+    // round, so 1/2 for a quarter of it, or half way to its base if that's nearer its point.
+    let [r, slope] = [5.0, 13.0];
+    let round = |s: f64| 2.0 * PI * r * s / slope;
+    let upside_down = Primitive::Cone {
+        radius1: 0.0,
+        radius2: 5.0,
+        height: 12.0,
+    };
+    for (what, shape, within) in [
+        ("a cone", cone(5.0, 12.0), 1e-9),
+        (
+            "a moved cone",
+            moved(&cone(5.0, 12.0), [7.0, -5.0, 11.0]),
+            1e-9,
+        ),
+        ("one upside down", make(&upside_down).unwrap(), 1e-9),
+        (
+            "a circle lofted to a point",
+            test_ops::elliptic_cone(5.0, 5.0, [0.0, 0.0, 12.0]).unwrap(),
+            1e-6,
+        ),
+    ] {
+        for (least, s) in [(0.5, 13.0 / (5.0 * PI)), (5.0, 6.5)] {
+            let what = format!("{what}, {least}");
+            let cut = cut_up(&what, &shape, least, within);
+            assert_eq!(cut.faces.len(), 1, "{what}");
+            let mut areas: Vec<_> = cut.faces.values().flatten().map(|f| f.area).collect();
+            areas.sort_by(f64::total_cmp);
+            assert_eq!(areas.len(), 5, "{what}");
+            for quarter in &areas[..4] {
+                assert_close(&what, *quarter, PI * r * s * s / slope / 4.0, within);
+            }
+            // The line where it closes on itself, in two; and four arcs and three lines more.
+            let seams: Vec<_> = cut.edges.values().map(|e| lengths(e)).collect();
+            let seams: Vec<_> = seams.into_iter().filter(|e| !e.is_empty()).collect();
+            assert_eq!(seams.len(), 1, "{what}: {:?}", cut.edges);
+            for (is, by_hand) in seams[0].iter().zip([s.min(slope - s), s.max(slope - s)]) {
+                assert_close(&what, *is, by_hand, within);
+            }
+            let mut by_hand = [[round(s) / 4.0; 4].as_slice(), &[s; 3]].concat();
+            by_hand.sort_by(f64::total_cmp);
+            let made = lengths(&cut.made);
+            assert_eq!(made.len(), 7, "{what}: {made:?}");
+            for (is, by_hand) in made.iter().zip(by_hand) {
+                assert_close(&what, *is, by_hand, within);
             }
         }
     }
-    // A solid without one is given as it is.
-    let cube = test_ops::cut_tori(&cube(10.0)).unwrap();
-    assert_eq!(cube.faces, [1, 2, 3, 4, 5, 6]);
-    assert_eq!(cube.edges, (1..=12).collect::<Vec<u32>>());
+    // Two points on one wall, and one inside a block.
+    let lemon = cut_up("a lemon", &lemon(), LEAST, 1e-9);
+    let pieces: Vec<_> = lemon.faces.values().map(Vec::len).collect();
+    assert_eq!((pieces, lengths(&lemon.made).len()), (vec![9], 14));
+    let block = pointed_hollow();
+    let cut = cut_up("a pointed hollow", &block, LEAST, 1e-9);
+    let pieces: Vec<_> = cut.faces.values().map(Vec::len).collect();
+    assert_eq!((pieces, lengths(&cut.made).len()), (vec![5], 7));
+}
+
+/// A block 20 × 20 × 20 with a cone r 5 and 12 high hollowed out inside it.
+fn pointed_hollow() -> Shape {
+    let block = make_box(20.0, 20.0, 20.0).unwrap();
+    cut(&block, &moved(&cone(5.0, 12.0), [10.0, 10.0, 4.0]))
+}
+
+/// The angle a wall from an ellipse about the origin, `a` along x and `b` along y, to `tip` takes
+/// round its point, laid flat, in degrees: the angles between lines to it, added up.
+fn laid_flat(a: f64, b: f64, tip: [f64; 3]) -> f64 {
+    const STEPS: u32 = 7200;
+    let line = |step: u32| {
+        let turned = 2.0 * PI * f64::from(step) / f64::from(STEPS);
+        sub([a * libm::cos(turned), b * libm::sin(turned), 0.0], tip)
+    };
+    let angle = |step| {
+        let (p, q) = (line(step), line(step + 1));
+        libm::atan2(norm(cross(p, q)), dot(p, q))
+    };
+    (0..STEPS).map(angle).sum::<f64>().to_degrees()
+}
+
+#[test]
+fn a_wall_is_cut_only_where_four_even_triangles_dont_fit_round_its_point() {
+    // Read from the shape alone, so a cone and a wall of any other shape are told alike.
+    for (what, a, b, tip) in [
+        ("a cone's half angle 41°", 5.0, 5.0, [0.0, 0.0, 5.7518]),
+        ("42.5°", 5.0, 5.0, [0.0, 0.0, 5.4565]),
+        ("a flat ellipse", 10.0, 2.0, [0.0, 0.0, 6.7]),
+        ("a flat ellipse, blunter", 10.0, 2.0, [0.0, 0.0, 6.4]),
+        ("leaning", 5.0, 5.0, [4.0, 0.0, 4.4]),
+        ("leaning, blunter", 5.0, 5.0, [4.0, 0.0, 4.1]),
+    ] {
+        let angle = laid_flat(a, b, tip);
+        assert!((angle - FOUR).abs() < 5.0, "{what}: {angle}");
+        let mut shapes = vec![test_ops::elliptic_cone(a, b, tip).unwrap()];
+        if tip[0] == 0.0 && a == b {
+            assert_close(what, angle, 360.0 * a / libm::hypot(a, tip[2]), 1e-6);
+            shapes.push(cone(a, tip[2]));
+        }
+        for shape in shapes {
+            let cut = cut_up(what, &shape, LEAST, 1e-6);
+            let pieces: Vec<_> = cut.faces.values().map(Vec::len).collect();
+            let by_hand = if angle < FOUR { vec![5] } else { vec![] };
+            assert_eq!(pieces, by_hand, "{what}: {angle}");
+        }
+    }
+}
+
+#[test]
+fn a_solid_without_a_whole_torus_or_a_sharp_point_is_given_as_it_is() {
+    let sphere = make(&Primitive::Sphere { radius: 5.0 }).unwrap();
+    let blunt = Primitive::Cone {
+        radius1: 5.0,
+        radius2: 0.001,
+        height: 12.0,
+    };
+    for (what, shape, faces, edges) in [
+        ("a cube", cube(10.0), 6, 12),
+        ("a cylinder", cylinder(5.0, 20.0), 3, 3),
+        // Its poles are points it goes all the way round, and smooth.
+        ("a sphere", sphere, 1, 3),
+        ("a cone cut off", make(&blunt).unwrap(), 3, 3),
+    ] {
+        let of = test_ops::cut_for_mesher(&shape, LEAST).unwrap();
+        assert_eq!(of.faces, (1..=faces).collect::<Vec<u32>>(), "{what}");
+        assert_eq!(of.edges, (1..=edges).collect::<Vec<u32>>(), "{what}");
+    }
+}
+
+#[test]
+fn a_wall_is_left_whole_where_the_cut_near_its_point_would_cut_another_faces_edge() {
+    // A cone r 5 and 12 high, slotted through 1 mm wide along y from 7.5 to 8.5 up. By hand, the
+    // slot's between 3.79 and 4.88 mm from the point along the slope, so a circle 4.3 from it
+    // crosses it, 2π·5·4.3/13 round: four of 2.598.
+    let slot = moved(&make_box(1.0, 20.0, 1.0).unwrap(), [-0.5, -10.0, 7.5]);
+    let slotted = cut(&cone(5.0, 12.0), &slot);
+    let was = describe_whole(&slotted).unwrap();
+    let of = test_ops::cut_for_mesher(&slotted, 2.598).unwrap();
+    assert_eq!(of.faces, (1..=was.faces.len() as u32).collect::<Vec<_>>());
+    assert_eq!(of.edges, (1..=was.edges.len() as u32).collect::<Vec<_>>());
+    // Nearer the point than the slot, it's cut.
+    let cut = cut_up("a slotted cone", &slotted, LEAST, 1e-9);
+    let pieces: Vec<_> = cut.faces.values().map(Vec::len).collect();
+    assert_eq!(pieces, [5]);
+}
+
+#[test]
+fn a_wall_round_a_sharp_point_is_meshed_as_the_one_face_it_is_at_any_size() {
+    // Where only two even triangles have room round a point, Gmsh makes two with the same three
+    // corners, and refuses its own skin: at 1.36 mm, twice its automatic size, for the first of
+    // these, and at every size for the second (docs/study/simulation-mesher.md, section 4).
+    let leaning = |a, b, tip| test_ops::elliptic_cone(a, b, tip).unwrap();
+    for (what, shape, volume_by_hand, all) in [
+        (
+            "a cone",
+            cone(5.0, 12.0),
+            100.0 * PI,
+            [0.68, 1.36, 2.04, 5.0],
+        ),
+        (
+            "a needle",
+            cone(2.0, 40.0),
+            160.0 / 3.0 * PI,
+            [0.55, 1.1, 2.2, 4.4],
+        ),
+        (
+            "a circle lofted to a point",
+            leaning(5.0, 5.0, [0.0, 0.0, 12.0]),
+            100.0 * PI,
+            [0.68, 1.36, 2.04, 5.0],
+        ),
+        (
+            "a leaning ellipse",
+            leaning(6.0, 3.0, [3.0, 5.0, 12.0]),
+            72.0 * PI,
+            [0.61, 1.22, 1.83, 5.0],
+        ),
+        ("a lemon", lemon(), lemons_volume(), [0.4, 0.8, 1.2, 3.0]),
+        (
+            "a pointed hollow",
+            pointed_hollow(),
+            8000.0 - 100.0 * PI,
+            [2.0, 4.0, 6.0, 10.0],
+        ),
+    ] {
+        let edges = describe_whole(&shape).unwrap().edges;
+        let point = |edge: &u32| edges[*edge as usize - 1].curve == EdgeCurve::Degenerated;
+        for size in all {
+            let what = format!("{what} at {size}");
+            let made = made(&shape, sizes(size, size / 5.0)).unwrap();
+            assert_on_their_own(&what, &shape, &made, 7);
+            let sound = checked(&shape, made).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+            assert!(!pieces(&sound).keys().any(point), "{what}");
+            assert_close(&what, volume(sound.mesh()), volume_by_hand, 2e-3);
+        }
+    }
 }
 
 #[test]
@@ -429,7 +693,7 @@ fn a_whole_torus_that_cant_be_cut_in_four_is_refused_and_not_tried_as_it_is() {
     // A ring 3e-7 mm through: OCCT takes two points within 1e-7 of each other's reach for one,
     // so the four corners the cut makes round its tube run together.
     let ring = torus(10.0, 1.5e-7);
-    assert_eq!(test_ops::cut_tori(&ring).unwrap().uncut, [1]);
+    assert_eq!(test_ops::cut_for_mesher(&ring, LEAST).unwrap().uncut, [1]);
     let words = "the mesher couldn't mesh it: a face that's a whole torus has to be cut in four \
                  for it, and OCCT couldn't";
     assert_eq!(unsound(&ring, sizes(3.0, 0.6)), (words.to_owned(), vec![1]));

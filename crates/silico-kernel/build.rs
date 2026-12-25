@@ -201,7 +201,7 @@ fn main() -> BuildResult<()> {
         "cpp/step.cpp",
         "cpp/mesh.h",
         "cpp/mesh.cpp",
-        "cpp/tori.h",
+        "cpp/cuts.h",
         "cxx_env.rs",
         "recipe.rs",
     ] {

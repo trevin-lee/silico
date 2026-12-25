@@ -858,8 +858,11 @@ mod ffi {
         #[cfg(feature = "test_ops")]
         fn debug_box_with_internal_wire_face() -> Result<UniquePtr<Shape>>;
         #[cfg(feature = "test_ops")]
-        fn debug_cut_tori(
+        fn debug_elliptic_cone(a: f64, b: f64, x: f64, y: f64, h: f64) -> Result<UniquePtr<Shape>>;
+        #[cfg(feature = "test_ops")]
+        fn debug_cut_for_mesher(
             shape: &Shape,
+            least: f64,
             faces: &mut Vec<u32>,
             edges: &mut Vec<u32>,
             uncut: &mut Vec<u32>,
@@ -3198,9 +3201,17 @@ pub mod test_ops {
         Ok(super::Shape::new(ffi::debug_box_with_internal_wire_face()?))
     }
 
-    /// A solid as the mesher is given it (cpp/tori.h).
-    pub struct CutTori {
-        /// Each face that's a whole torus cut in four.
+    /// A wall ruled from an ellipse about the origin, `a` along x and `b` along y, to `tip`, and
+    /// the ellipse's own face.
+    pub fn elliptic_cone(a: f64, b: f64, tip: [f64; 3]) -> Result<Shape, KernelError> {
+        let [x, y, h] = tip;
+        Ok(Shape::new(ffi::debug_elliptic_cone(a, b, x, y, h)?))
+    }
+
+    /// A solid as the mesher is given it (cpp/cuts.h).
+    pub struct Cut {
+        /// Each face that's a whole torus cut in four, and each wall round a sharp point cut
+        /// near it.
         pub shape: Shape,
         /// Which of the solid's own each of its faces is of, in order.
         pub faces: Vec<u32>,
@@ -3210,10 +3221,12 @@ pub mod test_ops {
         pub uncut: Vec<u32>,
     }
 
-    pub fn cut_tori(shape: &Shape) -> Result<CutTori, KernelError> {
+    /// `shape` as the mesher is given it for elements of `least` mm or more.
+    pub fn cut_for_mesher(shape: &Shape, least: f64) -> Result<Cut, KernelError> {
         let (mut faces, mut edges, mut uncut) = (Vec::new(), Vec::new(), Vec::new());
-        let cut = ffi::debug_cut_tori(shape.get()?, &mut faces, &mut edges, &mut uncut)?;
-        Ok(CutTori {
+        let cut =
+            ffi::debug_cut_for_mesher(shape.get()?, least, &mut faces, &mut edges, &mut uncut)?;
+        Ok(Cut {
             shape: Shape::new(cut),
             faces,
             edges,

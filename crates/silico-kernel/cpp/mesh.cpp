@@ -3,7 +3,7 @@
 
 #include "silico-kernel/cpp/mesh.h"
 #include "silico-kernel/cpp/bytes.h"
-#include "silico-kernel/cpp/tori.h"
+#include "silico-kernel/cpp/cuts.h"
 #include "silico-kernel/src/bin/silico-mesh-worker.rs.h"
 
 #include <BRepGProp.hxx>
@@ -67,7 +67,7 @@ struct Numbers {
 // `given` imported, Gmsh's number for each element of it paired with the solid's own. Gmsh
 // answers with its number for each solid, face, edge, and vertex in the order OCCT explores them,
 // so exploring them again says which is which: never its own numbering, assumed to be OCCT's.
-Numbers import(const CutTori &given) {
+Numbers import(const Cut &given) {
   Tags tags;
   gmsh::model::occ::importShapesNativePointer(&given.shape, tags, false);
   TopTools_IndexedDataMapOfShapeListOfShape joins;
@@ -360,7 +360,7 @@ void mesh(const TopoDS_Shape &solid, const MeshHow &how, Beside &beside, Progres
     out.end_ = end;
     out.count_ = nodes;
   };
-  const CutTori given = cut_tori(solid);
+  const Cut given = cut_for_mesher(solid, how.least);
   if (!given.uncut.empty()) {
     out.at_fault_ = given.uncut;
     out.words_ = "a face that's a whole torus has to be cut in four for it, and OCCT couldn't";

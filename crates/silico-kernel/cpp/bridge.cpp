@@ -6,7 +6,7 @@
 #include "silico-kernel/cpp/draft.h"
 #include "silico-kernel/cpp/helix.h"
 #include "silico-kernel/cpp/loft.h"
-#include "silico-kernel/cpp/tori.h"
+#include "silico-kernel/cpp/cuts.h"
 #include "silico-kernel/src/lib.rs.h"
 
 #include <BOPAlgo_Alerts.hxx>
@@ -3456,9 +3456,22 @@ std::unique_ptr<Shape> debug_box_with_internal_wire_face() {
   return box_and(square_face_with(TopoDS::Wire(slit.Wire().Oriented(TopAbs_INTERNAL))));
 }
 
-std::unique_ptr<Shape> debug_cut_tori(const Shape &shape, rust::Vec<uint32_t> &faces,
-                                      rust::Vec<uint32_t> &edges, rust::Vec<uint32_t> &uncut) {
-  const CutTori cut = cut_tori(shape.shape);
+std::unique_ptr<Shape> debug_elliptic_cone(double a, double b, double x, double y, double h) {
+  const gp_Dir along = a >= b ? gp_Dir(1, 0, 0) : gp_Dir(0, 1, 0);
+  const gp_Elips ellipse(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), along), std::max(a, b),
+                         std::min(a, b));
+  BRepOffsetAPI_ThruSections maker(true, true);
+  maker.CheckCompatibility(false);
+  maker.AddWire(BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(ellipse).Edge()).Wire());
+  maker.AddVertex(BRepBuilderAPI_MakeVertex(gp_Pnt(x, y, h)).Vertex());
+  maker.Build();
+  return std::make_unique<Shape>(Shape{maker.Shape()});
+}
+
+std::unique_ptr<Shape> debug_cut_for_mesher(const Shape &shape, double least,
+                                            rust::Vec<uint32_t> &faces, rust::Vec<uint32_t> &edges,
+                                            rust::Vec<uint32_t> &uncut) {
+  const Cut cut = cut_for_mesher(shape.shape, least);
   for (uint32_t torus : cut.uncut) {
     uncut.push_back(torus);
   }
