@@ -3,10 +3,10 @@
 //! what rounding is worth, which is worked out for each and not chosen: a thin part's forces
 //! are small differences of large numbers, and a stout one's aren't.
 
-use silico_protocol::vec3::dot;
+use silico_protocol::vec3::{dot, norm};
 
 use super::element::Worked;
-use super::{Deck, Fault, free, within};
+use super::{Deck, Fault, Missed, free, within};
 
 /// How much a rounding is of the number it rounds, at the most: one part in 2⁵².
 const ROUNDING: f64 = f64::EPSILON;
@@ -25,13 +25,16 @@ pub struct Balance {
     pub rounding: f64,
     /// The load on what's free to move, in newtons: the sum of each node's.
     pub loaded: f64,
-    /// The worst miss, as a multiple of what rounding is worth where it is.
+    /// The force that misses its load by the most, as a multiple of what rounding is worth
+    /// where it is.
     pub worst: f64,
+    /// And the same of how far a held node moves along what holds it.
+    pub slipped: f64,
 }
 
-/// Judges `movements`, from which `worked` comes, as the answer to `deck`: that doubles can
-/// carry the solve at all, that each free direction balances, and that each held row is
-/// kept, in that order.
+/// Judges `movements`, from which `worked` comes, as the answer to `deck`. First that doubles
+/// can carry the solve at all; then that each free direction balances and each held row is
+/// kept, counted together.
 pub(super) fn balance(
     deck: &Deck,
     movements: &[[f64; 3]],
@@ -41,14 +44,14 @@ pub(super) fn balance(
     let mut rows = deck.rows.iter().peekable();
     let (mut squares, mut loaded) = (0.0, 0.0);
     let mut roughest = (0, 0.0);
-    let mut misses = Misses::default();
+    let (mut loads, mut holds) = (Misses::default(), Misses::default());
     for (node, moved) in movements.iter().enumerate() {
         let mut held = Vec::new();
         while let Some(row) = rows.next_if(|row| row.node as usize == node) {
             held.push(row.along);
         }
         let force = deck.forces[node];
-        let mut pushed = 0.0;
+        let mut load_squared = 0.0;
         for along in free(&held) {
             let sizes = along.map(f64::abs);
             let rough = dot(sizes, worked.moving[node]);
@@ -57,78 +60,90 @@ pub(super) fn balance(
                 roughest = (node, rough);
             }
             let load = dot(along, force);
-            pushed += load * load;
+            load_squared += load * load;
             let missed = std::array::from_fn(|axis| worked.internal[node][axis] - force[axis]);
-            let worth: [f64; 3] = std::array::from_fn(|axis| {
+            let size: [f64; 3] = std::array::from_fn(|axis| {
                 worked.moving[node][axis] + worked.shaping[node][axis] + force[axis].abs()
             });
-            misses.judge(node, along, dot(along, missed), dot(sizes, worth));
+            loads.judge(node, along, dot(along, missed), dot(sizes, size));
         }
-        loaded += f64::sqrt(pushed);
+        loaded += f64::sqrt(load_squared);
         for along in held {
             let parts: [f64; 3] = std::array::from_fn(|axis| along[axis] * moved[axis]);
             let size = parts[0].abs() + parts[1].abs() + parts[2].abs();
-            misses.judge(node, along, parts[0] + parts[1] + parts[2], size);
+            holds.judge(node, along, parts[0] + parts[1] + parts[2], size);
         }
     }
     let rounding = ROUNDING * f64::sqrt(squares);
     if !within(rounding, MOST_ROUNDING * loaded) {
         return Err(swallowed(deck, movements, rounding, loaded, roughest.0));
     }
-    match misses.worst {
-        Some(worst) if misses.over > 0 => Err(Fault::Unbalanced {
-            misses: misses.over,
+    let misses = loads.over + holds.over;
+    if misses > 0 {
+        let (of, worst) = match worse(holds.worst.times, loads.worst.times) {
+            true => (Missed::Hold, holds.worst),
+            false => (Missed::Load, loads.worst),
+        };
+        return Err(Fault::Unbalanced {
+            misses,
+            of,
             times: worst.times,
             node: worst.node,
             along: worst.along,
-            missed: worst.missed,
+            by: worst.by,
             worth: worst.worth,
-        }),
-        worst => Ok(Balance {
-            rounding,
-            loaded,
-            worst: worst.map_or(0.0, |worst| worst.times),
-        }),
+        });
     }
+    Ok(Balance {
+        rounding,
+        loaded,
+        worst: loads.worst.times,
+        slipped: holds.worst.times,
+    })
 }
 
-/// What missed, and the worst of it.
+/// How many directions missed by more than they may, and the worst of all that were judged.
 #[derive(Default)]
 struct Misses {
     over: u64,
-    worst: Option<Miss>,
+    worst: Miss,
 }
 
+#[derive(Default)]
 struct Miss {
     node: usize,
     along: [f64; 3],
-    missed: f64,
+    by: f64,
     worth: f64,
     times: f64,
 }
 
 impl Misses {
-    /// Takes `node`'s miss along `along`, where the numbers it's a difference of come to
+    /// Takes `node`'s miss `by` along `along`, where the numbers it's a difference of come to
     /// `size`.
-    fn judge(&mut self, node: usize, along: [f64; 3], missed: f64, size: f64) {
-        let missed = missed.abs();
+    fn judge(&mut self, node: usize, along: [f64; 3], by: f64, size: f64) {
+        let by = by.abs();
         let worth = ROUNDING * size;
-        if !within(missed, MOST_MISS * worth) {
+        if !within(by, MOST_MISS * worth) {
             self.over += 1;
         }
-        let times = if missed == 0.0 { 0.0 } else { missed / worth };
-        // One that isn't a number is worse than any that is.
-        let beaten = |worst: &Miss| within(times, worst.times) || worst.times.is_nan();
-        if !self.worst.as_ref().is_some_and(beaten) {
-            self.worst = Some(Miss {
+        let times = if by == 0.0 { 0.0 } else { by / worth };
+        if worse(times, self.worst.times) {
+            self.worst = Miss {
                 node,
                 along,
-                missed,
+                by,
                 worth,
                 times,
-            });
+            };
         }
     }
+}
+
+/// Whether a miss of `times` is worse than one of `than`. One that isn't a number is worse
+/// than any that is.
+fn worse(times: f64, than: f64) -> bool {
+    !within(times, than) && !than.is_nan()
 }
 
 fn swallowed(
@@ -136,21 +151,21 @@ fn swallowed(
     movements: &[[f64; 3]],
     rounding: f64,
     loaded: f64,
-    node: usize,
+    roughest: usize,
 ) -> Fault {
-    let size = |moved: &[f64; 3]| dot(*moved, *moved).sqrt();
-    let mut greatest = (0, 0.0);
+    let mut farthest = (0, 0.0);
     for (node, moved) in movements.iter().enumerate() {
-        if size(moved) > greatest.1 {
-            greatest = (node, size(moved));
+        let size = norm(*moved);
+        if size > farthest.1 {
+            farthest = (node, size);
         }
     }
     let nodes = deck.mesh.nodes();
     Fault::Swallowed {
         rounding,
         loaded,
-        moved: greatest.1,
-        moved_at: nodes[greatest.0],
-        roughest_at: nodes[node],
+        moved: farthest.1,
+        moved_at: nodes[farthest.0],
+        roughest_at: nodes[roughest],
     }
 }

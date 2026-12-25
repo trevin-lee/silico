@@ -63,10 +63,10 @@ pub use pattern::{
 pub(crate) use pattern::{sorted_features, sorted_skip};
 pub(crate) use pattern_gate::TURN_NDEG;
 pub use plane::{PlaneMethod, PlaneReference};
-pub(crate) use quantity::number_exponent;
 pub use quantity::{
     ANGLE_DECIMALS, Angle, LENGTH_DECIMALS, Length, NumberError, PROPORTION_DECIMALS, Proportion,
 };
+pub(crate) use quantity::{number_exponent, write_decimal};
 pub(crate) use reach::changed as changed_features;
 pub use reach::{Before, QuotedIds, net_reach, net_reach_but, with_users};
 pub use sketch::{

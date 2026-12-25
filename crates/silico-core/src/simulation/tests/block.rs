@@ -12,8 +12,8 @@ use super::super::*;
 pub(super) struct Case {
     pub mesh: Mesh,
     pub material: Elastic,
-    pub fixtures: Vec<Fixture>,
-    pub loads: Vec<Load>,
+    pub fixtures: Vec<ShownFixture>,
+    pub loads: Vec<ShownLoad>,
     pub held: BTreeMap<u32, Held>,
     pub forces: Vec<[f64; 3]>,
 }
@@ -25,14 +25,8 @@ impl Case {
             forces: vec![[0.0; 3]; mesh.nodes().len()],
             mesh,
             material: Elastic {
-                modulus: Decimal {
-                    units: 210_000,
-                    places: 0,
-                },
-                poisson: Decimal {
-                    units: 3,
-                    places: 1,
-                },
+                pascals: 210_000_000_000,
+                poisson: Proportion::from_billionths(300_000_000),
             },
             fixtures: Vec::new(),
             loads: Vec::new(),
@@ -55,7 +49,7 @@ impl Case {
         }
     }
 
-    /// Puts a roller on the flat face where `at` · `normal` is `reach`, as fixture 2.3's rule
+    /// Puts a roller on the flat face where `at` · `normal` is `reach`, as section 2.3's rule
     /// holds a node: `normal` is square to every other roller's here.
     pub fn roll(&mut self, normal: [f64; 3], reach: f64) {
         let nodes = self.on(normal, reach);
@@ -70,7 +64,7 @@ impl Case {
                 })
                 .or_insert(Held::One(normal));
         }
-        self.fixtures.push(Fixture {
+        self.fixtures.push(ShownFixture {
             kind: FixtureKind::Roller,
             nodes,
         });
@@ -81,7 +75,7 @@ impl Case {
         let nodes = self.on(normal, reach);
         self.held
             .extend(nodes.iter().map(|&node| (node, Held::All)));
-        self.fixtures.push(Fixture {
+        self.fixtures.push(ShownFixture {
             kind: FixtureKind::Fixed,
             nodes,
         });
@@ -110,10 +104,7 @@ impl Case {
                 }
             }
         }
-        self.loads.push(Load {
-            kind: LoadKind::Force,
-            nodes,
-        });
+        self.loads.push(ShownLoad::Force(nodes));
     }
 
     fn on(&self, normal: [f64; 3], reach: f64) -> BTreeSet<u32> {

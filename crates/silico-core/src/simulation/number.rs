@@ -1,7 +1,10 @@
 //! A deck's numbers (docs/design/simulation.md, section 6). `ccx` reads the first 20
-//! characters of one and drops the rest without a word: `1.234567890123456e-05` is read as
-//! 1.23 (measured). So none is ever longer, and a double that has to lose digits to fit is
-//! afterwards, for the core too, the double its text reads as.
+//! characters of one, and of a load's or a material's it drops the rest without a word:
+//! `1.234567890123456e-05` is read as 1.23 (measured). So none is ever longer, and a double
+//! that has to lose digits to fit is afterwards, for the core too, the double its text reads
+//! as.
+
+use crate::Error;
 
 /// The most characters `ccx` reads of a number.
 const MOST: usize = 20;
@@ -9,7 +12,7 @@ const MOST: usize = 20;
 /// `value` as a deck has it, and the double that text reads as: the shortest decimal that
 /// reads back as `value`, or, where that's over 20 characters, `value` rounded to the most
 /// digits that fit. Either zero is `0`. Nothing is written of a value that isn't finite.
-pub(crate) fn written(value: f64) -> Option<(String, f64)> {
+pub(super) fn written(value: f64) -> Option<(String, f64)> {
     if value == 0.0 {
         return Some(("0".to_string(), 0.0));
     }
@@ -38,26 +41,12 @@ pub(crate) fn written(value: f64) -> Option<(String, f64)> {
     })
 }
 
-/// A number the document holds, by its own digits: `units` × 10^−`places`, as 0.33 is 33 and
-/// 2. It reaches the deck without passing through a double.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Decimal {
-    pub units: i64,
-    pub places: u8,
-}
-
-impl Decimal {
-    /// Its text in a deck, and the double that reads as. None where its digits don't fit,
-    /// which takes 19 of them.
-    pub(crate) fn written(self) -> Option<(String, f64)> {
-        if self.units == 0 {
-            return Some(("0".to_string(), 0.0));
-        }
-        let digits = self.units.unsigned_abs().to_string();
-        let exponent = i32::try_from(digits.len()).ok()? - 1 - i32::from(self.places);
-        let text = laid_out(self.units < 0, &digits, exponent)?;
-        let read = text.parse().ok()?;
-        Some((text, read))
+/// A number whose `text` is the document's own, digit for digit, and the double it reads as.
+/// Refused where it's longer than `ccx` reads.
+pub(super) fn exact(text: String) -> Result<(String, f64), Error> {
+    match text.parse() {
+        Ok(read) if text.len() <= MOST => Ok((text, read)),
+        _ => Err(Error::bug(format!("{text} doesn't fit a study's deck"))),
     }
 }
 

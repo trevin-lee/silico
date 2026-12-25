@@ -21,14 +21,14 @@ pub struct Answer<'a> {
     pub results: Option<&'a [u8]>,
 }
 
-/// The most of a line of `ccx`'s that an error repeats, in characters.
-const LINE_SHOWN: usize = 300;
+/// The most of what `ccx` complained that an error repeats, in characters.
+const COMPLAINT_SHOWN: usize = 300;
 
 /// How many bytes a node has in the file, at its place or moved: its number and three
 /// doubles.
-const NODE: usize = 4 + 3 * 8;
+const NODE_BYTES: usize = 4 + 3 * 8;
 /// And an element: its number, 6 for ten nodes, 0, its material's number, and its nodes.
-const ELEMENT: usize = 4 * (4 + 10);
+const ELEMENT_BYTES: usize = 4 * (4 + 10);
 
 /// The lines before the movements, as `ccx` 2.24 writes them.
 const MOVEMENTS: [&str; 5] = [
@@ -45,10 +45,20 @@ const MOVEMENTS: [&str; 5] = [
 pub(super) fn movements(deck: &Deck, answer: &Answer<'_>) -> Result<Vec<[f64; 3]>, Fault> {
     let nodes = deck.mesh.nodes();
     let _span = tracing::debug_span!("read_movements", nodes = nodes.len()).entered();
-    let complaint = |line: &&str| line.contains("*ERROR") || line.contains("*WARNING");
-    if let Some(line) = answer.said.lines().find(complaint) {
+    // What was wrong is often on the lines after, down to a blank one: the card, or the
+    // element.
+    let complains = |line: &str| line.contains("*ERROR") || line.contains("*WARNING");
+    let complaint: Vec<&str> = answer
+        .said
+        .lines()
+        .skip_while(|line| !complains(line))
+        .map(str::trim)
+        .take_while(|line| !line.is_empty())
+        .collect();
+    if !complaint.is_empty() {
+        let complaint = complaint.join(" ");
         return Err(Fault::Refused {
-            line: line.trim().chars().take(LINE_SHOWN).collect(),
+            complaint: complaint.chars().take(COMPLAINT_SHOWN).collect(),
         });
     }
     let finished = answer.said.contains("Job finished");
@@ -88,7 +98,7 @@ pub(super) fn movements(deck: &Deck, answer: &Answer<'_>) -> Result<Vec<[f64; 3]
             .chain(has.map(|node| node + 1));
         let expected = numbers.flat_map(u32::to_le_bytes);
         if !file
-            .take(ELEMENT, "its elements")?
+            .take(ELEMENT_BYTES, "its elements")?
             .iter()
             .copied()
             .eq(expected)
@@ -149,7 +159,7 @@ impl<'a> File<'a> {
 
     /// The three doubles of `node`, which is the next.
     fn node(&mut self, part: &str, node: usize) -> Result<[f64; 3], Fault> {
-        let record = self.take(NODE, part)?;
+        let record = self.take(NODE_BYTES, part)?;
         let (number, values) = record.split_at(4);
         if integer(number).and_then(|n| usize::try_from(n).ok()) != Some(node + 1) {
             return Err(unread(format!(

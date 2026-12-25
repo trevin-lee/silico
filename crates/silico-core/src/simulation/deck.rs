@@ -5,9 +5,10 @@ use std::fmt::Write as _;
 
 use silico_protocol::vec3::cross;
 
-use super::number::written;
+use super::number::{exact, written};
 use super::{Elastic, Held, Lame, Mesh, greatest};
 use crate::Error;
+use crate::document::write_decimal;
 
 /// What a static study's deck is written from. It holds no text, so no name, note, or path of
 /// the document's can reach `ccx`, whose `*INCLUDE` reads any file.
@@ -16,8 +17,8 @@ pub struct Static<'a> {
     pub mesh: &'a Mesh,
     pub material: Elastic,
     /// In the document's order, as `loads` are.
-    pub fixtures: &'a [Fixture],
-    pub loads: &'a [Load],
+    pub fixtures: &'a [ShownFixture],
+    pub loads: &'a [ShownLoad],
     /// What holds each node that anything holds.
     pub held: &'a BTreeMap<u32, Held>,
     /// The force on each node, from every load.
@@ -26,7 +27,7 @@ pub struct Static<'a> {
 
 /// A fixture as the deck shows it to whoever opens it: the solver uses none of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Fixture {
+pub struct ShownFixture {
     pub kind: FixtureKind,
     pub nodes: BTreeSet<u32>,
 }
@@ -46,47 +47,32 @@ impl FixtureKind {
     }
 }
 
-/// A load, shown as a [`Fixture`] is.
+/// A load, shown as a [`ShownFixture`] is.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Load {
-    pub kind: LoadKind,
-    pub nodes: BTreeSet<u32>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LoadKind {
-    Force,
-    Pressure,
-    /// On every node, so its set isn't written.
+pub enum ShownLoad {
+    Force(BTreeSet<u32>),
+    Pressure(BTreeSet<u32>),
+    /// On every node, which needs no set.
     Gravity,
-}
-
-impl LoadKind {
-    fn as_str(self) -> &'static str {
-        match self {
-            LoadKind::Force => "force",
-            LoadKind::Pressure => "pressure",
-            LoadKind::Gravity => "gravity",
-        }
-    }
 }
 
 /// A deck, and the numbers `ccx` reads in it, which are the ones to judge its answer by: a
 /// few have lost their last digits to its 20 characters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Deck {
-    pub text: String,
-    pub mesh: Mesh,
-    pub material: Lame,
-    pub forces: Vec<[f64; 3]>,
+    pub(super) text: String,
+    pub(super) mesh: Mesh,
+    pub(super) material: Lame,
+    /// One a node.
+    pub(super) forces: Vec<[f64; 3]>,
     /// By node, then by the component each settles.
-    pub rows: Vec<Row>,
+    pub(super) rows: Vec<Row>,
 }
 
 /// What the deck holds of one node: `along` · its movement = 0. A row with one component is a
 /// `*BOUNDARY`'s, and any other is an `*EQUATION`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Row {
+pub(super) struct Row {
     pub node: u32,
     /// The component the others settle, which the deck names first.
     pub settles: usize,
@@ -94,9 +80,10 @@ pub struct Row {
 }
 
 impl Deck {
-    /// Writes `study`'s deck. Refused, as a bug of the caller's, where a number isn't finite, a
-    /// force or a held node has no node of the mesh, or a number of the material's has more
-    /// digits than `ccx` reads.
+    /// Writes `study`'s deck. Refused, as a bug of the caller's, where a number isn't finite or
+    /// has digits of the document's that `ccx` wouldn't read; where a force or a held node has
+    /// no node of the mesh; and where a fixture or a load has no node, or a fixture one that
+    /// nothing holds. Such a study would be solved without it, and balance.
     pub fn write(study: &Static<'_>) -> Result<Self, Error> {
         let (nodes, elements) = (study.mesh.nodes.len(), study.mesh.elements.len());
         let _span = tracing::debug_span!("write_deck", nodes, elements).entered();
@@ -121,23 +108,31 @@ impl Deck {
             }
             text.push('\n');
         }
-        for (at, fixture) in study.fixtures.iter().enumerate() {
-            let _ = writeln!(text, "** Fixture {}: {}", at + 1, fixture.kind.as_str());
-            set(&mut text, 'H', at + 1, &fixture.nodes);
-        }
-        for (at, load) in study.loads.iter().enumerate() {
-            let _ = writeln!(text, "** Load {}: {}", at + 1, load.kind.as_str());
-            if load.kind != LoadKind::Gravity {
-                set(&mut text, 'L', at + 1, &load.nodes);
+        for (number, fixture) in (1_usize..).zip(study.fixtures) {
+            let _ = writeln!(text, "** Fixture {number}: {}", fixture.kind.as_str());
+            set(&mut text, 'H', number, &fixture.nodes, nodes)?;
+            let held = |node: &&u32| study.held.contains_key(node);
+            if let Some(node) = fixture.nodes.iter().find(|node| !held(node)) {
+                return Err(Error::bug(format!(
+                    "fixture {number} of a study has node {}, and nothing holds it",
+                    u64::from(*node) + 1
+                )));
             }
         }
-        let decimal = |value: super::Decimal| {
-            value
-                .written()
-                .ok_or_else(|| Error::bug(format!("{value:?} doesn't fit a study's deck")))
-        };
-        let (modulus, by_modulus) = decimal(study.material.modulus)?;
-        let (poisson, by_poisson) = decimal(study.material.poisson)?;
+        for (number, load) in (1_usize..).zip(study.loads) {
+            let (kind, on) = match load {
+                ShownLoad::Force(on) => ("force", Some(on)),
+                ShownLoad::Pressure(on) => ("pressure", Some(on)),
+                ShownLoad::Gravity => ("gravity", None),
+            };
+            let _ = writeln!(text, "** Load {number}: {kind}");
+            if let Some(on) = on {
+                set(&mut text, 'L', number, on, nodes)?;
+            }
+        }
+        let Elastic { pascals, poisson } = study.material;
+        let (modulus, by_modulus) = exact(write_decimal(pascals.into(), PASCAL_DECIMALS))?;
+        let (poisson, by_poisson) = exact(poisson.to_string())?;
         let _ = write!(
             text,
             "*MATERIAL, NAME=M1\n*ELASTIC\n{modulus},{poisson}\n*SOLID SECTION, ELSET=E1, MATERIAL=M1\n"
@@ -146,15 +141,12 @@ impl Deck {
         hold(&mut text, &rows)?;
         text.push_str("*STEP\n*STATIC, SOLVER=SPOOLES\n");
         let mut forces = Vec::with_capacity(nodes);
-        let mut loaded = false;
+        let mut title = "*CLOAD\n";
         for (node, force) in study.forces.iter().enumerate() {
             let (texts, force) = three(*force)?;
             for (axis, (component, pushes)) in texts.iter().zip(force).enumerate() {
                 if pushes != 0.0 {
-                    if !loaded {
-                        text.push_str("*CLOAD\n");
-                        loaded = true;
-                    }
+                    text.push_str(std::mem::take(&mut title));
                     let _ = writeln!(text, "{},{},{component}", node + 1, axis + 1);
                 }
             }
@@ -172,10 +164,44 @@ impl Deck {
             rows,
         })
     }
+
+    /// What `ccx` is given.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The mesh, each node where `ccx` reads it to be.
+    pub fn mesh(&self) -> &Mesh {
+        &self.mesh
+    }
+
+    /// The force on each node.
+    pub fn forces(&self) -> &[[f64; 3]] {
+        &self.forces
+    }
 }
 
+/// A megapascal's decimals, down to the pascal.
+const PASCAL_DECIMALS: u32 = 6;
+
 /// Writes the set of a fixture's or a load's nodes, 16 to a line, the most `ccx` reads.
-fn set(text: &mut String, letter: char, number: usize, nodes: &BTreeSet<u32>) {
+/// Refused where there are none, or one isn't among the mesh's, of which there are `most`.
+fn set(
+    text: &mut String,
+    letter: char,
+    number: usize,
+    nodes: &BTreeSet<u32>,
+    most: usize,
+) -> Result<(), Error> {
+    let bug = |what: String| Error::bug(format!("a study's set {letter}{number} has {what}"));
+    match nodes.last() {
+        None => return Err(bug("no node".to_string())),
+        Some(&last) if last as usize >= most => {
+            let last = u64::from(last) + 1;
+            return Err(bug(format!("node {last}, and its mesh has {most}")));
+        }
+        Some(_) => {}
+    }
     let _ = writeln!(text, "*NSET, NSET={letter}{number}");
     for (at, node) in nodes.iter().enumerate() {
         let before = match at % 16 {
@@ -186,6 +212,7 @@ fn set(text: &mut String, letter: char, number: usize, nodes: &BTreeSet<u32>) {
         let _ = write!(text, "{before}{}", u64::from(*node) + 1);
     }
     text.push('\n');
+    Ok(())
 }
 
 /// What holds each node, as rows of its three components.
@@ -205,6 +232,12 @@ fn rows(held: &BTreeMap<u32, Held>, nodes: usize) -> Result<Vec<Row>, Error> {
                 }
             }
             // The greatest component is settled by the others, so no coefficient is over 1.
+            Held::One([0.0, 0.0, 0.0]) => {
+                return Err(Error::bug(format!(
+                    "a study holds node {} along no direction",
+                    u64::from(node) + 1
+                )));
+            }
             Held::One(along) => rows.push(row(node, greatest(along), along)?),
             // What's left is one direction, and its greatest component settles the others.
             Held::Two([one, other]) => {

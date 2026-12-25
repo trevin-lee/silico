@@ -91,12 +91,12 @@ pub(super) fn work(mesh: &Mesh, material: Lame, movements: &[[f64; 3]]) -> Resul
         }
         for (node, stress) in has.into_iter().zip(to_nodes(&stresses)) {
             let size = von_mises(&stress);
-            let at = &mut worked.stress[node];
-            for (sum, part) in at.mean.iter_mut().zip(stress) {
+            let all = &mut worked.stress[node];
+            for (sum, part) in all.mean.iter_mut().zip(stress) {
                 *sum += part;
             }
-            at.least = at.least.min(size);
-            at.greatest = at.greatest.max(size);
+            all.least = all.least.min(size);
+            all.greatest = all.greatest.max(size);
             having[node] += 1;
         }
     }
@@ -211,10 +211,10 @@ impl Point {
         let stress = strained(material.lambda, material.mu, &gradient);
         // The rest is on sizes: H of the movement's gradient, H of |g| · P, |σ|, and t.
         let sizes = |ten: &[[f64; 3]; 10]| ten.map(|row| row.map(f64::abs));
-        let square = |of: &Square| of.map(|row| row.map(f64::abs));
+        let sizes_of = |of: &Square| of.map(|row| row.map(f64::abs));
         let (lambda, mu) = (material.lambda.abs(), material.mu);
         let gradients = sizes(&self.gradients);
-        let inverse = square(&self.inverse);
+        let inverse = sizes_of(&self.inverse);
         let by_moving = strained(lambda, mu, &outer(&sizes(moved), &gradients));
         // How far the Jacobian can be out, E, and P, that carried to a gradient.
         let out = outer(&sizes(places), &sizes(slopes));
@@ -223,7 +223,7 @@ impl Point {
         let by_shape = strained(
             lambda,
             mu,
-            &square(&gradient).map(|row| by_row(row, &carried)),
+            &sizes_of(&gradient).map(|row| by_row(row, &carried)),
         );
         let stressed = stress.map(f64::abs);
         let worth = |force: [f64; 3]| force.map(|part| self.volume * part);

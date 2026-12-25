@@ -254,22 +254,38 @@ fn an_answer_has_to_have_finished_and_said_so() {
         unread(Err(judged(0, SAID, None))),
         "it left no results file"
     );
-    let complaint = " *WARNING reading *BOUNDARY: node 3 is not used\n";
-    assert_eq!(
-        judged(
-            0,
-            &format!("one\n{complaint}*ERROR later{SAID}"),
-            Some(&whole)
+    // Before how it ended, whatever it says of that; and what was wrong is on the lines after
+    // the first, down to a blank one (`inputerror.f`, `e_c3d.f`; FreeCAD reads them there
+    // too, 36c9944199).
+    for (complaint, told) in [
+        (
+            " *WARNING reading *BOUNDARY: node 3 is not used\n",
+            "*WARNING reading *BOUNDARY: node 3 is not used",
         ),
-        Fault::Refused {
-            line: complaint.trim().to_string()
+        (
+            " *ERROR reading *CLOAD. Card image:\n        12,3,1.73E-\n",
+            "*ERROR reading *CLOAD. Card image: 12,3,1.73E-",
+        ),
+        (
+            " *ERROR in e_c3d: nonpositive jacobian\n        determinant in element           7\n",
+            "*ERROR in e_c3d: nonpositive jacobian determinant in element           7",
+        ),
+    ] {
+        let said = format!("one\n\n{complaint}\n *ERROR later\n{SAID}");
+        for exit in [0, 201] {
+            assert_eq!(
+                judged(exit, &said, Some(&whole)),
+                Fault::Refused {
+                    complaint: told.to_string()
+                }
+            );
         }
-    );
-    let Fault::Refused { line } = judged(201, &format!("*ERROR {}", "é".repeat(4000)), None)
+    }
+    let Fault::Refused { complaint } = judged(201, &format!("*ERROR {}", "é".repeat(4000)), None)
     else {
         panic!("an error it printed was let through");
     };
-    assert_eq!(line.chars().count(), 300);
+    assert_eq!(complaint.chars().count(), 300);
 }
 
 /// Section 10.4's rows, word for word where it gives them.
@@ -322,13 +338,27 @@ fn each_fault_is_said_as_the_design_has_it() {
         });
         assert!(swallowed.message().contains(words), "{swallowed}");
     }
+    // A share just past the limit is given the digits that show it.
+    let part = |rounding: f64| {
+        let swallowed = said(Fault::Swallowed {
+            rounding,
+            loaded: 1.0,
+            moved: 1.0,
+            moved_at: [0.0; 3],
+            roughest_at: [0.0; 3],
+        });
+        swallowed.message().to_string()
+    };
+    assert!(part(0.001_04).contains(" comes to 0.00104 of the 1 N loaded, "));
+    assert!(part(0.001_000_4).contains(" comes to 0.0010004 of the 1 N loaded, "));
     let unbalanced = |misses: u64| {
         said(Fault::Unbalanced {
             misses,
+            of: Missed::Load,
             times: 41.3,
             node: 811,
             along: [0.0, -0.0, 1.0],
-            missed: 4.13e-9,
+            by: 4.13e-9,
             worth: 1e-10,
         })
     };
@@ -342,13 +372,34 @@ fn each_fault_is_said_as_the_design_has_it() {
     assert_eq!(
         unbalanced(3).cause(),
         Some(
-            "node 812 misses by 4.1e-9 along (0, 0, 1), where rounding is worth 1e-10, and 16 times that is allowed"
+            "node 812 misses its load by 4.1e-9 N along (0, 0, 1), where rounding is worth 1e-10 N, and 16 times that is allowed"
+        )
+    );
+    // A node that slipped is the solver's fault too, and is told from a load by its cause.
+    let slipped = said(Fault::Unbalanced {
+        misses: 1,
+        of: Missed::Hold,
+        times: 16.3,
+        node: 811,
+        along: [0.6, 0.0, 0.8],
+        by: 1e-6,
+        worth: 6.16e-8,
+    });
+    assert!(slipped.message().ends_with(", the worst by 16.3 times it"));
+    assert_eq!(
+        slipped.cause(),
+        Some(
+            "node 812 is held along (0.6, 0, 0.8), and moves by 1e-6 mm, where rounding is worth 6.2e-8 mm, and 16 times that is allowed"
         )
     );
     let refused = said(Fault::Refused {
-        line: "*ERROR reading *NODE".into(),
+        complaint: "*ERROR reading *NODE".into(),
     });
     assert_eq!(refused.code(), ErrorCode::Internal);
+    assert_eq!(
+        refused.message(),
+        "y0000001 \"Bracket under load\": the solver refused the deck Silico wrote"
+    );
     assert_eq!(refused.cause(), Some("*ERROR reading *NODE"));
     let folded = said(Fault::Folded { element: 6 });
     assert_eq!(folded.code(), ErrorCode::Internal);
@@ -362,6 +413,10 @@ fn each_fault_is_said_as_the_design_has_it() {
             finished,
         });
         assert_eq!(unsolved.code(), ErrorCode::InvalidResult);
+        assert_eq!(
+            unsolved.message(),
+            "y0000001 \"Bracket under load\": the solver found no answer"
+        );
         assert_eq!(unsolved.suggestion(), Some(report));
         assert_eq!(unsolved.cause(), Some(words));
     }
@@ -369,6 +424,10 @@ fn each_fault_is_said_as_the_design_has_it() {
         cause: "its results file has no end mark".into(),
     });
     assert_eq!(unread.code(), ErrorCode::InvalidResult);
+    assert_eq!(
+        unread.message(),
+        "y0000001 \"Bracket under load\": the solver's answer isn't whole"
+    );
     assert_eq!(unread.cause(), Some("its results file has no end mark"));
 }
 
@@ -395,7 +454,9 @@ proptest! {
     /// Whatever finite movements a solver gives, they're judged, and never a panic: those of a
     /// bar pulled evenly, each part times any double, balance only if they're the bar's own.
     #[test]
-    fn any_movements_are_judged(times in prop::num::f64::ANY) {
+    fn any_movements_are_judged(
+        times in prop_oneof![prop::num::f64::ANY, -4.0..4.0_f64],
+    ) {
         prop_assume!(times.is_finite() && (times - 1.0).abs() > 1e-9);
         let (case, moved) = super::judged::pulled(|at| at);
         let moved: Vec<_> = moved.iter().map(|by| by.map(|part| part * times)).collect();

@@ -16,10 +16,8 @@ fn one_element() -> Case {
     for mid in &slanted[3..] {
         case.forces[*mid] = [100.0, 200.0, -400.0];
     }
-    case.loads.push(Load {
-        kind: LoadKind::Force,
-        nodes: slanted.into_iter().map(|node| node as u32).collect(),
-    });
+    let slanted = slanted.map(|node| node as u32);
+    case.loads.push(ShownLoad::Force(slanted.into()));
     case
 }
 
@@ -28,10 +26,7 @@ fn one_element() -> Case {
 fn cantilever(cells: [usize; 3], [width, depth]: [f64; 2], force: f64) -> Case {
     let mesh = block(cells, |[u, v, w]| [100.0 * u, width * v, depth * w]);
     let mut case = Case::new(mesh);
-    case.material.poisson = Decimal {
-        units: 0,
-        places: 0,
-    };
+    case.material.poisson = Proportion::from_billionths(0);
     case.fix([1.0, 0.0, 0.0], 0.0);
     case.load([1.0, 0.0, 0.0], 100.0, [0.0, 0.0, -force / (width * depth)]);
     case
@@ -82,9 +77,17 @@ fn each_case_writes_its_golden_deck() {
         let path = directory(name).join("job.inp");
         let golden = std::fs::read_to_string(&path);
         let golden = golden.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        assert!(
-            case.deck().text == golden,
-            "{name}'s deck isn't its golden one"
-        );
+        let deck = case.deck().text;
+        if deck != golden {
+            // Not over the golden one, which takes an approval.
+            let now = std::env::temp_dir().join(format!("silico-deck-{name}.inp"));
+            std::fs::write(&now, &deck).unwrap();
+            let same = golden.lines().zip(deck.lines()).take_while(|(a, b)| a == b);
+            panic!(
+                "{name}'s deck isn't its golden one from line {} on: it's now {}",
+                same.count() + 1,
+                now.display()
+            );
+        }
     }
 }

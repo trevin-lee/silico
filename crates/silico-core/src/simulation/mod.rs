@@ -24,12 +24,12 @@ mod tests;
 use silico_protocol::vec3::{cross, normalize};
 
 use crate::Error;
+use crate::document::Proportion;
 
 pub use balance::Balance;
-pub use deck::{Deck, Fixture, FixtureKind, Load, LoadKind, Row, Static};
+pub use deck::{Deck, FixtureKind, ShownFixture, ShownLoad, Static};
 pub use element::{NodeStress, Tensor, von_mises};
-pub use fault::Fault;
-pub use number::Decimal;
+pub use fault::{Fault, Missed};
 pub use results::Answer;
 
 /// A solve that counts.
@@ -116,16 +116,16 @@ impl Mesh {
     }
 }
 
-/// An elastic material that's the same every way: its modulus in megapascals, and Poisson's
-/// ratio.
+/// An elastic material that's the same every way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Elastic {
-    pub modulus: Decimal,
-    pub poisson: Decimal,
+    /// Its modulus, in whole pascals, a megapascal's six decimals.
+    pub pascals: i64,
+    pub poisson: Proportion,
 }
 
 /// What holds a node: the directions it can't move along, square to each other and each a
-/// unit (section 2.3). A node nothing holds has none.
+/// unit (section 2.3).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Held {
     One([f64; 3]),
@@ -136,14 +136,14 @@ pub enum Held {
 
 /// Lamé's two numbers of a material, which its stress is worked out with: λ and μ.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Lame {
-    pub lambda: f64,
-    pub mu: f64,
+struct Lame {
+    lambda: f64,
+    mu: f64,
 }
 
 impl Lame {
     /// Of a modulus and a Poisson's ratio: λ = Eν ÷ ((1 + ν)(1 − 2ν)) and μ = E ÷ (2(1 + ν)).
-    pub fn new(modulus: f64, poisson: f64) -> Self {
+    fn new(modulus: f64, poisson: f64) -> Self {
         Self {
             lambda: modulus * poisson / ((1.0 + poisson) * (1.0 - 2.0 * poisson)),
             mu: modulus / (2.0 * (1.0 + poisson)),

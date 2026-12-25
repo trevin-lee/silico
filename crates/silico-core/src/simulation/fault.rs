@@ -12,8 +12,8 @@ const REPORT: &str = "this is a fault in Silico or its solver, not in the study:
 /// Why a solve doesn't count.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Fault {
-    /// `ccx` complained of a deck Silico wrote: the first line that did.
-    Refused { line: String },
+    /// `ccx` complained of a deck Silico wrote: the first time it did.
+    Refused { complaint: String },
     /// It ended without an answer, as it does where the matrix is singular.
     Unsolved { exit: i32, finished: bool },
     /// Its results file isn't one whole answer to the deck.
@@ -34,16 +34,27 @@ pub enum Fault {
     },
     /// The movements don't balance the loads, or aren't held where the deck holds them.
     Unbalanced {
+        /// How many directions miss, whatever each is a miss of.
         misses: u64,
-        /// The worst miss, as a multiple of what rounding is worth there.
+        /// What the worst is a miss of, and by how many times what rounding is worth there.
+        of: Missed,
         times: f64,
-        /// Its node, counted from 0, its direction, and both sizes, in newtons, or in
-        /// millimetres where the direction is held.
+        /// Its node, counted from 0; its direction; and by how much it missed, and what
+        /// rounding is worth, in newtons or millimetres as `of` has it.
         node: usize,
         along: [f64; 3],
-        missed: f64,
+        by: f64,
         worth: f64,
     },
+}
+
+/// What a miss is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Missed {
+    /// A force that the load doesn't meet, in newtons.
+    Load,
+    /// A node that moved along a direction it's held in, in millimetres.
+    Hold,
 }
 
 impl Fault {
@@ -51,9 +62,9 @@ impl Fault {
     /// on the body that starts at `body`.
     pub fn error(&self, feature: &str, study: &str, body: &str) -> Error {
         let error = match self {
-            Fault::Refused { line } => {
+            Fault::Refused { complaint } => {
                 Error::bug(format!("{study}: the solver refused the deck Silico wrote"))
-                    .with_cause(line)
+                    .with_cause(complaint)
             }
             Fault::Folded { element } => Error::bug(format!(
                 "{study}: element {} of the mesh is folded, and it was solved all the same",
@@ -80,7 +91,9 @@ impl Fault {
                     "{study}: the arithmetic can't carry this solve: its rounding {} the {} N loaded, and a result may carry {}",
                     // Nothing loaded, or a movement so large that its forces overflow.
                     match rounding / loaded {
-                        part if part.is_finite() => format!("comes to {} of", figure(part)),
+                        part if part.is_finite() => {
+                            format!("comes to {} of", past(part, MOST_ROUNDING))
+                        }
                         _ => "outweighs".to_string(),
                     },
                     format_significant(*loaded),
@@ -98,10 +111,11 @@ impl Fault {
             )),
             Fault::Unbalanced {
                 misses,
+                of,
                 times,
                 node,
                 along,
-                missed,
+                by,
                 worth,
             } => {
                 let count = match misses {
@@ -110,16 +124,20 @@ impl Fault {
                 };
                 wrong(format!(
                     "{study}: the solver's answer doesn't balance the loads: {count} by more than rounding, the worst by {} times it",
-                    figure(*times)
+                    past(*times, MOST_MISS)
                 ))
-                .with_cause(format!(
-                    "node {} misses by {} along {}, where rounding is worth {}, and {} times that is allowed",
-                    node + 1,
-                    figure(*missed),
-                    place(along),
-                    figure(*worth),
-                    format_number(MOST_MISS)
-                ))
+                .with_cause({
+                    let (node, along) = (node + 1, place(along));
+                    let (by, worth) = (figure(*by), figure(*worth));
+                    let (what, unit) = match of {
+                        Missed::Load => (format!("node {node} misses its load by {by} N along {along}"), "N"),
+                        Missed::Hold => (format!("node {node} is held along {along}, and moves by {by} mm"), "mm"),
+                    };
+                    format!(
+                        "{what}, where rounding is worth {worth} {unit}, and {} times that is allowed",
+                        format_number(MOST_MISS)
+                    )
+                })
             }
         };
         error.with_feature(feature)
@@ -133,6 +151,14 @@ fn wrong(message: String) -> Error {
 /// A figure that says how large something is, to two digits.
 fn figure(value: f64) -> String {
     format_number(format!("{value:.1e}").parse().unwrap_or(value))
+}
+
+/// `value`, which is past `limit`, as [`figure`] has it, or to as many more digits as show
+/// that it is.
+fn past(value: f64, limit: f64) -> String {
+    let to = |digits: usize| format!("{value:.digits$e}").parse().unwrap_or(value);
+    let shown = (1..17).map(to).find(|shown| *shown > limit);
+    format_number(shown.unwrap_or(value))
 }
 
 fn place(at: &[f64; 3]) -> String {

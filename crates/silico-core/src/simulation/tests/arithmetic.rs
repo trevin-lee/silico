@@ -195,6 +195,34 @@ fn a_shared_node_has_the_mean_and_keeps_the_least_and_the_greatest() {
     }
 }
 
+/// A node's force and both its sizes are sums over the elements that have it: the pair's are
+/// each one's, worked alone.
+#[test]
+fn a_node_of_two_elements_has_what_each_puts_there() {
+    let (nodes, elements) = pair();
+    let moved: Vec<_> = nodes.iter().map(sheared).collect();
+    let both = worked(&nodes, &elements, &moved);
+    let mut sums = vec![[[0.0; 3]; 3]; nodes.len()];
+    for has in elements {
+        let places = has.map(|node| nodes[node as usize]);
+        let moves = has.map(|node| moved[node as usize]);
+        let alone = worked(&places, &[WHOLE], &moves);
+        for (k, node) in has.into_iter().enumerate() {
+            let parts = [alone.internal[k], alone.moving[k], alone.shaping[k]];
+            for (sum, part) in sums[node as usize].iter_mut().zip(parts) {
+                for axis in 0..3 {
+                    sum[axis] += part[axis];
+                }
+            }
+        }
+    }
+    for (node, [internal, moving, shaping]) in sums.iter().enumerate() {
+        close(&both.internal[node], internal, 1e-9);
+        close(&both.moving[node], moving, 1e-9);
+        close(&both.shaping[node], shaping, 1e-9);
+    }
+}
+
 /// `femtest/app/test_result.py`, FreeCAD's test of the von Mises stress at one node of a
 /// cantilever: 283.2082, from these, with its Sxz and Syz the other way round.
 #[test]
@@ -258,6 +286,12 @@ fn what_rounding_is_worth_is_worked_as_the_design_has_it() {
     agree(&worked.internal, &INTERNAL);
     agree(&worked.moving, &MOVING);
     agree(&worked.shaping, &SHAPING);
+    // λ below 0 counts by its size in what rounding is worth: here −1, worked apart again.
+    let below = Lame {
+        lambda: -1.0,
+        mu: 2.0,
+    };
+    agree(&work(&mesh, below, &moved).unwrap().shaping, &SHAPING_BELOW);
     // And the stress at its corners, by the linear field through its four points.
     for (stress, expected) in worked.stress.iter().zip(&CORNERS) {
         close(&stress.mean, expected, 1e-15);
@@ -488,4 +522,26 @@ const CORNERS: [Tensor; 4] = [
         0.012610377178420317,
         0.0093458581946477,
     ],
+];
+
+/// The same where λ is −1 and μ is 2.
+const SHAPING_BELOW: [[f64; 3]; 10] = [
+    [
+        0.19424400988595109,
+        0.21888825436226242,
+        0.27635269166478427,
+    ],
+    [0.1351736000775318, 0.13517350118272037, 0.131843223434653],
+    [
+        0.17029692136161248,
+        0.15509122890935667,
+        0.16445306019847847,
+    ],
+    [0.16439704743427078, 0.18519111624034854, 0.2643189029246033],
+    [0.3618946466577489, 0.3927303028141093, 0.447557283313805],
+    [0.32565058353764154, 0.3490216377208657, 0.3289756781331699],
+    [0.3866935061570547, 0.3834644526675676, 0.4712324773211566],
+    [0.4093701071186251, 0.41574358242765264, 0.6255383823721521],
+    [0.34399493324187874, 0.3728940771225443, 0.37589221296487446],
+    [0.3457303837469784, 0.34790318794566727, 0.4025177291602577],
 ];

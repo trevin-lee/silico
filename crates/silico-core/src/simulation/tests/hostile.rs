@@ -95,6 +95,11 @@ fn hostile() -> impl Strategy<Value = f64> {
     ]
 }
 
+/// One of those that's a number.
+fn finite() -> impl Strategy<Value = f64> {
+    hostile().prop_filter("a number", |value| value.is_finite())
+}
+
 /// A unit direction: an axis, one a last bit off an axis, or any.
 fn direction() -> impl Strategy<Value = [f64; 3]> {
     let part = || prop::sample::select(vec![0.0, -0.0, 1.0, -1.0, 1e-17, -1e-9, 0.6, 0.8, 1e-300]);
@@ -112,34 +117,51 @@ fn bits(of: &[[f64; 3]]) -> Vec<u64> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1000))]
 
-    /// Whatever the numbers, a deck is refused, or what `ccx` reads in it is what the core
-    /// judges its answer by, to the bit.
+    /// One number that isn't, anywhere, and there's no mesh, or no deck.
+    #[test]
+    fn a_number_that_isnt_one_is_refused(
+        node in 0..10_usize,
+        axis in 0..3_usize,
+        bad in prop::sample::select(vec![f64::NAN, f64::INFINITY, f64::NEG_INFINITY]),
+    ) {
+        let mut places = one_element().nodes().to_vec();
+        places[node][axis] = bad;
+        prop_assert!(Mesh::new(places, one_element().elements().to_vec()).is_err());
+        let mut case = Case::new(one_element());
+        case.forces[node][axis] = bad;
+        let refused = Deck::write(&case.study()).unwrap_err();
+        prop_assert_eq!(refused.code(), crate::ErrorCode::Internal);
+    }
+
+    /// Whatever the numbers, what `ccx` reads in a deck is what the core judges its answer by,
+    /// to the bit; and that's what the study had, but for the digits 20 characters can't hold.
     #[test]
     fn a_deck_says_what_the_core_takes_it_to_say(
-        places in prop::array::uniform10([hostile(), hostile(), hostile()]),
-        forces in prop::array::uniform10([hostile(), hostile(), hostile()]),
+        places in prop::array::uniform10([finite(), finite(), finite()]),
+        forces in prop::array::uniform10([finite(), finite(), finite()]),
         one in direction(),
         other in direction(),
     ) {
-        let whole = |of: &[[f64; 3]; 10]| of.iter().flatten().all(|part| part.is_finite());
         let mesh = Mesh::new(places.to_vec(), one_element().elements().to_vec());
-        prop_assert_eq!(mesh.is_ok(), whole(&places));
-        let mut case = Case::new(mesh.unwrap_or_else(|_| one_element()));
+        let mut case = Case::new(mesh.unwrap());
         case.forces = forces.to_vec();
         case.held.insert(3, Held::One(one));
         case.held.insert(4, Held::All);
         let square = cross(one, other);
         let two = (norm(square) > 0.1).then(|| [one, normalize(square)]);
         case.held.extend(two.map(|two| (7, Held::Two(two))));
-        let deck = match Deck::write(&case.study()) {
-            Ok(deck) => deck,
-            Err(error) => {
-                prop_assert_eq!(error.code(), crate::ErrorCode::Internal);
-                prop_assert!(!whole(&forces), "{error}");
-                return Ok(());
+        let deck = case.deck();
+        let study = places.iter().chain(&forces).flatten();
+        let wrote = deck.mesh.nodes().iter().chain(&deck.forces).flatten();
+        for (had, wrote) in study.zip(wrote) {
+            if format!("{had:e}").len() <= 20 {
+                prop_assert_eq!(wrote, had);
+            } else {
+                // Half of the thirteenth digit's place, or, among the subnormals, less.
+                let within = 5e-13 * had.abs() + f64::MIN_POSITIVE;
+                prop_assert!((wrote - had).abs() <= within, "{had:e} as {wrote:e}");
             }
-        };
-        prop_assert!(whole(&forces));
+        }
         let taken = taken(&deck.text);
         prop_assert_eq!(bits(&taken.nodes), bits(deck.mesh.nodes()));
         prop_assert_eq!(bits(&taken.forces), bits(&deck.forces));

@@ -74,10 +74,12 @@ fn a_bar_pulled_evenly_balances() {
         rounding,
         loaded,
         worst,
+        slipped,
     } = solve.balance;
     assert!((loaded - 10_000.0).abs() < 1e-8, "{loaded}");
     assert!(rounding > 0.0 && rounding < 1e-8, "{rounding}");
     assert!(worst > 0.0 && worst < 4.0, "{worst}");
+    assert_eq!(slipped, 0.0);
 }
 
 /// The same bar turned, so every roller is an equation of three components, every node on two
@@ -90,6 +92,7 @@ fn a_bar_on_slanted_rollers_balances_too() {
     let solve = answered(&deck, &moved).unwrap();
     assert!((solve.balance.loaded - 10_000.0).abs() < 1e-8);
     assert!(solve.balance.worst < 4.0, "{}", solve.balance.worst);
+    assert!(solve.balance.slipped > 0.0 && solve.balance.slipped < 4.0);
     for stress in &solve.stress {
         assert!((von_mises(&stress.mean) - 100.0).abs() < 1e-10);
     }
@@ -162,48 +165,65 @@ fn a_load_or_a_modulus_off_by_a_millionth_doesnt_balance() {
             *force = force.map(|part| part * off);
         }
         let mut stiffer = case.clone();
-        stiffer.material.modulus = Decimal {
-            units: 21_000_021,
-            places: 2,
-        };
+        stiffer.material.pascals = 210_000_210_000;
         for case in [heavier, stiffer] {
             let fault = answered(&case.deck(), &moved).unwrap_err();
-            let Fault::Unbalanced { misses, times, .. } = fault else {
+            let Fault::Unbalanced {
+                misses, of, times, ..
+            } = fault
+            else {
                 panic!("{fault:?}");
             };
-            assert_eq!(misses, missing);
+            assert_eq!((misses, of), (missing, Missed::Load));
             assert!(times > 1000.0, "{times}");
         }
     }
 }
 
-/// A node held along a direction has to have stayed there: one roller's node moved off its
-/// plane by a millionth of a millimetre is a miss, on an axis and at a slant.
+/// The bar pushed together by as much as the load pulls it apart: every force is as large as
+/// its load and the other way, so each misses by twice it.
+#[test]
+fn movements_the_other_way_dont_balance() {
+    for (set, missing) in [((|at| at) as fn(_) -> _, 5), (turned, 13)] {
+        let (case, moved) = pulled(set);
+        let back: Vec<_> = moved.iter().map(|by| by.map(|part| -part)).collect();
+        let fault = answered(&case.deck(), &back).unwrap_err();
+        let Fault::Unbalanced { misses, times, .. } = fault else {
+            panic!("{fault:?}");
+        };
+        assert_eq!(misses, missing);
+        assert!(times > 1e9, "{times}");
+    }
+}
+
+/// A node held along a direction has to have stayed there: each row of each bar's rollers
+/// slipped by a millionth of a millimetre, on an axis and at a slant, is a miss of its own.
 #[test]
 fn a_row_that_isnt_kept_is_a_miss() {
     for set in [|at| at, turned] {
         let (case, moved) = pulled(set);
         let deck = case.deck();
-        // One that's alone at its node, so it's the roller's own: an equation at a slant.
-        let alone = |row: &&Row| deck.rows.iter().filter(|r| r.node == row.node).count() == 1;
-        let row = *deck.rows.iter().find(alone).unwrap();
         let worked = work(&deck.mesh, deck.material, &moved).unwrap();
         assert!(balance(&deck, &moved, &worked).is_ok());
-        let mut slipped = moved;
-        for (moves, along) in slipped[row.node as usize].iter_mut().zip(row.along) {
-            *moves += 1e-6 * along;
+        for row in &deck.rows {
+            // The component a row settles is in no other row of its node.
+            let mut slipped = moved.clone();
+            slipped[row.node as usize][row.settles] += 1e-6;
+            // Judged against the forces of the movement that was right, so the row alone
+            // misses.
+            let Err(Fault::Unbalanced {
+                misses,
+                of,
+                node,
+                along,
+                ..
+            }) = balance(&deck, &slipped, &worked)
+            else {
+                panic!("{row:?} was let slip");
+            };
+            assert_eq!((misses, of), (1, Missed::Hold));
+            assert_eq!((node, along), (row.node as usize, row.along));
         }
-        // Judged against the forces of the movement that was right, so the row alone misses.
-        let Err(Fault::Unbalanced {
-            misses,
-            node,
-            along,
-            ..
-        }) = balance(&deck, &slipped, &worked)
-        else {
-            panic!("a slipped node was let through");
-        };
-        assert_eq!((misses, node, along), (1, row.node as usize, row.along));
     }
 }
 
@@ -246,7 +266,8 @@ fn a_solve_of_zeros_under_a_load_that_is_held_passes() {
         Balance {
             rounding: 0.0,
             loaded: 0.0,
-            worst: 0.0
+            worst: 0.0,
+            slipped: 0.0
         }
     );
     // The same zeros under a load that isn't held are no answer.
@@ -298,10 +319,11 @@ fn each_bound_is_kept_at_its_value_and_not_past_it() {
         with(65.0).unwrap_err(),
         Fault::Unbalanced {
             misses: 1,
+            of: Missed::Load,
             times: 16.25,
             node: 0,
             along: [1.0, 0.0, 0.0],
-            missed: 65.0 * EPSILON,
+            by: 65.0 * EPSILON,
             worth: 4.0 * EPSILON,
         }
     );
@@ -325,8 +347,62 @@ fn each_bound_is_kept_at_its_value_and_not_past_it() {
         case.held = [(0, Held::One([1.0, -1.0, 0.0]))].into();
         judged(&case, [1.0 + slip * EPSILON, 1.0, 0.0], &worked)
     };
-    assert!(with(32.0).unwrap().worst <= 16.0);
+    let kept = with(32.0).unwrap();
+    assert!(kept.worst == 0.0 && kept.slipped > 15.0 && kept.slipped <= 16.0);
     assert!(with(33.0).is_err());
+}
+
+/// Along a slant each size counts whole, and the load is what's along a unit that's free.
+/// Held along (0.6, 0, 0.8), y and (−0.8, 0, 0.6) are free: sizes of 5, 24, and 5 are 24 and
+/// 7 there, so 25. Held along z and (0.8, 0.6, 0), (−0.6, 0.8, 0) is: 3 + 4, and 1.8 + 3.2 N.
+#[test]
+fn rounding_and_the_load_are_taken_along_whats_free() {
+    let judged = |held: Held, force: [f64; 3], moving: [f64; 3]| {
+        let size = (1_u64 << 20) as f64;
+        let (mut case, worked) = made(force, moving.map(|part| part * size), [0.0; 3]);
+        case.forces[0] = force;
+        case.held = [(0, held)].into();
+        let still = vec![[0.0; 3]; case.mesh.nodes().len()];
+        balance(&case.deck(), &still, &worked).unwrap()
+    };
+    let part = 1.0 / (1_u64 << 32) as f64;
+    let slant = Held::One([0.6, 0.0, 0.8]);
+    let one = judged(slant, [0.0, 1.0, 0.0], [5.0, 24.0, 5.0]);
+    assert_eq!(one.loaded, 1.0);
+    assert!((one.rounding - 25.0 * part).abs() < 1e-20, "{one:?}");
+    let two = Held::Two([[0.0, 0.0, 1.0], [0.8, 0.6, 0.0]]);
+    let two = judged(two, [-3.0, 4.0, 12.0], [5.0, 5.0, 9.0]);
+    assert!((two.loaded - 5.0).abs() < 1e-14, "{two:?}");
+    assert!((two.rounding - 7.0 * part).abs() < 1e-20, "{two:?}");
+}
+
+/// A refusal has the place of the greatest movement, and that where rounding is worth the
+/// most, which are two nodes here, neither the first nor the last. Of two alike it's the
+/// first.
+#[test]
+fn a_swallowed_solve_says_where_it_moves_most_and_where_its_roughest() {
+    let size = (1_u64 << 50) as f64;
+    let (mut case, mut worked) = made([0.0; 3], [1.0, 0.0, 0.0], [0.0; 3]);
+    case.forces[0] = [1.0, 0.0, 0.0];
+    worked.moving[5] = [0.0, size, 0.0];
+    worked.moving[6] = [0.0, 0.0, size];
+    worked.moving[7] = [size / 2.0, 0.0, 0.0];
+    let mut movements = vec![[0.0; 3]; case.mesh.nodes().len()];
+    movements[1] = [4.5, 0.0, 0.0];
+    movements[2] = [0.0, 3.0, -4.0];
+    movements[3] = [4.75, 0.0, 0.0];
+    movements[4] = [-5.0, 0.0, 0.0];
+    let Err(Fault::Swallowed {
+        moved,
+        moved_at,
+        roughest_at,
+        ..
+    }) = balance(&case.deck(), &movements, &worked)
+    else {
+        panic!("a solve lost in rounding was let through");
+    };
+    let nodes = case.mesh.nodes();
+    assert_eq!((moved, moved_at, roughest_at), (5.0, nodes[2], nodes[5]));
 }
 
 /// The load that counts is the length of each node's, along what's free there: 5 for (3, 4),
@@ -360,14 +436,11 @@ fn a_force_that_isnt_a_number_is_the_worst_miss() {
     worked.internal[5] = [1.0, 0.0, 0.0];
     let still = vec![[0.0; 3]; case.mesh.nodes().len()];
     let Err(Fault::Unbalanced {
-        misses,
-        node,
-        missed,
-        ..
+        misses, node, by, ..
     }) = balance(&case.deck(), &still, &worked)
     else {
         panic!("a force that isn't a number was let through");
     };
     assert_eq!((misses, node), (5, 2));
-    assert!(missed.is_nan());
+    assert!(by.is_nan());
 }

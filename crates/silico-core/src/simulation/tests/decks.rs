@@ -30,30 +30,21 @@ pub(super) fn one_element() -> Mesh {
 fn a_deck_of_one_element_is_byte_for_byte_by_hand() {
     let (x, y, z) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
     let mut case = Case::new(one_element());
-    case.material.modulus.units = 70_000;
+    case.material.pascals = 70_000_000_000;
     case.fixtures = vec![
-        Fixture {
+        ShownFixture {
             kind: FixtureKind::Fixed,
             nodes: [0].into(),
         },
-        Fixture {
+        ShownFixture {
             kind: FixtureKind::Roller,
             nodes: [5, 4, 3, 2, 1].into(),
         },
     ];
     case.loads = vec![
-        Load {
-            kind: LoadKind::Force,
-            nodes: [7, 9].into(),
-        },
-        Load {
-            kind: LoadKind::Gravity,
-            nodes: [0, 1].into(),
-        },
-        Load {
-            kind: LoadKind::Pressure,
-            nodes: [8].into(),
-        },
+        ShownLoad::Force([7, 9].into()),
+        ShownLoad::Gravity,
+        ShownLoad::Pressure([8].into()),
     ];
     case.held = [
         (5, Held::Two([z, [0.8, 0.6, 0.0]])),
@@ -157,10 +148,7 @@ fn a_card_with_nothing_under_it_is_left_out() {
 fn a_set_has_sixteen_nodes_to_a_line() {
     let written = |count: u32| {
         let mut case = Case::new(block([2, 1, 1], |at| at));
-        case.loads = vec![Load {
-            kind: LoadKind::Force,
-            nodes: (0..count).collect(),
-        }];
+        case.loads = vec![ShownLoad::Force((0..count).collect())];
         let text = case.deck().text;
         let set = text.split("NSET=L1\n").nth(1).unwrap();
         set.split("*MATERIAL").next().unwrap().to_string()
@@ -247,7 +235,11 @@ fn a_number_never_passes_twenty_characters() {
         (1.234_567_890_123_456e-5, "1.234567890123456e-5"),
         // 21, plain or not, so a digit goes: here the last, and the zeros before it.
         (-0.1 * 0.1, "-0.01"),
-        // The narrowest: two signs and three digits of exponent leave 13 digits.
+        // The first two of FreeCAD's three (`test_mesh.py`, `test_writeAbaqus_precision`):
+        // a whole number of exactly 20, its sign among them; and one of 13 decimals.
+        (-5_000_000_000_000_000_000.1, "-5000000000000000000"),
+        (-1.123_456_789_123_456e-14, "-1.1234567891235e-14"),
+        // Its third, the narrowest: two signs and three digits of exponent leave 13 digits.
         (-1.234_567_890_123_456e-102, "-1.234567890123e-102"),
         (1.234_567_890_123_456e-102, "1.2345678901235e-102"),
         // Fifteen digits of the greatest double round past it.
@@ -282,32 +274,39 @@ proptest! {
     }
 }
 
-/// The modulus and Poisson's ratio are the document's own digits.
+/// The modulus and Poisson's ratio are the document's own digits, down to its last.
 #[test]
-fn a_documents_decimal_is_written_by_its_digits() {
-    let written = |units, places| Decimal { units, places }.written();
-    for (units, places, expected) in [
-        (0, 6, "0"),
-        (70_000_000_000, 6, "70000"),
-        (33, 2, "0.33"),
-        (-3, 1, "-0.3"),
-        (68_900_001, 3, "68900.001"),
-        (27, 10, "2.7e-9"),
-        (i64::MAX, 2, "92233720368547758.07"),
+fn a_material_is_written_by_its_own_digits() {
+    let written = |pascals: i64, billionths: i64| {
+        let mut case = Case::new(one_element());
+        case.material = Elastic {
+            pascals,
+            poisson: Proportion::from_billionths(billionths),
+        };
+        Deck::write(&case.study()).map(|deck| {
+            let line = deck.text.split("*ELASTIC\n").nth(1).unwrap();
+            (line.lines().next().unwrap().to_string(), deck.material)
+        })
+    };
+    for (pascals, billionths, expected) in [
+        (70_000_000_000, 330_000_000, ["70000", "0.33"]),
+        (1, 1, ["0.000001", "0.000000001"]),
+        (68_900_001_000, -300_000_000, ["68900.001", "-0.3"]),
+        // The most a document's numbers go to, of 20 characters.
+        (i64::MAX, 0, ["9223372036854.775807", "0"]),
     ] {
-        let (text, read) = written(units, places).unwrap();
-        assert_eq!(text, expected);
-        assert_eq!(read, expected.parse::<f64>().unwrap());
+        let (line, material) = written(pascals, billionths).unwrap();
+        assert_eq!(line, expected.join(","));
+        let [modulus, poisson] = expected.map(|text| text.parse().unwrap());
+        assert_eq!(material, Lame::new(modulus, poisson));
     }
     // 21 characters, and no digit of the document's is dropped to fit.
-    assert_eq!(written(i64::MIN, 2), None);
-    let mut case = Case::new(one_element());
-    case.material.modulus = Decimal {
-        units: i64::MIN,
-        places: 2,
-    };
-    let refused = Deck::write(&case.study()).unwrap_err();
+    let refused = written(i64::MIN, 0).unwrap_err();
     assert_eq!(refused.code(), crate::ErrorCode::Internal);
+    assert_eq!(
+        refused.message(),
+        "-9223372036854.775808 doesn't fit a study's deck"
+    );
 }
 
 /// The core judges by the numbers `ccx` reads. −0.010000000000000002 is 21 characters, and
@@ -350,7 +349,7 @@ fn freecads_element_has_its_volume_in_this_order() {
     ];
     let nodes: Vec<[f64; 3]> = corners.into_iter().chain(mids).collect();
     let mesh = Mesh::new(nodes, vec![[1, 0, 2, 3, 4, 6, 5, 8, 7, 9]]).unwrap();
-    let mut case = Case::new(mesh);
+    let case = Case::new(mesh);
     let deck = case.deck();
     assert!(deck.text.contains("\n1,2,1,3,4,5,7,6,9,8,10\n"));
     let nodes = case.mesh.nodes();
@@ -362,16 +361,6 @@ fn freecads_element_has_its_volume_in_this_order() {
         let middle: [f64; 3] = std::array::from_fn(|axis| (of(a)[axis] + of(b)[axis]) / 2.0);
         assert_eq!(of(4 + mid), middle);
     }
-    case.material = Elastic {
-        modulus: Decimal {
-            units: 1,
-            places: 0,
-        },
-        poisson: Decimal {
-            units: 0,
-            places: 0,
-        },
-    };
     // Pulled out by 1 mm for each mm along x, its stress is 1 MPa, and the work of the forces
     // on its nodes is the stress times the strain times the volume.
     let moved: Vec<[f64; 3]> = case
@@ -439,5 +428,51 @@ fn a_study_that_doesnt_fit_its_mesh_is_a_bug() {
     bug(
         written(&|case| case.held = [(0, Held::One([f64::NAN, 0.0, 1.0]))].into()),
         "a study's deck was given NaN",
+    );
+    bug(
+        written(&|case| case.held = [(4, Held::One([0.0, -0.0, 0.0]))].into()),
+        "a study holds node 5 along no direction",
+    );
+}
+
+/// A fixture or a load that lost its nodes would be solved without, and balance: `ccx` drops
+/// an empty set without a word, and no card of the deck names one. FreeCAD's deck does, so
+/// there `ccx` stops (docs/ports/fem.md, section 5: an error, for a support or a load that
+/// finds no nodes).
+#[test]
+fn a_fixture_or_a_load_that_lost_its_nodes_is_a_bug() {
+    let refused = |change: &dyn Fn(&mut Case)| {
+        let mut case = Case::new(one_element());
+        case.fix([0.0, 0.0, 1.0], 0.0);
+        assert!(Deck::write(&case.study()).is_ok());
+        change(&mut case);
+        let error = Deck::write(&case.study()).unwrap_err();
+        assert_eq!(error.code(), crate::ErrorCode::Internal);
+        error.message().to_string()
+    };
+    let roller = |nodes: &[u32]| ShownFixture {
+        kind: FixtureKind::Roller,
+        nodes: nodes.iter().copied().collect(),
+    };
+    assert_eq!(
+        refused(&|case| case.fixtures.push(roller(&[]))),
+        "a study's set H2 has no node"
+    );
+    assert_eq!(
+        refused(&|case| case.loads.push(ShownLoad::Force([].into()))),
+        "a study's set L1 has no node"
+    );
+    assert_eq!(
+        refused(&|case| case.loads = vec![ShownLoad::Gravity, ShownLoad::Pressure([].into())]),
+        "a study's set L2 has no node"
+    );
+    // The sets are only shown, so what they say has to be so: node 4 isn't in the plane.
+    assert_eq!(
+        refused(&|case| case.fixtures.push(roller(&[2, 3]))),
+        "fixture 2 of a study has node 4, and nothing holds it"
+    );
+    assert_eq!(
+        refused(&|case| case.loads.push(ShownLoad::Force([3, 10].into()))),
+        "a study's set L1 has node 11, and its mesh has 10"
     );
 }
