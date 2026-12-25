@@ -13,9 +13,10 @@
 //   rest.
 //
 // OCCT's general fuse cuts each such face by itself, and its pieces take its place in its shell.
-// Nothing else of the solid is touched: no edge the face shares with another is cut, or the face is
-// left whole. Which faces are cut is read from the shape alone, and what each piece was a piece of
-// is OCCT's own answer, so a mesh of the copy is told as a mesh of the solid.
+// Nothing else of the solid is touched: a wall is left whole where the cut near its point would cut
+// an edge it shares with another face. Any other cut that doesn't come out in the parts it should is
+// said, and the solid isn't meshed. Which faces are cut is read from the shape alone, and what each
+// piece was a piece of is OCCT's own answer, so a mesh of the copy is told as a mesh of the solid.
 //
 // Header only, so the mesh worker and the library's tests each compile it.
 
@@ -65,7 +66,8 @@ struct Cut {
   TopoDS_Shape shape;
   TopTools_DataMapOfShapeInteger faces;
   TopTools_DataMapOfShapeInteger edges;
-  // The whole tori OCCT couldn't cut into four. If there are any, the shape is the solid as it was.
+  // The faces OCCT couldn't cut as they should be. If there are any, the shape is the solid as it
+  // was.
   std::vector<uint32_t> uncut;
 };
 
@@ -258,23 +260,35 @@ inline TopoDS_Shape pieced(const TopoDS_Shape &shape, const TopTools_IndexedMapO
   return out;
 }
 
-// `face` cut by `cuts` into `into` pieces, and what each of its edges came to in `cut`. False if
-// OCCT couldn't, or cut an edge that's another face's too.
-inline bool cut_into(int into, const TopoDS_Face &face, TopTools_ListOfShape cuts,
-                     BRepAlgoAPI_BuilderAlgo &cut) {
+// What became of a face that was to be cut.
+enum class Cutting {
+  Done,
+  // It would have cut an edge that's another face's too.
+  Shared,
+  // OCCT failed, or gave other pieces than it should.
+  Failed,
+};
+
+// `face` cut by `cuts` into `into` pieces, and what each of its edges came to in `cut`.
+inline Cutting cut_into(int into, const TopoDS_Face &face, TopTools_ListOfShape cuts,
+                        BRepAlgoAPI_BuilderAlgo &cut) {
   cuts.Prepend(face);
   cut.SetArguments(cuts);
   cut.SetNonDestructive(true);
   cut.SetRunParallel(false);
   cut.Build();
-  bool done = !cut.HasErrors() && cut.Modified(face).Extent() == into;
-  for (TopExp_Explorer edge(face, TopAbs_EDGE); done && edge.More(); edge.Next()) {
+  if (cut.HasErrors()) {
+    return Cutting::Failed;
+  }
+  for (TopExp_Explorer edge(face, TopAbs_EDGE); edge.More(); edge.Next()) {
     const TopoDS_Edge &at = TopoDS::Edge(edge.Current());
     // An edge where the face closes on itself, or that's a point of it, is no other face's.
-    done = BRep_Tool::Degenerated(at) || BRep_Tool::IsClosed(at, face) ||
-           (cut.Modified(at).IsEmpty() && !cut.IsDeleted(at));
+    if (!BRep_Tool::Degenerated(at) && !BRep_Tool::IsClosed(at, face) &&
+        (!cut.Modified(at).IsEmpty() || cut.IsDeleted(at))) {
+      return Cutting::Shared;
+    }
   }
-  return done;
+  return cut.Modified(face).Extent() == into ? Cutting::Done : Cutting::Failed;
 }
 
 // `solid` for a mesh whose elements are `least` or more: a circle that cuts a point off is where
@@ -301,20 +315,21 @@ inline Cut cut_for_mesher(const TopoDS_Shape &solid, double least) {
       left.pop_back();
       std::optional<BRepAlgoAPI_BuilderAlgo> cut;
       bool done = false;
-      if (const TopTools_ListOfShape across = across_torus(face); !across.IsEmpty()) {
-        done = cut_into(4, face, across, cut.emplace());
-        if (!done) {
+      const auto tried = [&](Cutting how) {
+        done = how == Cutting::Done;
+        if (how == Cutting::Failed) {
           out.uncut.push_back(uint32_t(f));
         }
+      };
+      if (const TopTools_ListOfShape across = across_torus(face); !across.IsEmpty()) {
+        tried(cut_into(4, face, across, cut.emplace()));
       }
-      // Gmsh does mesh some points as they are, and no torus.
       const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
       for (const Tip &tip : tips_of(face, joins)) {
-        if (done || angle_round(*surface, tip) >= SharpAngle) {
-          continue;
+        if (!done && angle_round(*surface, tip) < SharpAngle) {
+          const TopTools_ListOfShape near = round_point(face, tip, PartsRound * least);
+          tried(cut_into(PartsRound + 1, face, near, cut.emplace()));
         }
-        const TopTools_ListOfShape near = round_point(face, tip, PartsRound * least);
-        done = cut_into(PartsRound + 1, face, near, cut.emplace());
       }
       if (!done) {
         pieces[f].Append(face);

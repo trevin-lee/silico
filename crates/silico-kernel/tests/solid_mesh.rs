@@ -695,14 +695,26 @@ fn a_wall_round_a_sharp_point_is_meshed_as_the_one_face_it_is_at_any_size() {
 }
 
 #[test]
-fn a_whole_torus_that_cant_be_cut_in_four_is_refused_and_not_tried_as_it_is() {
-    // A ring 3e-7 mm through: OCCT takes two points within 1e-7 of each other's reach for one,
-    // so the four corners the cut makes round its tube run together.
-    let ring = torus(10.0, 1.5e-7);
-    assert_eq!(test_ops::cut_for_mesher(&ring, LEAST).unwrap().uncut, [1]);
-    let words = "the mesher couldn't mesh it: a face that's a whole torus has to be cut in four \
-                 for it, and OCCT couldn't";
-    assert_eq!(unsound(&ring, sizes(3.0, 0.6)), (words.to_owned(), vec![1]));
+fn a_face_that_isnt_cut_as_it_should_be_is_refused_and_not_tried_as_it_is() {
+    // A ring and a needle 3e-7 mm through: OCCT takes two points within 1e-7 of each other's
+    // reach for one, so the four corners a cut makes round either run together.
+    let words = "the mesher couldn't mesh it: a face that's a whole torus, or that goes round a \
+                 sharp point, has to be cut for it, and OCCT couldn't cut one as it should";
+    for (what, shape) in [
+        ("a ring", torus(10.0, 1.5e-7)),
+        ("a needle", cone(1.5e-7, 10.0)),
+    ] {
+        let wall = 1 + describe_whole(&shape)
+            .unwrap()
+            .faces
+            .iter()
+            .position(|face| !matches!(face.surface, Surface::Plane { .. }))
+            .unwrap() as u32;
+        let of = test_ops::cut_for_mesher(&shape, LEAST).unwrap();
+        assert_eq!(of.uncut, [wall], "{what}");
+        let refused = unsound(&shape, sizes(3.0, 0.6));
+        assert_eq!(refused, (words.to_owned(), vec![wall]), "{what}");
+    }
 }
 
 #[test]
@@ -795,7 +807,8 @@ fn a_solid_whose_skin_isnt_closed_is_said_to_have_no_mesh() {
 #[test]
 fn a_solid_that_runs_through_itself_is_refused_in_the_meshers_words() {
     // The circle r 2 swept up 20, round an arc r 10 through 270°, and back 9 through itself
-    // (docs/ports/sweep.md, S23): valid as OCCT judges it, with facets that cross.
+    // (docs/ports/sweep.md, S23): valid as OCCT judges it, with facets that cross. By hand, the
+    // last leg's wall and end, 1 to 10 along x at a height of 10, cross the first leg's wall alone.
     let along = path(
         SketchPlane::Xz,
         vec![
@@ -815,8 +828,22 @@ fn a_solid_that_runs_through_itself_is_refused_in_the_meshers_words() {
     let shape = sweep_along(&disc, &along, SweepOrientation::Follow, 0.0)
         .unwrap()
         .shape;
-    let (cause, _) = unsound(&shape, sizes(1.0, 0.2));
+    let (cause, at_fault) = unsound(&shape, sizes(1.0, 0.2));
     assert!(cause.contains("intersect"), "{cause}");
+    let faces = describe_whole(&shape).unwrap().faces;
+    let numbered = |at: [f64; 3]| {
+        let near = |face: &FaceDescription| (0..3).all(|k| (face.centroid[k] - at[k]).abs() < 1e-6);
+        1 + faces.iter().position(near).unwrap() as u32
+    };
+    let first = numbered([0.0, 0.0, 10.0]);
+    let last = [numbered([5.5, 0.0, 10.0]), numbered([1.0, 0.0, 10.0])];
+    assert!(at_fault.contains(&first), "{at_fault:?}");
+    let others: Vec<_> = at_fault.iter().filter(|&&face| face != first).collect();
+    assert!(!others.is_empty(), "{at_fault:?}");
+    assert!(
+        others.iter().all(|face| last.contains(face)),
+        "{at_fault:?}"
+    );
 }
 
 /// The error for `shape` at `sizes`, where it's no fault of the mesh's.

@@ -3472,8 +3472,8 @@ std::unique_ptr<Shape> debug_cut_for_mesher(const Shape &shape, double least,
                                             rust::Vec<uint32_t> &faces, rust::Vec<uint32_t> &edges,
                                             rust::Vec<uint32_t> &uncut) {
   const Cut cut = cut_for_mesher(shape.shape, least);
-  for (uint32_t torus : cut.uncut) {
-    uncut.push_back(torus);
+  for (uint32_t face : cut.uncut) {
+    uncut.push_back(face);
   }
   ShapeMap own;
   TopExp::MapShapes(cut.shape, TopAbs_FACE, own);

@@ -168,6 +168,19 @@ std::size_t count_triangles() {
 
 // ---- What Gmsh was at fault on ----------------------------------------------------------
 
+// Gmsh's errors since it was started, first to last.
+std::vector<std::string> errors() {
+  const std::string error = "Error: ";
+  std::vector<std::string> log, found;
+  gmsh::logger::get(log);
+  for (const std::string &line : log) {
+    if (line.rfind(error, 0) == 0) {
+      found.push_back(line.substr(error.size()));
+    }
+  }
+  return found;
+}
+
 // Every number `words` give right after `what`.
 std::vector<int> numbers_after(const std::string &words, const std::string &what) {
   std::vector<int> found;
@@ -184,8 +197,9 @@ std::vector<int> numbers_after(const std::string &words, const std::string &what
   return found;
 }
 
-// The solid's faces Gmsh names in `words`, a face by its number, an edge by the faces it joins;
-// or, if it names none and failed at the faces, the one it had last said it was meshing.
+// The solid's faces Gmsh names, a face by its number, an edge by the faces it joins: in `words`, or,
+// as those are its first error's alone, in any other it had; or, if it names none and failed at the
+// faces, the one it had last said it was meshing.
 std::set<uint32_t> faces_at_fault(const std::string &words, bool at_faces,
                                   const Numbers &numbers) {
   std::set<uint32_t> faces;
@@ -195,11 +209,16 @@ std::set<uint32_t> faces_at_fault(const std::string &words, bool at_faces,
         faces.insert(face->second);
       }
     }
+    for (int tag : numbers_after(said, "curve ")) {
+      if (const auto edge = numbers.joined.find(tag); edge != numbers.joined.end()) {
+        faces.insert(edge->second.begin(), edge->second.end());
+      }
+    }
   };
   blame(words);
-  for (int tag : numbers_after(words, "curve ")) {
-    if (const auto edge = numbers.joined.find(tag); edge != numbers.joined.end()) {
-      faces.insert(edge->second.begin(), edge->second.end());
+  for (const std::string &error : errors()) {
+    if (faces.empty()) {
+      blame(error);
     }
   }
   if (faces.empty() && at_faces) {
@@ -322,6 +341,7 @@ void start_gmsh(const MeshHow &how) {
   silico_srand(1);
   if (gmsh::isInitialized() != 0) {
     gmsh::clear();
+    gmsh::logger::stop();
   } else {
     // Its settings are those below, and no file's or variable's. (It looks for its flags from the
     // first word on, but takes that one for a program's name, and refuses this one after it.)
@@ -329,10 +349,11 @@ void start_gmsh(const MeshHow &how) {
     char *words[] = {flag.data(), nullptr};
     gmsh::initialize(1, words, false, false);
     gmsh::option::setNumber("General.Terminal", 0); // it logs, and the worker reads that
-    gmsh::logger::start();
   }
+  gmsh::logger::start();
   const std::pair<const char *, double> settings[] = {
       {"General.NumThreads", 1},
+      {"General.AbortOnError", 2}, // it throws its first error
       {"Mesh.Algorithm3D", 1},
       {"Mesh.MeshSizeMax", how.size},
       {"Mesh.MeshSizeMin", how.least},
@@ -363,7 +384,8 @@ void mesh(const TopoDS_Shape &solid, const MeshHow &how, Beside &beside, Progres
   const Cut given = cut_for_mesher(solid, how.least);
   if (!given.uncut.empty()) {
     out.at_fault_ = given.uncut;
-    out.words_ = "a face that's a whole torus has to be cut in four for it, and OCCT couldn't";
+    out.words_ = "a face that's a whole torus, or that goes round a sharp point, has to be cut "
+                 "for it, and OCCT couldn't cut one as it should";
     return stop(MeshEnd::Failed, 0);
   }
   if (const uint64_t pieces = fewest_pieces(given.shape, how.size); pieces > how.most_nodes) {
@@ -420,7 +442,12 @@ void mesh(const TopoDS_Shape &solid, const MeshHow &how, Beside &beside, Progres
     return stop(MeshEnd::Stopped, skin);
   }
   gmsh::option::setNumber("Mesh.ElementOrder", 2);
+  // Here it goes on from an error to say which faces it was on, and does nothing more.
+  gmsh::option::setNumber("General.AbortOnError", 1);
   gmsh::model::mesh::generate(3);
+  if (const auto said = errors(); !said.empty()) {
+    throw std::runtime_error(said.front());
+  }
   if (const uint64_t nodes = count_nodes(); nodes > how.most_nodes) {
     return stop(MeshEnd::TooMany, nodes);
   }
@@ -428,9 +455,7 @@ void mesh(const TopoDS_Shape &solid, const MeshHow &how, Beside &beside, Progres
   gmsh::model::mesh::getElementTypes(kinds, 3);
   if (kinds.empty()) {
     // It leaves the inside of a skin that isn't closed empty, and says nothing.
-    std::string words;
-    gmsh::logger::getLastError(words);
-    throw std::runtime_error(words);
+    throw std::runtime_error("");
   }
   read_mesh(progress.numbers, out);
   out.end_ = MeshEnd::Meshed;
