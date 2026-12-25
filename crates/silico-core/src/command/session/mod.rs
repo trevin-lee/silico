@@ -47,8 +47,8 @@
 //! session's own work, not the command's: it stands whatever the command comes to, so a
 //! command cancelled after it answers `cancelled` with `reloaded` true and the new
 //! revision. Inside a transaction, only `commit` reads the file, and a change (or a file
-//! gone) is its conflict: every other command runs on what the session holds. `close`,
-//! `status`, and published reads never wait on the file.
+//! gone) is its conflict: every other command runs on what the session holds. `close`
+//! and published reads never read the file, and `status` never waits on it.
 //!
 //! A session's path is UTF-8, so every response names it exactly: `open` refuses one that
 //! isn't.
@@ -866,16 +866,17 @@ impl<P: Clients + 'static> Sessions<P> {
         read_logs_in(&self.registry, session, query)
     }
 
-    /// Stops what `session` is running that `named` names (decision 34), answered at once on
-    /// the caller's thread, never queued and never reading the file. A command: the queued
-    /// command, if it's the one running, and every published read of that name running.
-    /// Each stops as [`Running::cancel`] stops it, and answers too: `cancelled` if it left
-    /// no trace, its real result if it had done its work. The answer says which (`stopped`:
-    /// whether any was stopped before it had). The rebuild ([`Cancellable::Rebuild`]): the
-    /// one `status` reports running, stopped as a cancelled command's wait stops it, and the
-    /// command waiting on it, if one is, answers `cancelled` too. Refused, naming `command`,
-    /// if what it names isn't running, what is (as `status` reports it) given as candidates:
-    /// so a cancel that comes late never stops the command queued after the one it meant.
+    /// Stops what `session` is running that `named` names (decision 34), answered at once
+    /// on the caller's thread, never queued and never reading the file. A command: the
+    /// queued command, if it's the one running, a drag's moves, and every published read of
+    /// that name running. Each stops as [`Running::cancel`] stops it, and answers too:
+    /// `cancelled` if it left no trace, its real result if it had done its work. The answer
+    /// says which (`stopped`: whether any was stopped before it had). The rebuild
+    /// ([`Cancellable::Rebuild`]): the one `status` reports running, stopped as a cancelled
+    /// command's wait stops it, and the command waiting on it, if one is, answers
+    /// `cancelled` too. Refused, naming `command`, if what it names isn't running, what is
+    /// (as `status` reports it) given as candidates: so a cancel that comes late never
+    /// stops the command queued after the one it meant.
     pub fn cancel(
         &self,
         session: &SessionId,
@@ -2293,9 +2294,9 @@ fn cancel_in<P: Clients + 'static>(
 }
 
 impl<C: Kernel + 'static> Session<C> {
-    /// `cancel` naming `command`: the queued command, if it's the one running, and every
-    /// published read of that name, each stopped; or, if none is, refused, naming what's
-    /// running.
+    /// `cancel` naming `command`: the queued command, if it's the one running, a drag's
+    /// moves, and every published read of that name, each stopped; or, if none is, refused,
+    /// naming what's running.
     fn cancel_command(&self, command: SessionCommand) -> Result<Cancelled, Problems> {
         let running = self.running_tickets();
         let named: Vec<&Arc<Ticket>> = running
@@ -2349,7 +2350,7 @@ impl<C: Kernel + 'static> Session<C> {
     }
 
     /// The stops of the commands running, as `status` lists them: the queued command, then
-    /// each published read.
+    /// each published read, then a drag's moves unanswered.
     fn running_tickets(&self) -> Vec<Arc<Ticket>> {
         let queued = self.running();
         let reads: Vec<Arc<Ticket>> = {

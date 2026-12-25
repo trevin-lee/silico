@@ -612,10 +612,9 @@ impl Reached {
 
     /// The features whose records only a commit writes, as `checking` says the session is
     /// as it's checked: those reached ([`get`](Self::get)) where a transaction's commit
-    /// writes them; none otherwise, where
-    /// what's reached is only what's carried from a save that couldn't write it, which a
-    /// `format` writes. Those whose missing fingerprint a check doesn't warn of
-    /// ([`crate::warnings`]).
+    /// writes them; none otherwise, where what's reached is only what's carried from a save
+    /// that couldn't write it, which a `format` writes. Those whose missing fingerprint a
+    /// check doesn't warn of ([`crate::warnings`]).
     ///
     /// For a model of the session's revision ([`Checking::Latest`]), exactly when a
     /// transaction is open now: not when the revision was, since a model published before a
