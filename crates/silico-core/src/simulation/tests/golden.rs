@@ -46,7 +46,7 @@ fn loose(back: f64) -> Case {
     case
 }
 
-pub(super) fn cases() -> Vec<(&'static str, Case)> {
+fn cases() -> Vec<(&'static str, Case)> {
     vec![
         ("one-element", one_element()),
         ("bar", pulled(|at| at).0),
@@ -58,7 +58,7 @@ pub(super) fn cases() -> Vec<(&'static str, Case)> {
     ]
 }
 
-pub(super) fn directory(case: &str) -> PathBuf {
+fn directory(case: &str) -> PathBuf {
     PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/golden/simulation"
@@ -66,24 +66,24 @@ pub(super) fn directory(case: &str) -> PathBuf {
     .join(case)
 }
 
-pub(super) fn text(case: &str, file: &str) -> String {
-    let path = directory(case).join(file);
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
-
 #[test]
 fn each_case_writes_its_golden_deck() {
     let mut there: Vec<_> = std::fs::read_dir(directory("."))
         .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.file_type().unwrap().is_dir())
+        .map(|entry| entry.file_name().into_string().unwrap())
         .collect();
     there.sort();
     let mut names: Vec<_> = cases().iter().map(|(name, _)| *name).collect();
     names.sort_unstable();
     assert_eq!(there, names);
     for (name, case) in cases() {
+        let path = directory(name).join("job.inp");
+        let golden = std::fs::read_to_string(&path);
+        let golden = golden.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         assert!(
-            case.deck().text == text(name, "job.inp"),
+            case.deck().text == golden,
             "{name}'s deck isn't its golden one"
         );
     }
