@@ -4768,6 +4768,27 @@ fn a_close_names_the_feature_of_an_edit_not_yet_sent() {
 }
 
 #[test]
+fn a_close_names_no_feature_while_an_older_change_waits() {
+    // Pin moved along the timeline, then a keystroke in its name, both waiting.
+    let f = fixture();
+    let (mut h, _) = f.opened("a.silico", EXAMPLE);
+    step_until(&mut h, "its features", |h| shows(h, "Timeline", "Hole"));
+    select(&mut h, "Pin");
+    let (hold, check) = hold_queue(&f, &h, 0);
+    let block = timeline(&h).get_by_label("Block").rect();
+    let before = block.left_center() + eframe::egui::vec2(3.0, 0.0);
+    drag_item(&mut h, "Pin", before);
+    type_name(&mut h, "Q");
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::W);
+    let waits = "A change isn't finished yet. Save waits for it; Don't save stops it.";
+    asked_waiting(&mut h, CLOSE_ASKS, waits, "Save");
+    hold.release();
+    let _ = check.wait();
+    save_comes_on(&mut h, waits, "Save");
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
 fn a_hidden_windows_close_held_waits_from_the_frame_that_shows_it() {
     let f = fixture();
     let (mut h, _) = pin_typed_over(&f, "Dowel");

@@ -2874,11 +2874,9 @@ impl<P: Clients + 'static> App<P> {
             return true;
         }
         let waits = self.unanswered(close);
+        // Asked again, it waits no longer; and the window's takes every tab's, so a tab's never
+        // stands in its place.
         let held = self.held_close.map(|(held, _)| held);
-        if !waits && held == Some(close) {
-            self.held_close = None;
-        }
-        // The window's close takes every tab's, so a tab's never stands in its place.
         if waits && held != Some(close) && held != Some(Held::Window) {
             self.held_close = Some((close, self.frame_time));
         }
@@ -2935,14 +2933,18 @@ impl<P: Clients + 'static> App<P> {
             return;
         }
         if self.unanswered(close) {
-            // One asked of a hidden window waits from the next frame drawn, whose time that is.
+            // Only a frame drawn asks: a close held while the window is hidden waits from the
+            // first that shows it.
+            if asked || self.frame_time.is_infinite() {
+                return;
+            }
             let since = since.min(self.frame_time);
             self.held_close = Some((close, since));
             let left = CLOSE_WAIT - (self.frame_time - since);
-            if !asked && left <= 0.0 {
+            if left <= 0.0 {
                 self.ask_close(close);
                 ctx.request_repaint();
-            } else if !asked && left > 0.0 {
+            } else {
                 ctx.request_repaint_after_secs(left as f32);
             }
             return;
