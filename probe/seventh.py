@@ -1,7 +1,7 @@
 import collections, glob, json, os, random, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 src = open('probe/tries.py').read().split("def sweep(")[0].replace("print('TRY'", "print('SEV'"); exec(src)
-N = os.cpu_count(); D = '/dev/shm/seventh/'; os.makedirs(D, exist_ok=True)
+N = int(os.environ.get('PROBE_N') or os.cpu_count()); ALONE = bool(os.environ.get('PLACED_ONLY')); D = '/dev/shm/seventh/'; os.makedirs(D, exist_ok=True)
 def check(k, far, dump=None):
     f, w = ALL[k]; log = OUT + '%s-%s-%s.log' % (k[0], k[1], far)
     if os.path.exists(log): os.remove(log)
@@ -13,11 +13,12 @@ def check(k, far, dump=None):
         for l in open(log): t = l.split(); out.append({t[i]: float(t[i + 1]) for i in range(1, len(t) - 1, 2)})
         os.remove(log)
     return k, judge(set(re.findall(r'"code": ?"([a-z_]+)"', r.stdout)) - {'fingerprint_missing'}, out, w)
-def sweep(keys, far):
-    with ThreadPoolExecutor(N) as pool: return dict(pool.map(lambda k: check(k, far), keys))
+def sweep(keys, far, dumps=False):
+    with ThreadPoolExecutor(N) as pool: return dict(pool.map(lambda k: check(k, far, D + k[1] + '-near' if dumps and k[0] == 'natural' else None), keys))
 keys = [k for k in ALL if k[0] != 'docs2']
 if os.environ.get('SMOKE'): keys = [k for k in keys if k[0] == 'natural' and re.match(r'(ball_rib120_left_wide_pocket_floor|round_6gon_corners_wide_corner0_pad_through|barrel_slant135_out_rim_pad_flush|barrel_slot_|cone_rib30_left_rim_pad_low)', k[1])]
-near, far = sweep(keys, False), sweep(keys, True)
+if ALONE: keys = [k for k in keys if k[0] == 'natural']  # the placing trials alone; every count from the far end is then the near one's
+near = sweep(keys, False, True); far = near if ALONE else sweep(keys, True)
 say('swept', len(keys), '%.0f s in' % (time.time() - START))
 def family(n): return '_'.join(n.split('_')[1:-2]) if '_' in n else re.sub(r'-+[-+]?[0-9.]+f?$', '', n)
 for name, res in (('as it is', near), ('from the far end', far)): say('KINDS', name, sorted(collections.Counter((k[0], v[0]) for k, v in res.items()).items()))
@@ -31,12 +32,12 @@ both = [k for k in keys if near[k][0] == far[k][0] == 'right']; say('SAME', len(
 R = random.Random(11); nat = [k for k in keys if k[0] == 'natural']
 def some(xs, n): return R.sample(xs, min(n, len(xs)))
 sets = {'silent': [k for k in nat if near[k][0] == 'SILENT'], 'moved': some([k for k in nat if near[k][0] != far[k][0]], 500), 'random': some(nat, 600), 'refused': some([k for k in nat if near[k][0] == 'refused'], 200)}
-picked = list(dict.fromkeys(k for v in sets.values() for k in v)); say('PICKED', {a: len(b) for a, b in sets.items()}, len(picked))
+sets = {a: [] if ALONE else b for a, b in sets.items()}; picked = list(dict.fromkeys(k for v in sets.values() for k in v)); say('PICKED', {a: len(b) for a, b in sets.items()}, len(picked))
 def dump(k): check(k, False, D + k[1] + '-near'); check(k, True, D + k[1] + '-far')
 with ThreadPoolExecutor(N) as pool: list(pool.map(dump, picked))
 # The other extents, on a part two of the designs draw: is each swept as FreeCAD sweeps it?
 kinds = []
-for like in ('barrel_slot_pad_through-6', 'barrel_slot_pocket_floor-6'):
+for like in () if ALONE else ('barrel_slot_pad_through-6', 'barrel_slot_pocket_floor-6'):
     f, w = ALL[('natural', like)]
     for label, e in (('one', {'type': 'one_side', 'length': 12, 'reversed': False}), ('one-reversed', {'type': 'one_side', 'length': 12, 'reversed': True}), ('symmetric', {'type': 'symmetric', 'length': 12}), ('two', {'type': 'two_sides', 'length': 5, 'length2': 7}), ('all', {'type': 'through_all', 'reversed': False}), ('all-reversed', {'type': 'through_all', 'reversed': True})):
         d = json.load(open(f)); kind = d['features'][-1]['type']
@@ -48,7 +49,7 @@ wide = set(sets['silent']) | set(sets['random'][:150]) | set(sets['moved'][:60])
 # loses the design it was on, which is said, and goes on from the next.
 ENDED = {}; SHOWN = []
 def batch(job):
-    n, items, limit = job; got = {}
+    n, items, limit = job; got = {}; part = {}
     while items:
         f = D + 'list-%s' % n; json.dump([[k[1], os.path.abspath(ALL[k][0]), ALL[k][1]['want'], level] for k, level in items], open(f, 'w')); how = None
         with open(f + '.out', 'w') as o, open(f + '.err', 'w') as e:
@@ -60,11 +61,13 @@ def batch(job):
             if l.startswith('FC7 '):
                 try: d = json.loads(l[4:])
                 except ValueError: continue
-                got[d['name']] = d; new += 1
+                if d.pop('part', None): part[d['name']] = d
+                else: got[d['name']] = d; new += 1
             elif l.startswith('AT '): at = l.strip()
             elif l.startswith('SIG'): SHOWN.append(l.rstrip()[:600])
         left = [x for x in items if x[0][1] not in got]
         if left:
+            if left[0][0][1] in part: got[left[0][0][1]] = part[left[0][0][1]]
             ENDED[left[0][0][1]] = (how, at if left[0][0][1] in at else 'its build', open(f + '.err', errors='replace').read()[-200:].replace('\n', ' | ')); left = left[1:]
         items = left
     return got
@@ -151,12 +154,39 @@ for label, res in (('as it is', near), ('from the far end', far)):
     v = [(res[k][1]['v'], every[k[1]]['pd'][0]) for k in nat if res[k][1] and every.get(k[1], {}).get('pd')]; say('SAME NUMBER', label, 'to a millionth', sum(abs(a - b) <= 1e-6 * max(abs(b), 1e-9) for a, b in v), 'within 0.1%', sum(abs(a - b) <= LINE * max(abs(b), 1e-9) for a, b in v), 'of', len(v)); apart('every ordinary design ' + label, [(k[1], every[k[1]]['pd'][0], res[k][1]['v']) for k in nat if res[k][1] and every.get(k[1], {}).get('pd')])
     odd = [k for k in nat if res[k][0] == 'right' and theirs[k] == 'SILENT']; say('RIGHT IN SILICO, SILENT IN FREECAD', label, len(odd), collections.Counter(group(k[1]) for k in odd).most_common(12), [k[1] for k in odd[:12]])
     odd = [k for k in nat if res[k][0] == 'SILENT' and theirs[k].startswith('right')]; say('SILENT IN SILICO, RIGHT IN FREECAD', label, len(odd), collections.Counter(group(k[1]) for k in odd).most_common(12), [k[1] for k in odd[:40]])
+# The turned part placed in other ways: how many designs each cures and how many it spoils.
+FROM = {'away and back': 'as it is', 'away and back by a third': 'as it is', 'taken to its plane and placed as FreeCAD does': 'as it is', 'taken to its plane and placed exactly': 'as it is', 'made in place': 'as it is', 'made in its plane and placed as FreeCAD does': 'made in place', 'made in its plane and placed exactly': 'made in place'}
+def judged(z, w):
+    if not z: return 'no answer'
+    if z[1] != 1 or not z[2] or abs(z[0] - w['base']) <= 1e-9 * w['base']: return 'refused'
+    return 'right' if abs(z[0] - w['want']) <= LINE * w['want'] else 'SILENT'
+P = {k: {w: judged(every[k[1]]['placed'].get(w), ALL[k][1]) for w in ['as it is'] + list(FROM)} for k in nat if every.get(k[1], {}).get('placed')}
+raised = [(n, d['raised']['placed']) for n, d in every.items() if d['raised'].get('placed')]
+say('PLACED', len(P), 'of', len(nat), 'raised', len(raised), raised[:4], 'in part', collections.Counter(d['placed']['why'] for d in every.values() if d.get('placed', {}).get('why')).most_common(4), 'bytes a design', sum(d.get('bytes', 0) for d in every.values()) // max(1, len(every)))
+def silicos(v): return 'right' if v in ('right', 'small') else 'SILENT' if v == 'SILENT' else 'refused'
+say('PLACED CONTROL as it is, against Silico', collections.Counter((silicos(near[k][0]), v['as it is']) for k, v in P.items()))
+say('PLACED WAYS', {w: dict(collections.Counter(v[w] for v in P.values())) for w in ['as it is'] + list(FROM)})
+def moves(ks, w, frm):
+    c = [k for k in ks if P[k][frm] != 'right' and P[k][w] == 'right']; b = [k for k in ks if P[k][frm] == 'right' and P[k][w] != 'right']
+    return {'cured': len(c), 'of them silent before': sum(P[k][frm] == 'SILENT' for k in c), 'spoiled': len(b), 'of them silent now': sum(P[k][w] == 'SILENT' for k in b), 'refused made silent': sum(P[k][frm] == 'refused' and P[k][w] == 'SILENT' for k in ks), 'silent made refused': sum(P[k][frm] == 'SILENT' and P[k][w] == 'refused' for k in ks)}
+for w, frm in FROM.items(): say('PLACED MOVES', w, 'from', frm, moves(P, w, frm))
+say('PLACED MOVES', 'the two turns away and back, one from the other', moves(P, 'away and back by a third', 'away and back'))
+for g in sorted({group(k[1]) for k in P}):
+    ks = [k for k in P if group(k[1]) == g]
+    m = {w: moves(ks, w, frm) for w, frm in FROM.items()}; m = {w: 'cured %d spoiled %d' % (x['cured'], x['spoiled']) for w, x in m.items() if x['cured'] or x['spoiled']}
+    say('PLACED GROUP', g, len(ks), 'wrong as they are', sum(P[k]['as it is'] != 'right' for k in ks), m)
+mine = [k for k in P if near[k][0] == 'SILENT' and theirs[k].startswith('right')]
+say('PLACED where Silico is silent and FreeCAD right', len(mine), {w: sum(P[k][w] == 'right' for k in mine) for w in ['as it is'] + list(FROM)}, 'right by any turn away and back', sum('right' in (P[k]['away and back'], P[k]['away and back by a third']) for k in mine))
+L = {'right': 'R', 'SILENT': 'x', 'refused': '-', 'no answer': '?'}
+for k in mine[:80]: say('PLACEDROW', k[1], ''.join(L[P[k][w]] for w in ['as it is'] + list(FROM)))
 bad = [n for n, d in rows.items() if not n.startswith('kind-') and not (d.get('pd') and d.get('ss'))]
 short = len(rows) + len(ENDED) < len(picked) + len(kinds) or len(every) < 0.9 * len(nat)
-assert not short and len(bad) <= 0.1 * len(rows) and len(ENDED) <= 0.2 * len(rows), 'FreeCAD part failed: %s ended %s' % (bad[:10], ENDED)
+assert not short and len(bad) <= 0.1 * len(rows) and len(ENDED) <= 0.2 * max(len(rows), len(every)), 'FreeCAD part failed: %s ended %s' % (bad[:10], ENDED)
 if os.environ.get('SMOKE'):
     say('CHECKS', 'Silico', sum(bool(close(rows[k[1]].get('ss'), near[k][1]['v'])) for k in done if near[k][0] in ('right', 'SILENT', 'small')), 'FreeCAD', sum(bool(same(rows[k[1]].get('ff'), rows[k[1]].get('pd'))) for k in done), 'of', len(done))
     assert all(close(rows[k[1]].get('ss'), near[k][1]['v']) for k in done if near[k][0] in ('right', 'SILENT', 'small')), "Silico's shapes don't give Silico's number in FreeCAD"
     assert sum(bool(same(rows[k[1]].get('ff'), rows[k[1]].get('pd'))) for k in done) >= 0.8 * len(done), "FreeCAD's shapes don't give FreeCAD's number"
-    assert any(rows[k[1]].get('grid') for k in done) and any(rows[k[1]].get('based') for k in done) and any(rows[k[1]].get('turned') for k in done), 'a grid is missing'
+    assert ALONE or any(rows[k[1]].get('grid') for k in done) and any(rows[k[1]].get('based') for k in done) and any(rows[k[1]].get('turned') for k in done), 'a grid is missing'
+    assert len(P) >= 0.9 * len(nat) and all('no answer' not in v.values() for v in P.values()), 'a way of placing is missing'
+    assert all(silicos(near[k][0]) == v['as it is'] for k, v in P.items()), "Silico's part and tool, as they are, don't give Silico's answer"
 say('PYDONE')

@@ -94,21 +94,26 @@ XZ = FreeCAD.Matrix(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1)
 def based(d, tool, how, want):
     f = d['features'][0]; out = {}; put = FreeCAD.Placement(XZ)
     if f['plane'] != 'xz': return out
-    c = curves(f, True); ways = ('drawn and turned in place', 'drawn, placed, then turned', 'drawn and turned in its own plane, then placed', "and joined in that plane, as FreeCAD does")
+    c = curves(f, True); ways = ('drawn and turned in place', 'drawn, placed, then turned', 'drawn and turned in its own plane, then placed', "and joined in that plane, as FreeCAD does", 'drawn and turned in its own plane, then placed by an exact quarter turn', 'drawn and turned in place, then turned away and back')
     for own in (False, True):
-        for way in range(4):
+        for way in range(6):
+            there = way in (0, 1, 5)  # made where it lies
             got = ''
             for i in range(len(c)):
                 try:
                     q = [g.copy() for g in c[i:] + c[:i]]; pl = Part.Plane()
-                    if way == 0: [g.transform(XZ) for g in q]
-                    if way < 2: pl.transform(XZ)
+                    if way in (0, 5): [g.transform(XZ) for g in q]
+                    if there: pl.transform(XZ)
                     w = Part.Wire([g.toShape() for g in q])
                     if way == 1: w = moved(w, put)
                     a = Part.Face(pl, [w]) if own else Part.makeFace(w, 'Part::FaceMakerBullseye')
-                    b = a.revolve(V(0, 0, 0), V(0, 0, 1) if way < 2 else V(0, 1, 0), 360)
+                    b = a.revolve(V(0, 0, 0), V(0, 0, 1) if there else V(0, 1, 0), 360)
                     if b.Volume < 0: b.reverse()
                     if way == 2: b = moved(b, put)
+                    # FreeCAD's placement is a quaternion, so its quarter turn is out in the last digit; a
+                    # matrix of noughts and ones isn't. There and back leaves that last digit and nothing else.
+                    if way == 4: b = b.transformed(XZ, copy=False)
+                    if way == 5: b = moved(moved(b, put.inverse()), put)
                     z = getattr(b, how)(moved(tool, put.inverse()) if way == 3 else tool, -1.0); got += 'R' if abs(z.Volume - want) <= LINE * want else 'x'
                 except Exception as x: got += '!'; out.setdefault('why', repr(x)[:120])
             out[('sketch plane, ' if own else 'found plane, ') + ways[way]] = got
@@ -124,12 +129,46 @@ def turned(base, tool, how, want):
             z = getattr(moved(base, g), how)(moved(tool, g), -1.0); out[name] = 'R' if abs(z.Volume - want) <= LINE * want else 'x'
         except Exception as x: out[name] = '!'
     return out
+# Is making the turned part in its sketch's own plane and then placing it a better way to build, or
+# does a borderline answer only hang on the last digit? Silico's own part and tool, joined as they
+# are; the part turned away and back, twice over by two different turns, which changes its last digits
+# and nothing else; taken to its plane by an exact turn and placed again, by FreeCAD's quarter turn
+# (a quaternion, out in the last digit) and by an exact one. Then the part made afresh: in place, and
+# in its plane and placed each way. Decided before the run: if turning away and back cures as many
+# as placing does, and spoils as many, the answer hangs on noise and placing is no better.
+def placed(d, base, tool, how):
+    f = d['features'][0]; out = {}
+    if f['plane'] != 'xz': return out
+    put, third = FreeCAD.Placement(XZ), FreeCAD.Placement(V(0, 0, 0), FreeCAD.Rotation(V(1, 1, 1), 120))
+    away = FreeCAD.Matrix(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1)  # XZ's inverse, exact
+    c = curves(f, True); made = {}
+    def make(own):
+        if own not in made:
+            q = [g.copy() for g in c]; pl = Part.Plane()
+            if not own: [g.transform(XZ) for g in q]; pl.transform(XZ)
+            b = Part.Face(pl, [Part.Wire([g.toShape() for g in q])]).revolve(V(0, 0, 0), V(0, 1, 0) if own else V(0, 0, 1), 360)
+            if b.Volume < 0: b.reverse()
+            made[own] = b
+        return made[own]
+    ways = {'as it is': lambda: base, 'away and back': lambda: moved(moved(base, put.inverse()), put), 'away and back by a third': lambda: moved(moved(base, third.inverse()), third),
+            'taken to its plane and placed as FreeCAD does': lambda: moved(base.transformed(away, copy=True), put), 'taken to its plane and placed exactly': lambda: base.transformed(away, copy=True).transformed(XZ, copy=False),
+            'made in place': lambda: make(False), 'made in its plane and placed as FreeCAD does': lambda: moved(make(True), put), 'made in its plane and placed exactly': lambda: make(True).transformed(XZ, copy=False)}
+    for w, b in ways.items():
+        try: out[w] = told(getattr(b(), how)(tool, -1.0))
+        except Exception as x: out.setdefault('why', repr(x)[:160])
+    return out
 shown = {}; todo = json.load(open(os.environ['FC7']))
 for name, path, want, level in todo:
     d = json.load(open(path)); out = {'name': name, 'want': want, 'sig': {}, 'raised': {}}; how = 'fuse' if d['features'][-1]['type'] == 'pad' else 'cut'
     if level == 0:
         try: z = build(d, False, False)[2]; out['pd'] = told(z)
         except Exception as x: out['raised']['pd'] = repr(x)[:200]
+        # FreeCAD's answer first, so a crash in what follows doesn't lose it.
+        print('FC7', json.dumps(dict(out, part=True)), flush=True); print('AT', name, 'placed', flush=True)
+        try:
+            files = [D + name + '-near-base.bin', D + name + '-near-tool.bin']; out['bytes'] = sum(os.path.getsize(f) for f in files); two = [load(f) for f in files]
+            out['placed'] = placed(d, two[0], two[1], how); [os.remove(f) for f in files]
+        except Exception as x: out['raised']['placed'] = repr(x)[:200]
         print('FC7', json.dumps(out), flush=True); continue
     def attempt(k, f):
         print('AT', name, k, flush=True)
