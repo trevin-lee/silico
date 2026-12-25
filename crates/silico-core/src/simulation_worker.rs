@@ -199,23 +199,28 @@ impl SimulationWorkers {
             .check()
             .map_err(|invalid| Error::bug(invalid.message).with_parameter(invalid.parameter))?;
         let op = Op::SolveDeck(Box::new(request.clone()));
-        let name = op.name();
-        match run.worker.call(Generation(0), op, self.limits.time)? {
-            Reply::DeckSolved(solved) => match solved.misfit(&request) {
-                None => Ok(*solved),
-                Some(misfit) => Err(Error::new(
-                    ErrorCode::ProtocolError,
-                    "the simulation worker's answer doesn't fit the deck it was given",
-                )
-                .with_cause(misfit)
-                .with_suggestion(broken_worker(WorkerKind::Simulation))),
-            },
-            other => Err(crate::kernel::unexpected_of(
-                WorkerKind::Simulation,
-                name,
-                &other,
-            )),
-        }
+        let reply = run.worker.call(Generation(0), op, self.limits.time)?;
+        answered(reply, &request)
+    }
+}
+
+/// What the worker answered `deck`, if it's an answer to it.
+fn answered(reply: Reply, deck: &SolveDeck) -> Result<DeckSolved, Error> {
+    match reply {
+        Reply::DeckSolved(solved) => match solved.misfit(deck) {
+            None => Ok(*solved),
+            Some(misfit) => Err(Error::new(
+                ErrorCode::ProtocolError,
+                "the simulation worker's answer doesn't fit the deck it was given",
+            )
+            .with_cause(misfit)
+            .with_suggestion(broken_worker(WorkerKind::Simulation))),
+        },
+        other => Err(crate::kernel::unexpected_of(
+            WorkerKind::Simulation,
+            "SolveDeck",
+            &other,
+        )),
     }
 }
 
@@ -257,7 +262,15 @@ impl Solving<'_> {
                 .reworded("set a larger mesh.size: fewer nodes are solved sooner");
         }
         let message = format!("{}: {}", self.study, error.message());
-        error.with_message(message)
+        let error = error.with_message(message);
+        // Its values are the core's own, so all it can be refused for is its size: of a deck no
+        // request carries, or of results no reply does.
+        if error.code() == ErrorCode::InvalidInput {
+            return error.with_parameter("mesh.size").with_suggestion(
+                "set a larger mesh.size: fewer nodes make a smaller deck and smaller results",
+            );
+        }
+        error
     }
 
     /// What the solver left, if it ended by itself and for no want of memory.
@@ -617,6 +630,49 @@ mod tests {
             unstarted.suggestion(),
             Some("try the request again: it hadn't started")
         );
+    }
+
+    #[test]
+    fn a_deck_or_results_too_large_to_send_ask_for_fewer_nodes() {
+        let error = Error::new(ErrorCode::InvalidInput, "SolveDeck couldn't be sent");
+        let error = BRACKET.stopped(
+            error.with_suggestion("send smaller shapes"),
+            SolveLimits::default(),
+        );
+        assert_eq!(
+            error.message(),
+            "y0000001 \"Bracket under load\": SolveDeck couldn't be sent"
+        );
+        assert_eq!(error.parameter(), Some("mesh.size"));
+        assert_eq!(
+            error.suggestion(),
+            Some("set a larger mesh.size: fewer nodes make a smaller deck and smaller results")
+        );
+    }
+
+    #[test]
+    fn an_answer_to_another_deck_is_the_workers_fault() {
+        let deck = SolveDeck {
+            deck: Blob::inline(vec![]),
+            directory: "/tmp/one".into(),
+            program: "/opt/silico/ccx".into(),
+            files: vec!["job.frd".to_owned()],
+            memory_share: 0.5,
+        };
+        let solved = solved(ProgramEnd::Exited(0), "", "");
+        let reply = Reply::DeckSolved(Box::new(solved.clone()));
+        assert_eq!(answered(reply, &deck).unwrap(), solved);
+        let mut two = solved;
+        two.files.push(None);
+        let misfit = answered(Reply::DeckSolved(Box::new(two)), &deck).unwrap_err();
+        assert_eq!(misfit.code(), ErrorCode::ProtocolError);
+        assert_eq!(misfit.cause(), Some("2 files, and 1 were asked for"));
+        let echo = Reply::Echo {
+            data: Blob::inline(vec![]),
+        };
+        let other = answered(echo, &deck).unwrap_err();
+        assert_eq!(other.code(), ErrorCode::ProtocolError);
+        assert!(other.message().contains("SolveDeck"), "{other}");
     }
 
     #[test]

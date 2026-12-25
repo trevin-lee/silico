@@ -7,6 +7,7 @@
 //! | `environment` | prints its arguments, its directory and who may use it, each variable it has, and how many descriptors it has but its streams |
 //! | `traps` | divides by 0, 0 by 0, and overflows |
 //! | `write NAME TEXT` | writes a file, with no newline after it |
+//! | `hole NAME BYTES` | makes a file this long that takes no room |
 //! | `pid PATH` | writes its process ID to a file anywhere, whole at once |
 //! | `hold MIB` | takes memory and keeps it |
 //! | `grow MIB` | takes memory until it holds this much, then waits |
@@ -52,6 +53,12 @@ fn run() -> Result<ExitCode, String> {
             "write" => {
                 let (name, contents) = rest.split_once(' ').unwrap_or((rest, ""));
                 std::fs::write(name, contents).map_err(text)?;
+            }
+            "hole" => {
+                let (name, bytes) = rest.split_once(' ').ok_or("a hole has a length")?;
+                let bytes = bytes.parse().map_err(|e| format!("{line}: {e}"))?;
+                let file = std::fs::File::create(name).map_err(text)?;
+                file.set_len(bytes).map_err(text)?;
             }
             "pid" => {
                 let partial = format!("{rest}.partial");

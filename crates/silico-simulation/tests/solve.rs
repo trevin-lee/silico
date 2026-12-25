@@ -1,6 +1,7 @@
 //! How each solver ends, and what the core says of it (docs/design/simulation.md, section
 //! 10.4). Every solve here also leaves no process and no directory.
 
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -225,7 +226,8 @@ fn a_solver_that_never_ends_is_stopped_at_its_time() {
         time: Duration::from_secs(5),
         ..AMPLE
     };
-    for last in ["sleep", "babble"] {
+    let stop = format!("signal {}", rustix::process::Signal::STOP.as_raw());
+    for last in ["sleep", "babble", &stop] {
         let deck = format!("pid {}\n{last}", bench.pid_file().display());
         let error = bench.run(&deck, &["job.frd"], limits, &|_| {}).unwrap_err();
         assert_error(
@@ -380,6 +382,94 @@ fn a_solver_that_printed_more_than_is_kept_gives_no_answer() {
     // The most that is kept, in full.
     let left = bench.solve("print 16\nexit 0", &[]).unwrap();
     assert_eq!(left.said.len(), 16 * 1024 * 1024);
+}
+
+#[test]
+fn results_no_reply_can_carry_ask_for_fewer_nodes() {
+    let error = Bench::new()
+        .solve("hole job.frd 536870912", &["job.frd"])
+        .unwrap_err();
+    assert_eq!(error.code(), ErrorCode::InvalidInput, "{error}");
+    assert_eq!(error.parameter(), Some("mesh.size"), "{error}");
+    assert_eq!(error.feature(), Some("y0000001"), "{error}");
+    assert!(error.message().contains("536870912 bytes"), "{error}");
+}
+
+#[test]
+fn a_solver_that_leaves_a_child_with_its_streams_neither_holds_the_answer_nor_outlives_it() {
+    let bench = Bench::new();
+    let script = bench.root().join("ccx");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nsleep 1200 &\nprintf %s $! > '{}'\necho done\n",
+            bench.pid_file().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let left = SimulationWorkers::at(Path::new(WORKER), &script)
+        .unwrap()
+        .in_directory(&bench.solves())
+        .solve(Blob::inline(vec![]), &[], BRACKET, &|_| {})
+        .unwrap();
+    assert_eq!((left.exit, left.said.as_str()), (0, "done\n"));
+    assert!(bench.pid_file().exists());
+    bench.assert_nothing_left();
+}
+
+#[test]
+fn solves_at_once_keep_to_themselves() {
+    let bench = Bench::new();
+    let workers = bench.workers(AMPLE);
+    std::thread::scope(|scope| {
+        for n in 0..8 {
+            let workers = &workers;
+            scope.spawn(move || {
+                let deck = format!("say {n}\nwrite job.frd {n}\nenvironment\nexit {n}");
+                let deck = Blob::inline(deck.into_bytes());
+                let left = workers.solve(deck, &["job.frd"], BRACKET, &|_| {}).unwrap();
+                assert_eq!(left.exit, n);
+                assert!(left.said.starts_with(&format!("{n}\n")), "{}", left.said);
+                // Nor does one hold another's socket.
+                assert!(
+                    left.said.ends_with("other descriptors 0\n"),
+                    "{}",
+                    left.said
+                );
+                let file = left.files[0].as_ref().unwrap();
+                assert_eq!(file.as_bytes(), n.to_string().as_bytes());
+            });
+        }
+    });
+    bench.assert_nothing_left();
+}
+
+#[test]
+fn a_solve_runs_where_the_directorys_name_is_not_plain() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let bench = Bench::new();
+    let mut names = vec![std::ffi::OsStr::new("a b\n'\u{e9}")];
+    // macOS makes no file whose name isn't UTF-8.
+    if cfg!(target_os = "linux") {
+        names.push(std::ffi::OsStr::from_bytes(b"not\xffutf-8"));
+    }
+    for name in names {
+        let directory = bench.root().join(name);
+        std::fs::create_dir(&directory).unwrap();
+        let left = SimulationWorkers::at(Path::new(WORKER), Path::new(PROGRAM))
+            .unwrap()
+            .in_directory(&directory)
+            .solve(
+                Blob::inline(b"write job.frd 1C".to_vec()),
+                &["job.frd"],
+                BRACKET,
+                &|_| {},
+            )
+            .unwrap();
+        assert_eq!(left.files[0].as_ref().unwrap().as_bytes(), b"1C");
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 0);
+    }
 }
 
 #[test]
