@@ -2,11 +2,11 @@
 # Builds CalculiX's solver, ccx, with Silico's deterministic recipe (ARCHITECTURE.md,
 # Deterministic kernel), as docs/study/simulation-solver.md measured it: pinned sources, each
 # checked; pinned patches; the recipe's clang and flags for the C and a pinned gfortran for the
-# Fortran; the reference BLAS and LAPACK; no OpenMP; and, if it's switched on below, the libm
-# shim in place of the platform's math.
+# Fortran; the reference BLAS and LAPACK; no OpenMP; and each platform's own math library, not
+# Silico's libm shim (README.md, The platform's math).
 #
 # Run through pixi, which puts the pinned gfortran on PATH and builds OCCT first, whose
-# recipe.env has the compiler, its flags, and the shim:  pixi run ccx
+# recipe.env has the compiler and its flags:  pixi run ccx
 #
 # Everything but the link is shared between checkouts, by the cache OCCT's builds use
 # (third_party/occt/scripts/cache.sh), in $SILICO_CCX_CACHE/v1 if that's set, else
@@ -16,9 +16,9 @@
 #   target/ccx/src      -> the entry's patched sources
 #   target/ccx/ccx      the program, linked here
 #
-# **The link is kept out of the cache on purpose,** since anyone can read what CI's cache holds,
-# and a program linked with the shim mustn't be given to anyone (README.md, Licences). A check
-# below fails if anything cached has the shim in it.
+# **Neither what's compiled nor the program is given to anyone yet,** by a release, an artifact, or
+# CI's cache, which anyone can read (README.md, Licences). The program is linked in the checkout, so
+# that a copy of the shared folder never holds one.
 set -euo pipefail
 export LC_ALL=C
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -26,13 +26,9 @@ here=$root/third_party/calculix
 occt_scripts=$root/third_party/occt/scripts
 # shellcheck disable=SC1091
 . "$occt_scripts/platform.sh"
-# SILICO_CXX, SILICO_CXXFLAGS, SILICO_LIBM_SHIM: there only while OCCT's checks pass.
+# SILICO_CXX and SILICO_CXXFLAGS: there only while OCCT's checks pass.
 # shellcheck disable=SC1091
 . "$root/target/occt/recipe.env"
-
-# The one switch for Silico's libm shim: 1 links it in place of the platform's math, 0 leaves it
-# out. It's 0 until it's settled whether ccx needs it (README.md, The platform's math).
-libm_shim=0
 
 out=$root/target/ccx
 layout=v1
@@ -47,7 +43,7 @@ cc=$(dirname "$SILICO_CXX")/clang
 # C has no C++ library to choose.
 cflags="-O2 ${SILICO_CXXFLAGS/ -stdlib=libc++/}"
 # -fno-tree-vectorize: gfortran's vectorizer calls glibc's vector sines and powers (libmvec),
-#   rounded otherwise than the shim's, picked by the processor, and Linux's alone.
+#   rounded otherwise than its plain ones, picked by the processor, and Linux's alone.
 # -std=legacy, -fallow-argument-mismatch: Fortran of three decades.
 fflags="-O2 -ffp-contract=off -fno-tree-vectorize -std=legacy -fallow-argument-mismatch -w"
 link="-static-libgfortran -static-libquadmath -static-libgcc"
@@ -173,28 +169,15 @@ else
   how=built
 fi
 
-lib=$out/install/lib
-bash "$here/check-shim-absent.sh" "$SILICO_LIBM_SHIM" "$lib"/*.a "$lib/CalculiX.o"
-
 # The link, in this checkout alone. The new program replaces the old at once, or not at all.
-if [ "$libm_shim" = 1 ]; then
-  math=$SILICO_LIBM_SHIM
-  # Fortran's complex numbers call these of the platform's, and only a model of a rotating or a
-  # cyclic part comes to them.
-  known="cabs csqrt cexp"
-  linked="with the libm shim"
-else
-  math=-lm
-  # All it calls of the platform's math. tests/simulation/math_calls.py says which of them a
-  # study's solve comes to.
-  known="acos asin atan atan2 cabs cexp cos csqrt exp log log10 logf pow sin sincos __sincos_stret tan tanh"
-  linked="with the platform's math"
-fi
+lib=$out/install/lib
 # shellcheck disable=SC2086
-gfortran $link -o "$out/ccx.new" "$lib/CalculiX.o" "$lib/libcalculix.a" "$lib/libspooles.a" "$lib/libarpack.a" "$lib/liblapack.a" "$math"
+gfortran $link -o "$out/ccx.new" "$lib/CalculiX.o" "$lib/libcalculix.a" "$lib/libspooles.a" "$lib/libarpack.a" "$lib/liblapack.a" -lm
+# All it may ask of the platform's inexact math. tests/simulation/math_calls.py says which of them
+# a study's solve comes to.
+known="acos asin atan atan2 cabs cexp cos csqrt exp log log10 logf pow sin sincos __sincos_stret tan tanh"
 # fegetround, too, which only reads how the processor rounds: the quad-precision runtime, linked
 # in, asks as it reads and writes numbers.
 bash "$occt_scripts/check-math-imports.sh" --allow "$known fegetround" "$out/ccx.new"
-[ "$libm_shim" = 1 ] || bash "$here/check-shim-absent.sh" "$SILICO_LIBM_SHIM" "$out/ccx.new"
 mv "$out/ccx.new" "$out/ccx"
-echo "ccx: $how (CalculiX $(read_key calculix_version), $linked, shared build ${stamp:0:12}): $out/ccx"
+echo "ccx: $how (CalculiX $(read_key calculix_version), shared build ${stamp:0:12}): $out/ccx"

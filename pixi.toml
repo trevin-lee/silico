@@ -114,8 +114,7 @@ gfortran = "==15.3.0"
 
 [feature.calculix.tasks]
 ccx = { cmd = "bash third_party/calculix/build.sh", depends-on = [{ task = "occt", environment = "default" }], description = "Fetch, verify, patch, and build CalculiX's solver with the deterministic recipe" }
-test-ccx-guards = { cmd = "bash third_party/calculix/test-guards.sh", depends-on = ["ccx"], description = "Prove the CalculiX build's guard rejects bad input" }
-test-ccx = { cmd = "bash tests/simulation/run.sh target/ccx/ccx", depends-on = ["ccx", "test-ccx-guards"], description = "Compare CalculiX's answers with those by hand, and with every digit and bit it's been found to give" }
+test-ccx = { cmd = "bash tests/simulation/run.sh target/ccx/ccx", depends-on = ["ccx"], description = "Compare CalculiX's answers with those by hand, and with every digit and bit it's been found to give" }
 
 # The Rerun viewer, for silico-view (pixi run view). Same version as the rerun crate.
 [feature.viewer]

@@ -4,9 +4,9 @@
 # changes what it's built from or what it's held to, or on dispatch. Advisory, as the determinism
 # lane is: no crate uses CalculiX yet, so the gate doesn't build it.
 #
-# Nothing here publishes the linked program, in a cache or an artifact, and nothing may until what
-# of it is Silico's is under a licence CalculiX's takes (third_party/calculix/README.md, Licences).
-# The cache is of what's linked, which the build checks has no libm shim in it.
+# Nothing here publishes CalculiX, compiled or linked, in a cache or an artifact, and nothing may
+# until what of it is Silico's is under a licence CalculiX's takes (third_party/calculix/README.md,
+# Licences). So each run compiles it again, in about two minutes.
 name: CalculiX
 
 on:
@@ -17,6 +17,7 @@ on:
       - pixi.lock
       - third_party/calculix/**
       - third_party/occt/**
+      - tests/golden/simulation/**
       - tests/simulation/**
       - .github/workflows/calculix.yml
   push:
@@ -27,6 +28,7 @@ on:
       - pixi.lock
       - third_party/calculix/**
       - third_party/occt/**
+      - tests/golden/simulation/**
       - tests/simulation/**
       - .github/workflows/calculix.yml
   workflow_dispatch:
@@ -50,7 +52,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
-    # A cold run, OCCT built for its recipe and its shim.
+    # A cold run, OCCT built for its recipe.
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -72,8 +74,8 @@ jobs:
           rustc --version
 
       # OCCT's build, keyed as the gate (Linux, .github/actions/prepare) and the determinism lane
-      # (macOS) key it, so theirs is found here; and CalculiX's, by its own recipe's inputs.
-      - name: The builds' cache keys
+      # (macOS) key it, so theirs is found here.
+      - name: OCCT's cache key
         id: keys
         run: |
           set -euo pipefail
@@ -83,18 +85,12 @@ jobs:
             Darwin) echo "occt=occt-v1-$ImageOS-$(uname -m)-$occt" ;;
             *) echo "occt=occt-v1-$ImageOS-$occt" ;;
           esac >>"$GITHUB_OUTPUT"
-          echo "ccx=ccx-v1-$ImageOS-$(uname -m)-$(hash HEAD:third_party/calculix HEAD:third_party/occt HEAD:pixi.toml HEAD:pixi.lock)" >>"$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: occt-cache
         with:
           path: ~/.cache/silico/occt
           key: ${{ steps.keys.outputs.occt }}
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: ccx-cache
-        with:
-          path: ~/.cache/silico/ccx
-          key: ${{ steps.keys.outputs.ccx }}
-      - name: OCCT, for the recipe and the shim
+      - name: OCCT, for its recipe
         run: pixi run occt
       - if: ${{ steps.occt-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -103,14 +99,6 @@ jobs:
           key: ${{ steps.keys.outputs.occt }}
       - name: CalculiX
         run: pixi run ccx
-      # After the build has checked that nothing in it has the shim.
-      - if: ${{ steps.ccx-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/silico/ccx
-          key: ${{ steps.keys.outputs.ccx }}
-      - name: The build's guard
-        run: pixi run test-ccx-guards
       - name: Its answers, by hand and as they've been
         run: pixi run test-ccx "$RUNNER_TEMP/found"
       # What it gave, never the program.

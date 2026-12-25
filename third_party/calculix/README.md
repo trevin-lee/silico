@@ -37,10 +37,11 @@ conda-forge's, for its `calculix` package (its feedstock at `1685b023`, 2026-11-
 
 ## The platform's math
 
-`libm_shim` in [build.sh](build.sh) is the one switch for Silico's libm shim. **It's 0: `ccx` calls the platform's sines and powers,** until it's settled whether it needs the shim. Set to 1, the shim gives them all but three, `cabs`, `csqrt`, and `cexp`, for Fortran's complex numbers. Either way it calls `fegetround`, which only reads how the processor rounds, and the build fails if `ccx` calls a function it isn't known to (`third_party/occt/scripts/check-math-imports.sh`).
+**`ccx` calls each platform's own math library: Silico's libm shim isn't linked into it** (Fable for the maintainer, 2026-12-24; docs/design/simulation.md, section 15). The shim is Silico's, under the AGPL, and most of CalculiX grants the GPL's version 2 alone. The build fails if `ccx` asks the platform for an inexact function outside the list in [build.sh](build.sh). That list lets `fegetround` through too, which only reads how the processor rounds.
 
-- **A static study's solve calls none of it, nor does a frequency study's but for constants:** `tests/simulation/math_calls.py` solves the generated studies on Linux and fails on any call it doesn't know, naming the routine it came from.
-- **So a study of a new kind is tried there first.** docs/study/simulation-solver.md, section 2, lists the kinds that call it as they solve. If one of them has to give the same bytes on every platform, that's what the switch is for.
+- **A static study's solve calls none of it, and a frequency study's two constants,** π as 4 × atan(1) and ARPACK's 2⁻⁵³ to the double nearest 2/3, each the same double from any library within 0.72 of a unit in the last place. `tests/simulation/math_calls.py` solves the decks on Linux and fails on any other call, naming its routine, and holds both platforms to the two values.
+- **So a study of a new kind is tried there first.** If its solve calls more, it isn't offered until the maintainer chooses: the shim linked in (`$SILICO_LIBM_SHIM` in `-lm`'s place, with `cabs csqrt cexp fegetround` the whole allowed list), which needs his grant of the shim's file, or that kind outside invariant 5. `tests/simulation/suite.py` solves CalculiX's own 643 test decks and says which kinds call it.
+- **`ccx`'s own error estimate takes the platform's sines** and differs between platforms. Nothing reads it.
 
 gfortran's own `matmul` picks its code by the processor, with fused multiplication on some. Seven files use it: the shells `US3` and `US45`, and one material, `CIARLET_EL`. Silico writes neither.
 
@@ -55,9 +56,8 @@ A reading of the sources, not legal advice. Each text is in `target/ccx/install/
 | ARPACK, LAPACK | BSD-3-Clause |
 | gfortran's runtime, linked in | GPL-3.0 with GCC's exception for programs it's linked into; `libquadmath`, LGPL-2.1 or later |
 | What's Silico's here: patches 0016 and 0017, and the scripts that build it | The repository's, AGPL-3.0-or-later, unless the maintainer grants another |
-| The libm shim, linked in only if it's switched on | AGPL-3.0-or-later: Silico's own |
 
-- **The linked program isn't given to anyone yet:** it goes in no release, no artifact, and no cache. It can be built and run. No terms satisfy both the GPL's version 2 alone and the AGPL, so what's in it has to be under terms version 2 takes, and so do the scripts that build it, which version 2 counts as its source. The maintainer settles that by granting this directory under GPL-2.0-or-later. The shim would need a grant of its own before a program with it could be given.
-- **The build caches everything short of the link,** and check-shim-absent.sh fails it if the shim is in any of that, or, with the shim switched off, in the program.
+- **The linked program isn't given to anyone yet:** it goes in no release, no artifact, and no cache. It can be built and run. No terms satisfy both the GPL's version 2 alone and the AGPL, so what's in it has to be under terms version 2 takes, and so do the scripts that build it, which version 2 counts as its source. The maintainer settles that by granting this directory under GPL-2.0-or-later.
+- **Nor does CI keep what's compiled,** which holds patches 0016 and 0017, in a cache that others can read. Each run compiles it again, in about two minutes.
 - **Once it can be given, its source goes with it,** or an offer of it: `target/ccx/src`, which is what was compiled, patches and all, and this directory, which compiles it.
 - **`cubtri.f` is left out.** It's ACM's Algorithm 584, whose terms are non-commercial. CalculiX calls it for the radiation between two faces that touch; such a study now ends with an error.
