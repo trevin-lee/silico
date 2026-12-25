@@ -1,6 +1,7 @@
 //! The tool list (docs/design/m4.9-mcp.md, *Tools*; M4.1 decision 24): `tools.json`, the
 //! `tools/list` reply written canonically, equal to what the server sends; each tool's
-//! `inputSchema` the core's committed request snapshot, and its `outputSchema` what the
+//! `inputSchema` the core's committed request snapshot less its root's `title` and
+//! `description`, and its `outputSchema` what the
 //! committed envelope and result snapshots build, put together here from the files; and
 //! every example in the core's contract validating against its tool's schemas. Expected
 //! values: the committed snapshots (protected), the note's construction done by hand on
@@ -259,6 +260,57 @@ fn the_tools_are_the_commands_in_their_order_each_with_mcps_fields() {
     assert!(!said("version", "transaction"));
 }
 
+#[test]
+fn a_fact_only_a_requests_root_description_held_is_in_its_tools_description() {
+    // Each read from the core's snapshots by hand, 2026-12-24, when the input schemas lost
+    // their roots' descriptions (docs/design/m4.9-mcp.md, *Size*).
+    let sent = sent();
+    for (name, fact) in [
+        (
+            "cancel",
+            "its queued command, and every read of the published model of that name",
+        ),
+        ("cancel", "answered at once"),
+        (
+            "cancel",
+            "A rebuild and the command waiting on it stop together, whichever is named.",
+        ),
+        (
+            "cancel",
+            "Refused, naming what is running, if what's named isn't, so a cancel that comes late never stops the command after it.",
+        ),
+        (
+            "format",
+            "Inside a transaction it writes no file: what it would write becomes the transaction's document, one edit `undo` can undo, which the transaction's `commit` saves.",
+        ),
+        (
+            "cache_clear",
+            "An untitled session (opened with `path: null`) keeps no cache until its first save: its clear is refused, naming `session`.",
+        ),
+        (
+            "drag_begin",
+            "It queues behind the session's commands before it, and drags the sketch as the session holds it when it runs.",
+        ),
+        ("drag_move", "It runs beside the session's queue."),
+        (
+            "drag_end",
+            "It queues behind the session's commands before it.",
+        ),
+        (
+            "meshes",
+            "Every body asked is meshed, never culled to the view.",
+        ),
+        ("undo", "It never touches the file."),
+        ("redo", "It never touches the file."),
+    ] {
+        let description = tool(&sent, name)["description"].as_str().unwrap();
+        assert!(description.contains(fact), "{name}: {fact}");
+    }
+    // `format` runs inside a transaction since M5 (docs/design/m5.0-app.md, A6).
+    let format = tool(&sent, "format")["description"].as_str().unwrap();
+    assert!(!format.contains("Refused inside a transaction"), "{format}");
+}
+
 /// `result`'s schema, as the note says it's inlined: without its `$schema`, `title`, and
 /// `$defs`.
 fn inlined(result: &Value) -> Value {
@@ -269,6 +321,16 @@ fn inlined(result: &Value) -> Value {
     Value::Object(result)
 }
 
+/// `request`'s schema as a tool sends it: without its root's `title` and `description`, which
+/// every snapshot has, and all the rest as it is.
+pub fn as_input(request: &Value) -> Value {
+    let mut input = request.as_object().unwrap().clone();
+    for key in ["title", "description"] {
+        assert!(input.remove(key).is_some_and(|v| v.is_string()), "{key}");
+    }
+    Value::Object(input)
+}
+
 #[test]
 fn each_tools_schemas_are_what_the_committed_snapshots_build() {
     let sent = sent();
@@ -277,7 +339,11 @@ fn each_tools_schemas_are_what_the_committed_snapshots_build() {
     for name in TOOLS {
         let snapshot = snapshot(name);
         let tool = tool(&sent, name);
-        assert_eq!(tool["inputSchema"], snapshot["request"], "{name}");
+        assert_eq!(
+            tool["inputSchema"],
+            as_input(&snapshot["request"]),
+            "{name}"
+        );
         assert_eq!(tool["inputSchema"]["type"], "object", "{name}");
         // The root: the dialect, an object, the envelope's two branches.
         let output = &tool["outputSchema"];
@@ -341,7 +407,17 @@ fn a_definition_both_schemas_give_must_be_the_same_in_both() {
         refused.message(),
         "the result's definition Error differs from the envelope's"
     );
-    // And a tool built from one names its command.
+    // And a tool built from one names its command, as one whose request is no object does.
+    let refused = tools::tool(
+        Command::Close,
+        &envelope,
+        &json!({"request": [], "result": with(json!({}))}),
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused.message(),
+        "close's input schema couldn't be built: the request's schema isn't an object"
+    );
     let refused = tools::tool(
         Command::Close,
         &envelope,
@@ -525,12 +601,15 @@ fn no_tools_schema_gives_a_format() {
 /// `outputSchema` isn't counted: clients check results against it, and few put it before
 /// the model). Measured at 164,260 on 2026-12-18 (Fable's ruling of that day), and at
 /// 179,870 on 2026-12-24, with M7.5's five tools: `add_parameter` 4,814, `set_parameter`
-/// 2,370, `parameters` 1,842, `rename_parameter` 1,655, and `remove_parameter` 1,480.
+/// 2,370, `parameters` 1,842, `rename_parameter` 1,655, and `remove_parameter` 1,480. Then
+/// each input schema lost its root's `title` and `description`, 9,607 bytes, 813 of them
+/// kept as facts in the tools' own descriptions: 171,076, and 171,170 with #790's 94 on
+/// `sketch_extend`.
 ///
-/// This is a ratchet. Raising it is an ordinary reviewed edit that names the tool that
-/// grew and by how many bytes; 180,000 is the most M7 may raise it to, and a prose-only
-/// trim of the descriptions after M7.6 will lower it.
-const TOOL_LIST_CEILING: usize = 180_000;
+/// This is a ratchet: it falls to the next thousand above what each trim reaches, rises only
+/// for a new tool, by a reviewed edit that names the tool and its bytes, and never passes
+/// 180,000 without the maintainer (Fable's ruling of 2026-12-24).
+const TOOL_LIST_CEILING: usize = 172_000;
 
 #[test]
 fn the_tool_list_in_an_agents_context_stays_under_its_ceiling() {
