@@ -24878,9 +24878,11 @@ fn same_every_way(entry: &silico_app::shortcuts::Entry, search: bool) {
         Command::LookAt => {
             // In sketch mode, by its keys, by the Sketch Palette's Look At, and by the
             // navigation bar's, each from a view moved off: the same camera (Look At's
-            // own tests check which).
+            // own tests check which). The first meshes read before it: Look At fits their
+            // bodies too.
             let f = fixture();
             let mut h = triangle_opened(&f);
+            meshes_settled(&mut h);
             for way in ways_of(command, search) {
                 by_way(&mut h, way);
                 step(&mut h);
@@ -26747,6 +26749,7 @@ fn sketch_mode_left_alone_asks_for_no_frame_sooner_than_the_idle_one() {
     // (the bar asked nothing).
     let f = fixture();
     let mut h = triangle_in_sketch_mode(&f);
+    meshes_settled(&mut h);
     for _ in 0..10 {
         step(&mut h);
     }
@@ -39422,10 +39425,7 @@ fn a_measured_box(f: &Fixture) -> AppHarness {
     describes_a_real_box(f);
     measures_the_box(f);
     let (mut h, _) = f.opened("box.silico", A_BOX);
-    step_until(&mut h, "the model published", |h| {
-        h.state().tabs()[0].published.is_some()
-    });
-    step(&mut h);
+    meshes_settled(&mut h);
     h
 }
 
@@ -52518,6 +52518,9 @@ fn the_frame_holds_each_shown_sketchs_strips_in_its_colour_and_none_while_one_is
     let f = fixture();
     under_defined_sketches(&f);
     let (mut h, record) = f.drawn("absorbed.silico", ABSORBED_AND_LOOSE);
+    // The strips are made for the view's scale, which the first meshes set as they place it
+    // at Home: made before that, they're made again after it (the next test).
+    meshes_settled(&mut h);
     step_until(&mut h, "Loose's lines", |_| last_lines(&record).len() == 1);
     let lines = last_lines(&record);
     assert_eq!(lines[0].colour, [0x7a, 0x95, 0xff, 0xff]);
@@ -52587,6 +52590,38 @@ fn the_frame_holds_each_shown_sketchs_strips_in_its_colour_and_none_while_one_is
         last_lines(&record).is_empty()
     });
     assert!(h.state().tabs()[0].shown(&Hideable::Feature(sketch_id("s0000002"))));
+    assert_eq!(never_waits::waits(), 0);
+}
+
+#[test]
+fn a_shown_sketchs_strips_made_before_the_first_meshes_are_made_again_at_homes_scale() {
+    // #809. The first meshes held, so Loose's read answers before them: its strips are made
+    // for the stand-in view, 1.1 · 400/√6 = 179.6 mm high by hand (a 100 mm cube from its
+    // corner). The meshes then place the view at Home of Legs, 30 by 20 by 10: 70/√6 = 28.6
+    // mm up and 50/√2 = 35.4 across, so at most 1.1 · 35.4 = 38.9 high in a pane wider than
+    // tall. That's under half, so another scale of those strips are made at, each twice the
+    // last. Made again from the same read: the same four sides.
+    let f = fixture();
+    under_defined_sketches(&f);
+    let hold = f.kernel.hold(|op| matches!(op, Op::Tessellate { .. }));
+    let (mut h, record) = f.drawn("absorbed.silico", ABSORBED_AND_LOOSE);
+    step_until(&mut h, "Loose's lines", |_| last_lines(&record).len() == 1);
+    let read = |h: &AppHarness| {
+        let reads = &h.state().tabs()[0].sketch_reads;
+        Arc::clone(&reads.held(&sketch_id("s0000002")).unwrap().read)
+    };
+    assert!(!view(&h).placed());
+    let stand_in = ortho_height(view(&h).camera());
+    assert!((stand_in - 1.1 * 400.0 / 6f64.sqrt()).abs() < 1e-9);
+    let (first, of) = (last_lines(&record), read(&h));
+    hold.release();
+    meshes_settled(&mut h);
+    let home = ortho_height(view(&h).camera());
+    assert!(home <= 1.1 * 50.0 / 2f64.sqrt() + 1e-9, "{home}");
+    assert!(Arc::ptr_eq(&read(&h), &of), "read again");
+    let again = last_lines(&record);
+    assert!(!Arc::ptr_eq(&again[0].strips, &first[0].strips));
+    assert_eq!(again, first);
     assert_eq!(never_waits::waits(), 0);
 }
 
@@ -53447,6 +53482,8 @@ fn shown_sketches_lines_come_back_as_they_were_after_a_turned_visit_to_sketch_mo
     let f = fixture();
     under_defined_sketches(&f);
     let (mut h, record) = f.drawn("absorbed.silico", ABSORBED_AND_LOOSE);
+    // The view at Home, where the first meshes place it, before anything of it is noted.
+    meshes_settled(&mut h);
     step_until(&mut h, "Loose's lines", |_| last_lines(&record).len() == 1);
     let sides = |lines: &[silico_app::sketch::lines::FrameLines]| -> Vec<Vec<[f64; 3]>> {
         (0..lines[0].strips.len())
@@ -53454,9 +53491,6 @@ fn shown_sketches_lines_come_back_as_they_were_after_a_turned_visit_to_sketch_mo
             .collect()
     };
     let first = sides(&last_lines(&record));
-    for _ in 0..10 {
-        step(&mut h);
-    }
     let before = view(&h).camera().clone();
     double_click(&mut h, "Browser", "Loose");
     sketch_read(&mut h);
@@ -53745,6 +53779,7 @@ fn look_at_a_sketch_whose_face_broke_says_its_planes_problem_and_the_view_stays(
         .unwrap_err();
     double_click(&mut h, "Browser", "Top");
     sketch_read(&mut h);
+    meshes_settled(&mut h);
     let before = view(&h).camera().clone();
     h.key_press_modifiers(Modifiers::COMMAND, Key::Num8);
     let want = format!("Look At: {}", problem.message());
@@ -53822,9 +53857,7 @@ fn look_at_on_a_curved_face_says_to_select_a_flat_one_and_turns_to_its_flat_cap(
     let f = fixture();
     describes_a_pin(&f);
     let (mut h, _) = f.opened("pin.silico", A_PIN);
-    step_until(&mut h, "the model published", |h| {
-        h.state().tabs()[0].published.is_some()
-    });
+    meshes_settled(&mut h);
     use silico_app::selection::How;
     h.state_mut().tabs_mut()[0]
         .selection_mut()
@@ -53887,9 +53920,7 @@ fn look_at_on_a_face_the_core_couldnt_measure_says_so_and_the_view_stays() {
             .then(|| Error::new(ErrorCode::KernelFailed, "the block isn't described"))
     });
     let (mut h, _) = f.opened("box.silico", A_BOX);
-    step_until(&mut h, "the model published", |h| {
-        h.state().tabs()[0].published.is_some()
-    });
+    meshes_settled(&mut h);
     select_in_box(&mut h, &["Face6"]);
     step_until(&mut h, "its measures refused", |h| {
         let tab = &h.state().tabs()[0];
@@ -54316,9 +54347,7 @@ fn the_navigation_bars_look_at_on_a_cylindrical_face_says_so_and_the_view_stays(
     describes_the_box_as(&f, description);
     measures_the_box(&f);
     let (mut h, _) = f.opened("box.silico", A_BOX);
-    step_until(&mut h, "the model published", |h| {
-        h.state().tabs()[0].published.is_some()
-    });
+    meshes_settled(&mut h);
     select_in_box(&mut h, &["Face6"]);
     step_until(&mut h, "measured", |h| {
         shows(h, "Properties", "Cylindrical face · Block")
@@ -57864,6 +57893,8 @@ fn behind_the_shortcut_sheet_the_window_is_painted_as_it_is_with_none_open() {
     step_until(&mut h, "its features", |h| shows(h, "Timeline", "Hole"));
     pointer_away(&mut h);
     settled(&mut h);
+    // The view at Home, where the first meshes place it: the ground grid is drawn by it.
+    meshes_settled(&mut h);
     for _ in 0..5 {
         step(&mut h);
     }
@@ -62947,6 +62978,7 @@ fn s_opens_the_command_search_with_its_field_focused_anywhere_but_while_typing()
     // In a document, and not while a field has the keyboard: the S is the field's.
     let (mut h, _) = f.opened("example.silico", EXAMPLE);
     step_until(&mut h, "its features", |h| shows(h, "Timeline", "Pin"));
+    meshes_settled(&mut h);
     select(&mut h, "Pin");
     name_field(&h).focus();
     step(&mut h);
