@@ -195,8 +195,13 @@ impl Scratch {
         Ok(Scratch(dir))
     }
 
+    /// Where a file named `name` is, or goes, in it.
+    pub(crate) fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
     pub(crate) fn write(&self, name: &str, contents: &str) -> Result<PathBuf, String> {
-        let path = self.0.join(name);
+        let path = self.path(name);
         std::fs::write(&path, contents)
             .map_err(|e| format!("can't write {}: {e}", path.display()))?;
         Ok(path)
