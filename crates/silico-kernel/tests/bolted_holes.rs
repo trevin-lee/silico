@@ -6,6 +6,8 @@
 //! a screw's neighbours whether or not their own joints fit. Every expected value is by hand,
 //! from the bodies' own sizes.
 
+use std::slice;
+
 use super::bolted_parts::{
     AT, Part, assert_at, bar, cone, engaged, halved, hole, hole_part, mm, one, reaches, read,
     read_across, read_listed, rod, tapped, tapped_reach, thicknesses, wall, whole_to,
@@ -1435,7 +1437,8 @@ fn a_relief_eased_at_its_ends_is_as_long_as_its_hole() {
             let listed = [0, 1].map(|body| Entry::Walls(vec![wall(body, listed[body])]));
             for head in [15.0, 13.0] {
                 let found = read_across(&[&part, &base], &listed, 10.0, head, Some(15.0));
-                assert_eq!(found.unwrap_err().faults, [uneven.clone()], "{what} {head}");
+                let faults = found.unwrap_err().faults;
+                assert_eq!(faults, slice::from_ref(&uneven), "{what} {head}");
             }
         }
         let both = vec![wall(0, upper), wall(0, lower)];
@@ -1858,6 +1861,127 @@ fn a_hole_is_as_deep_as_what_closes_it_though_its_edge_there_is_broken() {
         face: slope(&out),
     };
     assert_eq!(under(&out), [slope]);
+}
+
+#[test]
+fn a_length_a_port_leaves_beside_another_is_the_same_hole() {
+    // Tapped 16 deep to a flat bottom, a port 5.2 across drilled right through it 14 down and 1
+    // aside. It's past the wall's far side, 3.4 off, by √(2.6² − 2.4²) = 1 either way of its
+    // middle, so what's left of the wall under it there, 1 high, is a length of its own, and
+    // the rest of the wall goes down to the same bottom beside it.
+    let lid = lid();
+    let base = blind(30.0, 16.0).less(&rod([-1.0, 21.0, -24.0], [61.0, 21.0, -24.0], 2.6));
+    let two = lengths(&base);
+    let [upper, lower] = two[..] else {
+        panic!("{two:?}")
+    };
+    let read = |listed: Entry| {
+        let over = Entry::Walls(vec![wall(0, lid.round(AT, 4.5))]);
+        read_listed(&[&lid, &base], &[over, listed], 8.0, true)
+    };
+    for listed in [
+        Entry::Feature(vec![upper, lower]),
+        Entry::Feature(vec![lower, upper]),
+        Entry::Walls(vec![upper]),
+    ] {
+        let stack = read(listed).unwrap().remove(0);
+        let foot = tapped(&stack);
+        assert_eq!(foot.hole.wall, upper);
+        assert_eq!((foot.to, foot.deep), (None, Some(mm(16.0))));
+        let (to, _) = whole_to(&[&lid, &base], foot);
+        assert!(near(to, 11.4), "{to:?}");
+    }
+    let found = read(Entry::Walls(vec![lower, upper])).unwrap_err().faults;
+    assert_eq!(found, [Fault::Farther([upper, lower])]);
+    let found = read(Entry::Walls(vec![lower])).unwrap_err().faults;
+    assert!(
+        matches!(found[..], [Fault::NotFlat { wall, side: Side::Head, .. }] if wall == lower),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_relief_that_narrows_closes_a_hole_unless_all_of_it_as_narrow_as_that_is_cut_away() {
+    // Tapped 10 deep, and relieved 14 across from there to 16, where it narrows by 45°: 19.6
+    // down it's as narrow as the hole, 3.4 off the axis. What's drilled across takes all of
+    // that circle or it doesn't, and either way no edge about the axis is left of it.
+    let lid = lid();
+    let relieved = |thick: f64| blind(thick, 10.0).bored(AT, 7.0, -26.0, -20.0);
+    let narrowing = relieved(50.0).less(&cone(AT, (-32.0, 1.0), (-26.0, 7.0)));
+    let foot = |base: &Part| {
+        let walls = [wall(0, lid.round(AT, 4.5)), wall(1, base.round(AT, 3.4))];
+        let stacks = read(&[&lid, base], &walls.map(|wall| vec![wall]), 8.0, true);
+        let stack = stacks.unwrap().remove(0);
+        let foot = tapped(&stack);
+        assert_eq!((foot.to, &foot.cuts), (Some(mm(10.0)), &vec![]));
+        foot.deep
+    };
+    assert_eq!(foot(&narrowing), Some(mm(16.0)));
+    let along_x = |y: f64, z: f64, radius: f64| rod([-1.0, y, z], [61.0, y, z], radius);
+    let along_y = |x: f64, z: f64, radius: f64| rod([x, -1.0, z], [x, 41.0, z], radius);
+    let leaning = |radius: f64| {
+        let (along, up) = (15.0 * 3f64.sqrt(), 15.0);
+        let end = |way: f64| [20.0 + way * along, 20.0, -33.6 + way * up];
+        rod(end(-1.0), end(1.0), radius)
+    };
+    // From below, beside the hole's axis, up to where the relief is 12 across.
+    let below = |radius: f64| rod([20.0, 20.7, -61.0], [20.0, 20.7, -27.0], radius);
+    for (what, tool, taken) in [
+        // Level, 4 under that circle, whose farthest is √(3.4² + 4²) = 5.2498 off it.
+        ("level", along_x(20.0, -33.6, 5.24), false),
+        ("level", along_x(20.0, -33.6, 5.26), true),
+        // And 1 aside, √(4.4² + 4²) = 5.9464.
+        ("aside", along_x(21.0, -33.6, 5.94), false),
+        ("aside", along_x(21.0, -33.6, 5.95), true),
+        ("aside, along y", along_y(19.0, -33.6, 5.94), false),
+        ("aside, along y", along_y(19.0, -33.6, 5.95), true),
+        // Leaning by 30° that's 5.2498 again, and it's shown to be by √(3.4² + (4 cos 30° +
+        // 3.4 sin 30°)²) = 6.1829: between them it's as if it weren't taken, the safe way.
+        ("leaning", leaning(5.24), false),
+        ("leaning", leaning(6.18), false),
+        ("leaning", leaning(6.19), true),
+        // 0.7 + 3.4.
+        ("from below", below(4.09), false),
+        ("from below", below(4.11), true),
+    ] {
+        let deep = foot(&narrowing.less(&tool));
+        assert_eq!(deep, (!taken).then(|| mm(16.0)), "{what}, {taken}");
+    }
+
+    // By the slope its plate ends in, which falls 1 in 5: so 0.68 over the circle's middle at
+    // its farthest, 28.92 down.
+    for (level, taken) in [(-28.94, false), (-28.9, true)] {
+        let base = across(&[
+            [0.0, level - 4.0],
+            [60.0, level + 8.0],
+            [60.0, -10.0],
+            [0.0, -10.0],
+        ]);
+        let base = base
+            .bored(AT, 3.4, -21.0, -9.0)
+            .bored(AT, 7.0, -26.0, -20.0);
+        let base = base.less(&cone(AT, (-32.0, 1.0), (-26.0, 7.0)));
+        assert_eq!(foot(&base), (!taken).then(|| mm(16.0)), "{level}");
+    }
+
+    // One that narrows 1 in 4, from 14 across 16 down to 2 across 40 down, a port 14.4 across
+    // through where it starts, so it's cut away at both ends: 30.4 down it's as narrow as the
+    // hole, and what's drilled 4 under that takes it, 5.2498 off, or not. No screw goes
+    // farther than that.
+    let long = relieved(60.0).less(&cone(AT, (-50.0, 1.0), (-26.0, 7.0)));
+    let long = long.less(&along_x(20.0, -26.0, 7.2));
+    let deep = foot(&long.less(&along_x(20.0, -44.4, 5.24)));
+    let deep = deep.unwrap();
+    assert!((mm(16.0)..=mm(30.4)).contains(&deep), "{deep:?}");
+    assert_eq!(foot(&long.less(&along_x(20.0, -44.4, 5.26))), None);
+
+    // One whose corner is rounded by 5 narrows from 11 down, and how near what's left of that
+    // comes isn't worked out: it closes the hole whether or not all of it as narrow is taken.
+    let rounded = eased(&relieved(50.0), 7.0, -26.0, 5.0);
+    for radius in [5.24, 5.26] {
+        let deep = foot(&rounded.less(&along_x(20.0, -29.8, radius)));
+        assert_eq!(deep, Some(mm(11.0)), "{radius}");
+    }
 }
 
 #[test]

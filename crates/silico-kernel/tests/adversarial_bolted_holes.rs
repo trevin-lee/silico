@@ -4,7 +4,7 @@
 //! a ledge may stand in it. How deep it is, what closes it, how far its thread is whole, and
 //! where a nut sits in it are known from what it's made of, and are never taken from a reading.
 //! Where a port breaks an edge that a plate or a nut needs whole, it may be refused; it's never
-//! read as anything else.
+//! read as anything else. One that OCCT can't cut is turned away.
 
 use std::fmt::Debug;
 
@@ -17,8 +17,8 @@ use super::bolted_parts::{
 use silico_core::bolted::hole::{HolePart, Wall};
 use silico_core::bolted::stack::{Entry, Fault, Foot, Over, Reading, Side, Stack};
 use silico_core::document::Length;
-use silico_kernel::{Primitive, Shape, make, translate};
-use silico_protocol::Surface;
+use silico_kernel::{Primitive, Shape, boolean, make, translate};
+use silico_protocol::{BooleanOp, Surface};
 
 /// The hole's radius, and how thick its plate is, its top at z = 0.
 const R: f64 = 3.4;
@@ -85,6 +85,11 @@ impl Port {
     fn foot(&self) -> f64 {
         self.level - self.radius
     }
+
+    /// Half how wide it is `up` its middle, level with it.
+    fn wide(&self, up: f64) -> f64 {
+        (self.radius * self.radius - up * up).max(0.0).sqrt()
+    }
 }
 
 /// A ledge 1 thick across a wall, from the side to `off` past the axis.
@@ -143,8 +148,7 @@ impl Made {
         let spare = (0..=400).map(|part| {
             let down = self.lengths[n].long * f64::from(part) / 400.0;
             let up = levels[n] - down - port.level;
-            let wide = (port.radius.powi(2) - up.powi(2)).max(0.0).sqrt();
-            wide - port.aside.abs() - self.lengths[n].radius(down)
+            port.wide(up) - port.aside.abs() - self.lengths[n].radius(down)
         });
         spare.fold(f64::NEG_INFINITY, f64::max)
     }
@@ -220,7 +224,8 @@ impl Made {
         }
     }
 
-    fn build(&self) -> Part {
+    /// None where OCCT can't.
+    fn build(&self) -> Option<Part> {
         let [x, y] = AT;
         let levels = self.levels();
         let foot = *levels.last().unwrap();
@@ -252,7 +257,7 @@ impl Made {
         part = match self.bottom {
             Bottom::Through | Bottom::Flat => part,
             Bottom::Point => part.less(&cone(AT, (foot - 0.61 * end, 0.0), (foot, end))),
-            Bottom::Ball => part.less(&ball([x, y, foot], end)),
+            Bottom::Ball => part.less(&bowl([x, y, foot], end)),
             Bottom::Step => part.bored(AT, 2.0, foot - 3.0, foot + 0.5),
             Bottom::Neck => {
                 let coned = part.less(&cone(AT, (foot - 2.03, 2.0), (foot, end)));
@@ -260,7 +265,7 @@ impl Made {
             }
         };
         for port in &self.ports {
-            let (sin, cos) = port.way.sin_cos();
+            let (sin, cos) = (libm::sin(port.way), libm::cos(port.way));
             let at = |along: f64| {
                 let across = [
                     cos * along - sin * port.aside,
@@ -269,7 +274,8 @@ impl Made {
                 [x + across[0], y + across[1], port.level]
             };
             let from = if port.through { -80.0 } else { 0.0 };
-            part = part.less(&rod(at(from), at(80.0), port.radius));
+            let port = rod(at(from), at(80.0), port.radius);
+            part = Part::of(boolean(BooleanOp::Cut, &part.shape, &port).ok()?);
         }
         if let Some(Ledge { top, off, side }) = self.ledge {
             // From past the hole's side, in the plate, to `off` past its axis.
@@ -281,15 +287,20 @@ impl Made {
                 2 => ([x - R - 1.0, y - R - 1.0, low], [wide, long, LEDGE]),
                 _ => ([x - R - 1.0, y - off, low], [wide, long, LEDGE]),
             };
-            part = part.and(&Part::block(at, size).shape);
+            let ledge = Part::block(at, size).shape;
+            part = Part::of(boolean(BooleanOp::Fuse, &part.shape, &ledge).ok()?);
         }
-        part
+        Some(part)
     }
 }
 
-fn ball(at: [f64; 3], radius: f64) -> Shape {
+/// The lower half of a ball about `at`.
+fn bowl(at: [f64; 3], radius: f64) -> Shape {
     let ball = make(&Primitive::Sphere { radius }).unwrap();
-    translate(&ball, at).unwrap().shape
+    let ball = Part::of(translate(&ball, at).unwrap());
+    let (corner, wide) = (radius + 1.0, 2.0 * radius + 2.0);
+    let above = Part::block([at[0] - corner, at[1] - corner, at[2]], [wide; 3]);
+    ball.less(&above.shape).shape
 }
 
 /// A nut or a head that's too wide, or a plate that doesn't fit, or an edge that isn't whole: what
@@ -488,12 +499,11 @@ fn as_clamped(made: &Made, lid: &Part, part: &Part, across: f64) -> Result<(), S
     same("how thick", &plate.thickness, &thick)
 }
 
-/// `made`'s hole, read each way there is.
-fn judge(made: &Made, across: f64) -> Result<(), String> {
+/// `made`'s hole, as `part` has it, read each way there is.
+fn judge(made: &Made, part: &Part, across: f64) -> Result<(), String> {
     let lid = bar(0.0, 10.0, 4.5);
-    let part = made.build();
-    as_tapped(made, &lid, &part)?;
-    as_clamped(made, &lid, &part, across)
+    as_tapped(made, &lid, part)?;
+    as_clamped(made, &lid, part, across)
 }
 
 /// How much wider than the hole a length may be.
@@ -589,14 +599,9 @@ fn made() -> impl Strategy<Value = Made> {
             } else {
                 joined(lengths.chain([wall(rest)]).chain(below))
             };
-            // A ball would cut into the foot of a length that widens to it.
-            let widens = lengths.last().is_some_and(|last| last.to > last.from);
             let mut made = Made {
                 lengths,
-                bottom: match bottom {
-                    Bottom::Ball if widens => Bottom::Flat,
-                    bottom => bottom,
-                },
+                bottom,
                 ports: Vec::new(),
                 ledge: None,
             };
@@ -654,8 +659,19 @@ fn is_clear(made: &Made) -> bool {
         });
         let closes = made.bottom == Bottom::Through || port.radius < R || !port.is_over(foot);
         let up = port.level - levels[made.first()];
-        let wide = (port.radius.powi(2) - up.powi(2)).max(0.0).sqrt();
-        let starts = !port.through || wide - port.aside.abs() < R;
+        let starts = !port.through || port.wide(up) - port.aside.abs() < R;
+        // Nor all of where its bottom is as narrow as the wall, which would leave it open.
+        let end = made.lengths.last().unwrap().to;
+        let narrow = match made.bottom {
+            Bottom::Point => Some(0.61 * (end - R)),
+            Bottom::Neck => Some(2.03 * (end - R) / (end - 2.0)),
+            _ => None,
+        };
+        let closes = closes
+            && narrow.is_none_or(|down| {
+                let far = libm::hypot(R + port.aside.abs(), foot - down - port.level);
+                far > port.radius + 0.05
+            });
         off_faces && edges && sides && ledge && closes && starts
     };
     let apart = match made.ports[..] {
@@ -673,7 +689,9 @@ proptest! {
         made in made(),
         across in prop::sample::select(vec![8.6, 9.0, 10.5, 13.0, 16.0]),
     ) {
-        if let Err(what) = judge(&made, across) {
+        let part = made.build();
+        prop_assume!(part.is_some(), "OCCT can't cut it");
+        if let Err(what) = judge(&made, &part.unwrap(), across) {
             prop_assert!(false, "{what}\nat {:?}, a nut {across}: {made:?}", made.levels());
         }
     }
