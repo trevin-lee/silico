@@ -741,11 +741,11 @@ fn a_mesh_is_the_same_to_the_bit_on_every_platform() {
     );
 }
 
-const CYLINDER: &str = "";
-const TORUS: &str = "";
-const SWEPT_TORUS: &str = "";
-const HELIX: &str = "";
-const CTC_01: &str = "";
+const CYLINDER: &str = "7cd8ce77eec3263f19ddacdde80b8d21bf39d50927450a8c2afc8057abe0e158";
+const TORUS: &str = "a115c129336833d8430d51134828332b39522e5edfa5518e7a5413f18f828ef0";
+const SWEPT_TORUS: &str = "bfbe0ee33d858fb03d35e10bbc72896da08978ff3d7c7f1087c1345febd949d2";
+const HELIX: &str = "b11b48189ed90d43f0aecccff320669cda4cc5086241a80ae16fb02edf62a931";
+const CTC_01: &str = "1b8badd1f994bc6755cc88c444748dcbeb3c3ac92b2828ee31c2d224f35b55ca";
 
 /// `helices.x0000016` of tests/oracle/helices.silico: a square 1 mm across swept two and a half
 /// turns about a rod of radius 10, against it. The study's two platforms gave it other meshes, by
