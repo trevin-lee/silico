@@ -103,7 +103,8 @@ impl Pane {
         self
     }
 
-    /// What it shows while it's collapsed: `child`, `size` points long.
+    /// What it shows while it's collapsed: `child`, `size` points long, its border where the
+    /// pane's is; the filling pane's, which has none, at its end.
     pub fn strip(mut self, size: Pixels, child: impl IntoElement) -> Self {
         self.strip = Some((size, child.into_any_element()));
         self
@@ -563,7 +564,6 @@ mod tests {
         VisualTestContext, point,
     };
 
-
     #[test]
     fn panes_that_fit_are_as_asked_but_never_below_their_leasts() {
         // 1280 less the canvas's least, 340: 940 for 248 and 296.
@@ -672,10 +672,7 @@ mod tests {
     #[test]
     fn the_last_of_three_gives_what_the_others_shares_leave_whole() {
         // Each 100 above its least, 100 over: a third is 33.3, so 33, 33, and the 34 left.
-        assert_eq!(
-            laid(&[200.0; 3], &[100.0; 3], 500.0),
-            [167.0, 167.0, 166.0]
-        );
+        assert_eq!(laid(&[200.0; 3], &[100.0; 3], 500.0), [167.0, 167.0, 166.0]);
         // 1.2, 1.4, and 1 above, 3.564 over of the 3.6 they have: the shares 1.188 and 1.386
         // round to 1 each, and the last gives its whole 1. Of the 0.564 left the first gives
         // the 0.2 it still has, and the second the rest, 0.364.
@@ -862,12 +859,12 @@ mod tests {
         let split = move || {
             let (tell, count) = (Rc::clone(&tell), Rc::clone(&count));
             let under = empty().on_mouse_move(move |_, _, _| count.set(count.get() + 1));
-            // Over the split from 200 to 300, what keeps the mouse's moves and releases.
+            // Over the split's last 80 points, what keeps the mouse's moves and releases.
             let over = div()
                 .absolute()
-                .left(px(200.0))
+                .left(px(520.0))
                 .top_0()
-                .w(px(100.0))
+                .w(px(80.0))
                 .h_full()
                 .on_mouse_move(|_, _, cx| cx.stop_propagation())
                 .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation());
@@ -890,21 +887,22 @@ mod tests {
             let left = MouseButton::Left;
             let wide = |vcx: &mut VisualTestContext| drawn(vcx, "s-pane-0")[2];
             vcx.simulate_mouse_down(at(99.5), left, none);
-            // Over what keeps the move, and over what's under the border: followed, and
-            // neither is told of it.
-            vcx.simulate_mouse_move(at(249.5), left, none);
-            assert_eq!(wide(vcx), 250.0);
+            // Over what keeps the move, then over the filling pane: followed, that pane's
+            // least, 100, left it, and it's told of no move.
+            vcx.simulate_mouse_move(at(549.5), left, none);
+            assert_eq!(wide(vcx), 500.0);
             vcx.simulate_mouse_move(at(399.5), left, none);
             assert_eq!(wide(vcx), 400.0);
             assert_eq!(moves.get(), 0);
             // Another button let go: the drag goes on.
             vcx.simulate_mouse_up(at(399.5), MouseButton::Right, none);
             assert!(told.borrow().is_empty());
-            vcx.simulate_mouse_move(at(249.5), left, none);
-            assert_eq!(wide(vcx), 250.0);
-            // Its own, over what keeps the release: ended at once, the host told.
-            vcx.simulate_mouse_up(at(249.5), left, none);
-            assert_eq!(*told.borrow(), [[250.0]]);
+            vcx.simulate_mouse_move(at(549.5), left, none);
+            assert_eq!(wide(vcx), 500.0);
+            // Its own, over what keeps the release and clear of the border: ended at once, the
+            // host told.
+            vcx.simulate_mouse_up(at(549.5), left, none);
+            assert_eq!(*told.borrow(), [[500.0]]);
             // The host keeps no size, so the pane is back at its own.
             assert_eq!(wide(vcx), 100.0);
 
@@ -927,7 +925,7 @@ mod tests {
                 window.dispatch_event(PlatformInput::MouseMove(moved), cx);
             });
             assert_eq!(moves.get(), 1);
-            assert_eq!(*told.borrow(), [[250.0], [150.0]]);
+            assert_eq!(*told.borrow(), [[500.0], [150.0]]);
         });
     }
 }
