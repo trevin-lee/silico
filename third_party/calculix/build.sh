@@ -133,6 +133,10 @@ build() {
     each 'gfortran $fflags -Isrc/arpack/SRC -Isrc/arpack -c "$1" -o obj/arpack/$(echo "$1" | tr / _).o'
 
   # 4. CalculiX, with SPOOLES and ARPACK, but for two files its own makefile leaves out too.
+  # It writes when it was compiled into each results file and its log (buildinfo.c, by __DATE__ and
+  # __TIME__), and clang takes that from SOURCE_DATE_EPOCH: one recipe, one date.
+  SOURCE_DATE_EPOCH=$(read_key calculix_epoch)
+  export SOURCE_DATE_EPOCH
   ls src/calculix/src/*.c |
     each '"$cc" $cflags $sysroot -std=gnu11 -w -Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=incompatible-function-pointer-types -DARCH=Linux -DSPOOLES -DARPACK -DMATRIXSTORAGE -DNETWORKOUT -Isrc/spooles -c "$1" -o obj/calculix/$(basename "$1").o'
   ls src/calculix/src/*.f | grep -vE '/(gauss|xlocal)\.f$' |
@@ -147,6 +151,7 @@ build() {
   cp src/arpack/COPYING install/share/licenses/arpack.txt
   cp src/lapack/LICENSE install/share/licenses/lapack.txt
   cp "$here/spooles-licence.txt" install/share/licenses/spooles.txt
+  cp "$here/patches/conda-forge-licence.txt" install/share/licenses/conda-forge.txt
   rm -rf obj
   echo "$stamp" > install/.stamp
 }

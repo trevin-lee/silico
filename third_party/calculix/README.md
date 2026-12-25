@@ -18,7 +18,7 @@ The .github/workflows/calculix.yml lane runs both on Linux x86-64 and macOS ARM,
 
 ## Patches
 
-conda-forge's, for its `calculix` package (its feedstock at `1685b023`, 2026-11-22) and its `spooles` (`3377d504`, 2026-09-19), under BSD-3-Clause, © conda-forge contributors. Their names are conda-forge's, their paths this archive's. They're not of the kind OCCT's patch policy allows (third_party/occt/README.md): they come with a package its users trust, and most stop malformed input from crashing the reader.
+conda-forge's, for its `calculix` package (its feedstock at `1685b023`, 2026-11-22) and its `spooles` (`3377d504`, 2026-09-19), under BSD-3-Clause, © conda-forge contributors ([its text](patches/conda-forge-licence.txt)). Their names are conda-forge's, their paths this archive's. They're not of the kind OCCT's patch policy allows (third_party/occt/README.md): they come with a package its users trust, and most stop malformed input from crashing the reader.
 
 | Patch | What it changes |
 |---|---|
@@ -47,12 +47,13 @@ gfortran's own `matmul` picks its code by the processor, with fused multiplicati
 
 ## Licences
 
-A reading of the sources, not legal advice. Each text is in `target/ccx/install/share/licenses`.
+A reading of the sources, not legal advice. The first four rows' texts are in `target/ccx/install/share/licenses`; gfortran's runtime's come with its package, and have to go wherever `ccx` does.
 
 | | Licence |
 |---|---|
 | CalculiX | The GPL. Its page says version 2 or any later one; most of its files say version 2 and grant no other |
 | SPOOLES | Public domain |
+| conda-forge's patches to both | BSD-3-Clause |
 | ARPACK, LAPACK | BSD-3-Clause |
 | gfortran's runtime, linked in | GPL-3.0 with GCC's exception for programs it's linked into; `libquadmath`, LGPL-2.1 or later |
 | What's Silico's here: patches 0016 and 0017, and the scripts that build it | The repository's, AGPL-3.0-or-later, unless the maintainer grants another |
