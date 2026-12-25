@@ -153,8 +153,8 @@ fn every_golden_model_is_listed_here() {
         .filter(|name| !name.starts_with('.'))
         .collect();
     found.sort();
-    // The simulation's decks aren't models. The core's own test lists each
-    // (`simulation::tests::golden`).
+    // The simulation's decks, and what its solver answered to them, aren't models. The
+    // core's own test lists each file (`simulation::tests::golden`).
     let mut listed = MODELS.to_vec();
     listed.push("simulation");
     assert_eq!(found, listed);
