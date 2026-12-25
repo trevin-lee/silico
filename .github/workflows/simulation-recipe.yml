@@ -1,0 +1,70 @@
+# Temporary, on a branch that's never merged: CalculiX built from source by one commit on both
+# platforms, all of docs/study/simulation-solver.md's checks on that build, and its results kept
+# to compare.
+name: simulation recipe
+on:
+  push:
+    branches: [spike/simulation-recipe]
+    paths: [.github/workflows/simulation-recipe.yml]
+permissions:
+  contents: read
+concurrency:
+  group: simulation-recipe
+  cancel-in-progress: true
+jobs:
+  recipe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 170
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.81.0
+          run-install: false
+      - name: The build from source
+        run: |
+          set -euxo pipefail
+          (lscpu | grep 'Model name' || sysctl -n machdep.cpu.brand_string) || true
+          mkdir "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
+          pixi init . && pixi add 'clangxx==21.1.8' 'gfortran==15.3.0'
+          bash "$GITHUB_WORKSPACE/tests/simulation/build-ccx.sh" "$PWD/.pixi/envs/default" "$RUNNER_TEMP/src"
+          echo "CCX=$RUNNER_TEMP/src/ccx-recipe" >>"$GITHUB_ENV"
+          shasum -a 256 "$RUNNER_TEMP/src/ccx-recipe"
+      - name: Answers by hand
+        if: ${{ !cancelled() }}
+        run: cd tests/simulation && python3 check.py "$CCX" 1
+      - name: Generated studies, twice
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/kept" && cd tests/simulation
+          python3 measure.py studies "$CCX" | tee "$RUNNER_TEMP/kept/studies.txt"
+          python3 measure.py studies "$CCX" | cmp - "$RUNNER_TEMP/kept/studies.txt"
+      - name: Failures
+        if: ${{ !cancelled() }}
+        run: |
+          set -euxo pipefail
+          if [ "$(uname)" = Darwin ]; then
+            hdiutil create -size 16m -fs HFS+ -volname small "$RUNNER_TEMP/small.dmg"
+            hdiutil attach "$RUNNER_TEMP/small.dmg" -mountpoint "$RUNNER_TEMP/small"
+          else
+            mkdir "$RUNNER_TEMP/small"
+            sudo mount -t tmpfs -o size=16m,mode=777 tmpfs "$RUNNER_TEMP/small"
+          fi
+          cd tests/simulation && SMALL_DISK="$RUNNER_TEMP/small" python3 edges.py "$CCX" 1 | tee "$RUNNER_TEMP/kept/edges.jsonl"
+      - name: Frequencies of parts nothing holds
+        if: ${{ !cancelled() }}
+        run: cd tests/simulation && python3 modes.py "$CCX"
+      - name: Repeatability
+        if: ${{ !cancelled() }}
+        run: cd tests/simulation && python3 measure.py repeat "$CCX" "$(getconf _NPROCESSORS_ONLN)" "$RUNNER_TEMP/kept"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: recipe-${{ matrix.os }}
+          path: ${{ runner.temp }}/kept
