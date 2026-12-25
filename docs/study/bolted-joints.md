@@ -1,8 +1,8 @@
 # Bolted joints as one thing
 
-A study for a design not yet written. Trevin, the maintainer, said on 2026-12-24: "I want bolted joints to be native to the silico". Nothing more has been said. This note reads it so, and the reading is ours to test, not his words: a bolted joint is one object. You say which holes it goes through and which screw it uses, and that one statement gives the holes, the screw, washers, and nut in the model, the joint in an assembly, the preloaded bolt in a simulation, and the strength numbers, for people and agents through the same commands.
+A study for the design, docs/design/bolted-joints.md, which has since been written: it decides, and where the two differ it's the one that holds. Trevin, the maintainer, said on 2026-12-24: "I want bolted joints to be native to the silico". Nothing more has been said. This note reads it so, and the reading is ours to test, not his words: a bolted joint is one object. You say which holes it goes through and which screw it uses, and that one statement gives the holes, the screw, washers, and nut in the model, the joint in an assembly, the preloaded bolt in a simulation, and the strength numbers, for people and agents through the same commands.
 
-It gives the evidence, the options, and a recommendation for each. The design document decides.
+It gives the evidence, the options, and a recommendation for each.
 
 **In brief**
 
@@ -26,7 +26,7 @@ Read on 2026-12-24 unless said. VDI 2230, Shigley's *Mechanical Engineering Desi
 | [marten] | *Fatigue Resistance of High Strength Bolts with Large Diameters*, Leibniz University Hannover, 2009: [PDF](https://www.stahlbau.uni-hannover.de/fileadmin/stahlbau/publications/2009-03-12_Marten.pdf). Quotes VDI 2230's fatigue limit and tests it |
 | [aiaa] | *Simulating the Structural Response of a Preloaded Bolted Joint*, NASA Langley, 2008: [PDF](https://ntrs.nasa.gov/api/citations/20080015659/downloads/20080015659.pdf) |
 | [kim] | Kim, Yoon, and Kang, *Finite element analysis and modeling of structure with bolted joints*, Applied Mathematical Modelling 31 (2007), 895–911: [the publisher's page](https://www.sciencedirect.com/science/article/pii/S0307904X0600062X). **Not read:** both copies refused us, and its numbers here are a search engine's excerpts |
-| [ccx] | CalculiX CrunchiX 2.24: [the manual](https://www.dhondt.de/ccx_2.24.pdf) and [the source](https://www.dhondt.de/ccx_2.24.src.tar.bz2), both read here, and run by the solver study (docs/study/simulation-bolted-joint.md, on docs/simulation-bolted) |
+| [ccx] | CalculiX CrunchiX 2.24: [the manual](https://www.dhondt.de/ccx_2.24.pdf) and [the source](https://www.dhondt.de/ccx_2.24.src.tar.bz2), both read here, and run on joints by *the solver study* (docs/study/simulation-bolted-joint.md) |
 
 SolidWorks' pages are its 2027 help's, under `https://help.solidworks.com/2027/english/SolidWorks/`, and linked where they're used. Fusion's bolt connector is in docs/study/simulation-ux.md, section 13 (#772), and isn't repeated here.
 
@@ -230,7 +230,7 @@ So one library isn't enough. A bearing diameter 7% too wide is 32% more bearing 
 
 ## 5. In CalculiX
 
-Read from 2.24's manual and source [ccx]. The solver study has since run a preloaded joint (docs/study/simulation-bolted-joint.md, on docs/simulation-bolted, its pull request not open yet). What it found is said here where it differs, and its numbers stand over this section's.
+Read from 2.24's manual and source [ccx]. The solver study has since run a preloaded joint. What it found is said here where it differs, and its numbers stand over this section's.
 
 **Preload.** `*PRE-TENSION SECTION` cuts the shank at a set of element faces and gives a node whose first movement is the overlap of the two sides. A force on it is the preload.
 
@@ -247,7 +247,7 @@ What we'd not have guessed:
 - **Contact** between second-order elements should be face to face (`TYPE=SURFACE TO SURFACE`) or mortar, and one deck can use only one kind. Its spring slope is ours to pick: at 50 times E, it adds 0.03% to joint B's δc; at 5 times, 0.3%.
 - **The cut wants a layer of its own.** The manual says it mustn't lie next to second-order elements whose faces are in contact, nor hold an edge or a corner of an element that has no face on it. The source shows why: it splits only the elements with a face on the cut, so any other that touches it stays joined across. A plane through tetrahedra nearly always has such elements, so the shank needs a layer of wedges or bricks there. Run through tetrahedra, it was so: the preload never reached the shank, with no warning.
 
-**The levels,** cheapest first. The first three are at most one linear solve; levels 3 to 5 iterate on contact, at 2 to 5 times a linear solve for each step, as the solver study measured it:
+**The levels,** cheapest first. The first three are at most one linear solve; levels 3 to 5 iterate on contact. The solver study measured that at 2 to 5 times a linear solve for each step on its narrow collars, and at 4 to 16 times for plates whose edges can lift, which are what these levels are for:
 
 | Level | The deck | Finds | Misses |
 |---|---|---|---|
@@ -272,7 +272,7 @@ What's published on cost and accuracy: [kim] has the solid screw nearest to its 
 
 ### Joints meshed
 
-CalculiX's joint B took a share this note hadn't foreseen, so we meshed joints of our own, to learn where formulas 6 to 8 hold and which way they fail. The script is [bolted-joints.py](bolted-joints.py), which prints every table here. It's two small elastic models with dry contact between the parts and an M10 pulled up to B's 33,558 N:
+CalculiX's joint B took a share this note hadn't foreseen, so we meshed joints of our own, to learn where formulas 6 to 8 hold and which way they fail. The script is [bolted-joints.py](bolted-joints.py), which prints every table here, and has CalculiX's brackets in it to print beside its own. It's two small elastic models with dry contact between the parts and an M10 pulled up to B's 33,558 N. In these tables, but the counterbores', the formula's cone starts from the head's 15.33 at both ends; the design starts it from the lesser, a nut's 14.6, which gives the screw 0.009 to 0.023 more of a load:
 
 - **One all round:** the joint and its load the same all round the axis.
 - **One cut along a bracket:** two equal steel plates and the screw, seen from the side, in plane stress, each part as wide as it is at each place. It has the screw's bending right, and nothing of how the force spreads across the plate.
@@ -287,7 +287,44 @@ CalculiX's joint B took a share this note hadn't foreseen, so we meshed joints o
 | On the plates, 10 to 20 mm out | 0.002, 0.008, 0.020, 0.043, 0.068 | 0.003, 0.009, 0.021, 0.044, 0.069 |
 | Tied, the first load: under; washers; heads | 0.151; 0.075; 0.217 | 0.153; 0.078; 0.214 |
 
-The screw's force agrees to 0.6%, but for the load on the washers from 24,000 N up, where ours is up to 3% over. On two 5 mm plates 80 across, loaded 20 to 40 out, CalculiX has run two coarse meshes, and **ours is under both,** by 4 and 6% of the screw's force in steel and 7 and 8% in aluminium at a load of the preload, which is the unsafe side for the line drawn below. It's running them finer, and six brackets, a moment alone, and a counterbored plate: **it hasn't borne out the bracket's model yet.**
+The screw's force agrees to 0.6%, but for the load on the washers from 24,000 N up, where ours is up to 3.1% over.
+
+**Two 5 mm steel plates** 80 across, loaded 20 to 40 out, the same all round, on a finer mesh (C3D8I, 11,443 nodes). **Ours is under, the unsafe side** for the line drawn below:
+
+| The load, of the preload | 0.5 | 0.75 | 1 |
+|---|---|---|---|
+| CalculiX: the screw, N | 37,489 | 44,170 | 51,645 |
+| Its share | 0.234 | 0.422 | 0.539 |
+| Its share with every force a tenth | 0.225 | 0.401 | 0.513 |
+| Ours | 0.209 | 0.377 | 0.481 |
+
+At 0.095 of the preload, just under the line below, its screw has 33,132 N, 921 less than the formula with n = 1 gives; ours has 33,053. At 0.2, twice the line, it's still 1,189 less.
+
+At the last that's 4% of the screw's force. Nearly half of it is the plates turning as they bend, which ours leaves out and which a tenth of every force hardly has. The other half we can't explain. In aluminium CalculiX has run coarse meshes alone, and ours is 7 and 8% under them.
+
+**Brackets:** two equal steel plates 40 across, reaching 20 behind the screw, and the load a line across them, free to turn. The screw's force over its preload, CalculiX's whole models and then the rule below at n = 1:
+
+| Plates, and the load's way off, mm | | 0.1 of the preload | 0.25 | 0.5 | 0.75 | 1 |
+|---|---|---|---|---|---|---|
+| 5, 20 | CalculiX | 1.011 | 1.162 | 1.673 | 2.313 | 2.902 |
+| | the rule | 1.055 | 1.138 | 1.833 | 2.750 | 3.667 |
+| 5, 40 | CalculiX | 0.995 | 1.573 | 2.692 | 3.709 | 4.722 |
+| | the rule | 1.096 | 1.583 | 3.167 | 4.750 | 6.333 |
+| 10, 20 | CalculiX | 0.998 | 1.027 | 1.270 | 1.651 | 2.064 |
+| | the rule | 1.033 | 1.082 | 1.167 | 1.750 | 2.333 |
+| 10, 40 | CalculiX | 1.007 | 1.176 | 1.747 | 2.397 | 3.077 |
+| | the rule | 1.052 | 1.129 | 1.833 | 2.750 | 3.667 |
+| 10, 40, reaching 60 behind | CalculiX | 1.007 | 1.174 | 1.727 | 2.335 | 2.960 |
+| | the rule | 1.052 | 1.129 | 1.833 | 2.750 | 3.667 |
+| 15, 20 | CalculiX | 0.999 | 1.009 | 1.135 | 1.523 | 1.997 |
+| | the rule | 1.025 | 1.063 | 1.126 | 1.500 | 2.000 |
+| 15, 40 | CalculiX | 1.002 | 1.065 | 1.554 | 2.276 | 2.979 |
+| | the rule | 1.038 | 1.095 | 1.500 | 2.250 | 3.000 |
+
+- **The rule holds to 9%.** The screw has at most 8.9% more than it (10 mm plates, the load 20 off, at half the preload), and 4.1% where the pull is still under the preload.
+- **On 5 mm plates it's the pull that's over,** by 26 and 34% at a load of the preload: they press farther back than the rule's heel, 10.5 and 10.8 mm behind the axis.
+- **Under a moment alone,** on the 10 mm plates, the screw has 1.002, 1.047, 1.155, 1.301, and 1.998 times its preload at pulls of 0.25, 0.5, 0.75, 1, and 2 times it, where the rule has 1.035, 1.070, 1.106, 1.141, and 2.000. So it's 14% low at worst, where the pull reaches the preload.
+- **Our own bracket model** is within 3% of CalculiX's from 10 mm up. On 5 mm plates it's up to 20% over, since the slice can't bend across its width.
 
 **The load under the heads: the formula is right without washers, and 12 to 24% low with them.** Fourteen joints, steel and aluminium plates of 4 to 25 mm:
 
@@ -313,8 +350,23 @@ The screw's force agrees to 0.6%, but for the load on the washers from 24,000 N 
 | | aluminium | never | never | never | 0.975 |
 
 - **A line under all of them, and under the same at n = 0.5:** the most preload × the plate's thickness ÷ (5 × the screw's diameter). The nearest load is a quarter over it, on a 4 mm plastic plate between two of 12, and in the table's joints half as much again. It was tried to 97 mm out, and the load it's drawn under goes on falling as the ring goes out. It's drawn, not derived, and no standard's.
-- **What counts is the plate the load is on.** A 4 mm plate between two of 12 levers when the load is on it, and later than the line says. One the load isn't on never did, up to the preload. Against the formula's own one cone for a tapped hole, a tapped plate of 4 mm under one of 12 never did at n = 1, nor at 0.5 in steel; in aluminium it did from 0.975, the plates nearly parted.
-- **A counterbore doesn't make its plate thin.** A 15 mm plate sunk to leave 6.4 under the head has nearly a whole one's shares, −0.024 to 0.051 where that has −0.020 to 0.038. A plate of 6.4 has −0.083 to 0.138. No thinner web was tried.
+- **What counts is the plate the load is on.** A 4 mm plate between two of 12 levers when the load is on it, and later than the line says. One the load isn't on never did, up to the preload. Against the formula's own one cone for a tapped hole, a tapped plate of 4 mm under one of 12 never did at n = 1, nor at 0.5 in steel; in aluminium at 0.5 it did from 0.975, the plates nearly parted.
+- **A counterbore's plate is thick while enough is left under the head.** Two like plates 80 across, one sunk under a head bearing 15.33 across, no washer, the nut 14.6 across on its own; so the formula's cone starts from 14.6, the lesser. The load as above; the screw's force in N, CalculiX's at its finest bricks:
+
+  | Plates; what's left; across, mm | CalculiX at 0.5 of the preload | 0.75 | 1 | Ours at 1 | The formula's most at 1 |
+  |---|---|---|---|---|---|
+  | 15; 6.4; 18 | 33,465 | 33,981 | 35,326 | 35,286 | 38,364 |
+  | 15; 4; 22.995 | 33,905 | 34,978 | 37,079 | 36,980 | 38,507 |
+  | 15; 2.5; 18 | 34,168 | 35,271 | 37,554 | 37,436 | 38,594 |
+  | 10; 4; 22.995 | 33,795 | 35,497 | 38,382 | 38,130 | 38,777 |
+  | 10; 2.5; 18 | 34,013 | 35,593 | 38,704 | 38,527 | 38,839 |
+  | 15; 1.5; 18 | 34,422 | 35,776 | 39,854 | 39,716 | 38,650 |
+  | 15; 2.5; 22.995 | 34,372 | 36,664 | 40,778 | 40,478 | 38,594 |
+
+  So a thin web is **over the formula, by up to 5.7%, at a load of the whole preload,** and under it at three quarters. Ours was solved before each of them but the first, and is within 0.8% of all; at the whole preload it's always under, by 0.1 to 0.7%.
+
+  The design's line is drawn from these (its section 4.4): the depth counts as plate where the recess is no wider than 1.5 times what the head bears on and at least 0.4 of the screw's diameter is left under it. Past either, the plate is as thick as the web, and is flagged like any thin one. The fourth row is on both limits at once, 1.0% under the formula; the last two are past them, 3.1% and 5.7% over. It's no standard's, and it's drawn in steel, under a load all round, with no washer. Aluminium, a load to one side, and a recess where the plates meet aren't meshed yet.
+
 - Past it the screw's force leaves the formula's behind, and nothing in section 2 bounds it.
 
 **A load at one side, or a moment.** **The heel** is how far behind the axis the plates would press at one line to balance the load and the screw, its bending with it. With the load equal to the preload:
@@ -332,12 +384,12 @@ The screw's force agrees to 0.6%, but for the load on the washers from 24,000 N 
 | 20 | 40 | 60 | 40 | 45.9 | 2.29 |
 
 - **The plate's thickness sets it most, and how wide it is, or its edge where that's nearer;** hardly how far off the load is. **The lesser of 1.5 thicknesses and the edge** is under all of them but the 5 mm plate 24 across (7.0 for 7.5), and the 15 mm one that presses at its edge (19.6 for 20). The 1.5 is drawn, not derived, and no standard's.
-- **That's a heel once the joint is open.** The loads in that table put 1.5 to 10.5 times the preload in the screw, past its proof load, which is 1.43 times. As the plates begin to part they press nearer: on 10 mm plates with the load 40 off, 10.5 mm behind the axis at a quarter of the preload, and 15.7 at a half. So a rule with one heel is a little low there, and the next numbers say by how much.
+- **That's a heel once the joint is open.** The loads in that table put 1.5 to 10.5 times the preload in the screw, past its proof load, which is 1.43 times. As the plates begin to part they press nearer: on 10 mm plates with the load 40 off, 10.5 mm behind the axis at a quarter of the preload, and 15.7 at a half. So a rule with one heel is low there, and the next numbers say by how much.
 - **A load's pull is its part along the screw plus its moment over the heel,** and the screw's most is the preload's most plus φ·(n × the part along it + the moment's pull), or the whole pull if that's more. Against eleven brackets and six moments, on plates of 10 to 20 mm, at n of a half and 1, the edge being the nearest any way round, the screw has at most **3% more than that at a pull of 0.6 of the preload, 18% as the pull reaches it, and 28% just past it.** At twice the preload it's within 13%, and at three times within 8. At three times the preload, where the plates reach farther behind the screw than the rule's heel, it's the pull that's over, by up to a third, and by three quarters for 20 mm plates that reach 60. Nearer the preload it isn't: 10 mm plates that reach 60 have up to 24% more in the screw than the rule gives.
-- **The moment's part takes no n.** Under a moment alone the screw has more than even n = 1 gives from a pull of about half the preload in plates of 10 and 12 mm and 0.68 of it at 15: on 10 mm, 1.075 times the preload for 1.070, then 1.191 for 1.106 at three quarters. Its heel is nearer too, 1.3 thicknesses at 5 mm and 1.5 at 10, with the pull twice the preload.
+- **The moment's part takes no n.** Under a moment alone the screw has more than even n = 1 gives from a pull of about half the preload in plates of 10 and 12 mm and 0.68 of it at 15, and in 20 mm ones at none we tried, up to three times the preload. On 10 mm, 1.075 times the preload for 1.070, then 1.191 for 1.106 at three quarters. Its heel is nearer too, 1.3 thicknesses at 5 mm and 1.47 at 10, just under the rule's 1.5, with the pull twice the preload.
 - Under 10 mm the plates bend as well, and all of it is worse: two 5 mm plates with the load 40 off put 1.79 times the preload in the screw at a load of a quarter of it.
 
-**What none of this has:** friction, more than one size of screw but a few M6 rows, a row of screws, a bracket as anything but a slice, plates of two thicknesses at one side, or a plate thick at its hole and thin beside it.
+**What none of this has:** friction, more than one size of screw but a few M6 rows, a row of screws, a bracket more or less than 40 across as anything but a slice, plates of two thicknesses at one side, or a plate thick at its hole and thin beside it.
 
 ## 6. How it could live in Silico
 
@@ -396,7 +448,7 @@ There, it should also hold the parts together. A tightened joint lets nothing mo
 | It joins holes that are there | Fits everything built; imports and assemblies work | Alone, the user drills first, then joins |
 | **It joins them, and one command makes both** | One step to do, undo, and redo. The file shows plain holes | The size is in the joint and in each hole |
 
-**The third,** within one part for now: a command that drills two parts' files and joins them edits several files at once, and no session can yet (docs/roadmap/m8-assembly.md, decision 12, not merged). In an assembly the joint joins holes that are there. `add_bolted_joint`, given points and plates in place of `holes`, writes a sketch's holes and the joint in one transaction: clearance in all but the last, and clearance or the tap drill there. Changing the screw from M8 to M10 through the joint rewrites its holes in the same step and reports each change, as `remove_feature` reports what it rewired. A hole changed by hand so that the screw no longer goes in is an error on the joint, not a guess.
+**The third,** within one part for now: a command that drills two parts' files and joins them edits several files at once, and no session can yet. In an assembly the joint joins holes that are there. `add_bolted_joint`, given points and plates in place of `holes`, writes a sketch's holes and the joint in one transaction: clearance in all but the last, and clearance or the tap drill there. Changing the screw from M8 to M10 through the joint rewrites its holes in the same step and reports each change, as `remove_feature` reports what it rewired. A hole changed by hand so that the screw no longer goes in is an error on the joint, not a guess.
 
 **A cost to settle first.** A hole's depth is measured from its sketch's plane, not from the body it's in (docs/ports/bodies.md, decision 2). So with one sketch on top of both plates, thickening the upper one makes the tapped hole in the lower one shallower by as much. Until a hole can start at its own body's face, which that note leaves for later, the command has to write the depth as an expression that adds what lies above, such as `"=top_t + 12"`, or put the lower hole on a sketch of its own. The first needs the plate's thickness to be a parameter.
 
@@ -449,7 +501,7 @@ No invariant has to change. The ones it leans on:
 
 - **2, dumb workers.** The kernel measures; the arithmetic is the core's.
 - **3, one command API.** A dialog and an agent make the same call.
-- **5, bit-identical.** The arithmetic uses `libm`, as M7's expressions do. A contact solve's repeatability is the solver study's to show.
+- **5, bit-identical.** The arithmetic uses `libm`, as M7's expressions do. A contact solve isn't bit-identical on several threads or between platforms: the solver study has its stresses up to 10⁻⁵ of the peak apart, and its forces the same to seven digits.
 - **7, a feature can target any body.** A joint reads two or more, and changes none.
 
 Outside the invariants, two changes to the format are needed, and the maintainer should hear of them, since both are hard to undo: **force, torque, and stress as kinds of number,** beside length and angle (N, N·m, MPa), in the file and in M7's expressions alike, and **a body's material,** which docs/study/simulation-ux.md (U3) puts on the body too, and docs/design/manufacturability.md (#653) leaves for later. The joint itself adds a feature type and a fingerprint of its own, which are format too, but touch no document that has no joint.
@@ -467,9 +519,9 @@ Outside the invariants, two changes to the format are needed, and the maintainer
 | 7 | **A study's reactions into the joint,** level 1, then ties around each screw, level 2 | 3; the first simulation release; then two bodies in one study | Loads found, not typed |
 | 8 | **In an assembly** | 3; M8's document and its joints (M8.4 to M8.6) | Joints between files |
 | 9 | **Solid screws with contact and preload,** level 4 | 7; contact | The full answer |
-| 10 | Countersunk and hex screws, M3 to M24, tables for inch, bolts to ground, prying | 3 | Breadth |
+| 10 | Countersunk and hex screws, M3 to M24, tables for inch, bolts to ground, and a force for plates too thin for the formulas, which until then are only said to be so | 3 | Breadth |
 
-**Why step 3 comes so early.** Two bodies in one part are possible today: a pad with no `base` starts a second one, and any number of `hole` features can drill from one sketch. (docs/ports/bodies.md, being written on docs/step-import-port, has the detail, and ran it.) The facts it needs from bodies are there, by that note: each hole's wall by name, with its axis and its two ends, so the walls in order along an axis give the plates, the grip, and any gap between them at the screw. Working that out is the joint's, and part of step 3. How much of two faces touch, further out, nothing says yet; bodies.md plans it as a read, `interference`, and only level 2 and up want it.
+**Why step 3 comes so early.** Two bodies in one part are possible today: a pad with no `base` starts a second one, and any number of `hole` features can drill from one sketch. (docs/ports/bodies.md has the detail, and ran it.) The facts it needs from bodies are there, by that note: each hole's wall by name, with its axis and its two ends, so the walls in order along an axis give the plates, the grip, and any gap between them at the screw. Working that out is the joint's, and part of step 3. How much of two faces touch, further out, nothing says yet; bodies.md plans it as a read, `interference`, and only level 2 and up want it.
 
 If materials are late, the joint can still give what doesn't need them: the fit, the preload and its range, the stress while tightening, and separation and slip, judged with all of the load off the plates (rows 8 and 13). Those two then leave out warming and take settling at 5%, which can be too little: joint B would keep 23,491 N where section 3 has 21,507, and C 11,146 where it has 8,380. So they should say which they are. The load share would be `null` for want of a material, and with it the screw's load, the pressure, and fatigue; so would stripping and warming, and settling worked from the surfaces.
 
@@ -479,7 +531,7 @@ If materials are late, the joint can still give what doesn't need them: the fit,
 - Then, in order: two bodies in one mesh, a tie over part of a face, contact with friction, a pre-tension section, and steps.
 - The contact between plates that a joint clamps follows from the joint, so it's never bonded by default.
 
-**What it adds to the assembly plan** (docs/roadmap/m8-assembly.md, not merged):
+**What it adds to the assembly plan** (docs/roadmap/m8-assembly.md):
 
 - A kind of joint that solves as *fixed* and names holes for its sides.
 - `interference` told that a screw in its own tapped hole overlaps it on purpose.
@@ -514,7 +566,7 @@ If materials are late, the joint can still give what doesn't need them: the fit,
 
 ## 9. What this note doesn't settle
 
-- **Two numbers drawn from *Joints meshed* rest on small models of our own** until CalculiX has run them: the heel's 1.5 on the bracket's model, which nothing has checked, and the thin plate's 5 on the one all round, which CalculiX's 5 mm plates put a little on the unsafe side.
+- **Four numbers in *Joints meshed* are nobody's standard.** The heel's 1.5 CalculiX's brackets now bear out, to 9%, and to 14% under a moment alone. The thin plate's 5 its 5 mm plates bear out: at 0.095 of the preload, just under their line, and at twice it the screw is still under the formula. The counterbore's 0.4 and 1.5 are drawn from CalculiX's own, in steel alone.
 - VDI 2230, Shigley, and the ISO standards were read only through others. No row of section 4 was checked against ISO's own text.
 - [ecss] section 8's formulas for an off-centre load, shear past slip, screws in bending, and a joint's fatigue life beyond one limit weren't worked.
 - [kim] wasn't read, NASA's two older manuals weren't worked through, and roymech.co.uk and fasteners.eu, both often cited, couldn't be reached.

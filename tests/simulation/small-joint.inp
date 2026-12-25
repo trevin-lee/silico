@@ -1,0 +1,147 @@
+** docs/study/bolted-joints.md's appendix, card for card: two plates and a bolt as bars, their
+** answers by hand in that note's table and in bolted.py's `small`.
+** A bolt and two plates as bars, every answer exact. N, mm, MPa.
+** Bolt 10 x 10 x 40, E 200000; plates 20 x 20 x 20 each, E 100000; Poisson's ratio 0.
+*NODE, NSET=NALL
+1, 0, 0, 0
+2, 10, 0, 0
+3, 10, 10, 0
+4, 0, 10, 0
+5, 0, 0, 20
+6, 10, 0, 20
+7, 10, 10, 20
+8, 0, 10, 20
+9, 0, 0, 40
+10, 10, 0, 40
+11, 10, 10, 40
+12, 0, 10, 40
+21, 20, 0, 0
+22, 40, 0, 0
+23, 40, 20, 0
+24, 20, 20, 0
+25, 20, 0, 10
+26, 40, 0, 10
+27, 40, 20, 10
+28, 20, 20, 10
+29, 20, 0, 20
+30, 40, 0, 20
+31, 40, 20, 20
+32, 20, 20, 20
+41, 20, 0, 20
+42, 40, 0, 20
+43, 40, 20, 20
+44, 20, 20, 20
+45, 20, 0, 30
+46, 40, 0, 30
+47, 40, 20, 30
+48, 20, 20, 30
+49, 20, 0, 40
+50, 40, 0, 40
+51, 40, 20, 40
+52, 20, 20, 40
+*NODE, NSET=HOLD
+99, 0, 0, 0
+*ELEMENT, TYPE=C3D8, ELSET=BOLT
+1, 1, 2, 3, 4, 5, 6, 7, 8
+2, 5, 6, 7, 8, 9, 10, 11, 12
+*ELEMENT, TYPE=C3D8, ELSET=PLATES
+3, 21, 22, 23, 24, 25, 26, 27, 28
+4, 25, 26, 27, 28, 29, 30, 31, 32
+5, 41, 42, 43, 44, 45, 46, 47, 48
+6, 45, 46, 47, 48, 49, 50, 51, 52
+*MATERIAL, NAME=STEEL
+*ELASTIC
+200000, 0
+*MATERIAL, NAME=PLATE
+*ELASTIC
+100000, 0
+*SOLID SECTION, ELSET=BOLT, MATERIAL=STEEL
+*SOLID SECTION, ELSET=PLATES, MATERIAL=PLATE
+*SURFACE, NAME=CUT
+1, S2
+*SURFACE, NAME=LOWER
+4, S2
+*SURFACE, NAME=UPPER
+5, S1
+*PRE-TENSION SECTION, SURFACE=CUT, NODE=99
+0, 0, 1
+*SURFACE INTERACTION, NAME=DRY
+*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR
+2500000
+*CONTACT PAIR, INTERACTION=DRY, TYPE=SURFACE TO SURFACE
+UPPER, LOWER
+** The head: the bolt's top and the upper plate's top move up and down as one.
+*EQUATION
+2
+10, 3, 1, 9, 3, -1
+2
+11, 3, 1, 9, 3, -1
+2
+12, 3, 1, 9, 3, -1
+2
+49, 3, 1, 9, 3, -1
+2
+50, 3, 1, 9, 3, -1
+2
+51, 3, 1, 9, 3, -1
+2
+52, 3, 1, 9, 3, -1
+*BOUNDARY
+NALL, 1, 2
+1, 3, 3
+2, 3, 3
+3, 3, 3
+4, 3, 3
+21, 3, 3
+22, 3, 3
+23, 3, 3
+24, 3, 3
+** 1. Preload.
+*STEP
+*STATIC
+*CLOAD
+99, 1, 30000
+*NODE PRINT, NSET=NALL
+U
+*NODE PRINT, NSET=HOLD
+U
+*EL PRINT, ELSET=BOLT
+S
+*SECTION PRINT, SURFACE=CUT, NAME=FORCE
+SOF
+*CONTACT PRINT, SLAVE=UPPER, MASTER=LOWER
+CF
+*END STEP
+** 2. The bolt's length locked, and 15000 N at the head.
+*STEP
+*STATIC
+*BOUNDARY, FIXED
+99, 1, 1
+*CLOAD, OP=NEW
+9, 3, 15000
+*END STEP
+** 3. The same load halfway into each plate instead.
+*STEP
+*STATIC
+*CLOAD, OP=NEW
+45, 3, 3750
+46, 3, 3750
+47, 3, 3750
+48, 3, 3750
+25, 3, -3750
+26, 3, -3750
+27, 3, -3750
+28, 3, -3750
+*END STEP
+** 4. Past separation: 50000 N at the head.
+*STEP
+*STATIC
+*CLOAD, OP=NEW
+9, 3, 50000
+*END STEP
+** 5. Unloaded again.
+*STEP
+*STATIC
+*CLOAD, OP=NEW
+9, 3, 0
+*END STEP

@@ -382,7 +382,7 @@ class Strip(Joint):
     and `front` past a load `off` it, a line across the plate, or with `less`, a couple: the load
     there, and as much the other way that far off. The plane it presses on is the face the two
     share, by symmetry. The head bears on its washer past the hole alone; where it bears all along,
-    as the ring's sides would let it, the plates press up to a tenth nearer."""
+    as the ring's sides would let it, the plates press up to 11% nearer."""
 
     @staticmethod
     def strains(n, dx, dz, x, wide):
@@ -608,6 +608,39 @@ def counterbored():
         )
 
 
+def thin_webs():
+    parts = (0.1, 0.25, 0.5, 0.75, 1.0)
+    print(
+        "\nTwo like plates, one sunk to leave a web under the head: the screw's force in CalculiX,"
+        " in ours, and the most the formula gives, at a load of",
+        *parts,
+        "of the preload",
+    )
+    for thick, web, across, forces in (
+        (15.0, 6.4, 18.0, (33476, 33396, 33465, 33981, 35326)),
+        (15.0, 4.0, 22.995, (33566, 33552, 33905, 34978, 37079)),
+        (15.0, 2.5, 18.0, (33602, 33677, 34168, 35271, 37554)),
+        (15.0, 1.5, 18.0, (33569, 33732, 34422, 35776, 39854)),
+        (15.0, 2.5, 22.995, (33582, 33658, 34372, 36664, 40778)),
+        (10.0, 4.0, 22.995, (33427, 33278, 33795, 35497, 38382)),
+        (10.0, 2.5, 18.0, (33445, 33407, 34013, 35593, 38704)),
+    ):
+        layers = [(5.5, 40.0, web, STEEL), (5.5, 40.0, thick, STEEL), (*WASHER, STEEL)]
+        screw, _, _, plates = formula(layers, head=NUT)
+        share = plates / (screw + plates)
+        joint = Round(layers, [(20.0, 40.0)], below=(across / 2, 40.0, thick - web))
+        loads = [part * PRELOAD for part in parts]
+        _, ours = joint.pulled(loads, joint.apart((20.0, 40.0)))
+        line(
+            thick,
+            web,
+            across,
+            ", ".join(str(force) for force in forces),
+            ", ".join(f"{answer.screw:.0f}" for answer in ours),
+            ", ".join(f"{max(PRELOAD + share * load, load):.0f}" for load in loads),
+        )
+
+
 def thin_elsewhere():
     print(
         "\nA thin plate in other places, as the last table: steel, then aluminium; the load on rings at"
@@ -753,6 +786,49 @@ def heels():
         line(thick, wide, back, off, f"{heel:.1f}", f"{heel / thick:.2f}")
 
 
+def rule(thick, edge):
+    """The share that the lever's rule gives two equal steel plates and two washers, and its heel."""
+    plate = (5.5, edge, float(thick), STEEL)
+    screw, _, _, plates = formula([(*WASHER, STEEL), plate, plate, (*WASHER, STEEL)])
+    return plates / (screw + plates), min(edge, 1.5 * thick)
+
+
+def in_calculix():
+    parts = (0.1, 0.25, 0.5, 0.75, 1.0)
+    print(
+        "\nBrackets 40 across, in CalculiX, by the lever's rule at an entry of 1, and by ours: the"
+        " screw's force over the preload, at a load of",
+        *parts,
+        "of it",
+    )
+    for thick, back, off, forces in (
+        (5, 20, 20, (33930, 38996, 56156, 77609, 97385)),
+        (5, 20, 40, (33404, 52783, 90353, 124452, 158458)),
+        (10, 20, 20, (33500, 34473, 42624, 55395, 69256)),
+        (10, 20, 40, (33786, 39458, 58637, 80451, 103271)),
+        (10, 60, 40, (33779, 39397, 57956, 78344, 99318)),
+        (15, 20, 20, (33539, 33846, 38094, 51101, 67014)),
+        (15, 20, 40, (33636, 35752, 52159, 76390, 99980)),
+    ):
+        share, heel = rule(thick, 20.0)
+        pulls = [part * (1 + off / heel) for part in parts]
+        joint = Strip(float(thick), float(off), wide=40.0, back=float(back))
+        _, ours = joint.pulled([part * PRELOAD for part in parts], joint.apart)
+        line(
+            thick,
+            back,
+            off,
+            *(
+                ", ".join(f"{screw:.3f}" for screw in row)
+                for row in (
+                    [force / PRELOAD for force in forces],
+                    [max(1 + share * pull, pull) for pull in pulls],
+                    [answer.screw / PRELOAD for answer in ours],
+                )
+            ),
+        )
+
+
 def levers():
     print(
         "\nThe lever's rule against the same brackets, and against a moment alone, for an entry of 1 and of a half:"
@@ -781,10 +857,7 @@ def levers():
         (10, 24, 12, None),
     ):
         edge = min(wide / 2, back)
-        screw, _, _, plates = formula(
-            [(*WASHER, STEEL), *[(5.5, edge, float(thick), STEEL)] * 2, (*WASHER, STEEL)]
-        )
-        share, heel = plates / (screw + plates), min(edge, 1.5 * thick)
+        share, heel = rule(thick, edge)
         joint = Strip(
             float(thick),
             off or 40.0,
@@ -855,9 +928,11 @@ if __name__ == "__main__":
         five_mm,
         under_the_heads,
         counterbored,
+        thin_webs,
         bracket,
         heels,
         moments,
+        in_calculix,
         levers,
         eases,
         thin_plates,
