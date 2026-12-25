@@ -226,6 +226,11 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "materials": {
+                "description": "The most materials a document may have.",
+                "minimum": 0,
+                "type": "integer"
+              },
               "parameters": {
                 "description": "The most parameters a document may have.",
                 "minimum": 0,
@@ -305,6 +310,7 @@
               "log_events",
               "log_read_bytes",
               "log_read_events",
+              "materials",
               "parameters",
               "published_reads",
               "query",
@@ -5063,6 +5069,11 @@
               }
             ]
           },
+          "MaterialId": {
+            "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
+          },
           "MirrorPlane": {
             "anyOf": [
               {
@@ -5097,7 +5108,7 @@
             "description": "A draft's neutral plane: xy, xz, or yz, the origin's planes, their normals +Z, -Y, and +X, or a planar face of the base's solid by its stable name, its normal the face's outward one. Each drafted face turns about its line on this plane, and its normal is the pull. Or a plane feature by its ID, of a plane before the draft, its normal the plane's own, its reversed taken."
           },
           "NewFeature": {
-            "description": "A feature as the document writes it, to add to the timeline. Its id may be left out, for one the core makes that no feature holds, and its v, for the type's current version. A fingerprint is refused, but for null: a commit writes it. Each member the feature may leave out (its id, v, note, and fingerprint, and a pad's or revolve's base) may be given as null, which is the same as leaving it out.",
+            "description": "A feature as the document writes it, to add to the timeline. Its id may be left out, for one the core makes, and its v, for the type's current version. A fingerprint is refused, but for null: a commit writes it. Any member the feature may leave out, but suppressed, may be given as null, which is the same as leaving it out.",
             "oneOf": [
               {
                 "description": "A box from `position` (its lowest corner), `length` along x, `width` along y, and\n`height` along z.",
@@ -6022,7 +6033,18 @@
                     "type": "null"
                   }
                 ],
-                "description": "Its ID: null, or left out, for one the core makes that no feature holds."
+                "description": "Its ID: null, or left out, for one the core makes."
+              },
+              "material": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/MaterialId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The material of the body this feature starts, by its ID: only on a feature that makes a solid and has no base. Null or left out, the body has the part's."
               },
               "name": {
                 "$ref": "#/$defs/Name"
@@ -8421,6 +8443,10 @@
               "id": {
                 "$ref": "#/$defs/FeatureId"
               },
+              "material": {
+                "$ref": "#/$defs/MaterialId",
+                "description": "The material of the body this feature starts, by its ID, in place of the part's: only\non a feature that makes a solid and has no `base` (left out when the body has the\npart's)."
+              },
               "name": {
                 "$ref": "#/$defs/Name"
               },
@@ -8849,6 +8875,11 @@
                 "type": "object"
               }
             ]
+          },
+          "MaterialId": {
+            "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
           },
           "Measure": {
             "description": "A volume (mm³) or area (mm²): a number, to at most 6 decimals.",
@@ -10314,7 +10345,7 @@
             "type": "string"
           },
           "FieldValue": {
-            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or a note removed). Where the field takes an expression, a string starting with = is one."
+            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or one it may leave out). Where the field takes an expression, a string starting with = is one."
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -10340,7 +10371,7 @@
           },
           "value": {
             "$ref": "#/$defs/FieldValue",
-            "description": "The field's whole new value, read as the document reads that field: to add a circle\nto a sketch, set its `circles`. A note set to null is removed."
+            "description": "The field's whole new value, read as the document reads that field: to add a circle\nto a sketch, set its `circles`. Null takes out a member the feature may leave out,\nsuch as its note or its material."
           }
         },
         "required": [
@@ -10525,7 +10556,7 @@
             "type": "string"
           },
           "FieldValue": {
-            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or a note removed). Where the field takes an expression, a string starting with = is one."
+            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or one it may leave out). Where the field takes an expression, a string starting with = is one."
           },
           "Model": {
             "additionalProperties": false,
@@ -12112,6 +12143,10 @@
               "id": {
                 "$ref": "#/$defs/FeatureId"
               },
+              "material": {
+                "$ref": "#/$defs/MaterialId",
+                "description": "The material of the body this feature starts, by its ID, in place of the part's: only\non a feature that makes a solid and has no `base` (left out when the body has the\npart's)."
+              },
               "name": {
                 "$ref": "#/$defs/Name"
               },
@@ -12540,6 +12575,11 @@
                 "type": "object"
               }
             ]
+          },
+          "MaterialId": {
+            "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
           },
           "Measure": {
             "description": "A volume (mm³) or area (mm²): a number, to at most 6 decimals.",
@@ -14916,7 +14956,7 @@
         "readOnlyHint": true,
         "title": "Outline"
       },
-      "description": "The document's outline, one line a feature with its values, as `silico show` prints it. Its parameters come first, a line each.",
+      "description": "The document's outline, one line a feature with its values, as `silico show` prints it. Its parameters, then its materials, come first, a line each.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -15268,7 +15308,7 @@
                 "description": "`outline`'s result.",
                 "properties": {
                   "outline": {
-                    "description": "The outline: each feature's ID, name, type, and values, with its stored fingerprint,\na line each, its note on the line after; then the bodies. Before the features, if the\ndocument has any parameters, a line `parameters`, then each one's name, kind, and value\nas the document writes it, an expression followed by its value in parentheses (a\nlength's or an angle's rounded as the document writes one), or (?) where it doesn't\nevaluate, a line each, its note on the line after.",
+                    "description": "The outline: each feature's ID, name, type, and values, with its stored fingerprint,\na line each, its note on the line after; then the bodies. Before the features, if the\ndocument has any parameters, a line `parameters`, then each one's name, kind, and value\nas the document writes it, an expression followed by its value in parentheses (a\nlength's or an angle's rounded as the document writes one), or (?) where it doesn't\nevaluate, a line each, its note on the line after. Then, if it has any materials, a\nline `materials`, then each one's ID, name, and numbers, a line each, in ID order, its\nsource, library, and note each on a line after it. Then the part's material, if it has\none: `material`, its ID, and its name, or (?) where no material has the ID. A feature's\nown material follows its values, likewise.",
                     "type": "string"
                   }
                 },
@@ -33497,6 +33537,69 @@
             ],
             "type": "object"
           },
+          "DiffMaterialChange": {
+            "additionalProperties": false,
+            "description": "One change to a document's materials: a material added or removed, one of its keys, or\nthe part's material.",
+            "properties": {
+              "after": {
+                "$ref": "#/$defs/DiffMaterialValue"
+              },
+              "before": {
+                "$ref": "#/$defs/DiffMaterialValue"
+              },
+              "field": {
+                "description": "The key that changed, or `material` for the part's. Null for a material added or\nremoved.",
+                "enum": [
+                  "name",
+                  "density",
+                  "elastic_modulus",
+                  "poisson_ratio",
+                  "thermal_expansion",
+                  "yield_strength",
+                  "tensile_strength",
+                  "shear_strength",
+                  "source",
+                  "library",
+                  "note",
+                  "material",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "material": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/MaterialId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The material, by ID. Null for a change of the part's: the document's `material`."
+              },
+              "name": {
+                "description": "Its name: as `to` has it, or, for a material removed, as `from` had it. Null for the\npart's.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "after",
+              "before",
+              "field",
+              "material",
+              "name"
+            ],
+            "type": "object"
+          },
+          "DiffMaterialValue": {
+            "description": "With a field, its value on that side, as the document writes it: a number, a string, or null where the material has none; and for the part's, the material's ID, or null for none. With field null, the material's place in that side's list, in ID order, from 0: null where it isn't there."
+          },
           "DiffParameterChange": {
             "additionalProperties": false,
             "description": "One change to a document's parameters: a parameter's place in the list, or one of its\nfields.",
@@ -33655,6 +33758,11 @@
           },
           "FeatureId": {
             "description": "A feature's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u).",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
+          },
+          "MaterialId": {
+            "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
             "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
             "type": "string"
           },
@@ -33898,6 +34006,13 @@
                     ],
                     "description": "The revision compared from: the request's, or, for null, the session's then; or\n\"disk\", the session's file as the command read it."
                   },
+                  "materials": {
+                    "description": "Each change to the document's materials from `from` to `to`, in `to`'s ID order (one\nadded, or each of its keys that changed, in the order the document writes them), then\neach material removed, in `from`'s, then the part's `material`, if it changed. Never\none moved: their order is their IDs'. Empty if they're the same. A feature's own\n`material` is in `changes`.",
+                    "items": {
+                      "$ref": "#/$defs/DiffMaterialChange"
+                    },
+                    "type": "array"
+                  },
                   "parameters": {
                     "description": "Each change to the document's parameters from `from` to `to`, in `to`'s list order (a\nparameter's change of place first, then its fields in the order the document writes\nthem: kind, value, note), then each parameter removed, in `from`'s order, as `changes`\norders the features. Empty if their parameters are the same.",
                     "items": {
@@ -33924,6 +34039,7 @@
                 "required": [
                   "changes",
                   "from",
+                  "materials",
                   "parameters",
                   "to"
                 ],
@@ -37607,7 +37723,7 @@
       "inputSchema": {
         "$defs": {
           "FieldValue": {
-            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or a note removed). Where the field takes an expression, a string starting with = is one."
+            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or one it may leave out). Where the field takes an expression, a string starting with = is one."
           },
           "SettableField": {
             "description": "Which of the parameter's fields to set: its value or its note. Its kind can't be set, and its name is `rename_parameter`'s.",
@@ -37825,7 +37941,7 @@
             "type": "string"
           },
           "FieldValue": {
-            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or a note removed). Where the field takes an expression, a string starting with = is one."
+            "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or one it may leave out). Where the field takes an expression, a string starting with = is one."
           },
           "Model": {
             "additionalProperties": false,

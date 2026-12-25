@@ -114,6 +114,10 @@
         }
       ]
     },
+    "Density": {
+      "description": "A density in kilograms per cubic metre: a number, to at most 6 decimals. An exponent is read exactly; Silico writes plain decimals.",
+      "type": "number"
+    },
     "DepthTo": {
       "description": "Where a drill point's hole is measured to: its shoulder, where the wall ends and the\ncone begins (SolidWorks' Depth to Shoulder; FreeCAD's default), or its tip, the cone's\napex (Depth to Tip; FreeCAD's `DrillForDepth`).",
       "enum": [
@@ -189,6 +193,10 @@
       "description": "An element of an earlier feature's solid, by its name in Silico's form (feature.type.Kind(...)), never by its number. A sketch's elements appear only as sources in what a feature made of them, by ID (sketch.sketch.Edge.<id>, sketch.sketch.Vertex.<id>), its only region sketch.sketch.Face1: a pad's side face is pad.pad.Face(G sketch.sketch.Edge.<id>). A copy a pattern or mirror placed is pattern.type.Kind(C<instance> <name>), of an element of a feature's tool, or pattern.type.Kind(S<instance> <name>), of an element of the base solid; its instance its steps from the original along each direction, direction 1 first, trailing zeros left off (C2, C2,1, S1). A hole's element is named from the role of the curve or point of its profile it came of, at one of its sketch's points, the role between the source's letter and the point: hole.hole.Face(G wall sketch.sketch.Vertex.<id>), the wall of the hole at that point. A helix's side faces and edges carry the turn they lie in, from 1, between the source's letter and the source: helix.helix.Face(G turn2 sketch.sketch.Edge.<id>), its start and end faces none.",
       "minLength": 1,
       "type": "string"
+    },
+    "Expansion": {
+      "description": "A thermal expansion in millionths per kelvin: a number, to at most 6 decimals. An exponent is read exactly; Silico writes plain decimals.",
+      "type": "number"
     },
     "Expression": {
       "description": "An expression: a string starting with =, worked out from the document's parameters. ASCII, spaces (U+0020) around any token. Numbers: 10, 2.5, .5, 1e3, at most 17 significant digits and a plain decimal of at most 32 characters, never a sign (-8 is minus 8) or a comma. Unit words after a number or a closing parenthesis: mm, cm, m, in, ft (lengths, held in millimetres) and deg, rad (angles, held in degrees). Operators: + - * / and ^ (above unary minus and right to left: -2^2 is -4, 2^3^2 is 512), unary minus, and parentheses. pi; parameters by name; and the functions sin, cos, tan (of an angle), asin, acos, atan, atan2 (giving an angle), sqrt, abs, min, max, floor, ceil, round (half away from zero), exp, ln, log10, pow, and hypot, their arguments separated by commas. Units must agree in +, -, min, max, hypot, and atan2, where a bare number takes the other side's length or angle unit (width - 8 is a length). The result is exactly its place's kind: a length, an angle, or a number with no unit (=40 is no length: write 40 or =40 mm). Lower-case grammar words; reserved in any case: the units, the functions, pi, e, tau, log, true, false, if, and, or, not, mod. At most 1000 bytes after its =, as given and as written, nested at most 64 deep; evaluated in f64 on libm, a parameter's value never rounded.",
@@ -1089,6 +1097,10 @@
         "id": {
           "$ref": "#/$defs/FeatureId"
         },
+        "material": {
+          "$ref": "#/$defs/MaterialId",
+          "description": "The material of the body this feature starts, by its ID, in place of the part's: only\non a feature that makes a solid and has no `base` (left out when the body has the\npart's)."
+        },
         "name": {
           "$ref": "#/$defs/Name"
         },
@@ -1513,6 +1525,77 @@
           "type": "object"
         }
       ]
+    },
+    "Material": {
+      "additionalProperties": false,
+      "description": "A material: an ID, a name, and the numbers it has, each a plain number (no expression); each key but id and name is left out where it isn't known.",
+      "properties": {
+        "density": {
+          "$ref": "#/$defs/Density",
+          "description": "Its density: above 0 and at most 100000 kg/m³."
+        },
+        "elastic_modulus": {
+          "$ref": "#/$defs/Stress",
+          "description": "Its modulus of elasticity (Young's): above 0 and at most 10000000 MPa."
+        },
+        "id": {
+          "$ref": "#/$defs/MaterialId"
+        },
+        "library": {
+          "description": "The library's row it was copied from, by its name: 1 to 1000 bytes. Only a material\ncopied from the library has one.",
+          "maxLength": 1000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "description": "What people call it: 1 to 64 bytes. Two may share one.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "note": {
+          "description": "A note about it: 1 to 1000 bytes.",
+          "maxLength": 1000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "poisson_ratio": {
+          "$ref": "#/$defs/Proportion",
+          "description": "Its Poisson's ratio: above -1 and below 0.5."
+        },
+        "shear_strength": {
+          "$ref": "#/$defs/Stress",
+          "description": "Its ultimate shear strength: above 0 and at most 1000000 MPa."
+        },
+        "source": {
+          "description": "Where its numbers are from: 1 to 1000 bytes.",
+          "maxLength": 1000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "tensile_strength": {
+          "$ref": "#/$defs/Stress",
+          "description": "Its ultimate tensile strength: above 0 and at most 1000000 MPa."
+        },
+        "thermal_expansion": {
+          "$ref": "#/$defs/Expansion",
+          "description": "Its linear thermal expansion: from -1000 to 1000 millionths per kelvin."
+        },
+        "yield_strength": {
+          "$ref": "#/$defs/Stress",
+          "description": "Its yield strength: above 0 and at most 1000000 MPa."
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "MaterialId": {
+      "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
+      "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+      "type": "string"
     },
     "Measure": {
       "description": "A volume (mm³) or area (mm²): a number, to at most 6 decimals.",
@@ -2632,6 +2715,10 @@
       "pattern": "^([0123456789abcdefghjkmnpqrstvwxyz]{8}|origin|x_axis|y_axis)$",
       "type": "string"
     },
+    "Stress": {
+      "description": "A stress in megapascals: a number, to at most 6 decimals. An exponent is read exactly; Silico writes plain decimals.",
+      "type": "number"
+    },
     "SweepOrientation": {
       "description": "How a sweep's profile turns as it's swept along its path (docs/ports/sweep.md, decision\n4): `follow`, keeping its angle to the path (SolidWorks' *Follow Path*, Fusion's\n*Perpendicular*), or `fixed`, kept parallel to where it starts (SolidWorks' *Keep Normal\nConstant*, Fusion's *Parallel*).",
       "enum": [
@@ -2722,6 +2809,18 @@
       "items": {
         "$ref": "#/$defs/Feature"
       },
+      "type": "array"
+    },
+    "material": {
+      "$ref": "#/$defs/MaterialId",
+      "description": "The part's material, by its ID: every body's but one whose first feature has a\n`material` of its own (left out when the part has none)."
+    },
+    "materials": {
+      "description": "The materials the part and its bodies may have, at most 1,000, written in ID order (left out when there are none).",
+      "items": {
+        "$ref": "#/$defs/Material"
+      },
+      "maxItems": 1000,
       "type": "array"
     },
     "naming": {

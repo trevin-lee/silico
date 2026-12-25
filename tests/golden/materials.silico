@@ -1,0 +1,39 @@
+{
+  "silico": 1,
+  "units": {"length": "mm", "resolution": "1nm"},
+  "naming": 11,
+  "materials": [
+    {"id": "a6082t05", "name": "EN AW-6082-T6", "density": 2700, "elastic_modulus": 70000, "poisson_ratio": 0.3, "thermal_expansion": 23, "yield_strength": 260, "tensile_strength": 310, "shear_strength": 186, "source": "EN 755-2; EN 1999-1-1", "library": "EN AW-6082-T6, extrusion, over 5 to 15 mm", "note": "Shear strength taken as 0.6 of the tensile"},
+    {"id": "abs00000", "name": "ABS"},
+    {"id": "f0am0001", "name": "Foam \"Weiß\"", "density": 60.5, "elastic_modulus": 0.15, "poisson_ratio": -0.7},
+    {"id": "g7972000", "name": "Low-expansion glass", "density": 2210, "elastic_modulus": 67600, "poisson_ratio": 0.17, "thermal_expansion": 0},
+    {"id": "s355j216", "name": "S355J2", "density": 7850, "elastic_modulus": 210000, "poisson_ratio": 0.3, "thermal_expansion": 12, "yield_strength": 355, "tensile_strength": 470, "note": "Certificate asked for"},
+    {"id": "zrw20800", "name": "Zirconium tungstate", "thermal_expansion": -8.7}
+  ],
+  "material": "a6082t05",
+  "features": [
+    {
+      "id": "b0000001",
+      "type": "box",
+      "v": 1,
+      "name": "Cover",
+      "position": [0, 0, 15],
+      "length": 60,
+      "width": 40,
+      "height": 10,
+      "fingerprint": {"volume": 24000, "area": 6800, "center": [30, 20, 20], "bbox": [0, 0, 15, 60, 40, 25], "faces": 6, "edges": 12, "vertices": 8}
+    },
+    {
+      "id": "b0000002",
+      "type": "box",
+      "v": 1,
+      "name": "Base",
+      "position": [0, 0, 0],
+      "length": 60,
+      "width": 40,
+      "height": 15,
+      "material": "s355j216",
+      "fingerprint": {"volume": 36000, "area": 7800, "center": [30, 20, 7.5], "bbox": [0, 0, 0, 60, 40, 15], "faces": 6, "edges": 12, "vertices": 8}
+    }
+  ]
+}
