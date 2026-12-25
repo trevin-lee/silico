@@ -526,8 +526,9 @@ fn every_example_holds_to_its_tools_schemas() {
     // its two results (a tangent chain, and a face unchanged), and its two refusals; and
     // M7.5's 19: parameters' request and its two results (a document taken, and one
     // refused), add_parameter's 3, set_parameter's 4, rename_parameter's 4, and
-    // remove_parameter's 5.
-    assert_eq!(seen, 236);
+    // remove_parameter's 5; and #517's, commit's result where it writes nothing and finds
+    // the file changed.
+    assert_eq!(seen, 237);
 }
 
 #[test]
@@ -604,7 +605,7 @@ fn no_tools_schema_gives_a_format() {
 /// 2,370, `parameters` 1,842, `rename_parameter` 1,655, and `remove_parameter` 1,480. Then
 /// each input schema lost its root's `title` and `description`, 9,607 bytes, 813 of them
 /// kept as facts in the tools' own descriptions: 171,076, and 171,170 with #790's 94 on
-/// `sketch_extend`.
+/// `sketch_extend`; and 171,289 with #517's `outside`, `commit` 90 more and `text` 29.
 ///
 /// This is a ratchet: it falls to the next thousand above what each trim reaches, rises only
 /// for a new tool, by a reviewed edit that names the tool and its bytes, and never passes

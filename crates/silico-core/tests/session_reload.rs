@@ -15,8 +15,8 @@ use silico_core::ErrorCode;
 use silico_core::cache::Cache;
 use silico_core::command::wire::Named;
 use silico_core::command::{
-    CheckModel, Closed, ModelChoice, ReadCommand, Response, Revision, SessionId, Sessions,
-    TextAnswer, Transaction,
+    CheckModel, Closed, FoundOutside, ModelChoice, ReadCommand, Response, Revision, SessionId,
+    Sessions, TextAnswer, Transaction,
 };
 use silico_core::document::json::Node;
 use silico_core::fake::FakeKernel;
@@ -644,7 +644,10 @@ fn a_commit_that_writes_nothing_over_a_file_changed_outside_ends_and_the_next_co
     // The transaction's document is the one begin saw: nothing to write, nothing lost, and
     // no rebuild waited for.
     let commit = answer(f.sessions.commit(&f.id));
-    assert!(!commit.result.unwrap().written);
+    let committed = commit.result.unwrap();
+    assert!(!committed.written);
+    // Said, so whoever reads the result doesn't take the file for the document (#517).
+    assert_eq!(committed.outside, Some(FoundOutside::Changed));
     assert_eq!(f.boxes(), 0);
     let session = commit.session.unwrap();
     assert_eq!(
@@ -726,10 +729,163 @@ fn a_commit_that_writes_nothing_over_a_gone_file_ends() {
     answer(f.sessions.begin(&f.id)).result.unwrap();
     std::fs::remove_file(&f.path).unwrap();
     let commit = answer(f.sessions.commit(&f.id));
-    assert!(!commit.result.unwrap().written);
+    let committed = commit.result.unwrap();
+    assert!(!committed.written);
+    assert_eq!(committed.outside, Some(FoundOutside::Gone));
     assert!(!commit.session.unwrap().transaction);
     assert_eq!(f.boxes(), 0);
     assert!(!f.path.exists());
+}
+
+/// What's done to a session's file outside it, given its path.
+type Meddling = fn(&Path);
+
+#[test]
+fn what_a_commit_that_writes_nothing_says_of_the_file_is_what_status_finds_of_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    // Each way another program may leave the file: the commit ends, says it, and leaves it
+    // as it is; and `status`'s `disk`, which compares the file for itself, says the same.
+    fn replaced(path: &Path, text: &str) {
+        let beside = path.with_extension("new");
+        std::fs::write(&beside, text).unwrap();
+        std::fs::rename(&beside, path).unwrap();
+    }
+    fn grown(path: &Path, len: u64) {
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_len(len).unwrap();
+    }
+    // MAX_INPUT_LEN, 4 × 16 MiB: the most Silico reads of a document.
+    const MOST: u64 = 4 * 16 * 1024 * 1024;
+    let cases: [(&str, Meddling, Option<FoundOutside>); 11] = [
+        ("left alone", |_| {}, None),
+        (
+            "replaced by its own bytes",
+            |path| replaced(path, BLOCK),
+            None,
+        ),
+        (
+            "a link to its own bytes",
+            |path| {
+                let moved = path.with_extension("moved");
+                std::fs::rename(path, &moved).unwrap();
+                std::os::unix::fs::symlink(&moved, path).unwrap();
+            },
+            None,
+        ),
+        (
+            "other bytes, the same size",
+            |path| std::fs::write(path, longer()).unwrap(),
+            Some(FoundOutside::Changed),
+        ),
+        (
+            "emptied",
+            |path| std::fs::write(path, "").unwrap(),
+            Some(FoundOutside::Changed),
+        ),
+        (
+            "not text",
+            |path| std::fs::write(path, [0xff, 0x00]).unwrap(),
+            Some(FoundOutside::Changed),
+        ),
+        (
+            "as long as Silico reads",
+            |path| grown(path, MOST),
+            Some(FoundOutside::Changed),
+        ),
+        (
+            "a byte longer",
+            |path| grown(path, MOST + 1),
+            Some(FoundOutside::Unreadable),
+        ),
+        (
+            "a directory",
+            |path| {
+                std::fs::remove_file(path).unwrap();
+                std::fs::create_dir(path).unwrap();
+            },
+            Some(FoundOutside::Unreadable),
+        ),
+        (
+            "not this user's to read",
+            |path| {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+            },
+            Some(FoundOutside::Unreadable),
+        ),
+        (
+            "a link to nothing",
+            |path| {
+                std::fs::remove_file(path).unwrap();
+                std::os::unix::fs::symlink(path.with_extension("none"), path).unwrap();
+            },
+            Some(FoundOutside::Gone),
+        ),
+    ];
+    for (what, leave, found) in cases {
+        let f = opened(BLOCK);
+        answer(f.sessions.begin(&f.id)).result.unwrap();
+        leave(&f.path);
+        let commit = answer(f.sessions.commit(&f.id));
+        let committed = commit.result.unwrap();
+        assert_eq!(
+            (committed.written, committed.outside),
+            (false, found),
+            "{what}"
+        );
+        assert!(!commit.session.unwrap().transaction, "{what}");
+        // A rebuild waited for only where the file is as held (BLOCK's one box).
+        assert_eq!(f.boxes(), usize::from(found.is_none()), "{what}");
+        let deadline = std::time::Instant::now() + HANG;
+        let disk = loop {
+            if let Some(disk) = f.sessions.disk(&f.id).unwrap() {
+                break disk;
+            }
+            assert!(std::time::Instant::now() < deadline, "{what}: not compared");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        let said = found.map_or("unchanged", FoundOutside::word);
+        assert_eq!(disk.word(), said, "{what}");
+    }
+}
+
+#[test]
+fn a_commit_that_writes_nothing_over_a_file_changed_outside_gives_the_gates_problems_alone() {
+    // A block of no length, which the gate refuses, and its file changed since: the commit
+    // says both.
+    let flat = BLOCK.replace(r#""length": 40"#, r#""length": 0"#);
+    let f = opened(&flat);
+    answer(f.sessions.begin(&f.id)).result.unwrap();
+    f.write(BLOCK);
+    let committed = answer(f.sessions.commit(&f.id)).result.unwrap();
+    assert!(!committed.written);
+    assert_eq!(committed.outside, Some(FoundOutside::Changed));
+    assert_eq!(committed.problems.total(), 1);
+    assert_eq!(committed.problems.errors()[0].parameter(), Some("length"));
+}
+
+#[test]
+fn a_commit_says_nothing_of_a_file_as_the_session_holds_it_nor_of_one_it_wrote() {
+    // As the session read it: nothing to write, and the file matches.
+    let f = opened(BLOCK);
+    answer(f.sessions.begin(&f.id)).result.unwrap();
+    let kept = answer(f.sessions.commit(&f.id)).result.unwrap();
+    assert_eq!((kept.written, kept.outside), (false, None));
+    // As the session wrote it itself: the edit's own commit, then a commit of nothing.
+    let set = f.set_length(Revision::OPENED, "41").result.unwrap();
+    let wrote = set.commit.unwrap();
+    assert_eq!((wrote.written, wrote.outside), (true, None));
+    answer(f.sessions.begin(&f.id)).result.unwrap();
+    let again = answer(f.sessions.commit(&f.id)).result.unwrap();
+    assert_eq!((again.written, again.outside), (false, None));
+    // A Save As writes elsewhere, whatever its own file holds now.
+    answer(f.sessions.begin(&f.id)).result.unwrap();
+    f.write(&higher());
+    let to = f.path.with_file_name("b.silico");
+    let saved = answer(f.sessions.save_as(&f.id, &to, false))
+        .result
+        .unwrap();
+    assert_eq!((saved.written, saved.outside), (true, None));
+    assert_eq!(f.file(), higher());
 }
 
 #[test]
@@ -908,6 +1064,55 @@ fn a_file_changed_while_a_transactions_commit_rebuilds_has_the_commits_advice() 
     assert!(commit.session.as_ref().unwrap().transaction);
     assert_eq!(the_error(&commit), commit_conflict(&f.path, 2));
     assert_eq!(f.file(), higher());
+}
+
+#[test]
+fn a_commit_that_writes_nothing_says_of_a_file_changed_while_it_rebuilt() {
+    // #517: the file as held when the commit read it, then, as it waits for the rebuild,
+    // left otherwise: read again, it's said, beside what the rebuild found, the block's
+    // drift (41 long, its fingerprint a 40's); and the transaction's ended.
+    let cases: [(&str, Meddling, FoundOutside); 2] = [
+        (
+            "changed",
+            |path| std::fs::write(path, higher()).unwrap(),
+            FoundOutside::Changed,
+        ),
+        (
+            "gone",
+            |path| std::fs::remove_file(path).unwrap(),
+            FoundOutside::Gone,
+        ),
+    ];
+    for (what, leave, found) in cases {
+        let f = opened(&longer());
+        answer(f.sessions.begin(&f.id)).result.unwrap();
+        let hold = f.kernel.hold(is_box);
+        let running = f.sessions.commit(&f.id);
+        assert!(f.kernel.wait_running(1, HANG));
+        leave(&f.path);
+        hold.release();
+        let commit = answer(running);
+        assert!(!commit.session.as_ref().unwrap().transaction, "{what}");
+        let committed = commit.result.unwrap();
+        assert_eq!(
+            (committed.written, committed.outside),
+            (false, Some(found)),
+            "{what}"
+        );
+        let codes: Vec<_> = committed
+            .problems
+            .errors()
+            .iter()
+            .map(silico_core::Error::code)
+            .collect();
+        assert_eq!(codes, [ErrorCode::Drift], "{what}");
+        if found == FoundOutside::Changed {
+            // Left for the next command to reload, as any change is.
+            let next = f.text();
+            assert_eq!(Fixture::after(&next), (2, true));
+            assert_eq!(next.result.unwrap().text, higher());
+        }
+    }
 }
 
 #[test]

@@ -321,7 +321,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::Commit => (
             "Commit",
-            "End the session's transaction, saving its document with the fingerprints of what its edits reached. Refused as `conflict` if the file changed outside the session since: roll back, or begin again from the file, or save elsewhere with `path`. With `path`, saves to that file instead (Save As), which the session then holds.",
+            "End the session's transaction, saving its document with the fingerprints of what its edits reached. Refused as `conflict` if the file changed outside the session since: roll back, then begin again from the file; or save elsewhere with `path`. With nothing to write, it isn't refused for that: `outside` says how it found the file. With `path`, saves to that file instead (Save As), which the session then holds.",
         ),
         Command::Rollback => (
             "Roll back",
@@ -409,7 +409,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::Text => (
             "Document text",
-            "The document's text as the session holds it, or one feature's: of the document now, of a revision the session holds, or of the file on disk (`revision` `\"disk\"`). Taking the file's text into a transaction with `replace_text` doesn't make the file the transaction's own: its `commit` is still refused as a `conflict`; roll back, or save elsewhere with `path`.",
+            "The document's text as the session holds it, or one feature's: of the document now, of a revision the session holds, or of the file on disk (`revision` `\"disk\"`). Taking the file's text into a transaction with `replace_text` doesn't make the file the transaction's own: a `commit` that would write over the file is still refused as a `conflict`; roll back, or save elsewhere with `path`.",
         ),
         Command::Outline => (
             "Outline",
