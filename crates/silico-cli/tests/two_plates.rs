@@ -8,8 +8,8 @@
 //! **Compared byte for byte:** every reply's `structuredContent` with the recording's, as
 //! the bracket's are (`common/replay.rs`), each held to its tool's `outputSchema`.
 //!
-//! **Checked by hand,** never read from the recording: each body's volume, centre, and box
-//! from the spec's dimensions (prisms, cylinders, and the drill points' cones), every hole
+//! **Checked by hand,** never read from the recording: each body's volume, area, centre, and
+//! box from the spec's dimensions (prisms, cylinders, and the drill points' cones), every hole
 //! wall's name, axis, and radius, where the plates meet, and what each edit does to them.
 //! The 3MF holds a printable object for each body, and FreeCAD 1.1.3 (the oracle) reads the
 //! STEP back as two valid solids of the plates' volumes and boxes.
@@ -82,6 +82,20 @@ fn lower() -> Sum {
     let centroid = JOINT - 12.0 - point / 4.0;
     sum.add(-2.0 * section * point / 3.0, [30.0, 20.0, centroid]);
     sum
+}
+
+/// The drilled upper plate's area: its 60 by 40 by `thick` box's, less each hole's two
+/// circles, and each hole's wall.
+fn upper_area(thick: f64) -> f64 {
+    4_800.0 + 200.0 * thick + 2.0 * (2.0 * PI * CLEAR * thick - 2.0 * PI * CLEAR * CLEAR)
+}
+
+/// The drilled lower plate's area: its box's, less each hole's circle in its top, each
+/// hole's wall, and its drill point's cone, whose slant is r/sin 59°.
+fn lower_area() -> f64 {
+    let circle = PI * TAP * TAP;
+    let cone = circle / libm::sin(59.0 * PI / 180.0);
+    4_800.0 + 200.0 * JOINT + 2.0 * (2.0 * PI * TAP * 12.0 - circle + cone)
 }
 
 /// The plates joined and then drilled r 4.5 once at each point, through both.
@@ -435,17 +449,19 @@ fn record() -> Vec<String> {
 
 // --- The answers ---------------------------------------------------------------------------
 
-/// Each of `answer`'s bodies: its feature, against the volume and centre worked by hand.
-fn bodies(what: &str, answer: &Value, hand: &[(&str, Sum)]) {
+/// Each of `answer`'s bodies: its feature, against the volume and centre, and the area,
+/// worked by hand.
+fn bodies(what: &str, answer: &Value, hand: &[(&str, Sum, f64)]) {
     let bodies = answer["result"]["bodies"].as_array().unwrap();
     let features: Vec<&str> = bodies
         .iter()
         .map(|b| b["feature"].as_str().unwrap())
         .collect();
-    let expected: Vec<&str> = hand.iter().map(|(feature, _)| *feature).collect();
+    let expected: Vec<&str> = hand.iter().map(|(feature, ..)| *feature).collect();
     assert_eq!(features, expected, "{what}: {answer}");
-    for (body, (feature, sum)) in bodies.iter().zip(hand) {
+    for (body, (feature, sum, area)) in bodies.iter().zip(hand) {
         measured(&format!("{what}: {feature}"), &body["volume"], sum.volume);
+        measured(&format!("{what}: {feature}"), &body["area"], *area);
         centred(
             &format!("{what}: {feature}"),
             &body["center_of_mass"],
@@ -529,6 +545,9 @@ fn the_two_plates_session_replays_drills_both_bodies_and_measures_as_by_hand() {
         (upper(12.0).volume, 27_273.185_970),
         (whole[0] + whole[1], 57_806.589_802),
         (drilled_once(), 56_819.137_438),
+        (upper_area(10.0), 6_800.0 + 99.0 * PI),
+        (upper_area(12.0), 7_200.0 + 135.0 * PI),
+        (lower_area(), 8_324.811_108),
     ] {
         assert!((got - want).abs() < 1e-6, "{got} against {want}");
     }
@@ -541,31 +560,45 @@ fn the_two_plates_session_replays_drills_both_bodies_and_measures_as_by_hand() {
         plates[0].cuboid([0.0; 3], [60.0, 40.0, 15.0]);
         plates[1].cuboid([0.0, 0.0, 15.0], [60.0, 40.0, 25.0]);
         let [lower, upper] = plates;
-        [("p0000001", lower), ("p0000002", upper)]
+        [("p0000001", lower, 7_800.0), ("p0000002", upper, 6_800.0)]
     };
-    let drilled = |thick: f64| [("h0000001", upper(thick)), ("h0000002", lower())];
+    let drilled = |thick: f64| {
+        [
+            ("h0000001", upper(thick), upper_area(thick)),
+            ("h0000002", lower(), lower_area()),
+        ]
+    };
     bodies("the plates", masses[0], &undrilled());
     bodies("both holes undone", masses[1], &undrilled());
     bodies("drilled", masses[2], &drilled(10.0));
     bodies("12 thick", masses[3], &drilled(12.0));
     // The holes 5 along x: each volume the same, its centre pushed back by what they moved.
-    let moved = drilled(10.0).map(|(feature, mut sum)| {
+    let moved = drilled(10.0).map(|(feature, mut sum, area)| {
         let plate = if feature == "h0000001" {
             24_000.0
         } else {
             36_000.0
         };
         sum.moment[0] += (sum.volume - plate) * 5.0;
-        (feature, sum)
+        (feature, sum, area)
     });
     bodies("the points moved", masses[4], &moved);
     let mut joined = upper(10.0);
     let under = lower();
     joined.add(under.volume, under.centre());
-    bodies("joined", masses[5], &[("f0000001", joined)]);
+    // One body: the joint's face, the upper plate's underside, is inside it from either side.
+    let joint = 2_400.0 - 2.0 * PI * CLEAR * CLEAR;
+    let area = upper_area(10.0) + lower_area() - 2.0 * joint;
+    bodies("joined", masses[5], &[("f0000001", joined, area)]);
     let mut once = Sum::default();
     once.add(drilled_once(), [30.0, 20.0, 12.5]);
-    bodies("joined, then drilled", masses[6], &[("h0000001", once)]);
+    // The 60 by 40 by 25 box's area, less four circles, and two walls 25 long.
+    let area = 9_800.0 + 369.0 * PI;
+    bodies(
+        "joined, then drilled",
+        masses[6],
+        &[("h0000001", once, area)],
+    );
 
     // Both holes or neither: the misspelt parameter refused, with the one there is offered,
     // and rolled back to what was saved.
@@ -670,7 +703,7 @@ fn the_two_plates_session_replays_drills_both_bodies_and_measures_as_by_hand() {
     }
     assert_eq!(timeline["bodies"], json!(["p0000001", "p0000002"]));
 
-    // Rolled back each time: the file holds the plates as committed.
+    // The file on disk: the plates as committed, no edit after it having been saved.
     let saved: Value =
         serde_json::from_str(&std::fs::read_to_string(run.work.join("plates.silico")).unwrap())
             .unwrap();
@@ -687,24 +720,42 @@ fn the_two_plates_session_replays_drills_both_bodies_and_measures_as_by_hand() {
         ("h0000001", json!([0, 0, 15, 60, 40, 25]), whole[0]),
         ("h0000002", json!([0, 0, 0, 60, 40, 15]), whole[1]),
     ];
+    // A box's 6 faces, 12 edges, and 8 vertices, and for each hole a wall, its two rims and
+    // seam, and the seam's two ends; a drill point adds a cone, its seam and the edge of no
+    // length at its tip, and the tip.
+    let counts = [[8, 18, 12], [10, 22, 14]];
     for (feature, (id, bbox, volume)) in features[5..].iter().zip(&boxes) {
         assert_eq!(feature["id"], *id);
         assert_eq!(feature["fingerprint"]["bbox"], *bbox, "{feature}");
         measured(id, &feature["fingerprint"]["volume"], *volume);
     }
+    for (feature, counts) in features[5..].iter().zip(counts) {
+        let print = &feature["fingerprint"];
+        let got = ["faces", "edges", "vertices"].map(|kind| print[kind].as_u64().unwrap());
+        assert_eq!(got, counts, "{feature}");
+    }
 
-    // The 3MF: an object a body, each printable as M4.8 promises. A hole's wall meshed on
-    // chords leaves its metal a little over, never short, within what 0.1 mm chords leave.
+    // The 3MF: an object a body, each printable as M4.8 promises, in its body's box. A hole's
+    // wall meshed on chords leaves its metal a little over, never short: about 0.5 mm³ here,
+    // where one drill point is 24.7.
     let archive = std::fs::read(run.work.join("plates.3mf")).unwrap();
     let meshes = threemf::model(&archive);
     assert_eq!(meshes.len(), 2);
-    for (mesh, volume) in meshes.iter().zip(whole) {
+    for (mesh, (id, bbox, volume)) in meshes.iter().zip(&boxes) {
         let enclosed = threemf::printable(mesh);
         assert!(
-            enclosed > volume && enclosed - volume < 1e-3 * volume,
-            "{}: {enclosed} against {volume}",
-            mesh.name
+            enclosed > *volume && enclosed - volume < 1.0,
+            "{id}: {enclosed} against {volume}"
         );
+        for axis in 0..3 {
+            let along = mesh.vertices.iter().map(|v| v[axis]);
+            let ends = [
+                along.clone().fold(f64::INFINITY, f64::min),
+                along.fold(f64::NEG_INFINITY, f64::max),
+            ];
+            let want = [axis, axis + 3].map(|i| bbox[i].as_f64().unwrap());
+            assert_eq!(ends, want, "{id}, axis {axis}");
+        }
     }
     // The STEP: a product a body, each a valid solid of its volume and box, as FreeCAD reads
     // them.
