@@ -204,7 +204,7 @@ fn passes_go_on_until_none_is_folded() {
     nodes.extend([0, 1, 2, 3].map(|at| half(round[at], round[at + 1])));
     nodes.push(half([0.0; 3], apex));
     nodes.extend(round.map(|corner| half(corner, apex)));
-    let has = |n| [0, 1 + n, 2 + n, 6, 7 + n, 12 + n, 8 + n, 16, 17 + n, 18 + n];
+    let has = |n: u32| [0, 1 + n, 2 + n, 6, 7 + n, 12 + n, 8 + n, 16, 17 + n, 18 + n];
     let straight = Mesh::new(nodes, [0, 1, 2, 3].map(has).to_vec()).unwrap();
     let mut mesh = straight.clone();
     mesh.nodes[8] = [2.0, 4.0, 0.0];
