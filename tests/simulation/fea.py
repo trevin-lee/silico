@@ -339,18 +339,22 @@ def read_frd_doubles(path):
     return results, ended
 
 
-def balance(deck, results, more=None):
-    """How far a static solve is from holding its loads, from the deck's *CLOADs, the loads by
-    node it has besides them (`more`: a pressure's, or a weight's), and what `RF` gave: the
-    largest miss at a free degree of freedom, where RF is the load itself, and of the held
-    nodes' total against the loads', each over the loads' greatest total; and what the supports
-    hold in all, each force without its sign, over the same."""
-    sets, loads, held, forces, card = {}, {n: list(f) for n, f in (more or {}).items()}, set(), results["FORC"], ""
+def asked(deck):
+    """What a static deck asks for, in the numbers ccx reads there: each node's place, each
+    element's nodes, the modulus and Poisson's ratio, the *CLOADs by node, and what's held, as
+    pairs of a node and an axis."""
+    nodes, elements, elastic, loads, held, sets, card = {}, [], None, {}, set(), {}, ""
     for line in deck.splitlines():
         fields = [f.strip() for f in line.split(",")]
         if line.startswith("*"):
             card = fields[0].upper()
             name = next((f.split("=")[1].strip() for f in fields if f.upper().startswith("NSET=")), None)
+        elif card == "*NODE":
+            nodes[int(fields[0])] = tuple(map(float, fields[1:]))
+        elif card == "*ELEMENT":
+            elements.append([int(f) for f in fields[1:] if f])
+        elif card == "*ELASTIC":
+            elastic = tuple(map(float, fields))
         elif card == "*NSET":
             sets.setdefault(name, []).extend(int(f) for f in fields if f)
         elif card in ("*BOUNDARY", "*CLOAD"):
@@ -359,7 +363,19 @@ def balance(deck, results, more=None):
                     loads.setdefault(n, [0.0, 0.0, 0.0])[int(fields[1]) - 1] += float(fields[2])
                 else:
                     held.update((n, axis) for axis in range(int(fields[1]) - 1, int(fields[2] or fields[1]) if len(fields) > 2 else int(fields[1])))
-    none = [0.0, 0.0, 0.0]
+    return nodes, elements, elastic, loads, held
+
+
+def balance(deck, results, more=None):
+    """How far a static solve is from holding its loads, from the deck's *CLOADs, the loads by
+    node it has besides them (`more`: a pressure's, or a weight's), and what `RF` gave: the
+    largest miss at a free degree of freedom, where RF is the load itself, and of the held
+    nodes' total against the loads', each over the loads' greatest total; and what the supports
+    hold in all, each force without its sign, over the same."""
+    _, _, _, given, held = asked(deck)
+    forces, none, loads = results["FORC"], [0.0, 0.0, 0.0], {n: list(f) for n, f in (more or {}).items()}
+    for n, force in given.items():
+        loads[n] = [a + b for a, b in zip(loads.get(n, none), force)]
     total = [sum(f[axis] for f in loads.values()) for axis in range(3)]
     scale = max(sum(abs(f[axis]) for f in loads.values()) for axis in range(3))
     miss = max((abs(f[axis] - loads.get(n, none)[axis]) for n, f in forces.items() for axis in range(3) if (n, axis) not in held), default=0.0)
@@ -368,6 +384,100 @@ def balance(deck, results, more=None):
         "free nodes miss by": miss / scale, "supports miss by": max(abs(p + t) for p, t in zip(pushed, total)) / scale,
         "supports hold": sum(abs(forces[n][axis] - loads.get(n, none)[axis]) for n, axis in held) / scale,
     }
+
+
+# The most a rounding is of the number it rounds, one part in 2^52.
+ROUNDING = 2.0**-52
+XYZ = range(3)
+
+
+def plus(numbers):
+    """Their sum, in their order: `sum` rounds otherwise from Python 3.12 on."""
+    total = 0.0
+    for number in numbers:
+        total += number
+    return total
+
+
+def worked(nodes, elements, young, poisson, moves):
+    """The force each node's `moves` come to in C3D10s, and the size of what it's a difference
+    of, first as the movements bring it and then as the shape does. A rounding of one part in
+    2^52 can change the force by 2^-52 of the two sizes together.
+
+    docs/design/simulation.md, 7.3 and 7.4, from the formulas there and nothing of ccx's, so
+    that it says what ccx solved and not what ccx says it did.
+    """
+    lam, mu = young * poisson / ((1 + poisson) * (1 - 2 * poisson)), young / (2 * (1 + poisson))
+    near, far = (5 + 3 * math.sqrt(5)) / 20, (5 - math.sqrt(5)) / 20
+    corners = [(-1.0, -1.0, -1.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]
+    points = []
+    for point in range(4):
+        at = [near if corner == point else far for corner in range(4)]
+        points.append(
+            [[(4 * at[i] - 1) * corners[i][k] for k in XYZ] for i in range(4)]
+            + [[4 * (at[i] * corners[j][k] + at[j] * corners[i][k]) for k in XYZ] for i, j in TET_MIDS])
+    sizes = lambda rows: [[abs(v) for v in row] for row in rows]
+    outer = lambda a, b: [[plus(p[i] * q[j] for p, q in zip(a, b)) for j in XYZ] for i in XYZ]
+    times = lambda row, m: [row[0] * m[0][k] + row[1] * m[1][k] + row[2] * m[2][k] for k in XYZ]
+
+    def stress(lam, g):
+        all_round = lam * (g[0][0] + g[1][1] + g[2][2])
+        return [[(all_round if i == j else 0.0) + mu * (g[i][j] + g[j][i]) for j in XYZ] for i in XYZ]
+
+    forces, moving, shaping = ({n: [0.0, 0.0, 0.0] for n in nodes} for _ in range(3))
+    for element in elements:
+        if len(element) != 10:
+            raise ValueError("an element that isn't a C3D10")
+        places, moved = [nodes[n] for n in element], [moves[n] for n in element]
+        for slopes in points:
+            j = outer(places, slopes)
+            minor = [[j[a - 2][b - 2] * j[a - 1][b - 1] - j[a - 2][b - 1] * j[a - 1][b - 2] for b in XYZ] for a in XYZ]
+            det = j[0][0] * minor[0][0] + j[0][1] * minor[0][1] + j[0][2] * minor[0][2]
+            back = [[minor[b][a] / det for b in XYZ] for a in XYZ]
+            by = [times(slope, back) for slope in slopes]
+            g = outer(moved, by)
+            s = stress(lam, g)
+            # The sizes: H(sum |u| |G|); P, how far the Jacobian can be out carried to a gradient,
+            # and its trace; H(|g| P); and the stress's own.
+            by_size, s_size = sizes(by), sizes(s)
+            by_moving = stress(abs(lam), outer(sizes(moved), by_size))
+            carried = [times(row, sizes(back)) for row in outer(sizes(places), sizes(slopes))]
+            trace = carried[0][0] + carried[1][1] + carried[2][2]
+            by_shape = stress(abs(lam), [times(row, carried) for row in sizes(g)])
+            for n, slope, size in zip(element, by, by_size):
+                force, of_moving, of_strain = times(slope, s), times(size, by_moving), times(size, by_shape)
+                of_slope, of_volume = times(times(size, carried), s_size), times(size, s_size)
+                for k in XYZ:
+                    forces[n][k] += det / 24 * force[k]
+                    moving[n][k] += det / 24 * of_moving[k]
+                    shaping[n][k] += det / 24 * (of_strain[k] + of_slope[k] + trace * of_volume[k])
+    return forces, moving, shaping
+
+
+def misses(deck, results):
+    """How far a static solve in doubles is from what `deck` asked for, its loads all *CLOADs, in
+    what rounding is worth in each force (`worked`, and the load's own): the worst of the free
+    degrees of freedom, and the worst axis of the supports' total. Roundings that have nothing
+    to do with one another add as their squares do, so that total's worth is the root of the sum
+    of every node's squared. Each is given twice, from ccx's `RF` and from its movements alone,
+    since RF is of whatever ccx solved. And `rounding`, what the movements' own is worth over all
+    that's free, against the load there."""
+    nodes, elements, (young, poisson), loads, held = asked(deck)
+    forces, moving, shaping = worked(nodes, elements, young, poisson, results["DISP"])
+    none, worst = [0.0, 0.0, 0.0], {}
+    worth = {n: [ROUNDING * (moving[n][k] + shaping[n][k] + abs(loads.get(n, none)[k])) for k in XYZ] for n in nodes}
+    for name, found in (("RF", results["FORC"]), ("movements", forces)):
+        miss = {n: [found[n][k] - loads.get(n, none)[k] for k in XYZ] for n in nodes}
+        # 0 where nothing moves and nothing pushes.
+        worst["free nodes", name] = max(abs(miss[n][k]) / worth[n][k] if miss[n][k] else 0.0 for n in nodes for k in XYZ if (n, k) not in held)
+        worst["supports", name] = max(
+            abs(plus(miss[n][k] for n in nodes if (n, k) in held) + plus(f[k] for f in loads.values()))
+            / math.sqrt(plus(worth[n][k] ** 2 for n in nodes))
+            for k in XYZ)
+    free = [[k for k in XYZ if (n, k) not in held] for n in nodes]
+    loaded = plus(math.sqrt(plus(loads[n][k] ** 2 for k in on)) for n, on in zip(nodes, free) if n in loads)
+    worst["rounding"] = ROUNDING * math.sqrt(plus(moving[n][k] ** 2 for n, on in zip(nodes, free) for k in on)) / loaded
+    return worst
 
 
 def least_jacobian(points):
