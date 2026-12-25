@@ -36,6 +36,7 @@ def sweep(keys, letters='', turned=False):
         if turned: os.remove(f)
         return k, judge(codes, bs, w)
     with ThreadPoolExecutor(4) as pool: return dict(pool.map(one, keys))
+def stages(b): return b and ' '.join('%s %.6g' % (x, b[x]) for x in ('curves', 'length', 'edges', 'pieces', 'lost'))
 def against(label, base, now):
     c = collections.Counter(); 
     for k, (kind, _) in now.items(): c[(k[0], base[k][0], kind)] += 1
@@ -44,12 +45,15 @@ def against(label, base, now):
     cured = sum(v for (s, a, b), v in c.items() if a == 'SILENT' and b in ('right', 'refused')); still = sum(v for (s, a, b), v in c.items() if a == 'SILENT' and b == 'SILENT')
     spoiled = sum(v for (s, a, b), v in c.items() if a in ('right', 'small') and b in ('SILENT', 'refused', 'no boolean')); mended = sum(v for (s, a, b), v in c.items() if a == 'refused' and b == 'right'); fresh = sum(v for (s, a, b), v in c.items() if a == 'refused' and b == 'SILENT')
     say('SUM', label, 'of', len(now), '| silent before', cured + still, 'cured', cured, 'still silent', still, '| right before, spoiled', spoiled, '| refused before, now right', mended, 'now silent', fresh, '| %.0f s in' % (time.time() - START))
+    # What the walls that carry a seam are split into, where both runs are right.
+    both = [(base[k][1], b) for k, (kind, b) in now.items() if kind == 'right' and base[k][0] == 'right']
+    say('PIECES', label, 'of', len(both), 'right both ways: more pieces', sum(b['pieces'] > a['pieces'] for a, b in both), 'fewer', sum(b['pieces'] < a['pieces'] for a, b in both), 'the same', sum(b['pieces'] == a['pieces'] for a, b in both), '| in all', sum(a['pieces'] for a, _ in both), 'before', sum(b['pieces'] for _, b in both), 'now | the same volume to the last bit', sum(a['v'] == b['v'] for a, b in both))
     n = 0
     for k, (kind, b) in sorted(now.items()):
         a = base[k][0]
         if (a in ('right', 'small', 'refused') and kind == 'SILENT') or (a in ('right', 'small') and kind != a and kind != 'right') or (a == 'SILENT' and kind == 'SILENT'):
             n += 1
-            if n <= 60: say('CASE', label, k, a, 'to', kind, 'want', round(ALL[k][1]['want'], 5), 'got', b and round(b['v'], 5))
+            if n <= 60: say('CASE', label, k, a, 'to', kind, 'want', round(ALL[k][1]['want'], 5), 'got', b and round(b['v'], 5), 'before', stages(base[k][1]), 'now', stages(b))
     return cured - 3 * spoiled - 3 * fresh + mended
 base = sweep(list(ALL))
 for k, v in sorted(collections.Counter((k[0], kind) for k, (kind, _) in base.items()).items()): say('BASE', k, v)
