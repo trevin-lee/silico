@@ -140,10 +140,36 @@ Run 51713537487, Linux: NIST's 29 parts, and the 44 of Silico's shapes most like
 | half the default, a fifth | 26, 10 | 606,000 | 27, 9 | 254,000 | 37, 40 |
 
 - **Netgen fails on far more real parts once the least size is a third of the default size or more.** Most often its skin comes back open: 14 of the 17 it refused at twice the size. Small features alone don't explain it, since it meshed a step, a wall, and a gap a micrometre across under a least size of 1.7 mm and 0.9 mm. Nor is a smaller least size a cure: it meshed one file of NIST FTC 07 at a fifth, and refused it at a tenth, at a twentieth, and with none; and it refused one of CTC 02 at a fifth, a tenth, and a twentieth, and meshed it with none.
-- **Each gave two torn meshes, and no error with them.** Gmsh's are both of CTC 02's AP203 file: at twice the size, two sides that three or more elements share, a facet that isn't the outside of one, and the elements in two pieces; at a tenth, four, three, and three. All its log has is "6 ill-shaped tets are still in the mesh", which sound meshes' logs have too. Netgen's, at a third, hold facets given twice. Why wasn't looked into.
+- **Each gave two torn meshes, and no error with them.** Gmsh's are both of CTC 02's AP203 file: at twice the size, two sides that three or more elements share, a facet that isn't the outside of one, and the elements in two pieces; at a tenth, four, three, and three. All its log has is "6 ill-shaped tets are still in the mesh", which sound meshes' logs have too. Netgen's, at a third, hold facets given twice, and why wasn't looked into. Gmsh's were looked into for the worker ("Why CTC 02 broke", below).
 - **Gmsh's three misses with no mesh, at the two finest, are one part,** NIST CTC 04 in three files, past 300 s. FTC 07, in as many files, did mesh: 1.97 to 1.99 million nodes at half the size, in 262 to 268 s and 1.3 GB, and 1.77 to 1.81 million at a tenth, in 198 to 246 s and 1.2 GB.
 - **Of Silico's 44, Gmsh misses more.** Four with a whole torus face and the sweep that overlaps itself it refused at every size. It also refused a loft to a point (`naming-scheme-10.k0000006`) at a third, and ran past 300 s on it at half the size, on a cone to its apex at a tenth, and on the sweep that touches its axis at half the size. It meshed the loft and the cone at the default.
 - Every folded element could be mended. The farthest a middle moved in Gmsh's was 0.17 of the size, but at half the default size one of CTC 02's moved **twice the size**. The element is sound once mended, but why its middle was so far out wasn't looked into.
+
+### Why CTC 02 broke
+
+The worker's meshes of that one file were sound at four of ten sizes. At the others they overlapped themselves or crashed Gmsh, and on corners cut from it some never ended. SIM.4 found why (run 51823888879), on the whole part at the ten sizes and on five corners at 64 sizes each:
+
+- **Gmsh's own mesh is sound,** at all 330, and still is after Gmsh's own optimizer. **Its copy of Netgen's optimizer breaks it.**
+- **Netgen scores an element inside out better than a sound one that's nearly flat.** Inside out, or with no volume, it's a fixed 10²⁴. The others' scores are squared here, and run to 6 × 10⁴³. So at an edge 87 nm long, whose elements are as good as flat, turning one inside out counts as mending it. At one swap in the whole part the seven elements round an edge scored 4.9 × 10²⁵ before and 1.0 × 10²⁴ after, one of them inside out. What it does next with such a mesh is where the crash came from.
+- **It also looped.** It goes round until no element is one it calls illegal, giving up after ten rounds that leave as many as before. Any other number, a greater one too, starts the ten again: 14, 14, 17, 14, 14, 17, and so on.
+
+| What's changed | Of 320 corners: sound, refused, crashed or never ended | Whole part, of 10: sound |
+|---|---|---|
+| nothing | 202, 66, 52 | 4 |
+| Netgen stops once there are more illegal elements than there have been, as its later versions do (with an earlier patch for the crash) | 202, 118, 0 | 4 |
+| an edge under a hundredth of `least` isn't cut in two | 320, 0, 0 | 4 |
+| **an element inside out scores worst** | **320, 0, 0** | **10** |
+
+So the worker's Gmsh has two patches (third_party/gmsh): the last, and the stop, which no mesh has needed since. A sound mesh takes at most 79 rounds of that loop, a needle's at four times its size, and the number never rose in any.
+
+**What they change:** of 1,485 meshes of Silico's 297 shapes at five sizes and 96 of NIST's 32 parts at three, three are mended, all CTC 02's, and seven others have other bytes. In none of the seven is the worst corner angle worse by over 0.01°, and in three the widest is narrower. Nothing that meshed before is refused.
+
+### What never ends
+
+Three meshes of Silico's shapes were still being made after 300 s, patched or not (run 51844700876): a sweep that touches its axis (`sweeps.e0000019`), at its default size, though at eight times it's meshed; and, at eight times theirs, a rod 0.5 mm across and 500 long, and a wire 2 mm across wound in thirty turns (`helices.x0000008`). Those two are then asked for elements some nine times as wide as they are.
+
+- **No loop runs on.** Gmsh takes a curved face's mesh as right where all its triangles look the same way. Where some don't, it makes the face again by another method, and where that fails too, again with each of the face's edges cut in two. On these no try is right: the rod's wall had 992 triangles, then 1,404, 1,856, and on to 24,858 at the eighth, and at each all but one or two looked one way. Each try takes longer than the last.
+- **Without the other method** (`Mesh.AlgorithmSwitchOnFailure` 0) all three are refused within 1.5 s, their faces named. But so are six meshes that are sound with it: CTC 02's AP203 file and one of CTC 05's at the default size and twice it, another of CTC 05's at twice it, and a sweep of Silico's at eight times its own. So it stays on, and the limit on time is what ends them.
 
 ### What each refuses, and cutting closed faces
 
@@ -194,7 +220,7 @@ SIM.4 looked at where the worst-shaped elements are, and what they do to the str
 - two rods with a helix cut from them, where the first turn of the groove leaves a wall that opens at 1.7°;
 - a sweep whose walls meet its end's plane at 0°.
 
-Of the 28 NIST files it meshed, one has any, CTC 05's AP242 file: two of its 74,615 elements. Five have some under 0.01. **There the body doesn't run out thin.** In each of the five looked at, one facet of the skin has its three corners all but in a line, and the elements on it are flat for that. The nodes on CTC 05's two, solved as below, were off by 0.03%, 0.02%, and 0.25% at worst, and those on its others by 0.19%, 0.2%, and 6.4%. The 2 × 40 cone has them too under 0.6 times the default, in the last 0.7 mm to its point.
+Of the 28 NIST files it meshed then, one has any, CTC 05's AP242 file: two of its 74,615 elements. Five have some under 0.01. **There the body doesn't run out thin.** In each of the five looked at, one facet of the skin has its three corners all but in a line, and the elements on it are flat for that. The nodes on CTC 05's two, solved as below, were off by 0.03%, 0.02%, and 0.25% at worst, and those on its others by 0.19%, 0.2%, and 6.4%. The 2 × 40 cone has them too under 0.6 times the default, in the last 0.7 mm to its point. CTC 02's AP203 file, meshed since, has an edge 87 nm long, and must have some as flat as that beside it. They weren't looked at.
 
 **What they do to the stress.** The forces of three stresses worked by hand were put on each mesh and solved: pure bending; one that goes as the square of the distance from the middle, so it changes slowly too; and one that goes through a whole wave in eight elements. The worst errors at the nodes, as shares of the highest stress, of elements under 0.01 and of those over 0.4:
 
@@ -303,8 +329,8 @@ SIM.4 tried it before it wrote the worker (run 51745829057): seven ways, on all 
 - **It comes close to `growth`, and doesn't promise it.** Of Silico's 298 shapes the worst was a helix, one of whose facets was 3.8 times what it's let be; at twice the size it was one of NIST's CTC 02, 4.2 times.
 - **It meshes what Gmsh did as it comes:** the same 324 of 327 with closed faces cut wherever there's a whole torus. The other three are the two sweeps of section 2, and a torus swept from half way round its ring (`sweeps.e0000013`), which meshed uncut. OCCT's `ShapeUpgrade_ShapeDivideClosed` cuts it into a copy that OCCT itself finds invalid. So it does the plain torus, whose copy Gmsh meshes and which it refuses uncut, so validity doesn't say which to cut.
 - **At other sizes** NIST's were 28 of 29 at twice the default, a median of 69,000 nodes and 115,000 at most, and all 29 at half of it, 401,000 and 750,000, the longest in 85 s and 0.5 GB. The nodes went with anything from the 0.4th to the 1.5th power of the size, from half the default to the default, and up to that from the default to twice it.
-- **The worker itself,** which cuts sharp points too, meshed 28 of the 29 at half the default, 28 at it, and 24 at twice it, so a larger size isn't always a cure. They had a median of 343,000, 151,000, and 57,000 nodes, and at most 743,000, 266,000, and 102,000, the longest in 91, 19, and 10 s. From half the default to it, the nodes went with the 0.87th to the 1.48th power of the size in the 18 files of over 250,000, and with as little as the 0.37th in the others; from it to twice it, with the 0.74th to the 1.46th, and in one with the 0.04th.
-- **None came back torn,** of 1,303 meshes at five sizes, half the default to eight times it. NIST CTC 02's, torn at twice the size before, is whole. The worker's own isn't, at five sizes of the ten tried (docs/design/simulation.md, 5.3). What was refused was refused with an error: CTC 04 at twice the size, and at eight times it a drilled disc, each naming the face its facets overlap on.
+- **The worker itself,** which cuts sharp points too and has Netgen's optimizer mended (section 2), meshed all of the corpus's 32 of NIST's files at half the default and at it, and 28 at twice it, so a larger size isn't always a cure (run 51844700876). They had a median of 284,000, 125,000, and 57,000 nodes, and at most 743,000, 266,000, and 115,000, the longest in 103, 40, and 17 s. From half the default to it, the nodes went with the 0.87th to the 1.48th power of the size in the 19 files of over 250,000, and with as little as the 0.37th in the others; from it to twice it, with the 0.74th to the 1.46th, and in one with the 0.04th.
+- **None came back torn,** of 1,303 meshes at five sizes, half the default to eight times it. NIST CTC 02's, torn at twice the size before, is whole. The worker's own is, at ten sizes, once Netgen's optimizer is mended (section 2). What was refused was refused with an error: CTC 04 at twice the size, and at eight times it a drilled disc, each naming the face its facets overlap on.
 - **Every middle that had to be straightened** moved by under 0.42 of the size, at any of them, and by 0.08 at most at the default.
 - **The same bytes on both platforms,** for all 324 at the default size and the 70 tried at twice it. And with HXT and the STEP reader left out of the build, all 324 as Gmsh comes are what run 51726020340 made, to the bit.
 
@@ -333,7 +359,7 @@ Each row is one process under a time limit. Linux and macOS agreed on every outc
 - **Gmsh crashes too** (signal 11), on four of NIST's files on each platform, not all the same four, when it's given sizing by curvature and no least size. With a least size it didn't, on any shape at any size tried. Always send one.
 - **Cut a whole torus before the first try,** on a copy (section 2). The faces' numbers stay the solid's own. Cutting is no cure for running out of time: the one shape that did at the default size did again once cut.
 - **Netgen's process crashed on macOS after each "Meshing failed!"**, in both builds, as its Python ended. The error had been given by then, so a worker would have answered. It's a reason to end the worker after a failure, not go on with it.
-- **Neither has a limit on time.** Gmsh ran past 300 s on a sweep that touches its axis, on NIST CTC 04 at the finest sizes, and at one size each on a loft to a point and a cone (section 2). Netgen can loop, on NIST FTC 07 past 300 s, once it goes on to the volume with faces it couldn't mesh: it prints "NOT ALL FACES HAVE BEEN MESHED" and carries on.
+- **Neither has a limit on time.** Gmsh ran past 300 s on a sweep that touches its axis, on NIST CTC 04 at the finest sizes, and at one size each on a loft to a point and a cone; the worker's does on three (section 2). Netgen can loop, on NIST FTC 07 past 300 s, once it goes on to the volume with faces it couldn't mesh: it prints "NOT ALL FACES HAVE BEEN MESHED" and carries on.
 - **The worker's Gmsh doesn't end on the prism whose base crosses itself:** it was still running after 60 s at 1, 2, and 5 mm, and only the worker's own time stops it. The rebuild is what keeps such a solid away, since the kernel refuses a result OCCT finds invalid. A solid from elsewhere, an import's, has to be checked before it's meshed.
 - **Stopping after the skin helps with either.** Gmsh makes the edges, the skin, and the volume in three calls, so the nodes can be counted before the volume. In Netgen it ends the loop: `GenerateMesh` takes a first and a last step. Run to the end of the skin, checked, and then run on, it gave the same bytes as in one go. The check is that every face has triangles and every edge of the skin has two. It names the faces at fault in a second or so, before the volume can loop.
 
@@ -499,7 +525,6 @@ The scripts are in this pull request's history, at `a324b3b7`, under `spike/mesh
 - **Stress.** CalculiX was never run on any of these meshes, so nothing says which mesher's gives the better answer for its nodes. "Quality" here is angles and Jacobians.
 - **More real parts.** NIST's 29 files are 11 parts (section 2), and the other 298 shapes are Silico's own, small and kind to both.
 - **What a load loses to straightening.** A straightened middle lies off the surface, by up to a tenth of the size at the default sizes, and the load's area is worked out on the mesh.
-- **Why Gmsh tore two meshes of NIST CTC 02** (section 2), and whether a cut or another size mends it.
 - **The settings recommended on macOS at any size but the default and twice it,** its bytes there among it.
 - **Closed faces cut at any size but the default.**
 - **The worker itself.** Both meshers were driven from Python, through the same libraries a C++ bridge would call. Its start-up, its socket, and its memory are the build's to measure.
