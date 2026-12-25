@@ -4,7 +4,7 @@
 
 - **docs/ports/fem.md** (#777): what FreeCAD 1.1.3's FEM module does with CalculiX, its fixes by hash, the tests to port, and 22 questions, which the design's section 20 answers.
 - **docs/study/simulation-ux.md** (#772): what SolidWorks Simulation and Fusion do.
-- **docs/study/simulation-solver.md** (#807) and the **mesher study** (branch docs/simulation-mesher), which is still measuring. The design marks each number that waits on them, **W1** to **W18**, in its section 18.
+- **docs/study/simulation-solver.md** (#807) and **docs/study/simulation-mesher.md**, which chose Gmsh. The design marks each number that waits on them, or did, **W1** to **W18**, in its section 18.
 - **The prototype** (#782), under the maintainer's review.
 - **docs/design/quantities-and-materials.md** (#794) for forces, stresses, and a body's material, steps QM.1 to QM.5; **docs/design/bolted-joints.md** (#799), whose simulation levels come after this plan.
 
