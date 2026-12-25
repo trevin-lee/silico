@@ -245,7 +245,7 @@ Each is `invalid_input` but where it says `reference_broken`, found from the tex
 - **`undo` and `redo`** build their states from the document's head and its features, and today the head is kept only where there are parameters (`write::placed`). It's kept wherever it holds more than the bare one, or an undo would lose the materials. `text` and `replace_text` need nothing.
 - **`set_field`** takes a material's ID as its `feature` (any key but `id`; null takes an optional one out), and `feature: null` with `field: "material"` for the part's. No other key of the header is set so.
 - **`remove_feature`** takes a material's ID, refused while the part or a feature names it. It answers with the material as the document held it, which `add_material` takes back.
-- **Until QM.2,** `remove_feature` refuses to take out a feature that holds its body's `material` and leaves a consumer the body then starts at, rather than drop the `material` unsaid; the suggestion gives the three edits that carry it. QM.2 moves it (section 3.3) and deletes the refusal. QM.3 doesn't merge before QM.2, or a mass could change with no word.
+- **Until QM.2,** `remove_feature` refuses to take out a feature that holds its body's `material` and leaves a consumer the body then starts at, rather than drop the `material` unsaid; the suggestion gives the three edits that carry it. `move_feature` refuses a move after which another feature starts the body, for the same reason and with its own three edits. QM.2 moves it (section 3.3) and deletes both refusals. QM.3 doesn't merge before QM.2, or a mass could change with no word.
 - **`version`**'s limits gain `materials`: 1,000, as parameters have.
 
 ## 7. Tools
@@ -316,7 +316,7 @@ Listed, and **not made** here. Each lands with its step, approved there.
 4. `tools.json`: the three tools and the widened words.
 5. `tests/golden/materials.silico`, new. `tests/determinism/expression-reference.json` gains cases, and none changes.
 6. **docs/design/m5.0-app.md**, A9: the way back's added step (section 3.3).
-7. **ARCHITECTURE.md**, *Document model*: a sentence for materials, and in *Numbers in the file* one for the new types. The maintainer's to agree; no invariant changes.
+7. **ARCHITECTURE.md**, *Document model*: a sentence for materials, and in *Numbers in the file* one for the new types. The maintainer's to agree; no invariant changes. Not made with QM.1: the words are with him.
 
 ## 11. Steps
 
@@ -350,7 +350,7 @@ By Fable on 2026-12-24, on the options in the study and this draft, **the mainta
 | **3.2:** an empty `source`, `library`, or `note` refused (from QM.1, 2026-12-24) | deleting the check: no file that checks holds one |
 | **5:** its words, and a second material of one ID named by its index (QM.1) | words, free |
 | **6:** the part's material and each text on lines of their own in the outline; `name` in `diff`'s entries (QM.1) | a reply's text and shape, free before the first release |
-| **6:** a removal that would drop a body's `material` refused until QM.2 (QM.1, 2026-12-25) | QM.2, which moves it |
+| **6:** a removal or a move that would take a body's `material` off its start refused until QM.2 (QM.1, 2026-12-25) | QM.2, which moves it |
 | **3.4:** the base's, with a warning | a rule of reads; refusing later would fail files that check today, so before the first release |
 | **4:** the library, and `library_differs` | rows are data; a shipped row's name stays |
 | **7:** three tools in 6,000 bytes | free before the first release |

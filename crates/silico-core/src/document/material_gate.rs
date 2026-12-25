@@ -43,7 +43,10 @@ impl Known<'_> {
             .map(|(id, (_, material))| format!("{id} {}", shown(&material.name)))
             .collect();
         let suggestion = match (first.as_slice(), self.by_id.len()) {
-            ([], _) => "the document has no materials: add one, or take material out".to_owned(),
+            ([], _) => {
+                "the document has no materials: add one to its materials (replace_text), or take material out"
+                    .to_owned()
+            },
             ([only], _) => format!("the document has one material, {only}"),
             (_, count) if count > first.len() => format!(
                 "the document's first {} materials of {count}, by ID, are {}",

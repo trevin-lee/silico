@@ -409,11 +409,10 @@ impl JsonSchema for NewFeatureSchema {
                 "description".to_owned(),
                 serde_json::Value::String(
                     "A feature as the document writes it, to add to the timeline. \
-                     Its id may be left out, for one the core makes that no feature holds, and \
-                     its v, for the type's current version. A fingerprint is refused, but for \
-                     null: a commit writes it. Each member the feature may leave out (its id, \
-                     v, note, and fingerprint, and a pad's or revolve's base) may be given as \
-                     null, which is the same as leaving it out."
+                     Its id may be left out, for one the core makes, and its v, for the type's \
+                     current version. A fingerprint is refused, but for null: a commit writes \
+                     it. Any member the feature may leave out may be given as null, which is \
+                     the same as leaving it out."
                         .to_owned(),
                 ),
             );
@@ -421,9 +420,7 @@ impl JsonSchema for NewFeatureSchema {
                 for (key, said) in [
                     (
                         "id",
-                        Some(
-                            "Its ID: null, or left out, for one the core makes that no feature holds.",
-                        ),
+                        Some("Its ID: null, or left out, for one the core makes."),
                     ),
                     (
                         "v",
@@ -578,7 +575,7 @@ impl JsonSchema for FieldValueSchema {
         schemars::json_schema!({
             "description": "A field's value, as the document writes that field: a number, a \
                             string, true or false, a list, an object, or null (for a field the \
-                            feature hasn't, or a note removed). Where the field takes an \
+                            feature hasn't, or one it may leave out). Where the field takes an \
                             expression, a string starting with = is one."
         })
     }
@@ -672,7 +669,8 @@ pub struct SetFieldRequestSchema {
     /// can't be set.
     pub field: String,
     /// The field's whole new value, read as the document reads that field: to add a circle
-    /// to a sketch, set its `circles`. A note set to null is removed.
+    /// to a sketch, set its `circles`. Null takes out a member the feature may leave out,
+    /// such as its note or its material.
     pub value: FieldValueSchema,
 }
 

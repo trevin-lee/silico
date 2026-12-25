@@ -13,7 +13,7 @@ use std::fmt;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 
 use super::json::Plain;
-use super::model::{ID_ALPHABET, ID_LENGTH};
+use super::model::{id_pattern, is_id};
 use super::quantity::{
     Density, Expansion, MATERIAL_DECIMALS, PROPORTION_DECIMALS, Proportion, Stress, write_decimal,
 };
@@ -36,8 +36,7 @@ pub struct MaterialId(String);
 impl MaterialId {
     /// The ID `text` writes, if it's one.
     pub fn new(text: &str) -> Option<Self> {
-        let ok = text.chars().count() == ID_LENGTH && text.chars().all(|c| ID_ALPHABET.contains(c));
-        ok.then(|| MaterialId(text.to_owned()))
+        is_id(text).then(|| MaterialId(text.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -57,11 +56,10 @@ impl JsonSchema for MaterialId {
     }
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        let pattern = format!("^[{ID_ALPHABET}]{{{ID_LENGTH}}}$");
         json_schema!({
             "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
             "type": "string",
-            "pattern": pattern
+            "pattern": id_pattern()
         })
     }
 }
@@ -78,15 +76,15 @@ pub struct Material {
     /// What people call it: 1 to 64 bytes. Two may share one.
     #[schemars(length(min = 1, max = 64))]
     pub name: String,
-    /// Its density: above 0, and at most 100000 kg/m³.
+    /// Its density: above 0 and at most 100000 kg/m³.
     #[serde(default)]
     #[schemars(with = "Density")]
     pub density: Option<Density>,
-    /// Its modulus of elasticity (Young's): above 0, and at most 10000000 MPa.
+    /// Its modulus of elasticity (Young's): above 0 and at most 10000000 MPa.
     #[serde(default)]
     #[schemars(with = "Stress")]
     pub elastic_modulus: Option<Stress>,
-    /// Its Poisson's ratio: above -1, and below 0.5.
+    /// Its Poisson's ratio: above -1 and below 0.5.
     #[serde(default)]
     #[schemars(with = "Proportion")]
     pub poisson_ratio: Option<Proportion>,
@@ -94,15 +92,15 @@ pub struct Material {
     #[serde(default)]
     #[schemars(with = "Expansion")]
     pub thermal_expansion: Option<Expansion>,
-    /// Its yield strength: above 0, and at most 1000000 MPa.
+    /// Its yield strength: above 0 and at most 1000000 MPa.
     #[serde(default)]
     #[schemars(with = "Stress")]
     pub yield_strength: Option<Stress>,
-    /// Its ultimate tensile strength: above 0, and at most 1000000 MPa.
+    /// Its ultimate tensile strength: above 0 and at most 1000000 MPa.
     #[serde(default)]
     #[schemars(with = "Stress")]
     pub tensile_strength: Option<Stress>,
-    /// Its ultimate shear strength: above 0, and at most 1000000 MPa.
+    /// Its ultimate shear strength: above 0 and at most 1000000 MPa.
     #[serde(default)]
     #[schemars(with = "Stress")]
     pub shear_strength: Option<Stress>,
@@ -127,7 +125,7 @@ pub(crate) struct NumberRule {
     /// The least and the greatest it may be, in units of 10^-`decimals`.
     pub(crate) least: i64,
     pub(crate) greatest: i64,
-    /// Its range, after `must be`.
+    /// Its range, after `must be`, and in its key's description in the schema.
     range: &'static str,
     /// What it is, after `is a string, not`.
     pub(crate) what: &'static str,
@@ -359,6 +357,27 @@ impl MaterialKeys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_schema_says_each_range_as_its_refusal_does() {
+        let schema = SchemaGenerator::default().into_root_schema_for::<Material>();
+        let schema = serde_json::to_value(schema).unwrap();
+        for rule in [
+            &DENSITY,
+            &ELASTIC_MODULUS,
+            &POISSON_RATIO,
+            &THERMAL_EXPANSION,
+            &YIELD_STRENGTH,
+            &TENSILE_STRENGTH,
+            &SHEAR_STRENGTH,
+        ] {
+            let said = schema
+                .pointer(&format!("/properties/{}/description", rule.key))
+                .and_then(serde_json::Value::as_str)
+                .unwrap();
+            assert!(said.ends_with(&format!(": {}.", rule.range)), "{said}");
+        }
+    }
 
     #[test]
     fn a_material_with_every_key_holds_them_in_the_order_the_document_writes() {

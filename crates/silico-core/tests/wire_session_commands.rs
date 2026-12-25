@@ -931,14 +931,18 @@ fn every_snapshot_of_these_commands_has_the_names_an_agent_reads() {
         document["$defs"]["Feature"]
     );
     // A new feature is the document's, its fingerprint only null, its id and v optional,
-    // and each member the reader takes null for (its id, v, and note, and a pad's,
-    // revolve's, helix's, or sweep's base) taking null.
+    // and each member the reader takes null for (its id, v, material, and note, and a pad's,
+    // revolve's, loft's, helix's, or sweep's base) taking null.
     let new = &added["request"]["$defs"]["NewFeature"];
     assert_eq!(new["required"], serde_json::json!(["name"]));
     assert_eq!(new["properties"]["fingerprint"]["type"], "null");
     for (key, own) in [
         ("id", serde_json::json!({"$ref": "#/$defs/FeatureId"})),
         ("v", serde_json::json!({"$ref": "#/$defs/FeatureVersion"})),
+        (
+            "material",
+            serde_json::json!({"$ref": "#/$defs/MaterialId"}),
+        ),
         ("note", serde_json::json!({"type": "string"})),
     ] {
         assert_eq!(
@@ -1067,7 +1071,7 @@ fn a_new_feature_given_null_where_the_reader_takes_it_holds_to_its_schema_and_is
         r#""type": "pocket","#,
         r#""id": null, "v": null, "type": "pocket", "note": null, "fingerprint": null,"#,
     );
-    let pad = r#"{"session": "s1", "revision": 6, "before": null, "feature": {"id": null, "type": "pad", "v": null, "name": "Pad", "note": null, "base": null, "sketch": "s0000002", "extent": {"type": "one_side", "length": 6, "reversed": false}, "fingerprint": null}}"#;
+    let pad = r#"{"session": "s1", "revision": 6, "before": null, "feature": {"id": null, "type": "pad", "v": null, "name": "Pad", "material": null, "note": null, "base": null, "sketch": "s0000002", "extent": {"type": "one_side", "length": 6, "reversed": false}, "fingerprint": null}}"#;
     let f = opened(BRACKET);
     f.begin();
     for (what, text) in [("a pocket", pocket.as_str()), ("a pad", pad)] {
@@ -1080,11 +1084,15 @@ fn a_new_feature_given_null_where_the_reader_takes_it_holds_to_its_schema_and_is
             )
             .result
             .unwrap();
-        // Each null left out: a new ID, no note, no fingerprint.
+        // Each null left out: a new ID, no material, no note, no fingerprint.
         assert!(!["p0000001", "s0000002"].contains(&added.feature.id.as_str()));
         assert_eq!(
-            (added.feature.note, added.feature.fingerprint),
-            (None, None),
+            (
+                added.feature.material,
+                added.feature.note,
+                added.feature.fingerprint
+            ),
+            (None, None, None),
             "{what}"
         );
     }

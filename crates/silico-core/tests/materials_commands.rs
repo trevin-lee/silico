@@ -3,8 +3,9 @@
 //! the part's, and a body's own beside the feature it starts at; `diff`'s `materials`,
 //! between `parameters` and `changes`, each material added or removed and each key changed,
 //! never one moved, the part's last; `text` and `version`; the edits that reach a feature's
-//! `material` (`add_feature`, `set_field`), and `remove_feature`, which refuses to drop one
-//! until QM.2 moves it; and an edit of any of it asking the kernel for nothing. Expected
+//! `material` (`add_feature`, `set_field`), and `remove_feature` and `move_feature`, which
+//! refuse to take one off its body until QM.2 moves it; and an edit of any of it asking the
+//! kernel for nothing. Expected
 //! values are written out by hand, from the files' own values.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -12,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use silico_core::cache::Cache;
-use silico_core::command::wire::{Layout, Named, ToWire, write};
+use silico_core::command::wire::{Layout, Named, ToWire, snapshot_value, write};
 use silico_core::command::{self, CheckModel, Response, Revision, SessionId, Sessions, VERSION};
 use silico_core::document::json::Node;
 use silico_core::document::{self, Document, FeatureId, MaterialChange, diff, diff_materials};
@@ -365,6 +366,13 @@ impl Fixture {
                 .remove_feature(&self.id, self.revision(), id(feature)),
         )
     }
+
+    fn shift(&self, feature: &str, before: Option<&str>) -> Response<command::Moved> {
+        answer(
+            self.sessions
+                .move_feature(&self.id, self.revision(), id(feature), before.map(id)),
+        )
+    }
 }
 
 #[test]
@@ -392,6 +400,48 @@ fn diff_answers_a_materials_change_between_the_parameters_and_the_features() {
             now.number()
         )
     );
+}
+
+#[test]
+fn a_diff_of_materials_holds_to_the_schema_an_agent_is_given() {
+    let schema = snapshot_value("diff").unwrap();
+    let validator = jsonschema::validator_for(&schema["result"]).unwrap();
+    let f = opened(&one_line(&[ALUMINIUM, TITANIUM], Some("a6082t05"), ""));
+    let base = f.begin();
+    let noted = ALUMINIUM.replace(
+        r#""density": 2700"#,
+        r#""density": 2710, "poisson_ratio": 0.33, "source": "EN 1999-1-1""#,
+    );
+    f.replace(&one_line(&[&noted, STEEL], Some("s355j216"), ""))
+        .result
+        .unwrap();
+    // One way, keys given, a material added and one removed, and the part's; and back, the
+    // keys taken away.
+    for (from, to) in [
+        (Some(Named::Revision(base)), None),
+        (None, Some(Named::Revision(base))),
+    ] {
+        let diffed = answer(f.sessions.diff(&f.id, from, to)).result.unwrap();
+        // Three keys, one added, one removed, and the part's.
+        assert_eq!(diffed.materials.len(), 6);
+        let written: serde_json::Value =
+            serde_json::from_str(&write(&diffed.to_wire(), Layout::OneLine).unwrap()).unwrap();
+        let errors: Vec<String> = validator
+            .iter_errors(&written)
+            .map(|e| e.to_string())
+            .collect();
+        assert!(errors.is_empty(), "{errors:?}: {written}");
+        // And the schema says something: a key no material has, and a name that's a number,
+        // are refused.
+        for (key, wrong) in [
+            ("field", serde_json::json!("colour")),
+            ("name", serde_json::json!(7)),
+        ] {
+            let mut broken = written.clone();
+            broken["materials"][0][key] = wrong;
+            assert!(!validator.is_valid(&broken), "{key}");
+        }
+    }
 }
 
 #[test]
@@ -442,6 +492,29 @@ fn what_a_part_is_made_of_asks_the_kernel_for_nothing_and_writes_no_fingerprint(
     // And the count tells: the box longer is built.
     f.set("k7f2qx3m", "length", "41").result.unwrap();
     assert!(f.kernel.calls().len() > built);
+}
+
+#[test]
+fn a_bodys_material_set_writes_over_no_drift() {
+    // The box 40 × 20 × 10 = 8000, its stored volume a millionth over: drift, which only
+    // `format` accepts, and which a material, reaching no feature, can't hide (section 3.5).
+    let drifted =
+        one_line(&[STEEL], None, "").replace(r#""volume": 8000,"#, r#""volume": 8000.000001,"#);
+    let f = opened(&drifted);
+    // Outside a transaction: committed as it's made.
+    let set = f
+        .set("k7f2qx3m", "material", r#""s355j216""#)
+        .result
+        .unwrap();
+    let commit = set.commit.unwrap();
+    assert!(commit.refingerprinted.is_empty());
+    assert_eq!(commit.problems.total(), 1, "{:?}", commit.problems);
+    assert_eq!(commit.problems.errors()[0].code(), ErrorCode::Drift);
+    assert!(f.text().contains(r#""volume": 8000.000001,"#));
+    // Another length does reach it: 41 × 20 × 10 = 8200.
+    let set = f.set("k7f2qx3m", "length", "41").result.unwrap();
+    assert_eq!(set.commit.unwrap().refingerprinted, [id("k7f2qx3m")]);
+    assert!(f.text().contains(r#""volume": 8200,"#));
 }
 
 // `add_feature` and `set_field`.
@@ -576,7 +649,7 @@ fn set_field_gives_and_takes_a_bodys_material_and_offers_it_only_where_a_body_st
     assert_eq!(error.parameter(), Some("material"));
 }
 
-// `remove_feature` (until QM.2).
+// `remove_feature` and `move_feature` (until QM.2).
 
 #[test]
 fn removing_the_feature_that_holds_a_bodys_material_is_refused_and_its_advice_is_taken() {
@@ -626,6 +699,129 @@ fn removing_the_feature_that_holds_a_bodys_material_is_refused_and_its_advice_is
         let want = document::read(want.as_bytes()).unwrap();
         assert_eq!(f.text(), document::write(&want).unwrap());
     }
+}
+
+/// A document of the triangle's sketch, then `pads` of it, each an ID, its base, and whether
+/// it holds the steel.
+fn pads(pads: &[(&str, Option<&str>, bool)]) -> String {
+    let (sketch, _) = PADDED.split_once(r#", {"id": "h0000002""#).unwrap();
+    let pads: Vec<String> = pads
+        .iter()
+        .map(|(id, base, held)| {
+            let base = base.map_or(String::new(), |b| format!(r#""base": "{b}", "#));
+            let held = if *held { r#", "material": "s355j216""# } else { "" };
+            format!(
+                r#"{{"id": "{id}", "type": "pad", "v": 1, "name": "P", {base}"sketch": "s0000001", "extent": {{"type": "one_side", "length": 5, "reversed": false}}{held}}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 11, "materials": [{STEEL}], "features": [{sketch}, {}]}}"#,
+        pads.join(", ")
+    )
+}
+
+/// `text` as the document writes it.
+fn canonical(text: &str) -> String {
+    document::write(&document::read(text.as_bytes()).unwrap()).unwrap()
+}
+
+#[test]
+fn a_move_that_starts_a_body_at_another_feature_is_refused_and_its_advice_is_taken() {
+    // Three pads in one chain, the first holding its body's steel.
+    let chain = pads(&[
+        ("h0000001", None, true),
+        ("h0000002", Some("h0000001"), false),
+        ("h0000003", Some("h0000002"), false),
+    ]);
+    // The holder moved to the end, the second starting the body; and the third moved before
+    // the holder, starting it. Each move's own chain after it, by hand.
+    for (moving, before, start, want) in [
+        (
+            "h0000001",
+            None,
+            "h0000002",
+            pads(&[
+                ("h0000002", None, true),
+                ("h0000003", Some("h0000002"), false),
+                ("h0000001", Some("h0000003"), false),
+            ]),
+        ),
+        (
+            "h0000003",
+            Some("h0000001"),
+            "h0000003",
+            pads(&[
+                ("h0000003", None, true),
+                ("h0000001", Some("h0000003"), false),
+                ("h0000002", Some("h0000001"), false),
+            ]),
+        ),
+    ] {
+        let f = opened(&chain);
+        f.begin();
+        let (text, revision) = (f.text(), f.revision());
+        let error = refused(&f.shift(moving, before));
+        assert_eq!(
+            (error.code(), error.feature(), error.parameter()),
+            (ErrorCode::InvalidInput, Some(moving), Some("before"))
+        );
+        assert_eq!(
+            error.message(),
+            format!(
+                "h0000001 holds its body's material, s355j216 \"S355J2\", and once {moving} moves there the body starts at {start}, where its material goes"
+            )
+        );
+        assert_eq!(
+            error.suggestion(),
+            Some(
+                format!(
+                    "take h0000001's material out (set_field, null), then move {moving}; to keep the material, set {start}'s material to s355j216 after"
+                )
+                .as_str()
+            )
+        );
+        assert_eq!((f.text(), f.revision()), (text, revision));
+        // Its advice, each step taken.
+        f.set("h0000001", "material", "null").result.unwrap();
+        assert!(f.shift(moving, before).result.unwrap().changed);
+        f.set(start, "material", r#""s355j216""#).result.unwrap();
+        assert_eq!(f.text(), canonical(&want));
+    }
+}
+
+#[test]
+fn a_move_that_leaves_a_bodys_start_where_it_was_keeps_its_material() {
+    let f = opened(&pads(&[
+        ("h0000001", None, true),
+        ("h0000002", Some("h0000001"), false),
+        ("h0000003", Some("h0000002"), false),
+    ]));
+    f.begin();
+    assert!(
+        f.shift("h0000003", Some("h0000002"))
+            .result
+            .unwrap()
+            .changed
+    );
+    let want = pads(&[
+        ("h0000001", None, true),
+        ("h0000003", Some("h0000001"), false),
+        ("h0000002", Some("h0000003"), false),
+    ]);
+    assert_eq!(f.text(), canonical(&want));
+    // And one whose start holds none moves as before.
+    let f = opened(&pads(&[
+        ("h0000001", None, false),
+        ("h0000002", Some("h0000001"), false),
+    ]));
+    f.begin();
+    assert!(f.shift("h0000001", None).result.unwrap().changed);
+    let want = pads(&[
+        ("h0000002", None, false),
+        ("h0000001", Some("h0000002"), false),
+    ]);
+    assert_eq!(f.text(), canonical(&want));
 }
 
 #[test]

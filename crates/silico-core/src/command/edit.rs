@@ -31,8 +31,8 @@ use crate::document::suppression;
 use crate::document::undo::Prepared;
 use crate::document::{
     self, AxisToken, Checked, Document, ElementId, ElementKind, Feature, FeatureId, FeatureVersion,
-    ID_ALPHABET, ID_LENGTH, NamingScheme, Operation, PROBLEMS_LISTED, Reference, Sketch,
-    sketch_edit,
+    ID_ALPHABET, ID_LENGTH, MaterialId, NamingScheme, Operation, PROBLEMS_LISTED, Reference,
+    Sketch, sketch_edit,
 };
 use crate::drag::DragStop;
 use crate::extend;
@@ -955,16 +955,7 @@ fn new_feature(
         Some(given) => {
             let id = given.value.value.as_str().and_then(FeatureId::new);
             // A feature's, or a material's, which no feature may have either.
-            let holder = id.as_ref().and_then(|id| {
-                let feature = document.features.iter().find(|f| f.id == *id);
-                let material = document
-                    .materials
-                    .iter()
-                    .find(|material| material.id.as_str() == id.as_str());
-                feature
-                    .map(|feature| ("feature", feature.name.as_str()))
-                    .or_else(|| material.map(|material| ("material", material.name.as_str())))
-            });
+            let holder = id.as_ref().and_then(|id| document.holder_of(id.as_str()));
             if let (Some(id), Some((kind, name))) = (id.as_ref(), holder) {
                 return Err(Problems::from(
                     Error::new(
@@ -1312,14 +1303,7 @@ fn dropped_material(document: &Document, removed: &chain::Removed) -> Option<Err
         .iter()
         .find(|rewired| rewired.field == "base" && rewired.to.is_none())
         .map(|rewired| &rewired.feature)?;
-    let named = document
-        .materials
-        .iter()
-        .find(|held| held.id == *material)
-        .map_or_else(
-            || material.to_string(),
-            |held| format!("{material} {}", json::shown(&held.name)),
-        );
+    let named = material_named(document, material);
     Some(
         Error::new(
             ErrorCode::InvalidInput,
@@ -1335,11 +1319,25 @@ fn dropped_material(document: &Document, removed: &chain::Removed) -> Option<Err
     )
 }
 
+/// `material` of `document`, as a refusal names it: its ID, and its name, if it's there.
+fn material_named(document: &Document, material: &MaterialId) -> String {
+    document
+        .materials
+        .iter()
+        .find(|held| held.id == *material)
+        .map_or_else(
+            || material.to_string(),
+            |held| format!("{material} {}", json::shown(&held.name)),
+        )
+}
+
 /// The feature `id` of `checked` moved before the feature `before`, or to the end for none
 /// (docs/design/m5.0-app.md, `move_feature`: `document::chain::move_feature`): the chain's
 /// move, and the state it leads to, none for a move to where it is. Refused for a feature
 /// or a `before` the document hasn't, for each move the chain refuses (naming both
-/// features), and with every error the gate finds in the document after the move.
+/// features), with every error the gate finds in the document after the move, and where it
+/// would leave a body's `material` on a feature the body no longer starts at
+/// ([`stranded_material`]).
 pub(super) fn move_feature(
     checked: &Checked,
     id: &FeatureId,
@@ -1350,8 +1348,58 @@ pub(super) fn move_feature(
     if !moved.changed {
         return Ok((moved, None));
     }
+    if let Some((refused, without)) = stranded_material(checked.document(), id, &moved) {
+        // Judged with the material taken out: whatever else the gate refuses of the move is
+        // said first, so each edit the suggestion gives is one the gate takes.
+        candidate(&without, "feature")?;
+        return Err(Problems::from(refused));
+    }
     let candidate = candidate(&moved.document, "feature")?;
     Ok((moved, Some(candidate)))
+}
+
+/// The refusal of `moved`, `moving`'s move in `document`, where it gives the feature that
+/// holds its body's `material` a `base`, so that the body starts at another; and the
+/// document the move leads to with that `material` taken out. The gate would refuse it too,
+/// but of the document after the move, where the `material` goes on a feature that takes
+/// none before it.
+///
+/// SEAM (QM.2, docs/design/quantities-and-materials.md, section 3.3): the move carries the
+/// `material` to the feature that then starts the body, and says so in `rewired`; this
+/// refusal goes with that.
+fn stranded_material(
+    document: &Document,
+    moving: &FeatureId,
+    moved: &chain::Moved,
+) -> Option<(Error, Document)> {
+    let bases = || {
+        moved
+            .rewired
+            .iter()
+            .filter(|rewired| rewired.field == "base")
+    };
+    let holder = &bases().find(|rewired| rewired.from.is_none())?.feature;
+    let start = &bases().find(|rewired| rewired.to.is_none())?.feature;
+    let mut without = moved.document.clone();
+    let material = without
+        .features
+        .iter_mut()
+        .find(|feature| feature.id == *holder)?
+        .material
+        .take()?;
+    let named = material_named(document, &material);
+    let refused = Error::new(
+        ErrorCode::InvalidInput,
+        format!(
+            "{holder} holds its body's material, {named}, and once {moving} moves there the body starts at {start}, where its material goes"
+        ),
+    )
+    .with_feature(moving.as_str())
+    .with_parameter("before")
+    .with_suggestion(format!(
+        "take {holder}'s material out (set_field, null), then move {moving}; to keep the material, set {start}'s material to {material} after"
+    ));
+    Some((refused, without))
 }
 
 /// The feature `id` of `checked` suppressed, with its dependents, or unsuppressed, with what
@@ -1969,12 +2017,7 @@ impl FeatureIds {
     pub(super) fn next_free(&mut self, document: &Document) -> Result<FeatureId, Error> {
         for _ in 0..ID_TRIES {
             let id = id_of(self.bytes(false)?)?;
-            let taken = document.features.iter().any(|feature| feature.id == id)
-                || document
-                    .materials
-                    .iter()
-                    .any(|material| material.id.as_str() == id.as_str());
-            if !taken {
+            if document.holder_of(id.as_str()).is_none() {
                 return Ok(id);
             }
         }

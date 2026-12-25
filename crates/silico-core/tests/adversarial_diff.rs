@@ -346,7 +346,7 @@ fn a_megabyte_name_on_thousands_of_changes_is_refused_saying_the_size_and_the_li
     );
     assert_eq!(
         error["cause"],
-        "it has 4000 changes, each written with its feature's name"
+        "it has 4000 changes, each written with the name of what changed"
     );
     assert_eq!(
         error["suggestion"],

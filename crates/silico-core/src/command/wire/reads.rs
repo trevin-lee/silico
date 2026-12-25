@@ -336,7 +336,7 @@ impl ToWire for DiffAnswer {
     }
 }
 
-/// `answer` written, each change's name left empty if `nameless`.
+/// `answer` written, the name of each change to a feature left empty if `nameless`.
 fn diff_answer(answer: &DiffAnswer, nameless: bool) -> Json<'_> {
     Json::object([
         ("from", answer.from.to_wire()),
@@ -361,8 +361,10 @@ fn diff_answer(answer: &DiffAnswer, nameless: bool) -> Json<'_> {
     ])
 }
 
-/// A `diff` answer written with every change's name empty: what [`written_length`]
-/// counts, the names added by their own lengths.
+/// A `diff` answer written with the name of every change to a feature empty: what
+/// [`written_length`] counts, those names added by their own lengths. A parameter's or a
+/// material's name is written, and so counted, where it stands: neither has more than a few
+/// changes.
 struct Nameless<'a>(&'a DiffAnswer);
 
 impl ToWire for Nameless<'_> {
@@ -394,9 +396,9 @@ pub(crate) fn diff_answer_within(
 }
 
 /// How many bytes `response`, whose answer is `answer`, is written in, in `layout`, counted
-/// and never held: its envelope with each change's name empty, then each name's own length,
-/// each feature's name counted once for all its changes (they share it: a name of a
-/// megabyte on a sketch's thousands of changes would take gigabytes to write).
+/// and never held: its envelope with the name of each change to a feature empty, then each
+/// name's own length, a feature's counted once for all its changes (they share it: a name of
+/// a megabyte on a sketch's thousands of changes would take gigabytes to write).
 fn written_length(response: &Response<DiffAnswer>, answer: &DiffAnswer, layout: Layout) -> u64 {
     let nameless = Response {
         session: response.session.clone(),
@@ -438,8 +440,8 @@ fn diff_too_long(answer: &DiffAnswer, size: u64, limit: usize) -> Error {
         ),
     )
     .with_cause(format!(
-        "it has {} changes, each written with its feature's name",
-        answer.changes.len()
+        "it has {} changes, each written with the name of what changed",
+        answer.parameters.len() + answer.materials.len() + answer.changes.len()
     ))
     .with_suggestion(suggestion)
 }
@@ -1013,7 +1015,11 @@ mod tests {
                     size - 1
                 );
                 assert!(refusal.contains(&said), "{refusal}");
-                assert!(refusal.contains("it has 4 changes"), "{refusal}");
+                assert!(
+                    refusal
+                        .contains("it has 8 changes, each written with the name of what changed"),
+                    "{refusal}"
+                );
                 // The suggestion whole.
                 assert!(
                     refusal.contains(&format!(r#""suggestion": "{advice}""#)),

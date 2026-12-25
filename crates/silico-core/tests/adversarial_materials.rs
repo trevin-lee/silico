@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use proptest::prelude::*;
 use silico_core::ErrorCode;
@@ -23,6 +23,7 @@ use silico_core::fake::FakeKernel;
 use tempfile::TempDir;
 
 use crate::sessions::{answer, id};
+use crate::within::within;
 
 /// A document on one line of `materials` and one box, `held` at its end.
 fn document_with(materials: &[String], held: &str) -> String {
@@ -200,11 +201,11 @@ fn ten_thousand_materials_are_read_written_and_refused_for_their_count_alone() {
 }
 
 #[test]
-fn a_long_chain_with_a_material_on_every_feature_is_refused_at_each_quickly() {
-    // A box, then 3,000 fuses down one chain, each with a tool of its own and a material no
-    // material has: two refusals a fuse, each naming the chain's start, never walked to again
-    // and again.
-    let n = 3_000;
+fn a_long_chain_with_a_material_on_every_feature_is_refused_at_each_promptly() {
+    // A box, then 20,000 fuses down one chain, each with a tool of its own and a material no
+    // material has: two refusals a fuse, each naming the chain's start. Walked to from each,
+    // that start would cost 200 million steps.
+    let n = 20_000;
     let mut features = vec![
         r#"{"id": "a0000000", "type": "box", "v": 1, "name": "N", "position": [0, 0, 0], "length": 1, "width": 1, "height": 1}"#
             .to_owned(),
@@ -228,13 +229,9 @@ fn a_long_chain_with_a_material_on_every_feature_is_refused_at_each_quickly() {
         features.join(", ")
     );
     let document = read(text.as_bytes()).unwrap();
-    let started = Instant::now();
-    let invalid = validate(&document).unwrap_err();
-    assert!(
-        started.elapsed() < Duration::from_secs(20),
-        "{:?}",
-        started.elapsed()
-    );
+    let invalid = within(Duration::from_secs(10), move || {
+        validate(&document).unwrap_err()
+    });
     assert_eq!(invalid.total(), 2 * n);
     assert!(invalid.errors()[0].message().contains("a0000000"));
 }

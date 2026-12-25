@@ -109,6 +109,18 @@ impl Document {
             )),
         }
     }
+
+    /// What has the ID `id`, `feature` or `material`, and its name, if anything does: a new
+    /// feature or material may take only an ID nothing has
+    /// (docs/design/quantities-and-materials.md, section 3.2). A scan, for one ID at a time:
+    /// the gate, which asks it of every feature, keeps an index of its own.
+    pub(crate) fn holder_of(&self, id: &str) -> Option<(&'static str, &str)> {
+        let feature = self.features.iter().find(|f| f.id.as_str() == id);
+        let material = self.materials.iter().find(|m| m.id.as_str() == id);
+        feature
+            .map(|feature| ("feature", feature.name.as_str()))
+            .or_else(|| material.map(|material| ("material", material.name.as_str())))
+    }
 }
 
 /// The format's version: 1. A document of another version is refused, naming it.
@@ -300,11 +312,25 @@ pub const ID_ALPHABET: &str = "0123456789abcdefghjkmnpqrstvwxyz";
 /// How many characters an ID has.
 pub const ID_LENGTH: usize = 8;
 
+/// How an ID is spelled, as its refusals say it: [`ID_LENGTH`] characters of
+/// [`ID_ALPHABET`].
+pub(super) const ID_FORM: &str = "8 characters of digits and lower-case letters but i, l, o, and u";
+const _: () = assert!(ID_LENGTH == 8);
+
+/// Whether `text` is spelled as an ID is: a feature's, a material's, or a sketch element's.
+pub(super) fn is_id(text: &str) -> bool {
+    text.chars().count() == ID_LENGTH && text.chars().all(|c| ID_ALPHABET.contains(c))
+}
+
+/// The pattern an ID's schema gives: what [`is_id`] takes.
+pub(super) fn id_pattern() -> String {
+    format!("^[{ID_ALPHABET}]{{{ID_LENGTH}}}$")
+}
+
 impl FeatureId {
     /// The ID `text` writes, if it's one.
     pub fn new(text: &str) -> Option<Self> {
-        let ok = text.chars().count() == ID_LENGTH && text.chars().all(|c| ID_ALPHABET.contains(c));
-        ok.then(|| FeatureId(text.to_owned()))
+        is_id(text).then(|| FeatureId(text.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -324,11 +350,10 @@ impl JsonSchema for FeatureId {
     }
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        let pattern = format!("^[{ID_ALPHABET}]{{{ID_LENGTH}}}$");
         json_schema!({
             "description": "A feature's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u).",
             "type": "string",
-            "pattern": pattern
+            "pattern": id_pattern()
         })
     }
 }

@@ -7,7 +7,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use silico_core::document::{
-    Checked, MAX_MATERIAL_NAME_BYTES, MAX_MATERIAL_TEXT_BYTES, MAX_MATERIALS, read, validate,
+    Checked, FEATURE_TYPES, MAX_MATERIAL_NAME_BYTES, MAX_MATERIAL_TEXT_BYTES, MAX_MATERIALS, read,
+    validate,
 };
 use silico_core::{Error, ErrorCode};
 
@@ -96,7 +97,7 @@ fn says(feature: Option<&str>, path: &str, message: &str, suggestion: &str) -> S
     )
 }
 
-/// The refusals of a document of one steel holding `value` at `key`, and no features.
+/// A document of one steel holding `value` at `key`, and no features.
 fn holding(key: &str, value: &str) -> String {
     let material = if key == "name" {
         format!(r#"{{"id": "s355j216", "name": {value}}}"#)
@@ -381,7 +382,7 @@ fn a_material_no_material_has_is_a_broken_reference_naming_those_there_are() {
     for (materials, suggestion, candidates) in [
         (
             vec![],
-            "the document has no materials: add one, or take material out".to_owned(),
+            "the document has no materials: add one to its materials (replace_text), or take material out".to_owned(),
             vec![],
         ),
         (
@@ -439,7 +440,10 @@ fn a_material_no_material_has_is_a_broken_reference_naming_those_there_are() {
 
 #[test]
 fn a_feature_that_starts_a_body_may_have_a_material_suppressed_or_not() {
-    let sketch = feature("s0000001", TRIANGLE, None);
+    let sketches = [
+        feature("s0000001", TRIANGLE, None),
+        feature("s0000002", TRIANGLE, None),
+    ];
     let starts = [
         cube(0),
         r#""type": "cylinder", "position": [0, 0, 0], "radius": 1, "height": 1"#.to_owned(),
@@ -449,13 +453,16 @@ fn a_feature_that_starts_a_body_may_have_a_material_suppressed_or_not() {
         r#""type": "pad", "sketch": "s0000001", "extent": {"type": "one_side", "length": 6, "reversed": false}"#.to_owned(),
         r#""type": "revolve", "sketch": "s0000001", "axis": "x_axis", "extent": {"type": "one_side", "angle": 90, "reversed": false}"#.to_owned(),
         r#""type": "helix", "sketch": "s0000001", "axis": "x_axis", "extent": {"type": "pitch_height", "pitch": 40, "height": 80, "reversed": false}, "hand": "right""#.to_owned(),
+        r#""type": "loft", "sections": ["s0000001", "s0000002"], "ruled": false, "closed": false"#.to_owned(),
+        r#""type": "sweep", "sketch": "s0000001", "path": "s0000002", "orientation": "follow""#.to_owned(),
     ];
     for rest in starts {
         for suppressed in ["", r#", "suppressed": true"#] {
             taken(&document(
                 &block(&[ALUMINIUM, STEEL], Some("a6082t05")),
                 &[
-                    sketch.clone(),
+                    sketches[0].clone(),
+                    sketches[1].clone(),
                     feature("b0000001", &format!("{rest}{suppressed}"), Some("s355j216")),
                 ],
             ));
@@ -550,6 +557,73 @@ fn a_material_on_a_feature_with_a_base_is_refused_naming_where_its_body_starts()
             "take p0000001's material out (set_field, null), and set it on b0000002"
         )]
     );
+}
+
+#[test]
+fn a_material_on_a_feature_of_any_type_with_a_base_is_refused() {
+    // Every type that takes a base, on the box: whatever else the gate says of it, its
+    // material is refused once, naming the box.
+    let sketch = r#""sketch": "s0000001""#;
+    let one_side =
+        r#""axis": "x_axis", "extent": {"type": "one_side", "angle": 90, "reversed": false}"#;
+    let turns = r#""axis": "x_axis", "extent": {"type": "pitch_height", "pitch": 40, "height": 80, "reversed": false}, "hand": "right""#;
+    let copies = r#""copies": {"type": "features", "features": ["b0000001"]}"#;
+    let types = [
+        ("fuse", r#""tool": "b0000002""#.to_owned()),
+        ("cut", r#""tool": "b0000002""#.to_owned()),
+        ("common", r#""tool": "b0000002""#.to_owned()),
+        ("fillet", r#""edges": ["b0000001.box.Edge1"], "radius": 1"#.to_owned()),
+        ("chamfer", r#""edges": ["b0000001.box.Edge1"], "size": {"distance": 1}"#.to_owned()),
+        ("pad", format!(r#"{sketch}, "extent": {{"type": "one_side", "length": 6, "reversed": false}}"#)),
+        ("pocket", format!(r#"{sketch}, "extent": {{"type": "through_all", "reversed": false}}"#)),
+        ("revolve", format!("{sketch}, {one_side}")),
+        ("groove", format!("{sketch}, {one_side}")),
+        ("linear_pattern", format!(r#"{copies}, "directions": [{{"along": "x", "reversed": false, "distribution": {{"type": "extent", "length": 80}}, "count": 3}}], "skip": []"#)),
+        ("polar_pattern", format!(r#"{copies}, "axis": "z", "reversed": false, "distribution": {{"type": "spacing", "angle": 30}}, "count": 4, "skip": []"#)),
+        ("mirror", format!(r#"{copies}, "plane": "yz""#)),
+        ("shell", r#""faces": ["b0000001.box.Face6"], "thickness": 1, "direction": "inside", "join": "arc""#.to_owned()),
+        ("draft", r#""faces": ["b0000001.box.Face1"], "angle": 5, "neutral": "xy", "reversed": false"#.to_owned()),
+        ("hole", format!(r#"{sketch}, "diameter": 6, "head": {{"type": "none"}}, "extent": {{"type": "through_all", "reversed": false}}"#)),
+        ("loft", r#""sections": ["s0000001", "s0000002"], "ruled": false, "closed": false"#.to_owned()),
+        ("loft_cut", r#""sections": ["s0000001", "s0000002"], "ruled": false, "closed": false"#.to_owned()),
+        ("helix", format!("{sketch}, {turns}")),
+        ("helix_cut", format!("{sketch}, {turns}")),
+        ("sweep", format!(r#"{sketch}, "path": "s0000002", "orientation": "follow""#)),
+        ("sweep_cut", format!(r#"{sketch}, "path": "s0000002", "orientation": "follow""#)),
+    ];
+    // All of them: each type but the primitives, which take no base, a sketch, and a plane.
+    assert_eq!(types.len() + 5 + 2, FEATURE_TYPES.len());
+    for (of, rest) in types {
+        let errors = refused(&document(
+            &block(&[STEEL], None),
+            &[
+                feature("b0000001", &cube(0), None),
+                feature("b0000002", &cube(5), None),
+                feature("s0000001", TRIANGLE, None),
+                feature("s0000002", TRIANGLE, None),
+                feature(
+                    "f0000001",
+                    &format!(r#""type": "{of}", "base": "b0000001", {rest}"#),
+                    Some("s355j216"),
+                ),
+            ],
+        ));
+        let about: Vec<Said> = errors
+            .iter()
+            .filter(|e| e.parameter() == Some("material"))
+            .map(said)
+            .collect();
+        assert_eq!(
+            about,
+            [says(
+                Some("f0000001"),
+                "material",
+                "f0000001 builds on b0000001, where its body starts, and a body's material is set there",
+                "take f0000001's material out (set_field, null), and set it on b0000001"
+            )],
+            "{of}"
+        );
+    }
 }
 
 #[test]

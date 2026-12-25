@@ -11,7 +11,7 @@ use super::json::{At, Member, Node, SHOWN_CHARS, SyntaxError, Value, shown};
 use super::material::{self, Material, MaterialId, MaterialKeys, NumberRule, TextRule};
 use super::model::{
     Axis, ChamferSize, Document, ElementName, Extent, FEATURE_TYPES, Feature, FeatureId,
-    FeatureVersion, FormatVersion, HelixExtent, HelixHand, Name, NamingScheme, Operation,
+    FeatureVersion, FormatVersion, HelixExtent, HelixHand, ID_FORM, Name, NamingScheme, Operation,
     PadExtent, PocketExtent, Position, ShellDirection, ShellJoin, SketchFeature, SweepOrientation,
     TurnExtent, Units,
 };
@@ -718,9 +718,6 @@ fn schemes_read() -> String {
     let words: Vec<String> = NAMING_SCHEMES_READ.iter().map(u32::to_string).collect();
     crate::error::listed(&words)
 }
-
-/// How an ID is spelled, as its refusals say it: `ID_LENGTH` characters of `ID_ALPHABET`.
-const ID_FORM: &str = "8 characters of digits and lower-case letters but i, l, o, and u";
 
 fn id(node: Node, feature: Option<&str>, parameter: &str) -> Result<FeatureId, Error> {
     let at = node.at;
