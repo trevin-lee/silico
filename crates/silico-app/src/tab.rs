@@ -2527,12 +2527,12 @@ impl Tab {
         }
     }
 
-    /// Everything the dialog holds back sent, before a save or a Save As that closes the tab
-    /// is queued: an arrow's drag under way let go of and the value it held (#480's review,
-    /// R2-1), and a box of one body's waiting behind an edit of its feature (#483), queued
-    /// behind that edit and ahead of the save. So what the save writes is what the dialog
-    /// shows, which then stays as it is while the tab closes, the rest of the stream asking
-    /// nothing.
+    /// Everything the dialog holds back sent, as a close is asked for, and again before a save
+    /// or a Save As that closes the tab is queued: an arrow's drag under way let go of and the
+    /// value it held (#480's review, R2-1), and a box of one body's waiting behind an edit of
+    /// its feature (#483), queued behind that edit and ahead of the save. So what the save
+    /// writes is what the dialog shows, which then stays as it is while the tab closes, the
+    /// rest of the stream asking nothing.
     fn flush_held<P: Clients + 'static>(&mut self, sessions: &Arc<Sessions<P>>) {
         let arrow = self.grip.holding();
         if arrow {
@@ -3370,8 +3370,16 @@ impl Tab {
         !self.edits.idle() || self.changing()
     }
 
-    /// What the oldest change still to answer is made to, by the name the browser gives it,
-    /// if that's known: the feature an edit is of, or the sketch open.
+    /// Whether a close of the tab waits for it (#802): a change is still to answer, or a
+    /// Restore is, whose text is only being read.
+    pub fn holds_close(&self) -> bool {
+        self.change_under_way() || self.restoring()
+    }
+
+    /// What the oldest change still to answer is made to, by the name the browser gives it:
+    /// the feature an edit is of, or the sketch open. None for what else is asked of a feature
+    /// (a move, a suppression, a deletion, an add, a Restore), nor for an edit waiting beside
+    /// one, which may be the older.
     pub fn change_on(&self) -> Option<String> {
         if let Some(flying) = &self.edits.in_flight {
             return Some(self.name_of(&flying.field.0));
@@ -3379,25 +3387,33 @@ impl Tab {
         if self.sketch.is_some() {
             return Some(self.sketch_name());
         }
+        if self.changing() || self.restoring() {
+            return None;
+        }
         self.edits.queue.iter().find_map(|queued| match queued {
-            Queued::Edit(edit, _) if !self.changing() => Some(self.name_of(&edit.feature)),
+            Queued::Edit(edit, _) => Some(self.name_of(&edit.feature)),
             _ => None,
         })
     }
 
     /// Each change sent and still to answer cancelled, through its own handle: it's to be
     /// dropped (Don't save), so nothing waits for it.
-    fn stop_changes(&self) {
+    fn stop_changes(&mut self) {
         if let Some(flying) = &self.edits.in_flight {
             flying.running.cancel();
         }
         for under in &self.under {
             under.stop();
         }
+        if let Some(drag) = &mut self.drag {
+            drag.stop();
+        }
     }
 
-    /// Whether the tab closes with its edits dropped (Don't save): what they answer till then
-    /// is said nowhere.
+    /// Whether the tab closes with its edits dropped (Don't save), or its close is sent: what
+    /// a change answers till then is said nowhere, and none is sent ([`advance`]).
+    ///
+    /// [`advance`]: Self::advance
     fn dropping(&self) -> bool {
         let revert = |queued: &Queued| matches!(queued, Queued::Revert { then_close: true });
         let rollback = |under: &Under| {
@@ -3641,6 +3657,9 @@ impl Tab {
         self.read_check(sessions);
         self.sketch_requests(sessions);
         self.drive_drag(sessions);
+        if self.dropping() {
+            self.message = None;
+        }
         self.read_sketches(sessions);
         self.retry_waiting(sessions);
         self.measure(sessions);
@@ -3827,7 +3846,6 @@ impl Tab {
             self.rebuild_all(sessions);
         }
         let mut close = false;
-        let kept = self.dropping().then(|| self.message.clone());
         for under in std::mem::take(&mut self.under) {
             if let Some(under) = self.take(sessions, under, &mut close) {
                 self.under.push(under);
@@ -3845,11 +3863,6 @@ impl Tab {
             });
         }
         self.advance(sessions);
-        if let Some(message) = kept
-            && self.dropping()
-        {
-            self.message = message;
-        }
     }
 
     /// The check read out answered, `gate` if it's of a document the gate refused: what it
@@ -4141,10 +4154,11 @@ impl Tab {
                             } else if advice == Some(silico_core::file::REPLACE_ADVICE) {
                                 // Whether to replace it is asked; a Cancel then refuses the
                                 // close, if it was to close.
-                                self.replace_asked = Some((path, then_close));
+                                let closes = self.keep_from_revert() || then_close;
+                                self.replace_asked = Some((path, closes));
                             } else {
                                 self.message = Some(said(&problems));
-                                self.close_refused |= then_close;
+                                self.close_refused |= self.keep_from_revert() || then_close;
                             }
                         }
                     }
@@ -4878,9 +4892,20 @@ impl Tab {
             }
             Err(problems) => {
                 self.message = Some(said(&problems));
-                self.close_refused |= then_close;
+                self.close_refused |= self.keep_from_revert() || then_close;
             }
         }
+    }
+
+    /// A save refused with Don't save's revert queued behind it: the revert let go, so what
+    /// the save was asked for stays in the tab (Fable, 2026-12-24, #802). Whether one was.
+    fn keep_from_revert(&mut self) -> bool {
+        let revert = |queued: &Queued| matches!(queued, Queued::Revert { then_close: true });
+        let waited = self.edits.queue.iter().any(revert);
+        if waited {
+            self.edits.queue.clear();
+        }
+        waited
     }
 
     /// The edit in flight polled, and, once nothing runs that what's queued waits behind
@@ -4972,9 +4997,23 @@ impl Tab {
             {
                 return;
             }
+            let dropping = self.dropping();
             let Some(queued) = self.edits.queue.pop_front() else {
                 return;
             };
+            // Don't save waits for no change, not even one asked before a save it lets land;
+            // but a dialog's or sketch mode's close goes, so a Cancel still undoes its edits.
+            if dropping
+                && !matches!(
+                    queued,
+                    Queued::Save { .. }
+                        | Queued::SaveAs { .. }
+                        | Queued::Revert { .. }
+                        | Queued::Closed { .. }
+                )
+            {
+                continue;
+            }
             // What its step says, if it changes the document and says it as it's sent (its
             // feature named from the state the step is made from, once it's made); none for
             // what its answer names, or what changes nothing.
@@ -6180,7 +6219,10 @@ impl Tab {
     /// revert it drops was to close the tab, close.
     /// The edits and steps queued since the last save queued are dropped, and the revert
     /// waits behind that save, which saves what was asked before it (#298's review): one in
-    /// flight answers first, and the rollback undoes it. A close still being judged
+    /// flight answers first, and the rollback undoes it. With `then_close` (Don't save) no
+    /// change is waited for: those sent are stopped and the rest dropped, so that save writes
+    /// only what had been answered (Fable, 2026-12-24, #802); and if it's refused, the tab
+    /// stays. A close still being judged
     /// ([`Under::Judge`]) with no save queued is dropped too, when its answer comes
     /// ([`Edits::revert_before_save`]). Also how a file changed on disk is
     /// reloaded with edits held: the session reloads it once the transaction has ended
@@ -6202,6 +6244,9 @@ impl Tab {
         let dropped = self.dialog.take();
         self.dropped(dropped.as_ref());
         self.loading = None;
+        if then_close {
+            self.stop_changes();
+        }
         self.leave_drag();
         self.leave_sketch_mode();
         self.drive_drag(sessions);
@@ -6241,9 +6286,6 @@ impl Tab {
         }
         self.edits.queue.truncate(kept);
         self.edits.queue.push_back(Queued::Revert { then_close });
-        if then_close {
-            self.stop_changes();
-        }
         self.advance(sessions);
     }
 
@@ -16275,6 +16317,30 @@ mod tests {
         assert!(tab.dialog.is_some(), "{:?}", tab.message);
         assert_eq!(tab.dialog_base, Some(rev(5)));
         assert_eq!(banner(&tab), Some((rev(4), rev(5))));
+    }
+
+    #[test]
+    fn dont_save_behind_a_save_as_that_isnt_made_keeps_the_tab_and_its_edits() {
+        // Over a file already there, whether to replace it is asked, the answer to close the
+        // tab; where nothing can be written, that's said, and the close is refused.
+        for there in [true, false] {
+            let (dir, sessions, mut tab, _) = pin_renamed();
+            let copy = if there {
+                pin_named_at(&dir.path().join("copy.silico"), "Bolt");
+                dir.path().join("copy.silico")
+            } else {
+                dir.path().join("missing/copy.silico")
+            };
+            let copy = copy.to_str().unwrap().to_owned();
+            tab.save_as(&sessions, copy.clone(), false, false);
+            tab.revert(&sessions, true);
+            taken_until(&mut tab, &sessions, Tab::quiet);
+            status_now(&mut tab, &sessions);
+            assert!(tab.unsaved() && !tab.closed, "there: {there}");
+            assert_eq!(tab.take_replace_asked(), there.then_some((copy, true)));
+            assert_eq!(tab.take_close_refused(), !there);
+            assert_eq!(tab.message.is_some(), !there, "{:?}", tab.message);
+        }
     }
 
     #[test]
