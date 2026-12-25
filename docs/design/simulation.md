@@ -180,7 +180,7 @@ FreeCAD and SolidWorks both let the edit through and leave the load dangling. A 
 
 1. **Each face's share** is known before any mesh: the whole `force` under `each`, or `force` × its area over the areas' sum under `total`, by the kernel's true areas. The read states it.
 2. **Each node's weight** is ∫N dA over the face's facets as they are, curved, by one fixed six-point rule of degree 4. On a flat facet with three straight sides that's 0 at each corner and a third of the facet's area at each midnode, to rounding (the port note, 3.4). It isn't on one with a curved side, as beside a hole in a flat face, and no case is made of either: the rule is the same for every facet.
-3. **Each node's force** is the share × its weight over the weights' sum, along the direction. So **each face's nodal forces sum to exactly its share,** to rounding, whatever the mesh's area. FreeCAD divides by the true area and integrates over the mesh's, so its force on a cylinder comes to 0.99715 of what was typed, at 12 elements a turn (the port note, 3.4). The line the force acts along is the mesh's and converges with it.
+3. **Each node's force** is the share × its weight over the weights' sum, along the direction. So **each face's nodal forces sum to exactly its share,** to rounding, whatever the mesh's area. FreeCAD divides by the true area and integrates over the mesh's, so its force on a cylinder comes to 0.99715 of what was typed, at 12 elements a turn (the port note, 3.4). The line the force acts along is the mesh's and converges with it. FreeCAD also prints an error where a face's area on the mesh is 1% from its own. That isn't carried: with the scaling it would guard nothing a user sees, and a small round face whose elements were all straightened is 1.1% off with nothing wrong. Whether the mesher put a facet on the right face is 4.1's to check.
 
 **A face two names find is one face** (an upstream edit can make one of two). In a fixture, in a pressure, and in a force shared `total` it's taken once, as a fillet takes an edge found twice, and what the text says is unchanged. **In a force shared `each` it's the study's own error,** since 500 N on each of two names has two readings once they're one face, and nothing would show that an edit had halved the load.
 
@@ -267,7 +267,7 @@ Two workers are new. Each is started for one job and stopped after it, as the ST
 
 **4.3 All of them or none.** `silico serve` and `silico study` start only with all six workers and `ccx` beside them, naming each one missing and where it looked, as they do with four today: an installation without one is broken. The app does too once it has the workspace, which is the GPUI app and never the egui one. It has a cost: from then on every test that starts `silico serve` needs `ccx` built in its lane.
 
-**4.4 Requests are bytes that fit a frame** (512 MiB). By arithmetic, a deck at the cap of 1,000,000 nodes is about 125 MB, some 93 MB more with gravity along a slanted plane, and its results about 92 MB. A test proves it with a made mesh, gravity along a slanted plane, and no solver (**W8**).
+**4.4 Requests are bytes that fit a frame** (512 MiB). By arithmetic, a deck at the cap of 1,000,000 nodes is about 125 MB, some 93 MB more with gravity along a slanted plane, and its results about 92 MB. A test proves it with a made mesh, gravity along a slanted plane, and no solver (**W8**). The deck also names the nodes of each fixture and load, once for each, so 1,000 of them on one large face would come to gigabytes. What bounds that is W8's too, and is settled before a command writes a deck.
 
 ## 5. The mesh
 
@@ -482,8 +482,8 @@ A solve of zeros under loads that are all held passes all three, with no 0 ÷ 0.
 | A force shared `each` whose `faces` find one face twice: `Force 1 gives each face 500 N, and faces.0 and faces.2 now name one face, {face}`; `remove one of the two names, then check the force: each face listed takes all 500 N` | `invalid_input` | `loads.<id>.faces.<n>`, the later one's; the face |
 | `bodies.0` starts no body: gone, not a solid, built on another feature, or used up by a boolean | `reference_broken`, the start to use as its candidate: `p0000002 is a pocket on the body that starts at p0000001` | `bodies.0`; none |
 | A face of another body | `invalid_input` | its path; the face |
-| A roller's face that isn't flat: `Roller 1 holds a face along its normal, and {face} is a cylinder, which has no one normal`; `hold flat faces with a roller, or fix this one` | `invalid_input` | the first's path; every such face |
-| A `normal` force's face that isn't flat: `Force 1 acts along each face's normal, and {face} is a cylinder, which has no one normal`; `give it a direction (x, y, z, a flat face, or a plane), or use a pressure: 500 N over the face's 314.159265 mm² is 1.591549 MPa` | `invalid_input` | `loads.<id>.along`; every such face |
+| A roller's face that isn't flat: `Roller 1 holds a face along its normal, and {face} is a cylinder, not a plane`; `hold flat faces with a roller, or fix this one` | `invalid_input` | the first's path; every such face |
+| A `normal` force's face that isn't flat: `Force 1 acts along each face's normal, and {face} is a cylinder, not a plane`; `give it a direction (x, y, z, a flat face, or a plane), or use a pressure: 500 N over the face's 314.159265 mm² is 1.591549 MPa` | `invalid_input` | `loads.<id>.along`; every such face |
 | `along` a face that isn't flat | `invalid_input` | `loads.<id>.along`; the face |
 | `along` a feature that isn't a plane: `p0000001 is a pad, not a plane`; `give x, y, z, a flat face, or a plane` | `invalid_input` | `loads.<id>.along`; none |
 
@@ -701,6 +701,8 @@ The behaviour ported is the port note's. Each difference has its reason there or
 |---|---|---|---|
 | A force on a face that's curved, or has a curved edge | off by its mesh's area over the true one: short on a cylinder, and 500.139 N on the bracket's base for its two holes | its share exactly | 2.1 |
 | A pressure on a curved face | `*DLOAD`, which `ccx` sums at three points of a facet: von Mises off by 0.1% on 16.1's cylinder | six points, exact | 2.2 |
+| Gravity on a body with a curved face | by the mesh's volume: 0.99985 of a round bar's weight, at 12 elements a turn | the body's own mass | 2.2 |
+| A flat face that's a B-spline, as a ruled loft's can be | has a normal | isn't a plane, to a roller or a `normal` force, as it isn't to a sketch | 10.2 |
 | A force left at its default | pulls, along the first face's outward normal | `normal` pushes, into each face | 1.4 |
 | A force's direction | the first face's normal, if none is given | always given; `normal` only on flat faces, each its own | question 9 |
 | Holding a face in one axis, or moving it by an amount | `ConstraintDisplacement` | not yet: a fixed face and a roller hold a flat-faced part every way a static study needs. A curved face held in one axis, and a movement given, come as a fixture type of their own | question 11 |

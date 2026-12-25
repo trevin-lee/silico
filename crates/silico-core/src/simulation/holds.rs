@@ -11,13 +11,17 @@ use super::skin::{Skin, once};
 use super::{FixtureKind, Held, ShownFixture};
 use crate::Error;
 use crate::document::OriginAxis;
+use crate::pattern::unit;
 
 /// How far a normal has to be from what's held already to hold one direction more, as the
 /// sine of the angle. Two that are nearer are one, their difference a rounding.
 pub(super) const HOLDING: f64 = 1e-6;
 
-/// A fixture as its study says it, on faces of the body, counted from 0 as the body's
-/// description lists them.
+/// How far a direction may be from an axis, or from a plane it's in, and still be told as
+/// there. It says how a motion reads, and never what's held.
+const TOLD: f64 = 1e-6;
+
+/// A fixture as its study says it, on faces of the body, each by its number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fixture {
     /// Holds its faces every way.
@@ -33,8 +37,11 @@ pub struct Holds {
     pub held: BTreeMap<u32, Held>,
     /// The fixtures as the deck shows them.
     pub shown: Vec<ShownFixture>,
-    /// What each of those nodes is on, in the study's order.
-    pub(super) on: BTreeMap<u32, Vec<On>>,
+    /// Which of `places` each of those nodes is.
+    pub(super) at: BTreeMap<u32, usize>,
+    /// What the nodes on the same faces are on, in the study's order: a face's own, an edge's
+    /// two faces', a corner's. There are few beside the nodes, however many fixtures there are.
+    pub(super) places: Vec<Vec<On>>,
 }
 
 /// One face of a fixture's that a node is on.
@@ -48,9 +55,15 @@ pub(super) struct On {
 
 impl Holds {
     /// What `fixtures` hold of a mesh whose skin is `skin`, of a body whose faces are `body`.
-    pub fn new(skin: &Skin, body: &[FaceDescription], fixtures: &[Fixture]) -> Result<Self, Error> {
+    pub fn new(
+        skin: &Skin<'_>,
+        body: &[FaceDescription],
+        fixtures: &[Fixture],
+    ) -> Result<Self, Error> {
         let _span = tracing::debug_span!("hold_nodes", fixtures = fixtures.len()).entered();
-        let mut on: BTreeMap<u32, Vec<On>> = BTreeMap::new();
+        // Each time a face is listed, by its place in the study's order.
+        let mut listed: BTreeMap<u32, Vec<(usize, On)>> = BTreeMap::new();
+        let mut count = 0;
         let mut shown = Vec::with_capacity(fixtures.len());
         for (fixture, says) in fixtures.iter().enumerate() {
             let (kind, faces) = match says {
@@ -62,20 +75,42 @@ impl Holds {
                     FixtureKind::Fixed => None,
                     FixtureKind::Roller => Some(normal(body, face)?),
                 };
-                for &node in skin.parts(face)?.keys() {
-                    on.entry(node).or_default().push(On { fixture, along });
-                }
+                let on = On { fixture, along };
+                listed.entry(face).or_default().push((count, on));
+                count += 1;
             }
             shown.push(ShownFixture {
                 kind,
                 nodes: skin.nodes(faces)?,
             });
         }
-        let held = on.iter().filter_map(|(&node, on)| Some((node, held(on)?)));
+        let mut faces: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for &face in listed.keys() {
+            for &node in skin.parts(face)?.keys() {
+                faces.entry(node).or_default().push(face);
+            }
+        }
+        let mut known: BTreeMap<Vec<u32>, usize> = BTreeMap::new();
+        let mut places = Vec::new();
+        let mut at = BTreeMap::new();
+        for (node, faces) in faces {
+            let place = *known.entry(faces).or_insert_with_key(|faces| {
+                let mut on: Vec<_> = faces.iter().flat_map(|face| &listed[face]).collect();
+                on.sort_by_key(|(count, _)| *count);
+                places.push(on.into_iter().map(|(_, on)| *on).collect::<Vec<_>>());
+                places.len() - 1
+            });
+            at.insert(node, place);
+        }
+        let by_place: Vec<_> = places.iter().map(|on| held(on)).collect();
+        let held = at
+            .iter()
+            .filter_map(|(&node, &place)| Some((node, by_place[place]?)));
         Ok(Self {
             held: held.collect(),
             shown,
-            on,
+            at,
+            places,
         })
     }
 }
@@ -100,15 +135,15 @@ fn held(on: &[On]) -> Option<Held> {
 
 /// The direction that `normal` holds beside the ones `held` already, if it adds one.
 pub(super) fn adds(held: &[[f64; 3]], normal: [f64; 3]) -> Option<[f64; 3]> {
-    let part = square(held, normal);
+    let part = square_part(held, normal);
     // What a short part has left of the others is small beside the normal and not beside the
     // part, so it's taken out again.
-    (norm(part) > HOLDING).then(|| normalize(square(held, normalize(part))))
+    (norm(part) > HOLDING).then(|| normalize(square_part(held, normalize(part))))
 }
 
 /// The part of `normal` that's square to every direction of `held`, which are square to each
 /// other.
-fn square(held: &[[f64; 3]], normal: [f64; 3]) -> [f64; 3] {
+fn square_part(held: &[[f64; 3]], normal: [f64; 3]) -> [f64; 3] {
     held.iter().fold(normal, |part, along| {
         let by = dot(part, *along);
         sub(part, along.map(|c| by * c))
@@ -119,8 +154,8 @@ fn square(held: &[[f64; 3]], normal: [f64; 3]) -> [f64; 3] {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Motion {
     pub kind: MotionKind,
-    /// What it slides along or turns about, a unit. Its first component that isn't 0 by
-    /// [`HOLDING`] is positive.
+    /// What it slides along or turns about, a unit. Its first component over
+    /// 10⁻⁶ in size is positive.
     pub direction: [f64; 3],
 }
 
@@ -132,11 +167,11 @@ pub enum MotionKind {
 }
 
 impl Motion {
-    /// The axis its direction is, within [`HOLDING`].
+    /// The axis its direction is, within 10⁻⁶.
     pub fn axis(&self) -> Option<OriginAxis> {
-        AXES.into_iter()
-            .find(|&(_, axis)| norm(square(&[axis], self.direction)) <= HOLDING)
-            .map(|(name, _)| name)
+        OriginAxis::ALL
+            .into_iter()
+            .find(|&axis| norm(square_part(&[unit(axis)], self.direction)) <= TOLD)
     }
 }
 
@@ -196,35 +231,23 @@ impl Freedom {
                 }
             }
         }
-        let motions = |kind, along: &[[f64; 3]]| {
-            let motion = |&direction: &[f64; 3]| Motion {
-                kind,
-                direction: positive(direction),
-            };
-            along.iter().map(motion).collect::<Vec<_>>()
-        };
-        let motions = match held[..] {
-            [] => {
-                let axes = AXES.map(|(_, axis)| axis);
-                [
-                    motions(MotionKind::Slide, &axes),
-                    motions(MotionKind::Turn, &axes),
-                ]
-                .concat()
-            }
-            [one] => {
-                let mut motions = motions(MotionKind::Slide, &across(one));
-                motions.push(Motion {
-                    kind: MotionKind::Turn,
-                    direction: positive(one),
-                });
-                motions
-            }
-            [one, other] => motions(MotionKind::Slide, &[normalize(cross(one, other))]),
+        let axes = OriginAxis::ALL.map(unit).to_vec();
+        let (slides, turns) = match held[..] {
+            [] => (axes.clone(), axes),
+            [one] => (across(one).to_vec(), vec![one]),
+            [one, other] => (vec![normalize(cross(one, other))], Vec::new()),
             _ => return Ok(Self::default()),
         };
+        let motion = |kind| {
+            move |along| Motion {
+                kind,
+                direction: positive(along),
+            }
+        };
+        let slides = slides.into_iter().map(motion(MotionKind::Slide));
+        let turns = turns.into_iter().map(motion(MotionKind::Turn));
         Ok(Self {
-            motions,
+            motions: slides.chain(turns).collect(),
             nearly: nearly(&held, holding, &idle),
         })
     }
@@ -232,10 +255,11 @@ impl Freedom {
 
 /// Two directions square to `along` and to each other, that say themselves simply: the first
 /// of the axes that's in their plane, or else the first that isn't `along`, less its part
-/// along it; and the one square to both.
+/// along it; and the one square to both. ([`free`](super::free) has any two, for the balance:
+/// these are to be read.)
 fn across(along: [f64; 3]) -> [[f64; 3]; 2] {
-    let axes = AXES.map(|(_, axis)| axis);
-    let flat = axes.iter().find(|axis| dot(**axis, along).abs() <= HOLDING);
+    let axes = OriginAxis::ALL.map(unit);
+    let flat = axes.iter().find(|axis| dot(**axis, along).abs() <= TOLD);
     let mut from = flat.into_iter().chain(&axes);
     // Two axes of three are never both along it.
     let first = from.find_map(|&axis| adds(&[along], axis));
@@ -253,7 +277,7 @@ fn nearly(
     let mut nearest = None;
     let mut most = 0.0;
     for &(face, normal) in idle {
-        let part = norm(square(held, normal));
+        let part = norm(square_part(held, normal));
         if part > most {
             most = part;
             nearest = Some(face);
@@ -269,16 +293,10 @@ fn nearly(
     })
 }
 
-const AXES: [(OriginAxis, [f64; 3]); 3] = [
-    (OriginAxis::X, [1.0, 0.0, 0.0]),
-    (OriginAxis::Y, [0.0, 1.0, 0.0]),
-    (OriginAxis::Z, [0.0, 0.0, 1.0]),
-];
-
 /// `direction`, or the same line the other way, so that the first of its components that's
 /// more than a rounding is positive.
 fn positive(direction: [f64; 3]) -> [f64; 3] {
-    let first = direction.iter().find(|part| part.abs() > HOLDING);
+    let first = direction.iter().find(|part| part.abs() > TOLD);
     match first {
         Some(first) if *first < 0.0 => direction.map(|part| 0.0 - part),
         _ => direction.map(|part| part + 0.0),

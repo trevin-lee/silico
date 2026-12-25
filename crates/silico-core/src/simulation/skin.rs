@@ -8,9 +8,8 @@ use silico_protocol::vec3::{cross, norm};
 use super::Mesh;
 use crate::Error;
 
-/// One of the skin's triangles: the body's face it's on, counted from 0 as the body's
-/// description lists them, and its three corners and the middles of its three sides, in any
-/// order.
+/// One of the skin's triangles: the number of the body's face it's on, and its three corners
+/// and the middles of its three sides, in any order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Facet {
     pub face: u32,
@@ -27,18 +26,19 @@ pub(super) struct Part {
     pub outward: [f64; 3],
 }
 
-/// Each face's nodes, by the face.
+/// A mesh's skin: each face's nodes, by the face's number.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Skin {
+pub struct Skin<'m> {
+    pub(super) mesh: &'m Mesh,
     faces: BTreeMap<u32, BTreeMap<u32, Part>>,
 }
 
-impl Skin {
+impl<'m> Skin<'m> {
     /// The skin `mesh` has where `facets` say, each taken as it curves. Which side of one is
     /// out comes from the element it's a side of, so the order of its nodes says nothing.
     /// Refused, as a bug of the caller's, where a facet is given twice, or isn't a side of one
     /// element alone.
-    pub fn new(mesh: &Mesh, facets: &[Facet]) -> Result<Self, Error> {
+    pub fn new(mesh: &'m Mesh, facets: &[Facet]) -> Result<Self, Error> {
         let _span = tracing::debug_span!("measure_skin", facets = facets.len()).entered();
         let bug = |[a, b, c, d, e, f]: [u32; 6], what: &str| {
             let nodes = [a, b, c, d, e, f].map(|node| (u64::from(node) + 1).to_string());
@@ -66,7 +66,7 @@ impl Skin {
                 }
             }
         }
-        let shapes = points().map(|(at, weight)| (shares(at), slopes(at), weight));
+        let points = points().map(|(at, weight)| (shapes(at), slopes(at), weight));
         let mut faces: BTreeMap<u32, BTreeMap<u32, Part>> = BTreeMap::new();
         for (nodes, (face, outward)) in sides {
             let Some(outward) = outward else {
@@ -74,7 +74,7 @@ impl Skin {
             };
             let places = outward.map(|node| mesh.nodes()[node as usize]);
             let parts = faces.entry(face).or_default();
-            for (shares, slopes, weight) in &shapes {
+            for (shapes, slopes, weight) in &points {
                 let [along, across] = [0, 1].map(|axis| {
                     let mut sum = [0.0; 3];
                     for (place, slope) in places.iter().zip(slopes) {
@@ -86,24 +86,23 @@ impl Skin {
                 });
                 let normal = cross(along, across);
                 let area = norm(normal);
-                for (node, share) in outward.iter().zip(shares) {
+                for (node, shape) in outward.iter().zip(shapes) {
                     let part = parts.entry(*node).or_default();
-                    part.area += weight * share * area;
+                    part.area += weight * shape * area;
                     for (sum, component) in part.outward.iter_mut().zip(normal) {
-                        *sum += weight * share * component;
+                        *sum += weight * shape * component;
                     }
                 }
             }
         }
-        Ok(Self { faces })
+        Ok(Self { mesh, faces })
     }
 
     /// What each node on `face` has of it.
     pub(super) fn parts(&self, face: u32) -> Result<&BTreeMap<u32, Part>, Error> {
         self.faces.get(&face).ok_or_else(|| {
             Error::bug(format!(
-                "a study's mesh has no facet on face {} of its body",
-                u64::from(face) + 1
+                "a study's mesh has no facet on face {face} of its body"
             ))
         })
     }
@@ -169,7 +168,7 @@ const CORNERS: [[f64; 2]; 3] = [[-1.0, -1.0], [1.0, 0.0], [0.0, 1.0]];
 
 /// The six nodes' shape functions, `at` a point's shares L of the corners: a corner's is
 /// L(2L − 1), and a middle's 4 times its two corners' shares.
-fn shares(at: [f64; 3]) -> [f64; 6] {
+fn shapes(at: [f64; 3]) -> [f64; 6] {
     std::array::from_fn(|node| match node.checked_sub(3) {
         None => at[node] * (2.0 * at[node] - 1.0),
         Some(edge) => {

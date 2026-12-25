@@ -1,7 +1,7 @@
 //! What a study's loads put on the nodes of its mesh (docs/design/simulation.md, sections 2.1
 //! and 2.2).
 
-use silico_protocol::vec3::{cross, dot};
+use silico_protocol::vec3::{cross, dot, normalize};
 use silico_protocol::{FaceDescription, Surface};
 
 use super::element::{self, outer};
@@ -9,11 +9,11 @@ use super::skin::{Skin, once};
 use super::{Mesh, ShownLoad, Wrench};
 use crate::Error;
 
-/// A load as its study says it, on faces of the body, counted from 0 as the body's
-/// description lists them.
+/// A load as its study says it, on faces of the body, each by its number. The numbers are
+/// what the document's `Force`, `Stress`, and `Acceleration` come to in this module's units.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Load {
-    Force(Force),
+    Force(ForceLoad),
     /// `megapascals` into each face at every point of it, or, where it's `reversed`, out.
     Pressure {
         faces: Vec<u32>,
@@ -31,7 +31,7 @@ pub enum Load {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Force {
+pub struct ForceLoad {
     pub faces: Vec<u32>,
     pub newtons: f64,
     pub share: Share,
@@ -57,7 +57,7 @@ pub enum Along {
     Direction([f64; 3]),
 }
 
-impl Force {
+impl ForceLoad {
     /// The force on each face that takes one, in newtons, in the study's order. It's known
     /// before any mesh: `body` is the body's faces as the kernel describes them. A face listed
     /// twice takes one share. Under [`Share::Each`] that has two readings and is the study's
@@ -72,6 +72,11 @@ impl Force {
         if self.share == Share::Each && faces.len() < self.faces.len() {
             return Err(Error::bug(
                 "a force that each face takes has one face twice",
+            ));
+        }
+        if self.share == Share::Total && whole <= 0.0 {
+            return Err(Error::bug(
+                "a force is shared by the areas of faces that have none",
             ));
         }
         let share = |face: u32| {
@@ -101,13 +106,9 @@ pub struct Loaded {
 }
 
 impl Loaded {
-    /// `loads` on `mesh`, whose skin is `skin`, of a body whose faces are `body`.
-    pub fn new(
-        mesh: &Mesh,
-        skin: &Skin,
-        body: &[FaceDescription],
-        loads: &[Load],
-    ) -> Result<Self, Error> {
+    /// `loads` on the mesh `skin` is of, of a body whose faces are `body`.
+    pub fn new(skin: &Skin<'_>, body: &[FaceDescription], loads: &[Load]) -> Result<Self, Error> {
+        let mesh = skin.mesh;
         let nodes = mesh.nodes().len();
         let _span = tracing::debug_span!("put_loads", nodes, loads = loads.len()).entered();
         let mut loaded = Self {
@@ -182,10 +183,10 @@ fn scaled(along: [f64; 3], size: f64, reversed: bool) -> [f64; 3] {
 }
 
 fn described(body: &[FaceDescription], face: u32) -> Result<&FaceDescription, Error> {
-    body.get(face as usize).ok_or_else(|| {
+    let at = face.checked_sub(1).map(|at| at as usize);
+    at.and_then(|at| body.get(at)).ok_or_else(|| {
         Error::bug(format!(
-            "a study names face {} of its body, which has {}",
-            u64::from(face) + 1,
+            "a study names face {face} of its body, which has {}",
             body.len()
         ))
     })
@@ -195,10 +196,11 @@ fn described(body: &[FaceDescription], face: u32) -> Result<&FaceDescription, Er
 pub(super) fn normal(body: &[FaceDescription], face: u32) -> Result<[f64; 3], Error> {
     let described = described(body, face)?;
     match described.surface {
-        Surface::Plane { normal, .. } if described.orientation.has_outside() => Ok(normal),
+        Surface::Plane { normal, .. } if described.orientation.has_outside() => {
+            Ok(normalize(normal))
+        }
         _ => Err(Error::bug(format!(
-            "a study takes the normal of face {} of its body, which has none",
-            u64::from(face) + 1
+            "a study takes the normal of face {face} of its body, which has none"
         ))),
     }
 }
@@ -206,15 +208,15 @@ pub(super) fn normal(body: &[FaceDescription], face: u32) -> Result<[f64; 3], Er
 /// ∫N dV over `mesh`, N being each node's shape function, in cubic millimetres; and their sum.
 fn volumes_of(mesh: &Mesh) -> (Vec<f64>, f64) {
     let mut volumes = vec![0.0; mesh.nodes().len()];
-    let shapes = points().map(|(at, weight)| (element::shares(at), element::slopes(at), weight));
+    let points = points().map(|(at, weight)| (element::shapes(at), element::slopes(at), weight));
     for has in mesh.elements() {
         let has = has.map(|node| node as usize);
         let places = has.map(|node| mesh.nodes()[node]);
-        for (shares, slopes, weight) in &shapes {
+        for (shapes, slopes, weight) in &points {
             let [x, y, z] = outer(&places, slopes);
             let volume = weight * dot(cross(x, y), z);
-            for (node, share) in has.iter().zip(shares) {
-                volumes[*node] += volume * share;
+            for (node, shape) in has.iter().zip(shapes) {
+                volumes[*node] += volume * shape;
             }
         }
     }

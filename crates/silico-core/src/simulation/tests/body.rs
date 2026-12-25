@@ -34,8 +34,8 @@ pub(super) fn round(radius: f64, area: f64) -> FaceDescription {
 }
 
 /// The skin of [`block`]'s mesh of `cells`, whatever place it's in: each facet on the block's
-/// face least along x (0) or greatest (1), least along y (2) or greatest (3), or least along z
-/// (4) or greatest (5). Its nodes are in no one order seen from outside.
+/// face least along x (1) or greatest (2), least along y (3) or greatest (4), or least along z
+/// (5) or greatest (6). Its nodes are in no one order seen from outside.
 pub(super) fn facets(cells: [usize; 3]) -> Vec<Facet> {
     let straight = block(cells, |at| at);
     let mut facets = Vec::new();
@@ -47,8 +47,8 @@ pub(super) fn facets(cells: [usize; 3]) -> Vec<Facet> {
             [0, 2, 3, 6, 9, 7],
         ] {
             let nodes = side.map(|node| has[node]);
-            for face in 0..6 {
-                let (axis, reach) = ((face / 2) as usize, f64::from(face % 2));
+            for face in 1..=6 {
+                let (axis, reach) = ((face as usize - 1) / 2, f64::from((face - 1) % 2));
                 let on = |node: &u32| straight.nodes()[*node as usize][axis] == reach;
                 if nodes.iter().all(on) {
                     facets.push(Facet { face, nodes });

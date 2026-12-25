@@ -11,7 +11,8 @@
 //! movements give the same bits on every platform.
 //!
 //! Lengths are in millimetres, forces in newtons, moments in newton-millimetres, and stresses
-//! in megapascals. Nodes, elements, faces, fixtures, and loads are counted from 0 here, and
+//! in megapascals. The body's faces have their own numbers, from 1, as the kernel and the
+//! element map have them. Nodes, elements, fixtures, and loads are counted from 0 here, and
 //! from 1 in the deck and in what's said.
 
 mod balance;
@@ -38,7 +39,7 @@ pub use deck::{Deck, FixtureKind, ShownFixture, ShownLoad, Static};
 pub use element::{NodeStress, Tensor, von_mises};
 pub use fault::{Fault, Missed};
 pub use holds::{Fixture, Freedom, Holds, Motion, MotionKind, Nearly, RollersFace};
-pub use loads::{Along, Force, Load, Loaded, Share};
+pub use loads::{Along, ForceLoad, Load, Loaded, Share};
 pub use reactions::Reactions;
 pub use results::Answer;
 pub use skin::{Facet, Skin};

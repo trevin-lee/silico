@@ -133,7 +133,7 @@ const CORNERS: [[f64; 3]; 4] = [
 
 /// The ten nodes' shape functions, `at` a point's shares L of the corners: a corner's is
 /// L(2L − 1), and a midnode's 4 times its two corners' shares.
-pub(super) fn shares(at: [f64; 4]) -> [f64; 10] {
+pub(super) fn shapes(at: [f64; 4]) -> [f64; 10] {
     std::array::from_fn(|node| match node.checked_sub(4) {
         None => at[node] * (2.0 * at[node] - 1.0),
         Some(edge) => {

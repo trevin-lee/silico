@@ -228,7 +228,7 @@ proptest! {
         if let Some(Nearly { degrees, .. }) = freedom.nearly {
             prop_assert!(degrees > 0.5e-6 && degrees < 5.7296e-5, "{degrees}");
         }
-        let rollers = [0, 1, 2].map(|face| roller(&[face]));
+        let rollers = [1, 2, 3].map(|face| roller(&[face]));
         let pushed = at_a_corner(normals, &rollers, [0.0; 3], force);
         let greatest = pushed.iter().flatten().fold(1e3_f64, |most, part| most.max(part.abs()));
         for axis in 0..3 {
@@ -257,14 +257,14 @@ proptest! {
         let skin = Skin::new(&mesh, &facets(cells)).unwrap();
         // What each measures and faces isn't asked of any of these.
         let body = vec![flat([1.0, 0.0, 0.0], 1.0); 6];
-        let direct = |face| Load::Force(Force {
+        let direct = |face| Load::Force(ForceLoad {
             faces: vec![face],
             newtons: 100.0,
             share: Share::Each,
             along: Along::Direction(along),
             reversed: false,
         });
-        let mut loads: Vec<_> = (0..6).map(direct).collect();
+        let mut loads: Vec<_> = (1..=6).map(direct).collect();
         loads.push(Load::Gravity {
             kilograms: 10.0,
             acceleration: 10.0,
@@ -280,7 +280,7 @@ proptest! {
             [0.5, 0.5, 1.0],
             [0.5, 0.5, 0.5],
         ];
-        let loaded = Loaded::new(&mesh, &skin, &body, &loads).unwrap();
+        let loaded = Loaded::new(&skin, &body, &loads).unwrap();
         for (wrench, middle) in loaded.loads.iter().zip(middles) {
             for axis in 0..3 {
                 prop_assert!((wrench.force[axis] - 100.0 * along[axis]).abs() < 1e-10);
@@ -291,11 +291,11 @@ proptest! {
             }
         }
         let all = Load::Pressure {
-            faces: (0..6).collect(),
+            faces: (1..=6).collect(),
             megapascals: 1.0,
             reversed: false,
         };
-        let all = Loaded::new(&mesh, &skin, &body, &[all]).unwrap().loads[0];
+        let all = Loaded::new(&skin, &body, &[all]).unwrap().loads[0];
         // Of forces that come to 200,000 N at the most, on faces of up to 100 by 500 mm.
         for axis in 0..3 {
             prop_assert!(all.force[axis].abs() < 1e-7, "{:?}", all.force);

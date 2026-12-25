@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use silico_protocol::vec3::{cross, dot, norm, sub};
 
 use super::holds::{HOLDING, On, adds};
-use super::{Deck, Holds, Solved, Wrench};
+use super::{Holds, Loaded, Mesh, Wrench};
 use crate::Error;
 
 /// What balances a study's loads.
@@ -19,38 +19,36 @@ pub struct Reactions {
 }
 
 impl Reactions {
-    /// The reactions of `solved`, the answer to `deck`, whose nodes `holds` hold, under
-    /// `loads`, which is what each load comes to.
+    /// What `holds` push `mesh` with under what's `loaded` on it, where its stress puts the
+    /// force `internal` on each node. No deck is asked for: a body held every way at every
+    /// node has none, and its reactions are its loads' opposites.
     pub fn new(
-        deck: &Deck,
-        solved: &Solved,
+        mesh: &Mesh,
         holds: &Holds,
-        loads: &[Wrench],
+        loaded: &Loaded,
+        internal: &[[f64; 3]],
     ) -> Result<Self, Error> {
-        let _span = tracing::debug_span!("work_reactions", held = holds.on.len()).entered();
+        let _span = tracing::debug_span!("work_reactions", held = holds.at.len()).entered();
+        let nodes = mesh.nodes().len();
+        let holds_past = holds.at.last_key_value().map(|(&node, _)| node as usize);
+        if internal.len() != nodes || loaded.forces.len() != nodes || holds_past >= Some(nodes) {
+            return Err(Error::bug(format!(
+                "a study's holds, its loads, or its answer isn't of its mesh of {nodes} nodes"
+            )));
+        }
         let mut fixtures = vec![Wrench::default(); holds.shown.len()];
-        for (&node, on) in &holds.on {
-            let number = u64::from(node) + 1;
+        for (&node, &place) in &holds.at {
             let node = node as usize;
-            let (Some(&at), Some(&load), Some(&internal)) = (
-                deck.mesh.nodes.get(node),
-                deck.forces.get(node),
-                solved.internal.get(node),
-            ) else {
-                return Err(Error::bug(format!(
-                    "a study holds node {number}, and its answer has {}",
-                    solved.internal.len()
-                )));
-            };
-            for (force, sharing) in shared(on, sub(internal, load)) {
+            let force = sub(internal[node], loaded.forces[node]);
+            for (force, sharing) in shared(&holds.places[place], force) {
                 let part = force.map(|part| part / sharing.len() as f64);
                 for fixture in sharing {
-                    fixtures[fixture].add(at, part);
+                    fixtures[fixture].add(mesh.nodes()[node], part);
                 }
             }
         }
         let mut unbalanced = Wrench::default();
-        for row in loads.iter().chain(&fixtures) {
+        for row in loaded.loads.iter().chain(&fixtures) {
             unbalanced.join(row);
         }
         Ok(Self {

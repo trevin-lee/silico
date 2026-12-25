@@ -12,8 +12,8 @@ use super::decks::one_element;
 
 /// A block 40 × 20 × 10 in a corner of the axes, straight.
 struct Block {
+    cells: [usize; 3],
     mesh: Mesh,
-    skin: Skin,
     body: Vec<FaceDescription>,
 }
 
@@ -22,19 +22,20 @@ impl Block {
         let cells = [2, 2, 1];
         let mesh = block(cells, |[u, v, w]| [40.0 * u, 20.0 * v, 10.0 * w]);
         Self {
-            skin: Skin::new(&mesh, &facets(cells)).unwrap(),
+            cells,
             mesh,
             body: sides([40.0, 20.0, 10.0], |at| at),
         }
     }
 
     fn loaded(&self, loads: &[Load]) -> Loaded {
-        Loaded::new(&self.mesh, &self.skin, &self.body, loads).unwrap()
+        let skin = Skin::new(&self.mesh, &facets(self.cells)).unwrap();
+        Loaded::new(&skin, &self.body, loads).unwrap()
     }
 }
 
-fn force(faces: &[u32], newtons: f64, share: Share, along: Along) -> Force {
-    Force {
+fn force(faces: &[u32], newtons: f64, share: Share, along: Along) -> ForceLoad {
+    ForceLoad {
         faces: faces.to_vec(),
         newtons,
         share,
@@ -60,15 +61,15 @@ fn summed(mesh: &Mesh, loaded: &Loaded) -> ([f64; 3], [f64; 3]) {
 #[test]
 fn a_force_acts_through_the_middle_of_its_face() {
     let block = Block::new();
-    let into = Load::Force(force(&[1], 500.0, Share::Each, Along::Normal));
-    let out = Load::Force(Force {
+    let into = Load::Force(force(&[2], 500.0, Share::Each, Along::Normal));
+    let out = Load::Force(ForceLoad {
         reversed: true,
-        ..force(&[1], 500.0, Share::Total, Along::Normal)
+        ..force(&[2], 500.0, Share::Total, Along::Normal)
     });
-    let down = Load::Force(force(&[1], 500.0, Share::Each, DOWN));
-    let up = Load::Force(Force {
+    let down = Load::Force(force(&[2], 500.0, Share::Each, DOWN));
+    let up = Load::Force(ForceLoad {
         reversed: true,
-        ..force(&[1], 500.0, Share::Each, DOWN)
+        ..force(&[2], 500.0, Share::Each, DOWN)
     });
     for (load, by_hand, moment) in [
         (into, [-500.0, 0.0, 0.0], [0.0, -2500.0, 5000.0]),
@@ -101,7 +102,7 @@ fn a_force_acts_through_the_middle_of_its_face() {
 fn a_force_into_a_reversed_face_pushes_in() {
     let mut block = Block::new();
     block.body[1].orientation = FaceOrientation::Reversed;
-    let into = Load::Force(force(&[1], 500.0, Share::Each, Along::Normal));
+    let into = Load::Force(force(&[2], 500.0, Share::Each, Along::Normal));
     near(
         block.loaded(&[into]).loads[0].force,
         [-500.0, 0.0, 0.0],
@@ -120,10 +121,10 @@ fn a_force_is_spread_as_its_facet_curves() {
     nodes[5] = [0.65, 0.65, 0.0];
     let mesh = Mesh::new(nodes, straight.elements().to_vec()).unwrap();
     let nodes = [0, 1, 2, 4, 5, 6];
-    let skin = Skin::new(&mesh, &[Facet { face: 0, nodes }]).unwrap();
+    let skin = Skin::new(&mesh, &[Facet { face: 1, nodes }]).unwrap();
     let body = [flat([0.0, 0.0, -1.0], 0.7)];
-    let load = Load::Force(force(&[0], 210.0, Share::Each, DOWN));
-    let loaded = Loaded::new(&mesh, &skin, &body, &[load]).unwrap();
+    let load = Load::Force(force(&[1], 210.0, Share::Each, DOWN));
+    let loaded = Loaded::new(&skin, &body, &[load]).unwrap();
     for (node, down) in nodes.into_iter().zip([-3.0, 1.5, 1.5, 68.0, 74.0, 68.0]) {
         near(loaded.forces[node as usize], [0.0, 0.0, -down], 1e-11);
     }
@@ -135,21 +136,21 @@ fn a_force_is_spread_as_its_facet_curves() {
 #[test]
 fn a_force_is_shared_as_its_study_says() {
     let block = Block::new();
-    let shares = |force: &Force| force.shares(&block.body).unwrap();
+    let shares = |force: &ForceLoad| force.shares(&block.body).unwrap();
     let (each, total) = (
-        force(&[3, 1], 600.0, Share::Each, DOWN),
-        force(&[3, 1], 600.0, Share::Total, DOWN),
+        force(&[4, 2], 600.0, Share::Each, DOWN),
+        force(&[4, 2], 600.0, Share::Total, DOWN),
     );
     assert_eq!(
         shares(&each),
-        [(3, [0.0, 0.0, -600.0]), (1, [0.0, 0.0, -600.0])]
+        [(4, [0.0, 0.0, -600.0]), (2, [0.0, 0.0, -600.0])]
     );
     let by_area = shares(&total);
-    assert_eq!((by_area[0].0, by_area[1].0), (3, 1));
+    assert_eq!((by_area[0].0, by_area[1].0), (4, 2));
     near(by_area[0].1, [0.0, 0.0, -400.0], 1e-11);
     near(by_area[1].1, [0.0, 0.0, -200.0], 1e-11);
     // Square to each: the shares add to 600 N, and as forces to (−200, −400, 0).
-    let into = force(&[1, 3], 600.0, Share::Total, Along::Normal);
+    let into = force(&[2, 4], 600.0, Share::Total, Along::Normal);
     let loaded = block.loaded(&[Load::Force(into), Load::Force(total)]);
     near(loaded.loads[0].force, [-200.0, -400.0, 0.0], 1e-11);
     // Both faces are shown pushed, of 5 × 3 nodes each, 3 of them on both.
@@ -169,22 +170,22 @@ fn a_force_is_shared_as_its_study_says() {
         1e-11,
     );
     // No part of a force has the sign of a zero.
-    let up = Force {
+    let up = ForceLoad {
         reversed: true,
-        ..force(&[1], 1.0, Share::Each, DOWN)
+        ..force(&[2], 1.0, Share::Each, DOWN)
     };
     let bits = shares(&up)[0].1.map(f64::to_bits);
     assert_eq!(bits, [0.0, 0.0, 1.0].map(f64::to_bits));
 }
 
+const QUARTER: [usize; 3] = [2, 3, 2];
+
 /// A quarter of a tube about z, 20 long, bored to 30 and 50 outside, at 12 elements a turn.
-fn quarter() -> (Mesh, Skin, Vec<FaceDescription>) {
-    let cells = [2, 3, 2];
-    let mesh = block(cells, |[u, v, w]| {
+fn quarter() -> (Mesh, Vec<FaceDescription>) {
+    let mesh = block(QUARTER, |[u, v, w]| {
         let (radius, turn) = (30.0 + 20.0 * u, PI / 2.0 * v);
         [radius * libm::cos(turn), radius * libm::sin(turn), 20.0 * w]
     });
-    let skin = Skin::new(&mesh, &facets(cells)).unwrap();
     let ends = PI / 4.0 * (50.0 * 50.0 - 30.0 * 30.0);
     let body = vec![
         round(30.0, PI / 2.0 * 30.0 * 20.0),
@@ -194,7 +195,7 @@ fn quarter() -> (Mesh, Skin, Vec<FaceDescription>) {
         flat([0.0, 0.0, -1.0], ends),
         flat([0.0, 0.0, 1.0], ends),
     ];
-    (mesh, skin, body)
+    (mesh, body)
 }
 
 /// A force on a round face comes to what was typed, whatever the mesh's area is. The bore has
@@ -203,13 +204,14 @@ fn quarter() -> (Mesh, Skin, Vec<FaceDescription>) {
 /// quadratic arc of 30° against a circle's, by Simpson's rule apart from this code.)
 #[test]
 fn a_force_on_a_round_face_is_what_was_typed() {
-    let (mesh, skin, body) = quarter();
-    let both = force(&[0, 5], 700.0, Share::Total, DOWN);
+    let (mesh, body) = quarter();
+    let skin = Skin::new(&mesh, &facets(QUARTER)).unwrap();
+    let both = force(&[1, 6], 700.0, Share::Total, DOWN);
     let shares = both.shares(&body).unwrap();
     near(shares[0].1, [0.0, 0.0, -300.0], 1e-12);
     near(shares[1].1, [0.0, 0.0, -400.0], 1e-12);
-    let bore = Load::Force(force(&[0], 300.0, Share::Each, DOWN));
-    let loaded = Loaded::new(&mesh, &skin, &body, &[Load::Force(both), bore]).unwrap();
+    let bore = Load::Force(force(&[1], 300.0, Share::Each, DOWN));
+    let loaded = Loaded::new(&skin, &body, &[Load::Force(both), bore]).unwrap();
     near(loaded.loads[0].force, [0.0, 0.0, -700.0], 1e-11);
     near(loaded.loads[1].force, [0.0, 0.0, -300.0], 1e-11);
     // It acts through the bore's own middle. A quadratic arc of 30° at a radius of 30 has its
@@ -217,7 +219,7 @@ fn a_force_on_a_round_face_is_what_was_typed() {
     // theirs at x = y = 19.097119. (A circle's would be 60 ÷ π, 19.098593.)
     let moment = [-5729.136, 5729.136, 0.0];
     near(loaded.loads[1].moment([0.0; 3]), moment, 0.01);
-    let area: f64 = skin.parts(0).unwrap().values().map(|part| part.area).sum();
+    let area: f64 = skin.parts(1).unwrap().values().map(|part| part.area).sum();
     let ratio = area / (300.0 * PI);
     assert!((ratio - 0.999_923_357).abs() < 1e-6, "{ratio}");
 }
@@ -228,19 +230,20 @@ fn a_force_on_a_round_face_is_what_was_typed() {
 /// (−6000, 6000, 0). Outside, reversed, it pulls out by 50 × 20.
 #[test]
 fn a_pressure_pushes_into_every_point_of_its_face() {
-    let (mesh, skin, body) = quarter();
+    let (mesh, body) = quarter();
+    let skin = Skin::new(&mesh, &facets(QUARTER)).unwrap();
     let pressure = |face, megapascals, reversed| Load::Pressure {
         faces: vec![face],
         megapascals,
         reversed,
     };
     let loads = [
-        pressure(0, 1.0, false),
-        pressure(0, 1.0, true),
-        pressure(1, 2.0, true),
-        pressure(5, 3.0, false),
+        pressure(1, 1.0, false),
+        pressure(1, 1.0, true),
+        pressure(2, 2.0, true),
+        pressure(6, 3.0, false),
     ];
-    let loaded = Loaded::new(&mesh, &skin, &body, &loads).unwrap();
+    let loaded = Loaded::new(&skin, &body, &loads).unwrap();
     near(loaded.loads[0].force, [600.0, 600.0, 0.0], 1e-10);
     near(
         loaded.loads[0].moment([0.0; 3]),
@@ -259,8 +262,8 @@ fn a_pressure_pushes_into_every_point_of_its_face() {
     // On flat faces it's the same as a force of its area's worth, square to it.
     let block = Block::new();
     let loads = [
-        pressure(1, 2.5, false),
-        Load::Force(force(&[1], 500.0, Share::Each, Along::Normal)),
+        pressure(2, 2.5, false),
+        Load::Force(force(&[2], 500.0, Share::Each, Along::Normal)),
     ];
     for load in loads {
         let loaded = block.loaded(&[load]);
@@ -287,7 +290,7 @@ fn gravity_is_the_bodys_weight_through_its_middle() {
         reversed,
     };
     let loads = [gravity(0.0785, false), gravity(0.157, true)];
-    let loaded = Loaded::new(&mesh, &skin, &body, &loads).unwrap();
+    let loaded = Loaded::new(&skin, &body, &loads).unwrap();
     let weight = 0.769_822_025;
     near(loaded.loads[0].force, [0.0, 0.0, -weight], 1e-14);
     let moment = [-5.0 * weight, 50.0 * weight, 0.0];
@@ -298,7 +301,7 @@ fn gravity_is_the_bodys_weight_through_its_middle() {
     assert_eq!(loaded.shown, [ShownLoad::Gravity, ShownLoad::Gravity]);
     let one = one_element();
     let none = Skin::new(&one, &[]).unwrap();
-    let loaded = Loaded::new(&one, &none, &[], &[gravity(1.0, true)]).unwrap();
+    let loaded = Loaded::new(&none, &[], &[gravity(1.0, true)]).unwrap();
     for (node, force) in loaded.forces.iter().enumerate() {
         let share = if node < 4 { -0.05 } else { 0.2 };
         near(*force, [0.0, 0.0, share * 9.80665], 1e-14);
@@ -327,7 +330,7 @@ fn a_curved_elements_weight_is_worked_exactly() {
         direction: [0.6, 0.0, 0.8],
         reversed: false,
     };
-    let loaded = Loaded::new(&mesh, &skin, &[], &[load]).unwrap();
+    let loaded = Loaded::new(&skin, &[], &[load]).unwrap();
     let (first, corner) = (-43.0 / 890.0, -65.0 / 1246.0);
     let (beside, across) = (633.0 / 3115.0, 618.0 / 3115.0);
     let by_hand = [
@@ -348,51 +351,64 @@ fn a_face_found_twice_is_pushed_once() {
         reversed: false,
     };
     let total = |faces: &[u32]| Load::Force(force(faces, 600.0, Share::Total, DOWN));
-    let twice = block.loaded(&[pressure(&[1, 3, 1]), total(&[1, 3, 1])]);
-    let once = block.loaded(&[pressure(&[1, 3]), total(&[1, 3])]);
+    let twice = block.loaded(&[pressure(&[2, 4, 2]), total(&[2, 4, 2])]);
+    let once = block.loaded(&[pressure(&[2, 4]), total(&[2, 4])]);
     assert_eq!(twice, once);
+    // A pressure is shown on every face it's on: 15 and 15 nodes, 3 of them on both.
+    assert!(matches!(&once.shown[0], ShownLoad::Pressure(on) if on.len() == 27));
 }
 
 /// Each is what the study's own checks stop with words of their own, so here it's a bug, and
 /// never a face that takes nothing.
 #[test]
 fn a_load_its_study_should_have_refused_is_a_bug() {
-    let (mesh, skin, body) = quarter();
-    let refused = |force: Force| {
-        let error = Loaded::new(&mesh, &skin, &body, &[Load::Force(force)]).unwrap_err();
+    let (mesh, body) = quarter();
+    let skin = Skin::new(&mesh, &facets(QUARTER)).unwrap();
+    let refused = |force: ForceLoad| {
+        let error = Loaded::new(&skin, &body, &[Load::Force(force)]).unwrap_err();
         assert_eq!(error.code(), crate::ErrorCode::Internal);
         error.message().to_string()
     };
     assert_eq!(
-        refused(force(&[5, 0, 5], 1.0, Share::Each, DOWN)),
+        refused(force(&[6, 1, 6], 1.0, Share::Each, DOWN)),
         "a force that each face takes has one face twice"
     );
     assert_eq!(
-        refused(force(&[5, 0], 1.0, Share::Total, Along::Normal)),
+        refused(force(&[6, 1], 1.0, Share::Total, Along::Normal)),
         "a study takes the normal of face 1 of its body, which has none"
     );
     assert_eq!(
-        refused(force(&[6], 1.0, Share::Each, DOWN)),
+        refused(force(&[7], 1.0, Share::Each, DOWN)),
         "a study names face 7 of its body, which has 6"
+    );
+    // Faces are numbered from 1.
+    assert_eq!(
+        refused(force(&[0], 1.0, Share::Each, DOWN)),
+        "a study names face 0 of its body, which has 6"
+    );
+    let bare = [flat([1.0, 0.0, 0.0], 0.0)];
+    let none = force(&[1, 1], 600.0, Share::Total, DOWN).shares(&bare);
+    assert_eq!(
+        none.unwrap_err().message(),
+        "a force is shared by the areas of faces that have none"
     );
     // A face within the solid has a normal, and no side that's out.
     let mut inside = body.clone();
     inside[5].orientation = FaceOrientation::Internal;
     assert!(
-        force(&[5], 1.0, Share::Each, Along::Normal)
+        force(&[6], 1.0, Share::Each, Along::Normal)
             .shares(&inside)
             .is_err()
     );
     // One the mesh has no facet of.
-    let bare = Skin::new(&mesh, &facets([2, 3, 2])[..1]).unwrap();
+    let bare = Skin::new(&mesh, &facets(QUARTER)[..1]).unwrap();
     let on = |face| {
         Loaded::new(
-            &mesh,
             &bare,
             &body,
             &[Load::Force(force(&[face], 1.0, Share::Each, DOWN))],
         )
     };
-    let missing = (0..6).filter(|&face| on(face).is_err()).count();
+    let missing = (1..=6).filter(|&face| on(face).is_err()).count();
     assert_eq!(missing, 5);
 }

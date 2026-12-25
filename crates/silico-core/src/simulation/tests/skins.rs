@@ -13,7 +13,8 @@ use super::decks::one_element;
 const BOTTOM: [u32; 6] = [0, 1, 2, 4, 5, 6];
 const SLANTED: [u32; 6] = [1, 2, 3, 5, 9, 8];
 
-fn skin(mesh: &Mesh, nodes: [u32; 6]) -> Vec<Part> {
+/// What each of a facet's nodes has of it, in the order they're given.
+fn parts(mesh: &Mesh, nodes: [u32; 6]) -> Vec<Part> {
     let skin = Skin::new(mesh, &[Facet { face: 7, nodes }]).unwrap();
     let parts = skin.parts(7).unwrap();
     let on: Vec<u32> = parts.keys().copied().collect();
@@ -25,13 +26,20 @@ fn skin(mesh: &Mesh, nodes: [u32; 6]) -> Vec<Part> {
 
 /// A flat facet with straight sides has none of its area at a corner and a third at each
 /// middle (docs/ports/fem.md, 3.4): of 50 mm² below, and of (50, 50, 50) along its normal on
-/// the slant, which is 50√3.
+/// the slant, which is 50√3. Each of the element's four sides faces out of it, whichever way
+/// round its nodes are given: a pressure on one that didn't would pull (FreeCAD's fixes
+/// `2d6aa10b69` and `45aef7b028`, docs/ports/fem.md, 6.2).
 #[test]
 fn a_flat_facet_has_a_third_of_its_area_at_each_middle() {
     let mesh = one_element();
-    for (nodes, area) in [(BOTTOM, [0.0, 0.0, -50.0]), (SLANTED, [50.0; 3])] {
+    for (nodes, area) in [
+        (BOTTOM, [0.0, 0.0, -50.0]),
+        ([0, 1, 3, 4, 8, 7], [0.0, -50.0, 0.0]),
+        (SLANTED, [50.0; 3]),
+        ([0, 2, 3, 6, 9, 7], [-50.0, 0.0, 0.0]),
+    ] {
         let size = silico_protocol::vec3::norm(area);
-        for (at, part) in skin(&mesh, nodes).into_iter().enumerate() {
+        for (at, part) in parts(&mesh, nodes).into_iter().enumerate() {
             let share = if at < 3 { 0.0 } else { 1.0 / 3.0 };
             assert!((part.area - share * size).abs() < 1e-14, "{part:?}");
             near(part.outward, area.map(|c| share * c), 1e-14);
@@ -45,7 +53,7 @@ fn a_flat_facet_has_a_third_of_its_area_at_each_middle() {
 fn a_facet_in_any_order_faces_out() {
     let mesh = one_element();
     let by_number = |nodes: [u32; 6]| {
-        let mut parts: Vec<_> = nodes.into_iter().zip(skin(&mesh, nodes)).collect();
+        let mut parts: Vec<_> = nodes.into_iter().zip(parts(&mesh, nodes)).collect();
         parts.sort_by_key(|(node, _)| *node);
         parts
     };
@@ -77,7 +85,7 @@ fn a_flat_facet_with_a_curved_side_is_worked_as_it_curves() {
         .collect();
     nodes[5] = [0.65, 0.65, 0.0];
     let mesh = Mesh::new(nodes, straight.elements().to_vec()).unwrap();
-    let parts = skin(&mesh, BOTTOM);
+    let bowed = parts(&mesh, BOTTOM);
     let sixth = 1.0 / 6.0;
     let by_hand = [
         -0.01,
@@ -87,7 +95,7 @@ fn a_flat_facet_with_a_curved_side_is_worked_as_it_curves() {
         sixth + 0.08,
         sixth + 0.06,
     ];
-    for (part, by_hand) in parts.iter().zip(by_hand) {
+    for (part, by_hand) in bowed.iter().zip(by_hand) {
         assert!((part.area - by_hand).abs() < 1e-15, "{part:?}, {by_hand}");
         near(part.outward, [0.0, 0.0, -by_hand], 1e-15);
     }
@@ -117,7 +125,7 @@ fn a_facet_curved_every_way_is_worked_exactly() {
         [92.0, 64.0, -872.0],
         [216.0, 40.0, -776.0],
     ];
-    for (part, by_hand) in skin(&mesh, BOTTOM).iter().zip(by_hand) {
+    for (part, by_hand) in parts(&mesh, BOTTOM).iter().zip(by_hand) {
         near(part.outward, by_hand.map(|c| c / 2880.0), 1e-15);
     }
 }
@@ -138,7 +146,7 @@ fn a_closed_skin_holds_the_volume_within_it() {
     for mesh in [block(cells, straight), block(cells, bent)] {
         let skin = Skin::new(&mesh, &facets(cells)).unwrap();
         let (mut all, mut volume) = ([0.0; 3], 0.0);
-        for face in 0..6 {
+        for face in 1..=6 {
             for (&node, part) in skin.parts(face).unwrap() {
                 for (sum, c) in all.iter_mut().zip(part.outward) {
                     *sum += c;
@@ -159,7 +167,7 @@ fn a_facet_that_isnt_a_side_of_one_element_is_a_bug() {
         assert_eq!(error.code(), crate::ErrorCode::Internal);
         error.message().to_string()
     };
-    let facet = |nodes| Facet { face: 0, nodes };
+    let facet = |nodes| Facet { face: 1, nodes };
     let mesh = one_element();
     // The middle of another side of the element, and a node past the mesh.
     assert_eq!(
@@ -189,7 +197,7 @@ fn a_facet_that_isnt_a_side_of_one_element_is_a_bug() {
     assert!(Skin::new(&two, &[facet(BOTTOM)]).is_ok());
     let one = Skin::new(&mesh, &[facet(BOTTOM)]).unwrap();
     assert_eq!(
-        one.parts(3).unwrap_err().message(),
+        one.parts(4).unwrap_err().message(),
         "a study's mesh has no facet on face 4 of its body"
     );
 }

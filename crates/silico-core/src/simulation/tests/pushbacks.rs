@@ -25,10 +25,10 @@ fn pulled(set: impl Fn([f64; 3]) -> [f64; 3] + Copy, load: Load) -> (Reactions, 
     let mesh = block(cells, |at| set(straight(at)));
     let skin = Skin::new(&mesh, &facets(cells)).unwrap();
     let body = sides([100.0, 10.0, 10.0], set);
-    let rollers = [0, 2, 4].map(|face| Fixture::Roller(vec![face]));
+    let rollers = [1, 3, 5].map(|face| Fixture::Roller(vec![face]));
     let holds = Holds::new(&skin, &body, &rollers).unwrap();
-    let loaded = Loaded::new(&mesh, &skin, &body, &[load]).unwrap();
-    let mut case = Case::new(mesh);
+    let loaded = Loaded::new(&skin, &body, &[load]).unwrap();
+    let mut case = Case::new(mesh.clone());
     case.fixtures = holds.shown.clone();
     case.loads = loaded.shown.clone();
     case.held = holds.held.clone();
@@ -41,7 +41,7 @@ fn pulled(set: impl Fn([f64; 3]) -> [f64; 3] + Copy, load: Load) -> (Reactions, 
         .iter()
         .map(|&[x, y, z]| set([strain * x, -0.3 * strain * y, -0.3 * strain * z]));
     let solved = answered(&deck, &moved.collect::<Vec<_>>()).unwrap();
-    let reactions = Reactions::new(&deck, &solved, &holds, &loaded.loads).unwrap();
+    let reactions = Reactions::new(&mesh, &holds, &loaded, &solved.internal).unwrap();
     (reactions, loaded.loads)
 }
 
@@ -51,12 +51,12 @@ fn pulled(set: impl Fn([f64; 3]) -> [f64; 3] + Copy, load: Load) -> (Reactions, 
 #[test]
 fn a_pulled_bar_is_held_back_by_its_end() {
     let pressure = Load::Pressure {
-        faces: vec![1],
+        faces: vec![2],
         megapascals: 100.0,
         reversed: true,
     };
-    let force = Load::Force(Force {
-        faces: vec![1],
+    let force = Load::Force(ForceLoad {
+        faces: vec![2],
         newtons: 10_000.0,
         share: Share::Each,
         along: Along::Normal,
@@ -102,33 +102,24 @@ pub(super) fn at_a_corner(
     let mesh = one_element();
     // The three sides the first corner is on.
     let sides = [[0, 1, 2, 4, 5, 6], [0, 1, 3, 4, 8, 7], [0, 2, 3, 6, 9, 7]];
-    let facets: Vec<_> = (0..)
+    let facets: Vec<_> = (1..)
         .zip(sides)
         .map(|(face, nodes)| Facet { face, nodes })
         .collect();
     let skin = Skin::new(&mesh, &facets).unwrap();
     let body = normals.map(|normal| flat(normal, 50.0));
     let holds = Holds::new(&skin, &body, fixtures).unwrap();
-    let mut case = Case::new(mesh);
-    case.held = holds.held.clone();
-    case.forces[0] = load;
-    let deck = case.deck();
-    let still = vec![[0.0; 3]; 10];
-    let mut solved = Solved {
-        internal: still.clone(),
-        movements: still,
-        stress: Vec::new(),
-        balance: Balance {
-            rounding: 0.0,
-            loaded: 0.0,
-            missed: 0.0,
-            slipped: 0.0,
-        },
+    let at_the_corner = |force| {
+        let mut forces = vec![[0.0; 3]; 10];
+        forces[0] = force;
+        forces
     };
-    solved.internal[0] = internal;
-    let mut load_alone = Wrench::default();
-    load_alone.add([0.0; 3], load);
-    let reactions = Reactions::new(&deck, &solved, &holds, &[load_alone]).unwrap();
+    let loaded = Loaded {
+        forces: at_the_corner(load),
+        loads: Vec::new(),
+        shown: Vec::new(),
+    };
+    let reactions = Reactions::new(&mesh, &holds, &loaded, &at_the_corner(internal)).unwrap();
     // The corner is at the origin, so none has a moment there.
     for fixture in &reactions.fixtures {
         assert_eq!(fixture.moment([0.0; 3]), [0.0; 3]);
@@ -144,15 +135,20 @@ pub(super) fn roller(faces: &[u32]) -> Fixture {
     Fixture::Roller(faces.to_vec())
 }
 
+/// A roller on each of the three faces.
+fn each() -> [Fixture; 3] {
+    [1, 2, 3].map(|face| roller(&[face]))
+}
+
 /// A corner's load goes to what holds it: what the fixtures give is the force of the stress
 /// less the load there.
 #[test]
 fn a_load_on_a_held_node_goes_to_its_fixtures() {
-    let fixed = [Fixture::Fixed(vec![0])];
+    let fixed = [Fixture::Fixed(vec![1])];
     let pushed = at_a_corner([Z; 3], &fixed, [1.0, 2.0, -7.0], [4.0, 0.0, 1.0]);
     assert_eq!(pushed, [[3.0, -2.0, 8.0]]);
     // A roller gives what's along its normal, and the rest is no fixture's.
-    let pushed = at_a_corner([Z; 3], &[roller(&[0])], [1.0, 2.0, -7.0], [4.0, 0.0, 1.0]);
+    let pushed = at_a_corner([Z; 3], &[roller(&[1])], [1.0, 2.0, -7.0], [4.0, 0.0, 1.0]);
     assert_eq!(pushed, [[0.0, 0.0, 8.0]]);
 }
 
@@ -161,9 +157,9 @@ fn a_load_on_a_held_node_goes_to_its_fixtures() {
 #[test]
 fn fixed_fixtures_share_a_node_equally() {
     let fixtures = [
-        roller(&[2]),
-        Fixture::Fixed(vec![0, 1]),
-        Fixture::Fixed(vec![0]),
+        roller(&[3]),
+        Fixture::Fixed(vec![1, 2]),
+        Fixture::Fixed(vec![1]),
     ];
     let pushed = at_a_corner([Z, X, Y], &fixtures, [0.0; 3], [2.0, 4.0, 6.0]);
     assert_eq!(pushed, [[0.0; 3], [1.0, 2.0, 3.0], [1.0, 2.0, 3.0]]);
@@ -173,14 +169,45 @@ fn fixed_fixtures_share_a_node_equally() {
 /// is a quarter of the first and 1.25 of the second. Square ones each have their own part.
 #[test]
 fn rollers_share_a_node_along_their_normals() {
-    let each = [roller(&[0]), roller(&[1])];
+    let two = [roller(&[1]), roller(&[2])];
     let slant = [0.6, 0.8, 0.0];
-    let pushed = at_a_corner([X, slant, Z], &each, [0.0; 3], [1.0, 1.0, 5.0]);
+    let pushed = at_a_corner([X, slant, Z], &two, [0.0; 3], [1.0, 1.0, 5.0]);
     near(pushed[0], [0.25, 0.0, 0.0], 1e-15);
     near(pushed[1], [0.75, 1.0, 0.0], 1e-15);
-    let three = [roller(&[0]), roller(&[1]), roller(&[2])];
-    let pushed = at_a_corner([Y, Z, X], &three, [0.0; 3], [1.0, 2.0, 3.0]);
+    let pushed = at_a_corner([Y, Z, X], &each(), [0.0; 3], [1.0, 2.0, 3.0]);
     assert_eq!(pushed, [[0.0, 2.0, 0.0], [0.0, 0.0, 3.0], [1.0, 0.0, 0.0]]);
+}
+
+/// Only within 10⁻⁶ are two normals one. X, Y, and (0.96, 0.28, 0), which is 16° from X, are
+/// three that hold two directions. A Aᵀ is ((1.9216, 0.2688), (0.2688, 1.0784)), of determinant
+/// 2, so of (25, 0) X has 25 × 1.0784 ÷ 2, Y −25 × 0.2688 ÷ 2, and the third 0.96 × 13.48 −
+/// 0.28 × 3.36, which is 12.
+#[test]
+fn a_normal_apart_from_the_others_has_its_own_share() {
+    let normals = [X, Y, [0.96, 0.28, 0.0]];
+    let pushed = at_a_corner(normals, &each(), [0.0; 3], [25.0, 0.0, 0.0]);
+    let by_hand = [[13.48, 0.0, 0.0], [0.0, -3.36, 0.0], [11.52, 3.36, 0.0]];
+    for (pushed, by_hand) in pushed.iter().zip(by_hand) {
+        near(*pushed, by_hand, 1e-13);
+    }
+    // So is one a little past the limit from the first, in the plane the first two hold. Of 2 N
+    // along X it has half along its own normal, and not along the first's.
+    let past = [1.0, 1.1e-6, 0.0];
+    let pushed = at_a_corner([X, Y, past], &each(), [0.0; 3], [2.0, 0.0, 0.0]);
+    near(pushed[0], X, 1e-11);
+    near(pushed[2], past, 1e-11);
+}
+
+/// A normal within the limit of two is the first one's. Along Z and 1.6 × 10⁻⁶ from it, 1.6 N
+/// along X is 10⁶ of the second less 10⁶ of the first, and the third shares the first's.
+#[test]
+fn a_normal_near_two_others_is_the_first() {
+    let normals = [Z, [1.6e-6, 0.0, 1.0], [0.8e-6, 0.0, 1.0]];
+    let pushed = at_a_corner(normals, &each(), [0.0; 3], [1.6, 0.0, 0.0]);
+    let by_hand = [[0.0, 0.0, -5e5], [1.6, 0.0, 1e6], [0.0, 0.0, -5e5]];
+    for (pushed, by_hand) in pushed.iter().zip(by_hand) {
+        near(*pushed, by_hand, 1e-3);
+    }
 }
 
 /// Three normals in one plane, 120° apart, hold two directions, and a force there can be
@@ -190,9 +217,8 @@ fn rollers_share_a_node_along_their_normals() {
 fn more_normals_than_directions_take_the_smallest_shares() {
     let half = 3.0_f64.sqrt() / 2.0;
     let normals = [X, [-0.5, half, 0.0], [-0.5, -half, 0.0]];
-    let three = [roller(&[0]), roller(&[1]), roller(&[2])];
     let force = [6.0, 9.0, 4.0];
-    let pushed = at_a_corner(normals, &three, [0.0; 3], force);
+    let pushed = at_a_corner(normals, &each(), [0.0; 3], force);
     for (pushed, normal) in pushed.iter().zip(normals) {
         let by = 2.0 / 3.0 * silico_protocol::vec3::dot(force, normal);
         near(*pushed, normal.map(|c| by * c), 1e-13);
@@ -207,7 +233,7 @@ fn more_normals_than_directions_take_the_smallest_shares() {
 fn a_normal_two_rollers_have_counts_once_among_the_shares() {
     let root = 3.0_f64.sqrt();
     let normals = [X, [-0.5, root / 2.0, 0.0], [-0.5, -root / 2.0, 0.0]];
-    let four = [roller(&[0]), roller(&[0]), roller(&[1]), roller(&[2])];
+    let four = [roller(&[1]), roller(&[1]), roller(&[2]), roller(&[3])];
     let pushed = at_a_corner(normals, &four, [0.0; 3], [6.0, 0.0, 0.0]);
     let by_hand = [
         [2.0, 0.0, 0.0],
@@ -224,7 +250,7 @@ fn a_normal_two_rollers_have_counts_once_among_the_shares() {
 /// that has it on two faces counts once. Normals 0.9 × 10⁻⁶ apart are one, the first.
 #[test]
 fn rollers_with_one_normal_share_it_equally() {
-    let two = [roller(&[0, 1]), roller(&[2])];
+    let two = [roller(&[1, 2]), roller(&[3])];
     let down = [0.0, 0.0, -1.0];
     let pushed = at_a_corner([Z, Z, down], &two, [0.0; 3], [5.0, 5.0, 8.0]);
     assert_eq!(pushed, [[0.0, 0.0, 4.0]; 2]);
@@ -247,9 +273,8 @@ fn rollers_with_one_normal_share_it_equally() {
 /// the last bits: made so once, not twice, the parts come to 39 N along X.
 #[test]
 fn shares_past_the_limit_still_come_to_the_nodes_force() {
-    let three = [roller(&[0]), roller(&[1]), roller(&[2])];
     let normals = [Y, [2e-6, 1.0, 0.0], [1.0, 0.0, 2e-6]];
-    let pushed = at_a_corner(normals, &three, [0.0; 3], [0.0, 0.0, 1.0]);
+    let pushed = at_a_corner(normals, &each(), [0.0; 3], [0.0, 0.0, 1.0]);
     near(pushed[2], [5e5, 0.0, 1.0], 1e-3);
     let sum: [f64; 3] = std::array::from_fn(|axis| pushed.iter().map(|part| part[axis]).sum());
     near(sum, [0.0, 0.0, 1.0], 1e-3);
@@ -288,9 +313,8 @@ fn a_normal_that_holds_a_direction_is_never_taken_for_another() {
 /// but in the plane of the first two holds no direction, and gives none of what's across it.
 #[test]
 fn a_normal_that_holds_no_direction_gives_only_whats_held() {
-    let three = [roller(&[0]), roller(&[1]), roller(&[2])];
     let between = [0.6, 0.8, 9e-7];
-    let pushed = at_a_corner([X, Y, between], &three, [0.0; 3], [100.0, -50.0, 1e6]);
+    let pushed = at_a_corner([X, Y, between], &each(), [0.0; 3], [100.0, -50.0, 1e6]);
     let sum: [f64; 3] = std::array::from_fn(|axis| pushed.iter().map(|part| part[axis]).sum());
     near(sum, [100.0, -50.0, 0.0], 1e-12);
     // In that plane the smallest shares are 94, −58, and 10.
@@ -324,11 +348,26 @@ fn holds_of_another_mesh_are_a_bug() {
     let cells = [2, 2, 2];
     let mesh = block(cells, |at| at);
     let skin = Skin::new(&mesh, &facets(cells)).unwrap();
-    let holds = Holds::new(&skin, &sides([1.0; 3], |at| at), &[roller(&[1])]).unwrap();
-    let case = Case::new(one_element());
-    let deck = case.deck();
-    let solved = answered(&deck, &vec![[0.0; 3]; 10]).unwrap();
-    let error = Reactions::new(&deck, &solved, &holds, &[]).unwrap_err();
-    assert_eq!(error.code(), crate::ErrorCode::Internal);
-    assert!(error.message().ends_with(", and its answer has 10"));
+    let holds = Holds::new(&skin, &sides([1.0; 3], |at| at), &[roller(&[2])]).unwrap();
+    let one = one_element();
+    let still = |nodes: usize| vec![[0.0; 3]; nodes];
+    let loaded = |nodes: usize| Loaded {
+        forces: still(nodes),
+        loads: Vec::new(),
+        shown: Vec::new(),
+    };
+    let nothing = Holds::new(&Skin::new(&one, &[]).unwrap(), &[], &[]).unwrap();
+    assert!(Reactions::new(&one, &nothing, &loaded(10), &still(10)).is_ok());
+    for (holds, loaded, internal) in [
+        (&holds, loaded(10), still(10)),
+        (&nothing, loaded(9), still(10)),
+        (&nothing, loaded(10), still(11)),
+    ] {
+        let error = Reactions::new(&one, holds, &loaded, &internal).unwrap_err();
+        assert_eq!(error.code(), crate::ErrorCode::Internal);
+        assert_eq!(
+            error.message(),
+            "a study's holds, its loads, or its answer isn't of its mesh of 10 nodes"
+        );
+    }
 }
