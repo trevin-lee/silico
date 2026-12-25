@@ -304,7 +304,7 @@ fn each_fault_is_said_as_the_design_has_it() {
     let report = "this is a fault in Silico or its solver, not in the study: report it with the deck, which export writes";
     let swallowed = said(Fault::Swallowed {
         rounding: 0.1744,
-        done: 10.0,
+        work: 10.0,
         moved: 81.25,
         moved_at: [500.0, 0.0, 0.2],
         roughest_at: [2.5, 10.0, 0.1],
@@ -326,10 +326,10 @@ fn each_fault_is_said_as_the_design_has_it() {
             "it moves by up to 81.25 mm, at (500, 0, 0.2), and rounding is worth the most at (2.5, 10, 0.1)"
         )
     );
-    for (rounding, done) in [(1e-9, 0.0), (f64::NAN, 10.0)] {
+    for (rounding, work) in [(1e-9, 0.0), (f64::NAN, 10.0)] {
         let swallowed = said(Fault::Swallowed {
             rounding,
-            done,
+            work,
             moved: 1e300,
             moved_at: [0.0; 3],
             roughest_at: [0.0; 3],
@@ -341,7 +341,7 @@ fn each_fault_is_said_as_the_design_has_it() {
     let part = |rounding: f64| {
         let swallowed = said(Fault::Swallowed {
             rounding,
-            done: -1.0,
+            work: -1.0,
             moved: 1.0,
             moved_at: [0.0; 3],
             roughest_at: [0.0; 3],
