@@ -1180,10 +1180,15 @@ pub fn to_brep(shape: &Shape) -> Result<Vec<u8>, KernelError> {
             })
         })?
         .as_bytes();
-    let mut brep = Vec::with_capacity(bytes.len() + 4);
-    brep.extend_from_slice(bytes);
-    brep.extend_from_slice(&crc32fast::hash(bytes).to_le_bytes());
-    Ok(brep)
+    Ok(seal_brep(bytes))
+}
+
+/// OCCT's binary B-rep with the checksum [`to_brep`] gives it and [`from_brep`] checks.
+pub fn seal_brep(brep: &[u8]) -> Vec<u8> {
+    let mut sealed = Vec::with_capacity(brep.len() + 4);
+    sealed.extend_from_slice(brep);
+    sealed.extend_from_slice(&crc32fast::hash(brep).to_le_bytes());
+    sealed
 }
 
 /// A shape from [`to_brep`]'s output. Bytes whose CRC doesn't match are refused before
@@ -2640,6 +2645,19 @@ fn element_counts(counts: &ffi::Counts) -> ElementCounts {
         vertices: counts.vertices,
         solids: counts.solids,
     }
+}
+
+/// The largest tolerance of `shape`'s faces, edges, and vertices, in mm: OCCT's least at
+/// least.
+pub fn max_tolerance(shape: &Shape) -> Result<f64, KernelError> {
+    Ok(ffi::max_tolerance(shape.get()?)?)
+}
+
+/// How `shape`'s elements bound each other, as an operation's history gives of its result.
+pub fn topology_of(shape: &Shape) -> Result<Topology, KernelError> {
+    let shape = shape.get()?;
+    let counts = element_counts(&ffi::count_elements(shape)?);
+    topology(&ffi::topology(shape)?, counts)
 }
 
 /// The result's topology, from the bridge's flattened facts, checked against its counts.

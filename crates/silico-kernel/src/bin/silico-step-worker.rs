@@ -1,9 +1,10 @@
-//! The STEP worker (docs/ports/step-export.md, ARCHITECTURE.md's Process model): bodies
-//! written as one STEP file by OCCT's XCAF writer, a request at a time. A worker of its own,
-//! started for each export, so the kernel worker carries none of STEP's toolkits (nor the
-//! windowing frameworks TKService loads on macOS): its startup and memory, the pool's rule for
-//! stopping superseded work, and its identity are the kernel's alone. It answers only
-//! `ExportStep`; every other operation is another worker's.
+//! The STEP worker (ARCHITECTURE.md's Process model): bodies written as one STEP file by
+//! OCCT's XCAF writer (docs/ports/step-export.md), and a STEP file read to its solids by its
+//! plain reader ([`read`], docs/ports/step-import.md), a request at a time. A worker of its
+//! own, started for each export and each read, so the kernel worker carries none of STEP's
+//! toolkits (nor the windowing frameworks TKService loads on macOS): its startup and memory,
+//! the pool's rule for stopping superseded work, and its identity are the kernel's alone. It
+//! answers only `ExportStep` and `ReadStep`; every other operation is another worker's.
 
 // FFI crate (silico-kernel, its STEP bridge): `unsafe` is permitted here, as at the library's
 // root (see ARCHITECTURE.md).
@@ -15,9 +16,13 @@ use std::process::ExitCode;
 
 use silico_kernel::KernelError;
 use silico_protocol::{
-    ElementKind, ElementRef, ExportStep, Failure, Generation, Op, Refusal, Reply, RequestId,
-    StepCount, StepFile, StepUnwritten,
+    ElementKind, ElementRef, ExportStep, Failure, Generation, InvalidParameter, Op, Refusal, Reply,
+    RequestId, StepCount, StepFile, StepUnwritten,
 };
+
+// In a directory of its own: Cargo takes every file beside this one for a program.
+#[path = "step/read.rs"]
+mod read;
 
 #[cxx::bridge(namespace = "silico")]
 mod ffi {
@@ -29,6 +34,139 @@ mod ffi {
         Face = 1,
         Edge = 2,
         Vertex = 3,
+    }
+
+    /// How one entity stands in another that holds it, as step_read.h's `Way` has them.
+    #[repr(u8)]
+    #[derive(Debug)]
+    enum StepWay {
+        /// Where it was drawn.
+        Within,
+        /// So too, the shape of a part or one a plain relationship ties to that: where nothing
+        /// uses the part, OCCT moves it by a frame among its items, as it doesn't one of an
+        /// aspect of the part, or that a drawing's tie brings, which are `Within`.
+        Own,
+        /// Where a placement puts it.
+        Placed,
+        /// Where one puts its holder in it.
+        Backwards,
+        /// Nowhere.
+        Nowhere,
+        /// By the place of a shape that's no part's.
+        Lost,
+        /// Where the file doesn't put it, though OCCT goes there: a part placed for another, or
+        /// a shape a drawing's tie brings once more.
+        Unsaid,
+    }
+
+    /// That one of a file's entities holds another (step.h says what the reader's numbers
+    /// are). `by` is the placement, its frames measured in the representations `from`, what's
+    /// placed, and `to`; or the use whose place is lost, `from` then the shape its place is
+    /// stated of. Each 0 for none.
+    #[derive(Debug, Clone, Copy)]
+    struct StepLink {
+        holder: u32,
+        held: u32,
+        way: StepWay,
+        by: u32,
+        from: u32,
+        to: u32,
+    }
+
+    /// Which of the notes OCCT made of an entity, or of the file as a whole (0), from 1.
+    #[derive(Clone, Copy)]
+    struct StepNoted {
+        entity: u32,
+        nth: u32,
+    }
+
+    /// What OCCT couldn't take of an entity, or of the file as a whole (0): the entity's kind,
+    /// as OCCT names it, the sort of note it is, and the note.
+    #[derive(Debug, Clone)]
+    struct StepNote {
+        entity: u32,
+        kind: String,
+        sort: String,
+        said: String,
+    }
+
+    /// A point with a coordinate past the limit asked of, if `entity` isn't 0.
+    struct StepFar {
+        entity: u32,
+        value: f64,
+    }
+
+    /// A representation's units, a length's in millimetres and an angle's in radians, each 0 if
+    /// it has none.
+    #[derive(Debug, Clone, Copy)]
+    struct StepUnits {
+        representation: u32,
+        length: f64,
+        angle: f64,
+    }
+
+    /// An entity, and the two of others it's between: a relationship and what it ties, or what
+    /// the solids of two representations are both made of.
+    #[derive(Debug, Clone, Copy)]
+    struct StepBetween {
+        entity: u32,
+        first: u32,
+        second: u32,
+    }
+
+    /// A direction, if it's given: the ratios it's written with.
+    #[derive(Debug, Clone)]
+    struct StepDirection {
+        given: bool,
+        ratios: Vec<f64>,
+    }
+
+    /// A frame: its origin's coordinates, none unless there are three, its axis (its z), and
+    /// its reference direction (toward its x).
+    #[derive(Debug, Clone)]
+    struct StepFrame {
+        entity: u32,
+        origin: Vec<f64>,
+        axis: StepDirection,
+        reference: StepDirection,
+    }
+
+    /// A transformation operator: its origin, as a frame's, its scale, and its three axes.
+    #[derive(Debug, Clone)]
+    struct StepOperator {
+        entity: u32,
+        origin: Vec<f64>,
+        scale: f64,
+        axes: Vec<StepDirection>,
+    }
+
+    /// What a placement goes by: two frames, from the first to the second; or one operator, and
+    /// beside it the frame a map says it's moved from, if a map's it is; or nothing OCCT knows.
+    #[derive(Debug, Clone)]
+    struct StepPlacement {
+        frames: Vec<StepFrame>,
+        operators: Vec<StepOperator>,
+    }
+
+    /// Shapes counted, as `silico_protocol::ShapeCounts` is.
+    struct StepCounts {
+        solids: u64,
+        shells: u64,
+        faces: u64,
+        wires: u64,
+        edges: u64,
+        vertices: u64,
+    }
+
+    /// What a file calls a product, each empty if it doesn't say.
+    struct StepProduct {
+        name: String,
+        id: String,
+    }
+
+    /// A place, as the three rows of four of `silico_protocol::StepPlace`.
+    struct StepPlaced {
+        rows: [f64; 12],
     }
 
     unsafe extern "C++" {
@@ -51,6 +189,44 @@ mod ffi {
         fn faces_written(self: &StepOut) -> u64;
         fn bounds_expected(self: &StepOut) -> u64;
         fn bounds_written(self: &StepOut) -> u64;
+
+        type StepReading<'a>;
+        fn step_reading<'a>(file: &'a [u8], most: u64) -> Result<UniquePtr<StepReading<'a>>>;
+        fn parsed(self: &StepReading) -> bool;
+        fn number(self: &StepReading, entity: u32) -> Result<u32>;
+        fn noted(self: &StepReading) -> Result<Vec<StepNoted>>;
+        fn note(self: &StepReading, noted: StepNoted) -> Result<StepNote>;
+        fn far_point(self: &StepReading, limit: f64) -> Result<StepFar>;
+        fn stated(self: &StepReading) -> Result<Vec<u32>>;
+        fn links(self: &StepReading) -> Result<Vec<StepLink>>;
+        fn passed_by(self: &StepReading) -> Result<Vec<StepBetween>>;
+        fn shared(self: &StepReading, representations: &[u32]) -> Result<Vec<StepBetween>>;
+        fn roots(self: Pin<&mut StepReading>) -> Result<Vec<u32>>;
+        fn frames_in(self: Pin<&mut StepReading>, representation: u32) -> Result<Vec<StepFrame>>;
+        fn placement(
+            self: Pin<&mut StepReading>,
+            by: u32,
+            from: u32,
+            to: u32,
+        ) -> Result<StepPlacement>;
+        fn units(self: &StepReading) -> Result<Vec<StepUnits>>;
+        fn angle_in(self: Pin<&mut StepReading>, entity: u32) -> Result<u32>;
+        fn transfer(self: Pin<&mut StepReading>, most: u64) -> Result<bool>;
+        fn counts(self: &StepReading) -> Result<StepCounts>;
+        fn shapes(self: &StepReading) -> u32;
+        fn entity(self: &StepReading, shape: u32) -> Result<u32>;
+        fn came(self: &StepReading, shape: u32) -> Result<bool>;
+        fn came_as(self: &StepReading, shape: u32) -> Result<StepCounts>;
+        fn product(self: &StepReading, shape: u32) -> Result<StepProduct>;
+        fn closed(self: &StepReading, shape: u32) -> Result<bool>;
+        fn brep(self: &StepReading, shape: u32, settled: bool) -> Result<UniquePtr<CxxString>>;
+        fn solids(self: &StepReading) -> u32;
+        fn shape_of(self: &StepReading, solid: u32) -> Result<u32>;
+        fn place(self: &StepReading, solid: u32) -> Result<StepPlaced>;
+        fn brep_there(self: &StepReading, solid: u32) -> Result<UniquePtr<CxxString>>;
+        fn unread(self: &StepReading) -> Result<u32>;
+        fn triangulated(self: &StepReading) -> Result<u32>;
+        fn other_files(self: &StepReading) -> Result<u32>;
     }
 }
 
@@ -58,11 +234,12 @@ fn main() -> ExitCode {
     silico_kernel::worker::run(|_: RequestId, _: Generation, op: Op, _: &mut dyn Write| handle(op))
 }
 
-/// An operation for the STEP worker: `ExportStep` written; anything else refused as another
-/// worker's.
+/// An operation for the STEP worker: `ExportStep` written, `ReadStep` read; anything else
+/// refused as another worker's.
 fn handle(op: Op) -> Result<Reply, Failure> {
     match op {
         Op::ExportStep(export) => Ok(Reply::StepFile(Box::new(export_step(&export)?))),
+        Op::ReadStep { file } => Ok(Reply::StepRead(Box::new(read::read_step(file.as_bytes())?))),
         other => Err(Failure::new(Refusal::OtherWorkersOp {
             op: other.name().to_owned(),
         })),
@@ -80,12 +257,7 @@ fn handle(op: Op) -> Result<Reply, Failure> {
 /// list says it failed to transfer, and the faces and their bounds against those written,
 /// for the core to refuse; what it warns of, it corrected, and is logged.
 fn export_step(export: &ExportStep) -> Result<StepFile, Failure> {
-    export.check().map_err(|invalid| {
-        Failure::new(Refusal::InvalidParameter {
-            parameter: invalid.parameter.to_owned(),
-            message: invalid.message,
-        })
-    })?;
+    export.check().map_err(invalid)?;
     let mut writer = ffi::step_writer();
     let Some(mut adding) = writer.as_mut() else {
         return Err(internal("the STEP writer couldn't be made"));
@@ -269,6 +441,13 @@ fn unwritten(
             }
         })
         .collect()
+}
+
+fn invalid(invalid: InvalidParameter) -> Failure {
+    Failure::new(Refusal::InvalidParameter {
+        parameter: invalid.parameter.to_owned(),
+        message: invalid.message,
+    })
 }
 
 fn failure(e: KernelError) -> Failure {
@@ -512,7 +691,7 @@ mod tests {
     }
 
     #[test]
-    fn an_operation_but_export_step_is_another_workers() {
+    fn an_operation_but_an_export_and_a_read_is_another_workers() {
         let failure = handle(Op::Summarize {
             shape: silico_protocol::ShapeData::unchecked(silico_protocol::Blob::inline(vec![])),
         })

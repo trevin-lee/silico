@@ -14,6 +14,7 @@
 pub mod case;
 pub mod compare;
 pub mod corpus;
+pub mod corpus_reads;
 pub mod features;
 pub mod freecad;
 pub mod generate;

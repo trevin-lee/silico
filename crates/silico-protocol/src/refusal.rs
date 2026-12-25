@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::path::loop_name;
 use crate::{
     BooleanOp, DraftStatus, ElementKind, ElementRef, FaceOffset, FailureKind, ImageFault,
-    LENGTH_TOLERANCE, LoftStatus, LooseElements, OFFSET_FIELD, OffsetStatus, PipeStatus,
+    LENGTH_TOLERANCE, LoftStatus, LooseElements, OFFSET_FIELD, OffsetStatus, PipeStatus, StepFault,
     format_number, format_significant,
 };
 
@@ -256,6 +256,8 @@ pub enum Refusal {
     DraftNotOneToOne { fault: ImageFault },
     /// An operation on one solid whose result has `solids` solids, not one.
     ResultNotOneSolid { operation: Operation, solids: u32 },
+    /// A STEP file that isn't read ([`crate::Op::ReadStep`]), and why: nothing of it came in.
+    StepNotRead { fault: StepFault },
 }
 
 /// What OCCT gave back nothing of.
@@ -446,7 +448,8 @@ impl Refusal {
             | Refusal::ReplyTooLarge { .. }
             | Refusal::NotOneSolid { .. }
             | Refusal::EveryFaceRemoved { .. }
-            | Refusal::LoopMisplaced { .. } => FailureKind::InvalidInput,
+            | Refusal::LoopMisplaced { .. }
+            | Refusal::StepNotRead { .. } => FailureKind::InvalidInput,
             Refusal::ResultInvalid { .. }
             | Refusal::DescriptionImpossible { .. }
             | Refusal::ReachesOutside { .. } => FailureKind::InvalidResult,
@@ -569,6 +572,7 @@ impl Refusal {
             | Refusal::OffsetsOff { .. }
             | Refusal::ReachesOutside { .. } => Some("thickness"),
             Refusal::LoopMisplaced { .. } => Some("path"),
+            Refusal::StepNotRead { .. } => Some("file"),
             _ => None,
         }
     }
@@ -1064,6 +1068,10 @@ impl Refusal {
                     operation.noun()
                 )),
             ),
+            Refusal::StepNotRead { fault } => {
+                let (message, suggestion) = fault.describe();
+                (message, Some(suggestion))
+            }
             Refusal::ReplyTooLarge { bytes, limit } => (
                 format!(
                     "the worker's reply would be {bytes} bytes, more than the {limit} a reply may \
@@ -1608,6 +1616,9 @@ mod tests {
             Refusal::ResultNotOneSolid {
                 operation: Operation::Draft,
                 solids: 2,
+            },
+            Refusal::StepNotRead {
+                fault: StepFault::NotStep,
             },
         ]
     }
@@ -2245,6 +2256,7 @@ mod tests {
             KernelFailed,      // DraftFaceComesToAPoint (break-it: its build crashed)
             KernelFailed,      // DraftNotOneToOne (docs/ports/draft.md, §7.4)
             KernelFailed,      // ResultNotOneSolid
+            InvalidInput,      // StepNotRead (docs/ports/step-import.md)
         ];
         let refusals = every_refusal();
         assert_eq!(refusals.len(), kinds.len());
@@ -2315,6 +2327,7 @@ mod tests {
             Some("faces"),      // DraftFaceComesToAPoint
             None,               // DraftNotOneToOne
             None,               // ResultNotOneSolid
+            Some("file"),       // StepNotRead
         ];
         let refusals = every_refusal();
         assert_eq!(refusals.len(), parameters.len());

@@ -94,6 +94,8 @@ mod profile_tolerance;
 mod recompute_sweeps;
 #[path = "refusals.rs"]
 mod refusals;
+#[path = "step_read.rs"]
+mod step_read;
 #[path = "sweep_axis.rs"]
 mod sweep_axis;
 #[path = "sweep_names.rs"]

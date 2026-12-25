@@ -1,6 +1,8 @@
-// The STEP worker's C++ (docs/ports/step-export.md): bodies written as one STEP file by OCCT's
-// XCAF writer. Its own file and bridge, linked into silico-step-worker alone, so the kernel
-// worker carries none of STEP's toolkits (nor the windowing frameworks TKService loads).
+// The STEP worker's C++: bodies written as one STEP file by OCCT's XCAF writer
+// (docs/ports/step-export.md, step.cpp), and a STEP file read to its solids by its plain reader
+// (docs/ports/step-import.md, step_read.cpp). Its own files and bridge, linked into
+// silico-step-worker alone, so the kernel worker carries none of STEP's toolkits (nor the
+// windowing frameworks TKService loads).
 //
 // Every function here may throw: bridge.h's trycatch turns it into a Rust Err.
 #pragma once
@@ -15,6 +17,11 @@
 #include <vector>
 
 #include "rust/cxx.h"
+
+namespace silico_step {
+class Reading;
+struct Placed;
+} // namespace silico_step
 
 namespace silico {
 
@@ -86,5 +93,78 @@ private:
 };
 
 std::unique_ptr<StepWriter> step_writer();
+
+struct StepLink;
+struct StepNoted;
+struct StepNote;
+struct StepFar;
+struct StepUnits;
+struct StepBetween;
+struct StepFrame;
+struct StepPlacement;
+struct StepCounts;
+struct StepProduct;
+struct StepPlaced;
+
+// A STEP file being read, by step_read.h's recipe: parsed; asked for what the caller refuses
+// it by before anything is transferred; transferred; then asked what came. Three things are
+// numbered. An entity, by its index in the file's model, from 1, with 0 for none (`number` is
+// the one the file knows it by); a shape, what came of an entity's solid, from 0; and a
+// solid, a shape at one of its places, from 0. `brep`, `brep_there`, and `closed` answer only
+// for a shape that `came`. The file's bytes must outlive it. What holds what in it is listed
+// (`links`) past `most` and no further.
+class StepReading {
+public:
+  StepReading(rust::Slice<const uint8_t> file, uint64_t most);
+  ~StepReading();
+
+  bool parsed() const;
+  uint32_t number(uint32_t index) const;
+  rust::Vec<StepNoted> noted() const;
+  StepNote note(StepNoted noted) const;
+  StepFar far_point(double limit) const;
+  rust::Vec<uint32_t> stated() const;
+  rust::Vec<StepLink> links() const;
+  rust::Vec<StepBetween> passed_by() const;
+  rust::Vec<StepBetween> shared(rust::Slice<const uint32_t> representations) const;
+  rust::Vec<uint32_t> roots();
+  rust::Vec<StepFrame> frames_in(uint32_t representation);
+  StepPlacement placement(uint32_t by, uint32_t from, uint32_t to);
+  rust::Vec<StepUnits> units() const;
+  uint32_t angle_in(uint32_t entity);
+
+  bool transfer(uint64_t most);
+  StepCounts counts() const;
+
+  uint32_t shapes() const;
+  uint32_t entity(uint32_t shape) const;
+  bool came(uint32_t shape) const;
+  StepCounts came_as(uint32_t shape) const;
+  StepProduct product(uint32_t shape) const;
+  bool closed(uint32_t shape) const;
+  std::unique_ptr<std::string> brep(uint32_t shape, bool settled) const;
+
+  uint32_t solids() const;
+  uint32_t shape_of(uint32_t solid) const;
+  StepPlaced place(uint32_t solid) const;
+  std::unique_ptr<std::string> brep_there(uint32_t solid) const;
+
+  uint32_t unread() const;
+  uint32_t triangulated() const;
+  uint32_t other_files() const;
+
+private:
+  // What came of the shape's solid, at the first place it's at.
+  const silico_step::Placed &first(uint32_t shape) const;
+  const TopoDS_Shape &sound(uint32_t shape) const;
+
+  std::unique_ptr<silico_step::Reading> reading_;
+  std::vector<silico_step::Placed> placed_;
+  // Each shape's first solid, and each solid's shape.
+  std::vector<uint32_t> first_;
+  std::vector<uint32_t> shape_of_;
+};
+
+std::unique_ptr<StepReading> step_reading(rust::Slice<const uint8_t> file, uint64_t most);
 
 } // namespace silico

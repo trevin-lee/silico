@@ -170,6 +170,10 @@ pub const KERNEL_WORKER_ENV: &str = "SILICO_KERNEL_WORKER";
 /// How long an operation may take before its worker is stopped, unless set otherwise.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How long a STEP file may take to read: far longer than an operation, since a file is as
+/// large as its author made it (docs/ports/step-import.md, *How long a file takes*).
+pub const STEP_READ_TIMEOUT: Duration = Duration::from_secs(600);
+
 /// One kernel operation, its values checked, and how its reply is read: what a
 /// [`KernelWorker`] runs at once, or a [`KernelPool`](crate::pool::KernelPool) runs when one
 /// of its workers is free. Values that can't work are refused when the request is made, so
@@ -1319,6 +1323,35 @@ impl KernelRequest<silico_protocol::StepFile> {
     }
 }
 
+impl KernelRequest<silico_protocol::StepRead> {
+    /// `file`, a STEP file's bytes, read to its solids by the STEP worker
+    /// (docs/ports/step-import.md, *The worker*), each counted at each place its assembly
+    /// puts it, and each either sound or what came instead. A file larger than Silico reads
+    /// is refused before it's sent. The reply is checked for each shape's tables to be those
+    /// of one sound solid, and each place to be one ([`silico_protocol::StepRead::validate`]).
+    /// It has [`STEP_READ_TIMEOUT`] to come.
+    pub fn read_step(file: Blob) -> Result<Self, Error> {
+        if let Err(invalid) = silico_protocol::check_step_file(file.as_bytes().len()) {
+            return Err(refused("STEP read", None, invalid)
+                .with_suggestion("export the parts you need to a file of their own"));
+        }
+        let request = Self::new(Op::ReadStep { file }, |name, reply| match reply {
+            Reply::StepRead(read) => match read.validate() {
+                Ok(()) => Ok(*read),
+                Err(problem) => Err(Error::new(
+                    ErrorCode::ProtocolError,
+                    format!("the STEP worker sent a read that contradicts itself: {problem}"),
+                )
+                .with_suggestion(crate::worker::broken_worker(
+                    crate::worker::WorkerKind::Step,
+                ))),
+            },
+            other => Err(unexpected_of(crate::worker::WorkerKind::Step, name, &other)),
+        });
+        Ok(request.with_timeout(STEP_READ_TIMEOUT))
+    }
+}
+
 impl KernelRequest<Blob> {
     /// `data`, sent to the worker and back: a health check, and the cheapest round trip.
     pub fn echo(data: Blob) -> Self {
@@ -2002,6 +2035,15 @@ pub(crate) fn cone_caps(radius1: f64, radius2: f64, height: f64) -> (bool, bool)
 mod tests {
 
     use super::*;
+
+    #[test]
+    fn a_step_file_has_ten_minutes_to_be_read() {
+        // A good file of 30 MB, 3375 voids in a block, took 130 s (docs/ports/step-import.md,
+        // *How long a file takes*), past what other operations have.
+        let request = KernelRequest::read_step(Blob::inline(vec![b' '])).unwrap();
+        assert_eq!(request.timeout, Some(Duration::from_secs(600)));
+        assert_eq!(DEFAULT_TIMEOUT, Duration::from_secs(60));
+    }
 
     /// A kernel that says nothing of its capacity: the fake's work, under the trait's
     /// default.

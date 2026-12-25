@@ -58,6 +58,8 @@ mod quadrature;
 mod reach;
 #[path = "../../silico-core/tests/common/share.rs"]
 mod share;
+#[path = "common/step_text.rs"]
+mod step_text;
 #[path = "common/sweep_curves.rs"]
 mod sweep_curves;
 #[path = "../../silico-core/tests/common/sweeps.rs"]
@@ -117,6 +119,8 @@ mod adversarial_sketch_feature_build;
 mod adversarial_slender_line;
 #[path = "adversarial_step_export.rs"]
 mod adversarial_step_export;
+#[path = "adversarial_step_import.rs"]
+mod adversarial_step_import;
 #[path = "adversarial_sweep.rs"]
 mod adversarial_sweep;
 #[path = "adversarial_sweep_along.rs"]
@@ -181,6 +185,8 @@ mod profile_faces;
 mod revolution_measures;
 #[path = "step_export.rs"]
 mod step_export;
+#[path = "step_import.rs"]
+mod step_import;
 #[path = "sweep.rs"]
 mod sweep;
 #[path = "sweep_along.rs"]

@@ -405,6 +405,13 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 
 - Malformed STEP, STL, or 3MF: truncated files, wrong units, inverted normals, non-manifold meshes, zero-area triangles
 - Valid STEP files with features OCCT handles badly: very large assemblies, tiny sliver faces, self-intersecting surfaces
+- A STEP number that isn't one (`$`, text, too few parameters) in geometry: OCCT's `StepData_StepReaderData::ReadReal` notes a failure and leaves the caller's `Standard_Real` uninitialised, so the solid is built on whatever memory held; and a reference to nothing leaves a null handle the transfer goes through. Ask each entity's `Interface_Check` before the transfer
+- A placement in a STEP file with a reference to nothing, or to what is no frame (`ITEM_DEFINED_TRANSFORMATION('','',#7,$)`): OCCT places the part where it was drawn and says nothing, and one whose shape's relationship is cut crashes it. Damage each reference of each entity that places a part, one at a time, and hold every outcome to: refused, or where it stood, or counted as left out
+- An entity that is its own part (`#5 = ORIENTED_EDGE('',*,*,#5,.T.)`): OCCT's reader overflows its stack inside `ReadStream`, before anything can be asked; and an assembly 10,000 levels deep does in the transfer
+- An assembly that doubles at each of n levels (39 kB for n = 63), by occurrences and by mapped items: any code that goes through placements never ends, OCCT's transfer among it, so count the ways down first; and one shape stated by n definitions with n relationships tied to it, whose pairs are n² in a list
+- A solid valid as healed and invalid once its B-rep is written and read back: healing leaves an edge the tolerance it measured to the last digit, and the reader makes each direction a unit again, an ulp off, so an edge on a line that starts 2.5 km away is past it (NIST's `nist_stc_07_asme1_ap242-e3.stp`); check what's read back, not what's in hand
+- Two closed cubes through each other in one shell: `BRepCheck` calls it a valid solid, of 5.7e-14 mm³, one inside out of the other; judge a volume by its area, not by its sign
+- A cube of 1e-7 mm: healing merges its corners and leaves a face of an area below 0, which a check between processes takes for the worker's fault
 
 ## Fakes and test doubles
 
