@@ -1,4 +1,5 @@
-"""Cases with answers by hand: each a deck, and what reading its results should find.
+"""Cases with answers by hand: each a deck, and what reading its results should find. check.py holds
+`ccx` alone to them. What a study run by Silico is held to is cases.json, which by_hand.py writes.
 
 `cases()` gives (name, mesh's size, deck, read), `read(run)` a list of
 (what, value, answer, the largest relative error allowed, or of an answer of 0, the largest

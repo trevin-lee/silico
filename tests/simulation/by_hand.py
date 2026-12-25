@@ -5,6 +5,10 @@ from its formula, and `cases.json`, the file that has them.
 `python3 by_hand.py --write` writes it. The standard library alone, and decimals of 50 digits: no
 mesh, no solver, and no number copied from the design, whose own these were compared with after.
 crates/silico-simulation/tests/cases.rs reads the file, and says what it does with each part of it.
+cases.py's cases are others, for `ccx` alone.
+
+cases.json is protected, as tests/golden is: a change to a value of it, or to a bound, is a change to
+what counts as right, and goes in only once it's been approved.
 
 Lengths are in mm, forces in N, stresses in MPa, and moments in N m.
 """
