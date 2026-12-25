@@ -3,12 +3,13 @@
 `cases()` gives (name, mesh's size, deck, read), `read(run)` a list of
 (what, value, answer, the largest relative error allowed, or of an answer of 0, the largest
 miss). A coarse mesh's error is its own, so what a mesh is allowed is what it was measured to
-miss by (`MEASURED`) and a tenth more: an error that shrank with the mesh has to go on doing so.
+miss by (`MEASURED`) and a tenth more, and 0.02%, since those are to two places: an error that
+shrank with the mesh has to go on doing so.
 """
 
 import math
 
-from fea import Deck, Mesh, balance, doubles, num, read_dat, read_frd, read_frd_doubles, read_rout
+from fea import Deck, Mesh, balance, doubles, misses, num, read_dat, read_frd, read_frd_doubles, read_rout
 
 STEEL = 210000.0
 STRESS = ["*EL FILE", "S"]
@@ -50,17 +51,42 @@ def as_measured(name, size, read):
     return rows
 
 
-def held(missed, rounding=None):
-    """The rows for a `balance`. In the text's six digits each force the supports hold is off by
-    half a last digit at most, so their sum by that of all they hold. In doubles what's left is
-    the solve's own `rounding`, at the free nodes and over the supports, as measured and a little
-    more: a slender part's is thousands of times a stout one's."""
+def held(missed):
+    """The rows for a `balance` from the text. In its six digits each force the supports hold is
+    off by half a last digit at most, so their sum by that of all they hold."""
     hold = max(missed["supports hold"], 1.0)
-    free, supports = rounding or (5e-6, 5e-6 * hold)
     return [
-        ("loads held, and free nodes miss by", missed["free nodes miss by"], 0, free),
-        (f"supports miss by, holding {hold:.3g} loads", missed["supports miss by"], 0, supports),
+        ("loads held, and free nodes miss by", missed["free nodes miss by"], 0, 5e-6),
+        (f"supports miss by, holding {hold:.3g} loads", missed["supports miss by"], 0, 5e-6 * hold),
     ]
+
+
+# docs/design/simulation.md, 7.4: how many times what rounding is worth in a force it may miss
+# by, and how much of the load rounding may be worth over the whole part. What rounding is worth is
+# worked out in each part. The 16 is a margin over that: the least power of two at least eight
+# times the worst miss of a sound solve, which was 1.9 in the design's emulation of ccx.
+MOST_MISS, MOST_ROUNDING = 16, 1e-3
+
+
+def held_in_doubles(deck, found):
+    """The rows for `misses`, with what they come to over the loads beside them."""
+    missed, over = misses(deck, found), balance(deck, found)
+    free, supports = over["free nodes miss by"], over["supports miss by"]
+    return [
+        (f"free nodes miss by {free:.1e} loads, in roundings", missed["free nodes", "RF"], 0, MOST_MISS),
+        ("the same, by its movements", missed["free nodes", "movements"], 0, MOST_MISS),
+        (f"supports miss by {supports:.1e} loads, in roundings", missed["supports", "RF"], 0, MOST_MISS),
+        ("the same, by its movements", missed["supports", "movements"], 0, MOST_MISS),
+        ("held nodes move by, in roundings", missed["held nodes", "movements"], 0, MOST_MISS),
+        ("what rounding is worth, over the load", missed["rounding"], 0, MOST_ROUNDING),
+    ]
+
+
+def refused(what, deck, found):
+    """The row for results that aren't what `deck` asked for: 1 if their balance refuses them."""
+    missed = misses(deck, found)
+    worst = max(missed["free nodes", "movements"], missed["supports", "movements"])
+    return (f"{what} is refused: {worst:.0f} roundings", int(worst > MOST_MISS), 1, 0)
 
 
 def static(deck, *cards):
@@ -163,7 +189,7 @@ def cantilever(cells, poisson, kind="C3D10", length=100.0, weight=False):
     # One depth from the wall, and at the wall.
     at_depth, at_wall = mesh.at[(round(2 * nx * side / length), ny, 2 * nz)], mesh.at[(0, ny, 2 * nz)]
 
-    def read(run, results=read_frd, rounding=None):
+    def read(run, results=read_frd, judged=lambda found: held(balance(text, found, by_node))):
         found = results(run.path(".frd"))[0]
         stress = lambda n: found["STRESS"][n][0]
         return [
@@ -171,17 +197,30 @@ def cantilever(cells, poisson, kind="C3D10", length=100.0, weight=False):
             ("stress at mid-length", stress(at_middle), bending(length / 2), None),
             ("stress one depth from the root", stress(at_depth), bending(side), None),
             ("stress at the root" + (" (its peak: singular)" if poisson else ""), stress(at_wall), bending(0), None),
-            *held(balance(text, found, by_node), rounding),
+            *judged(found),
         ]
 
     text = static(deck, *down)
     return text, read
 
 
-def in_full(deck, by_hand, rounding):
+def doubled(deck):
+    """A static deck that asks for its results in doubles, and its restart file."""
+    deck = deck.replace("*STATIC", "*RESTART, WRITE\n*STATIC").replace("*NODE FILE", "*NODE OUTPUT, DOUBLE")
+    return deck.replace("*EL FILE", "*ELEMENT OUTPUT, DOUBLE")
+
+
+def in_full(deck, by_hand):
     """A static case's results as `*NODE OUTPUT, DOUBLE` writes them: the same bits as the
-    restart file's, and in better balance than six digits can show, to `rounding`."""
-    deck = deck.replace("*STATIC", "*RESTART, WRITE\n*STATIC").replace("*NODE FILE", "*NODE OUTPUT, DOUBLE").replace("*EL FILE", "*ELEMENT OUTPUT, DOUBLE")
+    restart file's, and balanced to what rounding is worth in that part. And the same results
+    with the node that moves furthest a 10^12th further on aren't."""
+    deck = doubled(deck)
+
+    def judged(found):
+        moves = found["DISP"]
+        furthest = max(moves, key=lambda n: math.hypot(*moves[n]))
+        astray = {**found, "DISP": {**moves, furthest: [move * (1 + 1e-12) for move in moves[furthest]]}}
+        return [*held_in_doubles(deck, found), refused("one movement 1e-12 out", deck, astray)]
 
     def read(run):
         found, ended = read_frd_doubles(run.path(".frd"))
@@ -191,10 +230,32 @@ def in_full(deck, by_hand, rounding):
             ("nodes whose displacement is the restart's", same, len(held) / 4, 0),
             # Movements, forces, stresses, and the estimate of their error ccx gives with them.
             ("results, and an end", len(found) + ended, 5, 0),
-            *by_hand(run, read_frd_doubles, rounding),
+            *by_hand(run, read_frd_doubles, judged),
         ]
 
     return deck, read
+
+
+def solved_wrong(deck, card, by):
+    """`deck` with the numbers under `card`, its loads or its modulus, `by` too great, solved
+    as it is and judged as an answer to `deck`. ccx balances what it solved, so by its own
+    forces a wrong modulus can't show at all: by the movements it does."""
+    deck, place = doubled(deck), {"*CLOAD": 2, "*ELASTIC": 0}[card]
+    lines, under = [], ""
+    for line in deck.splitlines():
+        if line.startswith("*"):
+            under = line
+        elif under == card:
+            fields = line.split(", ")
+            fields[place] = num(float(fields[place]) * (1 + by))
+            line = ", ".join(fields)
+        lines.append(line)
+
+    def read(run):
+        what = {"*CLOAD": "a load", "*ELASTIC": "a modulus"}[card]
+        return [refused(f"{what} {by:.0e} out", deck, read_frd_doubles(run.path(".frd"))[0])]
+
+    return "\n".join(lines) + "\n", read
 
 
 def slider():
@@ -386,11 +447,16 @@ def every():
     for poisson in (0.3, 0.0):
         for cells in ((10, 1, 1), (20, 2, 2), (40, 4, 4), (80, 8, 8)):
             yield (f"cantilever C3D10 nu={poisson}", "x".join(map(str, cells)), *cantilever(cells, poisson))
-    yield ("results as doubles", "20x2x2", *in_full(*cantilever((20, 2, 2), 0.3), (1e-11, 1e-11)))
+    stout = cantilever((20, 2, 2), 0.3)
+    yield ("results as doubles", "20x2x2", *in_full(*stout))
+    for card in ("*CLOAD", "*ELASTIC"):
+        yield ("results of another deck", "20x2x2", *solved_wrong(stout[0], card, 1e-8))
     yield ("cantilever, its own weight", "20x2x2", *cantilever((20, 2, 2), 0.0, weight=True))
     slender = cantilever((100, 2, 2), 0.0, length=1000.0)
     yield ("cantilever, slender", "100x2x2", *slender)
-    yield ("the same, as doubles", "100x2x2", *in_full(*slender, (1e-8, 1e-7)))
+    yield ("the same, as doubles", "100x2x2", *in_full(*slender))
+    for card in ("*CLOAD", "*ELASTIC"):
+        yield ("slender, of another deck", "100x2x2", *solved_wrong(slender[0], card, 1e-5))
     yield ("block on a slope", "3x3x3", *slider())
     for cells in ((10, 2, 2), (40, 4, 4)):
         yield ("cantilever C3D4 nu=0.3", "x".join(map(str, cells)), *cantilever(cells, 0.3, "C3D4"))
