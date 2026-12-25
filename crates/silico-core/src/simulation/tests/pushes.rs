@@ -110,6 +110,19 @@ fn a_force_into_a_reversed_face_pushes_in() {
     );
 }
 
+/// The kernel's normals are units to 10⁻⁶, and 500 N is 500 N whichever length one has.
+#[test]
+fn a_normal_a_little_long_pushes_with_what_was_typed() {
+    let mut block = Block::new();
+    block.body[1] = flat([1.0 + 1e-6, 0.0, 0.0], 200.0);
+    let into = Load::Force(force(&[2], 500.0, Share::Each, Along::Normal));
+    near(
+        block.loaded(&[into]).loads[0].force,
+        [-500.0, 0.0, 0.0],
+        1e-11,
+    );
+}
+
 /// Each node has its part of the area as the facet curves, and not a flat facet's. The bowed
 /// facet of `skins.rs` has −1/100, 1/200, 1/200, 17/75, 37/150, and 17/75 of its 7/10, so of
 /// 210 N down, whichever way it faces, they have −3, 1.5, 1.5, 68, 74, and 68.

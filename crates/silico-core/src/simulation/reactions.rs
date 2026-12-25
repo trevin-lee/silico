@@ -28,19 +28,19 @@ impl Reactions {
         loaded: &Loaded,
         internal: &[[f64; 3]],
     ) -> Result<Self, Error> {
-        let _span = tracing::debug_span!("work_reactions", held = holds.at.len()).entered();
+        let _span = tracing::debug_span!("work_reactions", held = holds.group.len()).entered();
         let nodes = mesh.nodes().len();
-        let holds_past = holds.at.last_key_value().map(|(&node, _)| node as usize);
+        let holds_past = holds.group.last_key_value().map(|(&node, _)| node as usize);
         if internal.len() != nodes || loaded.forces.len() != nodes || holds_past >= Some(nodes) {
             return Err(Error::bug(format!(
                 "a study's holds, its loads, or its answer isn't of its mesh of {nodes} nodes"
             )));
         }
         let mut fixtures = vec![Wrench::default(); holds.shown.len()];
-        for (&node, &place) in &holds.at {
+        for (&node, &group) in &holds.group {
             let node = node as usize;
             let force = sub(internal[node], loaded.forces[node]);
-            for (force, sharing) in shared(&holds.places[place], force) {
+            for (force, sharing) in shared(&holds.groups[group], force) {
                 let part = force.map(|part| part / sharing.len() as f64);
                 for fixture in sharing {
                     fixtures[fixture].add(mesh.nodes()[node], part);

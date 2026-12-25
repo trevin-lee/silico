@@ -367,6 +367,8 @@ fn a_node_is_held_along_the_normals_of_the_faces_its_on() {
             }
         }
         assert_eq!(counts, [12, 6, 1]);
+        // What holds them is kept once for each face, each edge of two, and the corner.
+        assert_eq!(holds.groups.len(), 7);
         let kinds: Vec<_> = holds.shown.iter().map(|fixture| fixture.kind).collect();
         assert_eq!(kinds, [FixtureKind::Roller; 2]);
         let on = |faces: &[u32]| -> BTreeSet<u32> { skin.nodes(faces).unwrap() };

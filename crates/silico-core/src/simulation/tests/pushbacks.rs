@@ -90,6 +90,9 @@ fn a_pulled_bar_is_held_back_by_its_end() {
     }
 }
 
+/// The one element's three sides that its first corner is on: square to z, y, and x.
+const SQUARE: [[u32; 6]; 3] = [[0, 1, 2, 4, 5, 6], [0, 1, 3, 4, 8, 7], [0, 2, 3, 6, 9, 7]];
+
 /// What `fixtures` push with on the one element, whose first corner is on three faces with
 /// these normals, where the stress puts `internal` on that corner under `load`, and nothing on
 /// any other node.
@@ -100,10 +103,8 @@ pub(super) fn at_a_corner(
     internal: [f64; 3],
 ) -> Vec<[f64; 3]> {
     let mesh = one_element();
-    // The three sides the first corner is on.
-    let sides = [[0, 1, 2, 4, 5, 6], [0, 1, 3, 4, 8, 7], [0, 2, 3, 6, 9, 7]];
     let facets: Vec<_> = (1..)
-        .zip(sides)
+        .zip(SQUARE)
         .map(|(face, nodes)| Facet { face, nodes })
         .collect();
     let skin = Skin::new(&mesh, &facets).unwrap();
@@ -150,6 +151,46 @@ fn a_load_on_a_held_node_goes_to_its_fixtures() {
     // A roller gives what's along its normal, and the rest is no fixture's.
     let pushed = at_a_corner([Z; 3], &[roller(&[1])], [1.0, 2.0, -7.0], [4.0, 0.0, 1.0]);
     assert_eq!(pushed, [[0.0, 0.0, 8.0]]);
+}
+
+/// The one element fixed on its three square sides, which have all ten of its nodes, so no
+/// deck is written and no stress worked out. 10 N of weight through (2.5, 2.5, 2.5) turns by
+/// (−25, 25, 0) about the origin, and 30 N along x through the bottom's middle,
+/// (10/3, 10/3, 0), by (0, 0, −100). The fixture pushes back both.
+#[test]
+fn a_body_held_at_every_node_pushes_back_all_its_loads() {
+    let mesh = one_element();
+    let facets: Vec<_> = (1..)
+        .zip(SQUARE)
+        .map(|(face, nodes)| Facet { face, nodes })
+        .collect();
+    let skin = Skin::new(&mesh, &facets).unwrap();
+    let body = [Z, Y, X].map(|normal| flat(normal.map(|c| -c), 50.0));
+    let holds = Holds::new(&skin, &body, &[Fixture::Fixed(vec![1, 2, 3])]).unwrap();
+    assert_eq!(holds.held.len(), 10);
+    let weight = Load::Gravity {
+        kilograms: 2.0,
+        acceleration: 5.0,
+        direction: [0.0, 0.0, -1.0],
+        reversed: false,
+    };
+    let push = Load::Force(ForceLoad {
+        faces: vec![1],
+        newtons: 30.0,
+        share: Share::Each,
+        along: Along::Direction(X),
+        reversed: false,
+    });
+    let loaded = Loaded::new(&skin, &body, &[weight, push]).unwrap();
+    let reactions = Reactions::new(&mesh, &holds, &loaded, &[[0.0; 3]; 10]).unwrap();
+    near(reactions.fixtures[0].force, [-30.0, 0.0, 10.0], 1e-12);
+    near(
+        reactions.fixtures[0].moment([0.0; 3]),
+        [25.0, -25.0, 100.0],
+        1e-11,
+    );
+    near(reactions.unbalanced.force, [0.0; 3], 1e-12);
+    near(reactions.unbalanced.moment([0.0; 3]), [0.0; 3], 1e-11);
 }
 
 /// Fixed fixtures share a node equally, however many of its faces each has, and leave the
@@ -357,10 +398,19 @@ fn holds_of_another_mesh_are_a_bug() {
         shown: Vec::new(),
     };
     let nothing = Holds::new(&Skin::new(&one, &[]).unwrap(), &[], &[]).unwrap();
+    // The least that's past this one: its eleventh node.
+    let past = Holds {
+        group: [(10, 0)].into(),
+        groups: vec![Vec::new()],
+        ..nothing.clone()
+    };
     assert!(Reactions::new(&one, &nothing, &loaded(10), &still(10)).is_ok());
     for (holds, loaded, internal) in [
         (&holds, loaded(10), still(10)),
+        (&past, loaded(10), still(10)),
         (&nothing, loaded(9), still(10)),
+        (&nothing, loaded(11), still(10)),
+        (&nothing, loaded(10), still(9)),
         (&nothing, loaded(10), still(11)),
     ] {
         let error = Reactions::new(&one, holds, &loaded, &internal).unwrap_err();

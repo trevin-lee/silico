@@ -26,9 +26,9 @@ fn parts(mesh: &Mesh, nodes: [u32; 6]) -> Vec<Part> {
 
 /// A flat facet with straight sides has none of its area at a corner and a third at each
 /// middle (docs/ports/fem.md, 3.4): of 50 mm² below, and of (50, 50, 50) along its normal on
-/// the slant, which is 50√3. Each of the element's four sides faces out of it, whichever way
-/// round its nodes are given: a pressure on one that didn't would pull (FreeCAD's fixes
-/// `2d6aa10b69` and `45aef7b028`, docs/ports/fem.md, 6.2).
+/// the slant, which is 50√3. All four sides are here, and out of the element, whichever way
+/// round their nodes are given: the table from an element's sides to their nodes is tested
+/// whole (docs/ports/fem.md, 6.2, from FreeCAD's `2d6aa10b69` and `45aef7b028`).
 #[test]
 fn a_flat_facet_has_a_third_of_its_area_at_each_middle() {
     let mesh = one_element();

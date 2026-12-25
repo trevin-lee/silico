@@ -9,8 +9,10 @@ use super::skin::{Skin, once};
 use super::{Mesh, ShownLoad, Wrench};
 use crate::Error;
 
-/// A load as its study says it, on faces of the body, each by its number. The numbers are
-/// what the document's `Force`, `Stress`, and `Acceleration` come to in this module's units.
+/// A load as its study says it, on faces of the body, each by its number. The document will
+/// have quantities of its own for a force, a pressure, and an acceleration
+/// (docs/design/quantities-and-materials.md, 1), and these are what they come to in this
+/// module's units. The mass is the body's, as the kernel measures it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Load {
     Force(ForceLoad),

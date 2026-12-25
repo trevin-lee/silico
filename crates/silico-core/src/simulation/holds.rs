@@ -37,11 +37,11 @@ pub struct Holds {
     pub held: BTreeMap<u32, Held>,
     /// The fixtures as the deck shows them.
     pub shown: Vec<ShownFixture>,
-    /// Which of `places` each of those nodes is.
-    pub(super) at: BTreeMap<u32, usize>,
+    /// Which of `groups` each of those nodes is in.
+    pub(super) group: BTreeMap<u32, usize>,
     /// What the nodes on the same faces are on, in the study's order: a face's own, an edge's
     /// two faces', a corner's. There are few beside the nodes, however many fixtures there are.
-    pub(super) places: Vec<Vec<On>>,
+    pub(super) groups: Vec<Vec<On>>,
 }
 
 /// One face of a fixture's that a node is on.
@@ -91,26 +91,26 @@ impl Holds {
             }
         }
         let mut known: BTreeMap<Vec<u32>, usize> = BTreeMap::new();
-        let mut places = Vec::new();
-        let mut at = BTreeMap::new();
+        let mut groups = Vec::new();
+        let mut group = BTreeMap::new();
         for (node, faces) in faces {
-            let place = *known.entry(faces).or_insert_with_key(|faces| {
+            let its = *known.entry(faces).or_insert_with_key(|faces| {
                 let mut on: Vec<_> = faces.iter().flat_map(|face| &listed[face]).collect();
                 on.sort_by_key(|(count, _)| *count);
-                places.push(on.into_iter().map(|(_, on)| *on).collect::<Vec<_>>());
-                places.len() - 1
+                groups.push(on.into_iter().map(|(_, on)| *on).collect::<Vec<_>>());
+                groups.len() - 1
             });
-            at.insert(node, place);
+            group.insert(node, its);
         }
-        let by_place: Vec<_> = places.iter().map(|on| held(on)).collect();
-        let held = at
+        let by_group: Vec<_> = groups.iter().map(|on| held(on)).collect();
+        let held = group
             .iter()
-            .filter_map(|(&node, &place)| Some((node, by_place[place]?)));
+            .filter_map(|(&node, &its)| Some((node, by_group[its]?)));
         Ok(Self {
             held: held.collect(),
             shown,
-            at,
-            places,
+            group,
+            groups,
         })
     }
 }
