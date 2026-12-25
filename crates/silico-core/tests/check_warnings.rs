@@ -1619,8 +1619,8 @@ fn freecads_partially_redundant_midpoint_is_warned_of_without_advice_to_remove_i
 #[test]
 fn a_feature_a_transactions_edits_reached_isnt_warned_of_for_its_fingerprint_its_commit_writes() {
     // k7f2qx3m, saved with no fingerprint, warns. In a transaction, box m0000002 is added:
-    // format is refused there, and the commit writes its fingerprint (decision 28), so it
-    // doesn't warn, now or after; k7f2qx3m, which no edit reached, warns until format.
+    // the commit writes its fingerprint (decision 28), so it doesn't warn, now or after;
+    // k7f2qx3m, which no edit reached, warns until format.
     let f = opened(&document(&[block("k7f2qx3m", 0)]));
     let only_k7 = [(
         WarningCode::FingerprintMissing,
@@ -1722,8 +1722,8 @@ fn a_feature_carried_from_a_commit_that_couldnt_fingerprint_it_warns_once_it_bui
 fn a_carried_feature_isnt_warned_of_in_a_published_check_once_a_transaction_begins() {
     // Found by the review (A3-1): right after begin, the published model is the one rebuilt
     // outside the transaction. Whether a commit writes the carried feature's record is the
-    // session's now: one is open, format is refused, and the commit writes it, so neither
-    // check warns of m0000002 (the published one did, advising format).
+    // session's now: one is open, and the commit writes it, so neither check warns of
+    // m0000002 (the published one did, advising format).
     let (f, [k7, _]) = carried_and_built();
     answer(f.sessions.begin(&s1())).result.unwrap();
     let revision = at(&f);
@@ -1740,8 +1740,8 @@ fn a_carried_feature_isnt_warned_of_in_a_published_check_of_an_older_model_while
     // Found by the review (round 5, L1): after begin, box m0000003 is added, and a published
     // check reads right away, never waiting: its model is the one rebuilt before begin,
     // older than the session's revision, and its own revision no transaction's. One is open
-    // now, so the commit writes the carried feature's record and format is refused: the
-    // check spares m0000002 as the current one does.
+    // now, so the commit writes the carried feature's record: the check spares m0000002 as
+    // the current one does.
     let (f, [k7, _]) = carried_and_built();
     let before = at(&f);
     answer(f.sessions.begin(&s1())).result.unwrap();

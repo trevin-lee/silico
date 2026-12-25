@@ -268,7 +268,7 @@ fn a_fact_only_a_requests_root_description_held_is_in_its_tools_description() {
     for (name, fact) in [
         (
             "cancel",
-            "its queued command, and every read of the published model of that name",
+            "its queued command, a drag's moves, and every read of the published model of that name",
         ),
         ("cancel", "answered at once"),
         (

@@ -1,12 +1,16 @@
 //! Numbers at the ends of what a double holds, and rollers at every slant, read back out of
-//! the deck by a reader that takes a line as `ccx` does.
+//! the deck by a reader that takes a line as `ccx` does; rollers all but parallel; and loads
+//! on a block of any shape and place.
 
 use proptest::prelude::*;
 use silico_protocol::vec3::{dot, norm};
 
 use super::super::*;
-use super::block::Case;
+use super::block::{Case, block};
+use super::body::{facets, flat};
 use super::decks::one_element;
+use super::helds::left;
+use super::pushbacks::{at_a_corner, roller};
 
 /// A deck's numbers, as `ccx` takes them: what's between commas, 20 characters at the most.
 #[derive(Debug, Default)]
@@ -108,6 +112,12 @@ fn direction() -> impl Strategy<Value = [f64; 3]> {
         .prop_map(normalize)
 }
 
+/// How far a normal leans from another, from nothing to a little past the holding angle.
+fn lean() -> impl Strategy<Value = [f64; 3]> {
+    let part = || prop::sample::select(vec![0.0, 1e-16, -3e-7, 9.9e-7, -1.01e-6, 5e-6, 0.3]);
+    [part(), part(), part()]
+}
+
 /// The bits of each number, either zero as 0.
 fn bits(of: &[[f64; 3]]) -> Vec<u64> {
     let parts = of.iter().flatten();
@@ -186,6 +196,110 @@ proptest! {
             for roller in two {
                 prop_assert!(dot(roller, along).abs() < 1e-15);
             }
+        }
+    }
+
+    /// Three rollers that meet at a node, some of them all but parallel. What's left free is
+    /// square to each normal, by the holding angle. And what the three push with adds up to
+    /// the node's force less its part along what's free, to what rounding is worth in the
+    /// greatest share, which can be 10¹⁵ N.
+    #[test]
+    fn rollers_push_with_what_they_hold_and_no_more(
+        from in [direction(), direction()],
+        picked in prop::array::uniform3(0..2_usize),
+        leans in [lean(), lean(), lean()],
+        force in prop::array::uniform3(-1e3..1e3_f64),
+    ) {
+        let normals: [[f64; 3]; 3] = std::array::from_fn(|at| {
+            let (from, lean) = (from[picked[at]], leans[at]);
+            normalize(std::array::from_fn(|axis| from[axis] + lean[axis]))
+        });
+        let freedom = left(&normals);
+        let slides = freedom.motions.iter().filter(|motion| motion.kind == MotionKind::Slide);
+        let mut held = force;
+        for Motion { direction, .. } in slides {
+            prop_assert!((norm(*direction) - 1.0).abs() < 1e-15);
+            for normal in normals {
+                prop_assert!(dot(*direction, normal).abs() < 1.000_001e-6, "{normals:?}");
+            }
+            let along = dot(force, *direction);
+            held = std::array::from_fn(|axis| held[axis] - along * direction[axis]);
+        }
+        if let Some(Nearly { degrees, .. }) = freedom.nearly {
+            prop_assert!(degrees > 0.5e-6 && degrees < 5.7296e-5, "{degrees}");
+        }
+        let rollers = [1, 2, 3].map(|face| roller(&[face]));
+        let pushed = at_a_corner(normals, &rollers, [0.0; 3], force);
+        let greatest = pushed.iter().flatten().fold(1e3_f64, |most, part| most.max(part.abs()));
+        for axis in 0..3 {
+            let sum: f64 = pushed.iter().map(|part| part[axis]).sum();
+            let off = (sum - held[axis]).abs();
+            prop_assert!(off < 1e-14 * greatest, "{pushed:?}, {held:?}, {normals:?}");
+        }
+    }
+
+    /// A block sheared, stretched, and moved keeps its faces flat and its middles its middles.
+    /// So a force acts through its face's, and gravity through the block's; and one pressure
+    /// all over it comes to nothing.
+    #[test]
+    fn loads_act_through_the_middles_of_any_block(
+        sides in prop::array::uniform3(0.1..100.0_f64),
+        shear in prop::array::uniform3(-2.0..2.0_f64),
+        put in prop::array::uniform3(-1e4..1e4_f64),
+        along in direction(),
+    ) {
+        let place = |[u, v, w]: [f64; 3]| {
+            let [x, y, z] = [sides[0] * u, sides[1] * v, sides[2] * w];
+            [put[0] + x + shear[0] * y + shear[1] * z, put[1] + y + shear[2] * z, put[2] + z]
+        };
+        let cells = [1, 2, 1];
+        let mesh = block(cells, place);
+        let skin = Skin::new(&mesh, &facets(cells)).unwrap();
+        // What each measures and faces isn't asked of any of these.
+        let body = vec![flat([1.0, 0.0, 0.0], 1.0); 6];
+        let direct = |face| Load::Force(ForceLoad {
+            faces: vec![face],
+            newtons: 100.0,
+            share: Share::Each,
+            along: Along::Direction(along),
+            reversed: false,
+        });
+        let mut loads: Vec<_> = (1..=6).map(direct).collect();
+        loads.push(Load::Gravity {
+            kilograms: 10.0,
+            acceleration: 10.0,
+            direction: along,
+            reversed: false,
+        });
+        let middles = [
+            [0.0, 0.5, 0.5],
+            [1.0, 0.5, 0.5],
+            [0.5, 0.0, 0.5],
+            [0.5, 1.0, 0.5],
+            [0.5, 0.5, 0.0],
+            [0.5, 0.5, 1.0],
+            [0.5, 0.5, 0.5],
+        ];
+        let loaded = Loaded::new(&skin, &body, &loads).unwrap();
+        for (wrench, middle) in loaded.loads.iter().zip(middles) {
+            for axis in 0..3 {
+                prop_assert!((wrench.force[axis] - 100.0 * along[axis]).abs() < 1e-10);
+                // At 10⁴ from the origin a place is rounded by 10⁻¹², which moves the middle
+                // of a facet 0.1 across by up to 10⁻⁸ of what 100 N acts at.
+                let turned = wrench.moment(place(middle))[axis];
+                prop_assert!(turned.abs() < 2e-6, "{turned}");
+            }
+        }
+        let all = Load::Pressure {
+            faces: (1..=6).collect(),
+            megapascals: 1.0,
+            reversed: false,
+        };
+        let all = Loaded::new(&skin, &body, &[all]).unwrap().loads[0];
+        // Of forces that come to 200,000 N at the most, on faces of up to 100 by 500 mm.
+        for axis in 0..3 {
+            prop_assert!(all.force[axis].abs() < 1e-7, "{:?}", all.force);
+            prop_assert!(all.moment(put)[axis].abs() < 1e-3, "{:?}", all.moment(put));
         }
     }
 }
