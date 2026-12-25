@@ -1,0 +1,347 @@
+{
+  "request": {
+    "$defs": {
+      "ModelChoice": {
+        "description": "Which model to read: the current one, or the newest published.",
+        "oneOf": [
+          {
+            "const": "current",
+            "description": "The session's current revision's model, rebuilt if it isn't yet: what an agent that\njust edited reads.",
+            "type": "string"
+          },
+          {
+            "const": "published",
+            "description": "The newest model published, which may be an older revision's, read at once: what a\nUI reads while a rebuild runs.",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`parameters`' request: the document's parameters, as the model named holds them.",
+    "properties": {
+      "model": {
+        "$ref": "#/$defs/ModelChoice",
+        "description": "`current`: the document as the session holds it now, waiting for no rebuild;\n`published`: the newest published model's document."
+      },
+      "session": {
+        "description": "The session's ID, as `open` gave it.",
+        "pattern": "^s[1-9][0-9]*$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "model",
+      "session"
+    ],
+    "title": "ParametersRequest",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "Error": {
+        "additionalProperties": false,
+        "description": "Why a command was refused, or a problem it found, in Silico's error contract: a code, a\nmessage, and, where they apply, the feature, the elements at fault (the first of them, and\nhow many in all), the request's field at fault, the cause, what to do, and the names that\nmight have been meant. Every field is always present: null, or empty, where it doesn't\napply.",
+        "properties": {
+          "advice": {
+            "description": "What the suggestion advises, as data, for a kernel fault whose worker said:\n`change_the_values` (the request's values crashed the worker, and would again: change\nthem, never retry as is), `simplify_or_wait` (it ran past its time: simplify the\noperation, or try again), `try_again` (it wasn't the values: try the request again),\nor `try_once_more` (only once more: the worker may have been stopped for the memory\nthe request used). Null for any other error, and a fault whose advice is in its\nsuggestion's words alone.",
+            "enum": [
+              "change_the_values",
+              "simplify_or_wait",
+              "try_again",
+              "try_once_more",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "candidates": {
+            "description": "What might have been meant, such as the names nearest one that found nothing.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "cause": {
+            "description": "What lay under it, such as the kernel's own failure, if known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "description": "What kind of error it is: one of Silico's error codes, such as `invalid_input`.",
+            "enum": [
+              "invalid_input",
+              "kernel_failed",
+              "worker_crashed",
+              "worker_timeout",
+              "protocol_error",
+              "internal",
+              "invalid_result",
+              "resource_exhausted",
+              "drift",
+              "io_failed",
+              "reference_broken",
+              "over_constrained",
+              "solve_failed",
+              "conflict",
+              "worker_unavailable",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "elements": {
+            "description": "The elements at fault, by name: the first of them, if there are many.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "elements_total": {
+            "description": "How many elements are at fault, listed or not.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "feature": {
+            "description": "The ID of the feature at fault, if one is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "description": "What went wrong, in a sentence.",
+            "type": "string"
+          },
+          "parameter": {
+            "description": "The field at fault, as a dotted path (`position.2`), if one is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ranking": {
+            "description": "Why each candidate is where it is, one a candidate, in their order: what it's made\nfrom that the broken name is (`shared`), what of the broken name it isn't\n(`unshared`), whether it's the name's own feature's, and, for a name by number that\nfinds nothing, the nearest number and its gap. Empty where the candidates follow\nanother rule, which the suggestion states.",
+            "items": {
+              "$ref": "#/$defs/Rank"
+            },
+            "type": "array"
+          },
+          "suggestion": {
+            "description": "What to do about it, if Silico can say.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "advice",
+          "candidates",
+          "cause",
+          "code",
+          "elements",
+          "elements_total",
+          "feature",
+          "message",
+          "parameter",
+          "ranking",
+          "suggestion"
+        ],
+        "type": "object"
+      },
+      "FeatureId": {
+        "description": "A feature's ID: 8 characters of Crockford's base32 in lower case (digits and letters but i, l, o, and u).",
+        "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+        "type": "string"
+      },
+      "Nearest": {
+        "additionalProperties": false,
+        "description": "A candidate's element numbered nearest a broken name by number.",
+        "properties": {
+          "element": {
+            "description": "The element, by its own name (`k7f2qx3m.box.Face6`).",
+            "type": "string"
+          },
+          "gap": {
+            "description": "How many numbers apart it and the broken name are.",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "element",
+          "gap"
+        ],
+        "type": "object"
+      },
+      "ParameterEntry": {
+        "additionalProperties": false,
+        "description": "One parameter: what the document holds, its value worked out, and what reads it.",
+        "properties": {
+          "expression": {
+            "description": "The expression the document holds for its value, a string starting with =, or null\nwhere it holds a number. In a document the gate refuses it may be one no expression\nmay be, unreadable or past 1000 bytes: `problem` says.",
+            "pattern": "^=",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/$defs/ParameterKind"
+          },
+          "name": {
+            "description": "Its name, which expressions read it by.",
+            "type": "string"
+          },
+          "note": {
+            "description": "Its note: null for none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Error"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first problem with this parameter itself, as `check` words it: null for none."
+          },
+          "readers": {
+            "description": "The first 100 places that read it directly: the parameters whose values do, in the document's\norder, then the features' fields, in timeline order. What reads it only through\nanother parameter is that parameter's reader.",
+            "items": {
+              "$ref": "#/$defs/Reader"
+            },
+            "type": "array"
+          },
+          "readers_total": {
+            "description": "How many places read it directly, listed or not.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "value": {
+            "description": "Its value: a length in millimetres or an angle in degrees, rounded to the document's 6\nor 9 decimals, or a number, never rounded. An expression that reads it takes it\nunrounded. Null where it couldn't be worked out: `problem` says why, or, where that's\nnull too, the problem is another parameter's, one it reads, or the document's own, which\n`check` gives.",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "expression",
+          "kind",
+          "name",
+          "note",
+          "problem",
+          "readers",
+          "readers_total",
+          "value"
+        ],
+        "type": "object"
+      },
+      "ParameterKind": {
+        "description": "What a parameter holds: a length in millimetres, an angle in degrees, or a number with no\nunit.",
+        "enum": [
+          "length",
+          "angle",
+          "number"
+        ],
+        "type": "string"
+      },
+      "Rank": {
+        "additionalProperties": false,
+        "description": "Why a candidate for a broken name is where it is among them. The candidates' order\nfollows from it: more `shared` first, then `same_feature`, then by name.",
+        "properties": {
+          "nearest": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Nearest"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a name by number that finds nothing and shares nothing with any element, the\ncandidate's element numbered nearest it, and how far; null otherwise."
+          },
+          "same_feature": {
+            "description": "Whether the candidate is an element of the broken name's own feature.",
+            "type": "boolean"
+          },
+          "shared": {
+            "description": "The elements both the candidate's name and the broken one are made from, by their\nown names (a sketch's element by its ID), whole, in the names' order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unshared": {
+            "description": "The broken name's other elements, in the names' order: with `shared`, every element\nthe broken name is made from.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "nearest",
+          "same_feature",
+          "shared",
+          "unshared"
+        ],
+        "type": "object"
+      },
+      "Reader": {
+        "additionalProperties": false,
+        "description": "A place whose expression reads a parameter.",
+        "properties": {
+          "feature": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FeatureId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The feature whose field it is, by ID: null for a parameter's value."
+          },
+          "field": {
+            "description": "The field's path, as `set_field` names it (`extent.length`,\n`constraints.<id>.value`); or `parameters.<name>.value`, a parameter's value, which\n`set_parameter` sets.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "feature",
+          "field"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`parameters`' result.",
+    "properties": {
+      "parameters": {
+        "description": "Each parameter, in the document's order.",
+        "items": {
+          "$ref": "#/$defs/ParameterEntry"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "parameters"
+    ],
+    "title": "ParametersResult",
+    "type": "object"
+  }
+}

@@ -1,6 +1,6 @@
 //! What an edit reaches (docs/design/m4.1-command-api.md, section 5; decision 28): the
-//! features whose own values it changed, compared by ID (their text, or a value one of their
-//! expressions works out to, so a parameter's edit reaches its readers: docs/design/
+//! features whose own values it changed, compared by ID (an expression by the value it works
+//! out to, so a parameter's edit reaches its readers and a rename nothing: docs/design/
 //! m7.0-parameters.md, section 5.2), and every feature that uses one of them. A commit
 //! writes new fingerprints and solves for those only, and a check doesn't hold them to the
 //! fingerprints stored with them, which were measured from other inputs; every other
@@ -120,9 +120,11 @@ pub fn net_reach(
 }
 
 /// [`net_reach`], but a feature of `after` that holds exactly what `written` holds for it
-/// (a sketch whose solve `format` wrote inside a transaction, M5.0's A6) isn't one the edits
-/// changed, whatever `before` held: `format` accepts what it names, and reaches nothing,
-/// as it reaches nothing outside a transaction.
+/// (a sketch whose solve `format` wrote inside a transaction, M5.0's A6, as
+/// [`written_features`] keeps it) isn't one the edits changed, whatever `before` held:
+/// `format` accepts what it names, and reaches nothing, as it reaches nothing outside a
+/// transaction. Compared by value as every change is, so a parameter edited since makes its
+/// reader the edits' again, and one renamed since doesn't.
 pub fn net_reach_but(
     before: Before<'_>,
     carried: &BTreeSet<FeatureId>,
@@ -130,22 +132,19 @@ pub fn net_reach_but(
     written: &BTreeMap<FeatureId, Feature>,
 ) -> BTreeSet<FeatureId> {
     let mut seeds = carried.clone();
-    let changed = |before: &Document, after: &Document| -> BTreeSet<FeatureId> {
-        changed(before, after)
-            .into_iter()
-            .filter(|id| {
-                !written.get(id).is_some_and(|written| {
-                    after
-                        .features
-                        .iter()
-                        .find(|feature| &feature.id == id)
-                        .is_some_and(|now| same_values(written, now))
-                })
+    let now = field::settled(after);
+    let changed = |before: &Document| -> BTreeSet<FeatureId> {
+        changed(&field::settled(before), &now)
+            .filter(|now| {
+                !written
+                    .get(&now.id)
+                    .is_some_and(|written| same_values(written, now))
             })
+            .map(|feature| feature.id.clone())
             .collect()
     };
     match before {
-        Before::Read(before) => seeds.extend(changed(before, after)),
+        Before::Read(before) => seeds.extend(changed(before)),
         Before::Unread(ids) => seeds.extend(not_held(ids, after)),
         Before::Mended { unread, mend } => {
             seeds.extend(not_held(unread, mend));
@@ -153,7 +152,7 @@ pub fn net_reach_but(
             // the mend's own is: one whose ID that text held, put back, keeps its record.
             let mended: BTreeSet<&FeatureId> = mend.features.iter().map(|f| &f.id).collect();
             seeds.extend(
-                changed(mend, after)
+                changed(mend)
                     .into_iter()
                     .filter(|id| mended.contains(id) || !unread.holds(id)),
             );
@@ -175,6 +174,18 @@ fn not_held<'a>(
         .cloned()
 }
 
+/// What `format` wrote other values for, from `before` to `after`, each as it wrote it, every
+/// expression as the value it came to then: what [`net_reach_but`] takes as `written`. Kept as
+/// values since a parameter's edit after it changes them, and not the feature's text.
+pub(crate) fn written_features(
+    before: &Document,
+    after: &Document,
+) -> BTreeMap<FeatureId, Feature> {
+    changed(&field::settled(before), &field::settled(after))
+        .map(|feature| (feature.id.clone(), feature.clone()))
+        .collect()
+}
+
 /// The features of `after` whose own values differ from those of the feature of the same ID
 /// in `before` (its type and values, or its version: anything but its name, its note, its
 /// fingerprint, and whether it's suppressed), each suppressed or unsuppressed since (M5.0's
@@ -184,29 +195,22 @@ fn not_held<'a>(
 /// added (one whose ID `before` hasn't). A removed feature is none of them: a feature that
 /// used it either changed what it uses, and is one, or is refused by the gate. What uses
 /// them is reached too ([`with_users`]), as [`net_reach`] adds.
-pub(crate) fn changed(before: &Document, after: &Document) -> BTreeSet<FeatureId> {
-    // What each expression in a field comes to (docs/design/m7.0-parameters.md, section
-    // 5.2): a feature whose text is the same, but one of whose fields' values isn't (a
-    // parameter it reads was edited), changed too.
-    let (values_before, values_after) = (field::values(before), field::values(after));
-    let mut was: BTreeMap<&FeatureId, (&Feature, usize)> = BTreeMap::new();
-    for (index, feature) in before.features.iter().enumerate() {
+///
+/// Both are given settled ([`field::settled`]): each expression as the value it comes to
+/// (docs/design/m7.0-parameters.md, section 5.2), so a feature is changed when a parameter it
+/// reads was edited, though its text is the same, and not by a rewrite of the same value; one
+/// that comes to none as its text.
+fn changed<'a>(before: &'a [Feature], after: &'a [Feature]) -> impl Iterator<Item = &'a Feature> {
+    let mut was: BTreeMap<&FeatureId, &Feature> = BTreeMap::new();
+    for feature in before {
         // A document the gate refused may hold an ID twice: the first is the one compared.
-        was.entry(&feature.id).or_insert((feature, index));
+        was.entry(&feature.id).or_insert(feature);
     }
-    after
-        .features
-        .iter()
-        .enumerate()
-        .filter(|(index, feature)| {
-            was.get(&feature.id).is_none_or(|&(before, was_at)| {
-                !same_values(before, feature)
-                    || before.suppressed != feature.suppressed
-                    || values_before.get(was_at) != values_after.get(*index)
-            })
+    after.iter().filter(move |feature| {
+        was.get(&feature.id).is_none_or(|before| {
+            !same_values(before, feature) || before.suppressed != feature.suppressed
         })
-        .map(|(_, feature)| feature.id.clone())
-        .collect()
+    })
 }
 
 /// Whether two features hold the same values of their own: every field but those an edit of
