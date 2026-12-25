@@ -64,6 +64,17 @@ fn orders() -> Vec<[usize; 4]> {
     all.filter(even).collect()
 }
 
+/// What's at each of an element's ten nodes, with its corners in this order instead.
+fn reordered<T: Copy>(ten: &[T; 10], order: [usize; 4]) -> [T; 10] {
+    std::array::from_fn(|node| match node.checked_sub(4) {
+        None => ten[order[node]],
+        Some(edge) => {
+            let [a, b] = ENDS[edge].map(|corner| order[corner]);
+            ten[between(a, b)]
+        }
+    })
+}
+
 /// An element with corners at 0 and 8 along each axis, folded at one point alone, three ways.
 /// With the first edge's middle at its quarter, the edge sets out from the first corner at no
 /// speed: 4 · 2 − 8 = 0. With the middles of the first and third edges at (2, −1, 0) and
@@ -100,13 +111,7 @@ fn an_element_is_judged_at_each_of_fourteen_points() {
         (inside, -12.255),
     ] {
         for order in &orders {
-            let places = std::array::from_fn(|node| match node.checked_sub(4) {
-                None => bent[order[node]],
-                Some(edge) => {
-                    let [a, b] = ENDS[edge].map(|corner| order[corner]);
-                    bent[between(a, b)]
-                }
-            });
+            let places = reordered(&bent, *order);
             let worked = fourteen().map(|at| turned(&places, at));
             let under: Vec<_> = (0..14).filter(|&point| worked[point] <= 0.0).collect();
             let [point] = under[..] else {
@@ -118,6 +123,23 @@ fn an_element_is_judged_at_each_of_fourteen_points() {
         }
     }
     assert_eq!(folds, (0..14).collect());
+}
+
+/// A mesher may give an element's corners in any of the twelve orders that leave it the right
+/// way out. The pyramid's two elements share a side, and each one's twelve put that side's
+/// corners in three orders, so between them it's in all six there are.
+#[test]
+fn an_elements_corners_can_be_in_any_order_that_leaves_it_the_right_way_out() {
+    for element in 0..2 {
+        for order in orders() {
+            let mut meshed = pyramid();
+            let has = meshed.elements[element];
+            meshed.elements[element] = reordered(&has, order);
+            let given = meshed.elements.clone();
+            let sound = meshed.check(&sides_of_the_pyramid()).unwrap();
+            assert_eq!(sound.mesh().elements(), given, "{element} as {order:?}");
+        }
+    }
 }
 
 /// Node 6, the middle of the first element's first edge, is moved by (−6, 3, 2), which is 7

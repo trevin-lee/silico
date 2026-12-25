@@ -70,6 +70,15 @@ pub(super) fn sides_of_the_pyramid() -> Vec<Vec<u32>> {
     ]
 }
 
+/// The four sides of [`one_element`], its base first, each with its corners and then their
+/// middles in any order.
+const ALL_FOUR: [[u32; 6]; 4] = [
+    [0, 1, 2, 4, 5, 6],
+    [0, 1, 3, 4, 8, 7],
+    [1, 2, 3, 5, 9, 8],
+    [2, 0, 3, 6, 7, 9],
+];
+
 /// The two faces that each of a block's twelve edges joins, by [`facets`]' numbers.
 const JOINS: [[u32; 2]; 12] = [
     [1, 3],
@@ -476,13 +485,7 @@ fn a_body_meshed_twice_is_refused() {
 #[test]
 fn an_element_off_by_itself_is_refused() {
     let alone = one_element();
-    let facets = [
-        [0, 1, 2, 4, 5, 6],
-        [0, 1, 3, 4, 8, 7],
-        [1, 2, 3, 5, 9, 8],
-        [2, 0, 3, 6, 7, 9],
-    ];
-    let facets = facets.map(|nodes| (1, Facet { face: 1, nodes }));
+    let facets = ALL_FOUR.map(|nodes| (1, Facet { face: 1, nodes }));
     let one = Meshed {
         nodes: alone.nodes().to_vec(),
         elements: alone.elements().to_vec(),
@@ -523,12 +526,7 @@ fn elements_each_by_itself_are_all_apart() {
             mesh.nodes.extend(one_element().nodes());
             let has = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
             mesh.elements.push(has.map(|node| first + node));
-            for nodes in [
-                [0, 1, 2, 4, 5, 6],
-                [0, 1, 3, 4, 8, 7],
-                [1, 2, 3, 5, 9, 8],
-                [2, 0, 3, 6, 7, 9],
-            ] {
+            for nodes in ALL_FOUR {
                 let nodes = nodes.map(|node| first + node);
                 mesh.facets.push((1, Facet { face, nodes }));
             }
@@ -665,16 +663,10 @@ fn a_piece_is_where_its_edges_faces_meet() {
 #[test]
 fn an_edge_can_join_a_face_to_itself() {
     let mesh = one_element();
-    let on = |nodes| (1, Facet { face: 1, nodes });
     let meshed = Meshed {
         nodes: mesh.nodes().to_vec(),
         elements: mesh.elements().to_vec(),
-        facets: vec![
-            on([0, 1, 2, 4, 5, 6]),
-            on([0, 1, 3, 4, 8, 7]),
-            on([1, 2, 3, 5, 9, 8]),
-            on([0, 2, 3, 6, 9, 7]),
-        ],
+        facets: ALL_FOUR.map(|nodes| (1, Facet { face: 1, nodes })).to_vec(),
         pieces: vec![Piece {
             edge: 1,
             nodes: [1, 4, 0],
@@ -691,17 +683,12 @@ fn an_edge_can_join_a_face_to_itself() {
 #[test]
 fn a_cones_seam_and_tip_are_told_from_its_rim() {
     let mesh = one_element();
-    let on = |face, nodes| (1, Facet { face, nodes });
     let along = |edge, nodes| Piece { edge, nodes };
+    let on = |(face, nodes)| (1, Facet { face, nodes });
     let mut cone = Meshed {
         nodes: mesh.nodes().to_vec(),
         elements: mesh.elements().to_vec(),
-        facets: vec![
-            on(2, [0, 1, 2, 4, 5, 6]),
-            on(1, [0, 1, 3, 4, 8, 7]),
-            on(1, [1, 2, 3, 5, 9, 8]),
-            on(1, [0, 2, 3, 6, 9, 7]),
-        ],
+        facets: [2, 1, 1, 1].into_iter().zip(ALL_FOUR).map(on).collect(),
         pieces: vec![
             along(1, [0, 1, 4]),
             along(1, [1, 2, 5]),
