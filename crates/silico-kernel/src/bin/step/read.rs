@@ -36,6 +36,13 @@ use uses::Fate;
 /// refused ([`Refusal::StepNotRead`]) if it isn't STEP, or is a file Silico won't read.
 pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
     check_step_file(file.len()).map_err(super::invalid)?;
+    if let Some(number) = uses::past_any(file) {
+        return Err(Failure::new(Refusal::StepNotRead {
+            fault: StepFault::Damaged {
+                what: format!("no entity's number is {number}"),
+            },
+        }));
+    }
     // What holds what in it is listed only so far as it comes to more places than an assembly
     // may have.
     let mut reading = ffi::step_reading(file, MAX_STEP_PLACES).map_err(thrown)?;
@@ -49,7 +56,7 @@ pub(crate) fn read_step(file: &[u8]) -> Result<StepRead, Failure> {
         Ok(stands) => stands,
         Err(fault) => return Err(refused(&reading, fault)),
     };
-    let (uses, mut left_out) = account(file, &reading, &stands)?;
+    let (uses, mut left_out) = account(file, reading.as_mut(), &stands)?;
     let numbered = reading.as_mut().transfer(MAX_STEP_PLACES).map_err(thrown)?;
     let left = match after(&reading, numbered, &stands)? {
         Ok(left) => left,
@@ -152,11 +159,11 @@ fn facts(
 /// rule).
 fn account(
     file: &[u8],
-    reading: &ffi::StepReading,
+    mut reading: Pin<&mut ffi::StepReading>,
     stands: &Stands,
 ) -> Result<(StepUses, BTreeSet<u32>), Failure> {
     let mut misread = BTreeSet::new();
-    for noted in reading.noted_uses().map_err(thrown)? {
+    for noted in reading.as_mut().noted_uses().map_err(thrown)? {
         if rules::note_fault(&reading.note(noted).map_err(thrown)?).is_some() {
             misread.insert(noted.entity);
         }

@@ -123,7 +123,7 @@ uint32_t StepReading::number(uint32_t index) const {
 
 rust::Vec<StepNoted> StepReading::noted() const { return of(reading_->noted()); }
 
-rust::Vec<StepNoted> StepReading::noted_uses() const { return of(reading_->noted_uses()); }
+rust::Vec<StepNoted> StepReading::noted_uses() { return of(reading_->noted_uses()); }
 
 StepNote StepReading::note(StepNoted noted) const {
   const silico_step::Note note = reading_->note(index_of(noted.entity), index_of(noted.nth));

@@ -91,13 +91,15 @@ pub(super) fn account(
 }
 
 /// One of the file's statements, `#12=KIND(…);`: its number, its kind, or each of its kinds
-/// where it's of several at once (`#12=(ONE(…) TWO(…));`), and the entities it refers to itself,
-/// not those in a list.
+/// where it's of several at once (`#12=(ONE(…) TWO(…));`), the entities it refers to itself, not
+/// those in a list, and the first number in it, its own or one it refers to in a list or out of
+/// it, that no entity can have.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Statement<'a> {
     number: u32,
     kinds: Vec<&'a str>,
     refers_to: Vec<u32>,
+    past: Option<&'a str>,
 }
 
 impl Statement<'_> {
@@ -133,6 +135,19 @@ const USES: [&str; 12] = [
     "SPECIFIED_HIGHER_USAGE_OCCURRENCE",
     "SUPPLIED_PART_RELATIONSHIP",
 ];
+
+/// The first number in `file`, if it begins as a STEP file does, that no entity can have: 0,
+/// whose statement OCCT passes by, or one past 2³¹ − 1, which OCCT takes for another, the
+/// remainder in 32 bits. In both it says nothing.
+pub(super) fn past_any(file: &[u8]) -> Option<String> {
+    let mut past = None;
+    if file.trim_ascii_start().starts_with(b"ISO-10303-21") {
+        statements(file, |one| {
+            past = past.take().or_else(|| one.past.map(str::to_owned));
+        });
+    }
+    past
+}
 
 /// The uses of a shape `file` states, by its text alone, each by its number: a statement of one of
 /// [`USES`]; one of any other kind that refers to what only a use does, a map, a transformation
@@ -208,6 +223,9 @@ fn statements<'a>(file: &'a [u8], mut each: impl FnMut(&Statement<'a>)) {
                 } else if depth == if several { 2 } else { 1 } {
                     one.refers_to.push(number);
                 }
+                if !digits.is_empty() && !(1..=i32::MAX as u32).contains(&number) {
+                    one.past = one.past.or(std::str::from_utf8(digits).ok());
+                }
             }
             b'(' => {
                 several |= depth == 0 && one.kinds.is_empty();
@@ -215,7 +233,7 @@ fn statements<'a>(file: &'a [u8], mut each: impl FnMut(&Statement<'a>)) {
             }
             b')' => depth = depth.saturating_sub(1),
             b';' => {
-                if one.number != 0 {
+                if one.number != 0 || one.past.is_some() {
                     each(&one);
                 }
                 one = Statement::default();
@@ -323,7 +341,6 @@ mod tests {
             "#1=X(')",
             "/*#1=X();",
             ")))(((",
-            "#0=X();",
         ] {
             assert!(read(file).is_empty(), "{file}");
         }
@@ -333,6 +350,30 @@ mod tests {
             read("#1=X((#2);#3=Y(#4));"),
             [one(1, &["X"], &[]), one(3, &["Y"], &[4])]
         );
+    }
+
+    #[test]
+    fn a_number_no_entity_can_have_is_found_wherever_it_is_and_only_in_a_step_file() {
+        let past = |data: &str| past_any(format!(" \nISO-10303-21;DATA;{data}").as_bytes());
+        for (data, number) in [
+            ("#0=X();", "0"),
+            ("#1=X();#00=X();#0=X();", "00"),
+            ("#1=X(#0);", "0"),
+            ("#1=X('',((#2,#2147483648)));", "2147483648"),
+            ("#1=X(LENGTH(#4294967396));", "4294967396"),
+            ("#99999999999999999999=X(#0);", "99999999999999999999"),
+        ] {
+            assert_eq!(past(data).as_deref(), Some(number), "{data}");
+        }
+        for data in [
+            "#1=X(#2147483647);#002147483647=X();",
+            "#1=X('#0');/*#0=X();*/",
+            "#=X(#);",
+            "",
+        ] {
+            assert_eq!(past(data), None, "{data}");
+        }
+        assert_eq!(past_any(b"#0=X();"), None);
     }
 
     /// A map, a frame to frame, two parts, and two shapes, each of its kinds; a camera's map; and

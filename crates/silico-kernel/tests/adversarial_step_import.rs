@@ -1221,6 +1221,49 @@ fn kind_of(entity: &str) -> &str {
     kinds.split('(').next().unwrap()
 }
 
+/// Whether `file` says twice what `entity` refers to by `it`: which part is used in which, which
+/// a use says, and so do the two shapes its place ties, each the shape of one of the two. The
+/// `other` of `it`'s kind in one of them then says otherwise than the rest; but for another
+/// relationship of the same two shapes, which says where alone.
+fn is_said_twice(file: &StepText, entity: &str, it: Id, other: Id) -> bool {
+    let refers = |entity: &str, to: Id| {
+        [",", ")"]
+            .iter()
+            .any(|end| entity.contains(&format!("#{to}{end}")))
+    };
+    let of_kind = |kind: &str, to: Id| {
+        let all = file.of_kind(kind).into_iter();
+        all.filter(move |&id| refers(file.entity(id), to))
+    };
+    // Whether a place ties the shape that a `SHAPE_DEFINITION_REPRESENTATION` gives.
+    let is_placed = |states: &str| {
+        let shape = states.rsplit('#').next().unwrap().trim_end_matches(')');
+        let places = of_kind("( REPRESENTATION_RELATIONSHIP", shape.parse().unwrap());
+        places.count() != 0
+    };
+    match kind_of(entity) {
+        "NEXT_ASSEMBLY_USAGE_OCCURRENCE" => true,
+        "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION" => {
+            let [it, other] = [it, other].map(|id| {
+                let ties = file
+                    .entity(id)
+                    .split_once(" REPRESENTATION_RELATIONSHIP_WITH");
+                ties.map(|(ends, _)| ends)
+            });
+            it.is_none() || it != other
+        }
+        "REPRESENTATION_RELATIONSHIP" => kind_of(file.entity(it)) != "ITEM_DEFINED_TRANSFORMATION",
+        "SHAPE_DEFINITION_REPRESENTATION" => is_placed(entity),
+        "PRODUCT_DEFINITION_SHAPE" => {
+            let property = file.ids().find(|&id| file.entity(id) == entity).unwrap();
+            kind_of(file.entity(it)) == "NEXT_ASSEMBLY_USAGE_OCCURRENCE"
+                || of_kind("SHAPE_DEFINITION_REPRESENTATION", property)
+                    .any(|states| is_placed(file.entity(states)))
+        }
+        _ => false,
+    }
+}
+
 /// Whether `other` is as good as `kind` where a statement of the kind `of` refers to it, so that
 /// a file with the one for the other isn't broken: it says something else.
 fn is_as_good(of: &str, kind: &str, other: &str) -> bool {
@@ -1236,8 +1279,8 @@ fn is_as_good(of: &str, kind: &str, other: &str) -> bool {
 /// turn: its kind misspelt; and each entity it refers to made nothing, one that isn't in the
 /// file, and the cube's shell. And each that says where a shape goes, broken every way it might
 /// be: of each other of [`KINDS`]; each entity it refers to made the first of each kind the file
-/// has, but for one that's as good there, and listed twice where it's in a list; and itself said
-/// again, by another number.
+/// has, but for one that's as good there, and each other of those where the file says it twice,
+/// and listed twice where it's in a list; and itself said again, by another number.
 fn broken(good: &StepText, [units, block]: [Id; 2]) -> Vec<Broken> {
     let gone = good.ids().last().unwrap() + 1;
     let shell = good.of_kind("CLOSED_SHELL")[0];
@@ -1271,11 +1314,18 @@ fn broken(good: &StepText, [units, block]: [Id; 2]) -> Vec<Broken> {
             let was = &entity[at..entity.len() - rest.len()];
             let mut others = vec!["$".to_owned(), format!("#{gone}"), format!("#{shell}")];
             if place.is_some() {
-                let was = kind_of(good.entity(was[1..].parse().unwrap()));
+                let (of, it): (&str, Id) = (kind_of(&entity), was[1..].parse().unwrap());
+                let was = kind_of(good.entity(it));
                 let broken = firsts
                     .iter()
-                    .filter(|&(other, _)| !is_as_good(kind_of(&entity), was, other));
+                    .filter(|&(other, _)| !is_as_good(of, was, other));
                 others.extend(broken.map(|(_, id)| format!("#{id}")));
+                let as_good = good.ids().filter(|&other| {
+                    other != it
+                        && is_as_good(of, was, kind_of(good.entity(other)))
+                        && is_said_twice(good, &entity, it, other)
+                });
+                others.extend(as_good.map(|id| format!("#{id}")));
             }
             for other in &others {
                 push(format!("{}{other}{rest}", &entity[..at]), place);
@@ -1518,10 +1568,10 @@ fn a_shape_stated_to_be_an_aspects_itself_never_brings_the_worker_down() {
     let to = unturned(&mut nothing, [0.0; 3]);
     nothing.place(root, part, to);
     nothing.part("Cube", &[block]);
-    for (good, of_the_root, placed) in [
-        (used_cube(), 0, [105.0, 5.0, 5.0]),
-        (used_cube(), 1, [105.0, 5.0, 5.0]),
-        (nothing, 0, [5.0; 3]),
+    for (good, of_the_root, placed, is_of_nothing) in [
+        (used_cube(), 0, [105.0, 5.0, 5.0], false),
+        (used_cube(), 1, [105.0, 5.0, 5.0], false),
+        (nothing, 0, [5.0; 3], true),
     ] {
         let states = good.of_kind("SHAPE_DEFINITION_REPRESENTATION")[of_the_root];
         let its_own = good.entity(states).to_owned();
@@ -1538,6 +1588,16 @@ fn a_shape_stated_to_be_an_aspects_itself_never_brings_the_worker_down() {
         file.add(its_own);
         let use_of = good.of_kind("NEXT_ASSEMBLY_USAGE_OCCURRENCE")[0];
         assert_eq!(refused(&file.bytes()), says(use_of));
+
+        // OCCT looks for no shape by a use of another kind, here of a part of nothing.
+        if is_of_nothing {
+            let kind = "ASSEMBLY_COMPONENT_USAGE";
+            let other = file
+                .entity(use_of)
+                .replace("NEXT_ASSEMBLY_USAGE_OCCURRENCE", kind);
+            file.replace(use_of, other);
+            stand_at(&try_read(&file.bytes()).unwrap(), &[placed], &[]);
+        }
     }
 }
 
@@ -1910,7 +1970,7 @@ fn what_no_solid_rests_on_is_no_reason_to_refuse_a_file() {
         panic!("the part and its assembly alone");
     };
     let context = good.context();
-    let additions: [(&str, &[&str], &[usize]); 21] = [
+    let additions: [(&str, &[&str], &[usize]); 25] = [
         (
             "a pressure and a count",
             &[
@@ -2011,6 +2071,47 @@ fn what_no_solid_rests_on_is_no_reason_to_refuse_a_file() {
             "a use that says more of another, and not where",
             &["SPECIFIED_HIGHER_USAGE_OCCURRENCE('','','',@root,@part,$,@use,@use)"],
             &[],
+        ),
+        (
+            "a symbol in a drawing",
+            &[
+                "SYMBOL_REPRESENTATION('',(@frame),@context)",
+                "SYMBOL_REPRESENTATION_MAP(@frame,@0)",
+                "( ANNOTATION_SYMBOL() GEOMETRIC_REPRESENTATION_ITEM() MAPPED_ITEM(@1,@frame) \
+                 REPRESENTATION_ITEM('') )",
+                "MAPPED_ITEM('',@1,@frame)",
+                "DRAUGHTING_MODEL('',(@2,@3),@context)",
+            ],
+            &[],
+        ),
+        (
+            "symbols nothing holds",
+            &[
+                "SYMBOL_REPRESENTATION('',(@frame),@context)",
+                "SYMBOL_REPRESENTATION_MAP(@frame,@0)",
+                "( ANNOTATION_SYMBOL() GEOMETRIC_REPRESENTATION_ITEM() MAPPED_ITEM(@1,@frame) \
+                 REPRESENTATION_ITEM('') )",
+                "MAPPED_ITEM('',@1,@frame)",
+            ],
+            &[2, 3],
+        ),
+        (
+            "a drawing tied to the cube's shape as a shape is",
+            &[
+                "DRAUGHTING_MODEL('',(@frame),@context)",
+                "SHAPE_REPRESENTATION_RELATIONSHIP('','',@held,@0)",
+            ],
+            &[],
+        ),
+        (
+            "a tie of the cube's shape to one of nothing, misspelt, and one of two of nothing",
+            &[
+                "SHAPE_REPRESENTATION('',(@frame),@context)",
+                "XSHAPE_REPRESENTATION_RELATIONSHIP('','',@held,@0)",
+                "SHAPE_REPRESENTATION('',(@frame),@context)",
+                "XSHAPE_REPRESENTATION_RELATIONSHIP('','',@0,@2)",
+            ],
+            &[1],
         ),
         (
             "a drawing's tie cut short",
@@ -2146,6 +2247,16 @@ fn what_no_solid_rests_on_is_no_reason_to_refuse_a_file() {
     stand_at(&try_read(&file.bytes()).unwrap(), &[[105.0, 5.0, 5.0]], &[]);
 }
 
+/// What refuses a solid that came moved by `came`, in mm along each axis, which the file puts
+/// nowhere.
+fn nowhere(solid: Id, came: [i32; 3]) -> String {
+    let [x, y, z] = came;
+    format!(
+        "the STEP file's solid #{solid} was read moved by ({x}, {y}, {z}) mm, and the file \
+         doesn't say where it stands"
+    )
+}
+
 /// What refuses a solid that came moved by `came`, which the file moves by `put`, in mm along
 /// each axis.
 fn misplaced(solid: Id, came: [i32; 3], put: [i32; 3]) -> String {
@@ -2219,6 +2330,212 @@ fn a_use_given_another_kind_or_place_never_puts_a_part_elsewhere_in_silence() {
         &try_read(&file.bytes()).unwrap(),
         &[[305.0, 5.0, 5.0]],
         &[blocks[0], used],
+    );
+}
+
+#[test]
+fn a_use_whose_place_is_in_another_assembly_than_its_own_is_refused() {
+    // The second of two uses said to be in the root, its place still in the pair, 100 along x:
+    // OCCT puts the part in the root, by the place it has in the pair.
+    let good = twice_used_cube();
+    let used = good.of_kind("NEXT_ASSEMBLY_USAGE_OCCURRENCE")[2];
+    let [_, pair, root] = good.of_kind("PRODUCT_DEFINITION(")[..] else {
+        panic!("the cube, the pair, and the root");
+    };
+    let solid = good.of_kind("MANIFOLD_SOLID_BREP")[0];
+    let mut file = good.clone();
+    let in_the_root = good
+        .entity(used)
+        .replace(&format!("#{pair},"), &format!("#{root},"));
+    file.replace(used, in_the_root);
+    let says = misplaced(solid, [0, 20, 0], [100, 0, 0]);
+    assert_eq!(refused(&file.bytes()), says);
+
+    // A cube used 100 along x, its place in the shape of another part, in one tied to it, in the
+    // cube's own, or in one that's no part's; and in one of an aspect of the assembly's, or tied
+    // to the assembly's own.
+    type Shape = fn(&mut StepText, [Part; 2]) -> Id;
+    let shapes: [(&str, Shape); 6] = [
+        ("another's", |file, _| file.part("Other", &[]).shape),
+        ("tied to another's", |file, _| {
+            let other = file.part("Other", &[]).shape;
+            let shape = file.representation("SHAPE_REPRESENTATION", &[]);
+            file.tie(TIE, other, shape);
+            shape
+        }),
+        ("its own", |_, [cube, _]| cube.shape),
+        ("no part's", |file, _| {
+            file.representation("SHAPE_REPRESENTATION", &[])
+        }),
+        ("an aspect's", |file, [_, root]| {
+            let shape = file.representation("SHAPE_REPRESENTATION", &[]);
+            of_an_aspect(file, root.definition, shape);
+            shape
+        }),
+        ("tied to its assembly's", |file, [_, root]| {
+            let shape = file.representation("SHAPE_REPRESENTATION", &[]);
+            file.tie(TIE, root.shape, shape);
+            shape
+        }),
+    ];
+    for (n, (whose, shape)) in shapes.into_iter().enumerate() {
+        for is_moved in [true, false] {
+            let mut file = StepText::new();
+            let block = file.block([0.0; 3], [10.0; 3]);
+            let [cube, root] = [&[block][..], &[]].map(|items| file.part("Part", items));
+            let shape = shape(&mut file, [cube, root]);
+            let to = unturned(&mut file, [100.0, 0.0, 0.0]);
+            file.place(root, Part { shape, ..cube }, to);
+            let tie = *file
+                .of_kind("( REPRESENTATION_RELATIONSHIP")
+                .last()
+                .unwrap();
+            // As `place` has it, but for its second shape.
+            let ties = file.entity(tie).to_owned();
+            let between = |first: Id, second: Id| format!("#{first},#{second})");
+            let mut said = ties.replace(&between(shape, root.shape), &between(cube.shape, shape));
+            assert_ne!(said, ties);
+            if !is_moved {
+                let ends = between(cube.shape, shape);
+                said = format!("SHAPE_REPRESENTATION_RELATIONSHIP('','',{ends}");
+            }
+            file.replace(tie, said);
+            // OCCT places it all the same; by a relationship that moves nothing, where it was
+            // drawn, which is where another part's shape it's tied to has it too.
+            let use_of = file.of_kind("NEXT_ASSEMBLY_USAGE_OCCURRENCE")[0];
+            if n < 4 && (is_moved || n != 0) {
+                let says = nowhere(block, [if is_moved { 100 } else { 0 }, 0, 0]);
+                assert_eq!(refused(&file.bytes()), says, "{whose}, {is_moved}");
+            } else {
+                let read = try_read(&file.bytes());
+                let read = read.unwrap_or_else(|error| panic!("{whose}, {is_moved}: {error}"));
+                let x = if is_moved { 105.0 } else { 5.0 };
+                let left = if n < 4 { &[use_of][..] } else { &[] };
+                stand_at(&read, &[[x, 5.0, 5.0]], left);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_file_with_a_number_no_entity_can_have_is_refused_before_its_read() {
+    // A use numbered 0, which OCCT passes by, and one that refers to its part by a number that's
+    // the part's own once 2^32 is taken off it, as OCCT takes it.
+    let good = placed_cubes().0.pop().unwrap().0;
+    let used = good.of_kind("NEXT_ASSEMBLY_USAGE_OCCURRENCE")[0];
+    let entity = good.entity(used);
+    let text = good.text();
+    let line = format!("#{used} = {entity};\n");
+    let first = text
+        .replace(&line, "")
+        .replace("\nDATA;\n", &format!("\nDATA;\n#0 = {entity};\n"));
+    assert!(text.contains(&line) && first.contains("#0 = "));
+    let part = good.of_kind("PRODUCT_DEFINITION(")[0];
+    let past = u64::from(part) + (1 << 32);
+    let wrapped = text.replace(
+        entity,
+        &entity.replace(&format!("#{part},"), &format!("#{past},")),
+    );
+    assert_ne!(wrapped, text);
+    for (file, number) in [(first, 0), (wrapped, past)] {
+        assert_eq!(
+            refused(file.as_bytes()),
+            format!("the STEP file doesn't hold together (no entity's number is {number})")
+        );
+    }
+}
+
+#[test]
+fn a_use_by_steps_short_name_is_read_and_a_file_all_in_them_is_refused() {
+    // OCCT takes the short names of ISO 10303's kinds too. The file's text is held to what's
+    // read of it by the long ones, and by what a use refers to.
+    let text = used_cube().text();
+    let short = text
+        .replace("NEXT_ASSEMBLY_USAGE_OCCURRENCE(", "NAUO(")
+        .replace("SHAPE_REPRESENTATION_RELATIONSHIP('", "SHRPRL('");
+    assert_ne!(short, text);
+    let read = try_read(short.as_bytes()).unwrap();
+    stand_at(&read, &[[105.0, 5.0, 5.0]], &[]);
+    let every = short.replace("= PRODUCT_DEFINITION(", "= PRDDFN(");
+    assert_ne!(every, short);
+    let used = used_cube().of_kind("NEXT_ASSEMBLY_USAGE_OCCURRENCE")[0];
+    assert_eq!(
+        refused(every.as_bytes()),
+        format!(
+            "the STEP file's entity #{used} puts a part or a shape somewhere by the file's text \
+             or by OCCT's reading of it, and not by both, so what became of it isn't known"
+        )
+    );
+}
+
+#[test]
+fn an_item_that_maps_a_part_onto_itself_is_shown_only_where_a_style_holds_it() {
+    // An assembly's item that maps a cube's shape onto itself, no use beside it, the assembly
+    // used 100 along x. Lost from its shape's list, the copy there is gone; held by a style
+    // alone, it says how the cube looks where it was drawn, as Autodesk's files have it.
+    let (mut file, _) = cube();
+    let shape = file.of_kind("ADVANCED_BREP_SHAPE_REPRESENTATION")[0];
+    let frame = unturned(&mut file, [0.0; 3]);
+    let map = file.add(format!("REPRESENTATION_MAP(#{frame},#{shape})"));
+    let item = file.item(map, frame);
+    let mut styled = file.clone();
+    let sub = file.part("Sub", &[item]);
+    let root = file.part("Root", &[]);
+    let to = unturned(&mut file, [100.0, 0.0, 0.0]);
+    file.place(root, sub, to);
+    let there = [[5.0; 3], [105.0, 5.0, 5.0]];
+    stand_at(&try_read(&file.bytes()).unwrap(), &there, &[]);
+    let empty = file.entity(sub.shape).replace(&format!(",#{item}"), "");
+    file.replace(sub.shape, empty);
+    stand_at(&try_read(&file.bytes()).unwrap(), &there[..1], &[item]);
+
+    let looks = styled.add("PRESENTATION_STYLE_ASSIGNMENT((NULL_STYLE(.NULL.)))");
+    styled.add(format!("STYLED_ITEM('',(#{looks}),#{item})"));
+    stand_at(&try_read(&styled.bytes()).unwrap(), &there[..1], &[]);
+    // But not where it's mapped anywhere else.
+    let elsewhere = unturned(&mut styled, [100.0, 0.0, 0.0]);
+    let moved = styled
+        .entity(item)
+        .replace(&format!(",#{frame})"), &format!(",#{elsewhere})"));
+    styled.replace(item, moved);
+    stand_at(&try_read(&styled.bytes()).unwrap(), &there[..1], &[item]);
+}
+
+#[test]
+fn an_item_that_maps_no_shape_is_named_where_its_of_a_solid() {
+    // Beside a cube's part, its shape's item or one held by nothing, that maps a representation
+    // of no kind in particular, of a frame or of the cube.
+    let mut good = StepText::new();
+    let block = good.block([0.0; 3], [10.0; 3]);
+    let shape = good.part("Cube", &[block]).shape;
+    let listed = good.entity(shape).to_owned();
+    for (is_held, of_the_cube) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut file = good.clone();
+        let frame = unturned(&mut file, [0.0; 3]);
+        let of = if of_the_cube { block } else { frame };
+        let plain = file.representation("REPRESENTATION", &[of]);
+        let map = file.map(plain);
+        let item = file.item(map, frame);
+        if is_held {
+            let held = listed.replace(&format!("#{block}"), &format!("#{block},#{item}"));
+            assert_ne!(held, listed);
+            file.replace(shape, held);
+        }
+        let left = if of_the_cube { &[item][..] } else { &[] };
+        stand_at(&try_read(&file.bytes()).unwrap(), &[[5.0; 3]], left);
+    }
+    // And one that a shape holds and a plain representation too, as where two say so and one's
+    // kind is misspelt, is named though it's placed.
+    let mut both = mapped_cube();
+    let item = both.of_kind("MAPPED_ITEM")[0];
+    let no_name = both.entity(item).replace("('',", "($,");
+    both.replace(item, no_name);
+    stand_at(&try_read(&both.bytes()).unwrap(), &[[105.0, 5.0, 5.0]], &[]);
+    both.representation("REPRESENTATION", &[item]);
+    stand_at(
+        &try_read(&both.bytes()).unwrap(),
+        &[[105.0, 5.0, 5.0]],
+        &[item],
     );
 }
 
@@ -2430,6 +2747,10 @@ fn a_part_mapped_and_used_by_nothing_occt_goes_by_is_refused_where_it_was_drawn(
     stand_at(&try_read(&good.bytes()).unwrap(), &there, &[]);
     for (of, is_named) in [
         (format!("ANNOTATION_TEXT('','','',#{in_it},#{it},$)"), true),
+        (
+            format!("SUPPLIED_PART_RELATIONSHIP('','','',#{in_it})"),
+            true,
+        ),
         (format!("{DRAWINGS_TIE}('','','',#{in_it},#{it},$)"), true),
         (format!("TACTILE_NOTE('',#{it})"), false),
         (format!("TACTILE_ASSIGNMENT('',(#{in_it},#{it}))"), false),

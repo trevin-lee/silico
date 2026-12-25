@@ -337,17 +337,24 @@ In the text of 8,951 different STEP files from many systems, nothing refers to t
 
 **What a use says it's called, or is held by, tells what became of it:**
 
-- An item in a shape's list is placed where the shape is. One that only a drawing, a saved view, or a presentation holds is shown, and so is a camera's image and a text. One that a plain `REPRESENTATION` holds, or an entity OCCT doesn't know with a context for its items, is left out whatever else shows it: that's what a misspelt shape is. One that a style alone holds, or nothing does, is left out too, but for one that maps the shape of a part nothing uses onto itself, which is where that shape is anyway: Autodesk's files say how a whole assembly looks so, in 5 of the 8,951.
+- An item in a shape's list is placed where the shape is. One that only a drawing, a saved view, or a presentation holds is shown, and so is a camera's image and a text. One that a plain `REPRESENTATION` holds, or an entity OCCT doesn't know with a context for its items, is left out whatever else shows it: that's what a misspelt shape is. One that a style alone holds, or nothing does, is left out too, but for one a style holds that maps the shape of a part nothing uses onto itself, which is where that shape is anyway: Autodesk's files say how a whole assembly looks so, in 5 of the 8,951.
 - A use with no place of its own is placed by an item in the assembly's shapes that maps one of the part's, each item for one use. A shape of either is its own, an aspect's, or one tied to its own. With no such item left, it's left out.
 - A relationship with a transformation is placed where a use's place names it, and left out where none does. One without is placed where OCCT goes by it, from a part's shape or a mapped one. One between a drawing and a shape is shown.
-- A use of a kind OCCT doesn't go by is left out: `ASSEMBLY_COMPONENT_USAGE` and the kinds more general, and any it doesn't know that's between two parts. Three say something else of two parts, and are shown: which of an assembly's a use further down is (`SPECIFIED_HIGHER_USAGE_OCCURRENCE`), and what a part was made or bought from (`MAKE_FROM_USAGE_OPTION`, `SUPPLIED_PART_RELATIONSHIP`).
+- A use's place says where its part's shape stands in its assembly's. Where the end that should be a shape of the assembly's (its own, an aspect's, or one tied to either) is another part's or no part's, the file says two things, and there's no telling which it means, so the use is left out, and a solid that comes by it alone refuses the file. OCCT takes it for a place in the assembly the use names. In 1,159 of the files, every one of the 3,171 places agrees with its use at both ends.
+- A use of a kind OCCT doesn't go by is left out: `ASSEMBLY_COMPONENT_USAGE` and the kinds more general, any it doesn't know that's between two parts, and any statement of several kinds that it doesn't know and one of which is a use's (a drawing's symbol is one, and shown, being the drawing's). Three say something else of two parts, and are shown: which of an assembly's a use further down is (`SPECIFIED_HIGHER_USAGE_OCCURRENCE`), and what a part was made or bought from (`MAKE_FROM_USAGE_OPTION`, `SUPPLIED_PART_RELATIONSHIP`).
 - What's in a use that's left out is left out with it, and its own uses are named too.
 - One of a kind OCCT knows that isn't written as that kind is (a reference missing or of another kind, too few parameters or too many) is left out whatever its kind is taken for, since what it says isn't known. Where a solid rests on it, it refuses the file (*The worker*).
+
+**Two spellings refuse the file:**
+
+- **A number no entity can have:** 0, or past 2³¹−1, on a statement or in a reference to one. OCCT passes over a statement of `#0` with no note, and takes a number past the end modulo 2³², which may be another entity's, so the file is refused (`Damaged`) before OCCT has it. None of 8,957 files has one.
+- **STEP's short names** (`NAUO` for `NEXT_ASSEMBLY_USAGE_OCCURRENCE`), which OCCT reads and the scan doesn't know. A use by one is known by what it refers to, as a misspelt one is, and read; but a file all in them has shapes and parts the scan doesn't know either, and is refused, naming the first use. None of 8,957 files has one.
 
 **What the scan can't tell:**
 
 - One use with two faults at once: its kind misspelt, and what it refers to misspelt or gone. The scan then has nothing to know it by. OCCT's note of a reference to nothing refuses most of these.
-- That a use is placed *right*. The scan says it was accounted for, and each solid held to the place the file's own frames give it says where.
+- That a use is placed *right*. The scan says it was accounted for, and each solid held to the place the file's own frames give it says where. A use that says something else and agrees with itself (another part, another frame) is another file, and read as one.
+- An item a style holds that's gone from the shape of an assembly that's moved, and maps a part nothing else uses onto itself. It then says what Autodesk's do, and is shown.
 - What isn't a use. A `SHAPE_DEFINITION_REPRESENTATION` says what a part's shape is. With one lost, a solid of that shape is named, or its part's use refuses the file, unless another part has the shape too.
 
 ### How long a file takes

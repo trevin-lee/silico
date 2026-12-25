@@ -226,7 +226,7 @@ mod ffi {
         fn parsed(self: &StepReading) -> bool;
         fn number(self: &StepReading, entity: u32) -> Result<u32>;
         fn noted(self: &StepReading) -> Result<Vec<StepNoted>>;
-        fn noted_uses(self: &StepReading) -> Result<Vec<StepNoted>>;
+        fn noted_uses(self: Pin<&mut StepReading>) -> Result<Vec<StepNoted>>;
         fn note(self: &StepReading, noted: StepNoted) -> Result<StepNote>;
         fn far_point(self: &StepReading, limit: f64) -> Result<StepFar>;
         fn stated(self: &StepReading) -> Result<Vec<u32>>;
