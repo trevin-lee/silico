@@ -391,7 +391,6 @@ fn a_curve_that_starts_dead_and_bends_has_the_way_it_starts() {
     // Poles at (0, 0) twice, (10, −10), and (10, 0): 3t²(1 − t) (10, −10) + t³ (10, 0), so it
     // starts along (1, −1)/√2, and by its middle runs along (2, −1)/√5. The body is to its
     // left: its wall is out along (−1, −1)/√2 there, and the flat under it in the other way.
-    // Read at 2⁻¹² of the way, to the square of that, 6e-8.
     let brep = freecad_text(
         "side = Part.BezierCurve()\n\
          side.setPoles([V(0, 0, 0), V(0, 0, 0), V(10, -10, 0), V(10, 0, 0)])\n\
@@ -402,9 +401,9 @@ fn a_curve_that_starts_dead_and_bends_has_the_way_it_starts() {
     let sides = edge_sides(&shape, curved(&shape), [0.0; 3]).unwrap();
     let d = 0.5f64.sqrt();
     let (out, up) = ([-d, -d, 0.0], [0.0, 0.0, 1.0]);
-    assert!(has(&sides, out, up, 1e-7), "{sides:?}");
+    assert!(has(&sides, out, up, 1e-9), "{sides:?}");
     let (down, back) = (up.map(|c| -c), out.map(|c| -c));
-    assert!(has(&sides, down, back, 1e-7), "{sides:?}");
+    assert!(has(&sides, down, back, 1e-9), "{sides:?}");
 }
 
 #[test]

@@ -17,13 +17,17 @@ use crate::{ElementRef, MAX_POINT_COORDINATE, NORMAL_LENGTH_TOLERANCE, Refusal};
 /// where it ends: asked there exactly, they're the start's, and a hair back from it along the
 /// end they're the end's.
 ///
-/// Each direction is within a hundredth of a degree of what the edge's curve, or the face's
-/// surface, has at `at`, so the angle between the faces is within two; where it can't be told
-/// that near, it isn't given ([`SidesTrouble::NoNormal`], [`SidesTrouble::NoDirection`]). Where
-/// a surface closes to a point it's told from a little way along the edge, and what no reading
-/// shows is a shape the surface has only nearer the point than that, where it's no wider than
-/// OCCT tells two points apart (1e-7 mm; far from the origin, than rounding leaves its
-/// coordinates: some 1e-6 mm at 1e5 mm, and 1e-4 mm at 1e6).
+/// Each normal is within a hundredth of a degree of what the face's surface has at `at`, and so
+/// is the edge's own direction, which each way in is square to, of what its curve has; so the
+/// angle between the faces is within two hundredths. Where one can't be told that near, no side
+/// is given ([`SidesTrouble::NoNormal`], [`SidesTrouble::NoDirection`]).
+///
+/// Where a surface closes to a point, its normal there is told from a little way along the
+/// edge. What it has only nearer the point than that isn't seen: where it's no wider than
+/// 7e-7 mm, or, far from the origin, than 1e-10 of how far that is for each degree of a spline
+/// across it (1e-5 mm at 1e5 mm, 1e-4 mm at 1e6). Nor is which way one of a spline's poles is
+/// from the next where the two stand for one point of the body, within 1e-7 mm of it or a rough
+/// vertex's own tolerance.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EdgeSides {
     pub at: [f64; 3],
@@ -63,7 +67,8 @@ pub enum SidesTrouble {
     NoDirection,
     /// `face` has no normal at the point that can be told, nor one it tends to along the edge:
     /// its surface is closed to a point all along it, or it's so thin beside the point that
-    /// rounding may have turned what's read of it, or it turns too fast there.
+    /// rounding, or how rough the body is, may have turned what's read of it, or it turns too
+    /// fast there.
     NoNormal { face: u32 },
 }
 
