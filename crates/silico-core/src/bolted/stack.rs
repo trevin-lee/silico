@@ -292,8 +292,9 @@ pub enum Fault {
     /// Two plates would meet there past a counterbore or a relief, `across` wide, that isn't
     /// whole: it comes out through its plate's side, or over an edge of it, and `face` is what's
     /// left of its wall. Where it comes out is `through`, the nearest face past the edges it
-    /// runs into, and how far off that edge is: none where that's neither straight nor a
-    /// circle's, or is no nearer than the wall is, as where it runs on into another as deep.
+    /// runs into, and how far off that edge is, or would be if it went on across it: none where
+    /// that's neither straight nor a circle's, or is no nearer than the wall is, as where it
+    /// runs on into another as deep.
     Broken {
         wall: Wall,
         side: Side,
@@ -796,6 +797,28 @@ fn broken(bore: &Bore<'_>, rim: &Rim, (left, radius): (u32, f64), side: Side) ->
     let mut arcs = arcs.filter(|&edge| bore.read.past(edge, rim.face) == Some(left));
     let about = arcs.next().map(|arc| bore.read.loop_of(arc, rim.face));
     let nearest = nearest(bore, rim, &about.unwrap_or_default()).0;
+    broken_by(bore, rim, (left, radius), side, nearest)
+}
+
+/// The same where it's `torn` over an edge of the flat face it comes out in, as its plate's
+/// chamfer is: what goes on there from either end of its own edge, `rim`, and how far off that
+/// would be if it went on across it too.
+fn torn(bore: &Bore<'_>, (rim, left): &(Rim, u32), side: Side) -> Fault {
+    let edges = bore.read.beside(&rim.edges, rim.face).into_iter();
+    let edges = edges.filter_map(|edge| Some((edge, bore.read.whole_off(edge, rim.center)?)));
+    let nearest = edges.min_by_key(|(edge, near)| (nm(*near), *edge));
+    broken_by(bore, rim, (*left, rim.radius), side, nearest)
+}
+
+/// The same, by the edge of the flat face `rim` is in that it runs into, and how far off that
+/// is, where that's nearer than what's left of its wall.
+fn broken_by(
+    bore: &Bore<'_>,
+    rim: &Rim,
+    (left, radius): (u32, f64),
+    side: Side,
+    nearest: Option<(u32, f64)>,
+) -> Fault {
     let nearest = nearest.filter(|(_, near)| nm(*near) < nm(radius));
     let past = |edge| bore.read.piece_past(edge, rim.face);
     Fault::Broken {
@@ -834,9 +857,8 @@ fn meet<'w>(
         match (way.rest(fits), reaches) {
             ((Some(rim), _), _) => Ok(rim),
             ((None, Some((_, floor))), Some(far)) => {
-                let torn = bore.read.torn(way, &bore.axis, toward);
-                Err(match torn {
-                    Some((rim, left)) => broken(bore, &rim, (left, rim.radius), side),
+                Err(match bore.read.torn(way, &bore.axis, toward) {
+                    Some(left) => torn(bore, &left, side),
                     None => too_wide(bore, way, side, floor, far.map(nm)),
                 })
             }
