@@ -1,4 +1,10 @@
+#include <BOPAlgo_PBuilder.hxx>
+#include <BOPAlgo_Builder.hxx>
 #include <BOPAlgo_PaveFiller.hxx>
+#include <BOPDS_DS.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
+#include <GeomAdaptor_Curve.hxx>
+#include <ShapeUpgrade_ShapeDivideClosed.hxx>
 #include <BRepTopAdaptor_FClass2d.hxx>
 #include <BRepTools.hxx>
 #include <deque>
@@ -2110,6 +2116,98 @@ ProbeCount probe_places(BOPAlgo_Operation op, const std::vector<ProbePoint> &poi
   count.us = probe_now() - from;
   return count;
 }
+// What each stage of a boolean made of the faces that carry a seam: the curves where the
+// other solid's faces cross them and those curves' length (stage 1), the edges made of the
+// curves (stage 2), and the area of the pieces each such face was split into over the face's
+// own (stage 3).
+struct ProbeStages {
+  int curves = 0, edges = 0, pieces = 0, faces = 0;
+  double length = 0, area = 0;
+};
+ProbeStages probe_stages(const BRepAlgoAPI_BooleanOperation &maker,
+                         const NCollection_List<TopoDS_Shape> &arguments,
+                         const NCollection_List<TopoDS_Shape> &tools) {
+  ProbeStages stages;
+  if (maker.DSFiller() == nullptr || maker.Builder() == nullptr) {
+    return stages;
+  }
+  auto seamed = [](const TopoDS_Shape &face) {
+    for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next()) {
+      const TopoDS_Edge &edge = TopoDS::Edge(e.Current());
+      if (!BRep_Tool::Degenerated(edge) && BRep_Tool::IsClosed(edge, TopoDS::Face(face))) {
+        return true;
+      }
+    }
+    return false;
+  };
+  BOPDS_DS &ds = *maker.DSFiller()->PDS();
+  for (int i = 0; i < ds.InterfFF().Length(); ++i) {
+    const BOPDS_InterfFF &pair = ds.InterfFF()(i);
+    int one = 0, two = 0;
+    pair.Indices(one, two);
+    if (!seamed(ds.Shape(one)) && !seamed(ds.Shape(two))) {
+      continue;
+    }
+    for (int j = 0; j < pair.Curves().Length(); ++j) {
+      const BOPDS_Curve &curve = pair.Curves()(j);
+      if (curve.Curve().Curve().IsNull()) {
+        continue;
+      }
+      double a = 0, b = 0;
+      gp_Pnt from, to;
+      const bool bounded = curve.Curve().Bounds(a, b, from, to);
+      ++stages.curves;
+      if (bounded) {
+        stages.length += GCPnts_AbscissaPoint::Length(GeomAdaptor_Curve(curve.Curve().Curve()), a, b, 1e-6);
+      }
+      stages.edges += curve.PaveBlocks().Extent();
+    }
+  }
+  for (const NCollection_List<TopoDS_Shape> *list : {&arguments, &tools}) {
+    for (const TopoDS_Shape &shape : *list) {
+      for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) {
+        if (!seamed(f.Current())) {
+          continue;
+        }
+        ++stages.faces;
+        const TopTools_ListOfShape *pieces = maker.Builder()->Images().Seek(f.Current());
+        if (pieces == nullptr) {
+          continue;
+        }
+        GProp_GProps whole;
+        BRepGProp::SurfaceProperties(f.Current(), whole, 1e-9);
+        double sum = 0;
+        for (const TopoDS_Shape &piece : *pieces) {
+          GProp_GProps part;
+          BRepGProp::SurfaceProperties(piece, part, 1e-9);
+          sum += std::abs(part.Mass());
+          ++stages.pieces;
+        }
+        const double off = std::abs(sum - std::abs(whole.Mass())) / std::abs(whole.Mass());
+        stages.area = std::max(stages.area, off);
+      }
+    }
+  }
+  return stages;
+}
+// The result alone, for designs run again another way.
+void probe_light(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<TopoDS_Shape> &arguments,
+                 const NCollection_List<TopoDS_Shape> &tools, double first, const char *to) {
+  GProp_GProps surface;
+  BRepGProp::SurfaceProperties(maker.Shape(), surface);
+  int solids = 0;
+  for (TopExp_Explorer e(maker.Shape(), TopAbs_SOLID); e.More(); e.Next()) {
+    ++solids;
+  }
+  const ProbeStages at = probe_stages(maker, arguments, tools);
+  std::ofstream out(to, std::ios::app);
+  out.precision(17);
+  out << "LIGHT op " << int(maker.Operation()) << " v " << probe_volume(maker.Shape()) << " area "
+      << surface.Mass() << " fuzzy " << maker.FuzzyValue() << " solids " << solids << " valid "
+      << int(BRepCheck_Analyzer(maker.Shape()).IsValid()) << " first_us " << first << " curves "
+      << at.curves << " length " << at.length << " edges " << at.edges << " pieces " << at.pieces
+      << " lost " << at.area << "\n";
+}
 void probe_check(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<TopoDS_Shape> &arguments,
                  const NCollection_List<TopoDS_Shape> &tools, double first) {
   std::ostringstream line;
@@ -2391,6 +2489,71 @@ void probe_check(BRepAlgoAPI_BooleanOperation &maker, const NCollection_List<Top
   more << " second_asked " << second_count.asked << " second_wrong " << second_count.wrong
        << " second_us " << second_count.us << " warned "
        << maker.GetReport()->GetAlerts(Message_Warning).Extent();
+  // Where the two runs part: the seamed faces' curves, edges, and pieces, stage by stage.
+  const ProbeStages at = probe_stages(maker, arguments, tools);
+  const ProbeStages at0 =
+      second->IsDone() && !second->HasErrors() ? probe_stages(*second, arguments, tools) : ProbeStages();
+  more << " curves " << at.curves << " curves0 " << at0.curves << " length " << at.length << " length0 "
+       << at0.length << " edges " << at.edges << " edges0 " << at0.edges << " pieces " << at.pieces
+       << " pieces0 " << at0.pieces << " lost " << at.area << " lost0 " << at0.area;
+  // The same boolean with every seamed face split in two first, at the usual setting.
+  double split_v = 0, split_us = 0, split_solids = 0;
+  if (!seams.empty()) {
+    t = probe_now();
+    try {
+      auto split = [](const NCollection_List<TopoDS_Shape> &list) {
+        NCollection_List<TopoDS_Shape> out;
+        for (const TopoDS_Shape &shape : list) {
+          ShapeUpgrade_ShapeDivideClosed divide(shape);
+          divide.SetNbSplitPoints(1);
+          divide.Perform();
+          out.Append(divide.Result());
+        }
+        return out;
+      };
+      const NCollection_List<TopoDS_Shape> a = split(arguments), b = split(tools);
+      std::unique_ptr<BRepAlgoAPI_BooleanOperation> third;
+      switch (maker.Operation()) {
+      case BOPAlgo_FUSE: third = std::make_unique<BRepAlgoAPI_Fuse>(); break;
+      case BOPAlgo_COMMON: third = std::make_unique<BRepAlgoAPI_Common>(); break;
+      default: third = std::make_unique<BRepAlgoAPI_Cut>(); break;
+      }
+      third->SetArguments(a);
+      third->SetTools(b);
+      third->SetFuzzyValue(fuzzy);
+      third->SetNonDestructive(true);
+      third->SetRunParallel(false);
+      third->Build();
+      split_us = probe_now() - t;
+      if (third->IsDone() && !third->HasErrors()) {
+        split_v = probe_volume(third->Shape());
+        split_solids = count(third->Shape());
+      }
+    } catch (const Standard_Failure &) {
+      split_v = -1;
+    }
+  }
+  // Faces carrying a seam whose surface isn't one OCCT intersects by formula.
+  int general = 0;
+  for (const NCollection_List<TopoDS_Shape> *list : {&arguments, &tools}) {
+    for (const TopoDS_Shape &shape : *list) {
+      for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) {
+        const TopoDS_Face &face = TopoDS::Face(f.Current());
+        bool closed = false;
+        for (TopExp_Explorer e(face, TopAbs_EDGE); e.More() && !closed; e.Next()) {
+          const TopoDS_Edge &edge = TopoDS::Edge(e.Current());
+          closed = !BRep_Tool::Degenerated(edge) && BRep_Tool::IsClosed(edge, face);
+        }
+        const GeomAbs_SurfaceType type = BRepAdaptor_Surface(face).GetType();
+        if (closed && type != GeomAbs_Cylinder && type != GeomAbs_Cone && type != GeomAbs_Sphere &&
+            type != GeomAbs_Torus) {
+          ++general;
+        }
+      }
+    }
+  }
+  more << " general " << general;
+  more << " split_v " << split_v << " split_solids " << split_solids << " split_us " << split_us;
   more << ' ' << fresh_how << ' '
        << shared_how << "\n";
   line.str(text + more.str());
@@ -2425,7 +2588,9 @@ void run_boolean(BRepAlgoAPI_BooleanOperation &maker,
     throw Standard_Failure(
         (message.empty() ? std::string("the boolean couldn't be built") : message).c_str());
   }
-  if (const char *probe = std::getenv("SILICO_PROBE"); probe && std::strstr(probe, "check")) {
+  if (const char *probe = std::getenv("SILICO_PROBE"); probe && std::strstr(probe, "light=")) {
+    probe_light(maker, arguments, tools, probe_first, std::strstr(probe, "light=") + 6);
+  } else if (probe && std::strstr(probe, "check")) {
     probe_check(maker, arguments, tools, probe_first);
   }
   SkippedElements elements(std::move(inputs));

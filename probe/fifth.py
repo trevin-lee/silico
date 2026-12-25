@@ -59,7 +59,7 @@ def designs(folder, want):
     want = json.load(open(want)); nat, byshape, bytool, byplaces = (collections.Counter() for _ in range(4))
     def one(path):
         n = os.path.basename(path)[:-7]; return (n,) + check(path, OUT + n + '.log')
-    kinds = collections.Counter(); caught = collections.Counter(); false = collections.Counter(); every = []; bands = collections.defaultdict(list); wrong_none = collections.Counter()
+    kinds = collections.Counter(); caught = collections.Counter(); false = collections.Counter(); every = []; bands = collections.defaultdict(list); wrong_none = collections.Counter(); stages = collections.Counter(); split = collections.Counter()
     with ThreadPoolExecutor(4) as pool:
         for n, r, bs in pool.map(one, sorted(glob.glob(folder + '/*.silico'))):
             if not bs: kinds['no boolean'] += 1; say('NOBOOLEAN', folder, n, sorted(codes(r)), r.stdout[:160].replace('\n', ' ')); continue
@@ -76,7 +76,15 @@ def designs(folder, want):
                 silent.append(folder + '/' + n + '.silico'); one_solid = b['solids0'] == 1 and b['said'] == 'ok'
                 kinds[(op, 'SILENT, the right one a single solid' if one_solid else 'SILENT, the right one several')] += 1
                 say('SILENT', n, 'off', round(w['off'], 3), 'want', round(v, 6), 'got', round(b['v'], 6), 'none', round(b['v0'], 6), 'solids', int(b['solids']), int(b['solids0']), 'caught by', sorted(a), 'codes', sorted(codes(r)), 'f %.3g' % b['fuzzy'])
+                say('WRONG-AT', n, *(round(b['more_' + k], 4) for k in 'xyz'))
             elif kind != 'refused' and a - {'repeat', 'repeat near a seam', 'warned by OCCT', 'sum', 'sum, shared'}: say('FALSE', n, kind, sorted(a), 'want', v, show(b))
+            # Where the run with the setting parts from the run with none, on the seamed walls.
+            stage = 'curves' if b['curves'] != b['curves0'] or abs(b['length'] - b['length0']) > 1e-3 * max(1e-9, b['length0']) else 'edges' if b['edges'] != b['edges0'] else 'a wall loses a piece' if b['lost'] > 1e-3 and b['lost0'] < 1e-6 else 'later'
+            way = 'on' if not w['off'] and re.search('rim|cap', n) else 'corner, off' if re.search('rim|cap', n) else 'middle plane' if 'natural' not in folder else 'natural'
+            stages[(way, kind, stage)] += 1
+            if kind == 'SILENT': say('STAGE', n, stage, 'curves', int(b['curves']), int(b['curves0']), 'length', round(b['length'], 5), round(b['length0'], 5), 'edges', int(b['edges']), int(b['edges0']), 'pieces', int(b['pieces']), int(b['pieces0']), 'lost %.3g %.3g' % (b['lost'], b['lost0']))
+            if b['seams']:
+                es = abs(b['split_v'] - v) / max(v, 1e-9 * scale); split[(op, kind, 'split right' if es < 1e-6 or (es < 1e-3 and abs(b['split_v'] - v) <= 3 * b['fuzzy'] * b['area']) else 'split wrong')] += 1
             if 'natural' in folder:
                 shape, tool, what, zq = n.split('_', 1)[0], '_'.join(n.split('_')[1:-2]), n.split('_')[-2], n.split('_')[-1]
                 good_none = b['said'] == 'ok' and e0 < 1e-6
@@ -90,6 +98,10 @@ def designs(folder, want):
     for k, v in sorted(caught.items(), key=str): say('CAUGHT', folder, k, v)
     for k, v in sorted(false.items(), key=str): say('FALSE-ALARMS', folder, k, v)
     for k, v in sorted(wrong_none.items(), key=str): say('NONE-WRONG', folder, k, v)
+    for k, v in sorted(stages.items(), key=str): say('STAGES', folder, k, v)
+    for k, v in sorted(split.items(), key=str): say('SPLIT', folder, k, v)
+    some = [b for b in every if b['seams']]
+    if some: say('SPLITCOST', folder, len(some), '%.1f%%' % (100 * sum(b['split_us'] for b in some) / sum(b['first_us'] for b in some)))
     costs(folder, every)
     for name, c in (('NAT', nat), ('NATSHAPE', byshape), ('NATTOOL', bytool), ('NATPLACES', byplaces)):
         for k, v in sorted(c.items()): say(name, k, v)
@@ -98,6 +110,8 @@ def designs(folder, want):
             if any(k == 'SILENT' for _, k in xs): say('BAND', fam, ' '.join('%+.2f:%s' % (m, {'right': 'ok', 'within the setting': 'ok', 'off by 0.1% at most': 'small', 'refused': 'REF', 'SILENT': 'SILENT'}[k]) for m, k in sorted(xs)))
 def good(name, bs):
     say('SET', name, len(bs), 'booleans', dict(collections.Counter(c for b in bs for c in alarms(b)))); costs(name, bs)
+    say('GENERAL', name, 'booleans on a turned wall OCCT has no formula for', sum(b['general'] > 0 for b in bs), 'on any seamed wall', sum(b['seams'] > 0 for b in bs), 'of', len(bs))
+    say('GOODSPLIT', name, 'split differs', sum(abs(b['split_v'] - b['v']) > 3 * b['fuzzy'] * b['area'] + 1e-9 * b['v'] for b in bs if b['seams']), 'of', sum(b['seams'] > 0 for b in bs))
     for b in bs:
         a = alarms(b)
         if a: say('ALARM', name, sorted(a), b['valid'], b['said'], show(b))

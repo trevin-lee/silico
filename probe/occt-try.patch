@@ -1,0 +1,138 @@
+diff -ru a/src/BOPAlgo/BOPAlgo_PaveFiller_5.cxx b/src/BOPAlgo/BOPAlgo_PaveFiller_5.cxx
+--- a/src/BOPAlgo/BOPAlgo_PaveFiller_5.cxx	2026-12-24 16:38:50
++++ b/src/BOPAlgo/BOPAlgo_PaveFiller_5.cxx	2026-12-24 16:38:50
+@@ -48,6 +48,14 @@
+ #include <TopoDS_Edge.hxx>
+ #include <TopoDS_Face.hxx>
+ #include <TopoDS_Vertex.hxx>
++#include <cstdlib>
++#include <cstring>
++// PROBE (scratch): which of the tried changes is on.
++static bool silico_try(const char theWhich)
++{
++  static const char* const aTry = std::getenv("SILICO_OCCT_TRY");
++  return aTry != nullptr && std::strchr(aTry, theWhich) != nullptr;
++}
+ 
+ //=================================================================================================
+ 
+@@ -767,7 +775,7 @@
+ void BOPAlgo_PaveFiller::ForceInterfEF(const Message_ProgressRange& theRange)
+ {
+   Message_ProgressScope aPS(theRange, NULL, 1);
+-  if (!myIsPrimary)
++  if (!myIsPrimary || silico_try('G'))
+     return;
+ 
+   // Now that we have vertices increased and unified, try to find additional
+diff -ru a/src/BOPAlgo/BOPAlgo_PaveFiller_6.cxx b/src/BOPAlgo/BOPAlgo_PaveFiller_6.cxx
+--- a/src/BOPAlgo/BOPAlgo_PaveFiller_6.cxx	2026-12-24 16:38:50
++++ b/src/BOPAlgo/BOPAlgo_PaveFiller_6.cxx	2026-12-24 16:38:50
+@@ -78,6 +78,14 @@
+ #include <TopoDS_Vertex.hxx>
+ #include <TopTools_DataMapOfShapeInteger.hxx>
+ #include <TopTools_ListOfShape.hxx>
++#include <cstdlib>
++#include <cstring>
++// PROBE (scratch): which of the tried changes is on.
++static bool silico_try(const char theWhich)
++{
++  static const char* const aTry = std::getenv("SILICO_OCCT_TRY");
++  return aTry != nullptr && std::strchr(aTry, theWhich) != nullptr;
++}
+ 
+ static Standard_Real ToleranceFF(const BRepAdaptor_Surface& aBAS1,
+                                  const BRepAdaptor_Surface& aBAS2);
+@@ -419,7 +427,7 @@
+           BRep_Tool::Triangulation(aF2, aLocation2);
+         const Standard_Boolean anIsPlane2 = IsPlaneFF(aSurface2);
+ 
+-        Standard_Boolean anIsFound = Standard_False;
++        Standard_Boolean anIsFound = silico_try('C');
+         for (TopoDS_Iterator aItW1(aF1); !anIsFound && aItW1.More(); aItW1.Next())
+         {
+           for (TopoDS_Iterator aItE1(aItW1.Value()); !anIsFound && aItE1.More(); aItE1.Next())
+@@ -508,7 +516,11 @@
+       }
+       //
+       aFaceFace.SetParameters(bApprox, bCompC2D1, bCompC2D2, anApproxTol);
+-      aFaceFace.SetFuzzyValue(myFuzzyValue);
++      aFaceFace.SetFuzzyValue(
++        silico_try('D')
++            && (aBAS1.GetType() != GeomAbs_Plane || aBAS2.GetType() != GeomAbs_Plane)
++          ? Precision::Confusion()
++          : myFuzzyValue);
+     }
+     else
+     {
+@@ -2085,7 +2097,7 @@
+         // increase the chance to coincide with section curve
+         aRealTol *= 2.;
+     }
+-    else if (iFlag1 == 2 && iFlag2 == 2)
++    else if (iFlag1 == 2 && iFlag2 == 2 && !silico_try('B'))
+     {
+       // Check, if edge could be common block with section curve
+       //  and increase the chance to coincide with section curve
+diff -ru a/src/IntStart/IntStart_SearchOnBoundaries.gxx b/src/IntStart/IntStart_SearchOnBoundaries.gxx
+--- a/src/IntStart/IntStart_SearchOnBoundaries.gxx	2026-12-24 16:38:50
++++ b/src/IntStart/IntStart_SearchOnBoundaries.gxx	2026-12-24 16:38:50
+@@ -68,6 +68,13 @@
+ #endif
+ 
+ 
++#include <cstdlib>
++#include <cstring>
++static bool silicoTry(const char theWhich)
++{
++  static const char* const aTry = std::getenv("SILICO_OCCT_TRY");
++  return aTry != nullptr && std::strchr(aTry, theWhich) != nullptr;
++}
+ static Standard_Boolean IsDegenerated(const Handle(Adaptor3d_CurveOnSurface)& theCurve);
+ static Standard_Boolean IsDegenerated(const IntSurf_Quadric& theQuadric);
+ 
+@@ -368,7 +375,7 @@
+     //modified by NIZNHY-PKV Thu Apr 12 09:25:19 2001 f
+     //
+     //maxdist = 100.0*TolBoundary;
+-    maxdist = TolBoundary+TolTangency;
++    maxdist = silicoTry('A') ? TolBoundary : TolBoundary+TolTangency;
+     //
+     //modified by NIZNHY-PKV Thu Apr 12 09:25:23 2001 t
+     for(i=1; i<=NbEchant && aelargir;i++) { 
+diff -ru a/src/IntTools/IntTools_Context.cxx b/src/IntTools/IntTools_Context.cxx
+--- a/src/IntTools/IntTools_Context.cxx	2026-12-24 16:38:50
++++ b/src/IntTools/IntTools_Context.cxx	2026-12-24 16:38:50
+@@ -43,6 +43,14 @@
+ #include <TopoDS_Shape.hxx>
+ #include <TopoDS_Solid.hxx>
+ #include <TopoDS_Vertex.hxx>
++#include <cstdlib>
++#include <cstring>
++// PROBE (scratch): which of the tried changes is on.
++static bool silico_try(const char theWhich)
++{
++  static const char* const aTry = std::getenv("SILICO_OCCT_TRY");
++  return aTry != nullptr && std::strchr(aTry, theWhich) != nullptr;
++}
+ 
+ IMPLEMENT_STANDARD_RTTIEXT(IntTools_Context, Standard_Transient)
+ 
+@@ -803,7 +811,7 @@
+   GeomAbs_CurveType aType = aGAC.GetType();
+   if (aType == GeomAbs_BSplineCurve || aType == GeomAbs_BezierCurve)
+   {
+-    aTolSum = 2. * aTolSum;
++    aTolSum = (silico_try('E') ? 1. : 2.) * aTolSum;
+     if (aTolSum < 1.e-5)
+     {
+       aTolSum = 1.e-5;
+@@ -811,7 +819,7 @@
+   }
+   else
+   {
+-    aTolSum = 2. * aTolSum; // xft
++    aTolSum = (silico_try('E') ? 1. : 2.) * aTolSum; // xft
+     if (aTolSum < 1.e-6)
+       aTolSum = 1.e-6;
+   }
