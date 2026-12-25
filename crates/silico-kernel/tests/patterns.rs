@@ -1167,7 +1167,8 @@ fn assert_runs(model: &Model, feature: &str, name: &str, start: [f64; 3], end: [
 fn a_side_edge_runs_from_where_its_pads_sweep_starts_to_where_it_ends() {
     // Decision 3's edges (docs/ports/patterns.md): the edge a profile's point sweeps is
     // OCCT's line from where the sweep starts, along it. The corner at the origin, by hand:
-    // one side starts on the plane, symmetric half its length back.
+    // one side starts on the plane, symmetric half its length back, and two sides at `length`'s
+    // end, as FreeCAD 1.1.3's (docs/design/m3.6-sketch-features.md, S3).
     for (extent, start, end) in [
         (up("10"), 0.0, 10.0),
         (down("10"), 0.0, -10.0),
@@ -1176,7 +1177,7 @@ fn a_side_edge_runs_from_where_its_pads_sweep_starts_to_where_it_ends() {
             -5.0,
             5.0,
         ),
-        (TEN_AND_FIVE.to_owned(), -5.0, 10.0),
+        (TEN_AND_FIVE.to_owned(), 10.0, -5.0),
     ] {
         let model = built(&block_padded(&extent));
         assert_runs(
@@ -1192,8 +1193,12 @@ fn a_side_edge_runs_from_where_its_pads_sweep_starts_to_where_it_ends() {
 #[test]
 fn a_pattern_along_a_two_sided_pads_side_edge_goes_the_way_the_edge_runs() {
     // The whole block, 15 high, copied 15 along its corner edge: 40 x 20 x 30 = 24,000 either
-    // way, so its box is what says which way. A one-sided block 15 high goes up, z = 0 to 30.
-    for (extent, low, high) in [(up("15"), 0.0, 30.0), (TEN_AND_FIVE.to_owned(), -5.0, 25.0)] {
+    // way, so its box is what says which way. A one-sided block 15 high goes up, z = 0 to 30,
+    // and a two-sided one down from `length`'s end, z = 10 to -20.
+    for (extent, low, high) in [
+        (up("15"), 0.0, 30.0),
+        (TEN_AND_FIVE.to_owned(), -20.0, 10.0),
+    ] {
         let [sketch, padded] = block_padded(&extent);
         let model = built(&[
             sketch,
@@ -1216,9 +1221,9 @@ fn a_pattern_along_a_two_sided_pads_side_edge_goes_the_way_the_edge_runs() {
 
 #[test]
 fn a_pattern_about_a_two_sided_pads_side_edge_turns_right_handed_about_the_way_it_runs() {
-    // The whole block turned a quarter turn about its corner edge, on the z axis. Right-handed
-    // about +z, (x, y) goes to (-y, x): the copy lies over x = -20 to 0, y = 0 to 40. It
-    // shares a side with the block, so 2 x 12,000 in one solid.
+    // The whole block turned a quarter turn about its corner edge, on the z axis, which runs
+    // down. Right-handed about -z, (x, y) goes to (y, -x): the copy lies over x = 0 to 20,
+    // y = -40 to 0. It shares a side with the block, so 2 x 12,000 in one solid.
     let [sketch, padded] = block_padded(TEN_AND_FIVE);
     let model = built(&[
         sketch,
@@ -1228,7 +1233,7 @@ fn a_pattern_about_a_two_sided_pads_side_edge_turns_right_handed_about_the_way_i
     let s = summary(&model, "t0000001");
     assert_close("volume", s.volume, 24_000.0, 1e-9);
     let [low, high] = s.bounds.unwrap();
-    for (got, want) in [(low, [-20.0, 0.0, -5.0]), (high, [40.0, 40.0, 10.0])] {
+    for (got, want) in [(low, [0.0, -40.0, -5.0]), (high, [40.0, 20.0, 10.0])] {
         assert!(
             (0..3).all(|k| (got[k] - want[k]).abs() < 1e-7),
             "{got:?}, not {want:?}"
@@ -1239,9 +1244,9 @@ fn a_pattern_about_a_two_sided_pads_side_edge_turns_right_handed_about_the_way_i
 #[test]
 fn a_plane_on_a_two_sided_pads_side_edge_takes_the_way_it_runs() {
     // A plane hinged on the corner edge, 30 degrees from xz, whose normal is -Y: turned
-    // right-handed about +z, (0, -1, 0) goes to (sin 30, -cos 30, 0) = (1/2, -sqrt(3)/2, 0),
+    // right-handed about -z, (0, -1, 0) goes to (-sin 30, -cos 30, 0) = (-1/2, -sqrt(3)/2, 0),
     // through the origin. And the plane normal to the edge a fifth of the way along it, 3 of
-    // its 15 from its start: at z = -2, facing +z.
+    // its 15 from its start at z = 10: at z = 7, facing -z, so n . p = -7.
     let half_sqrt3 = 0.866_025_403_784_438_6;
     let plane = |id: &str, method: &str| {
         format!(
@@ -1262,8 +1267,8 @@ fn a_plane_on_a_two_sided_pads_side_edge_takes_the_way_it_runs() {
         ),
     ]);
     for (plane, normal, offset) in [
-        ("w0000001", [0.5, -half_sqrt3, 0.0], 0.0),
-        ("w0000002", [0.0, 0.0, 1.0], -2.0),
+        ("w0000001", [-0.5, -half_sqrt3, 0.0], 0.0),
+        ("w0000002", [0.0, 0.0, -1.0], -7.0),
     ] {
         let at = model
             .plane(&id(plane))
@@ -1302,7 +1307,7 @@ fn a_two_sided_pockets_side_edge_keeps_the_way_it_runs_where_the_cut_trims_it() 
         &model,
         "q0000001",
         "q0000001.pocket.Edge(G s0000002.sketch.Vertex.pa000001)",
-        [10.0, 5.0, 4.0],
         [10.0, 5.0, 0.0],
+        [10.0, 5.0, 4.0],
     );
 }

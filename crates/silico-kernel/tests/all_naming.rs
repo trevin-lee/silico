@@ -67,6 +67,8 @@ mod adversarial_references;
 mod adversarial_shell_documents;
 #[path = "adversarial_sweep_faces.rs"]
 mod adversarial_sweep_faces;
+#[path = "adversarial_two_sides.rs"]
+mod adversarial_two_sides;
 #[path = "adversarial_type_words.rs"]
 mod adversarial_type_words;
 #[path = "construction_planes.rs"]
