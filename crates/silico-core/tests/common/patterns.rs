@@ -5,13 +5,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use silico_core::Error;
 use silico_core::document::{Checked, FeatureId, read};
 use silico_core::kernel::{ElementKind, Kernel};
 use silico_core::naming::ElementMap;
 use silico_core::recompute::{FeatureOutcome, Model, Recompute, RunOutcome};
 use silico_protocol::ShapeSummary;
 
+pub use super::outcomes::failed as failure;
 use super::sweeps::{circles, pad, pocket, rectangle};
 
 /// Through all, up from the sketch's plane under the part: a pocket's extent.
@@ -131,14 +131,6 @@ pub fn names(map: &ElementMap) -> Vec<(ElementKind, String)> {
     map.iter()
         .flat_map(|(element, names)| names.iter().map(move |n| (element.kind, n.to_string())))
         .collect()
-}
-
-/// A feature's failure.
-pub fn failure(model: &Model, feature: &str) -> Error {
-    match model.outcome(&id(feature)) {
-        Some(FeatureOutcome::Failed(error)) => error.clone(),
-        other => panic!("{feature}: {other:?}"),
-    }
 }
 
 /// A built feature's solid's summary.

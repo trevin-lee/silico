@@ -26,6 +26,8 @@ mod cpu_work;
 mod example;
 #[path = "common/export_report.rs"]
 mod export_report;
+#[path = "common/fake_rebuild.rs"]
+mod fake_rebuild;
 #[path = "common/forged.rs"]
 mod forged;
 #[path = "common/holes.rs"]
@@ -38,8 +40,12 @@ mod listing;
 mod logged;
 #[path = "common/model.rs"]
 mod model;
+#[path = "common/outcomes.rs"]
+mod outcomes;
 #[path = "common/path_sweeps.rs"]
 mod path_sweeps;
+#[path = "common/planes.rs"]
+mod plane_docs;
 #[path = "common/references.rs"]
 mod references;
 #[path = "common/session.rs"]
