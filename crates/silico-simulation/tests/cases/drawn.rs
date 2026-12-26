@@ -297,6 +297,36 @@ fn drawn(name: &str, shape: &Shape, size: f64) -> Drawn {
                 }),
             }
         }
+        // Rectangles side by side, drawn out alike, and cut right across wherever one of them ends.
+        (_, [first, ..], _) => {
+            let boxes: Vec<[[f64; 2]; 2]> = shape
+                .pads
+                .iter()
+                .map(|pad| match pad.outline[..] {
+                    [Step::To(near), Step::To(_), Step::To(far), Step::To(_)] => [near, far],
+                    _ => panic!("no one has said how {name} is meshed"),
+                })
+                .collect();
+            let across = |axis: usize| {
+                let mut ends: Vec<f64> = boxes.iter().flatten().map(|end| end[axis]).collect();
+                ends.sort_by(f64::total_cmp);
+                ends.dedup();
+                cuts(&ends, size)
+            };
+            let (points, triangles) = grid(&across(0), &across(1));
+            Drawn {
+                points,
+                triangles,
+                levels: cuts(&[0.0, first.vector[2]], size),
+                has: Box::new(move |[x, y], _| {
+                    let mut boxes = boxes.iter();
+                    boxes.any(|[near, far]| {
+                        (near[0]..far[0]).contains(&x) && (near[1]..far[1]).contains(&y)
+                    })
+                }),
+                place: Box::new(|at| at),
+            }
+        }
         _ => panic!("no one has said how {name} is meshed"),
     }
 }

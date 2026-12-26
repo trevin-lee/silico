@@ -2,12 +2,15 @@
 //! what one may be, and of two fixtures that meet.
 
 use serde_json::{Value, json};
+use silico_core::Error;
 use silico_core::document::Length;
 use silico_core::simulation::von_mises;
-use silico_core::static_study::Outcome;
+use silico_core::simulation_worker::{Solver, SolverOutput, Solving, StopSolve};
+use silico_core::static_study::{Outcome, Stopped};
+use silico_protocol::Blob;
 use silico_protocol::vec3::{norm, sub};
 
-use crate::file::{self, Case, Shape, Step};
+use crate::file::{self, Case, Face, Pad, Shape, Step};
 use crate::judged::within;
 use crate::{OnBody, Road};
 
@@ -34,15 +37,94 @@ fn bar(scale: f64) -> Shape {
     bar
 }
 
+/// Plates side by side, each from its near corner to its far one and all `deep`, that make one
+/// body. Each keeps its own faces, named by its place among them: `2y0` is on the second's near
+/// side. Where two meet, one's whole side is on the others'.
+fn plates(each: &[[[f64; 2]; 2]], deep: f64) -> Shape {
+    let mut body = Shape {
+        pads: Vec::new(),
+        volume: 0.0,
+        area: 0.0,
+        automatic_size: 0.0,
+        planes: [].into(),
+        faces: [].into(),
+    };
+    for (number, &[near, far]) in (1..).zip(each) {
+        let corners = [near, [far[0], near[1]], far, [near[0], far[1]]];
+        body.pads.push(Pad {
+            origin: [0.0; 3],
+            x: [1.0, 0.0, 0.0],
+            y: [0.0, 1.0, 0.0],
+            outline: corners.map(Step::To).into(),
+            vector: [0.0, 0.0, deep],
+        });
+        let ends = [[near[0], near[1], 0.0], [far[0], far[1], deep]];
+        let size: [f64; 3] = std::array::from_fn(|axis| ends[1][axis] - ends[0][axis]);
+        body.volume += size[0] * size[1] * size[2];
+        for (axis, name) in ["x", "y", "z"].into_iter().enumerate() {
+            for (side, outward) in [-1.0, 1.0].into_iter().enumerate() {
+                let mut centre =
+                    std::array::from_fn(|axis| f64::midpoint(ends[0][axis], ends[1][axis]));
+                centre[axis] = ends[side][axis];
+                let on = |[near, far]: &&[[f64; 2]; 2]| {
+                    (0..2).all(|k| (near[k]..=far[k]).contains(&centre[k]))
+                };
+                if axis < 2 && each.iter().filter(on).count() > 1 {
+                    continue;
+                }
+                let mut normal = [0.0; 3];
+                normal[axis] = outward;
+                let area = size[(axis + 1) % 3] * size[(axis + 2) % 3];
+                body.area += area;
+                let face = Face {
+                    normal: Some(normal),
+                    radius: None,
+                    area,
+                    centre,
+                };
+                body.faces.insert(format!("{number}{name}{side}"), face);
+            }
+        }
+    }
+    let by_volume = libm::cbrt(body.volume) / 10.0;
+    body.automatic_size = by_volume.max(body.area.sqrt() / 50.0);
+    body
+}
+
+/// A solver that's given another deck than the one it's asked to solve.
+struct Wronged<'a> {
+    solver: &'a dyn Solver,
+    wrong: &'a (dyn Fn(String) -> String + Send + Sync),
+}
+
+impl Solver for Wronged<'_> {
+    fn solve_deck(
+        &self,
+        deck: Blob,
+        solving: Solving<'_>,
+        started: &dyn Fn(StopSolve),
+    ) -> Result<SolverOutput, Error> {
+        let deck = String::from_utf8(deck.into_bytes()).unwrap();
+        let deck = Blob::inline((self.wrong)(deck).into_bytes());
+        self.solver.solve_deck(deck, solving, started)
+    }
+}
+
 /// What `body` comes to on elements of `size`, of `modulus` in megapascals. Run again it comes to
 /// the same, to the bit.
-fn run(
+fn run(body: Shape, size: f64, material: [f64; 2], fixtures: Value, loads: Value) -> Outcome {
+    run_wrong(body, size, material, fixtures, loads, &|deck| deck).unwrap()
+}
+
+/// The same, the solver's deck put wrong first.
+fn run_wrong(
     body: Shape,
     size: f64,
     [modulus, ratio]: [f64; 2],
     fixtures: Value,
     loads: Value,
-) -> Outcome {
+    wrong: &(dyn Fn(String) -> String + Send + Sync),
+) -> Result<Outcome, Error> {
     let case = json!({
         "name": "extreme", "row": "", "kind": "exact", "shape": "body", "note": "",
         "material": {"elastic_modulus": modulus, "poisson_ratio": ratio},
@@ -56,14 +138,21 @@ fn run(
         name: "body",
         shape: &road.shapes["body"],
         built: &built,
-        solver: &road.solver(),
+        solver: &Wronged {
+            solver: &road.solver(),
+            wrong,
+        },
     };
     let size = Length::rounded(size).unwrap();
-    let run = || on.run(case.loads.as_deref().unwrap(), size).unwrap();
+    let run = || match on.run(case.loads.as_deref().unwrap(), size) {
+        Ok(found) => Ok(found.outcome),
+        Err(Stopped::Reading(refused)) => Err(refused),
+        Err(stopped) => panic!("{stopped:?}"),
+    };
     let found = run();
-    assert_eq!(run().outcome, found.outcome);
+    assert_eq!(run(), found);
     road.bench.assert_nothing_left();
-    found.outcome
+    found
 }
 
 /// Hooke's law has no size of its own. On a roller at its end and on two sides that meet, a bar
@@ -148,6 +237,105 @@ fn a_base_that_doesnt_move_balances_as_the_rest_does() {
     assert!(
         within(norm(sub(base, [0.0, 0.0, 1000.0])), 1e-9),
         "{base:?}"
+    );
+}
+
+/// A plate held under one corner's 5 mm and pushed down at its far end. There two forces miss by
+/// up to 26.2 times their own rounding, and by 0.43 times what's usual about them (section 7.4),
+/// by an emulation of the whole check in Python. So neither their own nor the loads' would do.
+#[test]
+fn a_force_may_miss_by_what_rounding_is_usual_about_it() {
+    let corners = [
+        [[0.0, 0.0], [5.0, 5.0]],
+        [[5.0, 0.0], [100.0, 5.0]],
+        [[0.0, 5.0], [100.0, 60.0]],
+    ];
+    let fixtures = json!([{"type": "fixed", "faces": ["1z0"]}]);
+    let loads = json!([{"type": "force", "force": 1, "share": "total", "faces": ["2x1", "3x1"], "along": "z", "reversed": true}]);
+    let outcome = run(plates(&corners, 0.3), 10.0, STEEL, fixtures, loads);
+    let missed = outcome.solved.balance.missed;
+    assert!(missed < 1.0, "{missed}");
+}
+
+/// A strip out of the side of a plate, squeezed across its end by 1 MPa on each side. With a ratio
+/// of 0 nothing else moves. There 13 forces miss by up to 1,368 times their own rounding, and 12
+/// by up to 477 times what's usual about them, by the same emulation. The 40 N of the loads let
+/// each miss by 4 × 10⁻¹¹ N, and the worst has 0.01 of the sixteenth of that.
+#[test]
+fn a_force_where_nothing_moves_may_miss_by_a_little_of_the_loads() {
+    let corners = [
+        [[0.0, 0.0], [20.0, 20.0]],
+        [[20.0, 8.0], [70.0, 12.0]],
+        [[70.0, 8.0], [80.0, 12.0]],
+    ];
+    let fixtures = json!([{"type": "fixed", "faces": ["1z0"]}]);
+    let loads =
+        json!([{"type": "pressure", "pressure": 1, "faces": ["3y0", "3y1"], "reversed": false}]);
+    let outcome = run(
+        plates(&corners, 2.0),
+        4.0,
+        [210_000.0, 0.0],
+        fixtures,
+        loads,
+    );
+    let missed = outcome.solved.balance.missed;
+    assert!(missed < 1.0, "{missed}");
+}
+
+/// The solver's deck has a load more than the study has: 1.2 × 10⁻¹⁰ N on one node that nothing
+/// moves, of a plate squeezed at its end by 80 N. That's 1.5 times the 10⁻¹² of the loads that any
+/// force may miss by, and all that lets one through there.
+#[test]
+fn a_load_just_past_what_any_force_may_miss_by_is_refused() {
+    let corners = [[[0.0, 0.0], [50.0, 20.0]], [[50.0, 0.0], [60.0, 20.0]]];
+    let fixtures = json!([{"type": "fixed", "faces": ["1x0"]}]);
+    let loads =
+        json!([{"type": "pressure", "pressure": 1, "faces": ["2y0", "2y1"], "reversed": false}]);
+    let more = |deck: String| {
+        assert!(deck.contains("\n522,5.769230769"), "it's another node");
+        deck.replacen("*CLOAD\n", "*CLOAD\n522,2,1.2E-10\n", 1)
+    };
+    let body = plates(&corners, 4.0);
+    let refused = run_wrong(body, 4.0, [210_000.0, 0.0], fixtures, loads, &more).unwrap_err();
+    let message = refused.message();
+    assert!(
+        message.ends_with(": 1 component misses by more than Silico allows for rounding, the worst by 1.5 times what's allowed"),
+        "{message}"
+    );
+    assert_eq!(
+        refused.cause(),
+        Some(
+            "node 522 misses its load by 1.2e-10 N along (0, 1, 0): 24 times the 5e-12 N Silico counts as rounding there, and 16 times is allowed"
+        )
+    );
+}
+
+/// The solver is given every load of a strip's end a tenth too large. The emulation has 17 forces
+/// miss, the worst by 0.0041667 N, 44,980 times its own rounding: 2,811 times what's allowed.
+#[test]
+fn a_load_a_tenth_too_large_is_refused() {
+    let fixtures = json!([{"type": "fixed", "faces": ["1x0"]}]);
+    let loads = json!([{"type": "force", "force": 1, "share": "each", "faces": ["1x1"], "along": "z", "reversed": true}]);
+    let larger = |deck: String| {
+        let (before, rest) = deck.split_once("*CLOAD\n").unwrap();
+        let (loads, after) = rest.split_once('*').unwrap();
+        let loads = loads.lines().map(|line| {
+            let (at, force) = line.rsplit_once(',').unwrap();
+            format!("{at},{:.12E}\n", force.parse::<f64>().unwrap() * 1.1)
+        });
+        format!("{before}*CLOAD\n{}*{after}", loads.collect::<String>())
+    };
+    let body = plates(&[[[0.0, 0.0], [60.0, 12.0]]], 0.3);
+    let refused = run_wrong(body, 3.0, STEEL, fixtures, loads, &larger).unwrap_err();
+    let message = refused.message();
+    assert!(
+        message.ends_with(": 17 components miss by more than Silico allows for rounding, the worst by 2800 times what's allowed"),
+        "{message}"
+    );
+    let cause = refused.cause().unwrap();
+    assert!(
+        cause.ends_with(" misses its load by 0.0042 N along (0, 0, 1): 45000 times the 9.3e-8 N Silico counts as rounding there, and 16 times is allowed"),
+        "{cause}"
     );
 }
 
