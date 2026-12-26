@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use silico_protocol::vec3::{cross, norm};
+use silico_protocol::vec3::{cross, norm, sub};
 
 use super::unsound::{Unsound, nodes_said};
 use super::{Mesh, Sound};
@@ -50,7 +50,11 @@ impl<'m> Skin<'m> {
         let points = points().map(|(at, weight)| (shapes(at), slopes(at), weight));
         let mut faces: BTreeMap<u32, BTreeMap<u32, Part>> = BTreeMap::new();
         for &Outward { face, nodes } in facets {
-            let places = nodes.map(|node| mesh.nodes()[node as usize]);
+            // From its own first corner. The slopes add up to 0, so where a facet stands drops out
+            // of the sums below, but only to the last bit of how far off that is: enough to bend a
+            // thin part, and no correction sees it, since it's asked for the same loads.
+            let from = mesh.nodes()[nodes[0] as usize];
+            let places = nodes.map(|node| sub(mesh.nodes()[node as usize], from));
             let parts = faces.entry(face).or_default();
             for (shapes, slopes, weight) in &points {
                 let [along, across] = [0, 1].map(|axis| {

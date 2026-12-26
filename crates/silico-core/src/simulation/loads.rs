@@ -1,7 +1,7 @@
 //! What a study's loads put on the nodes of its mesh (docs/design/simulation.md, sections 2.1
 //! and 2.2).
 
-use silico_protocol::vec3::{cross, dot, normalize};
+use silico_protocol::vec3::{cross, dot, normalize, sub};
 use silico_protocol::{FaceDescription, Surface};
 
 use super::element::{self, outer};
@@ -214,7 +214,9 @@ pub(super) fn volumes_of(mesh: &Mesh) -> (Vec<f64>, f64) {
     let points = points().map(|(at, weight)| (element::shapes(at), element::slopes(at), weight));
     for has in mesh.elements() {
         let has = has.map(|node| node as usize);
-        let places = has.map(|node| mesh.nodes()[node]);
+        // From its own first corner, as a facet's are (`Skin::new`).
+        let from = mesh.nodes()[has[0]];
+        let places = has.map(|node| sub(mesh.nodes()[node], from));
         for (shapes, slopes, weight) in &points {
             let [x, y, z] = outer(&places, slopes);
             let volume = weight * dot(cross(x, y), z);

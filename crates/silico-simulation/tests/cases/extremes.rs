@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use silico_core::Error;
 use silico_core::document::Length;
-use silico_core::simulation::von_mises;
+use silico_core::simulation::{Solved, Sound, von_mises};
 use silico_core::simulation_worker::{Solver, SolverOutput, Solving, StopSolve};
 use silico_core::static_study::{Outcome, Stopped};
 use silico_protocol::Blob;
@@ -121,11 +121,24 @@ fn run(body: Shape, size: f64, material: [f64; 2], fixtures: Value, loads: Value
 fn run_wrong(
     body: Shape,
     size: f64,
-    [modulus, ratio]: [f64; 2],
+    material: [f64; 2],
     fixtures: Value,
     loads: Value,
     wrong: &(dyn Fn(String) -> String + Send + Sync),
 ) -> Result<Outcome, Error> {
+    let run = run_meshed(body, size, material, fixtures, loads, wrong);
+    run.map(|(_, outcome)| outcome)
+}
+
+/// The same, with the mesh it was on.
+fn run_meshed(
+    body: Shape,
+    size: f64,
+    [modulus, ratio]: [f64; 2],
+    fixtures: Value,
+    loads: Value,
+    wrong: &(dyn Fn(String) -> String + Send + Sync),
+) -> Result<(Sound, Outcome), Error> {
     let case = json!({
         "name": "extreme", "row": "", "kind": "exact", "shape": "body", "note": "",
         "material": {"elastic_modulus": modulus, "poisson_ratio": ratio},
@@ -146,7 +159,7 @@ fn run_wrong(
     };
     let size = Length::rounded(size).unwrap();
     let run = || match on.run(case.loads.as_deref().unwrap(), size) {
-        Ok(found) => Ok(found.outcome),
+        Ok(found) => Ok((found.mesh, found.outcome)),
         Err(Stopped::Reading(refused)) => Err(refused),
         Err(stopped) => panic!("{stopped:?}"),
     };
@@ -361,6 +374,49 @@ fn a_strip_that_rounding_bends_is_given_as_it_is_by_hand() {
     let by_hand = bent + 6.0 * newtons * long / (5.0 * 105_000.0 * wide * thin);
     let off = (outcome.greatest_movement.value - by_hand).abs() / by_hand;
     assert!(within(off, 1e-4), "{off}");
+}
+
+/// A strip 100 × 20 × `thin` out of the side of a block 20 a side, `from` the origin along x and
+/// along y, all of it pressed along y by 100 MPa, through the strip's thickness too, on elements
+/// twice the automatic size. At a Poisson's ratio of 0 each point moves by p ÷ E times its height
+/// over the base, down, and no other way. This has the answer, and how far off that its worst node
+/// is, over the most any moves.
+fn pressed_strip(from: f64, thin: f64) -> (Solved, f64) {
+    let [side, long] = [20.0, 100.0];
+    let [low, high] = [side / 2.0, side / 2.0 + thin];
+    let boxes = [
+        [[0.0, 0.0], [side, low]],
+        [[0.0, low], [side, high]],
+        [[0.0, high], [side, side]],
+        [[side, low], [side + long, high]],
+    ];
+    let body = plates(&boxes.map(|ends| ends.map(|at| at.map(|c| from + c))), side);
+    let size = 2.0 * body.automatic_size;
+    let fixtures = json!([
+        {"type": "roller", "faces": ["1x0", "2x0", "3x0"]},
+        {"type": "roller", "faces": ["1y0"]},
+        {"type": "roller", "faces": ["1z0", "2z0", "3z0"]},
+    ]);
+    let loads = json!([{"type": "pressure", "pressure": 100, "faces": ["3y1", "4y0", "4y1"], "reversed": false}]);
+    let steel = [210_000.0, 0.0];
+    let run = run_meshed(body, size, steel, fixtures, loads, &|deck| deck);
+    let (mesh, Outcome { solved, .. }) = run.unwrap();
+    let down = |height: f64| 100.0 * height / 210_000.0;
+    let nodes = mesh.mesh().nodes().iter().zip(&solved.movements);
+    let off = nodes.map(|(at, moved)| norm(sub(*moved, [0.0, -down(at[1] - from), 0.0])));
+    let off = off.fold(0.0, f64::max) / down(side);
+    (solved, off)
+}
+
+/// A strip 10 m from the origin is loaded as it would be there. Its facets' loads, worked from
+/// places as they stand, are off by 8 × 10⁻¹³ of themselves, and that bends it by 0.9% of the
+/// farthest movement. No correction would show it, since each is asked for the same loads, and
+/// neither would the balance.
+#[test]
+fn a_strip_far_from_the_origin_is_given_as_it_is_by_hand() {
+    let (solved, off) = pressed_strip(10_000.0, 0.05);
+    assert!(solved.solves > 1, "{:?}", solved.balance);
+    assert!(within(off, 1e-4), "{off:e}");
 }
 
 /// Two rollers 10⁻⁴ rad apart barely hold a bar along y: its end leans, so that its normal is

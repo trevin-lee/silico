@@ -3,6 +3,7 @@
 
 use silico_protocol::vec3::dot;
 
+use super::super::loads::volumes_of;
 use super::super::skin::{Part, outward};
 use super::super::*;
 use super::block::block;
@@ -158,6 +159,31 @@ fn a_closed_skin_holds_the_volume_within_it() {
         }
         near(all, [0.0; 3], 1e-11);
         assert!((volume - 24_000.0).abs() < 1e-9, "{volume}");
+    }
+}
+
+/// A facet has the same parts wherever it stands, and an element the same volumes. These places
+/// are whole 32nds of a millimetre, 10 m from the origin along each axis too, so a double holds
+/// each of them, and how far each is from another, exactly: the parts are the same to the bit.
+/// Summed from places as they stand, a side 1/16 mm long there would be off by some 10⁻¹¹ of
+/// itself. The block is that thin, flat and then bent.
+#[test]
+fn a_facet_far_from_the_origin_has_the_same_parts() {
+    let cells = [4, 2, 1];
+    for bend in [0.0, 1.0 / 64.0] {
+        let [here, there] = [0.0, 10_000.0].map(|from| {
+            block(cells, |[u, v, w]| {
+                let [x, y] = [64.0 * u, 16.0 * v];
+                [x + from, y - from, w / 16.0 + bend * x * x / 16.0 + from]
+            })
+        });
+        let [here, there] = [&here, &there].map(|mesh| {
+            let sound = Sound::unchecked(mesh, &facets(cells));
+            let skin = Skin::new(&sound);
+            let parts = |face| skin.parts(face).unwrap().clone();
+            ([1, 2, 3, 4, 5, 6].map(parts), volumes_of(mesh))
+        });
+        assert_eq!(here, there);
     }
 }
 
