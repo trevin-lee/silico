@@ -1112,3 +1112,7 @@ crates/silico-core/src/fake.rs | Symbolic::topology | delete field vertices from
 crates/silico-core/src/fake.rs | Symbolic::summary | delete field bounds from struct Measured expression | #770
 crates/silico-core/src/fake.rs | step_counts | delete field vertices from struct ElementCounts expression | #770
 crates/silico-core/src/fake.rs | Measured::swept | replace == with != | #770
+# `Small::off`'s `length > 0.0` as `>=`: a piece, and a triangle with no area, have a normal of
+# no length, so the mutant divides 0 by 0, or, where the length alone rounds to 0, something by
+# 0, and `f64::min` takes the other number each time.
+crates/silico-kernel/src/growth.rs | Small::off | replace > with >= | #846
