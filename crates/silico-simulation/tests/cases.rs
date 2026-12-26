@@ -38,8 +38,8 @@ use silico_core::document::{Length, Proportion};
 use silico_core::kernel::KernelWorker;
 use silico_core::mesh_worker::Mesher;
 use silico_core::simulation::{
-    Along, Deck, Elastic, Fixture, ForceLoad, Held, Judged, Load, Loaded, Pair, Share, Skin,
-    Solved, Static,
+    Along, Deck, Elastic, Fault, Fixture, ForceLoad, Held, Judged, Load, Loaded, Pair, Share, Skin,
+    Solved, Sound, Static, Strayed,
 };
 use silico_core::simulation_worker::{
     SimulationWorkers, SolveLimits, Solver, SolverOutput, Solving, StopSolve,
@@ -53,6 +53,14 @@ use body::Built;
 use drawn::{Drawer, between_ellipses};
 use file::{Case, Expected, InTurn, Kind, Shape, Where};
 use found::{Found, Read, at_point};
+
+/// A face of a mesh that no kernel described.
+const UNDESCRIBED: FaceDescription = FaceDescription {
+    surface: Surface::Other,
+    area: 0.0,
+    centroid: [0.0; 3],
+    orientation: FaceOrientation::Forward,
+};
 
 /// The case of a mesh too large for the hosted Mac: 7 GB, of which a solve may have half
 /// (section 7.6).
@@ -391,14 +399,14 @@ const THIN: [&str; 1] = ["thin_strip_from_block"];
 /// are named.
 fn say_solved(name: &str, solved: &Solved) {
     let balance = &solved.balance;
-    let off = solved
-        .off
-        .map(|off| format!(", a known answer {off:.2e} off"));
+    let strayed = solved.strayed.map(|Strayed { missed, again }| {
+        format!(", {missed:.2e} of a known answer missed and {again:.2e} of that again")
+    });
     say(&format!(
         "  {name}: {} solves, the last a correction of {:.2e}{}; the worst force off by {:.2} roundings at first and {:.2} at last, and the worst hold by {:.2}",
         solved.solves,
         solved.last_correction,
-        off.unwrap_or_default(),
+        strayed.unwrap_or_default(),
         balance.first,
         balance.missed,
         balance.slipped
@@ -409,6 +417,49 @@ fn say_solved(name: &str, solved: &Solved) {
         "{name}'s first answer was off by {} roundings",
         balance.first
     );
+}
+
+/// What `ccx` makes of these forces on `mesh`, by as many solves as the core asks for.
+fn solved(
+    name: &str,
+    mesh: &Sound,
+    material: Elastic,
+    held: &BTreeMap<u32, Held>,
+    forces: &[[Pair; 3]],
+    solver: &dyn Solver,
+) -> Result<Solved, Fault> {
+    let answered = |forces: &[[Pair; 3]]| {
+        let deck = Deck::write(&Static {
+            mesh,
+            material,
+            fixtures: &[],
+            loads: &[],
+            held,
+            forces,
+        });
+        let deck = deck.unwrap().unwrap();
+        let solving = Solving {
+            id: "y0000001",
+            name,
+            nodes: mesh.mesh().nodes().len() as u64,
+            elements: mesh.mesh().elements().len() as u64,
+        };
+        let text = Blob::inline(deck.text().as_bytes().to_vec());
+        let output = solver.solve_deck(text, solving, &|_| {}).unwrap();
+        let movements = output.movements(&deck).unwrap();
+        (deck, movements)
+    };
+    let (deck, movements) = answered(forces);
+    let mut judged = Judged::first(deck, movements)?;
+    loop {
+        match judged {
+            Judged::Given(solve) => return Ok(solve),
+            Judged::Again(so_far) => {
+                let (deck, movements) = answered(so_far.loads());
+                judged = so_far.and(&deck, &movements)?;
+            }
+        }
+    }
 }
 
 /// NAFEMS LE10, whose holds no study can ask for: the deck, the solve, and the stress alone.
@@ -458,46 +509,16 @@ fn le10(case: &Case, solver: &dyn Solver) -> Vec<Vec<Read>> {
         megapascals: 1.0,
         reversed: false,
     };
-    let described = FaceDescription {
-        surface: Surface::Other,
-        area: 0.0,
-        centroid: [0.0; 3],
-        orientation: FaceOrientation::Forward,
-    };
-    let loaded = Loaded::new(&Skin::new(&mesh), &[described.clone(), described], &[down]).unwrap();
-    let held = held.collect();
-    let solved = |forces: &[[Pair; 3]]| {
-        let deck = Deck::write(&Static {
-            mesh: &mesh,
-            material: elastic(case),
-            fixtures: &[],
-            loads: &[],
-            held: &held,
-            forces,
-        });
-        let deck = deck.unwrap().unwrap();
-        let solving = Solving {
-            id: "y0000001",
-            name: &case.name,
-            nodes: mesh.mesh().nodes().len() as u64,
-            elements: mesh.mesh().elements().len() as u64,
-        };
-        let text = Blob::inline(deck.text().as_bytes().to_vec());
-        let output = solver.solve_deck(text, solving, &|_| {}).unwrap();
-        let movements = output.movements(&deck).unwrap();
-        (deck, movements)
-    };
-    let (deck, movements) = solved(&loaded.forces);
-    let mut judged = Judged::first(deck, movements).unwrap();
-    let solve = loop {
-        match judged {
-            Judged::Given(solve) => break solve,
-            Judged::Again(so_far) => {
-                let (deck, movements) = solved(so_far.loads());
-                judged = so_far.and(&deck, &movements).unwrap();
-            }
-        }
-    };
+    let loaded = Loaded::new(&Skin::new(&mesh), &[UNDESCRIBED; 2], &[down]).unwrap();
+    let solve = solved(
+        &case.name,
+        &mesh,
+        elastic(case),
+        &held.collect(),
+        &loaded.forces,
+        solver,
+    );
+    let solve = solve.unwrap();
     say_solved(&case.name, &solve);
     let read = |row: &Expected| match row.at {
         Where::At(point) => vec![at_point(&mesh, &solve, row, point)],

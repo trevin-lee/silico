@@ -7,7 +7,8 @@ use silico_protocol::vec3::norm;
 use super::super::balance::{allowed, judged, left, slips, unbalanced};
 use super::super::element::{Worked, work};
 use super::super::*;
-use super::block::{Case, SAID, block, recorded};
+use super::block::{Case, SAID, block, nearest, recorded};
+use super::direct::Direct;
 
 /// A turn of 30° about (1, 2, 2) ÷ 3, so no axis stays one: Rodrigues' formula, with a cosine
 /// of √3 ÷ 2 and a sine of a half.
@@ -38,7 +39,9 @@ pub(super) fn pulled(set: impl Fn([f64; 3]) -> [f64; 3]) -> (Case, Vec<[f64; 3]>
     (case, moved.collect())
 }
 
-/// What `ccx`'s first answer to `deck` comes to, where it moves the nodes by `movements`.
+/// What `ccx`'s first answer to `deck` comes to, where it moves the nodes by `by`. A fault that
+/// rounding could be is told only once the solver has done a known answer, and the tests' own does
+/// that.
 pub(super) fn first(deck: &Deck, by: &[[f64; 3]]) -> Result<Judged, Fault> {
     let results = recorded(deck, by);
     let answer = Answer {
@@ -46,7 +49,19 @@ pub(super) fn first(deck: &Deck, by: &[[f64; 3]]) -> Result<Judged, Fault> {
         said: SAID,
         results: Some(&results),
     };
-    Judged::first(deck.clone(), movements(deck, &answer)?)
+    let mut judged = Judged::first(deck.clone(), movements(deck, &answer)?)?;
+    let missed = deck.missed(by)?;
+    loop {
+        match judged {
+            Judged::Again(so_far) if so_far.loads() != missed => {
+                let mut asked = deck.clone();
+                asked.forces = nearest(so_far.loads());
+                let moved = Direct::new(deck).moved(&asked.forces);
+                judged = so_far.and(&asked, &moved)?;
+            }
+            judged => return Ok(judged),
+        }
+    }
 }
 
 /// What's given of that answer as it is: where it misses anything, once another solve that has

@@ -330,24 +330,33 @@ fn each_fault_is_said_as_the_design_has_it() {
         ": corrected twice, 1 component still misses by more than Silico allows for rounding"
     ));
     // What to do about this one is the mesh's to say (known.rs).
-    let strayed = |off| said(Fault::Strayed { off });
-    assert_eq!(strayed(14.5).code(), ErrorCode::InvalidResult);
+    let strayed = |again| {
+        let missed = 0.06;
+        said(Fault::Strayed {
+            strayed: Strayed { missed, again },
+            reads: 32.4,
+        })
+    };
+    assert_eq!(strayed(1.0).code(), ErrorCode::InvalidResult);
     assert_eq!(
-        strayed(14.5).message(),
-        "y0000001 \"Bracket under load\": the arithmetic can't carry this solve: asked to move the part as one piece, which it should do exactly, the solver came back 1,450% off"
+        strayed(1.0).message(),
+        "y0000001 \"Bracket under load\": the arithmetic can't carry this solve: asked to move the part as one piece, the solver missed some of the movement, and asked for exactly what it missed, it missed 100% of that again. Each correction leaves that share of what's wrong, and an answer is given only where it's 3% or less"
     );
     assert_eq!(
-        (strayed(14.5).cause(), strayed(14.5).suggestion()),
+        (strayed(1.0).cause(), strayed(1.0).suggestion()),
         (None, None)
     );
-    for (off, percent) in [
+    for (again, percent) in [
+        (0.038, "3.8"),
+        (0.106_7, "10.7"),
+        (0.999_6, "100"),
         (1.019_7, "102"),
-        (0.100_000_4, "10.00004"),
-        (9.996, "1,000"),
-        (32.449, "3,240"),
+        (0.030_000_04, "3.000004"),
+        (10.496, "1,050"),
     ] {
-        let words = format!(" came back {percent}% off");
-        assert!(strayed(off).message().ends_with(&words), "{}", strayed(off));
+        let words = format!(", it missed {percent}% of that again. ");
+        let strayed = strayed(again);
+        assert!(strayed.message().contains(&words), "{strayed}");
     }
     let unbalanced = |solve, misses| {
         said(Fault::Unbalanced {
@@ -401,6 +410,22 @@ fn each_fault_is_said_as_the_design_has_it() {
         Some(
             "node 812 is held along (0.6, 0, 0.8), and moves by 1e-6 mm, and a direct solve's rounding can leave 9.8e-7 mm there"
         )
+    );
+    let asked_again = said(Fault::Unbalanced {
+        solve: Solve::Missed,
+        misses: 1,
+        of: Missed::Load,
+        times: 2.0,
+        node: 811,
+        along: [0.0, 0.0, 1.0],
+        by: 1e-6,
+        may: 1e-6,
+    });
+    assert!(
+        asked_again.message().contains(
+            ": the solver's answer to what it missed of the known movement doesn't balance what it was given: "
+        ),
+        "{asked_again}"
     );
     let refused = said(Fault::Refused {
         complaint: "*ERROR reading *NODE".into(),

@@ -387,6 +387,68 @@ pub fn between_ellipses(out: usize) -> Drawn {
     }
 }
 
+/// A bar 40 × 40 mm and `long` along y; beside it, its middle `off` from the bar's end, a block
+/// `side` each way; and between them, 40 mm across, a wire `thin` square, which goes in and out at
+/// half the bar's height and to and fro between a tenth of it and nine in `legs` legs, an even
+/// number. No element is longer than `size`, and `place` puts it where a test wants it.
+pub fn hung_by_a_wire(
+    [long, off, side]: [f64; 3],
+    (thin, legs): (f64, usize),
+    size: f64,
+    place: impl Fn([f64; 3]) -> [f64; 3] + 'static,
+) -> Drawn {
+    let about = |at: f64, half: f64| [at - half, at + half];
+    let mut boxes = vec![
+        [[0.0, 40.0], [0.0, long], [0.0, 40.0]],
+        [
+            [80.0, 80.0 + side],
+            about(off, side / 2.0),
+            about(20.0, side / 2.0),
+        ],
+    ];
+    let half = thin / 2.0;
+    let apart = 40.0 / legs as f64;
+    let ups: Vec<f64> = (0..=legs)
+        .map(|turn| match turn {
+            0 => 20.0,
+            turn if turn == legs => 20.0,
+            turn if turn % 2 == 1 => 36.0,
+            _ => 4.0,
+        })
+        .collect();
+    let legs: Vec<f64> = (0..legs)
+        .map(|leg| 40.0 + apart * (leg as f64 + 0.5))
+        .collect();
+    for (leg, ups) in legs.iter().zip(ups.windows(2)) {
+        let up = [ups[0].min(ups[1]) - half, ups[0].max(ups[1]) + half];
+        boxes.push([about(*leg, half), about(off, half), up]);
+    }
+    let from = [40.0].into_iter().chain(legs.iter().map(|leg| leg - half));
+    let to = legs.iter().map(|leg| leg + half).chain([80.0]);
+    for ((from, to), up) in from.zip(to).zip(ups) {
+        boxes.push([[from, to], about(off, half), about(up, half)]);
+    }
+    let [across, along, levels] = [0, 1, 2].map(|axis| {
+        let mut ends: Vec<_> = boxes.iter().flat_map(|of| of[axis]).collect();
+        ends.sort_by(f64::total_cmp);
+        ends.dedup();
+        cuts(&ends, size)
+    });
+    let (points, triangles) = grid(&across, &along);
+    Drawn {
+        points,
+        triangles,
+        levels,
+        has: Box::new(move |[x, y], z| {
+            let at = [x, y, z];
+            let holds =
+                |of: &[[f64; 2]; 3]| of.iter().zip(at).all(|(of, at)| of[0] < at && at < of[1]);
+            boxes.iter().any(holds)
+        }),
+        place: Box::new(place),
+    }
+}
+
 /// `x` and `y` along the axes, `turn` of the way round from the first to the second, and just on
 /// each at its end.
 fn round(x: f64, y: f64, turn: f64, z: f64) -> [f64; 3] {

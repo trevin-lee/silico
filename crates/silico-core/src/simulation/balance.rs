@@ -19,6 +19,11 @@ const ROUNDING: f64 = f64::EPSILON;
 /// How many times what rounding is worth a force may miss by.
 pub(super) const MOST_MISS: f64 = 16.0;
 
+/// And the most that rounding can have a solve miss its load by, however little of it a part's
+/// joint leaves the solver. 32.4 is the most it has, of a wire wound in 64 legs, and the least
+/// that a deck put wrong has is 23,687.
+pub(super) const MOST_ROUNDING: f64 = 1000.0;
+
 /// The share of the whole load that any force may miss by, however little rounding is worth
 /// where it is.
 const LEAST_MISS: f64 = 1e-12;
