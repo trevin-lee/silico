@@ -1070,6 +1070,11 @@ crates/silico-core/src/sketch_feature.rs | prism_direction | replace * with / | 
 # for the same reason, `outer_edges` being among those lists: a miss of it needs a second
 # line, not a test.)
 crates/silico-protocol/src/history.rs | Topology::validate | replace < with <= | #762
+# Equivalent (#773): the documents asked for before one that has just opened, `d.number <
+# number` as `<=`: they differ only where a listed document has the new one's number, and
+# each open takes the next number (`opened_next`, `opens` counted up first), so no two have
+# the same.
+crates/silico-app-gpui/src/documents.rs | Documents<P>::opened | replace < with <= | #773
 # Equivalent (#770): the milestone mutants' m15 and m17.
 # `sweep_along`'s `not_done: -1` before the bridge is asked, as `1`: only `unbuilt` reads
 # `facts`, and only where the bridge gave no shape. The bridge gives none in one place, just

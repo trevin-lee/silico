@@ -9066,8 +9066,11 @@ dependencies = [
 name = "silico-ui"
 version = "0.0.0"
 dependencies = [
+ "directories",
  "silico-core",
  "silico-protocol",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]

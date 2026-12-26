@@ -25,7 +25,7 @@ const OWN: f64 = 1.927_050_983_124_842_4;
 const OTHER: f64 = -0.309_016_994_374_947_45;
 
 /// The corners each midnode lies between.
-const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+pub(super) const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 
 /// What a mesh's movements come to.
 #[derive(Debug, Clone, PartialEq)]
@@ -122,6 +122,31 @@ fn points() -> [[f64; 4]; 4] {
     points
 }
 
+/// Where an element is judged ([`folded`]): at its ten nodes, and at the four points it's
+/// worked at. How its shape functions change is given for each.
+pub(super) fn judged() -> [[[f64; 3]; 10]; 14] {
+    let worked = points();
+    std::array::from_fn(|point| {
+        slopes(match point {
+            0..4 => share(&[point], 1.0),
+            4..10 => share(&EDGES[point - 4], 0.5),
+            _ => worked[point - 10],
+        })
+    })
+}
+
+/// The point that's `each` of these corners, and none of the others.
+fn share(corners: &[usize], each: f64) -> [f64; 4] {
+    std::array::from_fn(|corner| if corners.contains(&corner) { each } else { 0.0 })
+}
+
+/// Whether an element with nodes at `places` turns inside out, or has no volume, at any of the
+/// points it's [`judged`] at.
+pub(super) fn folded(places: &[[f64; 3]; 10], judged: &[[[f64; 3]; 10]; 14]) -> bool {
+    let mut at = judged.iter().map(|slopes| outer(places, slopes));
+    at.any(|jacobian| determinant(&jacobian).is_none())
+}
+
 /// How each corner's share changes along the element's own three axes, which run from its
 /// first corner to the others.
 const CORNERS: [[f64; 3]; 4] = [
@@ -131,9 +156,20 @@ const CORNERS: [[f64; 3]; 4] = [
     [0.0, 0.0, 1.0],
 ];
 
-/// How each of the ten nodes' shape functions changes along those axes, `at` a point's shares
-/// L: a corner's is L(2L − 1), and a midnode's 4 times its two corners' shares.
-fn slopes(at: [f64; 4]) -> [[f64; 3]; 10] {
+/// The ten nodes' shape functions, `at` a point's shares L of the corners: a corner's is
+/// L(2L − 1), and a midnode's 4 times its two corners' shares.
+pub(super) fn shapes(at: [f64; 4]) -> [f64; 10] {
+    std::array::from_fn(|node| match node.checked_sub(4) {
+        None => at[node] * (2.0 * at[node] - 1.0),
+        Some(edge) => {
+            let [a, b] = EDGES[edge];
+            4.0 * at[a] * at[b]
+        }
+    })
+}
+
+/// How each of them changes along the element's axes there.
+pub(super) fn slopes(at: [f64; 4]) -> [[f64; 3]; 10] {
     std::array::from_fn(|node| {
         std::array::from_fn(|axis| match node.checked_sub(4) {
             None => (4.0 * at[node] - 1.0) * CORNERS[node][axis],
@@ -166,16 +202,7 @@ impl Point {
     /// None where the element turns inside out there, or has no volume.
     fn new(places: &[[f64; 3]; 10], slopes: &[[f64; 3]; 10]) -> Option<Self> {
         let j = outer(places, slopes);
-        // The cofactors of j's first row, and so its determinant.
-        let first = [
-            j[1][1] * j[2][2] - j[1][2] * j[2][1],
-            j[1][2] * j[2][0] - j[1][0] * j[2][2],
-            j[1][0] * j[2][1] - j[1][1] * j[2][0],
-        ];
-        let determinant = j[0][0] * first[0] + j[0][1] * first[1] + j[0][2] * first[2];
-        if !(determinant.is_finite() && determinant > 0.0) {
-            return None;
-        }
+        let (first, determinant) = determinant(&j)?;
         let inverse = [
             [
                 first[0] / determinant,
@@ -243,8 +270,20 @@ impl Point {
     }
 }
 
+/// The cofactors of a Jacobian's first row, and so its determinant. None where the element
+/// turns inside out there, or has no volume.
+fn determinant(j: &Square) -> Option<([f64; 3], f64)> {
+    let first = [
+        j[1][1] * j[2][2] - j[1][2] * j[2][1],
+        j[1][2] * j[2][0] - j[1][0] * j[2][2],
+        j[1][0] * j[2][1] - j[1][1] * j[2][0],
+    ];
+    let determinant = j[0][0] * first[0] + j[0][1] * first[1] + j[0][2] * first[2];
+    (determinant.is_finite() && determinant > 0.0).then_some((first, determinant))
+}
+
 /// Σ a ⊗ b over ten nodes.
-fn outer(a: &[[f64; 3]; 10], b: &[[f64; 3]; 10]) -> Square {
+pub(super) fn outer(a: &[[f64; 3]; 10], b: &[[f64; 3]; 10]) -> Square {
     let mut sum = [[0.0; 3]; 3];
     for (a, b) in a.iter().zip(b) {
         for (row, part) in sum.iter_mut().zip(a) {

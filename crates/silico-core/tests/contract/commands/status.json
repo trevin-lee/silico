@@ -2,7 +2,7 @@
   "request": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "`status`'s request: what the session holds, answered at once, even while another of its\ncommands runs. It never reads the file.",
+    "description": "`status`'s request: what the session holds, answered at once, even while another of its\ncommands runs. Its answer never waits on the file.",
     "properties": {
       "session": {
         "description": "The session's ID, as `open` gave it.",
@@ -32,7 +32,7 @@
           },
           {
             "const": "changed",
-            "description": "Other bytes. With no transaction open, the session reloads them itself (`reload`);\ninside one, its `commit` is refused as a `conflict` until it rolls back. A file this\nsession's own save left part written reads `changed` too, and isn't reloaded: the\nnext save says where its old text is.",
+            "description": "Other bytes. With no transaction open, the session reloads them itself (`reload`);\ninside one, a `commit` that would write over them is refused as a `conflict` until\nthe session rolls back. A file this session's own save left part written reads\n`changed` too, and isn't reloaded: the next save says where its old text is.",
             "type": "string"
           },
           {

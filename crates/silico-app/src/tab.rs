@@ -22,6 +22,9 @@ use silico_core::extend::End;
 use silico_core::kernel::Clients;
 use silico_core::sketch_tools::{AddToken, OfferChoice, OfferRequest, RelateEdit, RelationTool};
 use silico_core::timeline::{Entry, Health};
+use silico_ui::words::{nothing_to_save_words, saved_words};
+
+pub use silico_ui::words::said;
 
 use crate::changes::{self, Changes};
 use crate::dialog::{Dialog, Kind, Standing, feature_node, quoted};
@@ -37,6 +40,11 @@ use crate::toast::Toast;
 /// session moved on before it was sent, so it was overtaken, and isn't sent again (SD7: its
 /// requests are made against the revision its add or edit made).
 pub const OVERTAKEN: &str = "The dimension's choice wasn't applied: the sketch changed after it was placed (another edit came first), so it isn't sent again";
+
+/// What a close says of a dimension's text it lets go: its sketch can't be read, so there's
+/// nothing to set it on ([`Tab::send_typed`]).
+pub const BOX_UNREAD: &str =
+    "The dimension typed wasn't set: its sketch can't be read, so its box was closed";
 
 /// What a feature's mark says: its first problem's (or warning's) message, its cause and
 /// the elements it names, if it has them, and how many elements are at fault in all (more
@@ -786,20 +794,6 @@ pub fn stepped_words(undo: bool, label: Option<&str>) -> String {
     }
 }
 
-/// What Save says of a document that matches its file, `name` (the prototype's `save`).
-pub fn nothing_to_save_words(name: &str) -> String {
-    format!("Nothing to save: {name} matches the file.")
-}
-
-/// What a save says once it has written `name`, the session at `revision` after it, if its
-/// answer says (the prototype's `save`, with its check icon).
-pub fn saved_words(name: &str, revision: Option<u64>) -> String {
-    match revision {
-        Some(revision) => format!("Saved {name} (revision {revision})"),
-        None => format!("Saved {name}"),
-    }
-}
-
 /// How far a rebuild the person stopped got, once `status` says it stopped: as `status`
 /// counts its plan's steps, or not counted (`status` gives no count).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1007,11 +1001,10 @@ enum Under {
         sent_at: Revision,
         running: Running<Begun>,
     },
-    /// A commit, and whether `status` had last found the file unchanged as it was sent.
+    /// A commit.
     Commit {
         running: Running<Committed>,
         then_close: bool,
-        matched: bool,
     },
     /// A rollback, and what Cancel or revert it lands ([`Tab::land`]) where it answers.
     Rollback {
@@ -1210,6 +1203,41 @@ impl Under {
             // from.
             | Under::Replace { .. } => None,
         }
+    }
+
+    /// Cancelled, if it holds a close ([`Tab::holds_close`]): one that has done its work
+    /// answers all the same.
+    fn stop(&self) {
+        match self {
+            Under::Move { running, .. } => running.cancel(),
+            Under::Suppress { running, .. } => running.cancel(),
+            Under::Remove { running, .. } => running.cancel(),
+            Under::Add { running, .. } | Under::AddSketch { running, .. } => running.cancel(),
+            Under::Base { running, .. } => running.cancel(),
+            Under::Restore { running, .. } => running.cancel(),
+            Under::Replace { running, .. } => running.cancel(),
+            Under::SketchEdit { running, .. } | Under::SketchAdd { running, .. } => {
+                running.cancel()
+            }
+            Under::SketchJoin { running, .. } => running.cancel(),
+            Under::SketchCut { running, .. } => running.cancel(),
+            Under::DimensionValue { running, .. } | Under::OfferField { running, .. } => {
+                running.cancel()
+            }
+            Under::Relate { running, .. } => match running {
+                RelateRunning::Sketch(running) => running.cancel(),
+                RelateRunning::Field(running) => running.cancel(),
+            },
+            Under::Begin { .. }
+            | Under::Commit { .. }
+            | Under::SaveAs { .. }
+            | Under::Rollback { .. }
+            | Under::Step { .. }
+            | Under::Close(_)
+            | Under::Load { .. }
+            | Under::ReloadRead { .. }
+            | Under::Judge { .. } => false,
+        };
     }
 }
 
@@ -1611,8 +1639,9 @@ pub struct Tab {
     /// it again before its row is scrolled to, as SolidWorks and Fusion reveal their tree;
     /// the browser shown lets it go.
     pub reveal_browser: bool,
-    /// A save or a revert that was to close the tab was refused: the tab stays, and a quit
-    /// waiting on it stops ([`take_close_refused`](Self::take_close_refused)).
+    /// A save or a revert that was to close the tab, or a save with Don't save's close waiting
+    /// behind it, was refused: the tab stays, and a quit waiting on it stops
+    /// ([`take_close_refused`](Self::take_close_refused)).
     close_refused: bool,
     /// A Save As found a file at the path it was given, and wasn't to replace it: the path,
     /// and whether the Save As was to close the tab, for the window to ask whether to
@@ -1965,17 +1994,6 @@ fn in_timeline_order(features: &mut [FeatureId], entries: &[Entry]) {
             .position(|entry| entry.id == *feature)
             .unwrap_or(usize::MAX)
     });
-}
-
-/// What a refusal says to the person: its first error's message and suggestion.
-pub fn said(problems: &Problems) -> String {
-    problems.errors().first().map_or_else(
-        || "refused".to_owned(),
-        |error| match error.suggestion() {
-            Some(suggestion) => format!("{} ({suggestion})", error.message()),
-            None => error.message().to_owned(),
-        },
-    )
 }
 
 impl Tab {
@@ -2487,12 +2505,12 @@ impl Tab {
         }
     }
 
-    /// Everything the dialog holds back sent, before a save or a Save As that closes the tab
-    /// is queued: an arrow's drag under way let go of and the value it held (#480's review,
-    /// R2-1), and a box of one body's waiting behind an edit of its feature (#483), queued
-    /// behind that edit and ahead of the save. So what the save writes is what the dialog
-    /// shows, which then stays as it is while the tab closes, the rest of the stream asking
-    /// nothing.
+    /// Everything the dialog holds back sent, as a close is asked for, and again before a save
+    /// or a Save As that closes the tab is queued: an arrow's drag under way let go of and the
+    /// value it held (#480's review, R2-1), and a box of one body's waiting behind an edit of
+    /// its feature (#483), queued behind that edit and ahead of the save. So what the save
+    /// writes is what the dialog shows, which then stays as it is while the tab closes, the
+    /// rest of the stream asking nothing.
     fn flush_held<P: Clients + 'static>(&mut self, sessions: &Arc<Sessions<P>>) {
         let arrow = self.grip.holding();
         if arrow {
@@ -3035,7 +3053,7 @@ impl Tab {
 
     /// Whether the newest `status` is of the tab's own newest revision: no answer came
     /// after it, so its transaction's counts are the session's now.
-    fn synced(&self) -> bool {
+    pub fn synced(&self) -> bool {
         self.revision == self.status_revision
     }
 
@@ -3326,8 +3344,66 @@ impl Tab {
     /// Whether a change of the tab's is still to answer: an edit in flight or queued, or a
     /// move, a suppression, a deletion, an add, a sketch edit, or a drag, queued or running
     /// ([`changing`](Self::changing)). An undo asked meanwhile waits behind it.
-    fn change_under_way(&self) -> bool {
+    pub fn change_under_way(&self) -> bool {
         !self.edits.idle() || self.changing()
+    }
+
+    /// Whether a close of the tab waits for it (#802): a change is still to answer, or a
+    /// Restore is, whose text is only being read.
+    pub fn holds_close(&self) -> bool {
+        self.change_under_way() || self.restoring()
+    }
+
+    /// What the oldest change still to answer is made to, by the name the browser gives it:
+    /// the feature an edit is of, or the sketch open. None for what else is asked of a feature
+    /// (a move, a suppression, a deletion, an add, a Restore), nor for an edit waiting beside
+    /// one, which may be the older.
+    pub fn change_on(&self) -> Option<String> {
+        if let Some(flying) = &self.edits.in_flight {
+            return Some(self.name_of(&flying.field.0));
+        }
+        if self.sketch.is_some() {
+            return Some(self.sketch_name());
+        }
+        if self.changing() || self.restoring() {
+            return None;
+        }
+        self.edits.queue.iter().find_map(|queued| match queued {
+            Queued::Edit(edit, _) => Some(self.name_of(&edit.feature)),
+            _ => None,
+        })
+    }
+
+    /// Each change sent and still to answer cancelled, through its own handle: it's to be
+    /// dropped (Don't save), so nothing waits for it.
+    fn stop_changes(&mut self) {
+        if let Some(flying) = &self.edits.in_flight {
+            flying.running.cancel();
+        }
+        for under in &self.under {
+            under.stop();
+        }
+        if let Some(drag) = &mut self.drag {
+            drag.stop();
+        }
+    }
+
+    /// Whether the tab closes with its edits dropped (Don't save), or its close is sent: what
+    /// a change answers till then is said nowhere, and none is sent ([`advance`]).
+    ///
+    /// [`advance`]: Self::advance
+    fn dropping(&self) -> bool {
+        let revert = |queued: &Queued| matches!(queued, Queued::Revert { then_close: true });
+        let rollback = |under: &Under| {
+            matches!(
+                under,
+                Under::Rollback {
+                    then_close: true,
+                    ..
+                } | Under::Close(_)
+            )
+        };
+        self.edits.queue.iter().any(revert) || self.under.iter().any(rollback)
     }
 
     /// The name of the sketch open, as its browser row gives it ("Sketch" until it's added
@@ -3559,6 +3635,9 @@ impl Tab {
         self.read_check(sessions);
         self.sketch_requests(sessions);
         self.drive_drag(sessions);
+        if self.dropping() {
+            self.message = None;
+        }
         self.read_sketches(sessions);
         self.retry_waiting(sessions);
         self.measure(sessions);
@@ -3980,7 +4059,6 @@ impl Tab {
             Under::Commit {
                 running,
                 then_close,
-                matched,
             } => match running.try_take() {
                 Ok(response) => {
                     self.reload_after_end(sessions, response.session.as_ref());
@@ -3988,41 +4066,36 @@ impl Tab {
                     // Said once the core has answered (the prototype's `save`): what it
                     // wrote, and the session's revision after it; or, finding the document
                     // the one `begin` saw, that it wrote nothing, and the file matches, if
-                    // that's known: `status` found it unchanged as the commit was sent and
-                    // finds it so now, at the commit's revision (no reload since). The core
-                    // writes nothing too of a file changed or gone since (an unchanged
-                    // transaction loses nothing), which the reload's banner tells. Not of a
-                    // save to close, whose tab goes.
+                    // the commit's own read found it so. The core writes nothing too of a
+                    // file changed or gone since (an unchanged transaction loses nothing),
+                    // and says so (`outside`): the reload's banner tells of a change it
+                    // reloads, and the status bar of any other. Not of a save to close,
+                    // whose tab goes.
                     if let Ok(committed) = &response.result
                         && !then_close
                     {
                         let name = self.name().to_owned();
-                        let matches = matched
-                            && self.disk_unchanged()
-                            && response
-                                .session
-                                .as_ref()
-                                .is_some_and(|session| session.revision == self.status_revision);
                         let toast = if committed.written {
                             let revision = response
                                 .session
                                 .as_ref()
                                 .map(|session| session.revision.number());
                             Some(Toast::check(saved_words(&name, revision)))
-                        } else if matches {
+                        } else if committed.outside.is_none() {
                             Some(Toast::info(nothing_to_save_words(&name)))
                         } else {
                             None
                         };
                         self.toasts.extend(toast);
                     }
-                    self.ended(response.result.map(|_| ()), then_close, close);
+                    let result = response.result.map(|_| ());
+                    let closes = (result.is_err() && self.call_off_revert()) || then_close;
+                    self.ended(result, closes, close);
                     None
                 }
                 Err(running) => Some(Under::Commit {
                     running,
                     then_close,
-                    matched,
                 }),
             },
             Under::SaveAs {
@@ -4050,13 +4123,15 @@ impl Tab {
                                 // canonical form): a Save, sent next, after the rollback of a
                                 // transaction it began (nothing to save then, but a close).
                                 self.edits.queue.push_front(Queued::Save { then_close });
-                            } else if advice == Some(silico_core::file::REPLACE_ADVICE) {
-                                // Whether to replace it is asked; a Cancel then refuses the
-                                // close, if it was to close.
-                                self.replace_asked = Some((path, then_close));
                             } else {
-                                self.message = Some(said(&problems));
-                                self.close_refused |= then_close;
+                                let closes = self.call_off_revert() || then_close;
+                                if advice == Some(silico_core::file::REPLACE_ADVICE) {
+                                    // Whether to replace it is asked; a Cancel then refuses
+                                    // the close, if it was to close.
+                                    self.replace_asked = Some((path, closes));
+                                } else {
+                                    self.ended(Err(problems), closes, close);
+                                }
                             }
                         }
                     }
@@ -4775,8 +4850,7 @@ impl Tab {
 
     /// A save's, a Save As's, or a revert's answer: the transaction ended, then closed if
     /// `then_close`; or refused, said, and, if it was to close, the tab kept and that said
-    /// too. A Save As's refusal is its own to say (it may ask to replace a file, or save
-    /// again), so it comes here only answered.
+    /// too. Not a Save As's refusal that asks to replace a file, or saves again.
     fn ended(&mut self, result: Result<(), Problems>, then_close: bool, close: &mut bool) {
         match result {
             Ok(()) => {
@@ -4793,6 +4867,18 @@ impl Tab {
                 self.close_refused |= then_close;
             }
         }
+    }
+
+    /// A save refused: Don't save's revert, if it waits behind it, called off with everything
+    /// else queued, so what the save was asked for stays in the tab (Fable, 2026-12-24, #802).
+    /// Whether one was.
+    fn call_off_revert(&mut self) -> bool {
+        let revert = |queued: &Queued| matches!(queued, Queued::Revert { then_close: true });
+        let waited = self.edits.queue.iter().any(revert);
+        if waited {
+            self.edits.queue.clear();
+        }
+        waited
     }
 
     /// The edit in flight polled, and, once nothing runs that what's queued waits behind
@@ -4887,6 +4973,19 @@ impl Tab {
             let Some(queued) = self.edits.queue.pop_front() else {
                 return;
             };
+            // Don't save waits for no change, not even one asked before a save it lets land;
+            // but a dialog's or sketch mode's close goes, so a Cancel still undoes its edits.
+            if self.dropping()
+                && !matches!(
+                    queued,
+                    Queued::Save { .. }
+                        | Queued::SaveAs { .. }
+                        | Queued::Revert { .. }
+                        | Queued::Closed { .. }
+                )
+            {
+                continue;
+            }
             // What its step says, if it changes the document and says it as it's sent (its
             // feature named from the state the step is made from, once it's made); none for
             // what its answer names, or what changes nothing.
@@ -5513,7 +5612,6 @@ impl Tab {
                     self.under.push(Under::Commit {
                         running: sessions.commit(&self.id),
                         then_close,
-                        matched: self.disk_unchanged(),
                     });
                 }
                 Queued::Step {
@@ -5939,6 +6037,35 @@ impl Tab {
         true
     }
 
+    /// What a close does first (#802): as the person's next action, the last refusal let go;
+    /// what a dialog holds back sent; and text they typed in one of the tab's own fields and
+    /// haven't sent, sent as the field's Enter sends it. A name's field closes. The Modify box
+    /// keeps text it can't send; but one whose sketch can't be read, which isn't drawn, is let
+    /// go, saying so.
+    pub fn send_typed<P: Clients + 'static>(&mut self, sessions: &Arc<Sessions<P>>) {
+        self.hush();
+        self.flush_held(sessions);
+        if let Some(renaming) = self.renaming.take() {
+            self.finish_rename(sessions, renaming.feature, &renaming.text);
+        }
+        let Some(mode) = self.sketch.as_mut().filter(|mode| mode.unsent()) else {
+            return;
+        };
+        if mode.drawable().is_some() {
+            self.sketch_modify(sessions, ModifyAction::Accept);
+        } else {
+            mode.drop_box();
+            self.message = Some(BOX_UNREAD.to_owned());
+        }
+    }
+
+    /// Whether a close that sent what was typed ([`send_typed`](Self::send_typed)) is called
+    /// off: an edit has been refused since, or the Modify box keeps the text it couldn't
+    /// send, saying why.
+    pub fn refuses_close(&self) -> bool {
+        self.message.is_some() || self.sketch.as_ref().is_some_and(SketchMode::unsent)
+    }
+
     /// The feature `feature`'s name typed in its own field, at `place`: its timeline item's
     /// (the timeline scrolled to it, so the field over it is in view) or, if it has one, its
     /// browser row's (the browser scrolled to it, its group opened; else its item's). Never while a dialog is open or the tab closes, nor
@@ -6063,7 +6190,10 @@ impl Tab {
     /// revert it drops was to close the tab, close.
     /// The edits and steps queued since the last save queued are dropped, and the revert
     /// waits behind that save, which saves what was asked before it (#298's review): one in
-    /// flight answers first, and the rollback undoes it. A close still being judged
+    /// flight answers first, and the rollback undoes it. With `then_close` (Don't save) no
+    /// change is waited for: those sent are stopped and the rest dropped, so that save writes
+    /// only what had been answered (Fable, 2026-12-24, #802); and if it's refused, the tab
+    /// stays. A close still being judged
     /// ([`Under::Judge`]) with no save queued is dropped too, when its answer comes
     /// ([`Edits::revert_before_save`]). Also how a file changed on disk is
     /// reloaded with edits held: the session reloads it once the transaction has ended
@@ -6085,9 +6215,11 @@ impl Tab {
         let dropped = self.dialog.take();
         self.dropped(dropped.as_ref());
         self.loading = None;
+        if then_close {
+            self.stop_changes();
+        }
         self.leave_drag();
         self.leave_sketch_mode();
-        self.drive_drag(sessions);
         let kept = self
             .edits
             .queue
@@ -6124,6 +6256,7 @@ impl Tab {
         }
         self.edits.queue.truncate(kept);
         self.edits.queue.push_back(Queued::Revert { then_close });
+        self.drive_drag(sessions);
         self.advance(sessions);
     }
 
@@ -7996,7 +8129,7 @@ impl Tab {
 
     /// [`dialog_changed`](Self::dialog_changed); its boxes of one body held back while an
     /// edit of its feature is still to answer only if `hold_bodies` (else queued behind that
-    /// edit, as a closing save needs them: [`flush_held`](Self::flush_held)).
+    /// edit, as a close needs them: [`flush_held`](Self::flush_held)).
     fn send_dialog<P: Clients + 'static>(
         &mut self,
         sessions: &Arc<Sessions<P>>,
@@ -8117,7 +8250,7 @@ impl Tab {
             if hold_bodies {
                 self.edit(sessions, edit);
             } else {
-                // Flushed for a closing save: at the back, never in place of an edit of the
+                // Flushed for a close: at the back, never in place of an edit of the
                 // same field that waits, which would move it ahead of the other box's and
                 // undo the order `Dialog::changes` planned (#501's review).
                 let step = self.edit_words(&edit);
@@ -14462,7 +14595,9 @@ mod tests {
         // disk, the toast says so.
         let (_dir, sessions, _path, mut tab) = opened_watching(BLOCK);
         tab.rename(&sessions, FeatureId::new("a91cw0de").unwrap(), "PinA");
-        polled_until(&mut tab, &sessions, |tab| tab.quiet() && tab.undoable());
+        polled_until(&mut tab, &sessions, |tab| {
+            tab.quiet() && tab.undoable() && tab.synced()
+        });
         tab.take_toasts();
         tab.step(&sessions, true);
         assert!(tab.unsaved());
@@ -14484,41 +14619,40 @@ mod tests {
     }
 
     #[test]
-    fn a_commit_that_writes_nothing_says_the_file_matches_only_if_status_still_finds_it_so() {
-        // The file found unchanged as the commit is sent, but `status` giving no comparison
-        // as its answer is taken (each answer taken here by hand, `status` held so): "matches
-        // the file" isn't said. Once it's found so at both, at the commit's revision, it is.
+    fn a_commit_that_writes_nothing_says_the_file_matches_by_its_own_read_not_by_status() {
+        // #517: what `status` last found, held here through each answer taken, is of an
+        // earlier comparison; the commit's own read decides. With no comparison ended and the
+        // file as the session holds it, "matches the file" is said; with `status` still
+        // saying unchanged and the file another program's by then, it isn't.
         use crate::toast::Kind::Info;
-        let (_dir, sessions, mut tab) = opened_on(BLOCK, |_| {});
-        polled_until(&mut tab, &sessions, |tab| tab.timeline.is_some());
-        renamed_and_undone(&mut tab, &sessions);
-        set_disk(&mut tab, Some(Disk::Unchanged));
-        tab.save(&sessions, false);
-        assert_eq!(tab.saves, 1, "the commit sent, the file found unchanged");
-        let at = tab.revision;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while !tab.under.is_empty() {
-            set_disk(&mut tab, None);
-            tab.take_answers(&sessions);
-            assert!(std::time::Instant::now() < deadline, "never answered");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        // Answered, writing nothing, at the same revision as `status` was read at.
-        assert!(!tab.transaction);
-        assert_eq!((tab.revision, tab.status_revision), (at, at));
-        assert_eq!(toasts_said(tab.take_toasts()), []);
-        // The matching case, with the watch: said.
-        let (_dir, sessions, _path, mut tab) = opened_watching(BLOCK);
-        renamed_and_undone(&mut tab, &sessions);
-        tab.save(&sessions, false);
-        polled_until(&mut tab, &sessions, |tab| tab.quiet() && !tab.transaction);
-        assert_eq!(
-            toasts_said(tab.take_toasts()),
-            [(
-                "Nothing to save: part.silico matches the file.".to_owned(),
-                Info
-            )]
+        let matches = (
+            "Nothing to save: part.silico matches the file.".to_owned(),
+            Info,
         );
+        for (status, rewritten, said) in [
+            (None, false, vec![matches]),
+            (Some(Disk::Unchanged), true, vec![]),
+        ] {
+            let (dir, sessions, mut tab) = opened_on(BLOCK, |_| {});
+            polled_until(&mut tab, &sessions, |tab| tab.timeline.is_some());
+            renamed_and_undone(&mut tab, &sessions);
+            if rewritten {
+                let bolt = BLOCK.replace("\"Pin\"", "\"Bolt\"");
+                written_by_another_program(&dir.path().join("part.silico"), &bolt);
+            }
+            set_disk(&mut tab, status);
+            tab.save(&sessions, false);
+            assert_eq!(tab.saves, 1, "the commit sent");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while !tab.under.is_empty() {
+                set_disk(&mut tab, status);
+                tab.take_answers(&sessions);
+                assert!(std::time::Instant::now() < deadline, "never answered");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(!tab.transaction);
+            assert_eq!(toasts_said(tab.take_toasts()), said, "{status:?}");
+        }
     }
 
     #[test]
@@ -14652,8 +14786,17 @@ mod tests {
         tab.nothing_to_step(false);
         tab.nothing_to_save();
         assert_eq!(toasts_said(tab.take_toasts()), []);
-        // Answered: Undo has the rename to take back, Redo nothing, and Save the rename.
-        polled_until(&mut tab, &sessions, |tab| tab.quiet() && tab.undoable());
+        // Answered, but no `status` of the rename's revision read yet (as when it answers
+        // between a poll's `status` and its answers): Undo is on, and what there is to redo
+        // isn't counted yet, so nothing said.
+        taken_until(&mut tab, &sessions, Tab::quiet);
+        assert!(tab.undoable() && !tab.synced());
+        tab.nothing_to_step(false);
+        assert_eq!(toasts_said(tab.take_toasts()), []);
+        // Its status read: Undo has the rename to take back, Redo nothing, and Save the
+        // rename.
+        polled_until(&mut tab, &sessions, |tab| tab.quiet() && tab.synced());
+        assert!(tab.undoable());
         tab.nothing_to_step(true);
         tab.nothing_to_save();
         assert_eq!(toasts_said(tab.take_toasts()), []);
@@ -14716,7 +14859,10 @@ mod tests {
         let (_dir, sessions, mut tab) = opened_on(BLOCK, |_| {});
         polled_until(&mut tab, &sessions, |tab| tab.timeline.is_some());
         tab.rename(&sessions, FeatureId::new("a91cw0de").unwrap(), "PinA");
-        polled_until(&mut tab, &sessions, |tab| tab.quiet() && tab.undoable());
+        // Its status read, so the undo is sent as it's asked.
+        polled_until(&mut tab, &sessions, |tab| {
+            tab.quiet() && tab.undoable() && tab.synced()
+        });
         tab.take_toasts();
         tab.step(&sessions, true);
         assert!(tab.stepping());
@@ -14726,7 +14872,7 @@ mod tests {
             toasts_said(tab.take_toasts()),
             [("Undid: Rename Pin".to_owned(), Info)]
         );
-        polled_until(&mut tab, &sessions, |tab| tab.quiet() && tab.redoable());
+        polled_until(&mut tab, &sessions, undone_and_read);
         tab.step(&sessions, false);
         assert!(tab.stepping());
         assert_eq!(toasts_said(tab.take_toasts()), []);
@@ -14857,11 +15003,13 @@ mod tests {
         );
     }
 
-    /// Polled until nothing of the tab's is under way and a timeline lists the revision the
-    /// session is at.
+    /// Polled until nothing of the tab's is under way, and a timeline lists the revision the
+    /// session is at and a `status` of it is read: an undo asked before that status waits for
+    /// it, and is never sent by a test that then takes answers and reads none.
     fn polled_until_listed(tab: &mut Tab, sessions: &FakeSessions) {
         polled_until(tab, sessions, |tab| {
             tab.quiet()
+                && tab.synced()
                 && tab
                     .timeline
                     .as_ref()
@@ -16155,6 +16303,30 @@ mod tests {
         assert!(tab.dialog.is_some(), "{:?}", tab.message);
         assert_eq!(tab.dialog_base, Some(rev(5)));
         assert_eq!(banner(&tab), Some((rev(4), rev(5))));
+    }
+
+    #[test]
+    fn dont_save_behind_a_save_as_that_isnt_made_keeps_the_tab_and_its_edits() {
+        // Over a file already there, whether to replace it is asked, the answer to close the
+        // tab; where nothing can be written, that's said, and the close is refused.
+        for there in [true, false] {
+            let (dir, sessions, mut tab, _) = pin_renamed();
+            let copy = if there {
+                pin_named_at(&dir.path().join("copy.silico"), "Bolt");
+                dir.path().join("copy.silico")
+            } else {
+                dir.path().join("missing/copy.silico")
+            };
+            let copy = copy.to_str().unwrap().to_owned();
+            tab.save_as(&sessions, copy.clone(), false, false);
+            tab.revert(&sessions, true);
+            taken_until(&mut tab, &sessions, Tab::quiet);
+            status_now(&mut tab, &sessions);
+            assert!(tab.unsaved() && !tab.closed, "there: {there}");
+            assert_eq!(tab.take_replace_asked(), there.then_some((copy, true)));
+            assert_eq!(tab.take_close_refused(), !there);
+            assert_eq!(tab.message.is_some(), !there, "{:?}", tab.message);
+        }
     }
 
     #[test]

@@ -239,27 +239,35 @@ pub const UNTITLED: &str = "For a part with no file yet, open with `path: null` 
 /// How to make a solid: from sketches, as a person does in the app (the maintainer's decision
 /// of 2026-11-09, that the app makes solids sketch-first, as SolidWorks does), said in
 /// `initialize`'s instructions and in `add_feature`'s description.
-pub const SKETCH_FIRST: &str = "Build solids from sketches, as a person does in the app: a sketch on a plane or a face, then a pad, pocket, revolve, or groove of it, and fillets and chamfers on the result. The primitives (box, cylinder, sphere, cone, torus) are still read, but a part built from sketches is one a person can edit the way they'd have built it.";
+pub const SKETCH_FIRST: &str = "Build solids from sketches, as a person does in the app: a sketch on a plane or a face, then a pad, pocket, revolve, or groove of it, and fillets and chamfers on the result.";
+/// Why not a primitive, said after [`SKETCH_FIRST`] in `add_feature`'s description.
+pub const PRIMITIVES: &str = "The primitives (box, cylinder, sphere, cone, torus) are still read, but a part built from sketches is one a person can edit the way they'd have built it.";
+/// How to make a part its parameters drive (docs/design/m7.0-parameters.md, section 8), said
+/// after [`SKETCH_FIRST`] in `initialize`'s instructions.
+pub const PARAMETERS: &str = "Name the values that drive a part first (`add_parameter`), then write each field that depends on them as an expression, \"=width / 2\". Give a length's expression a unit where its parts have none (\"=n * 2 mm\"); a fixed value is the plain number. `parameters` shows each value and who reads it; change one with `set_parameter`, and every reader rebuilds.";
 /// How to repeat or mirror what's built (docs/design/m6.0-patterns.md, section 8), extending
-/// [`SKETCH_FIRST`]: said after it in `initialize`'s instructions, and in `add_feature`'s and
-/// `pattern`'s descriptions.
+/// [`SKETCH_FIRST`], in `add_feature`'s and `pattern`'s descriptions; [`REPEAT`] is its brief
+/// in `initialize`'s instructions.
 pub const PATTERNS: &str = "To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` whose `copies` names the pads, pockets, revolves, or grooves to copy (or is `solid`, the whole base), rather than sketching each copy again; a count includes the original. A copy's faces and edges are named with `C` and its instance for a feature's copy, `S` for a whole solid's, the instance its steps from the original along each direction (`C2`, `C2,1`, `S1`), and `pattern` says where each instance lies. `copies` names a `hole` to copy as it names a pocket. It names a `helix` or `helix_cut` as it names a pad or a pocket.";
-/// How to hollow what's built (docs/ports/shell.md, M6.10), extending [`SKETCH_FIRST`]:
-/// said after [`PATTERNS`] in `initialize`'s instructions.
-pub const SHELLS: &str = "To hollow a solid into a wall, add a `shell` of it whose `faces` names the faces to open, as `elements` or `query` gives their names, with a `thickness`, a `direction` (`inside` or `outside`), and a `join` (`arc` rounds the wall's corners, `intersection` keeps them sharp).";
+/// [`PATTERNS`], in brief, for `initialize`'s instructions.
+pub const REPEAT: &str = "To repeat or mirror what's built, add a `linear_pattern`, `polar_pattern`, or `mirror` of it rather than sketching each copy again; a count includes the original. `pattern` says where each copy lies, and a copy's elements are named with its instance (`C2`, `C2,1`; `S1` for a whole solid's).";
+/// How to hollow what's built (docs/ports/shell.md, M6.10), for `initialize`'s instructions
+/// alone, as [`HOLES`], [`HELICES`], [`LOFTS`], [`SWEEPS`], and [`NAMES_SAY`] are: what to
+/// add, and what the feature's own schema doesn't say.
+pub const SHELLS: &str = "To hollow a solid into a wall, add a `shell` whose `faces` names the faces to open, with a `thickness`, a `direction` (`inside` or `outside`), and a `join` (`arc` or `intersection`).";
 
-/// How to drill holes (docs/ports/hole.md, M6.12), extending [`SKETCH_FIRST`]: said after
-/// [`PATTERNS`] in `initialize`'s instructions.
-pub const HOLES: &str = "To drill holes, sketch a point where each goes (every point of the sketch that isn't construction is one: a lone point, a circle's centre, a line's end) and add a `hole` of the sketch on its `base`, with a `diameter`, a `head` (`none`, a `counterbore`, or a `countersink`), and an `extent` (`blind`, its `depth` to a `drill_point`'s `shoulder` or `tip`, or to a `flat` floor; or `through_all`); `hole_sizes` gives the standard sizes to fill it from, and a pattern or mirror copies a hole as it copies a pocket. A hole's faces and edges are named by their role at each point (`Face(G wall <sketch>.sketch.Vertex.<id>)`).";
+/// How to drill holes (docs/ports/hole.md, M6.12).
+pub const HOLES: &str = "To drill holes, sketch a point where each goes (every point that isn't construction is one, a circle's centre and a line's end too) and add a `hole` of the sketch on its `base`; `hole_sizes` gives the standard sizes.";
 
 /// How to build on a plane of one's own (docs/ports/construction-planes.md), extending
-/// [`SKETCH_FIRST`]: said after [`HOLES`] in `initialize`'s instructions, and at the end of
-/// `add_feature`'s and `plane`'s descriptions.
+/// [`SKETCH_FIRST`], at the end of `add_feature`'s and `plane`'s descriptions; [`OWN_PLANE`]
+/// is its brief in `initialize`'s instructions.
 pub const PLANES: &str = "To sketch or mirror on a plane that isn't `xy`, `xz`, `yz`, or a planar face, add a `plane` with a `method` and `reversed` (which flips its normal), the `method`'s `type` one of `offset` (a `distance` `from` a plane), `angle` (an `angle` `from` a plane about a `hinge`, an edge or the axis `x`, `y`, or `z`), `three_points` (three vertices' `points`), or `normal_to_edge` (square to an `edge` at `at`, a proportion of its length). Sketch on it with `plane: {\"feature\": <its ID>, \"reversed\": false}`, its `x` left out for the plane's `default_x`; mirror about it with `plane: <its ID>`; and read where it landed with `plane`.";
+/// [`PLANES`], in brief, for `initialize`'s instructions.
+pub const OWN_PLANE: &str = "To sketch or mirror on a plane that isn't `xy`, `xz`, `yz`, or a planar face, add a `plane`, then sketch on it with `plane: {\"feature\": <its ID>, \"reversed\": false}` or mirror about it with `plane: <its ID>`.";
 
-/// How to sweep a coil, a spring, or a thread (docs/ports/helix.md), extending
-/// [`SKETCH_FIRST`]: said after [`PLANES`] in `initialize`'s instructions.
-pub const HELICES: &str = "To sweep a coil, a spring, or a thread, sketch its section beside an axis in the sketch (`x_axis`, `y_axis`, or a line's ID), wholly off it, and add a `helix` (joined to its `base`, if it has one) or a `helix_cut` (cut from its `base`), with an `extent` `{\"type\": \"pitch_height\", \"pitch\": P, \"height\": H, \"reversed\": false}` and a `hand` (`right` or `left`): it makes H/P turns, at most 100, its last part turn at least 0.00001 of one, and its pitch must be more than the section's height along the axis. A helix's side faces and edges are named by their turn (`Face(G turn2 <sketch>.sketch.Edge.<id>)`); its start and end have none. To fix its turns instead, give the `extent` as `{\"type\": \"pitch_turns\", \"pitch\": P, \"turns\": T, \"reversed\": false}` or `{\"type\": \"height_turns\", \"height\": H, \"turns\": T, \"reversed\": false}`, T to nine decimals, the third value worked out exactly.";
+/// How to sweep a coil, a spring, or a thread (docs/ports/helix.md).
+pub const HELICES: &str = "To sweep a coil, a spring, or a thread, sketch its section beside an axis in the sketch, wholly off it, and add a `helix` or `helix_cut`: at most 100 turns, a last part turn at least 0.00001 of one, and a pitch more than the section's height along the axis.";
 /// That a pattern or mirror copies a loft (M6.L3): said after the other tips in the
 /// descriptions [`PATTERNS`] is in, but [`SWEEP_COPIES`], so each description's old text is
 /// its new one's prefix.
@@ -267,17 +275,18 @@ pub const LOFT_COPIES: &str =
     "`copies` names a `loft` or `loft_cut` to copy as it names a pad or pocket.";
 /// That a pattern or mirror copies a sweep (M6.S4): said last in the descriptions
 /// [`PATTERNS`] is in, after [`LOFT_COPIES`], so each description's old text is its new
-/// one's prefix (Fable's ruling FQ4, 2026-12-18). Not in `initialize`'s instructions, which
-/// the recorded sessions hold; [`SWEEPS`] says it there.
+/// one's prefix (Fable's ruling FQ4, 2026-12-18).
 pub const SWEEP_COPIES: &str =
     "`copies` names a `sweep` or `sweep_cut` to copy as it names a pad or pocket.";
 
-/// How to loft a solid through sketches, for the server's instructions.
-pub const LOFTS: &str = "To join profiles on different planes into one solid, sketch each on a plane of its own (a `plane`, as above) and add a `loft` whose `sections` lists the sketches in order, `ruled` for flat walls from section to section or not for one smooth surface, and `closed` (ruled, three sections or more) to join the last back to the first; a `loft_cut` cuts it from its `base`. Each section is one region with at most one hole (every section as many), or one point first or last; the loft matches their corners by where they lie, never by how they were drawn. A wall is named by the curves it joins (`Face(G <sketch>.sketch.Edge.<id>, G <sketch>.sketch.Edge.<id>)`). A pattern or mirror copies a loft as it copies a pad or pocket.";
+/// How to loft a solid through sketches (docs/ports/loft.md).
+pub const LOFTS: &str = "To join profiles on different planes, sketch each on its own plane and add a `loft` or `loft_cut` whose `sections` lists the sketches in order. Each is one region with at most one hole (every section as many), or one point first or last; the loft matches their corners by where they lie, never by how they were drawn.";
 
-/// How to sweep a profile along a path (docs/ports/sweep.md), extending [`SKETCH_FIRST`]:
-/// said after [`LOFTS`] in `initialize`'s instructions.
-pub const SWEEPS: &str = "To sweep a profile along a path, sketch the profile (one region) in one sketch and the path in another: the path is its sketch's curves that aren't construction, one chain of lines and arcs meeting tangent (round a corner with a sketch fillet), or one circle, with an end on the profile's plane, or, closed, crossing that plane once inside the profile. Then add a `sweep` (joined to its `base`, if it has one) or a `sweep_cut` (cut from its `base`) with its `sketch`, its `path`, and an `orientation`: `follow` turns the profile as the path turns, `fixed` keeps it parallel to itself. Its walls and rails are named by both their sources, the profile's curve or point and the path's curve (`Face(G <profile>.sketch.Edge.<id>, G <path>.sketch.Edge.<id>)`), so a reference to one follows edits to the path's other curves; its start and end are a pad's bottom and top. A pattern or mirror copies a sweep as it copies a pad or a pocket.";
+/// How to sweep a profile along a path (docs/ports/sweep.md).
+pub const SWEEPS: &str = "To sweep a profile (one region) along a path, sketch each in its own sketch and add a `sweep` or `sweep_cut`. The path is its sketch's curves that aren't construction: one chain of lines and arcs meeting tangent (round a corner with a sketch fillet), or one circle, with an end on the profile's plane, or, closed, crossing it once inside the profile.";
+/// What the names of a loft's and a sweep's elements say, which no schema does (naming
+/// schemes 10 and 11, docs/design/m2.7-naming.md, N14 and N15).
+pub const NAMES_SAY: &str = "A loft's wall is named by the curves it joins (a point section's point in place of one); a sweep's wall by the profile's curve, then the path's (`Face(G <profile>.sketch.Edge.<id>, G <path>.sketch.Edge.<id>)`), and its rail by the profile's point, then the path's curve, so a reference to one follows edits to the path's other curves; its start and end are a pad's bottom and top.";
 
 /// `command`'s title and description, for an agent: every command matched.
 fn words(command: Command) -> (&'static str, String) {
@@ -304,7 +313,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::Cancel => (
             "Cancel a command",
-            "Stop the command named, if it's running in the session (its queued command, and every read of the published model of that name), or, named `rebuild`, the session's rebuild while `status` says it's running, answered at once. A rebuild and the command waiting on it stop together, whichever is named. The command stopped answers too: `cancelled` if it left no trace, or its real result if it had already done its work. Refused, naming what is running, if what's named isn't, so a cancel that comes late never stops the command after it.",
+            "Stop the command named, if it's running in the session (its queued command, a drag's moves, and every read of the published model of that name), or, named `rebuild`, the session's rebuild while `status` says it's running, answered at once. A rebuild and the command waiting on it stop together, whichever is named. The command stopped answers too: `cancelled` if it left no trace, or its real result if it had already done its work. Refused, naming what is running, if what's named isn't, so a cancel that comes late never stops the command after it.",
         ),
         Command::Begin => (
             "Begin a transaction",
@@ -312,7 +321,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::Commit => (
             "Commit",
-            "End the session's transaction, saving its document with the fingerprints of what its edits reached. Refused as `conflict` if the file changed outside the session since: roll back, or begin again from the file, or save elsewhere with `path`. With `path`, saves to that file instead (Save As), which the session then holds.",
+            "End the session's transaction, saving its document with the fingerprints of what its edits reached. Refused as `conflict` if the file changed outside the session since: roll back, then begin again from the file; or save elsewhere with `path`. With nothing to write, it isn't refused for that: `outside` says how it found the file. With `path`, saves to that file instead (Save As), which the session then holds.",
         ),
         Command::Rollback => (
             "Roll back",
@@ -396,11 +405,11 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::SketchJoin => (
             "Join a split's pieces",
-            "Join the two pieces a split left at a point into one curve again, split's inverse: two lines held on one line by a `tangent_at` (`same`) at the point, or two arcs about one centre (a split circle's two arcs make its circle again). Name the point they share. The piece that ends there keeps its ID and takes the other's far end (it's the one curve in `modified`, the other piece in `removed`); the other piece, the point, and the constraints naming the point go, and constraints on the other piece move to the kept one. Nothing is retyped: a split's distance of the outer ends stays a distance. `references` lists the features whose stored names either piece reached. Refused for a piece's length, midpoint, or equal with another line, which would then measure the whole line: remove it, or dimension the outer ends. Refused if the sketch's solve is then worse than before it (a new conflict or redundancy, or no solution): a conflict the sketch had already isn't the edit's. Give the revision the edit was made against.",
+            "Join the two pieces a split left at a point into one curve again, split's inverse: two lines held on one line by a `tangent_at` (`same`) at the point, or two arcs about one centre (a split circle's two arcs make its circle again). Name the point they share. The piece that ends there keeps its ID and takes the other's far end (it's the one curve in `modified`, the other piece in `removed`); the other piece, the point, and the constraints naming the point go, but a piece's `tangent_on` there becomes the joined curve's edge `tangent` under its ID, and constraints on the other piece move to the kept one. Nothing else is retyped: a split's distance of the outer ends stays a distance. `references` lists the features whose stored names either piece reached. Refused for a piece's length, midpoint, or equal with another line, which would then measure the whole line: remove it, or dimension the outer ends. Refused if the sketch's solve is then worse than before it (a new conflict or redundancy, or no solution): a conflict the sketch had already isn't the edit's. Give the revision the edit was made against.",
         ),
         Command::Text => (
             "Document text",
-            "The document's text as the session holds it, or one feature's: of the document now, of a revision the session holds, or of the file on disk (`revision` `\"disk\"`). Taking the file's text into a transaction with `replace_text` doesn't make the file the transaction's own: its `commit` is still refused as a `conflict`; roll back, or save elsewhere with `path`.",
+            "The document's text as the session holds it, or one feature's: of the document now, of a revision the session holds, or of the file on disk (`revision` `\"disk\"`). Taking the file's text into a transaction with `replace_text` doesn't make the file the transaction's own: a `commit` that would write over the file is still refused as a `conflict`; roll back, or save elsewhere with `path`.",
         ),
         Command::Outline => (
             "Outline",
@@ -502,6 +511,7 @@ fn words(command: Command) -> (&'static str, String) {
     let tips: &[&str] = match command {
         Command::AddFeature => &[
             SKETCH_FIRST,
+            PRIMITIVES,
             PATTERNS,
             IN_A_TRANSACTION,
             READ_CURRENT,
@@ -600,9 +610,7 @@ mod tests {
     #[test]
     fn the_helices_line_gives_the_gates_cap_on_turns() {
         assert!(
-            super::HELICES.contains(&format!(
-                "it makes H/P turns, at most {MAX_DOCUMENT_HELIX_TURNS},"
-            )),
+            super::HELICES.contains(&format!(": at most {MAX_DOCUMENT_HELIX_TURNS} turns,")),
             "{}",
             super::HELICES
         );

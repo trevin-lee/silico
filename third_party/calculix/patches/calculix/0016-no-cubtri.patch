@@ -1,0 +1,28 @@
+Silico: no call of cubtri.f, which the build leaves out.
+
+cubtri.f is ACM's Algorithm 584, whose terms allow non-commercial use alone.
+CalculiX 2.24 calls it in one place, for two radiating triangles whose centres
+are nearer than `factor` times a length, and sets factor to 0. That's never so:
+centres apart are further than 0, and where they coincide the length isn't a
+number. So this changes no result. If a later version sets factor otherwise,
+such a study stops with an error and exit 201.
+
+--- a/src/calcview.f
++++ b/src/calcview.f
+@@ -271,9 +271,13 @@
+ !     
+ !     max 1000 evaluations for nw=239
+ !     
+-               call cubtri(fform,pl,epsrel,limev,ftij,abserr,ncalls,
+-     &              w,nw,idata,rdata,ier)
+-               ftij=ftij/2.d0
++!     cubtri is left out of Silico's build: its terms are
++!     non-commercial. factor being 0, nothing comes here
++!     
++               write(*,*) '*ERROR in calcview: two faces that radiate'
++               write(*,*) '       to each other need an integral that'
++               write(*,*) '       this build leaves out (cubtri)'
++               call exit(201)
+             endif
+ !
+ !     ftij is the viewfactor between triangle i and j. In the end

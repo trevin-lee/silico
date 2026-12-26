@@ -4,6 +4,7 @@
 //! app then exits non-zero, as `silico serve` does.
 
 use eframe::egui::{self, RichText, Ui};
+use silico_ui::words::{CANT_START, INSTALL_AGAIN};
 
 /// The window listing why the app can't start.
 pub struct Missing {
@@ -19,11 +20,11 @@ impl Missing {
     /// One frame: the reasons, and Quit.
     pub fn frame(&mut self, ui: &mut Ui) {
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading("Silico can't start: its install is missing workers");
+            ui.heading(CANT_START);
             for line in &self.lines {
                 ui.label(RichText::new(line).color(ui.visuals().error_fg_color));
             }
-            ui.label("Install Silico again, or build its workers beside it.");
+            ui.label(INSTALL_AGAIN);
             if ui.button("Quit").clicked() {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }

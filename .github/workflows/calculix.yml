@@ -1,0 +1,110 @@
+# CalculiX, the simulation workspace's solver, built from source with the deterministic recipe
+# (third_party/calculix) and held to what it's been found to give, on both platforms:
+# tests/simulation/run.sh. On GitHub's hosted runners, for a pull request or a push to main that
+# changes what it's built from or what it's held to, or on dispatch. Advisory, as the determinism
+# lane is: no crate uses CalculiX yet, so the gate doesn't build it.
+#
+# Nothing here publishes CalculiX, compiled or linked, in a cache or an artifact, and nothing may
+# until what of it is Silico's is under a licence CalculiX's takes (third_party/calculix/README.md,
+# Licences). So each run compiles it again, in about two minutes.
+name: CalculiX
+
+on:
+  pull_request:
+    paths:
+      - rust-toolchain.toml
+      - pixi.toml
+      - pixi.lock
+      - third_party/calculix/**
+      - third_party/occt/**
+      - tests/golden/simulation/**
+      - tests/simulation/**
+      - .github/workflows/calculix.yml
+  push:
+    branches: [main]
+    paths:
+      - rust-toolchain.toml
+      - pixi.toml
+      - pixi.lock
+      - third_party/calculix/**
+      - third_party/occt/**
+      - tests/golden/simulation/**
+      - tests/simulation/**
+      - .github/workflows/calculix.yml
+  workflow_dispatch:
+
+concurrency:
+  group: calculix-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  answers:
+    name: CalculiX's answers on ${{ matrix.os }}
+    # A fork's pull request is skipped, as the gate's is (gate.yml says why, and what the
+    # real guard is).
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    strategy:
+      # Both to their ends, so one run says whether a change is one platform's or both's.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    # A cold run, OCCT built for its recipe.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.81.0
+          environments: default calculix
+          locked: true
+          # Downloaded each time: this runs seldom, and about 1 GB of cache for it would push out the
+          # gate's, which run always.
+          cache: false
+          post-cleanup: false
+
+      - name: The toolchain
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustc --version
+
+      # OCCT's build, keyed as the gate (Linux, .github/actions/prepare) and the determinism lane
+      # (macOS) key it, so theirs is found here.
+      - name: OCCT's cache key
+        id: keys
+        run: |
+          set -euo pipefail
+          hash() { git rev-parse "$@" | shasum -a 256 | cut -c1-16; }
+          occt=$(hash HEAD:third_party/occt HEAD:pixi.toml HEAD:pixi.lock HEAD:rust-toolchain.toml)
+          case $(uname) in
+            Darwin) echo "occt=occt-v1-$ImageOS-$(uname -m)-$occt" ;;
+            *) echo "occt=occt-v1-$ImageOS-$occt" ;;
+          esac >>"$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: occt-cache
+        with:
+          path: ~/.cache/silico/occt
+          key: ${{ steps.keys.outputs.occt }}
+      - name: OCCT, for its recipe
+        run: pixi run occt
+      - if: ${{ steps.occt-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/silico/occt
+          key: ${{ steps.keys.outputs.occt }}
+      - name: CalculiX
+        run: pixi run ccx
+      - name: Its answers, by hand and as they've been
+        run: pixi run test-ccx "$RUNNER_TEMP/found"
+      # What it gave, never the program.
+      - if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: found-${{ matrix.os }}
+          path: ${{ runner.temp }}/found
+          if-no-files-found: ignore

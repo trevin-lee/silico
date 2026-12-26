@@ -1,0 +1,14 @@
+# The pinned releases Silico builds ccx from, each named by what it's fetched from and checked by
+# its SHA-256. CalculiX is the commit its tag v2.24 names: its author's archive of the same
+# version (www.dhondt.de) was replaced in place after the release. Its commit was made at
+# calculix_epoch, 2026-11-14 19:50:40 UTC, which ccx says it was compiled at.
+calculix_version=2.24
+calculix_epoch=1794685840
+calculix_url=https://github.com/Dhondtguido/CalculiX/archive/57a4e718102da4af484911f9c3cd753849d454ab.tar.gz
+calculix_sha256=e3a8277c0a1c920de5623c59890340e7f4de2ef03f2fce001c0fe0ed9cf0955f
+spooles_url=https://www.netlib.org/linalg/spooles/spooles.2.2.tgz
+spooles_sha256=a84559a0e987a1e423055ef4fdf3035d55b65bbe4bf915efaa1a35bef7f8c5dd
+arpack_url=https://github.com/opencollab/arpack-ng/archive/refs/tags/3.9.1.tar.gz
+arpack_sha256=f6641deb07fa69165b7815de9008af3ea47eb39b2bb97521fbf74c97aba6e844
+lapack_url=https://github.com/Reference-LAPACK/lapack/archive/refs/tags/v3.12.1.tar.gz
+lapack_sha256=2ca6407a001a474d4d4d35f3a61550156050c48016d949f0da0529c0aa052422

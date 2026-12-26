@@ -1,5 +1,5 @@
 //! The side panes' widths (the browser's column and the property panel's), as the person
-//! last dragged their borders (`crate::columns`), and whether the browser is collapsed to its
+//! last dragged their borders, and whether the browser is collapsed to its
 //! strip, kept in a file of the app's own in the platform's app-data folder, beside the
 //! recent documents ([`KeptLayout::default_file`]), so the window opens laid out as it was
 //! left.
@@ -33,16 +33,16 @@ pub const MAX_FILE_BYTES: usize = 4096;
 /// `grid-template-columns: var(--browser-w) 1fr var(--right-w)`, `--browser-w: 248px`,
 /// `--right-w: 296px`), each column with its 1 px border inside it (`#browser`'s
 /// `border-right`, `#right`'s `border-left`, `box-sizing: border-box`).
-pub(crate) const BROWSER_W: f32 = 248.0;
-pub(crate) const PROPERTIES_W: f32 = 296.0;
+pub const BROWSER_W: f32 = 248.0;
+pub const PROPERTIES_W: f32 = 296.0;
 
 /// The browser's column collapsed to its strip (`#main.browser-collapsed`:
 /// `grid-template-columns: 28px 1fr var(--right-w)`), its border inside it as the open
 /// column's is; whatever width it was dragged to is kept for when it's shown again.
-pub(crate) const BROWSER_STRIP_W: f32 = 28.0;
+pub const BROWSER_STRIP_W: f32 = 28.0;
 
 /// The browser's least column (its border in it), from what its deepest row holds (`.row`,
-/// `crate::panes`' `row`): a body's or a sketch's, two levels in, 6 of padding and two
+/// the egui app's `panes`' `row`): a body's or a sketch's, two levels in, 6 of padding and two
 /// indents of 18, then its caret's place (14), its eye's (18), and its icon (14), each 4
 /// before the next part, 100 in all; a sketch's prefix, `(–)` in the monospace type (19.8
 /// in the app's fonts), and 4; at its right a health mark (14) 4 after its name, and 6 of
@@ -52,7 +52,7 @@ pub(crate) const BROWSER_STRIP_W: f32 = 28.0;
 /// _rows_parts_and_a_default_name_fit` draws both); with its border, 200, which is on the
 /// 8-point grid the prototype's columns are on (248, 296). A longer name is cut short with
 /// an ellipsis, as at any width.
-pub(crate) const BROWSER_MIN_W: f32 = 200.0;
+pub const BROWSER_MIN_W: f32 = 200.0;
 
 /// The property panel's least column (its border in it), from its rows (`.prop`: `--pad`
 /// 12 at each side, the key's column 96, 8 to the value) with a value's column as wide as
@@ -61,7 +61,7 @@ pub(crate) const BROWSER_MIN_W: f32 = 200.0;
 /// each side, and the 6 between them) 97 each, room for Cancel with its key cap, 95.6 in
 /// the app's fonts (`properties`' test `at_the_least_property_panel_a_rows_columns_and_the
 /// _footers_buttons_fit` measures them); rounded up to the 8-point grid, 232.
-pub(crate) const PROPERTIES_MIN_W: f32 = 232.0;
+pub const PROPERTIES_MIN_W: f32 = 232.0;
 
 /// The widest a file may make a column: wider than any display is in points (an 8K one at
 /// its native scale is 7,680). A wider one is clamped to it; a drag never makes one wider
@@ -220,7 +220,7 @@ impl KeptLayout {
 
     /// Widths that aren't kept, their thread not started: read, the defaults, and no drag's
     /// written anywhere.
-    pub(crate) fn unkept() -> Self {
+    pub fn unkept() -> Self {
         KeptLayout {
             read: true,
             kept: None,
@@ -249,7 +249,7 @@ impl KeptLayout {
 
     /// What was read from the file, once, the first poll after the thread tells it, never
     /// waited for.
-    pub(crate) fn poll(&mut self) -> Option<Kept> {
+    pub fn poll(&mut self) -> Option<Kept> {
         if let Some(told) = &self.told {
             for kept in told.try_iter() {
                 self.kept = Some(kept);
@@ -260,16 +260,17 @@ impl KeptLayout {
     }
 
     /// `kept` kept: written to the file by the thread.
-    pub(crate) fn save(&self, kept: Kept) {
+    pub fn save(&self, kept: Kept) {
         if let Some(asks) = &self.asks {
             // A thread that has ended keeps nothing more; the window keeps its layout.
             let _ = asks.send(kept);
         }
     }
 
-    /// The thread asks `ctx` for a frame when it tells the widths it read.
-    pub(crate) fn waking(&self, ctx: &eframe::egui::Context) {
-        self.wake.set(ctx);
+    /// The thread calls `waker`, from its own thread, when it tells the widths it read: what
+    /// asks the app for a frame.
+    pub fn waking(&self, waker: impl Fn() + Send + Sync + 'static) {
+        self.wake.set(waker);
     }
 }
 
@@ -544,12 +545,11 @@ mod tests {
     #[test]
     fn the_thread_asks_the_window_for_a_frame_when_it_tells_the_widths() {
         use std::sync::atomic::{AtomicU64, Ordering};
-        let ctx = eframe::egui::Context::default();
         let asked = std::sync::Arc::new(AtomicU64::new(0));
         let counted = std::sync::Arc::clone(&asked);
-        ctx.set_request_repaint_callback(move |_| {
+        let waker = move || {
             counted.fetch_add(1, Ordering::SeqCst);
-        });
+        };
         let dir = tempfile::tempdir().unwrap();
         let (release, released) = std::sync::mpsc::channel::<()>();
         let read: Read = Box::new(move |_| {
@@ -557,7 +557,7 @@ mod tests {
             Some(b"silico pane-widths 1\nbrowser 300\nproperties 260\n".to_vec())
         });
         let mut kept = KeptLayout::reading(dir.path().join(FILE_NAME), read);
-        kept.waking(&ctx);
+        kept.waking(waker);
         // Held: nothing told, and the window not asked.
         assert_eq!(kept.poll(), None);
         assert!(!kept.is_read());
@@ -616,16 +616,5 @@ mod tests {
         unkept.save(Kept::default());
         let dir = tempfile::tempdir().unwrap();
         assert!(KeptLayout::at(dir.path().join(FILE_NAME)).is_kept());
-    }
-
-    #[test]
-    fn the_widths_are_kept_beside_the_recent_documents() {
-        let recents = crate::recent::Recents::default_file();
-        let widths = KeptLayout::default_file();
-        assert_eq!(recents.is_some(), widths.is_some());
-        if let (Some(recents), Some(widths)) = (recents, widths) {
-            assert_eq!(recents.parent(), widths.parent());
-            assert_eq!(widths.file_name().unwrap(), "pane-widths");
-        }
     }
 }
