@@ -330,6 +330,42 @@ mod tests {
         // As large as any may be: nothing is held to it.
         assert_eq!(at_it(along_x(5.0, 1.0)), 9.0);
         assert_eq!(Growth::default().at([0.0; 3], 9.0), 9.0);
+        // Of no length at all, a piece is still where it is: (3, 4, 0) is 5 from it, so the
+        // least, 1, and 0.5 × 5.
+        let point = Growth::new([along_x(0.0, 1.0)].into_iter(), 5.0, 0.5);
+        assert_eq!(point.at([3.0, 4.0, 0.0], 9.0), 3.5);
+    }
+
+    #[test]
+    fn a_half_that_cant_allow_less_than_whats_found_isnt_looked_in() {
+        // Eight pieces 1 mm long, halved along X. The first four go from the origin to (4, 0,
+        // 0), and one ends there, so 1 is allowed there. The rest are past it, 2 mm to either
+        // side: their box holds the point, so it could allow 1 too, and no less. So the first
+        // four are looked at, and none of the rest.
+        let piece = |[x, y]: [f64; 2]| Small::piece(1, [[x, y, 0.0], [x + 1.0, y, 0.0]], 0.5);
+        let first = [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [3.0, 0.0]];
+        let rest = [[4.0, 2.0], [4.0, -2.0], [5.0, 2.0], [5.0, -2.0]];
+        let beside = Growth::new(first.into_iter().chain(rest).map(piece), 8.0, 0.5);
+        let found = beside.found([4.0, 0.0, 0.0], 8.0, None);
+        assert_eq!((found.least, found.looked_at), (1.0, 4));
+    }
+
+    #[test]
+    fn a_box_is_halved_along_its_longest_side_the_first_of_those_as_long() {
+        for (high, axis) in [
+            ([3.0, 2.0, 1.0], 0),
+            ([3.0, 1.0, 2.0], 0),
+            ([2.0, 3.0, 1.0], 1),
+            ([1.0, 3.0, 2.0], 1),
+            ([2.0, 1.0, 3.0], 2),
+            ([1.0, 2.0, 3.0], 2),
+            ([2.0, 2.0, 1.0], 0),
+            ([2.0, 1.0, 2.0], 0),
+            ([1.0, 2.0, 2.0], 1),
+        ] {
+            let whole = Bounds::of(&Small::piece(1, [[0.0; 3], high], 1.0));
+            assert_eq!(whole.longest(), axis, "{high:?}");
+        }
     }
 
     #[test]
