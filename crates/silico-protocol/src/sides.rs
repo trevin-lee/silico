@@ -24,7 +24,8 @@ use crate::{ElementRef, MAX_POINT_COORDINATE, NORMAL_LENGTH_TOLERANCE, Refusal};
 /// approximated runs a little out of its faces, which puts the angle out by half a degree more
 /// at most, or no side is given. What isn't seen is an edge that ends in a hook running
 /// straight back within several degrees (as a boolean could leave over a crease as sharp as a
-/// blade): each way in is then the way out.
+/// blade): each way in is then the way out. And an edge that a boolean ends some 1e-8 mm past a
+/// crease in its face's own surface has there what the face is past the crease.
 ///
 /// A surface or an edge that goes slower at the point than a 16,384th of the fastest it goes on
 /// the piece of a spline that's beside it, as where a surface closes to a point or two of its

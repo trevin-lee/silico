@@ -260,6 +260,14 @@ fn beside(middle: f64) -> impl Iterator<Item = f64> {
         .map(move |x| if x < 0.1 { x } else { x * middle })
 }
 
+/// The number of the one edge of `shape` whose ends are `a` and `b`, either way round.
+fn joining(shape: &Shape, a: [f64; 3], b: [f64; 3]) -> u32 {
+    let near = |p: [f64; 3], q: [f64; 3]| norm(sub(p, q)) < 1e-6;
+    edge_where(shape, |e| {
+        near(e.start, a) && near(e.end, b) || near(e.start, b) && near(e.end, a)
+    })
+}
+
 #[test]
 fn a_cusp_of_any_width_has_its_right_angle_all_the_way_to_its_tip_wherever_it_is() {
     // The flat leaf x = vw, y = v²w, w from one width to the other: a point at v = 0, which its
@@ -1503,11 +1511,13 @@ fn a_bend_as_tight_as_a_hairpins_isnt_taken_for_a_wall_turned_over() {
 /// and 4 high whose front, y = 0, is a cubic along x with a knot `in_by` mm from its start and one
 /// as far past its middle, or whose floor is a cubic each way with such knots; each knot there
 /// `times` over, three to make each piece a cubic of its own. A `hook` puts the front's first pole
-/// that far out of line, and its corner is `at`.
-fn knotted(in_by: &[f64], times: u32, hook: f64, at: [f64; 3]) -> Vec<Shape> {
+/// that far out of line. It's turned by `turn` degrees about z, and then its corner is `at`.
+fn knotted(in_by: &[f64], times: u32, hook: f64, at: [f64; 3], turn: f64) -> Vec<Shape> {
     shapes(&format!(
-        "at = V(*{at:?})\n\
-         V = lambda x, y, z, V=V: at + V(x, y, z)\n\
+        "from math import cos, sin, radians\n\
+         at, turn = V(*{at:?}), radians({turn:?})\n\
+         x, y = V(cos(turn), sin(turn), 0), V(-sin(turn), cos(turn), 0)\n\
+         V = lambda a, b, c, x=x, y=y: at + x * a + y * b + App.Vector(0, 0, c)\n\
          up = App.Vector(0, 0, 4)\n\
          for by in {in_by:?}:\n\
          \x20   front = Part.LineSegment(V(0, 0, 0), V(10, 0, 0)).toBSpline()\n\
@@ -1537,7 +1547,7 @@ fn a_knot_a_hair_from_the_next_takes_nothing_from_what_a_wall_is() {
     let in_by = [1e-2, 1e-3, 5e-4, 1e-4, 1e-6];
     let mut asked = Asked::within(PROMISED);
     for times in [1, 3] {
-        let made = knotted(&in_by, times, 0.0, [0.0; 3]);
+        let made = knotted(&in_by, times, 0.0, [0.0; 3], 0.0);
         for (by, pair) in in_by.iter().zip(made.chunks(2)) {
             for (shape, how) in pair.iter().zip(["the front", "the floor"]) {
                 let how = format!("{how}, {by} in, {times} over");
@@ -1568,14 +1578,18 @@ fn a_knot_a_hair_from_the_next_takes_nothing_from_what_a_wall_is() {
     // Far off, the poles' own rounding turns a piece as short as that: right to all that's
     // promised, a tenth of a degree, or none.
     let mut far = Asked::within(0.1);
-    for place in &PLACES[3..] {
+    let puts = PLACES[3..]
+        .iter()
+        .flat_map(|place| [(place, 0.0), (place, 30.0)]);
+    for (place, turn) in puts {
         let in_by = [1e-3, 1e-5, 1e-6, 1e-7, 1e-8];
-        for (by, pair) in in_by.iter().zip(knotted(&in_by, 1, 0.0, *place).chunks(2)) {
+        let made = knotted(&in_by, 1, 0.0, *place, turn);
+        for (by, pair) in in_by.iter().zip(made.chunks(2)) {
             for (shape, how) in pair.iter().zip(["the front", "the floor"]) {
-                let to = |p: [f64; 3]| [0, 1, 2].map(|k| place[k] + p[k]);
+                let to = |p: [f64; 3]| apply(&rotation([0.0, 0.0, 1.0], turn), p, *place);
                 let front = edge_at(shape, to([5.0, 0.0, 0.0]));
                 let up = edge_at(shape, to([0.0, 0.0, 2.0]));
-                let what = format!("{how}, {by} in, at {place:?}");
+                let what = format!("{how}, {by} in, at {place:?}, turned {turn}");
                 let must = *by == 1e-3;
                 far.angle(&what, (shape, front), *place, 90.0, must);
                 far.angle(&what, (shape, up), to([0.0, 0.0, 2.0]), 90.0, must);
@@ -1588,7 +1602,7 @@ fn a_knot_a_hair_from_the_next_takes_nothing_from_what_a_wall_is() {
     // which the poles of a file can do: there it's neither, and past the knot the wall's.
     let mut past = Asked::within(PROMISED);
     for times in [1, 3] {
-        let hooked = &knotted(&[5e-4], times, 1e-4, [0.0; 3])[0];
+        let hooked = &knotted(&[5e-4], times, 1e-4, [0.0; 3], 0.0)[0];
         let front = edge_at(hooked, [5.0, 0.0, 0.0]);
         let start = [0.0, -1e-4, 0.0];
         assert_eq!(trouble(hooked, front, start), SidesTrouble::NoDirection);
@@ -1606,7 +1620,8 @@ fn short_pieces_in_a_row_at_a_walls_ends_take_nothing_from_it_either() {
     // `knotted`'s box, its front or its floor with three knots half a thousandth of a millimetre
     // apart at each end, so that no piece there is long enough to be read by itself, and at the
     // far end there's none after them: 90 all the same, however fast the front or the floor goes by
-    // its own parameters.
+    // its own parameters. And so on the surface 1 mm above the floor. (OCCT has none off a
+    // surface with a knot three times over, where it could have a crease.)
     let mut asked = Asked::within(PROMISED);
     let in_by = [5e-4, 1e-3, 1.5e-3];
     let made = shapes(&format!(
@@ -1628,11 +1643,20 @@ fn short_pieces_in_a_row_at_a_walls_ends_take_nothing_from_it_either() {
          \x20       for x in ends:\n\
          \x20           floor.insertUKnot(x * whole, times, 0)\n\
          \x20           floor.insertVKnot(x * whole, times, 0)\n\
-         \x20       made.append(floor.toShape().extrude(up))\n"
+         \x20       made.append(floor.toShape().extrude(up))\n\
+         \x20       if times == 1:\n\
+         \x20           made.append(Part.OffsetSurface(floor, 1.0).toShape().extrude(up))\n"
     ));
-    let cases = [1, 1000].map(|whole| [1, 3].map(|times| (whole, times)));
-    for (&(whole, times), pair) in cases.iter().flatten().zip(made.chunks(2)) {
-        for (shape, how) in pair.iter().zip(["the front", "the floor"]) {
+    let cases = [(1, 1), (1, 3), (1000, 1), (1000, 3)];
+    let mut left = made.iter();
+    for (whole, times) in cases {
+        let hows = [
+            ("the front", 0.0),
+            ("the floor", 0.0),
+            ("off the floor", 1.0),
+        ];
+        for (how, z) in hows.into_iter().take(if times == 1 { 3 } else { 2 }) {
+            let shape = left.next().unwrap();
             let how = format!("{how} over {whole}, its knots {times} over");
             // Along the bottom's four edges, at and between the knots by each end, and up the
             // four upright ones.
@@ -1649,17 +1673,17 @@ fn short_pieces_in_a_row_at_a_walls_ends_take_nothing_from_it_either() {
                 10.0,
             ] {
                 for (from, at) in [
-                    ([5.0, 0.0, 0.0], [x, 0.0, 0.0]),
-                    ([10.0, 5.0, 0.0], [10.0, x, 0.0]),
-                    ([5.0, 10.0, 0.0], [x, 10.0, 0.0]),
-                    ([0.0, 5.0, 0.0], [0.0, x, 0.0]),
+                    ([5.0, 0.0, z], [x, 0.0, z]),
+                    ([10.0, 5.0, z], [10.0, x, z]),
+                    ([5.0, 10.0, z], [x, 10.0, z]),
+                    ([0.0, 5.0, z], [0.0, x, z]),
                 ] {
                     let what = format!("{how}, at {at:?}");
                     asked.angle(&what, (shape, edge_at(shape, from)), at, 90.0, true);
                 }
             }
             for (x, y) in [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)] {
-                let at = [x, y, 2.0];
+                let at = [x, y, z + 2.0];
                 let what = format!("{how}, up at {at:?}");
                 asked.angle(&what, (shape, edge_at(shape, at)), at, 90.0, true);
             }
@@ -1670,30 +1694,44 @@ fn short_pieces_in_a_row_at_a_walls_ends_take_nothing_from_it_either() {
 
 #[test]
 fn a_round_wall_with_a_short_piece_at_each_end_has_its_sides() {
-    // A quarter of a disc of radius 1 and its middle at the origin, 4 high, its round side a
-    // spline with a knot 3e-4 mm from each end, twice over to make the pieces there arcs of their
-    // own: it has turned by 3e-4 of a radian by the knot, and its sides are square at both ends.
-    let made = shapes(
-        "for times in (1, 2):\n\
-         \x20   round = Part.Arc(V(1, 0, 0), V(0.5 ** 0.5, 0.5 ** 0.5, 0), V(0, 1, 0)).toBSpline()\n\
-         \x20   a, b = round.FirstParameter, round.LastParameter\n\
-         \x20   for u in (round.parameterAtDistance(3e-4, a), round.parameterAtDistance(-3e-4, b)):\n\
-         \x20       round.insertKnot(u, times, 0)\n\
-         \x20   sides = [Part.makeLine(V(0, 1, 0), V(0, 0, 0)), Part.makeLine(V(0, 0, 0), V(1, 0, 0))]\n\
-         \x20   made.append(Part.Face(Part.Wire([round.toShape()] + sides)).extrude(V(0, 0, 4)))\n",
-    );
+    // A quarter of a disc about the origin, 4 high, its round side a spline with a knot 3e-4 mm
+    // from each end, twice over to make the pieces there arcs of their own: its sides are square
+    // at both ends. Of radius 1 it has turned by 3e-4 of a radian by the knot. Of 0.01, by 1.7°,
+    // and by 8.6° at another knot 1.5e-3 from the end, past which it's more than a tenth of a
+    // radian from how it ends: it's judged by the first piece long enough, and told as it is.
+    let radii = [(1.0, "[3e-4]"), (0.01, "[3e-4, 1.5e-3]")];
+    let made = shapes(&format!(
+        "for r, knots in [{}]:\n\
+         \x20   for times in (1, 2):\n\
+         \x20       round = Part.BezierCurve()\n\
+         \x20       round.setPoles([V(r, 0, 0), V(r, r, 0), V(0, r, 0)])\n\
+         \x20       round.setWeight(2, 0.5 ** 0.5)\n\
+         \x20       round = round.toBSpline()\n\
+         \x20       assert round.Degree == 2\n\
+         \x20       a, b = round.FirstParameter, round.LastParameter\n\
+         \x20       ends = [round.parameterAtDistance(k, a) for k in knots]\n\
+         \x20       ends += [round.parameterAtDistance(-k, b) for k in knots]\n\
+         \x20       for u in ends:\n\
+         \x20           round.insertKnot(u, times, 0)\n\
+         \x20       sides = [Part.makeLine(V(0, r, 0), V(0, 0, 0)), Part.makeLine(V(0, 0, 0), V(r, 0, 0))]\n\
+         \x20       made.append(Part.Face(Part.Wire([round.toShape()] + sides)).extrude(V(0, 0, 4)))\n",
+        radii
+            .map(|(r, knots)| format!("({r:?}, {knots})"))
+            .join(", ")
+    ));
     let mut asked = Asked::within(PROMISED);
-    for (times, shape) in [1, 2].iter().zip(&made) {
-        for end in [[1.0, 0.0], [0.0, 1.0]] {
+    let cases = radii.iter().flat_map(|(r, _)| [(r, 1), (r, 2)]);
+    for ((&r, times), shape) in cases.zip(&made) {
+        let how = format!("{r} round, its knots {times} over");
+        for end in [[r, 0.0], [0.0, r]] {
             let [x, y] = end;
             let up = edge_at(shape, [x, y, 2.0]);
             for z in [0.0, 1.0, 4.0] {
-                let what = format!("its knots {times} over, up at {end:?}");
+                let what = format!("{how}, up at {end:?}");
                 asked.angle(&what, (shape, up), [x, y, z], 90.0, true);
             }
-            let half = 0.5f64.sqrt();
-            let round = edge_at(shape, [half, half, 0.0]);
-            let what = format!("its knots {times} over, round at {end:?}");
+            let round = joining(shape, [r, 0.0, 0.0], [0.0, r, 0.0]);
+            let what = format!("{how}, round at {end:?}");
             asked.angle(&what, (shape, round), [x, y, 0.0], 90.0, true);
         }
     }
@@ -1768,35 +1806,62 @@ fn a_short_piece_whose_next_is_as_short_by_its_own_parameters_isnt_told() {
     }
     let at = [10.0, 0.0, 4.0];
     asked.angle("up", (shape, edge_at(shape, at)), at, 90.0, true);
+    // Nor is a tip whose first piece is as short, here the flat triangle's: beside a point it's
+    // only read where a file's poles could turn it by little.
+    let made = shapes(
+        "patch = Part.BSplineSurface()\n\
+         rows = [[V(5 * j, 5 * j * i, 0) for j in (0, 1, 2)] for i in (0, 1)]\n\
+         patch.buildFromPolesMultsKnots(rows, [2, 2], [3, 3], [0, 1], [0, 1], False, False, 1, 2)\n\
+         patch.insertVKnot(5e-5, 1, 0)\n\
+         made.append(patch.toShape().extrude(V(0, 0, 4)))\n",
+    );
+    let side = joining(&made[0], [0.0; 3], [10.0, 0.0, 0.0]);
+    let told = trouble(&made[0], side, [0.0; 3]);
+    assert!(matches!(told, SidesTrouble::NoNormal { .. }), "{told:?}");
+    let at = [5.0, 0.0, 0.0];
+    asked.angle("beside the tip", (&made[0], side), at, 90.0, true);
     asked.all_right();
 }
 
 #[test]
 fn a_tip_whose_edge_is_drawn_a_hair_off_its_surface_is_told_all_the_same() {
     // The flat triangle with its point at the origin, 10 along x and up to y = x, its side along x
-    // the surface's u = 0; the side's own line on the surface is a hair past that, as a rough
-    // file's is. There's no surface past it to be another's. Swept straight: 90.
+    // the surface's u = 0, or its u = 1; the side's own line on the surface is a hair past that,
+    // as a rough file's is. There's no surface past it to be another's. Swept straight: 90.
     let past = [0.0, 1e-10, 1e-9, 1e-8];
     let made = shapes(&format!(
         "V2, G = App.Base.Vector2d, Part.Geom2d\n\
          for past in {past:?}:\n\
-         \x20   patch = Part.BezierSurface()\n\
-         \x20   patch.increase(1, 2)\n\
-         \x20   for i in (0, 1):\n\
-         \x20       for j in (0, 1, 2):\n\
-         \x20           patch.setPole(i + 1, j + 1, V(5 * j, 5 * j * i, 0))\n\
-         \x20   corners = [(-past, 0), (-past, 1), (1, 1), (1, 0)]\n\
-         \x20   on = lambda a, b: G.Line2dSegment(V2(*a), V2(*b)).toShape(patch)\n\
-         \x20   ring = [on(a, b) for a, b in zip(corners, corners[1:])]\n\
-         \x20   face = Part.Face(patch, Part.Wire(ring))\n\
-         \x20   made.append(face.extrude(V(0, 0, 4)))\n"
+         \x20   for spline in (False, True) if past != 1e-10 else (False,):\n\
+         \x20       for end in (0, 1):\n\
+         \x20           rows = [[V(5 * j, 5 * j * abs(i - end), 0) for j in (0, 1, 2)] for i in (0, 1)]\n\
+         \x20           patch = Part.BSplineSurface() if spline else Part.BezierSurface()\n\
+         \x20           if spline:\n\
+         \x20               patch.buildFromPolesMultsKnots(rows, [2, 2], [3, 3], [0, 1], [0, 1], False, False, 1, 2)\n\
+         \x20           else:\n\
+         \x20               patch.increase(1, 2)\n\
+         \x20               for i, row in enumerate(rows):\n\
+         \x20                   for j, pole in enumerate(row):\n\
+         \x20                       patch.setPole(i + 1, j + 1, pole)\n\
+         \x20           side, rest = (1 + past, 0) if end else (-past, 1)\n\
+         \x20           corners = [(side, 0), (side, 1), (rest, 1), (rest, 0)]\n\
+         \x20           on = lambda a, b: G.Line2dSegment(V2(*a), V2(*b)).toShape(patch)\n\
+         \x20           ring = [on(a, b) for a, b in zip(corners, corners[1:])]\n\
+         \x20           face = Part.Face(patch, Part.Wire(ring))\n\
+         \x20           made.append(face.extrude(V(0, 0, 4)))\n"
     ));
     let mut asked = Asked::within(PROMISED);
-    for (past, shape) in past.iter().zip(&made) {
-        let side = edge_at(shape, [5.0, 0.0, 0.0]);
-        for x in beside(5.0) {
-            let what = format!("{past} past, {x} along");
-            asked.angle(&what, (shape, side), [x, 0.0, 0.0], 90.0, true);
+    let mut left = made.iter();
+    for past in past {
+        // (FreeCAD draws no edge a ten-billionth past a spline.)
+        let hows = ["first", "last", "a spline's first", "a spline's last"];
+        for how in hows.into_iter().take(if past == 1e-10 { 2 } else { 4 }) {
+            let shape = left.next().unwrap();
+            let side = edge_at(shape, [5.0, 0.0, 0.0]);
+            for x in beside(5.0) {
+                let what = format!("{past} past its {how}, {x} along");
+                asked.angle(&what, (shape, side), [x, 0.0, 0.0], 90.0, true);
+            }
         }
     }
     asked.all_right();
@@ -2103,20 +2168,28 @@ fn a_curve_that_stops_dead_goes_the_way_it_starts_however_short_or_no_way() {
     // its first knot, and past it goes along x to (100, 0). Swept up z, and turned about the
     // line x = −50 along y: at the origin its end goes up at 45° from it, and its wall's
     // normal is out the other way. A nose of a tenth of a micrometre, whose poles in a file
-    // could be as far out, leaves its wall none.
+    // could be as far out, leaves its wall none. And one three hundredths of a millimetre long,
+    // on a side nearly a kilometre long, is told from places a 10^10th of the way along it.
     let half = 0.5f64.sqrt();
     let ways = [[half, half, 0.0], [-half, -half, 0.0]];
     let mut asked = Asked::within(PROMISED / 2.0);
-    for (nose, out) in [(1.0, 1e7), (0.01, 1e7), (1e-4, 0.0), (1e-5, 0.0)] {
-        for place in PLACES {
+    for (nose, out, long) in [
+        (1.0, 1e7, 100.0),
+        (0.01, 1e7, 100.0),
+        (1e-4, 0.0, 100.0),
+        (1e-5, 0.0, 100.0),
+        (0.03, 1e7, 9e5),
+    ] {
+        let place = |p: &[f64; 3]| long < 1e5 || p[0] == 0.0;
+        for place in PLACES.into_iter().filter(place) {
             let made = shapes(&format!(
-                "n = {nose:?}\n\
+                "n, long = {nose:?}, {long:?}\n\
                  side = Part.BSplineCurve()\n\
-                 poles = [(0, 0), (0, 0), (n, -n), (30, -n), (60, 0), (100, 0)]\n\
+                 poles = [(0, 0), (0, 0), (n, -n), (0.3 * long, -n), (0.6 * long, 0), (long, 0)]\n\
                  at = V(*{place:?})\n\
                  poles = [at + V(x, y, 0) for x, y in poles]\n\
-                 side.buildFromPolesMultsKnots(poles, [4, 2, 4], [0, n / 100, 1], False, 3)\n\
-                 a, b = at + V(100, 10, 0), at + V(0, 10, 0)\n\
+                 side.buildFromPolesMultsKnots(poles, [4, 2, 4], [0, n / long, 1], False, 3)\n\
+                 a, b = at + V(long, 10, 0), at + V(0, 10, 0)\n\
                  rest = [Part.makeLine(*ends) for ends in ((poles[-1], a), (a, b), (b, at))]\n\
                  face = Part.Face(Part.Wire([side.toShape()] + rest))\n\
                  made.append(face.extrude(V(0, 0, 4)))\n\
@@ -2139,23 +2212,31 @@ fn a_curve_that_stops_dead_goes_the_way_it_starts_however_short_or_no_way() {
 #[test]
 fn a_curve_that_stands_still_and_then_goes_isnt_a_point() {
     // A side whose curve stays at the origin up to its first knot and then goes along x to
-    // (100, 0): there's no way it goes where it stands, but it's an edge, and at its other end
-    // it's square to what's swept from it.
-    let shape = &shapes(
-        "side = Part.BSplineCurve()\n\
-         poles = [V(0, 0, 0)] * 4 + [V(100, 0, 0)]\n\
-         side.buildFromPolesMultsKnots(poles, [4, 1, 4], [0, 0.5, 1], False, 3)\n\
-         corners = [V(100, 0, 0), V(100, 10, 0), V(0, 10, 0), V(0, 0, 0)]\n\
-         rest = [Part.makeLine(*ends) for ends in zip(corners, corners[1:])]\n\
-         face = Part.Face(Part.Wire([side.toShape()] + rest))\n\
-         made.append(face.extrude(V(0, 0, 4)))\n",
-    )[0];
-    let side = edge_where(shape, |e| {
-        e.middle[2].abs() < 1e-6 && matches!(e.curve, EdgeCurve::Bspline { .. })
-    });
-    assert_eq!(trouble(shape, side, [0.0; 3]), SidesTrouble::NoDirection);
+    // (100, 0), or goes there by its first knot and stays, for nine tenths of its parameters:
+    // there's no way it goes where it stands, but it's an edge, and at its other end it's square
+    // to what's swept from it. (Standing for so much of it, it's said to be a point where it
+    // stands, as how fast it goes is asked at three places.)
+    let made = shapes(
+        "for still, goes, knot in ((4, 1, 0.5), (1, 4, 0.1)):\n\
+         \x20   side = Part.BSplineCurve()\n\
+         \x20   poles = [V(0, 0, 0)] * still + [V(100, 0, 0)] * goes\n\
+         \x20   side.buildFromPolesMultsKnots(poles, [4, 1, 4], [0, knot, 1], False, 3)\n\
+         \x20   corners = [V(100, 0, 0), V(100, 10, 0), V(0, 10, 0), V(0, 0, 0)]\n\
+         \x20   rest = [Part.makeLine(*ends) for ends in zip(corners, corners[1:])]\n\
+         \x20   face = Part.Face(Part.Wire([side.toShape()] + rest))\n\
+         \x20   made.append(face.extrude(V(0, 0, 4)))\n",
+    );
     let mut asked = Asked::within(PROMISED);
-    asked.angle("its end", (shape, side), [100.0, 0.0, 0.0], 90.0, true);
+    let told = [SidesTrouble::NoDirection, SidesTrouble::Degenerate];
+    let ends = [[0.0, 100.0], [100.0, 0.0]];
+    for ((shape, [still, goes]), told) in made.iter().zip(ends).zip(told) {
+        let side = edge_where(shape, |e| {
+            e.middle[2].abs() < 1e-6 && matches!(e.curve, EdgeCurve::Bspline { .. })
+        });
+        let at = [still, 0.0, 0.0];
+        assert_eq!(trouble(shape, side, at), told);
+        asked.angle("its other end", (shape, side), [goes, 0.0, 0.0], 90.0, true);
+    }
     asked.all_right();
 }
 
@@ -2469,11 +2550,15 @@ fn a_corner_between_two_heavy_poles_isnt_read_from_their_rounding() {
 fn an_edge_that_meets_a_crease_askew_has_its_own_sides_normal_there() {
     // The creased roofs' surfaces, up at 45° to the ridge x = 0 and down, their front askew along
     // y = 5 + slope x: out (slope, −1, 0) there and (±1, 0, 1) from each half of the roof, so
-    // that slope / √(2 + 2 slope²), or less than nothing of it, is between them. Built of its
-    // faces, and cut from a roof by a boolean: OCCT then goes 2.4e-7 mm back at the end of one
-    // side, by the ridge, which is no way that side goes, so it needn't be told there.
-    let slopes = [-0.3, -0.06, 0.06, 0.3];
+    // that slope / √(2 + 2 slope²), or less than nothing of it, is between them. The roof one
+    // face, drawn on its surface with a corner on the crease; built of its faces; and cut from a
+    // roof by a boolean. OCCT then goes 2.4e-7 mm back at the end of one side, by the ridge, which
+    // is no way that side goes, so it needn't be told there. And at a slope of 10 either way, 6°
+    // from the ridge itself, a side it cuts can end up to 1.6e-8 mm past the ridge, on the roof's
+    // other half: what's known to be told wrong, as that half's.
+    let slopes: [f64; 6] = [-10.0, -0.3, -0.06, 0.06, 0.3, 10.0];
     let ways = [
+        "a spline in one face",
         "a spline",
         "swept",
         "a spline, cut",
@@ -2490,7 +2575,7 @@ fn an_edge_that_meets_a_crease_askew_has_its_own_sides_normal_there() {
              front = [V(x, 5 + {slope} * x, 0) for x in (-10, 10)]\n\
              back, ridge = [V(-10, 10, 0), V(10, 10, 0)], [V(0, 5, 10), V(0, 10, 10)]\n\
              askew = []\n\
-             for surface in (patch, swept):\n\
+             for surface in (patch, swept) if abs({slope}) < 0.5 else ():\n\
              \x20   faces = [Part.Face(flat(*front, ridge[0])), Part.Face(flat(*back, ridge[1])),\n\
              \x20       Part.Face(flat(*front, back[1], back[0]))]\n\
              \x20   for low, high in zip(front, back):\n\
@@ -2500,26 +2585,42 @@ fn an_edge_that_meets_a_crease_askew_has_its_own_sides_normal_there() {
              \x20   shell.sewShape()\n\
              \x20   askew.append(Part.makeSolid(shell))\n\
              \x20   fix(askew[-1])\n\
-             ends = [V(x, 5 + {slope} * x, -5) for x in (-20, 20)] + [V(20, -50, -5), V(-20, -50, -5)]\n\
+             ends = [V(x, 5 + {slope} * x, -5) for x in (-20, 20)]\n\
+             ends += [p - V(0, 500, 0) for p in reversed(ends)]\n\
              block = Part.Face(flat(*ends)).extrude(V(0, 0, 30))\n\
              made = askew + [roof.cut(block).Solids[0] for roof in made]\n\
              for solid in made:\n\
-             \x20   assert solid.isValid() and abs(solid.Volume - 500) < 0.1, solid.Volume\n"
+             \x20   assert solid.isValid() and abs(solid.Volume - 500) < 0.1, solid.Volume\n\
+             V2, G, s = App.Base.Vector2d, Part.Geom2d, {slope}\n\
+             ring = [(0, 0.5 - s), (1, 0.5), (2, 0.5 + s), (2, 1), (1, 1), (0, 1)]\n\
+             if s > 1:\n\
+             \x20   ring = [(1 - 0.5 / s, 0), (1, 0.5), (1 + 0.5 / s, 1), (1, 1), (0, 1), (0, 0)]\n\
+             if s < -1:\n\
+             \x20   ring = [(1 + 0.5 / s, 1), (1, 0.5), (1 - 0.5 / s, 0), (2, 0), (2, 1), (1, 1)]\n\
+             on = lambda a, b: G.Line2dSegment(V2(*a), V2(*b)).toShape(patch)\n\
+             wire = Part.Wire([on(a, b) for a, b in zip(ring, ring[1:] + ring[:1])])\n\
+             made.insert(0, Part.Face(patch, wire).extrude(V(0, 0, -20)))\n"
         ));
+        // How far down the roof its sides go, to its eaves or its end.
+        let far = f64::min(10.0, 5.0 / slope.abs());
+        let ways = [&ways[..1], &ways[ways.len() + 1 - made.len()..]].concat();
         for (shape, how) in made.iter().zip(ways) {
             for x in [-1.0, 1.0] {
-                let ends = [[0.0, 5.0, 10.0], [10.0 * x, 5.0 + 10.0 * x * slope, 0.0]];
-                let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-6);
-                let side = edge_where(shape, |e| {
-                    near(e.start, ends[0]) && near(e.end, ends[1])
-                        || near(e.start, ends[1]) && near(e.end, ends[0])
-                });
+                let end = [far * x, 5.0 + far * x * slope, 10.0 - far];
+                let side = joining(shape, [0.0, 5.0, 10.0], end);
                 let between = x * slope / libm::sqrt(2.0 + 2.0 * slope * slope);
                 let want = 180.0 - libm::acos(between) * 180.0 / PI;
-                for down in [0.0, 1.0, 5.0, 10.0] {
+                for down in [0.0, 0.1, 0.5, 1.0].map(|part| part * far) {
                     let what = format!("{how} at {slope}, the side toward {x}, {down} down");
                     let at = [x * down, 5.0 + x * down * slope, 10.0 - down];
                     let must = down > 0.0 || !how.ends_with("cut");
+                    let cut_past = !must && far < 1.0;
+                    let told = edge_sides(shape, side, at).ok();
+                    let told = told.and_then(|sides| inside_angle(&sides));
+                    if cut_past && told.is_some_and(|told| (told - 180.0 + want).abs() < 0.5) {
+                        continue;
+                    }
+                    asked.near = if cut_past { 0.5 } else { PROMISED };
                     asked.angle(&what, (shape, side), at, want, must);
                 }
             }
@@ -2629,6 +2730,436 @@ fn a_wall_of_a_high_degree_both_ways_has_its_normal() {
                 }
             }
         }
+    }
+    asked.all_right();
+}
+
+#[test]
+fn what_rounding_could_turn_by_more_than_is_let_isnt_told() {
+    // Rounding puts which way a side goes out by 8.9e-16 of how far off it is and how large, three
+    // times that for each degree past the third, and as many times as its heaviest weight is its
+    // lightest; and turns it by that over how far its poles are apart, twice its degree over it;
+    // where 2e-5 is let. By hand, straight all, so that all it's told is 90:
+    // - A straight side of degree p, however long, 8.9e-16 3^(p-3) 2p: 1.5e-6 at degree 19, and
+    //   4.5e-5 at 22. So too the curve 0.05 off it, out along −y, and where it's its next piece
+    //   that is read for a short one's, 1e-3 of 1.
+    // - A floor of that degree along x, 0.1 by 0.01: 2.4e-6 and 7.3e-5; and of the 0.01 alone
+    //   it'd be 6.6e-6.
+    // - A side 10 long of degree 2, its middle pole 220 times as heavy as its ends: it's slowest
+    //   half way, where it goes at 20/221 of a millimetre, and so turned by 44 for each mm. At the
+    //   far corner, 1.73e6 mm off, twice over for its weights: 3.0e-5.
+    let made = shapes(
+        "def box(side):\n\
+         \x20   a, b = side.value(side.FirstParameter), side.value(side.LastParameter)\n\
+         \x20   ring = [b, b + V(0, 0.1, 0), a + V(0, 0.1, 0), a]\n\
+         \x20   rest = [Part.makeLine(p, q) for p, q in zip(ring, ring[1:])]\n\
+         \x20   made.append(Part.Face(Part.Wire([side.toShape()] + rest)).extrude(V(0, 0, 0.1)))\n\
+         for degree in (19, 22):\n\
+         \x20   side = Part.BezierCurve()\n\
+         \x20   side.setPoles([V(0.1 * i / degree, 0, 0) for i in range(degree + 1)])\n\
+         \x20   box(side)\n\
+         \x20   box(Part.OffsetCurve(side, 0.05, V(0, 0, 1)))\n\
+         \x20   side = Part.BSplineCurve()\n\
+         \x20   side.buildFromPolesMultsKnots([V(i / degree, 0, 0) for i in range(degree + 1)], \
+         [degree + 1] * 2, [0, 1], False, degree)\n\
+         \x20   side.insertKnot(1e-3, 1, 0)\n\
+         \x20   box(side)\n\
+         \x20   for exchanged in (False, True):\n\
+         \x20       floor = Part.BezierSurface()\n\
+         \x20       floor.increase(degree, 1)\n\
+         \x20       for i in range(degree + 1):\n\
+         \x20           for j in (0, 1):\n\
+         \x20               floor.setPole(i + 1, j + 1, V(0.1 * i / degree, 0.01 * j, 0))\n\
+         \x20       if exchanged:\n\
+         \x20           floor.exchangeUV()\n\
+         \x20       made.append(floor.toShape().extrude(V(0, 0, 0.1)))\n\
+         for at in (0, 9.98e5):\n\
+         \x20   side = Part.BezierCurve()\n\
+         \x20   side.setPoles([V(at + x, at, at) for x in (0, 5, 10)])\n\
+         \x20   side.setWeight(2, 220)\n\
+         \x20   box(side)\n",
+    );
+    let mut asked = Asked::within(PROMISED);
+    for (five, told) in made.chunks(5).zip([true, false]) {
+        let mut ask = |what: &str, shape, edge, at| {
+            if told {
+                asked.angle(what, (shape, edge), at, 90.0, true);
+            } else {
+                let no = trouble(shape, edge, at);
+                let which = match no {
+                    SidesTrouble::NoDirection => "its way",
+                    SidesTrouble::NoNormal { .. } => "a normal",
+                    _ => "",
+                };
+                assert!(what.ends_with(which) && !which.is_empty(), "{what}: {no:?}");
+            }
+        };
+        for (shape, (long, y)) in five.iter().zip([(0.1, 0.0), (0.1, -0.05), (1.0, 0.0)]) {
+            let front = joining(shape, [0.0, y, 0.0], [long, y, 0.0]);
+            for part in [0.0, 0.5, 1.0] {
+                let what = format!("{long} long, {y} off, {part} along, its way");
+                ask(&what, shape, front, [long * part, y, 0.0]);
+            }
+            for x in [0.0, long] {
+                let up = joining(shape, [x, y, 0.0], [x, y, 0.1]);
+                let what = format!("{long} long, {y} off, up at {x}, a normal");
+                ask(&what, shape, up, [x, y, 0.05]);
+            }
+        }
+        for (shape, how) in five[3..].iter().zip(["along u", "along v"]) {
+            for x in [0.0, 0.1] {
+                let end = joining(shape, [x, 0.0, 0.0], [x, 0.01, 0.0]);
+                let what = format!("a floor {how}, at {x}, a normal");
+                ask(&what, shape, end, [x, 0.005, 0.0]);
+            }
+        }
+    }
+    for (shape, at) in made[10..].iter().zip([0.0, 9.98e5]) {
+        let front = joining(shape, [at; 3], [at + 10.0, at, at]);
+        let half = [at + 5.0, at, at];
+        if at == 0.0 {
+            asked.angle("weighed", (shape, front), half, 90.0, true);
+        } else {
+            assert_eq!(trouble(shape, front, half), SidesTrouble::NoDirection);
+        }
+        asked.angle("its end", (shape, front), [at; 3], 90.0, true);
+    }
+    asked.all_right();
+}
+
+/// How far along an edge, a share of it, the two noses below end: where the places a reading is
+/// looked for at, each a power of a half, come at 1.2 of the way to its end and at none nearer it.
+const NOSE: &str = "2 ** -10 / 1.2";
+
+#[test]
+fn a_side_whose_nose_is_too_small_to_read_isnt_told_as_the_nose_ends() {
+    // A side that stops dead at the origin, sets out down along y, and by its first knot, 2.2e-4
+    // mm off, goes along x, to (100, 0): only by that knot does it go fast enough for its poles,
+    // 1e-5 out, not to turn it. So there's no telling which way it starts, and it isn't along x,
+    // as it's read past the piece for all that's asked of the piece there. Either way round; and
+    // on a curve that goes round on itself, its nose the last of it, or the first, and the side
+    // from there to half way round, past where it starts.
+    let made = shapes(&format!(
+        "p = {NOSE}\n\
+         O, E = V(0, 0, 0), V(2.2e-4, -2e-5, 0)\n\
+         nose = [O, O, V(0, -2e-5, 0), E]\n\
+         ends = V(100, -2e-5, 0)\n\
+         line = nose + [E + (ends - E) * k for k in (1 / 3, 2 / 3, 1)]\n\
+         def body(side, *corners):\n\
+         \x20   rest = [Part.makeLine(a, b) for a, b in zip(corners, corners[1:])]\n\
+         \x20   made.append(Part.Face(Part.Wire([side] + rest)).extrude(V(0, 0, 4)))\n\
+         for poles, knot in ((line, p), (line[::-1], 1 - p)):\n\
+         \x20   side = Part.BSplineCurve()\n\
+         \x20   side.buildFromPolesMultsKnots(poles, [4, 3, 4], [0, knot, 1], False, 3)\n\
+         \x20   body(side.toShape(), ends, V(100, 10, 0), V(0, 10, 0), O)\n\
+         p = p / 2 / (1 - p / 2)\n\
+         round = [E, V(60, 0, 0), V(0, 60, 0), O, O, V(0, -2e-5, 0)]\n\
+         side = Part.BSplineCurve()\n\
+         side.buildFromPolesMultsKnots(round, [3, 3, 3], [0, 1 - p, 1], True, 3)\n\
+         half = side.value((1 - p) / 2)\n\
+         body(side.toShape(1 - p, 1 + (1 - p) / 2), half, O)\n\
+         side = side.copy()\n\
+         side.reverse()\n\
+         body(side.toShape(1 - (1 - p) / 2, 1 + p), half, O)\n"
+    ));
+    let mut asked = Asked::within(PROMISED);
+    // Where each ends, and the way in from there: half way round it goes along (−1, 1, 0), as its
+    // four poles there have it to 4e-6.
+    let half = [(180.0 + 2.2e-4) / 8.0, (180.0 - 2e-5) / 8.0, 0.0];
+    let d = 0.5f64.sqrt();
+    let line = ([100.0, -2e-5, 0.0], [0.0, 1.0, 0.0]);
+    let round = (half, [-d, -d, 0.0]);
+    let ways = ["on", "back", "round", "round and back"];
+    for ((shape, (end, into)), way) in made.iter().zip([line, line, round, round]).zip(ways) {
+        let side = edge_where(shape, |e| {
+            let near = |p, q| norm(sub(p, q)) < 1e-6;
+            let joins = near(e.start, [0.0; 3]) && near(e.end, end)
+                || near(e.end, [0.0; 3]) && near(e.start, end);
+            joins && matches!(e.curve, EdgeCurve::Bspline { .. })
+        });
+        let told = edge_sides(shape, side, [0.0; 3]);
+        assert!(told.is_err(), "{way}: {told:?}");
+        assert_eq!(
+            trouble(shape, side, [0.0; 3]),
+            SidesTrouble::NoDirection,
+            "{way}"
+        );
+        let out = into.map(|c| -c);
+        asked.ways(way, (shape, side), end, [into, out], true);
+    }
+    asked.all_right();
+}
+
+#[test]
+fn a_wall_whose_nose_is_too_narrow_to_read_isnt_told_as_the_nose_ends() {
+    // A floor with its point at the origin and its side along x to (100, 0), as wide as it's
+    // long. But over its first 0.1 mm, to its first knot, it sets out up along z, and is along y
+    // by the knot, where it's 2.3e-4 mm wide: and only by there wide enough for its poles, 1e-5
+    // out, not to turn it. So there's no telling how it starts, and it isn't as it is at the knot,
+    // as it's read past the piece. Its u and v exchanged or not, its point first or last. And the
+    // surface 1 mm off such a one that's flat, which isn't told either.
+    let made = shapes(&format!(
+        "p = {NOSE}\n\
+         up = [(0, 0), (0.1 / 3, 2e-5), (0.2 / 3, 0), (0.1, 2.3e-4)]\n\
+         up = [(x, V(0, 0, w) if x < 0.05 else V(0, w, 0)) for x, w in up]\n\
+         up += [(0.1 + k * 33.3, V(0, 2.3e-4 + k * (100 - 2.3e-4) / 3, 0)) for k in (1, 2, 3)]\n\
+         flat = [(0, 0), (0.1 / 3, 2e-5), (0.2 / 3, 0)]\n\
+         flat += [(0.2 / 3 + 0.1 / 3 / p, 2.3e-4 / p), (70, 50), (100, 100)]\n\
+         flat = [(x, V(0, w, 0)) for x, w in flat]\n\
+         for poles, times in ((up, 3), (flat, 2)):\n\
+         \x20   for exchanged in (False, True):\n\
+         \x20       for back in (False, True):\n\
+         \x20           rows = [[V(x, 0, 0) + w * k for x, w in poles] for k in (0, 1)]\n\
+         \x20           if back:\n\
+         \x20               rows = [row[::-1] for row in rows]\n\
+         \x20           patch = Part.BSplineSurface()\n\
+         \x20           patch.buildFromPolesMultsKnots(rows, [2, 2], [4, times, 4], [0, 1], \
+         [0, 1 - p if back else p, 1], False, False, 1, 3)\n\
+         \x20           if exchanged:\n\
+         \x20               patch.exchangeUV()\n\
+         \x20           if times == 2:\n\
+         \x20               patch = Part.OffsetSurface(patch, 1.0)\n\
+         \x20           made.append(patch.toShape().extrude(V(0, 0, 4)))\n"
+    ));
+    let mut asked = Asked::within(PROMISED);
+    let ways = [false, true].map(|exchanged| [false, true].map(|back| (exchanged, back)));
+    for (four, offset) in made.chunks(4).zip([false, true]) {
+        for (shape, &(exchanged, back)) in four.iter().zip(ways.iter().flatten()) {
+            // Off it along Du × Dv: (0, 1, 0) × (1, 0, 0), or as many times the other way.
+            let z = match (offset, exchanged == back) {
+                (false, _) => 0.0,
+                (true, true) => -1.0,
+                (true, false) => 1.0,
+            };
+            let what = format!("offset {offset}, exchanged {exchanged}, back {back}");
+            let side = joining(shape, [0.0, 0.0, z], [100.0, 0.0, z]);
+            let told = edge_sides(shape, side, [0.0, 0.0, z]);
+            assert!(told.is_err(), "{what}: {told:?}");
+            let told = trouble(shape, side, [0.0, 0.0, z]);
+            assert!(
+                matches!(told, SidesTrouble::NoNormal { .. }),
+                "{what}: {told:?}"
+            );
+            asked.angle(&what, (shape, side), [100.0, 0.0, z], 90.0, true);
+        }
+    }
+    asked.all_right();
+}
+
+#[test]
+fn an_edge_on_a_crease_has_its_own_side_whatever_the_surfaces_parameters_run_over() {
+    // The creased roof as one spline, its u and v exchanged or not, swept straight down, so that
+    // a cut down along its ridge leaves 45° there: a roof of one face, one half of it cut away
+    // for half its length, so that the edge along the crease is inside what the face's parameters
+    // run over, those across the ridge as many as those along it or 30,000 times; and each half
+    // of it alone, whose crease is a million of them from their start.
+    let made = shapes(
+        "bends = [V(-10, 0, 0), V(0, 0, 10), V(10, 0, 0)]\n\
+         def roof(knots, exchanged):\n\
+         \x20   patch = Part.BSplineSurface()\n\
+         \x20   patch.buildFromPolesMultsKnots([[p, p + V(0, 10, 0)] for p in bends], [2, 1, 2], \
+         [2, 2], knots, [0, 1], False, False, 1, 1)\n\
+         \x20   if exchanged:\n\
+         \x20       patch.exchangeUV()\n\
+         \x20   return patch\n\
+         down = V(0, 0, -20)\n\
+         for exchanged in (False, True):\n\
+         \x20   for k in (1, 3e4):\n\
+         \x20       body = roof([0, k, 2 * k], exchanged).toShape().extrude(down)\n\
+         \x20       for x in (-20, 0):\n\
+         \x20           half = body.cut(Part.makeBox(20, 10, 40, V(x, -5, -25)))\n\
+         \x20           assert len(half.Solids) == 1 and abs(half.Volume - 3000) < 1, half.Volume\n\
+         \x20           made.append(half.Solids[0])\n\
+         \x20   for a in (1e6, 1e6 + 1):\n\
+         \x20       over = (0, 1, a, a + 1) if exchanged else (a, a + 1, 0, 1)\n\
+         \x20       half = roof([1e6, 1e6 + 1, 1e6 + 2], exchanged).toShape(*over)\n\
+         \x20       made.append(half.extrude(down))\n",
+    );
+    let mut asked = Asked::within(PROMISED);
+    for (six, exchanged) in made.chunks(6).zip([false, true]) {
+        for (i, shape) in six.iter().enumerate() {
+            let long = if i < 4 { 5.0 } else { 10.0 };
+            let ridge = joining(shape, [0.0, 0.0, 10.0], [0.0, long, 10.0]);
+            for part in [0.0, 0.3, 0.5, 0.7, 1.0] {
+                let what = format!("exchanged {exchanged}, the {i}th, {part} along");
+                let at = [0.0, long * part, 10.0];
+                asked.angle(&what, (shape, ridge), at, 45.0, true);
+            }
+        }
+    }
+    asked.all_right();
+}
+
+#[test]
+fn a_tip_on_a_knot_is_told_from_the_side_of_it_its_face_is_on() {
+    // The flat triangle as a spline of two spans across, and the half of it to either side of its
+    // knot, which goes from its point to the middle of its far side, (10, 5): swept straight, 90
+    // all along that.
+    let poles = triangle(4, |_| [0.0; 3]);
+    let made = shapes(&format!(
+        "rows = [[V(*pole) for pole in row] for row in {poles:?}]\n\
+         for exchanged in (False, True):\n\
+         \x20   for a in (0, 0.5):\n\
+         \x20       patch = Part.BSplineSurface()\n\
+         \x20       patch.buildFromPolesMultsKnots(rows, [3, 1, 3], [2, 2], [0, 0.5, 1], [0, 1], \
+         False, False, 2, 1)\n\
+         \x20       over = (a, a + 0.5, 0, 1)\n\
+         \x20       if exchanged:\n\
+         \x20           patch.exchangeUV()\n\
+         \x20           over = over[2:] + over[:2]\n\
+         \x20       made.append(patch.toShape(*over).extrude(V(0, 0, 4)))\n"
+    ));
+    let mut asked = Asked::within(PROMISED);
+    for (shape, how) in made.iter().zip(["before", "past", "before, v", "past, v"]) {
+        let along = joining(shape, [0.0; 3], [10.0, 5.0, 0.0]);
+        for x in beside(5.0) {
+            let what = format!("{how}, {x} along");
+            asked.angle(&what, (shape, along), [x, x / 2.0, 0.0], 90.0, true);
+        }
+    }
+    asked.all_right();
+}
+
+#[test]
+fn a_wall_turned_about_an_axis_has_its_short_pieces_told_and_its_hook_not() {
+    // `knotted`'s front as the side of a face 10 square, turned by 90° about the line x = −50 along
+    // y: it's flat, and square to the inner wall, which starts at x = 0. A short piece there is
+    // told, and one whose first pole is a ten-thousandth out of line isn't.
+    let hooks = [0.0, 1e-4];
+    let made = shapes(&format!(
+        "for hook in {hooks:?}:\n\
+         \x20   for times in (1, 3):\n\
+         \x20       front = Part.LineSegment(V(0, 0, 0), V(10, 0, 0)).toBSpline()\n\
+         \x20       front.increaseDegree(3)\n\
+         \x20       a, b = front.FirstParameter, front.LastParameter\n\
+         \x20       front.insertKnot(a + 5e-5 * (b - a), times, 0)\n\
+         \x20       front.setPole(1, V(0, -hook, 0))\n\
+         \x20       ring = [front.value(b), V(10, 10, 0), V(0, 10, 0), front.value(a)]\n\
+         \x20       rest = [Part.makeLine(p, q) for p, q in zip(ring, ring[1:])]\n\
+         \x20       face = Part.Face(Part.Wire([front.toShape()] + rest))\n\
+         \x20       made.append(face.revolve(V(-50, 0, 0), V(0, 1, 0), 90))\n"
+    ));
+    let mut asked = Asked::within(PROMISED);
+    for (pair, hook) in made.chunks(2).zip(hooks) {
+        for (shape, times) in pair.iter().zip([1, 3]) {
+            let on = |part: f64| {
+                let angle = part * PI / 2.0;
+                let (sin, cos) = (libm::sin(angle), libm::cos(angle));
+                [50.0 * cos - 50.0, -hook, -50.0 * sin]
+            };
+            let round = joining(shape, on(0.0), on(1.0));
+            for part in [0.0, 0.5, 1.0] {
+                let what = format!("{hook} out, its knot {times} over, {part} round");
+                if hook == 0.0 {
+                    asked.angle(&what, (shape, round), on(part), 90.0, true);
+                } else {
+                    let told = trouble(shape, round, on(part));
+                    assert!(
+                        matches!(told, SidesTrouble::NoNormal { .. }),
+                        "{what}: {told:?}"
+                    );
+                }
+            }
+        }
+    }
+    asked.all_right();
+}
+
+#[test]
+fn a_straight_edge_that_sets_out_a_hair_back_goes_the_way_it_goes() {
+    // A box 1e4 long, its front and its floor planes, and their edge a cubic on their line whose
+    // second pole is a thousandth of a millimetre behind its first: it sets out backward, by which
+    // the inside would be the outside, 270 for 90, and has turned round within 1e-9 mm.
+    let made = shapes(
+        "side = Part.BezierCurve()\n\
+         side.setPoles([V(x, 0, 0) for x in (0, -1e-3, 5e3, 1e4)])\n\
+         side = side.toShape()\n\
+         P = [V(x, y, z) for z in (0, 10) for y in (0, 10) for x in (0, 1e4)]\n\
+         line = lambda i, j: Part.makeLine(P[i], P[j])\n\
+         rings = [[side, line(1, 3), line(3, 2), line(2, 0)], \
+         [side, line(1, 5), line(5, 4), line(4, 0)]]\n\
+         rings += [[line(a, b) for a, b in zip(ring, ring[1:] + ring[:1])] \
+         for ring in ([4, 5, 7, 6], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5])]\n\
+         shell = Part.makeShell([Part.Face(Part.Wire(ring)) for ring in rings])\n\
+         shell.sewShape()\n\
+         solid = Part.makeSolid(shell)\n\
+         solid.fix(1e-7, 1e-7, 1e-6)\n\
+         assert solid.isValid() and abs(solid.Volume - 1e6) < 1, solid.Volume\n\
+         made.append(solid)\n",
+    );
+    let shape = &made[0];
+    let faces = describe_whole(shape).unwrap().faces;
+    let plane = |f: &silico_protocol::FaceDescription| matches!(f.surface, Surface::Plane { .. });
+    assert!(faces.iter().all(plane));
+    let side = joining(shape, [0.0; 3], [1e4, 0.0, 0.0]);
+    let mut asked = Asked::within(PROMISED);
+    for x in [0.0, 1e3, 5e3, 1e4] {
+        let what = format!("{x} along");
+        asked.angle(&what, (shape, side), [x, 0.0, 0.0], 90.0, true);
+    }
+    asked.all_right();
+}
+
+#[test]
+fn a_hair_is_held_against_the_widest_a_wall_gets_and_not_its_middle() {
+    // A flat floor 1,000 along x from its point at the origin, and 1,000 (x / 1,000)^9 wide, so
+    // no more than 2 half way: and a pole of its point 2e-3 out of its plane, by which alone it
+    // goes across there, 0 or 180 inside. That's a hair to it, though not to its middle.
+    let mut asked = Asked::within(PROMISED);
+    let x = |j: u32| 1000.0 * f64::from(j) / 9.0;
+    let poles: Poles = (0..3)
+        .map(|i| {
+            (0..10)
+                .map(|j| match (i, j) {
+                    (1, 0) => [0.0, 0.0, 2e-3],
+                    (_, 9) => [x(j), 500.0 * f64::from(i), 0.0],
+                    _ => [x(j), 0.0, 0.0],
+                })
+                .collect()
+        })
+        .collect();
+    for exchanged in [false, true] {
+        let kind = Kind {
+            exchanged,
+            ..Kind::default()
+        };
+        let shape = &swept(&[(poles.clone(), [0.0, 0.0, 4.0])], kind)[0];
+        let side = joining(shape, [0.0; 3], [1000.0, 0.0, 0.0]);
+        for part in [0.0, 0.5, 0.9, 1.0] {
+            let what = format!("exchanged {exchanged}, {part} along");
+            let at = [1000.0 * part, 0.0, 0.0];
+            asked.angle(&what, (shape, side), at, 90.0, part > 0.0);
+        }
+    }
+    asked.all_right();
+}
+
+#[test]
+fn a_surface_off_a_cone_past_where_it_closes_is_inside_out_from_there() {
+    // The surface about 2 mm inside a quarter of a cone, 5 to its point over 6, from where it
+    // closes, V = (5 - 2 cos a) / sin a along it for tan a = 5/6, and 2 mm on: past its axis, on
+    // the other side of it, and inside out. Its side in y = 0 is swept in its own plane, which it
+    // meets square, from where it closes on.
+    let made = shapes(
+        "from math import atan, cos, sin, pi\n\
+         a = atan(5 / 6)\n\
+         solid = Part.makeCone(5, 0, 6, V(0, 0, 0), V(0, 0, 1), 90)\n\
+         cone = [f.Surface for f in solid.Faces if 'Cone' in f.Surface.TypeId][0]\n\
+         closes = (5 - 2 * cos(a)) / sin(a)\n\
+         face = Part.OffsetSurface(cone, -2).toShape(0, pi / 2, closes, closes + 2)\n\
+         made.append(face.extrude(V(-4, 0, 0)))\n",
+    );
+    let slope = libm::atan(5.0 / 6.0);
+    let (sin, cos) = (libm::sin(slope), libm::cos(slope));
+    let on = |past: f64| {
+        let v = (5.0 - 2.0 * cos) / sin + past;
+        [5.0 - v * sin - 2.0 * cos, 0.0, v * cos - 2.0 * sin]
+    };
+    let side = joining(&made[0], on(0.0), on(2.0));
+    let mut asked = Asked::within(PROMISED);
+    for past in [0.0, 1e-6, 1e-3, 1.0, 2.0] {
+        let what = format!("{past} past it");
+        asked.angle(&what, (&made[0], side), on(past), 90.0, true);
     }
     asked.all_right();
 }

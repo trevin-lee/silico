@@ -267,6 +267,7 @@ fn the_fakes_refusals_read_as_a_workers() {
 fn a_body_a_micrometre_or_a_kilometre_across_or_far_off_has_its_right_angles() {
     let far = translate(&cube(10.0), [9e5, -9e5, 9e5]).unwrap().shape;
     for (what, shape) in [
+        ("a tenth of a micrometre", cube(1e-4)),
         ("a micrometre", cube(1e-3)),
         ("a kilometre", cube(1e6)),
         ("far off", far),
@@ -446,21 +447,24 @@ fn a_revolved_curve_that_starts_dead_has_the_normal_its_wall_tends_to() {
 #[test]
 fn a_curve_that_starts_dead_has_its_way_on_whatever_its_parameter_runs_over() {
     // The wall over the poles 0, −1e-9, and 10, over 0 to 0.001 rather than 0 to 1: it starts
-    // back at 2e-6 a unit, which is 2e-9 over all of it, and nothing.
-    let brep = freecad_text(
-        "side = Part.BSplineCurve()\n\
-         side.buildFromPolesMultsKnots([V(0, 0, 0), V(-1e-9, 0, 0), V(10, 0, 0)], [3, 3], [0, 0.001], False, 2)\n\
-         rest = [Part.makeLine(V(10, 0, 0), V(10, 10, 0)), Part.makeLine(V(10, 10, 0), V(0, 0, 0))]\n\
-         shape = Part.Face(Part.Wire([side.toShape()] + rest)).extrude(V(0, 0, 4))",
-    );
-    let shape = from_text_brep(brep.as_bytes()).unwrap();
-    let edge = edge_where(&shape, |e| {
-        matches!(e.curve, EdgeCurve::Bspline { .. }) && e.start[2] == 0.0
-    });
-    let sides = edge_sides(&shape, edge, [0.0; 3]).unwrap();
-    let (y, z) = ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
-    assert!(has(&sides, y.map(|c| -c), z, 1e-9), "{sides:?}");
-    assert!(has(&sides, z.map(|c| -c), y, 1e-9), "{sides:?}");
+    // back at 2e-6 a unit, which is 2e-9 over all of it, and nothing. And over 0 to 10^9, where
+    // it goes at 2e-8 a unit at most, and is no less an edge.
+    for over in ["0.001", "1e9"] {
+        let brep = freecad_text(&format!(
+            "side = Part.BSplineCurve()\n\
+             side.buildFromPolesMultsKnots([V(0, 0, 0), V(-1e-9, 0, 0), V(10, 0, 0)], [3, 3], [0, {over}], False, 2)\n\
+             rest = [Part.makeLine(V(10, 0, 0), V(10, 10, 0)), Part.makeLine(V(10, 10, 0), V(0, 0, 0))]\n\
+             shape = Part.Face(Part.Wire([side.toShape()] + rest)).extrude(V(0, 0, 4))",
+        ));
+        let shape = from_text_brep(brep.as_bytes()).unwrap();
+        let edge = edge_where(&shape, |e| {
+            matches!(e.curve, EdgeCurve::Bspline { .. }) && e.start[2] == 0.0
+        });
+        let sides = edge_sides(&shape, edge, [0.0; 3]).unwrap();
+        let (y, z) = ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+        assert!(has(&sides, y.map(|c| -c), z, 1e-9), "{over}: {sides:?}");
+        assert!(has(&sides, z.map(|c| -c), y, 1e-9), "{over}: {sides:?}");
+    }
 }
 
 /// The solid 4 up z on the face of the Bézier patch of `poles`, a row for each pole along u.

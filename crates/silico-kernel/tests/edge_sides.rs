@@ -980,12 +980,17 @@ fn an_edge_with_no_curve_on_a_curved_wall_is_occts_to_refuse() {
     assert_angle("where the cubic starts", &sides, 45.0, 1e-6);
     // The same less that edge's curve on the wall's surface, by which alone its normal there is
     // found: refused, naming the edge, and never the normal of some other place.
-    let on_the_wall = "2  1 1 0 0 2\n";
-    assert_eq!(whole.matches(on_the_wall).count(), 1);
-    let bare = from_text_brep(whole.replacen(on_the_wall, "", 1).as_bytes()).unwrap();
-    let e = edge_sides(&bare, edge, [0.0, 4.0, 1.0]).unwrap_err();
-    assert!(matches!(e.refusal(), Refusal::Occt { .. }), "{e:?}");
-    assert_eq!(e.refusal().elements(), [ElementRef::edge(edge)]);
+    // And the same less its curve in space, whose direction is its own.
+    for curve in ["2  1 1 0 0 2\n", "1  1 0 0 2\n"] {
+        assert_eq!(whole.matches(curve).count(), 1);
+        let bare = from_text_brep(whole.replacen(curve, "", 1).as_bytes()).unwrap();
+        let e = edge_sides(&bare, edge, [0.0, 4.0, 1.0]).unwrap_err();
+        assert!(
+            matches!(e.refusal(), Refusal::Occt { .. }),
+            "{curve}: {e:?}"
+        );
+        assert_eq!(e.refusal().elements(), [ElementRef::edge(edge)]);
+    }
 }
 
 #[test]
