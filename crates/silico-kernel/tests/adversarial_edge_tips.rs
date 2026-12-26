@@ -1778,7 +1778,9 @@ fn a_loft_of_sides_with_a_short_piece_at_each_end_has_its_corners() {
 fn a_short_piece_whose_next_is_as_short_by_its_own_parameters_isnt_told() {
     // What's known not to be told, and is safe. How long a piece must be is worked out from how
     // fast the short one goes, so on a spline whose knots are as far apart by its own parameters,
-    // though its pieces are 5e-4 mm and 10 long, no piece seems long enough. The box it's the front
+    // though its pieces are 5e-4 mm and 10 long, no piece seems long enough: each is 5 long by its
+    // parameters, and the short one goes 1e-4 mm for each, so that it'd take 6, 2 · 3 · 1e-5 mm /
+    // (0.1 · 1e-4), for poles 1e-5 mm out to turn it by no more than a tenth. The box it's the front
     // of is square at its corners, and at the one its short piece is at it's said not to be known.
     let made = shapes(
         "front = Part.LineSegment(V(0, 0, 0), V(10, 0, 0)).toBSpline()\n\
@@ -1807,7 +1809,9 @@ fn a_short_piece_whose_next_is_as_short_by_its_own_parameters_isnt_told() {
     let at = [10.0, 0.0, 4.0];
     asked.angle("up", (shape, edge_at(shape, at)), at, 90.0, true);
     // Nor is a tip whose first piece is as short, here the flat triangle's: beside a point it's
-    // only read where a file's poles could turn it by little.
+    // only read where a file's poles could turn it by a tenth at most. At the end of that piece's
+    // first eighth it's 6.25e-5 mm wide, and poles 1e-5 out turn it by 2e-5 over that, 0.32, and
+    // by 0.08 the way along it.
     let made = shapes(
         "patch = Part.BSplineSurface()\n\
          rows = [[V(5 * j, 5 * j * i, 0) for j in (0, 1, 2)] for i in (0, 1)]\n\
@@ -2209,14 +2213,11 @@ fn a_curve_that_stops_dead_goes_the_way_it_starts_however_short_or_no_way() {
     asked.all_right();
 }
 
-#[test]
-fn a_curve_that_stands_still_and_then_goes_isnt_a_point() {
-    // A side whose curve stays at the origin up to its first knot and then goes along x to
-    // (100, 0), or goes there by its first knot and stays, for nine tenths of its parameters:
-    // there's no way it goes where it stands, but it's an edge, and at its other end it's square
-    // to what's swept from it. (Standing for so much of it, it's said to be a point where it
-    // stands, as how fast it goes is asked at three places.)
-    let made = shapes(
+/// The front of a box, along x from the origin to (100, 0), whose curve stays where it is for a
+/// part of its parameters: at the origin for the first half of them, or at (100, 0) for the last
+/// nine tenths.
+fn resting() -> Vec<Shape> {
+    shapes(
         "for still, goes, knot in ((4, 1, 0.5), (1, 4, 0.1)):\n\
          \x20   side = Part.BSplineCurve()\n\
          \x20   poles = [V(0, 0, 0)] * still + [V(100, 0, 0)] * goes\n\
@@ -2225,18 +2226,39 @@ fn a_curve_that_stands_still_and_then_goes_isnt_a_point() {
          \x20   rest = [Part.makeLine(*ends) for ends in zip(corners, corners[1:])]\n\
          \x20   face = Part.Face(Part.Wire([side.toShape()] + rest))\n\
          \x20   made.append(face.extrude(V(0, 0, 4)))\n",
-    );
+    )
+}
+
+#[test]
+fn a_curve_that_stands_still_and_then_goes_isnt_a_point() {
+    // There's no way it goes where it stands, but it's an edge, and at its other end it's square to
+    // what's swept from it.
+    let shape = &resting()[0];
+    let side = edge_at(shape, [50.0, 0.0, 0.0]);
+    assert_eq!(trouble(shape, side, [0.0; 3]), SidesTrouble::NoDirection);
     let mut asked = Asked::within(PROMISED);
-    let told = [SidesTrouble::NoDirection, SidesTrouble::Degenerate];
-    let ends = [[0.0, 100.0], [100.0, 0.0]];
-    for ((shape, [still, goes]), told) in made.iter().zip(ends).zip(told) {
-        let side = edge_where(shape, |e| {
-            e.middle[2].abs() < 1e-6 && matches!(e.curve, EdgeCurve::Bspline { .. })
-        });
-        let at = [still, 0.0, 0.0];
-        assert_eq!(trouble(shape, side, at), told);
-        asked.angle("its other end", (shape, side), [goes, 0.0, 0.0], 90.0, true);
-    }
+    let end = [100.0, 0.0, 0.0];
+    asked.angle("its other end", (shape, side), end, 90.0, true);
+    asked.all_right();
+}
+
+#[test]
+fn a_known_wrong_point_is_what_an_edge_whose_curve_rests_for_most_of_it_is_called() {
+    // **What's pinned here is wrong, and known to be** (docs/design/simulation.md, section 8). An
+    // edge 100 mm long is no point, and where its curve rests it has no way it goes that can be
+    // told: `NoDirection`, as the test before this one's. But how fast a curve goes is asked a
+    // sixth of the way along it, half way, and five sixths, and one that rests at all three is
+    // called a point where it rests. It's right at its other end.
+    let shape = &resting()[1];
+    let side = edge_where(shape, |e| {
+        e.middle[2].abs() < 1e-6 && matches!(e.curve, EdgeCurve::Bspline { .. })
+    });
+    let length = describe_whole(shape).unwrap().edges[side as usize - 1].length;
+    assert!((length - 100.0).abs() < 1e-6, "{length}");
+    let rests = [100.0, 0.0, 0.0];
+    assert_eq!(trouble(shape, side, rests), SidesTrouble::Degenerate);
+    let mut asked = Asked::within(PROMISED);
+    asked.angle("its other end", (shape, side), [0.0; 3], 90.0, true);
     asked.all_right();
 }
 
@@ -2655,10 +2677,12 @@ fn a_known_wrong_angle_is_told_where_a_cut_ends_past_a_crease_and_nowhere_else()
     // for 134.716° on the other. What's held of it is what whoever asks can count on:
     // - it's one of the two alone, and the other is told its own there;
     // - each is told its own from a thousandth of a mm in, as at the other end of a mesh's piece;
-    // - so the greatest of both, each asked at the vertex and along it, is the 134.716°, on both
-    //   bodies; and of both at the vertex alone it isn't, on one.
-    // At the vertex half a degree is let, what the design lets an edge that's only approximated be
-    // out by, as the boolean turns these up to 1.5° at their ends.
+    // - the ridge, the third edge that ends there, has 90° or is refused, and 90° along it;
+    // - so the greatest of the three, each asked at the vertex and along it, is the 134.716°, on both
+    //   bodies; and at the vertex alone it isn't, on one.
+    // At the vertex half a degree is let, as the boolean turns these edges at their ends: by hand,
+    // one that's turned from where its faces cross by as much as the design lets, 0.008 of the
+    // sines, has these angles out by up to 0.46°.
     let (narrow, wide) = (45.284, 134.716);
     let is = |told: f64, angle: f64| (told - angle).abs() < 0.5;
     let mut wrong = vec![];
@@ -2699,10 +2723,22 @@ fn a_known_wrong_angle_is_told_where_a_cut_ends_past_a_crease_and_nowhere_else()
                     wrong.push(own);
                 }
             }
+            // The roof is kept behind the front, or, cut off, before it.
+            let end = if how.ends_with("cut off") { 0.0 } else { 10.0 };
+            let ridge = joining(shape, [0.0, 5.0, 10.0], [0.0, end, 10.0]);
+            let on = |along: f64| [0.0, 5.0 + along * (end - 5.0), 10.0];
+            let told = |at| Some(inside_angle(&edge_sides(shape, ridge, at).ok()?).unwrap());
+            let (there, along) = (told(on(0.0)), told(on(2e-4)).unwrap());
+            assert!(
+                there.is_none_or(|there| is(there, 90.0)),
+                "{what}: {there:?}"
+            );
+            assert!((along - 90.0).abs() < PROMISED, "{what}: {along}");
             let all = sides
                 .iter()
                 .flat_map(|&(_, there, along)| [there, Some(along)]);
-            assert!(is(all.flatten().fold(0.0, f64::max), wide), "{what}");
+            let all = all.chain([there, Some(along)]).flatten();
+            assert!(is(all.fold(0.0, f64::max), wide), "{what}");
         }
     }
     // Of each kind there's one, or the limit is gone, and the design should say so.
@@ -2713,9 +2749,9 @@ fn a_known_wrong_angle_is_told_where_a_cut_ends_past_a_crease_and_nowhere_else()
 #[test]
 fn a_known_wrong_side_of_180_is_told_where_two_creases_end_and_the_right_one_beside_it() {
     // **What's pinned at the vertex here is wrong, and known to be** (docs/design/simulation.md,
-    // section 8). One creased face can't put an edge on the wrong side of 180° (there, why), so
-    // here there are two: a roof up at 45° to its ridge x = 0 on one side of the front y = 5 +
-    // slope x, and on the other one with its ridge along y = 5, a tenth as steep. At slopes of 10
+    // section 8), and on one of these bodies nothing asked at the vertex alone says that it turns
+    // inward there. A roof up at 45° to its ridge x = 0 on one side of the front y = 5 + slope x,
+    // and on the other one with its ridge along y = 5, a tenth as steep. At slopes of 10
     // either way both are 10 − |x| high all along the front, so they meet in it with no wall
     // between them, and both ridges end where it crosses them. By hand, out is (±1, 0, 1) / √2 of
     // the one and (0, ±1, 10) / √101 of the other, 45.284° apart, acos(10 / √202), on both sides of
@@ -2788,14 +2824,13 @@ fn a_known_wrong_side_of_180_is_told_where_two_creases_end_and_the_right_one_bes
                 }
             }
             assert_eq!(there.len(), 3, "{what}");
-            let greatest = |told: &[f64]| told.iter().copied().fold(0.0, f64::max);
-            assert!(
-                (greatest(&along) - 180.0 - apart).abs() < PROMISED,
-                "{what}"
-            );
+            // At the vertex an angle can be out by half a degree, as in the test before this one's.
+            let greatest = |told: &mut dyn Iterator<Item = f64>| told.fold(0.0, f64::max);
+            let all = greatest(&mut there.iter().flatten().chain(&along).copied());
+            assert!((all - 180.0 - apart).abs() < 0.5, "{what}: {all}");
             // One that's refused is doubted, and so says enough.
-            if let Some(there) = there.into_iter().collect::<Option<Vec<_>>>()
-                && greatest(&there) < 180.0
+            if there.iter().all(Option::is_some)
+                && greatest(&mut there.into_iter().flatten()) < 180.0
             {
                 unsaid.push(what);
             }
@@ -2804,6 +2839,112 @@ fn a_known_wrong_side_of_180_is_told_where_two_creases_end_and_the_right_one_bes
     // One is known, and by chance: where a boolean ends an edge is its rounding's to say. If another
     // FreeCAD makes none here, look for another body before calling the limit gone.
     assert!(!unsaid.is_empty());
+}
+
+#[test]
+fn a_known_wrong_side_of_180_is_told_where_a_plane_leaves_a_crease_and_the_right_one_beside_it() {
+    // **What's pinned near the vertex here is wrong of the body, and known to be**
+    // (docs/design/simulation.md, section 8). A roof of one creased face, up at 45° to its ridge
+    // (x = 0, z = 10), and a plane that falls along the ridge by `fall` degrees and meets it at y =
+    // 5: with t its tangent, z = 10 − t (y − 5). Past there the two cross in two edges, |x| = t (y −
+    // 5), which both end where the plane leaves the ridge, one each side of it. By hand, out is
+    // (±1, 0, 1) / √2 of the roof and (0, t, 1) / √(1 + t²) of the plane, acos(1 / √(2 + 2t²))
+    // apart. So where the plane takes the roof's top off, 180° less that is inside, some 135°; and
+    // where the roof stands out of a body whose top the plane is, 180° and that, some 225°, on both
+    // edges.
+    //
+    // OCCT draws one of the two over the ridge where it sets out, by less than the edge's own
+    // tolerance, and there it's on the roof's other half and is told what that has, 360° less its
+    // own. So what's told is right for where OCCT put the edge, at every place asked: it turns over
+    // where the edge's own point crosses the ridge. The other is told its own at the same vertex,
+    // so that the greatest there is past 180° wherever the body turns inward, and some places where
+    // it doesn't. By a hundredth of its length in each is told its own, on a roof of 10 mm and on
+    // one 50 times as large.
+    let cases = [
+        (1.0, [10.0, 8.0, 7.0, 4.3]),
+        (50.0, [2.8, 2.25, 1.75, 1.25_f64]),
+    ];
+    let mut wrong = [0, 0];
+    for (big, falls) in cases {
+        let made = shapes(&format!(
+            "{CREASED_ROOFS}\
+             from math import radians, tan\n\
+             roofs = [patch.toShape(), swept.toShape(0, 2, 0, 10)][:{}]\n\
+             made = []\n\
+             for roof in [top.extrude(V(0, 0, -20)) for top in roofs]:\n\
+             \x20   roof.scale({big})\n\
+             \x20   for t in [tan(radians(fall)) for fall in {falls:?}]:\n\
+             \x20       plane = [V(x, y, 10 - t * (y - 5)) for x, y in ((-20, -35), (20, -35), (20, 45), (-20, 45))]\n\
+             \x20       plane = Part.Face(Part.makePolygon([{big} * p for p in plane + plane[:1]]))\n\
+             \x20       up = V(0, 0, 60 * {big})\n\
+             \x20       pair = [roof.cut(plane.extrude(up)), roof.fuse(plane.extrude(-up))]\n\
+             \x20       assert all(body.isValid() and len(body.Solids) == 1 for body in pair), t\n\
+             \x20       made += [body.Solids[0] for body in pair]\n",
+            if big == 1.0 { 2 } else { 1 }
+        ));
+        let bodies = ["a spline", "swept"].into_iter();
+        let bodies = bodies.flat_map(|how| falls.map(|fall| (how, fall)));
+        let mut longest = 0.0_f64;
+        for ((how, fall), pair) in bodies.zip(made.chunks(2)) {
+            let t = libm::tan(fall * PI / 180.0);
+            let apart = libm::acos(1.0 / libm::sqrt(2.0 + 2.0 * t * t)) * 180.0 / PI;
+            for ((shape, own), wrong) in pair
+                .iter()
+                .zip([180.0 - apart, 180.0 + apart])
+                .zip(&mut wrong)
+            {
+                let what = format!("{how}, {big}, {fall}, {own}");
+                let corner = [0.0, 5.0 * big, 10.0 * big];
+                let near = |a: [f64; 3], b: [f64; 3]| norm(sub(a, b)) < 4e-3 * t * big;
+                let (mut there, mut greatest, mut turned) = (0, 0.0_f64, 0);
+                for (edge, e) in (1..).zip(&describe_whole(shape).unwrap().edges) {
+                    let far = if near(e.start, corner) {
+                        e.end
+                    } else if near(e.end, corner) {
+                        e.start
+                    } else {
+                        continue;
+                    };
+                    there += 1;
+                    let x = far[0].signum();
+                    let end = [x * 5.0 * t, 10.0, 10.0 - 5.0 * t].map(|c| c * big);
+                    assert!(near(far, end), "{what}: {far:?}");
+                    for part in [0.0, 1e-6, 1e-5, 1e-4, 1e-3, 0.01, 0.02, 0.2, 1.0] {
+                        let at = [0, 1, 2].map(|i| corner[i] + part * (end[i] - corner[i]));
+                        let what = format!("{what}, {x}, {part}");
+                        // One that sets out a hair back is refused, and only near the ridge.
+                        let Ok(sides) = edge_sides(shape, edge, at) else {
+                            assert!(part < 0.01, "{what}");
+                            continue;
+                        };
+                        let told = inside_angle(&sides).unwrap();
+                        greatest = greatest.max(told);
+                        // The vertex is on the ridge itself, and what's told there is of the way on.
+                        let (turn, over) = ((told - own).abs() > 1.0, sides.at[0] * x < 0.0);
+                        assert!(turn == over || part == 0.0, "{what}: {told}");
+                        assert!(!turn || part < 0.01, "{what}: {told}");
+                        // OCCT's edge is turned where it sets out, and an angle is out there by up
+                        // to 0.46°, as in the test of the roof cut across.
+                        let by = if part < 0.02 { 0.5 } else { PROMISED };
+                        let want = if turn { 360.0 - own } else { own };
+                        assert!((told - want).abs() < by, "{what}: {told}");
+                        turned += i32::from(turn && part == 0.0);
+                        longest = longest.max(if turn { part } else { 0.0 });
+                    }
+                }
+                assert!(there == 2 && turned < 2, "{what}: {there}, {turned}");
+                assert!(
+                    own < 180.0 || (greatest - own).abs() < 0.5,
+                    "{what}: {greatest}"
+                );
+                *wrong += turned;
+            }
+        }
+        // How far it goes is a share of the edge's length, and not a number of mm.
+        assert!(big == 1.0 || longest == 1e-3, "{longest}");
+    }
+    // Of each kind there's one, or the limit is gone, and the design should say so.
+    assert!(wrong.iter().all(|&turned| turned > 0), "{wrong:?}");
 }
 
 #[test]
@@ -3012,8 +3153,9 @@ const NOSE: &str = "2 ** -10 / 1.2";
 fn a_side_whose_nose_is_too_small_to_read_isnt_told_as_the_nose_ends() {
     // A side that stops dead at the origin, sets out down along y, and by its first knot, 2.2e-4
     // mm off, goes along x, to (100, 0): only by that knot does it go fast enough for its poles,
-    // 1e-5 out, not to turn it. So there's no telling which way it starts, and it isn't along x,
-    // as it's read past the piece for all that's asked of the piece there. Either way round; and
+    // 1e-5 out, not to turn it: at an eighth of the nose they turn it by 3.6, where a tenth is let.
+    // So there's no telling which way it starts, and it isn't along x, as it's read past the piece
+    // for all that's asked of the piece there. Either way round; and
     // on a curve that goes round on itself, its nose the last of it, or the first, and the side
     // from there to half way round, past where it starts.
     let made = shapes(&format!(
@@ -3072,8 +3214,9 @@ fn a_wall_whose_nose_is_too_narrow_to_read_isnt_told_as_the_nose_ends() {
     // A floor with its point at the origin and its side along x to (100, 0), as wide as it's
     // long. But over its first 0.1 mm, to its first knot, it sets out up along z, and is along y
     // by the knot, where it's 2.3e-4 mm wide: and only by there wide enough for its poles, 1e-5
-    // out, not to turn it. So there's no telling how it starts, and it isn't as it is at the knot,
-    // as it's read past the piece. Its u and v exchanged or not, its point first or last. And the
+    // out, not to turn it: at an eighth of that it's 5.8e-6 mm wide, and they turn it by 2e-5 over
+    // that, 3.5, where a tenth is let. So there's no telling how it starts, and it isn't as it is at
+    // the knot, as it's read past the piece. Its u and v exchanged or not, its point first or last. And the
     // surface 1 mm off such a one that's flat, which isn't told either.
     let made = shapes(&format!(
         "p = {NOSE}\n\
@@ -3200,16 +3343,18 @@ fn a_tip_on_a_knot_is_told_from_the_side_of_it_its_face_is_on() {
 #[test]
 fn a_wall_turned_about_an_axis_has_its_short_pieces_told_and_its_hook_not() {
     // `knotted`'s front as the side of a face 10 square, turned by 90° about the line x = −50 along
-    // y: it's flat, and square to the inner wall, which starts at x = 0. A short piece there is
-    // told, and one whose first pole is a ten-thousandth out of line isn't.
+    // y: it's flat, and square to the inner wall, which starts at x = 0. A short piece there, 5e-4
+    // mm or 3e-4, is told, and one whose first pole is a ten-thousandth out of line, 31° or 45° from
+    // it, isn't: poles 1e-5 mm out could turn it by over the tenth that's let, by 6e-5 over what it
+    // goes, 5.8e-4 mm or 4.2e-4, so it's only told if it goes as the next piece does.
     let hooks = [0.0, 1e-4];
     let made = shapes(&format!(
         "for hook in {hooks:?}:\n\
-         \x20   for times in (1, 3):\n\
+         \x20   for short, times in ((5e-5, 1), (3e-5, 3)):\n\
          \x20       front = Part.LineSegment(V(0, 0, 0), V(10, 0, 0)).toBSpline()\n\
          \x20       front.increaseDegree(3)\n\
          \x20       a, b = front.FirstParameter, front.LastParameter\n\
-         \x20       front.insertKnot(a + 5e-5 * (b - a), times, 0)\n\
+         \x20       front.insertKnot(a + short * (b - a), times, 0)\n\
          \x20       front.setPole(1, V(0, -hook, 0))\n\
          \x20       ring = [front.value(b), V(10, 10, 0), V(0, 10, 0), front.value(a)]\n\
          \x20       rest = [Part.makeLine(p, q) for p, q in zip(ring, ring[1:])]\n\

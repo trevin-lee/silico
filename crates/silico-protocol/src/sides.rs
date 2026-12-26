@@ -24,11 +24,13 @@ use crate::{ElementRef, MAX_POINT_COORDINATE, NORMAL_LENGTH_TOLERANCE, Refusal};
 /// approximated runs a little out of its faces, which puts the angle out by half a degree more
 /// at most, or no side is given. What isn't seen is an edge that ends in a hook running
 /// straight back within several degrees (as a boolean could leave over a crease as sharp as a
-/// blade): each way in is then the way out. And an edge that a boolean ends some 1e-8 mm past a
-/// crease in its face's own surface has there, and within 1e-5 mm of there, what the face is past
-/// the crease; where two such faces' creases end at one vertex that can be on the other side of
-/// 180° from its own angle, and no other edge there need say so. So a vertex is judged by every
-/// edge that ends there, each asked at the vertex and some way along it too.
+/// blade): each way in is then the way out. And where a cut runs out at a crease in its face's own
+/// surface, a boolean can draw the edge a little over the crease, within the tolerance it gives
+/// it. What's told there is right for where the edge lies, and is what the face has past the
+/// crease, which can be on the other side of 180° from the body's own angle: at the vertex, or
+/// up to a 590th of the edge's length from it where the cut runs nearly along the crease. So a
+/// vertex is judged by every edge that ends there, each asked at the vertex and a hundredth of
+/// its length along, or farther.
 ///
 /// A surface or an edge that goes slower at the point than a 16,384th of the fastest it goes on
 /// the piece of a spline that's beside it, as where a surface closes to a point or two of its
