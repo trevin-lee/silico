@@ -74,8 +74,8 @@ fn thrown_at(edge: u32, what: &str) -> Refusal {
 /// - **The edge runs where its faces cross,** so the way into each leans from the other by just
 ///   what their normals are apart. Where it's less by over [`LEANS_LESS`], or the edge runs out
 ///   of one of them by over [`OUT_OF_FACE`], its curve or a normal isn't the body's there, and
-///   its direction is refused: OCCT can end an edge it approximates in a hook, a hair long.
-///   Nothing else says so of either.
+///   its direction is refused: OCCT can end an edge it approximates in a hook. (A normal turned
+///   about the edge is square to it still, and nothing here says so.)
 fn sides_of(found: &ffi::EdgeAt) -> Result<EdgeSides, SidesTrouble> {
     if found.degenerate {
         return Err(SidesTrouble::Degenerate);

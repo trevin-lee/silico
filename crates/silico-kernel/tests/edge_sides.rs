@@ -516,10 +516,8 @@ fn a_tip_where_an_arc_is_tangent_to_its_axis_has_the_normal_its_wall_tends_to() 
     // so that its rate says nothing. Then the circle a hair nearer the axis, and split a hair
     // to either side of the point it touches, as a solve leaves one; and a whole turn, smooth
     // along its seam, of a circle a hair farther off, a torus to OCCT (which can't build less
-    // than a whole turn of that one). Where the tip misses the axis by a hair, the wall's rate
-    // round it is that hair there, so it's read from where it's 10 times that from the axis on:
-    // √(66 · 1e-7) mm for the most of them, and as far again, 1.7e-3 of a radian round the arc,
-    // of which the parabola leaves 8/6 of the cube, 6.6e-9.
+    // than a whole turn of that one). At the tip it's told from places from a 128th of the arc on,
+    // 0.0123 of a radian round it, of which a parabola leaves 8/6 of the cube, 2.5e-6.
     let r: f64 = 3.0;
     let (quarter, whole) = ((PI / 2.0, 90.0), (2.0 * PI, 180.0));
     for ((turn, inside), off, past) in [
@@ -570,7 +568,7 @@ fn a_tip_where_an_arc_is_tangent_to_its_axis_has_the_normal_its_wall_tends_to() 
                 let place = [at[0], 0.0, at[1]];
                 let what = format!("{turn} {off} {past} {up} at {at:?}");
                 let sides = edge_sides(&shape, arc, place).unwrap();
-                let near = if off.abs() < 1e-8 { 1e-9 } else { 1e-8 };
+                let near = if at == tip { 5e-6 } else { 1e-9 };
                 // Out of the disc, away from its centre.
                 let out = [(at[0] - center[0]) / r, 0.0, (at[1] - center[1]) / r];
                 let other = match inside {
@@ -637,17 +635,17 @@ fn a_whole_cones_seam_is_smooth_to_its_tip_and_a_balls_to_its_poles() {
     let seam = edge_at(&cone, [2.5, 0.0, 3.0]);
     let ball = make(&Primitive::Sphere { radius: 10.0 }).unwrap();
     let round = edge_at(&ball, [10.0, 0.0, 0.0]);
-    for (shape, edge, at, out) in [
-        (&cone, seam, [0.0, 0.0, 6.0], [6.0 * d, 0.0, 5.0 * d]),
-        (&cone, seam, [5.0, 0.0, 0.0], [6.0 * d, 0.0, 5.0 * d]),
-        (&ball, round, [0.0, 0.0, 10.0], unit(2, 1.0)),
-        (&ball, round, [0.0, 0.0, -10.0], unit(2, -1.0)),
-        (&ball, round, [6.0, 0.0, 8.0], [0.6, 0.0, 0.8]),
+    for (shape, edge, at, out, near) in [
+        (&cone, seam, [0.0, 0.0, 6.0], [6.0 * d, 0.0, 5.0 * d], 1e-9),
+        (&cone, seam, [5.0, 0.0, 0.0], [6.0 * d, 0.0, 5.0 * d], 1e-12),
+        (&ball, round, [0.0, 0.0, 10.0], unit(2, 1.0), 1e-9),
+        (&ball, round, [0.0, 0.0, -10.0], unit(2, -1.0), 1e-9),
+        (&ball, round, [6.0, 0.0, 8.0], [0.6, 0.0, 0.8], 1e-12),
     ] {
         let sides = edge_sides(shape, edge, at).unwrap();
         let want = [[out, unit(1, 1.0)], [out, unit(1, -1.0)]];
-        assert_sides(&format!("{at:?}"), &sides, want, 1e-12);
-        assert_angle(&format!("{at:?}"), &sides, 180.0, 1e-10);
+        assert_sides(&format!("{at:?}"), &sides, want, near);
+        assert_angle(&format!("{at:?}"), &sides, 180.0, 100.0 * near);
     }
 }
 
@@ -973,12 +971,13 @@ fn a_curve_that_gets_nowhere_is_a_point_and_one_that_isnt_there_is_occts_to_refu
 #[test]
 fn an_edge_with_no_curve_on_a_curved_wall_is_occts_to_refuse() {
     // The fixture's wall, swept 2 mm up z from a cubic whose first poles are (0, 4) and (1, 5),
-    // so it starts at 45° to the chord y = 4 that closes it: that's the angle at (0, 4, z).
+    // so it starts at 45° to the chord y = 4 that closes it: that's the angle at (0, 4, z). (Its
+    // surface is read a hair inside its end, 2^-30 of it, in which it turns by some 1e-9.)
     let whole = String::from_utf8(text("extruded_bspline.brep")).unwrap();
     let shape = from_text_brep(whole.as_bytes()).unwrap();
     let edge = edge_at(&shape, [0.0, 4.0, 1.0]);
     let sides = edge_sides(&shape, edge, [0.0, 4.0, 1.0]).unwrap();
-    assert_angle("where the cubic starts", &sides, 45.0, 1e-12);
+    assert_angle("where the cubic starts", &sides, 45.0, 1e-6);
     // The same less that edge's curve on the wall's surface, by which alone its normal there is
     // found: refused, naming the edge, and never the normal of some other place.
     let on_the_wall = "2  1 1 0 0 2\n";

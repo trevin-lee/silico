@@ -17,31 +17,24 @@ use crate::{ElementRef, MAX_POINT_COORDINATE, NORMAL_LENGTH_TOLERANCE, Refusal};
 /// where it ends: asked there exactly, they're the start's, and a hair back from it along the
 /// end they're the end's.
 ///
-/// Each normal is within a hundredth of a degree of what the face's surface has at `at`, and so
+/// Each normal is within a twentieth of a degree of what the face's surface has at `at`, and so
 /// is the edge's own direction, which each way in is square to, of what its curve has; so the
-/// angle between the faces is within two hundredths. Where one can't be told that near, no side
-/// is given ([`SidesTrouble::NoNormal`], [`SidesTrouble::NoDirection`]). An edge that's
+/// angle between the faces is within a tenth. Where one can't be told that near, no side is
+/// given ([`SidesTrouble::NoNormal`], [`SidesTrouble::NoDirection`]). An edge that's
 /// approximated runs a little out of its faces, which puts the angle out by half a degree more
-/// at most, or no side is given. What isn't seen is an edge that ends in a hook, a hair long,
-/// running straight back within several degrees (over a crease as sharp as a blade): each way in
-/// is then the way out.
+/// at most, or no side is given. What isn't seen is an edge that ends in a hook running
+/// straight back within several degrees (over a crease as sharp as a blade): each way in is
+/// then the way out.
 ///
-/// Where a surface closes to a point, or two of its sides run on into one another at its corner,
-/// its normal there is told from a little way along the edge, in the first eighth of the piece of
-/// a spline that's beside the point. What it has only nearer the point than that isn't seen:
-///
-/// - where it's no wider than 4e-5 mm for each degree of a spline across it and each of its
-///   pieces across, and as much more as its weights are uneven, which a file's five decimals
-///   could turn over (one of fewer can still turn such a corner over);
-/// - far from the origin, where it's no wider than 1e-10 of how far that is, for each degree and
-///   each piece again (1e-5 mm at 1e5 mm, for one of each), and more for one that's weighted
-///   unevenly, or of more than the third degree either way;
-/// - where it isn't quite a point, its poles in a file a hair apart or its profile a hair past its
-///   axis: where it's narrower than as much as 50,000 such hairs, for each degree and each piece
-///   again.
-///
-/// A wall that goes to and fro among the four places it's told from could be told wrong by
-/// chance; one of ten million random ones was, by 0.012° (docs/design/simulation.md, section 8).
+/// A surface or an edge that goes slower at the point than a 16,384th of the fastest it goes on
+/// the piece of a spline that's beside it, as where a surface closes to a point or two of its
+/// sides run on into one another at its corner, is told from a little way along the edge, in the
+/// first eighth of that piece; and so is one so narrow there, or slow, that poles 1e-5 mm out, a
+/// file's five decimals, could turn it by a tenth of a radian. What it has only nearer the point
+/// than that isn't seen, and is what a file's rounding makes of a point as often as a shape of its
+/// own: a tip's poles that are a hair apart, or a hair past its axis, or an edge that ends in a
+/// hook a hair long. It's told as it is just past that, or not at all.
+/// (docs/design/simulation.md, section 8, has why, and how often one of those is told wrong.)
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EdgeSides {
     pub at: [f64; 3],
@@ -78,13 +71,12 @@ pub enum SidesTrouble {
     /// The edge has no direction at the point that can be told, though it isn't a point:
     /// rounding may have turned it (one 1e-5 mm long, 1e6 mm from the origin), or its curve
     /// turns too fast there, or it's turned so far from where its faces cross that the angle
-    /// between them could be out by over half a degree, as in a hook that OCCT can leave at the end of an
-    /// edge it approximates.
+    /// between them could be out by over half a degree.
     NoDirection,
     /// `face` has no normal at the point that can be told, nor one it tends to along the edge:
-    /// its surface is closed to a point all along it, or it's so thin beside the point that
-    /// rounding, or how rough the body is, may have turned what's read of it, or it turns too
-    /// fast there.
+    /// its surface is closed to a point all along it, or it's so thin that rounding may have
+    /// turned what's read of it, or beside the point it widens too slowly or turns too fast, or
+    /// is turned over from what it is farther on.
     NoNormal { face: u32 },
 }
 

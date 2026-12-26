@@ -365,8 +365,8 @@ fn a_curve_that_stops_dead_has_its_way_on_and_its_wall_the_normal_it_tends_to() 
     // are; the second a nanometre back, and its speed there is back too, and nothing over the
     // whole of it; and the poles crossed, and it stops at its middle and goes on, its speed
     // 120 (t − ½)². Its wall's normal is nothing at each, and −y all along beside it. But where
-    // four poles are one, it's some 40t³ mm along by t, and so near its end no farther than
-    // poles 1e-5 mm out could have it go: its wall has none.
+    // four poles are one its speed is 40t³ beside that end, a sixteen-thousandth of what it is on
+    // the rest of it for a 30th of the way, and which way it goes there isn't told.
     for (poles, dead, told) in [
         (&[0.0, 0.0, 10.0][..], 0.0, true),
         (&[0.0, 10.0, 10.0], 10.0, true),
@@ -380,7 +380,7 @@ fn a_curve_that_stops_dead_has_its_way_on_and_its_wall_the_normal_it_tends_to() 
         for x in [dead, 10.0 - dead, 2.5] {
             if x == dead && !told {
                 let got = trouble(&shape, edge, [x, 0.0, 0.0]);
-                assert!(matches!(got, SidesTrouble::NoNormal { .. }), "{got:?}");
+                assert_eq!(got, SidesTrouble::NoDirection);
                 continue;
             }
             let sides = edge_sides(&shape, edge, [x, 0.0, 0.0]).unwrap();
@@ -639,15 +639,15 @@ fn a_face_that_closes_on_itself_at_a_corner_has_the_corners_angle() {
     let sides = edge_sides(&shape, corner, [0.0, 0.0, 1.0]).unwrap();
     assert_eq!(sides.sides[0].face, sides.sides[1].face);
     let d = 0.5f64.sqrt();
-    assert!(has(&sides, [-d, -d, 0.0], [d, -d, 0.0], 1e-9), "{sides:?}");
-    assert!(has(&sides, [-d, d, 0.0], [d, d, 0.0], 1e-9), "{sides:?}");
+    assert!(has(&sides, [-d, -d, 0.0], [d, -d, 0.0], 1e-8), "{sides:?}");
+    assert!(has(&sides, [-d, d, 0.0], [d, d, 0.0], 1e-8), "{sides:?}");
     let angle = inside_angle(&sides).unwrap();
-    assert!((angle - 90.0).abs() < 1e-7, "{angle}");
+    assert!((angle - 90.0).abs() < 1e-6, "{angle}");
     // The loop at z = 0 is one closed edge, and both its ends are at that corner, as near: it's
     // read where it starts, along (1, −1)/√2 with the body to its left. A nanometre back along
     // its other end it's read there, where it comes in along (−1, −1)/√2.
     for (back, out, into, within) in [
-        (0.0, [-d, -d], [d, d], 1e-9),
+        (0.0, [-d, -d], [d, d], 1e-8),
         (1e-6, [-d, d], [d, -d], 1e-6),
     ] {
         let at = [back * d, back * d, 0.0];
@@ -684,17 +684,15 @@ fn a_face_with_no_normal_all_along_an_edge_is_refused_naming_it() {
 
 #[test]
 fn an_edge_whose_direction_cant_be_told_is_refused_and_no_point() {
-    // A triangle swept 4 up z, its short side a Bézier curve 1e-5 mm long. At the origin its
-    // direction is as good as any's, but its wall is no wider than its poles could be out in a
-    // file; at (6e5, 6.4e5, 4.8e5) a coordinate is kept to 1.2e-10 mm, which turns it by up to
-    // 1.2e-5 of a radian, and rounding may more in working it out. One ten times as long has
-    // both at the origin, and one a hundred times as long there too.
+    // A triangle swept 4 up z, its short side a Bézier curve. At 1e-4 mm its three poles, each
+    // 1e-5 mm out in a file, may turn it by 4 times a tenth of a radian, so it has none; at 1e-3
+    // it has, at the origin and at (6e5, 6.4e5, 4.8e5), where a coordinate is kept to 1.2e-10 mm.
     let far = [6e5, 6.4e5, 4.8e5];
-    for (long, place, wants) in [
-        (1e-4, [0.0; 3], "both"),
-        (1e-5, [0.0; 3], "a normal"),
-        (1e-5, far, "a direction"),
-        (1e-3, far, "both"),
+    for (long, place, told) in [
+        (1e-3, [0.0; 3], true),
+        (1e-3, far, true),
+        (1e-4, [0.0; 3], false),
+        (1e-4, far, false),
     ] {
         let brep = freecad_text(&format!(
             "at = lambda x, y: V(*{place:?}) + V(x, y, 0)\n\
@@ -707,18 +705,12 @@ fn an_edge_whose_direction_cant_be_told_is_refused_and_no_point() {
         let edge = edge_where(&shape, |e| {
             matches!(e.curve, EdgeCurve::Bezier { .. }) && e.start[2] == place[2]
         });
-        if wants == "both" {
+        if told {
             let sides = edge_sides(&shape, edge, place).unwrap();
             let angle = inside_angle(&sides).unwrap();
             assert!((angle - 90.0).abs() < 0.02, "{long} at {place:?}: {angle}");
         } else {
-            let got = trouble(&shape, edge, place);
-            let refused = match got {
-                SidesTrouble::NoNormal { .. } => "a normal",
-                SidesTrouble::NoDirection => "a direction",
-                _ => "neither",
-            };
-            assert_eq!(refused, wants, "{long} at {place:?}: {got:?}");
+            assert_eq!(trouble(&shape, edge, place), SidesTrouble::NoDirection);
         }
     }
     // And one that starts dead and sets off along (1, −1), but has turned along x by 1e-12 mm on:
