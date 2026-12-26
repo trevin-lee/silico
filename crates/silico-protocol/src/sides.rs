@@ -22,16 +22,22 @@ use crate::{ElementRef, MAX_POINT_COORDINATE, NORMAL_LENGTH_TOLERANCE, Refusal};
 /// angle between the faces is within two hundredths. Where one can't be told that near, no side
 /// is given ([`SidesTrouble::NoNormal`], [`SidesTrouble::NoDirection`]).
 ///
-/// Where a surface closes to a point, its normal there is told from a little way along the edge,
-/// on the one piece of a spline that's beside the point. What it has only nearer the point than
-/// that isn't seen: where it's no wider than 7e-7 mm, or, far from the origin, than 1e-10 of how
-/// far that is for each degree of a spline across it and each of its pieces across (1e-5 mm at 1e5
-/// mm, for one of each), and more for one that's weighted unevenly, or whose degrees come to over
-/// four. Nor, where it isn't quite a point, its poles in a file a hair apart or its profile a hair
-/// past its axis, what it has where it's narrower than as much as 50,000 such hairs, for each
-/// degree and each piece again. A wall that goes to and fro among the four places it's told from
-/// could be told wrong by chance; none of 168,000 random ones was (docs/design/simulation.md,
-/// section 8).
+/// Where a surface closes to a point, or two of its sides run on into one another at its corner,
+/// its normal there is told from a little way along the edge, in the first eighth of the piece of
+/// a spline that's beside the point. What it has only nearer the point than that isn't seen:
+///
+/// - where it's no wider than 4e-5 mm for each degree of a spline across it and each of its
+///   pieces across, which a file's five decimals could turn over. (One of fewer decimals can
+///   still turn such a corner over.);
+/// - far from the origin, where it's no wider than 1e-10 of how far that is, for each degree and
+///   each piece again (1e-5 mm at 1e5 mm, for one of each), and more for one that's weighted
+///   unevenly, or of more than the third degree either way;
+/// - where it isn't quite a point, its poles in a file a hair apart or its profile a hair past its
+///   axis: where it's narrower than as much as 50,000 such hairs, for each degree and each piece
+///   again.
+///
+/// A wall that goes to and fro among the four places it's told from could be told wrong by
+/// chance; none of ten million random ones was (docs/design/simulation.md, section 8).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EdgeSides {
     pub at: [f64; 3],
@@ -67,7 +73,8 @@ pub enum SidesTrouble {
     },
     /// The edge has no direction at the point that can be told, though it isn't a point:
     /// rounding may have turned it (one 1e-5 mm long, 1e6 mm from the origin), or its curve
-    /// turns too fast there.
+    /// turns too fast there, or goes out of its own faces by over 0.17° (0.003 of a radian), as
+    /// a hook does that OCCT can leave at the end of an edge it approximates.
     NoDirection,
     /// `face` has no normal at the point that can be told, nor one it tends to along the edge:
     /// its surface is closed to a point all along it, or it's so thin beside the point that

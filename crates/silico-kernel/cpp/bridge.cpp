@@ -677,7 +677,9 @@ double nearest_parameter(const BRepAdaptor_Curve &curve, const gp_Pnt &point) {
 // what OCCT's own curve or surface has there, or not at all.
 //
 // - Each is read only where rounding can't have turned it by more than `RoundingTurns`, in
-//   radians, nor a normal what its surface has at a point beside it (`PointLine`).
+//   radians; and a normal only where nor can what its surface has at a point beside it
+//   (`PointLine`), and the surface goes farther both ways than its poles being out can make of it
+//   (`PoleOut`).
 // - Where it can have, or where there's none, it's what the readings beside the point tend to
 //   (`tends_to`), if two answers from them are no more than `TendsApart` radians apart. The first
 //   turns such an answer by five times a reading's at most, 1e-4. Of the readings' own bend it
@@ -688,9 +690,10 @@ constexpr double TendsApart = 1e-4;
 // How far rounding puts a coordinate out, over the size of the numbers it's worked out from: four
 // roundings.
 constexpr double Rounding = 4.0 * std::numeric_limits<double>::epsilon();
-// What's no wider than a circle whose radius OCCT takes for nothing is closed, and which way it
-// goes is no way the body does.
-constexpr double Closed = 7.0 * 1e-7;
+// How far out, in mm, a pole is that a file has to five decimals. A rate that's no more than twice
+// what that can make of it is no way the body goes: where two sides of a patch run on into one
+// another, its corner is turned over by it as often as not.
+constexpr double PoleOut = 1e-5;
 // How far beside a crease it's read, as a share of the face's or the edge's own parameters.
 constexpr double Hair = 0x1p-30;
 
@@ -707,8 +710,8 @@ struct Told {
 // It's told from the nearest four places that are all read, each twice as far from `u` as the
 // one before: the parabola through the first three says one answer, and through the last three
 // another, and the two must agree. Where they don't, the surface turns too fast there to tell.
-// All four must be on the piece beside `u`: past its end the surface can be any other shape,
-// and they'd agree on that one.
+// All four must be in the first eighth of the piece beside `u`: past its end the surface can be
+// any other shape, and they'd agree on that one, and over much of it they can agree by chance.
 template <typename At>
 gp_Vec tends_to(const At &at, double u, double far) {
   const Told here = at(u);
@@ -717,12 +720,16 @@ gp_Vec tends_to(const At &at, double u, double far) {
   }
   constexpr double nearest = 0x1p-40;
   const std::array<int, 2> piece = at(u + nearest * (far - u)).piece;
-  for (double part = nearest; part <= 0.125; part *= 2.0) {
+  for (double part = nearest; part <= 0x1p-6; part *= 2.0) {
+    // (A little short of the far end, which another piece can start at.)
+    if (at(u + 63.0 * part * (far - u)).piece != piece) {
+      break;
+    }
     gp_Vec read[4];
     int found = 0;
     for (double beside = part; found < 4; ++found, beside *= 2.0) {
       const Told there = at(u + beside * (far - u));
-      if (!there.any() || there.piece != piece) {
+      if (!there.any()) {
         break;
       }
       read[found] = there.unit;
@@ -768,8 +775,8 @@ struct Pole {
 // (`degree_v` + 1) poles, `pole(i, j)`:
 // - each pole is itself a rounding of how far from 0 it is;
 // - OCCT adds up a piece by the powers of its parameter, which can each be three times as large
-//   for each degree as the poles are apart. To 4 degrees both ways that's within the four
-//   roundings;
+//   for each degree as the poles are apart. To the third degree that's within the four
+//   roundings, and past it goes by the greater of the two;
 // - a rational one is worked out from its poles times their weights, which don't come to how
 //   far apart they are, over a weight; and its rate from the weights' own over one again.
 template <typename At>
@@ -789,7 +796,7 @@ double poles_out(int degree_u, int degree_v, const At &pole) {
     }
   }
   double powers = most > least ? reach : apart;
-  for (int degree = 4; degree < degree_u + degree_v; ++degree) {
+  for (int degree = 3; degree < std::max(degree_u, degree_v); ++degree) {
     powers *= 3.0;
   }
   const double weighed = most / least;
@@ -949,8 +956,8 @@ SurfaceOut surface_out(const GeomAdaptor_Surface &surface, double u, double v) {
   return SurfaceOut{Rounding * size, Rounding * size, 1.0, 1.0, {0, 0}};
 }
 
-// Du, Dv, and Du × Dv of a surface at (u, v), how long each is, and how wide the surface is there:
-// the whole of one of its directions, square to the other, the lesser of the two.
+// Du, Dv, and Du × Dv of a surface at (u, v), and how long each is. Its length over Dv's is how
+// long Du is square to Dv, and over Du's the other way.
 struct Cross {
   gp_Vec u;
   gp_Vec v;
@@ -958,7 +965,6 @@ struct Cross {
   double size;
   double size_u;
   double size_v;
-  double wide;
 };
 
 Cross cross_at(const GeomAdaptor_Surface &surface, double u, double v) {
@@ -967,13 +973,7 @@ Cross cross_at(const GeomAdaptor_Surface &surface, double u, double v) {
   // (Of the surface itself: the adaptor chooses a side of a crease of its own.)
   surface.Surface()->D1(u, v, point, du, dv);
   const gp_Vec way = du.Crossed(dv);
-  const double size = way.Magnitude();
-  const double range_u = surface.LastUParameter() - surface.FirstUParameter();
-  const double range_v = surface.LastVParameter() - surface.FirstVParameter();
-  const double size_u = du.Magnitude();
-  const double size_v = dv.Magnitude();
-  const double wide = size > 0.0 ? std::min(size * range_u / size_v, size * range_v / size_u) : 0.0;
-  return Cross{du, dv, way, size, size_u, size_v, wide};
+  return Cross{du, dv, way, way.Magnitude(), du.Magnitude(), dv.Magnitude()};
 }
 
 // A line of a surface that's one point of the body: along u at that v, or along v at that u. Its
@@ -1031,15 +1031,33 @@ std::vector<PointLine> point_lines(const TopoDS_Face &face, const GeomAdaptor_Su
     const gp_Pnt2d b = curve->Value(last);
     const bool along_u = std::abs(a.Y() - b.Y()) <= Precision::PConfusion();
     const bool along_v = std::abs(a.X() - b.X()) <= Precision::PConfusion();
-    if (along_u != along_v) {
-      out.push_back(PointLine{along_u, along_u ? a.Y() : a.X()});
+    const PointLine line{along_u, along_u ? a.Y() : a.X()};
+    const bool known = std::any_of(out.begin(), out.end(), [&](const PointLine &one) {
+      return one.along_u == line.along_u &&
+             std::abs(one.at - line.at) <= Precision::PConfusion();
+    });
+    if (along_u != along_v && !known) {
+      out.push_back(line);
     }
   }
   return out;
 }
 
-// The unit normal of `surface`, Du × Dv, at (u, v); none where it's closed, or where rounding, or
-// the rates of `points`, lines of it that are one point, may have turned it past `RoundingTurns`.
+// Whether a surface goes both ways at a place: each of its rates there, square to the other, is
+// more than its poles being out can make of it. One along `points`, lines of it that are one
+// point, may be any less: what it is beside them is asked of `hair_of`.
+bool goes_both_ways(const Cross &cross, const SurfaceOut &out,
+                    const std::vector<PointLine> &points) {
+  bool goes_u = cross.size > 2.0 * PoleOut * out.gain_u * cross.size_v;
+  bool goes_v = cross.size > 2.0 * PoleOut * out.gain_v * cross.size_u;
+  for (const PointLine &line : points) {
+    (line.along_u ? goes_u : goes_v) = true;
+  }
+  return cross.size > 0.0 && goes_u && goes_v;
+}
+
+// The unit normal of `surface`, Du × Dv, at (u, v); none where it doesn't go both ways, or where
+// rounding, or the rates of `points`, may have turned it past `RoundingTurns`.
 Told normal_at(const GeomAdaptor_Surface &surface, const std::vector<PointLine> &points,
                double together, double u, double v) {
   SurfaceOut out = surface_out(surface, u, v);
@@ -1069,13 +1087,14 @@ Told normal_at(const GeomAdaptor_Surface &surface, const std::vector<PointLine> 
                           out.v * out.gain_v / (wide_v * wide_v));
     const double stretch =
         std::max(over.size_u / below.size_u, over.size_v / below.size_v);
-    if (!(over.wide > Closed && turns * (1.0 + stretch) <= 0.1 * std::abs(times))) {
+    if (!(goes_both_ways(over, out, points) &&
+          turns * (1.0 + stretch) <= 0.1 * std::abs(times))) {
       return none;
     }
     return times > 0.0 ? under : Told{under.unit.Reversed(), out.piece};
   }
   const Cross cross = cross_at(surface, u, v);
-  if (!(cross.wide > Closed)) {
+  if (!goes_both_ways(cross, out, points)) {
     return none;
   }
   const gp_Vec unit = cross.way / cross.size;
@@ -1115,23 +1134,26 @@ bool surface_normal(const TopoDS_Face &face, const TopoDS_Edge &edge, double u, 
     if (curve.IsNull()) {
       throw Standard_Failure("an edge with no curve on its face's surface");
     }
-    const double middle = 0.5 * (first + last);
-    const double left = edge.Orientation() == TopAbs_REVERSED ? -Hair : Hair;
+    // The face is on the left of its edges, and so on the right of one gone along backwards.
+    const double left = (edge.Orientation() == TopAbs_REVERSED) == (far > u) ? -1.0 : 1.0;
     const double range_u = surface.LastUParameter() - surface.FirstUParameter();
     const double range_v = surface.LastVParameter() - surface.FirstVParameter();
     const std::vector<PointLine> points = point_lines(face, surface, together);
     out = tends_to(
         [&](double w) {
           gp_Pnt2d at = curve->Value(w);
-          // On a crease of the surface it's read a hair into the face, which is on the left of
-          // its edges, and from an end: past the crease can be another face's.
+          // On a crease of the surface it's read a hair on along the edge, as past the crease can
+          // be another face's; and where the edge runs along the crease, a hair into the face.
           gp_Pnt2d in;
           gp_Vec2d along;
-          curve->D1(w + Hair * (middle - w), in, along);
-          if (along.Magnitude() > 0.0) {
-            along.Normalize();
-          }
-          in.SetCoord(in.X() - left * range_u * along.Y(), in.Y() + left * range_v * along.X());
+          curve->D1(w + Hair * (far - w), in, along);
+          const double on_u = Hair * (far - w) * along.X() / range_u;
+          const double on_v = Hair * (far - w) * along.Y() / range_v;
+          auto step = [](double on, double into) {
+            return std::abs(on) >= 1e-3 * std::abs(into) ? on : into;
+          };
+          in.SetCoord(at.X() + step(on_u, -left * on_v) * range_u,
+                      at.Y() + step(on_v, left * on_u) * range_v);
           if (surface_out(surface, at.X(), at.Y()).piece !=
               surface_out(surface, in.X(), in.Y()).piece) {
             at = in;
@@ -1158,12 +1180,11 @@ gp_Vec curve_direction(const BRepAdaptor_Curve &placed, double u, double far, bo
   }
   const GeomAdaptor_Curve &curve = placed.Curve();
   const double range = placed.LastParameter() - placed.FirstParameter();
-  const double middle = 0.5 * (placed.FirstParameter() + placed.LastParameter());
   goes = false;
   const gp_Vec out = tends_to(
       [&](double w) {
         // Where the curve has a corner it's read a hair from it, as a surface is on a crease.
-        const double in = w + Hair * (middle - w);
+        const double in = w + Hair * (far - w);
         const double at = curve_out(curve, w).piece == curve_out(curve, in).piece ? w : in;
         gp_Pnt point;
         gp_Vec rate;

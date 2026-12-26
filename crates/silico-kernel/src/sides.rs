@@ -2,10 +2,17 @@
 //! The bridge says what OCCT has of the edge there; whether it has two sides, whether the
 //! point is on it, and which way each side goes are decided here.
 
-use silico_protocol::vec3::{cross, normalize};
+use silico_protocol::vec3::{cross, dot, normalize};
 use silico_protocol::{EdgeSide, EdgeSides, ElementKind, ElementRef, Refusal, SidesTrouble};
 
 use crate::{KernelError, Shape, ffi, point3, thrown, xyz};
+
+/// How far out of either of its faces an edge's curve may go where it's asked about, in radians.
+/// An edge OCCT approximates is off them by far less, but for a hook no longer than its
+/// tolerance that one can end in: where an intersection meets a crease of a surface, it may end
+/// a hair past it, going back. By this much the angle inside is out by 0.23° at most, and by
+/// 0.08° where the faces' normals are a degree apart.
+const OUT_OF_FACE: f64 = 0.003;
 
 /// The two sides of the edge numbered `edge` of `shape`, at its point nearest `point`: each of
 /// its two faces' outward normal there, by the face's own surface, and the way into the face
@@ -58,6 +65,9 @@ fn thrown_at(edge: u32, what: &str) -> Refusal {
 /// - **A face lies to the left of its boundary** as that runs round it, looked at down its
 ///   surface's normal, so the way in is the normal crossed with the way the boundary runs.
 /// - **Its surface's normal is out of the body** unless the face is reversed.
+/// - **The edge runs along both its faces,** so square to both normals: where it's out of one by
+///   over [`OUT_OF_FACE`], its curve or a normal isn't the body's there, and its direction is
+///   refused. Nothing else says so of either.
 fn sides_of(found: &ffi::EdgeAt) -> Result<EdgeSides, SidesTrouble> {
     if found.degenerate {
         return Err(SidesTrouble::Degenerate);
@@ -97,14 +107,22 @@ fn sides_of(found: &ffi::EdgeAt) -> Result<EdgeSides, SidesTrouble> {
             into: normalize(cross(normal, along)),
         })
     };
+    let sides = [side(a)?, side(b)?];
+    let along =
+        |used: &ffi::EdgeUse| dot(xyz(&used.normal), xyz(&found.direction)).abs() <= OUT_OF_FACE;
+    if !(along(a) && along(b)) {
+        return Err(SidesTrouble::NoDirection);
+    }
     Ok(EdgeSides {
         at: xyz(&found.at),
-        sides: [side(a)?, side(b)?],
+        sides,
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use silico_protocol::vec3::norm;
+
     use super::*;
 
     #[test]
@@ -188,11 +206,37 @@ mod tests {
         let mut forward = corner();
         forward.uses[1] = used(6, false, false, [0.0, 0.0, 1.0]);
         assert_eq!(sides_of(&forward), Ok(by_hand()));
-        // A direction OCCT has 0.6 along the side's normal: in is square to both, and a unit.
-        let mut rough = corner();
-        rough.direction = point3([0.6, 0.8, 0.0]);
-        let sides = sides_of(&rough).unwrap();
-        assert_eq!(sides.sides[0].into, [0.0, 0.0, -1.0]);
+    }
+
+    #[test]
+    fn an_edge_that_goes_out_of_a_face_has_no_direction() {
+        // The edge's own along y, but a hair out of the side, or of the top, or in: in is
+        // square to it and the normal, and a unit. Then more.
+        for (x, z) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+            let turned = |by: f64| {
+                let mut found = corner();
+                let long = libm::sqrt(1.0 - by * by);
+                found.direction = point3([x * by, long, z * by]);
+                sides_of(&found)
+            };
+            let sides = turned(0.0029).unwrap();
+            for (side, by) in sides.sides.iter().zip([x, z]) {
+                assert!((norm(side.into) - 1.0).abs() < 1e-15);
+                assert!(dot(side.into, side.normal).abs() < 1e-15);
+                // The other of the two is all that turns it: by · 0.0029 of it is along y.
+                let other = if by == 0.0 { 0.0029 } else { 0.0 };
+                assert!((side.into[1].abs() - other).abs() < 1e-6, "{side:?}");
+            }
+            assert_eq!(turned(0.0031), Err(SidesTrouble::NoDirection));
+        }
+        // Whichever of the two is without a normal, that's told first.
+        let mut found = corner();
+        found.direction = point3([1.0, 0.0, 0.0]);
+        found.uses[1].has_normal = false;
+        assert_eq!(sides_of(&found), Err(SidesTrouble::NoNormal { face: 6 }));
+        found.uses[1].has_normal = true;
+        found.direction = point3([f64::NAN; 3]);
+        assert_eq!(sides_of(&found), Err(SidesTrouble::NoDirection));
     }
 
     #[test]
