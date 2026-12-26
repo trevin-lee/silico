@@ -919,7 +919,8 @@ fn a_face_the_mesher_gets_wrong_is_made_again() {
 #[test]
 fn a_face_the_mesher_never_gets_right_is_refused_and_not_tried_for_good() {
     // The circle r 3 swept a quarter turn about an axis 3 from its centre, which it touches: its
-    // wall is nothing wide there, and no cutting of its edges makes it right.
+    // wall is nothing wide there, and no cutting of its edges makes it right. Gmsh leaves it with
+    // no triangles and says nothing, so it's the worker that has to see it before the volume.
     let disc = face(SketchPlane::Xy, vec![circle([0.0, 0.0], 3.0)], Vec::new());
     let swept = sweep_along(
         &disc,
@@ -927,10 +928,16 @@ fn a_face_the_mesher_never_gets_right_is_refused_and_not_tried_for_good() {
         SweepOrientation::Follow,
         0.0,
     );
-    let shape = data(&swept.unwrap().shape);
-    let mesher = mesher().within(Duration::from_secs(60));
-    let refused = mesher.mesh(&shape, sizes(2.043, 0.4086), STUDY, &|_| ());
-    assert!(matches!(refused, Err(NoMesh::Unsound(_))), "{refused:?}");
+    let swept = swept.unwrap().shape;
+    // And a rod 0.5 mm across, of elements nine times as wide as it is.
+    let rod = cylinder(0.25, 500.0);
+    for (what, shape, size) in [("the sweep", &swept, 2.043), ("the rod", &rod, 4.485112)] {
+        let wall = numbered(shape, |face| !matches!(face.surface, Surface::Plane { .. }));
+        let cause =
+            "the mesher couldn't mesh it: it couldn't get the triangles right on every face";
+        let refused = unsound(shape, sizes(size, size / 5.0));
+        assert_eq!(refused, (cause.to_owned(), vec![wall]), "{what}");
+    }
 }
 
 /// The quarter arc of radius `r` on XZ from the origin, rising and turning toward −x about

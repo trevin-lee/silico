@@ -77,6 +77,7 @@ mod ffi {
         fn in_faces(self: &MeshOut) -> bool;
         fn uncut(self: &MeshOut) -> &[u32];
         fn crossed(self: &MeshOut) -> &[u32];
+        fn bare(self: &MeshOut) -> &[u32];
         fn faces(self: &MeshOut) -> &[u32];
         fn edges(self: &MeshOut) -> &[u32];
         fn joined(self: &MeshOut) -> &[u32];
@@ -193,6 +194,7 @@ fn mesh(asked: &MeshSolid, most_nodes: u64) -> Result<SolidMesh, Failure> {
                     .map(|line| line.to_string_lossy().into_owned())
                     .collect(),
                 crossed: made.crossed().to_vec(),
+                bare: made.bare().to_vec(),
                 in_faces: made.in_faces(),
             };
             let fault = whose(made)?.fault(&said);

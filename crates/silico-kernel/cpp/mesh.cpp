@@ -291,6 +291,7 @@ struct Progress {
   int dimension = 0;          // what's being meshed: 1, the edges; 2, the faces; 3, the volume
   std::size_t stopped_at = 0; // the corners it was sure of when the worker stopped it, if it did
   Numbers numbers;
+  std::vector<uint32_t> bare; // the surfaces Gmsh left with no triangles
 };
 
 // Gmsh started, with every setting but its elements' order. It's left as it is after, since the
@@ -322,9 +323,9 @@ void start_gmsh(const MeshHow &how) {
       // would spread the sizes at the rim, whatever the growth: `beside` answers for those.
       {"Mesh.SmoothRatio", (1 + how.growth) * (1 + how.growth)},
       {"Mesh.MeshSizeExtendFromBoundary", 0},
-      // A face it got wrong is made again with each of its edges cut in two, this many times at
-      // most: on a few it's never right, and it would go on for the ten Gmsh allows. One, since a
-      // sweep of a square with a hole in it needs one where its elements are wider than it is.
+      // A face it got wrong is made again with each of its edges cut in two, one time more than
+      // this at most. As Gmsh comes that's eleven, each far longer than the last, and on a few
+      // faces every one is wrong. At 0 it can't cut them, and refuses some it can mesh once it has.
       {"Mesh.MaxRetries", 1},
       {"Mesh.Optimize", 1},
       {"Mesh.OptimizeNetgen", 1},
@@ -396,6 +397,19 @@ void mesh(const TopoDS_Shape &solid, const MeshHow &how, Beside &beside, Progres
   edges_made();
   progress.dimension = 2;
   gmsh::model::mesh::generate(2);
+  // Out of tries, it leaves a face it got wrong bare, or one beside it whose edges it had cut, and
+  // reports no error. It would go on to fill a skin with a hole in it, which never comes to a mesh
+  // and can take it longer than all the rest.
+  for (const auto &[tag, face] : progress.numbers.face) {
+    std::vector<int> kinds;
+    gmsh::model::mesh::getElementTypes(kinds, 2, tag);
+    if (kinds.empty()) {
+      progress.bare.push_back(uint32_t(tag));
+    }
+  }
+  if (!progress.bare.empty()) {
+    throw std::runtime_error("it couldn't get the triangles right on every face");
+  }
   progress.dimension = 3;
   const Made skin_made = made_so_far(2);
   beside.skin_made({skin_made.corners.data(), skin_made.corners.size()});
@@ -438,6 +452,7 @@ void say_what_failed(const Progress &progress, MeshOut &out) {
   }
   gmsh::logger::get(out.log_);
   out.in_faces_ = progress.dimension == 2;
+  out.bare_ = progress.bare;
   // Where facets cross it names one face of the two, and keeps the corners of what crosses.
   std::vector<std::size_t> corners;
   gmsh::model::mesh::getLastNodeError(corners);

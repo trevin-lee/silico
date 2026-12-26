@@ -27,9 +27,9 @@ struct Beside;
 // edges from 1, as TopExp::MapShapes numbers them in the B-rep given. Otherwise: how many nodes
 // there were, for too many or stopped; the faces that couldn't be cut for it, in increasing order,
 // for uncut; and for failed, the words Gmsh or OCCT threw, what Gmsh had logged, the surfaces of
-// its own that facets crossing are on, whether it was at the faces, and what its numbers are of the
-// solid's, in pairs: a surface and its face, a curve and its edge (0 for one a cut made), and a
-// curve and a face it joins.
+// its own that facets crossing are on, those it left with no triangles, whether it was at the
+// faces, and what its numbers are of the solid's, in pairs: a surface and its face, a curve and its
+// edge (0 for one a cut made), and a curve and a face it joins.
 class MeshOut {
 public:
   MeshEnd end() const { return end_; }
@@ -38,6 +38,7 @@ public:
   bool in_faces() const { return in_faces_; }
   rust::Slice<const uint32_t> uncut() const { return {uncut_.data(), uncut_.size()}; }
   rust::Slice<const uint32_t> crossed() const { return {crossed_.data(), crossed_.size()}; }
+  rust::Slice<const uint32_t> bare() const { return {bare_.data(), bare_.size()}; }
   rust::Slice<const uint32_t> faces() const { return {faces_.data(), faces_.size()}; }
   rust::Slice<const uint32_t> edges() const { return {edges_.data(), edges_.size()}; }
   rust::Slice<const uint32_t> joined() const { return {joined_.data(), joined_.size()}; }
@@ -51,7 +52,7 @@ public:
   std::string words_;
   std::vector<std::string> log_;
   bool in_faces_ = false;
-  std::vector<uint32_t> uncut_, crossed_, faces_, edges_, joined_;
+  std::vector<uint32_t> uncut_, crossed_, bare_, faces_, edges_, joined_;
   uint64_t count_ = 0;
   std::vector<double> nodes_;
   std::vector<uint32_t> elements_;
