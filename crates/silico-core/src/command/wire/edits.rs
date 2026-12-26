@@ -393,8 +393,9 @@ impl ToWire for Replaced {
 /// A feature to add: one as the document writes it, as the document's reader takes it for
 /// `add_feature` (`edit::add_feature`): its `id` and `v` left out if wanted (the core makes an
 /// ID, and gives the type's current version), and no `fingerprint`; and `null` for any
-/// member it may leave out (its `id`, `v`, and `note`, a pad's or revolve's `base`, and its
-/// fingerprint, which it can only leave out), taken as left out.
+/// member it may leave out but `suppressed` (its `id` and `v`, those
+/// `document::optional_members` names, and its fingerprint, which it can only leave out),
+/// taken as left out.
 pub struct NewFeatureSchema;
 
 impl JsonSchema for NewFeatureSchema {
@@ -409,11 +410,10 @@ impl JsonSchema for NewFeatureSchema {
                 "description".to_owned(),
                 serde_json::Value::String(
                     "A feature as the document writes it, to add to the timeline. \
-                     Its id may be left out, for one the core makes that no feature holds, and \
-                     its v, for the type's current version. A fingerprint is refused, but for \
-                     null: a commit writes it. Each member the feature may leave out (its id, \
-                     v, note, and fingerprint, and a pad's or revolve's base) may be given as \
-                     null, which is the same as leaving it out."
+                     Its id may be left out, for one the core makes, and its v, for the type's \
+                     current version. A fingerprint is refused, but for null: a commit writes \
+                     it. Any member the feature may leave out, but suppressed, may be given \
+                     as null, which is the same as leaving it out."
                         .to_owned(),
                 ),
             );
@@ -421,13 +421,19 @@ impl JsonSchema for NewFeatureSchema {
                 for (key, said) in [
                     (
                         "id",
-                        Some(
-                            "Its ID: null, or left out, for one the core makes that no feature holds.",
-                        ),
+                        Some("Its ID: null, or left out, for one the core makes."),
                     ),
                     (
                         "v",
                         Some("Its version: null, or left out, for the type's current version."),
+                    ),
+                    (
+                        "material",
+                        Some(
+                            "The material of the body this feature starts, by its ID: only on a \
+                             feature that makes a solid and has no base. Null or left out, the \
+                             body has the part's.",
+                        ),
                     ),
                     ("note", None),
                 ] {
@@ -570,7 +576,7 @@ impl JsonSchema for FieldValueSchema {
         schemars::json_schema!({
             "description": "A field's value, as the document writes that field: a number, a \
                             string, true or false, a list, an object, or null (for a field the \
-                            feature hasn't, or a note removed). Where the field takes an \
+                            feature hasn't, or one it may leave out). Where the field takes an \
                             expression, a string starting with = is one."
         })
     }
@@ -664,7 +670,8 @@ pub struct SetFieldRequestSchema {
     /// can't be set.
     pub field: String,
     /// The field's whole new value, read as the document reads that field: to add a circle
-    /// to a sketch, set its `circles`. A note set to null is removed.
+    /// to a sketch, set its `circles`. Null takes out a member the feature may leave out,
+    /// such as its note or its material.
     pub value: FieldValueSchema,
 }
 

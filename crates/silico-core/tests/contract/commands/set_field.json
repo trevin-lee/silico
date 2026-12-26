@@ -7,7 +7,7 @@
         "type": "string"
       },
       "FieldValue": {
-        "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or a note removed). Where the field takes an expression, a string starting with = is one."
+        "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or one it may leave out). Where the field takes an expression, a string starting with = is one."
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -34,7 +34,7 @@
       },
       "value": {
         "$ref": "#/$defs/FieldValue",
-        "description": "The field's whole new value, read as the document reads that field: to add a circle\nto a sketch, set its `circles`. A note set to null is removed."
+        "description": "The field's whole new value, read as the document reads that field: to add a circle\nto a sketch, set its `circles`. Null takes out a member the feature may leave out,\nsuch as its note or its material."
       }
     },
     "required": [
@@ -233,7 +233,7 @@
         "type": "string"
       },
       "FieldValue": {
-        "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or a note removed). Where the field takes an expression, a string starting with = is one."
+        "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or one it may leave out). Where the field takes an expression, a string starting with = is one."
       },
       "Nearest": {
         "additionalProperties": false,

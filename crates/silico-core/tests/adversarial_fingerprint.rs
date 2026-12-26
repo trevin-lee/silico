@@ -245,6 +245,8 @@ fn with_fingerprint(fingerprint: Option<Fingerprint>) -> Document {
         units: Units,
         naming: NamingScheme,
         parameters: Vec::new(),
+        materials: Vec::new(),
+        material: None,
         features: vec![Feature {
             id: FeatureId::new("k7f2qx3m").unwrap(),
             operation: Operation::Sphere {
@@ -254,6 +256,7 @@ fn with_fingerprint(fingerprint: Option<Fingerprint>) -> Document {
             version: FeatureVersion,
             name: Name::new("S").unwrap(),
             suppressed: false,
+            material: None,
             note: None,
             fingerprint,
             expressions: Default::default(),

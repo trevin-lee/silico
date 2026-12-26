@@ -594,6 +594,8 @@ fn empty_document() -> Result<Vec<u8>, Error> {
         units: Units,
         naming: NamingScheme,
         parameters: Vec::new(),
+        materials: Vec::new(),
+        material: None,
         features: Vec::new(),
     };
     Ok(document::write(&empty)?.into_bytes())

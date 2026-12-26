@@ -200,6 +200,7 @@ impl ToWire for Limits {
             ("expression_bytes", Json::count(self.expression_bytes)),
             ("expression_depth", Json::count(self.expression_depth)),
             ("parameters", Json::count(self.parameters)),
+            ("materials", Json::count(self.materials)),
         ])
     }
 }
@@ -494,6 +495,8 @@ pub struct LimitsSchema {
     pub expression_depth: u64,
     /// The most parameters a document may have.
     pub parameters: u64,
+    /// The most materials a document may have.
+    pub materials: u64,
 }
 
 /// `version`'s result.

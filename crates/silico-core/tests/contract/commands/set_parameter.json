@@ -2,7 +2,7 @@
   "request": {
     "$defs": {
       "FieldValue": {
-        "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or a note removed). Where the field takes an expression, a string starting with = is one."
+        "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or one it may leave out). Where the field takes an expression, a string starting with = is one."
       },
       "SettableField": {
         "description": "Which of the parameter's fields to set: its value or its note. Its kind can't be set, and its name is `rename_parameter`'s.",
@@ -235,7 +235,7 @@
         "type": "string"
       },
       "FieldValue": {
-        "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or a note removed). Where the field takes an expression, a string starting with = is one."
+        "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or one it may leave out). Where the field takes an expression, a string starting with = is one."
       },
       "Nearest": {
         "additionalProperties": false,

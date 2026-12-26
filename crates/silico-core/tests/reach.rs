@@ -159,6 +159,17 @@ fn a_name_a_note_and_a_fingerprint_reach_nothing() {
     assert_eq!(reached(&part(), &after), ids(&[]));
 }
 
+#[test]
+fn what_a_body_is_made_of_reaches_nothing() {
+    // docs/design/quantities-and-materials.md, section 3.5: reaching no feature, a material
+    // can't hide drift.
+    let after = edited(
+        r#""length": 40, "width": 20, "height": 10}"#,
+        r#""length": 40, "width": 20, "height": 10, "material": "s355j216"}"#,
+    );
+    assert_eq!(reached(&part(), &after), ids(&[]));
+}
+
 /// A sketch whose every list is out of ID order (points pb then pa, lines nb then na,
 /// circles cb then ca, arcs ab then aa, constraints k0000002 then k0000001), and a pad of
 /// it. Read without the gate: only its values matter here.

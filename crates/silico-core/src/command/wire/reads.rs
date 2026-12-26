@@ -29,7 +29,9 @@ use crate::command::{
 };
 use crate::document::json::Node;
 use crate::document::write::{Out, length};
-use crate::document::{Change, FeatureId, PROBLEMS_LISTED, ParameterChange, ParameterField};
+use crate::document::{
+    Change, FeatureId, MaterialChange, MaterialId, PROBLEMS_LISTED, ParameterChange, ParameterField,
+};
 use crate::timeline::{Entry, Health};
 use crate::{Error, ErrorCode};
 
@@ -303,15 +305,38 @@ fn parameter_change(change: &ParameterChange) -> Json<'_> {
     ])
 }
 
+impl ToWire for MaterialChange {
+    /// A change to a material: its ID and its name (`null` for the part's), the key (`null`
+    /// for one added or removed), and the values before and after, as the document writes the
+    /// key, or its places.
+    fn to_wire(&self) -> Json<'_> {
+        material_change(self)
+    }
+}
+
+/// `change`, a change to a material, or to the part's, written.
+fn material_change(change: &MaterialChange) -> Json<'_> {
+    Json::object([
+        (
+            "material",
+            Json::or_null(change.material.as_ref(), |id| Json::str(id.as_str())),
+        ),
+        ("name", Json::or_null(change.name.as_deref(), Json::str)),
+        ("field", Json::or_null(change.field, Json::str)),
+        ("before", Json::plain(&change.before)),
+        ("after", Json::plain(&change.after)),
+    ])
+}
+
 impl ToWire for DiffAnswer {
-    /// The revisions compared, each change to the parameters, and each to the features, in
-    /// order.
+    /// The revisions compared, each change to the parameters, each to the materials, and
+    /// each to the features, in order.
     fn to_wire(&self) -> Json<'_> {
         diff_answer(self, false)
     }
 }
 
-/// `answer` written, each change's name left empty if `nameless`.
+/// `answer` written, the name of each change to a feature left empty if `nameless`.
 fn diff_answer(answer: &DiffAnswer, nameless: bool) -> Json<'_> {
     Json::object([
         ("from", answer.from.to_wire()),
@@ -319,6 +344,10 @@ fn diff_answer(answer: &DiffAnswer, nameless: bool) -> Json<'_> {
         (
             "parameters",
             Json::array(answer.parameters.iter().map(parameter_change)),
+        ),
+        (
+            "materials",
+            Json::array(answer.materials.iter().map(material_change)),
         ),
         (
             "changes",
@@ -332,8 +361,10 @@ fn diff_answer(answer: &DiffAnswer, nameless: bool) -> Json<'_> {
     ])
 }
 
-/// A `diff` answer written with every change's name empty: what [`written_length`]
-/// counts, the names added by their own lengths.
+/// A `diff` answer written with the name of every change to a feature empty: what
+/// [`written_length`] counts, those names added by their own lengths. A parameter's or a
+/// material's name is written, and so counted, where it stands: neither has more than a few
+/// changes.
 struct Nameless<'a>(&'a DiffAnswer);
 
 impl ToWire for Nameless<'_> {
@@ -365,9 +396,9 @@ pub(crate) fn diff_answer_within(
 }
 
 /// How many bytes `response`, whose answer is `answer`, is written in, in `layout`, counted
-/// and never held: its envelope with each change's name empty, then each name's own length,
-/// each feature's name counted once for all its changes (they share it: a name of a
-/// megabyte on a sketch's thousands of changes would take gigabytes to write).
+/// and never held: its envelope with the name of each change to a feature empty, then each
+/// name's own length, a feature's counted once for all its changes (they share it: a name of
+/// a megabyte on a sketch's thousands of changes would take gigabytes to write).
 fn written_length(response: &Response<DiffAnswer>, answer: &DiffAnswer, layout: Layout) -> u64 {
     let nameless = Response {
         session: response.session.clone(),
@@ -409,8 +440,8 @@ fn diff_too_long(answer: &DiffAnswer, size: u64, limit: usize) -> Error {
         ),
     )
     .with_cause(format!(
-        "it has {} changes, each written with its feature's name",
-        answer.changes.len()
+        "it has {} changes, each written with the name of what changed",
+        answer.parameters.len() + answer.materials.len() + answer.changes.len()
     ))
     .with_suggestion(suggestion)
 }
@@ -462,7 +493,7 @@ pub struct TextResultSchema {
 }
 
 /// `outline`'s request: the document's outline, one line a feature, as `silico show`
-/// prints it. The document's parameters come first, a line each.
+/// prints it. The document's parameters, then its materials, come first, a line each.
 #[derive(JsonSchema)]
 #[schemars(rename = "OutlineRequest", transform = wire_shape)]
 pub struct OutlineRequestSchema {
@@ -480,7 +511,11 @@ pub struct OutlineResultSchema {
     /// document has any parameters, a line `parameters`, then each one's name, kind, and value
     /// as the document writes it, an expression followed by its value in parentheses (a
     /// length's or an angle's rounded as the document writes one), or (?) where it doesn't
-    /// evaluate, a line each, its note on the line after.
+    /// evaluate, a line each, its note on the line after. Then, if it has any materials, a
+    /// line `materials`, then each one's ID, name, and numbers, a line each, in ID order, its
+    /// source, library, and note each on a line after it. Then the part's material, if it has
+    /// one: `material`, its ID, and its name, or (?) where no material has the ID. A feature's
+    /// own material follows its values, likewise.
     pub outline: String,
 }
 
@@ -618,6 +653,12 @@ pub struct DiffResultSchema {
     /// them: kind, value, note), then each parameter removed, in `from`'s order, as `changes`
     /// orders the features. Empty if their parameters are the same.
     pub parameters: Vec<DiffParameterChangeSchema>,
+    /// Each change to the document's materials from `from` to `to`, in `to`'s ID order (one
+    /// added, or each of its keys that changed, in the order the document writes them), then
+    /// each material removed, in `from`'s, then the part's `material`, if it changed. Never
+    /// one moved: their order is their IDs'. Empty if they're the same. A feature's own
+    /// `material` is in `changes`.
+    pub materials: Vec<DiffMaterialChangeSchema>,
     /// Each change from `from` to `to`, in `to`'s timeline order (a feature's change of
     /// place first, then its fields in the order the document writes them), then each
     /// feature removed, in `from`'s order. Empty if the two documents are the same.
@@ -700,6 +741,57 @@ impl JsonSchema for DiffParameterValueSchema {
     }
 }
 
+/// One change to a document's materials: a material added or removed, one of its keys, or
+/// the part's material.
+#[derive(JsonSchema)]
+#[schemars(rename = "DiffMaterialChange", transform = wire_shape)]
+pub struct DiffMaterialChangeSchema {
+    /// The material, by ID. Null for a change of the part's: the document's `material`.
+    pub material: Option<MaterialId>,
+    /// Its name: as `to` has it, or, for a material removed, as `from` had it. Null for the
+    /// part's.
+    pub name: Option<String>,
+    /// The key that changed, or `material` for the part's. Null for a material added or
+    /// removed.
+    #[schemars(schema_with = "material_field_schema")]
+    pub field: Option<String>,
+    pub before: DiffMaterialValueSchema,
+    pub after: DiffMaterialValueSchema,
+}
+
+/// A material's key a change names, the part's `material`, or null.
+fn material_field_schema(_: &mut SchemaGenerator) -> Schema {
+    let mut words: Vec<serde_json::Value> = crate::document::MATERIAL_KEYS
+        .into_iter()
+        .chain(["material"])
+        .map(serde_json::Value::from)
+        .collect();
+    words.push(serde_json::Value::Null);
+    schemars::json_schema!({
+        "enum": words,
+        "type": ["string", "null"],
+    })
+}
+
+/// A material's change's value on one side.
+pub struct DiffMaterialValueSchema;
+
+impl JsonSchema for DiffMaterialValueSchema {
+    fn schema_name() -> Cow<'static, str> {
+        "DiffMaterialValue".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        schemars::json_schema!({
+            "description": "With a field, its value on that side, as the document writes \
+                            it: a number, a string, or null where the material has none; and \
+                            for the part's, the material's ID, or null for none. With field \
+                            null, the material's place in that side's list, in ID order, from \
+                            0: null where it isn't there."
+        })
+    }
+}
+
 /// A side a read names, as its result says it: a revision, from 1, or the word `"disk"`.
 fn named_schema(_: &mut SchemaGenerator) -> Schema {
     schemars::json_schema!({
@@ -771,7 +863,9 @@ mod tests {
     use crate::command::{DiffAnswer, Response, Revision, SessionId, SessionInfo};
     use crate::document::json::Plain;
     use crate::document::write::text;
-    use crate::document::{Change, FeatureId, ParameterChange, ParameterField};
+    use crate::document::{
+        Change, FeatureId, MaterialChange, MaterialId, ParameterChange, ParameterField,
+    };
 
     /// Two features' changes: one name shared by three changes (a place, a scalar, and a
     /// whole object, which the canonical layout writes over lines), one with characters
@@ -833,6 +927,31 @@ mod tests {
                 after: Plain::String("a \"b\"\n".to_owned()),
             },
         ];
+        // A material's change, its name and its source written with escapes; one removed; and
+        // the part's, which names none.
+        let materials = vec![
+            MaterialChange {
+                material: MaterialId::new("a6082t05"),
+                name: Some(Arc::from("EN \"AW\"\né")),
+                field: Some("source"),
+                before: Plain::Null,
+                after: Plain::String("a \"b\"\n".to_owned()),
+            },
+            MaterialChange {
+                material: MaterialId::new("s355j216"),
+                name: Some(Arc::from("S355J2")),
+                field: None,
+                before: number("1"),
+                after: Plain::Null,
+            },
+            MaterialChange {
+                material: None,
+                name: None,
+                field: Some("material"),
+                before: Plain::Null,
+                after: Plain::String("a6082t05".to_owned()),
+            },
+        ];
         let two = Revision::OPENED.next().unwrap();
         Response {
             session: Some(SessionInfo {
@@ -847,6 +966,7 @@ mod tests {
                 from,
                 to,
                 parameters,
+                materials,
                 changes,
             }),
         }
@@ -902,7 +1022,11 @@ mod tests {
                     size - 1
                 );
                 assert!(refusal.contains(&said), "{refusal}");
-                assert!(refusal.contains("it has 4 changes"), "{refusal}");
+                assert!(
+                    refusal
+                        .contains("it has 9 changes, each written with the name of what changed"),
+                    "{refusal}"
+                );
                 // The suggestion whole.
                 assert!(
                     refusal.contains(&format!(r#""suggestion": "{advice}""#)),

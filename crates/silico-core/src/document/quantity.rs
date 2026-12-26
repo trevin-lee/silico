@@ -2,7 +2,9 @@
 //! `i64` (ARCHITECTURE.md, Numbers in the file). They're read from a number's text, with
 //! or without an exponent, and written back as a plain decimal, never through a float, so
 //! a document's numbers are exact and the same on every machine. The kernel's `f64` comes
-//! from them at the boundary.
+//! from them at the boundary. A material's densities, stresses, and thermal expansions are
+//! held alike, in millionths of their units (docs/design/quantities-and-materials.md,
+//! section 1).
 
 use std::borrow::Cow;
 use std::fmt;
@@ -354,6 +356,76 @@ impl JsonSchema for Proportion {
     }
 }
 
+/// The decimals of a material's densities, stresses, and thermal expansions: each is whole
+/// millionths of its unit.
+pub const MATERIAL_DECIMALS: u32 = 6;
+
+/// A quantity a document holds as whole millionths of its one unit, in an `i64`, and writes
+/// as a plain decimal in that unit, to [`MATERIAL_DECIMALS`] decimals: read, written, and
+/// described alike, each a type of its own so none is taken for another.
+macro_rules! in_millionths {
+    ($(#[$about:meta])* $name:ident, $schema:literal) => {
+        $(#[$about])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+        pub struct $name(i64);
+
+        impl $name {
+            /// `millionths` of its unit. A document holds at most `i64::MAX` either way
+            /// ([`parse_number`]): `i64::MIN`, which only code can make, writes a number the
+            /// reader refuses.
+            pub const fn from_millionths(millionths: i64) -> Self {
+                $name(millionths)
+            }
+
+            pub const fn millionths(self) -> i64 {
+                self.0
+            }
+
+            /// The quantity a number's text (in its unit) writes.
+            pub fn parse(text: &str) -> Result<Self, NumberError> {
+                parse_number(text, MATERIAL_DECIMALS).map($name)
+            }
+        }
+
+        impl fmt::Display for $name {
+            /// In its unit, as the file writes it.
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&write_decimal(i128::from(self.0), MATERIAL_DECIMALS))
+            }
+        }
+
+        impl JsonSchema for $name {
+            fn schema_name() -> Cow<'static, str> {
+                stringify!($name).into()
+            }
+
+            fn json_schema(_: &mut SchemaGenerator) -> Schema {
+                json_schema!({ "description": $schema, "type": "number" })
+            }
+        }
+    };
+}
+
+in_millionths!(
+    /// A density, written in kilograms per cubic metre.
+    Density,
+    "A density in kilograms per cubic metre: a number, to at most 6 decimals. An exponent is read exactly; Silico writes plain decimals."
+);
+
+in_millionths!(
+    /// A stress, a modulus, or a strength, written in megapascals (newtons per square
+    /// millimetre).
+    Stress,
+    "A stress in megapascals: a number, to at most 6 decimals. An exponent is read exactly; Silico writes plain decimals."
+);
+
+in_millionths!(
+    /// A thermal expansion, written in millionths per kelvin (steel's 12 is 0.000012 per
+    /// kelvin).
+    Expansion,
+    "A thermal expansion in millionths per kelvin: a number, to at most 6 decimals. An exponent is read exactly; Silico writes plain decimals."
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -466,6 +538,56 @@ mod tests {
             Proportion::from_billionths(333_333_333).fraction(),
             0.333_333_333
         );
+    }
+
+    #[test]
+    fn a_materials_numbers_are_read_exactly_in_millionths_and_written_back() {
+        // By hand: 7850 kg/m³ is 7,850,000,000 millionths, however it's spelled (a data
+        // sheet's 7.85e3); the sixth decimal is the last.
+        for text in ["7850", "7850.0", "7.85e3", "785e1", "7850.000000"] {
+            assert_eq!(
+                Density::parse(text),
+                Ok(Density::from_millionths(7_850_000_000)),
+                "{text}"
+            );
+        }
+        assert_eq!(Density::from_millionths(7_850_000_000).to_string(), "7850");
+        assert_eq!(Density::from_millionths(1).to_string(), "0.000001");
+        assert_eq!(
+            Density::parse("0.0000001"),
+            Err(NumberError::TooPrecise { decimals: 6 })
+        );
+        // 68.9 GPa in megapascals, exactly; half a pascal is past a megapascal's sixth decimal.
+        assert_eq!(
+            Stress::parse("68900"),
+            Ok(Stress::from_millionths(68_900_000_000))
+        );
+        assert_eq!(
+            Stress::parse("5e-7"),
+            Err(NumberError::TooPrecise { decimals: 6 })
+        );
+        assert_eq!(Stress::from_millionths(275_500_000).to_string(), "275.5");
+        // Invar's 1.2 and a contracting ceramic's −8.7 millionths per kelvin.
+        assert_eq!(
+            Expansion::parse("1.2"),
+            Ok(Expansion::from_millionths(1_200_000))
+        );
+        assert_eq!(
+            Expansion::parse("-8.7"),
+            Ok(Expansion::from_millionths(-8_700_000))
+        );
+        assert_eq!(Expansion::from_millionths(-8_700_000).to_string(), "-8.7");
+        // Zero has one spelling, and each holds i64::MAX millionths either way.
+        assert_eq!(Expansion::parse("-0"), Err(NumberError::NegativeZero));
+        assert_eq!(
+            Stress::parse("9223372036854.775807").map(Stress::millionths),
+            Ok(9_223_372_036_854_775_807)
+        );
+        assert_eq!(
+            Stress::parse("9223372036854.775808"),
+            Err(NumberError::OutOfRange)
+        );
+        assert_eq!(Density::parse("1e30"), Err(NumberError::OutOfRange));
     }
 
     #[test]

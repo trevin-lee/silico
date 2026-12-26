@@ -90,6 +90,7 @@ fn feature(id_text: &str, name: &str, operation: Operation) -> Feature {
         version: FeatureVersion,
         name: Name::new(name).unwrap(),
         suppressed: false,
+        material: None,
         note: None,
         fingerprint: None,
         expressions: Default::default(),
@@ -937,6 +938,8 @@ fn a_document_built_in_memory_round_trips() {
         units: Units,
         naming: NamingScheme,
         parameters: Vec::new(),
+        materials: Vec::new(),
+        material: None,
         features: vec![feature(
             "g0000001",
             "Groove",
