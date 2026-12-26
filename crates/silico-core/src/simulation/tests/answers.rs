@@ -364,14 +364,14 @@ fn each_fault_is_said_as_the_design_has_it() {
     assert_eq!(unbalanced(3).code(), ErrorCode::InvalidResult);
     assert_eq!(
         unbalanced(3).message(),
-        "y0000001 \"Bracket under load\": the solver's answer doesn't balance the loads: 3 components miss by more than rounding, the worst by 41 times it"
+        "y0000001 \"Bracket under load\": the solver's answer doesn't balance the loads: 3 components miss by more than Silico allows for rounding, the worst by 2.6 times what's allowed"
     );
     assert!(unbalanced(1).message().contains(": 1 component misses by "));
     assert_eq!(unbalanced(3).suggestion(), Some(report));
     assert_eq!(
         unbalanced(3).cause(),
         Some(
-            "node 812 misses its load by 4.1e-9 N along (0, 0, 1): 41 times the 1e-10 N rounding is worth there, and 16 is allowed"
+            "node 812 misses its load by 4.1e-9 N along (0, 0, 1): 41 times the 1e-10 N Silico counts as rounding there, and 16 times is allowed"
         )
     );
     // A node that slipped is the solver's fault too, and is told from a load by its cause.
@@ -384,11 +384,16 @@ fn each_fault_is_said_as_the_design_has_it() {
         by: 1e-6,
         worth: 6.16e-8,
     });
-    assert!(slipped.message().ends_with(", the worst by 16.3 times it"));
+    assert!(
+        slipped
+            .message()
+            .ends_with(", the worst by 1.02 times what's allowed"),
+        "{slipped}"
+    );
     assert_eq!(
         slipped.cause(),
         Some(
-            "node 812 is held along (0.6, 0, 0.8), and moves by 1e-6 mm: 16.3 times the 6.2e-8 mm rounding is worth there, and 16 is allowed"
+            "node 812 is held along (0.6, 0, 0.8), and moves by 1e-6 mm: 16.3 times the 6.2e-8 mm Silico counts as rounding there, and 16 times is allowed"
         )
     );
     let refused = said(Fault::Refused {

@@ -36,11 +36,11 @@ pub enum Fault {
     Unbalanced {
         /// How many directions miss, whatever each is a miss of.
         misses: u64,
-        /// What the worst is a miss of, and by how many times what rounding is worth there.
+        /// What the worst is a miss of, and by how many times what's counted as rounding there.
         of: Missed,
         times: f64,
-        /// Its node, counted from 0; its direction; and by how much it missed, and what
-        /// rounding is worth, in newtons or millimetres as `of` has it.
+        /// Its node, counted from 0; its direction; and by how much it missed, and how much
+        /// is counted as rounding, in newtons or millimetres as `of` has it.
         node: usize,
         along: [f64; 3],
         by: f64,
@@ -122,8 +122,8 @@ impl Fault {
                     many => format!("{many} components miss"),
                 };
                 wrong(format!(
-                    "{study}: the solver's answer doesn't balance the loads: {count} by more than rounding, the worst by {} times it",
-                    past(*times, MOST_MISS)
+                    "{study}: the solver's answer doesn't balance the loads: {count} by more than Silico allows for rounding, the worst by {} times what's allowed",
+                    past(times / MOST_MISS, 1.0)
                 ))
                 .with_cause({
                     let (node, along) = (node + 1, place(along));
@@ -135,7 +135,7 @@ impl Fault {
                     // The two sizes are rounded, so they don't say by themselves that it's
                     // more than it may be.
                     format!(
-                        "{what}: {} times the {worth} {unit} rounding is worth there, and {} is allowed",
+                        "{what}: {} times the {worth} {unit} Silico counts as rounding there, and {} times is allowed",
                         past(*times, MOST_MISS),
                         format_number(MOST_MISS)
                     )
