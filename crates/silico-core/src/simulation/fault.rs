@@ -3,9 +3,10 @@
 
 use silico_protocol::{format_number, format_significant};
 
-use super::Thinnest;
-use super::known::MOST_OFF;
+use super::balance::{MOST_MISS, MOST_ROUNDING};
+use super::known::{MOST_LEFT, Strayed};
 use super::solves::MOST_CHANGE;
+use super::{Thinnest, within};
 use crate::{Error, ErrorCode, grouped};
 
 /// What a client can do about a wrong answer: nothing in the study is at fault.
@@ -21,15 +22,18 @@ pub enum Solve {
     Study(u32),
     /// The one that asks for an answer that's known.
     Known,
+    /// The one that asks for what that missed of it.
+    Missed,
 }
 
 impl std::fmt::Display for Solve {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Solve::Study(1) => "first solve",
-            Solve::Study(2) => "second solve",
-            Solve::Study(_) => "third solve",
-            Solve::Known => "known movement",
+            Solve::Study(1) => "the first solve",
+            Solve::Study(2) => "the second solve",
+            Solve::Study(_) => "the third solve",
+            Solve::Known => "the known movement",
+            Solve::Missed => "what it missed of the known movement",
         })
     }
 }
@@ -62,9 +66,12 @@ pub enum Fault {
         by: f64,
         may: f64,
     },
-    /// Asked to move the whole part as one piece, the solver came back `off` by this share of
-    /// how far.
-    Strayed { off: f64 },
+    /// Asked to move the whole part as one piece, the solver missed some of that, and asked for
+    /// what it missed, it missed too much of it again. `reads` is the most that any of its solves
+    /// missed its own load by, as a multiple of what rounding is worth there: past 16, it may be
+    /// a fault that was in every deck.
+    // SEAM: SIM.9's result carries all three numbers of a study that's refused too.
+    Strayed { strayed: Strayed, reads: f64 },
     /// The last correction a study takes changed its answer by `change`, a share of it, and
     /// that's too much.
     Unsettled { change: f64 },
@@ -83,6 +90,14 @@ pub enum Missed {
 }
 
 impl Fault {
+    /// Whether a solve missed its load by more than any rounding has it.
+    pub(super) fn past_rounding(&self) -> bool {
+        match self {
+            Fault::Unbalanced { times, .. } => !within(MOST_MISS * times, MOST_ROUNDING),
+            _ => false,
+        }
+    }
+
     /// The error it is of `study` (`y0000001 "Bracket under load"`), whose ID is `feature`. What
     /// to do about one that [`Strayed`](Self::Strayed) is the mesh's to say
     /// ([`Thinnest::advice`]).
@@ -120,7 +135,7 @@ impl Fault {
                     many => format!("{many} components miss"),
                 };
                 wrong(format!(
-                    "{study}: the solver's answer to the {solve} doesn't balance what it was given: {count} by more than a direct solve's rounding can leave, the worst by {} times that",
+                    "{study}: the solver's answer to {solve} doesn't balance what it was given: {count} by more than a direct solve's rounding can leave, the worst by {} times that",
                     past(*times, 1.0)
                 ))
                 .with_cause({
@@ -132,11 +147,12 @@ impl Fault {
                     }
                 })
             }
-            Fault::Strayed { off } => Error::new(
+            Fault::Strayed { strayed: Strayed { again, .. }, .. } => Error::new(
                 ErrorCode::InvalidResult,
                 format!(
-                    "{study}: the arithmetic can't carry this solve: asked to move the part as one piece, which it should do exactly, the solver came back {}% off",
-                    percent(*off, MOST_OFF)
+                    "{study}: the arithmetic can't carry this solve: asked to move the part as one piece, the solver missed some of the movement, and asked for exactly what it missed, it missed {}% of that again. Each correction leaves that share of what's wrong, and an answer is given only where it's {}% or less",
+                    percent(*again, MOST_LEFT),
+                    format_number(MOST_LEFT * 100.0)
                 ),
             ),
             Fault::Unsettled { change } => Error::new(

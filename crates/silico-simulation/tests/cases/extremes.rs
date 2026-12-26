@@ -3,16 +3,18 @@
 
 use serde_json::{Value, json};
 use silico_core::Error;
-use silico_core::document::Length;
-use silico_core::simulation::{Solved, Sound, von_mises};
+use silico_core::document::{Length, Proportion};
+use silico_core::simulation::{Elastic, Fault, Held, Load, Loaded, Skin, Solved, Sound, von_mises};
 use silico_core::simulation_worker::{Solver, SolverOutput, Solving, StopSolve};
 use silico_core::static_study::{Outcome, Stopped};
 use silico_protocol::Blob;
-use silico_protocol::vec3::{norm, sub};
+use silico_protocol::vec3::{cross, dot, norm, sub};
 
+use crate::bench::{Bench, ccx};
+use crate::drawn::hung_by_a_wire;
 use crate::file::{self, Case, Face, Pad, Shape, Step};
 use crate::judged::within;
-use crate::{OnBody, Road};
+use crate::{OnBody, Road, UNDESCRIBED, solved};
 
 const STEEL: [f64; 2] = [210_000.0, 0.3];
 
@@ -493,18 +495,19 @@ fn joined(thin: f64) -> Result<(Sound, Outcome), Error> {
 }
 
 /// The web bends more easily than rounding lets it: the far block turns by what rounding leaves,
-/// and a correction leaves it there. Asked to move both as one, the solver leaves that block
-/// behind by over ten times what it's asked (section 7.4).
+/// and a correction leaves it there. Asked to move both as one, the solver misses what rounding
+/// has of the far block's place, and asked for that, it misses it again (section 7.4).
 #[test]
 fn a_block_that_hangs_by_a_hair_is_refused_with_where_it_does() {
     let refused = joined(0.0001).unwrap_err();
-    let off = refused
+    let (_, again) = refused
         .message()
-        .split_once("the solver came back ")
-        .unwrap()
-        .1;
-    let off = off.strip_suffix("% off").unwrap().replace(',', "");
-    assert!(off.parse::<f64>().unwrap() > 50.0, "{refused}");
+        .split_once("asked for exactly what it missed, it missed ")
+        .unwrap();
+    let (again, _) = again.split_once("% of that again. ").unwrap();
+    let again: f64 = again.replace(',', "").parse().unwrap();
+    // As far from the 3% as it can be, so it's no different on another machine.
+    assert!(again > 95.0, "{refused}");
     let suggestion = refused.suggestion().unwrap();
     assert!(
         suggestion.contains(" The thinnest wall here is 0.0001 mm thick, near (40."),
@@ -526,8 +529,8 @@ fn a_stout_block_with_a_sliver_of_a_layer_is_given() {
     let steel = [210_000.0, 0.0];
     let body = plates(&layers, 30.0);
     let run = run_meshed(body, 8.0, steel, fixtures, pressed(&["3y1"]), &|deck| deck).unwrap();
-    let known = run.1.solved.off.unwrap();
-    assert!(known < 0.01, "{known:e}");
+    let strayed = run.1.solved.strayed.unwrap();
+    assert!(strayed.again < 1e-6, "{strayed:?}");
     let off = off_pressed(1, &run);
     assert!(within(off, 1e-6), "{off:e}");
 }
@@ -611,4 +614,57 @@ fn two_fixtures_that_meet_push_back_the_load_between_them() {
             "{one:?}, {other:?}"
         );
     }
+}
+
+/// A turn of 30° about (1, 2, 2) ÷ 3, so no axis stays one: Rodrigues' formula, with a cosine of
+/// √3 ÷ 2 and a sine of a half.
+fn turned(at: [f64; 3]) -> [f64; 3] {
+    let k = [1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0];
+    let (cosine, sine) = (3.0_f64.sqrt() / 2.0, 0.5);
+    let along = dot(k, at) * (1.0 - cosine);
+    let across = cross(k, at);
+    std::array::from_fn(|axis| at[axis] * cosine + across[axis] * sine + k[axis] * along)
+}
+
+/// A block hung from a bar by a wire 0.006 mm square, wound in 64 legs, lying askew, the bar held
+/// at its end and every other face across its length pressed. The arithmetic can't tell the wire
+/// from nothing, and what its solver's asked for there misses its own load: on Linux what was
+/// missed of the known movement by 32 times what a direct solve can leave, twice what's a fault.
+/// But it isn't the solver that's at fault, and it's the part that's told of.
+#[test]
+fn a_block_on_a_wound_wire_is_past_the_arithmetic_and_no_fault() {
+    let [across, along] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].map(turned);
+    let on_end = |at: &[f64; 3]| dot(*at, along).abs() < 1e-9 && dot(*at, across) < 40.1;
+    let face = |side: &[[f64; 3]; 6]| {
+        let level = |at: &[f64; 3]| dot(sub(*at, side[0]), along).abs() < 1e-9;
+        match (side.iter().all(on_end), side.iter().all(level)) {
+            (true, _) => 1,
+            (_, true) => 2,
+            _ => 3,
+        }
+    };
+    let face_edges = [vec![1], vec![2], vec![1, 2]];
+    let hung = hung_by_a_wire([100.0, 4.0, 20.0], (0.006, 64), 11.34, turned);
+    let mesh = hung.meshed(&face_edges, face).check(&face_edges).unwrap();
+    let nodes = (0..).zip(mesh.mesh().nodes());
+    let held = nodes.filter(|(_, at)| on_end(at));
+    let held = held.map(|(node, _)| (node, Held::All)).collect();
+    let press = Load::Pressure {
+        faces: vec![2],
+        megapascals: 100.0,
+        reversed: false,
+    };
+    let loaded = Loaded::new(&Skin::new(&mesh), &[UNDESCRIBED; 3], &[press]).unwrap();
+    let steel = Elastic {
+        pascals: 210_000_000_000,
+        poisson: Proportion::from_billionths(0),
+    };
+    let bench = Bench::new();
+    let solver = bench.workers_running(&ccx());
+    let ended = solved("Hung", &mesh, steel, &held, &loaded.forces, &solver);
+    let Err(Fault::Strayed { strayed, .. }) = ended else {
+        panic!("{:?}", ended.map(|solved| solved.solves));
+    };
+    assert!(strayed.again > 0.5, "{strayed:?}");
+    bench.assert_nothing_left();
 }
