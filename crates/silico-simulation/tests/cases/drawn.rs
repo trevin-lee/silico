@@ -13,7 +13,7 @@ use silico_protocol::vec3::{cross, dot, norm, sub};
 use silico_protocol::{ShapeData, Surface};
 
 use crate::body::Built;
-use crate::file::{Shape, Step};
+use crate::file::{Pad, Shape, Step};
 
 /// Meshes one case's body, whatever solid it's asked for.
 pub struct Drawer<'a> {
@@ -222,6 +222,32 @@ fn drawn(name: &str, shape: &Shape, size: f64) -> Drawn {
                 triangles,
                 levels: cuts(&[0.0, 250.0, 300.0], size),
                 has: Box::new(move |[y, z], x| x < 250.0 || inside(y) && inside(z)),
+                place: Box::new(|[y, z, x]| [x, y, z]),
+            }
+        }
+        // The block's section, cut where the strip leaves it, and past the block the strip's alone.
+        ("strip_from_block", [block, strip], _) => {
+            let far = |pad: &Pad| match pad.outline[2] {
+                Step::To([x, y]) => [
+                    pad.origin[0] + x,
+                    pad.origin[1] + y,
+                    pad.origin[2] + pad.vector[2],
+                ],
+                _ => panic!("a box's sides are straight"),
+            };
+            let [root, wide, high] = far(block);
+            let ([_, y0, z0], [end, y1, z1]) = (strip.origin, far(strip));
+            let (points, triangles) = grid(
+                &cuts(&[0.0, y0, y1, wide], size),
+                &cuts(&[0.0, z0, z1, high], size),
+            );
+            Drawn {
+                points,
+                triangles,
+                levels: cuts(&[0.0, root, end], size),
+                has: Box::new(move |[y, z], x| {
+                    x < root || (y0..y1).contains(&y) && (z0..z1).contains(&z)
+                }),
                 place: Box::new(|[y, z, x]| [x, y, z]),
             }
         }

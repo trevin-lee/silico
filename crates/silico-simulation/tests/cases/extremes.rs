@@ -287,7 +287,8 @@ fn a_force_where_nothing_moves_may_miss_by_a_little_of_the_loads() {
 
 /// The solver's deck has a load more than the study has: 1.2 × 10⁻¹⁰ N on one node that nothing
 /// moves, of a plate squeezed at its end by 80 N. That's 1.5 times the 10⁻¹² of the loads that any
-/// force may miss by, and all that lets one through there.
+/// force may miss by in an answer that's given, so there's a doubt of this one; and 1,480 times
+/// what a direct solve can leave there, 8.1 × 10⁻¹⁴ N by the emulation, so it's a fault.
 #[test]
 fn a_load_just_past_what_any_force_may_miss_by_is_refused() {
     let corners = [[[0.0, 0.0], [50.0, 20.0]], [[50.0, 0.0], [60.0, 20.0]]];
@@ -302,19 +303,20 @@ fn a_load_just_past_what_any_force_may_miss_by_is_refused() {
     let refused = run_wrong(body, 4.0, [210_000.0, 0.0], fixtures, loads, &more).unwrap_err();
     let message = refused.message();
     assert!(
-        message.ends_with(": 1 component misses by more than Silico allows for rounding, the worst by 1.5 times what's allowed"),
+        message.ends_with(": 1 component misses by more than a direct solve's rounding can leave, the worst by 1500 times that"),
         "{message}"
     );
     assert_eq!(
         refused.cause(),
         Some(
-            "node 522 misses its load by 1.2e-10 N along (0, 1, 0): 24 times the 5e-12 N Silico counts as rounding there, and 16 times is allowed"
+            "node 522 misses the load it was given by 1.2e-10 N along (0, 1, 0), and a direct solve's rounding can leave 8.1e-14 N there"
         )
     );
 }
 
 /// The solver is given every load of a strip's end a tenth too large. The emulation has 17 forces
-/// miss, the worst by 0.0041667 N, 44,980 times its own rounding: 2,811 times what's allowed.
+/// miss, the worst by 0.0041667 N, 44,980 times its own rounding: 2,811 times what a direct solve
+/// can leave there.
 #[test]
 fn a_load_a_tenth_too_large_is_refused() {
     let fixtures = json!([{"type": "fixed", "faces": ["1x0"]}]);
@@ -332,21 +334,40 @@ fn a_load_a_tenth_too_large_is_refused() {
     let refused = run_wrong(body, 3.0, STEEL, fixtures, loads, &larger).unwrap_err();
     let message = refused.message();
     assert!(
-        message.ends_with(": 17 components miss by more than Silico allows for rounding, the worst by 2800 times what's allowed"),
+        message.ends_with(": 17 components miss by more than a direct solve's rounding can leave, the worst by 2800 times that"),
         "{message}"
     );
     let cause = refused.cause().unwrap();
     assert!(
-        cause.ends_with(" misses its load by 0.0042 N along (0, 0, 1): 45000 times the 9.3e-8 N Silico counts as rounding there, and 16 times is allowed"),
+        cause.ends_with(" misses the load it was given by 0.0042 N along (0, 0, 1), and a direct solve's rounding can leave 1.5e-6 N there"),
         "{cause}"
     );
 }
 
+/// By hand its end goes down by F L³ ÷ (3 E I) + 6 F L ÷ (5 G A), at a Poisson's ratio of 0, where
+/// the held end resists nothing that leaves out. As first solved it's 0.07% to 0.7% off, by the
+/// order its nodes are numbered in, and it takes two solves or three. What's given is to be ten
+/// times nearer than the 0.1% that Silico answers to: the mesh's own error is 4 × 10⁻⁶.
+#[test]
+fn a_strip_that_rounding_bends_is_given_as_it_is_by_hand() {
+    let [long, wide, thin, newtons] = [500.0, 10.0, 0.2, 0.001];
+    let body = plates(&[[[0.0, 0.0], [long, wide]]], thin);
+    let size = body.automatic_size;
+    let fixtures = json!([{"type": "fixed", "faces": ["1x0"]}]);
+    let loads = json!([{"type": "force", "force": newtons, "share": "each", "faces": ["1x1"], "along": "z", "reversed": true}]);
+    let outcome = run(body, size, [210_000.0, 0.0], fixtures, loads);
+    let bent = newtons * long * long * long / (3.0 * 210_000.0 * wide * thin * thin * thin / 12.0);
+    let by_hand = bent + 6.0 * newtons * long / (5.0 * 105_000.0 * wide * thin);
+    let off = (outcome.greatest_movement.value - by_hand).abs() / by_hand;
+    assert!(within(off, 1e-4), "{off}");
+}
+
 /// Two rollers 10⁻⁴ rad apart barely hold a bar along y: its end leans, so that its normal is
 /// (1, −10⁻⁴, 0). That end alone can push back along y, so 1 N that way takes 10⁴ N along x, which
-/// the other roller gives back. Each part of each push may be off by the share of itself that
-/// rounding moves of the load's work, which the balance works out: some 3 in 10⁵ here, and 2 in
-/// 10¹³ where the bar is pulled along itself.
+/// the other roller gives back. Rounding may be worth 3 × 10⁻⁵ of its movements, where it's 2 in
+/// 10¹³ where the bar is pulled along itself, so it's solved again for what it misses. A solve
+/// leaves about that share of what it's asked for, so each part of each push may be off by its
+/// square, 10⁻⁹.
 #[test]
 fn two_rollers_nearly_parallel_hold_what_they_can() {
     let lean = 1e-4;
@@ -375,15 +396,12 @@ fn two_rollers_nearly_parallel_hold_what_they_can() {
     let fixtures = json!([{"type": "roller", "faces": ["x0"]}, {"type": "roller", "faces": ["x1"]}, {"type": "roller", "faces": ["z0"]}]);
     let loads = json!([{"type": "force", "force": 1, "share": "each", "faces": ["y1"], "along": "y", "reversed": false}]);
     let outcome = run(bar, 5.0, [210_000.0, 0.0], fixtures, loads);
-    let balance = outcome.solved.balance;
-    let share = balance.rounding / balance.work;
-    assert!(within(share, 1e-4), "{balance:?}");
     let by_hand = [[-1e4, 0.0, 0.0], [1e4, -1.0, 0.0], [0.0; 3]];
     for (pushed, by_hand) in outcome.reactions.fixtures.iter().zip(by_hand) {
         // Along x of the 10⁴ N there, and along y and z of the 1 N loaded.
         for (axis, of) in [1e4, 1.0, 1.0].into_iter().enumerate() {
             let off = (pushed.force[axis] - by_hand[axis]).abs() / of;
-            assert!(within(off, share), "{:?}, not {by_hand:?}", pushed.force);
+            assert!(within(off, 1e-9), "{:?}, not {by_hand:?}", pushed.force);
         }
     }
 }
