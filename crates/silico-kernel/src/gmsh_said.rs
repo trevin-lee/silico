@@ -81,10 +81,10 @@ impl Whose {
 
     /// The solid's faces Gmsh was at fault on, in increasing order: a face for a surface it names,
     /// and those a curve joins. Those are in what it threw, or in the first of its errors that
-    /// names any; with those the facets that cross are on. Where it left some with no triangles,
-    /// they're those it warned it had got wrong, since it leaves one beside them so as well; or,
-    /// where it warned of none, those it left. And where there are none still and it failed at the
-    /// faces, it's the one it had last said it was meshing.
+    /// names any; with those the facets that cross are on. One it left with no triangles is at
+    /// fault itself, unless it warned of one beside it and not of it: then that one is, whose edges
+    /// it had cut, and it ran out of tries with this one still to be made again. And where there
+    /// are none still and it failed at the faces, it's the one it had last said it was meshing.
     fn at_fault(&self, said: &Said) -> Vec<u32> {
         let errors = said
             .log
@@ -100,15 +100,16 @@ impl Whose {
                 .iter()
                 .filter_map(|surface| self.faces.get(surface)),
         );
-        if !said.bare.is_empty() {
-            let warned = said.log.iter().filter(|line| line.contains(GOT_WRONG));
-            faces.extend(warned.flat_map(|line| self.blamed(line)));
-            if faces.is_empty() {
-                faces.extend(
-                    said.bare
-                        .iter()
-                        .filter_map(|surface| self.faces.get(surface)),
-                );
+        let warned = said.log.iter().filter(|line| line.contains(GOT_WRONG));
+        let wrong: BTreeSet<u32> = warned.flat_map(|line| self.blamed(line)).collect();
+        for face in said.bare.iter().filter_map(|bare| self.faces.get(bare)) {
+            let joined = self.joined.values().filter(|faces| faces.contains(face));
+            let beside = joined.flatten().filter(|face| wrong.contains(face));
+            let beside: BTreeSet<u32> = beside.copied().collect();
+            if wrong.contains(face) || beside.is_empty() {
+                faces.insert(*face);
+            } else {
+                faces.extend(beside);
             }
         }
         if faces.is_empty() && said.in_faces {
@@ -277,27 +278,38 @@ mod tests {
     }
 
     #[test]
-    fn a_face_left_bare_is_told_of_as_those_it_got_wrong() {
-        // As it words a cone's wall it got wrong twice, whose edges it cut each time, and the flat
-        // face beside it, whose edges they are too: it ran out of tries with that still to be made
-        // again.
+    fn a_face_left_bare_is_told_of_as_the_one_it_got_wrong() {
+        // As it words a cone's wall it got wrong, whose edges it cut, and the flat face beside it,
+        // whose edges they are too: it ran out of tries with that still to be made again.
         let log = [
-            "Info: Meshing surface 7 (Plane, Frontal-Delaunay)",
+            "Info: Meshing surface 6 (Plane, Frontal-Delaunay)",
             "Info: Meshing surface 4 (Cone, MeshAdapt)",
             "Warning: 2 elements remain invalid in surface 4",
             "Info: Serializing surface 4 and refining all its bounding edges",
-            "Info: Meshing surface 7 (Plane, Frontal-Delaunay)",
+            "Info: Meshing surface 6 (Plane, Frontal-Delaunay)",
             "Info: Meshing surface 4 (Cone, MeshAdapt)",
-            "Warning: No elements in surface 7",
+            "Warning: No elements in surface 6",
         ];
         let words = "it couldn't get the triangles right on every face";
-        let mut left = said(words, &log);
-        left.in_faces = true;
-        left.bare = vec![7];
-        assert_eq!(cut().fault(&left).faces, [1]);
-        // Where it warned of none, it's those it left, and not the last it was at.
-        left.log.remove(2);
-        assert_eq!(cut().fault(&left).faces, [3]);
+        let faces = |log: &[&str], bare: &[u32]| {
+            let mut left = said(words, log);
+            left.in_faces = true;
+            left.bare = bare.to_vec();
+            cut().fault(&left).faces
+        };
+        // Face2 has an edge with Face1, which Gmsh's surface 4 is part of.
+        assert_eq!(faces(&log, &[6]), [1]);
+        // Face4 has none, so nothing it got wrong is why, and it's told of itself, with Face1.
+        assert_eq!(faces(&log, &[6, 8]), [1, 4]);
+        // One it got wrong and left bare is told of alone, though one beside it was wrong before.
+        let both = [
+            &log[..],
+            &["Warning: 1 element remain invalid in surface 6"],
+        ]
+        .concat();
+        assert_eq!(faces(&both, &[6]), [2]);
+        // It warned of none, and it isn't the last it was at.
+        assert_eq!(faces(&log[4..], &[6]), [2]);
         // One it got wrong and then right is no fault of what stops it in the volume.
         let crossing = "Invalid boundary mesh (overlapping facets) on surface 6 surface 8";
         assert_eq!(cut().fault(&said(crossing, &log)).faces, [2, 4]);

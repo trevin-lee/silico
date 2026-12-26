@@ -175,8 +175,8 @@ As Gmsh comes, three meshes of Silico's shapes were still being made after 300 s
 
 What the worker does about it:
 
-- **It lets a face be made again twice** (`Mesh.MaxRetries` 1), not eleven times (10, as Gmsh comes). At 0 no edge can be cut, so a face made again is never right. Over the 1,581 meshes above (run 51855925383) one sound mesh needs that: the sweep of a square with a hole in it at eight times its size (`sweeps.e0000022`, 6.249608 mm, 3,012 nodes). At 1 and at 10 the same 1,569 are sound, with the same bytes. So 1 is the fewest that loses nothing.
-- **It goes no further than the skin where a face has no triangles,** as recommended below, and names the faces Gmsh warned of. The same 1,569 meshes are sound, with the same bytes (run 51868225816).
+- **It lets a face be made again twice** (`Mesh.MaxRetries` 1), not eleven times (10, as Gmsh comes). At 0 it cuts the face's edges and then doesn't make it again. Over the 1,581 meshes above (run 51855925383) one sound mesh needs that: the sweep of a square with a hole in it at eight times its size (`sweeps.e0000022`, 6.249608 mm, 3,012 nodes). At 1 and at 10 the same 1,569 are sound, with the same bytes. So 1 is the fewest that loses nothing.
+- **It goes no further than the skin where a face has no triangles,** as recommended below, and names the face Gmsh warned it got wrong: that one, or one beside it whose edges it had cut. The same 1,569 meshes are sound, with the same bytes (run 51868225816).
 - **It keeps the other method.** Without it (`Mesh.AlgorithmSwitchOnFailure` 0) all three are refused within 1.5 s. But so are six meshes that are sound with it: CTC 02's AP203 file and one of CTC 05's at the default size and twice it, another of CTC 05's at twice it, and a sweep of Silico's at eight times its own.
 
 | `Mesh.MaxRetries` | The sweep that touches its axis | The rod, at eight times its size | The wire, at eight times its size |
@@ -184,7 +184,7 @@ What the worker does about it:
 | 0 | refused in 0.3 s | refused in 3 s | refused in 13 s |
 | 1 | refused in 52 s, naming its end | refused in 166 and 190 s, naming no face | past 300 s |
 | 2, 3, 4 | past 300 s | past 300 s | past 300 s |
-| **1, and no further than the skin** | refused in 4 s, naming its wall | refused in 15 s, naming its wall | refused in 129 and 175 s, naming its walls |
+| **1, and no further than the skin** | refused in 4 s, naming its wall | refused in 15 s, naming its wall | refused in 129 and 175 s |
 
 **It's the point the sweep touches its axis at that does it.** With the axis 0.1 µm clear of the circle, or more, it was meshed at half, one, two, and four times its size; touching, at none of them (with `Mesh.MaxRetries` at 3). Whether touching stops it hangs on the size: with the worker as it is it's refused at 0.51, 1, 1.5, 2.04, and 3.5 mm, and meshed at 0.75, 2.5, 3, and 4.09, in under half a second.
 

@@ -325,7 +325,8 @@ void start_gmsh(const MeshHow &how) {
       {"Mesh.MeshSizeExtendFromBoundary", 0},
       // A face it got wrong is made again with each of its edges cut in two, one time more than
       // this at most. As Gmsh comes that's eleven, each far longer than the last, and on a few
-      // faces every one is wrong. At 0 it can't cut them, and refuses some it can mesh once it has.
+      // faces every one is wrong. At 0 it cuts them and then doesn't make the face again, and so
+      // refuses some it can mesh.
       {"Mesh.MaxRetries", 1},
       {"Mesh.Optimize", 1},
       {"Mesh.OptimizeNetgen", 1},
