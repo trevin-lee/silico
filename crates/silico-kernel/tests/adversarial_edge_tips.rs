@@ -1701,12 +1701,9 @@ fn a_round_wall_with_a_short_piece_at_each_end_has_its_sides() {
 }
 
 #[test]
-fn a_short_piece_the_way_to_a_crease_may_be_refused_and_is_never_wrong() {
-    // What's known not to be told, and is safe: a piece too short to be read whose next long one
-    // is past a crease, though the one before it runs on into it (a square rod lofted smoothly
-    // through three sections, which is one surface round its corners, each side with a knot 5e-4 mm
-    // from each end); and one on a spline whose knots are as far apart by its own parameters
-    // however long its pieces are, so that none seems long enough. Each is a box: 90, or none.
+fn a_loft_of_sides_with_a_short_piece_at_each_end_has_its_corners() {
+    // A square rod lofted smoothly through three sections, each side with a knot 5e-4 mm from each
+    // end: 90 all the way up each corner, and along its bottom.
     let made = shapes(
         "sections = []\n\
          for z in (0, 4, 8):\n\
@@ -1720,8 +1717,33 @@ fn a_short_piece_the_way_to_a_crease_may_be_refused_and_is_never_wrong() {
          \x20           side.insertKnot(a + x * (b - a), 1, 0)\n\
          \x20       sides.append(side.toShape())\n\
          \x20   sections.append(Part.Wire(sides))\n\
-         made.append(Part.makeLoft(sections, True, False))\n\
-         front = Part.LineSegment(V(0, 0, 0), V(10, 0, 0)).toBSpline()\n\
+         made.append(Part.makeLoft(sections, True, False))\n",
+    );
+    let mut asked = Asked::within(PROMISED);
+    let loft = &made[0];
+    for (x, y) in [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)] {
+        let up = edge_at(loft, [x, y, 4.0]);
+        for z in [0.0, 2.0, 4.0, 8.0] {
+            let at = [x, y, z];
+            asked.angle(&format!("up at {at:?}"), (loft, up), at, 90.0, true);
+        }
+    }
+    let front = edge_at(loft, [5.0, 0.0, 0.0]);
+    for x in [0.0, 5.0, 10.0] {
+        let at = [x, 0.0, 0.0];
+        asked.angle(&format!("along at {at:?}"), (loft, front), at, 90.0, true);
+    }
+    asked.all_right();
+}
+
+#[test]
+fn a_short_piece_whose_next_is_as_short_by_its_own_parameters_isnt_told() {
+    // What's known not to be told, and is safe. How long a piece must be is worked out from how
+    // fast the short one goes, so on a spline whose knots are as far apart by its own parameters,
+    // though its pieces are 5e-4 mm and 10 long, no piece seems long enough. The box it's the front
+    // of is square at its corners, and at the one its short piece is at it's said not to be known.
+    let made = shapes(
+        "front = Part.LineSegment(V(0, 0, 0), V(10, 0, 0)).toBSpline()\n\
          front.increaseDegree(3)\n\
          a, b = front.FirstParameter, front.LastParameter\n\
          front.insertKnot(a + 5e-5 * (b - a), 3, 0)\n\
@@ -1730,24 +1752,22 @@ fn a_short_piece_the_way_to_a_crease_may_be_refused_and_is_never_wrong() {
          rest = [Part.makeLine(p, q) for p, q in zip(ring, ring[1:])]\n\
          made.append(Part.Face(Part.Wire([front.toShape()] + rest)).extrude(V(0, 0, 8)))\n",
     );
+    let shape = &made[0];
+    let front = edge_where(shape, |e| {
+        [e.start, e.middle, e.end]
+            .iter()
+            .all(|&[_, y, z]| y.abs().max(z.abs()) < 1e-6)
+    });
+    assert_eq!(trouble(shape, front, [0.0; 3]), SidesTrouble::NoDirection);
+    let at = [0.0, 0.0, 4.0];
+    let told = trouble(shape, edge_at(shape, at), at);
+    assert!(matches!(told, SidesTrouble::NoNormal { .. }), "{told:?}");
     let mut asked = Asked::within(PROMISED);
-    for (shape, how) in made.iter().zip(["the loft", "the box"]) {
-        for (x, y) in [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)] {
-            let up = edge_at(shape, [x, y, 4.0]);
-            for z in [0.0, 2.0, 4.0, 8.0] {
-                let what = format!("{how}, up at {x}, {y}, {z}");
-                asked.angle(&what, (shape, up), [x, y, z], 90.0, false);
-            }
-        }
-        let front = edge_where(shape, |e| {
-            let on = |[_, y, z]: [f64; 3]| y.abs().max(z.abs()) < 1e-6;
-            on(e.start) && on(e.middle) && on(e.end)
-        });
-        for x in [0.0, 5.0, 10.0] {
-            let what = format!("{how}, along at {x}");
-            asked.angle(&what, (shape, front), [x, 0.0, 0.0], 90.0, x == 5.0);
-        }
+    for x in [5.0, 10.0] {
+        asked.angle("along", (shape, front), [x, 0.0, 0.0], 90.0, true);
     }
+    let at = [10.0, 0.0, 4.0];
+    asked.angle("up", (shape, edge_at(shape, at)), at, 90.0, true);
     asked.all_right();
 }
 
