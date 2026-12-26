@@ -104,12 +104,22 @@ mod tests {
         };
         let sizes = Sizes::new(Length::from_nm(5_000_000));
         let meshed = mesher.mesh(&solid, sizes, bracket, &|_| {}).unwrap();
-        let sound = meshed.check(&FACES.map(Vec::from)).unwrap();
         // Section 5.1's: a fifth of the size, 12 to a turn, and 0.3 mm larger a millimetre.
-        assert_eq!(
-            sound.mesh().nodes()[..4],
-            [[0.0; 3], [5.0, 0.0, 0.0], [0.0, 1.0, 0.0], [12.0, 0.3, 1.0]]
-        );
+        let corners = [[0.0; 3], [5.0, 0.0, 0.0], [0.0, 1.0, 0.0], [12.0, 0.3, 1.0]];
+        // Each edge's middle, by hand: the first three corners' three edges, then each one's to
+        // the last. Compared before the check, which would put one that folds the element back
+        // on its edge.
+        let middles = [
+            [2.5, 0.0, 0.0],
+            [2.5, 0.5, 0.0],
+            [0.0, 0.5, 0.0],
+            [6.0, 0.15, 0.5],
+            [8.5, 0.15, 0.5],
+            [6.0, 0.65, 0.5],
+        ];
+        assert_eq!(meshed.nodes, [&corners[..], &middles].concat());
+        let sound = meshed.check(&FACES.map(Vec::from)).unwrap();
+        assert_eq!(sound.mesh().nodes()[..4], corners);
         assert_eq!(mesher.asked(), [(solid, sizes)]);
     }
 }
