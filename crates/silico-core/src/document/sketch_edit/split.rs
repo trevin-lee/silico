@@ -3,12 +3,15 @@
 //! the stored coordinates', computed in closed form with the libm shim's math, so every
 //! platform makes the same bits; no point the split doesn't make moves.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
 use silico_protocol::{LENGTH_TOLERANCE, arc_from_points, distance, format_number};
 
-use super::{Edited, NewIds, kinds_of, new_ids, no_member, ordered, own_curve};
+use super::{
+    Edited, NewIds, Refusal, direction_keeping, kinds_of, new_ids, no_member, ordered, own_curve,
+    takes_tangent_on,
+};
 use crate::document::sketch::{
     Coordinate, Direction, ElementId, ElementKind, Form, Reference, Sketch, SketchArc,
     SketchConstraint, SketchLine, SketchPoint, TangentSide,
@@ -35,7 +38,9 @@ pub struct Split {
 /// A point the sketch holds on the curve, by an `on` or as a `tangent_on`'s `at` (decision
 /// 5), within 1e-7 mm of the split position is the split point, shared, in place of a new
 /// one: its `on` is removed (implied by then), and a `tangent_on` whose `at` it is becomes
-/// a `tangent_at`.
+/// a `tangent_at`. An edge tangency with a curve that another curve's `tangent_on`, or a
+/// `midpoint`, holds the point on already becomes the piece's `tangent_on` there, beside it,
+/// keeping its `side` (decision 8).
 ///
 /// `ids` are the new members' IDs, in `added`'s order: the new points along the curve from
 /// its start (a circle's from `at.0`), the new piece, then a line's join.
@@ -44,7 +49,10 @@ pub struct Split {
 /// number of positions; a position farther than 1e-7 mm from the curve (decision 4: FreeCAD
 /// projects any point); one at, past, or within 1e-7 mm of an end (`82633fb5df`'s refusal,
 /// which `215fbc5187` lost, with the gate's size floor); a circle's two within 1e-7 mm of
-/// each other; and IDs too few, too many, given twice, or the sketch's already.
+/// each other; and IDs too few, too many, given twice, or the sketch's already. And naming the
+/// constraint, one that a split at a point the sketch has would leave as the gate takes none:
+/// one holding a piece's own end on it but an `on`, or an edge tangency with a curve an `on`
+/// holds the point on, which is one `tangent_on` with it.
 pub fn split(
     sketch: &Sketch,
     curve: &ElementId,
@@ -289,6 +297,11 @@ pub fn split_with(
         cuts: &cuts,
         curve: Reference::Element(curve.clone()),
         piece: Reference::Element(piece.clone()),
+        tangent_there: shared
+            .iter()
+            .flatten()
+            .map(|p| (Reference::Element(p.clone()), takes_tangent_on(sketch, p)))
+            .collect(),
     };
     let mut modified = BTreeSet::from([curve.clone()]);
     let mut removed = BTreeSet::new();
@@ -326,12 +339,20 @@ pub fn split_with(
     // A constraint on a shared point that the split makes a piece's own (a point_line_distance
     // or a symmetric about the line, beside the `on`): refused, as the merge refuses one,
     // naming the position the point was shared at.
-    let place = shared.iter().position(Option::is_some).unwrap_or(0);
+    let place = |point: &Reference| {
+        let at = shared
+            .iter()
+            .position(|p| p.is_some() && p.as_ref() == point.element());
+        format!("at.{}", at.unwrap_or(0))
+    };
     own_curve(
         &edited,
-        "the split",
-        &format!("at.{place}"),
-        "split elsewhere",
+        &Refusal {
+            edit: "the split",
+            parameter: &place,
+            instead: "split elsewhere",
+            made_of: BTreeMap::from([(piece.clone(), curve.clone())]),
+        },
     )?;
     let removed_kinds = kinds_of(sketch);
     Ok(Split {
@@ -577,6 +598,9 @@ struct Pieces<'a> {
     curve: Reference,
     /// The new piece.
     piece: Reference,
+    /// Each split point the sketch already had, with the curves a piece that ends there takes a
+    /// `tangent_on` on in place of its edge tangency ([`takes_tangent_on`]).
+    tangent_there: Vec<(Reference, BTreeSet<&'a Reference>)>,
 }
 
 impl Pieces<'_> {
@@ -742,13 +766,30 @@ impl Pieces<'_> {
                 driving: *driving,
             },
             // An edge tangency goes to the piece whose span holds the contact, else the
-            // start-side piece (decision 2): each lies on the original's line or circle.
+            // start-side piece (decision 2): each lies on the original's line or circle. Where
+            // the pieces meet at a point the sketch holds on the other curve already, by a
+            // third curve's `tangent_on` or a `midpoint`, that piece ends on it, and the
+            // tangency is its `tangent_on` there, as the gate has it (#593), its `direction`
+            // the side's (decision 8).
             Form::Tangent { a, b, side } if a == curve || b == curve => {
                 let other = if a == curve { b } else { a };
                 let to = self
                     .contact(sketch, other, *side)
                     .map_or(curve, |xy| self.holding(xy))
                     .clone();
+                if let Some((at, starts)) = self
+                    .tangent_there
+                    .iter()
+                    .filter(|(_, curves)| curves.contains(other))
+                    .find_map(|(at, _)| Some((at, starts_at(edited, &to, at)?)))
+                {
+                    return Some(Form::TangentOn {
+                        a: to,
+                        at: at.clone(),
+                        b: other.clone(),
+                        direction: direction_keeping(*side, starts),
+                    });
+                }
                 let swap = |r: &Reference| if r == curve { to.clone() } else { r.clone() };
                 Form::Tangent {
                     a: swap(a),

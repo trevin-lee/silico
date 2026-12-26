@@ -33,7 +33,8 @@
 //!   listed (`varies:`) with what of FreeCAD's answer varied, and the cases it varied on
 //!   counted.
 //! - `silico-oracle corpus DIR`: the STEP files in DIR, as FreeCAD reads them, each as it is
-//!   and moved; Silico also meshes each (`pixi run corpus` fetches them first).
+//!   and moved; Silico also meshes each, for display and for a study (`pixi run corpus` fetches
+//!   them first).
 //!
 //! Prints each case that differs, and exits 1 if any does. Needs the kernel worker and
 //! `silico-brep-convert`, which reads FreeCAD's shapes, beside it (`pixi run oracle` and
@@ -202,8 +203,9 @@ type Said = (Vec<String>, Vec<String>, Vec<String>);
 
 /// `report` less the differences known for cases from `source`, and what's said of them:
 /// the problems (a known difference that didn't show, and the corpus's files FreeCAD
-/// couldn't read and meshes Silico couldn't make), the notes (the B-reps the corpus's
-/// FreeCAD wrote), and each known difference that showed.
+/// couldn't read and meshes Silico couldn't make, for display or for a study), the notes (the
+/// B-reps the corpus's FreeCAD wrote, how many parts a study meshes, and those Silico has no
+/// solid of), and each known difference that showed.
 fn without_known(
     source: Source,
     cases: &[Case],
@@ -211,9 +213,16 @@ fn without_known(
 ) -> Result<Said, String> {
     let differences = std::mem::take(&mut report.differences);
     match source {
-        Source::Corpus(CorpusNotes { unread, breps }) => {
+        Source::Corpus(CorpusNotes {
+            unread,
+            breps: mut notes,
+            solids,
+        }) => {
             let mut problems = unread;
             problems.extend(corpus::meshes(cases)?);
+            let (unmeshed, studies) = corpus::study_meshes(&solids)?.said();
+            problems.extend(unmeshed);
+            notes.extend(studies);
             let (rest, known, missing) = corpus::without_known(
                 differences,
                 corpus::KNOWN,
@@ -223,7 +232,7 @@ fn without_known(
             report.differences = rest;
             problems.extend(missing);
             // What each platform's FreeCAD wrote, so two platforms' runs can be compared.
-            Ok((problems, breps, known))
+            Ok((problems, notes, known))
         }
         // Generated cases' known differences, those of the cases this run made, and
         // FreeCAD's no solid where Silico refuses it.
@@ -241,10 +250,12 @@ fn without_known(
     }
 }
 
-/// For the corpus: its files FreeCAD couldn't read, and the B-reps it wrote.
+/// For the corpus: its files FreeCAD couldn't read, the B-reps it wrote, and its parts that are
+/// one solid.
 struct CorpusNotes {
     unread: Vec<String>,
     breps: Vec<String>,
+    solids: Vec<Case>,
 }
 
 /// Where a run's cases come from, which says what of their differences is known.
@@ -304,6 +315,7 @@ fn cases() -> Result<Asked, String> {
                 let notes = CorpusNotes {
                     unread: corpus.unread,
                     breps: corpus.breps,
+                    solids: corpus.solids,
                 };
                 Ok((
                     corpus.cases,

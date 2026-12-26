@@ -613,7 +613,7 @@ impl Error {
         self
     }
 
-    /// This error, worded from `failure`, a kernel worker's, for `op`.
+    /// This error, worded from `failure`, a kernel worker's or a mesh worker's, for `op`.
     pub(crate) fn with_worker_failure(
         mut self,
         op: &str,
@@ -626,8 +626,8 @@ impl Error {
         self
     }
 
-    /// The kernel worker's failure this error was worded from, and the operation it was
-    /// for, if it was.
+    /// The kernel worker's or mesh worker's failure this error was worded from, and the
+    /// operation it was for, if it was.
     pub(crate) fn worker_failure(&self) -> Option<(&str, &silico_protocol::Failure)> {
         let worker = self.0.worker.as_deref()?;
         Some((&worker.op, &worker.failure))

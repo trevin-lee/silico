@@ -253,11 +253,6 @@ const LESS_MEMORY: &str = "set a larger mesh.size: fewer nodes need less memory,
 const REPORT: &str = "this is a fault in Silico or its solver, not in the study: report it with the deck, which export writes";
 
 impl Solving<'_> {
-    /// The study as messages name it: `y0000001 "Bracket under load"`.
-    fn study(&self) -> String {
-        format!("{} \"{}\"", self.id, self.name)
-    }
-
     /// `error`, which came before any answer of the worker's, as this study's.
     fn stopped(&self, error: Error, limits: SolveLimits) -> Error {
         // The solve's own time, not a worker's that never started.
@@ -267,12 +262,12 @@ impl Solving<'_> {
             return error
                 .with_message(format!(
                     "{}: the solve didn't finish in {}",
-                    self.study(),
+                    study(self.id, self.name),
                     seconds(limits.time)
                 ))
                 .reworded("set a larger mesh.size: fewer nodes are solved sooner");
         }
-        let message = format!("{}: {}", self.study(), error.message());
+        let message = format!("{}: {}", study(self.id, self.name), error.message());
         let error = error.with_message(message);
         // Its values are the core's own, so all it can be refused for is its size: of a deck no
         // request carries, or of results no reply does.
@@ -292,7 +287,7 @@ impl Solving<'_> {
                  so only the system bounded it"
             );
         }
-        let study = self.study();
+        let study = study(self.id, self.name);
         let after = seconds(Duration::from_millis(solved.millis));
         let said = text(&solved.printed);
         let complained = text(&solved.complained);
@@ -416,6 +411,11 @@ impl Solving<'_> {
     }
 }
 
+/// A study as messages name it: `y0000001 "Bracket under load"`.
+pub(crate) fn study(id: &str, name: &str) -> String {
+    format!("{id} \"{name}\"")
+}
+
 /// A stream's text. The solver writes ASCII, so what isn't text is shown as a replacement
 /// character rather than refused.
 fn text(printed: &Printed) -> String {
@@ -449,7 +449,7 @@ fn with_last_words(cause: String, said: &str, complained: &str) -> String {
 }
 
 /// `212 s`, or `0.3 s` under ten.
-fn seconds(time: Duration) -> String {
+pub(crate) fn seconds(time: Duration) -> String {
     let seconds = time.as_secs_f64();
     if seconds < 9.95 {
         format!("{seconds:.1} s")
@@ -468,7 +468,7 @@ fn share(share: f64) -> String {
 }
 
 /// `120,608`.
-fn grouped(count: u64) -> String {
+pub(crate) fn grouped(count: u64) -> String {
     let digits = count.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (at, digit) in digits.chars().enumerate() {

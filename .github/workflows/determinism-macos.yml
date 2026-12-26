@@ -7,11 +7,12 @@
 # tests/determinism/README.md asks for the stress run on every OCCT, patch, and toolchain
 # change; this runs it, and the rest, on the other platform the references were written on,
 # for a pull request or a push to main that changes what they depend on, or on dispatch.
-# Also the kernel's STEP file held to its SHA-256 and the real kernel's histories held to
-# their fixtures. Left out: the recorded MCP sessions (silico-cli's plate and bracket tests),
-# which need all four workers and the oracle's environment, more than this runner's disk
-# holds beside the rest. It's advisory, not part of silico/gate: a toolchain or recipe
-# change waits for its pass before it merges.
+# Also the kernel's STEP file held to its SHA-256, the real kernel's histories held to their
+# fixtures, and the mesh worker's tests, its meshes' SHA-256s among them. Left out: the
+# recorded MCP sessions (silico-cli's plate and bracket tests), which need all four workers
+# and the oracle's environment, more than this runner's disk holds beside the rest. It's
+# advisory, not part of silico/gate: a toolchain or recipe change waits for its pass before
+# it merges.
 name: determinism on macOS
 
 on:
@@ -24,6 +25,7 @@ on:
       - pixi.toml
       - pixi.lock
       - third_party/occt/**
+      - third_party/gmsh/**
       - third_party/planegcs/**
       - crates/silico-kernel/build.rs
       - crates/silico-kernel/recipe.rs
@@ -37,6 +39,11 @@ on:
       - crates/silico-core/src/simulation/**
       - crates/silico-core/tests/fixtures/histories/**
       - crates/silico-kernel/tests/step_export.rs
+      - crates/silico-kernel/tests/solid_mesh.rs
+      - crates/silico-kernel/tests/common/meshing.rs
+      - crates/silico-kernel/src/bin/silico-mesh-worker.rs
+      - crates/silico-kernel/src/growth.rs
+      - crates/silico-core/src/mesh_worker.rs
       - .github/workflows/determinism-macos.yml
   push:
     branches: [main]
@@ -48,6 +55,7 @@ on:
       - pixi.toml
       - pixi.lock
       - third_party/occt/**
+      - third_party/gmsh/**
       - third_party/planegcs/**
       - crates/silico-kernel/build.rs
       - crates/silico-kernel/recipe.rs
@@ -61,6 +69,11 @@ on:
       - crates/silico-core/src/simulation/**
       - crates/silico-core/tests/fixtures/histories/**
       - crates/silico-kernel/tests/step_export.rs
+      - crates/silico-kernel/tests/solid_mesh.rs
+      - crates/silico-kernel/tests/common/meshing.rs
+      - crates/silico-kernel/src/bin/silico-mesh-worker.rs
+      - crates/silico-kernel/src/growth.rs
+      - crates/silico-core/src/mesh_worker.rs
       - .github/workflows/determinism-macos.yml
   workflow_dispatch:
 
@@ -85,7 +98,7 @@ jobs:
     # real guard is).
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: macos-15
-    # A cold run: OCCT, PlaneGCS, and five packages' tests built on three CPUs.
+    # A cold run: OCCT, Gmsh, PlaneGCS, and five packages' tests built on three CPUs.
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -120,11 +133,13 @@ jobs:
 
       # OCCT's build cache, keyed as the gate's prepare keys it (.github/actions/prepare),
       # by the recipe's inputs and the runner's image.
-      - name: OCCT's cache key
+      - name: OCCT's and Gmsh's cache keys
         id: occt
         run: |
           recipe=$(git rev-parse HEAD:third_party/occt HEAD:pixi.toml HEAD:pixi.lock HEAD:rust-toolchain.toml | shasum -a 256 | cut -c1-16)
           echo "key=occt-v1-$ImageOS-$(uname -m)-$recipe" >>"$GITHUB_OUTPUT"
+          gmsh=$(git rev-parse HEAD:third_party/gmsh | cut -c1-16)
+          echo "gmsh=gmsh-v1-$ImageOS-$(uname -m)-$recipe-$gmsh" >>"$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: occt-cache
         with:
@@ -138,6 +153,20 @@ jobs:
           path: ~/.cache/silico/occt
           key: ${{ steps.occt.outputs.key }}
 
+      # Gmsh's library, as the gate's prepare caches it: never the archive it's built from.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gmsh-cache
+        with:
+          path: ~/.cache/silico/gmsh
+          key: ${{ steps.occt.outputs.gmsh }}
+      - name: Gmsh
+        run: pixi run gmsh && rm -rf ~/.cache/silico/gmsh/*/downloads
+      - if: ${{ steps.gmsh-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/silico/gmsh
+          key: ${{ steps.occt.outputs.gmsh }}
+
       - name: The stress test, ten runs against stress-reference.json
         run: pixi run stress
 
@@ -145,7 +174,7 @@ jobs:
       # workers built beside them (target/debug) for their integration tests, and no test
       # target but these. Each group is listed first, and the run fails if one selects no
       # test, so a renamed module or binary can't pass by being left out.
-      - name: The golden models, sketch-stress, oracle, STEP, and history references
+      - name: The golden models, sketch-stress, oracle, STEP, mesh, and history references
         env:
           SELECTION: >-
             -p silico-cli -p silico-sketch -p silico-oracle -p silico-kernel
@@ -153,7 +182,7 @@ jobs:
           FILTER: >-
             binary_id(silico-cli::golden) | binary_id(silico-sketch::stress) |
             binary_id(silico-oracle::determinism) |
-            (binary_id(silico-kernel::all_geometry) & test(/^step_export::/)) |
+            (binary_id(silico-kernel::all_geometry) & test(/^(step_export|solid_mesh)::/)) |
             (binary_id(silico-kernel::all_naming) & test(/^history_fixtures::/))
         run: |
           set -euo pipefail
@@ -161,7 +190,8 @@ jobs:
           pixi run cargo nextest list $SELECTION -E "$FILTER" --message-format oneline >"$RUNNER_TEMP/listed"
           cat "$RUNNER_TEMP/listed"
           for group in 'silico-cli::golden ' 'silico-sketch::stress ' 'silico-oracle::determinism ' \
-            'silico-kernel::all_geometry step_export::' 'silico-kernel::all_naming history_fixtures::'; do
+            'silico-kernel::all_geometry step_export::' 'silico-kernel::all_geometry solid_mesh::' \
+            'silico-kernel::all_naming history_fixtures::'; do
             grep -qF "$group" "$RUNNER_TEMP/listed" || { echo "no test selected for $group" >&2; exit 1; }
           done
           # shellcheck disable=SC2086

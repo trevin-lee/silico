@@ -13,7 +13,10 @@ use silico_protocol::{LENGTH_TOLERANCE, arc_from_points, distance};
 use super::split::{
     coordinate, line_parameter, next, point_at, project_on_line, reference_at, starts_at,
 };
-use super::{Edited, NewIds, drawn, kinds_of, new_ids, no_member, ordered, own_curve, remove};
+use super::{
+    Edited, NewIds, Refusal, direction_keeping, edge_tangent, kinds_of, new_ids, no_member,
+    ordered, own_curve, remove, takes_tangent_on,
+};
 use crate::document::sketch::{
     Direction, ElementId, ElementKind, Form, Reference, Sketch, SketchArc, SketchConstraint,
     SketchLine, SketchPoint, TangentSide,
@@ -43,10 +46,12 @@ pub struct Trim {
 ///
 /// Each new end at a cut shares the cutter's end where a constraint holds that end on the
 /// curve (an `on`, which then goes as implied, or a `tangent_on`, which becomes a
-/// `tangent_at`); else it's a new point, `on` the cutter (decision 5). An edge tangency
-/// with the cutter becomes an end tangency there, with no `on`, its `direction` as the
-/// stored drawing shows it (decision 8: the solve after the edit must agree, which is the
-/// command's). A new end is held on one cutter alone: of cuts within 1e-7 mm of one place,
+/// `tangent_at`, as every curve's there does); else it's a new point, `on` the cutter
+/// (decision 5). Every edge tangency with the cutter becomes an end tangency at a new point,
+/// with no `on`; and at a shared one, so does every one with a curve that another curve's
+/// `tangent_on`, or a `midpoint`, holds the point on already. Each keeps its `side`, as its
+/// `direction` (decision 8: the solve after the edit must agree, which is the command's).
+/// A new end is held on one cutter alone: of cuts within 1e-7 mm of one place,
 /// a held end's, then a held tangency's, then a crossing's, then a contact's or an
 /// overlap's end's; within a rank the nearest, then the first along the curve and by
 /// cutter ID (the note's §4). A line's direction constraints and edge tangencies go
@@ -61,7 +66,8 @@ pub struct Trim {
 /// Refused, as data: a member that isn't a line, arc, or circle; a pick that isn't finite;
 /// IDs too few, too many, given twice, or the sketch's already; and decision 2's cases,
 /// naming the constraint: a `symmetric` about a line trimmed into two, and an edge tangency
-/// of an arc or circle that no piece touches.
+/// of an arc or circle that no piece touches; and an edge tangency with a curve an `on` holds
+/// the shared end on, which would be one `tangent_on` with it.
 pub fn trim(
     sketch: &Sketch,
     curve: &ElementId,
@@ -181,48 +187,45 @@ pub fn trim_with(
     let mut joins: Vec<Join> = Vec::new();
     for (cut, side) in layout.cuts() {
         let shared = cut.end.as_ref().filter(|_| cut.held);
-        // A cutter's tangency joins one end only: a cutter drawn crossing twice holds the
-        // other with an on.
-        let tangent = cut.tangent.clone().filter(|tangent| {
-            shared.is_none() && !joins.iter().any(|j| j.tangent.as_ref() == Some(tangent))
-        });
+        // Which curves' edge tangencies become end tangencies there: a cutter's at its new
+        // point; at a shared one, that of each curve another curve's `tangent_on`, or a
+        // `midpoint`, holds the point on already. A curve's joins one end only: a cutter drawn
+        // crossing twice holds the other with an on.
+        let cutter = Reference::Element(cut.cutter.clone());
+        let touched = match shared {
+            None => BTreeSet::from([&cutter]),
+            Some(end) => takes_tangent_on(sketch, end),
+        };
+        let tangent_to: Vec<Reference> = touched
+            .into_iter()
+            .filter(|other| {
+                edge_tangent(sketch, &curve_ref, other)
+                    && !joins.iter().any(|j| j.tangent_to.contains(other))
+            })
+            .cloned()
+            .collect();
         // A cutter's perpendicular goes with the first of its cuts.
-        let perpendicular = sketch
-            .constraints
-            .iter()
-            .find(|c| match &c.form {
-                Form::Perpendicular { a, b } => {
-                    (*a == curve_ref && b.element() == Some(&cut.cutter))
-                        || (*b == curve_ref && a.element() == Some(&cut.cutter))
-                }
-                _ => false,
-            })
-            .filter(|c| {
-                !joins
-                    .iter()
-                    .any(|j| j.perpendicular.as_ref() == Some(&c.id))
-            })
-            .map(|c| c.id.clone());
+        let perpendicular = !joins.iter().any(|j| j.cut.cutter == cut.cutter);
         joins.push(Join {
             cut: cut.clone(),
             side,
             shared: shared.cloned(),
-            tangent,
+            tangent_to,
             perpendicular,
         });
     }
     // A line's direction constraints and edge tangencies, copied to its second piece, but
     // those a cut takes.
-    let taken_over: BTreeSet<&ElementId> = joins
-        .iter()
-        .flat_map(|j| [j.tangent.as_ref(), j.perpendicular.as_ref()])
-        .flatten()
-        .collect();
     let mut copies: Vec<&SketchConstraint> = if kind == ElementKind::Line && layout.two_pieces() {
         sketch
             .constraints
             .iter()
-            .filter(|c| !taken_over.contains(&c.id) && copied_to_every_piece(&c.form, &curve_ref))
+            .filter(|c| {
+                copied_to_every_piece(&c.form, &curve_ref)
+                    && !joins.iter().any(|j| {
+                        j.takes_perpendicular(&c.form, &curve_ref) || j.takes(&c.form, &curve_ref)
+                    })
+            })
             .collect()
     } else {
         Vec::new()
@@ -231,7 +234,7 @@ pub fn trim_with(
     let new_points = joins.iter().filter(|j| j.shared.is_none()).count();
     let new_ons = joins
         .iter()
-        .filter(|j| j.shared.is_none() && j.tangent.is_none())
+        .filter(|j| j.shared.is_none() && j.tangent_to.is_empty())
         .count();
     let needed = new_points + usize::from(layout.two_pieces()) + copies.len() + new_ons;
     let ids = new_ids(
@@ -293,7 +296,10 @@ pub fn trim_with(
         let id = &constraint.id;
         let form = &constraint.form;
         // A cutter's perpendicular: on the piece at its cut alone.
-        if let Some(join) = joins.iter().find(|j| j.perpendicular.as_ref() == Some(id)) {
+        if let Some(join) = joins
+            .iter()
+            .find(|j| j.takes_perpendicular(form, &curve_ref))
+        {
             let piece = piece_at(join.side, &curve_ref, second.as_ref());
             let mut form = form.clone();
             for reference in super::references_mut(&mut form) {
@@ -310,13 +316,13 @@ pub fn trim_with(
             });
             continue;
         }
-        // A join's: the on or tangent_on holding the shared end, and the cutter's tangency.
-        if let Some(join) = joins
+        // A join's: the on or tangent_on holding the shared end, and each edge tangency it
+        // makes an end's.
+        if let Some((join, end)) = joins
             .iter()
             .zip(&ends)
-            .find_map(|(join, end)| joins_constraint(join, form, &curve_ref).then_some((join, end)))
+            .find(|(join, _)| join.takes(form, &curve_ref))
         {
-            let (join, end) = join;
             let piece = piece_at(join.side, &curve_ref, second.as_ref());
             match form {
                 Form::On { .. } => {
@@ -336,16 +342,15 @@ pub fn trim_with(
                     });
                     modified.insert(id.clone());
                 }
-                Form::Tangent { .. } => {
-                    let at = Reference::Element(end.clone());
-                    let cutter = Reference::Element(join.cut.cutter.clone());
+                Form::Tangent { a, b, side } => {
+                    let other = if *a == curve_ref { b } else { a };
                     constraints.push(SketchConstraint {
                         id: id.clone(),
                         form: Form::TangentOn {
-                            direction: drawn(sketch, &edited, &piece, &at, &cutter),
                             a: piece,
-                            at,
-                            b: cutter,
+                            at: Reference::Element(end.clone()),
+                            b: other.clone(),
+                            direction: direction_keeping(*side, join.side == Side::After),
                         },
                     });
                     modified.insert(id.clone());
@@ -400,7 +405,7 @@ pub fn trim_with(
         }
     }
     for (join, end) in joins.iter().zip(&ends) {
-        if join.shared.is_none() && join.tangent.is_none() {
+        if join.shared.is_none() && join.tangent_to.is_empty() {
             let id = next(&mut fresh)?;
             constraints.push(SketchConstraint {
                 id: id.clone(),
@@ -449,7 +454,19 @@ pub fn trim_with(
         !names_gone
     });
     removed.extend(gone);
-    own_curve(&edited, "the trim", "pick", "trim elsewhere")?;
+    own_curve(
+        &edited,
+        &Refusal {
+            edit: "the trim",
+            parameter: &|_| "pick".to_owned(),
+            instead: "trim elsewhere",
+            made_of: second
+                .iter()
+                .map(|piece| (piece.clone(), curve.clone()))
+                .chain(copied.iter().cloned())
+                .collect(),
+        },
+    )?;
     let before = kinds_of(sketch);
     Ok(Trim {
         edited: Edited {
@@ -472,23 +489,6 @@ fn copied_to_every_piece(form: &Form, curve: &Reference) -> bool {
         | Form::Perpendicular { a, b }
         | Form::Angle { a, b, .. }
         | Form::Tangent { a, b, .. } => a == curve || b == curve,
-        _ => false,
-    }
-}
-
-/// Whether `form` is one `join` takes over: the `on` or `tangent_on` holding its shared
-/// end on the curve, or the edge tangency of its cutter it turns into an end tangency.
-fn joins_constraint(join: &Join, form: &Form, curve: &Reference) -> bool {
-    let cutter = &join.cut.cutter;
-    match (form, &join.shared) {
-        (Form::On { point, curve: on }, Some(end)) => point.element() == Some(end) && on == curve,
-        (Form::TangentOn { a, at, b, .. }, Some(end)) => {
-            a.element() == Some(cutter) && at.element() == Some(end) && b == curve
-        }
-        (Form::Tangent { a, b, .. }, None) if join.tangent.is_some() => {
-            (a == curve && b.element() == Some(cutter))
-                || (b == curve && a.element() == Some(cutter))
-        }
         _ => false,
     }
 }
@@ -749,9 +749,9 @@ struct Cut {
     /// Whether a constraint holds that end on the curve (an `on`, or the cutter's
     /// `tangent_on`), so the new end shares it (decision 5).
     held: bool,
-    /// The cutter's edge tangency with the curve, the sketch's first, if it has one: a new
-    /// end at the cut makes it an end tangency there, with no `on`.
-    tangent: Option<ElementId>,
+    /// Whether the cutter is held edge tangent to the curve: a new end at the cut makes that
+    /// an end tangency there, with no `on`.
+    tangent: bool,
     /// Whether the cutter's carrier touches the curve's there, tangent ([`meetings`]), or lies
     /// along it ([`overlaps`]), rather than crossing it.
     contact: bool,
@@ -782,7 +782,7 @@ impl Cut {
     fn rank(&self) -> Rank {
         if self.held {
             Rank::HeldEnd
-        } else if self.tangent.is_some() {
+        } else if self.tangent {
             Rank::HeldTangency
         } else if self.contact {
             Rank::Contact
@@ -800,16 +800,57 @@ enum Side {
     After,
 }
 
-/// A join at a cut: the cutter's end shared, or none for a new point; and the cutter's edge
-/// tangency with the curve it turns into an end tangency there.
+/// A join at a cut: the cutter's end shared, or none for a new point; and which of the
+/// curve's constraints it takes over. It takes every one of a kind, however often the sketch
+/// says it, as FreeCAD's trim does (`createNewConstraintsForTrim` asks
+/// `transformPreexistingConstraintForTrim` of each constraint in turn): one left behind would
+/// go to a piece beside the end tangency that says it already (#556).
 struct Join {
     cut: Cut,
     side: Side,
     shared: Option<ElementId>,
-    tangent: Option<ElementId>,
-    /// The line's perpendicular with the cutter, which goes to this cut's piece alone, as
-    /// FreeCAD's end-to-edge perpendicular at the cut (`transformPreexistingConstraintForTrim`).
-    perpendicular: Option<ElementId>,
+    /// The curves whose edge tangency with the curve it turns into an end tangency there: the
+    /// cutter, or at a shared end those of [`takes_tangent_on`].
+    tangent_to: Vec<Reference>,
+    /// Whether the line's perpendicular with the cutter goes to this cut's piece alone, as
+    /// FreeCAD's end-to-edge perpendicular at the cut.
+    perpendicular: bool,
+}
+
+impl Join {
+    /// Whether `form` is one that joining takes over: an `on` or a `tangent_on` holding the
+    /// shared end on `curve`, the cutter's or another curve's that ends there too; or an edge
+    /// tangency of `curve` it turns into an end tangency.
+    fn takes(&self, form: &Form, curve: &Reference) -> bool {
+        let shares = |point: &Reference| {
+            self.shared
+                .as_ref()
+                .is_some_and(|end| point.element() == Some(end))
+        };
+        match form {
+            Form::On { point, curve: on } => on == curve && shares(point),
+            Form::TangentOn { at, b, .. } => b == curve && shares(at),
+            Form::Tangent { a, b, .. } => {
+                (a == curve && self.tangent_to.contains(b))
+                    || (b == curve && self.tangent_to.contains(a))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `form` is a perpendicular of `curve` and the cutter that goes to this cut's
+    /// piece alone.
+    fn takes_perpendicular(&self, form: &Form, curve: &Reference) -> bool {
+        let cutter = Some(&self.cut.cutter);
+        match form {
+            Form::Perpendicular { a, b } => {
+                self.perpendicular
+                    && ((a == curve && b.element() == cutter)
+                        || (b == curve && a.element() == cutter))
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Every cut on `curve` (`geo`), in order along it: each other curve's crossings, tangent
@@ -833,27 +874,13 @@ fn cuts(sketch: &Sketch, curve: &ElementId, geo: &Geo) -> Vec<Cut> {
             _ => false,
         })
     };
-    // The cutter's edge tangency with the curve, named either way round.
-    let tangent = |cutter: &ElementId| {
-        sketch
-            .constraints
-            .iter()
-            .find(|c| match &c.form {
-                Form::Tangent { a, b, .. } => {
-                    (*a == curve_ref && b.element() == Some(cutter))
-                        || (*b == curve_ref && a.element() == Some(cutter))
-                }
-                _ => false,
-            })
-            .map(|c| c.id.clone())
-    };
     let mut cuts: Vec<Cut> = Vec::new();
     let others = super::curves(sketch);
     for (_, cutter, _) in others.iter().filter(|(_, id, _)| *id != curve) {
         let Some(other) = Geo::of(sketch, cutter) else {
             continue;
         };
-        let tangent = tangent(cutter);
+        let tangent = edge_tangent(sketch, &curve_ref, &Reference::Element((*cutter).clone()));
         let meet = meetings(geo, &other);
         let along_it = overlaps(geo, &other);
         // Whether the carriers touch at `at`, tangent.
@@ -874,7 +901,7 @@ fn cuts(sketch: &Sketch, curve: &ElementId, geo: &Geo) -> Vec<Cut> {
                     along: geo.along(at),
                     cutter: (*cutter).clone(),
                     held: held(cutter, &end),
-                    tangent: tangent.clone(),
+                    tangent,
                     contact: along_it || touches(at),
                     end: Some(end),
                 });
@@ -892,7 +919,7 @@ fn cuts(sketch: &Sketch, curve: &ElementId, geo: &Geo) -> Vec<Cut> {
                         cutter: (*cutter).clone(),
                         end: None,
                         held: false,
-                        tangent: tangent.clone(),
+                        tangent,
                         contact,
                     });
                 }

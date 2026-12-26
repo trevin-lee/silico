@@ -250,10 +250,10 @@ pub fn thick_solid_refusal(
 }
 
 /// The refusal of `operation` on `faces` of a shape of `counts` with `loose` elements in no
-/// solid ([`loose_elements`]), an operation on one solid and some of its faces (a thick
-/// solid's, a draft's): a shape that isn't one solid and nothing else, then the first face
+/// solid ([`loose_elements`]), an operation on one solid and some of its faces, or none (a thick
+/// solid's, a draft's, a mesh's): a shape that isn't one solid and nothing else, then the first face
 /// listed that it hasn't.
-pub(crate) fn one_solid_refusal(
+pub fn one_solid_refusal(
     operation: Operation,
     counts: ElementCounts,
     loose: LooseElements,

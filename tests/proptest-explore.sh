@@ -94,7 +94,7 @@ report() {
 
 # The exploration's clock: the build counts.
 start=$SECONDS
-pixi run occt
+pixi run gmsh
 pixi install -e oracle
 mkdir -p "$out"
 # Nothing an earlier run left here is read as this one's.

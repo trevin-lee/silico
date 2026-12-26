@@ -112,7 +112,7 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "`sketch_extend`'s request: extend a line's or an arc's end, its other end staying.",
+    "description": "`sketch_extend`'s request: extend a line's or an arc's end.",
     "properties": {
       "by": {
         "$ref": "#/$defs/ExtendBy",

@@ -1,6 +1,6 @@
 # A GitHub-hosted runner made ready for work in the gate's worktree (tests/committed-tree.sh):
 # room on its disk, the worktree checked out at a commit, its pixi environments, the
-# toolchains, OCCT, and the workspace's dependencies built, each from GitHub's Actions cache
+# toolchains, OCCT, Gmsh, and the workspace's dependencies built, each from GitHub's Actions cache
 # where it can be. Used by the gate, mutants shards, the proptest exploration, and the oracle
 # sweep, which all build in that worktree, at the same path (SILICO_GATE_TREE, set here for
 # the job's later steps), so each can restore what another saved: GitHub keys a cache by its
@@ -14,6 +14,9 @@
 #     of build.sh's own stamp, and the task that runs it) and the runner's image. Saved by any run that missed it, since it
 #     changes only when the recipe or the toolchain does, and a pull request that changes them
 #     would otherwise build OCCT on every push;
+#   - Gmsh's static library, its source, and its licences (~/.cache/silico/gmsh,
+#     third_party/gmsh/build.sh), keyed by OCCT's key and third_party/gmsh, and saved as OCCT's
+#     is. Nothing linked with it is ever cached;
 #   - Cargo's registry and the worktree's target directory with the dependencies' builds only
 #     (Swatinem/rust-cache, which drops the workspace's own crates before saving), keyed by
 #     `rust-key`, the toolchain, Cargo.lock, and the CARGO/RUST/CMAKE environment.
@@ -21,7 +24,7 @@
 # pass it on main alone), so pull requests never evict main's caches or each other's; a pull
 # request restores main's.
 name: Prepare
-description: Room on the disk, the gate's worktree, pixi, the toolchains, OCCT, and the dependencies' build, from the cache
+description: Room on the disk, the gate's worktree, pixi, the toolchains, OCCT, Gmsh, and the dependencies' build, from the cache
 
 inputs:
   commit:
@@ -104,12 +107,14 @@ runs:
           rustup toolchain uninstall "$toolchain"
         done
 
-    - name: OCCT's cache key
+    - name: OCCT's and Gmsh's cache keys
       id: occt
       shell: bash
       run: |
         recipe=$(git -C "$SILICO_GATE_TREE" rev-parse HEAD:third_party/occt HEAD:pixi.toml HEAD:pixi.lock HEAD:rust-toolchain.toml | sha256sum | cut -c1-16)
         echo "key=occt-v1-$ImageOS-$recipe" >>"$GITHUB_OUTPUT"
+        gmsh=$(git -C "$SILICO_GATE_TREE" rev-parse HEAD:third_party/gmsh | cut -c1-16)
+        echo "gmsh=gmsh-v1-$ImageOS-$recipe-$gmsh" >>"$GITHUB_OUTPUT"
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       id: occt-cache
       with:
@@ -124,6 +129,23 @@ runs:
       with:
         path: ~/.cache/silico/occt
         key: ${{ steps.occt.outputs.key }}
+
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: gmsh-cache
+      with:
+        path: ~/.cache/silico/gmsh
+        key: ${{ steps.occt.outputs.gmsh }}
+    # The library, its source, and its licences are what's cached: never the archive it's built
+    # from, part of which isn't free software (third_party/gmsh/README.md, Licences).
+    - name: Gmsh
+      shell: bash
+      working-directory: ${{ steps.tree.outputs.tree }}
+      run: pixi run gmsh && rm -rf ~/.cache/silico/gmsh/*/downloads
+    - if: ${{ steps.gmsh-cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/silico/gmsh
+        key: ${{ steps.occt.outputs.gmsh }}
 
     # Saved at the end of a job that passed, never one that failed: a key, once saved, is
     # never saved again (rust-cache skips the save on an exact hit), so a build cut short, by

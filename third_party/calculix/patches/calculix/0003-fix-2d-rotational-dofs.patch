@@ -1,0 +1,42 @@
+diff --git a/src/gen3dboun.f b/src/gen3dboun.f
+index 7326aed..9cb0248 100644
+--- a/src/gen3dboun.f
++++ b/src/gen3dboun.f
+@@ -602,6 +602,19 @@
+               lend=1
+               linc=-1
+               ialeatoric=1
++            else
++!
++!     plane stress, plane strain and axisymmetric elements
++!     have no rotational DOFs: there is nothing to constrain
++!
++              write(*,*) '*WARNING in gen3dboun: in node ',node
++              write(*,*) '         rotational DOF ',idir,' is'
++              write(*,*) '         constrained by a SPC; however,'
++              write(*,*) '         the elements to which this node'
++              write(*,*) '         belongs do not have rotational'
++              write(*,*) '         DOFs; the SPC is ignored'
++              write(*,*)
++              cycle
+             endif
+ !     
+ !     check for transformations
+diff --git a/src/gen3dforc.f b/src/gen3dforc.f
+index e242f45..a9acbdb 100644
+--- a/src/gen3dforc.f
++++ b/src/gen3dforc.f
+@@ -633,6 +633,13 @@ c     vold(1,iexpnode)=alpha
+               lend=1
+               linc=-1
+               ialeatoric=1
++            else
++              write(*,*) '*ERROR in gen3dforc: in node ',node
++              write(*,*) '       a rotational DOF is loaded;'
++              write(*,*) '       however, the elements to which'
++              write(*,*) '       this node belongs do not have'
++              write(*,*) '       rotational DOFs'
++              call exit(201)
+             endif
+ !     
+ !     check for transformations

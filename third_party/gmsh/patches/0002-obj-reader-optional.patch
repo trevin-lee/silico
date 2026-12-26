@@ -1,0 +1,44 @@
+The OBJ reader left out when it's turned off: ENABLE_TINYOBJLOADER=OFF leaves out the header it's
+made of, and Gmsh still compiled it. For upstream too.
+
+--- a/src/geo/GModelIO_OBJ.cpp
++++ b/src/geo/GModelIO_OBJ.cpp
+@@ -5,6 +5,7 @@
+ //
+ // Contributed by Giannis Nikiteas
+ 
++#include "GmshConfig.h"
+ #include "GModel.h"
+ #include "MElementCut.h"
+ #include "MQuadrangle.h"
+@@ -12,9 +13,11 @@
+ #include "OS.h"
+ #include "discreteFace.h"
+ 
++#if defined(HAVE_TINYOBJLOADER)
+ #define TINYOBJLOADER_IMPLEMENTATION
+ #define TINYOBJLOADER_USE_DOUBLE
+ #include <tiny_obj_loader.h>
++#endif
+ 
+ #include <fstream>
+ #include <iomanip>
+@@ -61,6 +64,7 @@
+ 
+ int GModel::readOBJ(const std::string &name)
+ {
++#if defined(HAVE_TINYOBJLOADER)
+   tinyobj::ObjReader reader;
+   tinyobj::ObjReaderConfig config;
+   config.triangulate = false;
+@@ -113,6 +117,10 @@
+   _associateEntityWithMeshVertices();
+   _storeVerticesInEntities(vertices);
+   return 1;
++#else
++  Msg::Error("Gmsh must be compiled with tinyobjloader to read '%s'", name.c_str());
++  return 0;
++#endif
+ }
+ 
+ int GModel::writeOBJ(const std::string &name, bool saveAll,

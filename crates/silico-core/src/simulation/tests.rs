@@ -4,7 +4,17 @@
 mod answers;
 mod arithmetic;
 mod block;
+mod body;
+mod broken;
+mod capped;
 mod decks;
 mod golden;
+mod helds;
 mod hostile;
 mod judged;
+mod mended;
+mod meshed;
+mod pushbacks;
+mod pushes;
+mod sizes;
+mod skins;

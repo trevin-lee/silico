@@ -1,0 +1,28 @@
+An element that's inside out scores worse than any that isn't, in Gmsh's copy of Netgen's optimizer.
+It gave one inside out, or with no volume, a fixed 1e24, and squared the score of the rest, which
+for one nearly flat is as much as 6e43. So where a mesh has one that flat, turning another inside
+out beside it looked like a gain. No score of an element with a volume comes near 1e60.
+From NIST's CTC 02 (AP203), whose edge 87 nm long gives it such elements: by the size asked for, its
+mesh overlapped itself or crashed the optimizer. Silico's own: Netgen's later versions
+still give 1e24. Drop it once that's no longer less than another element's score can be.
+
+--- a/contrib/Netgen/libsrc/meshing/meshtool.cpp
++++ b/contrib/Netgen/libsrc/meshing/meshtool.cpp
+@@ -216,7 +216,7 @@
+     lll = l * ll;
+ 
+     if (vol <= 1e-24 * lll)
+-      return 1e24;
++      return 1e60;
+ 
+     err = 0.0080187537 * lll / vol;    // sqrt(216) / (6^4 * sqrt(2))
+ 
+@@ -301,7 +301,7 @@
+     if (vol <= 1e-24 * lll)
+       { 
+ 	grad = Vec3d (0, 0, 0);
+-	return 1e24;
++	return 1e60;
+       }
+ 
+ 

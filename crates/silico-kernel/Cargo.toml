@@ -31,6 +31,10 @@ name = "silico-step-worker"
 path = "src/bin/silico-step-worker.rs"
 
 [[bin]]
+name = "silico-mesh-worker"
+path = "src/bin/silico-mesh-worker.rs"
+
+[[bin]]
 name = "silico-brep-convert"
 path = "src/bin/silico-brep-convert.rs"
 

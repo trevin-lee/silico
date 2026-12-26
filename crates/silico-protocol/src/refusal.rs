@@ -182,6 +182,17 @@ pub enum Refusal {
     /// system's number for why. The core sorts these, as it does its own: a full disk, or a
     /// machine short of files or processes, is no bug.
     SystemFailed { what: String, errno: i32 },
+    /// Gmsh made no mesh of the solid. `faces`, those it was at fault on, numbered from 1 in the
+    /// solid, each once and in increasing order, or none where it named none: a face it named,
+    /// or those an edge it named joins. Its words are the cause.
+    MeshFailed { faces: Vec<u32> },
+    /// OCCT couldn't cut these faces of the solid, numbered and ordered as
+    /// [`Refusal::MeshFailed`]'s, and each has to be before Gmsh can mesh it: a whole torus, or a
+    /// wall round a sharp point (docs/design/simulation.md, 5.3).
+    FacesNotCut { faces: Vec<u32> },
+    /// A mesh of more nodes than the `limit` one may have ([`crate::MAX_MESH_NODES`]): all of a
+    /// `whole` mesh's, or as many as it was sure to pass when the worker stopped it.
+    TooManyNodes { nodes: u64, limit: u64, whole: bool },
     /// A reply the worker made but couldn't send: `bytes` encoded, past the `limit` a frame
     /// may carry ([`crate::MAX_FRAME_LEN`]). Sent in the reply's place, so the worker goes
     /// on, rather than ending as if it had crashed.
@@ -452,6 +463,7 @@ impl Refusal {
             | Refusal::ElementMissing { .. }
             | Refusal::ReplyTooLarge { .. }
             | Refusal::NotOneSolid { .. }
+            | Refusal::TooManyNodes { .. }
             | Refusal::EveryFaceRemoved { .. }
             | Refusal::LoopMisplaced { .. } => FailureKind::InvalidInput,
             Refusal::ResultInvalid { .. }
@@ -468,6 +480,8 @@ impl Refusal {
             | Refusal::NotFinite { .. }
             | Refusal::SolutionOutOfReach { .. }
             | Refusal::DistanceNotDone
+            | Refusal::MeshFailed { .. }
+            | Refusal::FacesNotCut { .. }
             | Refusal::OffsetNotDone { .. }
             | Refusal::NothingOffset
             | Refusal::OffsetsOff { .. }
@@ -523,6 +537,9 @@ impl Refusal {
                 kind: *kind,
                 index: *number,
             }],
+            Refusal::MeshFailed { faces } | Refusal::FacesNotCut { faces } => {
+                faces.iter().map(|&face| ElementRef::face(face)).collect()
+            }
             Refusal::OffsetsOff { offsets, .. } => offsets
                 .iter()
                 .map(|off| ElementRef::face(off.face))
@@ -571,6 +588,7 @@ impl Refusal {
             }
             Refusal::BooleanInputEmpty { role, .. } => Some(role.name()),
             Refusal::NotOneSolid { .. } => Some("shape"),
+            Refusal::TooManyNodes { .. } => Some("size"),
             Refusal::EveryFaceRemoved { .. }
             | Refusal::DraftAddRefused { .. }
             | Refusal::DraftFaceComesToAPoint { .. } => Some("faces"),
@@ -939,6 +957,7 @@ impl Refusal {
                 let each = match operation {
                     Operation::ThickSolid => "hollow",
                     Operation::Draft => "draft",
+                    Operation::Tessellate => "mesh",
                     _ => "work on",
                 };
                 (
@@ -954,6 +973,48 @@ impl Refusal {
                     Some(format!("{each} each solid on its own, with nothing loose beside it")),
                 )
             }
+            Refusal::MeshFailed { faces } => {
+                let named: Vec<String> = faces
+                    .iter()
+                    .map(|&face| name(ElementRef::face(face)))
+                    .collect();
+                if named.is_empty() {
+                    (
+                        "the mesher couldn't mesh the solid".to_owned(),
+                        Some("mesh it at another size".to_owned()),
+                    )
+                } else {
+                    (
+                        format!("the mesher couldn't mesh {}", listed(&named)),
+                        Some("mesh it at another size, or change what it names".to_owned()),
+                    )
+                }
+            }
+            Refusal::FacesNotCut { faces } => {
+                let named: Vec<String> = faces
+                    .iter()
+                    .map(|&face| name(ElementRef::face(face)))
+                    .collect();
+                (
+                    format!(
+                        "the mesher couldn't mesh {}: a whole torus, or a wall round a sharp \
+                         point, has to be cut first, and OCCT couldn't cut it",
+                        listed(&named)
+                    ),
+                    Some("change what it names".to_owned()),
+                )
+            }
+            Refusal::TooManyNodes {
+                nodes,
+                limit,
+                whole,
+            } => (
+                format!(
+                    "the mesh {} {nodes} nodes, and one may have {limit}",
+                    if *whole { "has" } else { "would have more than" }
+                ),
+                Some("mesh it at a larger size, which makes fewer".to_owned()),
+            ),
             Refusal::EveryFaceRemoved { faces } => (
                 format!(
                     "the thick solid removes every face of the solid ({faces}), leaving none to make a wall of"
@@ -1585,6 +1646,15 @@ mod tests {
                 what: "writing job.inp".to_owned(),
                 errno: 28,
             },
+            Refusal::MeshFailed {
+                faces: vec![2, 5, 9],
+            },
+            Refusal::FacesNotCut { faces: vec![2, 5] },
+            Refusal::TooManyNodes {
+                nodes: 1_000_001,
+                limit: 1_000_000,
+                whole: true,
+            },
             Refusal::ReplyTooLarge {
                 bytes: 536_870_913,
                 limit: 536_870_912,
@@ -2109,6 +2179,68 @@ mod tests {
     }
 
     #[test]
+    fn a_mesher_whose_faces_werent_cut_names_them_and_offers_no_other_size() {
+        let refusal = Refusal::FacesNotCut { faces: vec![2, 9] };
+        let said = refusal.describe(None, &|e| format!("<{}>", e.index));
+        assert_eq!(
+            refusal.elements(),
+            [ElementRef::face(2), ElementRef::face(9)]
+        );
+        assert_eq!(refusal.kind(), FailureKind::KernelFailed);
+        assert_eq!(
+            said.message,
+            "the mesher couldn't mesh <2> and <9>: a whole torus, or a wall round a sharp point, \
+             has to be cut first, and OCCT couldn't cut it"
+        );
+        assert_eq!(said.suggestion.as_deref(), Some("change what it names"));
+    }
+
+    #[test]
+    fn a_mesher_that_fails_names_the_faces_it_was_at_fault_on_if_it_said_any() {
+        let said = |faces: Vec<u32>| {
+            let refusal = Refusal::MeshFailed { faces };
+            let said = refusal.describe(Some("Impossible to mesh"), &|e| format!("<{}>", e.index));
+            (refusal.elements(), said.message, said.suggestion.unwrap())
+        };
+        assert_eq!(
+            said(vec![2, 9]),
+            (
+                vec![ElementRef::face(2), ElementRef::face(9)],
+                "the mesher couldn't mesh <2> and <9>".to_owned(),
+                "mesh it at another size, or change what it names".to_owned()
+            )
+        );
+        assert_eq!(
+            said(vec![]),
+            (
+                vec![],
+                "the mesher couldn't mesh the solid".to_owned(),
+                "mesh it at another size".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn too_many_nodes_says_how_many_and_whether_there_would_have_been_more() {
+        let said = |whole| {
+            let refusal = Refusal::TooManyNodes {
+                nodes: 1_204_118,
+                limit: 1_000_000,
+                whole,
+            };
+            refusal.describe(None, &|e| e.to_string()).message
+        };
+        assert_eq!(
+            said(true),
+            "the mesh has 1204118 nodes, and one may have 1000000"
+        );
+        assert_eq!(
+            said(false),
+            "the mesh would have more than 1204118 nodes, and one may have 1000000"
+        );
+    }
+
+    #[test]
     fn an_empty_booleans_advice_fits_its_operation() {
         // The real kernel's tests reach a cut's and a common's (silico-kernel's
         // tests/boolean.rs); a fuse of two solids OCCT loses isn't reproduced, so its
@@ -2263,6 +2395,9 @@ mod tests {
             Unavailable,       // NoAdapter
             Unavailable,       // SolverNotStarted (docs/design/simulation.md, 4.2)
             Internal,          // SystemFailed
+            KernelFailed,      // MeshFailed (docs/design/simulation.md, 4.1)
+            KernelFailed,      // FacesNotCut (5.3)
+            InvalidInput,      // TooManyNodes (5.3)
             InvalidInput,      // ReplyTooLarge (new with the M4 review: was a crash)
             InvalidInput,      // NotOneSolid
             InvalidInput,      // EveryFaceRemoved
@@ -2335,6 +2470,9 @@ mod tests {
             None,               // NoAdapter
             None,               // SolverNotStarted
             None,               // SystemFailed
+            None,               // MeshFailed
+            None,               // FacesNotCut
+            Some("size"),       // TooManyNodes
             None,               // ReplyTooLarge
             Some("shape"),      // NotOneSolid
             Some("faces"),      // EveryFaceRemoved

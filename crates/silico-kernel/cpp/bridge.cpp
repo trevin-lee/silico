@@ -1,10 +1,12 @@
 #include "silico-kernel/cpp/bridge.h"
+#include "silico-kernel/cpp/bytes.h"
 #include "silico-kernel/cpp/sweep.h"
 #include "silico-kernel/cpp/wire.h"
 #include "silico-kernel/cpp/boolean.h"
 #include "silico-kernel/cpp/draft.h"
 #include "silico-kernel/cpp/helix.h"
 #include "silico-kernel/cpp/loft.h"
+#include "silico-kernel/cpp/cuts.h"
 #include "silico-kernel/src/lib.rs.h"
 
 #include <BOPAlgo_Alerts.hxx>
@@ -2955,39 +2957,6 @@ std::unique_ptr<std::string> shape_to_brep(const Shape &shape) {
   return std::make_unique<std::string>(brep_bytes(shape.shape));
 }
 
-namespace {
-// Reads straight from the caller's bytes, without copying them into a string first.
-// Seekable, because BinTools moves around in the stream as it reads.
-class ByteStreamBuf : public std::streambuf {
-public:
-  ByteStreamBuf(const char *data, size_t size) {
-    char *begin = const_cast<char *>(data);
-    setg(begin, begin, begin + size);
-  }
-
-protected:
-  pos_type seekoff(off_type off, std::ios_base::seekdir dir,
-                   std::ios_base::openmode which) override {
-    if (!(which & std::ios_base::in)) {
-      return pos_type(off_type(-1));
-    }
-    char *base = dir == std::ios_base::beg   ? eback()
-                 : dir == std::ios_base::cur ? gptr()
-                                             : egptr();
-    const off_type target = (base - eback()) + off;
-    if (target < 0 || target > egptr() - eback()) {
-      return pos_type(off_type(-1));
-    }
-    setg(eback(), eback() + target, egptr());
-    return pos_type(target);
-  }
-
-  pos_type seekpos(pos_type pos, std::ios_base::openmode which) override {
-    return seekoff(off_type(pos), std::ios_base::beg, which);
-  }
-};
-} // namespace
-
 std::unique_ptr<Shape> shape_from_brep(rust::Slice<const uint8_t> brep) {
   ByteStreamBuf buffer(reinterpret_cast<const char *>(brep.data()), brep.size());
   std::istream in(&buffer);
@@ -3485,6 +3454,39 @@ std::unique_ptr<Shape> debug_box_with_empty_wire_face() {
 std::unique_ptr<Shape> debug_box_with_internal_wire_face() {
   BRepBuilderAPI_MakePolygon slit(gp_Pnt(50, 2, 5), gp_Pnt(50, 8, 5));
   return box_and(square_face_with(TopoDS::Wire(slit.Wire().Oriented(TopAbs_INTERNAL))));
+}
+
+std::unique_ptr<Shape> debug_elliptic_cone(double a, double b, double x, double y, double h) {
+  const gp_Dir along = a >= b ? gp_Dir(1, 0, 0) : gp_Dir(0, 1, 0);
+  const gp_Elips ellipse(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), along), std::max(a, b),
+                         std::min(a, b));
+  BRepOffsetAPI_ThruSections maker(true, true);
+  maker.CheckCompatibility(false);
+  maker.AddWire(BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(ellipse).Edge()).Wire());
+  maker.AddVertex(BRepBuilderAPI_MakeVertex(gp_Pnt(x, y, h)).Vertex());
+  maker.Build();
+  return std::make_unique<Shape>(Shape{maker.Shape()});
+}
+
+std::unique_ptr<Shape> debug_cut_for_mesher(const Shape &shape, double least,
+                                            rust::Vec<uint32_t> &faces, rust::Vec<uint32_t> &edges,
+                                            rust::Vec<uint32_t> &uncut) {
+  const Cut cut = cut_for_mesher(shape.shape, least);
+  for (uint32_t face : cut.uncut) {
+    uncut.push_back(face);
+  }
+  ShapeMap own;
+  TopExp::MapShapes(cut.shape, TopAbs_FACE, own);
+  for (int f = 1; f <= own.Extent(); f++) {
+    faces.push_back(uint32_t(cut.faces.Find(own(f))));
+  }
+  own.Clear();
+  TopExp::MapShapes(cut.shape, TopAbs_EDGE, own);
+  for (int e = 1; e <= own.Extent(); e++) {
+    const int *of = cut.edges.Seek(own(e));
+    edges.push_back(of ? uint32_t(*of) : 0);
+  }
+  return std::make_unique<Shape>(Shape{cut.shape});
 }
 
 std::unique_ptr<Shape> debug_empty_shape() {

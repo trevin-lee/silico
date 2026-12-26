@@ -857,6 +857,16 @@ mod ffi {
         fn debug_box_with_empty_wire_face() -> Result<UniquePtr<Shape>>;
         #[cfg(feature = "test_ops")]
         fn debug_box_with_internal_wire_face() -> Result<UniquePtr<Shape>>;
+        #[cfg(feature = "test_ops")]
+        fn debug_elliptic_cone(a: f64, b: f64, x: f64, y: f64, h: f64) -> Result<UniquePtr<Shape>>;
+        #[cfg(feature = "test_ops")]
+        fn debug_cut_for_mesher(
+            shape: &Shape,
+            least: f64,
+            faces: &mut Vec<u32>,
+            edges: &mut Vec<u32>,
+            uncut: &mut Vec<u32>,
+        ) -> Result<UniquePtr<Shape>>;
     }
 }
 
@@ -874,6 +884,8 @@ use silico_protocol::{
 mod along;
 mod draft;
 mod dressing;
+pub mod gmsh_said;
+pub mod growth;
 mod loft;
 mod thick;
 pub mod worker;
@@ -2632,6 +2644,18 @@ fn history_of(
     Ok(history)
 }
 
+/// Nothing, if `shape` is one solid with nothing loose beside it; if not, what `operation` on it
+/// is refused for.
+pub fn check_one_solid(shape: &Shape, operation: Operation) -> Result<(), KernelError> {
+    let inner = shape.get()?;
+    let counts = element_counts(&ffi::count_elements(inner)?);
+    let loose = silico_protocol::loose_elements(counts, &topology(&ffi::topology(inner)?, counts)?);
+    match silico_protocol::one_solid_refusal(operation, counts, loose, &[]) {
+        Some(refusal) => Err(KernelError::new(refusal)),
+        None => Ok(()),
+    }
+}
+
 /// The bridge's counts as the protocol's.
 fn element_counts(counts: &ffi::Counts) -> ElementCounts {
     ElementCounts {
@@ -3176,6 +3200,39 @@ pub mod test_ops {
     /// STEP writer skips on purpose.
     pub fn box_with_internal_wire_face() -> Result<super::Shape, KernelError> {
         Ok(super::Shape::new(ffi::debug_box_with_internal_wire_face()?))
+    }
+
+    /// A wall ruled from an ellipse about the origin, `a` along x and `b` along y, to `tip`, and
+    /// the ellipse's own face.
+    pub fn elliptic_cone(a: f64, b: f64, tip: [f64; 3]) -> Result<Shape, KernelError> {
+        let [x, y, h] = tip;
+        Ok(Shape::new(ffi::debug_elliptic_cone(a, b, x, y, h)?))
+    }
+
+    /// A solid as the mesher is given it (cpp/cuts.h).
+    pub struct Cut {
+        /// Each face that's a whole torus cut in four, and each wall round a sharp point cut
+        /// near it.
+        pub shape: Shape,
+        /// Which of the solid's own each of its faces is of, in order.
+        pub faces: Vec<u32>,
+        /// Each of its edges the same; 0, one a cut made.
+        pub edges: Vec<u32>,
+        /// The faces that couldn't be cut as they should be, and then the shape is as it was.
+        pub uncut: Vec<u32>,
+    }
+
+    /// `shape` as the mesher is given it for elements of `least` mm or more.
+    pub fn cut_for_mesher(shape: &Shape, least: f64) -> Result<Cut, KernelError> {
+        let (mut faces, mut edges, mut uncut) = (Vec::new(), Vec::new(), Vec::new());
+        let cut =
+            ffi::debug_cut_for_mesher(shape.get()?, least, &mut faces, &mut edges, &mut uncut)?;
+        Ok(Cut {
+            shape: Shape::new(cut),
+            faces,
+            edges,
+            uncut,
+        })
     }
 }
 
