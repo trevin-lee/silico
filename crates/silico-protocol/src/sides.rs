@@ -20,15 +20,19 @@ use crate::{ElementRef, MAX_POINT_COORDINATE, NORMAL_LENGTH_TOLERANCE, Refusal};
 /// Each normal is within a hundredth of a degree of what the face's surface has at `at`, and so
 /// is the edge's own direction, which each way in is square to, of what its curve has; so the
 /// angle between the faces is within two hundredths. Where one can't be told that near, no side
-/// is given ([`SidesTrouble::NoNormal`], [`SidesTrouble::NoDirection`]).
+/// is given ([`SidesTrouble::NoNormal`], [`SidesTrouble::NoDirection`]). An edge that's
+/// approximated runs a little out of its faces, which puts the angle out by half a degree more
+/// at most, or no side is given. What isn't seen is an edge that ends in a hook, a hair long,
+/// running straight back within several degrees (over a crease as sharp as a blade): each way in
+/// is then the way out.
 ///
 /// Where a surface closes to a point, or two of its sides run on into one another at its corner,
 /// its normal there is told from a little way along the edge, in the first eighth of the piece of
 /// a spline that's beside the point. What it has only nearer the point than that isn't seen:
 ///
 /// - where it's no wider than 4e-5 mm for each degree of a spline across it and each of its
-///   pieces across, which a file's five decimals could turn over. (One of fewer decimals can
-///   still turn such a corner over.);
+///   pieces across, and as much more as its weights are uneven, which a file's five decimals
+///   could turn over (one of fewer can still turn such a corner over);
 /// - far from the origin, where it's no wider than 1e-10 of how far that is, for each degree and
 ///   each piece again (1e-5 mm at 1e5 mm, for one of each), and more for one that's weighted
 ///   unevenly, or of more than the third degree either way;
@@ -73,8 +77,9 @@ pub enum SidesTrouble {
     },
     /// The edge has no direction at the point that can be told, though it isn't a point:
     /// rounding may have turned it (one 1e-5 mm long, 1e6 mm from the origin), or its curve
-    /// turns too fast there, or goes out of its own faces by over 0.17° (0.003 of a radian), as
-    /// a hook does that OCCT can leave at the end of an edge it approximates.
+    /// turns too fast there, or it's turned so far from where its faces cross that the angle
+    /// between them could be out by over half a degree, as in a hook that OCCT can leave at the end of an
+    /// edge it approximates.
     NoDirection,
     /// `face` has no normal at the point that can be told, nor one it tends to along the edge:
     /// its surface is closed to a point all along it, or it's so thin beside the point that

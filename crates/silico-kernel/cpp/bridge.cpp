@@ -771,16 +771,23 @@ struct Pole {
   double weight;
 };
 
-// How far out rounding puts a point of a spline that's worked out from (`degree_u` + 1) ×
-// (`degree_v` + 1) poles, `pole(i, j)`:
+// How far out rounding puts a point of a spline, and how uneven the weights are that it's worked
+// out by: the greatest over the least, 1 for one without any.
+struct PolesOut {
+  double point;
+  double uneven;
+};
+
+// That of one worked out from (`degree_u` + 1) × (`degree_v` + 1) poles, `pole(i, j)`:
 // - each pole is itself a rounding of how far from 0 it is;
 // - OCCT adds up a piece by the powers of its parameter, which can each be three times as large
 //   for each degree as the poles are apart. To the third degree that's within the four
 //   roundings, and past it goes by the greater of the two;
 // - a rational one is worked out from its poles times their weights, which don't come to how
-//   far apart they are, over a weight; and its rate from the weights' own over one again.
+//   far apart they are, over a weight; and in its rate a pole weighs as much more again, which
+//   is in the rate's gain.
 template <typename At>
-double poles_out(int degree_u, int degree_v, const At &pole) {
+PolesOut poles_out(int degree_u, int degree_v, const At &pole) {
   const gp_Pnt first = pole(0, 0).at;
   double reach = 0.0;
   double apart = 0.0;
@@ -799,8 +806,8 @@ double poles_out(int degree_u, int degree_v, const At &pole) {
   for (int degree = 3; degree < std::max(degree_u, degree_v); ++degree) {
     powers *= 3.0;
   }
-  const double weighed = most / least;
-  return Rounding * std::max(reach, powers) * weighed * weighed;
+  const double uneven = most / least;
+  return PolesOut{Rounding * std::max(reach, powers) * uneven, uneven};
 }
 
 // How far out a point of a curve may be, and its rate; how far its rate's own rate for each its
@@ -814,11 +821,12 @@ struct CurveOut {
 
 CurveOut spline_out(const TColgp_Array1OfPnt &poles, const TColStd_Array1OfReal *weights,
                     int degree, const Piece &piece) {
-  const double out = poles_out(degree, 0, [&](int i, int) {
+  const PolesOut out = poles_out(degree, 0, [&](int i, int) {
     const int at = poles.Lower() + (piece.pole + i) % poles.Length();
     return Pole{poles(at), weights == nullptr ? 1.0 : (*weights)(at)};
   });
-  return CurveOut{out, out * piece.gain, piece.gain, piece.number};
+  const double gain = piece.gain * out.uneven;
+  return CurveOut{out.point, out.point * gain, gain, piece.number};
 }
 
 CurveOut curve_out(const Adaptor3d_Curve &curve, double u) {
@@ -885,12 +893,14 @@ struct SurfaceOut {
 SurfaceOut spline_out(const TColgp_Array2OfPnt &poles, const TColStd_Array2OfReal *weights,
                       int degree_u, int degree_v, const Piece &along_u,
                       const Piece &along_v) {
-  const double out = poles_out(degree_u, degree_v, [&](int i, int j) {
+  const PolesOut out = poles_out(degree_u, degree_v, [&](int i, int j) {
     const int row = poles.LowerRow() + (along_u.pole + i) % poles.ColLength();
     const int column = poles.LowerCol() + (along_v.pole + j) % poles.RowLength();
     return Pole{poles(row, column), weights == nullptr ? 1.0 : (*weights)(row, column)};
   });
-  return SurfaceOut{out * along_u.gain, out * along_v.gain, along_u.gain, along_v.gain,
+  const double gain_u = along_u.gain * out.uneven;
+  const double gain_v = along_v.gain * out.uneven;
+  return SurfaceOut{out.point * gain_u, out.point * gain_v, gain_u, gain_v,
                     {along_u.number, along_v.number}};
 }
 
@@ -1043,17 +1053,24 @@ std::vector<PointLine> point_lines(const TopoDS_Face &face, const GeomAdaptor_Su
   return out;
 }
 
-// Whether a surface goes both ways at a place: each of its rates there, square to the other, is
+// Whether a surface goes both ways at (u, v): each of its rates there, square to the other, is
 // more than its poles being out can make of it. One along `points`, lines of it that are one
-// point, may be any less: what it is beside them is asked of `hair_of`.
+// point, has nothing of the poles on them (what it is there is asked of `hair_of`), and of those
+// off them no more than they weigh in it: nothing on the line, and half its gain the other way
+// for each parameter from it.
 bool goes_both_ways(const Cross &cross, const SurfaceOut &out,
-                    const std::vector<PointLine> &points) {
-  bool goes_u = cross.size > 2.0 * PoleOut * out.gain_u * cross.size_v;
-  bool goes_v = cross.size > 2.0 * PoleOut * out.gain_v * cross.size_u;
+                    const std::vector<PointLine> &points, double u, double v) {
+  double weigh_u = 1.0;
+  double weigh_v = 1.0;
   for (const PointLine &line : points) {
-    (line.along_u ? goes_u : goes_v) = true;
+    if (line.along_u) {
+      weigh_u = std::min(weigh_u, 0.5 * out.gain_v * std::abs(v - line.at));
+    } else {
+      weigh_v = std::min(weigh_v, 0.5 * out.gain_u * std::abs(u - line.at));
+    }
   }
-  return cross.size > 0.0 && goes_u && goes_v;
+  return cross.size > 2.0 * PoleOut * weigh_u * out.gain_u * cross.size_v &&
+         cross.size > 2.0 * PoleOut * weigh_v * out.gain_v * cross.size_u;
 }
 
 // The unit normal of `surface`, Du × Dv, at (u, v); none where it doesn't go both ways, or where
@@ -1087,14 +1104,14 @@ Told normal_at(const GeomAdaptor_Surface &surface, const std::vector<PointLine> 
                           out.v * out.gain_v / (wide_v * wide_v));
     const double stretch =
         std::max(over.size_u / below.size_u, over.size_v / below.size_v);
-    if (!(goes_both_ways(over, out, points) &&
+    if (!(goes_both_ways(over, out, points, u, v) &&
           turns * (1.0 + stretch) <= 0.1 * std::abs(times))) {
       return none;
     }
     return times > 0.0 ? under : Told{under.unit.Reversed(), out.piece};
   }
   const Cross cross = cross_at(surface, u, v);
-  if (!goes_both_ways(cross, out, points)) {
+  if (!goes_both_ways(cross, out, points, u, v)) {
     return none;
   }
   const gp_Vec unit = cross.way / cross.size;

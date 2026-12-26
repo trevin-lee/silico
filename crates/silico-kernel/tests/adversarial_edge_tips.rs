@@ -19,7 +19,7 @@ use silico_kernel::{
     Curve, FaceRegions, LoftPart, Region, Shape, SketchPlane, describe_whole, edge_sides,
     from_text_brep, loft, make_faces, to_brep, translate,
 };
-use silico_protocol::vec3::{cross, dot, normalize, sub};
+use silico_protocol::vec3::{cross, dot, norm, normalize, sub};
 use silico_protocol::{EdgeCurve, EdgeSides, SidesTrouble, Surface};
 
 const PI: f64 = std::f64::consts::PI;
@@ -1192,7 +1192,8 @@ const ROOFS: [&str; 3] = ["a spline", "swept", "a gable swept"];
 fn an_edge_on_a_crease_of_a_surface_two_faces_share_has_each_ones_own_side() {
     // The two halves of the roof go down at 45° from the ridge they share: 90° between them. And
     // the sides of the gable, which end on the crease, have their own half's normal there, and
-    // the way into the gable square to that.
+    // the way into the gable square to that. And a roof of one face, cut down along its ridge by
+    // a boolean, one half left, or the other: 45° there, by the half that's left.
     let made = shapes(CREASED_ROOFS);
     let half = 0.5f64.sqrt();
     let mut asked = Asked::within(PROMISED);
@@ -1213,6 +1214,20 @@ fn an_edge_on_a_crease_of_a_surface_two_faces_share_has_each_ones_own_side() {
             asked.angle(&what, (shape, ridge), [0.0, y, 10.0], 90.0, true);
         }
     }
+    let halves = shapes(&format!(
+        "{CREASED_ROOFS}\
+         rim = Part.Wire([line.toShape(), Part.makeLine(bends[2], bends[0])])\n\
+         one = Part.Face(rim).extrude(V(0, 10, 0))\n\
+         assert len(one.Faces) == 4\n\
+         made = [one.cut(Part.makeBox(20, 20, 20, V(x, -5, -5))).Solids[0] for x in (-20, 0)]\n"
+    ));
+    for (shape, half) in halves.iter().zip(["past", "before"]) {
+        let ridge = edge_at(shape, [0.0, 5.0, 10.0]);
+        for y in [0.0, 3.0, 5.0, 10.0] {
+            let what = format!("the half {half} the crease, {y} along");
+            asked.angle(&what, (shape, ridge), [0.0, y, 10.0], 45.0, true);
+        }
+    }
     ways.all_right();
     asked.all_right();
 }
@@ -1229,7 +1244,9 @@ fn a_short_nose_is_told_or_not_and_never_as_the_wall_past_it() {
     // 50,000 times that; and told short of there from four places on the nose past it, if they're
     // near: the parabolas of a normal that turns so are 2e-5 of a radian apart from a 128th of the
     // nose on, 1.8e-4 from a 64th. `out` is how far out it's told, the nose there still long
-    // beside what rounding does.
+    // beside what rounding does. And it's told where the nose is over three times as long as what
+    // poles 1e-5 mm out may make of its rate across, 4e-5 mm for each degree and span: it's as
+    // wide as it's far along, and the poles off its point come to weigh whole a third of the way.
     let mut asked = Asked::within(PROMISED);
     for (degree, spans, nose, apart, rough, out, exchanged) in [
         (3, 1, 3.0, 1e-5, 1e-5, 1e7, false),
@@ -1276,7 +1293,8 @@ fn a_short_nose_is_told_or_not_and_never_as_the_wall_past_it() {
                 let at = put.point([part * nose, 0.0, 0.0]);
                 let read = 5e4 * f64::from(degree * spans) * apart;
                 let past = read - part * nose;
-                let must = dot(place, place) < out * out && past <= nose / 200.0;
+                let seen = nose > 3.0 * 4e-5 * f64::from(degree * spans);
+                let must = seen && dot(place, place) < out * out && past <= nose / 200.0;
                 asked.angle(&what, (shape, side), at, want, must);
             }
         }
@@ -1391,47 +1409,236 @@ fn a_wall_of_a_high_degree_is_told_right_or_not_at_all() {
     asked.all_right();
 }
 
+/// A disc in a plane tilted by `tilt` about x, as one rational patch with four sides, its rim
+/// from `turn` cut `split` on, half way round, and `split` past that; its poles and weights to
+/// `decimals`, its u and v `exchanged` or not.
+#[derive(Debug, Clone, Copy)]
+struct Disc {
+    r: f64,
+    split: f64,
+    turn: f64,
+    tilt: f64,
+    decimals: usize,
+    exchanged: bool,
+}
+
 #[test]
 fn a_corner_where_two_sides_run_on_isnt_read_from_its_poles_rounding() {
-    // A disc as one patch with four sides, each a quarter of its rim, so that at each corner one
-    // runs on into the next: Du and Dv are in line there, and its poles' rounding in a file, to
-    // seven decimals, six, or five, has them cross by a hair, over or back. Flat, or tilted, so
-    // that they're out of its plane too, which leaves nothing to tell a corner's normal by. Swept
-    // square to it: 90° all round the rim.
-    let bodies: Vec<(f64, f64, usize)> = [7.0, 11.3, 23.9]
-        .into_iter()
-        .flat_map(|r| [0.0, 0.7].map(|tilt| (r, tilt)))
-        .flat_map(|(r, tilt)| [15, 7, 6, 5].map(|decimals| (r, tilt, decimals)))
+    // At each corner of the disc one side runs on into the next: Du and Dv are in line there, and
+    // its poles' rounding in a file, to seven decimals, six, or five, has them cross by a hair,
+    // over or back. Flat, or tilted, so that they're out of its plane too, which leaves nothing to
+    // tell a corner's normal by. Swept square to it: 90° all round the rim. Where its sides are
+    // as long as each other its two rates are as well; where they aren't, one of them is far past
+    // what the rounding makes of it.
+    let mut discs = vec![];
+    for r in [7.0, 11.3, 23.9] {
+        for tilt in [0.0, 0.7] {
+            for decimals in [15, 7, 6, 5] {
+                discs.push(Disc {
+                    r,
+                    split: PI / 2.0,
+                    turn: PI / 4.0,
+                    tilt,
+                    decimals,
+                    exchanged: false,
+                });
+            }
+        }
+    }
+    for (r, split, turn, tilt) in [
+        (26.0, 0.2, 2.22, 0.0),
+        (28.0, 0.2, 2.96, 0.0),
+        (25.0, 0.2, 1.85, 0.7),
+        (23.0, 0.3, 1.11, 0.7),
+        (24.0, 0.3, 1.48, 0.7),
+    ] {
+        for exchanged in [false, true] {
+            discs.push(Disc {
+                r,
+                split,
+                turn,
+                tilt,
+                decimals: 5,
+                exchanged,
+            });
+        }
+    }
+    let list: Vec<_> = discs
+        .iter()
+        .map(|d| {
+            (
+                d.r,
+                d.split,
+                d.turn,
+                d.tilt,
+                d.decimals,
+                u8::from(d.exchanged),
+            )
+        })
         .collect();
     let made = shapes(&format!(
-        "import math\n\
-         for r, tilt, decimals in {bodies:?}:\n\
-         \x20   a, h, c, s = r / 2 ** 0.5, 0.5 ** 0.5, math.cos(tilt), math.sin(tilt)\n\
+        "from math import cos, sin, pi\n\
+         for r, split, turn, tilt, decimals, exchanged in {list:?}:\n\
+         \x20   at = [turn + a for a in (0, split, pi, pi + split, 2 * pi)]\n\
+         \x20   on = lambda a, k=1.0: (r * k * cos(a), r * k * sin(a), 1.0)\n\
+         \x20   def mid(i):\n\
+         \x20       w = cos((at[i + 1] - at[i]) / 2)\n\
+         \x20       return on((at[i] + at[i + 1]) / 2, 1 / w)[:2] + (w,)\n\
+         \x20   rows = [[on(at[0]), mid(3), on(at[3])], [mid(0), (0, 0, 1.0), mid(2)],\n\
+         \x20       [on(at[1]), mid(1), on(at[2])]]\n\
          \x20   patch = Part.BezierSurface()\n\
          \x20   patch.increase(2, 2)\n\
-         \x20   for i, x in enumerate((-1, 0, 1)):\n\
-         \x20       for j, y in enumerate((-1, 0, 1)):\n\
-         \x20           out = a if x and y else 2 * a\n\
-         \x20           pole = (out * x, out * y * c, out * y * s)\n\
-         \x20           pole = V(*[round(p, decimals) for p in pole])\n\
-         \x20           weight = h if (x == 0) != (y == 0) else 1.0\n\
+         \x20   for i, row in enumerate(rows):\n\
+         \x20       for j, (x, y, w) in enumerate(row):\n\
+         \x20           pole = V(*[round(c, decimals) for c in (x, y * cos(tilt), y * sin(tilt))])\n\
          \x20           patch.setPole(i + 1, j + 1, pole)\n\
-         \x20           patch.setWeight(i + 1, j + 1, round(weight, decimals))\n\
-         \x20   made.append(patch.toShape().extrude(V(0, 4 * s, -4 * c)))\n"
+         \x20           patch.setWeight(i + 1, j + 1, round(w, decimals))\n\
+         \x20   if exchanged:\n\
+         \x20       patch.exchangeUV()\n\
+         \x20   made.append(patch.toShape().extrude(V(0, 4 * sin(tilt), -4 * cos(tilt))))\n"
     ));
     let mut asked = Asked::within(PROMISED);
-    for ((r, tilt, decimals), shape) in bodies.iter().zip(&made) {
+    for (disc, shape) in discs.iter().zip(&made) {
+        let up = [0.0, -libm::sin(disc.tilt), libm::cos(disc.tilt)];
         let edges = describe_whole(shape).unwrap().edges;
-        for (x, y) in [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
-            let middle = [r * x, r * y * libm::cos(*tilt), r * y * libm::sin(*tilt)];
-            let rim = edge_where(shape, |e| {
-                (0..3).all(|k| (e.middle[k] - middle[k]).abs() < 1e-4)
-            });
-            let edge = &edges[rim as usize - 1];
+        // (A long side's own pole is ten times as far out as the rim is, by a weight of a tenth.)
+        let on = |p: [f64; 3]| dot(p, up).abs() < 1e-2 && (norm(p) - disc.r).abs() < 1e-2;
+        let rim: Vec<_> = (1..)
+            .zip(&edges)
+            .filter(|(_, e)| [e.start, e.middle, e.end].into_iter().all(on))
+            .collect();
+        assert_eq!(rim.len(), 4, "{disc:?}: {edges:?}");
+        for (side, edge) in rim {
             for at in [edge.start, edge.middle, edge.end] {
-                let what = format!("{r}, tilted {tilt}, to {decimals} decimals, {at:?}");
-                let must = *tilt == 0.0 || *decimals == 15 || at == edge.middle;
-                asked.angle(&what, (shape, rim), at, 90.0, must);
+                let must = disc.tilt == 0.0 || disc.decimals == 15 || at == edge.middle;
+                let what = format!("{disc:?} at {at:?}");
+                asked.angle(&what, (shape, side), at, 90.0, must);
+            }
+        }
+    }
+    asked.all_right();
+}
+
+#[test]
+fn a_corner_across_a_patch_from_its_tip_isnt_read_from_its_poles_rounding() {
+    // A wedge `long` from its point at the origin, one side straight and running on into a
+    // quarter round of `r` at its far end, where the straight side's corner is as the disc's
+    // are. It's one rational patch, whose fourth side is its point. In a file of five
+    // decimals, or six, flat or tilted, and swept square to it: 90° everywhere.
+    let mut wedges = vec![];
+    for (long, r, decimals) in [
+        (50.0, 5.0, 5),
+        (100.0, 5.0, 5),
+        (100.0, 1.0, 5),
+        (100.0, 0.5, 6),
+        (100.0, 0.5, 15),
+    ] {
+        for tilt in [0.0, 0.7] {
+            for k in 0..8 {
+                wedges.push((long, r, decimals, tilt, 0.1 + 0.8 * f64::from(k)));
+            }
+        }
+    }
+    let made = shapes(&format!(
+        "from math import cos, sin\n\
+         for long, r, decimals, tilt, turn in {wedges:?}:\n\
+         \x20   def put(x, y):\n\
+         \x20       x, y = x * cos(turn) - y * sin(turn), x * sin(turn) + y * cos(turn)\n\
+         \x20       return V(*[round(c, decimals) for c in (x, y * cos(tilt), y * sin(tilt))])\n\
+         \x20   patch = Part.BezierSurface()\n\
+         \x20   patch.increase(2, 2)\n\
+         \x20   far = [(long, 0), (long + r, 0), (long + r, r)]\n\
+         \x20   half = [(x / 2, y / 2) for x, y in far]\n\
+         \x20   half[1] = tuple((a + b) / 2 for a, b in zip(half[0], half[2]))\n\
+         \x20   for i in range(3):\n\
+         \x20       for j, at in enumerate(((0, 0), half[i], far[i])):\n\
+         \x20           patch.setPole(i + 1, j + 1, put(*at))\n\
+         \x20           patch.setWeight(i + 1, j + 1, round(0.5 ** 0.5, decimals) if i == 1 else 1.0)\n\
+         \x20   made.append(patch.toShape().extrude(V(0, 4 * sin(tilt), -4 * cos(tilt))))\n"
+    ));
+    let mut asked = Asked::within(PROMISED);
+    for (&(long, r, decimals, tilt, turn), shape) in wedges.iter().zip(&made) {
+        let put = |x: f64, y: f64| {
+            let (c, s) = (libm::cos(turn), libm::sin(turn));
+            let (x, y) = (x * c - y * s, x * s + y * c);
+            [x, y * libm::cos(tilt), y * libm::sin(tilt)]
+        };
+        let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-4);
+        let corner = put(long, 0.0);
+        let half = r * 0.5f64.sqrt();
+        for (name, middle) in [
+            ("straight", put(long / 2.0, 0.0)),
+            ("round", put(long + half, r - half)),
+        ] {
+            let side = edge_where(shape, |e| near(e.middle, middle));
+            let edge = &describe_whole(shape).unwrap().edges[side as usize - 1];
+            assert!(near(edge.start, corner) || near(edge.end, corner));
+            for at in [edge.start, edge.middle, edge.end] {
+                let what = format!("{long}, {r}, {decimals}, {tilt}, {turn}, {name}, {at:?}");
+                let must = tilt == 0.0 || at == edge.middle;
+                asked.angle(&what, (shape, side), at, 90.0, must);
+            }
+        }
+    }
+    asked.all_right();
+}
+
+#[test]
+fn a_corner_between_two_heavy_poles_isnt_read_from_their_rounding() {
+    // A flat patch whose side from the origin runs straight on into the one it comes by, as the
+    // disc's do, each of the poles next to the corner weighing 5 or 10 times what the corner's
+    // does: how far a file's five decimals put those out counts as many times over in the
+    // corner's rates. Flat or tilted, and swept square to it: 90° everywhere.
+    let mut patches = vec![];
+    for weight in [5.0, 10.0] {
+        for tilt in [0.0, 0.7] {
+            for exchanged in [false, true] {
+                for turn in [0.1, 0.4, 0.5, 0.6, 1.1, 1.5] {
+                    patches.push((weight, tilt, turn, exchanged));
+                }
+            }
+        }
+    }
+    let of_python: Vec<_> = patches
+        .iter()
+        .map(|&(weight, tilt, turn, exchanged)| (weight, tilt, turn, u8::from(exchanged)))
+        .collect();
+    let made = shapes(&format!(
+        "from math import cos, sin\n\
+         for weight, tilt, turn, exchanged in {of_python:?}:\n\
+         \x20   def put(x, y):\n\
+         \x20       x, y = x * cos(turn) - y * sin(turn), x * sin(turn) + y * cos(turn)\n\
+         \x20       return V(*[round(c, 5) for c in (x, y * cos(tilt), y * sin(tilt))])\n\
+         \x20   patch = Part.BezierSurface()\n\
+         \x20   patch.increase(2, 1)\n\
+         \x20   rows = [((0, 0), (-5, 0)), ((6, 0), (0, 8)), ((10, 4), (8, 10))]\n\
+         \x20   for i, row in enumerate(rows):\n\
+         \x20       for j, at in enumerate(row):\n\
+         \x20           patch.setPole(i + 1, j + 1, put(*at))\n\
+         \x20   patch.setWeight(2, 1, weight)\n\
+         \x20   patch.setWeight(1, 2, weight)\n\
+         \x20   if exchanged:\n\
+         \x20       patch.exchangeUV()\n\
+         \x20   made.append(patch.toShape().extrude(V(0, 4 * sin(tilt), -4 * cos(tilt))))\n"
+    ));
+    let mut asked = Asked::within(PROMISED);
+    for (&(weight, tilt, turn, exchanged), shape) in patches.iter().zip(&made) {
+        let put = |x: f64, y: f64| {
+            let (c, s) = (libm::cos(turn), libm::sin(turn));
+            let (x, y) = (x * c - y * s, x * s + y * c);
+            [x, y * libm::cos(tilt), y * libm::sin(tilt)]
+        };
+        let near = |a: [f64; 3], b: [f64; 3]| norm(sub(a, b)) < 1e-4;
+        let joins = |a: [f64; 3], b: [f64; 3], to: [f64; 3]| {
+            near(a, [0.0; 3]) && near(b, to) || near(b, [0.0; 3]) && near(a, to)
+        };
+        for end in [put(-5.0, 0.0), put(10.0, 4.0)] {
+            let side = edge_where(shape, |e| joins(e.start, e.end, end));
+            let edge = &describe_whole(shape).unwrap().edges[side as usize - 1];
+            for at in [edge.start, edge.middle, edge.end] {
+                let what = format!("{weight}, {tilt}, {turn}, {exchanged}, {at:?}");
+                let must = tilt == 0.0 || !near(at, [0.0; 3]);
+                asked.angle(&what, (shape, side), at, 90.0, must);
             }
         }
     }
@@ -1499,6 +1706,68 @@ fn an_edge_that_meets_a_crease_askew_has_its_own_sides_normal_there() {
         }
     }
     asked.all_right();
+}
+
+#[test]
+fn an_edge_a_little_out_of_its_faces_has_their_angle_and_one_turned_far_from_it_none() {
+    // A bar 10 mm long along x, square, or a roof whose sides fall 1° each way, 178° inside: the
+    // edge at the origin is made a cubic that sets out `y` and `z` a millimetre from where its
+    // two faces cross, runs along them half way, and comes back, as a file holds one that its
+    // writer approximated. The faces are planes, so the angle is theirs all along it; and one it
+    // sets out too far from has none at its ends, by hand: 7.25° of a square corner, and 39.6° of
+    // the roof, where sin 2° · (1 − cos 39.6°) is 0.008. Along the roof 16.7° puts it out by
+    // sin 2° · (1 − cos 16.7°), 0.084°, and 31.0° by 0.285°.
+    let cases = [
+        (0, 0.0376, 0.0, 90.0, 0.001),
+        (0, 0.0, -0.0376, 90.0, 0.001),
+        (0, 0.02, 0.02, 90.0, 0.012),
+        (0, 0.12, 0.0, 90.0, 0.001),
+        (0, 0.15, 0.0, 90.0, 0.0),
+        (0, 0.0, 0.15, 90.0, 0.0),
+        (1, 0.3, 0.0, 178.0, 0.09),
+        (1, 0.6, 0.0, 178.0, 0.29),
+        (1, 0.9, 0.0, 178.0, 0.0),
+    ];
+    let made = shapes(&format!(
+        "import re\n\
+         from math import pi, tan\n\
+         down = -10 * tan(pi / 180)\n\
+         bars = [\n\
+         \x20   [(0, 0), (10, 0), (10, 10), (0, 10)],\n\
+         \x20   [(0, 0), (10, down), (10, -5), (-10, -5), (-10, down)],\n\
+         ]\n\
+         line = r'\\n1 -?0 -?0 -?0 1 -?0 -?0 *\\n'\n\
+         for bar, y, z in {:?}:\n\
+         \x20   section = [V(0, *at) for at in bars[bar]]\n\
+         \x20   body = Part.Face(Part.makePolygon(section + section[:1])).extrude(V(10, 0, 0))\n\
+         \x20   body.fixTolerance(0.01 + 3 * max(abs(y), abs(z)))\n\
+         \x20   out = f'{{10 * y / 3!r}} {{10 * z / 3!r}}'\n\
+         \x20   poles = f'0 0 0 {{10 / 3!r}} {{out}} {{20 / 3!r}} {{out}} 10 0 0'\n\
+         \x20   text, times = re.subn(line, f'\\n7 0 0 3 4 2 {{poles}} 0 4 10 4\\n', body.exportBrepToString())\n\
+         \x20   assert times == 1, text[:3000]\n\
+         \x20   made.append(text)\n",
+        cases.map(|(bar, y, z, ..)| (bar, y, z))
+    ));
+    for ((bar, y, z, want, near), shape) in cases.into_iter().zip(&made) {
+        let edges = describe_whole(shape).unwrap().edges;
+        let is = |a: [f64; 3], b: [f64; 3]| norm(sub(a, b)) < 1e-9;
+        let edge = edge_where(shape, |e| {
+            is(e.start, [0.0; 3]) && is(e.end, [10.0, 0.0, 0.0])
+        });
+        // It's the cubic: half way it's three quarters as far out as its poles.
+        let middle = [5.0, 2.5 * y, 2.5 * z];
+        assert!(is(edges[edge as usize - 1].middle, middle), "{y}, {z}");
+        let half = inside_angle(&edge_sides(shape, edge, middle).unwrap()).unwrap();
+        assert!((half - want).abs() < 1e-9, "{bar}, {y}, {z}: {half}");
+        for at in [[0.0; 3], [10.0, 0.0, 0.0]] {
+            if near == 0.0 {
+                assert_eq!(trouble(shape, edge, at), SidesTrouble::NoDirection);
+                continue;
+            }
+            let angle = inside_angle(&edge_sides(shape, edge, at).unwrap()).unwrap();
+            assert!((angle - want).abs() < near, "{bar}, {y}, {z}: {angle}");
+        }
+    }
 }
 
 #[test]
