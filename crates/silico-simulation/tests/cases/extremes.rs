@@ -243,7 +243,8 @@ fn a_base_that_doesnt_move_balances_as_the_rest_does() {
 
 /// A plate held under one corner's 5 mm and pushed down at its far end. There two forces miss by
 /// up to 26.2 times their own rounding, and by 0.43 times what's usual about them (section 7.4),
-/// by an emulation of the whole check in Python. So neither their own nor the loads' would do.
+/// by an emulation of the whole check in Python, which isn't in this repository. So neither their
+/// own nor the loads' would do.
 #[test]
 fn a_force_may_miss_by_what_rounding_is_usual_about_it() {
     let corners = [

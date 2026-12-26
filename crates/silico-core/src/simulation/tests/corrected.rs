@@ -548,40 +548,48 @@ fn an_answer_in_doubt_that_misses_nothing_is_given() {
     assert!(solved.movements.iter().all(|by| *by == [0.0; 3]));
 }
 
-/// The bar turned, on three rollers that no axis is along, whose rows are kept to a few
-/// roundings in each solve: the most of any of them is what's told. And if the second takes the
-/// whole bar a millionth of a millimetre off a roller, nothing about its forces shows it.
-#[test]
-fn every_solve_keeps_what_holds_the_body() {
-    let mut case = Case::new(layered(0.02, turned));
+/// The bar turned, on three rollers that no axis is along, and pulled along itself.
+fn on_slanted_rollers(thin: f64) -> Case {
+    let mut case = Case::new(layered(thin, turned));
     let [x, y, z] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(turned);
     for side in [x, y, z] {
         case.roll(side, 0.0);
     }
     case.load(x, 100.0, x.map(|along| 100.0 * along));
-    let run = run(&case, sound);
-    let solved = run.ended.unwrap();
-    assert!(solved.doubt.long);
-    let slipped = run
-        .solves
-        .iter()
-        .map(|of| slips(&of.deck, &of.moved).reads());
-    let slipped: Vec<_> = slipped.collect();
-    assert_eq!(slipped.len(), solved.solves as usize);
-    assert!(slipped[1] > slipped[0], "{slipped:?}");
-    assert_eq!(
-        solved.balance.slipped,
-        slipped.into_iter().fold(0.0, f64::max)
-    );
+    case
+}
 
-    let [first, second, ..] = &run.solves[..] else {
-        panic!("one solve");
+/// A slanted roller's rows are kept to a few roundings in each solve, and the most of any of them
+/// is what's told, whether it's the first's or the second's.
+#[test]
+fn what_slips_the_most_in_any_solve_is_told() {
+    for (thin, most) in [(0.01, 0), (0.02, 1)] {
+        let run = run(&on_slanted_rollers(thin), sound);
+        let reads = run
+            .solves
+            .iter()
+            .map(|of| slips(&of.deck, &of.moved).reads());
+        let reads: Vec<_> = reads.collect();
+        assert_eq!(reads.len(), 2);
+        assert!(reads[most] > reads[1 - most], "{reads:?}");
+        assert_eq!(run.ended.unwrap().balance.slipped, reads[most]);
+    }
+}
+
+/// The second solve takes the whole bar a millionth of a millimetre off a roller, which nothing
+/// about its forces shows.
+#[test]
+fn a_later_solve_that_slips_is_a_fault() {
+    let run = run(&on_slanted_rollers(0.02), sound);
+    let [first, second] = &run.solves[..] else {
+        panic!("{} solves", run.solves.len());
     };
     let judged = Judged::first(first.deck.clone(), first.moved.clone()).unwrap();
     let Judged::Doubted(doubted) = judged else {
         panic!("no doubt");
     };
-    let slid = |by: &[f64; 3]| std::array::from_fn(|axis| by[axis] + 1e-6 * x[axis]);
+    let off = turned([1e-6, 0.0, 0.0]);
+    let slid = |by: &[f64; 3]| std::array::from_fn(|axis| by[axis] + off[axis]);
     let slid: Vec<_> = second.moved.iter().map(slid).collect();
     let fault = doubted.corrected(&second.deck, &slid).unwrap_err();
     let Fault::Unbalanced { solve, of, .. } = fault else {

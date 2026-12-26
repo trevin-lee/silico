@@ -154,7 +154,8 @@ pub(super) fn left(deck: &Deck, movements: &[[f64; 3]], worked: &Worked) -> Resu
         free.push((node, along, stiff.sqrt()));
     });
     let whole = f64::sqrt(squares);
-    if !whole.is_finite() {
+    // A held node's movement isn't in the sum, and is in its neighbours' forces.
+    if !whole.is_finite() || !movements.iter().all(|by| norm(*by).is_finite()) {
         return Err(Fault::Unread {
             cause: "it moves nodes farther than a double's square can hold".into(),
         });

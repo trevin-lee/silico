@@ -584,33 +584,36 @@ fn what_no_load_accounts_for_is_in_doubt() {
 }
 
 /// An answer that moves the bar's far corner by 10¹⁰⁰ mm is told by what misses its load, there
-/// or at a node beside it. By 10²⁰⁰ what rounding is worth can't be worked out, and that's said.
+/// or at a node beside it. By 10²⁰⁰ what rounding is worth can't be worked out, and that's said;
+/// and of the near one, which is held, no less.
 #[test]
 fn a_movement_past_what_a_double_can_square_is_a_fault() {
-    let with = |far: f64| {
+    let with = |at: [f64; 3], by: f64| {
         let (case, mut moved) = pulled(|at| at);
-        let corner = moved.len() - 1;
-        assert_eq!(case.mesh.nodes()[corner], [100.0, 10.0, 10.0]);
-        moved[corner][2] = far;
+        let mut nodes = case.mesh.nodes().iter();
+        moved[nodes.position(|node| *node == at).unwrap()][2] = by;
         let fault = first(&case.deck(), &moved).unwrap_err();
         fault.error("y0000001", "y0000001 \"Bracket\"")
     };
-    let error = with(1e100);
+    let far = [100.0, 10.0, 10.0];
+    let error = with(far, 1e100);
     assert!(
         error
             .message()
             .contains("doesn't balance what it was given"),
         "{error}"
     );
-    let error = with(1e200);
-    assert_eq!(
-        error.message(),
-        "y0000001 \"Bracket\": the solver's answer isn't whole"
-    );
-    assert_eq!(
-        error.cause(),
-        Some("it moves nodes farther than a double's square can hold")
-    );
+    for at in [far, [0.0; 3]] {
+        let error = with(at, 1e200);
+        assert_eq!(
+            error.message(),
+            "y0000001 \"Bracket\": the solver's answer isn't whole"
+        );
+        assert_eq!(
+            error.cause(),
+            Some("it moves nodes farther than a double's square can hold")
+        );
+    }
 }
 
 /// A mesh is as long as its box's diagonal, and as thin as its thinnest element. A cell of
