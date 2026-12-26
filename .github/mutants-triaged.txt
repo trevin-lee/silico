@@ -1029,6 +1029,23 @@ crates/silico-core/src/profile.rs | heading | replace > with >= | #759
 # Linux run, which doesn't build the module, reads each as missed.
 crates/silico-surface/src/macos.rs | MetalView::attach | replace MetalView::attach -> Result<gpui::NativeView, SurfaceError> with Ok(Default::default()) | #756
 crates/silico-surface/src/macos.rs | MetalView::surface | replace MetalView::surface -> Result<wgpu::Surface<'static>, SurfaceError> with Ok(Default::default()) | #756
+# Equivalent (#813): `Cone::squeezes`' `far > full`, before the sleeve, as `>=`. They differ
+# only where far == full, and there:
+# - Where near < full, the mutant's sleeve is 4 × (far − full), +0, over π(width − hole)(width +
+#   hole): +0, as the original's is, unless the hole is as wide as the plates or wider (0/0, or
+#   −0), and then `bears` ≤ 0 has returned already. For, with W the rounded width − start (above
+#   0, or full is 0 and near isn't under it), full, W over 2 × slope rounded, is at most
+#   (W / (2 × slope))(1 + 2^-53), and near, a double under it, at most full × (1 − 2^-53); so
+#   2 × slope × near, its doubling exact, is under W, and rounded is at most W. And such a
+#   hole's rounded start − hole is at most −W. So their sum, `bears`, is at most 0.
+# - Where near ≥ full, near is far, though `from` < `to`. Whole numbers up to 2^52, over 2e6,
+#   round to doubles that differ, so `to` is past 2^52 half nanometres: far is over 2.2e9 mm,
+#   and the grip over 2.2e9 mm, or, the force spreading from both ends, twice that. A checked
+#   joint's start and width are at most 1e6 mm (`Joint::check`), the start no wider than the
+#   width, so `Cone::vdi`'s slope, its x or x / 2 over 2,200 and its y at least 1, is over 0.4,
+#   and full under 1.3e6 mm: not far.
+# (The function's other `>`, `self.width > self.start`, shares this key, and a test kills it.)
+crates/silico-core/src/bolted/give.rs | Cone::squeezes | replace > with >= | #813
 # Equivalent (#760): the milestone mutants' m10. `Shell::direction`'s `thickness < 0.0` as
 # `<=` differs only at a thickness of 0 or −0, and a shell's is never either: the rebuild's
 # `Made::Shell` gives the kernel the document's thickness in mm, negated inside, and the gate

@@ -108,7 +108,7 @@ impl Cone {
     /// Row 3's: how fast it spreads is VDI's fit, by the grip and by the width there is,
     /// each over the start. The fit is for a force with room to spread: with none, or over a
     /// way so short that the fit has it narrow, the force goes straight.
-    fn vdi(grip: i128, start: Length, width: Length, two: bool) -> Self {
+    pub(super) fn vdi(grip: i128, start: Length, width: Length, two: bool) -> Self {
         let start = start.min(width);
         let across = start.nm() as f64;
         let x = grip as f64 / across;
