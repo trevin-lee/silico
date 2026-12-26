@@ -124,11 +124,20 @@ impl Case {
 /// from its least corner to its greatest one axis at a time. A point of the block is put
 /// where `place` says, given how far along each side it is, from 0 to 1.
 pub(super) fn block(cells: [usize; 3], place: impl Fn([f64; 3]) -> [f64; 3]) -> Mesh {
+    block_of(cells, |_| true, place)
+}
+
+/// What's left of that block of the cells `keep` keeps, each counted from 0 along x, y, and z.
+pub(super) fn block_of(
+    cells: [usize; 3],
+    keep: impl Fn([usize; 3]) -> bool,
+    place: impl Fn([f64; 3]) -> [f64; 3],
+) -> Mesh {
     let mut elements = Vec::new();
     let mut used = BTreeSet::new();
     for x in 0..cells[0] {
         for y in 0..cells[1] {
-            for z in 0..cells[2] {
+            for z in (0..cells[2]).filter(|&z| keep([x, y, z])) {
                 for axes in [
                     [0, 1, 2],
                     [1, 2, 0],

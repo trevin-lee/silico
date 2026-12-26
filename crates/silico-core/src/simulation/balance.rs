@@ -1,22 +1,20 @@
-//! Whether a solve holds its loads (docs/design/simulation.md, section 7.4). At every
-//! direction a node can move in, the force the stress puts there must equal the load, to
-//! what rounding is worth, which is worked out and not chosen: a thin part's forces are small
-//! differences of large numbers, and a stout one's aren't.
+//! What a solve's forces miss its loads by, and how much of that they may
+//! (docs/design/simulation.md, section 7.4). At every direction a node can move in, the force
+//! the stress puts there must equal the load, to what rounding is worth, which is worked out
+//! and not chosen: a thin part's forces are small differences of large numbers, and a stout
+//! one's aren't.
+//!
+//! There are two measures of it. [`allowed`] is what an answer that's given may miss by, and
+//! [`left`] is held to what a direct solve can leave of the load it was given. In a part that
+//! rounds by much that's more, and past it something besides rounding is at fault.
 
 use silico_protocol::vec3::{dot, norm};
 
-use super::element::Worked;
+use super::element::{Worked, pushed, stiffness};
 use super::{Deck, Fault, Missed, free, within};
 
 /// How much a rounding is of the number it rounds, at the most: one part in 2⁵².
-const ROUNDING: f64 = f64::EPSILON;
-
-/// The most of its loads' work that rounding may move in a solve that counts. At it the movement
-/// of a strip pushed at its end is good to about three digits.
-pub(super) const MOST_ROUNDING: f64 = 1e-3;
-
-/// How far a node moves, as a share of the farthest movement, for its work to count in full.
-const FULL_REACH: f64 = 0.01;
+pub(super) const ROUNDING: f64 = f64::EPSILON;
 
 /// How many times what rounding is worth a force may miss by.
 pub(super) const MOST_MISS: f64 = 16.0;
@@ -25,128 +23,210 @@ pub(super) const MOST_MISS: f64 = 16.0;
 /// where it is.
 const LEAST_MISS: f64 = 1e-12;
 
-/// What a solve that counts came to.
+/// What a study's answer came to.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Balance {
-    /// How far rounding may move `work`.
-    pub rounding: f64,
-    /// The work the loads do, in newton millimetres, but for that of what hardly moves: each load
-    /// times how far what it's on moves along it, and less than that where a node moves less than
-    /// a hundredth as far as the farthest does.
-    pub work: f64,
+    /// How much of the first answer's movements rounding may be worth, as a share of them.
+    pub far: f64,
+    /// How many times as long as its thinnest element the mesh is.
+    pub long: f64,
     /// The load on what's free to move, in newtons: the sum of each node's.
     pub loaded: f64,
     /// The force that misses its load by the most, as a multiple of what rounding is worth
-    /// there.
+    /// there: at most 16, or the answer isn't given.
     pub missed: f64,
-    /// And the same of how far a held node moves along what holds it. The worst miss of all
-    /// is the greater of the two.
+    /// And the same of how far a held node moves along what holds it, in any of the solves.
     pub slipped: f64,
 }
 
-/// Judges `movements`, from which `worked` comes, as the answer to `deck`. First that doubles
-/// can carry the solve at all; then that each free direction balances and each held row is
-/// kept, counted together.
-pub(super) fn balance(
-    deck: &Deck,
-    movements: &[[f64; 3]],
-    worked: &Worked,
-) -> Result<Balance, Fault> {
-    let _span = tracing::debug_span!("balance", nodes = movements.len()).entered();
-    let farthest = farthest(movements);
-    let mut rows = deck.rows.iter().peekable();
-    let (mut squares, mut work, mut loaded) = (0.0, 0.0, 0.0);
-    let mut roughest = (0, 0.0);
-    let mut sums = Vec::with_capacity(movements.len() * 3);
-    let mut holds = Misses::default();
-    for (node, moved) in movements.iter().enumerate() {
-        let mut held = Vec::new();
-        while let Some(row) = rows.next_if(|row| row.node as usize == node) {
-            held.push(row.along);
-        }
-        let force = deck.forces[node];
-        // A force that's off moves the farthest node by that much times how far a newton on that
-        // node would move this one. All along a limb that goes as this one's own movement does; in
-        // a stout part beside it, it's next to nothing, whatever that part's own loads do there.
-        let reach = (norm(*moved) / (FULL_REACH * farthest.1)).min(1.0);
-        let counts = reach * reach;
-        let mut load_squared = 0.0;
-        for along in free(&held) {
-            let sizes = along.map(f64::abs);
-            let far = dot(along, *moved) * counts;
-            let rough = dot(sizes, worked.moving[node]) * far.abs();
-            squares += rough * rough;
-            if rough > roughest.1 {
-                roughest = (node, rough);
-            }
-            let load = dot(along, force);
-            work += load * far;
-            load_squared += load * load;
-            let missed = std::array::from_fn(|axis| worked.internal[node][axis] - force[axis]);
-            let size: [f64; 3] = std::array::from_fn(|axis| {
-                worked.moving[node][axis] + worked.shaping[node][axis] + force[axis].abs()
-            });
-            sums.push((node, along, dot(along, missed), dot(sizes, size)));
-        }
-        loaded += f64::sqrt(load_squared);
-        for along in held {
-            let parts: [f64; 3] = std::array::from_fn(|axis| along[axis] * moved[axis]);
-            let size = parts[0].abs() + parts[1].abs() + parts[2].abs();
-            holds.judge(
-                node,
-                along,
-                parts[0] + parts[1] + parts[2],
-                ROUNDING * size,
-                norm(along),
-            );
-        }
-    }
-    let rounding = ROUNDING * f64::sqrt(squares);
-    // Work under 0 is all but always a movement the other way, which the balance finds. Rounding
-    // past what a double holds isn't within work that is too.
-    if !rounding.is_finite() || !within(rounding, MOST_ROUNDING * f64::abs(work)) {
-        return Err(swallowed(deck, farthest, rounding, work, roughest.0));
-    }
+/// Which of section 7.4's three says how much a force may miss by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Part {
+    /// What its own sums round by.
+    #[default]
+    Own,
+    /// What's usual about it.
+    Usual,
+    /// A little of the whole load.
+    Loads,
+}
+
+/// What the force along one free direction may miss its load by.
+#[derive(Debug, Clone)]
+pub(super) struct Allowed {
+    node: usize,
+    along: [f64; 3],
+    /// A sixteenth of it, in newtons.
+    worth: f64,
+    part: Part,
+}
+
+/// What each force may miss its load by in any answer to `deck` that's given, and the load on
+/// what's free, in newtons. `worked` is of the first answer, whatever's added to it later:
+/// that's the size the solves had.
+pub(super) fn allowed(deck: &Deck, worked: &Worked) -> (Vec<Allowed>, f64) {
+    let mut sums = Vec::with_capacity(deck.forces.len() * 3);
+    let mut loads = vec![0.0; deck.forces.len()];
+    each_free(deck, |node, along| {
+        let load = dot(along, deck.forces[node]);
+        loads[node] += load * load;
+        sums.push((node, along, own(deck, worked, node, along)));
+    });
+    let loaded = loads.into_iter().map(f64::sqrt).sum();
     let usual = usual(deck, &sums);
     // A solver carries the loads through every node it works out, so a force has some of their
     // rounding even where nothing near it moves.
     let least = LEAST_MISS * loaded / MOST_MISS;
-    let mut loads = Misses::default();
-    for (node, along, missed, size) in sums {
-        let worth = ROUNDING * size.max(usual[node]);
-        loads.judge(node, along, missed, worth.max(least), 1.0);
-    }
-    let misses = loads.over + holds.over;
-    if misses > 0 {
-        let (of, worst) = match worse(holds.worst.times, loads.worst.times) {
-            true => (Missed::Hold, holds.worst),
-            false => (Missed::Load, loads.worst),
+    let allowed = sums.into_iter().map(|(node, along, own)| {
+        let mut allowed = Allowed {
+            node,
+            along,
+            worth: ROUNDING * own,
+            part: Part::Own,
         };
-        return Err(Fault::Unbalanced {
-            misses,
-            of,
-            times: worst.times,
-            node: worst.node,
-            along: worst.along,
-            by: worst.by,
-            worth: worst.worth,
-        });
+        for (worth, part) in [(ROUNDING * usual[node], Part::Usual), (least, Part::Loads)] {
+            if worth > allowed.worth {
+                (allowed.worth, allowed.part) = (worth, part);
+            }
+        }
+        allowed
+    });
+    (allowed.collect(), loaded)
+}
+
+/// What the forces `internal`, of an answer to `deck`, miss their loads by, against what's
+/// `allowed`; and what says how much the worst of them may.
+pub(super) fn judged(deck: &Deck, allowed: &[Allowed], internal: &[[f64; 3]]) -> (Misses, Part) {
+    let (mut misses, mut part) = (Misses::default(), Part::default());
+    for of in allowed {
+        let by = missed(deck, internal, of.node, of.along);
+        if misses.judge(of.node, of.along, by, MOST_MISS * of.worth, 1.0) {
+            part = of.part;
+        }
     }
-    Ok(Balance {
-        rounding,
-        work,
-        loaded,
-        missed: loads.worst.times,
-        slipped: holds.worst.times,
+    (misses, part)
+}
+
+/// How far `movements` take held nodes along the rows that hold them, against what rounding is
+/// worth in a row. A solver settles a node by its row, so nothing else that rounds reaches it.
+pub(super) fn slips(deck: &Deck, movements: &[[f64; 3]]) -> Misses {
+    let mut slips = Misses::default();
+    for row in &deck.rows {
+        let node = row.node as usize;
+        let parts: [f64; 3] = std::array::from_fn(|axis| row.along[axis] * movements[node][axis]);
+        let size = parts[0].abs() + parts[1].abs() + parts[2].abs();
+        slips.judge(
+            node,
+            row.along,
+            parts[0] + parts[1] + parts[2],
+            MOST_MISS * ROUNDING * size,
+            norm(row.along),
+        );
+    }
+    slips
+}
+
+/// What `movements`, `ccx`'s answer to `deck`, miss its load by, against what a direct solve
+/// in doubles can leave of it. That's 16 times what a force's own sums round by, or, where
+/// it's more,
+///
+/// > 2⁻⁵² √kᵢᵢ √(Σⱼ kⱼⱼ uⱼ²)
+///
+/// with k the stiffness's diagonal and u the movements, over every free direction j. It tells
+/// a fault from rounding, and never what may be given: it sums over the whole body, so a limp
+/// strip lets a good deal of a small load go missing from the block it's cut from.
+///
+/// It's a model and no bound. What's proved of such a solve is that the entry between i and j
+/// is wrong by at most some multiple of √(kᵢᵢ kⱼⱼ), one that grows with the matrix. This takes
+/// the multiple as 1, and the errors as adding up as if they had nothing to do with each
+/// other. It's for `ccx`'s `SPOOLES`, which factors in doubles, and for no solver besides.
+// SEAM: parts tied together need the diagonal of the system that's solved, with the ties folded
+// into it, and not the elements' own.
+pub(super) fn left(deck: &Deck, movements: &[[f64; 3]], worked: &Worked) -> Result<Misses, Fault> {
+    let blocks = stiffness(&deck.mesh, deck.material)?;
+    let mut free = Vec::with_capacity(movements.len() * 3);
+    let mut squares = 0.0;
+    each_free(deck, |node, along| {
+        let stiff = dot(along, pushed(&blocks[node], along));
+        let moved = dot(along, movements[node]);
+        squares += stiff * moved * moved;
+        free.push((node, along, stiff.sqrt()));
+    });
+    let whole = f64::sqrt(squares);
+    let mut left = Misses::default();
+    for (node, along, root) in free {
+        let own = MOST_MISS * own(deck, worked, node, along);
+        let may = ROUNDING * own.max(root * whole);
+        let by = missed(deck, &worked.internal, node, along);
+        left.judge(node, along, by, may, 1.0);
+    }
+    Ok(left)
+}
+
+/// The fault that a study's `solve`th solve has, where it `left` more of its load than a direct
+/// solve can, or `slips`.
+pub(super) fn unbalanced(solve: u32, left: &Misses, slips: &Misses) -> Result<(), Fault> {
+    let misses = left.over + slips.over;
+    if misses == 0 {
+        return Ok(());
+    }
+    let (of, worst) = if worse(slips.worst.times, left.worst.times) {
+        (Missed::Hold, &slips.worst)
+    } else {
+        (Missed::Load, &left.worst)
+    };
+    Err(Fault::Unbalanced {
+        solve,
+        misses,
+        of,
+        times: worst.times,
+        node: worst.node,
+        along: worst.along,
+        by: worst.by,
+        may: worst.may,
     })
+}
+
+/// Calls `with` for each direction `deck` leaves each node free in.
+pub(super) fn each_free(deck: &Deck, mut with: impl FnMut(usize, [f64; 3])) {
+    let mut rows = deck.rows.iter().peekable();
+    let mut held = Vec::new();
+    for node in 0..deck.forces.len() {
+        held.clear();
+        while let Some(row) = rows.next_if(|row| row.node as usize == node) {
+            held.push(row.along);
+        }
+        for along in free(&held) {
+            with(node, along);
+        }
+    }
+}
+
+/// `along`'s sizes, which a sum of sizes is taken along.
+pub(super) fn sizes(along: [f64; 3]) -> [f64; 3] {
+    along.map(f64::abs)
+}
+
+/// The size of what `node`'s force along `along` is a difference of, its load with it.
+fn own(deck: &Deck, worked: &Worked, node: usize, along: [f64; 3]) -> f64 {
+    let size = std::array::from_fn(|axis| {
+        worked.moving[node][axis] + worked.shaping[node][axis] + deck.forces[node][axis].abs()
+    });
+    dot(sizes(along), size)
+}
+
+/// What the force at `node` along `along` misses its load by.
+fn missed(deck: &Deck, internal: &[[f64; 3]], node: usize, along: [f64; 3]) -> f64 {
+    let missed = std::array::from_fn(|axis| internal[node][axis] - deck.forces[node][axis]);
+    dot(along, missed)
 }
 
 /// The size that's usual about each node: the mean over an element's free directions, of the
 /// element there that has the most. A solver works each force from those about it, so where a
 /// node hardly moves, and its own force has next to no rounding, it still has some of theirs.
-fn usual(deck: &Deck, sums: &[(usize, [f64; 3], f64, f64)]) -> Vec<f64> {
+fn usual(deck: &Deck, sums: &[(usize, [f64; 3], f64)]) -> Vec<f64> {
     let mut at = vec![(0.0, 0.0); deck.forces.len()];
-    for &(node, .., size) in sums {
+    for &(node, _, size) in sums {
         at[node].0 += size;
         at[node].1 += 1.0;
     }
@@ -164,39 +244,50 @@ fn usual(deck: &Deck, sums: &[(usize, [f64; 3], f64, f64)]) -> Vec<f64> {
 }
 
 /// How many directions missed by more than they may, and the worst of all that were judged.
-#[derive(Default)]
-struct Misses {
-    over: u64,
-    worst: Miss,
+#[derive(Debug, Default)]
+pub(super) struct Misses {
+    pub over: u64,
+    pub worst: Miss,
 }
 
-#[derive(Default)]
-struct Miss {
-    node: usize,
-    along: [f64; 3],
-    by: f64,
-    worth: f64,
-    times: f64,
+#[derive(Debug, Default)]
+pub(super) struct Miss {
+    pub node: usize,
+    pub along: [f64; 3],
+    pub by: f64,
+    /// How much it may.
+    pub may: f64,
+    /// How many times that it does.
+    pub times: f64,
 }
 
 impl Misses {
-    /// Takes `node`'s miss `by` along `along`, where rounding is `worth` that much. Both are
-    /// along a line `long` times a unit, and are told along a unit.
-    fn judge(&mut self, node: usize, along: [f64; 3], by: f64, worth: f64, long: f64) {
+    /// Takes `node`'s miss `by` along `along`, where `may` is the most it can be, and says
+    /// whether it's the worst so far. Both are along a line `long` times a unit, and are told
+    /// along a unit.
+    fn judge(&mut self, node: usize, along: [f64; 3], by: f64, may: f64, long: f64) -> bool {
         let by = by.abs();
-        if !within(by, MOST_MISS * worth) {
+        // Past what a double holds, nothing is known of either.
+        if !within(by, may) || !may.is_finite() {
             self.over += 1;
         }
-        let times = if by == 0.0 { 0.0 } else { by / worth };
-        if worse(times, self.worst.times) {
+        let times = if by == 0.0 { 0.0 } else { by / may };
+        let worst = worse(times, self.worst.times);
+        if worst {
             self.worst = Miss {
                 node,
                 along,
                 by: by / long,
-                worth: worth / long,
+                may: may / long,
                 times,
             };
         }
+        worst
+    }
+
+    /// The worst, as a multiple of a sixteenth of what it may be: 16 is the most that passes.
+    pub fn reads(&self) -> f64 {
+        MOST_MISS * self.worst.times
     }
 }
 
@@ -204,33 +295,4 @@ impl Misses {
 /// than any that is.
 fn worse(times: f64, than: f64) -> bool {
     !within(times, than) && !than.is_nan()
-}
-
-/// The node that moves farthest, the first of those alike, and how far.
-fn farthest(movements: &[[f64; 3]]) -> (usize, f64) {
-    let mut farthest = (0, 0.0);
-    for (node, moved) in movements.iter().enumerate() {
-        let size = norm(*moved);
-        if size > farthest.1 {
-            farthest = (node, size);
-        }
-    }
-    farthest
-}
-
-fn swallowed(
-    deck: &Deck,
-    farthest: (usize, f64),
-    rounding: f64,
-    work: f64,
-    roughest: usize,
-) -> Fault {
-    let nodes = deck.mesh.nodes();
-    Fault::Swallowed {
-        rounding,
-        work,
-        moved: farthest.1,
-        moved_at: nodes[farthest.0],
-        roughest_at: nodes[roughest],
-    }
 }

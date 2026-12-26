@@ -22,7 +22,7 @@ use std::process::Command;
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
-use silico_core::simulation::{Deck, Fault, Solved};
+use silico_core::simulation::{Deck, Fault, Judged, Solved};
 use silico_core::simulation_worker::{SolveLimits, SolverOutput, Solving};
 use silico_core::worker::WorkerKiller;
 use silico_core::{Error, ErrorCode};
@@ -80,12 +80,14 @@ fn by_itself(deck: &Deck, threads: &str) -> (String, Vec<u8>) {
     (String::from_utf8(ended.stdout).unwrap(), results)
 }
 
-/// A golden deck, and its answer where that counts.
+/// A golden deck, and its answer, which there's no doubt of.
 fn sound(name: &str) -> (Deck, Solved) {
     let deck = golden::deck(name);
-    let solve = run(deck.text(), &["job.frd"]).read(&deck);
-    let solve = solve.unwrap_or_else(|fault| panic!("{name}: {fault:?}"));
-    (deck, solve)
+    let movements = run(deck.text(), &["job.frd"]).movements(&deck).unwrap();
+    match Judged::first(deck.clone(), movements) {
+        Ok(Judged::Given(solve)) => (deck, solve),
+        other => panic!("{name}: {other:?}"),
+    }
 }
 
 /// The results past their heading, whose lines hold the date and the time.
@@ -95,11 +97,12 @@ fn past_heading(results: &[u8]) -> &[u8] {
 }
 
 /// Each deck solved twice, by the worker's `ccx` and by one that's alone: the same bytes of
-/// results, the words of one that finished, and its input as it was given. The core then counts
-/// every answer but that of the body adrift.
+/// results, the words of one that finished, and its input as it was given. The core then has no
+/// doubt of any answer but that of the body adrift, whose loads cancel: whatever moves it does no
+/// work, so rounding may be all there is of where it went.
 #[test]
 fn every_golden_deck_comes_back_whole_and_is_judged_as_it_should_be() {
-    let mut counted = BTreeSet::new();
+    let (mut given, mut doubted) = (BTreeSet::new(), BTreeSet::new());
     for name in golden::names() {
         let deck = golden::deck(&name);
         let output = run(deck.text(), &["job.frd", "job.inp", "job.nothing"]);
@@ -117,16 +120,16 @@ fn every_golden_deck_comes_back_whole_and_is_judged_as_it_should_be() {
             "{name}'s results aren't those `ccx` leaves by itself"
         );
 
-        match output.read(&deck) {
-            Ok(_) => {
-                counted.insert(name);
-            }
-            Err(Fault::Swallowed { .. }) if name == "adrift" => {}
+        let movements = output.movements(&deck).unwrap();
+        match Judged::first(deck, movements) {
+            Ok(Judged::Given(_)) => given.insert(name),
+            Ok(Judged::Doubted(_)) => doubted.insert(name),
             Err(fault) => panic!("{name}: {fault:?}"),
-        }
+        };
     }
+    assert_eq!(doubted, ["adrift".to_string()].into());
     assert_eq!(
-        counted.iter().map(String::as_str).collect::<Vec<_>>(),
+        given.iter().map(String::as_str).collect::<Vec<_>>(),
         [
             "bar",
             "bar-turned",
@@ -232,7 +235,7 @@ fn a_deck_the_solver_refuses_is_said_in_its_own_words() {
     let bad = deck.text().replace("*CLOAD\n", "*CLOAD\n4000,1,1\n");
     let output = run(&bad, &["job.frd"]);
     assert_eq!(output.exit, 201, "{}", output.said);
-    let Err(Fault::Refused { complaint }) = output.read(&deck) else {
+    let Err(Fault::Refused { complaint }) = output.movements(&deck) else {
         panic!("{output:?}");
     };
     assert!(

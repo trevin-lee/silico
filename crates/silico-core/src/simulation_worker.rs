@@ -2,7 +2,7 @@
 //! deck solved by CalculiX's solver, `ccx`, which the worker runs in a private directory. The
 //! core makes the directory and removes it, sets the time and the memory, kills the worker and
 //! `ccx` as one group, and words what went wrong. Whether what `ccx` left is an answer is for
-//! its reader to say ([`SolverOutput::read`]).
+//! its reader to say ([`SolverOutput::movements`]).
 
 use std::io;
 use std::os::unix::fs::DirBuilderExt as _;
@@ -16,7 +16,7 @@ use silico_protocol::{
     format_significant,
 };
 
-use crate::simulation::{Answer, Deck, Fault, Solved, solved};
+use crate::simulation::{Answer, Deck, Fault, movements};
 use crate::worker::{
     Advice, Executable, FAULTS, Worker, WorkerKiller, WorkerKind, broken_worker, describe_signal,
     disk_full, lock, shortage,
@@ -80,9 +80,9 @@ pub struct SolverOutput {
 }
 
 impl SolverOutput {
-    /// What its first file, `ccx`'s results for `deck`, comes to, if it counts (section 7).
-    /// Whatever it says on its error stream is read as what it prints is.
-    pub fn read(&self, deck: &Deck) -> Result<Solved, Fault> {
+    /// Each node's movement, from its first file, `ccx`'s results for `deck`, if it's an answer
+    /// to that (section 7.2). Whatever it says on its error stream is read as what it prints is.
+    pub fn movements(&self, deck: &Deck) -> Result<Vec<[f64; 3]>, Fault> {
         let said = format!("{}{}", self.said, self.complained);
         let results = self.files.first().and_then(Option::as_ref);
         let answer = Answer {
@@ -90,7 +90,7 @@ impl SolverOutput {
             said: &said,
             results: results.map(Blob::as_bytes),
         };
-        solved(deck, &answer)
+        movements(deck, &answer)
     }
 }
 

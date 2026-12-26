@@ -12,8 +12,8 @@ type Square = [[f64; 3]; 3];
 /// Where the four points an element is worked at are, as their share of the corner each is
 /// nearest, (5 + 3√5) ÷ 20, and of the other three, (5 − √5) ÷ 20. `ccx` 2.24 integrates its
 /// stiffness at the same ones.
-const NEAR: f64 = 0.585_410_196_624_968_4;
-const FAR: f64 = 0.138_196_601_125_010_5;
+pub(super) const NEAR: f64 = 0.585_410_196_624_968_4;
+pub(super) const FAR: f64 = 0.138_196_601_125_010_5;
 
 /// Each point's part of the integral over an element, as a share of the Jacobian's
 /// determinant there: a quarter of the sixth its corners' box has.
@@ -39,6 +39,8 @@ pub(super) struct Worked {
     /// and its last bits multiply the whole movement.
     pub shaping: Vec<[f64; 3]>,
     pub stress: Vec<NodeStress>,
+    /// The greatest size of any of the stress's six parts, at any of the points.
+    pub sharpest: f64,
 }
 
 /// The stress at a node, from every element that has it.
@@ -71,6 +73,7 @@ pub(super) fn work(mesh: &Mesh, material: Lame, movements: &[[f64; 3]]) -> Resul
             };
             nodes
         ],
+        sharpest: 0.0,
     };
     let mut having = vec![0_u32; nodes];
     let slopes = points().map(slopes);
@@ -85,6 +88,9 @@ pub(super) fn work(mesh: &Mesh, material: Lame, movements: &[[f64; 3]]) -> Resul
             };
             let forces = at.forces(material, &places, &moved, slopes);
             *stress = forces.stress;
+            for part in stress {
+                worked.sharpest = worked.sharpest.max(part.abs());
+            }
             for (k, &node) in has.iter().enumerate() {
                 for axis in 0..3 {
                     worked.internal[node][axis] += forces.internal[k][axis];
@@ -110,6 +116,38 @@ pub(super) fn work(mesh: &Mesh, material: Lame, movements: &[[f64; 3]]) -> Resul
         stress.mean = stress.mean.map(|sum| sum / f64::from(having));
     }
     Ok(worked)
+}
+
+/// The stiffness's own block at each of `mesh`'s nodes: the force a movement of that node by
+/// itself brings on it is the block times the movement, in newtons a millimetre.
+pub(super) fn stiffness(mesh: &Mesh, material: Lame) -> Result<Vec<Tensor>, Fault> {
+    let (nodes, elements) = (mesh.nodes.len(), mesh.elements.len());
+    let _span = tracing::debug_span!("work_stiffness", nodes, elements).entered();
+    let mut blocks = vec![[0.0; 6]; nodes];
+    let slopes = points().map(slopes);
+    for (element, has) in mesh.elements.iter().enumerate() {
+        let has = has.map(|node| node as usize);
+        let places = has.map(|node| mesh.nodes[node]);
+        for slopes in &slopes {
+            let at = Point::new(&places, slopes).ok_or(Fault::Folded { element })?;
+            for (node, [x, y, z]) in has.into_iter().zip(at.gradients) {
+                // (λ + μ) g ⊗ g + μ |g|² I, for a node whose shape function's gradient is g.
+                let across = at.volume * (material.lambda + material.mu);
+                let all = at.volume * material.mu * (x * x + y * y + z * z);
+                let block = &mut blocks[node];
+                for (sum, by) in block
+                    .iter_mut()
+                    .zip([x * x, y * y, z * z, x * y, y * z, z * x])
+                {
+                    *sum += across * by;
+                }
+                for sum in &mut block[..3] {
+                    *sum += all;
+                }
+            }
+        }
+    }
+    Ok(blocks)
 }
 
 /// The von Mises stress of `stress`.
@@ -178,7 +216,7 @@ impl Mesh {
 
 /// How each corner's share changes along the element's own three axes, which run from its
 /// first corner to the others.
-const CORNERS: [[f64; 3]; 4] = [
+pub(super) const CORNERS: [[f64; 3]; 4] = [
     [-1.0, -1.0, -1.0],
     [1.0, 0.0, 0.0],
     [0.0, 1.0, 0.0],
@@ -342,8 +380,8 @@ fn strained(lambda: f64, mu: f64, a: &Square) -> Tensor {
     ]
 }
 
-/// `stress` times the vector `g`.
-fn pushed(stress: &Tensor, g: [f64; 3]) -> [f64; 3] {
+/// `stress`, or any tensor like it, times the vector `g`.
+pub(super) fn pushed(stress: &Tensor, g: [f64; 3]) -> [f64; 3] {
     let [x, y, z, xy, yz, zx] = *stress;
     [
         x * g[0] + xy * g[1] + zx * g[2],

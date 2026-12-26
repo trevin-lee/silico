@@ -20,18 +20,22 @@
 
 mod balance;
 mod deck;
+mod doubt;
 mod element;
 mod fault;
 mod holds;
 mod loads;
 mod mend;
 mod meshed;
+mod missed;
 mod number;
+mod pairs;
 mod place;
 mod reactions;
 mod results;
 mod sizes;
 mod skin;
+mod solves;
 #[cfg(test)]
 mod tests;
 mod unsound;
@@ -44,6 +48,7 @@ use crate::document::Proportion;
 
 pub use balance::Balance;
 pub use deck::{Deck, FixtureKind, ShownFixture, ShownLoad, Static};
+pub use doubt::Doubt;
 pub use element::{NodeStress, Tensor, von_mises};
 pub use fault::{Fault, Missed};
 pub use holds::{Fixture, Freedom, Holds, Motion, MotionKind, Nearly, RollersFace};
@@ -52,13 +57,14 @@ pub use mend::Straightened;
 pub use meshed::{Meshed, Piece, Sound};
 pub use place::{Greatest, Place, Within};
 pub use reactions::Reactions;
-pub use results::Answer;
+pub use results::{Answer, movements};
 pub use sizes::{Sizes, automatic_size};
 pub use skin::{Facet, Skin};
+pub use solves::{Doubted, Judged};
 pub use unsound::Unsound;
 pub use wrench::Wrench;
 
-/// A solve that counts.
+/// What a study's solves come to, once that's an answer to give.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Solved {
     /// How far each node moves.
@@ -68,6 +74,16 @@ pub struct Solved {
     pub internal: Vec<[f64; 3]>,
     pub stress: Vec<NodeStress>,
     pub balance: Balance,
+    /// What there was to doubt of the first answer, if anything.
+    // SEAM: SIM.9's result carries it, with `solves` and `corrected`, and its contract holds
+    // their names. Where it's the balance's alone, the run's details say that the first solve
+    // didn't balance, was corrected, and should be reported.
+    pub doubt: Doubt,
+    /// How many solves it took: 1, and 2 or 3 of one that was in doubt.
+    pub solves: u32,
+    /// The most any correction of it came to, as a share of the greatest movement or of the
+    /// greatest stress there, whichever is more. 0 of a first answer.
+    pub corrected: f64,
 }
 
 impl Solved {
@@ -82,22 +98,11 @@ impl Solved {
             internal: worked.internal,
             stress: worked.stress,
             balance: Balance::default(),
+            doubt: Doubt::default(),
+            solves: 0,
+            corrected: 0.0,
         })
     }
-}
-
-/// Reads `ccx`'s `answer` to `deck`, works the stresses out from it, and judges whether they
-/// hold the loads. A solve that doesn't counts for nothing, so none of it is given.
-pub fn solved(deck: &Deck, answer: &Answer<'_>) -> Result<Solved, Fault> {
-    let movements = results::movements(deck, answer)?;
-    let worked = element::work(&deck.mesh, deck.material, &movements)?;
-    let balance = balance::balance(deck, &movements, &worked)?;
-    Ok(Solved {
-        movements,
-        internal: worked.internal,
-        stress: worked.stress,
-        balance,
-    })
 }
 
 /// A mesh of ten-node tetrahedra: each element's corners, then the midnodes of its edges 1–2,

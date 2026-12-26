@@ -42,7 +42,7 @@ const MOVEMENTS: [&str; 5] = [
 /// Each node's movement, from what `ccx` answered to `deck`. Refused unless it finished
 /// with no error and no warning, its file is whole, the nodes there are the deck's to the
 /// bit, and every node's movement is there once and finite.
-pub(super) fn movements(deck: &Deck, answer: &Answer<'_>) -> Result<Vec<[f64; 3]>, Fault> {
+pub fn movements(deck: &Deck, answer: &Answer<'_>) -> Result<Vec<[f64; 3]>, Fault> {
     let nodes = deck.mesh.nodes();
     let _span = tracing::debug_span!("read_movements", nodes = nodes.len()).entered();
     // What was wrong is often on the lines after, down to a blank one: the card, or the

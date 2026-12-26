@@ -297,103 +297,91 @@ fn an_answer_has_to_have_finished_and_said_so() {
 #[test]
 fn each_fault_is_said_as_the_design_has_it() {
     let said = |fault: Fault| -> Error {
-        let error = fault.error("y0000001", "y0000001 \"Bracket under load\"", "p0000001");
+        let error = fault.error("y0000001", "y0000001 \"Bracket under load\"");
         assert_eq!(error.feature(), Some("y0000001"));
         error
     };
     let report = "this is a fault in Silico or its solver, not in the study: report it with the deck, which export writes";
-    let swallowed = said(Fault::Swallowed {
-        rounding: 0.1744,
-        work: 10.0,
-        moved: 81.25,
-        moved_at: [500.0, 0.0, 0.2],
-        roughest_at: [2.5, 10.0, 0.1],
-    });
-    assert_eq!(swallowed.code(), ErrorCode::InvalidResult);
+    let mend = "most often this comes of a part that's thin for its length, or held loosely: thicken it, shorten what overhangs, or hold it nearer the load. If no part of it is either, or that doesn't help, it may be a fault in Silico: report it with the deck, which export writes";
+    let unsettled = said(Fault::Unsettled { change: 0.0312 });
+    assert_eq!(unsettled.code(), ErrorCode::InvalidResult);
     assert_eq!(
-        swallowed.message(),
-        "y0000001 \"Bracket under load\": the arithmetic can't carry this solve: its rounding comes to 0.017 of its answer, and a result may carry 0.001"
+        unsettled.message(),
+        "y0000001 \"Bracket under load\": the arithmetic can't carry this solve: after two corrections its answer is still changing by 3.1%, and Silico answers to 0.1%"
     );
     assert_eq!(
-        swallowed.suggestion(),
-        Some(
-            "p0000001 is too thin for its length, or too loosely held, for a solid study in 16 digits: thicken it, shorten what overhangs, or hold it nearer the load"
-        )
+        (unsettled.cause(), unsettled.suggestion()),
+        (None, Some(mend))
     );
-    assert_eq!(
-        swallowed.cause(),
-        Some(
-            "it moves by up to 81.25 mm, at (500, 0, 0.2), and rounding is worth the most at (2.5, 10, 0.1)"
-        )
-    );
-    for (rounding, work) in [(1e-9, 0.0), (f64::NAN, 10.0)] {
-        let swallowed = said(Fault::Swallowed {
-            rounding,
-            work,
-            moved: 1e300,
-            moved_at: [0.0; 3],
-            roughest_at: [0.0; 3],
-        });
-        let words = ": its rounding outweighs its answer, and ";
-        assert!(swallowed.message().contains(words), "{swallowed}");
+    // One just past the limit is given the digits that show it, and a large one two.
+    for (change, percent) in [(0.001_04, "0.104"), (0.001_000_4, "0.10004"), (5.3, "530")] {
+        let unsettled = said(Fault::Unsettled { change });
+        let words = format!(" still changing by {percent}%, ");
+        assert!(unsettled.message().contains(&words), "{unsettled}");
     }
-    // A share just past the limit is given the digits that show it.
-    let part = |rounding: f64| {
-        let swallowed = said(Fault::Swallowed {
-            rounding,
-            work: -1.0,
-            moved: 1.0,
-            moved_at: [0.0; 3],
-            roughest_at: [0.0; 3],
-        });
-        swallowed.message().to_string()
-    };
-    assert!(part(0.001_04).contains(" comes to 0.00104 of its answer, "));
-    assert!(part(0.001_000_4).contains(" comes to 0.0010004 of its answer, "));
-    let unbalanced = |misses: u64| {
+    let uncorrected = |misses| said(Fault::Uncorrected { misses });
+    assert_eq!(uncorrected(3).code(), ErrorCode::InvalidResult);
+    assert_eq!(
+        uncorrected(3).message(),
+        "y0000001 \"Bracket under load\": the arithmetic can't carry this solve: corrected twice, 3 components still miss by more than Silico allows for rounding"
+    );
+    assert_eq!(uncorrected(3).suggestion(), Some(mend));
+    assert!(uncorrected(1).message().ends_with(
+        ": corrected twice, 1 component still misses by more than Silico allows for rounding"
+    ));
+    let unbalanced = |solve, misses| {
         said(Fault::Unbalanced {
+            solve,
             misses,
             of: Missed::Load,
-            times: 41.3,
+            times: 2.58,
             node: 811,
             along: [0.0, -0.0, 1.0],
             by: 4.13e-9,
-            worth: 1e-10,
+            may: 1.6e-9,
         })
     };
-    assert_eq!(unbalanced(3).code(), ErrorCode::InvalidResult);
+    assert_eq!(unbalanced(1, 3).code(), ErrorCode::InvalidResult);
     assert_eq!(
-        unbalanced(3).message(),
-        "y0000001 \"Bracket under load\": the solver's answer doesn't balance the loads: 3 components miss by more than Silico allows for rounding, the worst by 2.6 times what's allowed"
+        unbalanced(1, 3).message(),
+        "y0000001 \"Bracket under load\": the solver's answer to the first solve doesn't balance what it was given: 3 components miss by more than a direct solve's rounding can leave, the worst by 2.6 times that"
     );
-    assert!(unbalanced(1).message().contains(": 1 component misses by "));
-    assert_eq!(unbalanced(3).suggestion(), Some(report));
+    assert!(
+        unbalanced(1, 1)
+            .message()
+            .contains(": 1 component misses by ")
+    );
+    for (solve, words) in [(2, " to the second solve "), (3, " to the third solve ")] {
+        assert!(unbalanced(solve, 1).message().contains(words));
+    }
+    assert_eq!(unbalanced(1, 3).suggestion(), Some(report));
     assert_eq!(
-        unbalanced(3).cause(),
+        unbalanced(1, 3).cause(),
         Some(
-            "node 812 misses its load by 4.1e-9 N along (0, 0, 1): 41 times the 1e-10 N Silico counts as rounding there, and 16 times is allowed"
+            "node 812 misses the load it was given by 4.1e-9 N along (0, 0, 1), and a direct solve's rounding can leave 1.6e-9 N there"
         )
     );
     // A node that slipped is the solver's fault too, and is told from a load by its cause.
     let slipped = said(Fault::Unbalanced {
+        solve: 1,
         misses: 1,
         of: Missed::Hold,
-        times: 16.3,
+        times: 1.017,
         node: 811,
         along: [0.6, 0.0, 0.8],
         by: 1e-6,
-        worth: 6.16e-8,
+        may: 9.83e-7,
     });
     assert!(
         slipped
             .message()
-            .ends_with(", the worst by 1.02 times what's allowed"),
+            .ends_with(", the worst by 1.02 times that"),
         "{slipped}"
     );
     assert_eq!(
         slipped.cause(),
         Some(
-            "node 812 is held along (0.6, 0, 0.8), and moves by 1e-6 mm: 16.3 times the 6.2e-8 mm Silico counts as rounding there, and 16 times is allowed"
+            "node 812 is held along (0.6, 0, 0.8), and moves by 1e-6 mm, and a direct solve's rounding can leave 9.8e-7 mm there"
         )
     );
     let refused = said(Fault::Refused {
@@ -456,7 +444,7 @@ proptest! {
     }
 
     /// Whatever finite movements a solver gives, they're judged, and never a panic: those of a
-    /// bar pulled evenly, each part times any double, balance only if they're the bar's own.
+    /// bar pulled evenly, each part times any double, are given only if they're the bar's own.
     #[test]
     fn any_movements_are_judged(
         times in prop_oneof![prop::num::f64::ANY, -4.0..4.0_f64],
@@ -464,6 +452,7 @@ proptest! {
         prop_assume!(times.is_finite() && (times - 1.0).abs() > 1e-9);
         let (case, moved) = super::judged::pulled(|at| at);
         let moved: Vec<_> = moved.iter().map(|by| by.map(|part| part * times)).collect();
-        prop_assert!(super::judged::answered(&case.deck(), &moved).is_err());
+        let judged = super::judged::first(&case.deck(), &moved);
+        prop_assert!(!matches!(judged, Ok(Judged::Given(_))), "{judged:?}");
     }
 }

@@ -5,6 +5,7 @@
 //!
 //! [`StaticStudy::run`] is the whole of it. Its steps are a run's stages (section 11.1), each a
 //! call of its own, so that a session can say which it's at, keep the mesh, and stop a worker.
+//! Reading a solve may ask for another (section 7.4).
 // SEAM: that session, its results, and the code `mesh_failed` are SIM.9's; a study's other needs
 // (a material, a load that acts) and the names its faces are found by are SIM.8's.
 
@@ -13,8 +14,9 @@ use silico_protocol::{Blob, FaceDescription, ShapeData, format_number};
 use crate::document::Length;
 use crate::mesh_worker::{Mesher, Meshing, NoMesh, StopMesh};
 use crate::simulation::{
-    Deck, Elastic, Fixture, Freedom, Greatest, Holds, Load, Loaded, Motion, MotionKind, Nearly,
-    Reactions, RollersFace, Sizes, Skin, Solved, Sound, Static, Wrench,
+    Deck, Doubted, Elastic, Fault, Fixture, Freedom, Greatest, Holds, Judged, Load, Loaded, Motion,
+    MotionKind, Nearly, Reactions, RollersFace, ShownLoad, Sizes, Skin, Solved, Sound, Static,
+    Wrench,
 };
 use crate::simulation_worker::{Solver, SolverOutput, Solving, StopSolve, study};
 use crate::{Error, ErrorCode, listed};
@@ -86,11 +88,14 @@ impl<'a> StaticStudy<'a> {
     ) -> Result<(Sound, Outcome), Stopped> {
         self.ready().map_err(Stopped::Unready)?;
         let mesh = self.mesh(mesher, &|_| {}).map_err(Stopped::Meshing)?;
-        let answered = self
-            .pose(&mesh)
-            .and_then(|posed| posed.solve(solver, &|_| {}))
-            .map_err(Stopped::Solving)?;
-        let outcome = answered.read().map_err(Stopped::Reading)?;
+        let mut posed = self.pose(&mesh).map_err(Stopped::Solving)?;
+        let outcome = loop {
+            let answered = posed.solve(solver, &|_| {}).map_err(Stopped::Solving)?;
+            match answered.read().map_err(Stopped::Reading)? {
+                Read::Outcome(outcome) => break *outcome,
+                Read::Again(again) => posed = *again,
+            }
+        };
         Ok((mesh, outcome))
     }
 
@@ -130,22 +135,18 @@ impl<'a> StaticStudy<'a> {
         let skin = Skin::new(mesh);
         let holds = Holds::new(&skin, self.body.faces, self.fixtures)?;
         let loaded = Loaded::new(&skin, self.body.faces, self.loads)?;
-        let deck = Deck::write(&Static {
+        let on = OnMesh {
+            called: self.called,
             mesh,
             material: self.material,
-            fixtures: &holds.shown,
-            loads: &loaded.shown,
-            held: &holds.held,
-            forces: &loaded.forces,
-        })?;
+            holds,
+            loaded,
+        };
+        let deck = on.deck(&on.loaded.shown, &on.loaded.forces)?;
         Ok(Posed {
-            on: OnMesh {
-                called: self.called,
-                mesh,
-                holds,
-                loaded,
-            },
+            on,
             deck,
+            doubted: None,
         })
     }
 
@@ -160,16 +161,53 @@ impl<'a> StaticStudy<'a> {
 struct OnMesh<'a, 'm> {
     called: Called<'a>,
     mesh: &'m Sound,
+    material: Elastic,
     holds: Holds,
     loaded: Loaded,
 }
 
-/// A study to be solved.
+impl OnMesh<'_, '_> {
+    /// The study's deck with `forces` on its nodes, which are what `shown` puts there.
+    fn deck(&self, shown: &[ShownLoad], forces: &[[f64; 3]]) -> Result<Option<Deck>, Error> {
+        Deck::write(&Static {
+            mesh: self.mesh,
+            material: self.material,
+            fixtures: &self.holds.shown,
+            loads: shown,
+            held: &self.holds.held,
+            forces,
+        })
+    }
+
+    /// What the study came to, `solved`.
+    fn outcome(self, solved: Solved) -> Result<Outcome, Error> {
+        let Self {
+            called,
+            mesh,
+            holds,
+            loaded,
+            ..
+        } = self;
+        let reactions = Reactions::new(mesh.mesh(), &holds, &loaded, &solved.internal)
+            .map_err(|error| error.with_feature(called.id))?;
+        Ok(Outcome {
+            loads: loaded.loads,
+            reactions,
+            highest_stress: Greatest::stress(mesh, &solved),
+            greatest_movement: Greatest::movement(mesh, &solved),
+            solved,
+        })
+    }
+}
+
+/// A study to be solved, or solved again.
 #[derive(Debug, Clone)]
 pub struct Posed<'a, 'm> {
     on: OnMesh<'a, 'm>,
     /// None where every node is held every way: then nothing moves, and nothing's solved.
     deck: Option<Deck>,
+    /// The answer so far, where the deck is of what that misses.
+    doubted: Option<Doubted>,
 }
 
 impl<'a, 'm> Posed<'a, 'm> {
@@ -180,7 +218,7 @@ impl<'a, 'm> Posed<'a, 'm> {
         solver: &dyn Solver,
         started: &dyn Fn(StopSolve),
     ) -> Result<Answered<'a, 'm>, Error> {
-        let Self { on, deck } = self;
+        let Self { on, deck, doubted } = self;
         let Called { id, name, .. } = on.called;
         let _span = tracing::info_span!("solve_study", study = id).entered();
         let solving = Solving {
@@ -197,6 +235,7 @@ impl<'a, 'm> Posed<'a, 'm> {
         Ok(Answered {
             on,
             answer: answer.transpose()?,
+            doubted,
         })
     }
 }
@@ -206,33 +245,54 @@ impl<'a, 'm> Posed<'a, 'm> {
 pub struct Answered<'a, 'm> {
     on: OnMesh<'a, 'm>,
     answer: Option<(Deck, SolverOutput)>,
+    doubted: Option<Doubted>,
 }
 
-impl Answered<'_, '_> {
-    /// Reads the answer, judges whether it holds the loads, and gives what it comes to.
-    pub fn read(&self) -> Result<Outcome, Error> {
-        let OnMesh {
-            called,
-            mesh,
-            holds,
-            loaded,
-        } = &self.on;
-        let _span = tracing::info_span!("read_study", study = called.id).entered();
-        let solved = match &self.answer {
-            None => Solved::still(mesh.mesh()),
-            Some((deck, output)) => output.read(deck),
+/// What reading an answer comes to.
+#[derive(Debug, Clone)]
+pub enum Read<'a, 'm> {
+    Outcome(Box<Outcome>),
+    /// The answer is in doubt, and this is what it misses, to be solved in its turn.
+    Again(Box<Posed<'a, 'm>>),
+}
+
+impl<'a, 'm> Answered<'a, 'm> {
+    /// Reads the answer, judges it, and gives what it comes to, or what's to be solved first.
+    pub fn read(self) -> Result<Read<'a, 'm>, Error> {
+        let Called { id, name, .. } = self.on.called;
+        let _span = tracing::info_span!("read_study", study = id).entered();
+        let judged = match self.answer {
+            None => Solved::still(self.on.mesh.mesh()).map(Judged::Given),
+            Some((deck, output)) => judge(deck, &output, self.doubted),
         };
-        let solved = solved
-            .map_err(|fault| fault.error(called.id, &study(called.id, called.name), called.body))?;
-        let reactions = Reactions::new(mesh.mesh(), holds, loaded, &solved.internal)
-            .map_err(|error| error.with_feature(called.id))?;
-        Ok(Outcome {
-            loads: loaded.loads.clone(),
-            reactions,
-            highest_stress: Greatest::stress(mesh, &solved),
-            greatest_movement: Greatest::movement(mesh, &solved),
-            solved,
-        })
+        let judged = judged.map_err(|fault| {
+            let error = fault.error(id, &study(id, name));
+            tracing::info!(%error, "a study came to nothing");
+            error
+        })?;
+        match judged {
+            Judged::Given(solved) => {
+                let outcome = self.on.outcome(solved)?;
+                Ok(Read::Outcome(Box::new(outcome)))
+            }
+            Judged::Doubted(doubted) => {
+                let deck = self.on.deck(&[], doubted.missed());
+                Ok(Read::Again(Box::new(Posed {
+                    deck: deck.map_err(|error| error.with_feature(id))?,
+                    on: self.on,
+                    doubted: Some(doubted),
+                })))
+            }
+        }
+    }
+}
+
+/// Judges `output`, the solver's answer to `deck`: the study's own, or of what `doubted` misses.
+fn judge(deck: Deck, output: &SolverOutput, doubted: Option<Doubted>) -> Result<Judged, Fault> {
+    let movements = output.movements(&deck)?;
+    match doubted {
+        None => Judged::first(deck, movements),
+        Some(doubted) => doubted.corrected(&deck, &movements),
     }
 }
 

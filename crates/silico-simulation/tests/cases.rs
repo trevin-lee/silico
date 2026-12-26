@@ -9,7 +9,9 @@
 //! macOS (.github/workflows/calculix.yml):
 //!   pixi run ccx && pixi run cargo build -p silico-kernel --bin silico-kernel-worker &&
 //!   pixi run cargo test -p silico-simulation --test cases
-//! It prints how far each value is from its own by hand, and what each solve cost.
+//! It prints how far each value is from its own by hand, what each solve cost, how many a study
+//! took, and what there was to doubt of its first answer; and what the balance read of every
+//! solve, where SILICO_LOG is silico_core::simulation=info.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 #[path = "common/bench.rs"]
@@ -36,7 +38,8 @@ use silico_core::document::{Length, Proportion};
 use silico_core::kernel::KernelWorker;
 use silico_core::mesh_worker::Mesher;
 use silico_core::simulation::{
-    Along, Balance, Deck, Elastic, Fixture, ForceLoad, Held, Load, Loaded, Share, Skin, Static,
+    Along, Deck, Elastic, Fixture, ForceLoad, Held, Judged, Load, Loaded, Share, Skin, Solved,
+    Static,
 };
 use silico_core::simulation_worker::{
     SimulationWorkers, SolveLimits, Solver, SolverOutput, Solving, StopSolve,
@@ -99,6 +102,7 @@ impl Solver for Costed {
 
 impl Road {
     fn new(shapes: BTreeMap<String, Shape>) -> Self {
+        silico_core::logging::init();
         Self {
             kernel: KernelWorker::start().unwrap(),
             bench: Bench::new(),
@@ -167,12 +171,13 @@ fn held_to(case: &Case, road: &mut Road) -> Vec<String> {
         sizes.push(Length::rounded(size.mm() / 2.0).unwrap());
     }
     let meshes = sizes.into_iter().map(|size| {
-        let found = on
-            .run(loads, size)
-            .unwrap_or_else(|stopped| panic!("{}: {stopped:?}", case.name));
-        case.expected.iter().map(|row| found.read(row)).collect()
+        let found = on.run(loads, size)?;
+        Ok(case.expected.iter().map(|row| found.read(row)).collect())
     });
-    judge(case, &meshes.collect::<Vec<_>>())
+    match meshes.collect::<Result<Vec<_>, Stopped>>() {
+        Ok(meshes) => judge(case, &meshes),
+        Err(stopped) => vec![format!("{}: {stopped:?}", case.name)],
+    }
 }
 
 /// What's wrong with what holds a body under each of `in_turn`'s loads alone.
@@ -219,7 +224,7 @@ fn refused(on: &OnBody<'_>, loads: &[file::Load], words: &str, size: Length) -> 
     let name = &on.case.name;
     match on.run(loads, size) {
         Err(Stopped::Reading(error)) => {
-            say(&format!("  {error}: {}", error.cause().unwrap()));
+            say(&format!("  {error}"));
             let right = error.code() == ErrorCode::InvalidResult && error.message().contains(words);
             if right {
                 Vec::new()
@@ -294,7 +299,7 @@ impl<'a> OnBody<'a> {
         };
         let (mesh, outcome) = study.run(&mesher(name, shape, built), solver)?;
         assert_eq!(mesh.straightened().elements, 0, "{}", case.name);
-        say_balance(&case.name, &outcome.solved.balance);
+        say_solved(&case.name, &outcome.solved);
         let mut shares = BTreeMap::new();
         if let [Load::Force(force)] = &loads[..] {
             for (face, share) in force.shares(&built.faces).unwrap() {
@@ -376,12 +381,19 @@ fn elastic(case: &Case) -> Elastic {
     }
 }
 
-/// Prints what rounding did to a solve (section 7.4).
-fn say_balance(name: &str, balance: &Balance) {
+/// Prints what rounding did to a study's solves (section 7.4). None is a fault that was put
+/// right: where nothing about the part accounts for a first answer that doesn't balance, the
+/// deck is wrong, or the solver.
+fn say_solved(name: &str, solved: &Solved) {
+    let (balance, doubt) = (&solved.balance, solved.doubt);
     say(&format!(
-        "  {name}: the worst force off by {:.2} roundings and the worst hold by {:.2}; rounding moves {:.1e} of the {:.4e} N mm its loads do",
-        balance.missed, balance.slipped, balance.rounding, balance.work
+        "  {name}: {} solves, corrected by up to {:.2e}, doubted for {doubt:?}: far {:.2e}, long {:.0}; the worst force off by {:.2} roundings and the worst hold by {:.2}",
+        solved.solves, solved.corrected, balance.far, balance.long, balance.missed, balance.slipped
     ));
+    assert!(
+        !doubt.is_the_balances_alone(),
+        "{name}'s first solve lost some of its load"
+    );
 }
 
 /// NAFEMS LE10, whose holds no study can ask for: the deck, the solve, and the stress alone.
@@ -438,25 +450,40 @@ fn le10(case: &Case, solver: &dyn Solver) -> Vec<Vec<Read>> {
         orientation: FaceOrientation::Forward,
     };
     let loaded = Loaded::new(&Skin::new(&mesh), &[described.clone(), described], &[down]).unwrap();
-    let deck = Deck::write(&Static {
-        mesh: &mesh,
-        material: elastic(case),
-        fixtures: &[],
-        loads: &loaded.shown,
-        held: &held.collect(),
-        forces: &loaded.forces,
-    });
-    let deck = deck.unwrap().unwrap();
-    let solving = Solving {
-        id: "y0000001",
-        name: &case.name,
-        nodes: mesh.mesh().nodes().len() as u64,
-        elements: mesh.mesh().elements().len() as u64,
+    let held = held.collect();
+    let solved = |forces: &[[f64; 3]]| {
+        let deck = Deck::write(&Static {
+            mesh: &mesh,
+            material: elastic(case),
+            fixtures: &[],
+            loads: &[],
+            held: &held,
+            forces,
+        });
+        let deck = deck.unwrap().unwrap();
+        let solving = Solving {
+            id: "y0000001",
+            name: &case.name,
+            nodes: mesh.mesh().nodes().len() as u64,
+            elements: mesh.mesh().elements().len() as u64,
+        };
+        let text = Blob::inline(deck.text().as_bytes().to_vec());
+        let output = solver.solve_deck(text, solving, &|_| {}).unwrap();
+        let movements = output.movements(&deck).unwrap();
+        (deck, movements)
     };
-    let text = Blob::inline(deck.text().as_bytes().to_vec());
-    let output = solver.solve_deck(text, solving, &|_| {}).unwrap();
-    let solve = output.read(&deck).unwrap();
-    say_balance(&case.name, &solve.balance);
+    let (deck, movements) = solved(&loaded.forces);
+    let mut judged = Judged::first(deck, movements).unwrap();
+    let solve = loop {
+        match judged {
+            Judged::Given(solve) => break solve,
+            Judged::Doubted(doubted) => {
+                let (deck, movements) = solved(doubted.missed());
+                judged = doubted.corrected(&deck, &movements).unwrap();
+            }
+        }
+    };
+    say_solved(&case.name, &solve);
     let read = |row: &Expected| match row.at {
         Where::At(point) => vec![at_point(&mesh, &solve, row, point)],
         _ => panic!("{} is read at a point", case.name),

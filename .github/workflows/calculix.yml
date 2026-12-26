@@ -142,12 +142,13 @@ jobs:
             "$RUNNER_TEMP/worker"
       # Each answer by hand (tests/simulation/cases.json), by the whole road of a static study
       # beneath the document: the kernel's worker makes each body. How far each value is from its
-      # own, and what each solve cost, are printed.
+      # own, what each solve cost, and what the balance read of it, are printed.
       - name: The answers by hand, from a body to its stress
         timeout-minutes: 45
         env:
           CARGO_INCREMENTAL: "0"
           CARGO_PROFILE_DEV_DEBUG: "0"
+          SILICO_LOG: silico_core::simulation=info
         run: |
           set -euo pipefail
           pixi run cargo build -p silico-kernel --bin silico-kernel-worker

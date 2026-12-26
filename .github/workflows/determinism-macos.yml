@@ -172,7 +172,8 @@ jobs:
           filter='test(/^expr::reference::/) | test(/^simulation::tests::/)'
           pixi run cargo nextest list -p silico-core --lib -E "$filter" --message-format oneline >"$RUNNER_TEMP/listed"
           cat "$RUNNER_TEMP/listed"
-          for group in expr::reference:: simulation::tests::golden:: simulation::tests::judged::; do
+          for group in expr::reference:: simulation::tests::golden:: simulation::tests::judged:: \
+            simulation::tests::missed:: simulation::tests::corrected::; do
             grep -qF "silico-core $group" "$RUNNER_TEMP/listed" || { echo "no test selected for $group" >&2; exit 1; }
           done
           pixi run cargo nextest run --no-fail-fast --no-tests=fail -p silico-core --lib -E "$filter"

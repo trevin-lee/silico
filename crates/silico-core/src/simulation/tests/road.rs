@@ -444,7 +444,7 @@ fn a_run_that_stops_says_at_which_stage() {
     );
     assert!(
         error.message().starts_with(
-            "y0000001 \"Bracket under load\": the solver's answer doesn't balance the loads"
+            "y0000001 \"Bracket under load\": the solver's answer to the first solve doesn't balance"
         ),
         "{error}"
     );
