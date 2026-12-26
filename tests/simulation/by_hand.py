@@ -265,6 +265,17 @@ def sleeved_bar():
     return shape(held["pads"] + free["pads"], faces, held["volume"] + free["volume"], sum(f["area"] for f in faces.values()))
 
 
+def strip_from_block(block, strip):
+    """A block, and a strip out of the middle of its side at x1, each given long, wide, and high."""
+    (a, w, h), (long, wide, thin) = ((D(v) for v in part) for part in (block, strip))
+    block, strip = box(a, w, h), box(long, wide, thin, (a, (w - wide) / 2, (h - thin) / 2))
+    faces = {name: block["faces"][name] for name in ("x0", "y0", "y1", "z0", "z1")}
+    faces["step"] = face([1, 0, 0], w * h - wide * thin, [a, w / 2, h / 2])
+    faces["end"] = strip["faces"]["x1"]
+    faces.update({f"strip_{name}": strip["faces"][name] for name in ("y0", "y1", "z0", "z1")})
+    return shape(block["pads"] + strip["pads"], faces, block["volume"] + strip["volume"], sum(f["area"] for f in faces.values()))
+
+
 BLOCK, BLOCK_CENTRE = stepped()
 SHAPES = {
     "bar": box(100, 10, 10),
@@ -277,8 +288,9 @@ SHAPES = {
     "stepped_block": BLOCK,
     "strip_1": box(300, 20, 1),
     "strip_1_far": box(300, 20, 1, (1000, 1000, 1000)),
+    "strip_from_block": strip_from_block((100, 100, 60), (50, 30, "0.02")),
     "strip_thinnest": box(300, 12, D("0.3")),
-    "strip_too_thin": box(500, 10, D("0.2")),
+    "strip_too_thin": box(500, 10, D("0.05")),
 }
 
 
@@ -502,18 +514,29 @@ def cases():
         ("thin_block", "block", 1000, [fixed("x0")], "x1", "the stout one the others are set against", None, "5e-12"),
         ("thin_strip_1", "strip_1", D("0.1"), [fixed("x0")], "x1", "300 times as long as deep", None, "1e-5"),
         ("thin_strip_1_far", "strip_1_far", D("0.1"), [fixed("x0")], "x1", "the same, its corner at (1000, 1000, 1000)", None, "1e-5"),
-        ("thin_strip_thinnest", "strip_thinnest", D("0.01"), [fixed("x0")], "x1", "1,000 times as long as deep, so its reactions are good to fewer digits", None, "2e-4"),
+        ("thin_strip_thinnest", "strip_thinnest", D("0.01"), [fixed("x0")], "x1", "1,000 times as long as deep, so it's in doubt, and solved again for what it misses. As first solved its reactions are only good to 1.4e-5", None, "2e-9"),
         ("thin_bar_sleeved", "bar_sleeved", 100, [fixed("x0", "y0", "y1", "z0", "z1")], "end", "held on every side for 250 of its 300", None, "2e-12"),
         ("thin_plate_200000_nodes", "plate_fine", 100, [fixed("x0")], "x1", "of at least 200,000 nodes, at this size. A plate and not a block, since a block of so many needs more memory than half a hosted runner's 16 GB", 2, "1e-7"),
-        ("thin_strip_refused", "strip_too_thin", D("0.001"), [fixed("x0")], "x1", "2,500 times as long as deep: rounding is worth more than a thousandth of its load, so there's no reaction to say", None, None),
+        ("thin_strip_from_block", "strip_from_block", D("0.001"), [fixed("z0")], "end", "a strip 2,500 times as long as deep, out of the side of a block held by its base. As first solved, forces in the block miss their loads by nine times what an answer that's given may, which is rounding and no fault. It's corrected by 1.1% and then by 0.011%", 20, "2e-5"),
+        ("thin_strip_refused", "strip_too_thin", D("0.00001"), [fixed("x0")], "x1", "10,000 times as long as deep: by a beam's formula its end goes down 19.05 mm, and corrected twice its answer is still changing by 59%, so there's no reaction to say", None, None),
     ]
     for name, shape_, newtons, fixtures, end, what, size, bound in thin:
         centre = SHAPES[shape_]["faces"][end]["centre"]
         refused = name.endswith("refused")
         out = [] if refused else rests("every fixture", [(centre, (0, 0, -D(newtons)))], bound)
         more = {"size": size} if size else {}
-        more.update({"refused": "the arithmetic can't carry this solve"} if refused else {})
+        more.update({"refused": "the arithmetic can't carry this solve: after two corrections its answer is still changing by"} if refused else {})
         case(name, "what rounding does to a thin part", EXACT, shape_, {**material, "poisson_ratio": D("0.3")}, fixtures, [force(newtons, [end], "z", True)], out, "One end fixed and the other pushed down: " + what + ".", **more)
+    long, wide, deep, newtons, young = D(300), D(12), D("0.3"), D("0.01"), D(210000)
+    down = newtons * long**3 / (3 * young * wide * deep**3 / 12) + 6 * newtons * long / (5 * young / 2 * wide * deep)
+    source = "beam theory, with shear: at a Poisson's ratio of 0 the held end resists nothing it leaves out. What's left is the mesh's own error, h^2 / (4 L^2) for elements in each of which the bend is even: 8.2e-6 for the 175 along the strip"
+    end = (long, wide / 2, deep / 2)
+    out = [
+        says("movement_along", {"at": list(end)}, -down, "mm", "-F L^3 / (3 E I) - 6 F L / (5 G A)", source, "1e-5", along=[0, 0, 1]),
+        *rests("every fixture", [(end, (0, 0, -newtons))], "1e-7", kind=EXACT),
+    ]
+    note = "One end fixed and the other pushed down: 1,000 times as long as deep. As first solved its end is some 5e-5 off, five times the bound. Corrected once, it's as good as its mesh."
+    case("thin_strip_corrected", "what rounding does to a thin part", THEORY, "strip_thinnest", {**material, "poisson_ratio": 0}, [fixed("x0")], [force(newtons, ["x1"], "z", True)], out, note)
     return sorted(made, key=lambda c: c["name"])
 
 

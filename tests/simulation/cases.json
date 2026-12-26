@@ -159,6 +159,25 @@
         "z1": {"normal": [0, 0, 1], "area": 6000, "centre": [1150, 1010, 1001]}
       }
     },
+    "strip_from_block": {
+      "pads": [{"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0], "outline": [[0, 0], [100, 0], [100, 100], [0, 100]], "vector": [0, 0, 60]}, {"origin": [100, 35, 29.99], "x": [1, 0, 0], "y": [0, 1, 0], "outline": [[0, 0], [50, 0], [50, 30], [0, 30]], "vector": [0, 0, 0.02]}],
+      "volume": 600030,
+      "area": 47002,
+      "automatic_size": 8.434467,
+      "faces": {
+        "end": {"normal": [1, 0, 0], "area": 0.6, "centre": [150, 50, 30]},
+        "step": {"normal": [1, 0, 0], "area": 5999.4, "centre": [100, 50, 30]},
+        "strip_y0": {"normal": [0, -1, 0], "area": 1, "centre": [125, 35, 30]},
+        "strip_y1": {"normal": [0, 1, 0], "area": 1, "centre": [125, 65, 30]},
+        "strip_z0": {"normal": [0, 0, -1], "area": 1500, "centre": [125, 50, 29.99]},
+        "strip_z1": {"normal": [0, 0, 1], "area": 1500, "centre": [125, 50, 30.01]},
+        "x0": {"normal": [-1, 0, 0], "area": 6000, "centre": [0, 50, 30]},
+        "y0": {"normal": [0, -1, 0], "area": 6000, "centre": [50, 0, 30]},
+        "y1": {"normal": [0, 1, 0], "area": 6000, "centre": [50, 100, 30]},
+        "z0": {"normal": [0, 0, -1], "area": 10000, "centre": [50, 50, 0]},
+        "z1": {"normal": [0, 0, 1], "area": 10000, "centre": [50, 50, 60]}
+      }
+    },
     "strip_thinnest": {
       "pads": [{"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0], "outline": [[0, 0], [300, 0], [300, 12], [0, 12]], "vector": [0, 0, 0.3]}],
       "volume": 1080,
@@ -174,17 +193,17 @@
       }
     },
     "strip_too_thin": {
-      "pads": [{"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0], "outline": [[0, 0], [500, 0], [500, 10], [0, 10]], "vector": [0, 0, 0.2]}],
-      "volume": 1000,
-      "area": 10204,
-      "automatic_size": 2.020297,
+      "pads": [{"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0], "outline": [[0, 0], [500, 0], [500, 10], [0, 10]], "vector": [0, 0, 0.05]}],
+      "volume": 250,
+      "area": 10051,
+      "automatic_size": 2.005094,
       "faces": {
-        "x0": {"normal": [-1, 0, 0], "area": 2, "centre": [0, 5, 0.1]},
-        "x1": {"normal": [1, 0, 0], "area": 2, "centre": [500, 5, 0.1]},
-        "y0": {"normal": [0, -1, 0], "area": 100, "centre": [250, 0, 0.1]},
-        "y1": {"normal": [0, 1, 0], "area": 100, "centre": [250, 10, 0.1]},
+        "x0": {"normal": [-1, 0, 0], "area": 0.5, "centre": [0, 5, 0.025]},
+        "x1": {"normal": [1, 0, 0], "area": 0.5, "centre": [500, 5, 0.025]},
+        "y0": {"normal": [0, -1, 0], "area": 25, "centre": [250, 0, 0.025]},
+        "y1": {"normal": [0, 1, 0], "area": 25, "centre": [250, 10, 0.025]},
         "z0": {"normal": [0, 0, -1], "area": 5000, "centre": [250, 5, 0]},
-        "z1": {"normal": [0, 0, 1], "area": 5000, "centre": [250, 5, 0.2]}
+        "z1": {"normal": [0, 0, 1], "area": 5000, "centre": [250, 5, 0.05]}
       }
     }
   },
@@ -720,16 +739,46 @@
       "note": "One end fixed and the other pushed down: the same, its corner at (1000, 1000, 1000)."
     },
     {
+      "name": "thin_strip_corrected",
+      "row": "what rounding does to a thin part",
+      "kind": "theory",
+      "shape": "strip_thinnest",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0},
+      "fixtures": [{"type": "fixed", "faces": ["x0"]}],
+      "loads": [{"type": "force", "force": 0.01, "share": "each", "faces": ["x1"], "along": "z", "reversed": true}],
+      "expected": [
+        {"what": "movement_along", "along": [0, 0, 1], "where": {"at": [300, 6, 0.15]}, "value": -15.873025396825397, "unit": "mm", "formula": "-F L^3 / (3 E I) - 6 F L / (5 G A)", "source": "beam theory, with shear: at a Poisson's ratio of 0 the held end resists nothing it leaves out. What's left is the mesh's own error, h^2 / (4 L^2) for elements in each of which the bend is even: 8.2e-6 for the 175 along the strip", "bound": 0.00001},
+        {"what": "force", "where": "every fixture", "value": [0, 0, 0.01], "unit": "N", "formula": "the loads' force and moment, turned round", "source": "statics", "kind": "exact", "bound": 0.0000001},
+        {"what": "moment", "where": "every fixture", "value": [0.00006, -0.003, 0], "unit": "N m", "formula": "the loads' force and moment, turned round", "source": "statics", "kind": "exact", "bound": 0.0000001}
+      ],
+      "note": "One end fixed and the other pushed down: 1,000 times as long as deep. As first solved its end is some 5e-5 off, five times the bound. Corrected once, it's as good as its mesh."
+    },
+    {
+      "name": "thin_strip_from_block",
+      "row": "what rounding does to a thin part",
+      "kind": "exact",
+      "shape": "strip_from_block",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "fixed", "faces": ["z0"]}],
+      "loads": [{"type": "force", "force": 0.001, "share": "each", "faces": ["end"], "along": "z", "reversed": true}],
+      "size": 20,
+      "expected": [
+        {"what": "force", "where": "every fixture", "value": [0, 0, 0.001], "unit": "N", "formula": "the loads' force and moment, turned round", "source": "statics", "bound": 0.00002},
+        {"what": "moment", "where": "every fixture", "value": [0.00005, -0.00015, 0], "unit": "N m", "formula": "the loads' force and moment, turned round", "source": "statics", "bound": 0.00002}
+      ],
+      "note": "One end fixed and the other pushed down: a strip 2,500 times as long as deep, out of the side of a block held by its base. As first solved, forces in the block miss their loads by nine times what an answer that's given may, which is rounding and no fault. It's corrected by 1.1% and then by 0.011%."
+    },
+    {
       "name": "thin_strip_refused",
       "row": "what rounding does to a thin part",
       "kind": "exact",
       "shape": "strip_too_thin",
       "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.3},
       "fixtures": [{"type": "fixed", "faces": ["x0"]}],
-      "loads": [{"type": "force", "force": 0.001, "share": "each", "faces": ["x1"], "along": "z", "reversed": true}],
-      "refused": "the arithmetic can't carry this solve",
+      "loads": [{"type": "force", "force": 0.00001, "share": "each", "faces": ["x1"], "along": "z", "reversed": true}],
+      "refused": "the arithmetic can't carry this solve: after two corrections its answer is still changing by",
       "expected": [],
-      "note": "One end fixed and the other pushed down: 2,500 times as long as deep: rounding is worth more than a thousandth of its load, so there's no reaction to say."
+      "note": "One end fixed and the other pushed down: 10,000 times as long as deep: by a beam's formula its end goes down 19.05 mm, and corrected twice its answer is still changing by 59%, so there's no reaction to say."
     },
     {
       "name": "thin_strip_thinnest",
@@ -740,10 +789,10 @@
       "fixtures": [{"type": "fixed", "faces": ["x0"]}],
       "loads": [{"type": "force", "force": 0.01, "share": "each", "faces": ["x1"], "along": "z", "reversed": true}],
       "expected": [
-        {"what": "force", "where": "every fixture", "value": [0, 0, 0.01], "unit": "N", "formula": "the loads' force and moment, turned round", "source": "statics", "bound": 0.0002},
-        {"what": "moment", "where": "every fixture", "value": [0.00006, -0.003, 0], "unit": "N m", "formula": "the loads' force and moment, turned round", "source": "statics", "bound": 0.0002}
+        {"what": "force", "where": "every fixture", "value": [0, 0, 0.01], "unit": "N", "formula": "the loads' force and moment, turned round", "source": "statics", "bound": 0.000000002},
+        {"what": "moment", "where": "every fixture", "value": [0.00006, -0.003, 0], "unit": "N m", "formula": "the loads' force and moment, turned round", "source": "statics", "bound": 0.000000002}
       ],
-      "note": "One end fixed and the other pushed down: 1,000 times as long as deep, so its reactions are good to fewer digits."
+      "note": "One end fixed and the other pushed down: 1,000 times as long as deep, so it's in doubt, and solved again for what it misses. As first solved its reactions are only good to 1.4e-5."
     }
   ]
 }

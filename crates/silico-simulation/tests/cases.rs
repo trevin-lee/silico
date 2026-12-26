@@ -394,6 +394,17 @@ fn say_solved(name: &str, solved: &Solved) {
         !doubt.is_the_balances_alone(),
         "{name}'s first solve lost some of its load"
     );
+    // What three of the notes say happened, and whether a force missed its load by too much.
+    let noted = match name {
+        "thin_strip_corrected" | "thin_strip_thinnest" => (2, false),
+        "thin_strip_from_block" => (3, true),
+        _ => return,
+    };
+    assert_eq!(
+        (solved.solves, doubt.balance),
+        noted,
+        "{name} isn't as its note has it"
+    );
 }
 
 /// NAFEMS LE10, whose holds no study can ask for: the deck, the solve, and the stress alone.
