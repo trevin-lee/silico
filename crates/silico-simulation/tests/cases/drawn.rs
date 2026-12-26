@@ -50,9 +50,15 @@ impl Drawer<'_> {
                 _ => false,
             })
         };
-        let faces = (1..).zip(&self.built.faces);
+        let holds = |name: &String| {
+            self.shape.faces[name].ends.is_none_or(|[near, far]| {
+                let mut parts = side.iter().flat_map(|at| at.iter().zip(near).zip(far));
+                parts.all(|((at, near), far)| (near - 1e-9..=far + 1e-9).contains(at))
+            })
+        };
+        let faces = (1..).zip(self.built.faces.iter().zip(&self.built.names));
         let on: Vec<u32> = faces
-            .filter(|(_, face)| on(&face.surface))
+            .filter(|(_, (face, name))| on(&face.surface) && holds(name))
             .map(|(number, _)| number)
             .collect();
         match on[..] {

@@ -58,14 +58,14 @@ fn plates(each: &[[[f64; 2]; 2]], deep: f64) -> Shape {
             outline: corners.map(Step::To).into(),
             vector: [0.0, 0.0, deep],
         });
-        let ends = [[near[0], near[1], 0.0], [far[0], far[1], deep]];
-        let size: [f64; 3] = std::array::from_fn(|axis| ends[1][axis] - ends[0][axis]);
+        let [low, high] = [[near[0], near[1], 0.0], [far[0], far[1], deep]];
+        let size: [f64; 3] = std::array::from_fn(|axis| high[axis] - low[axis]);
         body.volume += size[0] * size[1] * size[2];
         for (axis, name) in ["x", "y", "z"].into_iter().enumerate() {
             for (side, outward) in [-1.0, 1.0].into_iter().enumerate() {
-                let mut centre =
-                    std::array::from_fn(|axis| f64::midpoint(ends[0][axis], ends[1][axis]));
-                centre[axis] = ends[side][axis];
+                let mut ends = [low, high];
+                ends[1 - side][axis] = ends[side][axis];
+                let centre = std::array::from_fn(|k| f64::midpoint(ends[0][k], ends[1][k]));
                 let on = |[near, far]: &&[[f64; 2]; 2]| {
                     (0..2).all(|k| (near[k]..=far[k]).contains(&centre[k]))
                 };
@@ -81,6 +81,7 @@ fn plates(each: &[[[f64; 2]; 2]], deep: f64) -> Shape {
                     radius: None,
                     area,
                     centre,
+                    ends: Some(ends),
                 };
                 body.faces.insert(format!("{number}{name}{side}"), face);
             }
@@ -264,13 +265,15 @@ fn a_force_may_miss_by_what_rounding_is_usual_about_it() {
 #[test]
 fn a_force_where_nothing_moves_may_miss_by_a_little_of_the_loads() {
     let corners = [
-        [[0.0, 0.0], [20.0, 20.0]],
+        [[0.0, 0.0], [20.0, 8.0]],
+        [[0.0, 8.0], [20.0, 12.0]],
+        [[0.0, 12.0], [20.0, 20.0]],
         [[20.0, 8.0], [70.0, 12.0]],
         [[70.0, 8.0], [80.0, 12.0]],
     ];
-    let fixtures = json!([{"type": "fixed", "faces": ["1z0"]}]);
+    let fixtures = json!([{"type": "fixed", "faces": ["1z0", "2z0", "3z0"]}]);
     let loads =
-        json!([{"type": "pressure", "pressure": 1, "faces": ["3y0", "3y1"], "reversed": false}]);
+        json!([{"type": "pressure", "pressure": 1, "faces": ["5y0", "5y1"], "reversed": false}]);
     let outcome = run(
         plates(&corners, 2.0),
         4.0,

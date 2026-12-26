@@ -72,6 +72,9 @@ pub struct Face {
     pub radius: Option<f64>,
     pub area: f64,
     pub centre: [f64; 3],
+    /// Its two far corners, where others are in its plane. No shape of the file's has such.
+    #[serde(skip)]
+    pub ends: Option<[[f64; 3]; 2]>,
 }
 
 #[derive(Deserialize)]
