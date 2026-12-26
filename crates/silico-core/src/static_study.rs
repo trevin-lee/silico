@@ -273,6 +273,11 @@ impl<'a, 'm> Answered<'a, 'm> {
         match judged {
             Judged::Given(solved) => {
                 let outcome = self.on.outcome(solved)?;
+                tracing::info!(
+                    solves = outcome.solved.solves,
+                    corrected = outcome.solved.corrected,
+                    "a study was answered"
+                );
                 Ok(Read::Outcome(Box::new(outcome)))
             }
             Judged::Doubted(doubted) => {

@@ -38,9 +38,20 @@ pub struct Doubted {
 /// How large a correction is beside the answer it makes, each as a share of the greatest
 /// component there.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Change {
-    movement: f64,
-    stress: f64,
+pub(super) struct Change {
+    pub movement: f64,
+    pub stress: f64,
+}
+
+impl Change {
+    fn most(self) -> f64 {
+        self.movement.max(self.stress)
+    }
+
+    /// Whether the answer has settled: neither share is more than the last correction may be.
+    pub fn settled(self) -> bool {
+        within(self.most(), MOST_CHANGE)
+    }
 }
 
 impl Judged {
@@ -145,10 +156,8 @@ impl Doubted {
             allowed_by = ?part,
             "a study's answer was corrected"
         );
-        let change = change.movement.max(change.stress);
-        self.corrected = self.corrected.max(change);
-        let settled = within(change, MOST_CHANGE);
-        if settled && misses.over == 0 {
+        self.corrected = self.corrected.max(change.most());
+        if change.settled() && misses.over == 0 {
             return Ok(Judged::Given(given(
                 self.movements,
                 worked,
@@ -162,16 +171,19 @@ impl Doubted {
             self.missed = self.deck.missed(&self.movements)?;
             return Ok(Judged::Doubted(self));
         }
-        Err(if settled {
+        Err(if change.settled() {
             Fault::Uncorrected {
                 misses: misses.over,
             }
         } else {
-            Fault::Unsettled { change }
+            Fault::Unsettled {
+                change: change.most(),
+            }
         })
     }
 }
 
+/// The answer that's given, once `solves` have been.
 fn given(
     movements: Vec<[f64; 3]>,
     worked: Worked,

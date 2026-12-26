@@ -5,6 +5,7 @@ use silico_protocol::Blob;
 
 use super::super::*;
 use super::body::{flat, round, sides};
+use super::corrected::logged;
 use super::decks::one_element;
 use super::meshed::{pyramid, sides_of_a_block, sides_of_the_pyramid};
 use super::road::{BAR, ID, Meshes, Solves, bar, moved, pull, rollers, studied};
@@ -190,6 +191,22 @@ fn an_answer_that_isnt_this_studys_is_refused() {
         );
     }
     run(&rollers(&[1, 3, 5]), &[pull()], right).unwrap();
+}
+
+/// The log's last line of a study that comes to nothing is why.
+#[test]
+fn a_study_that_comes_to_nothing_is_logged_with_why() {
+    let nothing = SolverOutput {
+        files: vec![None],
+        ..bar().1
+    };
+    let (stopped, log) = logged(|| run(&rollers(&[1, 3, 5]), &[pull()], nothing));
+    let Err(Stopped::Reading(error)) = stopped else {
+        panic!("{stopped:?}");
+    };
+    let last = log.last().unwrap();
+    assert!(last.contains("a study came to nothing"), "{last}");
+    assert!(last.contains(error.message()), "{last}");
 }
 
 /// A fixture or a face the caller gave no name is said by its number.

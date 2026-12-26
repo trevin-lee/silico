@@ -35,7 +35,8 @@ pub struct Balance {
     /// The force that misses its load by the most, as a multiple of what rounding is worth
     /// there: at most 16, or the answer isn't given.
     pub missed: f64,
-    /// And the same of how far a held node moves along what holds it, in any of the solves.
+    /// And the same of how far a held node moves along what holds it, the most in any of the
+    /// solves.
     pub slipped: f64,
 }
 
@@ -153,6 +154,11 @@ pub(super) fn left(deck: &Deck, movements: &[[f64; 3]], worked: &Worked) -> Resu
         free.push((node, along, stiff.sqrt()));
     });
     let whole = f64::sqrt(squares);
+    if !whole.is_finite() {
+        return Err(Fault::Unread {
+            cause: "it moves nodes farther than a double's square can hold".into(),
+        });
+    }
     let mut left = Misses::default();
     for (node, along, root) in free {
         let own = MOST_MISS * own(deck, worked, node, along);
@@ -267,8 +273,7 @@ impl Misses {
     /// along a unit.
     fn judge(&mut self, node: usize, along: [f64; 3], by: f64, may: f64, long: f64) -> bool {
         let by = by.abs();
-        // Past what a double holds, nothing is known of either.
-        if !within(by, may) || !may.is_finite() {
+        if !within(by, may) {
             self.over += 1;
         }
         let times = if by == 0.0 { 0.0 } else { by / may };

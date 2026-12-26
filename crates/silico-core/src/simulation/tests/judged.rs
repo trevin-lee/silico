@@ -261,29 +261,60 @@ fn a_row_that_isnt_kept_is_a_miss() {
     }
 }
 
-/// A body that slid 10¹⁰ mm off its roller: its strain is lost in the last digits of its
-/// movement, and whatever the forces look like, it isn't where it's held. The roller has 11 ×
-/// 3 nodes.
+/// A body that slid off a roller, of 11 × 3 nodes, isn't where it's held, whatever its forces
+/// look like. By 1 mm they still balance, and there's nothing to doubt of it. By 10¹⁰ its
+/// strain is lost in the last digits of its movement, and there is.
 #[test]
-fn a_body_that_slid_off_its_roller_is_a_fault_and_no_doubt() {
-    let (case, mut moved) = pulled(|at| at);
-    for by in &mut moved {
-        by[1] += 1e10;
+fn a_body_that_slid_off_its_roller_is_a_fault_in_doubt_or_not() {
+    for (slid, in_doubt) in [(1.0, false), (1e10, true)] {
+        let (case, mut moved) = pulled(|at| at);
+        for by in &mut moved {
+            by[1] += slid;
+        }
+        let deck = case.deck();
+        let worked = work(&deck.mesh, deck.material, &moved).unwrap();
+        let (allowed, _) = allowed(&deck, &worked);
+        let (loads, _) = judged(&deck, &allowed, &worked.internal);
+        let doubt = Doubt::new(
+            far(&deck, &moved, &worked),
+            long(&deck.mesh),
+            loads.over > 0,
+        );
+        assert_eq!(doubt.is_raised(), in_doubt, "{doubt:?}");
+
+        let fault = first(&deck, &moved).unwrap_err();
+        let Fault::Unbalanced {
+            solve,
+            of,
+            misses,
+            by,
+            ..
+        } = fault
+        else {
+            panic!("{fault:?}");
+        };
+        assert_eq!((solve, of), (1, Missed::Hold));
+        assert!(misses == 33 || in_doubt && misses > 33, "{misses}");
+        assert!((by - slid).abs() <= 1e-10 * slid, "{by}");
     }
-    let fault = first(&case.deck(), &moved).unwrap_err();
-    let Fault::Unbalanced {
-        solve,
-        of,
-        misses,
-        by,
-        ..
-    } = fault
-    else {
-        panic!("{fault:?}");
-    };
-    assert_eq!((solve, of), (1, Missed::Hold));
-    assert!(misses >= 33, "{misses}");
-    assert!((by - 1e10).abs() < 1.0, "{by}");
+}
+
+/// Where there's no doubt, an answer is held to the balance alone. The bar's load is 10,000 N,
+/// so any force may miss by 10⁻⁸ N of it: one that misses by half that reads 8 of 16, and is
+/// given, though a direct solve would have left less than a third of what's missing.
+#[test]
+fn an_answer_in_no_doubt_isnt_held_to_what_a_solve_can_leave() {
+    let (mut case, moved) = pulled(|at| at);
+    let mut nodes = case.mesh.nodes().iter();
+    let short = nodes.position(|at| *at == [60.0, 10.0, 10.0]).unwrap();
+    case.forces[short][1] = 5e-9;
+    let deck = case.deck();
+    let worked = work(&deck.mesh, deck.material, &moved).unwrap();
+    let left = left(&deck, &moved, &worked).unwrap();
+    assert_eq!((left.over, left.worst.node), (1, short));
+    assert!(left.reads() > 48.0, "{}", left.reads());
+    let reads = answered(&deck, &moved).unwrap().balance.missed;
+    assert!((reads / 8.0 - 1.0).abs() < 1e-3, "{reads}");
 }
 
 /// Loads that all fall on held nodes move nothing, and that balances: 0 is within 0.
@@ -552,16 +583,34 @@ fn what_no_load_accounts_for_is_in_doubt() {
     assert!(far(&case.deck(), &movements, &worked).is_nan());
 }
 
-/// So is a solve whose rounding can't be told: what may be left of its load isn't finite.
+/// An answer that moves the bar's far corner by 10¹⁰⁰ mm is told by what misses its load, there
+/// or at a node beside it. By 10²⁰⁰ what rounding is worth can't be worked out, and that's said.
 #[test]
-fn a_solve_past_what_a_double_holds_is_a_fault() {
-    let huge = [1e200, 0.0, 0.0];
-    let (mut case, worked) = made(huge, huge, [0.0; 3]);
-    case.forces[0] = huge;
-    let mut movements = vec![[0.0; 3]; case.mesh.nodes().len()];
-    movements[0] = huge;
-    let left = left(&case.deck(), &movements, &worked).unwrap();
-    assert!(left.over > 0, "{left:?}");
+fn a_movement_past_what_a_double_can_square_is_a_fault() {
+    let with = |far: f64| {
+        let (case, mut moved) = pulled(|at| at);
+        let corner = moved.len() - 1;
+        assert_eq!(case.mesh.nodes()[corner], [100.0, 10.0, 10.0]);
+        moved[corner][2] = far;
+        let fault = first(&case.deck(), &moved).unwrap_err();
+        fault.error("y0000001", "y0000001 \"Bracket\"")
+    };
+    let error = with(1e100);
+    assert!(
+        error
+            .message()
+            .contains("doesn't balance what it was given"),
+        "{error}"
+    );
+    let error = with(1e200);
+    assert_eq!(
+        error.message(),
+        "y0000001 \"Bracket\": the solver's answer isn't whole"
+    );
+    assert_eq!(
+        error.cause(),
+        Some("it moves nodes farther than a double's square can hold")
+    );
 }
 
 /// A mesh is as long as its box's diagonal, and as thin as its thinnest element. A cell of
@@ -587,6 +636,25 @@ fn a_mesh_is_as_long_as_its_thinnest_element_makes_it() {
     // 4.5 in z, beside 3 and 4.
     let by_hand = (9.0 + 16.0 + 20.25_f64).sqrt() / (3.0 * 1.5 / 11.25_f64.sqrt());
     assert!((long(&two) / by_hand - 1.0).abs() < 1e-15, "{}", long(&two));
+}
+
+/// Whichever of an element's faces is its greatest. A corner of a box of 3 × 4 × 12 cut off is
+/// 1 ÷ √(1 ÷ 9 + 1 ÷ 16 + 1 ÷ 144) = 12 ÷ √26 high over the cut, and the box is 13 across. The
+/// corner that's across from the cut is each of the element's four in turn.
+#[test]
+fn an_elements_least_height_is_over_its_greatest_face() {
+    let mut corners = [[0.0; 3], [3.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 12.0]];
+    for _ in 0..4 {
+        corners.rotate_left(1);
+        let edges = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+        let mids = edges
+            .map(|[a, b]| std::array::from_fn(|axis| (corners[a][axis] + corners[b][axis]) / 2.0));
+        let nodes = corners.into_iter().chain(mids).collect();
+        let element = Mesh::new(nodes, vec![std::array::from_fn(|k| k as u32)]).unwrap();
+        let by_hand = 13.0 * 26.0_f64.sqrt() / 12.0;
+        let long = long(&element);
+        assert!((long / by_hand - 1.0).abs() < 1e-14, "{corners:?}: {long}");
+    }
 }
 
 /// A load and a hold that both miss are two misses, and the one that's told is the worse,

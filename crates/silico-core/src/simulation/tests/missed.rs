@@ -59,6 +59,16 @@ fn a_sum_keeps_what_a_double_would_drop() {
     }
 }
 
+/// Two that nearly undo each other leave what's in both of their low doubles: 1 + 2⁻⁵⁴ less
+/// 1 − 2⁻¹⁰⁸ is 2⁻⁵⁴ + 2⁻¹⁰⁸.
+#[test]
+fn a_difference_of_two_that_are_close_keeps_both_low_doubles() {
+    let small = f64::EPSILON / 4.0;
+    let of = |high, low| Pair { high, low };
+    let left = of(1.0, small) - of(1.0, -small * small);
+    assert_eq!(left, of(small, small * small));
+}
+
 /// By hand: 2⁵⁴ less 1 is 3 times 6,004,799,503,160,661, so a third is that over 2⁵⁴ and then
 /// a third of 2⁻⁵⁴. And 1 comes back of a third by every way that uses both of its doubles, to
 /// 30 digits.
@@ -81,6 +91,22 @@ fn a_quotient_has_a_pairs_digits() {
         let off = (back - one).high.abs();
         assert!(off < 1e-30, "{off:e} of 1, by {back:?}");
     }
+}
+
+/// 1 ÷ (1 + t) is 1 − t + t² less what's t³ and smaller. With t = 2⁻⁵³, 1 − t is a double by
+/// itself, and t² is a third one of the quotient's.
+#[test]
+fn a_quotient_has_a_third_double_in_it() {
+    let small = f64::EPSILON / 2.0;
+    let by = Pair {
+        high: 1.0,
+        low: small,
+    };
+    let by_hand = Pair {
+        high: 1.0 - small,
+        low: small * small,
+    };
+    assert_eq!(Pair::from(1.0) / by, by_hand);
 }
 
 /// 5 less 20 times the one is √5, whose square is 5; and an element's four points' shares of

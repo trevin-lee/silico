@@ -79,7 +79,8 @@ pub struct Solved {
     // their names. Where it's the balance's alone, the run's details say that the first solve
     // didn't balance, was corrected, and should be reported.
     pub doubt: Doubt,
-    /// How many solves it took: 1, and 2 or 3 of one that was in doubt.
+    /// How many solves it took: 1, and 2 or 3 of one in doubt that missed anything of its
+    /// loads. 0 where nothing was solved ([`still`](Self::still)).
     pub solves: u32,
     /// The most any correction of it came to, as a share of the greatest movement or of the
     /// greatest stress there, whichever is more. 0 of a first answer.

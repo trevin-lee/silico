@@ -7,12 +7,14 @@ use std::sync::{Arc, Mutex};
 use silico_protocol::Blob;
 use silico_protocol::vec3::dot;
 
-use super::super::balance::{allowed, each_free, judged, left};
+use super::super::balance::{allowed, each_free, judged, left, slips};
 use super::super::element::work;
 use super::super::fault::{MEND, REPORT};
+use super::super::solves::{Change, MOST_CHANGE};
 use super::super::*;
 use super::block::{Case, block_of};
 use super::body::{near, sides};
+use super::judged::turned;
 use super::meshed::{sides_of_a_block, whole};
 use super::road::{Meshes, moved, studied};
 use crate::Error;
@@ -197,25 +199,22 @@ fn strip([long, wide, thin]: [f64; 3], cells: usize, newtons: f64) -> Case {
     case
 }
 
-/// A bar 100 × 10 × 10 pulled along itself by 10,000 N, with a layer of elements `thin` thick
-/// through its middle: stout, and long for its thinnest element.
-fn layered(thin: f64) -> Case {
+/// The mesh of a bar 100 × 10 × 10 with a layer of elements `thin` thick through its middle:
+/// stout, and long for its thinnest element. `set` puts it where a test wants it.
+fn layered(thin: f64, set: impl Fn([f64; 3]) -> [f64; 3]) -> Mesh {
     let z = [0.0, 5.0, 5.0 + thin, 10.0 + thin];
-    let mesh = block_of(
+    block_of(
         [5, 1, 3],
         |_| true,
-        |[x, y, at]| [100.0 * x, 10.0 * y, between(&z, at)],
-    );
-    let mut case = Case::new(mesh);
-    case.fix([1.0, 0.0, 0.0], 0.0);
-    case.load([1.0, 0.0, 0.0], 100.0, [100.0, 0.0, 0.0]);
-    case
+        |[x, y, at]| set([100.0 * x, 10.0 * y, between(&z, at)]),
+    )
 }
 
 fn sound(_: usize, _: &mut [[f64; 3]]) {}
 
-/// The strip out of a block at 0.2 mm, 0.05, and 0.01, by the harness the rule was measured with
-/// (docs/design/simulation.md, section 7.4), from these answers.
+/// The strip out of a block at 0.2 mm, 0.05, and 0.01. What these tests say the harness has was
+/// worked from their own solver's answers by the one that measured the rule (section 7.4 of
+/// docs/design/simulation.md), which is Python's and isn't in this repository.
 const GIVEN_AT_TWO: f64 = 0.2;
 const GIVEN_AT_THREE: f64 = 0.05;
 const NEVER_SETTLED: f64 = 0.01;
@@ -236,7 +235,7 @@ fn alike(got: f64, harness: f64) {
 }
 
 /// What `f` does, and each line it logs at the usual level.
-fn logged<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+pub(super) fn logged<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
     #[derive(Clone, Default)]
     struct Log(Arc<Mutex<Vec<u8>>>);
     impl std::io::Write for Log {
@@ -271,9 +270,10 @@ fn said<'a>(line: &'a str, name: &str) -> &'a str {
     after.split(' ').next().unwrap()
 }
 
-/// The strip's end goes down by 238 mm by hand, and what its forces round by reaches the block's
-/// nodes, which move by next to nothing. So the block misses by ten times what an answer that's given may, by 0.01
-/// of what a direct solve can leave, and by next to nothing once it's corrected.
+/// The strip's end goes down by 238 mm by hand, and what its forces round by reaches the
+/// block's nodes, which move by next to nothing. So the block misses by ten times what an answer
+/// that's given may, by 0.01 of what a direct solve can leave, and by next to nothing once it's
+/// corrected.
 #[test]
 fn what_a_limp_strip_leaves_in_its_block_is_a_doubt_and_no_fault() {
     let case = strip_out_of_a_block(GIVEN_AT_TWO, 5, 1.0);
@@ -320,7 +320,8 @@ fn what_a_limp_strip_leaves_in_its_block_is_a_doubt_and_no_fault() {
 
 /// By hand, F L³ ÷ (3 E I) + 6 F L ÷ (5 G A) less the mesh's own share of it, h² ÷ (4 L²): a
 /// strip 3,333 times as long as thick, at a Poisson's ratio of 0, whose held end resists nothing
-/// that leaves out. As first solved it's 0.7% off, and corrected once 5 × 10⁻⁵.
+/// that leaves out. As first solved it's 0.7% off, and corrected once 5 × 10⁻⁵, 150 times less.
+/// So what it's off by once it's corrected twice, 9 × 10⁻⁶, is what else the mesh does.
 #[test]
 fn a_thin_strip_corrected_twice_bends_as_it_does_by_hand() {
     let (case, by_hand) = even_strip();
@@ -437,7 +438,9 @@ fn a_later_solve_of_another_load_is_a_fault() {
 /// not 16 times what the node's own sums round by, it reads 80.06.
 #[test]
 fn a_force_only_the_whole_bodys_rounding_tells_is_a_fault() {
-    let case = layered(0.02);
+    let mut case = Case::new(layered(0.02, |at| at));
+    case.fix([1.0, 0.0, 0.0], 0.0);
+    case.load([1.0, 0.0, 0.0], 100.0, [100.0, 0.0, 0.0]);
     let short = node(&case, [60.0, 0.0, 10.02]);
     let run = run(&case, |solve, forces| {
         if solve == 1 {
@@ -495,8 +498,15 @@ fn a_doubt_the_balance_alone_raises_is_told() {
     };
     assert_eq!((solved.doubt, solved.solves), (doubt, 2));
     alike(solved.corrected, 1.162_48e-8);
-    let given: f64 = solved.internal.iter().map(|force| force[2]).sum();
-    assert!(given.abs() < 1e-11, "{given:e} N is left over");
+    // The load's own nodes push back with all of it that isn't on the held back.
+    let on_top = |forces: &[[f64; 3]]| {
+        let nodes = case.mesh.nodes().iter().zip(forces);
+        let on = nodes.filter(|(at, _)| at[0] > 0.0 && at[2] == 21.0);
+        on.map(|(_, force)| force[2]).sum::<f64>()
+    };
+    let (load, given) = (on_top(&case.forces), on_top(&solved.internal));
+    assert!(load < -5e-9, "{load:e}");
+    assert!((given / load - 1.0).abs() < 1e-3, "{given:e} of {load:e} N");
     let warned: Vec<_> = log.iter().filter(|line| line.contains("WARN")).collect();
     let [warned] = warned[..] else {
         panic!("{log:#?}");
@@ -507,6 +517,77 @@ fn a_doubt_the_balance_alone_raises_is_told() {
         warned.contains("a study's first solve doesn't balance"),
         "{warned}"
     );
+}
+
+/// The last correction may be a thousandth of the movement and of the stress, and of neither a
+/// bit more.
+#[test]
+fn an_answer_has_settled_where_both_shares_are_small() {
+    let settled = |movement, stress| Change { movement, stress }.settled();
+    assert_eq!(MOST_CHANGE, 0.001);
+    assert!(settled(0.001, 0.001));
+    assert!(!settled(0.001_f64.next_up(), 0.0));
+    assert!(!settled(0.0, 0.001_f64.next_up()));
+}
+
+/// A strip whose load is all on its held end is as long for its thinnest element as it ever
+/// was, and its answer, that nothing moves, misses nothing. So there's nothing to solve again.
+#[test]
+fn an_answer_in_doubt_that_misses_nothing_is_given() {
+    let mut case = strip([100.0, 10.0, 0.03], 5, 0.0);
+    case.load([1.0, 0.0, 0.0], 0.0, [5.0, -7.0, 3.0]);
+    let run = run(&case, sound);
+    let solved = run.ended.unwrap();
+    let doubt = Doubt {
+        far: false,
+        long: true,
+        balance: false,
+    };
+    assert_eq!((solved.doubt, solved.solves), (doubt, 1));
+    assert_eq!(solved.corrected, 0.0);
+    assert!(solved.movements.iter().all(|by| *by == [0.0; 3]));
+}
+
+/// The bar turned, on three rollers that no axis is along, whose rows are kept to a few
+/// roundings in each solve: the most of any of them is what's told. And if the second takes the
+/// whole bar a millionth of a millimetre off a roller, nothing about its forces shows it.
+#[test]
+fn every_solve_keeps_what_holds_the_body() {
+    let mut case = Case::new(layered(0.02, turned));
+    let [x, y, z] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(turned);
+    for side in [x, y, z] {
+        case.roll(side, 0.0);
+    }
+    case.load(x, 100.0, x.map(|along| 100.0 * along));
+    let run = run(&case, sound);
+    let solved = run.ended.unwrap();
+    assert!(solved.doubt.long);
+    let slipped = run
+        .solves
+        .iter()
+        .map(|of| slips(&of.deck, &of.moved).reads());
+    let slipped: Vec<_> = slipped.collect();
+    assert_eq!(slipped.len(), solved.solves as usize);
+    assert!(slipped[1] > slipped[0], "{slipped:?}");
+    assert_eq!(
+        solved.balance.slipped,
+        slipped.into_iter().fold(0.0, f64::max)
+    );
+
+    let [first, second, ..] = &run.solves[..] else {
+        panic!("one solve");
+    };
+    let judged = Judged::first(first.deck.clone(), first.moved.clone()).unwrap();
+    let Judged::Doubted(doubted) = judged else {
+        panic!("no doubt");
+    };
+    let slid = |by: &[f64; 3]| std::array::from_fn(|axis| by[axis] + 1e-6 * x[axis]);
+    let slid: Vec<_> = second.moved.iter().map(slid).collect();
+    let fault = doubted.corrected(&second.deck, &slid).unwrap_err();
+    let Fault::Unbalanced { solve, of, .. } = fault else {
+        panic!("{fault:?}");
+    };
+    assert_eq!((solve, of), (2, Missed::Hold));
 }
 
 /// A solver that takes its loads from the deck's own text, as `ccx` does, and keeps each deck.
@@ -538,7 +619,8 @@ impl Solver for Reads {
 }
 
 /// The even strip as a study: its solver is given three decks, the second and third of them
-/// for what the answer so far misses, and it moves as it does by hand.
+/// for what the answer so far misses, and it moves as it does by hand. The log's last line says
+/// that it was answered.
 #[test]
 fn a_study_in_doubt_is_solved_again_by_the_decks_it_writes() {
     let (case, by_hand) = even_strip();
@@ -557,17 +639,24 @@ fn a_study_in_doubt_is_solved_again_by_the_decks_it_writes() {
         along: Along::Direction([0.0, 0.0, 1.0]),
         reversed: true,
     });
-    let (_, outcome) = studied(
-        &sides(size, |at| at),
-        &sides_of_a_block(),
-        &[Fixture::Fixed(vec![1])],
-        &[push],
-        |study| {
-            let material = case.material;
-            StaticStudy { material, ..study }.run(&mesher, &solver)
-        },
-    )
-    .unwrap();
+    let (run, log) = logged(|| {
+        studied(
+            &sides(size, |at| at),
+            &sides_of_a_block(),
+            &[Fixture::Fixed(vec![1])],
+            &[push],
+            |study| {
+                let material = case.material;
+                StaticStudy { material, ..study }.run(&mesher, &solver)
+            },
+        )
+    });
+    let (_, outcome) = run.unwrap();
+    let last = log.last().unwrap();
+    assert!(last.contains("a study was answered"), "{last}");
+    assert_eq!(said(last, "solves"), "3");
+    let corrected = said(last, "corrected").parse::<f64>().unwrap();
+    assert_eq!(corrected, outcome.solved.corrected);
     let [first, second, third] = &solver.asked.lock().unwrap()[..] else {
         panic!("not three solves");
     };
