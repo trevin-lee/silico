@@ -186,7 +186,7 @@ FreeCAD and SolidWorks both let the edit through and leave the load dangling. A 
 
 **A `normal` force on a face that isn't flat is refused.** It has no one direction, and on a whole hole it comes to nothing. The refusal hands over the pressure that does what was meant: 500 N over 314.159265 mm² is 1.591549 MPa. FreeCAD takes the first face's direction and says nothing. Allowing it later is free; the reverse isn't.
 
-**2.2 A pressure** is ∫N p n dA over the facets, n dA from the facet's own two tangents, which the same six points integrate exactly. A facet's six nodes are put in the order its own element has that face's in, seen from outside, so n points out whatever order the mesher gave them. **Gravity** is ∫N ρ a dV over the elements, by one fixed rule of degree 5, scaled so the body's nodal forces sum to exactly its mass, as `mass_properties` gives it, × the acceleration. Both reach the deck as nodal forces the core worked out, never as `*DLOAD`, so the core knows the load at every node.
+**2.2 A pressure** is ∫N p n dA over the facets, n dA from the facet's own two tangents, which the same six points integrate exactly. A facet's six nodes are put in the order its own element has that face's in, seen from outside, so n points out whatever order the mesher gave them. **Gravity** is ∫N ρ a dV over the elements, by one fixed rule of degree 5, scaled so the body's nodal forces sum to exactly its mass, as `mass_properties` gives it, × the acceleration. **Each facet and element is summed from its own first corner,** so a load is as exact 10 m from the origin as at it. Summed from places as they stand, it was off by up to 9 × 10⁻¹³ of itself there. That's enough to bend a strip 100 × 20 × 0.05 out of a block by 0.25% of the farthest movement, and nothing would say so. Both reach the deck as nodal forces the core worked out, never as `*DLOAD`, so the core knows the load at every node.
 
 **2.3 Where fixtures meet.** A node on a `fixed` face is fixed, whatever else holds it. A node on rollers is held along the directions their normals add up to, by one rule, which the whole body shares:
 
@@ -374,6 +374,11 @@ It asks less of a worker and decides more in the core, so invariant 2 holds. The
 - A node's internal force is ∫Bᵀσ dV over its elements.
 - **To the nodes:** in each element, the one linear field through its four points. At a corner that's A × its own point's stress + B × the other three's sum, A = (1 + 3√5) ÷ 4 and B = (1 − √5) ÷ 4, or 1.9270509831248424 and −0.30901699437494745, which are `ccx`'s constants unrounded; at a midnode, the mean of its two corners.
 - **Averaged** at each node, midnodes too, as the plain mean over the elements that have it: `ccx`'s rule, and so FreeCAD's (the port note, 4.4). The von Mises stress is of the averaged tensor: √(((σx − σy)² + (σy − σz)² + (σz − σx)²) ÷ 2 + 3(τxy² + τyz² + τzx²)). Each node also keeps the least and the greatest of its elements' own, so what an average hides is in the read.
+
+**Two sums do go from the origin,** though a load's don't (2.2), and each costs only what's shown:
+
+- **The Jacobian,** here as in `ccx`. The two round apart, so their stiffnesses do, and R counts just that, as the shape's part (7.4). Its 16 was measured so. Taken from a corner, the core's would round less and `ccx`'s as much as before, so an answer would miss by about as much. It puts a stress off by some 10⁻¹¹ of itself 10 m out (by hand).
+- **A reaction's moment** (7.5), summed about the origin and then moved to `about`. That's off by some 10⁻¹² of the force × the part's size 10 m out (by hand), six digits of it are shown, and nothing is solved from it.
 
 **7.4 An answer counts only if it balances, and one in doubt is corrected.** At every component nothing holds, the internal force must equal the load the core put there, to rounding.
 

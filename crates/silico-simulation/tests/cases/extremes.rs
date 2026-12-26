@@ -408,10 +408,9 @@ fn pressed_strip(from: f64, thin: f64) -> (Solved, f64) {
     (solved, off)
 }
 
-/// A strip 10 m from the origin is loaded as it would be there. Its facets' loads, worked from
-/// places as they stand, are off by 8 × 10⁻¹³ of themselves, and that bends it by 0.9% of the
-/// farthest movement. No correction would show it, since each is asked for the same loads, and
-/// neither would the balance.
+/// A strip 10 m from the origin is loaded as it would be there. Worked from places as they stand,
+/// its facets' loads round enough to bend it by 0.25% of the farthest movement. No correction would
+/// show that, since each is asked for the same loads, and neither would the balance.
 #[test]
 fn a_strip_far_from_the_origin_is_given_as_it_is_by_hand() {
     let (solved, off) = pressed_strip(10_000.0, 0.05);
