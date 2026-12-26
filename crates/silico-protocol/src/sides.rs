@@ -23,15 +23,16 @@ use crate::{ElementRef, MAX_POINT_COORDINATE, NORMAL_LENGTH_TOLERANCE, Refusal};
 /// given ([`SidesTrouble::NoNormal`], [`SidesTrouble::NoDirection`]). An edge that's
 /// approximated runs a little out of its faces, which puts the angle out by half a degree more
 /// at most, or no side is given. What isn't seen is an edge that ends in a hook running
-/// straight back within several degrees (over a crease as sharp as a blade): each way in is
-/// then the way out.
+/// straight back within several degrees (as a boolean could leave over a crease as sharp as a
+/// blade): each way in is then the way out.
 ///
 /// A surface or an edge that goes slower at the point than a 16,384th of the fastest it goes on
 /// the piece of a spline that's beside it, as where a surface closes to a point or two of its
 /// sides run on into one another at its corner, is told from a little way along the edge, within
 /// the first eighth of that piece; and so is one so narrow there, or slow, that poles 1e-5 mm
 /// out, a file's five decimals, could turn it by a tenth of a radian. (A piece too short for
-/// that everywhere is told at the point, if the nearest one that isn't goes the same way.)
+/// that everywhere is told at the point, if the first after it that isn't, or else the first
+/// before it, goes the same way there.)
 /// What it has only nearer the point than that isn't seen, and is what a file's rounding makes
 /// of a point as often as a shape of its own: a tip's poles that are a hair apart, or a hair
 /// past its axis, or an edge that ends in a hook a hair long. It's told as it is just past that,

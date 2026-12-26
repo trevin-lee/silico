@@ -684,8 +684,8 @@ double nearest_parameter(const BRepAdaptor_Curve &curve, const gp_Pnt &point) {
 //   it goes may be the doing of its poles' rounding, or of a tip's being a hair apart or a hair
 //   past its axis. And only where rounding (`RoundingTurns`) and a file's poles being out
 //   (`PolesTurn`) turn it by little.
-// - Where its piece is too short for that, it's read all the same if the nearest long enough is
-//   read so too, where that begins.
+// - Where its piece is too short for that, it's read all the same if the first long enough after
+//   it, or else before it, is read so too, where that begins.
 // - Where it can't be read it's what the readings beside the point tend to (`tends_to`).
 // - One that has turned over since, through where it can't be read, is none.
 constexpr double Slow = 0x1p-14;
@@ -759,8 +759,7 @@ template <typename Weights> double unevenness(const Weights *weights) {
 }
 
 // The piece that holds `at`, between two of `knots`; of one that goes round, on the turn `at` is.
-// If that's shorter than `least`, it's the nearest after it that isn't, or, where all are, before
-// it.
+// If that's shorter than `least`, it's the first after it that isn't, or, where all are, before it.
 Piece piece_between(const TColStd_Array1OfReal &knots, const TColStd_Array1OfInteger &mults,
                     int degree, bool periodic, double at, double least) {
   int i = 0;
@@ -790,8 +789,8 @@ Piece piece_between(const TColStd_Array1OfReal &knots, const TColStd_Array1OfInt
   return piece;
 }
 
-// The piece of `curve`, which goes from `first` to `last`, that holds `at`, or the nearest that's
-// `least` long.
+// The piece of `curve`, which goes from `first` to `last`, that holds `at`, or one beside it
+// that's `least` long.
 Piece piece_of(const Adaptor3d_Curve &curve, double first, double last, double at, double least,
                Sums &sums) {
   switch (curve.GetType()) {
@@ -822,8 +821,8 @@ GeomAdaptor_Surface basis_of(const GeomAdaptor_Surface &offset) {
       offset.LastVParameter());
 }
 
-// The piece of `surface` each way that holds (u, v), or the nearest that's `least_u` or `least_v`
-// long.
+// The piece of `surface` each way that holds (u, v), or one beside it that's `least_u` or
+// `least_v` long.
 std::array<Piece, 2> pieces_of(const GeomAdaptor_Surface &surface, double u, double v,
                                double least_u, double least_v, Sums &sums) {
   const double u0 = surface.FirstUParameter();
@@ -893,7 +892,7 @@ struct Wall {
   double out;
 };
 
-// The one that holds (u, v), or the nearest that's `least_u` and `least_v` long.
+// The one that holds (u, v), or one beside it that's `least_u` and `least_v` long.
 Wall wall_at(const GeomAdaptor_Surface &surface, double u, double v, double least_u = 0.0,
              double least_v = 0.0) {
   Sums sums;
@@ -934,7 +933,7 @@ gp_Vec still(const Heading &reading, double out) {
 }
 
 // The way of a reading at the point asked about, of a piece too short for its poles to be still,
-// if it's `past`'s, what's read of the nearest long enough where that begins.
+// if it's `past`'s, what's read of one beside it that's long enough, where that begins.
 gp_Vec short_way(const Heading &reading, double out, const gp_Vec &past) {
   const bool is =
       reading.turns * out <= Promised && (reading.way - past).Magnitude() <= PolesTurn;

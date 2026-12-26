@@ -1602,6 +1602,156 @@ fn a_knot_a_hair_from_the_next_takes_nothing_from_what_a_wall_is() {
 }
 
 #[test]
+fn short_pieces_in_a_row_at_a_walls_ends_take_nothing_from_it_either() {
+    // `knotted`'s box, its front or its floor with three knots half a thousandth of a millimetre
+    // apart at each end, so that no piece there is long enough to be read by itself, and at the
+    // far end there's none after them: 90 all the same, however fast the front or the floor goes by
+    // its own parameters.
+    let mut asked = Asked::within(PROMISED);
+    let in_by = [5e-4, 1e-3, 1.5e-3];
+    let made = shapes(&format!(
+        "up = V(0, 0, 4)\n\
+         ends = [x / 10 for x in {in_by:?}] + [1 - x / 10 for x in reversed({in_by:?})]\n\
+         for whole in (1, 1000):\n\
+         \x20   for times in (1, 3):\n\
+         \x20       front = Part.LineSegment(V(0, 0, 0), V(10, 0, 0)).toBSpline()\n\
+         \x20       front.increaseDegree(3)\n\
+         \x20       front.scaleKnotsToBounds(0, whole)\n\
+         \x20       for x in ends:\n\
+         \x20           front.insertKnot(x * whole, times, 0)\n\
+         \x20       ring = [V(10, 0, 0), V(10, 10, 0), V(0, 10, 0), V(0, 0, 0)]\n\
+         \x20       rest = [Part.makeLine(p, q) for p, q in zip(ring, ring[1:])]\n\
+         \x20       made.append(Part.Face(Part.Wire([front.toShape()] + rest)).extrude(up))\n\
+         \x20       floor = Part.BSplineSurface()\n\
+         \x20       poles = [[V(10 * i / 3, 10 * j / 3, 0) for j in range(4)] for i in range(4)]\n\
+         \x20       floor.buildFromPolesMultsKnots(poles, [4, 4], [4, 4], [0, whole], [0, whole], False, False, 3, 3)\n\
+         \x20       for x in ends:\n\
+         \x20           floor.insertUKnot(x * whole, times, 0)\n\
+         \x20           floor.insertVKnot(x * whole, times, 0)\n\
+         \x20       made.append(floor.toShape().extrude(up))\n"
+    ));
+    let cases = [1, 1000].map(|whole| [1, 3].map(|times| (whole, times)));
+    for (&(whole, times), pair) in cases.iter().flatten().zip(made.chunks(2)) {
+        for (shape, how) in pair.iter().zip(["the front", "the floor"]) {
+            let how = format!("{how} over {whole}, its knots {times} over");
+            // Along the bottom's four edges, at and between the knots by each end, and up the
+            // four upright ones.
+            for x in [
+                0.0,
+                2.5e-4,
+                7e-4,
+                1.2e-3,
+                1.7e-3,
+                5.0,
+                10.0 - 1.7e-3,
+                10.0 - 1.2e-3,
+                10.0 - 2.5e-4,
+                10.0,
+            ] {
+                for (from, at) in [
+                    ([5.0, 0.0, 0.0], [x, 0.0, 0.0]),
+                    ([10.0, 5.0, 0.0], [10.0, x, 0.0]),
+                    ([5.0, 10.0, 0.0], [x, 10.0, 0.0]),
+                    ([0.0, 5.0, 0.0], [0.0, x, 0.0]),
+                ] {
+                    let what = format!("{how}, at {at:?}");
+                    asked.angle(&what, (shape, edge_at(shape, from)), at, 90.0, true);
+                }
+            }
+            for (x, y) in [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)] {
+                let at = [x, y, 2.0];
+                let what = format!("{how}, up at {at:?}");
+                asked.angle(&what, (shape, edge_at(shape, at)), at, 90.0, true);
+            }
+        }
+    }
+    asked.all_right();
+}
+
+#[test]
+fn a_round_wall_with_a_short_piece_at_each_end_has_its_sides() {
+    // A quarter of a disc of radius 1 and its middle at the origin, 4 high, its round side a
+    // spline with a knot 3e-4 mm from each end, twice over to make the pieces there arcs of their
+    // own: it has turned by 3e-4 of a radian by the knot, and its sides are square at both ends.
+    let made = shapes(
+        "for times in (1, 2):\n\
+         \x20   round = Part.Arc(V(1, 0, 0), V(0.5 ** 0.5, 0.5 ** 0.5, 0), V(0, 1, 0)).toBSpline()\n\
+         \x20   a, b = round.FirstParameter, round.LastParameter\n\
+         \x20   for u in (round.parameterAtDistance(3e-4, a), round.parameterAtDistance(-3e-4, b)):\n\
+         \x20       round.insertKnot(u, times, 0)\n\
+         \x20   sides = [Part.makeLine(V(0, 1, 0), V(0, 0, 0)), Part.makeLine(V(0, 0, 0), V(1, 0, 0))]\n\
+         \x20   made.append(Part.Face(Part.Wire([round.toShape()] + sides)).extrude(V(0, 0, 4)))\n",
+    );
+    let mut asked = Asked::within(PROMISED);
+    for (times, shape) in [1, 2].iter().zip(&made) {
+        for end in [[1.0, 0.0], [0.0, 1.0]] {
+            let [x, y] = end;
+            let up = edge_at(shape, [x, y, 2.0]);
+            for z in [0.0, 1.0, 4.0] {
+                let what = format!("its knots {times} over, up at {end:?}");
+                asked.angle(&what, (shape, up), [x, y, z], 90.0, true);
+            }
+            let half = 0.5f64.sqrt();
+            let round = edge_at(shape, [half, half, 0.0]);
+            let what = format!("its knots {times} over, round at {end:?}");
+            asked.angle(&what, (shape, round), [x, y, 0.0], 90.0, true);
+        }
+    }
+    asked.all_right();
+}
+
+#[test]
+fn a_short_piece_the_way_to_a_crease_may_be_refused_and_is_never_wrong() {
+    // What's known not to be told, and is safe: a piece too short to be read whose next long one
+    // is past a crease, though the one before it runs on into it (a square rod lofted smoothly
+    // through three sections, which is one surface round its corners, each side with a knot 5e-4 mm
+    // from each end); and one on a spline whose knots are as far apart by its own parameters
+    // however long its pieces are, so that none seems long enough. Each is a box: 90, or none.
+    let made = shapes(
+        "sections = []\n\
+         for z in (0, 4, 8):\n\
+         \x20   ring = [V(0, 0, z), V(10, 0, z), V(10, 10, z), V(0, 10, z), V(0, 0, z)]\n\
+         \x20   sides = []\n\
+         \x20   for p, q in zip(ring, ring[1:]):\n\
+         \x20       side = Part.LineSegment(p, q).toBSpline()\n\
+         \x20       side.increaseDegree(3)\n\
+         \x20       a, b = side.FirstParameter, side.LastParameter\n\
+         \x20       for x in (5e-5, 1 - 5e-5):\n\
+         \x20           side.insertKnot(a + x * (b - a), 1, 0)\n\
+         \x20       sides.append(side.toShape())\n\
+         \x20   sections.append(Part.Wire(sides))\n\
+         made.append(Part.makeLoft(sections, True, False))\n\
+         front = Part.LineSegment(V(0, 0, 0), V(10, 0, 0)).toBSpline()\n\
+         front.increaseDegree(3)\n\
+         a, b = front.FirstParameter, front.LastParameter\n\
+         front.insertKnot(a + 5e-5 * (b - a), 3, 0)\n\
+         front.setKnot(2, (a + b) / 2)\n\
+         ring = [V(10, 0, 0), V(10, 10, 0), V(0, 10, 0), V(0, 0, 0)]\n\
+         rest = [Part.makeLine(p, q) for p, q in zip(ring, ring[1:])]\n\
+         made.append(Part.Face(Part.Wire([front.toShape()] + rest)).extrude(V(0, 0, 8)))\n",
+    );
+    let mut asked = Asked::within(PROMISED);
+    for (shape, how) in made.iter().zip(["the loft", "the box"]) {
+        for (x, y) in [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)] {
+            let up = edge_at(shape, [x, y, 4.0]);
+            for z in [0.0, 2.0, 4.0, 8.0] {
+                let what = format!("{how}, up at {x}, {y}, {z}");
+                asked.angle(&what, (shape, up), [x, y, z], 90.0, false);
+            }
+        }
+        let front = edge_where(shape, |e| {
+            let on = |[_, y, z]: [f64; 3]| y.abs().max(z.abs()) < 1e-6;
+            on(e.start) && on(e.middle) && on(e.end)
+        });
+        for x in [0.0, 5.0, 10.0] {
+            let what = format!("{how}, along at {x}");
+            asked.angle(&what, (shape, front), [x, 0.0, 0.0], 90.0, x == 5.0);
+        }
+    }
+    asked.all_right();
+}
+
+#[test]
 fn a_tip_whose_edge_is_drawn_a_hair_off_its_surface_is_told_all_the_same() {
     // The flat triangle with its point at the origin, 10 along x and up to y = x, its side along x
     // the surface's u = 0; the side's own line on the surface is a hair past that, as a rough
