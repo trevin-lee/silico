@@ -15,14 +15,18 @@
 //! listed with what of FreeCAD's answer varied. Otherwise a difference of Silico's in what
 //! FreeCAD reproduced is never left out, nor one from where every run of FreeCAD is.
 //!
+//! What those few runs leave still differing is judged once more, against many more of
+//! FreeCAD's answers, each to the case nudged by no more than the two sides differ by anyway
+//! ([`super::nudge`]).
+//!
 //! The hand cases and the gate's tests don't rerun: [`run_rerunning`] is the sweeps' alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    DRAG_BAND, EditCase, FcGeometry, FreecadEdited, OUTCOME_APART, Plan, Prepared, SilicoSide,
-    Theirs, Verdict, both_sides, freecad_outcomes, judged, merge_refusal, rule, silico_refused,
-    verdict,
+    DRAG_BAND, EditCase, FcGeometry, FreecadEdited, OUTCOME_APART, PlacedSolve, Plan, Prepared,
+    Rule, SilicoSide, Theirs, Verdict, both_sides, fc_untouched, freecad_outcomes, judged,
+    merge_refusal, nudge, rule, silico_refused, verdict,
 };
 use crate::sketch::Details;
 
@@ -46,6 +50,9 @@ pub const REPRODUCED: f64 = DRAG_BAND;
 pub struct Rerun {
     pub case: String,
     pub runs: usize,
+    /// How many nudged runs it had besides ([`super::nudge`]): none where `runs` left no
+    /// difference.
+    pub nudged: usize,
     pub reran: Reran,
 }
 
@@ -60,13 +67,24 @@ pub enum Reran {
         varied: Vec<String>,
         uncompared: Vec<String>,
     },
+    /// Its difference a harness limit by its nudged runs ([`nudge::settled`]): why, and each
+    /// difference left uncompared for it.
+    Settled {
+        why: String,
+        uncompared: Vec<String>,
+    },
     /// Not judged by its reruns, so compared as the sweep's run has it: why.
     Unjudged(String),
 }
 
 impl std::fmt::Display for Rerun {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Rerun { case, runs, reran } = self;
+        let Rerun {
+            case,
+            runs,
+            nudged,
+            reran,
+        } = self;
         match reran {
             Reran::Alike => write!(
                 f,
@@ -83,35 +101,48 @@ impl std::fmt::Display for Rerun {
                 varied.join("; "),
                 uncompared.join("; ")
             ),
+            Reran::Settled { why, uncompared } => {
+                write!(
+                    f,
+                    "varies: {case}: {why}, so what differs isn't compared: {}",
+                    uncompared.join("; ")
+                )
+            }
             Reran::Unjudged(why) => write!(f, "rerun: {case}: {why}"),
+        }?;
+        if *nudged > 0 && !matches!(reran, Reran::Settled { .. }) {
+            write!(f, "; none of its {nudged} nudged runs settles it")?;
         }
+        Ok(())
     }
 }
 
 /// Runs `cases` as [`super::run`] does, then each that differs (up to [`MOST_RERUN`] of them,
 /// in order) through FreeCAD [`RERUNS`] times more, each alone in a FreeCAD of its own, and
 /// gives each case's verdict as [`rejudge`] gives it, in order, and what each rerun case's
-/// runs gave.
+/// runs gave; a case that differs still judged by its nudged runs ([`nudge`]).
 pub fn run_rerunning(cases: &[EditCase]) -> Result<(Vec<Verdict>, Vec<Rerun>), String> {
     let (prepared, theirs) = both_sides(cases)?;
-    rerun_differing(&prepared, theirs, MOST_RERUN, |p| {
+    let alone = |p: &Prepared| {
         Ok(freecad_outcomes(std::slice::from_ref(p))?
             .into_iter()
             .next()
             .flatten())
-    })
+    };
+    rerun_differing(&prepared, theirs, MOST_RERUN, alone, nudge::freecad_nudged)
 }
 
 /// Each of `prepared`'s verdicts against FreeCAD's `first` run of it, in order; and each that
 /// differs, up to `most` of them in order, run [`RERUNS`] times more through `alone` (FreeCAD's
-/// outcome of the one case, in a FreeCAD of its own) and judged by [`rejudge`]. A differing
-/// case past `most` is compared as its first run has it, and said to be
-/// ([`Reran::Unjudged`]).
+/// outcome of the one case, in a FreeCAD of its own) and judged by [`rejudge`]; and where it
+/// differs still, by its `nudged` runs ([`nudge::settled`]). A differing case past `most` is
+/// compared as its first run has it, and said to be ([`Reran::Unjudged`]).
 pub fn rerun_differing(
     prepared: &[Prepared],
     first: Vec<Option<Theirs>>,
     most: usize,
     mut alone: impl FnMut(&Prepared) -> Result<Option<Theirs>, String>,
+    mut nudged: impl FnMut(&Prepared) -> Result<Vec<Theirs>, String>,
 ) -> Result<(Vec<Verdict>, Vec<Rerun>), String> {
     let mut verdicts = Vec::with_capacity(prepared.len());
     let mut reruns = Vec::new();
@@ -127,6 +158,7 @@ pub fn rerun_differing(
             reruns.push(Rerun {
                 case: p.name.clone(),
                 runs: 1,
+                nudged: 0,
                 reran: Reran::Unjudged(format!(
                     "not run again: the sweep runs at most {most} of its differing cases again"
                 )),
@@ -140,10 +172,25 @@ pub fn rerun_differing(
         for _ in 0..RERUNS {
             runs.push(alone(p)?);
         }
-        let (v, reran) = rejudge(p, &runs);
+        let (mut v, mut reran) = rejudge(p, &runs);
+        let more = if v.how.is_empty() {
+            Vec::new()
+        } else {
+            nudged(p)?
+        };
+        if let Some(why) = nudge::settled(p, &more) {
+            reran = Reran::Settled {
+                why: why.clone(),
+                uncompared: std::mem::take(&mut v.how),
+            };
+            v.excused.push(why);
+            v.solved = 0;
+            v.unmoved_lines.clear();
+        }
         reruns.push(Rerun {
             case: p.name.clone(),
             runs: runs.len(),
+            nudged: more.len(),
             reran,
         });
         verdicts.push(v);
@@ -348,20 +395,14 @@ pub fn rejudge(p: &Prepared, runs: &[Option<Theirs>]) -> (Verdict, Reran) {
     (v, Reran::Varied { varied, uncompared })
 }
 
-/// Whether FreeCAD's `runs` of `p` that answered differ in whether they made the edit: made in
-/// one, refused in another (its merge rolled back by its Coincident command, or its edit
-/// raising). Only that: two runs that both made the edit, or both refused it, however (one
+/// Whether FreeCAD's `runs` of `p` that answered differ in whether they made the edit
+/// ([`made`]): made in one, refused in another. Only that: two runs that both made the edit, or both refused it, however (one
 /// rolled back, one raising), give one answer, whatever their solves' codes or a raise's words
 /// (each contradicting the note, if it does, is reported as every run gives it). A run that
 /// crashed or hung gave no answer (a deadline's kill, or the machine's, says nothing of
 /// FreeCAD's edit), so it's neither.
 fn outcome_varies(p: &Prepared, runs: &[Theirs]) -> bool {
-    let kind = |t: &Theirs| match t {
-        Theirs::Edited(fc) if merge_refusal(p, fc).is_none() => Some("made"),
-        Theirs::Edited(_) | Theirs::Failed(_) => Some("refused"),
-        Theirs::Lost(_) | Theirs::Harness(_) => None,
-    };
-    let mut kinds = runs.iter().filter_map(kind);
+    let mut kinds = runs.iter().filter_map(|t| made(p, t));
     let first = kinds.next();
     kinds.any(|k| Some(k) != first)
 }
@@ -413,9 +454,39 @@ fn take(left: &mut BTreeMap<String, usize>, key: &str) -> bool {
 /// Whether FreeCAD's run `t` made `p`'s edit as Silico did: both edited, neither refusing
 /// (a merge's Coincident command not rolling FreeCAD's back).
 fn made_as_silico(p: &Prepared, t: &Theirs) -> bool {
-    matches!(p.silico, SilicoSide::Edited(_))
-        && silico_refused(p).is_none()
-        && matches!(t, Theirs::Edited(fc) if merge_refusal(p, fc).is_none())
+    silico_made(p) == Some(true) && did_as_silico(p, t)
+}
+
+/// Whether FreeCAD's run `t` did with `p`'s edit what Silico did: made it where Silico made it,
+/// refused it where Silico refused. An answer that doesn't can be one the note excuses, but it
+/// isn't Silico's.
+pub(super) fn did_as_silico(p: &Prepared, t: &Theirs) -> bool {
+    silico_made(p).is_some_and(|silico| made(p, t) == Some(silico))
+}
+
+/// Whether Silico made `p`'s edit, or refused it; none for a result the gate refused, which is
+/// neither.
+fn silico_made(p: &Prepared) -> Option<bool> {
+    if silico_refused(p).is_some() {
+        Some(false)
+    } else {
+        matches!(p.silico, SilicoSide::Edited(_)).then_some(true)
+    }
+}
+
+/// Whether FreeCAD's run `t` made `p`'s edit, or refused it (its merge rolled back by its
+/// Coincident command, its edit raising, or, where Silico's extend is refused for a drag that
+/// can't be built, its drag failing too, which 1.1.3 says only by leaving the sketch as it was,
+/// #se-a-frame-that-isn-t-a); none for a run that gave no answer.
+fn made(p: &Prepared, t: &Theirs) -> Option<bool> {
+    match t {
+        Theirs::Edited(fc) => {
+            let drag_failed = rule(p) == Some(Rule::ExtendFrame) && fc_untouched(p, fc);
+            Some(merge_refusal(p, fc).is_none() && !drag_failed)
+        }
+        Theirs::Failed(_) => Some(false),
+        Theirs::Lost(_) | Theirs::Harness(_) => None,
+    }
 }
 
 /// `run` taken as `first` wherever it gives the same answer: each place and radius of a curve
@@ -439,8 +510,13 @@ pub fn snapped(first: &Theirs, run: &Theirs) -> Theirs {
                     snap(want.value, &mut got.value);
                 }
             }
-            if let (Some(want), Some(got)) = (&a.placed, &mut out.placed) {
-                snap_geometry(&want.geometry, &mut got.geometry);
+            for (want, got) in [
+                (&a.placed, &mut out.placed),
+                (&a.answered, &mut out.answered),
+            ] {
+                if let (Some(want), Some(got)) = (want, got) {
+                    snap_geometry(&want.geometry, &mut got.geometry);
+                }
             }
             Theirs::Edited(Box::new(out))
         }
@@ -545,6 +621,12 @@ pub fn varied(runs: &[Theirs], rolled_back: impl Fn(&FreecadEdited) -> bool) -> 
                 .map(|p| p.geometry.clone())
                 .unwrap_or_default()
         }),
+        ("its places from Silico's answer, after the solve", |fc| {
+            fc.answered
+                .as_ref()
+                .map(|p| p.geometry.clone())
+                .unwrap_or_default()
+        }),
     ] {
         if let Some(said) = places_varied(&edited, part) {
             varied.push(format!("{what} ({said})"));
@@ -557,13 +639,21 @@ pub fn varied(runs: &[Theirs], rolled_back: impl Fn(&FreecadEdited) -> bool) -> 
     if differs(&after) {
         varied.push(format!("its solve ({})", each(&after)));
     }
-    let placed = |fc: &FreecadEdited| {
-        fc.placed
+    let solved = |solve: &Option<PlacedSolve>| {
+        solve
             .as_ref()
             .map_or_else(|| "none".to_owned(), |p| diagnosis(&p.solve))
     };
+    let placed = |fc: &FreecadEdited| solved(&fc.placed);
     if differs(&placed) {
         varied.push(format!("its solve from Silico's start ({})", each(&placed)));
+    }
+    let answered = |fc: &FreecadEdited| solved(&fc.answered);
+    if differs(&answered) {
+        varied.push(format!(
+            "its solve from Silico's answer ({})",
+            each(&answered)
+        ));
     }
     if edited.iter().any(|fc| fc.applied != one.applied) {
         varied.push("the note's forms it was brought to".to_owned());
@@ -674,6 +764,7 @@ mod tests {
             after: solve(),
             applied: Vec::new(),
             placed: None,
+            answered: None,
             dragged_end: None,
             also_redundant: Vec::new(),
         }))
@@ -766,6 +857,7 @@ mod tests {
         let rerun = |reran: Reran| Rerun {
             case: "edit_1_2".to_owned(),
             runs: 3,
+            nudged: 0,
             reran,
         };
         assert_eq!(
@@ -791,6 +883,23 @@ mod tests {
         assert_eq!(
             rerun(Reran::Unjudged("why".to_owned())).to_string(),
             "rerun: edit_1_2: why"
+        );
+        // Nudged besides: settled, its differences listed; or not, which is said.
+        let nudged = |reran: Reran| Rerun {
+            nudged: 60,
+            ..rerun(reran)
+        };
+        assert_eq!(
+            nudged(Reran::Settled {
+                why: "why".to_owned(),
+                uncompared: vec!["a".to_owned(), "b".to_owned()],
+            })
+            .to_string(),
+            "varies: edit_1_2: why, so what differs isn't compared: a; b"
+        );
+        assert_eq!(
+            nudged(Reran::Alike).to_string(),
+            "rerun: edit_1_2: FreeCAD gave the same answer in all 3 runs, so the case is compared in full; none of its 60 nudged runs settles it"
         );
     }
 

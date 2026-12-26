@@ -24,7 +24,7 @@ use silico_core::document::sketch_edit::{self, Edited};
 use silico_core::document::{
     Checked, Document, ElementId, Form, Operation, Reference, Sketch, read, validate,
 };
-use silico_core::sketch::{SketchSolver, Translation};
+use silico_core::sketch::{SketchSolution, SketchSolver, Translation};
 use silico_core::sketch_judge::{Judged, MERGE, judge};
 use silico_protocol::{LENGTH_TOLERANCE, arc_from_points};
 
@@ -592,6 +592,10 @@ pub enum FreecadEdit {
         /// places them, at the first's place (#se-the-first-point-the-request-names), which the
         /// harness also builds, merges, and solves, to see FreeCAD's solve from Silico's start.
         placed: Option<Vec<FreecadGeometry>>,
+        /// For points merged from apart, where Silico makes the merge: each geometry where
+        /// its solve left it, which the harness also builds, merges, and solves, to see
+        /// whether FreeCAD's solve takes Silico's answer as one ([`FreecadEdited::answered`]).
+        answer: Option<Vec<FreecadGeometry>>,
     },
     /// `split(geometry, at)`, a circle's at each of two positions.
     Split { geometry: i32, at: Vec<[f64; 2]> },
@@ -607,6 +611,9 @@ pub enum FreecadEdit {
         position: i32,
         target: Option<[f64; 2]>,
         places: Vec<[i32; 2]>,
+        /// Set only as a sweep's nudged runs ([`nudge`]) ask it: each geometry where Silico's
+        /// solve left it, as a merge's `answer` is.
+        answer: Option<Vec<FreecadGeometry>>,
     },
 }
 
@@ -827,6 +834,7 @@ pub fn plan(sketch: &Sketch, model: &FreecadSketch, edit: &Edit) -> Plan {
             FreecadEdit::Merge {
                 coincidences,
                 placed: placed_geometry(model, &shape, points),
+                answer: None,
             }
         }
         Edit::Split { curve, at } => match index(curve) {
@@ -870,6 +878,7 @@ pub fn plan(sketch: &Sketch, model: &FreecadSketch, edit: &Edit) -> Plan {
                     },
                     target: written.map(|(_, at)| at),
                     places,
+                    answer: None,
                 }
             }
             None => return Plan::Refuses(format!("FreeCAD has no geometry {curve}")),
@@ -1023,6 +1032,11 @@ pub struct FreecadEdited {
     /// one's place, as Silico places them, then merged: FreeCAD's solve from Silico's start.
     #[serde(default)]
     pub placed: Option<PlacedSolve>,
+    /// For points merged from apart that Silico merges, the solve of the sketch drawn at
+    /// Silico's answer, then merged, and for a nudged extend, of the sketch drawn there:
+    /// whether FreeCAD's own solve takes that answer as one ([`answer_taken`]).
+    #[serde(default)]
+    pub answered: Option<PlacedSolve>,
     /// For an extend, where FreeCAD's own edit left the curve's moving end, before the harness
     /// writes it at the target: a line's drag frame ([`SETTLES_OTHERWISE`]'s condition).
     #[serde(default)]
@@ -1255,6 +1269,18 @@ fn shown_as_varying(shows: &Shows, v: &Verdict) -> bool {
     still_varies(shows, v) && (!matches!(shows, Shows::VariesMade) || v.rolled_back)
 }
 
+/// Whether [`without_known`] shows `v` as one of `known`, so that it's neither an agreement nor
+/// a difference, even where FreeCAD's answer this run is Silico's.
+pub fn is_known(v: &Verdict, known: &[Known]) -> bool {
+    known.iter().any(|k| {
+        k.case == v.case
+            && match &k.shows {
+                Shows::Difference(difference) => *difference == v.how.join("; "),
+                varies => shown_as_varying(varies, v),
+            }
+    })
+}
+
 /// `verdicts` less the [`KNOWN`] differences that showed: the cases that differ, a line for
 /// each known one that showed, and a problem for each known one of these cases that didn't.
 pub fn without_known(
@@ -1407,6 +1433,14 @@ pub fn prepare(case: &EditCase, worker: &mut dyn SketchSolver) -> Result<Prepare
         *target = None;
         places.clear();
     }
+    if let SilicoSide::Edited(s) = &silico
+        && let Ok(solution) = &s.ours.outcome
+        && let Edit::Merge { points } = &case.edit
+        && let Plan::Run { job, .. } = &mut plan
+        && let FreecadEdit::Merge { answer, .. } = &mut job.edit
+    {
+        *answer = answer_geometry(&model, &Shape::of(&sketch), points, solution);
+    }
     Ok(Prepared {
         name: case.name.clone(),
         sketch,
@@ -1422,6 +1456,8 @@ pub fn prepare(case: &EditCase, worker: &mut dyn SketchSolver) -> Result<Prepare
 #[derive(Serialize)]
 struct Sent<'a> {
     sketch_edit: &'a Job,
+    /// Seeds how the case is nudged ([`nudge`]): none for the case as it is.
+    nudge: Option<u32>,
 }
 
 /// Runs `cases` through Silico (`silico-sketch-worker` beside the running executable) and
@@ -1457,7 +1493,10 @@ pub fn freecad_outcomes(prepared: &[Prepared]) -> Result<Vec<Option<Theirs>>, St
     let jobs: Vec<Sent> = prepared
         .iter()
         .filter_map(|p| match &p.plan {
-            Plan::Run { job, .. } => Some(Sent { sketch_edit: job }),
+            Plan::Run { job, .. } => Some(Sent {
+                sketch_edit: job,
+                nudge: None,
+            }),
             Plan::Refuses(_) => None,
         })
         .collect();
@@ -1660,10 +1699,14 @@ fn judged(p: &Prepared, theirs: Option<&Theirs>, details: Details) -> Verdict {
                     // Only those measured (#se-so-does-any-refusal-of-the): a failure (-1), its
                     // places checked; and, its places not, constraints found redundant (-2) and
                     // nothing else new, or conflicting (-3) and nothing newly malformed.
+                    // Or a failure once FreeCAD's coincidence, solved as it's added, had
+                    // taken the line Silico names to nothing ([`failed_once_collapsed`]).
                     Some(Pinned::SolvesOrRollsBack) => {
                         rolled_back(p, theirs)
                             || (matches!(theirs, Some(Theirs::Edited(fc)) if measured_rollback(fc))
                                 && rolled_back_worse(p, theirs))
+                            || (r == Rule::MergeSolveUnbuildable
+                                && failed_once_collapsed(p, theirs))
                     }
                     Some(Pinned::RollsBack) if r == Rule::MergeSolveWorse => {
                         rolled_back_worse(p, theirs) && redundant_as_named(p, theirs)
@@ -1715,9 +1758,9 @@ fn judged(p: &Prepared, theirs: Option<&Theirs>, details: Details) -> Verdict {
             if let Some(excuse) = implied_on(p, theirs) {
                 v.excused.push(excuse);
                 v.modulo.extend(["se-an-on-the-merge-makes-hold", "se-any-result-whose-solve-is-worse"].map(String::from));
-            } else if let Some(excuse) = started_otherwise(p, theirs) {
+            } else if let Some((excuse, anchor)) = started_otherwise(p, theirs) {
                 v.excused.push(excuse);
-                v.modulo.extend(["se-the-first-point-the-request-names", "se-so-does-any-refusal-of-the"].map(String::from));
+                v.modulo.extend(["se-the-first-point-the-request-names", anchor].map(String::from));
             } else {
                 v.how.push(apart(format!(
                     "FreeCAD refused ({theirs_why}); Silico made the edit"
@@ -1925,7 +1968,8 @@ pub enum Rule {
     ExtendZero,
     /// An arc's turn too small to move its end (#se-each-result-is-checked-by-the).
     ExtendTurnTooSmall,
-    /// A line's end its constraints hold where it is (#se-each-result-is-checked-by-the).
+    /// A line's end that stays where it is, its solve not keeping it at the target
+    /// (#se-a-line-s-end-that-stays).
     ExtendHeld,
     /// A drag frame that isn't a success (#se-a-frame-that-isn-t-a).
     ExtendFrame,
@@ -1996,9 +2040,10 @@ impl Rule {
             ],
             Rule::ExtendKind => vec!["se-refuse-anything-but-a-line-or"],
             Rule::ExtendZero => vec!["se-an-increment-of-0-since-it"],
-            Rule::ExtendTurnTooSmall | Rule::ExtendHeld | Rule::ExtendGated => {
+            Rule::ExtendTurnTooSmall | Rule::ExtendGated => {
                 vec!["se-each-result-is-checked-by-the"]
             }
+            Rule::ExtendHeld => vec!["se-a-line-s-end-that-stays"],
             Rule::ExtendFrame => vec!["se-a-frame-that-isn-t-a"],
             Rule::ExtendShortOrFlipped => vec![
                 "se-refuse-a-result-of-size-1e",
@@ -2024,7 +2069,7 @@ impl Rule {
     /// #se-any-result-whose-solve-is-worse). Every extend Silico refuses but a kind FreeCAD 1.1
     /// refuses too (#se-other-kinds-and-the-mid-position), and an arc turned to no sweep, which
     /// OCCT refuses (#se-extend-unchecked), FreeCAD makes, reporting success (#se-extend-unchecked,
-    /// #se-an-increment-of-0-since-it to #se-each-result-is-checked-by-the).
+    /// #se-an-increment-of-0-since-it to #se-a-line-s-end-that-stays).
     pub fn pinned(&self) -> Option<Pinned> {
         match self {
             Rule::SplitNotCurve => Some(Pinned::Crashes),
@@ -2037,12 +2082,13 @@ impl Rule {
             | Rule::ExtendZero
             | Rule::ExtendTurnTooSmall
             | Rule::ExtendHeld
-            | Rule::ExtendGated
             | Rule::ExtendWholeTurn
             | Rule::ExtendSolveFails => Some(Pinned::Edits),
             Rule::ExtendKind => Some(Pinned::Raises("Not able to extend geometry")),
             Rule::ExtendArcToNothing => Some(Pinned::Raises("Geom_TrimmedCurve::U1 == U2")),
-            Rule::ExtendFrame | Rule::ExtendShortOrFlipped => Some(Pinned::EditsOrDragFails),
+            Rule::ExtendFrame | Rule::ExtendShortOrFlipped | Rule::ExtendGated => {
+                Some(Pinned::EditsOrDragFails)
+            }
             Rule::MergeSolveUnbuildable | Rule::MergeSolveFails => Some(Pinned::SolvesOrRollsBack),
             Rule::MergeHoldsOwn(_) | Rule::MergeSolveWorse => Some(Pinned::RollsBack),
             Rule::RemovePointInUse => Some(Pinned::UnjoinsVertex),
@@ -2467,8 +2513,8 @@ fn extend_rule(
         if r.message.contains("the drag") {
             return Some(Rule::ExtendFrame);
         }
-        // A line its constraints hold where it is: the result, naming the line and its
-        // moving end and nothing else, whatever its words.
+        // A line whose end stays where it is (#se-a-line-s-end-that-stays): the result, naming
+        // the line and its moving end and nothing else, whatever its words.
         return (r.elements.len() == 2).then_some(Rule::ExtendHeld);
     }
     if r.message.contains("long or flipped") {
@@ -2647,16 +2693,40 @@ fn excused(p: &Prepared, rule: &Rule, fc: &FreecadEdited) -> Option<String> {
                 "points merged from apart, whose placement leaves {curve} 1e-7 mm or less, a sketch the gate refuses: Silico refuses the merge ({NOTE}#se-the-merged-sketch-is-gated), where FreeCAD 1.1.3's merge solves only by taking {curve} to {length:e} mm, a line no profile can use (#se-a-merge-freecad-makes-by-collapsing)"
             ))
         }
+        // A line tangent to an arc at one end, the merge joining their other ends: a line
+        // tangent to a circle meets it only where it touches, so the two ends are one place
+        // only where the line has no length ([`tangent_chord`]).
+        Rule::MergeSolveWorse => {
+            let chord = tangent_chord(p)?;
+            let length = chord.collapsed(&fc.geometry)?;
+            (fc.after.code == 0 && merged_by_freecad(p, fc) && kept_but_merged(p, fc, false))
+                .then(|| {
+                    format!(
+                        "a merge after which line {} would be a chord of {}, the arc its tangent_at {} makes it touch at its end: Silico refuses it, its solve finding the tangency redundant ({NOTE}#se-no-automatic-fix-up, #se-merge-built), where FreeCAD 1.1.3's merge solves only by taking {} to {length:e} mm, nothing within its solver's convergence (#se-a-merge-freecad-makes-by-collapsing)",
+                        chord.line, chord.arc, chord.tangent, chord.line
+                    )
+                })
+        }
+        // The gate's rule (#290): the tangent_on makes the pair tangent where the end lies
+        // already. FreeCAD 1.1.3 keeps both tangencies, and its solve can hold them.
+        Rule::MergeGatedTangentOn(id) => (fc.after.code == 0
+            && merged_by_freecad(p, fc)
+            && kept_but_merged(p, fc, false))
+        .then(|| {
+            format!(
+                "a merge that would leave an edge tangent beside the tangent_on {id} of its pair: Silico's gate refuses the sketch, and so the merge ({NOTE}#se-the-merged-sketch-is-gated), where FreeCAD 1.1.3 keeps both, and its solve holds them"
+            )
+        }),
         Rule::ExtendZero | Rule::ExtendTurnTooSmall | Rule::ExtendHeld => {
             // FreeCAD reports success with the end where it was.
             let still = fc_untouched(p, fc);
             still.then(|| {
                 format!(
                     "an extend that moves nothing: Silico refuses it ({NOTE}#{}), FreeCAD reports success with nothing moved",
-                    if *rule == Rule::ExtendZero {
-                        "se-an-increment-of-0-since-it"
-                    } else {
-                        "se-each-result-is-checked-by-the"
+                    match rule {
+                        Rule::ExtendZero => "se-an-increment-of-0-since-it",
+                        Rule::ExtendHeld => "se-a-line-s-end-that-stays",
+                        _ => "se-each-result-is-checked-by-the",
                     }
                 )
             })
@@ -2747,10 +2817,20 @@ fn excused(p: &Prepared, rule: &Rule, fc: &FreecadEdited) -> Option<String> {
                     "an extend whose result the gate refuses: Silico refuses it as the edit's ({NOTE}#se-each-result-is-checked-by-the), FreeCAD makes it, a curve or radius 1e-7 mm or less"
                 ));
             }
+            let shape = Shape::of(&p.sketch);
+            // A line's end sent to a neighbour's far end, which FreeCAD's drag leaves where it
+            // was: the gate refuses the neighbour, of no length there, before the solve that
+            // would say whether the end stays (#se-a-line-s-end-that-stays).
+            if let Some(neighbour) = collapsed_at_target(p, &shape)
+                && fc_untouched(p, fc)
+            {
+                return Some(format!(
+                    "an extend that would take {neighbour} to no length, whose end stays where it is: Silico refuses it as the edit's ({NOTE}#se-each-result-is-checked-by-the, #se-a-line-s-end-that-stays), FreeCAD reports success with nothing moved"
+                ));
+            }
             // An arc's end another curve shares, whose move the gate refuses, naming that end:
             // Silico's write takes the neighbour's end with it, where FreeCAD's setRange moves
             // only the arc's and its solve settles them otherwise (#se-a-line-s-end-goes-through).
-            let shape = Shape::of(&p.sketch);
             let at_shared_end = shared_arc_end(p).is_some_and(|end| {
                 let neighbours: Vec<&String> = shape
                     .users(&end.point)
@@ -2944,10 +3024,86 @@ fn redundant_as_named(p: &Prepared, theirs: Option<&Theirs>) -> bool {
             && r.elements.iter().all(|id| named.contains(id))
     };
     worse_as_named(&fc.after)
-        && fc
-            .placed
-            .as_ref()
-            .is_none_or(|placed| worse_as_named(&placed.solve))
+        && fc.placed.as_ref().is_none_or(|placed| {
+            worse_as_named(&placed.solve)
+                || (placed.solve.code == 0
+                    && tangent_chord(p).is_some_and(|c| c.collapsed(&placed.geometry).is_some()))
+        })
+}
+
+/// A line a merge would make a chord of the arc it's tangent to at one end
+/// ([`tangent_chord`]): the line, the arc, and the tangency, by ID, and the line's and the
+/// arc's places in the model's geometry.
+struct TangentChord {
+    line: String,
+    arc: String,
+    tangent: String,
+    line_at: usize,
+    arc_at: usize,
+}
+
+impl TangentChord {
+    /// How long the line is in `geometry`, FreeCAD's in the model's order, where the chord it
+    /// is keeps its tangency within the comparison's tolerance for a point's place: its far
+    /// end, on the arc's circle, off the line's tangent there by at most 1e-8 mm. That is its
+    /// length squared over the circle's diameter, never its length: a tangency holds a chord's
+    /// far end only to the second order, so FreeCAD's solve, which takes a residual of 1e-10 as
+    /// solved, ends with the line up to 3.6e-5 mm long and that end 9.3e-11 mm off
+    /// (`edit_265_143`, its arc's radius 6.956; `edit_255_49`'s 1.0e-10; 60 runs each). None for
+    /// a line longer than that.
+    fn collapsed(&self, geometry: &[FcGeometry]) -> Option<f64> {
+        let length = curve_length(geometry.get(self.line_at)?)?;
+        let radius = geometry.get(self.arc_at)?.radius?;
+        (length * length / (2.0 * radius) <= sketch::TOLERANCE).then_some(length)
+    }
+}
+
+/// For a merge Silico refuses as finding one constraint redundant, the `tangent_at` of a line
+/// and an arc at an end they share, where the merge joins their other ends too: a line tangent
+/// to a circle meets it only at the contact, so no solution leaves that line any length
+/// (`edit_255_49`, `edit_265_143`; #se-a-merge-freecad-makes-by-collapsing).
+fn tangent_chord(p: &Prepared) -> Option<TangentChord> {
+    let (Edit::Merge { points }, SilicoSide::Refused(r)) = (&p.edit, &p.silico) else {
+        return None;
+    };
+    let [tangent] = &r.elements[..] else {
+        return None;
+    };
+    let k = p
+        .sketch
+        .constraints
+        .iter()
+        .find(|k| k.id.as_str() == tangent)?;
+    let Form::TangentAt { a, b, at, .. } = &k.form else {
+        return None;
+    };
+    let shape = Shape::of(&p.sketch);
+    let (a, b, at) = (a.element()?, b.element()?, at.element()?);
+    let kind = |id: &ElementId| shape.members.get(id.as_str()).map(|m| m.kind);
+    let (line, arc) = match (kind(a)?, kind(b)?) {
+        ("line", "arc") => (a, b),
+        ("arc", "line") => (b, a),
+        _ => return None,
+    };
+    // Each one's end that isn't the contact, as the merge names it.
+    let far = |curve: &ElementId| -> Option<&String> {
+        let m = shape.members.get(curve.as_str())?;
+        let (start, end) = (m.at.get(&1)?, m.at.get(&2)?);
+        let far = if start == at.as_str() { end } else { start };
+        if points.contains(far) {
+            points.first()
+        } else {
+            Some(far)
+        }
+    };
+    let index = |id: &ElementId| p.model.elements.iter().position(|e| e == id.as_str());
+    (far(line)? == far(arc)?).then_some(TangentChord {
+        line: line.as_str().to_owned(),
+        arc: arc.as_str().to_owned(),
+        tangent: tangent.clone(),
+        line_at: index(line)?,
+        arc_at: index(arc)?,
+    })
 }
 
 /// Why Silico's merge, made, is the note's where FreeCAD's Coincident command rolls it back
@@ -2962,29 +3118,50 @@ fn redundant_as_named(p: &Prepared, theirs: Option<&Theirs>) -> bool {
 /// (#se-so-does-any-refusal-of-the; `edit_90_328`, measured by Worker 1, 2026-10-30); or a start
 /// from which none of FreeCAD's solvers, DogLeg then LM, BFGS, and SQP, reaches the solution
 /// (`edit_246_225`, 2026-12-17).
-/// Places aren't compared: from the same start, the two solvers settle an
+/// Or, where FreeCAD's solve from the kept point's place isn't clean either, or its sketch can't
+/// be drawn there, its solve of the merge from Silico's own answer is, and leaves every place
+/// where Silico put it: Silico's answer is one by FreeCAD's own solver, which reaches it from
+/// neither start (#se-a-merge-freecads-start-hides; `edit_105_133` and `edit_335_5`).
+/// Places aren't compared otherwise: from the same start, the two solvers settle an
 /// under-constrained sketch's free places each its own way (docs/ports/sketcher.md:51; in
 /// `edit_90_328` the rectangle lands at x = -2.98 in Silico's and -5.19 in FreeCAD's), as for any
 /// merge from apart (#se-the-first-point-the-request-names). Anything else is a difference.
-fn started_otherwise(p: &Prepared, theirs: Option<&Theirs>) -> Option<String> {
-    let (Edit::Merge { .. }, SilicoSide::Edited(s), Some(Theirs::Edited(fc))) =
-        (&p.edit, &p.silico, theirs)
+fn started_otherwise(p: &Prepared, theirs: Option<&Theirs>) -> Option<(String, &'static str)> {
+    let (
+        Edit::Merge { .. },
+        SilicoSide::Edited(s),
+        Some(Theirs::Edited(fc)),
+        Plan::Run { job, .. },
+    ) = (&p.edit, &p.silico, theirs, &p.plan)
     else {
         return None;
     };
     s.ours.outcome.as_ref().ok()?;
     merged_apart(p)?;
-    let placed = fc.placed.as_ref()?;
     let new = |after: &[usize], before: &[usize]| after.iter().any(|i| !before.contains(i));
     let b = &fc.before;
-    let d = &placed.solve;
-    let clean = d.code == 0
-        && !new(&d.redundant, &b.redundant)
-        && !new(&d.conflicting, &b.conflicting)
-        && !new(&d.malformed, &b.malformed);
-    if !(b.code == 0 && clean && d.dof == s.ours.dofs) {
+    let (as_well, anchor) = if fc
+        .placed
+        .as_ref()
+        .is_some_and(|placed| clean_as_silicos(s, fc, placed))
+    {
+        (
+            "its solve of the same merge from the kept point's place is clean too (#se-so-does-any-refusal-of-the)",
+            "se-so-does-any-refusal-of-the",
+        )
+    } else if let FreecadEdit::Merge {
+        answer: Some(answer),
+        ..
+    } = &job.edit
+        && answer_taken(s, fc, answer)
+    {
+        (
+            "its solve of the same merge from Silico's answer is clean and leaves every place there (#se-a-merge-freecads-start-hides)",
+            "se-a-merge-freecads-start-hides",
+        )
+    } else {
         return None;
-    }
+    };
     let a = &fc.after;
     // Conflicting (-3, `edit_90_328`), or failing (-1, `edit_246_225`) with nothing newly
     // redundant, conflicting, or malformed and every place as drawn, as a failed solve leaves
@@ -3001,9 +3178,65 @@ fn started_otherwise(p: &Prepared, theirs: Option<&Theirs>) -> Option<String> {
     } else {
         return None;
     };
-    Some(format!(
-        "points merged from apart, whose solve Silico takes clean from the kept point's place ({NOTE}#se-the-first-point-the-request-names), where FreeCAD's, from the points apart, {how}, which its Coincident command rolls back (#se-any-result-whose-solve-is-worse); its solve of the same merge from the kept point's place is clean too (#se-so-does-any-refusal-of-the)"
+    Some((
+        format!(
+            "points merged from apart, whose solve Silico takes clean from the kept point's place ({NOTE}#se-the-first-point-the-request-names), where FreeCAD's, from the points apart, {how}, which its Coincident command rolls back (#se-any-result-whose-solve-is-worse); {as_well}"
+        ),
+        anchor,
     ))
+}
+
+/// Whether FreeCAD's `solve` is clean, nothing redundant, conflicting, or malformed that the
+/// case's own solve didn't find, at Silico's degrees of freedom.
+fn clean_as_silicos(s: &SilicoEdited, fc: &FreecadEdited, solve: &PlacedSolve) -> bool {
+    let new = |after: &[usize], before: &[usize]| after.iter().any(|i| !before.contains(i));
+    let (b, d) = (&fc.before, &solve.solve);
+    b.code == 0
+        && d.code == 0
+        && !new(&d.redundant, &b.redundant)
+        && !new(&d.conflicting, &b.conflicting)
+        && !new(&d.malformed, &b.malformed)
+        && d.dof == s.ours.dofs
+}
+
+/// Whether FreeCAD's own solve takes Silico's answer as one: the sketch drawn at it, as
+/// `answer` has it, solves clean and stays where it was drawn.
+fn answer_taken(s: &SilicoEdited, fc: &FreecadEdited, answer: &[FreecadGeometry]) -> bool {
+    fc.answered.as_ref().is_some_and(|answered| {
+        clean_as_silicos(s, fc, answered) && left_where_drawn(answer, &answered.geometry)
+    })
+}
+
+/// Whether each of `geometry`, FreeCAD's after a solve, is where `drawn` drew it, in order:
+/// every place, and a round's radius, within the comparison's tolerance.
+fn left_where_drawn(drawn: &[FreecadGeometry], geometry: &[FcGeometry]) -> bool {
+    drawn.len() == geometry.len()
+        && drawn.iter().zip(geometry).all(|(d, g)| {
+            let at = |pos: &str, want: [f64; 2]| g.points.get(pos).is_some_and(|q| near(want, *q));
+            let sized = |want: f64| {
+                g.radius
+                    .is_some_and(|r| (r - want).abs() <= sketch::TOLERANCE)
+            };
+            match *d {
+                FreecadGeometry::Point { at: want } => at("1", want),
+                FreecadGeometry::Line { start, end } => at("1", start) && at("2", end),
+                FreecadGeometry::Circle { center, radius } => at("3", center) && sized(radius),
+                FreecadGeometry::Arc {
+                    center,
+                    radius,
+                    from,
+                    to,
+                } => {
+                    let end = |angle: f64| {
+                        [
+                            center[0] + radius * libm::cos(angle),
+                            center[1] + radius * libm::sin(angle),
+                        ]
+                    };
+                    at("3", center) && sized(radius) && at("1", end(from)) && at("2", end(to))
+                }
+            }
+        })
 }
 
 /// Whether FreeCAD's merge of `p` failed its solve (-1, where the sketch before it solved)
@@ -3016,6 +3249,34 @@ fn started_otherwise(p: &Prepared, theirs: Option<&Theirs>) -> Option<String> {
 pub fn rolled_back(p: &Prepared, theirs: Option<&Theirs>) -> bool {
     matches!(theirs, Some(Theirs::Edited(fc)) if fc.before.code == 0 && fc.after.code == -1)
         && restored(p, theirs, true)
+}
+
+/// Whether FreeCAD's merge of `p` fails its solve (-1), nothing newly redundant, conflicting, or
+/// malformed, once the solve its coincidence is added with had taken to 1e-7 mm or less a line
+/// that Silico's refusal says its own solve does (`edit_322_208`'s n0000005, 2.2e-9 mm in
+/// FreeCAD's and 2.3e-10 in Silico's; #se-a-line-the-solve-shortens-to): a worse solve its
+/// Coincident command rolls back ([`rolled_back_worse`]), its places the collapse's, not the
+/// case's.
+fn failed_once_collapsed(p: &Prepared, theirs: Option<&Theirs>) -> bool {
+    let (Some(Theirs::Edited(fc)), SilicoSide::Edited(s)) = (theirs, &p.silico) else {
+        return false;
+    };
+    let Err(refused) = &s.ours.outcome else {
+        return false;
+    };
+    let new = |after: &[usize], before: &[usize]| after.iter().any(|i| !before.contains(i));
+    let (b, a) = (&fc.before, &fc.after);
+    let collapsed = p.model.elements.iter().zip(&fc.geometry).any(|(id, g)| {
+        g.kind == "line"
+            && refused.elements().contains(id)
+            && curve_length(g).is_some_and(|l| l <= LENGTH_TOLERANCE)
+    });
+    a.code == -1
+        && !new(&a.redundant, &b.redundant)
+        && !new(&a.conflicting, &b.conflicting)
+        && !new(&a.malformed, &b.malformed)
+        && collapsed
+        && rolled_back_worse(p, theirs)
 }
 
 /// Whether FreeCAD's merge's solve is worse than before in one of the two ways measured
@@ -3311,6 +3572,26 @@ fn written_end(edit: &Edit, before: &Shape) -> Option<(String, [f64; 2])> {
         moving.clone(),
         [p[0] + (p[0] - q[0]) * along, p[1] + (p[1] - q[1]) * along],
     ))
+}
+
+/// The neighbour a line's extend by a length would leave with none, named in Silico's refusal
+/// of it: a line from the moving end to the extend's target, within the gate's 1e-7 mm.
+fn collapsed_at_target<'a>(p: &'a Prepared, before: &Shape) -> Option<&'a String> {
+    let (end, target) = written_end(&p.edit, before)?;
+    let SilicoSide::Refused(refusal) = &p.silico else {
+        return None;
+    };
+    refusal.elements.iter().find(|e| {
+        before.members.get(*e).is_some_and(|m| {
+            m.kind == "line"
+                && m.at.values().any(|q| *q == end)
+                && m.at.values().any(|q| {
+                    before.points.get(q).is_some_and(|q| {
+                        libm::hypot(q[0] - target[0], q[1] - target[1]) <= LENGTH_TOLERANCE
+                    })
+                })
+        })
+    })
 }
 
 /// Whether FreeCAD's extend of an arc a whole turn or more wrapped its range, as the note
@@ -3833,6 +4114,29 @@ fn settles_otherwise(p: &Prepared, fc: &FreecadEdited) -> bool {
     SETTLES_OTHERWISE.contains(&p.name.as_str()) && far() == Some(true)
 }
 
+/// How Silico made a line's extend that its own rule refuses by FreeCAD's drag, which leaves the
+/// end where it was, to the gate's 1e-7 mm: its solve doesn't keep the end at the target either
+/// (#se-a-line-s-end-that-stays). Nothing else shows it: both ends are written at the target
+/// before the solves compared, so FreeCAD's solve, which its own extend wouldn't have run from
+/// there, throws the sketch about as Silico's does (`extend_254_479` and 184 more over seeds 1
+/// to 340, of which the places of 8 told).
+fn held_but_made(p: &Prepared, s: &SilicoEdited, fc: &FreecadEdited) -> Option<String> {
+    let before = Shape::of(&p.sketch);
+    let (end, target) = written_end(&p.edit, &before)?;
+    let start = *before.points.get(&end)?;
+    let far = |a: [f64; 2], b: [f64; 2]| libm::hypot(a[0] - b[0], a[1] - b[1]) > LENGTH_TOLERANCE;
+    let id = element_id(&end).ok()?;
+    let solved = s.ours.outcome.as_ref().ok().and_then(|o| o.point(&id));
+    let made = !far(fc.dragged_end?, start)
+        && far(target, start)
+        && solved.is_none_or(|at| far(at, target));
+    made.then(|| {
+        format!(
+            "Silico made an extend whose end {end} FreeCAD's drag leaves where it was, and which Silico's solve doesn't keep at the target: the note refuses it ({NOTE}#se-a-line-s-end-that-stays)"
+        )
+    })
+}
+
 /// What an edit leaves unsettled, whose places or curves the comparison takes only where
 /// both sides settle them alike: points merged from apart (#se-the-first-point-the-request-names),
 /// a trim's curves within decision 6's band (#se-where-trim-finds-intersections), an extended arc's
@@ -4039,11 +4343,7 @@ fn placed_geometry(
     points: &[String],
 ) -> Option<Vec<FreecadGeometry>> {
     let kept = *shape.points.get(points.first()?)?;
-    let apart = points[1..]
-        .iter()
-        .filter_map(|q| shape.points.get(q))
-        .any(|q| !near(*q, kept));
-    if !apart {
+    if !drawn_apart(shape, points) {
         return None;
     }
     let place = |id: &String| -> Option<[f64; 2]> {
@@ -4053,6 +4353,58 @@ fn placed_geometry(
             shape.points.get(id).copied()
         }
     };
+    geometry_where(model, shape, place, |id| shape.radii.get(id).copied())
+}
+
+/// For a merge of `points` from apart that Silico makes: FreeCAD's geometry, `model`'s, where
+/// Silico's `solution` left it, each merged point at the first one's place. None as
+/// [`placed_geometry`]'s is.
+fn answer_geometry(
+    model: &FreecadSketch,
+    shape: &Shape,
+    points: &[String],
+    solution: &SketchSolution,
+) -> Option<Vec<FreecadGeometry>> {
+    if !drawn_apart(shape, points) {
+        return None;
+    }
+    let place = |id: &String| {
+        let id = if points.contains(id) {
+            points.first()?
+        } else {
+            id
+        };
+        solution.point(&element_id(id).ok()?)
+    };
+    geometry_where(model, shape, place, |id| {
+        solution.radius(&element_id(id).ok()?)
+    })
+}
+
+/// Whether any of `points` is drawn farther than the comparison's tolerance from the first.
+fn drawn_apart(shape: &Shape, points: &[String]) -> bool {
+    let Some((kept, others)) = points.split_first() else {
+        return false;
+    };
+    let Some(kept) = shape.points.get(kept) else {
+        return false;
+    };
+    others
+        .iter()
+        .filter_map(|q| shape.points.get(q))
+        .any(|q| !near(*q, *kept))
+}
+
+/// FreeCAD's geometry, `model`'s, with each point where `place` puts it and each circle's radius
+/// `radius`'s; an arc as Silico's model takes one from its points. None for a geometry that
+/// can't be so drawn: a line of no length, an arc of no sweep, or an arc whose ends aren't at one
+/// radius from its centre.
+fn geometry_where(
+    model: &FreecadSketch,
+    shape: &Shape,
+    place: impl Fn(&String) -> Option<[f64; 2]>,
+    radius: impl Fn(&str) -> Option<f64>,
+) -> Option<Vec<FreecadGeometry>> {
     model
         .elements
         .iter()
@@ -4060,7 +4412,7 @@ fn placed_geometry(
             let m = shape.members.get(e)?;
             let at = |pos: i32| place(m.at.get(&pos)?);
             Some(match m.kind {
-                // A line the placement collapses can't be built: no placed solve.
+                // A line of no length can't be built.
                 "line" => {
                     let (start, end) = (at(1)?, at(2)?);
                     if near(start, end) {
@@ -4070,12 +4422,12 @@ fn placed_geometry(
                 }
                 "circle" => FreecadGeometry::Circle {
                     center: at(3)?,
-                    radius: *shape.radii.get(e)?,
+                    radius: radius(e)?,
                 },
-                // An arc whose placed ends lie at one radius from its placed centre, so that
-                // FreeCAD's arc has them where Silico's points are; an end the placement puts
-                // off the arc's circle (an arc's end merged with a point at another radius, or
-                // its centre moved), which Silico's arc holds and FreeCAD's can't, isn't placed.
+                // An arc whose ends lie at one radius from its centre, so that FreeCAD's arc
+                // has them where Silico's points are; an end the placement puts off the arc's
+                // circle (an arc's end merged with a point at another radius, or its centre
+                // moved), which Silico's arc holds and FreeCAD's can't, isn't drawn.
                 "arc" => {
                     let (center, start, end) = (at(3)?, at(1)?, at(2)?);
                     let [radius, from, to] = arc_from_points(center, start, end)?;
@@ -4265,13 +4617,16 @@ fn curve_length(g: &FcGeometry) -> Option<f64> {
 /// held `on` a cutter, `other`, that Silico's isn't, where Silico's end is held by the cutter its
 /// rank takes, `taken`: FreeCAD's constraints of it left uncompared (`theirs`), and Silico's
 /// (`ours`). With `tangency`, Silico's tangency with `taken` is the end's and FreeCAD's that
-/// tangency edge to edge (rank 2); without, Silico's end is `on` `taken` (rank 3 or 4).
+/// tangency edge to edge (rank 2); without, Silico's end is `on` `taken` (rank 3 or 4). With
+/// `held`, `taken` is the cutter's end itself, which the case holds on the curve (rank 1): one
+/// point of Silico's, two of FreeCAD's.
 struct TrimTie {
     theirs: Vec<Key>,
     ours: Vec<Key>,
     taken: String,
     other: String,
     tangency: bool,
+    held: bool,
 }
 
 /// For a trim, a tie between two cutters at one of its new ends (#se-of-cuts-within-1e-7-mm):
@@ -4283,13 +4638,16 @@ struct TrimTie {
 /// each a crossing or a contact, ranks 3 and 4, `edit_241_132`), but not Silico's on a contact
 /// where FreeCAD's is on a crossing, which the rule decides ([`touches`]). Which of a tie of one
 /// rank Silico takes isn't re-derived here: its order is the core's, at float noise
-/// (`sketch_trim`'s tests pin it). None for anything else.
+/// (`sketch_trim`'s tests pin it). Or Silico's new end is a cutter's own, which the case holds on
+/// the curve (rank 1), where FreeCAD's is another there ([`held_end_tie`]). None for anything
+/// else. `apart` has each point of Silico's that FreeCAD has as several, by the curves of each.
 fn trim_tie(
     p: &Prepared,
     before: &Shape,
     after: &Shape,
     ours: &BTreeMap<Key, Vec<usize>>,
     theirs: &BTreeMap<Key, Vec<usize>>,
+    apart: &BTreeMap<String, Vec<Vec<String>>>,
 ) -> Option<TrimTie> {
     let Edit::Trim { curve: trimmed, .. } = &p.edit else {
         return None;
@@ -4323,9 +4681,11 @@ fn trim_tie(
         let [w, x] = &join.refs[..] else {
             return None;
         };
-        if join.kind != "PointOnObject" || ours.contains_key(join) || before.points.contains_key(w)
-        {
+        if join.kind != "PointOnObject" || ours.contains_key(join) {
             return None;
+        }
+        if before.points.contains_key(w) {
+            return held_end_tie(p, before, after, ours, theirs, apart.get(w)?, join);
         }
         let at = *after.points.get(w)?;
         let near =
@@ -4350,6 +4710,7 @@ fn trim_tie(
                 taken: y.clone(),
                 other: x.clone(),
                 tangency: true,
+                held: false,
             })
         });
         tangent.or_else(|| {
@@ -4377,10 +4738,97 @@ fn trim_tie(
                         taken: y.clone(),
                         other: x.clone(),
                         tangency: false,
+                        held: false,
                     })
             })
         })
     })
+}
+
+/// A trim's tie at a cutter's end `w` the case holds on the trimmed curve, by an `on` or a
+/// `tangent_on` (rank 1, #se-of-cuts-within-1e-7-mm): Silico's new end is `w`, its `on` implied and
+/// its tangency the piece's end's, where FreeCAD 1.1.3's tie-break holds a new end of its own,
+/// `join`ed on another curve `x` passing within 1e-7 mm of `w`, and keeps what held `w` on the
+/// curve (`edit_364_89`). `apart` is FreeCAD's two points there, by their curves: the new end is
+/// the piece's alone.
+fn held_end_tie(
+    p: &Prepared,
+    before: &Shape,
+    after: &Shape,
+    ours: &BTreeMap<Key, Vec<usize>>,
+    theirs: &BTreeMap<Key, Vec<usize>>,
+    apart: &[Vec<String>],
+    join: &Key,
+) -> Option<TrimTie> {
+    let Edit::Trim { curve: trimmed, .. } = &p.edit else {
+        return None;
+    };
+    let ([w, x], [a, b]) = (&join.refs[..], apart) else {
+        return None;
+    };
+    let ends_at = |shape: &Shape, curve: &str| {
+        shape
+            .members
+            .get(curve)
+            .is_some_and(|m| [1, 2].iter().any(|pos| m.at.get(pos) == Some(w)))
+    };
+    // A cutter's end, not a point alone held on the curve, which cuts nothing.
+    let cutters_end = before
+        .members
+        .iter()
+        .any(|(id, m)| id != trimmed && m.kind != "point" && ends_at(before, id));
+    let piece = [a, b].into_iter().find_map(|curves| match &curves[..] {
+        [one]
+            if (one == trimmed || !before.members.contains_key(one))
+                && !ends_at(before, one)
+                && ends_at(after, one) =>
+        {
+            Some(one)
+        }
+        _ => None,
+    })?;
+    let near = off_curve(before, x, *after.points.get(w)?)? <= LENGTH_TOLERANCE;
+    if x == piece || ends_at(before, x) || !cutters_end || !near {
+        return None;
+    }
+    let key = |kind: &str, refs: [String; 2]| Key {
+        kind: kind.to_owned(),
+        refs: refs.to_vec(),
+        driving: true,
+    };
+    let is = |r: &Reference, id: &str| r.element().is_some_and(|e| e.as_str() == id);
+    // What held the end on the curve, FreeCAD's of the piece and Silico's of the piece's end.
+    let (kept, end) = p.sketch.constraints.iter().find_map(|k| match &k.form {
+        Form::On { point, curve } if is(point, w) && is(curve, trimmed) => {
+            Some((key("PointOnObject", [w.clone(), piece.clone()]), None))
+        }
+        Form::TangentOn { a, at, b, .. } if is(at, w) && is(b, trimmed) => {
+            let cutter = a.element()?;
+            let tangent = |piece: String| {
+                let mut refs = [piece, format!("{cutter}@{w}")];
+                refs.sort();
+                key("Tangent", refs)
+            };
+            Some((
+                tangent(piece.clone()),
+                Some(tangent(format!("{piece}@{w}"))),
+            ))
+        }
+        _ => None,
+    })?;
+    let only = |k: &Key, side: &BTreeMap<Key, Vec<usize>>, other: &BTreeMap<Key, Vec<usize>>| {
+        side.contains_key(k) && !other.contains_key(k)
+    };
+    (only(&kept, theirs, ours) && end.as_ref().is_none_or(|end| only(end, ours, theirs))).then(
+        || TrimTie {
+            theirs: vec![join.clone(), kept],
+            ours: end.into_iter().collect(),
+            taken: w.clone(),
+            other: x.clone(),
+            tangency: false,
+            held: true,
+        },
+    )
 }
 
 /// Whether the carriers of `cutter` and `curve` in `shape` touch, tangent, or are one, each
@@ -4692,6 +5140,7 @@ fn compare_edited(
         settles,
     } = *unsettled;
     let mut how = Vec::new();
+    how.extend(held_but_made(p, s, fc));
     let before = Shape::of(&p.sketch);
     // A split construction circle: FreeCAD 1.1.3's pieces aren't construction, where every
     // piece of Silico's keeps it (#se-the-start-side-piece-keeps-the). Its pieces only: the
@@ -4916,21 +5365,23 @@ fn compare_edited(
             }
         }
     }
+    let apart = |point: &str, list: &[usize]| {
+        let split: Vec<String> = list
+            .iter()
+            .filter_map(|&n| groups.get(n))
+            .map(|g| {
+                let places: Vec<String> = g.iter().map(|&pl| describe(pl)).collect();
+                format!("[{}]", places.join(", "))
+            })
+            .collect();
+        format!(
+            "Silico's point {point} is one point, which FreeCAD has apart: {} ({NOTE}#se-share-a-point)",
+            details.say(|| split.join(" "))
+        )
+    };
+    groups_of.retain(|point, list| list.len() > 1 && after.points.contains_key(point));
     for (point, list) in &groups_of {
-        if list.len() > 1 && after.points.contains_key(point) {
-            let split: Vec<String> = list
-                .iter()
-                .filter_map(|&n| groups.get(n))
-                .map(|g| {
-                    let places: Vec<String> = g.iter().map(|&pl| describe(pl)).collect();
-                    format!("[{}]", places.join(", "))
-                })
-                .collect();
-            how.push(format!(
-                "Silico's point {point} is one point, which FreeCAD has apart: {} ({NOTE}#se-share-a-point)",
-                details.say(|| split.join(" "))
-            ));
-        }
+        how.push(apart(point, list));
     }
     // Where the edit put things, before either solve: every point but a merge's from
     // apart, which Silico places and FreeCAD's coincidences pull
@@ -5127,17 +5578,42 @@ fn compare_edited(
     }
     // A trim whose new end two cutters cut within 1e-7 mm of (Fable, 2026-10-30 and 2026-12-17,
     // #se-of-cuts-within-1e-7-mm): Silico holds it on the cutter its rank takes, the tangency made
-    // the end's (rank 2) or `on` it (rank 3 or 4); FreeCAD 1.1.3 on another, by a tie-break that's ID
-    // or float noise, a tangency kept edge to edge. That join, and the tangency's form, aren't
-    // compared; everything else is.
-    if let Some(tie) = trim_tie(p, &before, &after, &ours_keys, &theirs_keys) {
+    // the end's (rank 2) or `on` it (rank 3 or 4), or it's the cutter's own end (rank 1); FreeCAD
+    // 1.1.3 on another, by a tie-break that's ID or float noise, a tangency kept edge to edge.
+    // That join, and the tangency's form, aren't compared; everything else is.
+    let curves_apart: BTreeMap<String, Vec<Vec<String>>> = groups_of
+        .iter()
+        .map(|(point, list)| {
+            let curves = list.iter().filter_map(|&n| groups.get(n)).map(|group| {
+                group
+                    .iter()
+                    .map(|&(g, _)| fc_member(g).unwrap_or_else(|| describe((g, 0))))
+                    .collect()
+            });
+            (point.clone(), curves.collect())
+        })
+        .collect();
+    let mut held_end = None;
+    if let Some(tie) = trim_tie(p, &before, &after, &ours_keys, &theirs_keys, &curves_apart) {
+        if tie.held
+            && let Some(list) = groups_of.get(&tie.taken)
+        {
+            let said = apart(&tie.taken, list);
+            how.retain(|h| *h != said);
+            held_end = Some(tie.taken.clone());
+        }
         for k in &tie.theirs {
             theirs_keys.remove(k);
         }
         for k in &tie.ours {
             ours_keys.remove(k);
         }
-        excused.push(if tie.tangency {
+        excused.push(if tie.held {
+            format!(
+                "a trimmed end that two cutters cut at one place: Silico's is the cutter's own end {}, which the case holds on the curve, FreeCAD 1.1.3's another there, held on {}, by its tie-break, a stated departure ({NOTE}#se-of-cuts-within-1e-7-mm); that the two are one point, that join, and what held the end aren't compared",
+                tie.taken, tie.other
+            )
+        } else if tie.tangency {
             format!(
                 "a trimmed end that two cutters cut at one place: Silico holds it on {}, which its tangency names, FreeCAD 1.1.3 on {}, by its tie-break, a stated departure ({NOTE}#se-of-cuts-within-1e-7-mm); that join and the tangency's form aren't compared",
                 tie.taken, tie.other
@@ -5246,10 +5722,10 @@ fn compare_edited(
             radii.insert(circle.clone(), r);
         }
     }
-    let mut values = vec![f64::NAN; model.constraints.len()];
+    let mut values = vec![None; model.constraints.len()];
     for (&ti, &oi) in &to_model {
         if let (Some(v), Some(c)) = (values.get_mut(oi), fc.constraints.get(ti)) {
-            *v = c.value;
+            *v = Some(c.value);
         }
     }
     let theirs = FreecadSolved {
@@ -5327,6 +5803,31 @@ fn compare_edited(
         modulo.push("se-which-of-a-redundant-set".to_owned());
     }
     how.extend(outcome);
+    // FreeCAD's two ends at a tie's held end, which its sketch doesn't join: `theirs`, one place a
+    // point, has the first alone, so the other is compared after the solve here.
+    if let (Some(end), Ok(solution), 0) = (&held_end, &ours.outcome, theirs.code)
+        && !unsettled.any()
+        && let Some(at) = ElementId::new(end).and_then(|id| solution.point(&id))
+    {
+        let first = theirs.points.get(end);
+        for (i, g) in fc.geometry.iter().enumerate() {
+            let gi = i32::try_from(i).unwrap_or(i32::MAX);
+            for (pos, place) in &g.points {
+                if let Ok(pos) = pos.parse::<i32>()
+                    && fc_name_place(gi, pos, false) == *end
+                    && Some(place) != first
+                    && !near(at, *place)
+                {
+                    solved.push(format!(
+                        "after the solve, Silico's point {end} is at {:?}, FreeCAD's {} at {}",
+                        shown(at),
+                        details.say(|| describe((gi, pos))),
+                        details.say(|| format!("{:?}", shown(*place)))
+                    ));
+                }
+            }
+        }
+    }
     // The points the drag moved, and the radii of the curves they're on, after the solve,
     // within its band; none where FreeCAD's solve settles them otherwise run to run.
     if let (Ok(solution), 0, false) = (&s.ours.outcome, theirs.code, settles) {
@@ -5388,10 +5889,11 @@ fn compare_edited(
         let near = |a: [f64; 2], b: [f64; 2]| {
             (a[0] - b[0]).abs() <= sketch::TOLERANCE && (a[1] - b[1]).abs() <= sketch::TOLERANCE
         };
-        // Each point's places in FreeCAD's result, where the case drew the point and where
-        // FreeCAD's solves left it.
-        // Where the case drew it, and where FreeCAD left it.
-        type Places = Vec<([f64; 2], [f64; 2])>;
+        // Each point's places in FreeCAD's result: whether its solves left it where the case
+        // drew it and where its edit put it, and where it is. A point its edit moved and its
+        // solve took back to where it was drawn (an extended arc's shared end,
+        // #se-a-line-s-end-goes-through) is one its solve moved.
+        type Places = Vec<(bool, [f64; 2])>;
         let mut places: BTreeMap<String, Places> = BTreeMap::new();
         for (i, solved) in fc.geometry.iter().enumerate() {
             let gi = i32::try_from(i).unwrap_or(i32::MAX);
@@ -5401,7 +5903,13 @@ fn compare_edited(
                 };
                 let id = fc_name_place(gi, n, false);
                 if let Some(was) = before.points.get(&id) {
-                    places.entry(id).or_default().push((*was, *at));
+                    let put = fc
+                        .edited
+                        .iter()
+                        .find(|g| g.id == solved.id)
+                        .and_then(|g| g.points.get(pos));
+                    let left = near(*was, *at) && put.is_none_or(|put| near(*put, *at));
+                    places.entry(id).or_default().push((left, *at));
                 }
             }
         }
@@ -5427,7 +5935,7 @@ fn compare_edited(
             // whether or not FreeCAD's solve moved it, for the sweeps' reruns.
             let agrees = theirs.iter().all(|(_, at)| alike(ours, *at));
             unmoved.insert(id.as_str().to_owned(), agrees);
-            if theirs.iter().any(|(was, at)| !near(*was, *at)) {
+            if theirs.iter().any(|(left, _)| !left) {
                 continue;
             }
             if let Some((_, at)) = theirs.iter().find(|(_, at)| !alike(ours, *at)) {
@@ -5458,6 +5966,8 @@ struct Compared {
     unmoved_lines: BTreeMap<String, String>,
 }
 
+#[path = "sketch_edit_nudge.rs"]
+pub mod nudge;
 #[path = "sketch_edit_rerun.rs"]
 pub mod rerun;
 

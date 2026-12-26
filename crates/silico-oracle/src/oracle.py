@@ -7,9 +7,11 @@
 # measures the pair instead, its outcome "measured". A sketch-edit case (silico-oracle's
 # sketch_edit.rs) builds a sketch, edits it with Sketcher's own calls, solves it, and gives
 # the sketch as it is then, its outcome "edited".
+import ctypes
 import json
 import math
 import os
+import random
 
 import FreeCAD
 import Part
@@ -915,6 +917,7 @@ HARNESS_ERRORS = (TypeError, AttributeError, NameError, KeyError, AssertionError
 def edit_call(call, *args):
     """Calls FreeCAD's edit `call`; what it raises is FreeCAD's refusal, but for an error of
     the harness's own (HARNESS_ERRORS), which is the harness's failure."""
+    shuffle_heap()
     try:
         return call(*args)
     except HARNESS_ERRORS:
@@ -1185,7 +1188,10 @@ def edit_split(s, e, applied):
             # To the piece holding its point, as main's findPieceContainingPoint
             # (#se-tangent-on-onto-the-split-curve).
             point = s.getPoint(refs[0][0], refs[0][1])
-            refs[1] = [which(point), 0]
+            # At the split point itself, an end-to-end tangency there: the point is shared.
+            meets = [pos for pos in ((1, 2) if kind == "circle" else (2,))
+                     if (s.getPoint(g, pos) - point).Length <= EDIT_TOLERANCE]
+            refs[1] = [g, meets[0]] if meets else [which(point), 0]
             put_back(s, cap, refs)
             applied.append("se-tangent-on-onto-the-split-curve")
         elif rule == "end":
@@ -1264,6 +1270,41 @@ def edit_trim(s, e, applied):
         for _, pg, pp, og in swap:
             s.addConstraint(Sketcher.Constraint("PointOnObject", pg, pp, og))
         applied.append("se-trim-s-the-cut-is-the")
+    # An edge tangency with the cutter a new end is at, which 1.1.3 makes that end's, no other
+    # piece getting it, but leaves on both of a line's pieces where its tie-break holds the end
+    # `on` another cutter there. Silico's rule holds the end by the tangency, but where a cutter's
+    # end is held on the curve there (#se-of-cuts-within-1e-7-mm, ranks 1 and 2): so the other
+    # piece's copy comes off. Where 1.1.3 holds the end by a tangency, another cutter's touching
+    # there is on both pieces on both sides, and stays; and where two touch there, which of them
+    # Silico takes isn't told here, and both stay.
+    if kind == "line" and len(pieces) == 2:
+        far = index_of(s, next(p for p in pieces if p != keep))
+        at_held = [s.getPoint(index_of(s, r), pos) for r, pos in held
+                   if r >= 0 and curve_kind(s.Geometry[index_of(s, r)]) != "point"]
+        tangent = {}
+        for i, c in enumerate(s.Constraints):
+            refs = refs_of(c)
+            if c.Type == "Tangent" and len(refs) == 2 and all(pos == 0 for _, pos in refs):
+                for (piece, _), (cutter, _) in (refs, refs[::-1]):
+                    if piece in (g, far):
+                        tangent.setdefault(cutter, {}).setdefault(piece, []).append(i)
+        copies = []
+        for piece, pos, other in ((g, 2, far), (far, 1, g)):
+            end = s.getPoint(piece, pos)
+            ons = [refs_of(c)[1][0] for c in s.Constraints
+                   if c.Type == "PointOnObject" and refs_of(c)[0] == [piece, pos]]
+            there = []
+            for cutter, on in tangent.items():
+                curve = s.Geometry[cutter]
+                if (len(on) == 2 and (contact(s.Geometry[piece], curve) - end).Length <= EDIT_TOLERANCE
+                        and curve.toShape().distToShape(Part.Vertex(end))[0] <= EDIT_TOLERANCE):
+                    there.append(cutter)
+            if (len(there) == 1 and ons and there[0] not in ons
+                    and not any((q - end).Length <= EDIT_TOLERANCE for q in at_held)):
+                copies += tangent[there[0]][other]
+        if copies:
+            drop(s, copies)
+            applied.append("se-of-cuts-within-1e-7-mm")
     # A cutter's perpendicular, which 1.1.3 makes an end-to-edge perpendicular at its cut
     # (#se-a-perpendicular-with-the-cutter): Silico's is the perpendicular between the directions
     # and the new end's on the cutter, which together are FreeCAD's
@@ -1286,6 +1327,55 @@ def edit_trim(s, e, applied):
             if not named(s, cap["name"]) and all(index_of(s, r) is not None for r, _ in cap["refs"]):
                 put_back(s, cap)
                 applied.append("se-a-line-only-shortened-keeps-a")
+
+
+# A nudged case's (src/sketch_edit_nudge.rs) random numbers, seeded by its nudge, and the
+# blocks its shuffled heap holds; none for a case as it is.
+NUDGE = None
+HELD = []
+
+
+def nudged(job, seed):
+    """`job` nudged by `seed`: each number FreeCAD draws it from a unit in its last place up,
+    down, or as it is, equal numbers alike; and, from here on, a shuffled heap (shuffle_heap)."""
+    global NUDGE
+    NUDGE = random.Random(seed)
+    moved = {}
+
+    def nudge(v):
+        if isinstance(v, list):
+            return [nudge(x) for x in v]
+        if not isinstance(v, float):
+            return v
+        if v not in moved:
+            moved[v] = math.nextafter(v, NUDGE.choice((-math.inf, v, math.inf)))
+        return moved[v]
+
+    drawn = [{k: nudge(v) for k, v in g.items()} for g in job["geometry"]]
+    return dict(job, geometry=drawn)
+
+
+def shuffle_heap():
+    """Has the next blocks of a number's size come in a random order of address: FreeCAD 1.1.3
+    makes each of a sketch's unknowns a block of its own and solves them in their blocks' order
+    (sketcher.md, "Determinism"), so its next solve takes them in another. Blocks as many as any
+    sketch here has are made, every other one held (so that those freed are never joined into
+    one, and handed out in order again), and the rest freed in a random order. Nothing for a
+    case as it is."""
+    if NUDGE is None:
+        return
+    libc = ctypes.CDLL(None)
+    libc.malloc.restype = ctypes.c_void_p
+    libc.malloc.argtypes = [ctypes.c_size_t]
+    libc.free.argtypes = [ctypes.c_void_p]
+    for block in HELD:
+        libc.free(block)
+    blocks = [libc.malloc(8) for _ in range(3000)]
+    HELD[:] = blocks[1::2]
+    freed = blocks[0::2]
+    NUDGE.shuffle(freed)
+    for block in freed:
+        libc.free(block)
 
 
 def sketch_edit_outcome(doc, job):
@@ -1365,6 +1455,7 @@ SKETCH_EDITS = {
 
 
 def solve_state(s):
+    shuffle_heap()
     code = s.solve()
     return {
         "code": code,
@@ -1457,15 +1548,18 @@ def reference_value(s, c):
     raise RuntimeError("reference %r (%s, %s) isn't one the harness measures" % (c.Name, c.Type, refs))
 
 
-def placed_solve(doc, job):
-    """For points merged from apart, the merge of the sketch with them placed where Silico's
-    merge places them (sketch-edit.md#se-the-first-point-the-request-names), solved: FreeCAD's solve from Silico's start, and
-    the geometry it leaves. None where FreeCAD refuses that merge."""
-    p = built(doc, "Placed", job["edit"]["placed"], job)
-    try:
-        edit_merge(p, job["edit"], [])
-    except EditRefused:
-        return None
+def placed_solve(doc, job, name, geometry):
+    """The sketch drawn as `geometry` has it and solved, for points merged from apart once they're
+    merged there: FreeCAD's solve from Silico's start, the merged points where Silico's merge
+    places them (sketch-edit.md#se-the-first-point-the-request-names), or from Silico's answer,
+    where its solve left them; and the geometry it leaves. None where FreeCAD refuses that
+    merge. An extend changes no constraint, so its answer is drawn and solved alone."""
+    p = built(doc, name, geometry, job)
+    if job["edit"]["kind"] == "merge":
+        try:
+            edit_merge(p, job["edit"], [])
+        except EditRefused:
+            return None
     return {"solve": solve_state(p), "geometry": geometry_now(p)}
 
 
@@ -1538,7 +1632,8 @@ def sketch_edit(doc, job):
         "after": after,
         "also_redundant": also_redundant(doc, s, after),
         "applied": sorted(set(applied)),
-        "placed": placed_solve(doc, job) if job["edit"].get("placed") else None,
+        "placed": placed_solve(doc, job, "Placed", job["edit"]["placed"]) if job["edit"].get("placed") else None,
+        "answered": placed_solve(doc, job, "Answered", job["edit"]["answer"]) if job["edit"].get("answer") else None,
         "dragged_end": dragged,
     }
 
@@ -1555,7 +1650,10 @@ for case in cases:
         if "measure" in case:
             outcome = json.dumps({"measured": measure_pair(doc, case["measure"])}, allow_nan=False)
         elif "sketch_edit" in case:
-            outcome = sketch_edit_outcome(doc, case["sketch_edit"])
+            job = case["sketch_edit"]
+            if case["nudge"] is not None:
+                job = nudged(job, case["nudge"])
+            outcome = sketch_edit_outcome(doc, job)
         else:
             shape = build(doc, case["shape"])
             if case.get("brep"):

@@ -805,6 +805,7 @@ fn rolled_back_by_hand(p: &Prepared) -> FreecadEdited {
         after: diagnosis(0, &[], &[], &[]),
         applied: Vec::new(),
         placed: None,
+        answered: None,
         dragged_end: None,
         also_redundant: Vec::new(),
     }
@@ -1253,6 +1254,7 @@ fn as_modelled(p: &Prepared) -> FreecadEdited {
         after: diagnosis(0, &[], &[], &[]),
         applied: Vec::new(),
         placed: None,
+        answered: None,
         dragged_end: None,
         also_redundant: Vec::new(),
     }
@@ -1404,7 +1406,7 @@ fn an_extend_refused_for_what_it_reaches_is_excused_by_freecads_degenerate_curve
             Rule::ExtendTurnTooSmall,
             "#se-each-result-is-checked-by-the)",
         ),
-        (Rule::ExtendHeld, "#se-each-result-is-checked-by-the)"),
+        (Rule::ExtendHeld, "#se-a-line-s-end-that-stays)"),
     ] {
         let why = excused(&p, &rule, &untouched).unwrap_or_default();
         assert!(why.contains(&format!("{NOTE}{anchor}")), "{rule:?}: {why}");
@@ -1414,6 +1416,51 @@ fn an_extend_refused_for_what_it_reaches_is_excused_by_freecads_degenerate_curve
         excused(&p, &Rule::ExtendGated, &tiny)
             .is_some_and(|e| e.ends_with("FreeCAD makes it, a curve or radius 1e-7 mm or less"))
     );
+}
+
+#[test]
+fn a_line_that_stays_short_of_its_neighbours_far_end_is_excused_by_the_neighbour_it_names() {
+    // The line n0000003 from (0, 0) to p0000002 (1, 0), and n0000005 on to p0000004 (3, 0).
+    // Extended by 2, n0000003's end is at (3, 0), n0000005 with no length; by 1 it isn't.
+    let case = |by, named: &[&str]| {
+        prepared_with(
+            sketch_of(
+                &[
+                    ("p0000001", 0.0, 0.0),
+                    ("p0000002", 1.0, 0.0),
+                    ("p0000004", 3.0, 0.0),
+                ],
+                &[
+                    ("n0000003", "p0000001", "p0000002"),
+                    ("n0000005", "p0000002", "p0000004"),
+                ],
+                &[],
+                &[],
+                &[],
+            ),
+            extend("n0000003", ExtendEnd::End, ExtendBy::Length(by)),
+            refusal(
+                "extending n0000003 there would leave a sketch the gate refuses: x",
+                named,
+                "by",
+            ),
+        )
+    };
+    let excuse = |p: &Prepared, fc: &FreecadEdited| excused(p, &Rule::ExtendGated, fc);
+    let p = case(2.0, &["n0000003", "n0000005"]);
+    let why = excuse(&p, &as_modelled(&p)).unwrap_or_default();
+    assert!(why.contains("take n0000005 to no length"), "{why}");
+    assert!(why.contains("#se-a-line-s-end-that-stays"), "{why}");
+    // FreeCAD's drag having moved the end, the refusal not naming the neighbour, or the target
+    // not its far end: a difference.
+    let moved = line_made(&p, [0.0, 0.0], [2.0, 0.0]);
+    assert_eq!(excuse(&p, &moved), None);
+    for p in [
+        case(2.0, &["n0000003", "p0000002"]),
+        case(1.0, &["n0000003", "n0000005"]),
+    ] {
+        assert_eq!(excuse(&p, &as_modelled(&p)), None);
+    }
 }
 
 #[test]
@@ -2243,4 +2290,36 @@ fn a_cutter_touches_a_curve_where_their_carriers_are_tangent_or_one_within_1e_7(
     ] {
         assert_eq!(touches(&s, cutter, curve), touching, "{cutter} on {curve}");
     }
+}
+
+#[test]
+fn an_arc_is_split_where_the_written_point_is_its_end_and_off_its_other_ends_circle() {
+    // The arc a1 about the origin from p1 = (5, 0) to p2 = (0, y): its ends are 5 and y from
+    // its centre.
+    let to = |y: f64| {
+        shape(
+            &[("p1", [5.0, 0.0]), ("p2", [0.0, y]), ("p3", [0.0, 0.0])],
+            &[
+                ("a1", "arc", &[(1, "p1"), (2, "p2"), (3, "p3")]),
+                ("n1", "line", &[(1, "p1"), (2, "p2")]),
+            ],
+            &[],
+        )
+    };
+    // Each end written, the other's distance is what's left of the drag's radius; then its own.
+    let split = |y: f64, end: &str| nudge::split_arcs(&to(y), end);
+    assert_eq!(
+        split(5.5, "p1"),
+        BTreeMap::from([("a1".to_owned(), [5.5, 5.0])])
+    );
+    assert_eq!(
+        split(5.5, "p2"),
+        BTreeMap::from([("a1".to_owned(), [5.0, 5.5])])
+    );
+    // Not its centre, nor a point of nothing; nor ends no farther apart than 1e-6 mm.
+    assert_eq!(split(5.5, "p3"), BTreeMap::new());
+    assert_eq!(split(5.5, "p4"), BTreeMap::new());
+    assert_eq!(split(5.000_000_9, "p1"), BTreeMap::new());
+    assert_eq!(split(5.000_001_1, "p1").len(), 1);
+    assert_eq!(split(4.999_998_9, "p2").len(), 1);
 }
