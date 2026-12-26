@@ -684,8 +684,8 @@ double nearest_parameter(const BRepAdaptor_Curve &curve, const gp_Pnt &point) {
 //   it goes may be the doing of its poles' rounding, or of a tip's being a hair apart or a hair
 //   past its axis. And only where rounding (`RoundingTurns`) and a file's poles being out
 //   (`PolesTurn`) turn it by little.
-// - Where its piece is too short for that, and joined smoothly to the next, it's read all the same
-//   if it's read so just past that joint too.
+// - Where its piece is too short for that, it's read all the same if the nearest long enough is
+//   read so too, where that begins.
 // - Where it can't be read it's what the readings beside the point tend to (`tends_to`).
 // - One that has turned over since, through where it can't be read, is none.
 constexpr double Slow = 0x1p-14;
@@ -726,9 +726,9 @@ struct Piece {
   }
   // How far out its rate is at most for each mm its poles are.
   double gain() const { return degree == 0 ? 1.0 : 2.0 * degree / (to - from); }
-  // How long it has to be, by its own parameters, for `PolesTurn` to let it be read where it goes
-  // `fast`.
-  double least(double fast) const { return 2.0 * degree * PoleOut / (PolesTurn * fast); }
+  // How long it has to be, by its own parameters, for its poles to turn it by no more than `turn`
+  // where it goes `fast`.
+  double least(double fast, double turn) const { return 2.0 * degree * PoleOut / (turn * fast); }
 };
 
 // How a spline's points are summed, which says how far out rounding puts them: the greater of its
@@ -759,8 +759,8 @@ template <typename Weights> double unevenness(const Weights *weights) {
 }
 
 // The piece that holds `at`, between two of `knots`; of one that goes round, on the turn `at` is.
-// If that's shorter than `least`, it's the nearest after it that isn't, or before it, that it's
-// joined to smoothly all the way there.
+// If that's shorter than `least`, it's the nearest after it that isn't, or, where all are, before
+// it.
 Piece piece_between(const TColStd_Array1OfReal &knots, const TColStd_Array1OfInteger &mults,
                     int degree, bool periodic, double at, double least) {
   int i = 0;
@@ -771,7 +771,7 @@ Piece piece_between(const TColStd_Array1OfReal &knots, const TColStd_Array1OfInt
     int j = i;
     while (knots(j + 1) - knots(j) < least) {
       const int joint = way > 0 ? j + 1 : j;
-      if (joint == knots.Lower() || joint == knots.Upper() || mults(joint) >= degree) {
+      if (joint == knots.Lower() || joint == knots.Upper()) {
         return i;
       }
       j += way;
@@ -790,8 +790,8 @@ Piece piece_between(const TColStd_Array1OfReal &knots, const TColStd_Array1OfInt
   return piece;
 }
 
-// The piece of `curve`, which goes from `first` to `last`, that holds `at`, or one `least` long
-// it's joined to.
+// The piece of `curve`, which goes from `first` to `last`, that holds `at`, or the nearest that's
+// `least` long.
 Piece piece_of(const Adaptor3d_Curve &curve, double first, double last, double at, double least,
                Sums &sums) {
   switch (curve.GetType()) {
@@ -822,8 +822,8 @@ GeomAdaptor_Surface basis_of(const GeomAdaptor_Surface &offset) {
       offset.LastVParameter());
 }
 
-// The piece of `surface` each way that holds (u, v), or one it's joined to that's `least_u` or
-// `least_v` long.
+// The piece of `surface` each way that holds (u, v), or the nearest that's `least_u` or `least_v`
+// long.
 std::array<Piece, 2> pieces_of(const GeomAdaptor_Surface &surface, double u, double v,
                                double least_u, double least_v, Sums &sums) {
   const double u0 = surface.FirstUParameter();
@@ -893,7 +893,7 @@ struct Wall {
   double out;
 };
 
-// The one that holds (u, v), or one it's joined to that's `least_u` and `least_v` long.
+// The one that holds (u, v), or the nearest that's `least_u` and `least_v` long.
 Wall wall_at(const GeomAdaptor_Surface &surface, double u, double v, double least_u = 0.0,
              double least_v = 0.0) {
   Sums sums;
@@ -934,7 +934,7 @@ gp_Vec still(const Heading &reading, double out) {
 }
 
 // The way of a reading at the point asked about, of a piece too short for its poles to be still,
-// if it's `past`'s, what's read there of the piece past the smooth joint it ends at.
+// if it's `past`'s, what's read of the nearest long enough where that begins.
 gp_Vec short_way(const Heading &reading, double out, const gp_Vec &past) {
   const bool is =
       reading.turns * out <= Promised && (reading.way - past).Magnitude() <= PolesTurn;
@@ -961,7 +961,9 @@ class Normals {
 public:
   Normals(const GeomAdaptor_Surface &surface, double u, double v)
       : own(wall_at(surface, u, v)),
-        past(wall_at(surface, u, v, own.u.least(own.fast_u), own.v.least(own.fast_v))) {}
+        // (Its poles turn it by both ways' together.)
+        past(wall_at(surface, u, v, own.u.least(own.fast_u, PolesTurn / 2.0),
+                     own.v.least(own.fast_v, PolesTurn / 2.0))) {}
   gp_Vec at(const gp_Pnt2d &place, bool here) const {
     const Heading reading = normal_on(own, place.X(), place.Y());
     const gp_Vec way = still(reading, own.out);
@@ -1147,7 +1149,7 @@ gp_Vec curve_direction(const BRepAdaptor_Curve &placed, double u, double far, bo
   };
   const Piece own = piece_at(0.0);
   const double fast = fastest_on(own);
-  const Piece past = piece_at(own.least(fast));
+  const Piece past = piece_at(own.least(fast, PolesTurn));
   const double past_fast = fastest_on(past);
   goes = std::max(fast, fastest_on(whole)) * (whole.to - whole.from) > Precision::Confusion();
   const double off = curve.Value(u).Distance(gp::Origin());
