@@ -2215,9 +2215,9 @@ fn a_curve_that_stops_dead_goes_the_way_it_starts_however_short_or_no_way() {
 
 /// The front of a box, along x from the origin to (100, 0), whose curve stays where it is for a
 /// part of its parameters: at the origin for the first half of them, or at (100, 0) for the last
-/// nine tenths.
-fn resting() -> Vec<Shape> {
-    shapes(
+/// nine tenths. Each box, and that edge at its foot, which is 100 mm long.
+fn resting() -> Vec<(Shape, u32)> {
+    let made = shapes(
         "for still, goes, knot in ((4, 1, 0.5), (1, 4, 0.1)):\n\
          \x20   side = Part.BSplineCurve()\n\
          \x20   poles = [V(0, 0, 0)] * still + [V(100, 0, 0)] * goes\n\
@@ -2226,19 +2226,27 @@ fn resting() -> Vec<Shape> {
          \x20   rest = [Part.makeLine(*ends) for ends in zip(corners, corners[1:])]\n\
          \x20   face = Part.Face(Part.Wire([side.toShape()] + rest))\n\
          \x20   made.append(face.extrude(V(0, 0, 4)))\n",
-    )
+    );
+    let with_side = |shape: Shape| {
+        let side = edge_where(&shape, |e| {
+            e.middle[2].abs() < 1e-6 && matches!(e.curve, EdgeCurve::Bspline { .. })
+        });
+        let length = describe_whole(&shape).unwrap().edges[side as usize - 1].length;
+        assert!((length - 100.0).abs() < 1e-6, "{length}");
+        (shape, side)
+    };
+    made.into_iter().map(with_side).collect()
 }
 
 #[test]
 fn a_curve_that_stands_still_and_then_goes_isnt_a_point() {
     // There's no way it goes where it stands, but it's an edge, and at its other end it's square to
     // what's swept from it.
-    let shape = &resting()[0];
-    let side = edge_at(shape, [50.0, 0.0, 0.0]);
-    assert_eq!(trouble(shape, side, [0.0; 3]), SidesTrouble::NoDirection);
+    let (shape, side) = &resting()[0];
+    assert_eq!(trouble(shape, *side, [0.0; 3]), SidesTrouble::NoDirection);
     let mut asked = Asked::within(PROMISED);
     let end = [100.0, 0.0, 0.0];
-    asked.angle("its other end", (shape, side), end, 90.0, true);
+    asked.angle("its other end", (shape, *side), end, 90.0, true);
     asked.all_right();
 }
 
@@ -2249,16 +2257,11 @@ fn a_known_wrong_point_is_what_an_edge_whose_curve_rests_for_most_of_it_is_calle
     // told: `NoDirection`, as the test before this one's. But how fast a curve goes is asked a
     // sixth of the way along it, half way, and five sixths, and one that rests at all three is
     // called a point where it rests. It's right at its other end.
-    let shape = &resting()[1];
-    let side = edge_where(shape, |e| {
-        e.middle[2].abs() < 1e-6 && matches!(e.curve, EdgeCurve::Bspline { .. })
-    });
-    let length = describe_whole(shape).unwrap().edges[side as usize - 1].length;
-    assert!((length - 100.0).abs() < 1e-6, "{length}");
+    let (shape, side) = &resting()[1];
     let rests = [100.0, 0.0, 0.0];
-    assert_eq!(trouble(shape, side, rests), SidesTrouble::Degenerate);
+    assert_eq!(trouble(shape, *side, rests), SidesTrouble::Degenerate);
     let mut asked = Asked::within(PROMISED);
-    asked.angle("its other end", (shape, side), [0.0; 3], 90.0, true);
+    asked.angle("its other end", (shape, *side), [0.0; 3], 90.0, true);
     asked.all_right();
 }
 
@@ -2856,10 +2859,10 @@ fn a_known_wrong_side_of_180_is_told_where_a_plane_leaves_a_crease_and_the_right
     // OCCT draws one of the two over the ridge where it sets out, by less than the edge's own
     // tolerance, and there it's on the roof's other half and is told what that has, 360° less its
     // own. So what's told is right for where OCCT put the edge, at every place asked: it turns over
-    // where the edge's own point crosses the ridge. The other is told its own at the same vertex,
-    // so that the greatest there is past 180° wherever the body turns inward, and some places where
-    // it doesn't. By a hundredth of its length in each is told its own, on a roof of 10 mm and on
-    // one 50 times as large.
+    // where the edge's own point crosses the ridge. The other is told its own at the same vertex, or
+    // refused, never turned over too: so the greatest there is past 180°, or doubted, wherever the
+    // body turns inward, and some places where it doesn't. By a hundredth of its length in each is
+    // told its own, on a roof of 10 mm and on one 50 times as large.
     let cases = [
         (1.0, [10.0, 8.0, 7.0, 4.3]),
         (50.0, [2.8, 2.25, 1.75, 1.25_f64]),
@@ -2896,7 +2899,7 @@ fn a_known_wrong_side_of_180_is_told_where_a_plane_leaves_a_crease_and_the_right
                 let what = format!("{how}, {big}, {fall}, {own}");
                 let corner = [0.0, 5.0 * big, 10.0 * big];
                 let near = |a: [f64; 3], b: [f64; 3]| norm(sub(a, b)) < 4e-3 * t * big;
-                let (mut there, mut greatest, mut turned) = (0, 0.0_f64, 0);
+                let (mut there, mut turned) = (0, 0);
                 for (edge, e) in (1..).zip(&describe_whole(shape).unwrap().edges) {
                     let far = if near(e.start, corner) {
                         e.end
@@ -2918,7 +2921,6 @@ fn a_known_wrong_side_of_180_is_told_where_a_plane_leaves_a_crease_and_the_right
                             continue;
                         };
                         let told = inside_angle(&sides).unwrap();
-                        greatest = greatest.max(told);
                         // The vertex is on the ridge itself, and what's told there is of the way on.
                         let (turn, over) = ((told - own).abs() > 1.0, sides.at[0] * x < 0.0);
                         assert!(turn == over || part == 0.0, "{what}: {told}");
@@ -2933,14 +2935,11 @@ fn a_known_wrong_side_of_180_is_told_where_a_plane_leaves_a_crease_and_the_right
                     }
                 }
                 assert!(there == 2 && turned < 2, "{what}: {there}, {turned}");
-                assert!(
-                    own < 180.0 || (greatest - own).abs() < 0.5,
-                    "{what}: {greatest}"
-                );
                 *wrong += turned;
             }
         }
-        // How far it goes is a share of the edge's length, and not a number of mm.
+        // On the large roof it's still over the ridge a thousandth of its length along, 0.25 mm,
+        // which on the small one is 0.005: a number of mm wouldn't say how far to ask.
         assert!(big == 1.0 || longest == 1e-3, "{longest}");
     }
     // Of each kind there's one, or the limit is gone, and the design should say so.
