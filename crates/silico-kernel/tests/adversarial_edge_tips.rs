@@ -2546,17 +2546,12 @@ fn a_corner_between_two_heavy_poles_isnt_read_from_their_rounding() {
     asked.all_right();
 }
 
-#[test]
-fn an_edge_that_meets_a_crease_askew_has_its_own_sides_normal_there() {
-    // The creased roofs' surfaces, up at 45° to the ridge x = 0 and down, their front askew along
-    // y = 5 + slope x: out (slope, −1, 0) there and (±1, 0, 1) from each half of the roof, so
-    // that slope / √(2 + 2 slope²), or less than nothing of it, is between them. The roof one
-    // face, drawn on its surface with a corner on the crease; built of its faces; and cut from a
-    // roof by a boolean. OCCT then goes 2.4e-7 mm back at the end of one side, by the ridge, which
-    // is no way that side goes, so it needn't be told there. And at a slope of 10 either way, 6°
-    // from the ridge itself, a side it cuts can end up to 1.6e-8 mm past the ridge, on the roof's
-    // other half: what's known to be told wrong, as that half's.
-    let slopes: [f64; 6] = [-10.0, -0.3, -0.06, 0.06, 0.3, 10.0];
+/// The creased roofs' surfaces, up at 45° to the ridge x = 0 and down, their front askew along
+/// y = 5 + slope x, each with how it's made: one face, drawn on its surface with a corner on the
+/// crease; built of its faces, where the slope is under a half; and cut from a roof by a boolean,
+/// which leaves what's behind the front, "cut", and what was before it, "cut off". (Those of one
+/// slope print in less than the mebibyte that's read of a FreeCAD.)
+fn askew_roofs(slope: f64) -> Vec<(Shape, &'static str)> {
     let ways = [
         "a spline in one face",
         "a spline",
@@ -2564,69 +2559,251 @@ fn an_edge_that_meets_a_crease_askew_has_its_own_sides_normal_there() {
         "a spline, cut",
         "swept, cut",
         "a gable swept, cut",
+        "a spline, cut off",
+        "swept, cut off",
+        "a gable swept, cut off",
     ];
+    let made = shapes(&format!(
+        "{CREASED_ROOFS}\
+         fix = lambda shape: shape.fix(1e-7, 1e-7, 1e-6)\n\
+         flat = lambda *ring: Part.makePolygon([*ring, ring[0]])\n\
+         front = [V(x, 5 + {slope} * x, 0) for x in (-10, 10)]\n\
+         back, ridge = [V(-10, 10, 0), V(10, 10, 0)], [V(0, 5, 10), V(0, 10, 10)]\n\
+         askew = []\n\
+         for surface in (patch, swept) if abs({slope}) < 0.5 else ():\n\
+         \x20   faces = [Part.Face(flat(*front, ridge[0])), Part.Face(flat(*back, ridge[1])),\n\
+         \x20       Part.Face(flat(*front, back[1], back[0]))]\n\
+         \x20   for low, high in zip(front, back):\n\
+         \x20       faces.append(Part.Face(surface, flat(ridge[0], low, high, ridge[1])))\n\
+         \x20       fix(faces[-1])\n\
+         \x20   shell = Part.makeShell(faces)\n\
+         \x20   shell.sewShape()\n\
+         \x20   askew.append(Part.makeSolid(shell))\n\
+         \x20   fix(askew[-1])\n\
+         ends = [V(x, 5 + {slope} * x, -5) for x in (-20, 20)]\n\
+         ends += [p - V(0, 500, 0) for p in reversed(ends)]\n\
+         block = Part.Face(flat(*ends)).extrude(V(0, 0, 30))\n\
+         halves = [roof.cut(block) for roof in made] + [roof.common(block) for roof in made]\n\
+         made = askew + [half.Solids[0] for half in halves]\n\
+         for solid in made:\n\
+         \x20   assert solid.isValid() and abs(solid.Volume - 500) < 0.1, solid.Volume\n\
+         V2, G, s = App.Base.Vector2d, Part.Geom2d, {slope}\n\
+         ring = [(0, 0.5 - s), (1, 0.5), (2, 0.5 + s), (2, 1), (1, 1), (0, 1)]\n\
+         if s > 1:\n\
+         \x20   ring = [(1 - 0.5 / s, 0), (1, 0.5), (1 + 0.5 / s, 1), (1, 1), (0, 1), (0, 0)]\n\
+         if s < -1:\n\
+         \x20   ring = [(1 + 0.5 / s, 1), (1, 0.5), (1 - 0.5 / s, 0), (2, 0), (2, 1), (1, 1)]\n\
+         on = lambda a, b: G.Line2dSegment(V2(*a), V2(*b)).toShape(patch)\n\
+         wire = Part.Wire([on(a, b) for a, b in zip(ring, ring[1:] + ring[:1])])\n\
+         made.insert(0, Part.Face(patch, wire).extrude(V(0, 0, -20)))\n"
+    ));
+    let ways = [&ways[..1], &ways[ways.len() + 1 - made.len()..]].concat();
+    made.into_iter().zip(ways).collect()
+}
+
+/// The angle inside a roof of [`askew_roofs`] at its front's side toward `x`, 1 or −1: out is
+/// (slope, −1, 0) of the front and (±1, 0, 1) of each half of the roof, so that slope /
+/// √(2 + 2 slope²), or less than nothing of it, is between them. What's cut off has the front the
+/// other way round, and so the rest of a half turn.
+fn askew_angle(how: &str, slope: f64, x: f64) -> f64 {
+    let between = x * slope / libm::sqrt(2.0 + 2.0 * slope * slope);
+    let front = 180.0 - libm::acos(between) * 180.0 / PI;
+    if how.ends_with("cut off") {
+        180.0 - front
+    } else {
+        front
+    }
+}
+
+#[test]
+fn an_edge_that_meets_a_crease_askew_has_its_own_sides_normal_there() {
+    // A boolean goes 2.4e-7 mm back at the end of one side, by the ridge, which is no way that side
+    // goes, so it needn't be told there. And at a slope of 10 either way, 6° from the ridge itself,
+    // it can be told wrong there, which is the next test's.
+    let slopes: [f64; 6] = [-10.0, -0.3, -0.06, 0.06, 0.3, 10.0];
     let mut asked = Asked::within(PROMISED);
     for slope in slopes {
-        // (Those of one slope print in less than the mebibyte that's read of a FreeCAD.)
-        let made = shapes(&format!(
-            "{CREASED_ROOFS}\
-             fix = lambda shape: shape.fix(1e-7, 1e-7, 1e-6)\n\
-             flat = lambda *ring: Part.makePolygon([*ring, ring[0]])\n\
-             front = [V(x, 5 + {slope} * x, 0) for x in (-10, 10)]\n\
-             back, ridge = [V(-10, 10, 0), V(10, 10, 0)], [V(0, 5, 10), V(0, 10, 10)]\n\
-             askew = []\n\
-             for surface in (patch, swept) if abs({slope}) < 0.5 else ():\n\
-             \x20   faces = [Part.Face(flat(*front, ridge[0])), Part.Face(flat(*back, ridge[1])),\n\
-             \x20       Part.Face(flat(*front, back[1], back[0]))]\n\
-             \x20   for low, high in zip(front, back):\n\
-             \x20       faces.append(Part.Face(surface, flat(ridge[0], low, high, ridge[1])))\n\
-             \x20       fix(faces[-1])\n\
-             \x20   shell = Part.makeShell(faces)\n\
-             \x20   shell.sewShape()\n\
-             \x20   askew.append(Part.makeSolid(shell))\n\
-             \x20   fix(askew[-1])\n\
-             ends = [V(x, 5 + {slope} * x, -5) for x in (-20, 20)]\n\
-             ends += [p - V(0, 500, 0) for p in reversed(ends)]\n\
-             block = Part.Face(flat(*ends)).extrude(V(0, 0, 30))\n\
-             made = askew + [roof.cut(block).Solids[0] for roof in made]\n\
-             for solid in made:\n\
-             \x20   assert solid.isValid() and abs(solid.Volume - 500) < 0.1, solid.Volume\n\
-             V2, G, s = App.Base.Vector2d, Part.Geom2d, {slope}\n\
-             ring = [(0, 0.5 - s), (1, 0.5), (2, 0.5 + s), (2, 1), (1, 1), (0, 1)]\n\
-             if s > 1:\n\
-             \x20   ring = [(1 - 0.5 / s, 0), (1, 0.5), (1 + 0.5 / s, 1), (1, 1), (0, 1), (0, 0)]\n\
-             if s < -1:\n\
-             \x20   ring = [(1 + 0.5 / s, 1), (1, 0.5), (1 - 0.5 / s, 0), (2, 0), (2, 1), (1, 1)]\n\
-             on = lambda a, b: G.Line2dSegment(V2(*a), V2(*b)).toShape(patch)\n\
-             wire = Part.Wire([on(a, b) for a, b in zip(ring, ring[1:] + ring[:1])])\n\
-             made.insert(0, Part.Face(patch, wire).extrude(V(0, 0, -20)))\n"
-        ));
         // How far down the roof its sides go, to its eaves or its end.
         let far = f64::min(10.0, 5.0 / slope.abs());
-        let ways = [&ways[..1], &ways[ways.len() + 1 - made.len()..]].concat();
-        for (shape, how) in made.iter().zip(ways) {
+        for (shape, how) in &askew_roofs(slope) {
             for x in [-1.0, 1.0] {
                 let end = [far * x, 5.0 + far * x * slope, 10.0 - far];
                 let side = joining(shape, [0.0, 5.0, 10.0], end);
-                let between = x * slope / libm::sqrt(2.0 + 2.0 * slope * slope);
-                let want = 180.0 - libm::acos(between) * 180.0 / PI;
+                let want = askew_angle(how, slope, x);
                 for down in [0.0, 0.1, 0.5, 1.0].map(|part| part * far) {
                     let what = format!("{how} at {slope}, the side toward {x}, {down} down");
                     let at = [x * down, 5.0 + x * down * slope, 10.0 - down];
-                    let must = down > 0.0 || !how.ends_with("cut");
-                    let cut_past = !must && far < 1.0;
-                    let told = edge_sides(shape, side, at).ok();
-                    let told = told.and_then(|sides| inside_angle(&sides));
-                    if cut_past && told.is_some_and(|told| (told - 180.0 + want).abs() < 0.5) {
-                        continue;
+                    let must = down > 0.0 || !how.contains("cut");
+                    if must || slope.abs() < 1.0 {
+                        asked.angle(&what, (shape, side), at, want, must);
                     }
-                    asked.near = if cut_past { 0.5 } else { PROMISED };
-                    asked.angle(&what, (shape, side), at, want, must);
                 }
             }
         }
     }
     asked.all_right();
+}
+
+#[test]
+fn a_known_wrong_angle_is_told_where_a_cut_ends_past_a_crease_and_nowhere_else() {
+    // **What's pinned at the vertex here is wrong, and known to be** (docs/design/simulation.md,
+    // section 8). A roof whose halves are two faces of one surface, cut by a boolean 6° from its
+    // ridge: where the front meets the ridge two of its sides end, one with 45.284° inside and the other
+    // with 134.716°, by hand (`askew_angle`: acos(10 / √202), and the rest of a half turn). One of
+    // them can end up to 1.6e-8 mm past the ridge, on the roof's other half, and is told there what
+    // the other has: 134.716° for 45.284° on one of the two bodies that the cut leaves, and 45.284°
+    // for 134.716° on the other. What's held of it is what whoever asks can count on:
+    // - it's one of the two alone, and the other is told its own there;
+    // - each is told its own from a thousandth of a mm in, as at the other end of a mesh's piece;
+    // - so the greatest of both, each asked at the vertex and along it, is the 134.716°, on both
+    //   bodies; and of both at the vertex alone it isn't, on one.
+    // At the vertex half a degree is let, what the design lets an edge that's only approximated be
+    // out by, as the boolean turns these up to 1.5° at their ends.
+    let (narrow, wide) = (45.284, 134.716);
+    let is = |told: f64, angle: f64| (told - angle).abs() < 0.5;
+    let mut wrong = vec![];
+    for slope in [-10.0, 10.0_f64] {
+        for (shape, how) in &askew_roofs(slope) {
+            if !how.contains("cut") {
+                continue;
+            }
+            let what = format!("{how} at {slope}");
+            // Each side's own angle, and what's told of it `down` from the ridge; its end is half a
+            // mm down.
+            let sides = [-1.0, 1.0].map(|x: f64| {
+                let on = |down: f64| [x * down, 5.0 + x * down * slope, 10.0 - down];
+                let side = joining(shape, on(0.0), on(0.5));
+                let told = |down| {
+                    let sides = edge_sides(shape, side, on(down)).ok()?;
+                    Some(inside_angle(&sides).unwrap())
+                };
+                let own = askew_angle(how, slope, x);
+                assert!((own - narrow).abs() < 1e-3 || (own - wide).abs() < 1e-3);
+                for down in [1e-3, 0.01, 0.1, 0.25, 0.4, 0.499] {
+                    let along = told(down).unwrap();
+                    assert!(
+                        (along - own).abs() < PROMISED,
+                        "{what}, {x}, {down}: {along}"
+                    );
+                }
+                (own, told(0.0), told(1e-3).unwrap())
+            });
+            for ((own, there, _), (others, beside, _)) in
+                [(sides[0], sides[1]), (sides[1], sides[0])]
+            {
+                // One that sets out a hair back is refused.
+                let Some(there) = there else { continue };
+                if !is(there, own) {
+                    assert!(is(there, others), "{what}: {there}");
+                    assert!(is(beside.unwrap(), others), "{what}: {beside:?}");
+                    wrong.push(own);
+                }
+            }
+            let all = sides
+                .iter()
+                .flat_map(|&(_, there, along)| [there, Some(along)]);
+            assert!(is(all.flatten().fold(0.0, f64::max), wide), "{what}");
+        }
+    }
+    // Of each kind there's one, or the limit is gone, and the design should say so.
+    assert!(wrong.iter().any(|&own| is(own, narrow)), "{wrong:?}");
+    assert!(wrong.iter().any(|&own| is(own, wide)), "{wrong:?}");
+}
+
+#[test]
+fn a_known_wrong_side_of_180_is_told_where_two_creases_end_and_the_right_one_beside_it() {
+    // **What's pinned at the vertex here is wrong, and known to be** (docs/design/simulation.md,
+    // section 8). One creased face can't put an edge on the wrong side of 180° (there, why), so
+    // here there are two: a roof up at 45° to its ridge x = 0 on one side of the front y = 5 +
+    // slope x, and on the other one with its ridge along y = 5, a tenth as steep. At slopes of 10
+    // either way both are 10 − |x| high all along the front, so they meet in it with no wall
+    // between them, and both ridges end where it crosses them. By hand, out is (±1, 0, 1) / √2 of
+    // the one and (0, ±1, 10) / √101 of the other, 45.284° apart, acos(10 / √202), on both sides of
+    // the ridges. On one of them the steep roof is the higher where it's kept, and the edge a
+    // valley, 225.284° inside; on the other it's the lower, and the edge a hip, 134.716°. The
+    // gentle ridge, two faces' edge, has 180° less twice the arctangent of a tenth, 168.579°. (The
+    // steep one is no edge, but a crease inside its face.)
+    //
+    // Their volumes by hand: half the steep roof is 500 mm³ above z = 0, and half the gentle one
+    // 3975 down to z = −30. Under the steep half is a block 60 long and 30 deep, on average 29.5
+    // wide behind the front, to its own side, and 20.5 before it, to the end of what's cut off.
+    //
+    // At the vertex the valley can be told as the hip, so that no edge that ends there says that
+    // the body turns inward, though one does. A thousandth of a mm from it along each edge, and at
+    // its other end, each is told its own: so the greatest of every edge at the vertex and along it
+    // says so.
+    let apart = libm::acos(10.0 / libm::sqrt(202.0)) * 180.0 / PI;
+    let gentle = 180.0 - 2.0 * libm::atan(0.1) * 180.0 / PI;
+    assert!((apart - 45.284).abs() < 1e-3 && (gentle - 168.579).abs() < 1e-3);
+    let corner = [0.0, 5.0, 10.0];
+    let near = |a: [f64; 3], b: [f64; 3]| norm(sub(a, b)) < 1e-5;
+    let mut unsaid = vec![];
+    for slope in [-10.0, 10.0_f64] {
+        let made = shapes(&format!(
+            "{CREASED_ROOFS}\
+             steep = patch.toShape().extrude(V(0, 0, -20))\n\
+             steep = steep.fuse(Part.makeBox(60, 60, 30, V(-30, -30, -30)))\n\
+             tops = [V(-10, 0, 9.5), V(-10, 5, 10), V(-10, 10, 9.5)]\n\
+             top = Part.BSplineCurve()\n\
+             top.buildFromPolesMultsKnots(tops, [2, 1, 2], [0, 1, 2], False, 1)\n\
+             ring = [tops[2], V(-10, 10, -30), V(-10, 0, -30), tops[0]]\n\
+             ring = [Part.makeLine(p, q) for p, q in zip(ring, ring[1:])]\n\
+             ring = Part.Wire([top.toShape(0, 1), top.toShape(1, 2)] + ring)\n\
+             gentle = Part.Face(ring).extrude(V(20, 0, 0))\n\
+             ends = [V(x, 5 + {slope} * x, -30) for x in (-20, 20)]\n\
+             ends += [p - V(0, 500, 0) for p in reversed(ends)]\n\
+             block = Part.Face(Part.makePolygon(ends + ends[:1])).extrude(V(0, 0, 60))\n\
+             made = [steep.cut(block).fuse(gentle.common(block)), steep.common(block).fuse(gentle.cut(block))]\n\
+             assert all(body.isValid() for body in made)\n\
+             made = [body.Solids[0] for body in made]\n\
+             assert all(abs(b.Volume - v) < 1 for b, v in zip(made, (57575, 41375)))\n"
+        ));
+        // The steep roof is kept behind the front, then before it.
+        for (shape, kept) in made.iter().zip([1.0, -1.0]) {
+            let what = format!("{slope}, {kept}");
+            let (mut there, mut along) = (vec![], vec![]);
+            for (edge, e) in (1..).zip(&describe_whole(shape).unwrap().edges) {
+                let far = if near(e.start, corner) {
+                    e.end
+                } else if near(e.end, corner) {
+                    e.start
+                } else {
+                    continue;
+                };
+                let way = normalize(sub(far, corner));
+                let own = if way[1].abs() < 1e-6 {
+                    gentle
+                } else {
+                    180.0 + apart * (kept * slope * way[0]).signum()
+                };
+                let told = |at| Some(inside_angle(&edge_sides(shape, edge, at).ok()?).unwrap());
+                there.push(told(corner));
+                for at in [[0, 1, 2].map(|i| corner[i] + 1e-3 * way[i]), far] {
+                    let told = told(at).unwrap();
+                    assert!(
+                        (told - own).abs() < PROMISED,
+                        "{what}, {way:?}, {at:?}: {told}"
+                    );
+                    along.push(told);
+                }
+            }
+            assert_eq!(there.len(), 3, "{what}");
+            let greatest = |told: &[f64]| told.iter().copied().fold(0.0, f64::max);
+            assert!(
+                (greatest(&along) - 180.0 - apart).abs() < PROMISED,
+                "{what}"
+            );
+            // One that's refused is doubted, and so says enough.
+            if let Some(there) = there.into_iter().collect::<Option<Vec<_>>>()
+                && greatest(&there) < 180.0
+            {
+                unsaid.push(what);
+            }
+        }
+    }
+    // One is known, and by chance: where a boolean ends an edge is its rounding's to say. If another
+    // FreeCAD makes none here, look for another body before calling the limit gone.
+    assert!(!unsaid.is_empty());
 }
 
 #[test]

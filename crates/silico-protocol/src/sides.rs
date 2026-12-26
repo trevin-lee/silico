@@ -25,7 +25,10 @@ use crate::{ElementRef, MAX_POINT_COORDINATE, NORMAL_LENGTH_TOLERANCE, Refusal};
 /// at most, or no side is given. What isn't seen is an edge that ends in a hook running
 /// straight back within several degrees (as a boolean could leave over a crease as sharp as a
 /// blade): each way in is then the way out. And an edge that a boolean ends some 1e-8 mm past a
-/// crease in its face's own surface has there what the face is past the crease.
+/// crease in its face's own surface has there, and within 1e-5 mm of there, what the face is past
+/// the crease; where two such faces' creases end at one vertex that can be on the other side of
+/// 180° from its own angle, and no other edge there need say so. So a vertex is judged by every
+/// edge that ends there, each asked at the vertex and some way along it too.
 ///
 /// A surface or an edge that goes slower at the point than a 16,384th of the fastest it goes on
 /// the piece of a spline that's beside it, as where a surface closes to a point or two of its
