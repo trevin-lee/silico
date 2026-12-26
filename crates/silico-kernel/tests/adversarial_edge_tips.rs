@@ -1109,6 +1109,62 @@ for last, exchanged, trimmed in (0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 
 }
 
 #[test]
+fn an_edge_that_is_a_point_beside_a_balls_pole_doesnt_make_it_one() {
+    // The corner of a dome, the ball of radius 3 over y > 0.05 and x > -half, whose edge over
+    // y = 0.05 is cut twice `half` from that corner, across the way to the ball's pole; and that
+    // piece is marked a point, as STEP's reader marks one there where a rough file's edges don't
+    // quite meet (NIST's FTC 07 has one a sixth of the way round on each of its corners' balls).
+    // Du is 0.05 long along it, and no hair: the ball is as round there as anywhere. Its normal is
+    // a third of the point, so it meets x = -half at 180 less arccos (half / 3), and y = 0.05 at
+    // 180 less arccos (-0.05 / 3), 89.045. The flat face under it has such a piece too: 90 all
+    // round, and 180 where y = 0.05 goes on past its own.
+    let halves = [5e-6, 0.03];
+    let shapes = shapes(&format!(
+        "import re\n\
+         for half in {halves:?}:\n\
+         \x20   at = [(-half, .05), (half, .05), (5, .05), (5, 5), (-half, 5), (-half, .05)]\n\
+         \x20   post = Part.Face(Part.makePolygon([V(x, y, 0) for x, y in at])).extrude(V(0, 0, 5))\n\
+         \x20   text = Part.makeSphere(3).common(post).Solids[0].exportBrepToString()\n\
+         \x20   marked = []\n\
+         \x20   def mark(found):\n\
+         \x20       if float(found[4]) - float(found[3]) > 3 * half: return found[0]\n\
+         \x20       marked.append(found[0])\n\
+         \x20       return 'Ed\\n %s 1 1 1\\n1  %s 0 %s %s\\n' % found.groups()\n\
+         \x20   text = re.sub(r'Ed\\n (\\S+) 1 1 0\\n1  (\\d+) 0 (\\S+) (\\S+)\\n', mark, text)\n\
+         \x20   assert len(marked) == 2, (marked, text[:3000])\n\
+         \x20   made.append(text)\n"
+    ));
+    let mut asked = Asked::within(PROMISED);
+    for (half, shape) in halves.into_iter().zip(&shapes) {
+        let edges = describe_whole(shape).unwrap().edges;
+        let slant = |n: f64| 180.0 - libm::acos(n) * 180.0 / PI;
+        let before = asked.right as usize + asked.wrong.len();
+        for (side, edge) in (1..).zip(&edges) {
+            if matches!(edge.curve, EdgeCurve::Degenerated) {
+                continue;
+            }
+            let ends = [edge.start, edge.middle, edge.end];
+            let on = |k: usize, at: f64| ends.iter().all(|p| (p[k] - at).abs() < 1e-9);
+            let want = if on(2, 0.0) || (on(0, -half) && on(1, 0.05)) {
+                90.0
+            } else if on(0, half) {
+                180.0
+            } else if on(0, -half) {
+                slant(half / 3.0)
+            } else {
+                slant(-0.05 / 3.0)
+            };
+            for at in ends {
+                asked.angle(&format!("{half} {at:?}"), (shape, side), at, want, true);
+            }
+        }
+        let now = asked.right as usize + asked.wrong.len();
+        assert_eq!(now - before, 21, "{edges:?}");
+    }
+    asked.all_right();
+}
+
+#[test]
 fn a_tip_that_isnt_its_surfaces_first_poles_is_still_the_surfaces_own() {
     // v times a curve of degree 2 from (10, 0, 10) by (10, 10, 10) to (0, 10, 10), as a cubic
     // along v whose knots are even, each once: a point at v = 0, but its first poles are at

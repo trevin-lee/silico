@@ -1025,10 +1025,16 @@ std::vector<PointLine> point_sides(const GeomAdaptor_Surface &surface, double to
 }
 
 // Those of `face`'s surface: its sides that are, and every line an edge that's a point runs along,
-// however far apart the surface has it.
+// however far apart the surface has it. A ball's points are its poles, its sides, and it's as
+// round beside them as anywhere: STEP's reader can leave such an edge round one, where two others
+// meet only as near as a rough file has them. A plane and a cylinder have none.
 std::vector<PointLine> point_lines(const TopoDS_Face &face, const GeomAdaptor_Surface &surface,
                                    double together) {
   std::vector<PointLine> out = point_sides(surface, together);
+  const GeomAbs_SurfaceType type = surface.GetType();
+  if (type == GeomAbs_Plane || type == GeomAbs_Cylinder || type == GeomAbs_Sphere) {
+    return out;
+  }
   for (TopExp_Explorer on(face, TopAbs_EDGE); on.More(); on.Next()) {
     const TopoDS_Edge &edge = TopoDS::Edge(on.Current());
     double first = 0.0;
@@ -1041,13 +1047,8 @@ std::vector<PointLine> point_lines(const TopoDS_Face &face, const GeomAdaptor_Su
     const gp_Pnt2d b = curve->Value(last);
     const bool along_u = std::abs(a.Y() - b.Y()) <= Precision::PConfusion();
     const bool along_v = std::abs(a.X() - b.X()) <= Precision::PConfusion();
-    const PointLine line{along_u, along_u ? a.Y() : a.X()};
-    const bool known = std::any_of(out.begin(), out.end(), [&](const PointLine &one) {
-      return one.along_u == line.along_u &&
-             std::abs(one.at - line.at) <= Precision::PConfusion();
-    });
-    if (along_u != along_v && !known) {
-      out.push_back(line);
+    if (along_u != along_v) {
+      out.push_back(PointLine{along_u, along_u ? a.Y() : a.X()});
     }
   }
   return out;
@@ -1115,17 +1116,22 @@ Told normal_at(const GeomAdaptor_Surface &surface, const std::vector<PointLine> 
     return none;
   }
   const gp_Vec unit = cross.way / cross.size;
+  double hair_u = 0.0;
+  double hair_v = 0.0;
   for (const PointLine &line : points) {
-    // It turns the normal by what of it is along that; but where it's a tenth of the surface's
-    // own rate there, which way the surface goes may be its doing.
+    // It turns the normal by what of it is along that, the most of any line's, as each is less
+    // the farther from its own; but where it's a tenth of the surface's own rate there, which way
+    // the surface goes may be its doing.
     const gp_Vec hair = hair_of(surface, line, u, v);
     const double own = cross.size / (line.along_u ? cross.size_v : cross.size_u);
     if (!(hair.Magnitude() <= 0.1 * own)) {
       return none;
     }
-    (line.along_u ? out.u : out.v) += std::abs(hair.Dot(unit));
+    double &most = line.along_u ? hair_u : hair_v;
+    most = std::max(most, std::abs(hair.Dot(unit)));
   }
-  const double turned = (out.u * cross.size_v + out.v * cross.size_u) / cross.size;
+  const double turned =
+      ((out.u + hair_u) * cross.size_v + (out.v + hair_v) * cross.size_u) / cross.size;
   return turned <= RoundingTurns ? Told{unit, out.piece} : none;
 }
 

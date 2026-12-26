@@ -41,7 +41,7 @@ use crate::{ElementRef, MAX_POINT_COORDINATE, NORMAL_LENGTH_TOLERANCE, Refusal};
 ///   again.
 ///
 /// A wall that goes to and fro among the four places it's told from could be told wrong by
-/// chance; none of ten million random ones was (docs/design/simulation.md, section 8).
+/// chance; one of ten million random ones was, by 0.012° (docs/design/simulation.md, section 8).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EdgeSides {
     pub at: [f64; 3],
