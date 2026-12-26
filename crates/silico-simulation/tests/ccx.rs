@@ -80,10 +80,16 @@ fn by_itself(deck: &Deck, threads: &str) -> (String, Vec<u8>) {
     (String::from_utf8(ended.stdout).unwrap(), results)
 }
 
-/// A golden deck, and its answer, which there's no doubt of.
-fn sound(name: &str) -> (Deck, Solved) {
+/// A golden deck, and `ccx`'s own answer to it.
+fn solved(name: &str) -> (Deck, Vec<[f64; 3]>) {
     let deck = golden::deck(name);
     let movements = run(deck.text(), &["job.frd"]).movements(&deck).unwrap();
+    (deck, movements)
+}
+
+/// A golden deck, and its answer, which there's no doubt of.
+fn sound(name: &str) -> (Deck, Solved) {
+    let (deck, movements) = solved(name);
     match Judged::first(deck.clone(), movements) {
         Ok(Judged::Given(solve)) => (deck, solve),
         other => panic!("{name}: {other:?}"),
@@ -97,8 +103,9 @@ fn past_heading(results: &[u8]) -> &[u8] {
 }
 
 /// Each deck solved twice, by the worker's `ccx` and by one that's alone: the same bytes of
-/// results, the words of one that finished, and its input as it was given. The core then has no
-/// doubt of any answer but that of the body adrift, whose loads cancel: whatever moves it does no
+/// results, the words of one that finished, and its input as it was given. The core then has a
+/// doubt of two answers alone. The strip is 500 times as long as thick, so rounding may be worth
+/// a little too much of it. And the loads on the body adrift cancel: whatever moves it does no
 /// work, so rounding may be all there is of where it went.
 #[test]
 fn every_golden_deck_comes_back_whole_and_is_judged_as_it_should_be() {
@@ -127,18 +134,9 @@ fn every_golden_deck_comes_back_whole_and_is_judged_as_it_should_be() {
             Err(fault) => panic!("{name}: {fault:?}"),
         };
     }
-    assert_eq!(doubted, ["adrift".to_string()].into());
-    assert_eq!(
-        given.iter().map(String::as_str).collect::<Vec<_>>(),
-        [
-            "bar",
-            "bar-turned",
-            "cantilever",
-            "loose",
-            "one-element",
-            "strip"
-        ]
-    );
+    assert_eq!(doubted, ["adrift", "strip"].map(String::from).into());
+    let sound = ["bar", "bar-turned", "cantilever", "loose", "one-element"];
+    assert_eq!(given, sound.map(String::from).into());
 }
 
 #[track_caller]
@@ -196,7 +194,8 @@ fn a_bar_is_pulled_evenly_however_it_lies() {
 
 /// A beam's end goes down by FL³ ÷ 3EI for the bending and 6FL ÷ 5GA for the shear, here with a
 /// Poisson's ratio of 0. A mesh is stiffer than the part it's of, by under 0.2% where it has a
-/// single element through the depth (tests/simulation/cases.py).
+/// single element through the depth (tests/simulation/cases.py). The strip's is `ccx`'s first
+/// answer, which the core doubts, and which rounding moves by far less than that.
 #[test]
 fn a_cantilever_bends_down_as_a_beam_does() {
     for (name, [width, depth], down) in [
@@ -205,11 +204,11 @@ fn a_cantilever_bends_down_as_a_beam_does() {
         // 0.01 N on 6 × 0.2 mm.
         ("strip", [6.0, 0.2], 3.968_254 + 0.000_010),
     ] {
-        let (deck, solve) = sound(name);
+        let (deck, movements) = solved(name);
         let end = [100.0, width / 2.0, depth / 2.0];
         let mut nodes = deck.mesh().nodes().iter();
         let end = nodes.position(|at| norm(sub(*at, end)) < 1e-9).unwrap();
-        let part = -solve.movements[end][2] / down;
+        let part = -movements[end][2] / down;
         assert!(part > 0.998 && part < 1.0, "{name} bends by {part} of it");
     }
 }
