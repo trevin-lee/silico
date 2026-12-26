@@ -329,9 +329,29 @@ fn each_fault_is_said_as_the_design_has_it() {
     assert!(uncorrected(1).message().ends_with(
         ": corrected twice, 1 component still misses by more than Silico allows for rounding"
     ));
+    // What to do about this one is the mesh's to say (known.rs).
+    let strayed = |off| said(Fault::Strayed { off });
+    assert_eq!(strayed(14.5).code(), ErrorCode::InvalidResult);
+    assert_eq!(
+        strayed(14.5).message(),
+        "y0000001 \"Bracket under load\": the arithmetic can't carry this solve: asked to move the part as one piece, which it should do exactly, the solver came back 1,450% off"
+    );
+    assert_eq!(
+        (strayed(14.5).cause(), strayed(14.5).suggestion()),
+        (None, None)
+    );
+    for (off, percent) in [
+        (1.019_7, "102"),
+        (0.100_000_4, "10.00004"),
+        (9.996, "1,000"),
+        (32.449, "3,240"),
+    ] {
+        let words = format!(" came back {percent}% off");
+        assert!(strayed(off).message().ends_with(&words), "{}", strayed(off));
+    }
     let unbalanced = |solve, misses| {
         said(Fault::Unbalanced {
-            solve,
+            solve: Solve::Study(solve),
             misses,
             of: Missed::Load,
             times: 2.58,
@@ -363,7 +383,7 @@ fn each_fault_is_said_as_the_design_has_it() {
     );
     // A node that slipped is the solver's fault too, and is told from a load by its cause.
     let slipped = said(Fault::Unbalanced {
-        solve: 1,
+        solve: Solve::Known,
         misses: 1,
         of: Missed::Hold,
         times: 1.017,
@@ -372,11 +392,9 @@ fn each_fault_is_said_as_the_design_has_it() {
         by: 1e-6,
         may: 9.83e-7,
     });
-    assert!(
-        slipped
-            .message()
-            .ends_with(", the worst by 1.02 times that"),
-        "{slipped}"
+    assert_eq!(
+        slipped.message(),
+        "y0000001 \"Bracket under load\": the solver's answer to the known movement doesn't balance what it was given: 1 component misses by more than a direct solve's rounding can leave, the worst by 1.02 times that"
     );
     assert_eq!(
         slipped.cause(),
@@ -444,7 +462,7 @@ proptest! {
     }
 
     /// Whatever finite movements a solver gives, they're judged, and never a panic: those of a
-    /// bar pulled evenly, each part times any double, are given only if they're the bar's own.
+    /// bar pulled evenly, each part times any double, answer its deck only if they're its own.
     #[test]
     fn any_movements_are_judged(
         times in prop_oneof![prop::num::f64::ANY, -4.0..4.0_f64],
@@ -453,6 +471,6 @@ proptest! {
         let (case, moved) = super::judged::pulled(|at| at);
         let moved: Vec<_> = moved.iter().map(|by| by.map(|part| part * times)).collect();
         let judged = super::judged::first(&case.deck(), &moved);
-        prop_assert!(!matches!(judged, Ok(Judged::Given(_))), "{judged:?}");
+        prop_assert!(judged.is_err(), "{judged:?}");
     }
 }

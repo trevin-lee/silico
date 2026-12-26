@@ -1,13 +1,15 @@
 //! A study's solves, and when what they come to is given (docs/design/simulation.md, section
-//! 7.4). Most take one. Where there's a [`Doubt`] of the first answer, what it misses its loads
-//! by is solved for and added to it, at most twice, till that changes it by next to nothing.
+//! 7.4). Nothing about a part says how far rounding has moved its answer, so every one is solved
+//! again for what it misses its loads by, which is added to it, once or twice, till that changes
+//! it by next to nothing. A part with a hair in it is first asked for an answer that's [`Known`].
 
 use super::balance::{self, Allowed, Balance, left, slips, unbalanced};
-use super::doubt::{Doubt, far, long};
 use super::element::{self, Worked};
-use super::{Deck, Fault, Solved, within};
+use super::known::{ASKED_PAST, Known};
+use super::pairs::Pair;
+use super::{Deck, Fault, Solve, Solved, within};
 
-/// The most solves a study takes.
+/// The most times a study is solved, the known answer apart.
 const MOST_SOLVES: u32 = 3;
 
 /// The most the last correction of an answer that's given may come to, as a share of it.
@@ -18,21 +20,24 @@ pub(super) const MOST_CHANGE: f64 = 1e-3;
 pub enum Judged {
     /// An answer to give.
     Given(Solved),
-    /// One in doubt, to be solved again.
-    Doubted(Doubted),
+    /// One that takes another solve.
+    Again(Box<SoFar>),
 }
 
-/// An answer in doubt.
+/// An answer that takes another solve.
 #[derive(Debug, Clone)]
-pub struct Doubted {
+pub struct SoFar {
     deck: Deck,
-    doubt: Doubt,
     allowed: Vec<Allowed>,
     balance: Balance,
     movements: Vec<[f64; 3]>,
     solves: u32,
-    corrected: f64,
-    missed: Vec<[f64; 3]>,
+    /// What it misses the study's loads by.
+    missed: Vec<[Pair; 3]>,
+    /// What the next solve is asked for before that, if anything.
+    known: Option<Known>,
+    /// How far off the solver was from it, once it's been asked.
+    off: Option<f64>,
 }
 
 /// How large a correction is beside the answer it makes, each as a share of the greatest
@@ -56,86 +61,98 @@ impl Change {
 
 impl Judged {
     /// Judges `movements`, `ccx`'s answer to a study's `deck`. Refused where they don't answer
-    /// it at all, or don't hold what the deck holds.
+    /// it.
     pub fn first(deck: Deck, movements: Vec<[f64; 3]>) -> Result<Self, Fault> {
         let _span = tracing::debug_span!("judge", nodes = movements.len()).entered();
         let worked = element::work(&deck.mesh, deck.material, &movements)?;
         let (allowed, loaded) = balance::allowed(&deck, &worked);
         let (misses, part) = balance::judged(&deck, &allowed, &worked.internal);
         let (left, slips) = (left(&deck, &movements, &worked)?, slips(&deck, &movements));
+        let long = deck.mesh.long();
         let balance = Balance {
-            far: far(&deck, &movements, &worked),
-            long: long(&deck.mesh),
             loaded,
+            first: misses.reads(),
             missed: misses.reads(),
             slipped: slips.reads(),
         };
-        let doubt = Doubt::new(balance.far, balance.long, misses.over > 0);
         tracing::info!(
             solve = 1,
-            reads = balance.missed,
+            reads = balance.first,
             allowed_by = ?part,
             left = left.reads(),
-            far = balance.far,
-            long = balance.long,
+            long,
             "a study was solved"
         );
-        if doubt.is_raised() || slips.over > 0 {
-            unbalanced(1, &left, &slips)?;
-        }
-        let missed = if doubt.is_raised() {
-            deck.missed(&movements)?
-        } else {
-            Vec::new()
-        };
+        unbalanced(Solve::Study(1), &left, &slips)?;
+        let missed = deck.missed(&movements)?;
         // Nothing missed is nothing to correct.
-        if missed.iter().all(|missed| *missed == [0.0; 3]) {
-            return Ok(Self::Given(given(
-                movements, worked, balance, doubt, 1, 0.0,
-            )));
+        if missed.iter().all(|missed| *missed == [Pair::default(); 3]) {
+            return Ok(Self::Given(Solved {
+                movements,
+                internal: worked.internal,
+                stress: worked.stress,
+                balance,
+                solves: 1,
+                last_correction: 0.0,
+                off: None,
+            }));
         }
-        if doubt.is_the_balances_alone() {
-            tracing::warn!(
-                reads = balance.missed,
-                "a study's first solve doesn't balance, though nothing about its part accounts for it"
-            );
-        }
-        Ok(Self::Doubted(Doubted {
+        let known = match within(long, ASKED_PAST) {
+            true => None,
+            false => Some(Known::new(&deck, &movements)?),
+        };
+        Ok(Self::Again(Box::new(SoFar {
             deck,
-            doubt,
             allowed,
             balance,
             movements,
             solves: 1,
-            corrected: 0.0,
             missed,
-        }))
+            known,
+            off: None,
+        })))
     }
 }
 
-impl Doubted {
-    /// The load on each node that the answer so far misses: the next solve's.
-    pub fn missed(&self) -> &[[f64; 3]] {
-        &self.missed
+impl SoFar {
+    /// The load on each node that the next solve is asked for.
+    pub fn loads(&self) -> &[[Pair; 3]] {
+        match &self.known {
+            Some(known) => &known.loads,
+            None => &self.missed,
+        }
     }
 
-    /// Adds `movements` to the answer so far, `ccx`'s answer to `correction`, the study's deck
-    /// with what's [`missed`](Self::missed) for its loads, and judges what that makes. Refused
-    /// where they don't answer it, and once there have been as many solves as a study takes.
-    pub fn corrected(mut self, correction: &Deck, movements: &[[f64; 3]]) -> Result<Judged, Fault> {
-        let _span = tracing::debug_span!("correct", nodes = movements.len()).entered();
-        self.solves += 1;
-        let solve = self.solves;
-        let by = element::work(&correction.mesh, correction.material, movements)?;
-        let left = left(correction, movements, &by)?;
-        let slips = slips(correction, movements);
-        tracing::info!(
-            solve,
-            left = left.reads(),
-            "a study's answer was solved for again"
-        );
-        unbalanced(solve, &left, &slips)?;
+    /// Judges `movements`, `ccx`'s answer to `deck`, the study's with these
+    /// [`loads`](Self::loads): how far off the known answer it is, or what the sum comes to once
+    /// it's added. Refused where they don't answer it, where they're too far off, and once the
+    /// study has been solved as many times as it may be.
+    pub fn and(mut self, deck: &Deck, movements: &[[f64; 3]]) -> Result<Judged, Fault> {
+        let _span = tracing::debug_span!("judge_again", nodes = movements.len()).entered();
+        let by = element::work(&deck.mesh, deck.material, movements)?;
+        let (left, slips) = (left(deck, movements, &by)?, slips(deck, movements));
         self.balance.slipped = self.balance.slipped.max(slips.reads());
+        let Some(known) = self.known.take() else {
+            self.solves += 1;
+            let solve = self.solves;
+            tracing::info!(solve, left = left.reads(), "a study was solved again");
+            unbalanced(Solve::Study(solve), &left, &slips)?;
+            return self.corrected(movements, &by);
+        };
+        let left_by = left.reads();
+        tracing::info!(
+            left = left_by,
+            "a study's solver was asked for a known answer"
+        );
+        unbalanced(Solve::Known, &left, &slips)?;
+        let off = known.off(movements)?;
+        tracing::info!(off, "a study's solver knew it well enough");
+        self.off = Some(off);
+        Ok(Judged::Again(Box::new(self)))
+    }
+
+    /// Adds the correction `movements`, whose stress is worked in `by`, and judges the sum.
+    fn corrected(mut self, movements: &[[f64; 3]], by: &Worked) -> Result<Judged, Fault> {
         for (sum, by) in self.movements.iter_mut().zip(movements) {
             for (sum, by) in sum.iter_mut().zip(by) {
                 *sum += by;
@@ -149,27 +166,27 @@ impl Doubted {
             stress: share(by.sharpest, worked.sharpest),
         };
         tracing::info!(
-            solve,
+            solve = self.solves,
             movement = change.movement,
             stress = change.stress,
             reads = self.balance.missed,
             allowed_by = ?part,
             "a study's answer was corrected"
         );
-        self.corrected = self.corrected.max(change.most());
         if change.settled() && misses.over == 0 {
-            return Ok(Judged::Given(given(
-                self.movements,
-                worked,
-                self.balance,
-                self.doubt,
-                solve,
-                self.corrected,
-            )));
+            return Ok(Judged::Given(Solved {
+                movements: self.movements,
+                internal: worked.internal,
+                stress: worked.stress,
+                balance: self.balance,
+                solves: self.solves,
+                last_correction: change.most(),
+                off: self.off,
+            }));
         }
-        if solve < MOST_SOLVES {
+        if self.solves < MOST_SOLVES {
             self.missed = self.deck.missed(&self.movements)?;
-            return Ok(Judged::Doubted(self));
+            return Ok(Judged::Again(Box::new(self)));
         }
         Err(if change.settled() {
             Fault::Uncorrected {
@@ -180,26 +197,6 @@ impl Doubted {
                 change: change.most(),
             }
         })
-    }
-}
-
-/// The answer that's given, once `solves` have been.
-fn given(
-    movements: Vec<[f64; 3]>,
-    worked: Worked,
-    balance: Balance,
-    doubt: Doubt,
-    solves: u32,
-    corrected: f64,
-) -> Solved {
-    Solved {
-        movements,
-        internal: worked.internal,
-        stress: worked.stress,
-        balance,
-        doubt,
-        solves,
-        corrected,
     }
 }
 

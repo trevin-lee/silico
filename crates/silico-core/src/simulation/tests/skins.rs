@@ -26,6 +26,10 @@ fn parts(mesh: &Mesh, nodes: [u32; 6]) -> Vec<Part> {
     nodes.map(|node| parts[&node]).to_vec()
 }
 
+fn outward_of(part: &Part) -> [f64; 3] {
+    part.outward.map(Pair::nearest)
+}
+
 /// A flat facet with straight sides has none of its area at a corner and a third at each
 /// middle (docs/ports/fem.md, 3.4): of 50 mm² below, and of (50, 50, 50) along its normal on
 /// the slant, which is 50√3. All four sides are here, and out of the element, whichever way
@@ -43,8 +47,9 @@ fn a_flat_facet_has_a_third_of_its_area_at_each_middle() {
         let size = silico_protocol::vec3::norm(area);
         for (at, part) in parts(&mesh, nodes).into_iter().enumerate() {
             let share = if at < 3 { 0.0 } else { 1.0 / 3.0 };
-            assert!((part.area - share * size).abs() < 1e-14, "{part:?}");
-            near(part.outward, area.map(|c| share * c), 1e-14);
+            let of = part.area.nearest();
+            assert!((of - share * size).abs() < 1e-14, "{part:?}");
+            near(outward_of(&part), area.map(|c| share * c), 1e-14);
         }
     }
 }
@@ -98,14 +103,15 @@ fn a_flat_facet_with_a_curved_side_is_worked_as_it_curves() {
         sixth + 0.06,
     ];
     for (part, by_hand) in bowed.iter().zip(by_hand) {
-        assert!((part.area - by_hand).abs() < 1e-15, "{part:?}, {by_hand}");
-        near(part.outward, [0.0, 0.0, -by_hand], 1e-15);
+        let area = part.area.nearest();
+        assert!((area - by_hand).abs() < 1e-15, "{area}, {by_hand}");
+        near(outward_of(part), [0.0, 0.0, -by_hand], 1e-15);
     }
 }
 
 /// A facet whose three middles are all moved, out of its plane too, so ∫N n dA is of the
 /// fourth degree, the most the rule has to take. The integrals are exact fractions, worked
-/// apart from this code: 1/2880 of these.
+/// apart from this code, 1/2880 of these, and they're those to 30 digits.
 #[test]
 fn a_facet_curved_every_way_is_worked_exactly() {
     let e = 1.0 / 8.0;
@@ -128,7 +134,10 @@ fn a_facet_curved_every_way_is_worked_exactly() {
         [216.0, 40.0, -776.0],
     ];
     for (part, by_hand) in parts(&mesh, BOTTOM).iter().zip(by_hand) {
-        near(part.outward, by_hand.map(|c| c / 2880.0), 1e-15);
+        for (part, by_hand) in part.outward.iter().zip(by_hand) {
+            let off = *part * 2880.0 - Pair::from(by_hand);
+            assert!(off.nearest().abs() < 1e-27, "{off:?} of {by_hand}");
+        }
     }
 }
 
@@ -151,10 +160,10 @@ fn a_closed_skin_holds_the_volume_within_it() {
         let (mut all, mut volume) = ([0.0; 3], 0.0);
         for face in 1..=6 {
             for (&node, part) in skin.parts(face).unwrap() {
-                for (sum, c) in all.iter_mut().zip(part.outward) {
+                for (sum, c) in all.iter_mut().zip(outward_of(part)) {
                     *sum += c;
                 }
-                volume += dot(mesh.nodes()[node as usize], part.outward) / 3.0;
+                volume += dot(mesh.nodes()[node as usize], outward_of(part)) / 3.0;
             }
         }
         near(all, [0.0; 3], 1e-11);

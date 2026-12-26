@@ -1,10 +1,10 @@
 //! A mesh's skin: which nodes each of the body's faces has, and how much of the face is each
-//! one's (docs/design/simulation.md, sections 2.1 and 2.2).
+//! one's (docs/design/simulation.md, sections 2.1 and 2.2), in pairs of doubles, as a study's
+//! loads are worked.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use silico_protocol::vec3::{cross, norm, sub};
-
+use super::pairs::{Pair, cross, dot, each};
 use super::unsound::{Unsound, nodes_said};
 use super::{Mesh, Sound};
 use crate::Error;
@@ -30,9 +30,9 @@ pub(super) struct Outward {
 pub(super) struct Part {
     /// ∫N dA, in square millimetres. A corner's is 0 on a flat facet with straight sides, and
     /// under 0 on some others.
-    pub area: f64,
+    pub area: Pair,
     /// ∫N n dA, where n is the unit normal out of the body.
-    pub outward: [f64; 3],
+    pub outward: [Pair; 3],
 }
 
 /// A mesh's skin: each face's nodes, by the face's number.
@@ -50,30 +50,17 @@ impl<'m> Skin<'m> {
         let points = points().map(|(at, weight)| (shapes(at), slopes(at), weight));
         let mut faces: BTreeMap<u32, BTreeMap<u32, Part>> = BTreeMap::new();
         for &Outward { face, nodes } in facets {
-            // From its own first corner. The slopes add up to 0, so where a facet stands drops out
-            // of the sums below, but only to the last bit of how far off that is: enough to bend a
-            // thin part, and no correction sees it, since it's asked for the same loads.
-            let from = mesh.nodes()[nodes[0] as usize];
-            let places = nodes.map(|node| sub(mesh.nodes()[node as usize], from));
+            let places = from_the_first(mesh, nodes);
             let parts = faces.entry(face).or_default();
             for (shapes, slopes, weight) in &points {
-                let [along, across] = [0, 1].map(|axis| {
-                    let mut sum = [0.0; 3];
-                    for (place, slope) in places.iter().zip(slopes) {
-                        for (sum, part) in sum.iter_mut().zip(place) {
-                            *sum += part * slope[axis];
-                        }
-                    }
-                    sum
-                });
+                let [along, across] = tangents(&places, slopes);
                 let normal = cross(along, across);
-                let area = norm(normal);
+                let area = dot(normal, normal).sqrt();
                 for (node, shape) in nodes.iter().zip(shapes) {
                     let part = parts.entry(*node).or_default();
-                    part.area += weight * shape * area;
-                    for (sum, component) in part.outward.iter_mut().zip(normal) {
-                        *sum += weight * shape * component;
-                    }
+                    let share = *weight * *shape;
+                    part.area = part.area + share * area;
+                    part.outward = each(|axis| part.outward[axis] + share * normal[axis]);
                 }
             }
         }
@@ -97,6 +84,30 @@ impl<'m> Skin<'m> {
         }
         Ok(nodes)
     }
+}
+
+/// Where each of `nodes` is from the first of them, to the bit, so what's summed of these is the
+/// same wherever they stand. A double has the last bit of how far from the origin that is:
+/// enough to bend a thin part, and no correction would see it, since it's asked for the same
+/// loads.
+pub(super) fn from_the_first<const N: usize>(mesh: &Mesh, nodes: [u32; N]) -> [[Pair; 3]; N] {
+    let places = nodes.map(|node| mesh.nodes()[node as usize].map(Pair::from));
+    places.map(|place| each(|axis| place[axis] - places[0][axis]))
+}
+
+/// How a side or an element with nodes at `places` runs along each of its own axes, where its
+/// shape functions change by `slopes`.
+pub(super) fn tangents<const N: usize, const AXES: usize>(
+    places: &[[Pair; 3]; N],
+    slopes: &[[Pair; AXES]; N],
+) -> [[Pair; 3]; AXES] {
+    std::array::from_fn(|axis| {
+        let mut sum = [Pair::default(); 3];
+        for (place, slope) in places.iter().zip(slopes) {
+            sum = each(|along| sum[along] + place[along] * slope[axis]);
+        }
+        sum
+    })
 }
 
 /// `facets` from outside, in the order of their nodes' numbers. Each has to be given once, and
@@ -177,20 +188,39 @@ pub(super) const SIDES: [[usize; 6]; 4] = [
 /// any polynomial up to the fourth degree. ∫N n dA is one, since a facet's n dA is of the
 /// second degree. Three points give two corners one share each and the third the rest, for two
 /// values of that share. Here is each, with each of its points' weight of the whole: the one
-/// solution near these that's exact on 1, L₁L₂, L₁L₂L₃, and L₁²L₂².
-const RULE: [(f64, f64); 2] = [
-    (0.445_948_490_915_964_9, 0.223_381_589_678_011_47),
-    (0.091_576_213_509_770_74, 0.109_951_743_655_321_87),
+/// solution near these that's exact on 1, L₁L₂, L₁L₂L₃, and L₁²L₂². That's
+/// (8 − √10 ± √(38 − 44√(2/5))) ÷ 18 and (620 ± √(213,125 − 53,320√10)) ÷ 3,720.
+const RULE: [(Pair, Pair); 2] = [
+    (
+        Pair {
+            high: 0.445_948_490_915_964_9,
+            low: -3.894_945_175_814_724_5e-18,
+        },
+        Pair {
+            high: 0.223_381_589_678_011_47,
+            low: -6.116_196_128_461_497e-18,
+        },
+    ),
+    (
+        Pair {
+            high: 0.091_576_213_509_770_74,
+            low: 4.220_079_293_852_477_5e-19,
+        },
+        Pair {
+            high: 0.109_951_743_655_321_87,
+            low: -3.135_662_410_081_474_8e-18,
+        },
+    ),
 ];
 
 /// The rule's six points, with their weights in the facet's own two coordinates, where it has
 /// an area of a half.
-fn points() -> [([f64; 3], f64); 6] {
+pub(super) fn points() -> [([Pair; 3], Pair); 6] {
     std::array::from_fn(|point| {
         let (at, weight) = RULE[point / 3];
         let mut corners = [at; 3];
-        corners[point % 3] = 1.0 - 2.0 * at;
-        (corners, weight / 2.0)
+        corners[point % 3] = Pair::from(1.0) - at * 2.0;
+        (corners, weight * 0.5)
     })
 }
 
@@ -203,24 +233,24 @@ const CORNERS: [[f64; 2]; 3] = [[-1.0, -1.0], [1.0, 0.0], [0.0, 1.0]];
 
 /// The six nodes' shape functions, `at` a point's shares L of the corners: a corner's is
 /// L(2L − 1), and a middle's 4 times its two corners' shares.
-fn shapes(at: [f64; 3]) -> [f64; 6] {
+fn shapes(at: [Pair; 3]) -> [Pair; 6] {
     std::array::from_fn(|node| match node.checked_sub(3) {
-        None => at[node] * (2.0 * at[node] - 1.0),
+        None => at[node] * (at[node] * 2.0 - Pair::from(1.0)),
         Some(edge) => {
             let [a, b] = EDGES[edge];
-            4.0 * at[a] * at[b]
+            at[a] * at[b] * 4.0
         }
     })
 }
 
 /// How each of them changes along the facet's own axes there.
-fn slopes(at: [f64; 3]) -> [[f64; 2]; 6] {
+fn slopes(at: [Pair; 3]) -> [[Pair; 2]; 6] {
     std::array::from_fn(|node| {
         std::array::from_fn(|axis| match node.checked_sub(3) {
-            None => (4.0 * at[node] - 1.0) * CORNERS[node][axis],
+            None => (at[node] * 4.0 - Pair::from(1.0)) * CORNERS[node][axis],
             Some(edge) => {
                 let [a, b] = EDGES[edge];
-                4.0 * (at[a] * CORNERS[b][axis] + at[b] * CORNERS[a][axis])
+                (at[a] * CORNERS[b][axis] + at[b] * CORNERS[a][axis]) * 4.0
             }
         })
     })

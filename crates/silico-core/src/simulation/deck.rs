@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use silico_protocol::vec3::cross;
 
 use super::number::{exact, written};
+use super::pairs::Pair;
 use super::{Elastic, Held, Lame, Mesh, Sound, greatest};
 use crate::Error;
 use crate::document::write_decimal;
@@ -22,7 +23,7 @@ pub struct Static<'a> {
     /// What holds each node that anything holds.
     pub held: &'a BTreeMap<u32, Held>,
     /// The force on each node, from every load.
-    pub forces: &'a [[f64; 3]],
+    pub forces: &'a [[Pair; 3]],
 }
 
 /// A fixture as the deck shows it to whoever opens it: the solver uses none of it.
@@ -65,6 +66,8 @@ pub struct Deck {
     pub(super) material: Lame,
     /// One a node.
     pub(super) forces: Vec<[f64; 3]>,
+    /// The study's own, which those are the nearest doubles to.
+    pub(super) loads: Vec<[Pair; 3]>,
     /// By node, then by the component each settles.
     pub(super) rows: Vec<Row>,
 }
@@ -151,7 +154,7 @@ impl Deck {
         let mut forces = Vec::with_capacity(nodes);
         let mut title = "*CLOAD\n";
         for (node, force) in study.forces.iter().enumerate() {
-            let (texts, force) = three(*force)?;
+            let (texts, force) = three(force.map(Pair::nearest))?;
             for (axis, (component, pushes)) in texts.iter().zip(force).enumerate() {
                 if pushes != 0.0 {
                     text.push_str(std::mem::take(&mut title));
@@ -172,6 +175,7 @@ impl Deck {
             },
             material: Lame::new(by_modulus, by_poisson),
             forces,
+            loads: study.forces.to_vec(),
             rows,
         }))
     }

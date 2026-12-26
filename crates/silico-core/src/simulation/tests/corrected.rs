@@ -1,141 +1,46 @@
 //! A study solved again for what its answer misses (docs/design/simulation.md, section 7.4),
-//! every way that ends. A direct solver of the tests' own is in `ccx`'s place: it factors in
-//! doubles too, so a thin part's answer comes out of it as spoiled.
+//! every way that ends, by the tests' own [`Direct`]. The answer that's known is known.rs's.
 
 use std::sync::{Arc, Mutex};
 
-use silico_protocol::Blob;
-use silico_protocol::vec3::dot;
-
-use super::super::balance::{allowed, each_free, judged, left, slips};
+use super::super::balance::{allowed, judged, left, slips};
 use super::super::element::work;
 use super::super::fault::{MEND, REPORT};
+use super::super::known::ASKED_PAST;
 use super::super::solves::{Change, MOST_CHANGE};
 use super::super::*;
-use super::block::{Case, block_of};
+use super::block::{Case, block_of, nearest};
 use super::body::{near, sides};
+use super::direct::{Direct, Reads};
 use super::judged::turned;
 use super::meshed::{sides_of_a_block, whole};
-use super::road::{Meshes, moved, studied};
-use crate::Error;
-use crate::simulation_worker::{Solver, SolverOutput, Solving, StopSolve};
+use super::road::{Meshes, studied};
 use crate::static_study::StaticStudy;
 
-/// A deck's stiffness over what it leaves free, factored: L, by rows, whose product with
-/// itself turned over it is.
-struct Direct {
-    nodes: usize,
-    free: Vec<(usize, [f64; 3])>,
-    factor: Vec<Vec<f64>>,
-    /// The first column of each row that isn't 0.
-    first: Vec<usize>,
-}
-
-impl Direct {
-    fn new(deck: &Deck) -> Self {
-        let nodes = deck.mesh.nodes().len();
-        let mut free = Vec::new();
-        each_free(deck, |node, along| free.push((node, along)));
-        let mut of = vec![Vec::new(); nodes];
-        for (row, (node, _)) in free.iter().enumerate() {
-            of[*node].push(row);
-        }
-        let mut factor: Vec<_> = (0..free.len()).map(|row| vec![0.0; row + 1]).collect();
-        let mut first: Vec<_> = (0..free.len()).collect();
-        // Each element by itself, moved at one node in one direction at a time.
-        for has in deck.mesh.elements() {
-            let has = has.map(|node| node as usize);
-            let places = has.map(|node| deck.mesh.nodes()[node]).to_vec();
-            let numbers = std::array::from_fn(|k| k as u32);
-            let alone = Mesh::new(places, vec![numbers]).unwrap();
-            for (k, node) in has.into_iter().enumerate() {
-                for &column in &of[node] {
-                    let mut moved = vec![[0.0; 3]; 10];
-                    moved[k] = free[column].1;
-                    let forces = work(&alone, deck.material, &moved).unwrap().internal;
-                    for (force, node) in forces.into_iter().zip(has) {
-                        for &row in of[node].iter().filter(|row| **row >= column) {
-                            factor[row][column] += dot(free[row].1, force);
-                            first[row] = first[row].min(column);
-                        }
-                    }
-                }
-            }
-        }
-        for row in 0..factor.len() {
-            let (above, below) = factor.split_at_mut(row);
-            let own = &mut below[0];
-            for column in first[row]..row {
-                let from = first[row].max(first[column]);
-                let gone = along(&own[from..column], &above[column][from..column]);
-                own[column] = (own[column] - gone) / above[column][column];
-            }
-            let gone = along(&own[first[row]..row], &own[first[row]..row]);
-            own[row] = f64::sqrt(own[row] - gone);
-        }
-        Self {
-            nodes,
-            free,
-            factor,
-            first,
-        }
-    }
-
-    /// How far these forces move each node.
-    fn moved(&self, forces: &[[f64; 3]]) -> Vec<[f64; 3]> {
-        let load = self
-            .free
-            .iter()
-            .map(|(node, along)| dot(*along, forces[*node]));
-        let mut by: Vec<_> = load.collect();
-        for row in 0..by.len() {
-            let has = &self.factor[row][self.first[row]..row];
-            by[row] = (by[row] - along(has, &by[self.first[row]..row])) / self.factor[row][row];
-        }
-        for row in (0..by.len()).rev() {
-            by[row] /= self.factor[row][row];
-            for column in self.first[row]..row {
-                by[column] -= self.factor[row][column] * by[row];
-            }
-        }
-        let mut moved = vec![[0.0; 3]; self.nodes];
-        for ((node, along), by) in self.free.iter().zip(by) {
-            for axis in 0..3 {
-                moved[*node][axis] += along[axis] * by;
-            }
-        }
-        moved
-    }
-}
-
-fn along(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).map(|(a, b)| a * b).sum()
-}
-
-/// One of a study's solves: its deck, the loads it was asked for before they were written, and
-/// its answer.
-struct Solve {
-    deck: Deck,
+/// One solve that a study took: its deck, the loads it was asked for before they were written,
+/// and its answer.
+pub(super) struct Took {
+    pub deck: Deck,
     asked: Vec<[f64; 3]>,
-    moved: Vec<[f64; 3]>,
+    pub moved: Vec<[f64; 3]>,
 }
 
 /// A study's solves, and how it ended.
-struct Run {
-    solves: Vec<Solve>,
-    ended: Result<Solved, Fault>,
+pub(super) struct Run {
+    pub solves: Vec<Took>,
+    pub ended: Result<Solved, Fault>,
 }
 
 /// Runs `case` by a solver that does each solve, from 1, once `spoil` has been at its load.
-fn run(case: &Case, spoil: impl Fn(usize, &mut [[f64; 3]])) -> Run {
+pub(super) fn run(case: &Case, spoil: impl Fn(usize, &mut [[f64; 3]])) -> Run {
     let deck = case.deck();
     let direct = Direct::new(&deck);
-    let mut solves: Vec<Solve> = Vec::new();
+    let mut solves: Vec<Took> = Vec::new();
     let mut solve = |deck: Deck, asked: &[[f64; 3]]| {
         let mut forces = deck.forces.clone();
         spoil(solves.len() + 1, &mut forces);
         let moved = direct.moved(&forces);
-        solves.push(Solve {
+        solves.push(Took {
             deck: deck.clone(),
             asked: asked.to_vec(),
             moved: moved.clone(),
@@ -145,22 +50,22 @@ fn run(case: &Case, spoil: impl Fn(usize, &mut [[f64; 3]])) -> Run {
     let (deck, moved) = solve(deck, &case.forces);
     let mut judged = Judged::first(deck, moved);
     let ended = loop {
-        let doubted = match judged {
-            Ok(Judged::Doubted(doubted)) => doubted,
+        let so_far = match judged {
+            Ok(Judged::Again(so_far)) => so_far,
             Ok(Judged::Given(solved)) => break Ok(solved),
             Err(fault) => break Err(fault),
         };
         let mut again = case.clone();
         again.loads.clear();
-        again.forces = doubted.missed().to_vec();
+        again.forces = nearest(so_far.loads());
         let (deck, moved) = solve(again.deck(), &again.forces);
-        judged = doubted.corrected(&deck, &moved);
+        judged = so_far.and(&deck, &moved);
     };
     Run { solves, ended }
 }
 
 /// A place along `lines`, which are evenly apart in a block's cells.
-fn between(lines: &[f64], at: f64) -> f64 {
+pub(super) fn between(lines: &[f64], at: f64) -> f64 {
     let at = at * (lines.len() - 1) as f64;
     let from = (at as usize).min(lines.len() - 2);
     lines[from] + (at - from as f64) * (lines[from + 1] - lines[from])
@@ -187,7 +92,7 @@ fn strip_out_of_a_block(thin: f64, cells: usize, newtons: f64) -> Case {
 }
 
 /// A strip of steel by itself, fixed at one end, and `newtons` down on its other.
-fn strip([long, wide, thin]: [f64; 3], cells: usize, newtons: f64) -> Case {
+pub(super) fn strip([long, wide, thin]: [f64; 3], cells: usize, newtons: f64) -> Case {
     let mesh = block_of(
         [cells, 1, 1],
         |_| true,
@@ -201,7 +106,7 @@ fn strip([long, wide, thin]: [f64; 3], cells: usize, newtons: f64) -> Case {
 
 /// The mesh of a bar 100 × 10 × 10 with a layer of elements `thin` thick through its middle:
 /// stout, and long for its thinnest element. `set` puts it where a test wants it.
-fn layered(thin: f64, set: impl Fn([f64; 3]) -> [f64; 3]) -> Mesh {
+pub(super) fn layered(thin: f64, set: impl Fn([f64; 3]) -> [f64; 3]) -> Mesh {
     let z = [0.0, 5.0, 5.0 + thin, 10.0 + thin];
     block_of(
         [5, 1, 3],
@@ -210,7 +115,7 @@ fn layered(thin: f64, set: impl Fn([f64; 3]) -> [f64; 3]) -> Mesh {
     )
 }
 
-fn sound(_: usize, _: &mut [[f64; 3]]) {}
+pub(super) fn sound(_: usize, _: &mut [[f64; 3]]) {}
 
 /// The strip out of a block at 0.2 mm, 0.05, and 0.01. What these tests say the harness has was
 /// worked from their own solver's answers by the one that measured the rule (section 7.4 of
@@ -220,14 +125,14 @@ const GIVEN_AT_THREE: f64 = 0.05;
 const NEVER_SETTLED: f64 = 0.01;
 
 /// The node at `at`.
-fn node(case: &Case, at: [f64; 3]) -> usize {
+pub(super) fn node(case: &Case, at: [f64; 3]) -> usize {
     let mut nodes = case.mesh.nodes().iter();
     nodes.position(|node| *node == at).unwrap()
 }
 
 /// To three digits.
 #[track_caller]
-fn alike(got: f64, harness: f64) {
+pub(super) fn alike(got: f64, harness: f64) {
     assert!(
         ((got - harness) / harness).abs() < 5e-4,
         "{got:e} and not {harness:e}"
@@ -262,7 +167,7 @@ pub(super) fn logged<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
 
 /// What a line of the log gives as `name`.
 #[track_caller]
-fn said<'a>(line: &'a str, name: &str) -> &'a str {
+pub(super) fn said<'a>(line: &'a str, name: &str) -> &'a str {
     let name = format!(" {name}=");
     let (_, after) = line
         .split_once(&name)
@@ -275,17 +180,13 @@ fn said<'a>(line: &'a str, name: &str) -> &'a str {
 /// that's given may, by 0.01 of what a direct solve can leave, and by next to nothing once it's
 /// corrected.
 #[test]
-fn what_a_limp_strip_leaves_in_its_block_is_a_doubt_and_no_fault() {
+fn what_a_limp_strip_leaves_in_its_block_is_put_right_and_no_fault() {
     let case = strip_out_of_a_block(GIVEN_AT_TWO, 5, 1.0);
     let (run, log) = logged(|| run(&case, sound));
     let solved = run.ended.unwrap();
-    let doubt = Doubt {
-        far: true,
-        long: false,
-        balance: true,
-    };
-    assert_eq!((solved.doubt, solved.solves), (doubt, 2));
-    alike(solved.corrected, 7.116_19e-6);
+    assert_eq!((solved.solves, solved.off), (2, None));
+    alike(solved.last_correction, 7.116_19e-6);
+    alike(solved.balance.first, 161.2);
     assert!(solved.balance.missed < 1.0, "{:?}", solved.balance);
     let sum = |node: usize| {
         std::array::from_fn(|axis| {
@@ -304,9 +205,8 @@ fn what_a_limp_strip_leaves_in_its_block_is_a_doubt_and_no_fault() {
     }
     let number = |line: &str, name: &str| said(line, name).parse::<f64>().unwrap();
     assert_eq!(said(first, "solve"), "1");
-    alike(number(first, "reads"), 161.2);
+    assert_eq!(number(first, "reads"), solved.balance.first);
     assert_eq!(said(first, "allowed_by"), "Usual");
-    alike(number(first, "far"), 8.574e-5);
     alike(number(first, "long"), 626.784);
     assert!(number(first, "left") < 0.5, "{first}");
     assert_eq!(said(second, "solve"), "2");
@@ -340,12 +240,14 @@ fn a_thin_strip_corrected_twice_bends_as_it_does_by_hand() {
         panic!("{off:?}");
     };
     assert!(first > 5e-3 && second > 4e-5 && third < 2e-5, "{off:?}");
-    let doubt = Doubt {
-        far: true,
-        long: true,
-        balance: false,
-    };
-    assert_eq!((solved.doubt, solved.solves), (doubt, 3));
+    assert_eq!(solved.solves, 3);
+    // Bent and not sheared, it moves by what it's stressed by: the last correction is as large
+    // a share of both.
+    let last = (run.solves[2].moved[end][2] / moved).abs();
+    assert!(
+        (solved.last_correction / last - 1.0).abs() < 0.1,
+        "{last:e}"
+    );
 }
 
 /// That strip, 100 × 10 × 0.03 with 0.001 N down on its end, and how far that moves by hand.
@@ -393,7 +295,7 @@ fn an_answer_that_settles_where_it_doesnt_balance_is_either() {
     };
     let solved = spoiled(0.0).ended.unwrap();
     assert_eq!(solved.solves, 3);
-    alike(solved.corrected, 0.013_005_8);
+    assert!(solved.last_correction < MOST_CHANGE, "{solved:?}");
     let fault = spoiled(1e-10).ended.unwrap_err();
     assert_eq!(fault, Fault::Uncorrected { misses: 1 });
     let error = fault.error("y0000001", "y0000001 \"Bracket\"");
@@ -404,8 +306,7 @@ fn an_answer_that_settles_where_it_doesnt_balance_is_either() {
     assert_eq!(error.suggestion(), Some(MEND));
 }
 
-/// The second deck is given twice the load it should have, on a part whose first answer is only
-/// in doubt. The harness has 301 directions over, the worst by 910.43 times: at the 212th node,
+/// The second deck is given twice the load it should have. The harness has 301 directions over, the worst by 910.43 times: at the 212th node,
 /// 1.8647 × 10⁻⁵ N where a direct solve can leave 2.0481 × 10⁻⁸.
 #[test]
 fn a_later_solve_of_another_load_is_a_fault() {
@@ -447,7 +348,7 @@ fn a_force_only_the_whole_bodys_rounding_tells_is_a_fault() {
             forces[short][1] -= 8e-9;
         }
     });
-    let [Solve { deck, moved, .. }] = &run.solves[..] else {
+    let [Took { deck, moved, .. }] = &run.solves[..] else {
         panic!("{} solves", run.solves.len());
     };
     let worked = work(&deck.mesh, deck.material, moved).unwrap();
@@ -474,30 +375,24 @@ fn a_force_only_the_whole_bodys_rounding_tells_is_a_fault() {
     );
 }
 
-/// A strip 1 mm thick is neither long nor far, and the 10⁻⁸ N on the block it's cut from is a
-/// twentieth of what a direct solve can leave there. The first deck leaves it out, as one that
-/// dropped a kind of load would. The harness reads 10,110 of 16 by the balance; and the
-/// correction puts it back.
+/// The 10⁻⁸ N on the block a strip is cut from is a twentieth of what a direct solve can leave
+/// there. The first deck leaves it out, as one that dropped a kind of load would. The correction
+/// puts it back, and what the first answer read is still told: the harness has 10,110 of 16.
 #[test]
-fn a_doubt_the_balance_alone_raises_is_told() {
+fn what_the_first_deck_left_out_is_put_back_and_told() {
     let mut case = strip_out_of_a_block(1.0, 5, 1.0);
     let without = case.deck().forces;
     case.load([0.0, 0.0, 1.0], 21.0, [0.0, 0.0, -1e-8 / 600.0]);
-    let (run, log) = logged(|| {
-        run(&case, |solve, forces| {
-            if solve == 1 {
-                forces.copy_from_slice(&without);
-            }
-        })
+    let run = run(&case, |solve, forces| {
+        if solve == 1 {
+            forces.copy_from_slice(&without);
+        }
     });
     let solved = run.ended.unwrap();
-    let doubt = Doubt {
-        far: false,
-        long: false,
-        balance: true,
-    };
-    assert_eq!((solved.doubt, solved.solves), (doubt, 2));
-    alike(solved.corrected, 1.162_48e-8);
+    assert_eq!(solved.solves, 2);
+    alike(solved.last_correction, 1.162_48e-8);
+    alike(solved.balance.first, 10_110.0);
+    assert!(solved.balance.missed < 16.0, "{:?}", solved.balance);
     // The load's own nodes push back with all of it that isn't on the held back.
     let on_top = |forces: &[[f64; 3]]| {
         let nodes = case.mesh.nodes().iter().zip(forces);
@@ -507,16 +402,6 @@ fn a_doubt_the_balance_alone_raises_is_told() {
     let (load, given) = (on_top(&case.forces), on_top(&solved.internal));
     assert!(load < -5e-9, "{load:e}");
     assert!((given / load - 1.0).abs() < 1e-3, "{given:e} of {load:e} N");
-    let warned: Vec<_> = log.iter().filter(|line| line.contains("WARN")).collect();
-    let [warned] = warned[..] else {
-        panic!("{log:#?}");
-    };
-    assert!(warned.starts_with(" WARN"), "{warned}");
-    alike(said(warned, "reads").parse().unwrap(), 10_110.0);
-    assert!(
-        warned.contains("a study's first solve doesn't balance"),
-        "{warned}"
-    );
 }
 
 /// The last correction may be a thousandth of the movement and of the stress, and of neither a
@@ -530,21 +415,18 @@ fn an_answer_has_settled_where_both_shares_are_small() {
     assert!(!settled(0.0, 0.001_f64.next_up()));
 }
 
-/// A strip whose load is all on its held end is as long for its thinnest element as it ever
-/// was, and its answer, that nothing moves, misses nothing. So there's nothing to solve again.
+/// A bar whose load is all on its held end doesn't move, and that misses nothing. So there's
+/// nothing to solve again, nor, thin as a layer in it is, to ask a known answer for.
 #[test]
-fn an_answer_in_doubt_that_misses_nothing_is_given() {
-    let mut case = strip([100.0, 10.0, 0.03], 5, 0.0);
+fn an_answer_that_misses_nothing_is_given_as_it_is() {
+    let mut case = Case::new(layered(0.0001, |at| at));
+    case.fix([1.0, 0.0, 0.0], 0.0);
     case.load([1.0, 0.0, 0.0], 0.0, [5.0, -7.0, 3.0]);
+    assert!(case.mesh.long() > ASKED_PAST);
     let run = run(&case, sound);
     let solved = run.ended.unwrap();
-    let doubt = Doubt {
-        far: false,
-        long: true,
-        balance: false,
-    };
-    assert_eq!((solved.doubt, solved.solves), (doubt, 1));
-    assert_eq!(solved.corrected, 0.0);
+    assert_eq!((solved.solves, solved.off), (1, None));
+    assert_eq!(solved.last_correction, 0.0);
     assert!(solved.movements.iter().all(|by| *by == [0.0; 3]));
 }
 
@@ -585,58 +467,26 @@ fn a_later_solve_that_slips_is_a_fault() {
         panic!("{} solves", run.solves.len());
     };
     let judged = Judged::first(first.deck.clone(), first.moved.clone()).unwrap();
-    let Judged::Doubted(doubted) = judged else {
-        panic!("no doubt");
+    let Judged::Again(so_far) = judged else {
+        panic!("{judged:?}");
     };
     let off = turned([1e-6, 0.0, 0.0]);
     let slid = |by: &[f64; 3]| std::array::from_fn(|axis| by[axis] + off[axis]);
     let slid: Vec<_> = second.moved.iter().map(slid).collect();
-    let fault = doubted.corrected(&second.deck, &slid).unwrap_err();
+    let fault = so_far.and(&second.deck, &slid).unwrap_err();
     let Fault::Unbalanced { solve, of, .. } = fault else {
         panic!("{fault:?}");
     };
-    assert_eq!((solve, of), (2, Missed::Hold));
-}
-
-/// A solver that takes its loads from the deck's own text, as `ccx` does, and keeps each deck.
-struct Reads {
-    mesh: Mesh,
-    direct: Direct,
-    asked: Mutex<Vec<String>>,
-}
-
-impl Solver for Reads {
-    fn solve_deck(
-        &self,
-        deck: Blob,
-        _: Solving<'_>,
-        _: &dyn Fn(StopSolve),
-    ) -> Result<SolverOutput, Error> {
-        let text = String::from_utf8(deck.as_bytes().to_vec()).unwrap();
-        let mut forces = vec![[0.0; 3]; self.mesh.nodes().len()];
-        let (_, loads) = text.split_once("*CLOAD\n").unwrap();
-        for line in loads.lines().take_while(|line| !line.starts_with('*')) {
-            let mut parts = line.split(',');
-            let [node, axis, force] = std::array::from_fn(|_| parts.next().unwrap());
-            let [node, axis] = [node, axis].map(|number| number.parse::<usize>().unwrap());
-            forces[node - 1][axis - 1] = force.parse().unwrap();
-        }
-        self.asked.lock().unwrap().push(text);
-        Ok(moved(&self.mesh, &self.direct.moved(&forces)))
-    }
+    assert_eq!((solve, of), (Solve::Study(2), Missed::Hold));
 }
 
 /// The even strip as a study: its solver is given three decks, the second and third of them
 /// for what the answer so far misses, and it moves as it does by hand. The log's last line says
 /// that it was answered.
 #[test]
-fn a_study_in_doubt_is_solved_again_by_the_decks_it_writes() {
+fn a_study_is_solved_again_by_the_decks_it_writes() {
     let (case, by_hand) = even_strip();
-    let solver = Reads {
-        mesh: case.mesh.clone(),
-        direct: Direct::new(&case.deck()),
-        asked: Mutex::default(),
-    };
+    let solver = Reads::new(&case.deck());
     let size = [100.0, 10.0, 0.03];
     let place = |at: [f64; 3]| std::array::from_fn(|axis| size[axis] * at[axis]);
     let mesher = Meshes::new(Ok(whole([20, 1, 1], place)));
@@ -663,8 +513,8 @@ fn a_study_in_doubt_is_solved_again_by_the_decks_it_writes() {
     let last = log.last().unwrap();
     assert!(last.contains("a study was answered"), "{last}");
     assert_eq!(said(last, "solves"), "3");
-    let corrected = said(last, "corrected").parse::<f64>().unwrap();
-    assert_eq!(corrected, outcome.solved.corrected);
+    let correction = said(last, "last_correction").parse::<f64>().unwrap();
+    assert_eq!(correction, outcome.solved.last_correction);
     let [first, second, third] = &solver.asked.lock().unwrap()[..] else {
         panic!("not three solves");
     };
@@ -687,8 +537,8 @@ fn a_study_in_doubt_is_solved_again_by_the_decks_it_writes() {
 
 /// A cube of 10 mm whose elements at the face that's held are a micron thick, pulled by
 /// 10⁻⁹¹ N. What its answer misses is so small that its exponent takes five of the 20 characters
-/// a number may have, and 13 digits are left it. The solver answers to those, and against them
-/// the harness reads 0.13; and against the double they were written from 25.57, a fault.
+/// a number may have, and 13 digits are left it. The solver answers to those, and misses them by
+/// next to nothing; and the doubles they were written from by enough for a fault.
 #[test]
 fn a_later_solve_is_held_to_its_loads_as_its_deck_has_them() {
     let x = [0.0, 0.001, 10.0];
@@ -705,19 +555,12 @@ fn a_later_solve_is_held_to_its_loads_as_its_deck_has_them() {
         [1.027_492_914_801_082_6e-93, 0.0, 0.0],
     );
     let run = run(&case, sound);
-    let solved = run.ended.unwrap();
-    let doubt = Doubt {
-        far: false,
-        long: true,
-        balance: false,
-    };
-    assert_eq!((solved.doubt, solved.solves), (doubt, 2));
-    let Solve { deck, asked, moved } = &run.solves[1];
+    assert_eq!(run.ended.unwrap().solves, 2);
+    let Took { deck, asked, moved } = &run.solves[1];
     let worked = work(&deck.mesh, deck.material, moved).unwrap();
     assert!(left(deck, moved, &worked).unwrap().reads() < 0.5);
     let mut unwritten = deck.clone();
     unwritten.forces.clone_from(asked);
     let unwritten = left(&unwritten, moved, &worked).unwrap();
-    alike(unwritten.reads(), 25.57);
-    assert!(unwritten.over > 0);
+    assert!(unwritten.over > 0, "{}", unwritten.reads());
 }

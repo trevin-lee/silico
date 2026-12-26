@@ -5,7 +5,7 @@
 use super::super::missed::{FAR, NEAR};
 use super::super::pairs::Pair;
 use super::super::*;
-use super::block::{Case, block};
+use super::block::{Case, block, nearest};
 
 /// Numbers that fill a double's 53 bits, of either sign, and no two alike.
 fn wholes() -> impl Iterator<Item = i64> {
@@ -109,6 +109,27 @@ fn a_quotient_has_a_third_double_in_it() {
     assert_eq!(Pair::from(1.0) / by, by_hand);
 }
 
+/// A root's square is what it's the root of, to 30 digits, whether or not a double holds it; and
+/// 0's is 0. What's 2⁻⁵⁴ over 1 has a root 2⁻⁵⁵ over, less 2⁻¹¹¹.
+#[test]
+fn a_root_has_a_pairs_digits() {
+    for of in [2.0, 3.0, 1e-200, 7500.0, 1e200] {
+        let of = Pair::from(of);
+        let root = of.sqrt();
+        let off = (root * root - of).high.abs();
+        assert!(off < 1e-30 * of.high, "{off:e} of {of:?}");
+    }
+    assert_eq!(Pair::from(9.0).sqrt(), Pair::from(3.0));
+    assert_eq!(Pair::default().sqrt(), Pair::default());
+    let small = f64::EPSILON / 4.0;
+    let over = Pair {
+        high: 1.0,
+        low: small,
+    };
+    let left = over.sqrt() - Pair::from(1.0);
+    assert!((left.high / (small / 2.0) - 1.0).abs() < 1e-15, "{left:?}");
+}
+
 /// 5 less 20 times the one is √5, whose square is 5; and an element's four points' shares of
 /// it add up to 1.
 #[test]
@@ -185,7 +206,7 @@ fn thin() -> (Case, Vec<[f64; 3]>) {
 fn what_a_thin_part_misses_by_is_right_to_the_last_digit() {
     let (case, moved) = thin();
     let deck = case.deck();
-    assert_eq!(deck.missed(&moved).unwrap(), MISSED);
+    assert_eq!(nearest(&deck.missed(&moved).unwrap()), MISSED);
     let worked = element::work(&deck.mesh, deck.material, &moved).unwrap();
     let mut farthest = 0.0_f64;
     for node in [3, 4, 5, 8, 9, 10, 11, 12, 13] {
@@ -205,7 +226,7 @@ fn what_doesnt_move_misses_all_its_load() {
     case.load([1.0, 0.0, 0.0], 2.0, [0.3, -0.7, 1.1]);
     let still = vec![[0.0; 3]; case.forces.len()];
     let deck = case.deck();
-    assert_eq!(deck.missed(&still).unwrap(), deck.forces());
+    assert_eq!(nearest(&deck.missed(&still).unwrap()), deck.forces());
 }
 
 /// The second element's own midnode is put past the end of its edge, as none of a mesher's is

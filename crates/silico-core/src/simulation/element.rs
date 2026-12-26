@@ -223,20 +223,10 @@ pub(super) const CORNERS: [[f64; 3]; 4] = [
     [0.0, 0.0, 1.0],
 ];
 
-/// The ten nodes' shape functions, `at` a point's shares L of the corners: a corner's is
-/// L(2L − 1), and a midnode's 4 times its two corners' shares.
-pub(super) fn shapes(at: [f64; 4]) -> [f64; 10] {
-    std::array::from_fn(|node| match node.checked_sub(4) {
-        None => at[node] * (2.0 * at[node] - 1.0),
-        Some(edge) => {
-            let [a, b] = EDGES[edge];
-            4.0 * at[a] * at[b]
-        }
-    })
-}
-
-/// How each of them changes along the element's axes there.
-pub(super) fn slopes(at: [f64; 4]) -> [[f64; 3]; 10] {
+/// How each of the ten nodes' shape functions changes along the element's axes, `at` a point's
+/// shares L of the corners: a corner's is L(2L − 1), and a midnode's 4 times its two corners'
+/// shares.
+fn slopes(at: [f64; 4]) -> [[f64; 3]; 10] {
     std::array::from_fn(|node| {
         std::array::from_fn(|axis| match node.checked_sub(4) {
             None => (4.0 * at[node] - 1.0) * CORNERS[node][axis],
@@ -350,7 +340,7 @@ fn determinant(j: &Square) -> Option<([f64; 3], f64)> {
 }
 
 /// Σ a ⊗ b over ten nodes.
-pub(super) fn outer(a: &[[f64; 3]; 10], b: &[[f64; 3]; 10]) -> Square {
+fn outer(a: &[[f64; 3]; 10], b: &[[f64; 3]; 10]) -> Square {
     let mut sum = [[0.0; 3]; 3];
     for (a, b) in a.iter().zip(b) {
         for (row, part) in sum.iter_mut().zip(a) {

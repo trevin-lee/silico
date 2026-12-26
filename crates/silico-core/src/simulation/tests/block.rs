@@ -37,18 +37,18 @@ impl Case {
     }
 
     pub fn deck(&self) -> Deck {
-        Deck::write(&self.study()).unwrap().unwrap()
+        self.write().unwrap().unwrap()
     }
 
-    pub fn study(&self) -> Static<'_> {
-        Static {
+    pub fn write(&self) -> Result<Option<Deck>, Error> {
+        Deck::write(&Static {
             mesh: &self.sound,
             material: self.material,
             fixtures: &self.fixtures,
             loads: &self.loads,
             held: &self.held,
-            forces: &self.forces,
-        }
+            forces: &pairs(&self.forces),
+        })
     }
 
     /// Puts a roller on the flat face where `at` · `normal` is `reach`, as section 2.3's rule
@@ -118,6 +118,16 @@ impl Case {
         assert!(!nodes.is_empty(), "no node is {reach} along {normal:?}");
         nodes
     }
+}
+
+/// These as pairs of doubles.
+pub(super) fn pairs(of: &[[f64; 3]]) -> Vec<[Pair; 3]> {
+    of.iter().map(|part| part.map(Pair::from)).collect()
+}
+
+/// The doubles nearest these.
+pub(super) fn nearest(of: &[[Pair; 3]]) -> Vec<[f64; 3]> {
+    of.iter().map(|part| part.map(Pair::nearest)).collect()
 }
 
 /// A block of `cells` along x, y, and z, each cut into the six tetrahedra whose edges run

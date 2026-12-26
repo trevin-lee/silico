@@ -21,7 +21,7 @@ use crate::worker::{
     Advice, Executable, FAULTS, Worker, WorkerKiller, WorkerKind, broken_worker, describe_signal,
     disk_full, lock, shortage,
 };
-use crate::{Error, ErrorCode};
+use crate::{Error, ErrorCode, grouped};
 
 /// The environment variable naming the simulation worker, for when it isn't next to the
 /// running executable.
@@ -513,19 +513,6 @@ fn share(share: f64) -> String {
     } else {
         format!("{}% of", format_significant(share * 100.0))
     }
-}
-
-/// `120,608`.
-fn grouped(count: u64) -> String {
-    let digits = count.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
 }
 
 /// A directory of the user's alone, removed with what's in it when it's dropped.

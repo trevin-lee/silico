@@ -72,7 +72,7 @@ pub mod worker;
 pub mod workers;
 
 pub use error::{Error, ErrorCode, Nearest, Rank, Said, Warning, WarningCode};
-pub(crate) use error::{either, listed, listed_first};
+pub(crate) use error::{either, grouped, listed, listed_first};
 
 /// `bytes` in lowercase hex, two digits each.
 pub(crate) fn hex(bytes: &[u8]) -> String {

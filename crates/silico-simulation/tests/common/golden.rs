@@ -6,8 +6,42 @@ use std::path::PathBuf;
 
 use silico_core::document::Proportion;
 use silico_core::simulation::{
-    Deck, Elastic, Facet, FixtureKind, Held, Meshed, ShownFixture, ShownLoad, Sound, Static,
+    Deck, Elastic, Facet, FixtureKind, Held, Meshed, Pair, ShownFixture, ShownLoad, Sound, Static,
 };
+
+/// What a golden deck is written from.
+pub struct Study {
+    mesh: Sound,
+    material: Elastic,
+    fixtures: Vec<ShownFixture>,
+    loads: Vec<ShownLoad>,
+    held: BTreeMap<u32, Held>,
+    forces: Vec<[Pair; 3]>,
+}
+
+impl Study {
+    /// The golden deck.
+    pub fn deck(&self) -> Deck {
+        self.written(&self.loads, &self.forces)
+    }
+
+    /// The deck of another solve of it, with `forces` on its nodes.
+    pub fn again(&self, forces: &[[Pair; 3]]) -> Deck {
+        self.written(&[], forces)
+    }
+
+    fn written(&self, loads: &[ShownLoad], forces: &[[Pair; 3]]) -> Deck {
+        let deck = Deck::write(&Static {
+            mesh: &self.mesh,
+            material: self.material,
+            fixtures: &self.fixtures,
+            loads,
+            held: &self.held,
+            forces,
+        });
+        deck.unwrap().unwrap()
+    }
+}
 
 fn directory() -> PathBuf {
     PathBuf::from(concat!(
@@ -28,9 +62,14 @@ pub fn names() -> Vec<String> {
     names
 }
 
-/// `name`'s deck, as the core writes the study its text says, which is that text to the byte.
-/// What isn't one of the core's own lines is refused here, or lost and so missed there.
+/// `name`'s deck.
 pub fn deck(name: &str) -> Deck {
+    study(name).deck()
+}
+
+/// The study that `name`'s text says, whose deck, as the core writes it, is that text to the
+/// byte. What isn't one of the core's own lines is refused here, or lost and so missed there.
+pub fn study(name: &str) -> Study {
     let text = std::fs::read_to_string(directory().join(name).join("job.inp")).unwrap();
     let (mut nodes, mut elements) = (Vec::new(), Vec::new());
     let (mut fixtures, mut loads) = (Vec::new(), Vec::new());
@@ -111,21 +150,20 @@ pub fn deck(name: &str) -> Deck {
         };
         (node, held)
     });
-    let mut forces = vec![[0.0; 3]; nodes.len()];
+    let mut forces = vec![[Pair::default(); 3]; nodes.len()];
     for (node, axis, force) in pushes {
-        forces[node as usize][axis as usize] = force;
+        forces[node as usize][axis as usize] = Pair::from(force);
     }
-    let deck = Deck::write(&Static {
-        mesh: &sound(nodes, elements),
+    let study = Study {
+        mesh: sound(nodes, elements),
         material: material.unwrap(),
-        fixtures: &fixtures,
-        loads: &loads,
-        held: &held.collect(),
-        forces: &forces,
-    });
-    let deck = deck.unwrap().unwrap();
-    assert!(deck.text() == text, "{name}'s deck was misread");
-    deck
+        fixtures,
+        loads,
+        held: held.collect(),
+        forces,
+    };
+    assert!(study.deck().text() == text, "{name}'s deck was misread");
+    study
 }
 
 /// The mesh of these, checked as a mesher's is, of a body with one face all round it and so no

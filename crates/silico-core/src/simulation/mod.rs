@@ -20,10 +20,10 @@
 
 mod balance;
 mod deck;
-mod doubt;
 mod element;
 mod fault;
 mod holds;
+mod known;
 mod loads;
 mod mend;
 mod meshed;
@@ -38,6 +38,7 @@ mod skin;
 mod solves;
 #[cfg(test)]
 mod tests;
+mod thin;
 mod unsound;
 mod wrench;
 
@@ -48,19 +49,20 @@ use crate::document::Proportion;
 
 pub use balance::Balance;
 pub use deck::{Deck, FixtureKind, ShownFixture, ShownLoad, Static};
-pub use doubt::Doubt;
 pub use element::{NodeStress, Tensor, von_mises};
-pub use fault::{Fault, Missed};
+pub use fault::{Fault, Missed, Solve};
 pub use holds::{Fixture, Freedom, Holds, Motion, MotionKind, Nearly, RollersFace};
 pub use loads::{Along, ForceLoad, Load, Loaded, Share};
 pub use mend::Straightened;
 pub use meshed::{Meshed, Piece, Sound};
+pub use pairs::Pair;
 pub use place::{Greatest, Place, Within};
 pub use reactions::Reactions;
 pub use results::{Answer, movements};
 pub use sizes::{Sizes, automatic_size};
 pub use skin::{Facet, Skin};
-pub use solves::{Doubted, Judged};
+pub use solves::{Judged, SoFar};
+pub use thin::Thinnest;
 pub use unsound::Unsound;
 pub use wrench::Wrench;
 
@@ -74,17 +76,17 @@ pub struct Solved {
     pub internal: Vec<[f64; 3]>,
     pub stress: Vec<NodeStress>,
     pub balance: Balance,
-    /// What there was to doubt of the first answer, if anything.
-    // SEAM: SIM.9's result carries it, with `solves` and `corrected`, and its contract holds
-    // their names. Where it's the balance's alone, the run's details say that the first solve
-    // didn't balance, was corrected, and should be reported.
-    pub doubt: Doubt,
-    /// How many solves it took: 1, and 2 or 3 of one in doubt that missed anything of its
-    /// loads. 0 where nothing was solved ([`still`](Self::still)).
+    /// How many times the study was solved: 2 or 3, or 1 where its first answer missed nothing,
+    /// or 0 where there was nothing to solve ([`still`](Self::still)). The known answer isn't
+    /// counted.
+    // SEAM: SIM.9's result carries it, with `last_correction`, and its contract holds their
+    // names.
     pub solves: u32,
-    /// The most any correction of it came to, as a share of the greatest movement or of the
-    /// greatest stress there, whichever is more. 0 of a first answer.
-    pub corrected: f64,
+    /// What the last of them changed, as a share of the greatest movement or of the greatest
+    /// stress there, whichever is more. 0 of a first answer.
+    pub last_correction: f64,
+    /// How far off an answer that's known the solver was, as a share of it, where it was asked.
+    pub off: Option<f64>,
 }
 
 impl Solved {
@@ -99,9 +101,9 @@ impl Solved {
             internal: worked.internal,
             stress: worked.stress,
             balance: Balance::default(),
-            doubt: Doubt::default(),
             solves: 0,
-            corrected: 0.0,
+            last_correction: 0.0,
+            off: None,
         })
     }
 }

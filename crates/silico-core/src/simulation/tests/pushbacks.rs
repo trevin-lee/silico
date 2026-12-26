@@ -5,7 +5,7 @@ use silico_protocol::vec3::norm;
 use super::super::holds::On;
 use super::super::reactions::shared;
 use super::super::*;
-use super::block::{Case, block};
+use super::block::{Case, block, nearest, pairs};
 use super::body::{facets, flat, near, sides};
 use super::decks::one_element;
 use super::judged::{answered, turned};
@@ -33,7 +33,7 @@ fn pulled(set: impl Fn([f64; 3]) -> [f64; 3] + Copy, load: Load) -> (Reactions, 
     case.fixtures = holds.shown.clone();
     case.loads = loaded.shown.clone();
     case.held = holds.held.clone();
-    case.forces = loaded.forces.clone();
+    case.forces = nearest(&loaded.forces);
     let deck = case.deck();
     let strain = 100.0 / 210_000.0;
     let straight = block(cells, straight);
@@ -118,7 +118,7 @@ pub(super) fn at_a_corner(
         forces
     };
     let loaded = Loaded {
-        forces: at_the_corner(load),
+        forces: pairs(&at_the_corner(load)),
         loads: Vec::new(),
         shown: Vec::new(),
     };
@@ -397,7 +397,7 @@ fn holds_of_another_mesh_are_a_bug() {
     let one = one_element();
     let still = |nodes: usize| vec![[0.0; 3]; nodes];
     let loaded = |nodes: usize| Loaded {
-        forces: still(nodes),
+        forces: pairs(&still(nodes)),
         loads: Vec::new(),
         shown: Vec::new(),
     };

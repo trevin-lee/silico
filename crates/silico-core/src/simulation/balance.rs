@@ -11,10 +11,10 @@
 use silico_protocol::vec3::{dot, norm};
 
 use super::element::{Worked, pushed, stiffness};
-use super::{Deck, Fault, Missed, free, within};
+use super::{Deck, Fault, Missed, Solve, free, within};
 
 /// How much a rounding is of the number it rounds, at the most: one part in 2⁵².
-pub(super) const ROUNDING: f64 = f64::EPSILON;
+const ROUNDING: f64 = f64::EPSILON;
 
 /// How many times what rounding is worth a force may miss by.
 pub(super) const MOST_MISS: f64 = 16.0;
@@ -26,14 +26,13 @@ const LEAST_MISS: f64 = 1e-12;
 /// What a study's answer came to.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Balance {
-    /// How much of the first answer's movements rounding may be worth, as a share of them.
-    pub far: f64,
-    /// How many times as long as its thinnest element the mesh is.
-    pub long: f64,
     /// The load on what's free to move, in newtons: the sum of each node's.
     pub loaded: f64,
-    /// The force that misses its load by the most, as a multiple of what rounding is worth
-    /// there: at most 16, or the answer isn't given.
+    /// The force that misses its load by the most in the first answer, as a multiple of what
+    /// rounding is worth there. A thin part's can be far past 16. A stout part's isn't, or its
+    /// first deck was at fault, which only the tests are told: a correction puts that right.
+    pub first: f64,
+    /// And in the answer that's given: at most 16.
     pub missed: f64,
     /// And the same of how far a held node moves along what holds it, the most in any of the
     /// solves.
@@ -170,9 +169,9 @@ pub(super) fn left(deck: &Deck, movements: &[[f64; 3]], worked: &Worked) -> Resu
     Ok(left)
 }
 
-/// The fault that a study's `solve`th solve has, where it `left` more of its load than a direct
-/// solve can, or `slips`.
-pub(super) fn unbalanced(solve: u32, left: &Misses, slips: &Misses) -> Result<(), Fault> {
+/// The fault that a study's `solve` has, where it `left` more of its load than a direct solve
+/// can, or `slips`.
+pub(super) fn unbalanced(solve: Solve, left: &Misses, slips: &Misses) -> Result<(), Fault> {
     let misses = left.over + slips.over;
     if misses == 0 {
         return Ok(());
@@ -210,7 +209,7 @@ pub(super) fn each_free(deck: &Deck, mut with: impl FnMut(usize, [f64; 3])) {
 }
 
 /// `along`'s sizes, which a sum of sizes is taken along.
-pub(super) fn sizes(along: [f64; 3]) -> [f64; 3] {
+fn sizes(along: [f64; 3]) -> [f64; 3] {
     along.map(f64::abs)
 }
 

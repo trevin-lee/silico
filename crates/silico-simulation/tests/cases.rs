@@ -10,8 +10,8 @@
 //!   pixi run ccx && pixi run cargo build -p silico-kernel --bin silico-kernel-worker &&
 //!   pixi run cargo test -p silico-simulation --test cases
 //! It prints how far each value is from its own by hand, what each solve cost, how many a study
-//! took, and what there was to doubt of its first answer; and what the balance read of every
-//! solve, where SILICO_LOG is silico_core::simulation=info.
+//! took, and what the balance read of its first answer and its last; and of every solve, where
+//! SILICO_LOG is silico_core::simulation=info.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 #[path = "common/bench.rs"]
@@ -38,8 +38,8 @@ use silico_core::document::{Length, Proportion};
 use silico_core::kernel::KernelWorker;
 use silico_core::mesh_worker::Mesher;
 use silico_core::simulation::{
-    Along, Deck, Elastic, Fixture, ForceLoad, Held, Judged, Load, Loaded, Share, Skin, Solved,
-    Static,
+    Along, Deck, Elastic, Fixture, ForceLoad, Held, Judged, Load, Loaded, Pair, Share, Skin,
+    Solved, Static,
 };
 use silico_core::simulation_worker::{
     SimulationWorkers, SolveLimits, Solver, SolverOutput, Solving, StopSolve,
@@ -303,7 +303,8 @@ impl<'a> OnBody<'a> {
         let mut shares = BTreeMap::new();
         if let [Load::Force(force)] = &loads[..] {
             for (face, share) in force.shares(&built.faces).unwrap() {
-                shares.insert(built.names[face as usize - 1].clone(), share);
+                let name = built.names[face as usize - 1].clone();
+                shares.insert(name, share.map(Pair::nearest));
             }
         }
         Ok(Found {
@@ -381,29 +382,32 @@ fn elastic(case: &Case) -> Elastic {
     }
 }
 
-/// Prints what rounding did to a study's solves (section 7.4). None is a fault that was put
-/// right: where nothing about the part accounts for a first answer that doesn't balance, the
-/// deck is wrong, or the solver.
+/// The cases whose first answer misses the loads by more than one that's given may: each is thin
+/// enough to leave that much of them.
+const THIN: [&str; 1] = ["thin_strip_from_block"];
+
+/// Prints what rounding did to a study's solves (section 7.4). What a deck lost of a load would be
+/// put right with it, and nothing said. So here every first answer has to balance, but a few that
+/// are named.
 fn say_solved(name: &str, solved: &Solved) {
-    let (balance, doubt) = (&solved.balance, solved.doubt);
+    let balance = &solved.balance;
+    let off = solved
+        .off
+        .map(|off| format!(", a known answer {off:.2e} off"));
     say(&format!(
-        "  {name}: {} solves, corrected by up to {:.2e}, doubted for {doubt:?}: far {:.2e}, long {:.0}; the worst force off by {:.2} roundings and the worst hold by {:.2}",
-        solved.solves, solved.corrected, balance.far, balance.long, balance.missed, balance.slipped
+        "  {name}: {} solves, the last a correction of {:.2e}{}; the worst force off by {:.2} roundings at first and {:.2} at last, and the worst hold by {:.2}",
+        solved.solves,
+        solved.last_correction,
+        off.unwrap_or_default(),
+        balance.first,
+        balance.missed,
+        balance.slipped
     ));
-    assert!(
-        !doubt.is_the_balances_alone(),
-        "{name}'s first solve lost some of its load"
-    );
-    // What three of the notes say happened, and whether a force missed its load by too much.
-    let noted = match name {
-        "thin_strip_corrected" | "thin_strip_thinnest" => (2, false),
-        "thin_strip_from_block" => (3, true),
-        _ => return,
-    };
     assert_eq!(
-        (solved.solves, doubt.balance),
-        noted,
-        "{name} isn't as its note has it"
+        balance.first > 16.0,
+        THIN.contains(&name),
+        "{name}'s first answer was off by {} roundings",
+        balance.first
     );
 }
 
@@ -462,7 +466,7 @@ fn le10(case: &Case, solver: &dyn Solver) -> Vec<Vec<Read>> {
     };
     let loaded = Loaded::new(&Skin::new(&mesh), &[described.clone(), described], &[down]).unwrap();
     let held = held.collect();
-    let solved = |forces: &[[f64; 3]]| {
+    let solved = |forces: &[[Pair; 3]]| {
         let deck = Deck::write(&Static {
             mesh: &mesh,
             material: elastic(case),
@@ -488,9 +492,9 @@ fn le10(case: &Case, solver: &dyn Solver) -> Vec<Vec<Read>> {
     let solve = loop {
         match judged {
             Judged::Given(solve) => break solve,
-            Judged::Doubted(doubted) => {
-                let (deck, movements) = solved(doubted.missed());
-                judged = doubted.corrected(&deck, &movements).unwrap();
+            Judged::Again(so_far) => {
+                let (deck, movements) = solved(so_far.loads());
+                judged = so_far.and(&deck, &movements).unwrap();
             }
         }
     };

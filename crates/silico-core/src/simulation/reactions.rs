@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use silico_protocol::vec3::{cross, dot, norm, sub};
 
 use super::holds::{HOLDING, On, adds};
-use super::{Holds, Loaded, Mesh, Wrench};
+use super::{Holds, Loaded, Mesh, Pair, Wrench};
 use crate::Error;
 
 /// What balances a study's loads.
@@ -39,7 +39,7 @@ impl Reactions {
         let mut fixtures = vec![Wrench::default(); holds.shown.len()];
         for (&node, &group) in &holds.group {
             let node = node as usize;
-            let force = sub(internal[node], loaded.forces[node]);
+            let force = sub(internal[node], loaded.forces[node].map(Pair::nearest));
             for (force, sharing) in shared(&holds.groups[group], force) {
                 let part = force.map(|part| part / sharing.len() as f64);
                 for fixture in sharing {

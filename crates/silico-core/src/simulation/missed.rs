@@ -1,8 +1,9 @@
 //! What an answer misses its loads by, to more digits than it was solved in: the load a
-//! solve would need to put right what rounding left out of it.
+//! solve would need to put right what rounding left out of it. And the loads that would give an
+//! answer that's known, by the same working.
 
 use super::element::{self, CORNERS, EDGES};
-use super::pairs::Pair;
+use super::pairs::{Pair, cross, dot, each, others};
 use super::{Deck, Fault, Lame};
 
 /// (5 + 3√5) ÷ 20 and (5 − √5) ÷ 20, to a pair's digits.
@@ -18,19 +19,30 @@ pub(super) const FAR: Pair = Pair {
 type Square = [[Pair; 3]; 3];
 
 impl Deck {
-    /// What `movements`, one for each node, miss the loads by: at each node the load there
-    /// less the force the stress puts there, in newtons, along what the deck leaves free of
-    /// it. It's worked in pairs of doubles, and only what comes of it is rounded.
+    /// What `movements`, one for each node, miss the study's loads by: at each node the load
+    /// there less the force the stress puts there, in newtons, along what the deck leaves free
+    /// of it.
     ///
     /// Those two forces all but cancel, and on a thin part each is itself a small difference
     /// of large numbers. In doubles, what's left would be mostly the rounding of the working.
-    pub(super) fn missed(&self, movements: &[[f64; 3]]) -> Result<Vec<[f64; 3]>, Fault> {
+    pub(super) fn missed(&self, movements: &[[f64; 3]]) -> Result<Vec<[Pair; 3]>, Fault> {
+        let forces = self.forces_of(movements)?;
+        let left = self.loads.iter().zip(forces);
+        let left = left.map(|(load, force)| each(|axis| load[axis] - force[axis]));
+        Ok(self.along_free(left))
+    }
+
+    /// The loads that would move each node by `movements`, along what the deck leaves free.
+    pub(super) fn loads_of(&self, movements: &[[f64; 3]]) -> Result<Vec<[Pair; 3]>, Fault> {
+        Ok(self.along_free(self.forces_of(movements)?))
+    }
+
+    /// The force the stress of `movements` puts on each node.
+    fn forces_of(&self, movements: &[[f64; 3]]) -> Result<Vec<[Pair; 3]>, Fault> {
         let (nodes, elements) = (movements.len(), self.mesh.elements.len());
-        let _span = tracing::debug_span!("work_missed", nodes, elements).entered();
-        let mut left: Vec<_> = (self.forces.iter())
-            .map(|force| force.map(Pair::from))
-            .collect();
-        let points: [_; 4] = std::array::from_fn(slopes);
+        let _span = tracing::debug_span!("work_in_pairs", nodes, elements).entered();
+        let mut sums = vec![[Pair::default(); 3]; nodes];
+        let points = NEAREST.map(slopes);
         for (element, has) in self.mesh.elements.iter().enumerate() {
             let has = has.map(|node| node as usize);
             let places = has.map(|node| self.mesh.nodes[node]);
@@ -39,19 +51,24 @@ impl Deck {
                 let forces = internal(self.material, &places, &moved, slopes)
                     .ok_or(Fault::Folded { element })?;
                 for (node, force) in has.into_iter().zip(forces) {
-                    left[node] = each(|axis| left[node][axis] - force[axis]);
+                    sums[node] = each(|axis| sums[node][axis] + force[axis]);
                 }
             }
         }
+        Ok(sums)
+    }
+
+    /// `forces`, one for each node, without what the deck holds of it.
+    fn along_free(&self, forces: impl IntoIterator<Item = [Pair; 3]>) -> Vec<[Pair; 3]> {
         let mut rows = self.rows.iter().peekable();
-        let missed = left.into_iter().enumerate().map(|(node, left)| {
+        let forces = forces.into_iter().enumerate().map(|(node, force)| {
             let mut held = Vec::new();
             while let Some(row) = rows.next_if(|row| row.node as usize == node) {
                 held.push(row.along.map(Pair::from));
             }
-            along_free(left, &held).map(|part| part.high)
+            along_free(force, &held)
         });
-        Ok(missed.collect())
+        forces.collect()
     }
 }
 
@@ -64,10 +81,7 @@ fn along_free(force: [Pair; 3], held: &[[Pair; 3]]) -> [Pair; 3] {
             each(|axis| force[axis] - one[axis] * part)
         }
         [one, other] => {
-            let free = each(|axis| {
-                let [next, last] = others(axis);
-                one[next] * other[last] - one[last] * other[next]
-            });
+            let free = cross(*one, *other);
             let part = dot(free, force) / dot(free, free);
             free.map(|along| along * part)
         }
@@ -106,16 +120,23 @@ fn internal(
     Some(gradients.map(|gradient| each(|axis| dot(stress[axis], gradient))))
 }
 
-/// How each of the ten shape functions changes along the element's axes, at the point nearest
-/// corner `near`.
-pub(super) fn slopes(near: usize) -> [[Pair; 3]; 10] {
-    let at = |corner| if corner == near { NEAR } else { FAR };
+/// The four points an element is worked at, each nearest one of its corners.
+pub(super) const NEAREST: [[Pair; 4]; 4] = [
+    [NEAR, FAR, FAR, FAR],
+    [FAR, NEAR, FAR, FAR],
+    [FAR, FAR, NEAR, FAR],
+    [FAR, FAR, FAR, NEAR],
+];
+
+/// How each of the ten shape functions changes along the element's axes, `at` a point's shares
+/// of the corners.
+pub(super) fn slopes(at: [Pair; 4]) -> [[Pair; 3]; 10] {
     std::array::from_fn(|node| {
         each(|axis| match node.checked_sub(4) {
-            None => (at(node) * 4.0 - Pair::from(1.0)) * CORNERS[node][axis],
+            None => (at[node] * 4.0 - Pair::from(1.0)) * CORNERS[node][axis],
             Some(edge) => {
                 let [a, b] = EDGES[edge];
-                (at(a) * CORNERS[b][axis] + at(b) * CORNERS[a][axis]) * 4.0
+                (at[a] * CORNERS[b][axis] + at[b] * CORNERS[a][axis]) * 4.0
             }
         })
     })
@@ -128,19 +149,6 @@ fn outer(a: &[[f64; 3]; 10], b: &[[Pair; 3]; 10]) -> Square {
         sum = square(|row, column| sum[row][column] + b[column] * a[row]);
     }
     sum
-}
-
-fn dot(a: [Pair; 3], b: [Pair; 3]) -> Pair {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-/// The two of the three axes that come after `axis`, in turn.
-fn others(axis: usize) -> [usize; 2] {
-    [(axis + 1) % 3, (axis + 2) % 3]
-}
-
-fn each(of: impl FnMut(usize) -> Pair) -> [Pair; 3] {
-    std::array::from_fn(of)
 }
 
 fn square(of: impl Fn(usize, usize) -> Pair) -> Square {

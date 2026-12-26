@@ -9,6 +9,8 @@ use silico_protocol::{Blob, FaceDescription, MemoryWatch, ShapeData};
 use super::super::*;
 use super::block::{SAID, recorded_of};
 use super::body::{flat, near, sides};
+use super::direct::Reads;
+use super::judged::pulled;
 use super::meshed::{pyramid, sides_of_a_block, sides_of_the_pyramid, whole};
 use crate::document::Length;
 use crate::mesh_worker::{Mesher, Meshing, NoMesh, StopMesh};
@@ -47,7 +49,8 @@ impl Mesher for Meshes {
     }
 }
 
-/// A solver that answers this, and keeps each deck it was given.
+/// A solver that answers the first deck it's given with this, and any after it as [`bar`]'s
+/// would be; and keeps each.
 pub(super) struct Solves {
     answer: Result<SolverOutput, Error>,
     asked: Mutex<Vec<String>>,
@@ -73,8 +76,12 @@ impl Solver for Solves {
         started(Box::new(|| {}));
         let text = String::from_utf8(deck.as_bytes().to_vec()).unwrap();
         let said = format!("{} nodes, {} elements\n", solving.nodes, solving.elements);
-        self.asked.lock().unwrap().push(said + &text);
-        self.answer.clone()
+        let mut asked = self.asked.lock().unwrap();
+        asked.push(said + &text);
+        if asked.len() == 1 || self.answer.is_err() {
+            return self.answer.clone();
+        }
+        Reads::new(&pulled(|at| at).0.deck()).solve_deck(deck, solving, started)
     }
 }
 
@@ -186,9 +193,10 @@ fn a_bar_is_run_from_its_shape_to_its_stress() {
         *mesher.asked.lock().unwrap(),
         [Sizes::new(Length::from_nm(2_000_000))]
     );
-    let [asked] = &solver.asked.lock().unwrap()[..] else {
-        panic!("not one solve");
+    let [asked, again] = &solver.asked.lock().unwrap()[..] else {
+        panic!("not two solves");
     };
+    assert!(!again.contains("** Load"), "{again}");
     // 11 × 3 × 3 places, and 6 elements in each of 5 cells.
     assert!(
         asked.starts_with("99 nodes, 30 elements\n** Units"),

@@ -80,20 +80,27 @@ fn by_itself(deck: &Deck, threads: &str) -> (String, Vec<u8>) {
     (String::from_utf8(ended.stdout).unwrap(), results)
 }
 
-/// A golden deck, and `ccx`'s own answer to it.
-fn solved(name: &str) -> (Deck, Vec<[f64; 3]>) {
-    let deck = golden::deck(name);
-    let movements = run(deck.text(), &["job.frd"]).movements(&deck).unwrap();
-    (deck, movements)
+/// What a golden deck's study comes to, by as many solves as it takes.
+fn judged(name: &str) -> Result<Solved, Fault> {
+    let study = golden::study(name);
+    let moved = |deck: &Deck| run(deck.text(), &["job.frd"]).movements(deck);
+    let deck = study.deck();
+    let movements = moved(&deck)?;
+    let mut judged = Judged::first(deck, movements)?;
+    loop {
+        match judged {
+            Judged::Given(solve) => return Ok(solve),
+            Judged::Again(so_far) => {
+                let deck = study.again(so_far.loads());
+                judged = so_far.and(&deck, &moved(&deck)?)?;
+            }
+        }
+    }
 }
 
-/// A golden deck, and its answer, which there's no doubt of.
-fn sound(name: &str) -> (Deck, Solved) {
-    let (deck, movements) = solved(name);
-    match Judged::first(deck.clone(), movements) {
-        Ok(Judged::Given(solve)) => (deck, solve),
-        other => panic!("{name}: {other:?}"),
-    }
+/// A golden deck, and the answer to its study.
+fn solved(name: &str) -> (Deck, Solved) {
+    (golden::deck(name), judged(name).unwrap())
 }
 
 /// The results past their heading, whose lines hold the date and the time.
@@ -103,13 +110,12 @@ fn past_heading(results: &[u8]) -> &[u8] {
 }
 
 /// Each deck solved twice, by the worker's `ccx` and by one that's alone: the same bytes of
-/// results, the words of one that finished, and its input as it was given. The core then has a
-/// doubt of two answers alone. The strip is 500 times as long as thick, so rounding may be worth
-/// a little too much of it. And the loads on the body adrift cancel: whatever moves it does no
-/// work, so rounding may be all there is of where it went.
+/// results, the words of one that finished, and its input as it was given. The core then gives an
+/// answer to each, whose first solve balanced, but to the body adrift: more pushes that one way
+/// than the other, and nothing holds it.
 #[test]
 fn every_golden_deck_comes_back_whole_and_is_judged_as_it_should_be() {
-    let (mut given, mut doubted) = (BTreeSet::new(), BTreeSet::new());
+    let (mut given, mut refused) = (BTreeSet::new(), BTreeSet::new());
     for name in golden::names() {
         let deck = golden::deck(&name);
         let output = run(deck.text(), &["job.frd", "job.inp", "job.nothing"]);
@@ -127,15 +133,24 @@ fn every_golden_deck_comes_back_whole_and_is_judged_as_it_should_be() {
             "{name}'s results aren't those `ccx` leaves by itself"
         );
 
-        let movements = output.movements(&deck).unwrap();
-        match Judged::first(deck, movements) {
-            Ok(Judged::Given(_)) => given.insert(name),
-            Ok(Judged::Doubted(_)) => doubted.insert(name),
-            Err(fault) => panic!("{name}: {fault:?}"),
+        output.movements(&deck).unwrap();
+        match judged(&name) {
+            Ok(solve) => {
+                assert!(solve.balance.first <= 16.0, "{name}: {:?}", solve.balance);
+                given.insert(name)
+            }
+            Err(_) => refused.insert(name),
         };
     }
-    assert_eq!(doubted, ["adrift", "strip"].map(String::from).into());
-    let sound = ["bar", "bar-turned", "cantilever", "loose", "one-element"];
+    assert_eq!(refused, ["adrift"].map(String::from).into());
+    let sound = [
+        "bar",
+        "bar-turned",
+        "cantilever",
+        "loose",
+        "one-element",
+        "strip",
+    ];
     assert_eq!(given, sound.map(String::from).into());
 }
 
@@ -148,7 +163,7 @@ fn near(got: [f64; 3], by_hand: [f64; 3], within: f64) {
 /// Its twelve equations, integrated term by term and solved in fractions.
 #[test]
 fn one_element_moves_by_the_fractions_it_should() {
-    let (_, solve) = sound("one-element");
+    let (_, solve) = solved("one-element");
     for (node, parts) in [
         (3, [150_852.0, 221_364.0, 22_412.0]),
         (7, [44_096.0, 72_007.0, 37_921.0]),
@@ -178,7 +193,7 @@ fn a_bar_is_pulled_evenly_however_it_lies() {
     let straight = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     let strain = 100.0 / 210_000.0;
     for (name, sides) in [("bar", straight), ("bar-turned", turned)] {
-        let (deck, solve) = sound(name);
+        let (deck, solve) = solved(name);
         for (at, moved) in deck.mesh().nodes().iter().zip(&solve.movements) {
             let mut by_hand = [0.0; 3];
             for (side, stretch) in sides.iter().zip([strain, -0.3 * strain, -0.3 * strain]) {
@@ -194,8 +209,7 @@ fn a_bar_is_pulled_evenly_however_it_lies() {
 
 /// A beam's end goes down by FL³ ÷ 3EI for the bending and 6FL ÷ 5GA for the shear, here with a
 /// Poisson's ratio of 0. A mesh is stiffer than the part it's of, by under 0.2% where it has a
-/// single element through the depth (tests/simulation/cases.py). The strip's is `ccx`'s first
-/// answer, which the core doubts, and which rounding moves by far less than that.
+/// single element through the depth (tests/simulation/cases.py).
 #[test]
 fn a_cantilever_bends_down_as_a_beam_does() {
     for (name, [width, depth], down) in [
@@ -204,11 +218,11 @@ fn a_cantilever_bends_down_as_a_beam_does() {
         // 0.01 N on 6 × 0.2 mm.
         ("strip", [6.0, 0.2], 3.968_254 + 0.000_010),
     ] {
-        let (deck, movements) = solved(name);
+        let (deck, solve) = solved(name);
         let end = [100.0, width / 2.0, depth / 2.0];
         let mut nodes = deck.mesh().nodes().iter();
         let end = nodes.position(|at| norm(sub(*at, end)) < 1e-9).unwrap();
-        let part = -movements[end][2] / down;
+        let part = -solve.movements[end][2] / down;
         assert!(part > 0.998 && part < 1.0, "{name} bends by {part} of it");
     }
 }
@@ -217,7 +231,7 @@ fn a_cantilever_bends_down_as_a_beam_does() {
 /// only how far apart its ends are means anything.
 #[test]
 fn a_body_nothing_holds_stretches_as_it_should() {
-    let (deck, solve) = sound("loose");
+    let (deck, solve) = solved("loose");
     let middle = |x: f64| {
         let mut nodes = deck.mesh().nodes().iter();
         solve.movements[nodes.position(|at| *at == [x, 5.0, 5.0]).unwrap()][0]

@@ -30,9 +30,9 @@ fn peaked(from: [f64; 3]) -> (Sound, Solved) {
         internal: worked.internal,
         stress: worked.stress,
         balance: Balance::default(),
-        doubt: Doubt::default(),
         solves: 1,
-        corrected: 0.0,
+        last_correction: 0.0,
+        off: None,
     };
     (mesh, solved)
 }

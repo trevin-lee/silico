@@ -301,8 +301,8 @@ fn a_force_where_nothing_moves_may_miss_by_a_little_of_the_loads() {
 
 /// The solver's deck has a load more than the study has: 1.2 × 10⁻¹⁰ N on one node that nothing
 /// moves, of a plate squeezed at its end by 80 N. That's 1.5 times the 10⁻¹² of the loads that any
-/// force may miss by in an answer that's given, so there's a doubt of this one; and 1,480 times
-/// what a direct solve can leave there, 8.1 × 10⁻¹⁴ N by the emulation, so it's a fault.
+/// force may miss by in an answer that's given; and 1,480 times what a direct solve can leave
+/// there, 8.1 × 10⁻¹⁴ N by the emulation, so it's a fault, and no miss to put right.
 #[test]
 fn a_load_just_past_what_any_force_may_miss_by_is_refused() {
     let corners = [[[0.0, 0.0], [50.0, 20.0]], [[50.0, 0.0], [60.0, 20.0]]];
@@ -408,14 +408,128 @@ fn pressed_strip(from: f64, thin: f64) -> (Solved, f64) {
     (solved, off)
 }
 
+/// Rounding alone bends the strip, so its loads balance, and nothing but another solve shows it: as
+/// first solved its end is off by 0.49% of the farthest movement, where Silico answers to 0.1%.
+/// So it takes three solves.
+#[test]
+fn a_strip_that_rounding_alone_bends_is_put_right() {
+    let (solved, off) = pressed_strip(0.0, 0.065);
+    let first = solved.balance.first;
+    assert!(first < 16.0, "{first}");
+    assert_eq!(solved.solves, 3);
+    assert!(within(off, 1e-4), "{off:e}");
+}
+
 /// A strip 10 m from the origin is loaded as it would be there. Worked from places as they stand,
 /// its facets' loads round enough to bend it by 0.25% of the farthest movement. No correction would
 /// show that, since each is asked for the same loads, and neither would the balance.
 #[test]
 fn a_strip_far_from_the_origin_is_given_as_it_is_by_hand() {
-    let (solved, off) = pressed_strip(10_000.0, 0.05);
-    assert!(solved.solves > 1, "{:?}", solved.balance);
+    let (_, off) = pressed_strip(10_000.0, 0.05);
     assert!(within(off, 1e-4), "{off:e}");
+}
+
+/// Pressed along `axis` by 100 MPa on every face across it, at a Poisson's ratio of 0, a body
+/// moves by p ÷ E times its height over its base, down, and no other way. How far off that `run`'s
+/// worst node is, over the most any moves.
+fn off_pressed(axis: usize, (mesh, outcome): &(Sound, Outcome)) -> f64 {
+    let nodes = mesh.mesh().nodes().iter();
+    let hand = nodes.map(|at| {
+        let mut down = [0.0; 3];
+        down[axis] = -100.0 * at[axis] / 210_000.0;
+        down
+    });
+    let (mut worst, mut most) = (0.0_f64, 0.0_f64);
+    for (moved, down) in outcome.solved.movements.iter().zip(hand) {
+        worst = worst.max(norm(sub(*moved, down)));
+        most = most.max(norm(down));
+    }
+    worst / most
+}
+
+fn pressed(faces: &[&str]) -> Value {
+    json!([{"type": "pressure", "pressure": 100, "faces": faces, "reversed": false}])
+}
+
+/// A plate 150 × 120 × 0.07 held under one corner's 10 mm and pressed on both faces, by loads of
+/// some 1.8 × 10⁶ N that all but cancel. Worked in doubles, they'd give it 0.16% off, and what
+/// it misses the nearest doubles to them by would leave it 1.6 × 10⁻⁵ off.
+#[test]
+fn a_plate_held_by_its_corner_is_given_as_it_is_by_hand() {
+    let corners = [
+        [[0.0, 0.0], [10.0, 10.0]],
+        [[10.0, 0.0], [150.0, 10.0]],
+        [[0.0, 10.0], [150.0, 120.0]],
+    ];
+    let fixtures = json!([{"type": "fixed", "faces": ["1z0"]}]);
+    let loads = pressed(&["1z1", "2z0", "2z1", "3z0", "3z1"]);
+    let steel = [210_000.0, 0.0];
+    let run = run_meshed(
+        plates(&corners, 0.07),
+        6.0,
+        steel,
+        fixtures,
+        loads,
+        &|deck| deck,
+    );
+    let off = off_pressed(2, &run.unwrap());
+    assert!(within(off, 1e-5), "{off:e}");
+}
+
+/// Two blocks 40 × 40 × 20, side by side and one of them held under its base, joined by a web 1 mm
+/// long and `thin` thick at half their height. Every face across y is pressed.
+fn joined(thin: f64) -> Result<(Sound, Outcome), Error> {
+    let [low, high] = [20.0, 20.0 + thin];
+    let block = |from: f64| {
+        [[0.0, low], [low, high], [high, 40.0]]
+            .map(|[near, far]| [[from, near], [from + 40.0, far]])
+    };
+    let [a, b, c] = block(0.0);
+    let [d, e, f] = block(41.0);
+    let body = plates(&[a, b, c, [[40.0, low], [41.0, high]], d, e, f], 20.0);
+    let fixtures = json!([{"type": "fixed", "faces": ["1y0"]}]);
+    let loads = pressed(&["3y1", "4y0", "4y1", "5y0", "7y1"]);
+    run_meshed(body, 8.0, [210_000.0, 0.0], fixtures, loads, &|deck| deck)
+}
+
+/// The web bends more easily than rounding lets it: the far block turns by what rounding leaves,
+/// and a correction leaves it there. Asked to move both as one, the solver leaves that block
+/// behind by over ten times what it's asked (section 7.4).
+#[test]
+fn a_block_that_hangs_by_a_hair_is_refused_with_where_it_does() {
+    let refused = joined(0.0001).unwrap_err();
+    let off = refused
+        .message()
+        .split_once("the solver came back ")
+        .unwrap()
+        .1;
+    let off = off.strip_suffix("% off").unwrap().replace(',', "");
+    assert!(off.parse::<f64>().unwrap() > 50.0, "{refused}");
+    let suggestion = refused.suggestion().unwrap();
+    assert!(
+        suggestion.contains(" The thinnest wall here is 0.0001 mm thick, near (40."),
+        "{suggestion}"
+    );
+    let mut faces = refused.elements().to_vec();
+    faces.sort();
+    assert_eq!(faces, ["4y0", "4y1"]);
+}
+
+/// A layer 0.0001 mm thick through a stout block is no joint: what's on either side of it is held
+/// by all of it. The solver knows the answer it's asked for, and what's given is right.
+#[test]
+fn a_stout_block_with_a_sliver_of_a_layer_is_given() {
+    let [low, high] = [20.0, 20.0001];
+    let layers = [[0.0, low], [low, high], [high, 40.0]];
+    let layers = layers.map(|[near, far]| [[0.0, near], [60.0, far]]);
+    let fixtures = json!([{"type": "fixed", "faces": ["1y0"]}]);
+    let steel = [210_000.0, 0.0];
+    let body = plates(&layers, 30.0);
+    let run = run_meshed(body, 8.0, steel, fixtures, pressed(&["3y1"]), &|deck| deck).unwrap();
+    let known = run.1.solved.off.unwrap();
+    assert!(known < 0.01, "{known:e}");
+    let off = off_pressed(1, &run);
+    assert!(within(off, 1e-6), "{off:e}");
 }
 
 /// Two rollers 10⁻⁴ rad apart barely hold a bar along y: its end leans, so that its normal is

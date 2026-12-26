@@ -139,7 +139,7 @@ proptest! {
         prop_assert!(Mesh::new(places, one_element().elements().to_vec()).is_err());
         let mut case = Case::new(one_element());
         case.forces[node][axis] = bad;
-        let refused = Deck::write(&case.study()).unwrap_err();
+        let refused = case.write().unwrap_err();
         prop_assert_eq!(refused.code(), crate::ErrorCode::Internal);
     }
 

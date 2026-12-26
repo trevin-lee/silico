@@ -285,7 +285,7 @@ fn a_material_is_written_by_its_own_digits() {
             pascals,
             poisson: Proportion::from_billionths(billionths),
         };
-        Deck::write(&case.study()).map(|deck| {
+        case.write().map(|deck| {
             let deck = deck.unwrap();
             let line = deck.text.split("*ELASTIC\n").nth(1).unwrap();
             (line.lines().next().unwrap().to_string(), deck.material)
@@ -414,7 +414,7 @@ fn a_study_that_doesnt_fit_its_mesh_is_a_bug() {
     let written = |change: &dyn Fn(&mut Case)| {
         let mut case = Case::new(one_element());
         change(&mut case);
-        Deck::write(&case.study()).map(|_| ())
+        case.write().map(|_| ())
     };
     bug(
         written(&|case| case.forces.push([0.0; 3])),
@@ -462,7 +462,7 @@ fn a_study_with_nothing_free_has_no_deck() {
         let mut case = Case::new(one_element());
         case.held = (0..10).map(|node| (node, Held::All)).collect();
         change(&mut case);
-        Deck::write(&case.study())
+        case.write()
     };
     assert_eq!(written(&|_| {}), Ok(None));
     let one_free = Held::Two([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
@@ -493,9 +493,9 @@ fn a_fixture_or_a_load_that_lost_its_nodes_is_a_bug() {
     let refused = |change: &dyn Fn(&mut Case)| {
         let mut case = Case::new(one_element());
         case.fix([0.0, 0.0, 1.0], 0.0);
-        assert!(Deck::write(&case.study()).is_ok());
+        assert!(case.write().is_ok());
         change(&mut case);
-        let error = Deck::write(&case.study()).unwrap_err();
+        let error = case.write().unwrap_err();
         assert_eq!(error.code(), crate::ErrorCode::Internal);
         error.message().to_string()
     };
@@ -540,7 +540,7 @@ fn a_fixture_or_a_load_that_lost_its_nodes_is_a_bug() {
         let mut case = Case::new(one_element());
         case.fixtures.push(roller(&[1]));
         case.held.insert(1, held);
-        assert!(Deck::write(&case.study()).is_ok());
+        assert!(case.write().is_ok());
     }
     assert_eq!(
         refused(&|case| case.loads.push(ShownLoad::Force([3, 10].into()))),

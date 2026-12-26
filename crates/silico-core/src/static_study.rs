@@ -5,7 +5,7 @@
 //!
 //! [`StaticStudy::run`] is the whole of it. Its steps are a run's stages (section 11.1), each a
 //! call of its own, so that a session can say which it's at, keep the mesh, and stop a worker.
-//! Reading a solve may ask for another (section 7.4).
+//! Reading a solve most often asks for another (section 7.4).
 // SEAM: that session, its results, and the code `mesh_failed` are SIM.9's; a study's other needs
 // (a material, a load that acts) and the names its faces are found by are SIM.8's.
 
@@ -14,9 +14,9 @@ use silico_protocol::{Blob, FaceDescription, ShapeData, format_number};
 use crate::document::Length;
 use crate::mesh_worker::{Mesher, Meshing, NoMesh, StopMesh};
 use crate::simulation::{
-    Deck, Doubted, Elastic, Fault, Fixture, Freedom, Greatest, Holds, Judged, Load, Loaded, Motion,
-    MotionKind, Nearly, Reactions, RollersFace, ShownLoad, Sizes, Skin, Solved, Sound, Static,
-    Wrench,
+    Deck, Elastic, Fault, Fixture, Freedom, Greatest, Holds, Judged, Load, Loaded, Motion,
+    MotionKind, Nearly, Pair, Reactions, RollersFace, ShownLoad, Sizes, Skin, SoFar, Solved, Sound,
+    Static, Wrench,
 };
 use crate::simulation_worker::{Solver, SolverOutput, Solving, StopSolve, study};
 use crate::{Error, ErrorCode, listed};
@@ -146,7 +146,7 @@ impl<'a> StaticStudy<'a> {
         Ok(Posed {
             on,
             deck,
-            doubted: None,
+            so_far: None,
         })
     }
 
@@ -168,7 +168,7 @@ struct OnMesh<'a, 'm> {
 
 impl OnMesh<'_, '_> {
     /// The study's deck with `forces` on its nodes, which are what `shown` puts there.
-    fn deck(&self, shown: &[ShownLoad], forces: &[[f64; 3]]) -> Result<Option<Deck>, Error> {
+    fn deck(&self, shown: &[ShownLoad], forces: &[[Pair; 3]]) -> Result<Option<Deck>, Error> {
         Deck::write(&Static {
             mesh: self.mesh,
             material: self.material,
@@ -177,6 +177,17 @@ impl OnMesh<'_, '_> {
             held: &self.holds.held,
             forces,
         })
+    }
+
+    /// `error`, that the solver can't move the part as one piece, with where that's thinnest.
+    fn thin(&self, error: Error) -> Error {
+        let thinnest = self.mesh.thinnest();
+        let faces = thinnest.wall.iter().flatten();
+        let names =
+            faces.filter_map(|face| self.called.faces.get((*face as usize).checked_sub(1)?));
+        error
+            .with_suggestion(thinnest.advice())
+            .with_elements(names.copied())
     }
 
     /// What the study came to, `solved`.
@@ -206,8 +217,8 @@ pub struct Posed<'a, 'm> {
     on: OnMesh<'a, 'm>,
     /// None where every node is held every way: then nothing moves, and nothing's solved.
     deck: Option<Deck>,
-    /// The answer so far, where the deck is of what that misses.
-    doubted: Option<Doubted>,
+    /// What its solves have come to, where the deck is of another.
+    so_far: Option<SoFar>,
 }
 
 impl<'a, 'm> Posed<'a, 'm> {
@@ -218,7 +229,7 @@ impl<'a, 'm> Posed<'a, 'm> {
         solver: &dyn Solver,
         started: &dyn Fn(StopSolve),
     ) -> Result<Answered<'a, 'm>, Error> {
-        let Self { on, deck, doubted } = self;
+        let Self { on, deck, so_far } = self;
         let Called { id, name, .. } = on.called;
         let _span = tracing::info_span!("solve_study", study = id).entered();
         let solving = Solving {
@@ -235,7 +246,7 @@ impl<'a, 'm> Posed<'a, 'm> {
         Ok(Answered {
             on,
             answer: answer.transpose()?,
-            doubted,
+            so_far,
         })
     }
 }
@@ -245,14 +256,15 @@ impl<'a, 'm> Posed<'a, 'm> {
 pub struct Answered<'a, 'm> {
     on: OnMesh<'a, 'm>,
     answer: Option<(Deck, SolverOutput)>,
-    doubted: Option<Doubted>,
+    so_far: Option<SoFar>,
 }
 
 /// What reading an answer comes to.
 #[derive(Debug, Clone)]
 pub enum Read<'a, 'm> {
     Outcome(Box<Outcome>),
-    /// The answer is in doubt, and this is what it misses, to be solved in its turn.
+    /// What's to be solved before there's an outcome: what the answer misses, or one that's
+    /// known.
     Again(Box<Posed<'a, 'm>>),
 }
 
@@ -263,10 +275,14 @@ impl<'a, 'm> Answered<'a, 'm> {
         let _span = tracing::info_span!("read_study", study = id).entered();
         let judged = match self.answer {
             None => Solved::still(self.on.mesh.mesh()).map(Judged::Given),
-            Some((deck, output)) => judge(deck, &output, self.doubted),
+            Some((deck, output)) => judge(deck, &output, self.so_far),
         };
         let judged = judged.map_err(|fault| {
             let error = fault.error(id, &study(id, name));
+            let error = match fault {
+                Fault::Strayed { .. } => self.on.thin(error),
+                _ => error,
+            };
             tracing::info!(%error, "a study came to nothing");
             error
         })?;
@@ -275,29 +291,30 @@ impl<'a, 'm> Answered<'a, 'm> {
                 let outcome = self.on.outcome(solved)?;
                 tracing::info!(
                     solves = outcome.solved.solves,
-                    corrected = outcome.solved.corrected,
+                    last_correction = outcome.solved.last_correction,
                     "a study was answered"
                 );
                 Ok(Read::Outcome(Box::new(outcome)))
             }
-            Judged::Doubted(doubted) => {
-                let deck = self.on.deck(&[], doubted.missed());
+            Judged::Again(so_far) => {
+                let deck = self.on.deck(&[], so_far.loads());
                 Ok(Read::Again(Box::new(Posed {
                     deck: deck.map_err(|error| error.with_feature(id))?,
                     on: self.on,
-                    doubted: Some(doubted),
+                    so_far: Some(*so_far),
                 })))
             }
         }
     }
 }
 
-/// Judges `output`, the solver's answer to `deck`: the study's own, or of what `doubted` misses.
-fn judge(deck: Deck, output: &SolverOutput, doubted: Option<Doubted>) -> Result<Judged, Fault> {
+/// Judges `output`, the solver's answer to `deck`: the study's own, or, with something of it
+/// solved `so_far`, the next.
+fn judge(deck: Deck, output: &SolverOutput, so_far: Option<SoFar>) -> Result<Judged, Fault> {
     let movements = output.movements(&deck)?;
-    match doubted {
+    match so_far {
         None => Judged::first(deck, movements),
-        Some(doubted) => doubted.corrected(&deck, &movements),
+        Some(so_far) => so_far.and(&deck, &movements),
     }
 }
 

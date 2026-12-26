@@ -46,13 +46,21 @@ fn force(faces: &[u32], newtons: f64, share: Share, along: Along) -> ForceLoad {
     }
 }
 
+/// What each of `force`'s faces has of it, to a double.
+fn shared(force: &ForceLoad, body: &[FaceDescription]) -> Vec<(u32, [f64; 3])> {
+    let shares = force.shares(body).unwrap().into_iter();
+    shares
+        .map(|(face, share)| (face, share.map(Pair::nearest)))
+        .collect()
+}
+
 const DOWN: Along = Along::Direction([0.0, 0.0, -1.0]);
 
 /// The sum of `loaded`'s forces on the nodes, and of their moments about the origin.
 fn summed(mesh: &Mesh, loaded: &Loaded) -> ([f64; 3], [f64; 3]) {
     let mut all = Wrench::default();
     for (at, force) in mesh.nodes().iter().zip(&loaded.forces) {
-        all.add(*at, *force);
+        all.add(*at, force.map(Pair::nearest));
     }
     (all.force, all.moment([0.0; 3]))
 }
@@ -93,7 +101,7 @@ fn a_force_acts_through_the_middle_of_its_face() {
         // The end is of 2 × 1 cells, and so of 5 × 3 nodes, and nothing else is pushed.
         assert_eq!(on.len(), 15);
         for (node, force) in (0..).zip(&loaded.forces) {
-            assert!(on.contains(&node) || *force == [0.0; 3], "node {node}");
+            assert!(on.contains(&node) || *force == [Pair::default(); 3]);
         }
     }
 }
@@ -142,7 +150,8 @@ fn a_force_is_spread_as_its_facet_curves() {
     let load = Load::Force(force(&[1], 210.0, Share::Each, DOWN));
     let loaded = Loaded::new(&skin, &body, &[load]).unwrap();
     for (node, down) in nodes.into_iter().zip([-3.0, 1.5, 1.5, 68.0, 74.0, 68.0]) {
-        near(loaded.forces[node as usize], [0.0, 0.0, -down], 1e-11);
+        let force = loaded.forces[node as usize].map(Pair::nearest);
+        near(force, [0.0, 0.0, -down], 1e-11);
     }
 }
 
@@ -152,7 +161,7 @@ fn a_force_is_spread_as_its_facet_curves() {
 #[test]
 fn a_force_is_shared_as_its_study_says() {
     let block = Block::new();
-    let shares = |force: &ForceLoad| force.shares(&block.body).unwrap();
+    let shares = |force: &ForceLoad| shared(force, &block.body);
     let (each, total) = (
         force(&[4, 2], 600.0, Share::Each, DOWN),
         force(&[4, 2], 600.0, Share::Total, DOWN),
@@ -224,7 +233,7 @@ fn a_force_on_a_round_face_is_what_was_typed() {
     let sound = Sound::unchecked(&mesh, &facets(QUARTER));
     let skin = Skin::new(&sound);
     let both = force(&[1, 6], 700.0, Share::Total, DOWN);
-    let shares = both.shares(&body).unwrap();
+    let shares = shared(&both, &body);
     near(shares[0].1, [0.0, 0.0, -300.0], 1e-12);
     near(shares[1].1, [0.0, 0.0, -400.0], 1e-12);
     let bore = Load::Force(force(&[1], 300.0, Share::Each, DOWN));
@@ -236,7 +245,8 @@ fn a_force_on_a_round_face_is_what_was_typed() {
     // theirs at x = y = 19.097119. (A circle's would be 60 ÷ π, 19.098593.)
     let moment = [-5729.136, 5729.136, 0.0];
     near(loaded.loads[1].moment([0.0; 3]), moment, 0.01);
-    let area: f64 = skin.parts(1).unwrap().values().map(|part| part.area).sum();
+    let parts = skin.parts(1).unwrap().values();
+    let area: f64 = parts.map(|part| part.area.nearest()).sum();
     let ratio = area / (300.0 * PI);
     assert!((ratio - 0.999_923_357).abs() < 1e-6, "{ratio}");
 }
@@ -288,7 +298,7 @@ fn a_pressure_pushes_into_every_point_of_its_face() {
         let mut case = Case::new(block.mesh.clone());
         case.load([1.0, 0.0, 0.0], 40.0, [-2.5, 0.0, 0.0]);
         for (force, by_thirds) in loaded.forces.iter().zip(&case.forces) {
-            near(*force, *by_thirds, 1e-13);
+            near(force.map(Pair::nearest), *by_thirds, 1e-13);
         }
     }
 }
@@ -324,7 +334,7 @@ fn gravity_is_the_bodys_weight_through_its_middle() {
     let loaded = Loaded::new(&none, &[], &[gravity(1.0, true)]).unwrap();
     for (node, force) in loaded.forces.iter().enumerate() {
         let share = if node < 4 { -0.05 } else { 0.2 };
-        near(*force, [0.0, 0.0, share * 9.80665], 1e-14);
+        near(force.map(Pair::nearest), [0.0, 0.0, share * 9.80665], 1e-14);
     }
 }
 
@@ -334,19 +344,20 @@ fn gravity_is_the_bodys_weight_through_its_middle() {
 #[test]
 fn the_nodes_share_their_meshs_volume() {
     let (volumes, whole) = volumes_of(&one_element());
-    assert!((whole - 1000.0 / 6.0).abs() < 1e-12);
+    assert!((whole.nearest() - 1000.0 / 6.0).abs() < 1e-12);
     for (node, volume) in volumes.iter().enumerate() {
         let by_hand = if node < 4 { -25.0 / 3.0 } else { 100.0 / 3.0 };
+        let volume = volume.nearest();
         assert!((volume - by_hand).abs() < 1e-12, "node {node}: {volume}");
     }
     let bar = block([4, 1, 1], |[u, v, w]| [100.0 * u, 10.0 * v, 10.0 * w]);
-    assert!((volumes_of(&bar).1 - 10_000.0).abs() < 1e-9);
+    assert!((volumes_of(&bar).1.nearest() - 10_000.0).abs() < 1e-9);
 }
 
 /// An element with a middle moved along each axis by an eighth, whose Jacobian's determinant,
 /// 1 − (ξ² + η² + ζ²) ÷ 4 + ξηζ ÷ 4, is a cubic. So ∫N dV is of the fifth degree, the most the
 /// rule has to take. Its shares of the weight are exact fractions, worked apart from this
-/// code; the volume is 89/576.
+/// code, and its nodes' of the volume are those to 30 digits; the volume is 89/576.
 #[test]
 fn a_curved_elements_weight_is_worked_exactly() {
     let mut nodes: Vec<_> = one_element()
@@ -367,13 +378,42 @@ fn a_curved_elements_weight_is_worked_exactly() {
         reversed: false,
     };
     let loaded = Loaded::new(&skin, &[], &[load]).unwrap();
-    let (first, corner) = (-43.0 / 890.0, -65.0 / 1246.0);
-    let (beside, across) = (633.0 / 3115.0, 618.0 / 3115.0);
+    let (first, corner) = ([-43.0, 890.0], [-65.0, 1246.0]);
+    let (beside, across) = ([633.0, 3115.0], [618.0, 3115.0]);
     let by_hand = [
         first, corner, corner, corner, beside, across, beside, beside, across, across,
     ];
-    for (force, share) in loaded.forces.iter().zip(by_hand) {
-        near(*force, [6.0 * share, 0.0, 8.0 * share], 1e-14);
+    let (volumes, whole) = volumes_of(&mesh);
+    for ((force, volume), [part, of]) in loaded.forces.iter().zip(volumes).zip(by_hand) {
+        let share = part / of;
+        near(
+            force.map(Pair::nearest),
+            [6.0 * share, 0.0, 8.0 * share],
+            1e-14,
+        );
+        let off = volume / whole - Pair::from(part) / Pair::from(of);
+        assert!(off.nearest().abs() < 1e-30, "{off:?}");
+    }
+}
+
+/// What the nodes are given of a force adds up to it, by either way of sharing it, and so far
+/// from the origin as well, to 30 digits. In doubles it would to 16, and what's missing or over
+/// would pass for a load of the study's.
+#[test]
+fn what_the_nodes_are_given_adds_up_to_what_was_typed() {
+    for from in [0.0, 1000.3] {
+        let mesh = block([4, 2, 1], |[u, v, w]| {
+            [40.0 * u + from, 20.0 * v - from, 0.07 * w + from]
+        });
+        let sound = Sound::unchecked(&mesh, &facets([4, 2, 1]));
+        let body = sides([40.0, 20.0, 0.07], |at| at);
+        for share in [Share::Each, Share::Total] {
+            let down = Load::Force(force(&[6], 500.0, share, DOWN));
+            let loaded = Loaded::new(&Skin::new(&sound), &body, &[down]).unwrap();
+            let down = loaded.forces.iter().map(|force| force[2]);
+            let off = down.fold(Pair::from(500.0), |sum, down| sum + down);
+            assert!(off.nearest().abs() < 1e-27, "{off:?}");
+        }
     }
 }
 

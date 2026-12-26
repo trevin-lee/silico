@@ -3,14 +3,36 @@
 
 use silico_protocol::{format_number, format_significant};
 
+use super::Thinnest;
+use super::known::MOST_OFF;
 use super::solves::MOST_CHANGE;
-use crate::{Error, ErrorCode};
+use crate::{Error, ErrorCode, grouped};
 
 /// What a client can do about a wrong answer: nothing in the study is at fault.
 pub(super) const REPORT: &str = "this is a fault in Silico or its solver, not in the study: report it with the deck, which export writes";
 
 /// And about one that correcting it doesn't settle. Nothing seen of it says which it is.
 pub(super) const MEND: &str = "most often this comes of a part that's thin for its length, or held loosely: thicken it, shorten what overhangs, or hold it nearer the load. If no part of it is either, or that doesn't help, it may be a fault in Silico: report it with the deck, which export writes";
+
+/// Which of a study's solves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Solve {
+    /// The study's own, or a correction of its answer: which one, from 1.
+    Study(u32),
+    /// The one that asks for an answer that's known.
+    Known,
+}
+
+impl std::fmt::Display for Solve {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Solve::Study(1) => "first solve",
+            Solve::Study(2) => "second solve",
+            Solve::Study(_) => "third solve",
+            Solve::Known => "known movement",
+        })
+    }
+}
 
 /// Why a solve doesn't count.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,8 +49,7 @@ pub enum Fault {
     /// The movements don't balance the load the solve was given, to what a direct solve can
     /// leave of it, or aren't held where the deck holds them.
     Unbalanced {
-        /// Which of the study's solves, from 1.
-        solve: u32,
+        solve: Solve,
         /// How many directions miss, whatever each is a miss of.
         misses: u64,
         /// What the worst is a miss of, and how many times what rounding can leave there.
@@ -41,6 +62,9 @@ pub enum Fault {
         by: f64,
         may: f64,
     },
+    /// Asked to move the whole part as one piece, the solver came back `off` by this share of
+    /// how far.
+    Strayed { off: f64 },
     /// The last correction a study takes changed its answer by `change`, a share of it, and
     /// that's too much.
     Unsettled { change: f64 },
@@ -59,7 +83,9 @@ pub enum Missed {
 }
 
 impl Fault {
-    /// The error it is of `study` (`y0000001 "Bracket under load"`), whose ID is `feature`.
+    /// The error it is of `study` (`y0000001 "Bracket under load"`), whose ID is `feature`. What
+    /// to do about one that [`Strayed`](Self::Strayed) is the mesh's to say
+    /// ([`Thinnest::advice`]).
     pub fn error(&self, feature: &str, study: &str) -> Error {
         let error = match self {
             Fault::Refused { complaint } => {
@@ -89,17 +115,12 @@ impl Fault {
                 by,
                 may,
             } => {
-                let solve = match solve {
-                    1 => "first",
-                    2 => "second",
-                    _ => "third",
-                };
                 let count = match misses {
                     1 => "1 component misses".to_string(),
                     many => format!("{many} components miss"),
                 };
                 wrong(format!(
-                    "{study}: the solver's answer to the {solve} solve doesn't balance what it was given: {count} by more than a direct solve's rounding can leave, the worst by {} times that",
+                    "{study}: the solver's answer to the {solve} doesn't balance what it was given: {count} by more than a direct solve's rounding can leave, the worst by {} times that",
                     past(*times, 1.0)
                 ))
                 .with_cause({
@@ -111,6 +132,13 @@ impl Fault {
                     }
                 })
             }
+            Fault::Strayed { off } => Error::new(
+                ErrorCode::InvalidResult,
+                format!(
+                    "{study}: the arithmetic can't carry this solve: asked to move the part as one piece, which it should do exactly, the solver came back {}% off",
+                    percent(*off, MOST_OFF)
+                ),
+            ),
             Fault::Unsettled { change } => Error::new(
                 ErrorCode::InvalidResult,
                 format!(
@@ -136,21 +164,59 @@ impl Fault {
     }
 }
 
+impl Thinnest {
+    /// What a client can do about an answer that [`Strayed`](Fault::Strayed) on this mesh. The
+    /// place is a fact of the mesh: nothing says that the joint at fault is there.
+    pub fn advice(&self) -> String {
+        // Never an exponent: it's a size the client drew.
+        let thick = to_digits(self.thick, 2);
+        let near = place(&self.middle);
+        let here = match self.wall {
+            Some(_) => format!(
+                "The thinnest wall here is {thick} mm thick, near {near}: thicken it, or take it away"
+            ),
+            None => format!("The thinnest element here is {thick} mm high, near {near}"),
+        };
+        format!(
+            "most often this comes of two pieces of the body joined by a wall or a neck far thinner than either. {here}. If the body has no such joint, it may be a fault in Silico: report it with the deck, which export writes"
+        )
+    }
+}
+
 fn wrong(message: String) -> Error {
     Error::new(ErrorCode::InvalidResult, message).with_suggestion(REPORT)
 }
 
 /// A figure that says how large something is, to two digits.
 fn figure(value: f64) -> String {
-    format_number(format!("{value:.1e}").parse().unwrap_or(value))
+    format_number(to_digits(value, 2))
+}
+
+/// `value` rounded to so many digits.
+fn to_digits(value: f64, digits: usize) -> f64 {
+    format!("{value:.*e}", digits - 1).parse().unwrap_or(value)
 }
 
 /// `value`, which is past `limit`, as [`figure`] has it, or to as many more digits as show
 /// that it is.
 fn past(value: f64, limit: f64) -> String {
-    let to = |digits: usize| format!("{value:.digits$e}").parse().unwrap_or(value);
-    let shown = (1..17).map(to).find(|shown| *shown > limit);
-    format_number(shown.unwrap_or(value))
+    format_number(shown_past(value, limit, 2))
+}
+
+/// `share`, which is past `limit`, in percent, to three digits or as many more: `1,450`.
+fn percent(share: f64, limit: f64) -> String {
+    let shown = shown_past(share * 100.0, limit * 100.0, 3);
+    // Past 1,000 it's whole at three digits.
+    match (1e3..1e15).contains(&shown) {
+        true => grouped(shown as u64),
+        false => format_number(shown),
+    }
+}
+
+/// `value`, which is past `limit`, to `digits`, or to as many more as show that it is.
+fn shown_past(value: f64, limit: f64, digits: usize) -> f64 {
+    let mut shown = (digits..18).map(|digits| to_digits(value, digits));
+    shown.find(|shown| *shown > limit).unwrap_or(value)
 }
 
 fn place(at: &[f64; 3]) -> String {

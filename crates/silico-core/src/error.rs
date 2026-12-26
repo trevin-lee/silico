@@ -428,6 +428,19 @@ pub(crate) fn listed_first(first: &[String], total: usize) -> String {
     }
 }
 
+/// A count as a message has it: `120,608`.
+pub(crate) fn grouped(count: u64) -> String {
+    let digits = count.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
 /// `word` with its article: `a circle`, `an ellipse`, `an offset`.
 pub(crate) fn article(word: &str) -> String {
     match word.chars().next() {
