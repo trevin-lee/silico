@@ -307,13 +307,14 @@ no fork.
   rest is woven through egui's types (the shortcut registry is egui's `Key`s and
   `Modifiers`, the sketch overlay's modules read `sketch::draw`'s egui shapes, selection's
   rules sit in `selection.rs` with its egui drawing), so each moves with its pane, its egui
-  types replaced as it goes. Step 3 moved the camera arithmetic, in one place: `navigate`
-  (orbit, pan, and zoom, from `silico-render`; the fits, named views, Look At, the
+  types replaced as it goes. Step 3's first part moved the camera arithmetic, in one place:
+  `navigate` (orbit, pan, and zoom, from `silico-render`; the fits, named views, Look At, the
   projection's switch, and `screen_offset`, which turns the ViewCube and the triad, from the
-  egui app) and `transition` (how a view eases to another). Each app says how a view moves
-  from its own clock and motion setting (`transition::Motion`; the egui app's `motion_of`).
+  egui app) and `transition` (how a view eases to another). The GPUI app reads only orbit,
+  pan, and zoom until the rest of step 3 is built. How a view moves comes from each app's own
+  clock and motion setting (`transition::Motion`; the egui app's `motion_of`).
 - **`silico-render`**: both apps draw through its frame API. It holds no camera controls: the
-  spike put them here (`navigate`: orbit, pan, and zoom), and step 3 moved them on to
+  spike put them here (`navigate`: orbit, pan, and zoom), and step 3's first part moved them to
   `silico-ui` with the rest of the egui app's `navigate` and its view transitions, so the
   render worker holds only what it draws with, and a change to a view's arithmetic mutates and
   rebuilds none of it. `silico-render` never depends on `silico-ui`.
