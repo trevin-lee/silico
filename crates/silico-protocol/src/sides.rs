@@ -28,12 +28,14 @@ use crate::{ElementRef, MAX_POINT_COORDINATE, NORMAL_LENGTH_TOLERANCE, Refusal};
 ///
 /// A surface or an edge that goes slower at the point than a 16,384th of the fastest it goes on
 /// the piece of a spline that's beside it, as where a surface closes to a point or two of its
-/// sides run on into one another at its corner, is told from a little way along the edge, in the
-/// first eighth of that piece; and so is one so narrow there, or slow, that poles 1e-5 mm out, a
-/// file's five decimals, could turn it by a tenth of a radian. What it has only nearer the point
-/// than that isn't seen, and is what a file's rounding makes of a point as often as a shape of its
-/// own: a tip's poles that are a hair apart, or a hair past its axis, or an edge that ends in a
-/// hook a hair long. It's told as it is just past that, or not at all.
+/// sides run on into one another at its corner, is told from a little way along the edge, within
+/// the first eighth of that piece; and so is one so narrow there, or slow, that poles 1e-5 mm
+/// out, a file's five decimals, could turn it by a tenth of a radian. (A piece too short for
+/// that everywhere is told at the point, if the next, joined to it smoothly, goes the same way.)
+/// What it has only nearer the point than that isn't seen, and is what a file's rounding makes
+/// of a point as often as a shape of its own: a tip's poles that are a hair apart, or a hair
+/// past its axis, or an edge that ends in a hook a hair long. It's told as it is just past that,
+/// or not at all.
 /// (docs/design/simulation.md, section 8, has why, and how often one of those is told wrong.)
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EdgeSides {
@@ -70,13 +72,14 @@ pub enum SidesTrouble {
     },
     /// The edge has no direction at the point that can be told, though it isn't a point:
     /// rounding may have turned it (one 1e-5 mm long, 1e6 mm from the origin), or its curve
-    /// turns too fast there, or it's turned so far from where its faces cross that the angle
-    /// between them could be out by over half a degree.
+    /// turns too fast there, or has turned back on itself a little way along, or it's turned so
+    /// far from where its faces cross that the angle between them could be out by over half a
+    /// degree.
     NoDirection,
     /// `face` has no normal at the point that can be told, nor one it tends to along the edge:
-    /// its surface is closed to a point all along it, or it's so thin that rounding may have
-    /// turned what's read of it, or beside the point it widens too slowly or turns too fast, or
-    /// is turned over from what it is farther on.
+    /// its surface is closed to a point all along it, or it's so narrow, or a piece of it so
+    /// short, that rounding may have turned what's read of it, or beside the point it widens too
+    /// slowly or turns too fast, or has turned over a little way along.
     NoNormal { face: u32 },
 }
 

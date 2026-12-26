@@ -684,8 +684,10 @@ double nearest_parameter(const BRepAdaptor_Curve &curve, const gp_Pnt &point) {
 //   it goes may be the doing of its poles' rounding, or of a tip's being a hair apart or a hair
 //   past its axis. And only where rounding (`RoundingTurns`) and a file's poles being out
 //   (`PolesTurn`) turn it by little.
+// - Where its piece is too short for that, and joined smoothly to the next, it's read all the same
+//   if it's read so just past that joint too.
 // - Where it can't be read it's what the readings beside the point tend to (`tends_to`).
-// - A reading that's turned over from what's farther along its piece is none.
+// - One that has turned over since, through where it can't be read, is none.
 constexpr double Slow = 0x1p-14;
 // How far, in radians, a reading may be turned: by OCCT's own rounding, and by its poles being
 // each `PoleOut` out, in mm, as a file has them that writes five decimals.
@@ -697,6 +699,8 @@ constexpr double PoleOut = 1e-5;
 // at most; rounding puts them apart by ten times a reading's, and an answer out by five:
 // 2.63 (9e-5 + 10 RoundingTurns) + 5 RoundingTurns = 8.6e-4, a twentieth of a degree.
 constexpr double TendsApart = 9e-5;
+// That twentieth of a degree, in radians.
+constexpr double Promised = 8.7e-4;
 // How far rounding puts a number out, over its size: four roundings.
 constexpr double Rounding = 4.0 * std::numeric_limits<double>::epsilon();
 // How far beside a crease it's read, as a share of the piece's, or the edge's, own parameters.
@@ -705,22 +709,26 @@ constexpr double Hair = 0x1p-30;
 constexpr std::array<double, 3> Along = {1.0 / 6.0, 0.5, 5.0 / 6.0};
 
 // A piece of a curve, or of a surface one way: between two of a spline's knots, where it's one
-// polynomial; or the `whole` of any other, whose degree is 0, but where it goes round more than
-// once a quarter turn to either side.
+// polynomial; or the whole of any other, whose degree is 0.
 struct Piece {
   double from;
   double to;
   int degree = 0;
-  bool whole = false;
+  // Where nothing else is: a hair past its own ends, or any way past the ends of the whole.
+  double low = -std::numeric_limits<double>::infinity();
+  double high = std::numeric_limits<double>::infinity();
   double hair() const { return Hair * (to - from); }
   double at(double share) const { return from + share * (to - from); }
-  bool holds(double at) const { return whole || (at >= from - hair() && at <= to + hair()); }
+  bool holds(double at) const { return at >= low && at <= high; }
   // A place on it, a hair from its ends, as at a crease OCCT can take the next piece's side.
   double inside(double at) const {
-    return whole ? at : std::clamp(at, from + hair(), to - hair());
+    return degree == 0 ? at : std::clamp(at, from + hair(), to - hair());
   }
   // How far out its rate is at most for each mm its poles are.
   double gain() const { return degree == 0 ? 1.0 : 2.0 * degree / (to - from); }
+  // How long it has to be, by its own parameters, for `PolesTurn` to let it be read where it goes
+  // `fast`.
+  double least(double fast) const { return 2.0 * degree * PoleOut / (PolesTurn * fast); }
 };
 
 // How a spline's points are summed, which says how far out rounding puts them: the greater of its
@@ -751,26 +759,41 @@ template <typename Weights> double unevenness(const Weights *weights) {
 }
 
 // The piece that holds `at`, between two of `knots`; of one that goes round, on the turn `at` is.
+// If that's shorter than `least`, it's the nearest after it that isn't, or before it, that it's
+// joined to smoothly all the way there.
 Piece piece_between(const TColStd_Array1OfReal &knots, const TColStd_Array1OfInteger &mults,
-                    int degree, bool periodic, double at) {
+                    int degree, bool periodic, double at, double least) {
   int i = 0;
   double within = at;
   BSplCLib::LocateParameter(degree, knots, &mults, at, periodic, i, within);
   const double turn = at - within;
-  return Piece{knots(i) + turn, knots(i + 1) + turn, degree};
-}
-
-// That of any other, which goes from `first` to `last`, about `at`; `period` is what it takes to
-// go round, and nothing for one that doesn't.
-Piece piece_about(double first, double last, double period, double at) {
-  if (period > 0.0 && last - first > period * (1.0 + Hair)) {
-    return Piece{at - period / 4.0, at + period / 4.0};
+  auto long_enough = [&](int way) {
+    int j = i;
+    while (knots(j + 1) - knots(j) < least) {
+      const int joint = way > 0 ? j + 1 : j;
+      if (joint == knots.Lower() || joint == knots.Upper() || mults(joint) >= degree) {
+        return i;
+      }
+      j += way;
+    }
+    return j;
+  };
+  const int after = long_enough(1);
+  i = after != i ? after : long_enough(-1);
+  Piece piece{knots(i) + turn, knots(i + 1) + turn, degree};
+  if (periodic || i != knots.Lower()) {
+    piece.low = piece.from - piece.hair();
   }
-  return Piece{first, last, 0, true};
+  if (periodic || i + 1 != knots.Upper()) {
+    piece.high = piece.to + piece.hair();
+  }
+  return piece;
 }
 
-// The piece of `curve`, which goes from `first` to `last`, that holds `at`.
-Piece piece_of(const Adaptor3d_Curve &curve, double first, double last, double at, Sums &sums) {
+// The piece of `curve`, which goes from `first` to `last`, that holds `at`, or one `least` long
+// it's joined to.
+Piece piece_of(const Adaptor3d_Curve &curve, double first, double last, double at, double least,
+               Sums &sums) {
   switch (curve.GetType()) {
   case GeomAbs_BezierCurve: {
     const Handle(Geom_BezierCurve) spline = curve.Bezier();
@@ -781,12 +804,13 @@ Piece piece_of(const Adaptor3d_Curve &curve, double first, double last, double a
     const Handle(Geom_BSplineCurve) spline = curve.BSpline();
     sums = Sums{spline->Degree(), unevenness(spline->Weights())};
     return piece_between(spline->Knots(), spline->Multiplicities(), spline->Degree(),
-                         spline->IsPeriodic(), at);
+                         spline->IsPeriodic(), at, least);
   }
   case GeomAbs_OffsetCurve:
-    return piece_of(GeomAdaptor_Curve(curve.OffsetCurve()->BasisCurve()), first, last, at, sums);
+    return piece_of(GeomAdaptor_Curve(curve.OffsetCurve()->BasisCurve()), first, last, at, least,
+                    sums);
   default:
-    return piece_about(first, last, curve.IsPeriodic() ? curve.Period() : 0.0, at);
+    return Piece{first, last};
   }
 }
 
@@ -798,17 +822,15 @@ GeomAdaptor_Surface basis_of(const GeomAdaptor_Surface &offset) {
       offset.LastVParameter());
 }
 
-// The piece of `surface` each way that holds (u, v).
+// The piece of `surface` each way that holds (u, v), or one it's joined to that's `least_u` or
+// `least_v` long.
 std::array<Piece, 2> pieces_of(const GeomAdaptor_Surface &surface, double u, double v,
-                               Sums &sums) {
+                               double least_u, double least_v, Sums &sums) {
   const double u0 = surface.FirstUParameter();
   const double u1 = surface.LastUParameter();
   const double v0 = surface.FirstVParameter();
   const double v1 = surface.LastVParameter();
-  std::array<Piece, 2> out = {
-      piece_about(u0, u1, surface.IsUPeriodic() ? surface.UPeriod() : 0.0, u),
-      piece_about(v0, v1, surface.IsVPeriodic() ? surface.VPeriod() : 0.0, v),
-  };
+  std::array<Piece, 2> out = {Piece{u0, u1}, Piece{v0, v1}};
   switch (surface.GetType()) {
   case GeomAbs_BezierSurface: {
     const Handle(Geom_BezierSurface) spline = surface.Bezier();
@@ -819,20 +841,20 @@ std::array<Piece, 2> pieces_of(const GeomAdaptor_Surface &surface, double u, dou
   case GeomAbs_BSplineSurface: {
     const Handle(Geom_BSplineSurface) spline = surface.BSpline();
     out[0] = piece_between(spline->UKnots(), spline->UMultiplicities(), spline->UDegree(),
-                           spline->IsUPeriodic(), u);
+                           spline->IsUPeriodic(), u, least_u);
     out[1] = piece_between(spline->VKnots(), spline->VMultiplicities(), spline->VDegree(),
-                           spline->IsVPeriodic(), v);
+                           spline->IsVPeriodic(), v, least_v);
     sums = Sums{std::max(spline->UDegree(), spline->VDegree()), unevenness(spline->Weights())};
     break;
   }
   case GeomAbs_SurfaceOfExtrusion:
-    out[0] = piece_of(*surface.BasisCurve(), u0, u1, u, sums);
+    out[0] = piece_of(*surface.BasisCurve(), u0, u1, u, least_u, sums);
     break;
   case GeomAbs_SurfaceOfRevolution:
-    out[1] = piece_of(*surface.BasisCurve(), v0, v1, v, sums);
+    out[1] = piece_of(*surface.BasisCurve(), v0, v1, v, least_v, sums);
     break;
   case GeomAbs_OffsetSurface:
-    return pieces_of(basis_of(surface), u, v, sums);
+    return pieces_of(basis_of(surface), u, v, least_u, least_v, sums);
   default:
     break;
   }
@@ -871,10 +893,11 @@ struct Wall {
   double out;
 };
 
-// The one that holds (u, v).
-Wall wall_at(const GeomAdaptor_Surface &surface, double u, double v) {
+// The one that holds (u, v), or one it's joined to that's `least_u` and `least_v` long.
+Wall wall_at(const GeomAdaptor_Surface &surface, double u, double v, double least_u = 0.0,
+             double least_v = 0.0) {
   Sums sums;
-  const std::array<Piece, 2> pieces = pieces_of(surface, u, v, sums);
+  const std::array<Piece, 2> pieces = pieces_of(surface, u, v, least_u, least_v, sums);
   Wall wall{surface, pieces[0], pieces[1], 0.0, 0.0, 0.0};
   double off = 0.0;
   double size_u = 0.0;
@@ -897,54 +920,124 @@ Wall wall_at(const GeomAdaptor_Surface &surface, double u, double v) {
   return wall;
 }
 
-// The unit normal of `wall`, Du × Dv, at (u, v); none, of no length, where it can't be read.
-gp_Vec normal_on(const Wall &wall, double u, double v) {
+// What's read of a surface or a curve at a place: the way it goes, a unit vector, or none, of no
+// length, where it's slow; and how far that's turned, in radians, for each mm its poles are out.
+struct Heading {
+  gp_Vec way;
+  double turns;
+};
+
+// The way of a reading whose poles, which rounding puts `out`, turn it by little.
+gp_Vec still(const Heading &reading, double out) {
+  const bool is = reading.turns * out <= RoundingTurns && reading.turns * PoleOut <= PolesTurn;
+  return is ? reading.way : gp_Vec(0.0, 0.0, 0.0);
+}
+
+// The way of a reading at the point asked about, of a piece too short for its poles to be still,
+// if it's `past`'s, what's read there of the piece past the smooth joint it ends at.
+gp_Vec short_way(const Heading &reading, double out, const gp_Vec &past) {
+  const bool is =
+      reading.turns * out <= Promised && (reading.way - past).Magnitude() <= PolesTurn;
+  return is ? reading.way : gp_Vec(0.0, 0.0, 0.0);
+}
+
+// The normal of `wall`, Du × Dv, at (u, v).
+Heading normal_on(const Wall &wall, double u, double v) {
   const Rates rates = rates_at(wall.surface, wall.u.inside(u), wall.v.inside(v));
   const double u_goes = rates.u.Magnitude();
   const double v_goes = rates.v.Magnitude();
   // Its length over how fast it goes one way is how fast it goes the other square to that.
   const gp_Vec way = rates.u.Crossed(rates.v);
   const double size = way.Magnitude();
-  // How far it's turned, in radians, for each mm its poles are out. (Not a number, or without
-  // end, where it goes nowhere, and so not told.)
+  // (Not a number, or without end, where it goes nowhere, and so not told.)
   const double turns = (wall.u.gain() * v_goes + wall.v.gain() * u_goes) / size;
-  const bool told = size >= Slow * wall.fast_u * v_goes && size >= Slow * wall.fast_v * u_goes &&
-                    turns * wall.out <= RoundingTurns && turns * PoleOut <= PolesTurn;
-  return told ? way / size : gp_Vec(0.0, 0.0, 0.0);
+  const bool slow = size < Slow * wall.fast_u * v_goes || size < Slow * wall.fast_v * u_goes;
+  return Heading{slow || size == 0.0 ? gp_Vec(0.0, 0.0, 0.0) : way / size, turns};
 }
 
-// The unit vector `at(w)` reads at an edge's parameter `u`, or, where it reads none, the one it
-// tends to there from the side of `far`, one of the edge's ends; none, of no length, if that
+// The normal of a surface at places near one: of the piece there, or, `here`, at the place itself,
+// of one that's too short.
+class Normals {
+public:
+  Normals(const GeomAdaptor_Surface &surface, double u, double v)
+      : own(wall_at(surface, u, v)),
+        past(wall_at(surface, u, v, own.u.least(own.fast_u), own.v.least(own.fast_v))) {}
+  gp_Vec at(const gp_Pnt2d &place, bool here) const {
+    const Heading reading = normal_on(own, place.X(), place.Y());
+    const gp_Vec way = still(reading, own.out);
+    if (!here || way.Magnitude() > 0.0) {
+      return way;
+    }
+    return short_way(reading, own.out, still(normal_on(past, place.X(), place.Y()), past.out));
+  }
+  bool holds(const gp_Pnt2d &place) const {
+    return own.u.holds(place.X()) && own.v.holds(place.Y());
+  }
+
+private:
+  Wall own;
+  Wall past;
+};
+
+// The unit vector `at(w, here)` reads at an edge's parameter `u`, or, where it reads none, the one
+// it tends to there from the side of `far`, one of the edge's ends; none, of no length, if that
 // can't be told. `on(w)` is whether the edge is still on the piece beside `u` there.
 //
 // It's told from the nearest four places that are all read, each twice as far from `u` as the
 // one before: the parabola through the first three says one answer, and through the last three
-// another, and the two must agree, or it turns too fast there to tell. All four are in the first
-// eighth of the piece: over more of it they agree by chance more often, and past its end it can
-// be any other shape. And what's told must not be turned over from what's read an eighth of the
-// way along, as past an axis, or by a hair, it is.
+// another, and the two must agree, or it turns too fast there to tell. All four are within the
+// first eighth of the piece: over more of it they agree by chance more often, and past its end it
+// can be any other shape.
+//
+// And what's told must not have turned over within that eighth, as past an axis, or by a hair, a
+// wall does: turned right round from one place to the next with one between that can't be read.
+// (A bend, however tight, can be read all the way round.)
 template <typename At, typename On>
 gp_Vec tends_to(const At &at, const On &on, double u, double far) {
   constexpr double nearest = 0x1p-40;
   const gp_Vec none(0.0, 0.0, 0.0);
+  auto beside = [&](double part) { return at(u + part * (far - u), false); };
   double reach = 1.0;
   while (reach > nearest && !on(u + reach * (far - u))) {
     reach *= 0.5;
   }
   reach /= 8.0;
-  const gp_Vec along = at(u + reach * (far - u));
-  auto upright = [&](const gp_Vec &one) { return one.Dot(along) > 0.0 ? one : none; };
-  const gp_Vec here = at(u);
+  auto upright = [&](const gp_Vec &one) {
+    gp_Vec last = one;
+    double since = 0.0;
+    for (double part = nearest; part <= reach; part *= 2.0) {
+      const gp_Vec next = beside(part);
+      if (next.Magnitude() == 0.0) {
+        continue;
+      }
+      gp_Vec before = last;
+      gp_Vec after = next;
+      for (double to = part; before.Dot(after) <= 0.0;) {
+        const double half = 0.5 * (since + to);
+        const gp_Vec between = beside(half);
+        if (between.Magnitude() == 0.0 || half == since || half == to) {
+          return none;
+        }
+        if (before.Dot(between) > 0.0) {
+          before = between;
+          since = half;
+        } else {
+          after = between;
+          to = half;
+        }
+      }
+      last = next;
+      since = part;
+    }
+    return one;
+  };
+  const gp_Vec here = at(u, true);
   if (here.Magnitude() > 0.0) {
     return upright(here);
   }
   for (double part = nearest; 8.0 * part <= reach; part *= 2.0) {
-    std::array<gp_Vec, 4> read;
-    double beside = part;
-    for (gp_Vec &one : read) {
-      one = at(u + beside * (far - u));
-      beside *= 2.0;
-    }
+    const std::array<gp_Vec, 4> read = {beside(part), beside(2.0 * part), beside(4.0 * part),
+                                        beside(8.0 * part)};
     if (std::any_of(read.begin(), read.end(),
                     [](const gp_Vec &one) { return one.Magnitude() == 0.0; })) {
       continue;
@@ -1000,26 +1093,22 @@ bool surface_normal(const TopoDS_Face &face, const TopoDS_Edge &edge, double u, 
         within(beside.X() - into * along.Y() / range_v * range_u, u0, range_u);
     const double on_v =
         within(beside.Y() + into * along.X() / range_u * range_v, v0, range_v);
-    const Wall wall = wall_at(surface, on_u, on_v);
+    const Normals wall(surface, on_u, on_v);
     // A surface some way off another has that one's normal, or that turned over where it has
     // folded.
     const bool offset = surface.GetType() == GeomAbs_OffsetSurface;
-    const Wall under = offset ? wall_at(basis_of(surface), on_u, on_v) : wall;
+    const Normals under = offset ? Normals(basis_of(surface), on_u, on_v) : wall;
     out = tends_to(
-        [&](double w) {
+        [&](double w, bool here) {
           const gp_Pnt2d at = curve->Value(w);
-          const gp_Vec one = normal_on(under, at.X(), at.Y());
+          const gp_Vec one = under.at(at, here);
           if (!offset || one.Magnitude() == 0.0) {
             return one;
           }
-          const double way = normal_on(wall, at.X(), at.Y()).Dot(one);
+          const double way = wall.at(at, here).Dot(one);
           return way == 0.0 ? gp_Vec(0.0, 0.0, 0.0) : way > 0.0 ? one : one.Reversed();
         },
-        [&](double w) {
-          const gp_Pnt2d at = curve->Value(w);
-          return wall.u.holds(at.X()) && wall.v.holds(at.Y());
-        },
-        u, far);
+        [&](double w) { return wall.holds(curve->Value(w)); }, u, far);
   }
   if (!(out.Magnitude() > 0.0)) {
     return false;
@@ -1038,36 +1127,49 @@ gp_Vec curve_direction(const BRepAdaptor_Curve &placed, double u, double far, bo
     throw Standard_Failure("an edge with no curve of its own");
   }
   const GeomAdaptor_Curve &curve = placed.Curve();
-  const Piece whole{placed.FirstParameter(), placed.LastParameter(), 0, true};
-  Sums sums;
-  const Piece piece =
-      piece_of(curve, whole.from, whole.to, u + Hair * (far - u), sums);
+  const Piece whole{placed.FirstParameter(), placed.LastParameter()};
   auto rate_at = [&](double w) {
     gp_Pnt point;
     gp_Vec rate;
     curve.Curve()->D1(w, point, rate);
     return rate;
   };
-  double fast = 0.0;
-  double fastest = 0.0;
-  for (double along : Along) {
-    fast = std::max(fast, rate_at(piece.at(along)).Magnitude());
-    fastest = std::max(fastest, rate_at(whole.at(along)).Magnitude());
-  }
-  goes = std::max(fast, fastest) * (whole.to - whole.from) > Precision::Confusion();
-  const double out = pole_out(sums, curve.Value(u).Distance(gp::Origin()),
-                              fast * (piece.to - piece.from));
-  const gp_Vec told = tends_to(
-      [&](double w) {
-        const gp_Vec rate = rate_at(piece.inside(w));
-        const double size = rate.Magnitude();
-        const double turns = piece.gain() / size;
-        const bool read = size >= Slow * fast && turns * out <= RoundingTurns &&
-                          turns * PoleOut <= PolesTurn;
-        return read ? rate / size : gp_Vec(0.0, 0.0, 0.0);
+  auto fastest_on = [&](const Piece &piece) {
+    double fast = 0.0;
+    for (double along : Along) {
+      fast = std::max(fast, rate_at(piece.at(along)).Magnitude());
+    }
+    return fast;
+  };
+  Sums sums;
+  auto piece_at = [&](double least) {
+    return piece_of(curve, whole.from, whole.to, u + Hair * (far - u), least, sums);
+  };
+  const Piece own = piece_at(0.0);
+  const double fast = fastest_on(own);
+  const Piece past = piece_at(own.least(fast));
+  const double past_fast = fastest_on(past);
+  goes = std::max(fast, fastest_on(whole)) * (whole.to - whole.from) > Precision::Confusion();
+  const double off = curve.Value(u).Distance(gp::Origin());
+  const double out = pole_out(sums, off, fast * (own.to - own.from));
+  const double past_out = pole_out(sums, off, past_fast * (past.to - past.from));
+  auto read = [&](const Piece &piece, double fastest, double w) {
+    const gp_Vec rate = rate_at(piece.inside(w));
+    const double size = rate.Magnitude();
+    const bool slow = size < Slow * fastest || size == 0.0;
+    return Heading{slow ? gp_Vec(0.0, 0.0, 0.0) : rate / size, piece.gain() / size};
+  };
+  const gp_Vec way = tends_to(
+      [&](double w, bool here) {
+        const Heading reading = read(own, fast, w);
+        const gp_Vec one = still(reading, out);
+        if (!here || one.Magnitude() > 0.0) {
+          return one;
+        }
+        return short_way(reading, out, still(read(past, past_fast, w), past_out));
       },
-      [&](double w) { return piece.holds(w); }, u, far);
-  return told.Transformed(placed.Trsf());
+      [&](double w) { return own.holds(w); }, u, far);
+  return way.Transformed(placed.Trsf());
 }
 
 // The uses of `edge` by the boundaries of `faces`, in order of their numbers, one along the
