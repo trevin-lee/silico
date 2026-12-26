@@ -338,10 +338,11 @@ mod tests {
 
     #[test]
     fn a_half_that_cant_allow_less_than_whats_found_isnt_looked_in() {
-        // Eight pieces 1 mm long, halved along X. The first four go from the origin to (4, 0,
-        // 0), and one ends there, so 1 is allowed there. The rest are past it, 2 mm to either
-        // side: their box holds the point, so it could allow 1 too, and no less. So the first
-        // four are looked at, and none of the rest.
+        // Eight pieces 1 mm long, halved along X into two fours, too few to halve again. The
+        // first four go from the origin to (4, 0, 0), and one ends there, so 1 is allowed
+        // there. The rest are past it, 2 mm to either side: their box holds the point, so it
+        // could allow 1 too, and no less. Of two that may allow the same, the first is looked
+        // in first, so its four are looked at, and none of the rest.
         let piece = |[x, y]: [f64; 2]| Small::piece(1, [[x, y, 0.0], [x + 1.0, y, 0.0]], 0.5);
         let first = [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [3.0, 0.0]];
         let rest = [[4.0, 2.0], [4.0, -2.0], [5.0, 2.0], [5.0, -2.0]];
@@ -352,7 +353,9 @@ mod tests {
 
     #[test]
     fn a_box_is_halved_along_its_longest_side_the_first_of_those_as_long() {
-        for (high, axis) in [
+        // From a corner off the origin, so where the box is can't pass for how long it is.
+        let low = [-9.0, -1.0, 5.0];
+        for (long, axis) in [
             ([3.0, 2.0, 1.0], 0),
             ([3.0, 1.0, 2.0], 0),
             ([2.0, 3.0, 1.0], 1),
@@ -363,8 +366,9 @@ mod tests {
             ([2.0, 1.0, 2.0], 0),
             ([1.0, 2.0, 2.0], 1),
         ] {
-            let whole = Bounds::of(&Small::piece(1, [[0.0; 3], high], 1.0));
-            assert_eq!(whole.longest(), axis, "{high:?}");
+            let high = [0, 1, 2].map(|k| low[k] + long[k]);
+            let whole = Bounds::of(&Small::piece(1, [low, high], 1.0));
+            assert_eq!(whole.longest(), axis, "{long:?}");
         }
     }
 

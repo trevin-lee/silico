@@ -107,8 +107,8 @@ mod tests {
         // Section 5.1's: a fifth of the size, 12 to a turn, and 0.3 mm larger a millimetre.
         let corners = [[0.0; 3], [5.0, 0.0, 0.0], [0.0, 1.0, 0.0], [12.0, 0.3, 1.0]];
         // Each edge's middle, by hand: the first three corners' three edges, then each one's to
-        // the last. Compared before the check, which would put one that folds the element back
-        // on its edge.
+        // the last. Compared before the check, which straightens a folded element by moving its
+        // middles onto its edges.
         let middles = [
             [2.5, 0.0, 0.0],
             [2.5, 0.5, 0.0],
