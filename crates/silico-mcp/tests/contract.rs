@@ -605,10 +605,9 @@ fn no_tools_schema_gives_a_format() {
 /// 2,370, `parameters` 1,842, `rename_parameter` 1,655, and `remove_parameter` 1,480. Then
 /// each input schema lost its root's `title` and `description`, 9,607 bytes, 813 of them
 /// kept as facts in the tools' own descriptions: 171,076, and 171,170 with #790's 94 on
-/// `sketch_extend`; and 171,289 with #517's `outside`, `commit` 90 more and `text` 29; 171,320
-/// with #835's 16 and #783's 15 beside it; and 171,743 with QM.1's materials, 423 more
-/// (docs/design/quantities-and-materials.md): `add_feature` 335, `set_field` 61, `outline` 21,
-/// and `set_parameter` 6.
+/// `sketch_extend`; and 171,289 with #517's `outside`, `commit` 90 more and `text` 29;
+/// 171,320 with #835's 16 on `cancel` and #783's 15 on `sketch_join`; and 171,743 with QM.1's
+/// materials, `add_feature` 335 more, `set_field` 61, `outline` 21, and `set_parameter` 6.
 ///
 /// This is a ratchet: it falls to the next thousand above what each trim reaches, rises only
 /// for a new tool, by a reviewed edit that names the tool and its bytes, and never passes
@@ -661,8 +660,8 @@ fn the_tool_list_in_an_agents_context_stays_under_its_ceiling() {
 const TOOL_CEILING: usize = 4_096;
 
 /// The tools past [`TOOL_CEILING`], each held to its own bytes that day: a ratchet, lowered
-/// as it's trimmed, and raised only by a reviewed edit: `add_feature` from 52,016 by the 335 of
-/// a feature's `material` (QM.1), of the 52,450 Fable allowed it (2026-12-24).
+/// as it's trimmed, and raised only by a reviewed edit. `add_feature`'s was raised from 52,016 by
+/// 335, for a feature's `material` (QM.1), within the 52,450 Fable allowed (2026-12-24).
 const LARGER_TOOLS: [(&str, usize); 7] = [
     ("add_feature", 52_351),
     ("sketch_add", 14_335),
