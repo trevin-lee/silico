@@ -12,8 +12,8 @@ use std::path::PathBuf;
 
 use super::{Json, Layout, RequestFields, ToWire, write};
 use crate::command::{
-    Added, Begun, CacheCleared, CheckAnswer, Committed, FieldSet, Opened, Problems, Reformatted,
-    Removed, Replaced, Revision, RolledBack, SessionId, Warnings,
+    Added, Begun, CacheCleared, CheckAnswer, Committed, FieldSet, FoundOutside, Opened, Problems,
+    Reformatted, Removed, Replaced, Revision, RolledBack, SessionId, Warnings,
 };
 use crate::document::json::{Plain, read};
 use crate::document::{Feature, FeatureId};
@@ -91,6 +91,7 @@ fn committed(refingerprinted: &[&str], resolved: &[&str]) -> Committed {
     Committed {
         written: true,
         path: "bracket.silico".to_owned(),
+        outside: None,
         refingerprinted: ids(refingerprinted),
         resolved: ids(resolved),
         problems: Problems::of(Vec::new()),
@@ -151,6 +152,15 @@ fn begin_rollback_and_commit_results_are_written_as_the_design_gives_them() {
         "unchanged",
         &Committed {
             written: false,
+            ..committed(&[], &[])
+        },
+    );
+    as_designed(
+        "commit",
+        "unchanged-outside",
+        &Committed {
+            written: false,
+            outside: Some(FoundOutside::Changed),
             ..committed(&[], &[])
         },
     );
@@ -597,7 +607,7 @@ fn the_commands_a_session_runs_are_the_wires_in_the_designs_order() {
     );
     // The design's reads of the published model (section 2: those that take `model`; and
     // M5.0's A8, `meshes`, `sketch`, and `timeline`; M6.5's `pattern`; Planes 2's `plane`;
-    // and M6.16's `draft`).
+    // M6.16's `draft`; and M7.5's `parameters`).
     assert_eq!(
         PUBLISHED_READS,
         [
@@ -613,7 +623,8 @@ fn the_commands_a_session_runs_are_the_wires_in_the_designs_order() {
             "sketch",
             "pattern",
             "plane",
-            "draft"
+            "draft",
+            "parameters"
         ]
     );
 }

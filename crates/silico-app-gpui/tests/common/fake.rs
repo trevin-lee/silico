@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use silico_core::cache::Cache;
-use silico_core::command::Sessions;
+use silico_core::command::{Replaced, Running, SessionId, Sessions};
 use silico_core::fake::{FakeKernel, FakeSketches};
 use silico_core::kernel::{Clients, Op};
 use silico_core::sketch::SketchSolver;
@@ -33,6 +33,14 @@ pub fn sessions(
         (matches!(op, Op::Tessellate { .. }) && refuses.load(Ordering::SeqCst))
             .then(|| Error::new(ErrorCode::WorkerCrashed, "the worker crashed meshing"))
     });
+    sessions_on(dir, kernel)
+}
+
+/// Sessions on `kernel`, their cache under `dir`.
+pub fn sessions_on(
+    dir: &std::path::Path,
+    kernel: Arc<FakeKernel>,
+) -> Arc<Sessions<impl Clients + use<>>> {
     let secret = dir.join("secret");
     let solver = FakeSketches::new();
     Arc::new(Sessions::with_stand_ins(
@@ -40,4 +48,22 @@ pub fn sessions(
         move |cache| Cache::with_secret(cache, &secret),
         move || Ok(Box::new(solver.clone()) as Box<dyn SketchSolver>),
     ))
+}
+
+/// The block of `session` made `length` mm long, in a transaction left open: an edit its file
+/// hasn't.
+pub fn edit<P: Clients + 'static>(sessions: &Sessions<P>, session: &SessionId, length: u32) {
+    sessions.begin(session).wait().result.unwrap();
+    replace(sessions, session, length).wait().result.unwrap();
+}
+
+/// [`edit`]'s change alone, asked in the transaction open when it's run.
+pub fn replace<P: Clients + 'static>(
+    sessions: &Sessions<P>,
+    session: &SessionId,
+    length: u32,
+) -> Running<Replaced> {
+    let revision = sessions.status(session).session.unwrap().revision;
+    let text = BLOCK.replace("\"length\": 40", &format!("\"length\": {length}"));
+    sessions.replace_text(session, revision, text)
 }

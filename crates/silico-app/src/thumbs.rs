@@ -43,11 +43,11 @@ use silico_core::command::{
     Closed, ModelChoice, Response, Revision, Running, SessionId, Sessions, TextAnswer,
 };
 use silico_core::kernel::Clients;
+use silico_ui::wake::Wake;
 
 use crate::recent::Recents;
 use crate::tab::Tab;
 use crate::theme;
-use crate::wake::Wake;
 
 /// The folder's name in the app-data folder, beside the recent documents' list.
 pub const FOLDER_NAME: &str = "thumbnails";
@@ -530,7 +530,8 @@ impl Thumbs {
 
     /// The thread asks `ctx` for a frame whenever it tells something.
     pub(crate) fn waking(&self, ctx: &egui::Context) {
-        self.wake.set(ctx);
+        let ctx = ctx.clone();
+        self.wake.set(move || ctx.request_repaint());
     }
 
     fn ask(&self, ask: Ask) {

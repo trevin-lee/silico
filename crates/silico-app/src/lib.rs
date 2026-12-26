@@ -7,7 +7,6 @@
 //! also its Home tab, and the documents opened lately (`recent`).
 
 pub mod app;
-mod app_data;
 pub mod arrow;
 mod banner;
 pub mod bar;
@@ -29,7 +28,6 @@ mod menu;
 pub mod missing;
 mod modal;
 pub mod model_measures;
-pub mod pane_widths;
 mod panes;
 pub mod parameters;
 pub mod plane_pick;
@@ -54,7 +52,8 @@ pub mod toast;
 pub mod toolbar;
 pub mod triad;
 pub mod viewport;
-mod wake;
 pub mod whats_wrong;
 
 pub use app::App;
+use silico_ui::app_data;
+pub use silico_ui::pane_widths;

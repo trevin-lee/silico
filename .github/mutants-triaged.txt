@@ -73,7 +73,6 @@ crates/silico-core/src/sweep.rs | nearest_distances | replace > with >= | #90
 crates/silico-core/src/sweep.rs | significant | replace || with && | #84
 crates/silico-core/src/sweep.rs | significant | replace || with && | #84
 crates/silico-core/src/sweep.rs | judged | replace < with <= | #386
-crates/silico-kernel/src/lib.rs | make_faces | replace > with >= | #44
 crates/silico-protocol/src/faces.rs | check_area | replace > with >= | #44
 crates/silico-core/src/pool.rs | Shared::superseded | replace Shared::superseded -> bool with false | #125
 crates/silico-core/src/pool.rs | Shared::supersede | delete ! | #125
@@ -1071,3 +1070,50 @@ crates/silico-core/src/sketch_feature.rs | prism_direction | replace * with / | 
 # for the same reason, `outer_edges` being among those lists: a miss of it needs a second
 # line, not a test.)
 crates/silico-protocol/src/history.rs | Topology::validate | replace < with <= | #762
+# Equivalent (#773): the documents asked for before one that has just opened, `d.number <
+# number` as `<=`: they differ only where a listed document has the new one's number, and
+# each open takes the next number (`opened_next`, `opens` counted up first), so no two have
+# the same.
+crates/silico-app-gpui/src/documents.rs | Documents<P>::opened | replace < with <= | #773
+# Equivalent (#770): the milestone mutants' m15 and m17.
+# `sweep_along`'s `not_done: -1` before the bridge is asked, as `1`: only `unbuilt` reads
+# `facts`, and only where the bridge gave no shape. The bridge gives none in one place, just
+# after it writes `not_done` and `status` over what was there.
+# `placed_at`'s `apart > length / 2` as `>=`, and `apart < -length / 2` as `<=`: they differ
+# only where `apart` is exactly half the length either way, L/2 or -L/2. There the mutant
+# takes the length off, or adds it, giving exactly -L/2, or L/2: the same distance the other
+# way, and the tolerance is the same both ways. (L/2 is exact but for an L below 2^-1021, where
+# `apart` is within the tolerance before and after; and at L = 0 nothing is added.)
+# `face_curve`'s `end_angle > start_angle` as `>=`: they differ only for an arc whose angles
+# are equal. Its two callers, `make_faces` and `sweep_along`, check their curves first
+# (`FaceRegions::check`, `check_sweep`), and both refuse an arc whose sweep isn't more than 0.
+# (It was `make_faces`'s, #44, until `face_curve` was made of it.)
+# `history_of`'s guard `std::ptr::eq(shape, input)` as false: the input is counted again, not
+# its count reused, and `count_elements` counts an unchanged shape's elements the same.
+crates/silico-kernel/src/along.rs | sweep_along | delete - | #770
+crates/silico-kernel/src/along.rs | placed_at | replace > with >= | #770
+crates/silico-kernel/src/along.rs | placed_at | replace < with <= | #770
+crates/silico-kernel/src/lib.rs | face_curve | replace > with >= | #770
+crates/silico-kernel/src/lib.rs | history_of | replace match guard std::ptr::eq(shape, input) with false | #770
+# The fake kernel, `Symbolic::read`'s faces in order, `w[0] < w[1]` as `<=`, a thick solid's
+# and a draft's: they differ only where two neighbours are equal, and `check_thick_solid` and
+# `check_draft`, just before in the same `||`, refuse a face listed twice (`check_face_set`).
+# A point step's one vertex, in `Symbolic::topology` and `step_counts`, and its bounds, in
+# `Symbolic::summary`: nothing reads them. A step's counts and measures are read only by a
+# step that takes it as its input, or as the whole shape's where it's the last; a loft reads
+# its sections' own steps, not their counts or measures. A point is made only as a loft's
+# section (the fake's loft), and `read` refuses one that isn't (`stray`), or that another
+# step takes too: the steps are one tree, each step's just before it, and a loft's sections
+# reach up to the loft. While `read` checks the steps, before it refuses such a point, its checks
+# of a step's input read a count of edges (`Dress`), or of solids and faces
+# (`thick_solid_refusal`, `draft_refusal`), never of vertices, and every refusal of `read` is
+# the same error.
+# `Measured::swept`'s second `c >> k & 1 == 1` as `!=`, the helix's, beside the revolution's
+# (#84): c runs over all eight corners of the box and the mutant takes corner 7 - c, so the
+# greatest of the same eight distances, none below 0, is the same.
+crates/silico-core/src/fake.rs | Symbolic::read | replace < with <= | #770
+crates/silico-core/src/fake.rs | Symbolic::read | replace < with <= | #770
+crates/silico-core/src/fake.rs | Symbolic::topology | delete field vertices from struct ElementCounts expression | #770
+crates/silico-core/src/fake.rs | Symbolic::summary | delete field bounds from struct Measured expression | #770
+crates/silico-core/src/fake.rs | step_counts | delete field vertices from struct ElementCounts expression | #770
+crates/silico-core/src/fake.rs | Measured::swept | replace == with != | #770

@@ -107,6 +107,10 @@ pub const TEXT_SUBDUED: Rgba8 = GRAY_550;
 pub const TEXT_DISABLED: Rgba8 = GRAY_400;
 /// A browser row's name (`list_item_default_text`, Gray.700).
 pub const TEXT_ROW: Rgba8 = GRAY_700;
+/// Body text (`text_default`, Gray.750).
+pub const TEXT_DEFAULT: Rgba8 = GRAY_750;
+/// Titles, and values that matter (`text_strong`, Gray.1000).
+pub const TEXT_STRONG: Rgba8 = GRAY_1000;
 
 // ---- Selection ----
 
@@ -153,6 +157,26 @@ pub fn sketch_state_colour(state: SketchState) -> Rgba8 {
         SketchState::Invalid => SKETCH_INVALID,
     }
 }
+
+// ---- The window's parts, in points ----
+
+/// The application bar's height: `re_ui`'s 28, and 2 for macOS's traffic lights.
+pub const TOP_BAR_HEIGHT: f32 = 30.0;
+/// A pane's title row, and a tab bar's (`title_bar_height`).
+pub const TITLE_BAR_HEIGHT: f32 = 24.0;
+/// The timeline's height.
+pub const TIMELINE_HEIGHT: f32 = 40.0;
+/// The status bar's height.
+pub const STATUS_BAR_HEIGHT: f32 = 24.0;
+/// Section headers, uppercase, and small text.
+pub const HEADER_SIZE: f32 = 11.0;
+/// A banner's place over the canvas, from its left and top (`.canvas-banner`), and the least
+/// width it keeps (a proposal: the prototype's canvas is never narrow).
+pub const BANNER_MARGIN: f32 = 10.0;
+pub const BANNER_MIN_WIDTH: f32 = 320.0;
+/// The canvas's least width: room for a banner at its least, [`BANNER_MARGIN`] at each side
+/// (340). The side panes give width back before the canvas goes below it.
+pub const CANVAS_MIN_WIDTH: f32 = BANNER_MIN_WIDTH + 2.0 * BANNER_MARGIN;
 
 // ---- The viewport: plain values the apps pass to the renderer's frames ----
 

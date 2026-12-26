@@ -15,13 +15,16 @@ use super::rebuilds::{Label, Newest};
 use super::transaction::{Checking, Reached};
 use super::{Cancellable, Gated, Problems, ReadCommand, RunningCommand};
 use crate::Error;
+use crate::disk::Disk;
 #[cfg(doc)]
 use crate::document;
 use crate::document::chain::Rewired;
 use crate::document::json::{self, Node, Plain, Value};
 use crate::document::sketch_edit::Members;
 use crate::document::write::{self, Layout, Out};
-use crate::document::{Angle, Coordinate, ElementId, Feature, FeatureId, Length, Plane, Sketch};
+use crate::document::{
+    Angle, Coordinate, ElementId, Feature, FeatureId, Length, Parameter, Plane, Readers, Sketch,
+};
 use crate::recompute::{FeatureStates, Model, StepCount};
 use crate::timeline::{Entry, Excepted, Timeline, timeline};
 use crate::warnings::Warnings;
@@ -106,7 +109,7 @@ pub struct SessionInfo {
     pub transaction: bool,
     /// Whether the session reloaded its file before the command, having found it changed
     /// outside the session (decision 2): never inside a transaction, nor for `close`,
-    /// `status`, and published reads, which don't read the file.
+    /// `status`, and published reads, which reload nothing.
     pub reloaded: bool,
 }
 
@@ -614,8 +617,8 @@ impl CheckAnswer {
     /// ([`Checking::excepted`], which `timeline` marks by too): its problems, but the drift
     /// of a feature the session's edits reached (decision 28), and its warnings, none of a
     /// missing fingerprint for a feature spared: one an open transaction's edits reached
-    /// (its commit writes one, and `format` is refused there: decision 28), or one the
-    /// session's document stores a fingerprint for now ([`Checking::spared`]).
+    /// (its commit writes one: decision 28), or one the session's document stores a
+    /// fingerprint for now ([`Checking::spared`]).
     pub(super) fn of(model: &Model, excepted: &Excepted) -> Self {
         CheckAnswer {
             problems: crate::command::check_except(model, &excepted.drift),
@@ -762,6 +765,10 @@ pub struct Transaction {
 pub struct Committed {
     pub written: bool,
     pub path: String,
+    /// What the commit's read of the session's file found, where it wrote nothing and the
+    /// file isn't as the session last read or wrote it (#517): none where it is, and
+    /// whenever the commit wrote.
+    pub outside: Option<FoundOutside>,
     pub refingerprinted: Vec<FeatureId>,
     pub resolved: Vec<FeatureId>,
     pub problems: Problems,
@@ -787,12 +794,51 @@ pub struct Stepped {
     pub dropped: usize,
 }
 
+/// How a commit that wrote nothing found the session's file, where it isn't as the session
+/// last read or wrote it ([`Committed::outside`]), in the words of `status`'s `disk`
+/// ([`Disk`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoundOutside {
+    /// Other bytes, those this session's own save left part written among them.
+    Changed,
+    /// Nothing at its path.
+    Gone,
+    /// Not a regular file this user may read, past what Silico reads of a document, or at a
+    /// path that leads out of the workspace now.
+    Unreadable,
+}
+
+impl FoundOutside {
+    /// Each, in the order the design gives them.
+    pub const ALL: [FoundOutside; 3] = [
+        FoundOutside::Changed,
+        FoundOutside::Gone,
+        FoundOutside::Unreadable,
+    ];
+
+    /// The word `commit` writes: the one `status`'s `disk` has for it.
+    pub fn word(self) -> &'static str {
+        match self {
+            FoundOutside::Changed => Disk::Changed,
+            FoundOutside::Gone => Disk::Gone,
+            FoundOutside::Unreadable => Disk::Unreadable,
+        }
+        .word()
+    }
+}
+
 impl Committed {
-    /// A commit that wrote nothing, of the document at `path`: what it found, `problems`.
-    pub(super) fn unwritten(path: String, problems: Problems) -> Self {
+    /// A commit that wrote nothing, of the document at `path`: how it found the file, if not
+    /// as the session holds it (`outside`), and what it couldn't fix, `problems`.
+    pub(super) fn unwritten(
+        path: String,
+        outside: Option<FoundOutside>,
+        problems: Problems,
+    ) -> Self {
         Committed {
             written: false,
             path,
+            outside,
             refingerprinted: Vec::new(),
             resolved: Vec::new(),
             problems,
@@ -848,6 +894,49 @@ pub struct FieldSet {
     pub field: String,
     pub before: Plain,
     pub after: Plain,
+    pub changed: bool,
+    pub commit: Option<Committed>,
+}
+
+/// What `add_parameter` or `remove_parameter` did (docs/design/m7.0-parameters.md, section
+/// 6.2): the parameter, as the document now holds it, or as it held it; its place in the list,
+/// from 0; whether the document changed (always); and, outside a transaction, the commit's
+/// result, none inside one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParameterPlaced {
+    pub parameter: Parameter,
+    pub index: usize,
+    pub changed: bool,
+    pub commit: Option<Committed>,
+}
+
+/// What `set_parameter` did (docs/design/m7.0-parameters.md, section 6.2): the parameter and
+/// the field, as the request named them; the field's value before and after, as the document
+/// writes it (`null` for no note); the first of the places that read the parameter directly,
+/// and how many do; whether the document changed (not if the field was given the value it has:
+/// then there's no new revision and nothing is written); and, outside a transaction, the
+/// commit's result, none inside one or if nothing changed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParameterSet {
+    pub parameter: String,
+    pub field: String,
+    pub before: Plain,
+    pub after: Plain,
+    pub readers: Readers,
+    pub changed: bool,
+    pub commit: Option<Committed>,
+}
+
+/// What `rename_parameter` did (docs/design/m7.0-parameters.md, section 6.2): the parameter's
+/// name before and after, as the request gave them; the first of the places whose expressions it
+/// rewrote, and how many it did; whether the document changed (not for the name it has: then
+/// nothing is rewritten, there's no new revision, and nothing is written); and, outside a
+/// transaction, the commit's result, none inside one or if nothing changed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParameterRenamed {
+    pub parameter: String,
+    pub to: String,
+    pub rewritten: Readers,
     pub changed: bool,
     pub commit: Option<Committed>,
 }

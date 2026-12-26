@@ -45,8 +45,9 @@ pub enum Ask {
 }
 
 /// A placed dimension's Modify box, open: the constraint, its text as typed, its unit,
-/// where on the plane it opened, its number (what its focus is keyed on), whether its text
-/// was sent and not yet answered, and what the core said of the last text sent.
+/// where on the plane it opened, its number (what its focus is keyed on), its text as it
+/// opened, whether its text was sent and not yet answered, and what the core said of the last
+/// text sent.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditBox {
     pub constraint: ElementId,
@@ -54,6 +55,7 @@ pub struct EditBox {
     pub unit: &'static str,
     pub at: [f64; 2],
     pub opened: u64,
+    pub was: String,
     pub sent: bool,
     pub said: Option<String>,
 }
@@ -122,8 +124,8 @@ pub fn edit_value(
 ) -> Result<silico_core::document::json::Node, String> {
     let path = format!("constraints.{constraint}.value");
     let expression = read.expressions.get(constraint).map(String::as_str);
-    // SEAM: the document's parameters reach the app with M7.5's `parameters` read; until
-    // then the box is given none, so a name typed is offered as a new one.
+    // SEAM (M7.9): the document's parameters, which the core's `parameters` read gives, aren't
+    // asked for yet: the box is given none, so a name typed is offered as a new one.
     let Some(field) = TypedField::dimension(sketch, &path, form, expression, &[]) else {
         return Err(Message::NotANumber.text());
     };

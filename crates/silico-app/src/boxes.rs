@@ -2,7 +2,7 @@
 //! docs/design/m5.0-app.md, section 9's *Selection*): its mesh's [`Pickable`], made off the
 //! UI thread (invariant 4) on a thread of the tab's own, as the view takes each new mesh, as
 //! the recent documents are kept (`crate::recent`): asked by the body and its mesh, told back,
-//! and a frame asked for ([`crate::wake::Wake`]). Making them takes about 17 ms for ten copies of CTC 02
+//! and a frame asked for ([`silico_ui::wake::Wake`]). Making them takes about 17 ms for ten copies of CTC 02
 //! (the picking bench's `boxes_ms`), and 70 ms at a million triangles, against the cast's
 //! 2 ms on the UI thread.
 //!
@@ -25,8 +25,7 @@ use std::sync::{Arc, Weak};
 use eframe::egui;
 use silico_protocol::Mesh;
 use silico_render::render::Pickable;
-
-use crate::wake::Wake;
+use silico_ui::wake::Wake;
 
 /// What makes a mesh's boxes: [`Pickable::new`], or a test's, to see where it runs and to
 /// hold it.
@@ -214,7 +213,8 @@ impl Boxes {
     fn start(&mut self, ctx: &egui::Context) {
         let (asks, asked) = mpsc::channel::<(u32, Ask)>();
         let (tell, told) = mpsc::channel();
-        self.wake.set(ctx);
+        let ctx = ctx.clone();
+        self.wake.set(move || ctx.request_repaint());
         let wake = self.wake.clone();
         let build = Arc::clone(&self.build);
         let started = std::thread::Builder::new()

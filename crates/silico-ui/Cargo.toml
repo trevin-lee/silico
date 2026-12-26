@@ -11,6 +11,12 @@ publish.workspace = true
 libm.workspace = true
 silico-core.workspace = true
 silico-protocol.workspace = true
+# Where the app keeps its own files (the panes' widths): the platform's app-data folder.
+directories.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

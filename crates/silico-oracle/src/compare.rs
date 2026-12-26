@@ -4,7 +4,8 @@
 //! side), so a difference is a difference in the shapes, not in how precisely they were
 //! measured
 //! (FreeCAD's way can be off by 1% on faces trimmed by curves, where Silico's own volume is
-//! precise to 1e-9; analytic tests check that). Both sides run OCCT 7.9.3, but separate
+//! precise to 1e-9; analytic tests check that). A boolean of curved shapes that differs so is
+//! measured again, both shapes precisely ([`precisely`](crate::precisely)). Both sides run OCCT 7.9.3, but separate
 //! builds of it (FreeCAD's from conda-forge, Silico's from its own recipe), so measures are
 //! compared to a tolerance that depends on what the shape is made of ([`Tolerance::of`]);
 //! counts and validity exactly.
@@ -44,14 +45,17 @@ impl Tolerance {
         center: 1e-8,
     };
 
-    /// A boolean with a curved shape in it but no torus operand ([`Tolerance::TORUS_BOOLEAN`]
-    /// takes those), or anything made from one: the intersection curves are approximations,
-    /// which the two OCCT builds make a hair differently (FreeCAD runs its booleans in
-    /// parallel, Silico in order). Over the 1083 such cases measured when it was set, torus
-    /// booleans among them, the largest differences were 1.2e-6 in volume, 5e-7 in area,
-    /// 6.3e-7 in the center, and 1.2e-8 in the box: past the roadmap's 1e-6 for curved shapes,
-    /// so this is looser. The center's largest was a sphere common a torus, now
-    /// `TORUS_BOOLEAN`'s; the largest among the cases left to this one wasn't measured apart.
+    /// A boolean with a curved shape in it, or anything made from one: the intersection curves
+    /// are approximations, which the two OCCT builds make a hair differently (FreeCAD runs its
+    /// booleans in parallel, Silico in order). Over the 1083 such cases measured when it was
+    /// set, the largest differences were 1.2e-6 in volume, 5e-7 in area, 6.3e-7 in the center,
+    /// and 1.2e-8 in the box: past the roadmap's 1e-6 for curved shapes, so this is looser.
+    ///
+    /// FreeCAD's way of measuring isn't good to that on every such shape: on a face trimmed by
+    /// an intersection curve it can be off by 1.2%, and by another amount for each side's curve.
+    /// So a case past this in its volume, area, or center alone is compared again, both sides'
+    /// shapes measured precisely, to this same tolerance ([`precisely`](crate::precisely)),
+    /// which is then the shapes' own difference (#538).
     pub const CURVED_BOOLEAN: Tolerance = Tolerance {
         relative: 1e-5,
         bounds: 1e-7,
@@ -69,30 +73,9 @@ impl Tolerance {
         center: 1e-5,
     };
 
-    /// A boolean with a torus operand, or anything made from one: its volume, area, and
-    /// center are each side's measured by OCCT's default, fixed-order integration (FreeCAD's
-    /// way), which on faces trimmed by a torus's intersection curves is off the right value by
-    /// up to 1.2%, and off by a different amount on each side, as the two OCCT builds
-    /// approximate those curves a hair differently. generated_105_120, a torus common a torus:
-    /// FreeCAD's way measures 380.2391 on Silico's side and 380.2010 on FreeCAD's (1.0e-4
-    /// apart), where Silico's precise volume of its shape (`Model`'s fingerprint) is 375.819721
-    /// and the volume integrated by hand, slice by slice (the exact area of the annuli's
-    /// intersection at each height, adaptive Gauss-Kronrod), is 375.8197210: Silico's shape
-    /// is right to 1e-9, and the difference is the measurement's. Seed 130's generated_130_136
-    /// (1.4e-5 apart) and seed 143's generated_143_95 (area, 1.3e-5) the same. The box is the
-    /// curved boolean's, which isn't integrated. Comparing precise measures instead is
-    /// #538's.
-    pub const TORUS_BOOLEAN: Tolerance = Tolerance {
-        relative: 3e-4,
-        bounds: 1e-7,
-        center: 3e-4,
-    };
-
     /// The tolerance for a case's shape.
     pub fn of(shape: &Shape) -> Tolerance {
-        if has_torus_boolean(shape) {
-            Tolerance::TORUS_BOOLEAN
-        } else if has_curved_boolean(shape) {
+        if has_curved_boolean(shape) {
             Tolerance::CURVED_BOOLEAN
         } else if is_curved(shape) {
             Tolerance::CURVED
@@ -131,35 +114,6 @@ fn has_curved_boolean(shape: &Shape) -> bool {
         Shape::Translate { shape, .. }
         | Shape::Fillet { shape, .. }
         | Shape::Chamfer { shape, .. } => has_curved_boolean(shape),
-        Shape::Block { .. }
-        | Shape::Cylinder { .. }
-        | Shape::Sphere { .. }
-        | Shape::Cone { .. }
-        | Shape::Torus { .. }
-        | Shape::Extrude { .. }
-        | Shape::Revolve { .. }
-        | Shape::Brep { .. } => false,
-    }
-}
-
-/// Whether `shape` is a torus, moved or not.
-fn is_torus(shape: &Shape) -> bool {
-    match shape {
-        Shape::Torus { .. } => true,
-        Shape::Translate { shape, .. } => is_torus(shape),
-        _ => false,
-    }
-}
-
-/// Whether `shape` is, or is made from, a boolean with a torus operand.
-fn has_torus_boolean(shape: &Shape) -> bool {
-    match shape {
-        Shape::Fuse { base, tool } | Shape::Cut { base, tool } | Shape::Common { base, tool } => {
-            is_torus(base) || is_torus(tool) || has_torus_boolean(base) || has_torus_boolean(tool)
-        }
-        Shape::Translate { shape, .. }
-        | Shape::Fillet { shape, .. }
-        | Shape::Chamfer { shape, .. } => has_torus_boolean(shape),
         Shape::Block { .. }
         | Shape::Cylinder { .. }
         | Shape::Sphere { .. }
@@ -396,7 +350,6 @@ mod tests {
             Tolerance::PLANAR,
             Tolerance::CURVED,
             Tolerance::CURVED_BOOLEAN,
-            Tolerance::TORUS_BOOLEAN,
             Tolerance::HELIX,
         ] {
             let theirs = Outcome::Built(block());
@@ -616,20 +569,20 @@ mod tests {
             minor_radius: 1.0,
         };
         let torus_booleans = [
-            // A torus as either operand, moved or not.
+            // A curved boolean, a torus as either operand, moved or not.
             (
                 Shape::Common {
                     base: boxed(torus()),
                     tool: boxed(moved(torus())),
                 },
-                Tolerance::TORUS_BOOLEAN,
+                Tolerance::CURVED_BOOLEAN,
             ),
             (
                 Shape::Cut {
                     base: boxed(cylinder()),
                     tool: boxed(moved(torus())),
                 },
-                Tolerance::TORUS_BOOLEAN,
+                Tolerance::CURVED_BOOLEAN,
             ),
             // Anything made from one.
             (
@@ -640,7 +593,7 @@ mod tests {
                     }),
                     tool: boxed(block()),
                 },
-                Tolerance::TORUS_BOOLEAN,
+                Tolerance::CURVED_BOOLEAN,
             ),
             (
                 Shape::Chamfer {
@@ -652,9 +605,9 @@ mod tests {
                     size: Chamfer::Equal { distance: 0.1 },
                     flip: false,
                 },
-                Tolerance::TORUS_BOOLEAN,
+                Tolerance::CURVED_BOOLEAN,
             ),
-            // A torus alone or moved, and a boolean of other curved shapes, aren't.
+            // A torus alone or moved isn't.
             (moved(torus()), Tolerance::CURVED),
             (
                 Shape::Common {

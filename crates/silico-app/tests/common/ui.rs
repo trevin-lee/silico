@@ -330,11 +330,22 @@ pub fn tab_named<'a, P: AppKernel>(h: &'a AppUi<P>, name: &str) -> &'a silico_ap
 
 /// The question's button `label`, the last of that label (after the app bar's Save).
 pub fn answer_question<P: AppKernel>(h: &mut AppUi<P>, label: &str) {
+    if off(h, label) {
+        step_until(h, "the answer on", |h| !off(h, label));
+    }
     h.query_all_by_role_and_label(Role::Button, label)
         .last()
         .unwrap()
         .click_accesskit();
     step(h);
+}
+
+/// Whether the button `label` of the question up is off (a close's Save, while a change is
+/// still to answer), or there's none.
+pub fn off<P: AppKernel>(h: &AppUi<P>, label: &str) -> bool {
+    h.query_all_by_role_and_label(Role::Button, label)
+        .last()
+        .is_none_or(|button| button.accesskit_node().is_disabled())
 }
 
 /// What Revert to saved's question says, in Close's words.

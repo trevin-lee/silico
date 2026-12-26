@@ -355,6 +355,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - An index from a worker (a cell's input, an element's number) that a check refuses and then words 1-based as `index + 1` in its own u32: `u32::MAX` overflows, a panic in a debug build and "input 0" in a release one; word it in a wider type
 - A rule over a worker's history that walks `1..=result.<kind>` and skips the elements nothing reports (a smoothed loft's rebuilt edges): a count of `u32::MAX` with no topology behind it runs for minutes; give each walk an element it must fault at, or walk only what's reported
 - A core step that normalizes a worker's raw facts before checking them (an end that is its start dropped, reported once): it can hide a second fact no worker sends (an edge with two ends, one its start), so a reply the old check refused now passes; give each element one more entry of the dropped kind and see it refused
+- A finite-element mesh whose every index is in range and that's no mesh: an element's middles in another program's order, two of its corners swapped with every edge kept (each side still shared, so only a determinant tells), two corners in one place, a middle 1e200 away (its determinant is NaN, not under 0), a middle for each element that shares an edge, a facet given its neighbour's face number; change each index of a small one in turn, and every change must be refused
 
 ## Recompute and scheduling
 

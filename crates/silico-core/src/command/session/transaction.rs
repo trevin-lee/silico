@@ -12,19 +12,19 @@ use std::sync::{Arc, OnceLock};
 
 use super::cancel::Ticket;
 use super::rebuilds::{Kept, Rebuilds};
-use super::registry::Unclaimed;
 #[cfg(doc)]
 use super::registry::claim;
+use super::registry::{Taken, Unclaimed, gone_from};
 use super::{
-    Begun, Committed, Gated, ModelChoice, ModelRead, Problems, Published, Reformatted, Revision,
-    RolledBack, Session, SessionId, Transaction, shown_path,
+    Begun, Committed, FoundOutside, Gated, ModelChoice, ModelRead, Problems, Published,
+    Reformatted, Revision, RolledBack, Session, SessionId, Transaction, shown_path,
 };
 use crate::command::edit::Candidate;
 use crate::command::wire::Named;
 use crate::document::json::MAX_INPUT_LEN;
 use crate::document::undo::{After, Pushed, UndoStack};
 use crate::document::{self, Document, FeatureId};
-use crate::file::{self, Workspace};
+use crate::file::{self, CLOSING_DROPS, Workspace};
 use crate::kernel::Kernel;
 use crate::recompute::{self, Model};
 use crate::timeline::Excepted;
@@ -141,7 +141,8 @@ pub(super) struct Snapshot {
 }
 
 /// What `format` put into a transaction's document: each feature it wrote another value
-/// for (a sketch's solve), as it wrote it, which reaches nothing while the feature still
+/// for (a sketch's solve), as it wrote it, each expression as its value then
+/// ([`document::written_features`]), which reaches nothing while the feature still
 /// holds it, as `format` reaches nothing outside a transaction; and whether it wrote at all,
 /// after which a commit compares the document's bytes, so a file not in canonical form is
 /// written in it, as `format` writes it outside one.
@@ -256,8 +257,8 @@ pub(super) struct SaveTo<'a> {
     pub(super) given: String,
     pub(super) replace: bool,
     pub(super) held: Vec<PathBuf>,
-    pub(super) holder: &'a dyn Fn(&Path) -> Option<SessionId>,
-    pub(super) reserve: &'a dyn Fn(&Path) -> Result<(), SessionId>,
+    pub(super) holder: &'a dyn Fn(&Path) -> Option<Taken>,
+    pub(super) reserve: &'a dyn Fn(&Path) -> Result<(), Taken>,
     pub(super) unreserve: &'a dyn Fn(&Path),
 }
 
@@ -310,8 +311,8 @@ impl SaveTo<'_> {
             .with_parameter("path")
             .with_suggestion(file::OWN_FILE_ADVICE));
         }
-        if let Some(holder) = (self.holder)(&target) {
-            return Err(held_elsewhere(&self.given, holder));
+        if let Some(taken) = (self.holder)(&target) {
+            return Err(held_elsewhere(&self.given, &taken));
         }
         if there.is_ok() && !self.replace {
             return Err(file::exists(given, "path"));
@@ -338,19 +339,27 @@ fn left_part_written(path: &str, old: &Path) -> Error {
     )
 }
 
-/// The refusal of a Save As to `given`, a file session `holder` holds or is opening.
-fn held_elsewhere(given: &str, holder: SessionId) -> Error {
-    Error::new(
+/// The refusal of a Save As to `given`, a file another session holds or is opening: with
+/// none there any more, that session may hold the last copy of its text (#524).
+fn held_elsewhere(given: &str, taken: &Taken) -> Error {
+    let holder = taken.holder;
+    let held = Error::new(
         ErrorCode::InvalidInput,
         format!(
             "{} is open in session {holder}",
             shown_path(Path::new(given))
         ),
     )
-    .with_parameter("path")
-    .with_suggestion(format!(
-        "give another path, or close session {holder} first"
-    ))
+    .with_parameter("path");
+    if taken.gone {
+        held.with_cause(gone_from(holder)).with_suggestion(format!(
+            "give another path; or, to save here, read session {holder}'s text first if it's wanted, with text at the revision its status gives, since closing {holder} drops it, then close {holder} and commit again"
+        ))
+    } else {
+        held.with_suggestion(format!(
+            "give another path, or close session {holder} first"
+        ))
+    }
 }
 
 /// The refusal of a `commit` with no path in session `id`, which is untitled (opened with
@@ -603,10 +612,9 @@ impl Reached {
 
     /// The features whose records only a commit writes, as `checking` says the session is
     /// as it's checked: those reached ([`get`](Self::get)) where a transaction's commit
-    /// writes them, and `format`, refused in a transaction, can't; none otherwise, where
-    /// what's reached is only what's carried from a save that couldn't write it, which a
-    /// `format` writes. Those whose missing fingerprint a check doesn't warn of
-    /// ([`crate::warnings`]).
+    /// writes them; none otherwise, where what's reached is only what's carried from a save
+    /// that couldn't write it, which a `format` writes. Those whose missing fingerprint a
+    /// check doesn't warn of ([`crate::warnings`]).
     ///
     /// For a model of the session's revision ([`Checking::Latest`]), exactly when a
     /// transaction is open now: not when the revision was, since a model published before a
@@ -916,9 +924,11 @@ impl<C: Kernel + 'static> Session<C> {
     /// records couldn't be written still carried. A document equal to the one `begin` saw
     /// is written nowhere, and the session's text is `begin`'s again (the file's as the
     /// session last read or wrote it), even if the file was found changed outside the
-    /// session (`changed_outside`, before the command), which then waits for no rebuild.
-    /// Refused, the transaction left open and nothing written, if none is open, the file
-    /// was found changed or gone before the command (a conflict, before any rebuild) or
+    /// session (`changed_outside`, before the command) or left part written by its own save:
+    /// it then waits for no rebuild. It says how it found the file ([`Committed::outside`],
+    /// #517), read again once a rebuild it waited for has ended. Refused, the transaction
+    /// left open and nothing written, if none is open, the file was found changed or gone
+    /// before the command (a conflict, before any rebuild) or
     /// unreadable (its `io_failed`), the model can't be had (the session closed, a
     /// recompute that failed, the commit cancelled), the canonical text is too long, or the
     /// save is (a file changed since: a conflict too). A kernel fault the model holds is
@@ -1108,31 +1118,39 @@ impl<C: Kernel + 'static> Session<C> {
         // the transaction, by bytes: it asked for canonical form, as outside one. The same
         // compare as `status.transaction.changed`'s ([`Snapshot::differs`]).
         let unchanged = !begun.differs(&text, &gated);
+        // A commit that writes nothing, saying how it found the file and what it couldn't
+        // fix. It's a transaction's, which it ends: an edit that changes nothing commits
+        // nothing.
+        let wrote_nothing = |path: String,
+                             outside: Option<FoundOutside>,
+                             problems: Problems|
+         -> Result<(Committed, Option<Arc<Gated>>), Problems> {
+            if through == Through::Transaction {
+                self.unwritten(stop, &begun, revision)?;
+            }
+            Ok((Committed::unwritten(path, outside, problems), None))
+        };
         // Found before the command, so before any rebuild for it. A commit that would write
         // nothing loses nothing, and ends as one does, without waiting for a rebuild: its
-        // problems the gate's alone.
+        // problems the gate's alone. (Never a Save As's, which isn't given what was found.)
         if let Some(outside) = changed_outside {
-            if !unchanged {
-                return Err(Problems::from(match outside {
-                    Outside::Changed(_) | Outside::TooLong | Outside::Gone(_) => {
-                        saver.conflict(&path)
-                    }
-                    Outside::Unreadable(error) => unread_by_commit(error),
-                }));
+            if unchanged {
+                return wrote_nothing(path, Some(outside.found()), gated.problems());
             }
-            // Only a transaction's commit is given what was found outside.
-            self.unwritten(stop, &begun, revision)?;
-            return Ok((Committed::unwritten(path, gated.problems()), None));
+            return Err(Problems::from(match outside {
+                Outside::Changed(_) | Outside::TooLong | Outside::Gone(_) => saver.conflict(&path),
+                Outside::Unreadable(error) => unread_by_commit(error),
+            }));
+        }
+        let writes_nothing = unchanged && to.is_none();
+        // The same over a file this session's own save left part written, which the read
+        // before the command takes as held: so a commit of nothing always reads it again.
+        if writes_nothing && let Some(found) = self.reread_outside() {
+            return wrote_nothing(path, Some(found), gated.problems());
         }
         let checked = match &*gated {
             Gated::Checked(checked) => checked,
-            refused if unchanged && to.is_none() => {
-                let problems = refused.problems();
-                if through == Through::Transaction {
-                    self.unwritten(stop, &begun, revision)?;
-                }
-                return Ok((Committed::unwritten(path, problems), None));
-            }
+            refused if writes_nothing => return wrote_nothing(path, None, refused.problems()),
             refused => return Err(refused.problems()),
         };
         let model = match through {
@@ -1151,11 +1169,10 @@ impl<C: Kernel + 'static> Session<C> {
             },
             &model.drifted(),
         )?;
-        if unchanged && to.is_none() {
-            if through == Through::Transaction {
-                self.unwritten(stop, &begun, revision)?;
-            }
-            return Ok((Committed::unwritten(path, formatted.problems), None));
+        if writes_nothing {
+            // Found again: another program may have written the file while the model was
+            // rebuilt, as a commit that writes finds as it saves.
+            return wrote_nothing(path, self.reread_outside(), formatted.problems);
         }
         let saved = Arc::new(formatted.text.into_bytes());
         let publish = formatted.resolved.is_empty();
@@ -1175,12 +1192,24 @@ impl<C: Kernel + 'static> Session<C> {
             Committed {
                 written: true,
                 path: to.map_or(path, |to| to.given.clone()),
+                outside: None,
                 refingerprinted: formatted.refingerprinted,
                 resolved: formatted.resolved,
                 problems: formatted.problems,
             },
             Some(written),
         ))
+    }
+
+    /// How the session's file is now, read again for a commit that writes nothing, if not
+    /// as the session last read or wrote it. It says no more than that: nothing's claimed,
+    /// reloaded, or marked, as the next command's own read does.
+    fn reread_outside(&self) -> Option<FoundOutside> {
+        match self.reread(Rereads::Always) {
+            Ok(reread) => reread?.found(),
+            // Its path leads out of the workspace now, so it isn't read.
+            Err(_) => Some(FoundOutside::Unreadable),
+        }
     }
 
     /// A commit that writes nothing (its document is the one `begin` saw, `begun`, at
@@ -1329,15 +1358,7 @@ impl<C: Kernel + 'static> Session<C> {
                 // What it wrote other values for, as it wrote them: reaching nothing.
                 let written: BTreeMap<FeatureId, document::Feature> =
                     match candidate.gated().document() {
-                        Ok(now) => document::changed_features(document, now)
-                            .into_iter()
-                            .filter_map(|id| {
-                                now.features
-                                    .iter()
-                                    .find(|feature| feature.id == id)
-                                    .map(|feature| (id, feature.clone()))
-                            })
-                            .collect(),
+                        Ok(now) => document::written_features(document, now),
                         Err(_) => BTreeMap::new(),
                     };
                 self.hold_then(stop, candidate, true, |held| {
@@ -1504,7 +1525,7 @@ impl<C: Kernel + 'static> Session<C> {
     }
 
     /// Before a queued command (decision 2), as `rereads` says: the session's file read
-    /// again through [`file::opened_and_read`] (one read, bounded as open's is) and
+    /// again through [`file::opened_and_read_io`] (one read, bounded as open's is) and
     /// compared, byte for byte, with what the session last read or wrote: bytes, not times,
     /// so a change that keeps the file's size and its modification time is found too. The
     /// file read is claimed with `claim`, as `open` claims it, so a file another session
@@ -1542,7 +1563,8 @@ impl<C: Kernel + 'static> Session<C> {
         }
     }
 
-    /// The session's file read again as `rereads` says, for [`reload_from`](Self::reload_from): none if
+    /// The session's file read again as `rereads` says, for [`reload_from`](Self::reload_from),
+    /// or for a commit that writes nothing to say what it finds ([`Reread::found`]): none if
     /// it isn't read (no file, or a command that doesn't read it here). Refused, nothing
     /// read, if its path now leads out of the workspace.
     pub(super) fn reread(&self, rereads: Rereads) -> Result<Option<Reread>, Problems> {
@@ -1572,7 +1594,7 @@ impl<C: Kernel + 'static> Session<C> {
         let Some(found_at) = leads_to(self.workspace.as_ref(), &resolved) else {
             return Err(Problems::from(Workspace::outside_now(Path::new(&path))));
         };
-        let read = file::opened_and_read(&resolved);
+        let read = file::opened_and_read_io(&resolved);
         Ok(Some(Reread {
             _span: span,
             path,
@@ -1593,16 +1615,18 @@ impl<C: Kernel + 'static> Session<C> {
         reread: Reread,
         claim: &dyn Fn(Claim<'_>) -> Result<(), Unclaimed>,
     ) -> Result<Reload, Problems> {
+        let found = reread.found();
         let Reread {
             _span,
             path,
             resolved,
             found_at,
-            held,
+            held: _,
             part_written,
             transaction,
             read,
         } = reread;
+        let read = read.map_err(file::unreadable);
         let claimed = |opened| {
             claim(Claim {
                 opened,
@@ -1611,11 +1635,8 @@ impl<C: Kernel + 'static> Session<C> {
             })
             .map_err(|unclaimed| Problems::from(unclaimed.rereading(&path)))
         };
-        let gone = || matches!(resolved.try_exists(), Ok(false));
         if part_written {
-            if let Ok((opened, now)) = read
-                && now == *held
-            {
+            if let (None, Ok((opened, _))) = (found, read) {
                 claimed(opened)?;
                 if let Some(file) = &mut self.held.session_changing().file {
                     file.part_written = None;
@@ -1625,41 +1646,43 @@ impl<C: Kernel + 'static> Session<C> {
             return Ok(Reload::AsHeld);
         }
         if transaction {
-            let outside = match read {
-                Ok((opened, now)) if now == *held => {
+            let outside = match (found, read) {
+                (None, Ok((opened, _))) => {
                     claimed(opened)?;
                     return Ok(Reload::AsHeld);
                 }
-                Ok((_, now)) if now.len() > MAX_INPUT_LEN => Outside::TooLong,
                 // Kept, for a read that names the file (`"disk"`): the one read made of it,
                 // claimed first, as outside a transaction, so another session's file (a link
                 // to its document put at the path) is never given as this session's.
-                Ok((opened, now)) => {
+                (Some(FoundOutside::Changed), Ok((opened, now))) => {
                     claimed(opened)?;
                     Outside::Changed(Arc::new(now))
                 }
-                Err(error) if gone() => Outside::Gone(of_file(&path, &error)),
-                Err(error) => Outside::Unreadable(of_file(&path, &error)),
+                // Read, but unreadable as a document: only one too long is.
+                (_, Ok(_)) => Outside::TooLong,
+                (Some(FoundOutside::Gone), Err(error)) => Outside::Gone(of_file(&path, &error)),
+                (_, Err(error)) => Outside::Unreadable(of_file(&path, &error)),
             };
             tracing::info!(session = %self.id, "the file changed outside the session, inside a transaction: not reloaded");
             return Ok(Reload::Outside(outside));
         }
         let (opened, now) = read.map_err(|error| {
-            let suggestion = if gone() {
+            let suggestion = if found == Some(FoundOutside::Gone) {
                 put_back(&path)
             } else {
                 format!(
-                    "make the file at {} a regular file this user may read, or close the session and open the file where it is now",
+                    "make the file at {} a regular file this user may read, or close the session and open the file where it is now: {CLOSING_DROPS}",
                     shown_path(Path::new(&path))
                 )
             };
             Problems::from(not_reloaded(of_file(&path, &error), suggestion))
         })?;
-        if now == *held {
+        if found.is_none() {
             claimed(opened)?;
             return Ok(Reload::AsHeld);
         }
-        if now.len() > MAX_INPUT_LEN {
+        // Read, but past what Silico reads of a document.
+        if found == Some(FoundOutside::Unreadable) {
             return Err(Problems::from(not_reloaded(
                 too_long(Path::new(&path)),
                 put_back(&path),
@@ -1753,7 +1776,7 @@ impl<C: Kernel + 'static> Session<C> {
     ) -> Result<PathBuf, Problems> {
         stop.settle()?;
         let target = to.target(self.workspace.as_ref(), own)?;
-        (to.reserve)(&target).map_err(|holder| held_elsewhere(&to.given, holder))?;
+        (to.reserve)(&target).map_err(|taken| held_elsewhere(&to.given, &taken))?;
         #[cfg(test)]
         self.writing.pass();
         // Written only where it was checked and claimed: a link put on its way since is
@@ -1889,7 +1912,7 @@ pub const NOT_RELOADED: &str =
 /// long, outside a transaction.
 pub(super) fn put_back(path: &str) -> String {
     format!(
-        "put the file back at {}, or close the session and open the file where it is now",
+        "put the file back at {}, or close the session and open the file where it is now: {CLOSING_DROPS}",
         shown_path(Path::new(path))
     )
 }
@@ -1990,7 +2013,8 @@ pub(super) enum Rereads {
     /// Outside a transaction only: inside one, the command runs on what the session holds.
     OutsideTransaction,
     /// Inside a transaction too, where nothing is reloaded: what's found is the command's
-    /// (`commit`'s to refuse, or a read's that names `"disk"`).
+    /// (`commit`'s to refuse, or, with nothing to write, to say; or a read's that names
+    /// `"disk"`).
     Always,
 }
 
@@ -2061,11 +2085,11 @@ pub(super) fn leads_to(workspace: Option<&Workspace>, resolved: &Path) -> Option
     }
 }
 
-/// The session's file as [`Session::reread`] read it, for [`Session::reload_from`]: its path
-/// as `open` was given it, as its links resolved then, and where it leads now; the bytes the
-/// session last read or wrote (`held`), as it read; whether its own save left it part
-/// written, and whether a transaction was open; and the read. The reload's span, entered as
-/// it read, lasts until what it read is taken.
+/// The session's file as [`Session::reread`] read it, for [`Session::reload_from`] and for a
+/// commit that writes nothing: its path as `open` was given it, as its links resolved then,
+/// and where it leads now; the bytes the session last read or wrote (`held`), as it read;
+/// whether its own save left it part written, and whether a transaction was open; and the
+/// read. The reload's span, entered as it read, lasts until what it read is taken.
 pub(super) struct Reread {
     _span: tracing::span::EnteredSpan,
     path: String,
@@ -2074,11 +2098,28 @@ pub(super) struct Reread {
     pub(super) held: Arc<Vec<u8>>,
     part_written: bool,
     transaction: bool,
-    pub(super) read: Result<(std::fs::File, Vec<u8>), Error>,
+    pub(super) read: std::io::Result<(std::fs::File, Vec<u8>)>,
+}
+
+impl Reread {
+    /// How the file was read, if not as the session last read or wrote it (`held`): every
+    /// command's rule of what a file changed outside is. The disk watch finds the same of
+    /// its own read, for `status`'s `disk`. One open decides: a file removed and made again
+    /// around it is gone or there, never misread.
+    fn found(&self) -> Option<FoundOutside> {
+        match &self.read {
+            Ok((_, now)) if *now == *self.held => None,
+            Ok((_, now)) if now.len() > MAX_INPUT_LEN => Some(FoundOutside::Unreadable),
+            Ok(_) => Some(FoundOutside::Changed),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(FoundOutside::Gone),
+            Err(_) => Some(FoundOutside::Unreadable),
+        }
+    }
 }
 
 /// A file found, inside a transaction, not as its session last read or wrote it: for a
-/// commit that would write, each but `Unreadable` a conflict.
+/// commit that would write, each but `Unreadable` a conflict; for one that wouldn't, what
+/// it says ([`found`](Self::found)).
 pub(super) enum Outside {
     /// It holds other bytes, these, at most what Silico reads of a document: what a read
     /// naming `"disk"` gives.
@@ -2090,6 +2131,18 @@ pub(super) enum Outside {
     Gone(Error),
     /// It couldn't be read, as the error, naming the file, says: an `io_failed`.
     Unreadable(Error),
+}
+
+impl Outside {
+    /// What a commit that writes nothing says of it ([`Committed::outside`]), as `status`'s
+    /// `disk` has it.
+    fn found(&self) -> FoundOutside {
+        match self {
+            Outside::Changed(_) => FoundOutside::Changed,
+            Outside::Gone(_) => FoundOutside::Gone,
+            Outside::TooLong | Outside::Unreadable(_) => FoundOutside::Unreadable,
+        }
+    }
 }
 
 /// A file read before a command ([`Session::reload`]), to be claimed for its session as

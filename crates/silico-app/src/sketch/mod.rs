@@ -459,13 +459,14 @@ pub struct SketchMode {
     pub panels: Option<Panels>,
     /// Where the Modify box open stands on the screen, as the last frame projected it.
     modify_screen: Option<Pos2>,
-    /// The pick tolerance, in millimetres, at the last frame's view's middle: what Smart
-    /// Dimension is given with a read or the Modify box, between pointer events.
+    /// The pick tolerance, in millimetres, at the last frame's view's middle: what a tool is
+    /// given with a read or the Modify box, between pointer events. Extend's hover on a read
+    /// takes it (`Tools::settle`); Smart Dimension keeps its pointer's own (#508).
     tolerance: f64,
     /// Which axes the pointer may take, as the last pointer event on the plane given to a
-    /// tool found them there ([`axes_at`]): what a tool is given with a read, the Modify
-    /// box, or a key, between pointer events, so Smart Dimension's hover worked out again
-    /// on a read takes no axis the pointer couldn't. Both before any.
+    /// tool found them there ([`axes_at`]): what an event whose place has none is given, and
+    /// what fills a tool's context between pointer events, where the core reads none (Smart
+    /// Dimension keeps its pointer's own, #508). Both before any.
     axes: Axes,
 }
 
@@ -877,6 +878,7 @@ impl SketchMode {
         self.edit_boxes += 1;
         self.edit_box = Some(EditBox {
             constraint: found.id,
+            was: text.clone(),
             text,
             unit,
             at: on,
@@ -889,7 +891,7 @@ impl SketchMode {
     /// The frame's left-button events given to the tool on, in the sketch's millimetres
     /// (through `to_plane`), each with the pick tolerance where it is and the axes it may
     /// take there, as the selection finds them ([`axes_at`], kept for the events with no
-    /// place on the plane and for a read or a key between them); then the pointer, if it
+    /// place on the plane); then the pointer, if it
     /// has moved since, as a hover, with the keys `held`. A press off the plane is none
     /// of the tool's; a release off it, or a press cancelled, ends the gesture with nothing
     /// added; a double-click off it ends a chain. With no read of the sketch to work
@@ -1380,6 +1382,23 @@ impl SketchMode {
             ModifyAction::Skip => DimensionEvent::Escape,
         };
         self.tools.dimension(&input, event);
+    }
+
+    /// Whether the Modify box open, a placed dimension's or Smart Dimension's, holds text the
+    /// person typed and hasn't sent: none if it's blank, or a placed dimension's as its box
+    /// opened.
+    pub fn unsent(&self) -> bool {
+        let text = match &self.edit_box {
+            Some(edit) => (!edit.sent && edit.text != edit.was).then_some(edit.text.as_str()),
+            None => self.tools.typed(),
+        };
+        text.is_some_and(|text| !text.trim().is_empty())
+    }
+
+    /// The Modify box open let go, its text with it.
+    pub fn drop_box(&mut self) {
+        self.edit_box = None;
+        self.tools.forget_pending();
     }
 
     /// The core's answer to a placed dimension's `set_field`, the session at `made`: taken

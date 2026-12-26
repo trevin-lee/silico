@@ -1,6 +1,6 @@
 [package]
 name = "silico-app-gpui"
-description = "Silico's app on GPUI, its spike: the viewport and the timeline over the core's commands (docs/design/gpui-port.md)"
+description = "Silico's app on GPUI: documents, the viewport, and the timeline over the core's commands (docs/design/gpui-port.md)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -307,3 +307,31 @@ fn depth_is_counted_as_the_design_counts_it() {
         error.message()
     );
 }
+
+#[test]
+fn a_rename_replaces_the_words_that_name_the_parameter_and_no_other() {
+    for (text, from, to, renamed) in [
+        ("=w", "w", "depth", Some("=depth")),
+        ("=w * w - w2 + wide", "w", "d", Some("=d * d - w2 + wide")),
+        // In a group, under a minus, on both sides, and in each argument of a call.
+        (
+            "=-(w + 1 mm) / max(2 * w, abs(w), 3 mm)",
+            "w",
+            "d",
+            Some("=-(d + 1 mm) / max(2 * d, abs(d), 3 mm)"),
+        ),
+        ("=3 * pitch - 2 mm", "w", "d", None),
+        // Names are exact.
+        ("=Width / 2", "width", "d", None),
+        ("=2 in + a", "a", "b", Some("=2 in + b")),
+    ] {
+        let expression = Expression::parse(text).unwrap();
+        assert_eq!(
+            expression.renamed(from, to).as_deref(),
+            renamed,
+            "{text}: {from} to {to}"
+        );
+        // Its own text is as it was.
+        assert_eq!(expression.canonical(), text);
+    }
+}

@@ -208,7 +208,7 @@ fn not_held(id: SessionId, way: Way, to: Revision, held: &[Revision]) -> Error {
     };
     let cause = match way {
         Way::Undo => {
-            "the stack dropped its oldest edits past its bound, or the revision is from before the transaction"
+            "the stack dropped its oldest edits past its bound, an edit after an undo dropped what was undone, or the revision was never one of the transaction's states"
         }
         Way::Redo => {
             "an edit after an undo drops what was undone, or the revision isn't one of the transaction's states the stack kept"
