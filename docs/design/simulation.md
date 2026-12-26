@@ -422,7 +422,7 @@ with k the stiffness's diagonal and the sum over every free direction. **It's a 
 
 **It only tells a fault from a doubt, and never what may be given.** The sum is over the whole body, so a limp strip loosens every node of the block it's cut from: beside a strip 1 mm thick, a load of 10⁻⁴ N lost whole from the block would pass.
 
-**What it rests on: 2,921 bodies, each held to its true answer** (**W5**), its corrections carried on till they came to nothing. They're blocks, plates, tubes, folded sheets, loosely held blocks, and strips out of blocks, drawn at random and meshed in rows, of up to 159,057 nodes. In 2,661 the corrections settle. A harness of its own, in Python and not in this repository, measured them, and the core's code was run beside it on 55 bodies with every ending among them: the same number of solves and the same verdict on each. In the 2,661:
+**What it rests on: 2,921 bodies, each held to its true answer** (**W5**), its corrections carried on till they came to nothing. They're blocks, plates, tubes, folded sheets, loosely held blocks, and strips out of blocks, drawn at random and meshed in rows, of up to 159,057 nodes. In 2,661 the corrections settle. A harness of its own, in Python and not in this repository, measured them, and the core's code was run beside it on 55 studies of 36 bodies, 23 of them with a fault put in and every ending among them: the same number of solves and the same verdict on each. In the 2,661:
 
 | | Bodies | The worst |
 |---|---|---|
@@ -451,7 +451,7 @@ with k the stiffness's diagonal and the sum over every free direction. **It's a 
 
 **A fault in the first deck of a study in doubt can be put right,** since what's missed is worked by the core, against the study's own loads. The answer is as good as any: of 486 faults put in ten bodies, 109 ended in an answer, and the worst of those is 2.3 × 10⁻⁵ off, where the sound study is 2.2 × 10⁻⁵. The others are refused, 312 of them as a fault. One that's in every deck comes back in each correction, so it's refused, or it shrinks with them.
 
-**So what's told depends on what raised the doubt.** `far` and `long` are the part's, and there a small fault can't be told from rounding: the log has it, and the user isn't told. **Where the balance alone raised it, on a part that's neither, the user is told,** by a note in the run's details, that the first solve didn't balance, was corrected, and should be reported: no sound body has done that, and a deck that drops one kind of load would, where the load is smaller than what a direct solve can leave, as beside a limp strip. A larger one is told as a fault. The answer is given all the same.
+**So what's told depends on what raised the doubt.** `far` and `long` are the part's, and there a small fault can't be told from rounding: the log has it, and the user isn't told. **Where the balance alone raised it, on a part that's neither, the user is told,** by a note in the run's details, that the first solve didn't balance, was corrected, and should be reported: no sound body has done that, and a deck that drops one kind of load would, where the load is smaller than what a direct solve can leave, as beside a limp strip. The answer is given all the same. A larger load dropped is a fault, and no answer.
 
 - **The result has** `solves`, `corrected`, the greatest correction as a share of the answer, and `doubt`, what raised it: any of `far`, `long`, and `balance`.
 - **The log has, for every solve,** which it is, what it reads against what a direct solve can leave, and for the first answer and each sum what it reads by the balance and which of its three parts governs; how much each correction changed the movements and the stresses; and how the study ended. All at the usual level, and a warning where the balance alone raised the doubt.
@@ -879,7 +879,7 @@ Every expected value is from outside the code: a hand calculation, a published b
 | A thick cylinder, radii 30 and 50, 20 long, 1 MPa inside, E 210,000, ν 0.3, as a quarter on three rollers, one end free | at the bore: hoop stress 2.125 MPa, von Mises 2.76417, and 3.46429 × 10⁻⁴ mm outward, floor 0.0005%, the digits': the answer is the solid's own. Its highest stress is on the bore's face, at r = 30 | smooth |
 | A stress with three distinct shears, from movements set by hand | each in its own place | exact |
 | Bending on two elements, by hand | each corner its own | exact |
-| NAFEMS LE10, its deck, solve, and stress alone, since no study can hold a curved face along x and y, or a line. Until the mesher's client is in, on a mesh made in rows, which needs no solid. The mesher needs one: a B-rep FreeCAD makes, no kernel request of Silico's drawing an ellipse, its outer face split at half its height so that the line it's held along is an edge | −5.38 MPa, within 1%: this mesh's own miss, 0.68%, rounded up. A line can't hold a solid, and gives more the finer the mesh is beside it, so −5.38 is one mesh's figure, no mesh gets near the stress's limit, and another mesh needs a bound of its own | published |
+| NAFEMS LE10, its deck, solve, and stress alone, since no study can hold a curved face along x and y, or a line. Until the mesher's client is in, on a mesh made in rows, which needs no solid. The mesher needs one: a B-rep FreeCAD makes, no kernel request of Silico's drawing an ellipse, its outer face split at half its height so that the line it's held along is an edge | −5.38 MPa, within 1%: this mesh's own miss, 0.68%, rounded up. A line can't hold a solid, and gives more the finer the mesh is beside it, so −5.38 is one mesh's figure, no mesh gets near the stress's limit, and another mesh needs a bound of its own. Its `long` is 1,659 where the line is 1,500 (7.4), so it's solved twice, and what's read moves in its twelfth digit | published |
 
 **What rounding does to a thin part** (7.4): each held at one end and pushed down at the other: a block 60 × 40 × 30; strips 300 × 20 × 1 and 300 × 12 × 0.3; the first strip moved to (1,000, 1,000, 1,000); a bar held all round for most of its length; and a plate 200 × 200 × 4 at 2 mm, over 200,000 nodes, since a block of so many would need more memory than half a hosted runner's: all given, each reaction by statics. And the three ways out of a doubt:
 
@@ -934,7 +934,7 @@ For frequencies, a bar 1,000 long with a section 10 × 10, and others. The bar's
   | A card misspelled or skipped | 7.2, its warning |
   | A value not finite; a file with no end mark, or no results | 7.2 |
   | A load or a modulus that isn't the core's, on a stout part, in one deck or in all | 7.4, a fault |
-  | A load left out of a study's first deck, smaller than a direct solve can leave there | 7.4, put right by the second solve, and the user told |
+  | A load left out of a study's first deck, smaller than a direct solve can leave there | 7.4, put right by the second solve; the user is told where the balance alone raised the doubt |
 
   Two of a brick's corners in one place is a deck the core can't write.
 
@@ -1003,6 +1003,8 @@ Designs whose words change with a step, none of them protected: docs/design/m4.1
 | Poisson's ratio of 0.48 to 0.4999, and of −0.3 to −0.99 | 30 | |
 | Bodies 10 m and 100 m from the origin | 30 | |
 | Rollers leaning together by 10⁻⁶·⁸ to 10⁻⁶ rad | 12 | |
+| A strip that carries no load, out of a block that does | One case of section 16.1's | What theory promises of a correction is least there: a quarter of the last is left, not its square |
+| A stress read from a corrected answer | One case of section 16.1's: a foil pulled along its length at ν 0, exact | The cases here read a corrected answer's reactions, and one end's movement |
 | Corrections on both platforms | 20 bodies | The same verdict and as many solves on each, but where a correction is within a factor of two of 0.1% |
 
 1. No answer given in doubt is over 0.1% off, and at most 1 in 100 are over 0.03%.
