@@ -582,11 +582,11 @@ fn a_view_a_hair_inside_or_outside_a_hundredth_in_azimuth_is_named_by_the_protot
 fn an_orbit_of_a_point_keeps_the_name_and_of_two_drops_it() {
     // Half a degree a point (`navigate::ORBIT_DEGREES_PER_POINT`): one point turns the view
     // 0.5° = 0.008727 rad, inside a hundredth; two turn it 1° = 0.017453, outside.
-    let one = crate::navigate::orbit(&front(), 1.0, 0.0).unwrap();
-    let two = crate::navigate::orbit(&front(), 2.0, 0.0).unwrap();
+    let one = silico_ui::navigate::orbit(&front(), 1.0, 0.0).unwrap();
+    let two = silico_ui::navigate::orbit(&front(), 2.0, 0.0).unwrap();
     assert_eq!(view_name(&one).as_deref(), Some("Front"));
     assert_eq!(view_name(&two), None);
-    let up_two = crate::navigate::orbit(&front(), 0.0, 2.0).unwrap();
+    let up_two = silico_ui::navigate::orbit(&front(), 0.0, 2.0).unwrap();
     assert_eq!(view_name(&up_two), None);
 }
 

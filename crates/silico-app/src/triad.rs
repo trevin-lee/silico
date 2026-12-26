@@ -38,11 +38,11 @@
 //! overlay draws it first), and the label over that (the prototype's is HTML over the
 //! overlay), the label's words a label in the accessibility tree too.
 
-use eframe::egui::{FontId, Galley, Painter, Pos2, Rect, Shape, Stroke, pos2};
+use eframe::egui::{FontId, Galley, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2};
 use silico_core::views::NamedView;
 use silico_protocol::Camera;
+use silico_ui::navigate;
 
-use crate::navigate;
 use crate::theme;
 
 /// One of the triad's axes, as drawn.
@@ -94,7 +94,7 @@ pub fn triad(camera: &Camera, rect: Rect) -> Option<Triad> {
     let across = |k: usize, scale: f64| {
         let mut unit = [0.0; 3];
         unit[k] = 1.0;
-        navigate::screen_offset(&frame, unit, scale)
+        Vec2::from(navigate::screen_offset(&frame, unit, scale))
     };
     let axis = |k: usize, letter: &'static str, colour: theme::Rgba8| TriadAxis {
         letter,

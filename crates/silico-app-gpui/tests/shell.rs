@@ -737,16 +737,16 @@ fn a_document_is_made_edited_saved_and_closed_by_the_keys_and_the_dialogs() {
             until(vcx, &shell, "the two blocks are read", |s, _| {
                 s.viewport().bodies() == 2 && s.timeline().entries().len() == 2
             });
-            let moved =
-                vcx.update(|_, cx| {
-                    shell.update(cx, |s, _| {
-                        let viewport = s.viewport_mut();
-                        assert!(viewport.navigate(|camera| {
-                            silico_render::navigate::orbit(camera, 30.0, 10.0)
-                        }));
-                        viewport.camera().cloned()
-                    })
-                });
+            let moved = vcx.update(|_, cx| {
+                shell.update(cx, |s, _| {
+                    let viewport = s.viewport_mut();
+                    assert!(
+                        viewport
+                            .navigate(|camera| { silico_ui::navigate::orbit(camera, 30.0, 10.0) })
+                    );
+                    viewport.camera().cloned()
+                })
+            });
             press(vcx, &shell, "document-s1");
             assert_eq!(read(vcx, &shell, |s, _| s.session().copied()), Some(id));
             until(vcx, &shell, "the block is read again", |s, _| {

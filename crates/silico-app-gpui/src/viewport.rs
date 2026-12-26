@@ -1139,7 +1139,7 @@ mod tests {
 
     use crate::gpu::Pick;
     use crate::testing::opened;
-    use silico_render::navigate;
+    use silico_ui::navigate;
 
     /// A viewport on a device that never starts, holding one body of one face, one edge,
     /// and one vertex, its click's picking asked by frame `frame` at `rect`; and the start's
@@ -1453,7 +1453,7 @@ mod tests {
         );
         assert_eq!(Some(&second), viewport.home.as_ref());
         // Navigated, it stays where it was moved to, Home the read's.
-        assert!(viewport.navigate(|camera| { silico_render::navigate::orbit(camera, 30.0, 10.0) }));
+        assert!(viewport.navigate(|camera| { silico_ui::navigate::orbit(camera, 30.0, 10.0) }));
         let moved = viewport.camera().cloned().unwrap();
         read(&mut viewport, [200, 100]);
         assert_eq!(viewport.camera(), Some(&moved));

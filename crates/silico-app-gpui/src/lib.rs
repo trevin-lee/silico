@@ -38,7 +38,7 @@ use gpui::{
 use silico_core::command::{Revision, SessionId, Sessions};
 use silico_core::kernel::Clients;
 use silico_core::views::NamedView;
-use silico_render::navigate;
+use silico_ui::navigate;
 use silico_ui::pane_widths::{Kept, KeptLayout};
 use silico_ui::wake::IDLE_FRAME;
 

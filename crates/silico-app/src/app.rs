@@ -346,7 +346,7 @@ fn sketch_inset(
     pixels_per_point: f32,
     canvas: Option<egui::Rect>,
     panels: Option<sketch::Panels>,
-) -> crate::navigate::Inset {
+) -> silico_ui::navigate::Inset {
     let (top, right) = match (canvas, panels) {
         (Some(canvas), Some(sketch::Panels { bar, palette })) => (
             (bar.bottom() - canvas.top()) + (bar.top() - canvas.top()),
@@ -360,7 +360,7 @@ fn sketch_inset(
     // Up to a whole pixel, so a band covers its panel; a few hundred at most, and the cast
     // saturates past u32 anyway.
     let pixels = |points: f32| (points * pixels_per_point).ceil().max(0.0) as u32;
-    crate::navigate::Inset {
+    silico_ui::navigate::Inset {
         top: pixels(top),
         right: pixels(right),
         bottom: 0,
@@ -4577,9 +4577,9 @@ mod tests {
 
     #[test]
     fn sketch_modes_bands_are_the_drawn_panels_and_as_far_again_in_pixels_rounded_up() {
-        use crate::navigate::Inset;
         use crate::sketch::Panels;
         use eframe::egui::{Rect, pos2};
+        use silico_ui::navigate::Inset;
         // A canvas from (200, 100) to (1000, 700) points; the bar 10 below its top and 32
         // tall, the palette 12 in from its right and 212 wide.
         let canvas = Rect::from_min_max(pos2(200.0, 100.0), pos2(1000.0, 700.0));

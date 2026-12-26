@@ -50,8 +50,8 @@ use silico_ui::theme::{self as ui, rgba8};
 // The values the GPUI app shares (`silico_ui::theme`), as they are, since the renderer takes
 // them so (`rgb_of` for those it takes without their alpha).
 pub use silico_ui::theme::{
-    AXIS_X, AXIS_Y, AXIS_Z, Rgba8, VIEWPORT_BG_BOTTOM, VIEWPORT_BG_TOP, VIEWPORT_BODY,
-    VIEWPORT_EDGE, VIEWPORT_EDGE_WIDTH, VIEWPORT_HOVER_EDGE, VIEWPORT_HOVER_TINT,
+    AXIS_X, AXIS_Y, AXIS_Z, Rgba8, VIEW_TRANSITION_SECONDS, VIEWPORT_BG_BOTTOM, VIEWPORT_BG_TOP,
+    VIEWPORT_BODY, VIEWPORT_EDGE, VIEWPORT_EDGE_WIDTH, VIEWPORT_HOVER_EDGE, VIEWPORT_HOVER_TINT,
     VIEWPORT_HOVER_TINT_AMOUNT, VIEWPORT_SELECTION_EDGE, VIEWPORT_SELECTION_EDGE_WIDTH,
     VIEWPORT_SELECTION_TINT, VIEWPORT_SELECTION_TINT_AMOUNT, VIEWPORT_SKETCH_WIDTH, rgb_of,
 };
@@ -738,13 +738,6 @@ pub const TOOLTIP_SHADOW: Shadow = Shadow {
     spread: 0,
     color: with_alpha(GRAY_0, 153),
 };
-
-/// How long a view transition takes, in seconds (DESIGN.md's *egui mapping*: "a 200 ms view
-/// transition"; the prototype's `animateTo` takes 220 ms by default, DESIGN.md the 200):
-/// Home, Fit, a named view, a ViewCube click, and Look At ease to their view over it
-/// (`crate::transition`). The app's own, not egui's `animation_time`, which only says
-/// whether the view moves at all (0: it jumps).
-pub const VIEW_TRANSITION_SECONDS: f64 = 0.2;
 
 /// The ViewCube's side, and its margin from the canvas's top and right (the prototype's
 /// viewport.js:101, `CUBE` and `CUBE_M`).
