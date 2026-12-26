@@ -50,8 +50,8 @@ use silico_ui::theme::{self as ui, rgba8};
 // The values the GPUI app shares (`silico_ui::theme`), as they are, since the renderer takes
 // them so (`rgb_of` for those it takes without their alpha).
 pub use silico_ui::theme::{
-    AXIS_X, AXIS_Y, AXIS_Z, Rgba8, VIEWPORT_BG_BOTTOM, VIEWPORT_BG_TOP, VIEWPORT_BODY,
-    VIEWPORT_EDGE, VIEWPORT_EDGE_WIDTH, VIEWPORT_HOVER_EDGE, VIEWPORT_HOVER_TINT,
+    AXIS_X, AXIS_Y, AXIS_Z, Rgba8, VIEW_TRANSITION_SECONDS, VIEWPORT_BG_BOTTOM, VIEWPORT_BG_TOP,
+    VIEWPORT_BODY, VIEWPORT_EDGE, VIEWPORT_EDGE_WIDTH, VIEWPORT_HOVER_EDGE, VIEWPORT_HOVER_TINT,
     VIEWPORT_HOVER_TINT_AMOUNT, VIEWPORT_SELECTION_EDGE, VIEWPORT_SELECTION_EDGE_WIDTH,
     VIEWPORT_SELECTION_TINT, VIEWPORT_SELECTION_TINT_AMOUNT, VIEWPORT_SKETCH_WIDTH, rgb_of,
 };
@@ -171,9 +171,9 @@ pub const TEXT_ROW: Color32 = color32(ui::TEXT_ROW);
 /// A hovered browser row's name (Gray.800; the prototype's `.row:hover`).
 pub const TEXT_ROW_HOVER: Color32 = GRAY_800;
 /// Body text (`text_default`, Gray.750).
-pub const TEXT_DEFAULT: Color32 = GRAY_750;
+pub const TEXT_DEFAULT: Color32 = color32(ui::TEXT_DEFAULT);
 /// Titles, and values that matter (`text_strong`, Gray.1000).
-pub const TEXT_STRONG: Color32 = GRAY_1000;
+pub const TEXT_STRONG: Color32 = color32(ui::TEXT_STRONG);
 
 // ---- Selection and focus ----
 
@@ -610,11 +610,9 @@ pub const VIEW_PADDING: i8 = 12;
 /// The space between items (`item_spacing`).
 pub const ITEM_SPACING: f32 = 8.0;
 
-/// The application bar's height: `re_ui`'s 28, and 2 for macOS's traffic lights.
-pub const TOP_BAR_HEIGHT: f32 = 30.0;
+pub use silico_ui::theme::TOP_BAR_HEIGHT;
 
-/// A pane's title row, and a tab bar's (`title_bar_height`).
-pub const TITLE_BAR_HEIGHT: f32 = 24.0;
+pub use silico_ui::theme::TITLE_BAR_HEIGHT;
 
 /// A row of the browser, or an entry of the timeline (`list_item_height`).
 pub const LIST_ITEM_HEIGHT: f32 = 24.0;
@@ -631,11 +629,9 @@ pub const TOOLBAR_PANELS_HEIGHT: f32 = 52.0;
 /// A toolbar button's side; its icon is `icons::TOOLBAR_ICON_SIZE`.
 pub const TOOLBAR_BUTTON_SIZE: f32 = 30.0;
 
-/// The timeline's height.
-pub const TIMELINE_HEIGHT: f32 = 40.0;
+pub use silico_ui::theme::TIMELINE_HEIGHT;
 
-/// The status bar's height.
-pub const STATUS_BAR_HEIGHT: f32 = 24.0;
+pub use silico_ui::theme::STATUS_BAR_HEIGHT;
 
 /// A text field's height.
 pub const FIELD_HEIGHT: f32 = 22.0;
@@ -742,13 +738,6 @@ pub const TOOLTIP_SHADOW: Shadow = Shadow {
     spread: 0,
     color: with_alpha(GRAY_0, 153),
 };
-
-/// How long a view transition takes, in seconds (DESIGN.md's *egui mapping*: "a 200 ms view
-/// transition"; the prototype's `animateTo` takes 220 ms by default, DESIGN.md the 200):
-/// Home, Fit, a named view, a ViewCube click, and Look At ease to their view over it
-/// (`crate::transition`). The app's own, not egui's `animation_time`, which only says
-/// whether the view moves at all (0: it jumps).
-pub const VIEW_TRANSITION_SECONDS: f64 = 0.2;
 
 /// The ViewCube's side, and its margin from the canvas's top and right (the prototype's
 /// viewport.js:101, `CUBE` and `CUBE_M`).
@@ -1751,25 +1740,21 @@ pub const SEARCH_FOOT_TEXT: Color32 = TEXT_SUBDUED;
 
 // ---- Banners over the canvas (`.canvas-banner`) ----
 
-/// A banner's place over the canvas: 10 from its left and top, 148 from its right, clear of
-/// the ViewCube (`.canvas-banner { left: 10px; top: 10px }`, and `right: 148px` as
+pub use silico_ui::theme::BANNER_MARGIN;
+/// A banner's place from the canvas's right, clear of the ViewCube (`right: 148px` as
 /// `renderBanner` sets it).
-pub const BANNER_MARGIN: f32 = 10.0;
 pub const BANNER_MARGIN_RIGHT: f32 = 148.0;
-/// Where the prototype gives no rule (its canvas is never narrow), proposals: the least
-/// width a banner keeps beside the ViewCube, below which it takes the canvas's width but
-/// [`BANNER_MARGIN`] at each side; and the least room its words keep beside its buttons,
-/// below which the buttons go under the words, [`BANNER_ACTION_GAP`] under them, in rows
-/// as they fit, the words never narrower than this.
-pub const BANNER_MIN_WIDTH: f32 = 320.0;
+pub use silico_ui::theme::BANNER_MIN_WIDTH;
+/// The least room a banner's words keep beside its buttons, a proposal (the prototype's
+/// canvas is never narrow): below it the buttons go under the words, [`BANNER_ACTION_GAP`]
+/// under them, in rows as they fit, the words never narrower than this.
 pub const BANNER_WORDS_MIN_WIDTH: f32 = 200.0;
 
 // ---- The window's least size ----
 
-/// The canvas's least size: room for a banner at its least width, [`BANNER_MIN_WIDTH`],
-/// [`BANNER_MARGIN`] at each side (340); and for the ViewCube, [`VIEW_CUBE_MARGIN`] from
-/// the top, over the navigation bar, [`NAVIGATION_BAR_MARGIN`] above and below it (164).
-pub const CANVAS_MIN_WIDTH: f32 = BANNER_MIN_WIDTH + 2.0 * BANNER_MARGIN;
+pub use silico_ui::theme::CANVAS_MIN_WIDTH;
+/// The canvas's least height: room for the ViewCube, [`VIEW_CUBE_MARGIN`] from the top, over
+/// the navigation bar, [`NAVIGATION_BAR_MARGIN`] above and below it (164).
 pub const CANVAS_MIN_HEIGHT: f32 = VIEW_CUBE_MARGIN
     + VIEW_CUBE_SIDE
     + NAVIGATION_BAR_MARGIN
@@ -1932,8 +1917,7 @@ pub const START_DROP_NOTE_DASH_GAP: f32 = 3.0;
 pub const BODY_SIZE: f32 = 12.0;
 /// Body text's line height, for a caller's `RichText::line_height` (egui's style has none).
 pub const BODY_LINE_HEIGHT: f32 = 16.0;
-/// Section headers, uppercase, and small text.
-pub const HEADER_SIZE: f32 = 11.0;
+pub use silico_ui::theme::HEADER_SIZE;
 /// The extra space between letters set in capitals (`text-transform: uppercase;
 /// letter-spacing: .5px`): the start page's section headers, and the toolbar's workspace,
 /// tabs, and panels' labels and drop-downs' headings.

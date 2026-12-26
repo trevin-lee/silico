@@ -248,10 +248,15 @@ pub fn format_number(value: f64) -> String {
 
 /// A measured number for a message, to six significant digits and then as
 /// [`format_number`] writes it: `3` for 3.0000001, `0.123457` for 0.123456789, `2.3e-7` for
-/// 2.3e-7, never `0` for a small one. Rounded by Rust's exponent form, which rounds correctly,
-/// and read back exactly.
+/// 2.3e-7, never `0` for a small one.
 pub fn format_significant(value: f64) -> String {
-    format_number(format!("{value:.5e}").parse().unwrap_or(value))
+    format_number(round_significant(value))
+}
+
+/// `value` to six significant digits, as [`format_significant`] writes it: rounded by Rust's
+/// exponent form, which rounds correctly, and read back exactly.
+pub fn round_significant(value: f64) -> f64 {
+    format!("{value:.5e}").parse().unwrap_or(value)
 }
 
 /// Whether a move by `offset` (x, y, z) is allowed: each component finite and at most

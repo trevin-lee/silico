@@ -22,6 +22,9 @@ use silico_core::extend::End;
 use silico_core::kernel::Clients;
 use silico_core::sketch_tools::{AddToken, OfferChoice, OfferRequest, RelateEdit, RelationTool};
 use silico_core::timeline::{Entry, Health};
+use silico_ui::words::{nothing_to_save_words, saved_words};
+
+pub use silico_ui::words::said;
 
 use crate::changes::{self, Changes};
 use crate::dialog::{Dialog, Kind, Standing, feature_node, quoted};
@@ -791,20 +794,6 @@ pub fn stepped_words(undo: bool, label: Option<&str>) -> String {
     }
 }
 
-/// What Save says of a document that matches its file, `name` (the prototype's `save`).
-pub fn nothing_to_save_words(name: &str) -> String {
-    format!("Nothing to save: {name} matches the file.")
-}
-
-/// What a save says once it has written `name`, the session at `revision` after it, if its
-/// answer says (the prototype's `save`, with its check icon).
-pub fn saved_words(name: &str, revision: Option<u64>) -> String {
-    match revision {
-        Some(revision) => format!("Saved {name} (revision {revision})"),
-        None => format!("Saved {name}"),
-    }
-}
-
 /// How far a rebuild the person stopped got, once `status` says it stopped: as `status`
 /// counts its plan's steps, or not counted (`status` gives no count).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1012,11 +1001,10 @@ enum Under {
         sent_at: Revision,
         running: Running<Begun>,
     },
-    /// A commit, and whether `status` had last found the file unchanged as it was sent.
+    /// A commit.
     Commit {
         running: Running<Committed>,
         then_close: bool,
-        matched: bool,
     },
     /// A rollback, and what Cancel or revert it lands ([`Tab::land`]) where it answers.
     Rollback {
@@ -2008,17 +1996,6 @@ fn in_timeline_order(features: &mut [FeatureId], entries: &[Entry]) {
     });
 }
 
-/// What a refusal says to the person: its first error's message and suggestion.
-pub fn said(problems: &Problems) -> String {
-    problems.errors().first().map_or_else(
-        || "refused".to_owned(),
-        |error| match error.suggestion() {
-            Some(suggestion) => format!("{} ({suggestion})", error.message()),
-            None => error.message().to_owned(),
-        },
-    )
-}
-
 impl Tab {
     /// The tab of a session `open` opened, with the gate's problems it found.
     pub fn opened(id: SessionId, path: String, problems: &Problems) -> Self {
@@ -2616,25 +2593,25 @@ impl Tab {
             }
             CanvasAct::Hide(id) => self.toggle_shown(Hideable::Feature(id)),
             CanvasAct::Fit => self.view.ask(ViewAsk::Fit),
-            CanvasAct::Home => self.view.ask(ViewAsk::Named(crate::navigate::HOME)),
+            CanvasAct::Home => self.view.ask(ViewAsk::Named(silico_ui::navigate::HOME)),
             CanvasAct::ClearSelection => self.selection.clear(),
             CanvasAct::CreateSketch => self.begin_plane_pick(),
         }
     }
 
-    /// What sketch mode adds to the view's fits this frame ([`crate::navigate::Framing`]):
+    /// What sketch mode adds to the view's fits this frame ([`silico_ui::navigate::Framing`]):
     /// the open sketch's geometry, and `inset`, the bands its bar and palette cover, in the
     /// canvas's pixels; nothing outside sketch mode.
-    pub fn frame_view(&mut self, inset: crate::navigate::Inset) {
-        let framing = self
-            .sketch
-            .as_ref()
-            .map_or_else(crate::navigate::Framing::default, |mode| {
-                crate::navigate::Framing {
-                    sketch_box: mode.model_box(),
-                    inset,
-                }
-            });
+    pub fn frame_view(&mut self, inset: silico_ui::navigate::Inset) {
+        let framing =
+            self.sketch
+                .as_ref()
+                .map_or_else(silico_ui::navigate::Framing::default, |mode| {
+                    silico_ui::navigate::Framing {
+                        sketch_box: mode.model_box(),
+                        inset,
+                    }
+                });
         self.view.frame_with(framing);
     }
 
@@ -4082,7 +4059,6 @@ impl Tab {
             Under::Commit {
                 running,
                 then_close,
-                matched,
             } => match running.try_take() {
                 Ok(response) => {
                     self.reload_after_end(sessions, response.session.as_ref());
@@ -4090,28 +4066,22 @@ impl Tab {
                     // Said once the core has answered (the prototype's `save`): what it
                     // wrote, and the session's revision after it; or, finding the document
                     // the one `begin` saw, that it wrote nothing, and the file matches, if
-                    // that's known: `status` found it unchanged as the commit was sent and
-                    // finds it so now, at the commit's revision (no reload since). The core
-                    // writes nothing too of a file changed or gone since (an unchanged
-                    // transaction loses nothing), which the reload's banner tells. Not of a
-                    // save to close, whose tab goes.
+                    // the commit's own read found it so. The core writes nothing too of a
+                    // file changed or gone since (an unchanged transaction loses nothing),
+                    // and says so (`outside`): the reload's banner tells of a change it
+                    // reloads, and the status bar of any other. Not of a save to close,
+                    // whose tab goes.
                     if let Ok(committed) = &response.result
                         && !then_close
                     {
                         let name = self.name().to_owned();
-                        let matches = matched
-                            && self.disk_unchanged()
-                            && response
-                                .session
-                                .as_ref()
-                                .is_some_and(|session| session.revision == self.status_revision);
                         let toast = if committed.written {
                             let revision = response
                                 .session
                                 .as_ref()
                                 .map(|session| session.revision.number());
                             Some(Toast::check(saved_words(&name, revision)))
-                        } else if matches {
+                        } else if committed.outside.is_none() {
                             Some(Toast::info(nothing_to_save_words(&name)))
                         } else {
                             None
@@ -4126,7 +4096,6 @@ impl Tab {
                 Err(running) => Some(Under::Commit {
                     running,
                     then_close,
-                    matched,
                 }),
             },
             Under::SaveAs {
@@ -5643,7 +5612,6 @@ impl Tab {
                     self.under.push(Under::Commit {
                         running: sessions.commit(&self.id),
                         then_close,
-                        matched: self.disk_unchanged(),
                     });
                 }
                 Queued::Step {
@@ -11815,7 +11783,7 @@ mod tests {
         let frame = |left: Vec<LeftEvent>| ViewFrame {
             session,
             rect,
-            camera: crate::navigate::HOME.camera(crate::navigate::NO_BOX, 100, 100),
+            camera: silico_ui::navigate::HOME.camera(silico_ui::navigate::NO_BOX, 100, 100),
             size_px: [100, 100],
             pixels_per_point: 1.0,
             pointer_px: None,
@@ -14651,41 +14619,40 @@ mod tests {
     }
 
     #[test]
-    fn a_commit_that_writes_nothing_says_the_file_matches_only_if_status_still_finds_it_so() {
-        // The file found unchanged as the commit is sent, but `status` giving no comparison
-        // as its answer is taken (each answer taken here by hand, `status` held so): "matches
-        // the file" isn't said. Once it's found so at both, at the commit's revision, it is.
+    fn a_commit_that_writes_nothing_says_the_file_matches_by_its_own_read_not_by_status() {
+        // #517: what `status` last found, held here through each answer taken, is of an
+        // earlier comparison; the commit's own read decides. With no comparison ended and the
+        // file as the session holds it, "matches the file" is said; with `status` still
+        // saying unchanged and the file another program's by then, it isn't.
         use crate::toast::Kind::Info;
-        let (_dir, sessions, mut tab) = opened_on(BLOCK, |_| {});
-        polled_until(&mut tab, &sessions, |tab| tab.timeline.is_some());
-        renamed_and_undone(&mut tab, &sessions);
-        set_disk(&mut tab, Some(Disk::Unchanged));
-        tab.save(&sessions, false);
-        assert_eq!(tab.saves, 1, "the commit sent, the file found unchanged");
-        let at = tab.revision;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while !tab.under.is_empty() {
-            set_disk(&mut tab, None);
-            tab.take_answers(&sessions);
-            assert!(std::time::Instant::now() < deadline, "never answered");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        // Answered, writing nothing, at the same revision as `status` was read at.
-        assert!(!tab.transaction);
-        assert_eq!((tab.revision, tab.status_revision), (at, at));
-        assert_eq!(toasts_said(tab.take_toasts()), []);
-        // The matching case, with the watch: said.
-        let (_dir, sessions, _path, mut tab) = opened_watching(BLOCK);
-        renamed_and_undone(&mut tab, &sessions);
-        tab.save(&sessions, false);
-        polled_until(&mut tab, &sessions, |tab| tab.quiet() && !tab.transaction);
-        assert_eq!(
-            toasts_said(tab.take_toasts()),
-            [(
-                "Nothing to save: part.silico matches the file.".to_owned(),
-                Info
-            )]
+        let matches = (
+            "Nothing to save: part.silico matches the file.".to_owned(),
+            Info,
         );
+        for (status, rewritten, said) in [
+            (None, false, vec![matches]),
+            (Some(Disk::Unchanged), true, vec![]),
+        ] {
+            let (dir, sessions, mut tab) = opened_on(BLOCK, |_| {});
+            polled_until(&mut tab, &sessions, |tab| tab.timeline.is_some());
+            renamed_and_undone(&mut tab, &sessions);
+            if rewritten {
+                let bolt = BLOCK.replace("\"Pin\"", "\"Bolt\"");
+                written_by_another_program(&dir.path().join("part.silico"), &bolt);
+            }
+            set_disk(&mut tab, status);
+            tab.save(&sessions, false);
+            assert_eq!(tab.saves, 1, "the commit sent");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while !tab.under.is_empty() {
+                set_disk(&mut tab, status);
+                tab.take_answers(&sessions);
+                assert!(std::time::Instant::now() < deadline, "never answered");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(!tab.transaction);
+            assert_eq!(toasts_said(tab.take_toasts()), said, "{status:?}");
+        }
     }
 
     #[test]

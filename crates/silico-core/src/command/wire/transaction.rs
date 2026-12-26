@@ -14,7 +14,8 @@ use schemars::JsonSchema;
 use super::{ErrorSchema, Json, RequestFields, ToWire, problems, wire_shape};
 use crate::command::session::SESSION_ID_PATTERN;
 use crate::command::{
-    Begun, Committed, Problems, Reformatted, Revision, RolledBack, SessionId, Stepped, Transaction,
+    Begun, Committed, FoundOutside, Problems, Reformatted, Revision, RolledBack, SessionId,
+    Stepped, Transaction,
 };
 use crate::document::json::Node;
 use crate::document::{FeatureId, PROBLEMS_LISTED};
@@ -209,13 +210,18 @@ impl ToWire for Stepped {
 
 impl ToWire for Committed {
     /// `commit`'s result, and the commit an edit outside a transaction holds: whether the
-    /// file was written, its path, the features refingerprinted and the sketches re-solved,
-    /// and the problems it couldn't fix.
+    /// file was written, its path, how a commit that wrote nothing found it, if not as the
+    /// session holds it, the features refingerprinted and the sketches re-solved, and the
+    /// problems it couldn't fix.
     fn to_wire(&self) -> Json<'_> {
         let (problems, problems_total) = problems(&self.problems);
         Json::object([
             ("written", Json::bool(self.written)),
             ("path", Json::str(&self.path)),
+            (
+                "outside",
+                Json::or_null(self.outside, |found| Json::str(found.word())),
+            ),
             ("refingerprinted", Json::ids(&self.refingerprinted)),
             ("resolved", Json::ids(&self.resolved)),
             ("problems", problems),
@@ -313,6 +319,19 @@ pub struct CommitRequestSchema {
     pub replace: bool,
 }
 
+/// A commit's `outside`: one of [`FoundOutside`]'s words, in their order, or null.
+fn outside_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let words: Vec<serde_json::Value> = FoundOutside::ALL
+        .iter()
+        .map(|found| serde_json::Value::from(found.word()))
+        .chain([serde_json::Value::Null])
+        .collect();
+    schemars::json_schema!({
+        "type": ["string", "null"],
+        "enum": words,
+    })
+}
+
 /// What a commit did: `commit`'s result, and the commit an edit made outside a transaction
 /// holds (each such edit is saved as its own transaction).
 #[derive(JsonSchema)]
@@ -323,6 +342,13 @@ pub struct CommitResultSchema {
     pub written: bool,
     /// The document's path, as `open` was given it, or, after a Save As, as the commit was.
     pub path: String,
+    /// What the commit's read of the session's file found, where the commit wrote nothing
+    /// and the file isn't as the session last read or wrote it: `changed` (other bytes,
+    /// those this session's own save left part written among them), `gone`, or `unreadable`
+    /// (past what Silico reads of a document too), as `status`'s `disk` names them. Null
+    /// where the file is as the session holds it, and whenever the commit wrote.
+    #[schemars(schema_with = "outside_schema")]
+    pub outside: Option<String>,
     /// The features the edits reached whose fingerprints were written anew, in timeline
     /// order.
     pub refingerprinted: Vec<FeatureId>,

@@ -38,16 +38,16 @@ use silico_core::kernel::Clients;
 use silico_core::recompute::Key;
 use silico_core::views::{NAMED_VIEWS, NamedView, half_pixel_at, meshing_depth};
 use silico_protocol::{Camera, MAX_RENDER_SIDE, Mesh, Projection};
+use silico_ui::navigate::{self, HOME, NO_BOX};
+use silico_ui::transition::{Motion, Step, Transition};
 
 use crate::bar;
 use crate::icons::Icon;
 use crate::menu::{self, Checked};
-use crate::navigate::{self, HOME, NO_BOX};
 use crate::renderer::{Change, Element, FrameData, Picking, PixelRect, Present, Tint};
 use crate::shortcuts::Command;
 use crate::tab::Tab;
 use crate::theme;
-use crate::transition::{Motion, Step, Transition};
 
 /// The first delay before a read refused for the moment is asked again; each refusal after
 /// it doubles it, up to [`RETRY_MOST`].
@@ -587,7 +587,7 @@ pub struct View {
     pub(crate) wheel_held: bool,
     /// What sketch mode adds to a fit, as the tab last set it.
     framing: navigate::Framing,
-    /// A view transition under way (`crate::transition`): Home, Fit, a named view, a
+    /// A view transition under way (`silico_ui::transition`): Home, Fit, a named view, a
     /// ViewCube click, or Look At easing to its view, `camera` the camera drawn this frame.
     transition: Option<Transition>,
 }
@@ -1797,7 +1797,7 @@ impl View {
         // The canvas's own middle double-click (`crate::clicks`), whatever was clicked just
         // before; its clicks counted every frame, a view asked for or not.
         let middle_double = crate::clicks::double_clicked_by(response, PointerButton::Middle);
-        let motion = Motion::of(ui.ctx());
+        let motion = motion_of(ui.ctx());
         match self.asked.take() {
             Some(Wanted::Ask(ask)) => self.give(ask, size_px, motion),
             Some(Wanted::Camera(camera)) => {
@@ -2023,6 +2023,22 @@ impl Drawing {
         if let Some(present) = &mut self.present {
             present.present(painter, rect, changes, frame);
         }
+    }
+}
+
+/// How a view asked for this frame moves to it, as egui's context has it:
+/// [`theme::VIEW_TRANSITION_SECONDS`], or a jump where egui's `animation_time` is 0 (or less,
+/// or not a number), which is what turns its own animations off (egui_kittest sets it so;
+/// DESIGN.md's `prefers-reduced-motion` has no setting in the app yet, and would set it so).
+fn motion_of(ctx: &egui::Context) -> Motion {
+    let moving = ctx.global_style().animation_time > 0.0;
+    Motion {
+        now: ctx.input(|input| input.time),
+        seconds: if moving {
+            theme::VIEW_TRANSITION_SECONDS
+        } else {
+            0.0
+        },
     }
 }
 
@@ -3133,7 +3149,7 @@ fn view_cube(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2]) {
         }
         let mut parts = vec![cube];
         let scale = f64::from(side) * CUBE_HALF_SIDE;
-        let offset = |v: [f64; 3]| navigate::screen_offset(&frame, v, scale);
+        let offset = |v: [f64; 3]| Vec2::from(navigate::screen_offset(&frame, v, scale));
         let at = |v: [f64; 3]| rect.center() + offset(v);
         let facing = |normal: [f64; 3]| silico_protocol::vec3::dot(normal, frame.back);
         let painter = ui.painter_at(rect);
@@ -3264,7 +3280,7 @@ fn view_cube(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2]) {
             }
         }
         if let Some(ask) = chosen {
-            view.give(ask, size_px, Motion::of(&ctx));
+            view.give(ask, size_px, motion_of(&ctx));
         }
     });
 }
@@ -3353,7 +3369,7 @@ fn navigation_bar(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2
                 let word = Command::Fit.label();
                 let fit = bar::styled_button(ui, &[Icon::Fit], None, word, true, None, style);
                 if bar::tooltip(fit, word, Command::Fit.shown(&ctx), None).clicked() {
-                    view.fit(size_px, Motion::of(&ctx));
+                    view.fit(size_px, motion_of(&ctx));
                 }
                 let word = Command::LookAt.label();
                 let look = bar::styled_button(ui, &[Icon::LookAt], None, word, true, None, style);

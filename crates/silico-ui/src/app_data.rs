@@ -1,6 +1,6 @@
 //! The app's own files in the platform's app-data folder ([`folder`]): the recent documents
-//! (`crate::recent`), the side panes' widths (`crate::pane_widths`), and the start page's
-//! thumbnails (`crate::thumbs`), each kept by a thread of its own. What they share is here:
+//! (the egui app's `recent`), the side panes' widths (`crate::pane_widths`), and the start page's
+//! thumbnails (its `thumbs`), each kept by a thread of its own. What they share is here:
 //! where the folder is, capped reads that never hang on what isn't a regular file
 //! ([`read_capped`], [`read_up_to`]), a write a reader never sees half of ([`write`],
 //! [`write_bytes`]), and the rule for what such a write left if it never finished
@@ -18,13 +18,13 @@ pub type Read = Box<dyn FnOnce(&Path) -> Option<Vec<u8>> + Send>;
 /// The platform's app-data folder for Silico: `~/Library/Application Support/Silico` on
 /// macOS, `$XDG_DATA_HOME/silico` or `~/.local/share/silico` on Linux; none if the platform
 /// names no home folder.
-pub(crate) fn folder() -> Option<PathBuf> {
+pub fn folder() -> Option<PathBuf> {
     directories::ProjectDirs::from("", "", "Silico").map(|dirs| dirs.data_dir().to_path_buf())
 }
 
 /// `file`'s first `max` bytes, if it's a regular file that can be read (a pipe, which could
 /// hang the read, isn't); if there's more, the line the cap cuts is dropped too.
-pub(crate) fn read_capped(file: &Path, max: usize) -> Option<Vec<u8>> {
+pub fn read_capped(file: &Path, max: usize) -> Option<Vec<u8>> {
     let mut bytes = read_up_to(file, max)?;
     if bytes.len() > max {
         bytes.truncate(max);
@@ -39,7 +39,7 @@ pub(crate) fn read_capped(file: &Path, max: usize) -> Option<Vec<u8>> {
 
 /// `file`'s first `max` bytes and one more, if there's more, so the caller can tell: none if
 /// it isn't a regular file that can be read (a pipe, which could hang the read, isn't).
-pub(crate) fn read_up_to(file: &Path, max: usize) -> Option<Vec<u8>> {
+pub fn read_up_to(file: &Path, max: usize) -> Option<Vec<u8>> {
     if !std::fs::metadata(file).ok()?.is_file() {
         return None;
     }
@@ -57,14 +57,14 @@ pub(crate) fn read_up_to(file: &Path, max: usize) -> Option<Vec<u8>> {
 static WRITES: AtomicU64 = AtomicU64::new(0);
 
 /// `text` written to `file`, as [`write_bytes`] writes it.
-pub(crate) fn write(file: &Path, text: &str) -> std::io::Result<()> {
+pub fn write(file: &Path, text: &str) -> std::io::Result<()> {
     write_bytes(file, text.as_bytes())
 }
 
 /// `bytes` written to `file`, its folder made if it isn't there: to a file of its own beside
 /// it first, flushed to the disk, then moved over it, so a reader never sees half of it;
 /// that file removed if the write fails.
-pub(crate) fn write_bytes(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn write_bytes(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder)?;
     }
@@ -90,12 +90,12 @@ pub(crate) fn write_bytes(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// How old a file left by a write that never finished (`<name>.<pid>.<n>.new`, a quit or a
 /// kill mid-write) is before it's removed: far longer than any write takes, so a write under
 /// way, this instance's or another's, is never taken for one.
-pub(crate) const LEFT_OVER_AGE: Duration = Duration::from_secs(60 * 60);
+pub const LEFT_OVER_AGE: Duration = Duration::from_secs(60 * 60);
 
 /// Whether a file named `name` is one a write of a kept file left ([`write_bytes`]'s
 /// `<kept>.<pid>.<n>.new`), `kept` saying whether `<kept>` is the name of a kept file;
 /// nothing else is.
-pub(crate) fn left_by_a_write(name: &str, kept: impl Fn(&str) -> bool) -> bool {
+pub fn left_by_a_write(name: &str, kept: impl Fn(&str) -> bool) -> bool {
     let Some(rest) = name.strip_suffix(".new") else {
         return false;
     };
@@ -109,7 +109,7 @@ pub(crate) fn left_by_a_write(name: &str, kept: impl Fn(&str) -> bool) -> bool {
 
 /// Whether a file modified at `modified` is older than [`LEFT_OVER_AGE`] at `now`: never one
 /// modified after `now` (a clock set back).
-pub(crate) fn left_over_long(modified: SystemTime, now: SystemTime) -> bool {
+pub fn left_over_long(modified: SystemTime, now: SystemTime) -> bool {
     now.duration_since(modified)
         .is_ok_and(|age| age > LEFT_OVER_AGE)
 }
@@ -117,7 +117,7 @@ pub(crate) fn left_over_long(modified: SystemTime, now: SystemTime) -> bool {
 /// Each file a write of `file` left beside it ([`left_by_a_write`]) and older than
 /// [`LEFT_OVER_AGE`] at `now` removed, as a kept file's thread starts; any other file, and a
 /// younger one, which may be another instance's write under way, left alone.
-pub(crate) fn remove_left_over(file: &Path, now: SystemTime) {
+pub fn remove_left_over(file: &Path, now: SystemTime) {
     let (Some(folder), Some(kept)) = (file.parent(), file.file_name().and_then(|n| n.to_str()))
     else {
         return;

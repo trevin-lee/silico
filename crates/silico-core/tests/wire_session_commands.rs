@@ -265,6 +265,7 @@ fn the_examples_are_the_designs_own_text() {
                 Some("result"),
                 Some("drift-kept"),
                 Some("unchanged"),
+                Some("unchanged-outside"),
                 Some("refused-no-transaction"),
                 Some("refused-conflict"),
                 None,
@@ -931,14 +932,18 @@ fn every_snapshot_of_these_commands_has_the_names_an_agent_reads() {
         document["$defs"]["Feature"]
     );
     // A new feature is the document's, its fingerprint only null, its id and v optional,
-    // and each member the reader takes null for (its id, v, and note, and a pad's,
-    // revolve's, helix's, or sweep's base) taking null.
+    // and each member the reader takes null for (its id, v, material, and note, and a pad's,
+    // revolve's, loft's, helix's, or sweep's base) taking null.
     let new = &added["request"]["$defs"]["NewFeature"];
     assert_eq!(new["required"], serde_json::json!(["name"]));
     assert_eq!(new["properties"]["fingerprint"]["type"], "null");
     for (key, own) in [
         ("id", serde_json::json!({"$ref": "#/$defs/FeatureId"})),
         ("v", serde_json::json!({"$ref": "#/$defs/FeatureVersion"})),
+        (
+            "material",
+            serde_json::json!({"$ref": "#/$defs/MaterialId"}),
+        ),
         ("note", serde_json::json!({"type": "string"})),
     ] {
         assert_eq!(
@@ -1067,7 +1072,7 @@ fn a_new_feature_given_null_where_the_reader_takes_it_holds_to_its_schema_and_is
         r#""type": "pocket","#,
         r#""id": null, "v": null, "type": "pocket", "note": null, "fingerprint": null,"#,
     );
-    let pad = r#"{"session": "s1", "revision": 6, "before": null, "feature": {"id": null, "type": "pad", "v": null, "name": "Pad", "note": null, "base": null, "sketch": "s0000002", "extent": {"type": "one_side", "length": 6, "reversed": false}, "fingerprint": null}}"#;
+    let pad = r#"{"session": "s1", "revision": 6, "before": null, "feature": {"id": null, "type": "pad", "v": null, "name": "Pad", "material": null, "note": null, "base": null, "sketch": "s0000002", "extent": {"type": "one_side", "length": 6, "reversed": false}, "fingerprint": null}}"#;
     let f = opened(BRACKET);
     f.begin();
     for (what, text) in [("a pocket", pocket.as_str()), ("a pad", pad)] {
@@ -1080,16 +1085,21 @@ fn a_new_feature_given_null_where_the_reader_takes_it_holds_to_its_schema_and_is
             )
             .result
             .unwrap();
-        // Each null left out: a new ID, no note, no fingerprint.
+        // Each null left out: a new ID, no material, no note, no fingerprint.
         assert!(!["p0000001", "s0000002"].contains(&added.feature.id.as_str()));
         assert_eq!(
-            (added.feature.note, added.feature.fingerprint),
-            (None, None),
+            (
+                added.feature.material,
+                added.feature.note,
+                added.feature.fingerprint
+            ),
+            (None, None, None),
             "{what}"
         );
     }
     // Null where the reader refuses it, the schema refuses too: a pocket's base, which it
-    // must have, and a name. Each refused by the document's reader, at its field.
+    // must have, a name, and `suppressed`, which is only ever true. Each refused by the
+    // document's reader, at its field.
     for (what, from, to, parameter) in [
         (
             "a pocket's null base",
@@ -1102,6 +1112,12 @@ fn a_new_feature_given_null_where_the_reader_takes_it_holds_to_its_schema_and_is
             r#""name": "Leg holes""#,
             r#""name": null"#,
             "name",
+        ),
+        (
+            "a null suppressed",
+            r#""name": "Leg holes""#,
+            r#""name": "Leg holes", "suppressed": null"#,
+            "suppressed",
         ),
     ] {
         let text = example("add_feature/request").replace(from, to);
@@ -1184,6 +1200,19 @@ fn begin_and_rollback_answer_as_the_design_gives_them() {
         r#"{"code": "invalid_input", "message": "a transaction is already open in this session", "feature": null, "elements": [], "elements_total": 0, "parameter": "session", "cause": null, "suggestion": "commit or roll back the open transaction, then begin again", "candidates": [], "ranking": [], "advice": null}
 "#
     );
+}
+
+#[test]
+fn a_commit_of_nothing_over_a_file_another_program_changed_answers_as_the_design_gives_it() {
+    let f = opened(BRACKET);
+    let request = CommitRequest::read(&parsed(&example("commit/request"))).unwrap();
+    f.begin();
+    std::fs::write(f.path(), EMPTY).unwrap();
+    let committed = answer(f.sessions.commit(&request.session));
+    let text = f.here(&written(committed.result.as_ref().unwrap()));
+    assert_eq!(text, example("commit/unchanged-outside"));
+    holds(&schema_of("commit", "result"), &text, "commit");
+    assert_eq!(std::fs::read_to_string(f.path()).unwrap(), EMPTY);
 }
 
 #[test]

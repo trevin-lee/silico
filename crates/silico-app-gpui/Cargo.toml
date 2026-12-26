@@ -1,6 +1,6 @@
 [package]
 name = "silico-app-gpui"
-description = "Silico's app on GPUI, its spike: the viewport and the timeline over the core's commands (docs/design/gpui-port.md)"
+description = "Silico's app on GPUI: documents, the viewport, and the timeline over the core's commands (docs/design/gpui-port.md)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,8 +15,8 @@ path = "src/main.rs"
 silico-core.workspace = true
 silico-protocol.workspace = true
 silico-font.workspace = true
-# What it shares with the egui app while the port runs: the theme's values and the words
-# (docs/design/gpui-port.md, section 5).
+# What it shares with the egui app while the port runs: the theme's values, the words, and the
+# camera arithmetic (docs/design/gpui-port.md, section 5).
 silico-ui.workspace = true
 # The viewport's renderer (re_renderer's, as the egui app's), on a device of its own.
 silico-render.workspace = true

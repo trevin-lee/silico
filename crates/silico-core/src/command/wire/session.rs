@@ -200,6 +200,7 @@ impl ToWire for Limits {
             ("expression_bytes", Json::count(self.expression_bytes)),
             ("expression_depth", Json::count(self.expression_depth)),
             ("parameters", Json::count(self.parameters)),
+            ("materials", Json::count(self.materials)),
         ])
     }
 }
@@ -376,9 +377,9 @@ pub enum DiskSchema {
     /// The bytes the session last read or wrote.
     Unchanged,
     /// Other bytes. With no transaction open, the session reloads them itself (`reload`);
-    /// inside one, its `commit` is refused as a `conflict` until it rolls back. A file this
-    /// session's own save left part written reads `changed` too, and isn't reloaded: the
-    /// next save says where its old text is.
+    /// inside one, a `commit` that would write over them is refused as a `conflict` until
+    /// the session rolls back. A file this session's own save left part written reads
+    /// `changed` too, and isn't reloaded: the next save says where its old text is.
     Changed,
     /// No file at its path.
     Gone,
@@ -494,6 +495,8 @@ pub struct LimitsSchema {
     pub expression_depth: u64,
     /// The most parameters a document may have.
     pub parameters: u64,
+    /// The most materials a document may have.
+    pub materials: u64,
 }
 
 /// `version`'s result.

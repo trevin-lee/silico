@@ -1,7 +1,7 @@
 //! The viewport's view transitions (DESIGN.md's *egui mapping*: "a 200 ms view transition";
 //! the approved prototype's `VP.animateTo` and `stepAnim`, docs/design/m5-ui/js/viewport.js):
 //! a move to a view worked out whole (Home, Fit, a named view, a ViewCube click, Look At)
-//! eases from the camera as it is to that view over [`theme::VIEW_TRANSITION_SECONDS`], by
+//! eases from the camera as it is to that view over [`crate::theme::VIEW_TRANSITION_SECONDS`], by
 //! the prototype's quadratic in-out ([`ease`]), and ends on that view exactly. Orbit, pan,
 //! and zoom, by a drag or the wheel, move the view at once. A press on the canvas during a
 //! transition (to select, to drag, or for a menu) ends it with the camera last drawn, the one
@@ -32,7 +32,7 @@ use std::f64::consts::{PI, TAU};
 use silico_protocol::vec3::dot;
 use silico_protocol::{Camera, Projection};
 
-use crate::{navigate, theme};
+use crate::navigate;
 
 /// The prototype's ease (viewport.js's `ease`), quadratic in and out: `2t²` to the middle,
 /// `1 − (2 − 2t)²/2` after it, from 0 at 0 to 1 at 1 through ½ at ½. Written as one
@@ -185,11 +185,11 @@ pub fn between(from: &Camera, to: &Camera, along: f64) -> Option<Camera> {
     camera.frame().ok().map(|_| camera)
 }
 
-/// Whether a view moves to a view worked out whole over time, and from when: egui's clock,
+/// Whether a view moves to a view worked out whole over time, and from when: its app's clock,
 /// and how long it takes, 0 to jump.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Motion {
-    /// egui's clock, in seconds (`InputState::time`).
+    /// The app's clock, in seconds (egui's `InputState::time`).
     pub now: f64,
     pub seconds: f64,
 }
@@ -200,22 +200,6 @@ impl Motion {
         now: 0.0,
         seconds: 0.0,
     };
-
-    /// As egui's context has it this frame: [`theme::VIEW_TRANSITION_SECONDS`], or a jump
-    /// where egui's `animation_time` is 0 (or less, or not a number), which is what turns
-    /// its own animations off (egui_kittest sets it so; DESIGN.md's `prefers-reduced-motion`
-    /// has no setting in the app yet, and would set it so).
-    pub fn of(ctx: &eframe::egui::Context) -> Motion {
-        let moving = ctx.global_style().animation_time > 0.0;
-        Motion {
-            now: ctx.input(|input| input.time),
-            seconds: if moving {
-                theme::VIEW_TRANSITION_SECONDS
-            } else {
-                0.0
-            },
-        }
-    }
 }
 
 /// A view transition under way: from the camera as it was, to the view asked for.

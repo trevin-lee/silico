@@ -92,6 +92,8 @@ mod adversarial_fingerprint;
 mod adversarial_hole_sizes;
 #[path = "adversarial_mass_properties.rs"]
 mod adversarial_mass_properties;
+#[path = "adversarial_materials.rs"]
+mod adversarial_materials;
 #[path = "adversarial_measures.rs"]
 mod adversarial_measures;
 #[path = "adversarial_meshes_read.rs"]
@@ -188,6 +190,12 @@ mod hole_sizes;
 mod loft_document;
 #[path = "mass_properties.rs"]
 mod mass_properties;
+#[path = "materials.rs"]
+mod materials;
+#[path = "materials_commands.rs"]
+mod materials_commands;
+#[path = "materials_gate.rs"]
+mod materials_gate;
 #[path = "measures.rs"]
 mod measures;
 #[path = "meshes_read.rs"]

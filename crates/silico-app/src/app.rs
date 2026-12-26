@@ -9,12 +9,15 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
 
 use eframe::egui::{self, Key, Modifiers, Ui};
 use silico_core::command::{Closed, Opened, Response, Running, SessionId, Sessions};
-use silico_core::disk::{DISK_CHECK_INTERVAL, Disk};
+use silico_core::disk::Disk;
 use silico_core::kernel::Clients;
+use silico_ui::words::{
+    close_question, not_utf8_words, quit_question, quit_stopped_words, replace_question,
+    revert_question, untitled_name,
+};
 
 use crate::banner::{self, Banner, Style, Tone};
 use crate::bar;
@@ -38,15 +41,7 @@ use crate::thumbs::Thumbs;
 use crate::toast::{Toast, Toasts};
 use crate::toolbar;
 
-/// How long past [`DISK_CHECK_INTERVAL`] the idle frame comes: a comparison is due once the
-/// last one ended a whole interval ago, so a frame exactly an interval after the one that
-/// started it would come a little early, and the next comparison a whole interval late
-/// (#267's idle cadence). This much covers a comparison's own read on any likely file.
-pub const IDLE_MARGIN: Duration = Duration::from_millis(100);
-
-/// The delay of the frame the app asks for when nothing it waits on has answered: one each
-/// [`DISK_CHECK_INTERVAL`], whose `status` starts the next comparison (section 3, *Idle*).
-pub const IDLE_FRAME: Duration = DISK_CHECK_INTERVAL.saturating_add(IDLE_MARGIN);
+pub use silico_ui::wake::IDLE_FRAME;
 
 /// What F5 says (the prototype's toast, interact.js): SolidWorks' key for its filter
 /// toolbar, which the app has none of (DESIGN.md, open question 2).
@@ -61,14 +56,6 @@ pub type WallClock = Arc<dyn Fn() -> Option<jiff::Timestamp> + Send + Sync>;
 /// clock outside its range).
 pub fn system_time() -> Option<jiff::Timestamp> {
     jiff::Timestamp::try_from(std::time::SystemTime::now()).ok()
-}
-
-/// What's said of a path that can't be used because it isn't UTF-8 (an Open's pick, a drop).
-fn not_utf8(path: &std::ffi::OsStr) -> String {
-    format!(
-        "{} can't be used: its path isn't UTF-8",
-        std::path::Path::new(path).display()
-    )
 }
 
 /// What Reload says with a feature dialog open (⌘R, Ctrl+R elsewhere): as Rebuild everything
@@ -109,12 +96,6 @@ pub fn filter_keys(
     .map(|(_, kind)| kind)
     .collect()
 }
-
-/// What Revert to saved's question says it does ([`Asking::Revert`]), in Close's words.
-const REVERT_DROPS: &str = "It has unsaved edits. Reverting to the saved file drops them.";
-
-/// Revert to saved's question's button that drops the edits, in Reload's words.
-const REVERT_DISCARD: &str = "Revert, discard my edits";
 
 /// Whether Revert to saved is on for `tab` (the File menu's, and the search's): with edits
 /// (its transaction), but not while the tab closes, whose close drops them already.
@@ -365,7 +346,7 @@ fn sketch_inset(
     pixels_per_point: f32,
     canvas: Option<egui::Rect>,
     panels: Option<sketch::Panels>,
-) -> crate::navigate::Inset {
+) -> silico_ui::navigate::Inset {
     let (top, right) = match (canvas, panels) {
         (Some(canvas), Some(sketch::Panels { bar, palette })) => (
             (bar.bottom() - canvas.top()) + (bar.top() - canvas.top()),
@@ -379,7 +360,7 @@ fn sketch_inset(
     // Up to a whole pixel, so a band covers its panel; a few hundred at most, and the cast
     // saturates past u32 anyway.
     let pixels = |points: f32| (points * pixels_per_point).ceil().max(0.0) as u32;
-    crate::navigate::Inset {
+    silico_ui::navigate::Inset {
         top: pixels(top),
         right: pixels(right),
         bottom: 0,
@@ -767,7 +748,9 @@ fn held_list(
         }
         Some(Changes::Listed(listed)) => {
             // SEAM (M7.9): `diff`'s `parameters` aren't listed yet, so a change to the
-            // parameters alone reads as no change (docs/roadmap/m7-parameters.md, M7.9).
+            // parameters alone reads as no change (docs/roadmap/m7-parameters.md, M7.9). Nor
+            // are its `materials` (docs/design/quantities-and-materials.md), whose place in
+            // the app waits on an approved prototype.
             if listed.rows.is_empty() {
                 modal::text(ui, "No feature changed.", theme::MODAL_TEXT);
             }
@@ -1116,10 +1099,7 @@ impl<P: Clients + 'static> App<P> {
             return;
         }
         self.untitled += 1;
-        let name = match self.untitled {
-            1 => "Untitled".to_owned(),
-            n => format!("Untitled {n}"),
-        };
+        let name = untitled_name(self.untitled);
         let running = self.sessions.open_untitled();
         self.opening(Part::Untitled(name), running);
     }
@@ -1553,7 +1533,7 @@ impl<P: Clients + 'static> App<P> {
                 Ok(path) => started |= self.open_recent(&path),
                 Err(path) => {
                     // As Open's pick of such a path is said.
-                    self.message = Some(not_utf8(&path));
+                    self.message = Some(not_utf8_words(&path));
                     self.message_from = None;
                 }
             }
@@ -1820,7 +1800,7 @@ impl<P: Clients + 'static> App<P> {
             {
                 *then_close = false;
             }
-            self.message = Some(format!("Quit stopped: {name} wasn't closed"));
+            self.message = Some(quit_stopped_words(name));
             self.message_from = None;
         }
     }
@@ -3052,7 +3032,7 @@ impl<P: Clients + 'static> App<P> {
         let path = match path.into_os_string().into_string() {
             Ok(path) => path,
             Err(path) => {
-                self.message = Some(not_utf8(&path));
+                self.message = Some(not_utf8_words(&path));
                 self.message_from = None;
                 if let Browsed::SaveAs {
                     session,
@@ -4110,20 +4090,17 @@ impl<P: Clients + 'static> App<P> {
                     done = true;
                     return;
                 };
-                modal::head(
-                    ui,
-                    Some(Icon::Warn),
-                    &format!("Revert {} to saved?", tab.name()),
-                );
+                let question = revert_question(tab.name());
+                modal::head(ui, Some(Icon::Warn), &question.title);
                 modal::body(ui, |ui| {
-                    modal::text(ui, REVERT_DROPS, theme::MODAL_TEXT);
+                    modal::text(ui, &question.body, theme::MODAL_TEXT);
                 });
                 // As the close question lays out its buttons: what drops the edits on the
                 // left, Cancel on the right. Enter is no one's, as in Close's and Reload's:
                 // the search's Enter that asked never drops the edits too.
                 let ([revert], [cancel]) = modal::foot(
                     ui,
-                    [Button::new(REVERT_DISCARD, Kind::Danger)],
+                    [Button::new(question.go, Kind::Danger)],
                     [Button::new("Cancel", Kind::Secondary)],
                 );
                 if revert {
@@ -4233,20 +4210,17 @@ impl<P: Clients + 'static> App<P> {
                 path,
                 then_close,
             } => {
-                modal::head(ui, Some(Icon::Warn), "Replace the file?");
+                let question = replace_question(&path);
+                modal::head(ui, Some(Icon::Warn), &question.title);
                 modal::body(ui, |ui| {
-                    modal::text(
-                        ui,
-                        &format!("{path} already exists. Replace it?"),
-                        theme::MODAL_TEXT,
-                    );
+                    modal::text(ui, &question.body, theme::MODAL_TEXT);
                 });
                 let ([], [cancel, replace]) = modal::foot(
                     ui,
                     [],
                     [
                         Button::new("Cancel", Kind::Secondary),
-                        Button::new("Replace", Kind::Danger),
+                        Button::new(question.go, Kind::Danger),
                     ],
                 );
                 if replace {
@@ -4270,25 +4244,19 @@ impl<P: Clients + 'static> App<P> {
                     .iter()
                     .find(|tab| tab.id == id)
                     .map(|tab| tab.name().to_owned());
-                let title = format!(
-                    "Save changes to {} before closing?",
-                    name.as_deref().unwrap_or("the document")
-                );
-                modal::head(ui, Some(Icon::Save), &title);
+                let question = close_question(name.as_deref().unwrap_or("the document"));
+                modal::head(ui, Some(Icon::Save), &question.title);
                 modal::body(ui, |ui| {
-                    modal::text(
-                        ui,
-                        "It has unsaved edits. Closing without saving drops them.",
-                        theme::MODAL_TEXT,
-                    );
+                    modal::text(ui, &question.body, theme::MODAL_TEXT);
                     waits_line(ui, waits.as_deref(), &mut self.close_line);
                 });
                 let ([drop], [cancel, save]) = modal::foot(
                     ui,
-                    [Button::new("Don't save", Kind::Danger)],
+                    [Button::new(question.go, Kind::Danger)],
                     [
                         Button::new("Cancel", Kind::Secondary),
-                        Button::new("Save", Kind::Primary).enabled(waits.is_none()),
+                        Button::new(question.save.unwrap_or("Save"), Kind::Primary)
+                            .enabled(waits.is_none()),
                     ],
                 );
                 let sessions = &self.sessions;
@@ -4321,24 +4289,19 @@ impl<P: Clients + 'static> App<P> {
                     .filter(|tab| tab.unsaved() || tab.holds_close())
                     .map(Tab::name)
                     .collect();
-                modal::head(ui, Some(Icon::Save), "Save changes before quitting?");
+                let question = quit_question(&names);
+                modal::head(ui, Some(Icon::Save), &question.title);
                 modal::body(ui, |ui| {
-                    modal::text(
-                        ui,
-                        &format!(
-                            "Unsaved: {}. Quitting without saving drops their edits.",
-                            names.join(", ")
-                        ),
-                        theme::MODAL_TEXT,
-                    );
+                    modal::text(ui, &question.body, theme::MODAL_TEXT);
                     waits_line(ui, waits.as_deref(), &mut self.close_line);
                 });
                 let ([drop], [cancel, save]) = modal::foot(
                     ui,
-                    [Button::new("Don't save", Kind::Danger)],
+                    [Button::new(question.go, Kind::Danger)],
                     [
                         Button::new("Cancel", Kind::Secondary),
-                        Button::new("Save all", Kind::Primary).enabled(waits.is_none()),
+                        Button::new(question.save.unwrap_or("Save"), Kind::Primary)
+                            .enabled(waits.is_none()),
                     ],
                 );
                 let sessions = &self.sessions;
@@ -4614,9 +4577,9 @@ mod tests {
 
     #[test]
     fn sketch_modes_bands_are_the_drawn_panels_and_as_far_again_in_pixels_rounded_up() {
-        use crate::navigate::Inset;
         use crate::sketch::Panels;
         use eframe::egui::{Rect, pos2};
+        use silico_ui::navigate::Inset;
         // A canvas from (200, 100) to (1000, 700) points; the bar 10 below its top and 32
         // tall, the palette 12 in from its right and 212 wide.
         let canvas = Rect::from_min_max(pos2(200.0, 100.0), pos2(1000.0, 700.0));

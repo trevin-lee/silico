@@ -34,6 +34,8 @@ mod within;
 
 #[path = "adversarial_axis_regions.rs"]
 mod adversarial_axis_regions;
+#[path = "adversarial_bolted.rs"]
+mod adversarial_bolted;
 #[path = "adversarial_distance_request.rs"]
 mod adversarial_distance_request;
 #[path = "adversarial_export.rs"]

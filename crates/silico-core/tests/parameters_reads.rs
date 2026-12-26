@@ -479,7 +479,7 @@ fn text_writes_the_block_in_canonical_form_and_diff_lists_a_parameters_change_be
     assert_eq!(
         write(&diffed.to_wire(), Layout::OneLine).unwrap(),
         format!(
-            r#"{{"from": {}, "to": {}, "parameters": [{{"parameter": "w", "field": "value", "before": 40, "after": 41}}], "changes": [{{"feature": "k7f2qx3m", "name": "Block", "field": "length", "before": 40, "after": 41}}]}}"#,
+            r#"{{"from": {}, "to": {}, "parameters": [{{"parameter": "w", "field": "value", "before": 40, "after": 41}}], "materials": [], "changes": [{{"feature": "k7f2qx3m", "name": "Block", "field": "length", "before": 40, "after": 41}}]}}"#,
             base.number(),
             now.number()
         )
@@ -514,7 +514,7 @@ fn version_gives_the_three_limits_of_expressions_and_parameters() {
     let text = write(&limits.to_wire(), Layout::OneLine).unwrap();
     assert!(
         text.ends_with(
-            r#""drag_unknowns": 256, "expression_bytes": 1000, "expression_depth": 64, "parameters": 1000}"#
+            r#""drag_unknowns": 256, "expression_bytes": 1000, "expression_depth": 64, "parameters": 1000, "materials": 1000}"#
         ),
         "{text}"
     );
