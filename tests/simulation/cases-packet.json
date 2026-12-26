@@ -226,6 +226,20 @@
         "z0": {"normal": [0, 0, -1], "area": 5000, "centre": [250, 5, 0]},
         "z1": {"normal": [0, 0, 1], "area": 5000, "centre": [250, 5, 0.05]}
       }
+    },
+    "strip_too_thin_shorter": {
+      "pads": [{"origin": [0, 0, 0], "x": [1, 0, 0], "y": [0, 1, 0], "outline": [[0, 0], [450, 0], [450, 10], [0, 10]], "vector": [0, 0, 0.05]}],
+      "volume": 225,
+      "area": 9046,
+      "automatic_size": 1.902209,
+      "faces": {
+        "x0": {"normal": [-1, 0, 0], "area": 0.5, "centre": [0, 5, 0.025]},
+        "x1": {"normal": [1, 0, 0], "area": 0.5, "centre": [450, 5, 0.025]},
+        "y0": {"normal": [0, -1, 0], "area": 22.5, "centre": [225, 0, 0.025]},
+        "y1": {"normal": [0, 1, 0], "area": 22.5, "centre": [225, 10, 0.025]},
+        "z0": {"normal": [0, 0, -1], "area": 4500, "centre": [225, 5, 0]},
+        "z1": {"normal": [0, 0, 1], "area": 4500, "centre": [225, 5, 0.05]}
+      }
     }
   },
   "cases": [
@@ -741,12 +755,12 @@
       "loads": [{"type": "pressure", "pressure": 100, "faces": ["1z1", "2z0", "2z1", "3z0", "3z1"], "reversed": false}],
       "size": 6,
       "expected": [
-        {"what": "von_mises", "where": "every node", "value": 100, "unit": "MPa", "formula": "p", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "bound": 0.000001},
-        {"what": "stress", "where": "every node", "value": [0, 0, -100, 0, 0, 0], "unit": "MPa", "formula": "-p through the plate, and nothing along it", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "bound": 0.000001},
-        {"what": "movement", "where": {"at": [150, 120, 0.1]}, "value": [0, 0, -0.000047619047619047619], "unit": "mm", "formula": "-p t / E", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "bound": 0.000001},
-        {"what": "greatest_movement", "where": {"on": [["1z1"], ["2z1"], ["3z1"]]}, "value": 0.000047619047619047619, "unit": "mm", "formula": "p t / E, the same all over the top", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "bound": 0.000001},
-        {"what": "force", "where": {"fixture": "1z0"}, "value": [0, 0, 10000], "unit": "N", "formula": "the loads' force and moment, turned round", "source": "statics", "bound": 0.000001},
-        {"what": "moment", "where": {"fixture": "1z0"}, "value": [50, -50, 0], "unit": "N m", "formula": "the loads' force and moment, turned round", "source": "statics", "bound": 0.000001}
+        {"what": "von_mises", "where": "every node", "value": 100, "unit": "MPa", "formula": "p", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "bound": 0.00000005},
+        {"what": "stress", "where": "every node", "value": [0, 0, -100, 0, 0, 0], "unit": "MPa", "formula": "-p through the plate, and nothing along it", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "bound": 0.00000005},
+        {"what": "movement", "where": {"at": [150, 120, 0.1]}, "value": [0, 0, -0.000047619047619047619], "unit": "mm", "formula": "-p t / E", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "bound": 0.00000005},
+        {"what": "greatest_movement", "where": {"on": [["1z1"], ["2z1"], ["3z1"]]}, "value": 0.000047619047619047619, "unit": "mm", "formula": "p t / E, the same all over the top", "source": "Hooke's law: a uniform stress satisfies every equation and every face", "bound": 0.00000005},
+        {"what": "force", "where": {"fixture": "1z0"}, "value": [0, 0, 10000], "unit": "N", "formula": "the loads' force and moment, turned round", "source": "statics", "bound": 0.00000005},
+        {"what": "moment", "where": {"fixture": "1z0"}, "value": [50, -50, 0], "unit": "N m", "formula": "the loads' force and moment, turned round", "source": "statics", "bound": 0.00000005}
       ],
       "note": "A plate 1,900 times as long as deep, fixed under 10 mm of one corner and pressed evenly on both its faces, by 1,800,000 N down and 1,790,000 N up. With nu = 0 it's squeezed and nothing else. By the loads' nearest doubles alone, what a solve misses would leave its far corner bent."
     },
@@ -816,9 +830,9 @@
       "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.3},
       "fixtures": [{"type": "fixed", "faces": ["x0"]}],
       "loads": [{"type": "force", "force": 0.00001, "share": "each", "faces": ["x1"], "along": "z", "reversed": true}],
-      "refused": "the arithmetic can't carry this solve: after two corrections its answer is still changing by",
+      "refused": "the arithmetic can't carry this solve: asked to move the part as one piece, the solver missed some of the movement, and asked for exactly what it missed, it missed",
       "expected": [],
-      "note": "One end fixed and the other pushed down: 10,000 times as long as deep: by a beam's formula its end goes down 19.05 mm, and corrected twice its answer is still changing by 59%, so there's no reaction to say."
+      "note": "One end fixed and the other pushed down: 10,000 times as long as deep. By a beam's formula its end goes down 19.05 mm. Asked for what it missed of a movement that's known, the solver misses all of that again, so nothing's corrected and there's no reaction to say."
     },
     {
       "name": "thin_strip_thinnest",
@@ -833,6 +847,18 @@
         {"what": "moment", "where": "every fixture", "value": [0.00006, -0.003, 0], "unit": "N m", "formula": "the loads' force and moment, turned round", "source": "statics", "bound": 0.000000002}
       ],
       "note": "One end fixed and the other pushed down: 1,000 times as long as deep. As first solved its reactions are only good to 1.4e-5."
+    },
+    {
+      "name": "thin_strip_unsettled",
+      "row": "what rounding does to a thin part",
+      "kind": "exact",
+      "shape": "strip_too_thin_shorter",
+      "material": {"density": null, "elastic_modulus": 210000, "poisson_ratio": 0.3},
+      "fixtures": [{"type": "fixed", "faces": ["x0"]}],
+      "loads": [{"type": "force", "force": 0.00001, "share": "each", "faces": ["x1"], "along": "z", "reversed": true}],
+      "refused": "the arithmetic can't carry this solve: after two corrections its answer is still changing by",
+      "expected": [],
+      "note": "One end fixed and the other pushed down: 9,000 times as long as deep, which is short enough that the solver isn't asked for a known movement. By a beam's formula its end goes down 13.89 mm. Corrected twice, its answer is still changing by a good part of itself, so there's no reaction to say."
     }
   ]
 }
