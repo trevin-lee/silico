@@ -112,7 +112,7 @@ fn past_heading(results: &[u8]) -> &[u8] {
 /// Each deck solved twice, by the worker's `ccx` and by one that's alone: the same bytes of
 /// results, the words of one that finished, and its input as it was given. The core then gives an
 /// answer to each, whose first solve balanced, but to the body adrift: more pushes that one way
-/// than the other, and nothing holds it.
+/// than the other, and nothing holds it, so its answer never settles.
 #[test]
 fn every_golden_deck_comes_back_whole_and_is_judged_as_it_should_be() {
     let (mut given, mut refused) = (BTreeSet::new(), BTreeSet::new());
@@ -139,7 +139,13 @@ fn every_golden_deck_comes_back_whole_and_is_judged_as_it_should_be() {
                 assert!(solve.balance.first <= 16.0, "{name}: {:?}", solve.balance);
                 given.insert(name)
             }
-            Err(_) => refused.insert(name),
+            Err(fault) => {
+                assert!(
+                    matches!(fault, Fault::Unsettled { .. }),
+                    "{name}: {fault:?}"
+                );
+                refused.insert(name)
+            }
         };
     }
     assert_eq!(refused, ["adrift"].map(String::from).into());

@@ -7,7 +7,10 @@
 //! call of its own, so that a session can say which it's at, keep the mesh, and stop a worker.
 //! Reading a solve most often asks for another (section 7.4).
 // SEAM: that session, its results, and the code `mesh_failed` are SIM.9's; a study's other needs
-// (a material, a load that acts) and the names its faces are found by are SIM.8's.
+// (a material, a load that acts) and the names its faces are found by are SIM.8's. The run counts
+// on a load that acts: one that bears on a slanted roller alone leaves nothing but its own rounding
+// to solve for, which no correction settles, so the part is refused as one too thin for the
+// arithmetic, however stout it is.
 
 use silico_protocol::{Blob, FaceDescription, ShapeData, format_number};
 

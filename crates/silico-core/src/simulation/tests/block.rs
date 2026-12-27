@@ -41,13 +41,18 @@ impl Case {
     }
 
     pub fn write(&self) -> Result<Option<Deck>, Error> {
+        self.write_under(&pairs(&self.forces))
+    }
+
+    /// The same under `forces`, which have more digits than its own.
+    pub fn write_under(&self, forces: &[[Pair; 3]]) -> Result<Option<Deck>, Error> {
         Deck::write(&Static {
             mesh: &self.sound,
             material: self.material,
             fixtures: &self.fixtures,
             loads: &self.loads,
             held: &self.held,
-            forces: &pairs(&self.forces),
+            forces,
         })
     }
 

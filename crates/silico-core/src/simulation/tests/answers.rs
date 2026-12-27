@@ -307,7 +307,7 @@ fn each_fault_is_said_as_the_design_has_it() {
     assert_eq!(unsettled.code(), ErrorCode::InvalidResult);
     assert_eq!(
         unsettled.message(),
-        "y0000001 \"Bracket under load\": the arithmetic can't carry this solve: after two corrections its answer is still changing by 3.1%, and Silico answers to 0.1%"
+        "y0000001 \"Bracket under load\": the arithmetic can't carry this solve: after two corrections its answer is still changing by 3.1%, and Silico gives none that changes by more than 0.1%"
     );
     assert_eq!(
         (unsettled.cause(), unsettled.suggestion()),
@@ -335,11 +335,12 @@ fn each_fault_is_said_as_the_design_has_it() {
         said(Fault::Unbalanced {
             solve,
             misses,
+            slipped: false,
             of: Missed::Load,
             times,
             node: 811,
             along: [0.0, -0.0, 1.0],
-            by: 4.13e-9,
+            by: times * 1.6e-9,
             may: 1.6e-9,
         })
     };
@@ -368,12 +369,12 @@ fn each_fault_is_said_as_the_design_has_it() {
     assert_eq!(fault.code(), ErrorCode::InvalidResult);
     assert_eq!(
         fault.message(),
-        "y0000001 \"Bracket under load\": the solver's answer to the first solve doesn't balance what it was given: 3 components miss by more than a direct solve's rounding can leave, the worst by 910 times that"
+        "y0000001 \"Bracket under load\": the solver's answer to the first solve doesn't balance what it was given: 3 components miss by more than Silico allows for rounding, the worst by 910 times that"
     );
     assert_eq!(
         fault.cause(),
         Some(
-            "node 812 misses the load it was given by 4.1e-9 N along (0, 0, 1), and a direct solve's rounding can leave 1.6e-9 N there"
+            "node 812 misses the load it was given by 1.5e-6 N along (0, 0, 1), and Silico allows 1.6e-9 N there"
         )
     );
     assert_eq!(fault.suggestion(), Some(report));
@@ -382,31 +383,28 @@ fn each_fault_is_said_as_the_design_has_it() {
     for (solve, words) in [(2, " to the second solve "), (3, " to the third solve ")] {
         assert!(unbalanced(solve, 1, 2.58).message().contains(words));
     }
-    // A node that slipped is told from a load by its cause.
-    let slipped = |times| {
-        said(Fault::Unbalanced {
-            solve: 1,
-            misses: 1,
-            of: Missed::Hold,
-            times,
-            node: 811,
-            along: [0.6, 0.0, 0.8],
-            by: 1e-6,
-            may: 9.83e-7,
-        })
-    };
-    assert!(slipped(1.017).message().ends_with(
+    // A node that slipped is told from a load by its cause, and is a fault however little it did.
+    let slipped = said(Fault::Unbalanced {
+        solve: 1,
+        misses: 1,
+        slipped: true,
+        of: Missed::Hold,
+        times: 1.017,
+        node: 811,
+        along: [0.6, 0.0, 0.8],
+        by: 1e-6,
+        may: 9.83e-7,
+    });
+    assert!(slipped.message().ends_with(
         ": 1 component misses by more than Silico allows for rounding, the worst by 1.02 times that"
     ));
-    for (times, allows) in [
-        (1.017, "Silico allows"),
-        (100.0, "a direct solve's rounding can leave"),
-    ] {
-        let cause = format!(
-            "node 812 is held along (0.6, 0, 0.8), and moves by 1e-6 mm, and {allows} 9.8e-7 mm there"
-        );
-        assert_eq!(slipped(times).cause(), Some(&*cause));
-    }
+    assert_eq!(
+        slipped.cause(),
+        Some(
+            "node 812 is held along (0.6, 0, 0.8), and moves by 1e-6 mm, and Silico allows 9.8e-7 mm there"
+        )
+    );
+    assert_eq!(slipped.suggestion(), Some(report));
     let refused = said(Fault::Refused {
         complaint: "*ERROR reading *NODE".into(),
     });

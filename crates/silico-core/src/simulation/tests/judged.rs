@@ -6,6 +6,7 @@ use silico_protocol::vec3::norm;
 
 use super::super::balance::{allowed, judged, left, slips, unbalanced};
 use super::super::element::{Worked, work};
+use super::super::fault::{REPORT, THIN};
 use super::super::*;
 use super::block::{Case, SAID, block, recorded};
 
@@ -72,6 +73,12 @@ fn kept(deck: &Deck, by: &[[f64; 3]], worked: &Worked) -> Result<[f64; 3], Fault
     let slips = slips(deck, by);
     unbalanced(1, &misses, &slips)?;
     Ok([misses.reads(), slips.reads(), loaded])
+}
+
+/// What a study that ends in `fault` is told to do.
+fn advised(fault: &Fault) -> String {
+    let error = fault.error("y0000001", "y0000001 \"Bracket\"");
+    error.suggestion().unwrap().to_string()
 }
 
 /// 100 MPa along the bar and nothing else, in every element; its free end out by
@@ -384,6 +391,7 @@ fn each_bound_is_kept_at_its_value_and_not_past_it() {
         Fault::Unbalanced {
             solve: 1,
             misses: 1,
+            slipped: false,
             of: Missed::Load,
             times: 1.015_625,
             node: 0,
@@ -392,7 +400,8 @@ fn each_bound_is_kept_at_its_value_and_not_past_it() {
             may: 16_384.0 * EPSILON,
         }
     );
-    // A held row, x − y = 0 here: its two products come to 2, so 32 × 2⁻⁵² is let through.
+    // A held row, x − y = 0 here: its two products come to 2, so 32 × 2⁻⁵² is let through. Rounding
+    // can't have a node slip, so one that does by a hair more is told as a fault.
     let with = |slip: f64| {
         let (mut case, worked) = made([0.0; 3], [0.0; 3], [0.0; 3]);
         case.held = [(0, Held::One([1.0, -1.0, 0.0]))].into();
@@ -400,7 +409,13 @@ fn each_bound_is_kept_at_its_value_and_not_past_it() {
     };
     let [missed, slipped, _] = with(32.0).unwrap();
     assert!(missed == 0.0 && slipped > 15.0 && slipped <= 16.0);
-    assert!(with(33.0).is_err());
+    let fault = with(33.0).unwrap_err();
+    let Fault::Unbalanced { of, times, .. } = fault else {
+        panic!("{fault:?}");
+    };
+    assert_eq!(of, Missed::Hold);
+    assert!(times > 1.0 && times < 1.04, "{times}");
+    assert_eq!(advised(&fault), REPORT);
 }
 
 /// A solver works each force from those about it, so where a node has next to no rounding of its
@@ -454,6 +469,7 @@ fn a_force_with_little_rounding_of_its_own_has_whats_usual_about_it() {
             Fault::Unbalanced {
                 solve: 1,
                 misses: 1,
+                slipped: false,
                 of: Missed::Load,
                 times: 1.031_25,
                 node,
@@ -491,6 +507,7 @@ fn any_force_may_miss_by_a_little_of_the_whole_load() {
         Fault::Unbalanced {
             solve: 1,
             misses: 1,
+            slipped: false,
             of: Missed::Load,
             times: 2.0,
             node: 3,
@@ -538,7 +555,8 @@ fn a_movement_past_what_a_double_can_square_is_a_fault() {
 /// whichever it is. The worse is more times what it may be, not the larger number: at the load
 /// that's 16 × 2¹⁰ × 2⁻⁵² N, so of 100 and 16.25 sixteenths of it. At the hold it's 16 × 2 ×
 /// 2⁻⁵² along x − y, which is √2 times a unit, so 40 is 20 sixteenths, and the node is off by
-/// 40 ÷ √2. The largest number of all is a miss of 2 sixteenths.
+/// 40 ÷ √2. The largest number of all is a miss of 2 sixteenths. A load's miss of 100 may be
+/// rounding's; beside a slip it isn't told so, whichever is the worse, and however small that is.
 #[test]
 fn a_load_and_a_hold_that_both_miss_are_counted_and_the_worse_is_told() {
     let worth = 1024.0 * EPSILON;
@@ -555,20 +573,26 @@ fn a_load_and_a_hold_that_both_miss_are_counted_and_the_worse_is_told() {
         case.held = [(1, Held::One([1.0, -1.0, 0.0]))].into();
         let mut movements = vec![[0.0; 3]; case.mesh.nodes().len()];
         movements[1] = [1.0 + slip * EPSILON, 1.0, 0.0];
-        match kept(&case.deck(), &movements, &worked) {
-            Err(Fault::Unbalanced {
-                misses,
-                of,
-                node,
-                by,
-                ..
-            }) => (misses, of, node, by),
-            other => panic!("{other:?}"),
-        }
+        let fault = kept(&case.deck(), &movements, &worked).unwrap_err();
+        let Fault::Unbalanced {
+            misses,
+            of,
+            node,
+            by,
+            ..
+        } = fault
+        else {
+            panic!("{fault:?}");
+        };
+        ((misses, of, node, by), advised(&fault))
     };
-    assert_eq!(judged(100.0, 40.0), (2, Missed::Load, 0, 100.0 * worth));
-    let slip = 40.0 * EPSILON / 2.0_f64.sqrt();
-    assert_eq!(judged(16.25, 40.0), (2, Missed::Hold, 1, slip));
+    let load = |misses| (misses, Missed::Load, 0, 100.0 * worth);
+    assert_eq!(judged(100.0, 32.0), (load(1), THIN.into()));
+    for slip in [33.0, 40.0] {
+        assert_eq!(judged(100.0, slip), (load(2), REPORT.into()));
+    }
+    let slip = (2, Missed::Hold, 1, 40.0 * EPSILON / 2.0_f64.sqrt());
+    assert_eq!(judged(16.25, 40.0), (slip, REPORT.into()));
 }
 
 /// A node on two slanted rollers has a row like (1, 1, 0). One that moves a millionth of a

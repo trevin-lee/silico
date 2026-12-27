@@ -8,11 +8,11 @@ use super::block::{Case, block_of};
 use super::corrected::{between, run, sound};
 use super::judged::turned;
 
-/// Two blocks 40 × 20 mm and 40 high, side by side, joined by a leaf `long` across, `thin` thick, and
-/// as high as they are, whose bending is all that keeps the far one from turning about it. The near
-/// one stands on what's fixed, and both are squeezed by 100 MPa top and bottom, which nothing in the
-/// leaf has to carry: at a Poisson's ratio of 0, each place moves by its height × 100 ÷ 210,000
-/// down and no other way. `set` puts it where a test wants it.
+/// Two blocks 40 × 20 mm and 40 high, side by side, joined by a leaf `long` across, `thin` thick,
+/// and as high as they are, whose bending is all that keeps the far one from turning about it. The
+/// near one stands on what's fixed, and both are squeezed by 100 MPa top and bottom, which nothing
+/// in the leaf has to carry: at a Poisson's ratio of 0, each place moves by its height × 100 ÷
+/// 210,000 down and no other way. `set` puts it where a test wants it.
 fn on_a_leaf(long: f64, thin: f64, set: impl Fn([f64; 3]) -> [f64; 3]) -> (Case, Vec<[f64; 3]>) {
     let (x, z) = (
         [0.0, 40.0, 40.0 + long, 80.0 + long],

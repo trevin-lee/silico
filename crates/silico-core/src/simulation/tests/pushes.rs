@@ -396,9 +396,10 @@ fn a_curved_elements_weight_is_worked_exactly() {
     }
 }
 
-/// What the nodes are given of a force adds up to it, by either way of sharing it, and so far
-/// from the origin as well, to 30 digits. In doubles it would to 16, and what's missing or over
-/// would pass for a load of the study's.
+/// What the nodes are given of a load adds up to it, and so far from the origin as well, to 30
+/// digits: of a force, by either way of sharing it; of a pressure, to it times the face its mesh
+/// has; and of gravity, to the weight. In doubles it would to 16, and what's missing or over would
+/// pass for a load of the study's.
 #[test]
 fn what_the_nodes_are_given_adds_up_to_what_was_typed() {
     for from in [0.0, 1000.3] {
@@ -407,12 +408,33 @@ fn what_the_nodes_are_given_adds_up_to_what_was_typed() {
         });
         let sound = Sound::unchecked(&mesh, &facets([4, 2, 1]));
         let body = sides([40.0, 20.0, 0.07], |at| at);
-        for share in [Share::Each, Share::Total] {
-            let down = Load::Force(force(&[6], 500.0, share, DOWN));
-            let loaded = Loaded::new(&Skin::new(&sound), &body, &[down]).unwrap();
+        let across = |axis: usize| {
+            let places = || mesh.nodes().iter().map(|at| at[axis]);
+            let least = places().fold(f64::INFINITY, f64::min);
+            Pair::from(places().fold(f64::NEG_INFINITY, f64::max)) - Pair::from(least)
+        };
+        let share = |share| Load::Force(force(&[6], 500.0, share, DOWN));
+        let pressure = Load::Pressure {
+            faces: vec![6],
+            megapascals: 0.1,
+            reversed: false,
+        };
+        let gravity = Load::Gravity {
+            kilograms: 0.0785,
+            acceleration: 9.80665,
+            direction: [0.0, 0.0, -1.0],
+            reversed: false,
+        };
+        for (load, whole) in [
+            (share(Share::Each), Pair::from(500.0)),
+            (share(Share::Total), Pair::from(500.0)),
+            (pressure, across(0) * across(1) * 0.1),
+            (gravity, Pair::from(0.0785) * 9.80665),
+        ] {
+            let loaded = Loaded::new(&Skin::new(&sound), &body, &[load]).unwrap();
             let down = loaded.forces.iter().map(|force| force[2]);
-            let off = down.fold(Pair::from(500.0), |sum, down| sum + down);
-            assert!(off.nearest().abs() < 1e-27, "{off:?}");
+            let off = down.fold(whole, |sum, down| sum + down);
+            assert!(off.nearest().abs() < 1e-27, "{off:?} of {whole:?}");
         }
     }
 }

@@ -174,8 +174,8 @@ fn a_closed_skin_holds_the_volume_within_it() {
 /// A facet has the same parts wherever it stands, and an element the same volumes. These places
 /// are whole 32nds of a millimetre, 10 m from the origin along each axis too, so a double holds
 /// each of them, and how far each is from another, exactly: the parts are the same to the bit.
-/// Summed from places as they stand, a side 1/16 mm long there would be off by some 10⁻¹¹ of
-/// itself. The block is that thin, flat and then bent.
+/// Summed from places as they stand, a side 1/16 mm long there would lose five of a pair's 32
+/// digits. The block is that thin, flat and then bent.
 #[test]
 fn a_facet_far_from_the_origin_has_the_same_parts() {
     let cells = [4, 2, 1];

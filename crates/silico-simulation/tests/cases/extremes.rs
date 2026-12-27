@@ -303,8 +303,8 @@ fn a_force_where_nothing_moves_may_miss_by_a_little_of_the_loads() {
 
 /// The solver's deck has a load more than the study has: 1.2 × 10⁻¹⁰ N on one node that nothing
 /// moves, of a plate squeezed at its end by 80 N. That's 1.5 times the 10⁻¹² of the loads that any
-/// force may miss by in an answer that's given; and 1,480 times what a direct solve can leave
-/// there, 8.1 × 10⁻¹⁴ N by the emulation, so it's a fault, and no miss to put right.
+/// force may miss by in an answer that's given; and 1,480 times what a solve may leave there,
+/// 8.1 × 10⁻¹⁴ N by the emulation, so it's a fault, and no miss to put right.
 #[test]
 fn a_load_just_past_what_any_force_may_miss_by_is_refused() {
     let corners = [[[0.0, 0.0], [50.0, 20.0]], [[50.0, 0.0], [60.0, 20.0]]];
@@ -319,20 +319,20 @@ fn a_load_just_past_what_any_force_may_miss_by_is_refused() {
     let refused = run_wrong(body, 4.0, [210_000.0, 0.0], fixtures, loads, &more).unwrap_err();
     let message = refused.message();
     assert!(
-        message.ends_with(": 1 component misses by more than a direct solve's rounding can leave, the worst by 1500 times that"),
+        message.ends_with(": 1 component misses by more than Silico allows for rounding, the worst by 1500 times that"),
         "{message}"
     );
     assert_eq!(
         refused.cause(),
         Some(
-            "node 522 misses the load it was given by 1.2e-10 N along (0, 1, 0), and a direct solve's rounding can leave 8.1e-14 N there"
+            "node 522 misses the load it was given by 1.2e-10 N along (0, 1, 0), and Silico allows 8.1e-14 N there"
         )
     );
 }
 
 /// The solver is given every load of a strip's end a tenth too large. The emulation has 17 forces
-/// miss, the worst by 0.0041667 N, 44,980 times its own rounding: 2,811 times what a direct solve
-/// can leave there.
+/// miss, the worst by 0.0041667 N, 44,980 times its own rounding: 2,811 times what a solve may
+/// leave there.
 #[test]
 fn a_load_a_tenth_too_large_is_refused() {
     let fixtures = json!([{"type": "fixed", "faces": ["1x0"]}]);
@@ -350,12 +350,12 @@ fn a_load_a_tenth_too_large_is_refused() {
     let refused = run_wrong(body, 3.0, STEEL, fixtures, loads, &larger).unwrap_err();
     let message = refused.message();
     assert!(
-        message.ends_with(": 17 components miss by more than a direct solve's rounding can leave, the worst by 2800 times that"),
+        message.ends_with(": 17 components miss by more than Silico allows for rounding, the worst by 2800 times that"),
         "{message}"
     );
     let cause = refused.cause().unwrap();
     assert!(
-        cause.ends_with(" misses the load it was given by 0.0042 N along (0, 0, 1), and a direct solve's rounding can leave 1.5e-6 N there"),
+        cause.ends_with(" misses the load it was given by 0.0042 N along (0, 0, 1), and Silico allows 1.5e-6 N there"),
         "{cause}"
     );
 }
@@ -363,7 +363,7 @@ fn a_load_a_tenth_too_large_is_refused() {
 /// By hand its end goes down by F L³ ÷ (3 E I) + 6 F L ÷ (5 G A), at a Poisson's ratio of 0, where
 /// the held end resists nothing that leaves out. As first solved it's 0.07% to 0.7% off, by the
 /// order its nodes are numbered in, and it takes two solves or three. What's given is to be ten
-/// times nearer than the 0.1% that Silico answers to: the mesh's own error is 4 × 10⁻⁶.
+/// times nearer than the 0.1% its last correction may be: the mesh's own error is 4 × 10⁻⁶.
 #[test]
 fn a_strip_that_rounding_bends_is_given_as_it_is_by_hand() {
     let [long, wide, thin, newtons] = [500.0, 10.0, 0.2, 0.001];
@@ -411,8 +411,8 @@ fn pressed_strip(from: f64, thin: f64) -> (Solved, f64) {
 }
 
 /// Rounding alone bends the strip, so its loads balance, and nothing but another solve shows it: as
-/// first solved its end is off by 0.49% of the farthest movement, where Silico answers to 0.1%.
-/// So it takes three solves.
+/// first solved its end is off by 0.49% of the farthest movement, and a last correction may be
+/// 0.1%. So it takes three solves.
 #[test]
 fn a_strip_that_rounding_alone_bends_is_put_right() {
     let (solved, off) = pressed_strip(0.0, 0.065);
@@ -476,9 +476,15 @@ fn a_plate_held_by_its_corner_is_given_as_it_is_by_hand() {
 }
 
 /// Two blocks 40 × 40 × 20, side by side and one of them held under its base, joined by a web 1 mm
-/// long and `thin` thick at half their height. Every face across y is pressed.
-fn joined(thin: f64) -> Result<(Sound, Outcome), Error> {
-    let [low, high] = [20.0, 20.0 + thin];
+/// long and 0.0001 thick at half their height, and every face across y pressed. The web bends more
+/// easily than rounding lets it: the far block turns by what rounding leaves, and a correction
+/// leaves it there, so two solves agree, and it's given in the wrong place with nothing said
+/// (section 7.4).
+///
+/// It's here so that whatever comes to see it fails this, and the design is put right with it.
+#[test]
+fn a_block_that_hangs_by_a_hair_is_given_in_the_wrong_place() {
+    let [low, high] = [20.0, 20.0001];
     let block = |from: f64| {
         [[0.0, low], [low, high], [high, 40.0]]
             .map(|[near, far]| [[from, near], [from + 40.0, far]])
@@ -488,17 +494,9 @@ fn joined(thin: f64) -> Result<(Sound, Outcome), Error> {
     let body = plates(&[a, b, c, [[40.0, low], [41.0, high]], d, e, f], 20.0);
     let fixtures = json!([{"type": "fixed", "faces": ["1y0"]}]);
     let loads = pressed(&["3y1", "4y0", "4y1", "5y0", "7y1"]);
-    run_meshed(body, 8.0, [210_000.0, 0.0], fixtures, loads, &|deck| deck)
-}
-
-/// The web bends more easily than rounding lets it: the far block turns by what rounding leaves,
-/// and a correction leaves it there, so two solves agree, and it's given in the wrong place with
-/// nothing said (section 7.4).
-///
-/// It's here so that whatever comes to see it fails this, and the design is put right with it.
-#[test]
-fn a_block_that_hangs_by_a_hair_is_given_in_the_wrong_place() {
-    let (mesh, outcome) = joined(0.0001).unwrap();
+    let steel = [210_000.0, 0.0];
+    let run = run_meshed(body, 8.0, steel, fixtures, loads, &|deck| deck);
+    let (mesh, outcome) = run.unwrap();
     let off = off_pressed([0.0, 1.0, 0.0], &mesh, &outcome.solved);
     say(&format!("  off by {off:.2e} of its greatest movement"));
     assert!(off > 0.01, "{off:e}");
@@ -614,8 +612,8 @@ fn turned(at: [f64; 3]) -> [f64; 3] {
 /// A block hung from a bar by a wire 0.006 mm square, wound in 64 legs, lying askew, the bar held
 /// at its end and every other face across its length pressed. The arithmetic can't tell the wire
 /// from nothing, and what the second solve is asked for lies partly along what's lost there. So with
-/// nothing wrong in its deck that solve reads 32, where 16 is the most a direct solve leaves. It's
-/// refused, and in words that don't call it a fault (section 7.4).
+/// nothing wrong in its deck that solve reads 32, where 16 is the most that passes. It's refused,
+/// and in words that don't call it a fault (section 7.4).
 #[test]
 fn a_block_on_a_wound_wire_is_refused_and_not_called_a_fault() {
     let [across, along] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].map(turned);

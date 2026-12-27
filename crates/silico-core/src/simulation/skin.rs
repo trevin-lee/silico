@@ -87,9 +87,8 @@ impl<'m> Skin<'m> {
 }
 
 /// Where each of `nodes` is from the first of them, to the bit, so what's summed of these is the
-/// same wherever they stand. A double has the last bit of how far from the origin that is:
-/// enough to bend a thin part, and no correction would see it, since it's asked for the same
-/// loads.
+/// same wherever they stand. Summed from places as they stand, a load would lose as many of a
+/// pair's digits as its place is larger than its facet.
 pub(super) fn from_the_first<const N: usize>(mesh: &Mesh, nodes: [u32; N]) -> [[Pair; 3]; N] {
     let places = nodes.map(|node| mesh.nodes()[node as usize].map(Pair::from));
     places.map(|place| each(|axis| place[axis] - places[0][axis]))

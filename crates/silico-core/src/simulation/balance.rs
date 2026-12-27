@@ -5,8 +5,8 @@
 //! one's aren't.
 //!
 //! There are two measures of it. [`allowed`] is what an answer that's given may miss by, and
-//! [`left`] is held to what a direct solve can leave of the load it was given. In a part that
-//! rounds by much that's more, and past it something besides rounding is at fault.
+//! [`left`] is held to what a direct solve can leave of the load it was given, which is more in a
+//! part that rounds by much. A solve past that is its study's last.
 
 use silico_protocol::vec3::{dot, norm};
 
@@ -19,9 +19,9 @@ const ROUNDING: f64 = f64::EPSILON;
 /// How many times what rounding is worth a force may miss by.
 pub(super) const MOST_MISS: f64 = 16.0;
 
-/// And the most that rounding can have a solve miss its load by, however little of it a part's
-/// joint leaves the solver. 43.6 is the most it has, of a wire wound in 64 legs, and a load that's
-/// wrong by just enough for the balance to see has 23,687.
+/// And how many times it a solve may miss its load by before that's told as a fault. Up to here it
+/// may be either: rounding has left 43.6, of a wire wound in 64 legs, and a load that was wrong has
+/// read 80.
 pub(super) const MOST_ROUNDING: f64 = 1000.0;
 
 /// The share of the whole load that any force may miss by, however little rounding is worth
@@ -175,7 +175,7 @@ pub(super) fn left(deck: &Deck, movements: &[[f64; 3]], worked: &Worked) -> Resu
 }
 
 /// The fault that a study's `solve`, counted from 1, has, where it `left` more of its load than
-/// a direct solve can, or `slips`.
+/// it may, or `slips`.
 pub(super) fn unbalanced(solve: u32, left: &Misses, slips: &Misses) -> Result<(), Fault> {
     let misses = left.over + slips.over;
     if misses == 0 {
@@ -189,6 +189,7 @@ pub(super) fn unbalanced(solve: u32, left: &Misses, slips: &Misses) -> Result<()
     Err(Fault::Unbalanced {
         solve,
         misses,
+        slipped: slips.over > 0,
         of,
         times: worst.times,
         node: worst.node,

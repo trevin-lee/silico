@@ -66,7 +66,7 @@ pub struct Deck {
     pub(super) material: Lame,
     /// One a node.
     pub(super) forces: Vec<[f64; 3]>,
-    /// The study's own, which those are the nearest doubles to.
+    /// What the solve was asked for, to more digits than those were written in.
     pub(super) loads: Vec<[Pair; 3]>,
     /// By node, then by the component each settles.
     pub(super) rows: Vec<Row>,

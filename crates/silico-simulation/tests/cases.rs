@@ -409,6 +409,13 @@ fn say_solved(name: &str, solved: &Solved) {
         "{name}'s first answer was off by {} roundings",
         balance.first
     );
+    // How many times section 16.1 has each of these corrected.
+    let corrected = match name {
+        "thin_strip_corrected" | "thin_strip_thinnest" => 1,
+        "thin_strip_from_block" | "thin_plate_by_corner" => 2,
+        _ => return,
+    };
+    assert_eq!(solved.solves, 1 + corrected, "{name}");
 }
 
 /// What `ccx` makes of these forces on `mesh`, by as many solves as the core asks for.

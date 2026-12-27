@@ -292,7 +292,7 @@ fn an_answer_that_never_settles_is_rounding() {
     let error = fault.error("y0000001", "y0000001 \"Bracket\"");
     assert_eq!(
         error.message(),
-        "y0000001 \"Bracket\": the arithmetic can't carry this solve: after two corrections its answer is still changing by 15%, and Silico answers to 0.1%"
+        "y0000001 \"Bracket\": the arithmetic can't carry this solve: after two corrections its answer is still changing by 15%, and Silico gives none that changes by more than 0.1%"
     );
     assert_eq!(error.suggestion(), Some(MEND));
 }
@@ -323,8 +323,41 @@ fn an_answer_that_settles_where_it_doesnt_balance_is_either() {
     assert_eq!(error.suggestion(), Some(MEND));
 }
 
-/// The second deck is given twice the load it should have. The harness has 301 directions over, the worst by 910.43 times: at the 212th node,
-/// 1.8647 × 10⁻⁵ N where a direct solve can leave 2.0481 × 10⁻⁸.
+/// A strip 0.1 mm thick is given at two. Its second solve is given 10⁻¹⁰ N on the block too, which
+/// that solve could have left. The correction is still small enough to be given by, but the sum
+/// reads 166 of the 16 it may. The third takes the push back, and that's given.
+#[test]
+fn an_answer_that_settles_out_of_balance_is_corrected_once_more() {
+    let case = strip_out_of_a_block(0.1, 5, 1.0);
+    let top = node(&case, [10.0, 15.0, 20.1]);
+    let pushed = |push: f64| {
+        logged(|| {
+            run(&case, |solve, forces| {
+                if solve == 2 {
+                    forces[top][2] += push;
+                }
+            })
+        })
+    };
+    let (sound, _) = pushed(0.0);
+    assert_eq!(sound.ended.unwrap().solves, 2);
+    let (run, log) = pushed(1e-10);
+    let second = &log[2];
+    for share in ["movement", "stress"] {
+        assert!(said(second, share).parse::<f64>().unwrap() < MOST_CHANGE);
+    }
+    assert!(
+        said(second, "reads").parse::<f64>().unwrap() > 16.0,
+        "{second}"
+    );
+    let solved = run.ended.unwrap();
+    assert_eq!(solved.solves, 3);
+    assert!(solved.balance.missed < 16.0, "{:?}", solved.balance);
+}
+
+/// The second deck is given twice the load it should have. The harness has 301 directions over, the
+/// worst by 910.43 times: at the 212th node, 1.8647 × 10⁻⁵ N where a direct solve can leave
+/// 2.0481 × 10⁻⁸.
 #[test]
 fn a_later_solve_of_another_load_is_a_fault() {
     let case = strip_out_of_a_block(GIVEN_AT_TWO, 5, 1.0);
@@ -339,12 +372,12 @@ fn a_later_solve_of_another_load_is_a_fault() {
     let error = error.error("y0000001", "y0000001 \"Bracket\"");
     assert_eq!(
         error.message(),
-        "y0000001 \"Bracket\": the solver's answer to the second solve doesn't balance what it was given: 301 components miss by more than a direct solve's rounding can leave, the worst by 910 times that"
+        "y0000001 \"Bracket\": the solver's answer to the second solve doesn't balance what it was given: 301 components miss by more than Silico allows for rounding, the worst by 910 times that"
     );
     assert_eq!(
         error.cause(),
         Some(
-            "node 212 misses the load it was given by 1.9e-5 N along (0, 0, 1), and a direct solve's rounding can leave 2e-8 N there"
+            "node 212 misses the load it was given by 1.9e-5 N along (0, 0, 1), and Silico allows 2e-8 N there"
         )
     );
     assert_eq!(error.suggestion(), Some(REPORT));
@@ -468,9 +501,9 @@ fn a_little_too_much_in_every_deck_is_refused() {
 
 /// The 10⁻⁸ N on the block a strip is cut from is a twentieth of what a direct solve can leave
 /// there. The first deck leaves it out, as one that dropped a kind of load would. The correction
-/// puts it back, and what the first answer read is still told: the harness has 10,110 of 16.
+/// puts it back, and the balance keeps what the first answer read: the harness has 10,110 of 16.
 #[test]
-fn what_the_first_deck_left_out_is_put_back_and_told() {
+fn what_the_first_deck_left_out_is_put_back() {
     let mut case = strip_out_of_a_block(1.0, 5, 1.0);
     let without = case.deck().forces;
     case.load([0.0, 0.0, 1.0], 21.0, [0.0, 0.0, -1e-8 / 600.0]);

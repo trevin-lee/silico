@@ -5,7 +5,7 @@
 use super::super::missed::{FAR, NEAR};
 use super::super::pairs::Pair;
 use super::super::*;
-use super::block::{Case, block, nearest};
+use super::block::{Case, block, nearest, pairs};
 
 /// Numbers that fill a double's 53 bits, of either sign, and no two alike.
 fn wholes() -> impl Iterator<Item = i64> {
@@ -218,15 +218,21 @@ fn what_a_thin_part_misses_by_is_right_to_the_last_digit() {
     assert!(farthest > 1e-11, "in doubles too: {farthest:e}");
 }
 
-/// What nothing moves misses the whole of its loads by, where it's free, to the bit.
+/// What nothing moves misses the whole of its loads by, where it's free, to the bit: a pair's, and
+/// not the doubles in its deck. A third of a double is in no double.
 #[test]
 fn what_doesnt_move_misses_all_its_load() {
     let mut case = Case::new(block([2, 1, 1], |[x, y, z]| [2.0 * x, y, z]));
     case.fix([1.0, 0.0, 0.0], 0.0);
     case.load([1.0, 0.0, 0.0], 2.0, [0.3, -0.7, 1.1]);
     let still = vec![[0.0; 3]; case.forces.len()];
-    let deck = case.deck();
-    assert_eq!(nearest(&deck.missed(&still).unwrap()), deck.forces());
+    let mut loads = pairs(&case.forces);
+    for load in &mut loads {
+        *load = load.map(|along| along / Pair::from(3.0));
+    }
+    assert!(loads.iter().flatten().any(|along| along.low != 0.0));
+    let deck = case.write_under(&loads).unwrap().unwrap();
+    assert_eq!(deck.missed(&still).unwrap(), loads);
 }
 
 /// The second element's own midnode is put past the end of its edge, as none of a mesher's is

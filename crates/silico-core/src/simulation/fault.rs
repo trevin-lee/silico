@@ -30,19 +30,21 @@ pub enum Fault {
     /// An element of the deck's mesh is folded, counted from 0. A mesh is checked for that
     /// before it's solved.
     Folded { element: usize },
-    /// The movements don't balance the load the solve was given, to what a direct solve can
-    /// leave of it, or aren't held where the deck holds them.
+    /// The movements don't balance the load the solve was given, to what Silico allows a direct
+    /// solve, or aren't held where the deck holds them.
     Unbalanced {
         /// Which of the study's solves, from 1.
         solve: u32,
         /// How many directions miss, whatever each is a miss of.
         misses: u64,
-        /// What the worst is a miss of, and how many times what a direct solve can leave there: 1
-        /// is a reading of 16, the most that passes. No solve of the study has read more.
+        /// Whether any of them is a held row's, which rounding can't have done.
+        slipped: bool,
+        /// What the worst is a miss of, and how many times what's allowed there: 1 is a reading
+        /// of 16, the most that passes. No solve of the study has read more.
         of: Missed,
         times: f64,
-        /// Its node, counted from 0; its direction; and by how much it missed, and what
-        /// rounding can leave, in newtons or millimetres as `of` has it.
+        /// Its node, counted from 0; its direction; and by how much it missed, and what's
+        /// allowed, in newtons or millimetres as `of` has it.
         node: usize,
         along: [f64; 3],
         by: f64,
@@ -89,6 +91,7 @@ impl Fault {
             Fault::Unbalanced {
                 solve,
                 misses,
+                slipped,
                 of,
                 times,
                 node,
@@ -105,32 +108,30 @@ impl Fault {
                     1 => "1 component misses".to_string(),
                     many => format!("{many} components miss"),
                 };
-                // Rounding has left up to a limit of its own, and past that it's a fault.
-                let (limit, leaves, suggestion) = if within(MOST_MISS * times, MOST_ROUNDING) {
-                    ("Silico allows for rounding", "Silico allows", THIN)
+                let suggestion = if !slipped && within(MOST_MISS * times, MOST_ROUNDING) {
+                    THIN
                 } else {
-                    let leaves = "a direct solve's rounding can leave";
-                    (leaves, leaves, REPORT)
+                    REPORT
                 };
                 let (node, along) = (node + 1, place(along));
                 let (by, may) = (figure(*by), figure(*may));
                 Error::new(
                     ErrorCode::InvalidResult,
                     format!(
-                        "{study}: the solver's answer to the {solve} solve doesn't balance what it was given: {count} by more than {limit}, the worst by {} times that",
+                        "{study}: the solver's answer to the {solve} solve doesn't balance what it was given: {count} by more than Silico allows for rounding, the worst by {} times that",
                         past(*times, 1.0)
                     ),
                 )
                 .with_cause(match of {
-                    Missed::Load => format!("node {node} misses the load it was given by {by} N along {along}, and {leaves} {may} N there"),
-                    Missed::Hold => format!("node {node} is held along {along}, and moves by {by} mm, and {leaves} {may} mm there"),
+                    Missed::Load => format!("node {node} misses the load it was given by {by} N along {along}, and Silico allows {may} N there"),
+                    Missed::Hold => format!("node {node} is held along {along}, and moves by {by} mm, and Silico allows {may} mm there"),
                 })
                 .with_suggestion(suggestion)
             }
             Fault::Unsettled { change } => Error::new(
                 ErrorCode::InvalidResult,
                 format!(
-                    "{study}: the arithmetic can't carry this solve: after two corrections its answer is still changing by {}%, and Silico answers to {}%",
+                    "{study}: the arithmetic can't carry this solve: after two corrections its answer is still changing by {}%, and Silico gives none that changes by more than {}%",
                     past(change * 100.0, MOST_CHANGE * 100.0),
                     format_number(MOST_CHANGE * 100.0)
                 ),
