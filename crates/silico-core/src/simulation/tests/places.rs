@@ -32,7 +32,6 @@ fn peaked(from: [f64; 3]) -> (Sound, Solved) {
         balance: Balance::default(),
         solves: 1,
         last_correction: 0.0,
-        strayed: None,
     };
     (mesh, solved)
 }

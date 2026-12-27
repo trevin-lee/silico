@@ -23,7 +23,6 @@ mod deck;
 mod element;
 mod fault;
 mod holds;
-mod known;
 mod loads;
 mod mend;
 mod meshed;
@@ -38,7 +37,6 @@ mod skin;
 mod solves;
 #[cfg(test)]
 mod tests;
-mod thin;
 mod unsound;
 mod wrench;
 
@@ -50,9 +48,8 @@ use crate::document::Proportion;
 pub use balance::Balance;
 pub use deck::{Deck, FixtureKind, ShownFixture, ShownLoad, Static};
 pub use element::{NodeStress, Tensor, von_mises};
-pub use fault::{Fault, Missed, Solve};
+pub use fault::{Fault, Missed};
 pub use holds::{Fixture, Freedom, Holds, Motion, MotionKind, Nearly, RollersFace};
-pub use known::Strayed;
 pub use loads::{Along, ForceLoad, Load, Loaded, Share};
 pub use mend::Straightened;
 pub use meshed::{Meshed, Piece, Sound};
@@ -63,7 +60,6 @@ pub use results::{Answer, movements};
 pub use sizes::{Sizes, automatic_size};
 pub use skin::{Facet, Skin};
 pub use solves::{Judged, SoFar};
-pub use thin::Thinnest;
 pub use unsound::Unsound;
 pub use wrench::Wrench;
 
@@ -78,16 +74,13 @@ pub struct Solved {
     pub stress: Vec<NodeStress>,
     pub balance: Balance,
     /// How many times the study was solved: 2 or 3, or 1 where its first answer missed nothing,
-    /// or 0 where there was nothing to solve ([`still`](Self::still)). What's asked of the known
-    /// answer isn't counted.
+    /// or 0 where there was nothing to solve ([`still`](Self::still)).
     // SEAM: SIM.9's result carries it, with `last_correction`, and its contract holds their
     // names.
     pub solves: u32,
     /// What the last of them changed, as a share of the greatest movement or of the greatest
     /// stress there, whichever is more. 0 of a first answer.
     pub last_correction: f64,
-    /// How far the solver strayed from an answer that's known, where it was asked.
-    pub strayed: Option<Strayed>,
 }
 
 impl Solved {
@@ -104,7 +97,6 @@ impl Solved {
             balance: Balance::default(),
             solves: 0,
             last_correction: 0.0,
-            strayed: None,
         })
     }
 }

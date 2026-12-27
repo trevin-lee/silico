@@ -39,7 +39,7 @@ use silico_core::kernel::KernelWorker;
 use silico_core::mesh_worker::Mesher;
 use silico_core::simulation::{
     Along, Deck, Elastic, Fault, Fixture, ForceLoad, Held, Judged, Load, Loaded, Pair, Share, Skin,
-    Solved, Sound, Static, Strayed,
+    Solved, Sound, Static,
 };
 use silico_core::simulation_worker::{
     SimulationWorkers, SolveLimits, Solver, SolverOutput, Solving, StopSolve,
@@ -399,17 +399,9 @@ const THIN: [&str; 1] = ["thin_strip_from_block"];
 /// are named.
 fn say_solved(name: &str, solved: &Solved) {
     let balance = &solved.balance;
-    let strayed = solved.strayed.map(|Strayed { missed, again }| {
-        format!(", {missed:.2e} of a known answer missed and {again:.2e} of that again")
-    });
     say(&format!(
-        "  {name}: {} solves, the last a correction of {:.2e}{}; the worst force off by {:.2} roundings at first and {:.2} at last, and the worst hold by {:.2}",
-        solved.solves,
-        solved.last_correction,
-        strayed.unwrap_or_default(),
-        balance.first,
-        balance.missed,
-        balance.slipped
+        "  {name}: {} solves, the last a correction of {:.2e}; the worst force off by {:.2} roundings at first and {:.2} at last, and the worst hold by {:.2}",
+        solved.solves, solved.last_correction, balance.first, balance.missed, balance.slipped
     ));
     assert_eq!(
         balance.first > 16.0,
