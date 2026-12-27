@@ -1,6 +1,5 @@
 //! What an answer misses its loads by, to more digits than it was solved in: the load a
-//! solve would need to put right what rounding left out of it. And the loads that would give an
-//! answer that's known, by the same working.
+//! solve would need to put right what rounding left out of it.
 
 use super::element::{self, CORNERS, EDGES};
 use super::pairs::{Pair, cross, dot, each, others};
@@ -26,21 +25,8 @@ impl Deck {
     /// Those two forces all but cancel, and on a thin part each is itself a small difference
     /// of large numbers. In doubles, what's left would be mostly the rounding of the working.
     pub(super) fn missed(&self, movements: &[[f64; 3]]) -> Result<Vec<[Pair; 3]>, Fault> {
-        let forces = self.forces_of(movements)?;
-        let left = self.loads.iter().zip(forces);
-        let left = left.map(|(load, force)| each(|axis| load[axis] - force[axis]));
-        Ok(self.along_free(left))
-    }
-
-    /// The loads that would move each node by `movements`, along what the deck leaves free.
-    pub(super) fn loads_of(&self, movements: &[[f64; 3]]) -> Result<Vec<[Pair; 3]>, Fault> {
-        Ok(self.along_free(self.forces_of(movements)?))
-    }
-
-    /// The force the stress of `movements` puts on each node.
-    fn forces_of(&self, movements: &[[f64; 3]]) -> Result<Vec<[Pair; 3]>, Fault> {
         let (nodes, elements) = (movements.len(), self.mesh.elements.len());
-        let _span = tracing::debug_span!("work_in_pairs", nodes, elements).entered();
+        let _span = tracing::debug_span!("work_missed", nodes, elements).entered();
         let mut sums = vec![[Pair::default(); 3]; nodes];
         let points = NEAREST.map(slopes);
         for (element, has) in self.mesh.elements.iter().enumerate() {
@@ -55,20 +41,16 @@ impl Deck {
                 }
             }
         }
-        Ok(sums)
-    }
-
-    /// `forces`, one for each node, without what the deck holds of it.
-    fn along_free(&self, forces: impl IntoIterator<Item = [Pair; 3]>) -> Vec<[Pair; 3]> {
         let mut rows = self.rows.iter().peekable();
-        let forces = forces.into_iter().enumerate().map(|(node, force)| {
+        let forces = self.loads.iter().zip(sums).enumerate();
+        let left = forces.map(|(node, (load, force))| {
             let mut held = Vec::new();
             while let Some(row) = rows.next_if(|row| row.node as usize == node) {
                 held.push(row.along.map(Pair::from));
             }
-            along_free(force, &held)
+            along_free(each(|axis| load[axis] - force[axis]), &held)
         });
-        forces.collect()
+        Ok(left.collect())
     }
 }
 

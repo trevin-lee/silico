@@ -179,17 +179,6 @@ impl OnMesh<'_, '_> {
         })
     }
 
-    /// `error`, that the solver can't move the part as one piece, with where that's thinnest.
-    fn thin(&self, error: Error) -> Error {
-        let thinnest = self.mesh.thinnest();
-        let faces = thinnest.wall.iter().flatten();
-        let names =
-            faces.filter_map(|face| self.called.faces.get((*face as usize).checked_sub(1)?));
-        error
-            .with_suggestion(thinnest.advice())
-            .with_elements(names.copied())
-    }
-
     /// What the study came to, `solved`.
     fn outcome(self, solved: Solved) -> Result<Outcome, Error> {
         let Self {
@@ -263,8 +252,7 @@ pub struct Answered<'a, 'm> {
 #[derive(Debug, Clone)]
 pub enum Read<'a, 'm> {
     Outcome(Box<Outcome>),
-    /// What's to be solved before there's an outcome: what the answer misses, or one that's
-    /// known.
+    /// What's to be solved before there's an outcome: what the answer misses.
     Again(Box<Posed<'a, 'm>>),
 }
 
@@ -279,10 +267,6 @@ impl<'a, 'm> Answered<'a, 'm> {
         };
         let judged = judged.map_err(|fault| {
             let error = fault.error(id, &study(id, name));
-            let error = match fault {
-                Fault::Strayed { .. } => self.on.thin(error),
-                _ => error,
-            };
             tracing::info!(%error, "a study came to nothing");
             error
         })?;

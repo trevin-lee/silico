@@ -7,8 +7,7 @@ use silico_protocol::vec3::norm;
 use super::super::balance::{allowed, judged, left, slips, unbalanced};
 use super::super::element::{Worked, work};
 use super::super::*;
-use super::block::{Case, SAID, block, nearest, recorded};
-use super::direct::Direct;
+use super::block::{Case, SAID, block, recorded};
 
 /// A turn of 30° about (1, 2, 2) ÷ 3, so no axis stays one: Rodrigues' formula, with a cosine
 /// of √3 ÷ 2 and a sine of a half.
@@ -39,9 +38,7 @@ pub(super) fn pulled(set: impl Fn([f64; 3]) -> [f64; 3]) -> (Case, Vec<[f64; 3]>
     (case, moved.collect())
 }
 
-/// What `ccx`'s first answer to `deck` comes to, where it moves the nodes by `by`. A fault that
-/// rounding could be is told only once the solver has done a known answer, and the tests' own does
-/// that.
+/// What `ccx`'s first answer to `deck` comes to, where it moves the nodes by `by`.
 pub(super) fn first(deck: &Deck, by: &[[f64; 3]]) -> Result<Judged, Fault> {
     let results = recorded(deck, by);
     let answer = Answer {
@@ -49,19 +46,7 @@ pub(super) fn first(deck: &Deck, by: &[[f64; 3]]) -> Result<Judged, Fault> {
         said: SAID,
         results: Some(&results),
     };
-    let mut judged = Judged::first(deck.clone(), movements(deck, &answer)?)?;
-    let missed = deck.missed(by)?;
-    loop {
-        match judged {
-            Judged::Again(so_far) if so_far.loads() != missed => {
-                let mut asked = deck.clone();
-                asked.forces = nearest(so_far.loads());
-                let moved = Direct::new(deck).moved(&asked.forces);
-                judged = so_far.and(&asked, &moved)?;
-            }
-            judged => return Ok(judged),
-        }
-    }
+    Judged::first(deck.clone(), movements(deck, &answer)?)
 }
 
 /// What's given of that answer as it is: where it misses anything, once another solve that has
@@ -85,7 +70,7 @@ fn kept(deck: &Deck, by: &[[f64; 3]], worked: &Worked) -> Result<[f64; 3], Fault
     let (allowed, loaded) = allowed(deck, worked);
     let (misses, _) = judged(deck, &allowed, &worked.internal);
     let slips = slips(deck, by);
-    unbalanced(Solve::Study(1), &misses, &slips)?;
+    unbalanced(1, &misses, &slips)?;
     Ok([misses.reads(), slips.reads(), loaded])
 }
 
@@ -173,7 +158,6 @@ fn a_part_of_any_size_or_stiffness_is_judged_alike() {
             missed,
             slipped,
             loaded / (size * size),
-            deck.mesh.long(),
             left(&deck, &moved, &worked).unwrap().reads(),
         ];
         (worked.stress, ratios)
@@ -296,7 +280,7 @@ fn a_body_that_slid_off_its_roller_is_a_fault_though_it_balances() {
         else {
             panic!("{fault:?}");
         };
-        assert_eq!((solve, of, misses), (Solve::Study(1), Missed::Hold, 33));
+        assert_eq!((solve, of, misses), (1, Missed::Hold, 33));
         assert!((by - slid).abs() <= 1e-10 * slid, "{by}");
     }
 }
@@ -398,7 +382,7 @@ fn each_bound_is_kept_at_its_value_and_not_past_it() {
     assert_eq!(
         with(16_640.0).unwrap_err(),
         Fault::Unbalanced {
-            solve: Solve::Study(1),
+            solve: 1,
             misses: 1,
             of: Missed::Load,
             times: 1.015_625,
@@ -468,7 +452,7 @@ fn a_force_with_little_rounding_of_its_own_has_whats_usual_about_it() {
         assert_eq!(
             with(node, 16.5 * size).unwrap_err(),
             Fault::Unbalanced {
-                solve: Solve::Study(1),
+                solve: 1,
                 misses: 1,
                 of: Missed::Load,
                 times: 1.031_25,
@@ -505,7 +489,7 @@ fn any_force_may_miss_by_a_little_of_the_whole_load() {
     assert_eq!(
         with(2.0 * most).unwrap_err(),
         Fault::Unbalanced {
-            solve: Solve::Study(1),
+            solve: 1,
             misses: 1,
             of: Missed::Load,
             times: 2.0,
@@ -547,50 +531,6 @@ fn a_movement_past_what_a_double_can_square_is_a_fault() {
             error.cause(),
             Some("it moves nodes farther than a double's square can hold")
         );
-    }
-}
-
-/// A mesh is as long as its box's diagonal, and as thin as its thinnest element. A cell of
-/// 3 × 4 × 12 has a diagonal of 13, and √(3² + 4²) is 5, so of 12 × 4 × 3 ÷ 5 and the like the
-/// least height is 3 × 4 ÷ 5. In two cells, 3 × 4 × 3 and 3 × 4 × 1.5, the second's is the least,
-/// 3 × 1.5 ÷ √(3² + 1.5²).
-#[test]
-fn a_mesh_is_as_long_as_its_thinnest_element_makes_it() {
-    let cell = block([1, 1, 1], |[x, y, z]| [3.0 * x, 4.0 * y, 12.0 * z]);
-    let by_hand = 13.0 / 2.4;
-    assert!(
-        (cell.long() / by_hand - 1.0).abs() < 1e-15,
-        "{}",
-        cell.long()
-    );
-    let two = block([1, 1, 2], |[x, y, z]| {
-        [
-            3.0 * x,
-            4.0 * y,
-            if z > 0.5 { 3.0 * z } else { 6.0 * z - 1.5 },
-        ]
-    });
-    // 4.5 in z, beside 3 and 4.
-    let by_hand = (9.0 + 16.0 + 20.25_f64).sqrt() / (3.0 * 1.5 / 11.25_f64.sqrt());
-    assert!((two.long() / by_hand - 1.0).abs() < 1e-15, "{}", two.long());
-}
-
-/// Whichever of an element's faces is its greatest. A corner of a box of 3 × 4 × 12 cut off is
-/// 1 ÷ √(1 ÷ 9 + 1 ÷ 16 + 1 ÷ 144) = 12 ÷ √26 high over the cut, and the box is 13 across. The
-/// corner that's across from the cut is each of the element's four in turn.
-#[test]
-fn an_elements_least_height_is_over_its_greatest_face() {
-    let mut corners = [[0.0; 3], [3.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 12.0]];
-    for _ in 0..4 {
-        corners.rotate_left(1);
-        let edges = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
-        let mids = edges
-            .map(|[a, b]| std::array::from_fn(|axis| (corners[a][axis] + corners[b][axis]) / 2.0));
-        let nodes = corners.into_iter().chain(mids).collect();
-        let element = Mesh::new(nodes, vec![std::array::from_fn(|k| k as u32)]).unwrap();
-        let by_hand = 13.0 * 26.0_f64.sqrt() / 12.0;
-        let long = element.long();
-        assert!((long / by_hand - 1.0).abs() < 1e-14, "{corners:?}: {long}");
     }
 }
 

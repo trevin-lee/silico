@@ -2,11 +2,11 @@
 //! what one may be, and of two fixtures that meet.
 
 use serde_json::{Value, json};
-use silico_core::Error;
 use silico_core::document::{Length, Proportion};
 use silico_core::simulation::{Elastic, Fault, Held, Load, Loaded, Skin, Solved, Sound, von_mises};
 use silico_core::simulation_worker::{Solver, SolverOutput, Solving, StopSolve};
 use silico_core::static_study::{Outcome, Stopped};
+use silico_core::{Error, ErrorCode};
 use silico_protocol::Blob;
 use silico_protocol::vec3::{cross, dot, norm, sub};
 
@@ -14,7 +14,7 @@ use crate::bench::{Bench, ccx};
 use crate::drawn::hung_by_a_wire;
 use crate::file::{self, Case, Face, Pad, Shape, Step};
 use crate::judged::within;
-use crate::{OnBody, Road, UNDESCRIBED, solved};
+use crate::{OnBody, Road, UNDESCRIBED, say, solved};
 
 const STEEL: [f64; 2] = [210_000.0, 0.3];
 
@@ -431,18 +431,14 @@ fn a_strip_far_from_the_origin_is_given_as_it_is_by_hand() {
     assert!(within(off, 1e-4), "{off:e}");
 }
 
-/// Pressed along `axis` by 100 MPa on every face across it, at a Poisson's ratio of 0, a body
-/// moves by p ÷ E times its height over its base, down, and no other way. How far off that `run`'s
-/// worst node is, over the most any moves.
-fn off_pressed(axis: usize, (mesh, outcome): &(Sound, Outcome)) -> f64 {
+/// Pressed along `up` by 100 MPa on every face across it, at a Poisson's ratio of 0, a body moves
+/// by p ÷ E times its height over its base, down, and no other way. How far off that the worst node
+/// is, over the most any moves.
+fn off_pressed(up: [f64; 3], mesh: &Sound, solved: &Solved) -> f64 {
     let nodes = mesh.mesh().nodes().iter();
-    let hand = nodes.map(|at| {
-        let mut down = [0.0; 3];
-        down[axis] = -100.0 * at[axis] / 210_000.0;
-        down
-    });
+    let hand = nodes.map(|at| up.map(|part| -100.0 * dot(*at, up) / 210_000.0 * part));
     let (mut worst, mut most) = (0.0_f64, 0.0_f64);
-    for (moved, down) in outcome.solved.movements.iter().zip(hand) {
+    for (moved, down) in solved.movements.iter().zip(hand) {
         worst = worst.max(norm(sub(*moved, down)));
         most = most.max(norm(down));
     }
@@ -466,15 +462,16 @@ fn a_plate_held_by_its_corner_is_given_as_it_is_by_hand() {
     let fixtures = json!([{"type": "fixed", "faces": ["1z0"]}]);
     let loads = pressed(&["1z1", "2z0", "2z1", "3z0", "3z1"]);
     let steel = [210_000.0, 0.0];
-    let run = run_meshed(
+    let (mesh, outcome) = run_meshed(
         plates(&corners, 0.07),
         6.0,
         steel,
         fixtures,
         loads,
         &|deck| deck,
-    );
-    let off = off_pressed(2, &run.unwrap());
+    )
+    .unwrap();
+    let off = off_pressed([0.0, 0.0, 1.0], &mesh, &outcome.solved);
     assert!(within(off, 1e-5), "{off:e}");
 }
 
@@ -495,31 +492,20 @@ fn joined(thin: f64) -> Result<(Sound, Outcome), Error> {
 }
 
 /// The web bends more easily than rounding lets it: the far block turns by what rounding leaves,
-/// and a correction leaves it there. Asked to move both as one, the solver misses what rounding
-/// has of the far block's place, and asked for that, it misses it again (section 7.4).
+/// and a correction leaves it there, so two solves agree, and it's given in the wrong place with
+/// nothing said (section 7.4).
+///
+/// It's here so that whatever comes to see it fails this, and the design is put right with it.
 #[test]
-fn a_block_that_hangs_by_a_hair_is_refused_with_where_it_does() {
-    let refused = joined(0.0001).unwrap_err();
-    let (_, again) = refused
-        .message()
-        .split_once("asked for exactly what it missed, it missed ")
-        .unwrap();
-    let (again, _) = again.split_once("% of that again. ").unwrap();
-    let again: f64 = again.replace(',', "").parse().unwrap();
-    // As far from the 3% as it can be, so it's no different on another machine.
-    assert!(again > 95.0, "{refused}");
-    let suggestion = refused.suggestion().unwrap();
-    assert!(
-        suggestion.contains(" The thinnest wall here is 0.0001 mm thick, near (40."),
-        "{suggestion}"
-    );
-    let mut faces = refused.elements().to_vec();
-    faces.sort();
-    assert_eq!(faces, ["4y0", "4y1"]);
+fn a_block_that_hangs_by_a_hair_is_given_in_the_wrong_place() {
+    let (mesh, outcome) = joined(0.0001).unwrap();
+    let off = off_pressed([0.0, 1.0, 0.0], &mesh, &outcome.solved);
+    say(&format!("  off by {off:.2e} of its greatest movement"));
+    assert!(off > 0.01, "{off:e}");
 }
 
 /// A layer 0.0001 mm thick through a stout block is no joint: what's on either side of it is held
-/// by all of it. The solver knows the answer it's asked for, and what's given is right.
+/// by all of it, and what's given is right.
 #[test]
 fn a_stout_block_with_a_sliver_of_a_layer_is_given() {
     let [low, high] = [20.0, 20.0001];
@@ -528,10 +514,9 @@ fn a_stout_block_with_a_sliver_of_a_layer_is_given() {
     let fixtures = json!([{"type": "fixed", "faces": ["1y0"]}]);
     let steel = [210_000.0, 0.0];
     let body = plates(&layers, 30.0);
-    let run = run_meshed(body, 8.0, steel, fixtures, pressed(&["3y1"]), &|deck| deck).unwrap();
-    let strayed = run.1.solved.strayed.unwrap();
-    assert!(strayed.again < 1e-6, "{strayed:?}");
-    let off = off_pressed(1, &run);
+    let run = run_meshed(body, 8.0, steel, fixtures, pressed(&["3y1"]), &|deck| deck);
+    let (mesh, outcome) = run.unwrap();
+    let off = off_pressed([0.0, 1.0, 0.0], &mesh, &outcome.solved);
     assert!(within(off, 1e-6), "{off:e}");
 }
 
@@ -628,11 +613,11 @@ fn turned(at: [f64; 3]) -> [f64; 3] {
 
 /// A block hung from a bar by a wire 0.006 mm square, wound in 64 legs, lying askew, the bar held
 /// at its end and every other face across its length pressed. The arithmetic can't tell the wire
-/// from nothing, and what its solver's asked for there misses its own load: on Linux what was
-/// missed of the known movement by 32 times what a direct solve can leave, twice what's a fault.
-/// But it isn't the solver that's at fault, and it's the part that's told of.
+/// from nothing, and what the second solve is asked for lies partly along what's lost there. So with
+/// nothing wrong in its deck that solve reads 32, where 16 is the most a direct solve leaves. It's
+/// refused, and in words that don't call it a fault (section 7.4).
 #[test]
-fn a_block_on_a_wound_wire_is_past_the_arithmetic_and_no_fault() {
+fn a_block_on_a_wound_wire_is_refused_and_not_called_a_fault() {
     let [across, along] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].map(turned);
     let on_end = |at: &[f64; 3]| dot(*at, along).abs() < 1e-9 && dot(*at, across) < 40.1;
     let face = |side: &[[f64; 3]; 6]| {
@@ -662,9 +647,21 @@ fn a_block_on_a_wound_wire_is_past_the_arithmetic_and_no_fault() {
     let bench = Bench::new();
     let solver = bench.workers_running(&ccx());
     let ended = solved("Hung", &mesh, steel, &held, &loaded.forces, &solver);
-    let Err(Fault::Strayed { strayed, .. }) = ended else {
+    let Err(fault @ Fault::Unbalanced { solve: 2, .. }) = ended else {
         panic!("{:?}", ended.map(|solved| solved.solves));
     };
-    assert!(strayed.again > 0.5, "{strayed:?}");
+    let error = fault.error("y0000001", "y0000001 \"Hung\"");
+    assert_eq!(error.code(), ErrorCode::InvalidResult);
+    assert!(
+        error
+            .message()
+            .contains(" by more than Silico allows for rounding, "),
+        "{error}"
+    );
+    let suggestion = error.suggestion().unwrap();
+    assert!(
+        suggestion.starts_with("rounding can leave this on a part with something very thin in it"),
+        "{suggestion}"
+    );
     bench.assert_nothing_left();
 }

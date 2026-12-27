@@ -1,12 +1,11 @@
 //! A study solved again for what its answer misses (docs/design/simulation.md, section 7.4),
-//! every way that ends, by the tests' own [`Direct`]. The answer that's known is known.rs's.
+//! every way that ends, by the tests' own [`Direct`].
 
 use std::sync::{Arc, Mutex};
 
 use super::super::balance::{allowed, judged, left, slips};
 use super::super::element::work;
-use super::super::fault::{MEND, REPORT};
-use super::super::known::ASKED_PAST;
+use super::super::fault::{MEND, REPORT, THIN};
 use super::super::solves::{Change, MOST_CHANGE};
 use super::super::*;
 use super::block::{Case, block_of, nearest};
@@ -15,6 +14,7 @@ use super::direct::{Direct, Reads};
 use super::judged::turned;
 use super::meshed::{sides_of_a_block, whole};
 use super::road::{Meshes, studied};
+use crate::ErrorCode;
 use crate::static_study::StaticStudy;
 
 /// One solve that a study took: its deck, the loads it was asked for before they were written,
@@ -102,7 +102,7 @@ fn strip_out_of_a_block(thin: f64, cells: usize, newtons: f64) -> Case {
 }
 
 /// A strip of steel by itself, fixed at one end, and `newtons` down on its other.
-pub(super) fn strip([long, wide, thin]: [f64; 3], cells: usize, newtons: f64) -> Case {
+fn strip([long, wide, thin]: [f64; 3], cells: usize, newtons: f64) -> Case {
     let mesh = block_of(
         [cells, 1, 1],
         |_| true,
@@ -116,13 +116,21 @@ pub(super) fn strip([long, wide, thin]: [f64; 3], cells: usize, newtons: f64) ->
 
 /// The mesh of a bar 100 × 10 × 10 with a layer of elements `thin` thick through its middle:
 /// stout, and long for its thinnest element. `set` puts it where a test wants it.
-pub(super) fn layered(thin: f64, set: impl Fn([f64; 3]) -> [f64; 3]) -> Mesh {
+fn layered(thin: f64, set: impl Fn([f64; 3]) -> [f64; 3]) -> Mesh {
     let z = [0.0, 5.0, 5.0 + thin, 10.0 + thin];
     block_of(
         [5, 1, 3],
         |_| true,
         |[x, y, at]| set([100.0 * x, 10.0 * y, between(&z, at)]),
     )
+}
+
+/// The layered bar, fixed at one end and pulled at the other.
+fn pulled(thin: f64) -> Case {
+    let mut case = Case::new(layered(thin, |at| at));
+    case.fix([1.0, 0.0, 0.0], 0.0);
+    case.load([1.0, 0.0, 0.0], 100.0, [100.0, 0.0, 0.0]);
+    case
 }
 
 pub(super) fn sound(_: usize, _: &mut [[f64; 3]]) {}
@@ -194,7 +202,7 @@ fn what_a_limp_strip_leaves_in_its_block_is_put_right_and_no_fault() {
     let case = strip_out_of_a_block(GIVEN_AT_TWO, 5, 1.0);
     let (run, log) = logged(|| run(&case, sound));
     let solved = run.ended.unwrap();
-    assert_eq!((solved.solves, solved.strayed), (2, None));
+    assert_eq!(solved.solves, 2);
     alike(solved.last_correction, 7.116_19e-6);
     alike(solved.balance.first, 161.2);
     assert!(solved.balance.missed < 1.0, "{:?}", solved.balance);
@@ -217,7 +225,6 @@ fn what_a_limp_strip_leaves_in_its_block_is_put_right_and_no_fault() {
     assert_eq!(said(first, "solve"), "1");
     assert_eq!(number(first, "reads"), solved.balance.first);
     assert_eq!(said(first, "allowed_by"), "Usual");
-    alike(number(first, "long"), 626.784);
     assert!(number(first, "left") < 0.5, "{first}");
     assert_eq!(said(second, "solve"), "2");
     assert!(number(second, "left") < 0.5, "{second}");
@@ -348,17 +355,15 @@ fn a_later_solve_of_another_load_is_a_fault() {
 /// solve can't leave it: by its 1.5982 × 10⁻⁹ N, which is √k's there times the whole body's, and
 /// not 16 times what the node's own sums round by, it reads 80.06.
 #[test]
-fn a_force_only_the_whole_bodys_rounding_tells_is_a_fault() {
-    let mut case = Case::new(layered(0.02, |at| at));
-    case.fix([1.0, 0.0, 0.0], 0.0);
-    case.load([1.0, 0.0, 0.0], 100.0, [100.0, 0.0, 0.0]);
+fn a_force_only_the_whole_bodys_rounding_tells_is_refused() {
+    let case = pulled(0.02);
     let short = node(&case, [60.0, 0.0, 10.02]);
     let run = run(&case, |solve, forces| {
         if solve == 1 {
             forces[short][1] -= 8e-9;
         }
     });
-    let [Took { deck, moved, .. }, _, _] = &run.solves[..] else {
+    let [Took { deck, moved, .. }] = &run.solves[..] else {
         panic!("{} solves", run.solves.len());
     };
     let worked = work(&deck.mesh, deck.material, moved).unwrap();
@@ -375,14 +380,90 @@ fn a_force_only_the_whole_bodys_rounding_tells_is_a_fault() {
     let error = fault.error("y0000001", "y0000001 \"Bracket\"");
     assert_eq!(
         error.message(),
-        "y0000001 \"Bracket\": the solver's answer to the first solve doesn't balance what it was given: 1 component misses by more than a direct solve's rounding can leave, the worst by 5 times that"
+        "y0000001 \"Bracket\": the solver's answer to the first solve doesn't balance what it was given: 1 component misses by more than Silico allows for rounding, the worst by 5 times that"
     );
     assert_eq!(
         error.cause(),
         Some(
-            "node 133 misses the load it was given by 8e-9 N along (0, 1, 0), and a direct solve's rounding can leave 1.6e-9 N there"
+            "node 133 misses the load it was given by 8e-9 N along (0, 1, 0), and Silico allows 1.6e-9 N there"
         )
     );
+}
+
+/// The solve numbered `at` is given `times` its load.
+pub(super) fn given(at: usize, times: f64) -> impl Fn(usize, &mut [[f64; 3]]) {
+    move |solve, forces| {
+        for force in forces.iter_mut().filter(|_| solve == at) {
+            *force = force.map(|part| times * part);
+        }
+    }
+}
+
+/// The most that any of `solves` misses its own load by.
+pub(super) fn reads(solves: &[Took]) -> f64 {
+    let reads = solves.iter().map(|Took { deck, moved, .. }| {
+        let worked = work(&deck.mesh, deck.material, moved).unwrap();
+        left(deck, moved, &worked).unwrap().reads()
+    });
+    reads.fold(0.0, f64::max)
+}
+
+/// Whichever solve misses its own load by more than Silico allows is the study's last. How much it
+/// was says whether rounding can have done it: up to 1,000, where 16 passes, it may have, and the
+/// study is refused in words that take no side. Past that it's told as a fault, and so is a solve
+/// that moves nothing.
+#[test]
+fn a_solve_that_misses_its_load_is_the_last() {
+    let strip = || strip([100.0, 10.0, 0.05], 20, 0.001);
+    for (case, (at, times), rounding) in [
+        (pulled(0.1), (1, 1.0 + 1e-11), true),
+        (pulled(0.1), (2, 1.0 + 1e-9), true),
+        (strip(), (1, 2.0), true),
+        (strip(), (3, 1.01), true),
+        (pulled(0.01), (1, 1.0 + 1e-11), true),
+        (pulled(0.01), (2, 1.0 + 1e-8), true),
+        (pulled(0.1), (1, 1.0 + 1e-9), false),
+        (pulled(0.1), (2, 1.0 + 1e-8), false),
+        (strip(), (3, 2.0), false),
+        (pulled(0.01), (1, 1.0 + 1e-9), false),
+        (pulled(0.1), (1, 0.0), false),
+    ] {
+        let run = run(&case, given(at, times));
+        assert_eq!(run.solves.len(), at, "{at} given {times:?}");
+        let reads = reads(&run.solves);
+        assert!(reads > 16.0, "{reads}");
+        assert_eq!(reads <= 1000.0, rounding, "{reads}");
+        let fault = run.ended.unwrap_err();
+        let Fault::Unbalanced { solve, times, .. } = fault else {
+            panic!("{fault:?}");
+        };
+        // What's told is the most that any of its solves read.
+        assert_eq!((solve as usize, 16.0 * times), (at, reads));
+        let error = fault.error("y0000001", "y0000001 \"Bracket\"");
+        assert_eq!(error.code(), ErrorCode::InvalidResult);
+        let advice = if rounding { THIN } else { REPORT };
+        assert_eq!(error.suggestion(), Some(advice));
+    }
+}
+
+/// A stout bar whose every deck has 10⁻⁸ N too much at a corner, as a mistake in how it's written
+/// would put there. Rounding could have the first solve miss that, so it isn't told as a fault,
+/// and no answer is given.
+#[test]
+fn a_little_too_much_in_every_deck_is_refused() {
+    let case = pulled(0.1);
+    let far = node(&case, [100.0, 10.0, 10.1]);
+    let run = run(&case, |_, forces| forces[far][1] += 1e-8);
+    let reads = reads(&run.solves);
+    assert!((16.0..1000.0).contains(&reads), "{reads}");
+    assert_eq!(run.solves.len(), 1);
+    let fault = run.ended.unwrap_err();
+    let Fault::Unbalanced { node, .. } = fault else {
+        panic!("{fault:?}");
+    };
+    assert_eq!(node, far);
+    let error = fault.error("y0000001", "y0000001 \"Bracket\"");
+    assert_eq!(error.suggestion(), Some(THIN));
 }
 
 /// The 10⁻⁸ N on the block a strip is cut from is a twentieth of what a direct solve can leave
@@ -426,16 +507,15 @@ fn an_answer_has_settled_where_both_shares_are_small() {
 }
 
 /// A bar whose load is all on its held end doesn't move, and that misses nothing. So there's
-/// nothing to solve again, nor, thin as a layer in it is, to ask a known answer for.
+/// nothing to solve again.
 #[test]
 fn an_answer_that_misses_nothing_is_given_as_it_is() {
     let mut case = Case::new(layered(0.0001, |at| at));
     case.fix([1.0, 0.0, 0.0], 0.0);
     case.load([1.0, 0.0, 0.0], 0.0, [5.0, -7.0, 3.0]);
-    assert!(case.mesh.long() > ASKED_PAST);
     let run = run(&case, sound);
     let solved = run.ended.unwrap();
-    assert_eq!((solved.solves, solved.strayed), (1, None));
+    assert_eq!(solved.solves, 1);
     assert_eq!(solved.last_correction, 0.0);
     assert!(solved.movements.iter().all(|by| *by == [0.0; 3]));
 }
@@ -484,7 +564,7 @@ fn a_later_solve_that_slips_is_a_fault() {
     let Fault::Unbalanced { solve, of, .. } = fault else {
         panic!("{fault:?}");
     };
-    assert_eq!((solve, of), (Solve::Study(2), Missed::Hold));
+    assert_eq!((solve, of), (2, Missed::Hold));
 }
 
 /// The even strip as a study: its solver is given three decks, the second and third of them
@@ -563,7 +643,6 @@ fn a_later_solve_is_held_to_its_loads_as_its_deck_has_them() {
     );
     let run = run(&case, sound);
     assert_eq!(run.ended.unwrap().solves, 2);
-    // The one before it asks what the solver misses of an answer that's known.
     let Took { deck, asked, moved } = run.solves.last().unwrap();
     let worked = work(&deck.mesh, deck.material, moved).unwrap();
     assert!(left(deck, moved, &worked).unwrap().reads() < 0.5);
