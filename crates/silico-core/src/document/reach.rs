@@ -187,8 +187,8 @@ pub(crate) fn written_features(
 }
 
 /// The features of `after` whose own values differ from those of the feature of the same ID
-/// in `before` (its type and values, or its version: anything but its name, its note, its
-/// fingerprint, and whether it's suppressed), each suppressed or unsuppressed since (M5.0's
+/// in `before` (its type and values, or its version: anything but its name, its material, its
+/// note, its fingerprint, and whether it's suppressed), each suppressed or unsuppressed since (M5.0's
 /// A10: every feature that uses it builds on another base now, and one unsuppressed is
 /// rebuilt; a suppressed one's stored fingerprint is carried as stored, never checked or
 /// rewritten, whatever reaches it), and each it
@@ -227,6 +227,9 @@ fn same_values(before: &Feature, after: &Feature) -> bool {
         version,
         name: _,
         suppressed: _,
+        // What a body is made of changes no step (docs/design/quantities-and-materials.md,
+        // section 3.5).
+        material: _,
         note: _,
         fingerprint: _,
         expressions,

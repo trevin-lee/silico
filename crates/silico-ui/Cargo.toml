@@ -1,6 +1,6 @@
 [package]
 name = "silico-ui"
-description = "What Silico's two apps share while the GPUI port runs: the theme's values as plain sRGB, the words, and the timeline's steps, none of it either toolkit's (docs/design/gpui-port.md, section 5)"
+description = "What Silico's two apps share while the GPUI port runs: the theme's values as plain sRGB, the words, the timeline's steps, and the camera arithmetic, none of it either toolkit's (docs/design/gpui-port.md, section 5)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,15 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+libm.workspace = true
 silico-core.workspace = true
 silico-protocol.workspace = true
+# Where the app keeps its own files (the panes' widths): the platform's app-data folder.
+directories.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

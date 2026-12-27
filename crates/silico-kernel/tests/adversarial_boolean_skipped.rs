@@ -21,10 +21,10 @@ use super::logs::warnings_of;
 use std::f64::consts::PI;
 
 use silico_kernel::{
-    Axis, BooleanOp, Primitive, Profile, Refusal, Shape, boolean, from_brep, make, revolve,
+    Axis, BooleanOp, Primitive, Profile, Refusal, Shape, boolean, copies, from_brep, make, revolve,
     summarize, to_brep, translate,
 };
-use silico_protocol::{Blob, ShapeData};
+use silico_protocol::{Blob, CopiesOp, Placement, ShapeData};
 
 const OPS: [BooleanOp; 3] = [BooleanOp::Fuse, BooleanOp::Cut, BooleanOp::Common];
 
@@ -39,10 +39,9 @@ fn pointed_cone() -> Shape {
 }
 const CONE_VOLUME: f64 = 125.0 * PI / 3.0;
 
-/// A rod of radius 2 and length 20 along (cos t, sin t, 0), its axis through (0, 0, 7): it
-/// rests on the cone's point, touching it there and nowhere else. Turned from a rectangle,
-/// as a revolve feature makes one.
-fn rod_on_the_point(t: f64) -> Shape {
+/// A rod of radius 2 and length 20 along (cos t, sin t, 0), its axis through the origin.
+/// Turned from a rectangle, as a revolve feature makes one.
+fn rod(t: f64) -> Shape {
     let (c, s) = (libm::cos(t), libm::sin(t));
     let at = |a: f64, b: f64| [a * c - b * s, a * s + b * c, 0.0];
     let profile = Profile {
@@ -52,8 +51,16 @@ fn rod_on_the_point(t: f64) -> Shape {
         origin: [0.0; 3],
         direction: [c, s, 0.0],
     };
-    let rod = revolve(&profile, &axis, 360.0).unwrap().shape;
-    translate(&rod, [0.0, 0.0, 7.0]).unwrap().shape
+    revolve(&profile, &axis, 360.0).unwrap().shape
+}
+
+/// From the rod's place to the cone's point: its axis at z = 7.
+const ONTO_THE_POINT: [f64; 3] = [0.0, 0.0, 7.0];
+
+/// The rod with its axis through (0, 0, 7): it rests on the cone's point, touching it there
+/// and nowhere else.
+fn rod_on_the_point(t: f64) -> Shape {
+    translate(&rod(t), ONTO_THE_POINT).unwrap().shape
 }
 const ROD_VOLUME: f64 = 80.0 * PI;
 
@@ -178,6 +185,69 @@ fn logged(base: &Shape, tool: &Shape) -> Vec<(BooleanOp, String)> {
             (op, said)
         })
         .collect()
+}
+
+#[test]
+fn a_copy_of_a_rod_resting_on_a_pointed_cones_tip_is_named_as_the_copy_it_is() {
+    // The same touch, made by a copies boolean: the rod where it lies, taken as the tool, or
+    // its one copy moved onto the point. The results are the boolean's (the cone whole; both
+    // solids), and the log says what OCCT warned of and which pair it skipped, each input in
+    // the copies' words.
+    let cone = pointed_cone();
+    let copy = [Placement::Translation {
+        offset: ONTO_THE_POINT,
+    }];
+    let resting = rod_on_the_point(0.0);
+    let lying = rod(0.0);
+    let whole = CONE_VOLUME;
+    let both = CONE_VOLUME + ROD_VOLUME;
+    for (op, name, volume) in [
+        (CopiesOp::Cut, "cut", whole),
+        (CopiesOp::Fuse, "fuse", both),
+    ] {
+        for (tool, placements, with_tool, input) in [
+            (&resting, &[][..], true, "the tool"),
+            (&lying, &copy[..], false, "copy 1"),
+        ] {
+            let (built, said) = warnings_of(|| copies(op, &cone, tool, placements, with_tool));
+            let built = built.unwrap_or_else(|e| panic!("{name}, {input}: {e}"));
+            for words in [
+                format!(
+                    "OCCT warned about the {name} of copies: \
+                     BOPAlgo_AlertIntersectionOfPairOfShapesFailed"
+                ),
+                format!(
+                    "OCCT skipped intersecting the base's Face1 with {input}'s Face2 in the \
+                     {name} of copies, taking them as not meeting"
+                ),
+            ] {
+                assert_eq!(said.matches(&words).count(), 1, "{words}: {said}");
+            }
+            let s = summarize(&built.shape).unwrap();
+            assert!(s.valid, "{name}, {input}: {s:?}");
+            assert!(close(s.volume, volume), "{name}, {input}: {}", s.volume);
+        }
+    }
+}
+
+#[test]
+fn copies_that_meet_the_base_cleanly_log_no_warning() {
+    // Two 2 × 2 holes through a 10 cube, and two such posts fused, standing 5 out of it above
+    // and below: 1000 − 2·40 and 1000 + 2·40, with nothing for OCCT to warn of, so nothing is
+    // logged.
+    let cube = block(10.0, 10.0, 10.0, [0.0; 3]);
+    let post = block(2.0, 2.0, 20.0, [1.0, 1.0, -5.0]);
+    let beside = [Placement::Translation {
+        offset: [5.0, 0.0, 0.0],
+    }];
+    for (op, volume) in [(CopiesOp::Cut, 920.0), (CopiesOp::Fuse, 1080.0)] {
+        let (built, said) = warnings_of(|| copies(op, &cube, &post, &beside, true));
+        let built = built.unwrap_or_else(|e| panic!("{op:?}: {e}"));
+        assert_eq!(said, "", "{op:?}");
+        let s = summarize(&built.shape).unwrap();
+        assert!(s.valid, "{op:?}: {s:?}");
+        assert!(close(s.volume, volume), "{op:?}: {}", s.volume);
+    }
 }
 
 #[test]

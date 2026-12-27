@@ -14,8 +14,9 @@ path = "src/main.rs"
 [dependencies]
 silico-core.workspace = true
 silico-protocol.workspace = true
-# What it shares with the GPUI app while the port runs: the theme's values, the words, and the
-# timeline's steps (docs/design/gpui-port.md, section 5).
+# What it shares with the GPUI app while the port runs: the theme's values, the words, the
+# timeline's steps, and the camera arithmetic and view transitions (docs/design/gpui-port.md,
+# section 5).
 silico-ui.workspace = true
 libm.workspace = true
 silico-font.workspace = true

@@ -2,7 +2,7 @@
   "request": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "`outline`'s request: the document's outline, one line a feature, as `silico show`\nprints it. The document's parameters come first, a line each.",
+    "description": "`outline`'s request: the document's outline, one line a feature, as `silico show`\nprints it. The document's parameters, then its materials, come first, a line each.",
     "properties": {
       "session": {
         "description": "The session's ID, as `open` gave it.",
@@ -22,7 +22,7 @@
     "description": "`outline`'s result.",
     "properties": {
       "outline": {
-        "description": "The outline: each feature's ID, name, type, and values, with its stored fingerprint,\na line each, its note on the line after; then the bodies. Before the features, if the\ndocument has any parameters, a line `parameters`, then each one's name, kind, and value\nas the document writes it, an expression followed by its value in parentheses (a\nlength's or an angle's rounded as the document writes one), or (?) where it doesn't\nevaluate, a line each, its note on the line after.",
+        "description": "The outline: each feature's ID, name, type, and values, with its stored fingerprint,\na line each, its note on the line after; then the bodies. Before the features, if the\ndocument has any parameters, a line `parameters`, then each one's name, kind, and value\nas the document writes it, an expression followed by its value in parentheses (a\nlength's or an angle's rounded as the document writes one), or (?) where it doesn't\nevaluate, a line each, its note on the line after. Then, if it has any materials, a\nline `materials`, then each one's ID, name, and numbers, a line each, in ID order, its\nsource, library, and note each on a line after it. Then the part's material, if it has\none: `material`, its ID, and its name, or (?) where no material has the ID. A feature's\nown material follows its values, likewise.",
         "type": "string"
       }
     },

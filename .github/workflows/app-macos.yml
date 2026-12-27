@@ -94,9 +94,22 @@ jobs:
           done
           cargo test -p silico-app-gpui --test metal
 
-  # The mutants of the code only macOS runs (the window's view and its surface), which
-  # Linux's mutants run can't reach, each run against tests/metal.rs. A mutant it misses
-  # fails the job.
+      # tests/binary.rs: the app with no workers beside it, which says so in a window, closes
+      # it, and ends with exit 2; left out of any run on macOS without SILICO_METAL_WINDOW=1,
+      # so what it says as it passes is looked for.
+      - name: The window that says which workers are missing
+        env:
+          SILICO_METAL_WINDOW: "1"
+        run: |
+          set -euo pipefail
+          cargo test -p silico-app-gpui --test binary -- --nocapture 2>&1 | tee "$RUNNER_TEMP/missing"
+          grep -qF 'ended with exit 2, a window: true' "$RUNNER_TEMP/missing" \
+            || { echo "the missing workers' window wasn't opened" >&2; exit 1; }
+
+  # The mutants of the code only macOS runs (the window's view and its surface, and the window
+  # that says which workers are missing, which Linux's tests have no screen for), which Linux's
+  # mutants run can't reach, each run against tests/metal.rs and tests/binary.rs. A mutant they
+  # miss fails the job.
   mutants:
     name: the window's view's mutants on macOS
     needs: window
@@ -117,11 +130,12 @@ jobs:
           echo "$RUNNER_TEMP/tools/bin" >>"$GITHUB_PATH"
 
       # Every mutant in the functions macOS alone runs (named here: one added there is named
-      # here too), the app's and the view's (silico-surface), each tested by the Metal
-      # window's test alone, which fails a broken wait in 30 s: past cargo-mutants' own limit
-      # (five times the baseline's), so the limit is 180 s, and a mutant that breaks a wait
-      # fails rather than times out. cargo-mutants adds its field deletions whatever the names
-      # asked for; those outside these functions are Linux's mutants run's, and left out of the
+      # here too), the app's and the view's (silico-surface), each tested by the Metal window's
+      # test and the missing workers' alone, which fail a broken wait in 30 and 60 s: past
+      # cargo-mutants' own limit (five times the baseline's), so the limit is 180 s, and a
+      # mutant that breaks a wait fails rather than times out. cargo-mutants adds its field
+      # deletions whatever the names asked for; those outside these functions are Linux's
+      # mutants run's, and left out of the
       # verdict. One of these missed fails the step, unless .github/mutants-triaged.txt argues
       # it equivalent, as any timeout does (cargo-mutants' exit 3). Linux's verdict leaves out
       # the mutants .github/mutants-macos-only.txt names, as this lane catches them; this
@@ -130,15 +144,16 @@ jobs:
         env:
           SILICO_METAL_WINDOW: "1"
           FUNCTIONS: >-
-            (Gpu::(show|showing|reconfigure|shown_at|configured|configurations|surface_outdated|capture_next_frame|captured|capture_copy|capture_map|capture_read)|Viewport::(show_with|showing|surface_outdated|capture_next_frame)|Shell<P>::(native|shown_view|view_seen)|MetalView::(attach|set_scale|scale|surface|surfaced|visible))( |$)
+            (Gpu::(show|showing|reconfigure|shown_at|configured|configurations|surface_outdated|capture_next_frame|captured|capture_copy|capture_map|capture_read)|Viewport::(show_with|showing|surface_outdated|capture_next_frame)|Shell<P>::(native|shown_view|view_seen)|MetalView::(attach|set_scale|scale|surface|surfaced|visible)|(in|replace) (cant_start|show))( |$)
         run: |
           set -uo pipefail
           ended=0
           cargo mutants --no-config --test-tool cargo -p silico-app-gpui -p silico-surface \
             --test-package silico-app-gpui \
             --file crates/silico-app-gpui/src/gpu.rs --file crates/silico-app-gpui/src/viewport.rs \
-            --file crates/silico-app-gpui/src/lib.rs --file crates/silico-surface/src/macos.rs \
-            --re "$FUNCTIONS" --timeout 180 --output "$RUNNER_TEMP" -- --test metal || ended=$?
+            --file crates/silico-app-gpui/src/lib.rs --file crates/silico-app-gpui/src/main.rs \
+            --file crates/silico-surface/src/macos.rs \
+            --re "$FUNCTIONS" --timeout 180 --output "$RUNNER_TEMP" -- --test metal --test binary || ended=$?
           # cargo-mutants' exit: 0, every mutant caught or unviable; 2, some missed, which are
           # read below. Any other fails the step: 3, some timed out, and a timeout isn't a
           # catch; 4, the baseline failed, so no outcome means anything; 1, its arguments
@@ -150,6 +165,8 @@ jobs:
             || { echo "the unmutated baseline didn't pass" >&2; exit 1; }
           grep -q '^test the_viewport_draws_into_the_windows_view_on_metal \.\.\. ok' "$out/log/baseline.log" \
             || { echo "the baseline didn't run the Metal window's test" >&2; exit 1; }
+          grep -qF 'ended with exit 2, a window: true' "$out/log/baseline.log" \
+            || { echo "the baseline didn't open the missing workers' window" >&2; exit 1; }
           for list in caught missed timeout unviable; do
             [ -f "$out/$list.txt" ] || { echo "cargo-mutants wrote no $list.txt" >&2; exit 1; }
           done
@@ -164,7 +181,7 @@ jobs:
           found=0
           grep -E "$FUNCTIONS" "$RUNNER_TEMP/new.txt" || found=$?
           case $found in
-            0) echo "the mutants above weren't caught by the Metal window's test" >&2; exit 1 ;;
+            0) echo "the mutants above weren't caught by the Metal window's test or the missing workers'" >&2; exit 1 ;;
             1) ;;
             *) echo "the outcomes couldn't be read" >&2; exit 1 ;;
           esac

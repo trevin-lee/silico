@@ -96,6 +96,19 @@
         "additionalProperties": false,
         "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
         "properties": {
+          "outside": {
+            "description": "What the commit's read of the session's file found, where the commit wrote nothing\nand the file isn't as the session last read or wrote it: `changed` (other bytes,\nthose this session's own save left part written among them), `gone`, or `unreadable`\n(past what Silico reads of a document too), as `status`'s `disk` names them. Null\nwhere the file is as the session holds it, and whenever the commit wrote.",
+            "enum": [
+              "changed",
+              "gone",
+              "unreadable",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "path": {
             "description": "The document's path, as `open` was given it, or, after a Save As, as the commit was.",
             "type": "string"
@@ -133,6 +146,7 @@
           }
         },
         "required": [
+          "outside",
           "path",
           "problems",
           "problems_total",
@@ -1289,6 +1303,10 @@
           "id": {
             "$ref": "#/$defs/FeatureId"
           },
+          "material": {
+            "$ref": "#/$defs/MaterialId",
+            "description": "The material of the body this feature starts, by its ID, in place of the part's: only\non a feature that makes a solid and has no `base` (left out when the body has the\npart's)."
+          },
           "name": {
             "$ref": "#/$defs/Name"
           },
@@ -1717,6 +1735,11 @@
             "type": "object"
           }
         ]
+      },
+      "MaterialId": {
+        "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
+        "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+        "type": "string"
       },
       "Measure": {
         "description": "A volume (mm³) or area (mm²): a number, to at most 6 decimals.",

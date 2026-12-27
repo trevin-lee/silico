@@ -240,6 +240,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - B-reps whose locations mirror or scale (OCCT forbids setting them since 7.6, but BinTools reads them): rewrite the 12 doubles of a `translate`'s location in `to_brep`'s bytes and fix the CRC. A mirrored box reads as valid with volume -6000, and its mesh's normals and triangles disagree
 - Values the in-memory type holds but the reader refuses (an empty name, a feature version other than 1): `write` saves a file that won't open; test `read(write(d)) == d` over every constructible value, not only generated valid ones
 - Version numbers past the reading type (2^32 + 1 read into a u32 wraps to 1, FreeCAD 913e409b24; 2^64 fails u64 parsing and is called "not a whole number"): refuse as an unknown version
+- Text a document holds once and a view repeats at each reference to it (a material's name beside every feature that has it): a refused 8 MB name and 30,000 references outline a 16 MB file to 240 GB, and `git diff`'s textconv outlines files the gate never saw
 - Errors that quote the input: a 1 MB number, key, or string echoed into the message, parameter, and suggestion makes a multi-MB error; keys holding ESC sequences or newlines reach terminals and logs raw, and an empty key reads as nothing
 - References quoted whole into an error's `elements`: the name grammar takes five sources at seven levels, 1.3 MB of one name, and each broken one's error carries it again
 - Invisible characters where whitespace may go (U+00A0, U+200B, U+FEFF after the start, U+2028): errors that print the character itself show ` ` or nothing; check they name it by code point
@@ -356,6 +357,7 @@ Inputs that break CAD code. `break-it` tries every category that applies to its 
 - An index from a worker (a cell's input, an element's number) that a check refuses and then words 1-based as `index + 1` in its own u32: `u32::MAX` overflows, a panic in a debug build and "input 0" in a release one; word it in a wider type
 - A rule over a worker's history that walks `1..=result.<kind>` and skips the elements nothing reports (a smoothed loft's rebuilt edges): a count of `u32::MAX` with no topology behind it runs for minutes; give each walk an element it must fault at, or walk only what's reported
 - A core step that normalizes a worker's raw facts before checking them (an end that is its start dropped, reported once): it can hide a second fact no worker sends (an edge with two ends, one its start), so a reply the old check refused now passes; give each element one more entry of the dropped kind and see it refused
+- A finite-element mesh whose every index is in range and that's no mesh: an element's middles in another program's order, two of its corners swapped with every edge kept (each side still shared, so only a determinant tells), two corners in one place, a middle 1e200 away (its determinant is NaN, not under 0), a middle for each element that shares an edge, a facet given its neighbour's face number; change each index of a small one in turn, and every change must be refused
 
 ## Recompute and scheduling
 

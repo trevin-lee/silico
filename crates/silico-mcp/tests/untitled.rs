@@ -93,7 +93,7 @@ fn an_agent_opens_an_untitled_part_edits_it_in_a_transaction_and_saves_it_with_a
     assert_eq!(envelope["ok"], true, "{saved}");
     assert_eq!(
         envelope["result"],
-        json!({"written": true, "path": "bracket.silico", "refingerprinted": ["k7f2qx3m"], "resolved": [], "problems": [], "problems_total": 0})
+        json!({"written": true, "path": "bracket.silico", "outside": null, "refingerprinted": ["k7f2qx3m"], "resolved": [], "problems": [], "problems_total": 0})
     );
     assert_eq!(envelope["session"]["path"], "bracket.silico");
     holds(

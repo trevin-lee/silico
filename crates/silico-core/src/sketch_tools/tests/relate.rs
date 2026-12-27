@@ -946,6 +946,31 @@ fn a_tangent_on_whose_curve_leaves_against_the_circle_is_opposite() {
     );
 }
 
+#[test]
+fn a_tangent_on_along_the_side_of_the_circle_that_runs_down_is_opposite_going_up() {
+    // pe000013 moved to the circle's left, (15, 10): the circle's own direction there is
+    // (−(10 − 10), 15 − 20) = (0, −5). A line from it to pe000016 (15, 30) leaves along
+    // (0, 20), the dot product −100: opposite. To pe000016 (15, −10), along (0, −20), the dot
+    // product 100: same.
+    for (end, direction) in [(30.0, Direction::Opposite), (-10.0, Direction::Same)] {
+        let mut s = s5();
+        let held = s.points.iter_mut().find(|p| p.id == id("pe000013"));
+        *held.unwrap() = point("pe000013", 15.0, 10.0);
+        s.points.push(point("pe000016", 15.0, end));
+        s.lines[7] = line("ne000008", "pe000013", "pe000016");
+        assert_eq!(
+            added_on(&s, "ne000008"),
+            Form::TangentOn {
+                a: el("ne000008"),
+                at: el("pe000013"),
+                b: el("ce000001"),
+                direction,
+            },
+            "to y = {end}"
+        );
+    }
+}
+
 /// The tangent_on Tangent adds of `line` and ce000001, replacing kt000002.
 fn added_on(s: &Sketch, line: &str) -> Form {
     match edit(s, Tangent, &[line, "ce000001"]) {
