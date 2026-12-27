@@ -96,9 +96,8 @@ def flat(points):
     return area, normal, centre
 
 
-# Shapes. Each is one or two sketches' pads, the second fused to the first. Its faces are what the
-# kernel's are found by: a flat one's outward normal, a curved one's radius, and each one's area and
-# centroid.
+# Shapes. Each is one sketch's pad, or a few fused. Its faces are what the kernel's are found by: a
+# flat one's outward normal, a curved one's radius, and each one's area and centroid.
 
 
 def pad(outline, vector, origin=(0, 0, 0), x=(1, 0, 0), y=(0, 1, 0)):
@@ -276,6 +275,25 @@ def strip_from_block(block, strip):
     return shape(block["pads"] + strip["pads"], faces, block["volume"] + strip["volume"], sum(f["area"] for f in faces.values()))
 
 
+def plates(deep, *each):
+    """Plates `deep` thick on z = 0, side by side, each from its near corner to its far one, fused to one
+    body. Each keeps its own faces, named by its place among them (`2z1` is the second's top), but for the
+    sides where two meet: there one's whole side is on the others'. A face has its two far corners, `ends`,
+    since others are in its plane."""
+    pads, faces = [], {}
+    for n, ((x0, y0), (x1, y1)) in enumerate(each, 1):
+        pads.append(pad([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], [0, 0, deep]))
+        for name, one in box(x1 - x0, y1 - y0, deep, (x0, y0, 0))["faces"].items():
+            axis, side, (x, y, _) = "xyz".index(name[0]), int(name[1]), one["centre"]
+            if axis < 2 and sum(near[0] <= x <= far[0] and near[1] <= y <= far[1] for near, far in each) > 1:
+                continue
+            ends = [[x0, y0, 0], [x1, y1, deep]]
+            ends[1 - side][axis] = ends[side][axis]
+            faces[f"{n}{name}"] = {**one, "ends": ends}
+    area = sum((x1 - x0) * (y1 - y0) for (x0, y0), (x1, y1) in each)
+    return shape(pads, faces, area * deep, sum(f["area"] for f in faces.values()))
+
+
 BLOCK, BLOCK_CENTRE = stepped()
 SHAPES = {
     "bar": box(100, 10, 10),
@@ -284,6 +302,7 @@ SHAPES = {
     "block": box(60, 40, 30),
     "cylinder": cylinder(10, 30),
     "pipe_quarter": quarter(30, 50, 20),
+    "plate_by_corner": plates(D("0.1"), ((0, 0), (10, 10)), ((10, 0), (150, 10)), ((0, 10), (150, 120))),
     "plate_fine": box(200, 200, 4),
     "stepped_block": BLOCK,
     "strip_1": box(300, 20, 1),
@@ -380,11 +399,11 @@ def cases():
         made.append({"name": name, "row": row, "kind": kind, "shape": shape_, "material": material, "fixtures": fixtures, "loads": loads, **more, "expected": expected, "note": note})
 
     # The bar.
-    for name, poisson, load, bound in (("bar_force", "0.3", "force", "2e-11"), ("bar_pressure", "0.3", "pressure", "2e-11"), ("bar_poisson_0_49", "0.49", "force", "5e-11"), ("bar_poisson_below_0", "-0.3", "force", "5e-12")):
+    for name, poisson, load, bound in (("bar_force", "0.3", "force", "1e-12"), ("bar_pressure", "0.3", "pressure", "1e-12"), ("bar_poisson_0_49", "0.49", "force", "1e-11"), ("bar_poisson_below_0", "-0.3", "force", "1e-12")):
         material, loads, out = pulled(poisson, load, bound)
         note = "Even tension. The greatest movement is the length of all three parts at the far corner, not the 0.0476190 along the bar."
         case(name, "the bar" + ("" if poisson == "0.3" else " at other Poisson's ratios"), EXACT, "bar", material, CORNER, loads, out, note)
-    material, loads, out = pulled("0.3", "force", "1e-11", turned)
+    material, loads, out = pulled("0.3", "force", "1e-12", turned)
     note = "The bar turned 30 degrees about (1, 2, 2) / 3 through the origin, by the right hand, so every normal has three parts. Its two side rollers push on nothing."
     case("bar_turned", "the first, turned", EXACT, "bar_turned", material, CORNER, loads, out, note)
 
@@ -393,19 +412,19 @@ def cases():
     pull = D(8000) * D(10) ** -9 * 125000
     moved = lambda x: pull * (100 * D(x) - D(x) ** 2 / 2) / 210000
     hangs = "statics of what hangs past x; exact with nu = 0"
-    out = [says("von_mises", {"at": [x, 5, 10]}, pull * (100 - x), "MPa", "rho g (L - x)", hangs, "2e-12") for x in (25, 50)]
+    out = [says("von_mises", {"at": [x, 5, 10]}, pull * (100 - x), "MPa", "rho g (L - x)", hangs, "2e-14") for x in (25, 50)]
     out += [
-        says("highest_stress", on("x0"), pull * 100, "MPa", "rho g L", hangs, "2e-12"),
-        says("movement_along", {"at": [50, 5, 10]}, moved(50), "mm", "rho g (L x - x^2 / 2) / E", "the stress over E, summed from the held end", "2e-12", along=[1, 0, 0]),
-        says("greatest_movement", on("x1"), moved(100), "mm", "rho g L^2 / 2E", "the same", "2e-12"),
-        *rests(held("x0"), [((50, 5, 5), (pull * 10000, 0, 0))], "2e-12"),
+        says("highest_stress", on("x0"), pull * 100, "MPa", "rho g L", hangs, "2e-14"),
+        says("movement_along", {"at": [50, 5, 10]}, moved(50), "mm", "rho g (L x - x^2 / 2) / E", "the stress over E, summed from the held end", "2e-14", along=[1, 0, 0]),
+        says("greatest_movement", on("x1"), moved(100), "mm", "rho g L^2 / 2E", "the same", "2e-14"),
+        *rests(held("x0"), [((50, 5, 5), (pull * 10000, 0, 0))], "2e-14"),
     ]
     loads = [{"type": "gravity", "acceleration": 125000, "along": "x", "reversed": False}]
     case("bar_hung", "the same at nu 0 and 8,000 kg/m3", EXACT, "bar", material, CORNER, loads, out, "The movement is a quadratic, which a straight-sided C3D10 holds exactly, and the stress a line.")
 
     weight = D(7850) * D(10) ** -9 * 10000 * G
     loads = [{"type": "gravity", "acceleration": G, "along": "z", "reversed": True}]
-    out = rests(held("x0"), [((50, 5, 5), (0, 0, -weight))], "5e-10")
+    out = rests(held("x0"), [((50, 5, 5), (0, 0, -weight))], "2e-14")
     case("bar_weight", "the bar under gravity", EXACT, "bar", STEEL, [fixed("x0")], loads, out, "Held by one end, and its weight along -z, so its moment tells too. At a fixed end its stress has no such answer: only the reaction is exact.")
 
     # The stepped block.
@@ -415,10 +434,10 @@ def cases():
         pushes_, turns = reaction(forces)
         rows.append({"name": name, "load": load, "force": pushes_, "moment": turns, "moment_about": reaction(forces, ABOUT)[1], "of": [size, size * 72 / 1000]})
     in_turn = {
-        "about": list(ABOUT), "formula": "-(F, c x F), c the centroid of the face or the body", "source": "statics", "bound": D("2e-13"),
+        "about": list(ABOUT), "formula": "-(F, c x F), c the centroid of the face or the body", "source": "statics", "bound": D("2e-14"),
         "of": "each bound is a share of the load, all its faces' together, and for a moment of that at the end of 72 mm, the block's longest side", "rows": rows,
     }
-    note = "Fixed on its bottom, one load at a time. The moments are about the origin, and `moment_about` about `about`. All four lower sides share an edge with the held face, so part of a load on one goes straight into the fixture. Exact on any mesh, a flat, straight-edged face's nodal forces keeping its load's force and moment: so a coarse one, for 180 solves."
+    note = "Fixed on its bottom, one load at a time. The moments are about the origin, and `moment_about` about `about`. All four lower sides share an edge with the held face, so part of a load on one goes straight into the fixture. Exact on any mesh, a flat, straight-edged face's nodal forces keeping its load's force and moment: so a coarse one, for 360 solves."
     case("stepped_block", "a stepped block", EXACT, "stepped_block", STEEL, [fixed("bottom")], None, [], note, size=20, in_turn=in_turn)
 
     # The same under several at once.
@@ -438,7 +457,7 @@ def cases():
         (faces["lower_x0"]["centre"], (-500, 0, 0)),
         (BLOCK_CENTRE, (0, -weight(1000), 0)),
         (BLOCK_CENTRE, (0, 0, weight(2000))),
-    ], "5e-13")
+    ], "2e-14")
     note = "Every other case has one load, or one at a time, so a load lost among several, or added wrongly, would pass them all, and the balance too, since it would be wrong the same way twice. Here leaving one out, doubling it, or turning it round changes the force by at least 300 N. No load of a study is a moment: the two forces along x are one, of 8.6 N m, which push it no way between them, so that leaving out both changes the moment alone."
     case("stepped_block_together", "the stepped block under six loads at once", EXACT, "stepped_block", STEEL, [fixed("bottom")], loads, out, note, size=20)
 
@@ -449,7 +468,7 @@ def cases():
     out = [
         says("share", {"face": "side"}, [share[0], 0, 0], "N", "F x 2 pi r h / (2 pi r h + pi r^2) = F x 2h / (2h + r)", "the areas by hand", "1e-14"),
         says("share", {"face": "top"}, [share[1], 0, 0], "N", "F x r / (2h + r)", "the areas by hand", "1e-14"),
-        says("force", held("bottom"), pushed, "N", "the load, turned round", "statics", "2e-12"),
+        says("force", held("bottom"), pushed, "N", "the load, turned round", "statics", "1e-14"),
         says("moment", held("bottom"), turns, "N m", "-(600 x 15 + 100 x 30) about y", "statics", "5e-6", kind=SMOOTH, floor="0.000005"),
     ]
     note = "The shares and the reaction's force are exact on any mesh. The moment isn't: where a curved face's weights act is the mesh's (the design's 2.1). Shared half and half it would be -15.75 N m."
@@ -466,7 +485,7 @@ def cases():
     out = [
         says("movement_along", {"at": [100, 5, 5]}, -tip, "mm", "-(P L^3 / 3EI + P L / kGA)", beam, "2e-4", along=[0, 0, 1]),
         says("greatest_movement", {"on": [["x1", "z0"], ["x1", "z1"]]}, (tip**2 + (slope * 5) ** 2).sqrt(), "mm", "the root of the tip's square and of (P L^2 / 2EI) h / 2 squared, along x", beam, "2e-4"),
-        *rests(held("x0"), [((100, 5, 5), (0, 0, -1000))], "5e-10", kind=EXACT),
+        *rests(held("x0"), [((100, 5, 5), (0, 0, -1000))], "5e-14", kind=EXACT),
     ]
     note = "The solid, by spectral elements that aren't in this folder, moves 1.916111 at the end face's middle (0.004% under), 1.916372 along its two edges (0.009% over), and 1.921705 in all there."
     case("cantilever_tip", "a cantilever", THEORY, "bar", material, [fixed("x0")], down, out, note)
@@ -496,9 +515,9 @@ def cases():
         says("movement_outward", outside, out_by(b), "mm", "(b / E) s_t", lame, "1e-5", **six),
         says("movement_along", on("z1"), -shorter, "mm", "-nu (s_r + s_t) L / E", lame, "1.4e-4", along=[0, 0, 1], **six),
         says("greatest_movement", on("bore", "z1"), (out_by(a) ** 2 + shorter**2).sqrt(), "mm", "the root of the outward's and z's squares", lame, "7e-6", **six),
-        says("force", held("x0"), [-p * a * 20, 0, 0], "N", "-p a L, the pressure on the bore as seen along x", "statics; exact on any mesh, as the bore's four edges lie in the planes they should", "2e-13", kind=EXACT),
-        says("force", held("y0"), [0, -p * a * 20, 0], "N", "-p a L", "statics", "2e-13", kind=EXACT),
-        says("force", held("z0"), [0, 0, 0], "N", "nothing acts along z", "statics", "2e-13", of=side, kind=EXACT),
+        says("force", held("x0"), [-p * a * 20, 0, 0], "N", "-p a L, the pressure on the bore as seen along x", "statics; exact on any mesh, as the bore's four edges lie in the planes they should", "5e-14", kind=EXACT),
+        says("force", held("y0"), [0, -p * a * 20, 0], "N", "-p a L", "statics", "5e-14", kind=EXACT),
+        says("force", held("z0"), [0, 0, 0], "N", "nothing acts along z", "statics", "5e-14", of=side, kind=EXACT),
         says("moment", "every fixture", [p * a * 200 / 1000, -p * a * 200 / 1000, 0], "N m", "(p a L^2 / 2, -p a L^2 / 2, 0): the push passes through the axis at half the height", "statics", "5e-6", **six),
     ]
     note = "A quarter, on rollers on its two cuts and one end. With a roller on both ends it would be another answer (plane strain)."
@@ -511,12 +530,12 @@ def cases():
 
     # Thin parts, and what holds one.
     thin = [
-        ("thin_block", "block", 1000, [fixed("x0")], "x1", "the stout one the others are set against", None, "5e-12"),
-        ("thin_strip_1", "strip_1", D("0.1"), [fixed("x0")], "x1", "300 times as long as deep", None, "1e-5"),
-        ("thin_strip_1_far", "strip_1_far", D("0.1"), [fixed("x0")], "x1", "the same, its corner at (1000, 1000, 1000)", None, "1e-5"),
-        ("thin_strip_thinnest", "strip_thinnest", D("0.01"), [fixed("x0")], "x1", "1,000 times as long as deep, so it's in doubt, and solved again for what it misses. As first solved its reactions are only good to 1.4e-5", None, "2e-9"),
-        ("thin_bar_sleeved", "bar_sleeved", 100, [fixed("x0", "y0", "y1", "z0", "z1")], "end", "held on every side for 250 of its 300", None, "2e-12"),
-        ("thin_plate_200000_nodes", "plate_fine", 100, [fixed("x0")], "x1", "of at least 200,000 nodes, at this size. A plate and not a block, since a block of so many needs more memory than half a hosted runner's 16 GB", 2, "1e-7"),
+        ("thin_block", "block", 1000, [fixed("x0")], "x1", "the stout one the others are set against", None, "1e-14"),
+        ("thin_strip_1", "strip_1", D("0.1"), [fixed("x0")], "x1", "300 times as long as deep", None, "2e-12"),
+        ("thin_strip_1_far", "strip_1_far", D("0.1"), [fixed("x0")], "x1", "the same, its corner at (1000, 1000, 1000)", None, "5e-9"),
+        ("thin_strip_thinnest", "strip_thinnest", D("0.01"), [fixed("x0")], "x1", "1,000 times as long as deep. As first solved its reactions are only good to 1.4e-5", None, "2e-9"),
+        ("thin_bar_sleeved", "bar_sleeved", 100, [fixed("x0", "y0", "y1", "z0", "z1")], "end", "held on every side for 250 of its 300", None, "1e-13"),
+        ("thin_plate_200000_nodes", "plate_fine", 100, [fixed("x0")], "x1", "of at least 200,000 nodes, at this size. A plate and not a block, since a block of so many needs more memory than half a hosted runner's 16 GB", 2, "1e-12"),
         ("thin_strip_from_block", "strip_from_block", D("0.001"), [fixed("z0")], "end", "a strip 2,500 times as long as deep, out of the side of a block held by its base. As first solved, forces in the block miss their loads by nine times what an answer that's given may, which is rounding and no fault. It's corrected by 1.1% and then by 0.011%", 20, "2e-5"),
         ("thin_strip_refused", "strip_too_thin", D("0.00001"), [fixed("x0")], "x1", "10,000 times as long as deep: by a beam's formula its end goes down 19.05 mm, and corrected twice its answer is still changing by 59%, so there's no reaction to say", None, None),
     ]
@@ -537,6 +556,18 @@ def cases():
     ]
     note = "One end fixed and the other pushed down: 1,000 times as long as deep. As first solved its end is some 5e-5 off, five times the bound. Corrected once, it's as good as its mesh."
     case("thin_strip_corrected", "what rounding does to a thin part", THEORY, "strip_thinnest", {**material, "poisson_ratio": 0}, [fixed("x0")], [force(newtons, ["x1"], "z", True)], out, note)
+    pressure, thin = 100, D("0.1")
+    down = pressure * thin / 210000
+    pressed = ["1z1", "2z0", "2z1", "3z0", "3z1"]
+    out = [
+        says("von_mises", EVERY, pressure, "MPa", "p", HOOKE, "5e-8"),
+        says("stress", EVERY, [0, 0, -pressure, 0, 0, 0], "MPa", "-p through the plate, and nothing along it", HOOKE, "5e-8"),
+        says("movement", {"at": [150, 120, thin]}, [0, 0, -down], "mm", "-p t / E", HOOKE, "5e-8"),
+        says("greatest_movement", {"on": [["1z1"], ["2z1"], ["3z1"]]}, down, "mm", "p t / E, the same all over the top", HOOKE, "5e-8"),
+        *rests(held("1z0"), [((5, 5, thin), (0, 0, -pressure * 100))], "5e-8"),
+    ]
+    note = "A plate 1,900 times as long as deep, fixed under 10 mm of one corner and pressed evenly on both its faces, by 1,800,000 N down and 1,790,000 N up. With nu = 0 it's squeezed and nothing else. By the loads' nearest doubles alone, what a solve misses would leave its far corner bent."
+    case("thin_plate_by_corner", "what rounding does to a thin part", EXACT, "plate_by_corner", {**material, "poisson_ratio": 0}, [fixed("1z0")], [{"type": "pressure", "pressure": pressure, "faces": pressed, "reversed": False}], out, note, size=6)
     return sorted(made, key=lambda c: c["name"])
 
 
@@ -569,7 +600,7 @@ def written(value):
 ABOUT_FILE = {
     "what": "The answers by hand of docs/design/simulation.md, 16.1, as by_hand.py works them; crates/silico-simulation/tests/cases.rs holds the whole road beneath the document to them.",
     "units": "mm, N, MPa, N m, kg/m3, m/s2. Moments are about the origin, but `moment_about`.",
-    "faces": "By the names in `shapes`, each found in the kernel's shape by its outward normal or its radius, its area, and its centroid.",
+    "faces": "By the names in `shapes`, each found in the kernel's shape by its outward normal or its radius, its area, and its centroid. `ends`, a face's two far corners, is given where others are in its plane, for the mesh to be put on the right one.",
     "loads": "As a study's (1.4), but that a face is by its name here and a plane by its normal in `planes`: `normal` is into the face, a named face's direction is out of it, and `reversed` turns either round.",
     "size": "The greatest element's size where a case states one; else its shape's `automatic_size`: max(cube root of the volume / 10, root of the area / 50), to the nanometre.",
     "where": "`every node`: the worst of them all. `on`: every node on all the faces of any one list, or, of a greatest value, that its place is such a node. `at`: at this point of the skin, by the shape functions of the facet it's in, or, of a greatest value, its place. `fixture`: the one that holds this face.",
