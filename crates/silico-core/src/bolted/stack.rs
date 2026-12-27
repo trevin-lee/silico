@@ -246,8 +246,9 @@ pub enum Fault {
     NoHole(Wall),
     /// Two names of one wall, in one plate, the first listed first.
     Twice([Wall; 2]),
-    /// The second is a farther length of the tapped hole the first names, past a port or a gap
-    /// that parts it, so that hole is listed twice.
+    /// The second is another length of the tapped hole the first names, past a port or a gap
+    /// that parts it, or beside it where a port leaves the two level, so that hole is listed
+    /// twice.
     Farther([Wall; 2]),
     /// The plate `among` has no hole on a parallel axis near enough for one straight screw
     /// through both: `nearest` is the nearest, and none if none there is parallel.
@@ -456,9 +457,12 @@ fn one_hole<'b, 'r>(
     } else {
         first.axis.direction
     };
-    let far = |bore: &Bore<'_>| dot(sub(bore.middle, first.middle), down);
+    // By where each starts, as they're gone through, and then by number.
     let mut along = at.to_vec();
-    along.sort_by(|a, b| far(a).total_cmp(&far(b)));
+    along.sort_by_key(|bore| {
+        let face = bore.hole.wall.face;
+        (nm(bore.read.starts(face, &one.axis, down)), face)
+    });
     let [near, others @ ..] = &along[..] else {
         return Ok(None);
     };

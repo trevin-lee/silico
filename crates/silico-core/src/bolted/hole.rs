@@ -421,19 +421,21 @@ impl<'r> Bore<'r> {
         self.read.bore(Wall { face, ..own })
     }
 
-    /// The rest of a tapped hole along `out`, away from the head: each farther length of its
-    /// wall that it goes on into, past a port that parts it or a gap, and where it's closed,
-    /// none if it goes through. It never goes on past what closes it, though a port may leave a
-    /// length of its own beside another that goes down to that. Past an edge that a port breaks
-    /// no face leads on, so there it's the nearest face in the way, joined to it or not.
+    /// The rest of a tapped hole along `out`, away from the head: each other length of its wall
+    /// that it goes on into, past a port that parts it or a gap, or that a port leaves beside
+    /// one, and where it's closed, none if it goes through. It never goes on past what closes
+    /// it, though a port may leave a length of its own beside another that goes down to that.
+    /// Past an edge that a port breaks no face leads on, so there it's the nearest face in the
+    /// way, joined to it or not.
     pub fn farther(&self, out: [f64; 3]) -> (Vec<u32>, Option<[f64; 3]>) {
         let (read, axis, radius) = (self.read, &self.axis, self.radius);
-        let mut lengths = Vec::new();
         let mut last = self.hole.wall.face;
+        // With the one it's read from first, which isn't given.
+        let mut lengths = vec![last];
         let mut walked: Option<Way> = None;
         // The nearest of what's in the way of any of them.
         let mut stands: Option<f64> = None;
-        // Each is farther along than the one before it, so it ends.
+        // Each is one it hasn't been to, so it ends.
         loop {
             let way = walked.as_ref().unwrap_or_else(|| self.way(out));
             let its = match &way.end {
@@ -445,12 +447,13 @@ impl<'r> Bore<'r> {
                 End::Flat(_) => None,
             };
             stands = stands.into_iter().chain(its).min_by(f64::total_cmp);
-            let next = read.next_length(last, axis, out);
+            let next = read.next_length(last, &lengths, axis, out);
             let next = next.filter(|&next| {
                 stands.is_none_or(|stands| nm(stands - read.starts(next, axis, out)) >= -MEETS)
             });
             let Some(next) = next else {
-                return (lengths, stands.map(|far| on_axis(axis, out, far)));
+                let others = lengths.split_off(1);
+                return (others, stands.map(|far| on_axis(axis, out, far)));
             };
             walked = Some(read.way(next, axis, out));
             lengths.push(next);
@@ -727,7 +730,7 @@ impl<'a> Read<'a> {
     }
 
     /// How far along `out` from `axis`'s origin `face` starts, alike.
-    fn starts(&self, face: u32, axis: &Axis, out: [f64; 3]) -> f64 {
+    pub fn starts(&self, face: u32, axis: &Axis, out: [f64; 3]) -> f64 {
         -self.goes(face, axis, out.map(|c| -c))
     }
 
@@ -1493,19 +1496,22 @@ impl<'a> Read<'a> {
         starts.min_by(f64::total_cmp)
     }
 
-    /// The next length of the hole that `wall` is one of, farther along `out`: the nearest
-    /// other face of its cylinder there that's a hole's, unless what's in the way of that one
-    /// closes it on this side, at its end and not partway along it.
-    fn next_length(&self, wall: u32, axis: &Axis, out: [f64; 3]) -> Option<u32> {
+    /// The next length of the hole that `wall` is one of along `out`, past the `lengths` it's
+    /// been to: the nearest other face of its cylinder that's a hole's and starts no nearer than
+    /// `wall`, as one that a port leaves beside it doesn't. None where what's in the way of that
+    /// one closes it on this side, at its end and not partway along it.
+    fn next_length(&self, wall: u32, lengths: &[u32], axis: &Axis, out: [f64; 3]) -> Option<u32> {
         let back = out.map(|c| -c);
-        // Twice how far along its middle is.
-        let middle = |face: u32| nm(self.goes(face, axis, out)) - nm(self.goes(face, axis, back));
-        let from = middle(wall);
+        let starts = |face: u32| nm(self.starts(face, axis, out));
+        let from = starts(wall);
         let others = self.merged.iter().filter_map(|face| face.pieces.first());
         let farther = others.copied().filter(|&face| {
-            self.one_cylinder(wall, face) && middle(face) > from && !self.is_shaft(face, axis)
+            !lengths.iter().any(|&its| self.one(its, face))
+                && self.one_cylinder(wall, face)
+                && starts(face) >= from
+                && !self.is_shaft(face, axis)
         });
-        let next = farther.min_by_key(|&face| middle(face))?;
+        let next = farther.min_by_key(|&face| starts(face))?;
         let is_closed = match self.way(next, axis, back).end {
             End::Closed(closed) => {
                 nm(self.goes(next, axis, back) - dot(sub(closed.at, axis.origin), back)) <= MEETS
