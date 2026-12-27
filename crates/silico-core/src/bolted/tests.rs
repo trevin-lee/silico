@@ -746,6 +746,15 @@ fn what_may_pry_is_said_whatever_else_is_known() {
     assert_eq!(clamped(&parted).0.under[0].screw_most, Ok(5000.0));
 }
 
+/// A load of nothing bends no plate, one of −0 too, which a joint may hold: what a plate bends
+/// from, over that, is −∞, and so under 1.
+#[test]
+fn a_load_of_minus_nothing_bends_no_plate() {
+    let mut joint = joint_of(&[4.0, 4.0], &[0, 1], -0.0);
+    joint.loads[0].moment = -0.0;
+    assert_eq!(pries(&joint), []);
+}
+
 /// A load that tips the joint levers about where the plates' far side presses: as far out as
 /// the plates reach, or 1.5 of their thickness where that's nearer. 18 for plates of 12.
 #[test]
@@ -1339,6 +1348,25 @@ fn plates_no_wider_than_the_head_are_a_sleeve_alone() {
     assert!((gives(&joint) / expected - 1.0).abs() < 1e-12);
 }
 
+/// A joint may have lengths at which VDI's fit rounds to exactly 0. These were found by a
+/// search: 0.362 + 0.032·ln(1/399,979/2) is −0.0729540642, and 0.153·ln(644,346.09384/399,979)
+/// as much above 0. The force then goes straight, a sleeve 399,979 across about a hole of
+/// 99,979: 4 × 1/(210,000·π × 300,000 × 499,958), from the difference and the sum of the two.
+#[test]
+fn a_force_that_spreads_by_exactly_nothing_goes_straight() {
+    let plate = Layer {
+        part: Part::Plate(0),
+        thickness: len(1.0),
+        hole: len(99_979.0),
+        elastic_modulus: STEEL,
+        thermal_expansion: None,
+    };
+    let width = Length::from_nm(644_346_093_840);
+    let cone = Cone::vdi(1_000_000, len(399_979.0), width, true);
+    assert_eq!(cone.slope, 0.0);
+    reads(cone.gives(&[plate], true).unwrap(), "4.04237e-17");
+}
+
 #[test]
 fn a_plain_shank_stretches_less() {
     let mut joint = joint_b();
@@ -1707,6 +1735,33 @@ fn a_hole_wider_than_the_force_has_no_give() {
     *washer = None;
     let needs = Needs::from([reach(0, 16_570_715), reach(0, 14_600_000)]);
     assert_eq!(clamped(&joint).0.plates_give, Err(needs));
+}
+
+/// Nor has one as wide as the plates, where the force has just come to be: from 13.2 to 20, 6.8
+/// more, in the first plate's 8.5 at 2 × 0.4 for each millimetre. Rounded, 0.8 × 8.5 is a hair
+/// over 6.8, but the force is no wider than the plates.
+#[test]
+fn a_hole_as_wide_as_the_plates_has_no_give_where_the_force_fills_them() {
+    let layer = |place, thickness, hole| Layer {
+        part: Part::Plate(place),
+        thickness: len(thickness),
+        hole: len(hole),
+        elastic_modulus: STEEL,
+        thermal_expansion: None,
+    };
+    let cone = Cone {
+        start: len(13.2),
+        width: len(20.0),
+        slope: 0.4,
+    };
+    assert_eq!(6.8 / (2.0 * cone.slope), 8.5);
+    assert!(2.0 * cone.slope * 8.5 > 6.8);
+    let layers = [layer(0, 8.5, 9.0), layer(1, 5.0, 20.0)];
+    let reach = Missing::Reach {
+        part: Part::Plate(1),
+        width: len(20.0),
+    };
+    assert_eq!(cone.gives(&layers, false), Err(Needs::from([reach])));
 }
 
 /// Two things left out are named together, whichever number needs both.

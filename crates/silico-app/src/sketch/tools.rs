@@ -333,6 +333,14 @@ impl Tools {
             .filter(|_| self.dimension_preview().is_some_and(|p| p.modify.is_some()))
     }
 
+    /// The Modify box's text, if it's open and the person has typed in it.
+    pub fn typed(&self) -> Option<&str> {
+        match &self.active {
+            Some(Active::Dimension(tool)) => tool.typed(),
+            _ => None,
+        }
+    }
+
     /// The offer Smart Dimension holds open for the last dimension it placed (SD7), if it's
     /// the tool on and holds one.
     pub fn open_offer(&self) -> Option<&Offer> {

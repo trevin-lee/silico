@@ -4,12 +4,15 @@
 //! kept piece takes the other's far end, a point the sketch already holds, so no coordinate
 //! moves; a split circle's two arcs become its circle again, its radius its kept arc's.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use silico_protocol::arc_from_points;
 
 use super::split::point_at;
-use super::{Edited, curves, implied_ons, kinds_of, no_member, ordered, own_curve, references_mut};
+use super::{
+    Edited, Refusal, curves, implied_ons, kinds_of, no_member, ordered, own_curve, references_mut,
+    side_of,
+};
 use crate::document::sketch::{
     Coordinate, Direction, ElementId, ElementKind, Form, Reference, Sketch, SketchCircle,
     SketchConstraint,
@@ -38,11 +41,13 @@ enum Role {
 /// takes the other's far end; a split circle's two arcs, which share both their ends, become
 /// one circle again, of the kept arc's radius, as split made two arcs of it. The other
 /// piece, the point (and a circle's other shared point), and every constraint naming a point
-/// removed (the joining `tangent_at` among them) are removed. Every constraint naming the
+/// removed (the joining `tangent_at` among them) are removed; but a piece's own `tangent_on`
+/// there, which a split makes of an edge tangency (decision 8), is the joined curve's edge
+/// `tangent` again, its `side` read back from its `direction`. Every constraint naming the
 /// other piece names the kept one instead, listed in `modified`; one that then repeats
 /// another (a `horizontal` on each piece), or names the joined curve twice (an `equal` of
 /// the two pieces), is dropped, listed in `removed`, as is an `on` that then holds an end of
-/// the joined curve on it, implied. Nothing is retyped: a split's `distance` of the outer
+/// the joined curve on it, implied. Nothing else is retyped: a split's `distance` of the outer
 /// ends stays one, exact on one line.
 ///
 /// Refused, as data naming the point and the pieces: a member that isn't a point of the
@@ -402,21 +407,52 @@ pub fn join(sketch: &Sketch, point: &ElementId) -> Result<Joined, Error> {
         }
     }
     edited.points.retain(|q| !gone_points.contains(&q.id));
-    // The constraints: each naming a point removed goes; each naming the other piece names
-    // the kept one, unless it then names the joined curve twice or repeats one kept.
+    // The constraints: each naming a point removed goes, but a piece's own `tangent_on`
+    // there, whose tangency is the joined curve's still, edge to edge; each naming the other
+    // piece names the kept one, unless it then names the joined curve twice or repeats one
+    // kept.
     let names_gone = |form: &Form| {
         form.references()
             .iter()
             .any(|(_, r, _)| r.element().is_some_and(|id| gone_points.contains(id)))
     };
+    // A line, or an axis, which names no element.
+    let is_line = |r: &Reference| {
+        r.element()
+            .is_none_or(|id| kinds.get(id) == Some(&ElementKind::Line))
+    };
+    let edge_to_edge = |form: &Form| match form {
+        Form::TangentOn {
+            a,
+            at,
+            b,
+            direction,
+        } if (*a == kept_ref || *a == other_ref)
+            && at.element().is_some_and(|id| gone_points.contains(id)) =>
+        {
+            // The other piece starts at the point, where the kept one ends; at a circle's
+            // other shared point, each is the other way round.
+            let starts = (*a == other_ref) == (*at == at_point);
+            Some(Form::Tangent {
+                a: a.clone(),
+                b: b.clone(),
+                side: side_of(*direction, starts, is_line(a) || is_line(b)),
+            })
+        }
+        _ => None,
+    };
     let mut repointed: Vec<Option<Form>> = Vec::with_capacity(sketch.constraints.len());
     for constraint in &sketch.constraints {
         let form = &constraint.form;
-        if names_gone(form) || !form.references().iter().any(|(_, r, _)| **r == other_ref) {
-            repointed.push(None);
-            continue;
-        }
-        let mut form = form.clone();
+        let names_other = || form.references().iter().any(|(_, r, _)| **r == other_ref);
+        let mut form = match edge_to_edge(form) {
+            Some(form) => form,
+            None if !names_gone(form) && names_other() => form.clone(),
+            None => {
+                repointed.push(None);
+                continue;
+            }
+        };
         for reference in references_mut(&mut form) {
             if *reference == other_ref {
                 *reference = kept_ref.clone();
@@ -435,12 +471,12 @@ pub fn join(sketch: &Sketch, point: &ElementId) -> Result<Joined, Error> {
         .collect();
     let mut constraints = Vec::with_capacity(sketch.constraints.len());
     for (constraint, again) in sketch.constraints.iter().zip(repointed) {
-        if names_gone(&constraint.form) {
-            removed.insert(constraint.id.clone());
-            continue;
-        }
         let Some(form) = again else {
-            constraints.push(constraint.clone());
+            if names_gone(&constraint.form) {
+                removed.insert(constraint.id.clone());
+            } else {
+                constraints.push(constraint.clone());
+            }
             continue;
         };
         let twice = form
@@ -463,7 +499,15 @@ pub fn join(sketch: &Sketch, point: &ElementId) -> Result<Joined, Error> {
     let implied = implied_ons(&mut edited);
     modified.retain(|id| !implied.contains(id));
     removed.extend(implied);
-    own_curve(&edited, "the join", "point", "leave the pieces apart")?;
+    own_curve(
+        &edited,
+        &Refusal {
+            edit: "the join",
+            parameter: &|_| "point".to_owned(),
+            instead: "leave the pieces apart",
+            made_of: BTreeMap::new(),
+        },
+    )?;
     crate::document::refused_by_gate(
         &edited,
         "the join",

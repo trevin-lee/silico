@@ -603,7 +603,9 @@ fn a_field_a_feature_hasnt_is_refused_with_every_field_it_has() {
         assert_eq!(error.suggestion(), Some("name one of the box's fields"));
         assert_eq!(
             error.candidates(),
-            ["name", "note", "position", "length", "width", "height"],
+            [
+                "name", "note", "material", "position", "length", "width", "height"
+            ],
             "{field}"
         );
     }
@@ -639,6 +641,7 @@ fn a_field_a_feature_hasnt_is_refused_with_every_field_it_has() {
             "name",
             "note",
             "base",
+            "material",
             "sketch",
             "extent",
             "extent.type",

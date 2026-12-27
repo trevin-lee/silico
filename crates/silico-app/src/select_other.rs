@@ -2011,7 +2011,7 @@ mod tests {
         ViewFrame {
             session: silico_core::command::SessionId::parse("s1").unwrap(),
             rect: Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(400.0, 300.0)),
-            camera: crate::navigate::HOME.camera(crate::navigate::NO_BOX, 800, 600),
+            camera: silico_ui::navigate::HOME.camera(silico_ui::navigate::NO_BOX, 800, 600),
             size_px: [800, 600],
             pixels_per_point: 2.0,
             pointer_px,

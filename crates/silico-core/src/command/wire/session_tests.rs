@@ -12,8 +12,8 @@ use std::path::PathBuf;
 
 use super::{Json, Layout, RequestFields, ToWire, write};
 use crate::command::{
-    Added, Begun, CacheCleared, CheckAnswer, Committed, FieldSet, Opened, Problems, Reformatted,
-    Removed, Replaced, Revision, RolledBack, SessionId, Warnings,
+    Added, Begun, CacheCleared, CheckAnswer, Committed, FieldSet, FoundOutside, Opened, Problems,
+    Reformatted, Removed, Replaced, Revision, RolledBack, SessionId, Warnings,
 };
 use crate::document::json::{Plain, read};
 use crate::document::{Feature, FeatureId};
@@ -91,6 +91,7 @@ fn committed(refingerprinted: &[&str], resolved: &[&str]) -> Committed {
     Committed {
         written: true,
         path: "bracket.silico".to_owned(),
+        outside: None,
         refingerprinted: ids(refingerprinted),
         resolved: ids(resolved),
         problems: Problems::of(Vec::new()),
@@ -151,6 +152,15 @@ fn begin_rollback_and_commit_results_are_written_as_the_design_gives_them() {
         "unchanged",
         &Committed {
             written: false,
+            ..committed(&[], &[])
+        },
+    );
+    as_designed(
+        "commit",
+        "unchanged-outside",
+        &Committed {
+            written: false,
+            outside: Some(FoundOutside::Changed),
             ..committed(&[], &[])
         },
     );
