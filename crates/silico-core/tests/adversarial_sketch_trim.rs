@@ -19,7 +19,9 @@ use silico_core::document::{
 };
 use silico_core::sketch::Translation;
 
-use crate::fixture::{arc, circle, document, fields, line, line_as, point};
+use crate::fixture::{
+    arc, circle, document, fields, line, line_as, point, tangent_there_only_where_held, with_ids,
+};
 
 fn id(text: &str) -> ElementId {
     ElementId::new(text).unwrap()
@@ -69,24 +71,9 @@ fn gated(before: &Document, done: &Trim) -> Sketch {
     done.edited.sketch.clone()
 }
 
-/// `n` IDs for new members, none of which the tests' sketches hold.
-fn fresh(n: usize) -> Vec<ElementId> {
-    (0..n).map(|i| id(&format!("w{i:07}"))).collect()
-}
-
-/// The trim with as many fresh IDs as it asks for (up to 16): the count it refuses passed
-/// over.
+/// The trim with as many fresh IDs as it asks for.
 fn trim_any(sketch: &Sketch, curve: &str, pick: [f64; 2]) -> Result<Trim, Error> {
-    let mut last = None;
-    for n in 0..=16 {
-        match trim(sketch, &id(curve), pick, &fresh(n)) {
-            Err(e) if e.parameter() == Some("ids") && e.message().starts_with("the trim needs") => {
-                last = Some(e);
-            }
-            other => return other,
-        }
-    }
-    Err(last.unwrap())
+    with_ids(|ids| trim(sketch, &id(curve), pick, ids))
 }
 
 #[track_caller]
@@ -1620,6 +1607,7 @@ proptest! {
             }
             Ok(done) => {
                 prop_assert_eq!(gate(&before, &done.edited.sketch), Vec::<String>::new(), "pick {:?}", pick);
+                tangent_there_only_where_held(sketch, &done.edited.sketch, true);
                 for p in &sketch.points {
                     if let Some(kept) = done.edited.sketch.points.iter().find(|q| q.id == p.id) {
                         prop_assert_eq!(kept, p);

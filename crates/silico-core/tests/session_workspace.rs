@@ -14,7 +14,7 @@ use std::sync::Arc;
 use silico_core::ErrorCode;
 use silico_core::command::render::Render;
 use silico_core::command::wire::Named;
-use silico_core::command::{CheckModel, ModelChoice, Revision, SessionId, Sessions};
+use silico_core::command::{CheckModel, FoundOutside, ModelChoice, Revision, SessionId, Sessions};
 use silico_core::document::json::Node;
 use silico_core::fake::{FakeKernel, FakeRenderer};
 use silico_core::file::{Unresolved, Workspace};
@@ -804,6 +804,30 @@ fn a_link_out_of_the_workspace_to_a_file_or_a_directory_is_refused() {
     assert_eq!(refusal(&response), outside("out/new.silico", "path"));
     assert!(!f.outside.join("new.silico").exists());
     assert_eq!(f.theirs(), OUTSIDE);
+}
+
+#[test]
+fn a_commit_that_writes_nothing_finds_a_file_led_out_of_the_workspace_unreadable() {
+    // #517: led out as the commit waits for its rebuild, so it's not read there, though the
+    // file out there holds the session's own bytes; it's no match all the same.
+    let f = fixture();
+    let path = f.file("part.silico", BOX);
+    let s = f.session_of("part.silico");
+    answer(f.sessions.begin(&s)).result.unwrap();
+    let hold = f
+        .kernel
+        .hold(|op| matches!(op, Op::MakePrimitive(Primitive::Box { .. })));
+    let running = f.sessions.commit(&s);
+    assert!(f.kernel.wait_running(1, HANG));
+    let out = f.outside.join("same.silico");
+    std::fs::write(&out, BOX).unwrap();
+    swap_for_link(&path, &out);
+    hold.release();
+    let committed = answer(running).result.unwrap();
+    assert_eq!(
+        (committed.written, committed.outside),
+        (false, Some(FoundOutside::Unreadable))
+    );
 }
 
 #[test]

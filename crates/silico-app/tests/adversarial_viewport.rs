@@ -20,7 +20,6 @@ use eframe::egui::{self, Event, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use silico_app::App;
-use silico_app::navigate;
 use silico_app::renderer::{Change, FrameData, Picking, Present, ViewRenderer};
 use silico_app::viewport::{Navigation, read_size};
 use silico_core::command::Sessions;
@@ -30,6 +29,7 @@ use silico_core::fake::{FakeKernel, FakeSketches, never_waits};
 use silico_core::kernel::Op;
 use silico_core::{Error, ErrorCode};
 use silico_protocol::{Camera, MAX_RENDER_SIDE, Mesh, Projection};
+use silico_ui::navigate;
 use tempfile::TempDir;
 use ui::{
     ARROW_WHITE, AXIS_X, AXIS_Y, AXIS_Z, EXAMPLE, FAKE_WAIT as WAIT, In, PLATE, PLATE_END,

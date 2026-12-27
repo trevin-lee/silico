@@ -49,9 +49,9 @@
 //!   save would store one: a feature that failed, was blocked, couldn't be measured, or
 //!   measures past what a fingerprint holds has none to store, and a sketch never holds one.
 //!   Nor one an open transaction's edits reached (decision 28): its commit writes its
-//!   fingerprint, and `format` is refused there. Outside a transaction a feature carried
-//!   from a save that couldn't write its record (it failed, or the kernel faulted) and has
-//!   built since is warned of: nothing writes it until the next save, and `format` can.
+//!   fingerprint. Outside a transaction a feature carried from a save that couldn't write
+//!   its record (it failed, or the kernel faulted) and has built since is warned of: nothing
+//!   writes it until the next save, and `format` can.
 //!   Judged by what the file stores: a model older than its session's document (the newest
 //!   published, after a save that wrote a sketch's solve and so didn't publish) doesn't warn
 //!   of a feature that document stores a fingerprint for now

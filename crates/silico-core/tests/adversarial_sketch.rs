@@ -1050,6 +1050,245 @@ fn a_boolean_naming_a_sketch_is_refused_whichever_operand_it_is() {
 }
 
 // ---------------------------------------------------------------------------------------
+// The tangent rule's pairs, whichever order the file lists them in (#570).
+
+/// Every parameter the gate refuses `text`'s sketch at, sorted: as the file has it, and once
+/// saved and reopened, its lists sorted by ID.
+fn refused_at(text: &str) -> [Vec<String>; 2] {
+    let document = read(text.as_bytes()).unwrap();
+    let reopened = read(write(&document).unwrap().as_bytes()).unwrap();
+    [document, reopened].map(|document| {
+        let mut at: Vec<String> = verdict(&document).into_iter().map(|(_, _, p)| p).collect();
+        at.sort();
+        at
+    })
+}
+
+#[test]
+fn a_hold_refused_for_what_it_names_makes_no_pair_with_a_tangent_whichever_is_first() {
+    // #570: three sketches the proptest exploration shrank, each with an edge tangent and a
+    // constraint that would hold an end of one of its curves on the other, but names
+    // something its place doesn't take, so it's refused for that and passed over. Listed
+    // before the tangent (as each is once saved, or in the third, as given), it was still
+    // paired with it, the tangent refused at its `b` as well: a verdict the save changed. By
+    // hand, what's wrong of each sketch, in either order, and nothing of the pair:
+    //
+    // 1. (seed 17631068663554608583) Line aa's two ends name no point: pa000000 is a
+    //    constraint's ID, pb000000 nothing's. The tangent's two lines, the x axis and aa,
+    //    can't be tangent (`b`). The midpoint's point is a constraint, and its line an axis.
+    // 2. (seed 2831957137583222661) Neither arc's three points exist. The tangent of two arcs
+    //    is given a line's side, left. The `on`'s point is an arc.
+    // 3. (seed 2514764150981681089) The circle has no radius, and no centre; the arc's three
+    //    points don't exist. The tangent of two rounds is given a line's side, left. The
+    //    midpoint's point doesn't exist, and its line is a circle.
+    let cases: [(&str, &[&str]); 3] = [
+        (
+            r#""plane": "xy", "points": [], "lines": [{"id": "aa000000", "from": "pa000000", "to": "pb000000", "construction": true}], "circles": [], "arcs": [], "constraints": [{"id": "pa000000", "type": "tangent", "a": "x_axis", "b": "aa000000", "side": "left"}, {"id": "na000000", "type": "midpoint", "point": "pa000000", "line": "x_axis"}]"#,
+            &[
+                "constraints.na000000.line",
+                "constraints.na000000.point",
+                "constraints.pa000000.b",
+                "lines.aa000000.from",
+                "lines.aa000000.to",
+            ],
+        ),
+        (
+            r#""plane": "xy", "points": [], "lines": [], "circles": [], "arcs": [{"id": "zzzzzzzz", "center": "pa000000", "start": "pa000000", "end": "pa000000", "construction": true}, {"id": "ca000000", "center": "pa000000", "start": "pb000000", "end": "zzzzzzzz", "construction": true}], "constraints": [{"id": "pa000000", "type": "tangent", "a": "zzzzzzzz", "b": "ca000000", "side": "left"}, {"id": "na000000", "type": "on", "point": "zzzzzzzz", "curve": "zzzzzzzz"}]"#,
+            &[
+                "arcs.ca000000.center",
+                "arcs.ca000000.end",
+                "arcs.ca000000.start",
+                "arcs.zzzzzzzz.center",
+                "arcs.zzzzzzzz.end",
+                "arcs.zzzzzzzz.start",
+                "constraints.na000000.point",
+                "constraints.pa000000.side",
+            ],
+        ),
+        (
+            r#""plane": "xy", "points": [], "lines": [], "circles": [{"id": "zzzzzzzz", "center": "pa000000", "radius": 0e0, "construction": true}], "arcs": [{"id": "ka000000", "center": "pa000000", "start": "pa000000", "end": "aa000000", "construction": true}], "constraints": [{"id": "pa000000", "type": "midpoint", "point": "aa000000", "line": "zzzzzzzz"}, {"id": "na000000", "type": "tangent", "a": "zzzzzzzz", "b": "ka000000", "side": "left"}]"#,
+            &[
+                "arcs.ka000000.center",
+                "arcs.ka000000.end",
+                "arcs.ka000000.start",
+                "circles.zzzzzzzz.center",
+                "circles.zzzzzzzz.radius",
+                "constraints.na000000.side",
+                "constraints.pa000000.line",
+                "constraints.pa000000.point",
+            ],
+        ),
+    ];
+    for (sketch, expected) in cases {
+        let [given, saved] = refused_at(&document(sketch));
+        assert_eq!(given, expected, "as given: {sketch}");
+        assert_eq!(saved, expected, "saved and reopened: {sketch}");
+    }
+}
+
+#[test]
+fn each_kind_of_hold_with_a_reference_its_place_doesnt_take_makes_no_pair() {
+    // On the base sketch (line na from pa to pb, circle ca, arc aa from pb about pa): the
+    // edge tangent k1 of the arc and the line xa (from (20, 20) to (30, 20), sharing no end
+    // with it), and beside it a hold of each kind naming pb, the arc's start, or xa, but
+    // nothing (`zz000000`) or the wrong kind in its other place. Each hold is refused at that
+    // place alone, and the tangent not at all, in either order. The last two holds name both
+    // their places right, and make the pair: refused at the later of the two.
+    let lines = format!(
+        r#"{LINE}, {{"id": "xa000000", "from": "xb000000", "to": "xc000000", "construction": false}}"#
+    );
+    let points = format!(
+        r#"{POINTS}, {{"id": "xb000000", "x": 20, "y": 20, "construction": false}}, {{"id": "xc000000", "x": 30, "y": 20, "construction": false}}"#
+    );
+    let tangent = r#"{"id": "k1000000", "type": "tangent", "a": "aa000000", "b": "xa000000", "side": "left"}"#;
+    for (body, field, pairs) in [
+        (
+            r#""type": "on", "point": "zz000000", "curve": "xa000000""#,
+            "point",
+            false,
+        ),
+        (
+            r#""type": "on", "point": "pb000000", "curve": "pa000000""#,
+            "curve",
+            false,
+        ),
+        (
+            r#""type": "midpoint", "point": "zz000000", "line": "xa000000""#,
+            "point",
+            false,
+        ),
+        (
+            r#""type": "midpoint", "point": "pb000000", "line": "ca000000""#,
+            "line",
+            false,
+        ),
+        (
+            r#""type": "tangent_on", "a": "zz000000", "at": "pb000000", "b": "xa000000", "direction": "same""#,
+            "a",
+            false,
+        ),
+        (
+            r#""type": "tangent_on", "a": "ca000000", "at": "pb000000", "b": "xa000000", "direction": "same""#,
+            "a",
+            false,
+        ),
+        (
+            r#""type": "on", "point": "pb000000", "curve": "xa000000""#,
+            "point",
+            true,
+        ),
+        (
+            r#""type": "midpoint", "point": "pb000000", "line": "xa000000""#,
+            "point",
+            true,
+        ),
+    ] {
+        // The hold's ID before the tangent's, then after it.
+        for hold in ["k0000000", "k2000000"] {
+            let hold_json = format!(r#"{{"id": "{hold}", {body}}}"#);
+            for constraints in [
+                format!("{tangent}, {hold_json}"),
+                format!("{hold_json}, {tangent}"),
+            ] {
+                let text = document(&fields(&points, &lines, CIRCLE, ARC, &constraints));
+                let hold_first = constraints.starts_with(&hold_json);
+                let expected = |hold_first: bool| {
+                    vec![if pairs && hold_first {
+                        "constraints.k1000000.b".to_owned()
+                    } else {
+                        format!("constraints.{hold}.{field}")
+                    }]
+                };
+                let [given, saved] = refused_at(&text);
+                assert_eq!(given, expected(hold_first), "as given: {constraints}");
+                assert_eq!(saved, expected(hold < "k1000000"), "saved: {constraints}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_save_that_reverses_a_tangent_and_an_on_moves_their_refusal_to_the_other() {
+    // The rule's own order: it refuses a pair at whichever of the two comes later in the list
+    // (docs/design/m3.2-sketch-format.md), so an edit that appends one is refused at its own
+    // member. A line nz ends at pt on the top of circle ca, with an edge tangent of the two
+    // and the `on` that holds pt. The file lists the tangent (k2) first: refused once, at the
+    // `on`. Saved, sorted by ID, the `on` (k0) is first: refused once, at the tangent. With a
+    // second tangent (k1) the file's refusal is still one, at the `on`, naming the first; and
+    // the save's two, one of each tangent. The sketch is refused either way, for the pair.
+    let on = r#"{"id": "k0000000", "type": "on", "point": "pt000000", "curve": "ca000000"}"#;
+    let tangent = |id: &str| {
+        format!(
+            r#"{{"id": "{id}", "type": "tangent", "a": "nz000000", "b": "ca000000", "side": "right"}}"#
+        )
+    };
+    let sketch = |constraints: &str| {
+        document(&fields(
+            r#"{"id": "pa000000", "x": 0, "y": 0, "construction": false}, {"id": "pt000000", "x": 0, "y": 5, "construction": false}, {"id": "pz000000", "x": -20, "y": 5, "construction": false}"#,
+            r#"{"id": "nz000000", "from": "pz000000", "to": "pt000000", "construction": false}"#,
+            CIRCLE,
+            "",
+            constraints,
+        ))
+    };
+    let one = sketch(&format!("{}, {on}", tangent("k2000000")));
+    assert_eq!(
+        refused_at(&one),
+        [
+            vec!["constraints.k0000000.point".to_owned()],
+            vec!["constraints.k2000000.b".to_owned()]
+        ]
+    );
+    let two = sketch(&format!(
+        "{}, {}, {on}",
+        tangent("k2000000"),
+        tangent("k1000000")
+    ));
+    assert_eq!(
+        refused_at(&two),
+        [
+            vec!["constraints.k0000000.point".to_owned()],
+            vec![
+                "constraints.k1000000.b".to_owned(),
+                "constraints.k2000000.b".to_owned()
+            ]
+        ]
+    );
+    // One pair, and two: each the property's check finds refused both ways.
+    let pair = |at: &str, with: &str| (at.to_owned(), with.to_owned());
+    for (text, given, saved) in [
+        (
+            one,
+            vec![pair("k0000000", "k2000000")],
+            vec![pair("k2000000", "k0000000")],
+        ),
+        (
+            two,
+            vec![pair("k0000000", "k2000000")],
+            vec![pair("k1000000", "k0000000"), pair("k2000000", "k0000000")],
+        ),
+    ] {
+        let document = read(text.as_bytes()).unwrap();
+        let reopened = read(write(&document).unwrap().as_bytes()).unwrap();
+        assert_eq!(judged(&document), (vec![], given));
+        assert_eq!(judged(&reopened), (vec![], saved));
+        judged_alike(&document, &reopened).unwrap();
+        // And not alike where only one of the two is refused for a pair.
+        let without = {
+            let mut without = document.clone();
+            let Operation::Sketch(sketch) = &mut without.features[0].operation else {
+                panic!("not a sketch");
+            };
+            sketch.constraints.retain(|c| c.id.as_str() != "k0000000");
+            without
+        };
+        assert_eq!(judged(&without), (vec![], vec![]));
+        assert!(judged_alike(&document, &without).is_err());
+        assert!(judged_alike(&without, &document).is_err());
+    }
+}
+
+// ---------------------------------------------------------------------------------------
 // Properties over random hostile sketches.
 
 fn validator() -> &'static jsonschema::Validator {
@@ -1240,6 +1479,80 @@ fn verdict(document: &silico_core::document::Document) -> Vec<(ErrorCode, String
     }
 }
 
+/// What the gate refuses `document` for: where, each but the tangent rule's by its parameter,
+/// sorted, a member named by its place, which a sort of its list moves, as `#`, one named by
+/// its ID as it is; and the tangent rule's refusals ("a curve ending on another is tangent where
+/// it ends"), each as the constraint refused and the one it names, an edge `tangent` and a
+/// constraint holding an end of one of its curves on the other.
+fn judged(document: &silico_core::document::Document) -> (Vec<String>, Vec<(String, String)>) {
+    let errors = match validate(document) {
+        Ok(()) => return (Vec::new(), Vec::new()),
+        Err(invalid) => invalid.errors().to_vec(),
+    };
+    let (rule, rest): (Vec<Error>, Vec<Error>) = errors.into_iter().partition(|e| {
+        e.message()
+            .ends_with("a curve ending on another is tangent where it ends")
+    });
+    let mut places: Vec<String> = rest
+        .iter()
+        .map(|e| {
+            let mut parts: Vec<&str> = e.parameter().unwrap_or_default().split('.').collect();
+            if parts.len() > 1 && ElementId::new(parts[1]).is_none() {
+                parts[1] = "#";
+            }
+            parts.join(".")
+        })
+        .collect();
+    places.sort();
+    let pairs = rule
+        .iter()
+        .map(|e| {
+            let (_, other) = e.message().split_once("which constraint ").unwrap();
+            (
+                e.elements()[0].clone(),
+                other.split(' ').next().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    (places, pairs)
+}
+
+/// Why `saved` isn't judged as `given`, the same document with its lists in another order; Ok
+/// if it is: refused at the same places, and by the tangent rule for the same pairs. That rule
+/// refuses a pair at whichever of the two comes later in the list, once a constraint, naming
+/// one it pairs with (docs/design/m3.2-sketch-format.md, *The gate's rules for sketches*; pinned
+/// both ways round in sketch_gate.rs), so a sort moves its refusals between the two: a pair the
+/// one is refused for, the other must be, at the later of the two in its own list (either,
+/// where they share an ID, which the list can't tell apart).
+fn judged_alike(
+    given: &silico_core::document::Document,
+    saved: &silico_core::document::Document,
+) -> Result<(), String> {
+    let (one, other) = (judged(given), judged(saved));
+    if one.0 != other.0 {
+        return Err(format!("refused at {:?}, then {:?}", one.0, other.0));
+    }
+    for (pairs, others, document) in [(&one.1, &other.1, saved), (&other.1, &one.1, given)] {
+        let constraints = &sketch_in(document).constraints;
+        let after = |x: &str, y: &str| {
+            let first = constraints.iter().position(|c| c.id.as_str() == y);
+            let last = constraints.iter().rposition(|c| c.id.as_str() == x);
+            first.zip(last).is_some_and(|(y, x)| x > y)
+        };
+        for (x, y) in pairs {
+            let refused = |at: &str, with: &str| {
+                after(at, with) && others.iter().any(|(refused, _)| refused == at)
+            };
+            if !refused(x, y) && !refused(y, x) {
+                return Err(format!(
+                    "refused for the pair {x} and {y} one way, not at the later of them the other: {one:?}, then {other:?}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The sketch's list fields a parameter may name: `list`, `list.m`, or `list.m.key`, where
 /// the member `m` is an ID or a place, from 0 with no leading zeros (decision 15).
 fn names_a_field(parameter: &str) -> bool {
@@ -1273,7 +1586,8 @@ proptest! {
 
     /// Any sketch the reader reads: the gate never panics, refuses only as `invalid_input`
     /// naming the sketch and one of its fields, decides the same after a save and reopen
-    /// (which sorts every list), and the save is canonical and taken by the schema.
+    /// (which sorts every list: [`judged_alike`]), and the save is canonical and taken by the
+    /// schema.
     #[test]
     fn hostile_sketches_are_judged_the_same_saved_and_reopened(text in hostile_sketch()) {
         let document = match read(text.as_bytes()) {
@@ -1292,23 +1606,8 @@ proptest! {
         let saved = write(&document).unwrap();
         let reopened = read(saved.as_bytes()).unwrap();
         prop_assert_eq!(write(&reopened).unwrap(), saved.clone(), "not canonical");
-        // The same verdict, but for where each element named by its place sits in its list.
-        let unplaced = |v: &[(ErrorCode, String, String)]| {
-            let mut v: Vec<String> = v
-                .iter()
-                .map(|(_, _, p)| {
-                    // Only a place moves with a sort: a member named by its ID keeps it.
-                    let mut parts: Vec<&str> = p.split('.').collect();
-                    if parts.len() > 1 && ElementId::new(parts[1]).is_none() {
-                        parts[1] = "#";
-                    }
-                    parts.join(".")
-                })
-                .collect();
-            v.sort();
-            v
-        };
-        prop_assert_eq!(unplaced(&verdict(&reopened)), unplaced(&first), "{}", saved);
+        let alike = judged_alike(&document, &reopened);
+        prop_assert!(alike.is_ok(), "{:?}\n{}", alike, saved);
         // Each list held sorted by ID now, with the same elements.
         let (a, b) = (sketch_in(&document), sketch_in(&reopened));
         prop_assert_eq!(&a.plane, &b.plane);

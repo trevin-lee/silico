@@ -102,3 +102,7 @@ The experiment's original one-off scripts (macOS x86 builds under Rosetta, a sel
 ## The oracle cases' reference
 
 `oracle-reference.json` holds digests of every oracle case and the suite's generated ones, as Silico builds them: the B-rep, the history of the last operation, the topology of its result, the summary, the FreeCAD-style measures, and the mesh (`crates/silico-oracle/tests/determinism.rs`); and, for each measure case (`tests/oracle/measures/`), the core's answer as the command API writes it, its witness's points included. It's recorded on the Mac and checked by CI on Linux, so both platforms build every case bit for bit alike. It's protected: re-record it only with the maintainer's agreement (`SILICO_DETERMINISM_RECORD=1`).
+
+## The bolted joints' reference
+
+`joint-reference.json` holds the strength of 256 generated bolted joints, as `silico_core::bolted` works it out (`crates/silico-core/src/bolted/reference.rs`): a line a joint, each number by its bits, null where the joint leaves out what it needs, and each check with its value and its limit, in the order they're given. It was written on Linux x86, and the gate checks it there and determinism-macos.yml on macOS ARM. What the numbers should be is another test's, against joints worked by hand (`bolted/tests.rs`); this one holds the platforms to each other. It's protected as the others are: write it again (`SILICO_WRITE_JOINT_REFERENCE=1`) only for a deliberate change to the arithmetic.

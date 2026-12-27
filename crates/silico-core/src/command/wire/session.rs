@@ -377,9 +377,9 @@ pub enum DiskSchema {
     /// The bytes the session last read or wrote.
     Unchanged,
     /// Other bytes. With no transaction open, the session reloads them itself (`reload`);
-    /// inside one, its `commit` is refused as a `conflict` until it rolls back. A file this
-    /// session's own save left part written reads `changed` too, and isn't reloaded: the
-    /// next save says where its old text is.
+    /// inside one, a `commit` that would write over them is refused as a `conflict` until
+    /// the session rolls back. A file this session's own save left part written reads
+    /// `changed` too, and isn't reloaded: the next save says where its old text is.
     Changed,
     /// No file at its path.
     Gone,
@@ -569,7 +569,7 @@ pub struct CloseRequestSchema {
 pub struct CloseResultSchema {}
 
 /// `status`'s request: what the session holds, answered at once, even while another of its
-/// commands runs. It never reads the file.
+/// commands runs. Its answer never waits on the file.
 #[derive(JsonSchema)]
 #[schemars(rename = "StatusRequest", transform = wire_shape)]
 pub struct StatusRequestSchema {
@@ -687,11 +687,12 @@ pub struct StatusResultSchema {
 }
 
 /// `cancel`'s request: stop the command named, if it's running in the session (its queued
-/// command, and every read of the published model of that name), or, named `rebuild`, the
-/// session's rebuild running, answered at once. A rebuild and the command waiting on it stop
-/// together, whichever is named. The command stopped answers too: `cancelled` if it left
-/// no trace, or its real result if it had done its work. Refused, naming what is running,
-/// if what's named isn't, so a cancel that comes late never stops the command after it.
+/// command, a drag's moves, and every read of the published model of that name), or, named
+/// `rebuild`, the session's rebuild running, answered at once. A rebuild and the command
+/// waiting on it stop together, whichever is named. The command stopped answers too:
+/// `cancelled` if it left no trace, or its real result if it had done its work. Refused,
+/// naming what is running, if what's named isn't, so a cancel that comes late never stops
+/// the command after it.
 #[derive(JsonSchema)]
 #[schemars(rename = "CancelRequest", transform = wire_shape)]
 pub struct CancelRequestSchema {

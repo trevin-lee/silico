@@ -9,11 +9,13 @@
 use silico_core::Error;
 use silico_core::document::sketch_edit::{Joined, join, split};
 use silico_core::document::{
-    Direction, Document, ElementId, Form, Length, Operation, Reference, Sketch, read, validate,
-    write,
+    Direction, Document, ElementId, Form, Length, Operation, Reference, Sketch, TangentSide, read,
+    validate, write,
 };
 
-use crate::fixture::{arc, circle, document, fields, line, line_as, point};
+use crate::fixture::{
+    arc, circle, document, fields, line, line_as, on, point, tangent, tangent_on,
+};
 
 fn id(text: &str) -> ElementId {
     ElementId::new(text).unwrap()
@@ -392,6 +394,70 @@ fn a_constraint_on_the_far_end_goes_with_it_to_the_joined_line() {
             at: element("p0000004"),
             direction: Direction::Opposite,
         }
+    );
+}
+
+#[test]
+fn a_pieces_tangent_on_at_its_far_end_is_still_the_joined_lines_there() {
+    // a from p1 (−20, 0) to s, the origin, and b from it to p2 (20, 0). Circles of radius 5
+    // stand on their far ends, y's centre over p1 and z's over p2, each running the way of +x
+    // at its lowest point: a leaves p1 along +x, `same`, and b leaves p2 along −x,
+    // `opposite`. Joined at s, a runs from p1 to p2, leaving each as before, so both are its
+    // tangent_ons still, at the points they were at: only one at s becomes edge to edge.
+    let before = doc(
+        &[
+            point("p0000001", -20.0, 0.0),
+            point("s0000000", 0.0, 0.0),
+            point("p0000002", 20.0, 0.0),
+            point("q0000001", -20.0, 5.0),
+            point("q0000002", 20.0, 5.0),
+        ]
+        .join(", "),
+        &[
+            line("a0000000", "p0000001", "s0000000"),
+            line("b0000000", "s0000000", "p0000002"),
+        ]
+        .join(", "),
+        &[
+            circle("y0000000", "q0000001", 5.0),
+            circle("z0000000", "q0000002", 5.0),
+        ]
+        .join(", "),
+        "",
+        &[
+            r#"{"id": "j0000000", "type": "tangent_at", "a": "a0000000", "b": "b0000000", "at": "s0000000", "direction": "same"}"#.to_owned(),
+            tangent_on("k0000000", "a0000000", "p0000001", "y0000000", "same"),
+            tangent_on("k0000001", "b0000000", "p0000002", "z0000000", "opposite"),
+        ]
+        .join(", "),
+    );
+    let joined = join(sketch_of(&before), &id("s0000000")).unwrap();
+    let after = with(&before, &joined.edited.sketch);
+    let constraints: Vec<(&str, &Form)> = sketch_of(&after)
+        .constraints
+        .iter()
+        .map(|c| (c.id.as_str(), &c.form))
+        .collect();
+    let held = |at: &str, on: &str, direction| Form::TangentOn {
+        a: element("a0000000"),
+        at: element(at),
+        b: element(on),
+        direction,
+    };
+    assert_eq!(
+        constraints,
+        [
+            ("k0000000", &held("p0000001", "y0000000", Direction::Same)),
+            (
+                "k0000001",
+                &held("p0000002", "z0000000", Direction::Opposite)
+            ),
+        ]
+    );
+    assert_eq!(joined.edited.modified, ids(&["a0000000", "k0000001"]));
+    assert_eq!(
+        joined.edited.removed,
+        ids(&["s0000000", "b0000000", "j0000000"])
     );
 }
 
@@ -1314,5 +1380,215 @@ fn a_circles_two_arcs_whose_shared_points_sit_at_two_distances_take_the_kept_arc
             .collect();
         assert_eq!(circles, [(kept, "z0000000", radius)], "{point}");
         assert_eq!(joined.edited.modified, ids(&[kept]), "{point}");
+    }
+}
+
+// ---- a piece's own tangency at the joined point
+
+/// s, the origin, at the middle of line y, from (−30, 0) to (30, 0), and held on a: the half of
+/// the circle of radius 10 about (0, `centre`) that runs over the origin, or that circle whole,
+/// edge tangent to y (k2) with its centre on y's left (`centre` above it) or right.
+fn a_round_over_a_lines_middle(whole: bool, centre: f64) -> Document {
+    let ends = [
+        point("p0000001", -centre, centre),
+        point("p0000002", centre, centre),
+    ];
+    let a_circle = circle("a0000000", "p0000000", 10.0);
+    let an_arc = arc("a0000000", "p0000000", "p0000001", "p0000002");
+    let points = [
+        point("p0000000", 0.0, centre),
+        point("q0000001", -30.0, 0.0),
+        point("q0000002", 30.0, 0.0),
+        point("s0000000", 0.0, 0.0),
+    ];
+    let points: Vec<String> = points
+        .into_iter()
+        .chain(ends.into_iter().filter(|_| !whole))
+        .collect();
+    let side = if centre > 0.0 { "left" } else { "right" };
+    doc(
+        &points.join(", "),
+        &line("y0000000", "q0000001", "q0000002"),
+        if whole { &a_circle } else { "" },
+        if whole { "" } else { &an_arc },
+        &[
+            on("k0000000", "s0000000", "a0000000"),
+            r#"{"id": "k0000001", "type": "midpoint", "point": "s0000000", "line": "y0000000"}"#
+                .to_owned(),
+            tangent("k0000002", "a0000000", "y0000000", side),
+        ]
+        .join(", "),
+    )
+}
+
+#[test]
+fn a_split_at_a_point_held_on_its_tangent_then_joined_there_is_edge_tangent_on_the_same_side() {
+    // Split at s, the tangency is a piece's own tangent_on there, whichever piece it is and
+    // whichever way it runs. Joined at s, which goes with everything else that names it, the
+    // tangency is still the two curves': edge to edge, on the side it was on, under its ID
+    // (docs/ports/sketch-edit.md, decision 8). A circle, whose two arcs share both points,
+    // comes back joined at either.
+    for centre in [10.0, -10.0] {
+        for (whole, at, new) in [
+            (false, vec![[0.0, 0.0]], &["w0000000"][..]),
+            (
+                true,
+                vec![[0.0, 0.0], [0.0, 2.0 * centre]],
+                &["w0000000", "w0000001"][..],
+            ),
+            (
+                true,
+                vec![[0.0, 2.0 * centre], [0.0, 0.0]],
+                &["w0000000", "w0000001"][..],
+            ),
+        ] {
+            let before = a_round_over_a_lines_middle(whole, centre);
+            for point in ["s0000000", "w0000000"].iter().take(at.len()) {
+                let case = format!("centre {centre}, split at {at:?}, joined at {point}");
+                let (split, _, joined) = split_then_join(&before, "a0000000", &at, new, point);
+                let Form::TangentOn { at, b, .. } = form(sketch_of(&split), "k0000002") else {
+                    panic!("{case}: {split:?}");
+                };
+                assert_eq!((at, b), (&element("s0000000"), &element("y0000000")));
+                let side = if centre > 0.0 {
+                    TangentSide::Left
+                } else {
+                    TangentSide::Right
+                };
+                let kept = joined.pieces[0].clone();
+                let sketch = &joined.edited.sketch;
+                let constraints: Vec<(&str, &Form)> = sketch
+                    .constraints
+                    .iter()
+                    .map(|c| (c.id.as_str(), &c.form))
+                    .collect();
+                assert_eq!(
+                    constraints,
+                    [(
+                        "k0000002",
+                        &Form::Tangent {
+                            a: Reference::Element(kept.clone()),
+                            b: element("y0000000"),
+                            side,
+                        }
+                    )],
+                    "{case}"
+                );
+                assert_eq!(
+                    joined.edited.modified,
+                    [kept, id("k0000002")],
+                    "{case}: {joined:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pieces_tangent_on_at_the_joined_point_is_the_side_its_direction_says() {
+    // Two pieces that meet at s, the origin, joined: on the x axis, a to s and b from it, held
+    // on one line; or on the circle of radius 10 about (0, −10), from (10, −10) over s to
+    // (−10, −10). Each tangent_on is one piece's own there. The piece that ends at s, leaving
+    // it back, runs against its own way, and the one that starts there runs along it: so the
+    // two curves run alike at s where the start's is `same` or the end's `opposite`, which is
+    // the left of a line or an axis, or one round inside the other; and the other way, its
+    // right, or outside. Never read from what's drawn.
+    let lines = doc(
+        &[
+            point("p0000001", -20.0, 0.0),
+            point("s0000000", 0.0, 0.0),
+            point("p0000002", 20.0, 0.0),
+            point("q0000000", 0.0, 5.0),
+        ]
+        .join(", "),
+        &[
+            line("a0000000", "p0000001", "s0000000"),
+            line("b0000000", "s0000000", "p0000002"),
+        ]
+        .join(", "),
+        &circle("y0000000", "q0000000", 5.0),
+        "",
+        r#"{"id": "j0000000", "type": "tangent_at", "a": "a0000000", "b": "b0000000", "at": "s0000000", "direction": "same"}"#,
+    );
+    let arcs = doc(
+        &[
+            point("p0000000", 0.0, -10.0),
+            point("p0000001", 10.0, -10.0),
+            point("s0000000", 0.0, 0.0),
+            point("p0000002", -10.0, -10.0),
+            point("q0000000", 0.0, 5.0),
+            point("q0000001", -30.0, 0.0),
+            point("q0000002", 30.0, 0.0),
+        ]
+        .join(", "),
+        &line("z0000000", "q0000001", "q0000002"),
+        &circle("y0000000", "q0000000", 5.0),
+        &[
+            arc("a0000000", "p0000000", "p0000001", "s0000000"),
+            arc("b0000000", "p0000000", "s0000000", "p0000002"),
+        ]
+        .join(", "),
+        "",
+    );
+    let (left, right) = (TangentSide::Left, TangentSide::Right);
+    let (inside, outside) = (TangentSide::Inside, TangentSide::Outside);
+    for (before, other, [alike, against]) in [
+        (&lines, "y0000000", [left, right]),
+        (&arcs, "y0000000", [inside, outside]),
+        (&arcs, "z0000000", [left, right]),
+        (&arcs, "x_axis", [left, right]),
+    ] {
+        for (piece, direction, side) in [
+            ("a0000000", "same", against),
+            ("a0000000", "opposite", alike),
+            ("b0000000", "same", alike),
+            ("b0000000", "opposite", against),
+        ] {
+            let case = format!("{piece} {direction} on {other}");
+            let mut sketch = sketch_of(before).clone();
+            let held = tangent_on("k0000000", piece, "s0000000", other, direction);
+            let held = read(document(&fields("", "", "", "", &held)).as_bytes()).unwrap();
+            let held = sketch_of(&held).constraints[0].clone();
+            let Form::TangentOn { b, .. } = held.form.clone() else {
+                panic!("{held:?}");
+            };
+            sketch.constraints.push(held);
+            let before = with(before, &sketch);
+            let joined = join(sketch_of(&before), &id("s0000000")).unwrap();
+            with(&before, &joined.edited.sketch);
+            let made = Form::Tangent {
+                a: element("a0000000"),
+                b,
+                side,
+            };
+            assert_eq!(form(&joined.edited.sketch, "k0000000"), &made, "{case}");
+            assert!(joined.edited.modified.contains(&id("k0000000")), "{case}");
+
+            // Both pieces' own there, saying one thing: one edge tangent, the first listed.
+            let mut twice = sketch.clone();
+            let (again, turned) = match (piece, direction) {
+                ("a0000000", "same") => ("b0000000", "opposite"),
+                ("a0000000", _) => ("b0000000", "same"),
+                (_, "same") => ("a0000000", "opposite"),
+                _ => ("a0000000", "same"),
+            };
+            let again = tangent_on("k0000001", again, "s0000000", other, turned);
+            let again = read(document(&fields("", "", "", "", &again)).as_bytes()).unwrap();
+            twice
+                .constraints
+                .push(sketch_of(&again).constraints[0].clone());
+            let before = with(&before, &twice);
+            let joined = join(sketch_of(&before), &id("s0000000")).unwrap();
+            with(&before, &joined.edited.sketch);
+            assert_eq!(
+                form(&joined.edited.sketch, "k0000000"),
+                &made,
+                "{case}, twice"
+            );
+            assert!(
+                joined.edited.removed.contains(&id("k0000001")),
+                "{case}, twice"
+            );
+        }
     }
 }
