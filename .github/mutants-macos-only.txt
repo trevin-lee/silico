@@ -1,8 +1,8 @@
 # Mutants Linux's mutants runs can't catch and the macOS lane does (.github/workflows/app-macos.yml):
-# code only a window's surface on Metal runs, or code built for macOS alone. Linux's verdict
-# (mutants.yml's summary) reads this list beside .github/mutants-triaged.txt; the macOS
-# lane's never does, so each is still a miss there. Not equivalents: each names the macOS
-# test that catches it, after its PR.
+# code only a window's surface on Metal runs, code built for macOS alone, or a window opened
+# where Linux's tests have no screen. Linux's verdict (mutants.yml's summary) reads this list
+# beside .github/mutants-triaged.txt; the macOS lane's never does, so each is still a miss
+# there. Not equivalents: each names the macOS test that catches it, after its PR.
 #
 # Lines are "file | function | description | #PR test", keyed as .github/mutants-new.sh
 # keys a mutant (its file, function, and description, without the line and column), one
@@ -52,3 +52,7 @@ crates/silico-surface/src/macos.rs | MetalView::set_scale | replace != with == |
 crates/silico-surface/src/macos.rs | MetalView::scale | replace MetalView::scale -> f64 with 0.0 | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
 crates/silico-surface/src/macos.rs | MetalView::scale | replace MetalView::scale -> f64 with 1.0 | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
 crates/silico-surface/src/macos.rs | MetalView::scale | replace MetalView::scale -> f64 with -1.0 | #756 metal::the_viewport_draws_into_the_windows_view_on_metal
+# The window that says which workers are missing: a screen's, which macOS always has and
+# Linux's tests don't.
+crates/silico-app-gpui/src/main.rs | cant_start | replace == with != | #773 binary::the_app_without_its_workers_ends_with_exit_2_naming_each_one_missing
+crates/silico-app-gpui/src/main.rs | show | replace show with () | #773 binary::the_app_without_its_workers_ends_with_exit_2_naming_each_one_missing

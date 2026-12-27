@@ -103,6 +103,19 @@ platforms = ["osx-arm64", "linux-64"]
 freecad = "==1.1.3"
 occt = "==7.9.3"
 
+# The Fortran compiler for CalculiX, the simulation workspace's solver (third_party/calculix):
+# its C is compiled with the default environment's clang, as other worker code is. Apart from that
+# environment, whose packages are in the stamp of every checkout's OCCT.
+[feature.calculix]
+platforms = ["osx-arm64", "linux-64"]
+
+[feature.calculix.dependencies]
+gfortran = "==15.3.0"
+
+[feature.calculix.tasks]
+ccx = { cmd = "bash third_party/calculix/build.sh", depends-on = [{ task = "occt", environment = "default" }], description = "Fetch, verify, patch, and build CalculiX's solver with the deterministic recipe" }
+test-ccx = { cmd = "bash tests/simulation/run.sh target/ccx/ccx", depends-on = ["ccx"], description = "Compare CalculiX's answers with those by hand, and with every digit and bit it's been found to give" }
+
 # The Rerun viewer, for silico-view (pixi run view). Same version as the rerun crate.
 [feature.viewer]
 platforms = ["osx-arm64", "linux-64"]
@@ -112,4 +125,5 @@ rerun-sdk = "==0.38.1"
 
 [environments]
 oracle = { features = ["oracle"], no-default-feature = true }
+calculix = { features = ["calculix"], no-default-feature = true }
 viewer = { features = ["viewer"], no-default-feature = true }

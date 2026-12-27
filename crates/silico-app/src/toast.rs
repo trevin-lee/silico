@@ -117,11 +117,15 @@ impl Toasts {
         &self.shown
     }
 
-    /// The toasts over `canvas`'s bottom right, by egui's clock: those whose time is up taken
-    /// down first; each faded by its age over egui's `animation_time`; the frame they need
-    /// asked for ([`next_frame`]).
+    /// The toasts over `canvas`'s bottom right, by egui's clock: one said while no frame was
+    /// drawn, its time still to come, shown from now; those whose time is up taken down first;
+    /// each faded by its age over egui's `animation_time`; the frame they need asked for
+    /// ([`next_frame`]).
     pub fn show(&mut self, ctx: &egui::Context, canvas: egui::Rect) {
         let now = ctx.input(|input| input.time);
+        for shown in &mut self.shown {
+            shown.at = shown.at.min(now);
+        }
         self.shown.retain(|shown| !shown.up(now));
         if self.shown.is_empty() {
             return;

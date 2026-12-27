@@ -41,6 +41,11 @@ pub(super) fn written(value: f64) -> Option<(String, f64)> {
     })
 }
 
+/// `value` as `ccx` reads it in a deck. One that isn't finite, which no deck has, is itself.
+pub(super) fn read(value: f64) -> f64 {
+    written(value).map_or(value, |(_, read)| read)
+}
+
 /// A number whose `text` is the document's own, digit for digit, and the double it reads as.
 /// Refused where it's longer than `ccx` reads.
 pub(super) fn exact(text: String) -> Result<(String, f64), Error> {

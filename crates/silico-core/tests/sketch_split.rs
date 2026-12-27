@@ -1019,17 +1019,17 @@ fn a_constraint_the_shared_point_would_make_a_pieces_own_is_refused_naming_it() 
 }
 
 #[test]
-fn a_split_at_a_point_held_at_the_middle_of_the_line_its_curve_is_tangent_to_is_refused_naming_it()
-{
+fn a_split_at_a_point_held_at_the_middle_of_the_line_its_curve_is_tangent_to_is_tangent_there() {
     // The format reviewer's sketch (#498): arc aa about pc (100, 10), counter-clockwise from
     // ps (90, 10) to pe (110, 10) through (100, 0); line na from pf (90, 0) to pr (110, 0);
     // pq (100, 0) held on aa (k0), at na's middle (k1), and aa edge tangent to na, its centre
     // on na's left (k2). The gate takes it: pq is no end of aa. Split aa at pq: the pieces
     // share pq, its `on` goes, and the tangent stays with aa, the start-side piece, whose
     // span holds the contact, pc's foot on na, (100, 0), where the pieces meet (the start
-    // side's when the contact is the cut). The midpoint would then hold an end of aa at na's
-    // middle beside their edge tangent: refused in the split's words, naming the tangent,
-    // the midpoint, the piece, and the line.
+    // side's when the contact is the cut). The midpoint then holds an end of aa at na's
+    // middle, where the gate takes no edge tangent but a tangent_on beside the midpoint: so
+    // the tangent is aa's at pq, keeping its ID (§3's table). aa runs up to pq going +x,
+    // along na, so it leaves it back along −x: opposite.
     let before = doc(
         &[
             point("pc000000", 100.0, 10.0),
@@ -1048,25 +1048,41 @@ fn a_split_at_a_point_held_at_the_middle_of_the_line_its_curve_is_tangent_to_is_
     if let Err(invalid) = validate(&before) {
         panic!("the gate refused the sketch: {:?}", invalid.errors());
     }
-    let error = split(
+    let done = split(
         sketch_of(&before),
         &id("aa000000"),
         &[[100.0, 0.0]],
         &ids(&["ab000000"]),
     )
-    .unwrap_err();
+    .unwrap();
+    let after = gated(&before, &done);
+    let written: Vec<(&str, &Form)> = after
+        .constraints
+        .iter()
+        .map(|c| (c.id.as_str(), &c.form))
+        .collect();
     assert_eq!(
-        said(&error),
-        (
-            "the split would make constraint k0000002 an edge tangency of aa000000 and na000000 where k0000001 holds an end of one at the other's middle: that's a tangent_on beside the midpoint",
-            Some("at.0"),
-            vec!["k0000002", "k0000001", "aa000000", "na000000"]
-        )
+        written,
+        [
+            (
+                "k0000001",
+                &Form::Midpoint {
+                    point: element("pq000000"),
+                    line: element("na000000"),
+                }
+            ),
+            (
+                "k0000002",
+                &Form::TangentOn {
+                    a: element("aa000000"),
+                    at: element("pq000000"),
+                    b: element("na000000"),
+                    direction: Direction::Opposite,
+                }
+            ),
+        ]
     );
-    assert_eq!(
-        error.suggestion(),
-        Some("remove the constraint first, or split elsewhere")
-    );
+    assert_eq!(done.edited.removed, ids(&["k0000000"]));
 }
 
 // ---- the tests review's: rounds' pieces, contacts, and floors

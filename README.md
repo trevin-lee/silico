@@ -91,4 +91,4 @@ The gate posts its verdict as the commit status `silico/gate`, which `main` requ
 
 ## License
 
-Silico is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE). Third-party code keeps its own license: PlaneGCS (from FreeCAD) under the LGPL-2.1-or-later in [third_party/planegcs/](third_party/planegcs/), and the fonts under the SIL Open Font License in [crates/silico-font/](crates/silico-font/).
+Silico is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE). Third-party code keeps its own license: PlaneGCS (from FreeCAD) under the LGPL-2.1-or-later in [third_party/planegcs/](third_party/planegcs/), conda-forge's patches to CalculiX under BSD-3-Clause in [third_party/calculix/](third_party/calculix/), and the fonts under the SIL Open Font License in [crates/silico-font/](crates/silico-font/).

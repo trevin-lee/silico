@@ -322,7 +322,7 @@ fn the_first_save_writes_the_file_and_the_session_is_then_as_one_opened_on_it() 
             "ok": true,
             "session": {"id": s, "path": "part.silico", "revision": 3, "transaction": false, "reloaded": false},
             "model": {"revision": 2, "of": "current", "fault": null},
-            "result": {"written": true, "path": "part.silico", "refingerprinted": ["k7f2qx3m"], "resolved": [], "problems": [], "problems_total": 0}
+            "result": {"written": true, "path": "part.silico", "outside": null, "refingerprinted": ["k7f2qx3m"], "resolved": [], "problems": [], "problems_total": 0}
         })
     );
     assert_eq!(f.on_disk("part.silico"), canonical(40));
@@ -384,7 +384,7 @@ fn a_first_save_with_no_edits_writes_the_empty_document() {
     let saved = f.commit_to(&s, r#""empty.silico""#, false);
     assert_eq!(
         saved["result"],
-        json!({"written": true, "path": "empty.silico", "refingerprinted": [], "resolved": [], "problems": [], "problems_total": 0})
+        json!({"written": true, "path": "empty.silico", "outside": null, "refingerprinted": [], "resolved": [], "problems": [], "problems_total": 0})
     );
     assert_eq!(saved["session"]["path"], "empty.silico");
     assert_eq!(f.on_disk("empty.silico"), EMPTY);

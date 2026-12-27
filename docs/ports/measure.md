@@ -243,6 +243,23 @@ M4.5's least distance is `Op::Distance` (`silico_kernel::distance`, `KernelReque
 
 **Beside some faces `distance` can answer too far, as FreeCAD does** (found by `/break-it`, 2026-12-24; #825). First accepted as FreeCAD's; since 2026-12-25 it's to be put right for straight and round edges, and the rest said in the answer, in a change of its own (Fable, the maintainer's veto open). For a straight edge OCCT works the nearest place out by formula only beside a cylinder, a sphere, or a plane along it. A plane that leans on the edge comes steadily nearer along it, so what's nearest is an end of the edge, an edge of the face, or where the two cross. Beside any other surface it seeks one place with a swarm of particles and refines that; where that fails it has only the edge's ends and the face's own edges left, and answers from those. Of 3,024 edges 20 mm off a barrel 80 across its middle, whose side is an arc whose circle reaches the axis, so that OCCT keeps it as a `SurfaceOfRevolution`, 169 read more than 20, by up to 0.12235: OCCT gave the way from one end, √(50² + 3.5²) − 30. FreeCAD 1.1.3 gives the same 169 and the same most. The same barrel started elsewhere round its axis was right to 1e-7 on every one. Beside a cone it's commoner, and more: of 780 edges along an axis, beside cones at random, 13 read too far, by up to 0.398779. A screw's axis beside a drilled hole's point, two holes in one plate, is the ordinary case: on OCCT 7.8.1, which FreeCAD 1.1.3's own macOS app carries, 25 of 152 at random beside a ⌀6.8 hole's point read too far, by up to 0.20, and 42 of 109 beside a ⌀20 hole's, by up to 1.84; and one that's 8.571673 from its point reads 10 there, and on 7.9.3 at 17 of 24 turns of the point about its own axis, right at 3. Beside a torus it misses too: of 842 edges at random in a ring, 12 read too far from its face on 7.9.3, by up to 1.3491. It never answers short, since its answer is always between two real points.
 
+How often, at random, on OCCT 7.9.3 as Silico builds it (2026-12-25). A pair counts as too far where some point of the one is nearer the other than the answer by more than 1e-5, by OCCT's distance from a point: so each is shown, and between two faces, where only the best two places of a grid are followed, there may be more.
+
+| Between | Pairs | Too far | By up to |
+|---|---|---|---|
+| A straight edge and a drilled hole's point | 6,806 | 808 | 2.565 |
+| A hole's rim and a drilled hole's point | 6,644 | 941 | 0.238 |
+| A hole's wall and a drilled hole's point | 6,644 | 14 | 0.0007 |
+| A straight edge and any cone's face | 1,375 | 20 | 3.147 |
+| A circle, and an arc, and a cone's | 1,365, 1,392 | 62, 28 | 1.620, 1.146 |
+| A straight edge, and a circle, and a barrel's side | 1,291, 1,299 | 4, 1 | 0.708, 0.398 |
+| Two cones' faces | 152 | 12 | 0.645 |
+| A cylinder's face and a cone's | 144 | 5 | 0.724 |
+| A cone's face and a spline's; a plane's; a barrel's | 151, 152, 144 | 1, 1, 1 | 1.307, 0.303, 0.093 |
+| Two tori's faces | 132 | 1 | 0.164 |
+| A straight edge, a circle, or an arc, and a plane, a cylinder, a sphere, a torus, or a spline's face; an arc and a barrel's side | 21,706 | 0 | |
+| Two faces, of the other 21 pairings of these kinds (two splines' weren't asked) | 3,050 | 0 | |
+
 `Op::NearestFaces` (`silico_kernel::nearest_faces`, `KernelRequest::nearest_faces`; docs/design/bolted-joints.md, sections 4.3 and 5) gives the nearest face to each of a list of lines: how far a bolted joint's plates reach about their screws. A plate read wider than it is passes a joint that may not hold, so here too far isn't accepted. Beside a plane, a cylinder, or a sphere it makes `distance`'s call (of 12,600 lines at random beside a plane, 7,720 beside a cylinder, and 480 beside a sphere, each was right to 0.0001), the line going through no face, as a hole's axis goes through none of its plate's. Any other face is measured from points of the line instead (`crates/silico-kernel/src/nearest.rs`):
 
 - *Why that settles it.* The square of the way from a point s along the line to one point of the face is s² plus something linear in s. The least over all the face's points, less s², is then the least of many straight lines, and between two places it is never under the chord. So the face's distances d₁ and d₂ from two points w apart bound how near it can be to any point u past the first: d² ≥ d₁² + (d₂² − d₁²)u/w − u(w − u). The line is cut where that bound is least until none is more than 0.001 mm (`NEAREST_WITHIN`) under the nearest found, or all are past another face's distance.

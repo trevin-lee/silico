@@ -12,6 +12,8 @@ mod fingerprint;
 mod hole;
 mod index;
 pub mod json;
+mod material;
+mod material_gate;
 mod model;
 mod parameter;
 mod parameter_gate;
@@ -34,13 +36,20 @@ pub(crate) use decode::{
 };
 
 pub(crate) use decode::{new_parameter, optional_members, parameter_value, string, string_refused};
-pub use diff::{Change, ParameterChange, ParameterField, diff, diff_parameters, diff_until};
+pub use diff::{
+    Change, MaterialChange, ParameterChange, ParameterField, diff, diff_materials, diff_parameters,
+    diff_until,
+};
 pub use draft::{MAX_DRAFT_NDEG, MIN_DRAFT_NDEG, NeutralPlane};
 pub use fingerprint::{Difference, Fingerprint, MEASURE_DECIMALS, Measure};
 pub use hole::{DepthTo, DrillPoint, HoleExtent, HoleHead};
 pub(crate) use index::FeatureIndex;
 #[cfg(test)]
 pub(crate) use index::looked_up;
+pub(crate) use material::{Held, MATERIAL_KEYS, in_material_order};
+pub use material::{
+    MAX_MATERIAL_NAME_BYTES, MAX_MATERIAL_TEXT_BYTES, MAX_MATERIALS, Material, MaterialId,
+};
 pub(crate) use model::TURN_BILLIONTHS;
 pub use model::{
     Axis, ChamferSize, Document, ElementName, Extent, ExtentValue, FEATURE_TYPES, Feature,
@@ -68,7 +77,8 @@ pub(crate) use pattern::{sorted_features, sorted_skip};
 pub(crate) use pattern_gate::TURN_NDEG;
 pub use plane::{PlaneMethod, PlaneReference};
 pub use quantity::{
-    ANGLE_DECIMALS, Angle, LENGTH_DECIMALS, Length, NumberError, PROPORTION_DECIMALS, Proportion,
+    ANGLE_DECIMALS, Angle, Density, Expansion, LENGTH_DECIMALS, Length, MATERIAL_DECIMALS,
+    NumberError, PROPORTION_DECIMALS, Proportion, Stress,
 };
 pub(crate) use quantity::{number_exponent, write_decimal};
 pub(crate) use reach::written_features;

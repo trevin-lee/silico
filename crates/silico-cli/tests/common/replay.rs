@@ -275,6 +275,20 @@ pub struct Recorder {
 impl Recorder {
     /// Calls `tool` on `arguments`, recording the line and its answer; gives the answer.
     pub fn call(&mut self, note: &str, tool: &str, arguments: &str) -> Value {
+        let envelope = self.ask(note, tool, arguments);
+        assert_eq!(envelope["ok"], true, "{note}: {envelope}");
+        envelope
+    }
+
+    /// Calls `tool` on `arguments` where the agent errs, recording the line and the refusal;
+    /// gives the refusal.
+    pub fn refused(&mut self, note: &str, tool: &str, arguments: &str) -> Value {
+        let envelope = self.ask(note, tool, arguments);
+        assert_eq!(envelope["ok"], false, "{note}: {envelope}");
+        envelope
+    }
+
+    fn ask(&mut self, note: &str, tool: &str, arguments: &str) -> Value {
         self.id += 1;
         let send = format!(
             r#"{{"jsonrpc": "2.0", "id": {}, "method": "tools/call", "params": {{"name": "{tool}", "arguments": {arguments}}}}}"#,
@@ -284,7 +298,6 @@ impl Recorder {
         let answer: Reply = serde_json::from_str(&reply).unwrap();
         let structured = answer.result.structured.get();
         let envelope: Value = serde_json::from_str(structured).unwrap();
-        assert_eq!(envelope["ok"], true, "{note}: {structured}");
         if let Some(revision) = envelope["session"]["revision"].as_u64() {
             self.revision = revision;
         }
@@ -302,10 +315,17 @@ impl Recorder {
 
     /// `add_feature` of `feature` (JSON text), against the session's revision.
     pub fn add(&mut self, note: &str, feature: &str) -> Value {
-        let arguments = format!(
-            r#"{{"session": "s1", "revision": {}, "before": null, "feature": {feature}}}"#,
-            self.revision
-        );
+        let arguments = self.adding(None, feature);
         self.call(note, "add_feature", &arguments)
+    }
+
+    /// `add_feature`'s arguments for `feature` (JSON text) `before` another, or at the end,
+    /// against the session's revision.
+    pub fn adding(&self, before: Option<&str>, feature: &str) -> String {
+        let before = before.map_or("null".to_owned(), |b| format!(r#""{b}""#));
+        format!(
+            r#"{{"session": "s1", "revision": {}, "before": {before}, "feature": {feature}}}"#,
+            self.revision
+        )
     }
 }

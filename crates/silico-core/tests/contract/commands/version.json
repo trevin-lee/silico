@@ -105,6 +105,11 @@
             "minimum": 0,
             "type": "integer"
           },
+          "materials": {
+            "description": "The most materials a document may have.",
+            "minimum": 0,
+            "type": "integer"
+          },
           "parameters": {
             "description": "The most parameters a document may have.",
             "minimum": 0,
@@ -184,6 +189,7 @@
           "log_events",
           "log_read_bytes",
           "log_read_events",
+          "materials",
           "parameters",
           "published_reads",
           "query",

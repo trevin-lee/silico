@@ -331,10 +331,10 @@ impl<P: Clients + 'static> Server<P> {
     }
 }
 
-/// `initialize`'s instructions: the workspace; how to make a solid, repeat or mirror it,
-/// hollow it, drill holes in it, build on a plane of one's own, sweep a helix, loft
-/// through sketches, and sweep along a path; the three things an agent most needs; and
-/// that a part can be made with no file.
+/// `initialize`'s instructions, what matters most first, since a client may cut them (Claude
+/// Code at 4,096 characters: docs/design/m4.9-mcp.md, *Methods*): the rules an agent most
+/// needs, how to start a part, build it from sketches, and drive it by parameters; the
+/// workspace, whose path may be long; then a tip for each kind of feature that needs one.
 fn instructions(workspace: Option<&str>) -> String {
     let paths = match workspace {
         Some(root) => format!(
@@ -342,21 +342,25 @@ fn instructions(workspace: Option<&str>) -> String {
         ),
         None => "Paths are taken as the system resolves them.".to_owned(),
     };
-    format!(
-        "Silico is a parametric CAD system: open a document (a .silico file) as a session, edit its features, and read its model's elements and measures. {paths} {} {} {} {} {} {} {} {} {} {} {} {}",
+    [
+        "Silico is a parametric CAD system: open a document (a .silico file) as a session, edit its features, and read its model's elements and measures.",
+        tools::IN_A_TRANSACTION,
+        tools::READ_CURRENT,
+        tools::NAMES_FROM_ELEMENTS,
+        tools::UNTITLED,
         tools::SKETCH_FIRST,
-        tools::PATTERNS,
+        tools::PARAMETERS,
+        &paths,
+        tools::REPEAT,
         tools::SHELLS,
         tools::HOLES,
-        tools::PLANES,
+        tools::OWN_PLANE,
         tools::HELICES,
         tools::LOFTS,
         tools::SWEEPS,
-        tools::IN_A_TRANSACTION,
-        tools::UNTITLED,
-        tools::READ_CURRENT,
-        tools::NAMES_FROM_ELEMENTS
-    )
+        tools::NAMES_SAY,
+    ]
+    .join(" ")
 }
 
 /// The reader: each line of `input` sent on, the next read once the last is taken.

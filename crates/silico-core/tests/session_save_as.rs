@@ -94,7 +94,7 @@ fn save_as_writes_the_document_at_the_new_path_and_the_session_holds_it() {
     assert_eq!(saved["ok"], true, "{saved}");
     assert_eq!(
         saved["result"],
-        serde_json::json!({"written": true, "path": "copy.silico", "refingerprinted": ["k7f2qx3m"], "resolved": [], "problems": [], "problems_total": 0})
+        serde_json::json!({"written": true, "path": "copy.silico", "outside": null, "refingerprinted": ["k7f2qx3m"], "resolved": [], "problems": [], "problems_total": 0})
     );
     assert_eq!(saved["session"]["path"], "copy.silico");
     assert_eq!(saved["session"]["transaction"], false);
@@ -138,7 +138,7 @@ fn save_as_with_nothing_changed_still_writes_the_new_file() {
     let saved = f.commit(r#""same.silico""#, false);
     assert_eq!(
         saved["result"],
-        serde_json::json!({"written": true, "path": "same.silico", "refingerprinted": [], "resolved": [], "problems": [], "problems_total": 0})
+        serde_json::json!({"written": true, "path": "same.silico", "outside": null, "refingerprinted": [], "resolved": [], "problems": [], "problems_total": 0})
     );
     // In canonical form, no fingerprint written: no edit reached the box.
     assert_eq!(f.read("same.silico"), BOX_CANONICAL);

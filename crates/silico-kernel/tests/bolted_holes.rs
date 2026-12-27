@@ -1631,6 +1631,61 @@ fn a_tapped_hole_goes_on_past_a_port_and_across_a_gap() {
 }
 
 #[test]
+fn the_two_strips_of_a_wall_that_a_port_leaves_level_are_lengths_of_one_tapped_hole() {
+    // 30 deep in 40, relieved from 10 to 17.8 down and from 20 to 24, so its wall is 10 long,
+    // then 2.2, then 6. A port 4.06 across goes level through the middle of the 2.2, 0.9 to one
+    // side of the hole's axis. At that length's ends it's half √(2.03² − 1.1²) = 1.706 wide, so
+    // everywhere there it takes from 0.8 one side of the axis to 2.6 the other, at least, and
+    // never to 3.4: a strip is left on each side, both from 17.8 to 20 down.
+    let lid = lid();
+    let port = rod([-1.0, 20.9, -28.9], [61.0, 20.9, -28.9], 2.03);
+    let base = blind(40.0, 30.0)
+        .bored(AT, 7.0, -27.8, -20.0)
+        .bored(AT, 5.5, -34.0, -30.0)
+        .less(&port);
+    let four = lengths(&base);
+    let [upper, one, other, lower] = four[..] else {
+        panic!("{four:?}")
+    };
+    let middles = [one, other].map(|its| base.description.faces[its.face as usize - 1].centroid);
+    assert!(middles.iter().all(|at| (at[2] + 28.9).abs() < 1e-3));
+    assert!((middles[0][1] - 20.9) * (middles[1][1] - 20.9) < 0.0);
+    let over = Entry::Walls(vec![wall(0, lid.round(AT, 4.5))]);
+    let read = |listed: Entry| read_listed(&[&lid, &base], &[over.clone(), listed], 8.0, true);
+    for listed in [
+        Entry::Feature(vec![upper, one, other, lower]),
+        Entry::Feature(vec![lower, other, one, upper]),
+        Entry::Feature(vec![one, upper]),
+        Entry::Feature(vec![other, upper]),
+        Entry::Walls(vec![upper]),
+    ] {
+        let stack = read(listed).unwrap().remove(0);
+        let foot = tapped(&stack);
+        assert_eq!((foot.hole.wall, foot.from), (upper, mm(0.0)));
+        assert_eq!((foot.to, foot.deep), (Some(mm(10.0)), Some(mm(30.0))));
+        assert_eq!(whole_to(&[&lid, &base], foot).0, mm(10.0));
+    }
+    // Each is another length of the hole, so one listed twice, and each is the other's.
+    for (listed, first) in [
+        ([upper, one], upper),
+        ([other, upper], upper),
+        ([one, lower], one),
+        ([lower, other], other),
+    ] {
+        let found = read(Entry::Walls(listed.to_vec())).unwrap_err().faults;
+        let farther = listed.into_iter().find(|&its| its != first).unwrap();
+        assert_eq!(found, [Fault::Farther([first, farther])]);
+    }
+    // Of two as high, the first by number.
+    let mut strips = [one, other];
+    strips.sort_by_key(|its| its.face);
+    for listed in [[one, other], [other, one]] {
+        let found = read(Entry::Walls(listed.to_vec())).unwrap_err().faults;
+        assert_eq!(found, [Fault::Farther(strips)]);
+    }
+}
+
+#[test]
 fn a_tapped_wall_with_a_groove_round_it_reads_the_same_whichever_length_is_listed() {
     // Half round, 4 long, its middle 7 down one 32 deep: its wall is from 0 to 5, and from 9 to
     // the bottom. And square, from 8 to 11 down one 25 deep.
