@@ -51,18 +51,34 @@ fn zz_many(seed: u8) {
 }
 
 #[test]
-fn zz_many_1() {
+fn zz_new_5() {
+    zz_many(5);
+}
+#[test]
+fn zz_new_6() {
+    zz_many(6);
+}
+#[test]
+fn zz_new_7() {
+    zz_many(7);
+}
+#[test]
+fn zz_new_8() {
+    zz_many(8);
+}
+#[test]
+fn zz_old_1() {
     zz_many(1);
 }
 #[test]
-fn zz_many_2() {
+fn zz_old_2() {
     zz_many(2);
 }
 #[test]
-fn zz_many_3() {
+fn zz_old_3() {
     zz_many(3);
 }
 #[test]
-fn zz_many_4() {
+fn zz_old_4() {
     zz_many(4);
 }
