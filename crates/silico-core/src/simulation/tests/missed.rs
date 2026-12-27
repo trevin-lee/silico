@@ -248,6 +248,13 @@ fn a_folded_element_has_no_miss_and_no_stiffness() {
         element::stiffness(&deck.mesh, deck.material).unwrap_err(),
         folded
     );
+    // Flat, the first has no volume at all, to the bit.
+    let mut deck = case.deck();
+    for node in &mut deck.mesh.nodes {
+        node[2] = 0.0;
+    }
+    let flat = Fault::Folded { element: 0 };
+    assert_eq!(deck.missed(&moved).unwrap_err(), flat);
 }
 
 /// By hand, on the tetrahedron 10 mm along each axis, with λ and μ both 1. The second corner's

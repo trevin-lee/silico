@@ -4,7 +4,7 @@
 
 use silico_protocol::vec3::norm;
 
-use super::super::balance::{allowed, judged, left, slips, unbalanced};
+use super::super::balance::{Part, allowed, judged, left, slips, unbalanced};
 use super::super::element::{Worked, work};
 use super::super::fault::{REPORT, THIN};
 use super::super::*;
@@ -416,6 +416,18 @@ fn each_bound_is_kept_at_its_value_and_not_past_it() {
     assert_eq!(of, Missed::Hold);
     assert!(times > 1.0 && times < 1.04, "{times}");
     assert_eq!(advised(&fault), REPORT);
+}
+
+/// Here every force rounds by as much as every other, so what's usual about one is just what it has
+/// of its own. A miss of one rounding is let through by its own, and that's what's said of it.
+#[test]
+fn a_force_that_rounds_as_all_about_it_do_is_judged_by_its_own() {
+    let (case, mut worked) = made([EPSILON, 0.0, 0.0], [1.0; 3], [0.0; 3]);
+    worked.moving.fill([1.0; 3]);
+    let deck = case.deck();
+    let (allowed, _) = allowed(&deck, &worked);
+    let (misses, part) = judged(&deck, &allowed, &worked.internal);
+    assert_eq!((misses.reads(), part), (1.0, Part::Own));
 }
 
 /// A solver works each force from those about it, so where a node has next to no rounding of its
