@@ -1896,22 +1896,30 @@ fn a_hole_is_closed_by_what_narrows_it_though_its_edge_there_is_broken() {
     // One that widens first isn't closed by what narrows farther on: in a ball about it, 10
     // across and 4 above its flat bottom; in one 10 across with no more of a bottom, a slot 2
     // wide through its rim or not; or in a cone from 8 down with a floor that leans.
-    let round = |part: &Part| part.face(|face| matches!(face.surface, Surface::Sphere { .. }));
     let chamber = flat().less(&ball([20.0, 20.0, -22.0], 5.0));
     let hollow = blind(30.0, 12.0).less(&ball([20.0, 20.0, -24.0], 5.0));
     let under = across(&[[0.0, -60.0], [40.0, -60.0], [40.0, -25.0], [0.0, -17.0]]);
     let flare = Part::of(translate(&cone(AT, (-24.0, 6.0), (-18.0, 3.4)), [0.0; 3]).unwrap());
     let flared = blind(30.0, 8.0).less(&flare.less(&under.shape).shape);
-    let wide = flared.face(|face| matches!(face.surface, Surface::Cone { .. }));
     let above = 5f64.mul_add(5.0, -3.4 * 3.4).sqrt();
-    for (what, base, at, into) in [
-        ("a chamber", &chamber, 12.0 - above, round(&chamber)),
-        ("a hollow", &hollow, 14.0 - above, round(&hollow)),
-        ("a flare", &flared, 8.0, wide),
+    for (what, base, at, is_ball) in [
+        ("a chamber", &chamber, 12.0 - above, true),
+        ("a hollow", &hollow, 14.0 - above, true),
+        ("a flare", &flared, 8.0, false),
     ] {
         let (to, whole, end) = foot(base);
         assert_eq!((to, whole), (mm(at), Some(mm(at))), "{what}");
-        assert_eq!(end, HoleEnd::Open { at: mm(at), into }, "{what}");
+        let HoleEnd::Open { at: ends, into } = end else {
+            panic!("{what}: {end:?}")
+        };
+        assert_eq!(ends, mm(at), "{what}");
+        // OCCT leaves a ball in two halves.
+        let is_it = match base.description.faces[into as usize - 1].surface {
+            Surface::Sphere { .. } => is_ball,
+            Surface::Cone { .. } => !is_ball,
+            _ => false,
+        };
+        assert!(is_it, "{what}: into {into}");
     }
     let slot = Part::block([20.0, 19.0, -21.5], [41.0, 2.0, 2.0]);
     let (to, whole, end) = foot(&hollow.less(&slot.shape));
@@ -2041,6 +2049,50 @@ fn a_cone_that_narrows_closes_a_clamped_hole_however_it_ends() {
         let found = read_across(&[&lid, &base], &listed, 6.0, 12.0, Some(13.0));
         assert_eq!(found.unwrap_err().faults, [closed], "{what}");
     }
+}
+
+#[test]
+fn a_cone_that_a_port_parts_is_as_near_a_holes_axis_as_its_narrow_end() {
+    // 6.8 across to 10 down, then relieved 14 across to 16, where it narrows to 9 by 19.5, and 12
+    // across from there. A port 9 across goes through that cone, 18 down and 1 aside. It's 4.243
+    // wide either way at the cone's narrow end, so it takes that from 3.243 one side of the axis
+    // to past the other, and 4.031 at its wide end, so some of that's left past 5.031. So a part
+    // of the cone is cut off from its narrow end, and comes no nearer than about 5.5: neither
+    // part is in a screw's way, and a nut as wide as the narrow end goes in to the relief's floor.
+    let lid = lid();
+    let base = Part::block([0.0, 0.0, -60.0], [60.0, 40.0, 50.0])
+        .bored(AT, 3.4, -21.0, -9.0)
+        .bored(AT, 7.0, -26.0, -20.0)
+        .less(&cone(AT, (-29.5, 4.5), (-26.0, 7.0)))
+        .bored(AT, 6.0, -61.0, -29.5)
+        .less(&rod([-1.0, 21.0, -28.0], [61.0, 21.0, -28.0], 4.5));
+    let faces = &base.description.faces;
+    let cones = faces
+        .iter()
+        .filter(|face| matches!(face.surface, Surface::Cone { .. }));
+    assert_eq!(cones.count(), 2);
+    let its = wall(1, base.round(AT, 3.4));
+    let listed = [wall(0, lid.round(AT, 4.5)), its].map(|wall| Entry::Walls(vec![wall]));
+    let read = |across: f64| read_across(&[&lid, &base], &listed, 6.0, 12.0, Some(across));
+    let stacks = read(9.0).unwrap();
+    let Foot::Nut(nut) = &stacks[0].foot else {
+        panic!("{:?}", stacks[0].foot)
+    };
+    assert_eq!((nut.face, nut.inner), (base.flat(2, -20.0), mm(6.8)));
+    let found = read(9.2).unwrap_err().faults;
+    let [
+        Fault::TooWide {
+            wall,
+            side: Side::Nut,
+            floor,
+            reaches,
+            ..
+        },
+    ] = found[..]
+    else {
+        panic!("{found:?}")
+    };
+    assert_eq!((wall, floor, reaches), (its, mm(9.0), Some(mm(4.6))));
 }
 
 #[test]
@@ -2181,7 +2233,12 @@ fn a_tapped_hole_opens_where_its_wall_is_first_taken() {
     let inside = gallery.bored(AT, 4.2, -32.9, -30.5);
     opens("inside it", &inside, 15.5, Some(4.5));
     let slot = Part::block([-1.0, 14.5, -30.5], [62.0, 11.0, 1.0]);
-    opens("a slot along it", &gallery.less(&slot.shape), 15.5, Some(4.5));
+    opens(
+        "a slot along it",
+        &gallery.less(&slot.shape),
+        15.5,
+        Some(4.5),
+    );
     // One gallery over another, 18 and 22 down, and a third 26 down; beside another, 8 across
     // and 19.5 down; and over a ball.
     let first = plain.less(&port(20.0, -28.0, 4.5));
@@ -2227,7 +2284,9 @@ fn a_tapped_hole_opens_where_its_wall_is_first_taken() {
         [50.0, -24.0],
         [0.0, -34.0],
     ]);
-    let grooved = ears.bored(AT, 3.4, -21.0, -9.0).less(&over(23.4, -20.0, 1.0));
+    let grooved = ears
+        .bored(AT, 3.4, -21.0, -9.0)
+        .less(&over(23.4, -20.0, 1.0));
     opens("a groove", &grooved, 9.0, Some(1.0));
 }
 

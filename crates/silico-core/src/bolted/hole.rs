@@ -730,7 +730,7 @@ impl<'a> Read<'a> {
     }
 
     /// `edge` and those of `face`'s others that are joined to it, through each other or not, by
-    /// a vertex they share.
+    /// a vertex they share: sorted.
     pub fn loop_of(&self, edge: u32, face: u32) -> Vec<u32> {
         let mut left: Vec<u32> = self.edges(face).to_vec();
         let mut found = Vec::new();
@@ -740,6 +740,7 @@ impl<'a> Read<'a> {
                 .into_iter()
                 .partition(|&edge| self.ends(edge).iter().any(|end| reached.contains(end)));
             if joined.is_empty() {
+                found.sort_unstable();
                 return found;
             }
             reached.extend(joined.iter().flat_map(|&edge| self.ends(edge)));
@@ -986,33 +987,51 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// How near `face`, about `axis`, comes to it, and how far from it: by its edges' ends and
-    /// middles, and a ball's or a ring's own middle where it goes on past that both ways. Where
-    /// no edge about the axis is as near as any, its nearest place is between those, or
-    /// something's cut through its narrow end: then it's taken to come as near as its whole
-    /// surface does, a cone or a ball all the way.
-    fn radii(&self, face: u32, axis: &Axis) -> [f64; 2] {
-        let edges = [self.edges(face), self.seams(face)].concat();
-        let offs = self.offs(&edges, axis);
-        let [near, far] = offs.fold([f64::INFINITY, 0.0], |[near, far], off: f64| {
-            [near.min(off), far.max(off)]
-        });
-        let is_near = |(_, radius): ([f64; 3], f64)| nm(radius - near) <= MEETS;
+    /// Every edge of `face`, its seams among them.
+    fn all_edges(&self, face: u32) -> Vec<u32> {
+        [self.edges(face), self.seams(face)].concat()
+    }
+
+    /// How near `axis` a face about it comes that has `edges`, by their ends and middles. None
+    /// where the nearest is neither on the axis nor on an edge about it, since the face may come
+    /// nearer between those.
+    fn nears(&self, edges: &[u32], axis: &Axis) -> Option<f64> {
+        let near = self.offs(edges, axis).fold(f64::INFINITY, f64::min);
         let mut circles = edges.iter().filter_map(|&edge| self.circle(edge, axis));
-        let whole = match self.surface(face) {
+        let is_near = nm(near) == 0 || circles.any(|(_, radius)| nm(radius - near) <= MEETS);
+        is_near.then_some(near)
+    }
+
+    /// The same of the whole surface that `face` is of, by every face of the body that's of it:
+    /// so a part that a port cuts off from a cone's narrow end is no nearer than that end is.
+    /// Where something's cut through all of that, it's taken to come as near as its surface
+    /// does at all, a cone's or a ball's all the way.
+    fn nears_whole(&self, face: u32, axis: &Axis) -> f64 {
+        match self.surface(face) {
             Some(Surface::Cylinder { radius, .. }) => *radius,
             Some(Surface::Torus {
                 major_radius,
                 minor_radius,
                 ..
             }) => (major_radius - minor_radius).max(0.0),
-            _ => 0.0,
-        };
-        let near = if circles.any(is_near) {
-            near
-        } else {
-            near.min(whole)
-        };
+            Some(surface) => {
+                let faces = (1u32..).zip(&self.body.description.faces);
+                let of_it = faces.filter(|(_, other)| one_surface(surface, &other.surface));
+                let edges: Vec<u32> = of_it.flat_map(|(face, _)| self.all_edges(face)).collect();
+                self.nears(&edges, axis).unwrap_or(0.0)
+            }
+            None => 0.0,
+        }
+    }
+
+    /// How near `face`, about `axis`, comes to it, and how far from it: by its edges, or its
+    /// whole surface where they don't say, and a ball's or a ring's own middle where it goes on
+    /// past that both ways.
+    fn radii(&self, face: u32, axis: &Axis) -> [f64; 2] {
+        let edges = self.all_edges(face);
+        let near = self.nears(&edges, axis);
+        let near = near.unwrap_or_else(|| self.nears_whole(face, axis));
+        let far = self.offs(&edges, axis).fold(0.0, f64::max);
         let is_both_ways = |origin: [f64; 3]| {
             let middle = Axis { origin, ..*axis };
             let ways = [axis.direction, axis.direction.map(|c| -c)];

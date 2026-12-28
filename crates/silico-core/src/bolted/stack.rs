@@ -484,7 +484,10 @@ fn one_hole<'b, 'r>(
     }
     // Lengths of one tapped wall: the screw is held by the one it comes to first.
     let ahead = dot(sub(one.middle, first.middle), first.axis.direction);
-    let down = first.axis.direction.map(|c| if ahead < 0.0 { -c } else { c });
+    let down = first
+        .axis
+        .direction
+        .map(|c| if ahead < 0.0 { -c } else { c });
     // By where each starts, and then by number.
     let mut along = at.to_vec();
     along.sort_by_key(|bore| {
