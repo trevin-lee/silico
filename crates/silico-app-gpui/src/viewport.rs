@@ -426,6 +426,44 @@ impl Viewport {
         }
     }
 
+    /// The camera the ViewCube and the triad are turned by: the one the pane draws with
+    /// ([`camera`](Self::camera)), or, before any document has been read, the one a document's
+    /// view starts from.
+    pub fn seen(&self) -> &Camera {
+        self.camera().unwrap_or_else(|| self.looking.camera())
+    }
+
+    /// The camera the view label names: the document's ([`ViewCamera::labelled`]), once its
+    /// first read has placed it, and till then the one the ViewCube is turned by.
+    pub fn labelled(&self) -> &Camera {
+        if self.looking.placed() {
+            self.looking.labelled()
+        } else {
+            self.seen()
+        }
+    }
+
+    /// The cameras what's laid out over the view is by: the one the ViewCube is turned by, and
+    /// the one the view label names.
+    pub(crate) fn over_the_view(&self) -> [Camera; 2] {
+        [self.seen().clone(), self.labelled().clone()]
+    }
+
+    /// Whether the document's view is perspective.
+    pub fn perspective(&self) -> bool {
+        self.looking.perspective()
+    }
+
+    /// The document's view made perspective, or orthographic, at once
+    /// ([`ViewCamera::project`]): not before its first read, which places it.
+    pub fn project(&mut self, perspective: bool) {
+        if self.looking.placed() {
+            let drawn = self.drawn_boxes();
+            self.looking.project(perspective, &drawn);
+            self.view_moved();
+        }
+    }
+
     /// The camera `step` makes of the document's, taken if it makes a view of the frame's size
     /// ([`Camera::check`]), at once, ending any transition under way where it had reached;
     /// otherwise the view stays as it was. Whether it was taken: never before the document's
@@ -964,8 +1002,14 @@ impl Viewport {
                     }
                     // A named view fits the bodies by their boxes: with none to fit (no body,
                     // or one that couldn't be measured), the view stays as it is, and the
-                    // model is read for it. Never said: the view was the app's own ask.
-                    Err(problems) if !self.by_camera && nothing_to_fit(&problems) => {
+                    // model is read for it. Never said: the view was the app's own ask. A
+                    // document that has no model has been refused, whatever its errors name
+                    // (a key of its own called `view`, say), and that is said.
+                    Err(problems)
+                        if !self.by_camera
+                            && response.model.is_some()
+                            && nothing_to_fit(&problems) =>
+                    {
                         self.by_camera = true;
                         self.looking.place(None);
                         self.view_moved();
@@ -1981,6 +2025,87 @@ mod tests {
         viewport.ask(ViewAsk::Fit);
         viewport.turn([200, 100], Motion::JUMP);
         top_of_the_block(viewport.camera(), 22.0);
+    }
+
+    #[test]
+    fn a_document_refused_for_a_key_called_view_is_fitted_once_its_file_is_mended() {
+        // The core names the key it refuses as the refusal's parameter, and `view` is the
+        // parameter of a named view with nothing to fit, too. `vieu` is no parameter's.
+        for key in ["view", "vieu"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("block.silico");
+            let naming = "\"naming\": 11,";
+            let wrong = BLOCK.replace(naming, &format!("{naming}\n  \"{key}\": 1,"));
+            assert_ne!(wrong, BLOCK);
+            std::fs::write(&path, wrong).unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let session = sessions.open(&path, false).wait().result.unwrap().session;
+            let (_starting, mut viewport) = starting();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while viewport.fault().is_none() {
+                viewport.paint(&sessions, Some(&session), [200, 100], &[], 1.0);
+                assert!(Instant::now() < deadline, "{key}: nothing was said");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let fault = viewport.fault().unwrap();
+            assert!(fault.contains(key), "{fault}");
+            assert_eq!(viewport.camera(), None, "{key}");
+            std::fs::write(&path, BLOCK).unwrap();
+            viewport.model_changed();
+            read_once(&mut viewport, &sessions, &session, [200, 100]);
+            assert_eq!(viewport.fault(), None);
+            // The top of the block, 40 by 20, in a pane twice as wide as high: 1.1 · 20.
+            top_of_the_block(viewport.camera(), 22.0);
+        }
+    }
+
+    #[test]
+    fn whats_over_the_view_turns_with_it_and_its_label_waits_for_a_transition_to_end() {
+        let refusing = Arc::new(AtomicBool::new(false));
+        let (_dir, sessions, session) = opened(&refusing);
+        let (_starting, mut viewport) = starting();
+        // Before anything's read, where a document's view starts from; and no projection yet.
+        let start = ViewCamera::default().camera().clone();
+        viewport.project(true);
+        assert!(!viewport.perspective());
+        assert_eq!((viewport.seen(), viewport.labelled()), (&start, &start));
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        let top = viewport.camera().cloned().unwrap();
+        assert_eq!((viewport.seen(), viewport.labelled()), (&top, &top));
+        // Halfway to the right, the label is still the top's; there, the right's.
+        viewport.ask(ViewAsk::Named(NamedView::Right));
+        for now in [10.0, 10.1] {
+            viewport.turn([200, 100], Motion { now, seconds: 0.2 });
+        }
+        assert_ne!(viewport.seen(), &top);
+        assert_eq!(viewport.labelled(), &top);
+        viewport.turn(
+            [200, 100],
+            Motion {
+                now: 10.3,
+                seconds: 0.2,
+            },
+        );
+        let right = viewport.camera().cloned().unwrap();
+        assert!((right.eye[0] - (20.0 + 2100f64.sqrt())).abs() < 1e-9);
+        assert_eq!((viewport.seen(), viewport.labelled()), (&right, &right));
+        // In perspective and back, each drawn again.
+        for perspective in [true, false] {
+            viewport.dirty = false;
+            viewport.project(perspective);
+            assert!(viewport.dirty);
+            assert_eq!(viewport.perspective(), perspective);
+            let projection = &viewport.seen().projection;
+            assert_eq!(
+                matches!(projection, Projection::Perspective { .. }),
+                perspective
+            );
+        }
+        // Another document shown, not read yet: the empty pane's camera, the last one's.
+        let left = viewport.camera().cloned().unwrap();
+        viewport.switch(None);
+        assert_eq!((viewport.seen(), viewport.labelled()), (&left, &left));
+        assert!(!viewport.perspective());
     }
 
     #[test]

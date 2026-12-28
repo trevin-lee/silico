@@ -94,6 +94,8 @@ pub const BOTTOM_BAR_BG: Rgba8 = GRAY_150;
 /// The 1 px border between panels, and separators (`widget_noninteractive_bg_stroke`,
 /// Gray.250).
 pub const PANEL_BORDER: Rgba8 = GRAY_250;
+/// Menus', dialogs', and the navigation bar's background (`floating_color`, Gray.200).
+pub const FLOATING_BG: Rgba8 = GRAY_200;
 /// A button's background at rest, and a toolbar button's hovered
 /// (`widget_inactive_bg_fill`, Gray.300).
 pub const WIDGET_BG: Rgba8 = GRAY_300;
@@ -117,6 +119,8 @@ pub const TEXT_STRONG: Rgba8 = GRAY_1000;
 /// A selected row's, the active tool's, and the selection's fill (`selection_bg_fill`,
 /// Blue.500).
 pub const SELECTION_BG: Rgba8 = rgba8(0x186add);
+/// Text on [`SELECTION_BG`] (`selection_stroke_color`, `text_color_on_primary`, Blue.900).
+pub const ON_SELECTION: Rgba8 = rgba8(0xf0f2ff);
 
 // ---- States ----
 

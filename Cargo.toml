@@ -81,6 +81,9 @@ egui_kittest = "=0.36.2"
 # The image egui_kittest's renderers give, named by the app tests' own renderer (dev only).
 image = { version = "0.25.10", default-features = false }
 silico-font = { path = "crates/silico-font" }
+# The outlines of the font's glyphs, for the words lying on the GPUI app's ViewCube: the version
+# egui's and GPUI's own text bring.
+skrifa = { version = "0.44.0", default-features = false, features = ["std"] }
 # Sketch mode's profile fill: an outline and its holes, even-odd, in triangles (silico-app).
 lyon_tessellation = "1.0.23"
 # The app's native file dialogs (Open, Save As, Export's path): macOS's NSOpenPanel and

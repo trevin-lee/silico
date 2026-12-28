@@ -131,7 +131,7 @@ pub const PANEL_BG: Color32 = color32(ui::PANEL_BG);
 /// The timeline's and the status bar's background (`bottom_bar_color`, Gray.150).
 pub const BOTTOM_BAR_BG: Color32 = color32(ui::BOTTOM_BAR_BG);
 /// Menus', dialogs', and the navigation bar's background (`floating_color`, Gray.200).
-pub const FLOATING_BG: Color32 = GRAY_200;
+pub const FLOATING_BG: Color32 = color32(ui::FLOATING_BG);
 /// A text field's background (`text_edit_bg_color`, Gray.200).
 pub const FIELD_BG: Color32 = GRAY_200;
 /// A dialog's field hovered (the prototype's `.field:hover`, Gray.250).
@@ -181,7 +181,7 @@ pub const TEXT_STRONG: Color32 = color32(ui::TEXT_STRONG);
 /// Blue.500).
 pub const SELECTION_BG: Color32 = color32(ui::SELECTION_BG);
 /// Text on [`SELECTION_BG`] (`selection_stroke_color`, `text_color_on_primary`, Blue.900).
-pub const ON_SELECTION: Color32 = hex(0xf0f2ff);
+pub const ON_SELECTION: Color32 = color32(ui::ON_SELECTION);
 /// The keyboard focus ring (Blue.525; approved over `re_ui`'s Blue.400, `#004bc2`, which is
 /// about 2.5:1 on black).
 pub const FOCUS: Color32 = hex(0x4676ff);

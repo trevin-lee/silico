@@ -171,7 +171,7 @@ fn run() {
     );
     for (role, label) in [
         ("Canvas", "Viewport"),
-        ("Button", "Home"),
+        ("Button", "Home view"),
         ("Button", "Orbit"),
     ] {
         assert!(
@@ -363,7 +363,9 @@ fn run() {
     // gives is the document's first again. Both by hand from the plate, 60 × 30 mm, and its boss,
     // 14 mm high in all: onto (0, 0, 7) from √(60² + 30² + 14²) = √4696 above it, and 1.1 times
     // the 60 across times 540 / 800, 44.55 mm high (each to what OCCT measures the bodies to).
-    let home = vcx.debug_bounds("viewport-home").expect("Home isn't drawn");
+    let home = vcx
+        .debug_bounds("view-cube-home")
+        .expect("Home isn't drawn");
     vcx.simulate_click(home.center(), Modifiers::none());
     settle(vcx, &shell);
     assert_eq!(selected(vcx, &shell).as_deref(), Some(PLATE_TOP));
@@ -498,7 +500,7 @@ fn run() {
     step(vcx, &shell);
     assert!(read(vcx, &shell, |s, _| s.menu_open()));
     let clear = vcx
-        .debug_bounds("viewport-menu-clear")
+        .debug_bounds("menu-item-clear")
         .expect("the menu's Clear selection isn't drawn");
     vcx.simulate_click(clear.center(), Modifiers::none());
     step(vcx, &shell);

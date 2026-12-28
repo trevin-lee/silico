@@ -11,10 +11,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Action as _, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, Modifiers,
-    MouseButton, MouseDownEvent, MouseUpEvent, OwnedMenuItem, ParentElement as _, Render,
-    ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext, Window, div, point,
-    px, size,
+    Action as _, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, OwnedMenuItem,
+    ParentElement as _, Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext,
+    VisualTestContext, Window, div, point, px, size,
 };
 use silico_app_gpui::gpu::{Element, frame_size};
 use silico_app_gpui::missing::Missing;
@@ -60,7 +60,7 @@ fn window<'a, P: Clients + 'static>(
 }
 
 /// Where [`Covered`]'s square is, in the window's points: over the viewport, clear of its
-/// Home and its nav bar.
+/// ViewCube and its nav bar.
 const COVER: [f32; 4] = [348.0, 130.0, 100.0, 100.0];
 
 /// The shell under a square ([`COVER`]) that stops the mouse's moves and primary releases
@@ -548,12 +548,66 @@ fn says(vcx: &mut VisualTestContext, words: &str) -> bool {
 /// Whether the button labelled `label` says it's the one selected; none if it says nothing of
 /// it, or there's no such button.
 fn selected(vcx: &mut VisualTestContext, label: &str) -> Option<bool> {
-    let tree = vcx.update(|window, _| window.debug_a11y_tree_json())?;
-    let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
-    let button = tree["nodes"].as_object()?.values().find(|n| {
-        n["aria"]["role"].as_str() == Some("Button") && n["aria"]["label"].as_str() == Some(label)
-    })?;
-    button["aria"]["selected"].as_bool()
+    node(vcx, "Button", label)?["aria"]["selected"].as_bool()
+}
+
+/// The accessibility tree of what's drawn, as a screen reader reads it.
+fn tree(vcx: &mut VisualTestContext) -> serde_json::Value {
+    let tree = vcx.update(|window, _| window.debug_a11y_tree_json());
+    serde_json::from_str(&tree.unwrap()).unwrap()
+}
+
+/// The node of `role` labelled `label` in it, if there's one.
+fn node(vcx: &mut VisualTestContext, role: &str, label: &str) -> Option<serde_json::Value> {
+    let tree = tree(vcx);
+    let mut nodes = tree["nodes"].as_object()?.values();
+    let found = nodes.find(|n| {
+        n["aria"]["role"].as_str() == Some(role) && n["aria"]["label"].as_str() == Some(label)
+    });
+    found.cloned()
+}
+
+/// The labels of what's in the node of `role`, the only one of it, in order.
+fn labels_in(vcx: &mut VisualTestContext, role: &str) -> Vec<String> {
+    let tree = tree(vcx);
+    let nodes = tree["nodes"].as_object().unwrap();
+    let mut of_it = nodes
+        .values()
+        .filter(|n| n["aria"]["role"].as_str() == Some(role));
+    let (Some(found), None) = (of_it.next(), of_it.next()) else {
+        panic!("not one {role}")
+    };
+    let inside = found["children"].as_array().unwrap().iter();
+    inside
+        .map(|key| nodes[key.as_str().unwrap()]["aria"]["label"].as_str())
+        .map(|label| label.unwrap().to_owned())
+        .collect()
+}
+
+/// The label of what has the keyboard, if what has it has one.
+fn focused(vcx: &mut VisualTestContext) -> Option<String> {
+    let tree = tree(vcx);
+    let label = &tree["nodes"][tree["gpui_focus"].as_str()?]["aria"]["label"];
+    label.as_str().map(str::to_owned)
+}
+
+/// Tab pressed till what's labelled `label` has the keyboard.
+fn tab_to(vcx: &mut VisualTestContext, label: &str) {
+    for _ in 0..40 {
+        vcx.simulate_keystrokes("tab");
+        if focused(vcx).as_deref() == Some(label) {
+            return;
+        }
+    }
+    panic!("Tab never came to {label}");
+}
+
+/// Enter pressed and let go.
+fn enter(vcx: &mut VisualTestContext) {
+    vcx.simulate_keystrokes("enter");
+    vcx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
 }
 
 /// Waited till `file` holds `text`.
@@ -1182,8 +1236,13 @@ fn centre() -> gpui::Point<gpui::Pixels> {
 
 /// The wheel turned by `points` over the canvas's centre.
 fn scroll(vcx: &mut VisualTestContext, points: f32) {
+    scroll_at(vcx, centre(), points);
+}
+
+/// The wheel turned by `points` with the pointer at `position`.
+fn scroll_at(vcx: &mut VisualTestContext, position: gpui::Point<gpui::Pixels>, points: f32) {
     vcx.simulate_event(ScrollEvent {
-        position: centre(),
+        position,
         delta: ScrollDelta::Pixels(point(px(0.0), px(points))),
         ..Default::default()
     });
@@ -1318,9 +1377,9 @@ fn the_views_keys_and_menus_fit_the_block_from_each_side() {
                 step(vcx, &shell);
             };
             aside(vcx);
-            menu(vcx, "viewport-menu-fit");
+            menu(vcx, "menu-item-fit");
             looks(&camera(vcx, &shell), toward, up, high);
-            menu(vcx, "viewport-menu-home");
+            menu(vcx, "menu-item-home");
             looks(&camera(vcx, &shell), Z, Y, 29.7);
             command(vcx, "1");
             vcx.simulate_keystrokes("home");
@@ -1737,6 +1796,20 @@ fn with_no_document_the_views_keys_do_nothing_and_an_empty_part_has_a_view_of_it
                 None
             );
             assert!(!says(vcx, "Look At:"));
+            // The ViewCube is as a document's view starts, onto its top front right corner: a
+            // click on that, at its middle, does nothing, nor does its menu.
+            assert!(node(vcx, "Label", "Orthographic · Iso").is_some());
+            assert!(node(vcx, "Button", "Top front right").is_some());
+            vcx.simulate_click(spot(CUBE), Modifiers::none());
+            press(vcx, &shell, "view-cube-options");
+            press(vcx, &shell, "menu-item-perspective");
+            assert_eq!(
+                read(vcx, &shell, |s, _| (
+                    s.viewport().camera().cloned(),
+                    s.viewport().perspective()
+                )),
+                (None, false)
+            );
 
             // A new part, with nothing in it: nothing is said of the view it has none of its own
             // to fit, and Home is the top of a 100 mm cube about the origin: 110 mm high.
@@ -1753,6 +1826,470 @@ fn with_no_document_the_views_keys_do_nothing_and_an_empty_part_has_a_view_of_it
             };
             assert!((view_height - 110.0).abs() < 1e-9, "{view_height}");
             assert!(says(vcx, "Look At: select a flat face first."));
+            close(cx, shell);
+        },
+    );
+}
+
+// ---- Over the view: the ViewCube, its menu, and the view label ----
+//
+// By hand, in the canvas from (248, 30) to (1048, 570): the cube's square, 92 points a side, is 16
+// in from its right and top, so from (940, 46), its middle at (986, 92); and a half side of the
+// cube seen square on is 92 / 3.5 = 26.286 points, one along an axis seen from between two faces
+// 18.587, and seen from the top front right corner 18.587 across and 10.731 up or down.
+
+/// The ViewCube's middle, in the window's points.
+const CUBE: [f32; 2] = [986.0, 92.0];
+
+/// The point (`x`, `y`) of the window.
+fn spot([x, y]: [f32; 2]) -> gpui::Point<gpui::Pixels> {
+    point(px(x), px(y))
+}
+
+/// The element `selector` names is drawn at `at`: its left, its top, its width, its height.
+#[track_caller]
+fn is_drawn_at(vcx: &mut VisualTestContext, selector: &'static str, at: [f32; 4]) {
+    let found = drawn(vcx, selector).unwrap_or_else(|| panic!("{selector} isn't drawn"));
+    assert!(
+        found.iter().zip(at).all(|(a, b)| (a - b).abs() < 0.01),
+        "{selector} is at {found:?}, not {at:?}"
+    );
+}
+
+#[test]
+fn a_click_on_the_cubes_face_edge_or_corner_gives_its_view_and_so_does_a_key() {
+    on_lavapipe(
+        "a_click_on_the_cubes_face_edge_or_corner_gives_its_view_and_so_does_a_key",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            reduce_motion(vcx, true);
+            rest(vcx, &shell);
+            // From the top, x right and y up: the top face's square 0.3 of 92 a side, and about
+            // it its edges' and its corners', 12 a side.
+            is_drawn_at(vcx, "view-cube", [940.0, 46.0, 92.0, 92.0]);
+            is_drawn_at(vcx, "view-cube-home", [914.0, 46.0, 22.0, 22.0]);
+            is_drawn_at(vcx, "view-cube-options", [914.0, 70.0, 22.0, 22.0]);
+            is_drawn_at(vcx, "view-cube-top", [972.2, 78.2, 27.6, 27.6]);
+            is_drawn_at(vcx, "view-cube-top_right", [1006.286, 86.0, 12.0, 12.0]);
+            is_drawn_at(
+                vcx,
+                "view-cube-top_front_left",
+                [953.714, 112.286, 12.0, 12.0],
+            );
+            let nine = [
+                "Top",
+                "Top front",
+                "Top back",
+                "Top left",
+                "Top right",
+                "Top front left",
+                "Top front right",
+                "Top back left",
+                "Top back right",
+            ];
+            for label in nine {
+                assert!(node(vcx, "Button", label).is_some(), "no {label}");
+            }
+            assert!(node(vcx, "Button", "Front").is_none());
+
+            // Each click where the part is seen from the view before.
+            let r = 0.5f64.sqrt();
+            let (d, e) = (1.0 / 3f64.sqrt(), 1.0 / 6f64.sqrt());
+            for (at, toward, up, high) in [
+                // The top right edge, right of the top's middle: 40 + 10 along the view's up.
+                ([1012.3, 92.0], [r, 0.0, r], [-r, 0.0, r], 1.1 * 50.0 * r),
+                // The right face, under it.
+                ([986.0, 110.6], [1.0, 0.0, 0.0], Z, 14.85),
+                // The top front right corner, up from there and left, y right.
+                ([959.7, 65.7], [d, -d, d], [-e, e, 2.0 * e], 1.1 * 80.0 * e),
+                // The front face, left and under.
+                ([967.4, 102.7], [0.0, -1.0, 0.0], Z, 29.7),
+                // The bottom front edge, under it; and the bottom face, under that.
+                ([986.0, 118.3], [0.0, -r, -r], [0.0, -r, r], 29.7),
+                ([986.0, 110.6], [0.0, 0.0, -1.0], Y, 29.7),
+            ] {
+                vcx.simulate_click(spot(at), Modifiers::none());
+                // The window's own frames, which lay the parts out again where they've turned to.
+                rest(vcx, &shell);
+                looks(&camera(vcx, &shell), toward, up, high);
+            }
+            assert_eq!(
+                read(vcx, &shell, |s, _| s.viewport().selected().cloned()),
+                None
+            );
+
+            // By the keyboard: Home view, then a part, which keeps the keyboard as it turns.
+            tab_to(vcx, "Home view");
+            enter(vcx);
+            rest(vcx, &shell);
+            looks(&camera(vcx, &shell), Z, Y, 29.7);
+            tab_to(vcx, "Top right");
+            enter(vcx);
+            rest(vcx, &shell);
+            looks(
+                &camera(vcx, &shell),
+                [r, 0.0, r],
+                [-r, 0.0, r],
+                1.1 * 50.0 * r,
+            );
+            assert_eq!(focused(vcx).as_deref(), Some("Top right"));
+            is_drawn_at(vcx, "view-cube-top_right", [980.0, 86.0, 12.0, 12.0]);
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn nothing_over_the_view_reaches_the_part_under_it_and_a_drag_on_the_cube_orbits() {
+    on_lavapipe(
+        "nothing_over_the_view_reaches_the_part_under_it_and_a_drag_on_the_cube_orbits",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            reduce_motion(vcx, true);
+            // The block brought under the cube by the middle button, 556 points right and 281 up
+            // at 0.055 mm a point: (8, 6) of its faces' triangle, (0, 0), (40, 0), (0, 20), is
+            // under the cube's middle, and the cube, its buttons, and most of its menu over it.
+            vcx.simulate_mouse_down(spot([400.0, 380.0]), MouseButton::Middle, Modifiers::none());
+            let to = spot([956.0, 99.0]);
+            vcx.simulate_mouse_move(to, MouseButton::Middle, Modifiers::none());
+            vcx.simulate_mouse_up(to, MouseButton::Middle, Modifiers::none());
+            rest(vcx, &shell);
+            let panned = camera(vcx, &shell);
+            let target = [20.0 - 556.0 * 0.055, 10.0 - 281.0 * 0.055, 5.0];
+            assert!((0..3).all(|k| (panned.target[k] - target[k]).abs() < 1e-9));
+
+            let hovered = |vcx: &mut VisualTestContext| {
+                rest(vcx, &shell);
+                read(vcx, &shell, |s, _| s.viewport().hovered().is_some())
+            };
+            let picked = |vcx: &mut VisualTestContext| {
+                rest(vcx, &shell);
+                read(vcx, &shell, |s, _| s.viewport().selected().is_some())
+            };
+            let hover = |vcx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>| {
+                vcx.simulate_mouse_move(at, None, Modifiers::none());
+            };
+            // Beside the cube and under its buttons, the part is there to hover and to pick.
+            let beside = spot([930.0, 130.0]);
+            hover(vcx, beside);
+            assert!(hovered(vcx));
+            vcx.simulate_click(beside, Modifiers::none());
+            assert!(picked(vcx));
+            vcx.update(|_, cx| shell.update(cx, |s, cx| s.clear_selection(cx)));
+            assert!(!picked(vcx));
+
+            // Over the cube, where a part of it is and where none is, its buttons, and its menu,
+            // on a head in it, nothing's hovered; nor does the wheel zoom, nor, with the nav bar's
+            // Orbit on, a drag from there orbit, but from the cube; nor is anything picked.
+            vcx.update(|_, cx| shell.update(cx, |s, cx| s.toggle_orbit(cx)));
+            let still = |vcx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>| {
+                hover(vcx, beside);
+                assert!(hovered(vcx));
+                hover(vcx, at);
+                assert!(!hovered(vcx), "{at:?}");
+                scroll_at(vcx, at, 100.0);
+                assert!(!picked(vcx), "{at:?}");
+                assert_eq!(camera(vcx, &shell), panned, "{at:?}");
+            };
+            let square = spot([1030.0, 134.0]);
+            still(vcx, spot(CUBE));
+            still(vcx, square);
+            // No part of the cube is there: a click does nothing.
+            vcx.simulate_click(square, Modifiers::none());
+            assert!(!picked(vcx));
+            assert_eq!(camera(vcx, &shell), panned);
+            let still_dragged = |vcx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>| {
+                still(vcx, at);
+                let to = at + point(px(-70.0), px(60.0));
+                vcx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+                vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+                vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+                assert!(!picked(vcx), "{at:?}");
+                assert_eq!(camera(vcx, &shell), panned, "{at:?}");
+            };
+            for button in ["view-cube-home", "view-cube-options"] {
+                let at = vcx.debug_bounds(button).unwrap().center();
+                still_dragged(vcx, at);
+            }
+            let [left, top, ..] = drawn(vcx, "viewport-nav").unwrap();
+            let bar = spot([left + 3.0, top + 3.0]);
+            scroll_at(vcx, bar, 100.0);
+            vcx.simulate_mouse_down(bar, MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_move(centre(), MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_up(centre(), MouseButton::Left, Modifiers::none());
+            assert!(!picked(vcx));
+            assert_eq!(camera(vcx, &shell), panned);
+            vcx.simulate_mouse_down(square, MouseButton::Right, Modifiers::none());
+            vcx.simulate_mouse_up(square, MouseButton::Right, Modifiers::none());
+            step(vcx, &shell);
+            let head = vcx.debug_bounds("menu-heading-VIEWS").unwrap().center();
+            still_dragged(vcx, head);
+            assert!(read(vcx, &shell, |s, _| s.menu_open()));
+            vcx.simulate_keystrokes("escape");
+            vcx.update(|_, cx| shell.update(cx, |s, cx| s.toggle_orbit(cx)));
+            step(vcx, &shell);
+
+            // Dragged from its middle 90 points left, over the view, the first 2 of them no drag
+            // yet: an eighth of a turn about z, the view's up from y to between it and -x.
+            let r = 0.5f64.sqrt();
+            let from = spot(CUBE);
+            let by = |x: f32| from + point(px(x), px(0.0));
+            vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_move(by(-2.0), MouseButton::Left, Modifiers::none());
+            step(vcx, &shell);
+            assert_eq!(camera(vcx, &shell), panned);
+            vcx.simulate_mouse_move(by(-90.0), MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_up(by(-90.0), MouseButton::Left, Modifiers::none());
+            assert!(!picked(vcx));
+            let turned = camera(vcx, &shell);
+            assert!((0..3).all(|k| (turned.up[k] - [-r, r, 0.0][k]).abs() < 1e-9));
+            assert_eq!(turned.target, panned.target);
+            assert_eq!(turned.projection, panned.projection);
+            // Let go, it's over.
+            hover(vcx, by(-120.0));
+            step(vcx, &shell);
+            assert_eq!(camera(vcx, &shell), turned);
+            // Dragged round and back to where it was pressed, on the top: no click on it.
+            vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+            for x in [-90.0, 0.0] {
+                vcx.simulate_mouse_move(by(x), MouseButton::Left, Modifiers::none());
+            }
+            vcx.simulate_mouse_up(from, MouseButton::Left, Modifiers::none());
+            rest(vcx, &shell);
+            let back = camera(vcx, &shell);
+            assert_eq!(back.target, panned.target);
+            assert!((0..3).all(|k| (back.up[k] - turned.up[k]).abs() < 1e-9));
+            // Enter on it is a click all the same, whatever the last press did; and so is a press
+            // moved no more than a click may be.
+            tab_to(vcx, "Top");
+            enter(vcx);
+            rest(vcx, &shell);
+            looks(&camera(vcx, &shell), Z, Y, 29.7);
+            scroll(vcx, 100.0);
+            rest(vcx, &shell);
+            assert_ne!(camera(vcx, &shell).projection, panned.projection);
+            vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_move(by(-2.0), MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_up(by(-2.0), MouseButton::Left, Modifiers::none());
+            rest(vcx, &shell);
+            looks(&camera(vcx, &shell), Z, Y, 29.7);
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn the_cubes_menu_gives_its_views_and_the_projection_by_the_pointer_and_the_keyboard() {
+    on_lavapipe(
+        "the_cubes_menu_gives_its_views_and_the_projection_by_the_pointer_and_the_keyboard",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            reduce_motion(vcx, true);
+            let open = |vcx: &mut VisualTestContext| read(vcx, &shell, |s, _| s.menu_open());
+            // Where it is: its left, its top, and its width.
+            let place = |vcx: &mut VisualTestContext| {
+                drawn(vcx, "gpui-core-popover").map(|[left, top, width, _]| [left, top, width])
+            };
+
+            // Under the arrow, 150 left of it and 2 down, as the prototype's; the arrow again
+            // closes it.
+            press(vcx, &shell, "view-cube-options");
+            assert_eq!(place(vcx), Some([764.0, 94.0, 200.0]));
+            assert!(node(vcx, "Group", "View cube options").is_some());
+            let items = [
+                "Home view",
+                "Front",
+                "Back",
+                "Left",
+                "Right",
+                "Top",
+                "Bottom",
+                "Isometric",
+                "Orthographic",
+                "Perspective",
+            ];
+            assert_eq!(labels_in(vcx, "Menu"), items);
+            press(vcx, &shell, "view-cube-options");
+            assert!(!open(vcx));
+            assert_eq!(place(vcx), None);
+
+            let (d, e) = (1.0 / 3f64.sqrt(), 1.0 / 6f64.sqrt());
+            let views = [
+                (
+                    "menu-item-top_front_right",
+                    ([d, -d, d], [-e, e, 2.0 * e], 1.1 * 80.0 * e),
+                ),
+                ("menu-item-bottom", ([0.0, 0.0, -1.0], Y, 29.7)),
+                ("menu-item-home", (Z, Y, 29.7)),
+            ];
+            for (item, (toward, up, high)) in views {
+                press(vcx, &shell, "view-cube-options");
+                press(vcx, &shell, item);
+                assert!(!open(vcx), "{item}");
+                looks(&camera(vcx, &shell), toward, up, high);
+            }
+
+            // The projection, the view's checked: a perspective 30 degrees high shows as much at
+            // the target from half its height over tan 15, which is 2 less the root of 3; so it's
+            // half its height times 2 and that root. A named view after it is one too.
+            let checked = |vcx: &mut VisualTestContext| {
+                ["Orthographic", "Perspective"].map(|label| {
+                    let item = node(vcx, "MenuItemCheckBox", label).unwrap();
+                    item["aria"]["toggled"].as_str().unwrap().to_owned()
+                })
+            };
+            let seen_from = |vcx: &mut VisualTestContext, toward: [f64; 3], high: f64| {
+                let camera = camera(vcx, &shell);
+                let away = high / 2.0 * (2.0 + 3f64.sqrt());
+                let target = [20.0, 10.0, 5.0];
+                assert!(
+                    (0..3).all(|k| (camera.eye[k] - target[k] - toward[k] * away).abs() < 1e-9),
+                    "{camera:?}, not {away} away"
+                );
+                let Projection::Perspective { field_of_view } = camera.projection else {
+                    panic!("{camera:?} isn't perspective")
+                };
+                assert_eq!(field_of_view, 30.0);
+            };
+            press(vcx, &shell, "view-cube-options");
+            assert_eq!(checked(vcx), ["True", "False"]);
+            press(vcx, &shell, "menu-item-perspective");
+            assert!(!open(vcx));
+            seen_from(vcx, Z, 29.7);
+            press(vcx, &shell, "view-cube-options");
+            assert_eq!(checked(vcx), ["False", "True"]);
+            press(vcx, &shell, "menu-item-right");
+            seen_from(vcx, [1.0, 0.0, 0.0], 14.85);
+            step(vcx, &shell);
+            assert!(node(vcx, "Label", "Perspective · Right").is_some());
+            press(vcx, &shell, "view-cube-options");
+            press(vcx, &shell, "menu-item-orthographic");
+            let flat = camera(vcx, &shell).projection;
+            let Projection::Orthographic { view_height } = flat else {
+                panic!("{flat:?} isn't orthographic")
+            };
+            assert!((view_height - 14.85).abs() < 1e-9, "{view_height}");
+
+            // By the keyboard: opened, let go by Escape, and an item chosen, the keyboard back on
+            // the arrow after each.
+            tab_to(vcx, "View cube options");
+            enter(vcx);
+            assert!(open(vcx));
+            vcx.simulate_keystrokes("escape");
+            assert!(!open(vcx));
+            assert_eq!(focused(vcx).as_deref(), Some("View cube options"));
+            enter(vcx);
+            vcx.simulate_keystrokes("down down down");
+            enter(vcx);
+            step(vcx, &shell);
+            assert!(!open(vcx));
+            looks(&camera(vcx, &shell), [0.0, 1.0, 0.0], Z, 29.7);
+            assert_eq!(focused(vcx).as_deref(), Some("View cube options"));
+
+            // At a right click on the cube, 160 left of it: on its middle, then on its corner
+            // above that, which takes the menu there, the keyboard still in it.
+            let right = |vcx: &mut VisualTestContext, at: [f32; 2]| {
+                vcx.simulate_mouse_down(spot(at), MouseButton::Right, Modifiers::none());
+                vcx.simulate_mouse_up(spot(at), MouseButton::Right, Modifiers::none());
+                step(vcx, &shell);
+            };
+            right(vcx, CUBE);
+            assert_eq!(place(vcx), Some([826.0, 92.0, 200.0]));
+            right(vcx, [1012.0, 66.0]);
+            assert_eq!(place(vcx), Some([852.0, 66.0, 200.0]));
+            assert!(node(vcx, "Group", "View cube options").is_some());
+            vcx.simulate_keystrokes("escape");
+            assert!(!open(vcx));
+            // And closed by a press on the view, which the canvas's own is at a right click on.
+            right(vcx, CUBE);
+            right(vcx, [300.0, 200.0]);
+            assert_eq!(place(vcx), Some([300.0, 200.0, 200.0]));
+            assert!(node(vcx, "Group", "Viewport menu").is_some());
+            assert_eq!(
+                labels_in(vcx, "Menu"),
+                ["Fit", "Home view", "Clear selection"]
+            );
+            vcx.simulate_click(spot([300.0, 500.0]), Modifiers::none());
+            assert!(!open(vcx));
+            close(cx, shell);
+        },
+    );
+}
+
+#[test]
+fn what_is_over_the_view_says_what_it_is_and_the_label_names_the_view_once_its_there() {
+    on_lavapipe(
+        "what_is_over_the_view_says_what_it_is_and_the_label_names_the_view_once_its_there",
+        || {
+            let dir = tempfile::tempdir().unwrap();
+            let sessions = sessions(dir.path(), &Arc::new(AtomicBool::new(false)));
+            let mut cx = test_app();
+            let (vcx, shell) = viewing(&mut cx, dir.path(), &sessions);
+            rest(vcx, &shell);
+            for (role, label) in [
+                ("Group", "ViewCube"),
+                ("Canvas", "Orbit the view"),
+                ("Button", "Home view"),
+                ("Button", "View cube options"),
+                ("Button", "Top"),
+            ] {
+                assert!(node(vcx, role, label).is_some(), "no {role} {label}");
+            }
+            // The prototype's 82 in from the canvas's left and 12 up from its bottom, 16 high.
+            let [left, top, _, height] = drawn(vcx, "view-label").unwrap();
+            assert_eq!([left, top, height], [330.0, 542.0, 16.0]);
+
+            // The view's name till it has eased to another, and then that one's.
+            let labelled = |vcx: &mut VisualTestContext, label: &str| {
+                assert!(
+                    node(vcx, "Label", label).is_some(),
+                    "it doesn't say {label}"
+                );
+            };
+            labelled(vcx, "Orthographic · Top");
+            let top = camera(vcx, &shell);
+            command(vcx, "1");
+            step(vcx, &shell);
+            for _ in 0..2 {
+                later(vcx, 60);
+                assert_ne!(camera(vcx, &shell), top);
+                labelled(vcx, "Orthographic · Top");
+            }
+            later(vcx, 101);
+            rest(vcx, &shell);
+            labelled(vcx, "Orthographic · Front");
+            // Turned 5 degrees off it, no name.
+            let from = spot(CUBE);
+            let to = from + point(px(10.0), px(0.0));
+            vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+            rest(vcx, &shell);
+            labelled(vcx, "Orthographic");
+
+            // Each with its tooltip, once the pointer has rested there half a second.
+            for (at, tip) in [
+                ("view-cube-home", "tip-Home view"),
+                ("view-cube-options", "tip-View cube options"),
+                ("view-cube-front", "tip-Front"),
+            ] {
+                let at = vcx.debug_bounds(at).unwrap().center();
+                vcx.simulate_mouse_move(at, None, Modifiers::none());
+                for (ms, shown) in [(400, false), (150, true)] {
+                    vcx.executor().advance_clock(Duration::from_millis(ms));
+                    vcx.run_until_parked();
+                    assert_eq!(drawn(vcx, tip).is_some(), shown, "{tip}");
+                }
+            }
             close(cx, shell);
         },
     );
