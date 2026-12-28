@@ -976,7 +976,7 @@ impl RemovedItem {
     /// Its name.
     pub fn name(&self) -> &str {
         match self {
-            RemovedItem::Feature(feature) => &feature.name,
+            RemovedItem::Feature(feature) => feature.name.as_str(),
             RemovedItem::Material(material) => &material.name,
         }
     }
