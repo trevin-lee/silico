@@ -163,6 +163,40 @@ mod tests {
     }
 
     #[test]
+    fn a_camera_that_makes_no_frame_has_no_axes_and_no_name_and_one_that_all_but_does_not_has() {
+        // Its eye at its target, a NaN in it, or its up along the view: no right or up to draw by.
+        // The label still says the projection.
+        for camera in [
+            looking([0.0; 3], [0.0, 0.0, 1.0]),
+            looking([f64::NAN, -1.0, 0.0], [0.0, 0.0, 1.0]),
+            looking([0.0, -1.0, 0.0], [0.0, -1.0, 0.0]),
+        ] {
+            assert_eq!(axes(&camera), None, "{camera:?}");
+            assert_eq!(view_name(&camera), None);
+            assert_eq!(view_label(&camera), "Orthographic");
+        }
+        // From the front, its up along the view but for 2e-9 of z, over the least a frame takes
+        // (1e-9): made square to the view it's z, the front's. Of x instead, it's x: right is
+        // x × (−y) = −z, so X is 26 up and Z 26 left.
+        let nearly_z = looking([0.0, -1.0, 0.0], [0.0, 1.0, 2e-9]);
+        assert_eq!(axes(&nearly_z), axes(&front()));
+        assert_eq!(view_name(&nearly_z).as_deref(), Some("Front"));
+        let nearly_x = looking([0.0, -1.0, 0.0], [2e-9, 1.0, 0.0]);
+        let mut ends = axes(&nearly_x).unwrap().map(|axis| (axis.letter, axis.end));
+        ends.sort_by_key(|(letter, _)| *letter);
+        for ((letter, end), wanted) in
+            ends.into_iter()
+                .zip([[0.0, -26.0], [0.0, 0.0], [-26.0, 0.0]])
+        {
+            assert!(
+                (0..2).all(|k| (end[k] - wanted[k]).abs() < 1e-3),
+                "{letter}: {end:?}"
+            );
+        }
+        assert_eq!(view_name(&nearly_x).as_deref(), Some("Front"));
+    }
+
+    #[test]
     fn a_view_is_named_within_a_hundredth_of_a_radian_each_way_whatever_its_up() {
         // The prototype's `viewName`: its elevation and its azimuth each within 0.01 of the named
         // view's, its up not looked at. Turned about z by 0.0099 from the front (its azimuth),

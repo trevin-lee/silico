@@ -25,7 +25,6 @@
 
 use eframe::egui::{FontId, Galley, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2};
 use silico_protocol::Camera;
-pub use silico_ui::triad::view_name;
 
 use crate::theme;
 

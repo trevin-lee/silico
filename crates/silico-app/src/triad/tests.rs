@@ -5,8 +5,9 @@
 use eframe::egui::epaint::TextShape;
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, pos2, vec2};
 use silico_protocol::{Camera, Projection};
+use silico_ui::triad::view_name;
 
-use super::{Triad, triad, view_label, view_name};
+use super::{Triad, triad, view_label};
 
 /// The canvas: 800 by 600 points from (100, 50), so the triad's origin is at (144, 606), 44
 /// in from its left and up from its bottom (650), and the label's line's bottom left at

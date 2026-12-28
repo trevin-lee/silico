@@ -8,7 +8,8 @@
 //! view eases to another (`transition`), and the camera they move, with the views asked of it
 //! (`view_camera`), what's drawn over the viewport (the ViewCube, `view_cube`, and the triad and
 //! the view label, `triad`), the icons (`icons`), an element's own read (`element`), and a
-//! sketch's geometry and box (`sketch`). The rest of `silico-app`'s shared logic moves here as each pane is ported.
+//! sketch's geometry and box (`sketch`). The rest of `silico-app`'s shared logic moves here as
+//! each pane is ported.
 
 pub mod app_data;
 pub mod element;

@@ -473,6 +473,26 @@ mod tests {
         assert_eq!(views.len(), 6);
     }
 
+    /// Its faces', its edges', and its corners' views: all 26 named views, each once; and the
+    /// edges' before the corners', so that a corner's square, taken later, wins where they meet.
+    #[test]
+    fn every_named_view_is_a_part_of_the_cube_once_a_corners_after_an_edges() {
+        let mut offered: Vec<NamedView> = FACES.iter().map(|face| face.view).collect();
+        offered.extend(cube_points());
+        assert_eq!(offered.len(), 26);
+        let distinct: BTreeSet<NamedView> = offered.iter().copied().collect();
+        assert_eq!(distinct, NAMED_VIEWS.into_iter().collect::<BTreeSet<_>>());
+        let joined: Vec<usize> = cube_points().map(|view| view.faces()).collect();
+        assert_eq!(joined, [[2; 12].as_slice(), &[3; 8]].concat());
+        // Each edge's view is the middle of its ends, and each end a corner's.
+        let at = |place: [f64; 3]| cube_points().filter(|view| view.axes() == place).count();
+        for CubeEdge { ends, .. } in cube_edges() {
+            let [start, end] = ends;
+            assert_eq!(at(std::array::from_fn(|k| (start[k] + end[k]) / 2.0)), 1);
+            assert_eq!(ends.map(at), [1, 1]);
+        }
+    }
+
     /// The cube's edges: its twelve, each once, along one axis from −1 to 1 at two corners,
     /// between the two faces whose normals are its other two coordinates.
     #[test]
