@@ -502,3 +502,20 @@ fn a_document_the_harness_cant_give_freecad_is_refused_saying_which_field() {
     let said = changed("Expected: volume 19200", "Volume 19200").unwrap_err();
     assert!(said.contains("driven_plate"), "{said}");
 }
+
+#[test]
+fn a_fillet_refers_to_each_edge_it_rounds_so_each_is_described_before_freecad_builds_it() {
+    // The edge as the document names it: described in Silico's rebuild before FreeCAD is
+    // asked, which finds it by that description alone.
+    let edge = "p0000002.pad.Edge(G s0000002.sketch.Vertex.p0000003)";
+    let tapered = model("expressions-tapered.silico");
+    let fillet = case(&tapered.cases.cases, "driven_fillet");
+    let references = fillet.model.last().unwrap().references();
+    assert!(
+        matches!(&references[..], [features::Reference::Element { name, .. }] if name == edge),
+        "{references:?}"
+    );
+    // Undescribed, FreeCAD isn't asked, and the edge is named.
+    let refused = features::freecad(std::slice::from_ref(&fillet)).unwrap_err();
+    assert!(refused.contains(edge), "{refused}");
+}
