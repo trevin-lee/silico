@@ -223,21 +223,69 @@ fn across(pair: &Pair) -> f64 {
         .sqrt()
 }
 
+const FAMILIES: [&str; 10] = [
+    "butt",
+    "butt-turned",
+    "butt-alike",
+    "butt-askew",
+    "level",
+    "level-corner",
+    "pin",
+    "pin-off",
+    "rods-stacked",
+    "rods-shared",
+];
+
+/// Each family's fuse, cut, and common at scale `s`, its faces `g` apart, written down.
+fn ask(family: &str, s: f64, g: f64, fuzzy: f64) {
+    let made = pair(family, s, g);
+    let [a, b, both] = made.volumes;
+    for (op, want) in [
+        (BooleanOp::Fuse, a + b - both),
+        (BooleanOp::Cut, a - both),
+        (BooleanOp::Common, both),
+    ] {
+        let said = match boolean(op, &made.base, &made.tool) {
+            Ok(built) => {
+                let s = summarize(&built.shape).unwrap();
+                format!(
+                    "\"volume\": {}, \"ok\": {}, \"solids\": {}",
+                    s.volume, s.valid, built.history.result.solids
+                )
+            }
+            Err(refused) => format!("\"refused\": \"{:?}\"", refused.kind()),
+        };
+        note(&format!(
+            "{{\"part\": \"flush\", \"tool\": \"{family}\", \"does\": \"{op:?}\", \"scale\": {s}, \"gap\": {g:e}, \"want\": {want:e}, \"base\": {a:e}, \"tool_volume\": {b:e}, \"f\": {fuzzy:e}, \"area\": {:e}, {said}}}",
+            made.area
+        ));
+    }
+}
+
+/// Gaps from a tenth of a nanometre to 200, each family at four scales up to a metre: where a
+/// fuzzy value of 2, 5, 10, or 20 nanometres, or none, has its own edge.
+#[test]
+fn nearly_flush_by_the_nanometre() {
+    let gaps = [
+        0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 7.0, 8.0,
+        9.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 25.0, 30.0, 35.0, 40.0, 50.0, 75.0, 100.0, 150.0,
+        200.0,
+    ];
+    for family in FAMILIES {
+        for s in [1.0, 10.0, 100.0, 1000.0] {
+            let fuzzy = 1e-6 * across(&pair(family, s, 0.0));
+            ask(family, s, 0.0, fuzzy);
+            for g in gaps {
+                ask(family, s, g * 1e-6, fuzzy);
+                ask(family, s, -g * 1e-6, fuzzy);
+            }
+        }
+    }
+}
+
 #[test]
 fn nearly_flush() {
-    let families = [
-        "butt",
-        "butt-turned",
-        "butt-alike",
-        "butt-askew",
-        "level",
-        "level-corner",
-        "pin",
-        "pin-off",
-        "rods-stacked",
-        "rods-shared",
-    ];
-    for family in families {
+    for family in FAMILIES {
         for s in [1.0, 10.0, 100.0] {
             let fuzzy = 1e-6 * across(&pair(family, s, 0.0));
             let mut gaps = vec![0.0];
@@ -249,28 +297,7 @@ fn nearly_flush() {
                 gaps.extend([0.5e-7, 1.5e-7, 2.5e-7, 4e-7].map(|d| sign * (fuzzy + d)));
             }
             for g in gaps {
-                let made = pair(family, s, g);
-                let [a, b, both] = made.volumes;
-                for (op, want) in [
-                    (BooleanOp::Fuse, a + b - both),
-                    (BooleanOp::Cut, a - both),
-                    (BooleanOp::Common, both),
-                ] {
-                    let said = match boolean(op, &made.base, &made.tool) {
-                        Ok(built) => {
-                            let s = summarize(&built.shape).unwrap();
-                            format!(
-                                "\"volume\": {}, \"ok\": {}, \"solids\": {}",
-                                s.volume, s.valid, built.history.result.solids
-                            )
-                        }
-                        Err(refused) => format!("\"refused\": \"{:?}\"", refused.kind()),
-                    };
-                    note(&format!(
-                        "{{\"part\": \"flush\", \"tool\": \"{family}\", \"does\": \"{op:?}\", \"scale\": {s}, \"gap\": {g:e}, \"want\": {want:e}, \"base\": {a:e}, \"tool_volume\": {b:e}, \"f\": {fuzzy:e}, \"area\": {:e}, {said}}}",
-                        made.area
-                    ));
-                }
+                ask(family, s, g, fuzzy);
             }
         }
     }

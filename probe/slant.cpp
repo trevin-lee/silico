@@ -921,8 +921,7 @@ struct Lined {
 
   // Where `line` is in them, from `from` to `to`, both past every solid: between its first
   // crossing and its second, its third and its fourth, unless one is on an edge or two are
-  // together or their count is odd (or `sure` is asked for), when the middle of each stretch
-  // is classified.
+  // together or their count is odd (or `sure` is asked for), when each stretch is classified.
   Spans along(const gp_Lin &line, double from, double to, bool sure) {
     Spans all;
     lost = false;
@@ -956,8 +955,17 @@ struct Lined {
       at.push_back(to);
       for (size_t k = 1; k < at.size(); ++k) {
         if (at[k] - at[k - 1] > 1e-6) {
-          in[i]->Perform(ElCLib::Value(0.5 * (at[k] + at[k - 1]), line), 1e-7);
-          if (in[i]->State() == TopAbs_IN) {
+          // By two of three points: OCCT's classifier may err at one (near a round's axis,
+          // say, where every way out meets the seam).
+          int inside = 0, asked = 0;
+          for (const double share : {0.5, 0.29, 0.73}) {
+            in[i]->Perform(ElCLib::Value(at[k - 1] + share * (at[k] - at[k - 1]), line), 1e-7);
+            inside += in[i]->State() == TopAbs_IN ? 1 : 0;
+            if (++asked == 2 && inside != 1) {
+              break;
+            }
+          }
+          if (inside >= 2) {
             all.emplace_back(at[k - 1], at[k]);
           }
         }
@@ -1020,9 +1028,66 @@ int run_lines(int n, int count_of, char **dirs) {
           builder.Add(faces, face);
         }
       }
-      int lines = 0, bad = 0, asked_again = 0, lost = 0, deep_bad = 0, sounded = 0;
+      int lines = 0, bad = 0, asked_again = 0, lost = 0, deep_bad = 0, sounded = 0, alone = 0;
       double deep = 0;
       double most = 0, off = 0, want_volume = 0, got_volume = 0, at_most[4] = {0, 0, 0, -1};
+      struct Asked {
+        double worst = 0, wrong = 0, want = 0, got = 0, worst_at = 0;
+        bool gone = false, again = false;
+      };
+      // Along one line from `p`: the longest stretch the result has wrong, and how long each is.
+      const auto ask = [&](const double *p, int axis) {
+        Asked q;
+        const gp_Lin line(gp_Pnt(p[0], p[1], p[2]), gp_Dir(axis == 0, axis == 1, axis == 2));
+        const double far = round_high[axis] - round_low[axis] + 2;
+        // Asked again, every stretch classified, where the crossings alone find it wrong.
+        for (int sure = 0; sure < 2; ++sure) {
+          const Spans sa = a.along(line, 0, far, sure == 1), st = t.along(line, 0, far, sure == 1),
+                      sr = r.along(line, 0, far, sure == 1);
+          q.gone = a.lost || t.lost || r.lost;
+          std::vector<double> ends{0, far};
+          for (const Spans *s : {&sa, &st, &sr}) {
+            for (const auto &e : *s) {
+              ends.push_back(e.first);
+              ends.push_back(e.second);
+            }
+          }
+          std::sort(ends.begin(), ends.end());
+          q.worst = q.wrong = q.want = q.got = 0;
+          for (size_t e = 1; e < ends.size(); ++e) {
+            const double length = ends[e] - ends[e - 1];
+            if (length <= 0) {
+              continue;
+            }
+            const double mid = 0.5 * (ends[e] + ends[e - 1]);
+            const bool in_a = within(sa, mid), in_t = within(st, mid);
+            const bool want = op == 'k' ? in_a && !in_t : op == 'c' ? in_a && in_t : in_a || in_t;
+            const bool got = within(sr, mid);
+            q.want += want ? length : 0;
+            q.got += got ? length : 0;
+            if (want != got) {
+              q.wrong += length;
+              if (length > q.worst) {
+                q.worst = length;
+                q.worst_at = mid;
+              }
+            }
+          }
+          if (q.gone || q.worst <= limit) {
+            break;
+          }
+          q.again = true;
+        }
+        return q;
+      };
+      // How far the middle of its worst stretch is from any face of an input's.
+      const auto depth_of = [&](const double *p, int axis, double worst_at) {
+        double q[3] = {p[0], p[1], p[2]};
+        q[axis] += worst_at;
+        BRepBuilderAPI_MakeVertex middle(gp_Pnt(q[0], q[1], q[2]));
+        const BRepExtrema_DistShapeShape to(middle.Vertex(), faces);
+        return to.IsDone() ? to.Value() : -1;
+      };
       for (int pass = 0; pass < 2; ++pass) {
         // The box the inputs share, a little wider, then the box round what the result may hold.
         double from[3], to[3];
@@ -1038,7 +1103,6 @@ int run_lines(int n, int count_of, char **dirs) {
         for (int axis = 0; axis < 3 && !none; ++axis) {
           const int u = (axis + 1) % 3, v = (axis + 2) % 3;
           const double area = (to[u] - from[u]) * (to[v] - from[v]);
-          const gp_Dir along(axis == 0, axis == 1, axis == 2);
           for (int k = 0; k < n; ++k) {
             double p[3];
             p[axis] = round_low[axis] - 1;
@@ -1046,63 +1110,38 @@ int run_lines(int n, int count_of, char **dirs) {
             // each pass and axis.
             p[u] = from[u] + (to[u] - from[u]) * turned(0.137 + 0.311 * (3 * pass + axis) + k * 0.7548776662466927);
             p[v] = from[v] + (to[v] - from[v]) * turned(0.719 + 0.173 * (3 * pass + axis) + k * 0.5698402909980532);
-            const gp_Lin line(gp_Pnt(p[0], p[1], p[2]), along);
-            const double far = round_high[axis] - round_low[axis] + 2;
-            double worst = 0, wrong = 0, want_length = 0, got_length = 0, worst_at = 0;
-            bool gone = false;
-            // Asked again, every stretch classified, where the crossings alone find it wrong.
-            for (int sure = 0; sure < 2; ++sure) {
-              const Spans sa = a.along(line, 0, far, sure == 1), st = t.along(line, 0, far, sure == 1),
-                          sr = r.along(line, 0, far, sure == 1);
-              gone = a.lost || t.lost || r.lost;
-              std::vector<double> ends{0, far};
-              for (const Spans *s : {&sa, &st, &sr}) {
-                for (const auto &e : *s) {
-                  ends.push_back(e.first);
-                  ends.push_back(e.second);
-                }
-              }
-              std::sort(ends.begin(), ends.end());
-              worst = wrong = want_length = got_length = 0;
-              for (size_t e = 1; e < ends.size(); ++e) {
-                const double length = ends[e] - ends[e - 1];
-                if (length <= 0) {
-                  continue;
-                }
-                const double mid = 0.5 * (ends[e] + ends[e - 1]);
-                const bool in_a = within(sa, mid), in_t = within(st, mid);
-                const bool want = op == 'k' ? in_a && !in_t : op == 'c' ? in_a && in_t : in_a || in_t;
-                const bool got = within(sr, mid);
-                want_length += want ? length : 0;
-                got_length += got ? length : 0;
-                if (want != got) {
-                  wrong += length;
-                  if (length > worst) {
-                    worst = length;
-                    worst_at = mid;
-                  }
-                }
-              }
-              if (gone || worst <= limit) {
-                break;
-              }
-              asked_again += sure == 0 ? 1 : 0;
-            }
-            if (gone) {
+            Asked q = ask(p, axis);
+            asked_again += q.again ? 1 : 0;
+            if (q.gone) {
               ++lost;
               continue;
             }
+            const double worst = q.worst, wrong = q.wrong, want_length = q.want, got_length = q.got, worst_at = q.worst_at;
             ++lines;
             bad += worst > limit ? 1 : 0;
             if (worst > limit && sounded < 40) {
               ++sounded;
-              double q[3] = {p[0], p[1], p[2]};
-              q[axis] += worst_at;
-              BRepBuilderAPI_MakeVertex middle(gp_Pnt(q[0], q[1], q[2]));
-              const BRepExtrema_DistShapeShape to(middle.Vertex(), faces);
-              const double depth = to.IsDone() ? to.Value() : -1;
-              deep = std::max(deep, depth);
-              deep_bad += depth < 0 || depth > 5 * fuzzy ? 1 : 0;
+              const double depth = depth_of(p, axis, worst_at);
+              if (depth < 0 || depth > 5 * fuzzy) {
+                // A fault as deep has room for the line moved a hair to find it too: one none
+                // of its four neighbours finds is the line's own error (it grazes a seam).
+                bool held = false;
+                for (int side = 0; side < 4 && !held; ++side) {
+                  double moved[3] = {p[0], p[1], p[2]};
+                  const int w = side < 2 ? u : v;
+                  moved[w] += (side % 2 == 0 ? 3e-4 : -3e-4) * (to[w] - from[w]);
+                  const Asked n = ask(moved, axis);
+                  if (!n.gone && n.worst > limit) {
+                    const double near = depth_of(moved, axis, n.worst_at);
+                    held = near < 0 || near > 5 * fuzzy;
+                  }
+                }
+                deep_bad += held ? 1 : 0;
+                alone += held ? 0 : 1;
+                deep = held ? std::max(deep, depth) : deep;
+              } else {
+                deep = std::max(deep, depth);
+              }
             }
             if (worst > most) {
               most = worst;
@@ -1120,7 +1159,7 @@ int run_lines(int n, int count_of, char **dirs) {
       }
       o << ",\"solids\":[" << a.hits.size() << "," << t.hits.size() << "," << r.hits.size() << "],\"a\":" << a.volume
         << ",\"b\":" << t.volume << ",\"v\":" << r.volume << ",\"lines\":" << lines << ",\"again\":" << asked_again << ",\"lost\":" << lost
-        << ",\"limit\":" << limit << ",\"bad\":" << bad << ",\"deep_bad\":" << deep_bad << ",\"deep\":" << deep
+        << ",\"limit\":" << limit << ",\"bad\":" << bad << ",\"deep_bad\":" << deep_bad << ",\"alone\":" << alone << ",\"deep\":" << deep
         << ",\"most\":" << most << ",\"at\":[" << at_most[0] << "," << at_most[1] << ","
         << at_most[2] << "," << at_most[3] << "],\"off\":" << off << ",\"want\":" << want_volume
         << ",\"got\":" << got_volume;
@@ -1155,7 +1194,9 @@ int run_cases(const char *file, int k, int n, const std::string &modes) {
       const double f = fuzzy_of(p), tight = tight_of(p);
       o << ",\"f\":" << f << ",\"tight\":" << tight;
       for (const char m : modes) {
-        const double v = m == '0' ? 0.0 : m == 's' ? f : m == 't' ? tight : m == 'd' ? f / 10 : 2 * f;
+        // Fixed, whatever the size, in nanometres: A 2, B 5, C 10, D 20.
+        const double v = m == '0' ? 0.0 : m == 's' ? f : m == 't' ? tight : m == 'd' ? f / 10
+                         : m == 'A' ? 2e-6 : m == 'B' ? 5e-6 : m == 'C' ? 1e-5 : m == 'D' ? 2e-5 : 2 * f;
         o << ",\"cut_" << m << "\":" << result_of('k', p, v, tube - c.overlap, tube);
         o << ",\"common_" << m << "\":" << result_of('c', p, v, c.overlap, tube);
       }

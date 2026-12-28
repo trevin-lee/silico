@@ -1,46 +1,37 @@
 diff --git a/crates/silico-kernel/cpp/boolean.h b/crates/silico-kernel/cpp/boolean.h
-index 5dedaa26..949408dd 100644
 --- a/crates/silico-kernel/cpp/boolean.h
 +++ b/crates/silico-kernel/cpp/boolean.h
-@@ -15,7 +15,9 @@
- #include <Precision.hxx>
+@@ -16,6 +16,7 @@
  #include <TopoDS_Shape.hxx>
  
-+#include <cfenv>
  #include <cmath>
 +#include <cstdio>
  
  namespace silico_boolean {
  
-@@ -39,7 +41,33 @@ inline void set_up(BRepAlgoAPI_BooleanOperation &maker,
+@@ -39,7 +40,27 @@
        BRepBndLib::Add(shape, box, false);
      }
    }
 -  maker.SetFuzzyValue(BooleanFuzzy * std::sqrt(box.SquareExtent()) * Precision::Confusion());
 +  double fuzzy = BooleanFuzzy * std::sqrt(box.SquareExtent()) * Precision::Confusion();
 +  // Temporary: another value for every boolean, by /tmp/silico-fuzzy-mode's first letter (a
-+  // worker has no environment of ours): 0 none, h half, 2 twice, b the same rule on the
-+  // shapes' exact box, not one with their tolerances and surfaces' room in it.
++  // worker has no environment of ours): 0 none, h half, 2 twice, n and a number, that many
++  // millimetres whatever the size.
 +  if (std::FILE *file = std::fopen("/tmp/silico-fuzzy-mode", "r")) {
 +    const int mode = std::fgetc(file);
++    double fixed = 0;
++    const bool read = mode == 'n' && std::fscanf(file, "%lf", &fixed) == 1;
 +    std::fclose(file);
++    if (read) {
++      fuzzy = fixed;
++    }
 +    if (mode == '0') {
 +      fuzzy = 0.0;
 +    } else if (mode == 'h') {
 +      fuzzy *= 0.5;
 +    } else if (mode == '2') {
 +      fuzzy *= 2.0;
-+    } else if (mode == 'b') {
-+      std::fenv_t before;
-+      std::feholdexcept(&before);
-+      Bnd_Box exact;
-+      for (const NCollection_List<TopoDS_Shape> *list : {&arguments, &tools}) {
-+        for (const TopoDS_Shape &shape : *list) {
-+          BRepBndLib::AddOptimal(shape, exact, false, false);
-+        }
-+      }
-+      fuzzy = BooleanFuzzy * std::sqrt(exact.SquareExtent()) * Precision::Confusion();
-+      std::fesetenv(&before);
 +    }
 +  }
 +  maker.SetFuzzyValue(fuzzy);

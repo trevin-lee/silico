@@ -1,6 +1,6 @@
 # Temporary: every boolean of the yardstick at each setting of the fuzzy value: right, wrong,
 # or refused, and what changed from today's setting.
-#   python3 -I fuzzy_table.py OUT > table        (OUT/MODE/... as the workflow writes them)
+#   python3 -I fuzzy_table.py OUT [all] > table        (OUT/MODE/... as the workflow writes them)
 # A volume is right within what today's fuzzy value could move the faces that meet, whatever
 # the setting (the yardstick never moves), and a document's result only where no line through
 # it finds a stretch wrong deeper than five fuzzy values. "Refused" is Silico's own word: the
@@ -9,9 +9,10 @@
 import collections, json, os, re, sys
 
 out = sys.argv[1]
-MODES = {"today": "f, as today", "none": "none (1e-7)", "half": "half f", "twice": "twice f", "box": "f on the exact box"}
-# Two the lines call wrong on one line of 360 each, their volumes right.
-LINES_ERR = {("pin11-common-300-3", "c0000001"), ("pin7-fuse-40-3", "f0000001")}
+MODES = {"today": "f, as today", "none": "none (1e-7)", "nm2": "2 nm", "nm5": "5 nm", "nm10": "10 nm", "nm20": "20 nm", "half": "half f", "twice": "twice f", "box": "f on the exact box"}
+# Those a line calls wrong and none of its four neighbours a hair away does: the line's own
+# error (it grazes a seam), taken for right where the volume is, and counted at the end.
+ONE_LINE = set()
 
 
 def read(path):
@@ -62,9 +63,12 @@ def documents(mode, which, first):
                 continue
             left.remove(r)
             f = first.setdefault(key, r["f"])
-            by_hand = abs(r["v"] - want["volume"]) <= off_by(want["gap"], want["area"], f, r["a"], r["b"])
+            room = want["room"] if "room" in want else off_by(want["gap"], want["area"], f, r["a"], r["b"])
+            by_hand = abs(r["v"] - want["volume"]) <= room
             l = lines.get(r.get("flag"))
-            by_lines = l is None or "error" in l or l["deep_bad"] == 0 or key in LINES_ERR and l["deep_bad"] == 1
+            by_lines = l is None or "error" in l or l["deep_bad"] == 0
+            if by_lines and l and l.get("alone"):
+                ONE_LINE.add((which, mode) + key)
             broken = r.get("tol_r", 0) > 100 * f
             note = "v %.10g want %.10g, %s solids, valid %s, tolerance %.3g, gap %.3g f" % (
                 r["v"], want["volume"], r.get("solids"), r["valid"], r.get("tol_r", 0), want["gap"] / f)
@@ -105,12 +109,18 @@ def nearest(r):
 
 
 sets = collections.defaultdict(dict)
-first, first_ten = {}, {}
+SETS = {"documents": "documents", "ten": "the ten and their exact siblings", "fresh": "fresh documents", "ordinary": "ordinary parts"}
+first_of = collections.defaultdict(dict)
 for mode in MODES:
     if not os.path.isdir(os.path.join(out, mode)):
         continue
-    sets["documents"][mode] = documents(mode, "documents", first)
-    sets["the ten and their exact siblings"][mode] = documents(mode, "ten", first_ten)
+    for which, name in SETS.items():
+        if os.path.exists(os.path.join(out, mode, which + ".jsonl")):
+            sets[name][mode] = documents(mode, which, first_of[which])
+    if os.path.exists(os.path.join(out, mode, "fine.jsonl")):
+        sets["pairs by the nanometre"][mode] = kernels(os.path.join(out, mode, "fine.jsonl"), lambda r: (r["tool"], r["scale"], r["gap"], r["does"]), lambda r: r["gap"])
+    if not os.path.exists(os.path.join(out, mode, "pairs.jsonl")):
+        continue
     sets["pairs"][mode] = kernels(os.path.join(out, mode, "pairs.jsonl"), lambda r: (r["tool"], r["scale"], r["gap"], r["does"]), lambda r: r["gap"])
     sets["hostile boxes"][mode] = kernels(os.path.join(out, mode, "boxes.jsonl"), lambda r: (r["part"], str(r["a"]), str(r["b"]), str(r["o"]), r["does"]), nearest)
 
@@ -139,8 +149,30 @@ for what, by_mode in sets.items():
             for key, now, was in each[: 400 if len(sys.argv) > 2 else 6]:
                 print("    %s -> %s: %s: %s [today: %s]" % (k + (" ".join(map(str, key)), now[:230], was[:150])))
 
+# Of documents, those with a boolean OCCT gets wrong, accepted or refused; those that stop
+# building something they build today; and those mended.
+manifests = {name: json.load(open(os.path.join(out, which + "-manifest.json"))) for which, name in SETS.items() if name in sets}
+print("\n== by document")
+for name, m in manifests.items():
+    by_mode, today = sets[name], sets[name].get("today", {})
+    for mode, said in by_mode.items():
+        accepted, refused = {k[0] for k, x in said.items() if x[0] == "wrong"}, {k[0] for k, x in said.items() if x[0] == "refused" and not x[1]}
+        lost = {k[0] for k, x in today.items() if x[0] == "right" and said[k][0] != "right"}
+        lost_wrong = {k[0] for k, x in today.items() if x[0] == "right" and (said[k][0] == "wrong" or said[k][0] == "refused" and not said[k][1])}
+        bad = {k[0] for k, x in today.items() if x[0] == "wrong" or x[0] == "refused" and not x[1]}
+        still = accepted | refused
+        by = collections.Counter(m[d]["places"] for d in accepted), collections.Counter(m[d]["places"] for d in refused - accepted), collections.Counter(m[d]["places"] for d in lost)
+        print("%-34s %-20s of %4d: wrong and accepted %3d %s, wrong and refused %3d %s; no longer build %3d %s (%d of them wrong), mended %d" % (
+            name, MODES[mode], len(m), len(accepted), dict(by[0]), len(refused - accepted), dict(by[1]), len(lost), dict(by[2]), len(lost_wrong), len(bad - still)))
+        for d in sorted(accepted):
+            print("      accepted wrong at %s: %s" % (MODES[mode], d))
+
+print("\n== one line's error, taken for right:", len(ONE_LINE))
+for x in sorted(ONE_LINE):
+    print("   ", *x)
+
 print("\n== the ten, at each setting")
-for key in sorted(sets["the ten and their exact siblings"].get("today", {})):
+for key in sorted(sets.get("the ten and their exact siblings", {}).get("today", {})):
     print(" ".join(key))
     for mode, said in sets["the ten and their exact siblings"].items():
         x = said.get(key, ("missing", None, ""))
