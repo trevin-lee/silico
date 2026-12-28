@@ -356,8 +356,10 @@ impl Stated<'_> {
         over: &BTreeSet<u32>,
         solids: &BTreeSet<u32>,
     ) -> impl Iterator<Item = u32> {
-        let listed = self.listed.intersection(over).copied();
-        listed.filter(|one| !solids.contains(one) && !self.uses.contains(one))
+        let is_passed_by = move |one: &u32| {
+            over.contains(one) && !solids.contains(one) && !self.uses.contains(one)
+        };
+        self.listed.iter().copied().filter(is_passed_by)
     }
 
     /// Where the statements OCCT `read`, in the file's order, aren't these: one that it passed
