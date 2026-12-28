@@ -184,9 +184,11 @@ fn unlisted(name: &Name, body: &FeatureId) -> Problems {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
     use silico_core::cache::Cache;
+    use silico_core::command::ReadCommand;
     use silico_core::fake::FakeKernel;
     use silico_core::naming::{Maker, PrimitiveKind};
 
@@ -197,9 +199,8 @@ mod tests {
         {"id": "a91cw0de", "type": "box", "v": 1, "name": "Other", "position": [10, 0, 0], "length": 4, "width": 2, "height": 1}
     ]}"#;
 
-    /// What a read of the first block's element `name`, of `revision`, came to, five entries a
-    /// page: how many pages it asked for, and its answer, none if it was dropped.
-    fn read(name: &str, revision: u64) -> (u64, Option<Result<Entry, Problems>>) {
+    /// [`BLOCKS`] open in a session, its first model published, and the directory of its file.
+    fn built() -> (tempfile::TempDir, Arc<Sessions<FakeKernel>>, SessionId) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("blocks.silico");
         std::fs::write(&path, BLOCKS).unwrap();
@@ -210,14 +211,25 @@ mod tests {
         let session = sessions.open(&path, false).wait().result.unwrap().session;
         let built = sessions.elements(&session, ModelChoice::Current, None, None, 1);
         assert_eq!(built.wait().model.unwrap().revision.number(), 1);
+        (dir, sessions, session)
+    }
+
+    /// The element `name`, sought in the first block of the model of `revision`.
+    fn sought(name: &str, revision: u64) -> Sought {
         let makers = |_: &FeatureId| Some(Maker::Itself(PrimitiveKind::Box));
-        let sought = Sought {
+        Sought {
             revision: Revision::from_number(revision).unwrap(),
             body: FeatureId::new("k7f2qx3m").unwrap(),
             name: Arc::new(Name::parse(name, &makers).unwrap()),
-        };
+        }
+    }
+
+    /// What a read of the first block's element `name`, of `revision`, came to, five entries a
+    /// page: how many pages it asked for, and its answer, none if it was dropped.
+    fn read(name: &str, revision: u64) -> (u64, Option<Result<Entry, Problems>>) {
+        let (_dir, sessions, session) = built();
         let deadline = Instant::now() + Duration::from_secs(10);
-        let mut read = ElementRead::paged(&sessions, &session, sought, 5);
+        let mut read = ElementRead::paged(&sessions, &session, sought(name, revision), 5);
         loop {
             let pages = read.pages();
             match read.poll(&sessions, &session) {
@@ -252,5 +264,40 @@ mod tests {
     #[test]
     fn an_answer_of_another_revision_is_dropped() {
         assert_eq!(read("k7f2qx3m.box.Face1", 9), (1, None));
+    }
+
+    #[test]
+    fn a_read_cancelled_is_stopped_and_one_only_let_go_runs_on() {
+        let (_dir, sessions, session) = built();
+        let ends: [(fn(ElementRead), bool); 2] = [(ElementRead::cancel, true), (drop, false)];
+        for (end, stopped) in ends {
+            // Its page's work is the test's: begun, it waits till the read has been ended, then
+            // tells whether the core has stopped it.
+            let (begun, has_begun) = mpsc::channel();
+            let (go, wait) = mpsc::channel::<()>();
+            let (told, tells) = mpsc::channel();
+            let sought = sought("k7f2qx3m.box.Face1", 1);
+            let of = sought.clone();
+            let running = sessions.read_model(
+                &session,
+                ReadCommand::Elements,
+                ModelChoice::Published,
+                move |read| {
+                    begun.send(()).unwrap();
+                    wait.recv().unwrap();
+                    told.send(read.stopped()).unwrap();
+                    Err(unlisted(&of.name, &of.body))
+                },
+            );
+            has_begun.recv().unwrap();
+            end(ElementRead {
+                sought,
+                running,
+                limit: ENTRIES_AT_MOST,
+                pages: 1,
+            });
+            go.send(()).unwrap();
+            assert_eq!(tells.recv(), Ok(stopped));
+        }
     }
 }
