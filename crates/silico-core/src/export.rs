@@ -38,6 +38,7 @@ use silico_protocol::vec3::{cross, dot, sub};
 use silico_protocol::{ElementRef, ExportMesh, FACES_NAMED};
 
 use crate::document::ElementName;
+use crate::joined::Joined;
 use crate::naming::ElementMap;
 use crate::{Error, ErrorCode};
 
@@ -717,35 +718,8 @@ fn encloses(volume: f64, outer: bool) -> bool {
     if outer { volume > 0.0 } else { volume < 0.0 }
 }
 
-/// Nodes joined into the vertices they share: a union-find over node indices.
-struct Joined {
-    parent: Vec<u32>,
-}
-
+/// Nodes joined into the vertices they share.
 impl Joined {
-    fn new(nodes: usize) -> Self {
-        Self {
-            parent: (0..nodes as u32).collect(),
-        }
-    }
-
-    fn find(&mut self, mut n: u32) -> u32 {
-        while self.parent[n as usize] != n {
-            let up = self.parent[self.parent[n as usize] as usize];
-            self.parent[n as usize] = up;
-            n = up;
-        }
-        n
-    }
-
-    /// Joins `a` and `b`, the lower root the root, so each vertex's root is its lowest node
-    /// and the result doesn't depend on the order joined.
-    fn union(&mut self, a: u32, b: u32) {
-        let (a, b) = (self.find(a), self.find(b));
-        let (low, high) = (a.min(b), a.max(b));
-        self.parent[high as usize] = low;
-    }
-
     /// Joins `node` with the nodes already at `vertex` (a solid's vertex, by number).
     fn join_vertex(&mut self, at: &mut BTreeMap<(u32, u32), u32>, vertex: (u32, u32), node: u32) {
         let first = *at.entry(vertex).or_insert(node);

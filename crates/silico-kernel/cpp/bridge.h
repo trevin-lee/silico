@@ -7,6 +7,7 @@
 // and catches anything else too. With it, no exception ever crosses the bridge.
 #pragma once
 
+#include <Bnd_Box.hxx>
 #include <Standard_Failure.hxx>
 #include <TopoDS_Shape.hxx>
 
@@ -51,6 +52,7 @@ struct Amounts;
 struct FreecadMeasures;
 struct DescribeOut;
 struct DistanceOut;
+struct FaceMet;
 struct HistoryEntry;
 struct LoftFace;
 struct LoftEnd;
@@ -151,6 +153,36 @@ DistanceOut distance(const Shape &first_shape, Kind first_kind, uint32_t first,
 // element), in OCCT's order. The vertex is the first element (`first_total` 1), the element
 // the second; if `index` isn't an element's, `found` is false and only the totals are set.
 DistanceOut point_distance(const Shape &shape, Kind kind, uint32_t index, const Point3 &point);
+
+// A shape's faces (in TopExp::MapShapes order), each with its box, to be asked how far they
+// are from a line or a point, each measured as `point_distance` measures an element from a
+// point: the line made an edge, and first. A plane, a cylinder, or a sphere is measured from
+// the whole line, which goes through no face: OCCT can't miss where that's nearest
+// (`is_worked_out`). Any other face is measured only from points.
+class BoxedFaces {
+public:
+  explicit BoxedFaces(const Shape &shape);
+  uint32_t count() const { return static_cast<uint32_t>(faces_.size()); }
+  // The number of each face that's measured only from points, in order.
+  rust::Vec<uint32_t> others() const;
+  // Every other face that may be the nearest to the line from `from` to `to`, but those
+  // numbered in `except`, measured from it: a face is left out only once its box is more than
+  // `margin` farther than a face already measured, the nearest box first and, of boxes as
+  // near, the first face.
+  rust::Vec<FaceMet> near(const Point3 &from, const Point3 &to,
+                          rust::Slice<const uint32_t> except, double margin) const;
+  // What face `face`'s box is from the line's, which the face is no nearer than: 0 for one
+  // with no box, its surface one OCCT boxes by points it samples.
+  double at_least(uint32_t face, const Point3 &from, const Point3 &to) const;
+  // Face `face`, measured from the point.
+  FaceMet measured(uint32_t face, const Point3 &at) const;
+
+private:
+  std::vector<TopoDS_Shape> faces_;
+  std::vector<Bnd_Box> boxes_;
+  std::vector<bool> by_line_;
+};
+std::unique_ptr<BoxedFaces> boxed_faces(const Shape &shape);
 
 // A triangle mesh of a shape's faces and polylines along its edges, for display, and each
 // vertex's point. Faces, edges, and vertices are in TopExp::MapShapes order (edges numbered

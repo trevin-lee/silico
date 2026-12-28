@@ -551,6 +551,84 @@ bool element_type(Kind kind, TopAbs_ShapeEnum &type) {
     return false;
   }
 }
+
+// `first` and `second` measured apart by OCCT, `extrema` left holding what it found, and
+// whether it's done: on one thread, as FreeCAD runs it, so its solutions come the same way
+// every run, and to OCCT's default precision.
+bool measure_apart(BRepExtrema_DistShapeShape &extrema, const TopoDS_Shape &first,
+                   const TopoDS_Shape &second) {
+  extrema.SetMultiThread(Standard_False);
+  extrema.LoadS1(first);
+  extrema.LoadS2(second);
+  extrema.Perform();
+  return extrema.IsDone();
+}
+
+// Each pair of points `extrema` found its two shapes nearest at, two points a pair: on the
+// first shape and then the second, or, `reversed`, on the second and then the first.
+rust::Vec<Point3> nearest_pairs(const BRepExtrema_DistShapeShape &extrema, bool reversed) {
+  rust::Vec<Point3> pairs;
+  for (int i = 1; i <= extrema.NbSolution(); ++i) {
+    const gp_Pnt &on_first = extrema.PointOnShape1(i);
+    const gp_Pnt &on_second = extrema.PointOnShape2(i);
+    pairs.push_back(point3((reversed ? on_second : on_first).XYZ()));
+    pairs.push_back(point3((reversed ? on_first : on_second).XYZ()));
+  }
+  return pairs;
+}
+
+bool is_elementary(GeomAbs_SurfaceType type) {
+  switch (type) {
+  case GeomAbs_Plane:
+  case GeomAbs_Cylinder:
+  case GeomAbs_Cone:
+  case GeomAbs_Sphere:
+  case GeomAbs_Torus:
+    return true;
+  default:
+    return false;
+  }
+}
+
+// Whether OCCT can be asked how far a face on such a surface is from a whole line. Beside a
+// cylinder or a sphere, or a plane along the line, it works the nearest place out (`ElExtCS`). A
+// plane that leans on the line it seeks as it does any other surface, one place with a swarm of
+// particles, and can miss (`Extrema_GenExtCS`); but such a plane comes steadily nearer along
+// the line, so the nearest place is at an end of the line, on an edge of the face, or where
+// they cross, and OCCT measures the first two apart from that. So a line isn't to go through
+// a face: a hole's axis, in the hole, goes through none of its plate's.
+bool is_worked_out(GeomAbs_SurfaceType type) {
+  return type == GeomAbs_Plane || type == GeomAbs_Cylinder || type == GeomAbs_Sphere;
+}
+
+// `face`'s box, from its geometry (never a mesh it may carry) and by its tolerance more. OCCT
+// boxes a surface of revolution, of extrusion, or offset by points it samples, so one of
+// those may stand out of its box: it's given every place there is.
+Bnd_Box box_of(const TopoDS_Face &face, GeomAbs_SurfaceType type) {
+  Bnd_Box box;
+  if (is_elementary(type) || type == GeomAbs_BezierSurface || type == GeomAbs_BSplineSurface) {
+    BRepBndLib::Add(face, box, Standard_False);
+  } else {
+    box.SetWhole();
+  }
+  return box;
+}
+
+gp_Pnt pnt(const Point3 &at) { return gp_Pnt(at.x, at.y, at.z); }
+
+// `face`, numbered `number`, measured to `from`, its pairs `from`'s point first.
+FaceMet measured_from(const TopoDS_Shape &from, uint32_t number, const TopoDS_Shape &face) {
+  BRepExtrema_DistShapeShape extrema;
+  FaceMet found;
+  found.face = number;
+  found.done = measure_apart(extrema, from, face);
+  found.value = 0.0;
+  if (found.done) {
+    found.value = extrema.Value();
+    found.pairs = nearest_pairs(extrema, false);
+  }
+  return found;
+}
 } // namespace
 
 DistanceOut distance(const Shape &first_shape, Kind first_kind, uint32_t first,
@@ -583,24 +661,13 @@ DistanceOut distance(const Shape &first_shape, Kind first_kind, uint32_t first,
   // place), whatever order they came in, and its pairs are put back in the request's: the
   // same two elements give the same answer either way round, and nothing else decides it.
   const bool reversed = brep_bytes(b) < brep_bytes(a);
-  // One thread, as FreeCAD runs it, so its solutions come the same way every run; OCCT's
-  // default precision.
   BRepExtrema_DistShapeShape extrema;
-  extrema.SetMultiThread(Standard_False);
-  extrema.LoadS1(reversed ? b : a);
-  extrema.LoadS2(reversed ? a : b);
-  extrema.Perform();
-  if (!extrema.IsDone()) {
+  if (!measure_apart(extrema, reversed ? b : a, reversed ? a : b)) {
     return out;
   }
   out.done = true;
   out.value = extrema.Value();
-  for (int i = 1; i <= extrema.NbSolution(); ++i) {
-    const gp_Pnt &on_a = reversed ? extrema.PointOnShape2(i) : extrema.PointOnShape1(i);
-    const gp_Pnt &on_b = reversed ? extrema.PointOnShape1(i) : extrema.PointOnShape2(i);
-    out.pairs.push_back(point3(on_a.XYZ()));
-    out.pairs.push_back(point3(on_b.XYZ()));
-  }
+  out.pairs = nearest_pairs(extrema, reversed);
   return out;
 }
 
@@ -626,18 +693,79 @@ DistanceOut point_distance(const Shape &shape, Kind kind, uint32_t index, const 
   // but the point and the element decides the answer.
   const TopoDS_Vertex vertex = BRepBuilderAPI_MakeVertex(gp_Pnt(point.x, point.y, point.z));
   BRepExtrema_DistShapeShape extrema;
-  extrema.SetMultiThread(Standard_False);
-  extrema.LoadS1(vertex);
-  extrema.LoadS2(elements(static_cast<int>(index)));
-  extrema.Perform();
-  if (!extrema.IsDone()) {
+  if (!measure_apart(extrema, vertex, elements(static_cast<int>(index)))) {
     return out;
   }
   out.done = true;
   out.value = extrema.Value();
-  for (int i = 1; i <= extrema.NbSolution(); ++i) {
-    out.pairs.push_back(point3(extrema.PointOnShape1(i).XYZ()));
-    out.pairs.push_back(point3(extrema.PointOnShape2(i).XYZ()));
+  out.pairs = nearest_pairs(extrema, false);
+  return out;
+}
+
+BoxedFaces::BoxedFaces(const Shape &shape) {
+  TopTools_IndexedMapOfShape faces;
+  TopExp::MapShapes(shape.shape, TopAbs_FACE, faces);
+  for (int i = 1; i <= faces.Extent(); ++i) {
+    const TopoDS_Face face = TopoDS::Face(faces(i));
+    const GeomAbs_SurfaceType type = BRepAdaptor_Surface(face, false).GetType();
+    faces_.push_back(face);
+    boxes_.push_back(box_of(face, type));
+    by_line_.push_back(is_worked_out(type));
+  }
+}
+
+std::unique_ptr<BoxedFaces> boxed_faces(const Shape &shape) {
+  return std::make_unique<BoxedFaces>(shape);
+}
+
+rust::Vec<uint32_t> BoxedFaces::others() const {
+  rust::Vec<uint32_t> others;
+  for (uint32_t face = 1; face <= count(); ++face) {
+    if (!by_line_[face - 1]) {
+      others.push_back(face);
+    }
+  }
+  return others;
+}
+
+double BoxedFaces::at_least(uint32_t face, const Point3 &from, const Point3 &to) const {
+  Bnd_Box around;
+  around.Add(pnt(from));
+  around.Add(pnt(to));
+  return around.Distance(boxes_.at(face - 1));
+}
+
+FaceMet BoxedFaces::measured(uint32_t face, const Point3 &at) const {
+  return measured_from(BRepBuilderAPI_MakeVertex(pnt(at)).Vertex(), face, faces_.at(face - 1));
+}
+
+rust::Vec<FaceMet> BoxedFaces::near(const Point3 &from, const Point3 &to,
+                                    rust::Slice<const uint32_t> except, double margin) const {
+  std::vector<bool> left_out(faces_.size() + 1, false);
+  for (uint32_t face : except) {
+    left_out.at(face) = true;
+  }
+  // The nearest box first, so that few faces are measured.
+  std::vector<std::pair<double, uint32_t>> order;
+  for (uint32_t face = 1; face <= count(); ++face) {
+    if (by_line_[face - 1] && !left_out[face]) {
+      order.emplace_back(at_least(face, from, to), face);
+    }
+  }
+  std::sort(order.begin(), order.end());
+
+  const TopoDS_Edge line = BRepBuilderAPI_MakeEdge(pnt(from), pnt(to));
+  rust::Vec<FaceMet> out;
+  double least = std::numeric_limits<double>::infinity();
+  for (const auto &[box, face] : order) {
+    if (box > least + margin) {
+      break;
+    }
+    FaceMet found = measured_from(line, face, faces_[face - 1]);
+    if (found.done) {
+      least = std::min(least, found.value);
+    }
+    out.push_back(std::move(found));
   }
   return out;
 }

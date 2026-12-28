@@ -559,6 +559,16 @@ mod ffi {
         pairs: Vec<Point3>,
     }
 
+    /// A face measured from a line or a point (`BoxedFaces`): its number, whether OCCT found
+    /// the distance, its value, and each pair of points where OCCT found it met, two points a
+    /// pair (on the line, then on the face), in OCCT's order.
+    struct FaceMet {
+        face: u32,
+        done: bool,
+        value: f64,
+        pairs: Vec<Point3>,
+    }
+
     /// How many distinct faces, edges, vertices, and solids a shape has.
     struct Counts {
         faces: u32,
@@ -779,6 +789,19 @@ mod ffi {
             index: u32,
             point: &Point3,
         ) -> Result<DistanceOut>;
+        type BoxedFaces;
+        fn boxed_faces(shape: &Shape) -> Result<UniquePtr<BoxedFaces>>;
+        fn count(self: &BoxedFaces) -> u32;
+        fn others(self: &BoxedFaces) -> Result<Vec<u32>>;
+        fn near(
+            self: &BoxedFaces,
+            from: &Point3,
+            to: &Point3,
+            except: &[u32],
+            margin: f64,
+        ) -> Result<Vec<FaceMet>>;
+        fn at_least(self: &BoxedFaces, face: u32, from: &Point3, to: &Point3) -> Result<f64>;
+        fn measured(self: &BoxedFaces, face: u32, at: &Point3) -> Result<FaceMet>;
         fn is_valid_where_changed(input: &Shape, result: &Shape) -> Result<bool>;
         fn is_valid_where_changed_from_two(
             first: &Shape,
@@ -875,6 +898,7 @@ mod along;
 mod draft;
 mod dressing;
 mod loft;
+mod nearest;
 mod thick;
 pub mod worker;
 
@@ -882,6 +906,7 @@ pub use along::sweep_along;
 pub use draft::{Drafted, draft};
 pub use dressing::{chamfer, fillet};
 pub use loft::{LoftPart, loft};
+pub use nearest::nearest_faces;
 pub use thick::thick_solid;
 
 /// An operation refused or failed: why, as data (a protocol [`Refusal`]), and OCCT's own
@@ -973,6 +998,14 @@ impl KernelError {
             other => other,
         };
         Self::caused(refusal, cause)
+    }
+
+    /// The same failure, of the request's line `n`, from 0: a body's lines are several joints',
+    /// and the cause says whose.
+    fn at_line(self, n: usize) -> Self {
+        let Parts { refusal, cause, .. } = *self.0;
+        let cause = cause.unwrap_or_else(|| "not measured".to_owned());
+        Self::caused(refusal, Some(format!("lines.{n}: {cause}")))
     }
 
     /// Whether the values were refused, OCCT failed, or OCCT's result was refused.
@@ -1538,26 +1571,34 @@ fn bridge_kind(element: silico_protocol::ElementRef) -> ffi::Kind {
     }
 }
 
-/// A distance the bridge found, both elements found: refused if OCCT isn't done or found no
-/// pair; otherwise its value, its witness among the pairs within OCCT's precision of it
-/// ([`silico_protocol::witness_within`]), and how many pairs there were.
+/// A distance the bridge found, both elements found ([`met_at`]).
 fn measured(out: ffi::DistanceOut) -> Result<silico_protocol::Distance, KernelError> {
-    if !out.done {
+    met_at(out.done, out.value, &out.pairs)
+}
+
+/// A distance OCCT was asked for: refused if it isn't `done` or found no pair; otherwise its
+/// `value`, its witness among the `pairs` (two points a pair) within OCCT's precision of it
+/// ([`silico_protocol::witness_within`]), and how many pairs there were.
+fn met_at(
+    done: bool,
+    value: f64,
+    pairs: &[ffi::Point3],
+) -> Result<silico_protocol::Distance, KernelError> {
+    if !done {
         return Err(KernelError::caused(
             Refusal::DistanceNotDone,
             Some("BRepExtrema_DistShapeShape: not done".to_owned()),
         ));
     }
     let point = |p: &ffi::Point3| [p.x, p.y, p.z];
-    let pairs: Vec<[[f64; 3]; 2]> = out
-        .pairs
+    let pairs: Vec<[[f64; 3]; 2]> = pairs
         .as_chunks::<2>()
         .0
         .iter()
         .map(|pair| [point(&pair[0]), point(&pair[1])])
         .collect();
     let Some([from, to]) =
-        silico_protocol::witness_within(&pairs, out.value, silico_protocol::LENGTH_TOLERANCE)
+        silico_protocol::witness_within(&pairs, value, silico_protocol::LENGTH_TOLERANCE)
     else {
         return Err(KernelError::caused(
             Refusal::DistanceNotDone,
@@ -1565,7 +1606,7 @@ fn measured(out: ffi::DistanceOut) -> Result<silico_protocol::Distance, KernelEr
         ));
     };
     Ok(silico_protocol::Distance {
-        distance: out.value,
+        distance: value,
         from,
         to,
         solutions: u32::try_from(pairs.len()).unwrap_or(u32::MAX),

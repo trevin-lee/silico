@@ -82,6 +82,20 @@ pub fn handle(op: Op) -> Result<Reply, Failure> {
             distance_finite(&distance)?;
             Ok(Reply::Distance(distance))
         }
+        Op::NearestFaces { shape, lines } => {
+            let shape = shape_of(&shape)?;
+            let nearest = crate::nearest_faces(&shape, &lines).map_err(failure)?;
+            for near in nearest.iter().flatten() {
+                let [x, y, z] = near.at;
+                all_finite([
+                    ("nearest face's distance", near.distance),
+                    ("nearest face's point x", x),
+                    ("nearest face's point y", y),
+                    ("nearest face's point z", z),
+                ])?;
+            }
+            Ok(Reply::NearestFaces(nearest))
+        }
         Op::Fillet {
             shape,
             edges,

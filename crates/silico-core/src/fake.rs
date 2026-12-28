@@ -72,9 +72,9 @@ use std::time::{Duration, Instant};
 
 use silico_protocol::vec3::{cross, dot, sub};
 use silico_protocol::{
-    Algorithm, DESCRIBE_BATCH, Description, DragBegin, EdgeCurve, EdgeDescription, FaceDescription,
-    FaceFrame, Moved, PointPlace, Reply, ShapeSummary, SketchSystem, SolveStatus, Solved, Surface,
-    Tag, area_and_perimeter, helix_turns, loop_area,
+    Algorithm, AxisLine, DESCRIBE_BATCH, Description, DragBegin, EdgeCurve, EdgeDescription,
+    FaceDescription, FaceFrame, Moved, Nearest, PointPlace, Reply, ShapeSummary, SketchSystem,
+    SolveStatus, Solved, Surface, Tag, area_and_perimeter, helix_turns, loop_area,
 };
 
 use crate::kernel::{
@@ -1123,6 +1123,7 @@ fn answer(op: &Op) -> Result<Reply, Error> {
             element,
             point,
         } => point_distance(&Symbolic::read(shape)?.counts(), *element, *point),
+        Op::NearestFaces { shape, lines } => nearest_faces(&Symbolic::read(shape)?.counts(), lines),
         Op::Echo { data } => Ok(Reply::Echo { data: data.clone() }),
         Op::ExportStep(export) => step_file(export),
         other => Err(Error::new(
@@ -1299,6 +1300,33 @@ fn point_distance(
         to: at,
         solutions: 1,
     }))
+}
+
+/// The fake's nearest face to each of `lines`, of a shape whose counts are `counts`: face `n`
+/// at (n, 0, 0), as [`distance`] places it. Refused as a worker refuses it, in the same words.
+fn nearest_faces(counts: &ElementCounts, lines: &[AxisLine]) -> Result<Reply, Error> {
+    if let Err(refusal) = silico_protocol::check_lines(lines, Some(counts.faces)) {
+        return Err(crate::worker::failure_error(
+            "NearestFaces",
+            silico_protocol::Failure::new(refusal),
+        ));
+    }
+    let nearest = |line: &AxisLine| {
+        let along = sub(line.to, line.from);
+        let way = |face: u32| {
+            let off = sub([f64::from(face), 0.0, 0.0], line.from);
+            let part = (dot(off, along) / dot(along, along)).clamp(0.0, 1.0);
+            let short = sub(off, along.map(|c| c * part));
+            (face, dot(short, short).sqrt())
+        };
+        let faces = (1..=counts.faces).filter(|face| !line.except.contains(face));
+        silico_protocol::nearest_of(faces.map(way)).map(|(face, distance)| Nearest {
+            face,
+            distance,
+            at: [f64::from(face), 0.0, 0.0],
+        })
+    };
+    Ok(Reply::NearestFaces(lines.iter().map(nearest).collect()))
 }
 
 /// Every element of a shape of `counts` described ([`Op::DescribeAll`]), each as
