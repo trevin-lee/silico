@@ -381,7 +381,7 @@ fn words(command: Command) -> (&'static str, String) {
         ),
         Command::DragEnd => (
             "End a drag",
-            "End the open drag: with `to`, the sketch moved there from where the drag began and solved as a whole, its points saved as one edit (`kept: cursor`); with `to: null`, or if the move or the solve fails, the sketch is left as it began (`kept: begin`), with no edit. Refused, the sketch as it was, if its solve then flags a redundant constraint the solve before the drag didn't: a problem the sketch had already isn't the drag's. It queues behind the session's commands before it.",
+            "End the open drag: with `to`, the sketch moved there from where the drag began and solved as a whole, its points saved as one edit (`kept: cursor`); with `to: null`, or if the move or the solve fails, the sketch is left as it began (`kept: begin`), with no edit. Refused, the sketch as it was, if more of its constraints' equations repeat the others than before the drag: a problem the sketch had already isn't the drag's. It queues behind the session's commands before it.",
         ),
         Command::SketchSplit => (
             "Split a sketch curve",
