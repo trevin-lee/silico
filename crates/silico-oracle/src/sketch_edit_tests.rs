@@ -313,7 +313,7 @@ fn an_angles_key_names_its_lines_and_whether_one_is_taken_from_its_end() {
 
 /// A sketch of `points` (ID, x, y), `lines` (ID, from, to), `circles` (ID, centre, radius),
 /// `arcs` (ID, centre, start, end), and `constraints` (each as its JSON), through the gate.
-fn sketch_of(
+pub(super) fn sketch_of(
     points: &[(&str, f64, f64)],
     lines: &[(&str, &str, &str)],
     circles: &[(&str, &str, f64)],
@@ -373,6 +373,45 @@ fn prepared_with(sketch: Sketch, edit: Edit, silico: SilicoSide) -> Prepared {
         silico,
         plan,
         problems: Vec::new(),
+    }
+}
+
+/// Silico's `edited` sketch, its solve leaving each point where the edit put it but those of
+/// `moved`, with 0 degrees of freedom, as [`diagnosis`] has them.
+pub(super) fn solved_by_hand(edited: Sketch, moved: &[(&str, [f64; 2])]) -> SilicoEdited {
+    let translation = Translation::new(&edited).unwrap();
+    let model = sketch::freecad_sketch(&edited, &translation).unwrap();
+    let drawn = edited.points.iter().map(|q| (q.id.clone(), [q.x, q.y]));
+    let mut points: BTreeMap<_, _> = drawn.collect();
+    for (id, at) in moved {
+        let at = at.map(|v| silico_core::document::Coordinate::new(v).unwrap());
+        points.insert(element_id(id).unwrap(), at);
+    }
+    let solution = SketchSolution {
+        points,
+        radii: BTreeMap::new(),
+        references: BTreeMap::new(),
+        dofs: 0,
+        free: BTreeSet::new(),
+        redundant: BTreeMap::new(),
+        partially_redundant: BTreeMap::new(),
+        algorithm: silico_protocol::Algorithm::DogLeg,
+    };
+    SilicoEdited {
+        edited: Edited {
+            sketch: edited,
+            added: Vec::new(),
+            modified: Vec::new(),
+            removed: Vec::new(),
+        },
+        model,
+        ours: Ours {
+            dofs: 0,
+            conflicting: Vec::new(),
+            redundant: Vec::new(),
+            partially_redundant: Vec::new(),
+            outcome: Ok(solution),
+        },
     }
 }
 
@@ -1241,10 +1280,15 @@ fn a_gap_of_exactly_1e_12_from_tangent_is_tangent_as_drawn_not_in_the_band() {
     assert!(contact_band(&trim).is_none(), "{:?}", contact_band(&trim));
 }
 
-/// FreeCAD's geometry as `p`'s model gives it, IDs from 1, edited and solved alike, with
-/// none of its constraints, and both solves clean.
+/// FreeCAD's geometry as `p`'s model gives it ([`freecad_drawn`]).
 fn as_modelled(p: &Prepared) -> FreecadEdited {
-    let geometry = fc_geometry_of(&p.model.geometry);
+    freecad_drawn(&p.model)
+}
+
+/// FreeCAD's geometry as `model` gives it, IDs from 1, edited and solved alike, with none of
+/// its constraints, and both solves clean.
+pub(super) fn freecad_drawn(model: &FreecadSketch) -> FreecadEdited {
+    let geometry = fc_geometry_of(&model.geometry);
     FreecadEdited {
         before: diagnosis(0, &[], &[], &[]),
         ids_before: geometry.iter().map(|g| g.id).collect(),
@@ -2322,4 +2366,315 @@ fn an_arc_is_split_where_the_written_point_is_its_end_and_off_its_other_ends_cir
     assert_eq!(split(5.000_000_9, "p1"), BTreeMap::new());
     assert_eq!(split(5.000_001_1, "p1").len(), 1);
     assert_eq!(split(4.999_998_9, "p2").len(), 1);
+    // Nor just that far: ends 1e-6 and 2e-6 from the centre, the one double twice the other, so
+    // that their difference is 1e-6 exactly.
+    let just = shape(
+        &[("p1", [1e-6, 0.0]), ("p2", [0.0, 2e-6]), ("p3", [0.0, 0.0])],
+        &[("a1", "arc", &[(1, "p1"), (2, "p2"), (3, "p3")])],
+        &[],
+    );
+    assert_eq!(nudge::split_arcs(&just, "p2"), BTreeMap::new());
+}
+
+#[test]
+fn a_verdict_is_known_only_by_its_own_cases_entry_showing_its_own_difference() {
+    let v = Verdict {
+        case: "a".to_owned(),
+        how: vec!["x".to_owned(), "y".to_owned()],
+        ..Verdict::default()
+    };
+    let known = |case, difference| Known {
+        case,
+        shows: Shows::Difference(difference),
+        why: "",
+    };
+    assert!(is_known(&v, &[known("a", "x; y")]));
+    // Another case's entry with the same difference, and its own with another.
+    assert!(!is_known(&v, &[known("b", "x; y")]));
+    assert!(!is_known(&v, &[known("a", "x")]));
+}
+
+#[test]
+fn a_tangent_lines_chord_is_found_from_an_arc_named_first_and_only_where_the_far_ends_merge() {
+    // The line n0000003 from p0000001 (-3, 0) to p0000002 (0, 0), where the arc a0000006 about
+    // (0, 2) starts along it, ending at p0000004 (2, 2); p0000008 is a point of neither.
+    let chord = |a: &str, b: &str, points: [&str; 2]| {
+        let tangent = format!(
+            r#"{{"id": "k0000007", "type": "tangent_at", "a": "{a}", "b": "{b}", "at": "p0000002", "direction": "same"}}"#
+        );
+        let p = prepared_with(
+            sketch_of(
+                &[
+                    ("p0000001", -3.0, 0.0),
+                    ("p0000002", 0.0, 0.0),
+                    ("p0000004", 2.0, 2.0),
+                    ("p0000005", 0.0, 2.0),
+                    ("p0000008", 9.0, 9.0),
+                ],
+                &[("n0000003", "p0000001", "p0000002")],
+                &[],
+                &[("a0000006", "p0000005", "p0000002", "p0000004")],
+                &[&tangent],
+            ),
+            Edit::Merge {
+                points: points.map(str::to_owned).to_vec(),
+            },
+            refusal("x", &["k0000007"], "points"),
+        );
+        tangent_chord(&p).map(|c| [c.line, c.arc, c.tangent])
+    };
+    let found = Some(["n0000003", "a0000006", "k0000007"].map(str::to_owned));
+    for (a, b) in [("n0000003", "a0000006"), ("a0000006", "n0000003")] {
+        assert_eq!(chord(a, b, ["p0000001", "p0000004"]), found, "{a}, {b}");
+        // The line's far end merged with something else: the arc's far end is still apart.
+        assert_eq!(chord(a, b, ["p0000001", "p0000008"]), None, "{a}, {b}");
+    }
+}
+
+#[test]
+fn a_solve_leaves_a_round_only_where_its_centre_its_radius_and_its_ends_all_stay() {
+    // About (1, 2), of radius 3: a circle, and an arc from 0 degrees, (4, 2), to 90, (1, 5).
+    let (center, radius) = ([1.0, 2.0], 3.0);
+    let circle = FreecadGeometry::Circle { center, radius };
+    let arc = FreecadGeometry::Arc {
+        center,
+        radius,
+        from: 0.0,
+        to: std::f64::consts::FRAC_PI_2,
+    };
+    let ends = [("3", center), ("1", [4.0, 2.0]), ("2", [1.0, 5.0])];
+    for (drawn, kind, places) in [(circle, "circle", &ends[..1]), (arc, "arc", &ends[..])] {
+        let left = |g: FcGeometry| left_where_drawn(std::slice::from_ref(&drawn), &[g]);
+        assert!(left(fc_geometry(kind, places, Some(radius))), "{kind}");
+        // Any one of them 2e-8 mm off, past the comparison's 1e-8, and the rest as drawn.
+        let wider = fc_geometry(kind, places, Some(radius + 2e-8));
+        assert!(!left(wider), "{kind}");
+        for (i, (pos, _)) in places.iter().enumerate() {
+            let mut moved = places.to_vec();
+            moved[i].1[0] += 2e-8;
+            let moved = fc_geometry(kind, &moved, Some(radius));
+            assert!(!left(moved), "{kind}, {pos}");
+        }
+    }
+}
+
+#[test]
+fn a_neighbour_collapses_at_the_target_only_from_the_moving_end_to_there() {
+    // The line n0000003 up from (0, 0) to p0000002 (0, 1), extended by 2 to (0, 3), where
+    // n0000005, from its end, and n0000007, from (5, 3), both end.
+    let named = |neighbour: &str| {
+        let p = prepared_with(
+            sketch_of(
+                &[
+                    ("p0000001", 0.0, 0.0),
+                    ("p0000002", 0.0, 1.0),
+                    ("p0000004", 0.0, 3.0),
+                    ("p0000006", 5.0, 3.0),
+                ],
+                &[
+                    ("n0000003", "p0000001", "p0000002"),
+                    ("n0000005", "p0000002", "p0000004"),
+                    ("n0000007", "p0000006", "p0000004"),
+                ],
+                &[],
+                &[],
+                &[],
+            ),
+            extend("n0000003", ExtendEnd::End, ExtendBy::Length(2.0)),
+            refusal("x", &["n0000003", neighbour], "by"),
+        );
+        collapsed_at_target(&p, &Shape::of(&p.sketch)).cloned()
+    };
+    assert_eq!(named("n0000005"), Some("n0000005".to_owned()));
+    assert_eq!(named("n0000007"), None);
+}
+
+#[test]
+fn a_drag_leaves_an_end_where_it_was_to_1e_7_mm_and_no_farther() {
+    // The line n0000003 up from (0, 0) to p0000002 (0, 1), its end written 2 on at (0, 3),
+    // which Silico's solve takes back to (0, 1).
+    let to = |y: f64| {
+        sketch_of(
+            &[("p0000001", 0.0, 0.0), ("p0000002", 0.0, y)],
+            &[("n0000003", "p0000001", "p0000002")],
+            &[],
+            &[],
+            &[],
+        )
+    };
+    let s = solved_by_hand(to(3.0), &[("p0000002", [0.0, 1.0])]);
+    let p = prepared_with(
+        to(1.0),
+        extend("n0000003", ExtendEnd::End, ExtendBy::Length(2.0)),
+        SilicoSide::Edited(Box::new(s.clone())),
+    );
+    let said = |end: [f64; 2]| {
+        let mut fc = as_modelled(&p);
+        fc.dragged_end = Some(end);
+        held_but_made(&p, &s, &fc).is_some()
+    };
+    // Across from x = 0, so 1e-7 mm away is the tolerance exactly.
+    assert!(said([1e-7, 1.0]));
+    assert!(!said([1.1e-7, 1.0]));
+}
+
+#[test]
+fn a_drag_stops_short_only_past_1e_6_mm_from_the_target() {
+    // `extend_9_170` by name alone: the line n0000003 from p0000001 (-2, 0) to (-1, 0), extended
+    // by 1 to the origin, which Silico's drag reaches and its solve keeps. FreeCAD's eight runs
+    // put p0000001 off by these in y, the nearest 3 mm where its quarter's farthest is 1.5, so
+    // only the name settles it, and only where each drag stops short.
+    let to = |x: f64| {
+        sketch_of(
+            &[("p0000001", -2.0, 0.0), ("p0000002", x, 0.0)],
+            &[("n0000003", "p0000001", "p0000002")],
+            &[],
+            &[],
+            &[],
+        )
+    };
+    let s = solved_by_hand(to(0.0), &[]);
+    let p = Prepared {
+        name: "extend_9_170".to_owned(),
+        ..prepared_with(
+            to(-1.0),
+            extend("n0000003", ExtendEnd::End, ExtendBy::Length(1.0)),
+            SilicoSide::Edited(Box::new(s.clone())),
+        )
+    };
+    let settled = |short: f64| {
+        let runs = [3.0, 4.0, 4.5, 60.0, 61.0, 62.0, 63.0, 64.0].map(|by| {
+            let mut fc = freecad_drawn(&s.model);
+            fc.answered = Some(PlacedSolve {
+                solve: fc.after.clone(),
+                geometry: fc.geometry.clone(),
+            });
+            fc.dragged_end = Some([short, 0.0]);
+            for g in [&mut fc.edited[0], &mut fc.geometry[0]] {
+                g.points.get_mut("1").unwrap()[1] += by;
+            }
+            Theirs::Edited(Box::new(fc))
+        });
+        nudge::settled(&p, &runs)
+    };
+    let why = settled(1.1e-6).unwrap();
+    assert!(
+        why.contains("stops short of the extend's target in each of its 8 nudged runs"),
+        "{why}"
+    );
+    assert_eq!(settled(1e-6), None);
+}
+
+#[test]
+fn a_cutters_held_end_ties_only_on_the_piece_that_ends_there_and_where_the_case_holds_it() {
+    // The line n0000003 from (0, 0) to (10, 0), trimmed at w, p0000004 (4, 0), where the arc
+    // a0000014 about (4, 3) starts along it and n0000009, from (2, -2) to (6, 2), crosses it.
+    // n0000010 lies further along, from (12, 0) to (15, 0). FreeCAD's end is held on n0000009
+    // and what held w on the piece, Silico's end w itself.
+    let on = |line: &str| {
+        format!(r#"{{"id": "k0000016", "type": "on", "point": "p0000004", "curve": "{line}"}}"#)
+    };
+    let tangent_on = |line: &str| {
+        format!(
+            r#"{{"id": "k0000016", "type": "tangent_on", "a": "a0000014", "at": "p0000004", "b": "{line}", "direction": "same"}}"#
+        )
+    };
+    let key = |kind: &str, refs: [&str; 2]| Key {
+        kind: kind.to_owned(),
+        refs: refs.map(str::to_owned).to_vec(),
+        driving: true,
+    };
+    let keys = |keys: &[&Key]| -> BTreeMap<Key, Vec<usize>> {
+        keys.iter().map(|k| ((*k).clone(), vec![0])).collect()
+    };
+    // The tie, if there's one, by what of FreeCAD's held w and how many constraints of Silico's
+    // it leaves out: `held` is the case's constraint of w, the trim leaves each of `lines`
+    // between two points, and `piece` is the curve of FreeCAD's end at w.
+    let tie = |held: &str, lines: &[(&str, [&str; 2])], piece: &str| {
+        let p = prepared_with(
+            sketch_of(
+                &[
+                    ("p0000001", 0.0, 0.0),
+                    ("p0000002", 10.0, 0.0),
+                    ("p0000004", 4.0, 0.0),
+                    ("p0000005", 7.0, 3.0),
+                    ("p0000006", 4.0, 3.0),
+                    ("p0000007", 2.0, -2.0),
+                    ("p0000008", 6.0, 2.0),
+                    ("p0000011", 12.0, 0.0),
+                    ("p0000012", 15.0, 0.0),
+                ],
+                &[
+                    ("n0000003", "p0000001", "p0000002"),
+                    ("n0000009", "p0000007", "p0000008"),
+                    ("n0000010", "p0000011", "p0000012"),
+                ],
+                &[],
+                &[("a0000014", "p0000006", "p0000004", "p0000005")],
+                &[held],
+            ),
+            Edit::Trim {
+                curve: "n0000003".to_owned(),
+                pick: [2.0, 0.0],
+            },
+            refusal("x", &[], "pick"),
+        );
+        let before = Shape::of(&p.sketch);
+        let mut after = before.clone();
+        for (line, [from, to]) in lines {
+            let member = Member {
+                kind: "line",
+                at: BTreeMap::from([(1, (*from).to_owned()), (2, (*to).to_owned())]),
+                construction: false,
+            };
+            after.members.insert((*line).to_owned(), member);
+        }
+        let join = key("PointOnObject", ["p0000004", "n0000009"]);
+        let kept = key("PointOnObject", ["p0000004", piece]);
+        let kept_tangent = key("Tangent", ["a0000014@p0000004", piece]);
+        let end = key(
+            "Tangent",
+            ["a0000014@p0000004", &format!("{piece}@p0000004")],
+        );
+        let apart = [vec![piece.to_owned()], vec!["a0000014".to_owned()]];
+        held_end_tie(
+            &p,
+            &before,
+            &after,
+            &keys(&[&end]),
+            &keys(&[&join, &kept, &kept_tangent]),
+            &apart,
+            &join,
+        )
+        .map(|t| {
+            assert_eq!([t.taken, t.other], ["p0000004", "n0000009"]);
+            assert!(t.held && t.theirs[0] == join, "{:?}", t.theirs);
+            (t.theirs[1].to_string(), t.ours.len())
+        })
+    };
+    // The left piece trimmed away, the line runs from w: FreeCAD's keeps the case's constraint,
+    // and a tangency is Silico's end's.
+    let right = [("n0000003", ["p0000004", "p0000002"])];
+    assert_eq!(
+        tie(&on("n0000003"), &right, "n0000003"),
+        Some(("PointOnObject(p0000004, n0000003)".to_owned(), 0))
+    );
+    assert_eq!(
+        tie(&tangent_on("n0000003"), &right, "n0000003"),
+        Some(("Tangent(a0000014@p0000004, n0000003)".to_owned(), 1))
+    );
+    // Cut in two, w ends the new piece, n0000020, which the sketch before hadn't.
+    let two = [
+        ("n0000003", ["p0000001", "p0000015"]),
+        ("n0000020", ["p0000004", "p0000002"]),
+    ];
+    assert_eq!(
+        tie(&on("n0000003"), &two, "n0000020"),
+        Some(("PointOnObject(p0000004, n0000020)".to_owned(), 0))
+    );
+    // The line's own piece, which ends elsewhere, isn't tied at w.
+    assert_eq!(tie(&on("n0000003"), &two, "n0000003"), None);
+    // Nor is a w the case holds on another line.
+    assert_eq!(tie(&on("n0000010"), &right, "n0000003"), None);
+    assert_eq!(tie(&tangent_on("n0000010"), &right, "n0000003"), None);
 }

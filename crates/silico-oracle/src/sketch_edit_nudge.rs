@@ -545,6 +545,7 @@ fn placed_as_silicos(s: &SilicoEdited, run: &FreecadEdited) -> Option<FreecadEdi
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::{freecad_drawn, sketch_of, solved_by_hand};
     use super::{Places, Spread, Taken};
 
     /// Eight runs, each with its drag `drags` mm from Silico's at one place and `corner` at
@@ -628,5 +629,83 @@ mod tests {
             taken(&spread(DRAGS, corner, Some(strayed))),
             Some((1, 2.0, 3.0, 7, 1))
         );
+    }
+
+    #[test]
+    fn a_strayed_run_as_near_as_the_one_taken_isnt_nearer() {
+        // 2 mm either side of Silico's, the second taken and the third strayed with the first,
+        // the one nearer. The reaches: 3, 4, 4, 2, 1, 1, 1 and 2.
+        let drags = [1.0, 2.0, -2.0, 60.0, 61.0, 62.0, 63.0, 64.0];
+        let solves = [3.0, 2.0, 3.0, 2.0, 2.0, 2.0, 2.0, 2.0];
+        assert_eq!(
+            taken(&spread(drags, ALIKE, Some(solves))),
+            Some((1, 2.0, 4.0, 6, 1))
+        );
+    }
+
+    #[test]
+    fn runs_a_places_width_apart_give_one_place() {
+        // From 0, so that the runs are 1e-6 mm apart exactly.
+        let gives = |ours: f64, other: f64| {
+            let places = Places {
+                ours: vec![ours],
+                runs: vec![vec![0.0], vec![other]],
+            };
+            places.gives_what_every_run_does()
+        };
+        assert!(gives(0.0, 1e-6));
+        assert!(!gives(5.0, 1e-6));
+        // Farther apart, they're no one place that Silico's must be at.
+        assert!(gives(5.0, 1.1e-6));
+    }
+
+    #[test]
+    fn beside_a_split_arc_only_the_places_no_solve_moves_are_held_to_the_scatter_after_it() {
+        // The arc a0000004 about p0000003 (0, 0) from p0000001 (3, 0), its end p0000002 written
+        // at (0, 4), 1 mm off its radius, where FreeCAD's arc ends at (0, 3). Silico's solve
+        // alone moves p0000005, to (7.5, 0), FreeCAD's alone p0000006, and neither p0000007.
+        let s = solved_by_hand(
+            sketch_of(
+                &[
+                    ("p0000001", 3.0, 0.0),
+                    ("p0000002", 0.0, 4.0),
+                    ("p0000003", 0.0, 0.0),
+                    ("p0000005", 7.0, 0.0),
+                    ("p0000006", 8.0, 0.0),
+                    ("p0000007", 9.0, 0.0),
+                ],
+                &[],
+                &[],
+                &[("a0000004", "p0000003", "p0000001", "p0000002")],
+                &[],
+            ),
+            &[("p0000005", [7.5, 0.0])],
+        );
+        let mut run = freecad_drawn(&s.model);
+        run.dragged_end = Some([0.0, 3.0]);
+        let moved = usize::try_from(s.model.points["p0000006"].0).unwrap();
+        run.geometry[moved]
+            .points
+            .insert("1".to_owned(), [8.5, 0.0]);
+        let spread = Spread::of(&s, "p0000002", &[&run]).unwrap();
+        // The radius the drag left the arc, then each point in order: where the edit put it (the
+        // arc's end where FreeCAD's arc has it), and again after the solve where it's still.
+        assert_eq!(
+            spread.compared.ours,
+            [
+                3.0, // the arc's radius
+                3.0, 0.0, 3.0, 0.0, // p0000001, still
+                0.0, 3.0, // p0000002, the arc's end
+                0.0, 0.0, 0.0, 0.0, // p0000003, still
+                7.0, 0.0, // p0000005, which Silico's solve moves
+                8.0, 0.0, // p0000006, which FreeCAD's moves
+                9.0, 0.0, 9.0, 0.0, // p0000007, still
+            ]
+        );
+        assert_eq!(
+            spread.moved.ours,
+            [3.0, 0.0, 0.0, 4.0, 0.0, 0.0, 7.5, 0.0, 8.0, 0.0, 9.0, 0.0]
+        );
+        assert_eq!(spread.gap, 1.0);
     }
 }
