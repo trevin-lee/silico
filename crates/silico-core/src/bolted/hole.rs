@@ -1314,7 +1314,10 @@ impl<'a> Read<'a> {
                 Some([middle, half]) => (middle + half * libm::cos(round), libm::sin(round) < 0.0),
             };
             let meets = cone.meets(by, turn);
-            meets.map_or(f64::INFINITY, |[near, far]| if is_farther { far } else { near })
+            meets.map_or(
+                f64::INFINITY,
+                |[near, far]| if is_farther { far } else { near },
+            )
         };
         Some(near.min(least(off, is_whole)))
     }

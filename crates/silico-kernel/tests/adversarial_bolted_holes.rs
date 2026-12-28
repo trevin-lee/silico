@@ -91,6 +91,12 @@ impl Port {
     fn wide(&self, up: f64) -> f64 {
         (self.radius * self.radius - up * up).max(0.0).sqrt()
     }
+
+    /// By how much it's wider at `level`, either side, than the circle of `radius` about the
+    /// hole's axis there.
+    fn spare(&self, radius: f64, level: f64) -> f64 {
+        self.wide(level - self.level) - self.aside.abs() - radius
+    }
 }
 
 /// A ledge 1 thick across a wall, from the side to `off` past the axis.
@@ -148,8 +154,7 @@ impl Made {
         let levels = self.levels();
         let spare = (0..=400).map(|part| {
             let down = self.lengths[n].long * f64::from(part) / 400.0;
-            let up = levels[n] - down - port.level;
-            port.wide(up) - port.aside.abs() - self.lengths[n].radius(down)
+            port.spare(self.lengths[n].radius(down), levels[n] - down)
         });
         spare.fold(f64::NEG_INFINITY, f64::max)
     }
@@ -173,53 +178,69 @@ impl Made {
         self.ledge.map(|ledge| ledge.top).or(bottom)
     }
 
-    /// The port that takes all of the circle of `radius` about the hole's axis at `level`.
-    fn taken(&self, radius: f64, level: f64) -> Option<&Port> {
-        let takes = |port: &&Port| {
-            port.through && port.wide(level - port.level) - port.aside.abs() > radius
-        };
-        self.ports.iter().find(takes)
-    }
-
-    /// How far down its bottom is as narrow as the wall, where it's wider as it starts and
-    /// narrows as it goes.
-    fn narrows(&self) -> Option<f64> {
+    /// How far down its bottom is as narrow as the wall, where that's a cone, wider as it starts.
+    fn narrows(&self) -> f64 {
         let end = self.lengths.last().unwrap().to;
         match self.bottom {
-            Bottom::Point => Some(0.61 * (end - R)),
-            Bottom::Neck => Some(2.03 * (end - R) / (end - 2.0)),
-            _ => None,
+            Bottom::Point => 0.61 * (end - R),
+            Bottom::Neck => 2.03 * (end - R) / (end - 2.0),
+            _ => 0.0,
         }
+    }
+
+    /// By how much a port is wider than what it has to take of the bottom for a screw to go on
+    /// into it. Of a flat or a cone, that's the circle as wide as the wall: what's left farther
+    /// out is clear of the screw, and what's left farther in is past the port's far side. Of a
+    /// ball it's all there is, at its least: a screw's said to stop at its middle for any of it.
+    fn takes_by(&self, port: &Port) -> f64 {
+        let foot = *self.levels().last().unwrap();
+        let end = self.lengths.last().unwrap().to;
+        if self.bottom != Bottom::Ball {
+            return port.spare(R, foot - self.narrows());
+        }
+        let spare = (0..=400).map(|part| {
+            let off = end * f64::from(part) / 400.0;
+            port.spare(off, foot - (end * end - off * off).sqrt())
+        });
+        spare.fold(f64::INFINITY, f64::min)
+    }
+
+    /// The port that has taken what closes it out of a screw's way.
+    fn opens(&self) -> Option<&Port> {
+        let is_closed = self.ledge.is_none() && self.bottom != Bottom::Through;
+        let opens = |port: &&Port| port.through && self.takes_by(port) > 0.0;
+        self.ports.iter().find(opens).filter(|_| is_closed)
+    }
+
+    /// Whether a port has taken all of the edge its bottom starts at.
+    fn is_rimless(&self) -> bool {
+        let foot = *self.levels().last().unwrap();
+        let end = self.lengths.last().unwrap().to;
+        let takes = |port: &Port| port.through && port.spare(end, foot) > 0.0;
+        self.ports.iter().any(takes)
     }
 
     /// The level a screw is said to be stopped at: by the ledge; by the bottom, where that
-    /// starts, or, a port having taken all of its edge there, where it's as narrow as the wall;
-    /// or, a port having taken that too, by the port's far side.
+    /// starts, or, none of a cone's edge being left there, where it's as narrow as the wall; or,
+    /// a port having taken that, by the port's far side.
     fn stopped(&self) -> Option<f64> {
         let closed = self.closed()?;
-        if self.ledge.is_some() || self.bottom == Bottom::Ball {
-            return Some(closed);
+        if let Some(port) = self.opens() {
+            return Some(port.level - port.wide(R + port.aside.abs()));
         }
-        let end = self.lengths.last().unwrap().to;
-        let narrow = match self.narrows() {
-            Some(_) if self.taken(end, closed).is_none() => closed,
-            narrows => closed - narrows.unwrap_or(0.0),
-        };
-        Some(match self.taken(R, narrow) {
-            Some(port) => port.level - port.wide(R + port.aside.abs()),
-            None => narrow,
+        let is_narrow = self.ledge.is_none() && self.is_rimless();
+        Some(if is_narrow {
+            closed - self.narrows()
+        } else {
+            closed
         })
     }
 
-    /// Whether a port has taken all of the edge that what closes it starts at, or of so much of
-    /// a flat one as is in a screw's way: then no face that closes it is joined to it.
+    /// Whether no face that closes it is joined to it: a port has taken all of the edge that
+    /// starts at, or all of it that's in a screw's way.
     fn is_opened(&self) -> bool {
-        let closes = match self.bottom {
-            Bottom::Flat | Bottom::Step => R,
-            _ => self.lengths.last().unwrap().to,
-        };
-        let is_taken = |closed: f64| self.taken(closes, closed).is_some();
-        self.ledge.is_none() && self.closed().is_some_and(is_taken)
+        let is_closed = self.ledge.is_none() && self.bottom != Bottom::Through;
+        is_closed && (self.is_rimless() || self.opens().is_some())
     }
 
     /// The level that the hole and its ports let a rod as wide as its wall go down to, by
@@ -530,7 +551,13 @@ fn as_clamped(made: &Made, lid: &Part, part: &Part, across: f64) -> Result<(), S
                 Ok(())
             }
             // On a floor of it past its wall.
-            Ok(_) if made.lengths[first..].windows(2).any(|two| two[1].from > two[0].to) => Ok(()),
+            Ok(_)
+                if made.lengths[first..]
+                    .windows(2)
+                    .any(|two| two[1].from > two[0].to) =>
+            {
+                Ok(())
+            }
             got => Err(format!("its bottom's gone: {got:?}")),
         };
     }
@@ -782,7 +809,7 @@ fn is_clear(made: &Made) -> bool {
         let up = port.level - levels[made.first()];
         let starts = !port.through || port.wide(up) - port.aside.abs() < R;
         let closes = made.closed().is_none_or(|_| {
-            let narrow = foot - made.narrows().unwrap_or(0.0);
+            let narrow = foot - made.narrows();
             [1.0, -1.0].into_iter().all(|side| {
                 let far = libm::hypot(R + side * port.aside.abs(), narrow - port.level);
                 (far - port.radius).abs() > 0.05
@@ -801,7 +828,9 @@ fn is_clear(made: &Made) -> bool {
             let off = (port.level - (foot - down)).abs() - port.radius;
             off.abs() > 0.05
         });
-        off_faces && edges && sides && !slivers && ledge && closes && feet && starts
+        // Nor leaves a sliver of a ball.
+        let ball = made.bottom != Bottom::Ball || made.takes_by(port).abs() > 0.05;
+        off_faces && edges && sides && !slivers && ledge && closes && feet && ball && starts
     };
     let apart = match made.ports[..] {
         [a, b] => (a.level - b.level).abs() > a.radius + b.radius + 0.1,
@@ -843,6 +872,65 @@ fn a_blind_port_that_ends_at_a_drills_point_leaves_its_hole_as_deep_as_it_was() 
     };
     assert_eq!(made.closed(), Some(-12.4));
     judge(&made, &made.build().unwrap(), 10.5).unwrap();
+}
+
+#[test]
+fn a_hole_is_as_deep_as_what_a_port_left_of_its_bottom_lets_it_be() {
+    // All but one found at random, each with one port right through, of radius `r` and `a`
+    // aside, and worked by hand. Where the port has taken all of the bottom in a rod's way, the
+    // rod's side meets its far side √(r² − (3.4 + a)²) under its middle.
+    let turned = |long: f64, from: f64, to: f64| Turned { long, from, to };
+    let is = |lengths: &[Turned], bottom, [level, radius, aside]: [f64; 3], deep: f64| {
+        let made = Made {
+            lengths: lengths.to_vec(),
+            bottom,
+            ports: vec![Port {
+                level,
+                radius,
+                aside,
+                way: std::f64::consts::FRAC_PI_2,
+                through: true,
+            }],
+            ledge: None,
+        };
+        let stopped = made.stopped().unwrap();
+        assert!(
+            (stopped + deep).abs() < 1e-6,
+            "{stopped} for {deep}: {made:?}"
+        );
+        judge(&made, &made.build().unwrap(), 16.0).unwrap();
+    };
+    // A cone from 7 out, 13.3 down, to 2 out: it's 3.4 out 1.4616 farther down. The port is
+    // 4.9071 wide there, less the 1.2884 it's aside, 3.6187, so it's gone, though at its edge
+    // the port is only 4.4497 wide, and most of that's left. 15.49501 + √(4.961597² − 4.688399²).
+    let wide = [turned(9.7, 3.4, 3.4), turned(3.6, 4.0, 7.0)];
+    let port = [-15.495_010, 4.961_597, -1.288_399];
+    is(&wide, Bottom::Neck, port, 17.118_697);
+    // A drill's point from 6 out, 7.6 down, is 3.4 out at 9.186, where the port, 5.2861 wide, is
+    // but 0.1294 aside; at the point's edge it's 5.0373 wide. 9.202642 + √(5.28608² − 3.529363²).
+    let point = [turned(3.2, 3.4, 3.4), turned(4.4, 7.0, 6.0)];
+    let port = [-9.202_642, 5.286_080, 0.129_363];
+    is(&point, Bottom::Point, port, 13.137_898);
+    // All of a ball: its foot is 8.8 down, and the port's, 0.4649 aside, is 9.2611. 5.320695 +
+    // √(3.96776² − 3.864939²).
+    let ball = [turned(5.4, 3.4, 3.4)];
+    let port = [-5.320_695, 3.967_760, -0.464_939];
+    is(&ball, Bottom::Ball, port, 6.218_117);
+    // A ball's foot 11.4 down, and a port's 11.1986: it takes all of the ball's edge, 3.566 wide
+    // there, and leaves some of its foot, so a screw's said to stop at the ball's middle, though
+    // the port's far side is what stops it, at 8.7.
+    let port = [-7.5, 3.7, 0.1];
+    is(&[turned(8.0, 3.4, 3.4)], Bottom::Ball, port, 8.0);
+    // A cone from 7 out, 11.1 down, is 3.4 out at 12.5616, where the port is 3.4780 wide less
+    // the 0.3774 it's aside: some of it is in the way there, and some of its edge is left, so
+    // it's said to be met at that. At the edge the port is wider than the rod.
+    let coned = [
+        turned(3.9, 3.4, 3.4),
+        turned(3.7, 4.5, 5.0),
+        turned(3.5, 3.4, 7.0),
+    ];
+    let port = [-9.971_401, 4.336_570, -0.377_393];
+    is(&coned, Bottom::Neck, port, 11.1);
 }
 
 proptest! {
