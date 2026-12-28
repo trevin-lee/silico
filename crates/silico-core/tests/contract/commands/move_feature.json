@@ -239,6 +239,35 @@
         ],
         "type": "string"
       },
+      "MaterialId": {
+        "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
+        "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+        "type": "string"
+      },
+      "MaterialMoved": {
+        "additionalProperties": false,
+        "description": "A body's material an edit moved to the feature the body now starts at.",
+        "properties": {
+          "from": {
+            "$ref": "#/$defs/FeatureId",
+            "description": "The feature that held it."
+          },
+          "material": {
+            "$ref": "#/$defs/MaterialId",
+            "description": "The material."
+          },
+          "to": {
+            "$ref": "#/$defs/FeatureId",
+            "description": "The feature that holds it now, where the body starts."
+          }
+        },
+        "required": [
+          "from",
+          "material",
+          "to"
+        ],
+        "type": "object"
+      },
       "Nearest": {
         "additionalProperties": false,
         "description": "A candidate's element numbered nearest a broken name by number.",
@@ -372,6 +401,17 @@
         "minimum": 0,
         "type": "integer"
       },
+      "material_moved": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/MaterialMoved"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Where the move changed which feature a body starts at and the old start held the\nbody's material: the material, the feature that held it (`from`), and the feature that\nholds it now (`to`), each by ID. Null where no material moved. It reaches nothing."
+      },
       "rewired": {
         "description": "Each feature whose `base` or `tool` the move changed, in timeline order after the\nmove: empty for a move that leaves it between its base and its consumer.",
         "items": {
@@ -390,6 +430,7 @@
       "commit",
       "feature",
       "from",
+      "material_moved",
       "rewired",
       "to"
     ],

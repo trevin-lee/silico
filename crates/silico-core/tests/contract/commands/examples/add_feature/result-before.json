@@ -14,6 +14,7 @@
   "rewired": [
     {"feature": "h0000002", "field": "base", "from": "h0000001", "to": "c0000002"}
   ],
+  "materials": [],
   "changed": true,
   "commit": null
 }

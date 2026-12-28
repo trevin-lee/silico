@@ -60,6 +60,8 @@ mod quadrature;
 mod reach;
 #[path = "../../silico-core/tests/common/share.rs"]
 mod share;
+#[path = "common/slanted.rs"]
+mod slanted;
 #[path = "common/sweep_curves.rs"]
 mod sweep_curves;
 #[path = "../../silico-core/tests/common/sweeps.rs"]
@@ -191,6 +193,8 @@ mod primitives;
 mod profile_faces;
 #[path = "revolution_measures.rs"]
 mod revolution_measures;
+#[path = "slanted_cut.rs"]
+mod slanted_cut;
 #[path = "step_export.rs"]
 mod step_export;
 #[path = "sweep.rs"]

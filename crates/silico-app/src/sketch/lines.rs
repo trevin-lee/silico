@@ -28,7 +28,7 @@
 //!   drawn, so a frame is never refused for its lines' count.
 //! - **Fit, Home, the named views, and Look At** take each drawn sketch's box with the
 //!   bodies', as Fusion's Fit takes every object shown: the box sketch mode fits its own
-//!   sketch by (`super::bounds::model_box`), exact and the same at every scale, given with
+//!   sketch by (`bounds::model_box`), exact and the same at every scale, given with
 //!   its lines ([`FrameLines::fit`]). The camera's clamp takes the strips' own boxes, the
 //!   reach the renderer measures.
 //! - SEAM: the view a part opens at is the core's Home of its bodies alone (the first
@@ -46,6 +46,7 @@ use silico_core::sketch_states::SketchState;
 use silico_protocol::vec3::{dot, norm, sub};
 use silico_protocol::{Camera, Projection};
 use silico_render::render::{MAX_FRAME_LINE_POINTS, Strips};
+use silico_ui::sketch::bounds;
 
 use super::draw::{Curve, Geometry, Scale, curve_segments, fill_scale, polyline};
 use super::style::SKETCH_CHORD_TOLERANCE;
@@ -227,7 +228,7 @@ struct Budget {
 
 /// A shown sketch's lines as the frame gives them the renderer: its strips, shared with
 /// the cache that made them, and its colour; its width is the theme's. And the box a fit
-/// takes it by, its read's whole (`super::bounds::model_box`), the same at every scale.
+/// takes it by, its read's whole (`bounds::model_box`), the same at every scale.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrameLines {
     pub strips: Arc<Strips>,
@@ -237,7 +238,7 @@ pub struct FrameLines {
 
 /// What was made of a sketch's read: the read (so a replaced one is seen by its `Arc`), its
 /// box ([`box_of`], none for one its plane doesn't place), the box a fit takes
-/// (`super::bounds::model_box`), how many points it takes at a bucket ([`count_points`]),
+/// (`bounds::model_box`), how many points it takes at a bucket ([`count_points`]),
 /// and, at the bucket they were made at, the strips or why there are none.
 struct Made {
     read: Arc<SketchRead>,
@@ -355,7 +356,7 @@ impl ShownLines {
                 _ => Made {
                     read: Arc::clone(read),
                     bounds: box_of(read),
-                    fit: super::bounds::model_box(read),
+                    fit: bounds::model_box(read),
                     count: None,
                     strips: None,
                 },

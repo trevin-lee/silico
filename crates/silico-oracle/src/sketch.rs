@@ -459,8 +459,10 @@ pub struct FreecadSolved {
     /// Each point's place after the solve, by ID.
     pub points: BTreeMap<String, [f64; 2]>,
     pub radii: BTreeMap<String, f64>,
-    /// Each constraint's value after the solve, by index from 1.
-    pub values: Vec<f64>,
+    /// Each constraint's value after the solve, in the model's order: none for one FreeCAD has
+    /// no counterpart of (a sketch edit's coincidences, which are FreeCAD's own, or a
+    /// constraint only Silico's edit has), never a number standing for it.
+    pub values: Vec<Option<f64>>,
 }
 
 pub(crate) const SCRIPT: &str = r#"
@@ -698,8 +700,9 @@ pub fn compare_outcomes_apart(
             "FreeCAD's solve gave {} ({}), Silico's {}",
             details.say(|| code.to_string()),
             details.say(|| format!(
-                "degrees of freedom {}, values {:?}",
-                theirs.dof, theirs.values
+                "degrees of freedom {}, values {}",
+                theirs.dof,
+                values_said(model, &theirs.values)
             )),
             match outcome {
                 Ok(_) => "a solution".to_owned(),
@@ -708,6 +711,18 @@ pub fn compare_outcomes_apart(
         )),
     }
     (how, solved)
+}
+
+/// FreeCAD's constraint values, each by the ID of Silico's constraint it's the counterpart of:
+/// what FreeCAD gave, so a value it has none of isn't shown as one.
+fn values_said(model: &FreecadSketch, values: &[Option<f64>]) -> String {
+    let said: Vec<String> = model
+        .constraints
+        .iter()
+        .zip(values)
+        .filter_map(|(c, v)| Some(format!("{} {}", c.id.as_deref()?, (*v)?)))
+        .collect();
+    format!("[{}]", said.join(", "))
 }
 
 fn compare_solutions(
@@ -744,6 +759,8 @@ fn compare_solutions(
             how.push(format!("FreeCAD has no value for {id}"));
             continue;
         };
+        // None: a constraint FreeCAD's sketch hasn't, which the constraints' comparison says.
+        let Some(value) = value else { continue };
         // The direction FreeCAD locked a tangency at an end to, against Silico's.
         if let Some(want) = c.locked
             && libm::remainder(value - want, TAU).abs() > 1e-12

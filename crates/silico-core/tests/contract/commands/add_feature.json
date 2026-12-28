@@ -2743,6 +2743,44 @@
         ],
         "type": "string"
       },
+      "BodyMaterial": {
+        "additionalProperties": false,
+        "description": "A body whose material an edit changed without naming one.",
+        "properties": {
+          "feature": {
+            "$ref": "#/$defs/FeatureId",
+            "description": "The body, by its last feature."
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MaterialId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The material it had: its own or the part's, null where it had neither."
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MaterialId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The material it has: its own or the part's, null where it has neither."
+          }
+        },
+        "required": [
+          "feature",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
       "ChamferSize": {
         "additionalProperties": false,
         "description": "How far a chamfer cuts each edge back: along both its faces alike. (The uneven forms,\nmeasured from one of each edge's faces, are left for later: which face is the document's\nto name, not OCCT's order to pick.)",
@@ -5657,6 +5695,13 @@
         "minimum": 0,
         "type": "integer"
       },
+      "materials": {
+        "description": "Each body whose material the insert changed, by the body's last feature, in timeline\norder: from the material it had and to the one it has, each by ID (the part's where\nthe body's start holds none; null for none). Empty at the end.",
+        "items": {
+          "$ref": "#/$defs/BodyMaterial"
+        },
+        "type": "array"
+      },
       "rewired": {
         "description": "Each feature whose `base` or `tool` now names the new feature instead of the input\nit consumes, in timeline order: empty at the end.",
         "items": {
@@ -5670,6 +5715,7 @@
       "commit",
       "feature",
       "index",
+      "materials",
       "rewired"
     ],
     "title": "AddFeatureResult",

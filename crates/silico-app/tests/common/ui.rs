@@ -114,12 +114,30 @@ pub fn step<P: AppKernel>(h: &mut AppUi<P>) {
     h.step();
 }
 
-/// Frames stepped until `done` holds, within the kernel's [`AppKernel::WAIT`].
+/// One frame as the window gives it: asked to close if the last frame told it to, as eframe
+/// asks an app whose own command closes its window. A close the app holds while an edit is
+/// answered is asked for again so, and `egui_kittest` drops the command.
+pub fn window_step<P: AppKernel>(h: &mut AppUi<P>) {
+    if window_told(h, ViewportCommand::Close) {
+        close_window(h);
+        // eframe ends the app at a close it isn't told to cancel.
+        assert!(
+            window_told(h, ViewportCommand::CancelClose)
+                || !h.state().tabs().iter().any(|tab| tab.unsaved()),
+            "the window closed with an edit unsaved"
+        );
+    } else {
+        step(h);
+    }
+}
+
+/// Frames stepped ([`window_step`]) until `done` holds, within the kernel's
+/// [`AppKernel::WAIT`].
 #[track_caller]
 pub fn step_until<P: AppKernel>(h: &mut AppUi<P>, what: &str, done: impl Fn(&AppUi<P>) -> bool) {
     let deadline = Instant::now() + P::WAIT;
     loop {
-        step(h);
+        window_step(h);
         if done(h) {
             return;
         }

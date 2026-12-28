@@ -2,6 +2,8 @@
 //! basis functions by Cox–de Boor, cubic Bézier spans, a cap between a curve and its chord
 //! integrated along the curve, a face's kind of surface as a word, and the cases that miss
 //! their values.
+// The naming tests read only the integral.
+#![allow(dead_code)]
 
 use super::numbers::relative_error;
 

@@ -526,6 +526,11 @@ mod tests {
             volume: Measure::from_millionths(volume),
             area: Measure::from_millionths(1),
             center_of_mass: [Length::from_nm(0); 3],
+            material: None,
+            mass: Err(silico_core::Error::new(
+                silico_core::ErrorCode::InvalidInput,
+                "it has no material",
+            )),
         };
         let answers = Answers {
             bodies: Some(Ok(Bodies {

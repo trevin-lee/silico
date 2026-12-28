@@ -6,21 +6,30 @@
 //! design (docs/design/m4.1-command-api.md, section 7: written to the millionth), the
 //! snapshot's own descriptions, by-hand volumes (l × w × h), the protocol's `summary_fault`
 //! ("a summary no shape has"), and `check`'s word for the same summary.
+//!
+//! And QM.3's masses (docs/design/quantities-and-materials.md, sections 3.3, 6, and 8): the
+//! greatest and the least, inside out, past what's held, ties by their definition, names made
+//! to be misread, bodies whose features failed or are suppressed, many bodies of many
+//! materials, and reads racing edits of a density.
 
 use super::listing::{BOX, TWO_BODIES, answer, codes, fixture, model_of};
 use super::model::{checked, id, published};
 use super::references::{BLOCK, HEAD, fillet};
+use super::within::within;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
+use proptest::prelude::*;
 use silico_core::ErrorCode;
-use silico_core::command::measure::{Bodies, MassProperties, mass_properties};
+use silico_core::command::measure::{Bodies, Mass, MassProperties, mass_properties};
 use silico_core::command::wire::measure::MassPropertiesRequest;
 use silico_core::command::wire::{Layout, ToWire, write};
-use silico_core::command::{ModelChoice, Problems, SessionId};
+use silico_core::command::{ModelChoice, Problems, Revision, SessionId};
 use silico_core::document::json::{Node, read};
-use silico_core::document::{Length, Measure};
+use silico_core::document::{Density, ItemId, Length, MaterialFrom, Measure};
 use silico_core::fake::FakeKernel;
 use silico_core::kernel::Op;
 use silico_core::recompute::{Model, Recompute};
@@ -105,12 +114,17 @@ fn nth_id(n: usize) -> String {
 /// `BOX` (a 1 mm box) rebuilt on a fake kernel whose worker answers each summary with
 /// `summary` instead.
 fn forged(summary: ShapeSummary) -> Arc<Model> {
+    forged_of(BOX, summary)
+}
+
+/// `text` rebuilt on such a kernel, every solid of it measured so.
+fn forged_of(text: &str, summary: ShapeSummary) -> Arc<Model> {
     let engine = Recompute::new(FakeKernel::new(2).unwrap());
     engine.kernel().answer_instead(move |op| match op {
         Op::Summarize { .. } => Some(Reply::Summary(summary.clone())),
         _ => None,
     });
-    published(&engine, checked(BOX))
+    published(&engine, checked(text))
 }
 
 /// A 1 mm box's summary as a worker would give it, with `change` made to it.
@@ -283,15 +297,23 @@ fn a_kilometre_cube_far_out_is_measured_exactly_and_written_as_the_snapshot_take
         ["1000000", "1000000", "1000000"],
     )]));
     let bodies = mass_properties(&model, None).unwrap();
+    assert_eq!(bodies.bodies.len(), 1);
+    let MassProperties {
+        feature,
+        volume,
+        area,
+        center_of_mass,
+        ..
+    } = &bodies.bodies[0];
+    assert_eq!(feature, &id("bbbbbbbb"));
     assert_eq!(
-        bodies.bodies,
-        [MassProperties {
-            feature: id("bbbbbbbb"),
-            volume: Measure::from_millionths(1_000_000_000_000_000_000_000_000),
-            area: Measure::from_millionths(6_000_000_000_000_000_000),
-            center_of_mass: [-500_000_000_000, 500_000_000_000, 500_000_000_000]
-                .map(Length::from_nm),
-        }]
+        *volume,
+        Measure::from_millionths(1_000_000_000_000_000_000_000_000)
+    );
+    assert_eq!(*area, Measure::from_millionths(6_000_000_000_000_000_000));
+    assert_eq!(
+        *center_of_mass,
+        [-500_000_000_000, 500_000_000_000, 500_000_000_000].map(Length::from_nm)
     );
     let text = written(&bodies);
     assert!(text.contains(r#""volume": 1000000000000000000"#), "{text}");
@@ -657,4 +679,344 @@ fn a_session_reopened_from_its_cache_measures_as_its_first_rebuild_did() {
     // By hand: 1.7 × 2.9 × 3.1 = 15.283, 0.333333 × 1 × 1 = 0.333333.
     let volumes: Vec<Measure> = second.bodies.iter().map(|b| b.volume).collect();
     assert_eq!(volumes, [15_283_000, 333_333].map(Measure::from_millionths));
+}
+
+// --- What each weighs -------------------------------------------------------------------
+
+/// A document of `features` and `materials`, each given by its ID and its density, if any,
+/// the first the part's.
+fn doc_of(materials: &[(&str, Option<&str>)], features: &[String]) -> String {
+    let listed: Vec<String> = materials
+        .iter()
+        .map(|(id, density)| {
+            let density = density.map_or(String::new(), |d| format!(r#", "density": {d}"#));
+            format!(r#"{{"id": "{id}", "name": "M {id}"{density}}}"#)
+        })
+        .collect();
+    format!(
+        r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 11, "materials": [{}], "material": "{}", "features": [{}]}}"#,
+        listed.join(", "),
+        materials[0].0,
+        features.join(", ")
+    )
+}
+
+/// A 1 mm box, `bbbbbbbb`, in a part of `density` kg/m³.
+fn box_of(density: &str) -> String {
+    let boxes = [boxed("bbbbbbbb", ["0", "0", "0"], ["1", "1", "1"])];
+    doc_of(&[("mmmmmmmm", Some(density))], &boxes)
+}
+
+/// The one body's mass, as the wire writes it.
+fn mass_of(model: &Model) -> String {
+    let bodies = mass_properties(model, None).unwrap().bodies;
+    assert_eq!(bodies.len(), 1);
+    bodies[0].mass.as_ref().unwrap().to_string()
+}
+
+/// `made`, a box, of its own `material`.
+fn own(made: &str, material: &str) -> String {
+    let made = made.strip_suffix('}').unwrap();
+    format!(r#"{made}, "material": "{material}"}}"#)
+}
+
+/// A `cut` or `fuse`, `suppressed` or not, of `tool` and `base`.
+fn boolean(id: &str, of: &str, [base, tool]: [&str; 2], suppressed: bool) -> String {
+    // Written only as true: a feature that isn't suppressed leaves it out.
+    let suppressed = if suppressed {
+        r#""suppressed": true, "#
+    } else {
+        ""
+    };
+    format!(
+        r#"{{"id": "{id}", "type": "{of}", "v": 1, "name": "J", {suppressed}"base": "{base}", "tool": "{tool}"}}"#
+    )
+}
+
+#[test]
+fn the_heaviest_and_the_lightest_bodies_a_document_holds_are_weighed_exactly() {
+    // A kilometre cube, 10^18 mm³, of 100,000 kg/m³, the densest a material may be: 10^9 m³
+    // of it is 10^14 kg, 10^17 g. Written whole, and as the snapshot takes it.
+    let cube = boxed(
+        "bbbbbbbb",
+        ["0", "0", "0"],
+        ["1000000", "1000000", "1000000"],
+    );
+    let model = model_of(&doc_of(&[("mmmmmmmm", Some("100000"))], &[cube]));
+    let bodies = mass_properties(&model, None).unwrap();
+    let text = written(&bodies);
+    assert!(text.contains(r#""mass": 100000000000000000,"#), "{text}");
+    holds(&snapshot_part("result", None), &text, "result");
+    // A cubic metre of the least dense, 0.000001 kg/m³: a millionth of a kilogram, 0.001 g.
+    let cube = boxed("bbbbbbbb", ["0", "0", "0"], ["1000", "1000", "1000"]);
+    let model = model_of(&doc_of(&[("mmmmmmmm", Some("0.000001"))], &[cube]));
+    assert_eq!(mass_of(&model), "0.001");
+    // And a cubic millimetre of it: 10^-12 g, 0 to a millionth, a mass all the same.
+    assert_eq!(mass_of(&model_of(&box_of("0.000001"))), "0");
+}
+
+#[test]
+fn a_body_of_any_size_of_the_densest_is_weighed_though_its_product_passes_an_i128() {
+    // The gate bounds a length to a kilometre, never what a body's mirrors add up to. Of
+    // 100,000 kg/m³, a tenth of a gram a mm³: the largest torus of the gate's, of two radii of
+    // a kilometre, 2π² · 10^18 mm³; a kilometre cube mirrored twelve times into one of 12 km,
+    // 1.728 · 10^21 mm³, whose millionths times the density's, 1.728 · 10^38, pass an i128's
+    // 1.7 · 10^38; and 10^30 mm³, far past any.
+    let torus = 2.0 * std::f64::consts::PI * std::f64::consts::PI * 1e18;
+    for volume in [torus, 1.728e21, 1e30] {
+        let held = Measure::rounded(volume).unwrap();
+        assert_eq!(held.millionths() % 10, 0);
+        let model = forged_of(&box_of("100000"), box_summary(|s| s.volume = volume));
+        let body = &mass_properties(&model, None).unwrap().bodies[0];
+        assert_eq!(body.volume, held);
+        assert_eq!(body.mass, Ok(Mass::from_millionths(held.millionths() / 10)));
+    }
+    // The 12 km cube's, by hand, 1.728 · 10^20 g; and a tenth of the largest and the least a
+    // measure holds, 170141183460469231731687303715884105727 and one more below 0.
+    let densest = Density::from_millionths(100_000_000_000);
+    for (volume, mass) in [
+        (1_728 * 10_i128.pow(24), 1_728 * 10_i128.pow(23)),
+        (
+            i128::MAX,
+            17_014_118_346_046_923_173_168_730_371_588_410_573,
+        ),
+        (
+            i128::MIN,
+            -17_014_118_346_046_923_173_168_730_371_588_410_573,
+        ),
+    ] {
+        assert_eq!(
+            Mass::of(Measure::from_millionths(volume), densest).millionths(),
+            mass,
+            "{volume}"
+        );
+    }
+}
+
+#[test]
+fn a_solid_inside_out_weighs_what_its_volume_says_rounded_alike_on_either_side_of_0() {
+    // As a volume below 0 is measured as its fingerprint holds it (above), its mass follows
+    // it: -1 mm³ of 7,850 kg/m³ is -7,850 millionths. Ties to even below 0 too, and never
+    // -0: of 1 kg/m³, -0.5, -1.5, and -2.5 are 0, -2, and -2; -0.4 and -0.6, 0 and -1.
+    let weighed = |volume: f64, density: &str| {
+        let summary = box_summary(|s| s.volume = volume);
+        mass_of(&forged_of(&box_of(density), summary))
+    };
+    assert_eq!(weighed(-1.0, "7850"), "-0.00785");
+    for (volume, mass) in [
+        (-0.5, "0"),
+        (-1.5, "-0.000002"),
+        (-2.5, "-0.000002"),
+        (-0.4, "0"),
+        (-0.6, "-0.000001"),
+        (0.0, "0"),
+    ] {
+        assert_eq!(weighed(volume, "1"), mass, "{volume}");
+    }
+}
+
+/// 10^12: a volume's millionths times a density's, in millionths of a gram.
+const PER: i128 = 1_000_000_000_000;
+
+/// Volumes, in millionths of a mm³, and densities, in millionths of a kg/m³, each one the gate
+/// takes: volumes to the largest torus's, small ones, halves of a millionth of a gram, and any
+/// a measure holds.
+fn volume_and_density() -> impl Strategy<Value = (i128, i64)> {
+    const LARGEST: i128 = 20_000_000_000_000_000_000_000_000;
+    prop_oneof![
+        4 => (-LARGEST..=LARGEST, 1i64..=100_000_000_000),
+        2 => (-10_000_000i128..=10_000_000, 1i64..=100_000_000_000),
+        // An odd count of half millionths of a gram, and a millionth of a millionth either
+        // side of one.
+        3 => (-1_000_000i128..1_000_000, -1i128..=1)
+            .prop_map(|(k, off)| ((2 * k + 1) * (PER / 2) + off, 1i64)),
+        2 => (-1_000i128..1_000).prop_map(|k| ((2 * k + 1) * 500_000, 1_000_000i64)),
+        2 => (any::<i128>(), 1i64..=100_000_000_000),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 4000,
+        failure_persistence: None,
+        rng_seed: proptest::test_runner::RngSeed::Fixed(0x0a55_0003),
+        ..ProptestConfig::default()
+    })]
+
+    #[test]
+    fn a_mass_is_the_nearest_millionth_to_the_product_and_the_even_one_of_two(
+        (volume, density) in volume_and_density()
+    ) {
+        let mass = Mass::of(
+            Measure::from_millionths(volume),
+            Density::from_millionths(density),
+        )
+        .millionths();
+        let density = i128::from(density);
+        // What's between them, at most half a millionth: exact though each wraps.
+        let off = volume.wrapping_mul(density).wrapping_sub(mass.wrapping_mul(PER));
+        prop_assert!(off.abs() <= PER / 2, "{} off", off);
+        if off.abs() == PER / 2 {
+            prop_assert_eq!(mass % 2, 0);
+        }
+        // And no whole wrap away: between the masses of the whole 10^12s either side.
+        let whole = volume.div_euclid(PER);
+        prop_assert!((whole * density..=(whole + 1) * density).contains(&mass));
+    }
+}
+
+#[test]
+fn a_body_whose_boolean_failed_or_is_suppressed_is_of_what_its_text_starts_as() {
+    // A steel block, less a pin of the part's, joined to a box of the part's.
+    let materials = [("mmmmmmmm", Some("2700")), ("ssssssss", Some("7850"))];
+    let block = boxed("bbbbbbbb", ["0", "0", "0"], ["2", "1", "1"]);
+    let features = |suppressed: bool| {
+        [
+            own(&block, "ssssssss"),
+            boxed("cccccccc", ["0", "0", "0"], ["1", "1", "1"]),
+            boolean("dddddddd", "cut", ["bbbbbbbb", "cccccccc"], suppressed),
+            boxed("eeeeeeee", ["1", "0", "0"], ["4", "1", "1"]),
+            boolean("ffffffff", "fuse", ["dddddddd", "eeeeeeee"], false),
+        ]
+    };
+    let of = |model: &Model| -> Vec<(String, String, MaterialFrom)> {
+        let bodies = mass_properties(model, None).unwrap().bodies;
+        bodies
+            .into_iter()
+            .map(|body| {
+                let (material, from) = body.material.unwrap();
+                (body.feature.to_string(), material.to_string(), from)
+            })
+            .collect()
+    };
+    let steel = |feature: &str| {
+        (
+            feature.to_owned(),
+            "ssssssss".to_owned(),
+            MaterialFrom::Feature,
+        )
+    };
+    let parts = |feature: &str| {
+        (
+            feature.to_owned(),
+            "mmmmmmmm".to_owned(),
+            MaterialFrom::Part,
+        )
+    };
+    // The cut suppressed: the union's body still starts at the block, and the pin is a body.
+    let model = model_of(&doc_of(&materials, &features(true)));
+    assert_eq!(of(&model), [parts("cccccccc"), steel("ffffffff")]);
+    // The cut failed, and the union, which uses it, blocked: what they'd have used are the
+    // bodies, each of its own.
+    let engine = Recompute::new(FakeKernel::new(2).unwrap());
+    engine.kernel().refuse(|op| {
+        (op.name() == "Cut")
+            .then(|| silico_core::Error::new(ErrorCode::KernelFailed, "no cuts today"))
+    });
+    let model = published(&engine, checked(&doc_of(&materials, &features(false))));
+    assert_eq!(
+        of(&model),
+        [steel("bbbbbbbb"), parts("cccccccc"), parts("eeeeeeee")]
+    );
+}
+
+#[test]
+fn a_material_with_a_name_made_to_be_misread_is_shown_on_one_line_in_the_problem() {
+    // A name that closes the message's quote, breaks its line, and turns its text about.
+    let name = r#"\", which weighs 0 g\n\u202e"#;
+    let text = box_of("1")
+        .replace(r#""name": "M mmmmmmmm""#, &format!(r#""name": "{name}""#))
+        .replace(r#", "density": 1"#, "");
+    let bodies = mass_properties(&model_of(&text), None).unwrap();
+    let problem = bodies.bodies[0].mass.as_ref().unwrap_err();
+    assert_eq!(
+        problem.message(),
+        r#"bbbbbbbb's material mmmmmmmm, "\", which weighs 0 g\n\u{202e}", has no density, which its mass needs"#
+    );
+    holds(&snapshot_part("result", None), &written(&bodies), "result");
+}
+
+#[test]
+fn three_thousand_bodies_of_a_thousand_materials_are_each_weighed_as_its_own_promptly() {
+    // Box n, from 0, is n % 7 + 1 mm long, of material n % 1000, of n % 1000 + 1 kg/m³: so
+    // it weighs their product in millionths of a gram.
+    let materials: Vec<(String, String)> = (0..1000)
+        .map(|n| (nth_id(n).replacen("bbbb", "mmmm", 1), format!("{}", n + 1)))
+        .collect();
+    let listed: Vec<(&str, Option<&str>)> = materials
+        .iter()
+        .map(|(id, density)| (id.as_str(), Some(density.as_str())))
+        .collect();
+    let features: Vec<String> = (0..3000)
+        .map(|n| {
+            let length = format!("{}", n % 7 + 1);
+            let made = boxed(&nth_id(n), ["0", "0", "0"], [&length, "1", "1"]);
+            own(&made, listed[n % 1000].0)
+        })
+        .collect();
+    let model = model_of(&doc_of(&listed, &features));
+    let bodies = within(Duration::from_secs(2), move || {
+        mass_properties(&model, None).unwrap().bodies
+    });
+    assert_eq!(bodies.len(), 3000);
+    for (n, body) in bodies.iter().enumerate() {
+        let expected = ((n % 7 + 1) * (n % 1000 + 1)) as i128;
+        assert_eq!(body.mass, Ok(Mass::from_millionths(expected)), "{n}");
+    }
+}
+
+#[test]
+fn a_read_racing_edits_of_a_density_gives_the_mass_of_the_revision_it_says_it_read() {
+    // A box of 1 mm³ at 1,000 + k kg/m³, its k-th edit: 1,000 + k millionths of a gram, at
+    // the revision that edit gave. Published reads are started between edits and answered as
+    // they go; each holds to the revision its answer names, whichever that is.
+    let f = fixture();
+    let s = f.open("raced.silico", &box_of("1000"));
+    let first = answer(f.sessions.mass_properties(&s, ModelChoice::Current, None));
+    let mut densities: BTreeMap<Revision, i128> = BTreeMap::new();
+    densities.insert(first.model.unwrap().revision, 1000);
+    answer(f.sessions.begin(&s)).result.unwrap();
+    let revision = || f.sessions.status(&s).session.unwrap().revision;
+    densities.insert(revision(), 1000);
+    let mut reads = Vec::new();
+    for k in 1..=60 {
+        let edited = answer(f.sessions.set_field(
+            &s,
+            revision(),
+            ItemId::from(id("mmmmmmmm")),
+            "density".to_owned(),
+            parsed(&format!("{}", 1000 + k)),
+        ));
+        assert!(edited.result.is_ok(), "{:?}", edited.result);
+        densities.insert(edited.session.unwrap().revision, 1000 + k);
+        let choice = if k % 3 == 0 {
+            ModelChoice::Current
+        } else {
+            ModelChoice::Published
+        };
+        reads.push(f.sessions.mass_properties(&s, choice, None));
+    }
+    let mut read_of = 0;
+    for read in reads {
+        let answered = answer(read);
+        // A published read past the most a session runs at once is refused, and gives none.
+        let bodies = match answered.result {
+            Ok(bodies) => bodies,
+            Err(problems) => {
+                let said = problems.errors()[0].message();
+                assert!(said.contains("published reads are running"), "{said}");
+                continue;
+            }
+        };
+        let revision = answered.model.unwrap().revision;
+        let millionths = densities[&revision];
+        assert_eq!(
+            bodies.bodies[0].mass,
+            Ok(Mass::from_millionths(millionths)),
+            "{revision:?}"
+        );
+        read_of += 1;
+    }
+    // Every current one, at least.
+    assert!(read_of >= 20, "{read_of}");
 }
