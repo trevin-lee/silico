@@ -156,9 +156,10 @@ it at the view's bounds). The layer is opaque, its contents kept at the top left
 - **Shown by GPUI.** `MetalView::attach` hands the view to `gpui::NativeView::new` (unsafe: the
   view must be live and in no other hierarchy, which `MetalView` keeps by attaching once). GPUI
   then owns its frame, whether it's hidden, and its order among the window's views; nothing of
-  Silico's sets them. The handle is an element: the viewport's pane paints it first, so
-  everything painted after it (the input element, Home, the nav bar, the menu, the fault) covers
-  it. GPUI punches the view's rectangle out of its own layer, which is then not opaque.
+  Silico's sets them. The handle is an element: the viewport's pane paints it first, so everything
+  painted after it (the input element, the ViewCube, the triad, the view label, the nav bar, the
+  menus, the fault) covers it. GPUI punches the view's rectangle out of its own layer, which is
+  then not opaque.
 - **Drawn by the viewport.** `MetalView::surface` makes a wgpu surface on the layer
   (`SurfaceTargetUnsafe::CoreAnimationLayer`; wgpu's Metal surface retains the layer). The
   viewport configures it at the pane's size in pixels (`Bgra8UnormSrgb`, sRGB, opaque, FIFO, a
@@ -184,13 +185,13 @@ or keyboard focus (a plain `NSView` doesn't accept first responder), so no key g
 - **Hover**: a move with no button held asks the next frame that has no click to pick under the
   pointer; what it finds is pre-selected (a face tinted white at 0.28, an edge outlined white,
   the egui app's look). Leaving the pane, or a new read of the model, clears it.
-- **Orbit**: Shift and the middle button (Fusion's), or a primary drag with the nav bar's Orbit
-  on. **Pan**: the middle button. **Zoom**: the wheel or a trackpad's scroll, toward the pointer.
-  Each is the egui app's arithmetic, which both apps read from `silico_ui::navigate`, and
-  a camera that makes no frame at the pane's size is refused, the view staying as it was. A
-  zoom in stops at the least view the bodies allow, the point under the pointer kept. A
-  drag is followed across the whole window (`Window::on_mouse_event` from the viewport's paint)
-  and ends wherever it's released.
+- **Orbit**: Shift and the middle button (Fusion's), a drag on the ViewCube, or a primary drag
+  with the nav bar's Orbit on. **Pan**: the middle button. **Zoom**: the wheel or a trackpad's
+  scroll, toward the pointer. Each is the egui app's arithmetic, which both apps read from
+  `silico_ui::navigate`, and a camera that makes no frame at the pane's size is refused, the
+  view staying as it was. A zoom in stops at the least view the bodies allow, the point under
+  the pointer kept. A drag is followed across the whole window (`Window::on_mouse_event` from
+  the viewport's paint) and ends wherever it's released.
 - **The views** (step 3): Fit, Home, the named views, and Look At, each worked out and eased to
   over the prototype's 200 ms by the state both apps share (`silico_ui::view_camera`), on GPUI's
   clock (`BackgroundExecutor::now`), the window asked for each frame till it's there and for none
@@ -199,9 +200,18 @@ or keyboard focus (a plain `NSView` doesn't accept first responder), so no key g
   (`App::reduce_motion`) a view is there at once; GPUI 0.3.0 doesn't read the system's setting, so
   nothing tells it yet (section 9). A middle double-click that isn't dragged fits, as Fusion's and
   SolidWorks' do.
-- **Overlays**: Home (the ViewCube's stand-in, top right), the nav bar's Orbit, and a right
-  click's menu (Fit, Home view, Clear selection), each an element over the view that occludes it,
-  so a press on one is its own and never picks. The spike's test presses each.
+- **Overlays** (`silico_app_gpui::overlays`): the ViewCube, top right, with Home view and its
+  menu's ▾ at its left; the triad and the view label, bottom left; the nav bar's Orbit, at the
+  foot, till the rest of the bar comes; and the menus, a right click's (Fit, Home view, Clear
+  selection) and the ViewCube's (Home view, the named views, and the projection). Each occludes
+  the view, so a press, a move, or the wheel on one is its own and never picks, hovers, orbits, or
+  zooms; but for the triad and the label, which leave the mouse to the view. The cube and the triad
+  are painted after the viewport, by the camera it has just drawn, so they're never a frame behind
+  the model; the squares a click on the cube takes, and the label, are laid out before that, so a
+  view that moved asks for a frame more. GPUI draws text upright alone, so a face's label is its
+  glyphs' own outlines (`skrifa`), laid on the face. The menus are gpui-core's `PopupMenu` in its
+  `Popover`, in the app's colours, moved in by the arrow keys and closed by Escape. What the
+  egui app's have and these don't: an icon on the ViewCube menu's Home view, and keys drawn as caps.
 - **Keys** stay GPUI's: the view never has focus. F6 fits, Home is the named view, Ctrl+1 to
   Ctrl+7 (Cmd on macOS) the front, back, left, right, top, bottom, and isometric, and Ctrl+8 Look
   At, the egui app's keys, each an action the View menu lists too; none does anything while the
@@ -352,8 +362,11 @@ no fork.
   app's measures and both apps' Look At take; and what a shown sketch is fitted by, its geometry
   and its box (`sketch::geometry`, `sketch::bounds`), with the words of Fit, Home, and Look At. The
   six camera tests that need no egui (`adversarial_navigate.rs`) moved beside the arithmetic they
-  test. Two sets haven't: `sketch::geometry`'s are in the egui app's sketch tests, and an element
-  found by its alias in its `measures.rs`; both move before that app is removed (step 11).
+  test. Its third part moved what's drawn over the viewport: what a camera sees of the ViewCube,
+  and which square of it gives which view (`view_cube`); the triad's axes and the view label's
+  words (`triad`); their colours and sizes; and the icons (`icons`). Two sets haven't:
+  `sketch::geometry`'s are in the egui app's sketch tests, and an element found by its alias in
+  its `measures.rs`; both move before that app is removed (step 11).
 - **`silico-render`**: both apps draw through its frame API. It holds no camera controls: the
   spike put them here (`navigate`: orbit, pan, and zoom), and step 3's first part moved them to
   `silico-ui` with the rest of the egui app's `navigate` and its view transitions, so the
@@ -441,7 +454,12 @@ eased to, on the test's clock, at 50, 100, and 200 ms, the window asking for eac
 resting, a press ending it and the wheel going on from it; Look At, square to a slanted normal the
 fake kernel is told to give, and in words with no face selected, or one not measured yet (its read
 held), the words gone with the answer in the frames the window asks for alone; the keys doing
-nothing with no document or while the person is asked something; an empty part's view; a block's
+nothing with no document or while the person is asked something; an empty part's view; the
+ViewCube's faces, edges, and corners clicked where each is seen by hand, and pressed by Tab and
+Enter, each view worked by hand; its menu by the pointer and by the keys, the projection among
+its items; with the block brought under the cube, its buttons, and its menu, nothing over it
+hovered, picked, zoomed, or orbited but by a drag on the cube; the view label, which waits for a
+transition to end; a block's
 faces made one a frame when the upload budget is one face
 (`Gpu::set_upload_budget`), the viewport asking for each frame till they're all made, as many
 frames as the block has faces, with no frame asked for by the test; and a move that an element
@@ -452,6 +470,10 @@ edited, saved, opened, switched, and closed by the keys, the buttons, and the di
 question in its words, each of its buttons doing what it says, the window brought forward to ask
 it; the window closed once it's answered; and a document closed while its rebuild is held on the
 kernel.
+`tests/overlays.rs` (Linux's alone) has GPUI's own renderer paint the ViewCube and the triad on
+lavapipe, with no window, and reads the picture back: each face's fill and border, how far its
+label's ink reaches on it as the font's outlines have it, the edges, the axis stubs, and the
+triad's lines and letters, by hand from the prototype's numbers.
 `tests/binary.rs` runs the executable alone, with no workers beside it: exit 2, naming each one
 missing. On Linux it has no screen; on macOS it opens its window, so it runs only in the app's
 macOS lane on GitHub's runners, behind the Metal window's opt-in (`SILICO_METAL_WINDOW=1`),
@@ -563,9 +585,9 @@ app keeps working throughout.
    navigation bar, the view label, Look At, the eased jumps), hover pre-selection, the selection
    rules (Ctrl, the filters, Select Other), box selection, the ground grid, the origin planes,
    and the canvas's menu, hint, and arrows. In parts, each a PR a person can read: the arithmetic
-   moved (section 5); Fit, Home, the named views, Look At, and the eased jumps; then the ViewCube,
-   the triad, the view label, and the rest of the navigation bar; then the selection's and the
-   canvas's.
+   moved (section 5); Fit, Home, the named views, Look At, and the eased jumps; the ViewCube, the
+   triad, and the view label; then the rest of the navigation bar (Pan, Zoom, Fit, Look At, and
+   Display settings); then the selection's and the canvas's.
 4. **The timeline**: its edits (insert, move, remove), its menus and keys, its marks, hover
    linking with the canvas. Before the first edit: the meshes, the shown sketches, and the
    timeline read of the published model (section 4).
