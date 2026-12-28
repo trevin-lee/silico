@@ -1,6 +1,6 @@
 # Design: forces, stresses, and materials
 
-**Status: a design, for review. It changes the document's format, so every choice marked FORMAT is for the maintainer's veto;** Fable decided them on 2026-12-24 (section 12). QM.1, the block, and QM.2, a body's material, are built; the rest isn't (section 11). It gives what a bolted joint (docs/study/bolted-joints.md, #786) and a simulation (docs/ports/fem.md, #777; docs/study/simulation-ux.md, #772) both need from a document, designed once:
+**Status: a design, for review. It changes the document's format, so every choice marked FORMAT is for the maintainer's veto;** Fable decided them on 2026-12-24 (section 12). QM.1, the block, QM.2, a body's material, and QM.3, its mass, are built; the rest isn't (section 11). It gives what a bolted joint (docs/study/bolted-joints.md, #786) and a simulation (docs/ports/fem.md, #777; docs/study/simulation-ux.md, #772) both need from a document, designed once:
 
 - the numbers a document holds today are lengths, angles, proportions, and counts; this adds forces, torques, stresses, densities, and the rest, and says how expressions and parameters read them (sections 1 and 2);
 - a material on each body: where it's kept, what it holds, which body has which, and the library it's copied from (sections 3 and 4);
@@ -225,9 +225,9 @@ Each is `invalid_input` but where it says `reference_broken`, found from the tex
 
 ## 6. Rebuilds, reads, and edits
 
-- **`mass_properties`** gains four keys a body: `material` (an ID or null), `material_from` (`"feature"`, `"part"`, or null), `mass` in grams, and `mass_problem`. `mass` is null where the body has no material, or its material no density, and `mass_problem` is then the error a client can act on. The centre of mass stays right without one, since a body is one material.
+- **`mass_properties`** gains four keys a body: `material` (an ID or null), `material_from` (`"feature"`, `"part"`, or null), `mass` in grams, and `mass_problem`. `mass` is null where the body has no material, or its material no density, and `mass_problem` is then the error a client can act on (section 8). The centre of mass stays right without one, since a body is one material. All four are the read model's own document's, so a published model of an older revision gives that revision's.
 
-  The mass is worked out in integers: the volume's millionths of a mm³, as the fingerprint holds them, times the density's millionths of a kg/m³, over 10¹², rounded once to a millionth of a gram, ties to even. The largest solid the gate takes, a torus of two radii of a kilometre, is 2 × 10²⁵ millionths, and at the largest density the product is 2 × 10³⁶, inside an `i128`.
+  The mass is worked out in integers: the volume's millionths of a mm³, as the fingerprint holds them, times the density's millionths of a kg/m³, over 10¹², rounded once to a millionth of a gram, ties to even. The largest solid the gate takes, a torus of two radii of a kilometre, is 2 × 10²⁵ millionths, and at the largest density the product is 2 × 10³⁶, inside an `i128`. A product past one is of a volume no such solid has, so it's the worker's, refused `protocol_error` as a volume no measure holds is.
 
   ```json
   {"feature": "b0000002", "volume": 36000, "area": 7800, "center_of_mass": [30, 20, 7.5], "material": "s355j216", "material_from": "feature", "mass": 282.6, "mass_problem": null}
@@ -282,6 +282,13 @@ The reason given with a null, a thread's stripping load here:
 {"code": "invalid_input", "message": "b0000001's material a6082t05, \"EN AW-6082-T6\", has no shear_strength, which a thread's stripping load needs", "feature": "b0000001", "elements": [], "elements_total": 0, "parameter": "materials.a6082t05.shear_strength", "cause": null, "suggestion": "set it with set_field (feature a6082t05, field shear_strength), from the material's data sheet", "candidates": [], "ranking": [], "advice": null}
 ```
 
+**`mass_problem`** has the same shape, `candidates` empty. Its `feature`, which its message names, is the one the body starts at, since that's where a body's material is set, and as a study's needs have it (docs/design/simulation.md, 10.3); which body was read is the entry's own `feature`.
+
+| | `parameter` | Message; suggestion |
+|---|---|---|
+| No material | `material` | `b0000001 has no material, which its mass needs`; `set one of the document's materials with set_field: the part's (feature null, field material), or this body's own, where it starts (feature b0000001, field material)`. Where the document has none, `add one to the document's materials with replace_text, then set it with set_field: …`, until QM.4's `add_material` |
+| No density | `materials.<id>.density` | `b0000001's material a6082t05, "EN AW-6082-T6", has no density, which its mass needs`; `set it with set_field (feature a6082t05, field density), in kg/m³, from the material's data sheet`. The unit is said because 7.85, a data sheet's g/cm³, is in the range too |
+
 **What a study's deck is given** (fem.md, millimetres, tonnes, seconds): E and stresses as they are, a density of 7,850 kg/m³ as 7.85 × 10⁻⁹ t/mm³, an expansion of 12 as 1.2 × 10⁻⁵. Each is one division of an integer.
 
 ## 9. Tests
@@ -328,7 +335,7 @@ Each is one PR. 1 to 4 make materials whole; 5 waits for the first field that ho
 |---|---|---|
 | **QM.1** The block (built) | `Density`, `Stress`, `Expansion`; `materials` and both `material`s read, written, checked, outlined, diffed, and undone | Section 5's rows for them; the golden document; every golden before it unchanged |
 | **QM.2** A body's material (built) | Section 3.3's rule; `set_field` and `remove_feature` on a material; `material` moved by an edit's re-linking; `tool_material_dropped` | Section 9's rows for bodies, edits, and booleans |
-| **QM.3** Mass | `mass_properties`' four keys | The masses by hand |
+| **QM.3** Mass (built) | `mass_properties`' four keys | The masses by hand |
 | **QM.4** The library and the tools | The table with every value's two sources; `add_material`, `materials`, `library`; `library_differs` | An agent, given only the server, sets two materials and reads the part's mass; the tools within their bytes |
 | **QM.5** Forces, torques, and stresses | `Force`, `Torque`; the force exponent, the nine words, the three parameter kinds | Section 9's expressions, on both platforms, with the first joint or study field that takes one |
 
@@ -356,6 +363,7 @@ By Fable on 2026-12-24, on the options in the study and this draft, **the mainta
 | **5:** a `material` on a feature with a `base` refused in words that say where the body's is and what's there, never to set it there (QM.2, 2026-12-25) | words, free |
 | **3.4:** the base's, with a warning | a rule of reads; refusing later would fail files that check today, so before the first release |
 | **4:** the library, and `library_differs` | rows are data; a shipped row's name stays |
+| **8:** `mass_problem` naming the feature the body starts at, in the words there (QM.3, 2026-12-27) | words, free |
 | **7:** three tools in 6,000 bytes | free before the first release |
 
 **Hardest to undo:** the units, the unit words, the material's key names, and the two `material` fields. **Fable is least sure of** the part's default, the format's first inherited value, against D6's "a document says everything it means"; torque in N·m; and refusing `load - 200`, which people used to a length's rule will type.
