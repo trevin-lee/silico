@@ -1,5 +1,5 @@
-# Temporary, on a branch that's never merged: the seed-72 hole's test and its proofs, which of
-# two grooves alike is named by the code as it is, and the port note's counts of points.
+# Temporary, on a branch that's never merged: the port note's counts of points, by the probe that
+# made them, as the code is and with the step that was taken out.
 name: bolted probe
 on:
   push:
@@ -10,23 +10,19 @@ env:
   NEXTEST_PROFILE: ci
   CARGO_INCREMENTAL: "0"
 jobs:
-  again:
+  points:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: ./.github/actions/prepare
         with:
           rust-key: gate
-      - name: The hole's test and its proofs, the grooves, and the points
+      - name: The points
         working-directory: ${{ env.SILICO_GATE_TREE }}
         run: |
           pixi run occt | tail -1
-          H=crates/silico-kernel/tests/adversarial_bolted_holes.rs
           N=crates/silico-kernel/src/nearest.rs
-          HOLE=a_hole_that_ends_in_a_ball_across_a_port_reads_short_by_a_hair_at_most
-          READING=a_reading_that_no_hole_has_is_caught
-          bad=0
           put() {
             python3 -I -c 'import sys
           path, old, new = sys.argv[1:]
@@ -34,34 +30,6 @@ jobs:
           assert text.count(old) == 1, (text.count(old), old)
           open(path, "w", encoding="utf-8").write(text.replace(old, new))' "$@"
           }
-          # tests: runs the two; their lines go to $log.
-          log="$RUNNER_TEMP/log"
-          tests() {
-            pixi run -- cargo nextest run -p silico-kernel --test all_geometry \
-              -E "test($HOLE) | test($READING)" --no-fail-fast --status-level all --final-status-level none >"$log" 2>&1 || true
-            grep -a '^error' -A 12 "$log" | head -60 || true
-            grep -a 'PASS\|FAIL\|Summary\|value: ' "$log" | cut -c1-400 || true
-          }
-          must() {
-            if grep -aq "$1 .*$2" "$log"; then echo "PROOF $3: $2 is $1, as it must be"; else echo "PROOF $3: $2 ISN'T $1"; bad=1; fi
-          }
-          echo "== as it is"
-          cat probe/zz_tie.rs >>crates/silico-kernel/tests/nearest_faces.rs
-          tests; must PASS "$HOLE" "as it is"; must PASS "$READING" "as it is"
-          grep -n 'at_least > least' $N
-          pixi run -- cargo test -q -p silico-kernel --test all_geometry zz_tie -- --nocapture >"$RUNNER_TEMP/tie" 2>&1 || true
-          grep -a '^T [0-9]' "$RUNNER_TEMP/tie" | head -8 || true
-          grep -a '^T the\|^error\|panicked\|test result' "$RUNNER_TEMP/tie" || true
-          git checkout -q HEAD -- crates
-          echo "== the wall's own check with no allowance"
-          put $H 'let level = self.ends_at(at);' 'let level = -at.mm();'
-          tests; must FAIL "$HOLE" "holds"; must FAIL "$READING" "holds"
-          git checkout -q HEAD -- crates
-          echo "== the level's check with none"
-          put $H 'made.ends_at(at) - level' '-at.mm() - level'
-          tests; must FAIL "$HOLE" "the level"; must PASS "$READING" "the level"
-          git checkout -q HEAD -- crates
-          echo "== points"
           put $N 'let along = part.there.min(end.along - inset);' 'let along = if ZZ_OLD.load(std::sync::atomic::Ordering::Relaxed) { part.there.clamp(start.along + inset, end.along - inset) } else { part.there.min(end.along - inset) };'
           put $N '    Ok(nearest)
           }' '    ZZ_POINTS.store(measured, std::sync::atomic::Ordering::Relaxed);
@@ -71,7 +39,9 @@ jobs:
           put crates/silico-kernel/src/lib.rs 'pub use nearest::nearest_faces;' 'pub use nearest::{ZZ_OLD, ZZ_POINTS, nearest_faces};'
           cp probe/zz_points.rs crates/silico-kernel/tests/zz_points.rs
           printf 'mod zz_points;\n' >>crates/silico-kernel/tests/all_geometry.rs
-          timeout 4500 pixi run -- cargo test -p silico-kernel --test all_geometry zz_points -- --nocapture 2>&1 \
-            | grep -a --line-buffered '^P \|^error\|^  *-->\|panicked\|test result' || true
-          git checkout -q HEAD -- crates
-          exit $bad
+          pixi run -- cargo test -p silico-kernel --test all_geometry zz_points -- --nocapture >"$RUNNER_TEMP/points" 2>&1 || true
+          grep -a '^P ' "$RUNNER_TEMP/points" || true
+          # The table's counts, each by the code as it is and with the step: green, and it stands.
+          got=$(grep -a '^P ' "$RUNNER_TEMP/points" | sed -E 's/.*: ([0-9]+) points.*/\1/' | tr '\n' ' ')
+          echo "COUNTS $got"
+          test "$got" = "0 0 512 512 512 512 972 972 6992 6992 10488 10488 " || { tail -60 "$RUNNER_TEMP/points"; exit 1; }

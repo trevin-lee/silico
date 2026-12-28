@@ -1,11 +1,13 @@
-//! Temporary: how many points a request measures from (docs/ports/measure.md's table), as r4's
-//! probe of 2026-12-24 asked it.
-use super::bolted_parts::{Part, cone, rod};
+//! Temporary: how many points a request measures from (docs/ports/measure.md's table), by the
+//! probe that made the table (bj-tools/r4/zz_probe.rs, 2026-12-24).
+use super::bolted_parts::{cone, rod};
 use silico_kernel::{
-    Primitive, Shape, boolean, describe_whole, fillet, make, make_faces, nearest_faces, revolution,
+    Primitive, Shape, boolean, copies, describe_whole, fillet, make, make_faces, nearest_faces,
+    revolution,
 };
 use silico_protocol::{
-    Axis, AxisLine, BooleanOp, Curve, FaceFrame, FaceRegions, Region, SketchPlane, Surface, Topology,
+    Axis, AxisLine, BooleanOp, CopiesOp, Curve, FaceFrame, FaceRegions, Placement, Region,
+    SketchPlane, Surface,
 };
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
@@ -13,18 +15,25 @@ use std::sync::atomic::Ordering::Relaxed;
 
 fn kind(s: &Surface) -> String { format!("{s:?}").split([' ', '{']).next().unwrap().to_owned() }
 
-fn drilled_at(part: Part, from: [f64; 3], out: [f64; 3], deep: f64, radius: f64) -> Part {
+fn drill(from: [f64; 3], out: [f64; 3], deep: f64, radius: f64) -> Shape {
     // A hole with a drill's point of 118 degrees, from `from` against `out`.
     let faces = |tip: f64| {
         let high = radius / libm::tan(59f64.to_radians());
-        let c = [[tip - high, 0.0], [tip, radius], [tip + deep + 5.0, radius], [tip + deep + 5.0, 0.0]];
+        let c = [[tip - high, 0.0], [tip + deep + 5.0, 0.0], [tip + deep + 5.0, radius], [tip, radius]];
         let sides = (0..4).map(|n| Curve::Line { start: c[n], end: c[(n + 1) % 4] }).collect();
         let x = out;
         let y = if out[2].abs() > 0.9 { [1.0, 0.0, 0.0] } else { let l = (out[0] * out[0] + out[1] * out[1]).sqrt(); [-out[1] / l, out[0] / l, 0.0] };
         make_faces(&FaceRegions { plane: SketchPlane::Face(FaceFrame { origin: from, x, y }), regions: vec![Region { outer: sides, holes: vec![] }] }).unwrap().shape
     };
     let axis = Axis { origin: from, direction: out };
-    part.less(&revolution(&faces(-deep), &axis, 0.7, TAU).unwrap().shape)
+    revolution(&faces(-deep), &axis, 0.7, TAU).unwrap().shape
+}
+
+/// `tool` cut from `base` on a grid 20 apart, in one boolean.
+fn repeated(base: &Shape, tool: &Shape, nx: usize, ny: usize) -> Shape {
+    let at = (0..nx * ny).skip(1).map(|n| Placement::Translation { offset: [20.0 * (n / ny) as f64, 20.0 * (n % ny) as f64, 0.0] });
+    let at: Vec<Placement> = at.collect();
+    copies(CopiesOp::Cut, base, tool, &at, true).unwrap().shape
 }
 
 #[test]
@@ -32,10 +41,7 @@ fn zz_points() {
     let grid = |nx: usize, ny: usize| (0..nx).flat_map(move |i| (0..ny).map(move |j| [10.0 + 20.0 * i as f64, 10.0 + 20.0 * j as f64]));
     let plate = |nx: usize, ny: usize, thick: f64, tool: &dyn Fn([f64; 2]) -> Shape| {
         let block = make(&Primitive::Box { dx: 20.0 * nx as f64, dy: 20.0 * ny as f64, dz: thick }).unwrap();
-        // One boolean a row, so that a thousand holes are cut in minutes.
-        let mut whole = block;
-        for at in grid(nx, ny) { whole = boolean(BooleanOp::Cut, &whole, &tool(at)).unwrap().shape; }
-        whole
+        repeated(&block, &tool([10.0, 10.0]), nx, ny)
     };
     let lines_of = |shape: &Shape, nx: usize, ny: usize, thick: f64| -> Vec<AxisLine> {
         let about = describe_whole(shape).unwrap();
@@ -75,11 +81,8 @@ fn zz_points() {
     let s = plate(10, 10, 12.0, &sunk(12.0));
     time("countersunk", &s, lines_of(&s, 10, 10, 12.0));
     // Between the holes, blind ones with a drill's point, 14 off.
-    let mut blind = plate(10, 10, 40.0, &through(40.0));
-    for i in 0..9 { for j in 0..9 {
-        let part = Part { description: describe_whole(&blind).unwrap(), topology: Topology::default(), shape: blind };
-        blind = drilled_at(part, [20.0 + 20.0 * i as f64, 20.0 + 20.0 * j as f64, 40.0], [0.0, 0.0, 1.0], 25.0, 5.0).shape;
-    } }
+    let blind = plate(10, 10, 40.0, &through(40.0));
+    let blind = repeated(&blind, &drill([20.0, 20.0, 40.0], [0.0, 0.0, 1.0], 25.0, 5.0), 9, 9);
     time("blind between", &blind, lines_of(&blind, 10, 10, 40.0));
     let s = plate(40, 25, 12.0, &sunk(12.0));
     time("a thousand countersunk", &s, lines_of(&s, 40, 25, 12.0));
