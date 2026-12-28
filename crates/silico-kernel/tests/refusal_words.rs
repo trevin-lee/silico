@@ -22,7 +22,7 @@ use super::pattern_docs::{
 };
 use super::plane_docs::{TOP, angled, mirror, on_face};
 use super::rebuilt::{built, id};
-use super::sweeps::{TEN, box_at, one_side, pad, pocket, polygon, rectangle};
+use super::sweeps::{TEN, box_at, circles, one_side, pad, pocket, polygon, rectangle};
 
 use silico_core::ErrorCode;
 use silico_core::recompute::{FeatureOutcome, Model};
@@ -467,7 +467,9 @@ fn a_bore_that_leaves_no_face_of_its_own_is_refused_not_built_without_its_hole()
         assert_close("by hand", by_hand, right, 1e-11);
         let model = built(&bored(outline, n, high, bore));
         if let Some(FeatureOutcome::Built { .. }) = model.outcome(&id("k0000001")) {
-            assert_close("mended", summary(&model, "k0000001").volume, right, 1e-9);
+            // OCCT's patterns are up to a part in a million short of by hand; a bore lost is
+            // over by more than a tenth.
+            assert_close("mended", summary(&model, "k0000001").volume, right, 1e-6);
             continue;
         }
         assert_said(
@@ -486,6 +488,41 @@ fn a_bore_that_leaves_no_face_of_its_own_is_refused_not_built_without_its_hole()
     assert_close("by hand", right, 55_225.158_709_9, 1e-11);
     let model = built(&bored(&disc, 11, 13.333333, 14.0));
     assert_close("bored", summary(&model, "k0000001").volume, right, 5e-8);
+}
+
+#[test]
+fn the_bores_lost_as_cylinders_are_right_drawn_as_a_pocket_or_a_hole() {
+    // The rule never asks a hole, and a pocket drawn on its base's own face could keep its flat
+    // end there with its bore gone. Neither is lost here: each the volume by hand, to the part
+    // in a million OCCT's patterns are right to.
+    let disc = [[0.0, 0.0], [40.0, 0.0], [33.65, 21.626]];
+    let ring = [
+        [0.9525, 0.0],
+        [3.175, 0.0],
+        [2.4322, 2.0409],
+        [0.7297, 0.6123],
+    ];
+    for (outline, n, high, bore, across) in [
+        (&disc[..], 11, 13.333, 14.0, "28"),
+        (&ring[..], 9, 1.0583, 1.4287, "2.8574"),
+    ] {
+        let right = bored_by_hand(outline, n, high, bore);
+        // The sector, its pad, and the pattern, then the bore up from the pattern's underside.
+        let pattern = &bored(outline, n, high, bore)[..3];
+        let round = circles("s0000009", "xy", &[([0.0, 0.0], bore)]);
+        let middle = at("s0000009", "xy", &[[0.0, 0.0]]);
+        let up = through(true);
+        for bore in [
+            [round, pocket("k0000009", "n0000001", "s0000009", &up)],
+            [
+                middle,
+                hole("k0000009", "n0000001", "s0000009", across, NONE, &up),
+            ],
+        ] {
+            let model = built(&with(pattern.to_vec(), &bore));
+            assert_close(&bore[1], summary(&model, "k0000009").volume, right, 1e-6);
+        }
+    }
 }
 
 #[test]
