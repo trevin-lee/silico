@@ -1,5 +1,5 @@
-# Temporary, on a branch that's never merged: BJ.2's code built and tested before its reviewers
-# read it, and holes made at random, many of them.
+# Temporary, on a branch that's never merged: the mutation tests' misses in BJ.2, each wrong
+# version put in, and the test that must fail for it.
 name: bolted probe
 on:
   push:
@@ -10,61 +10,7 @@ env:
   NEXTEST_PROFILE: ci
   CARGO_INCREMENTAL: "0"
 jobs:
-  lint:
-    if: false
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: ./.github/actions/prepare
-        with:
-          rust-key: gate-lint
-      - name: fmt and clippy
-        working-directory: ${{ env.SILICO_GATE_TREE }}
-        run: |
-          pixi run -- cargo fmt --check | head -150; fmt=${PIPESTATUS[0]}
-          pixi run -- cargo clippy --keep-going -p silico-core -p silico-protocol -p silico-kernel --all-targets --all-features -- -D warnings
-          test "$fmt" = 0 || { echo "FMT failed"; exit 1; }
-  test:
-    if: false
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: ./.github/actions/prepare
-        with:
-          rust-key: gate
-      - name: The joints' tests
-        id: joints
-        working-directory: ${{ env.SILICO_GATE_TREE }}
-        env:
-          PROPTEST_RNG_SEED: "20261021"
-        run: |
-          pixi run occt | tail -1
-          pixi run -- cargo nextest run -p silico-core -p silico-protocol -p silico-kernel \
-            -E 'test(/bolted|nearest|joined|lines|frames|refusal|settled|barrel|^determinism/) & !test(/planegcs|bspline|every_face_that_cant_be_meshed/)' \
-            --no-fail-fast --status-level fail --final-status-level slow
-          md5sum tests/determinism/joint-reference.json
-          pixi run -- cargo nextest run -p silico-kernel -E 'test(a_hole_of_any_shape_is_read_as_it_was_made)' \
-            --final-status-level all 2>&1 | grep -a 'PASS\|FAIL\|TIMEOUT' || true
-      - name: Holes at random
-        if: ${{ !cancelled() }}
-        working-directory: ${{ env.SILICO_GATE_TREE }}
-        run: |
-          T=crates/silico-kernel/tests
-          cat probe/zz_holes.rs >>$T/adversarial_bolted_holes.rs
-          for which in new old more last; do
-            secs=900
-            case $which in more|last) secs=600 ;; esac
-            ZZ_SECS=$secs pixi run -- cargo test -p silico-kernel --test all_geometry zz_$which -- --nocapture --test-threads 4 >"$RUNNER_TEMP/$which" 2>&1 || true
-            grep -a '^error' -A 12 "$RUNNER_TEMP/$which" | head -100 || true
-            grep -a '^P [^n]\|test result\|panicked at crates' "$RUNNER_TEMP/$which" | cut -c1-2600 | sort | uniq -c | sort -rn | head -60
-            grep -a '^P near' "$RUNNER_TEMP/$which" | cut -c1-600 || true
-          done
-          git checkout -q $T/adversarial_bolted_holes.rs
-  proof:
-    needs: lint
-    if: ${{ !cancelled() }}
+  misses:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
@@ -72,27 +18,33 @@ jobs:
       - uses: ./.github/actions/prepare
         with:
           rust-key: gate
-      - name: The new tests without what they hold, which must fail
+      - name: The joints' tests, and which of two grooves alike is named
         working-directory: ${{ env.SILICO_GATE_TREE }}
         env:
           PROPTEST_RNG_SEED: "20261021"
         run: |
           pixi run occt | tail -1
-          T=crates/silico-kernel/tests
-          CODE=crates/silico-core/src/bolted
+          cat probe/zz_tie.rs >>crates/silico-kernel/tests/nearest_faces.rs
+          pixi run -- cargo nextest run -p silico-core -p silico-protocol -p silico-kernel \
+            -E 'test(/bolted|nearest|lines|refusal|frames/) & !test(/planegcs|bspline|every_face_that_cant_be_meshed|zz_/)' \
+            --no-fail-fast --status-level fail --final-status-level slow
+          pixi run -- cargo test -q -p silico-kernel --test all_geometry zz_tie -- --nocapture 2>&1 | grep -a '^T \|^error\|panicked' >"$RUNNER_TEMP/tie" || true
+          head -12 "$RUNNER_TEMP/tie"; tail -1 "$RUNNER_TEMP/tie"
+      - name: Each wrong version, whose test must fail
+        if: ${{ !cancelled() }}
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          git checkout -q HEAD -- crates
           missing=0
-          # What's run is in the tree; the tests that must fail in it follow its name.
+          # prove NAME PACKAGE TARGET TESTS... : what's in the tree is wrong; each of TESTS must fail.
           prove() {
-            what=$1; shift
-            log="$RUNNER_TEMP/proof-$what"
-            echo "::group::$what"
-            git diff --stat HEAD
-            pixi run -- cargo nextest run -p silico-kernel -E 'test(/bolted/)' \
+            what=$1; package=$2; target=$3; shift 3
+            log="$RUNNER_TEMP/proof"
+            git diff --unified=0 -- crates | grep '^[-+] ' || true
+            pixi run -- cargo nextest run -p "$package" $target -E 'test(/nearest|lines|not_settled|bolted_holes::a_/) & !test(/a_hole_of_any_shape|bspline/)' \
               --no-fail-fast --status-level fail --final-status-level fail >"$log" 2>&1 || true
-            grep -a '^error' -A 12 "$log" | head -100 || true
-            grep -a 'FAIL\|Summary\|panicked at\|^  left\|^ right\|^assertion' -A 2 "$log" | cut -c1-700 | head -160 || true
-            echo "::endgroup::"
-            grep -a 'Summary' "$log" | head -1 || true
+            grep -a '^error' -A 8 "$log" | head -40 || true
+            grep -a ' FAIL \| TIMEOUT \|Summary' "$log" | sort -u | cut -c1-200 | head -30 || true
             for name in "$@"; do
               if grep -aq "FAIL.*$name" "$log"; then
                 echo "PROOF $what: $name fails, as it must"
@@ -100,14 +52,60 @@ jobs:
                 echo "PROOF $what: $name DOESN'T FAIL"; missing=1
               fi
             done
-            git checkout -q HEAD -- "$T" "$CODE"
+            git checkout -q HEAD -- crates
           }
-          cat probe/zz_one.rs >>$T/adversarial_bolted_holes.rs
-          pixi run -- cargo test -p silico-kernel --test all_geometry zz_one -- --nocapture 2>&1 | grep -a '^Q \|^error\|panicked\|test result' -A 6 | cut -c1-1500 || true
-          git checkout -q HEAD -- "$T"
-
-          sed -i 's/leaning.filter(|by| by.ndeg() != 0)?;/leaning.filter(|by| by.ndeg() >= 0)?;/' $CODE/hole.rs
-          test "$(git diff --numstat -- $CODE | cut -f1)" = 1
-          prove edge-on an_uneven_end_reads_the_same_whichever_way_up_it_is
-
+          # put FILE OLD NEW: OLD, which is there once, made NEW.
+          put() {
+            python3 -I -c 'import sys
+          path, old, new = sys.argv[1:]
+          text = open(path, encoding="utf-8").read()
+          assert text.count(old) == 1, (text.count(old), old)
+          open(path, "w", encoding="utf-8").write(text.replace(old, new))' "$@"
+          }
+          N=crates/silico-kernel/src/nearest.rs
+          H=crates/silico-kernel/tests/adversarial_bolted_holes.rs
+          PASSED=a_face_is_passed_over_only_once_another_is_a_nanometre_nearer
+          FLAT=a_face_as_far_all_along_takes_the_most_points
+          LONG=a_line_of_kilometres_is_settled_beside_a_place_at_its_end
+          put $N 'at_least > least + NANOMETRE' 'at_least >= least + NANOMETRE'
+          prove "92 >=" silico-kernel --lib $PASSED
+          put $N 'at_least > least + NANOMETRE' 'at_least == least + NANOMETRE'
+          prove "92 ==" silico-kernel --lib $PASSED
+          put $N 'at_least > least + NANOMETRE' 'at_least > least - NANOMETRE'
+          prove "92 -" silico-kernel --lib $PASSED
+          put $N 'near.far < best.far' 'near.far <= best.far'
+          prove "175 <=" silico-kernel --lib $FLAT
+          put $N 'beat + NANOMETRE' 'beat - NANOMETRE'
+          prove "185 -" silico-kernel --lib a_face_that_may_be_as_near_as_another_is_measured_till_it_is_shown_not_to_be
+          put $N 'end.along - inset' 'end.along + inset'
+          prove "192 +" silico-kernel --lib $LONG
+          put $N 'end.along - inset' 'end.along / inset'
+          prove "192 /" silico-kernel --lib $LONG
+          put $N 'part.there.min(end.along - inset)' 'part.there'
+          prove "192 no bound" silico-kernel --lib $LONG
+          put crates/silico-protocol/src/nearest.rs 'lines.len() > MAX_LINES' 'lines.len() >= MAX_LINES'
+          prove "55 >=" silico-protocol "" lines_are_one_to_a_thousand
+          put crates/silico-protocol/src/refusal.rs 'Refusal::NearestNotSettled { face, .. } => vec![ElementRef::face(*face)],' ''
+          prove "536 no arm" silico-protocol "" a_line_not_settled_names_the_face
+          put crates/silico-core/src/lines.rs 'if part.is_nan() { 0.0 } else { part }' 'part'
+          prove "a segment of no length" silico-core --lib segments_are_as_far_apart_as_their_nearest_places
+          # Two at once, in what's built from the tests' files.
+          put $N 'at_least > least + NANOMETRE' 'at_least > least - NANOMETRE'
+          put $H 'if is_ball { foot } else { level }' 'level'
+          prove "92 - on a plate, and a ball's end held to a micrometre" silico-kernel "--test all_geometry" \
+            a_cone_a_hair_nearer_than_a_flat_side_is_not_passed_over \
+            a_hole_that_ends_in_a_ball_across_a_port_reads_short_by_a_hair_at_most \
+            a_reading_that_no_hole_has_is_caught
+          # What would name the first of two grooves alike, were it wanted.
+          cat probe/zz_tie.rs >>crates/silico-kernel/tests/nearest_faces.rs
+          put $N 'at_least > least + NANOMETRE' 'at_least > least + NEAREST_WITHIN'
+          pixi run -- cargo test -q -p silico-kernel --test all_geometry nearest_faces:: -- --nocapture 2>&1 | grep -a '^T the\|^error\|panicked\|test result' || true
+          git checkout -q HEAD -- crates
           exit $missing
+      - name: fmt and clippy
+        if: ${{ !cancelled() }}
+        working-directory: ${{ env.SILICO_GATE_TREE }}
+        run: |
+          pixi run -- cargo fmt --check | head -50; test "${PIPESTATUS[0]}" = 0
+          pixi run -- cargo clippy --keep-going -p silico-core -p silico-protocol -p silico-kernel --all-targets --all-features -- -D warnings 2>&1 | tail -40
+          test "${PIPESTATUS[0]}" = 0
