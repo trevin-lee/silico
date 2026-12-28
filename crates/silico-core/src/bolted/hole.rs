@@ -476,12 +476,11 @@ fn short(by: f64) -> f64 {
     (by + PI).rem_euclid(TAU) - PI
 }
 
-/// Whether `at` is in what a round `surface` goes about, or on it. None is in a ring's.
-fn is_within(surface: &Surface, at: [f64; 3]) -> bool {
+/// How far in the whole of a cylinder or a cone `at` is from its side: in no other surface.
+fn within(surface: &Surface, at: [f64; 3]) -> f64 {
     let off = |axis: &Axis| point_to_line(at, axis.origin, axis.direction);
-    let spare = match surface {
+    match surface {
         Surface::Cylinder { axis, radius } => radius - off(axis),
-        Surface::Sphere { axis, radius } => radius - norm(sub(at, axis.origin)),
         Surface::Cone {
             axis,
             radius,
@@ -490,9 +489,17 @@ fn is_within(surface: &Surface, at: [f64; 3]) -> bool {
             let along = dot(sub(at, axis.origin), axis.direction);
             radius + along * libm::tan(*half_angle) - off(axis)
         }
-        _ => return false,
-    };
-    nm(spare) >= -MEETS
+        _ => f64::NEG_INFINITY,
+    }
+}
+
+/// How far apart two lines are.
+fn apart(a: &Axis, b: &Axis) -> f64 {
+    if parallel(a.direction, b.direction) {
+        return point_to_line(b.origin, a.origin, a.direction);
+    }
+    let square = normalize(cross(a.direction, b.direction));
+    dot(sub(b.origin, a.origin), square).abs()
 }
 
 /// How far past the middle of `by`, a port or a ball, `at` is along `out`: none for any other.
@@ -527,6 +534,45 @@ impl Turn {
 
     fn takes(&self, to: f64) -> bool {
         self.along(to) <= self.by.abs()
+    }
+}
+
+/// What a rod down a hole may go out into: a port or a ball across it, or more of the hole, or
+/// of one beside it.
+struct Hollow<'a> {
+    /// Its wall: of a port, each face of its cylinder, since a slot along it parts them.
+    walls: Vec<u32>,
+    surface: &'a Surface,
+    axis: &'a Axis,
+    /// Whether it goes the way the rod does.
+    is_along: bool,
+    /// Which way its axis goes, and from where to where along that each of its walls does.
+    way: [f64; 3],
+    spans: Vec<[f64; 2]>,
+    /// The turns about its axis of those of its edges that go farther than its middle.
+    turns: Vec<Turn>,
+}
+
+impl Hollow<'_> {
+    /// Whether `at` is beside a wall of it, between that one's ends.
+    fn is_beside(&self, at: [f64; 3]) -> bool {
+        let along = nm(dot(sub(at, self.axis.origin), self.way));
+        let is_in = |&[from, to]: &[f64; 2]| nm(from) - along <= MEETS && along - nm(to) <= MEETS;
+        self.spans.iter().any(is_in)
+    }
+
+    /// Whether `at` is in it: what a drill takes, it takes from side to side, so all that's
+    /// beside its wall is gone.
+    fn holds(&self, at: [f64; 3]) -> bool {
+        nm(within(self.surface, at)) >= -MEETS && self.is_beside(at)
+    }
+
+    /// Whether its far side is there at `at`, on it, and not cut away with all that's past it, as
+    /// a channel's is.
+    fn is_there(&self, at: [f64; 3]) -> bool {
+        let to = angle(self.axis, sub(at, self.axis.origin));
+        let is_ball = matches!(self.surface, Surface::Sphere { .. });
+        is_ball || self.turns.iter().any(|turn| turn.takes(to))
     }
 }
 
@@ -1322,58 +1368,160 @@ impl<'a> Read<'a> {
         Some(near.min(least(off, is_whole)))
     }
 
-    /// How far along `out` a rod of `radius` about `axis`, gone into `by`, a port or a ball
-    /// across it, meets that one's far side: none if it isn't one, or doesn't stop it.
-    ///
-    /// It's the least, round the rod's side, of where its lines leave it: those in from its side
-    /// leave what's round farther out. A line that comes out where there's none of that side, as
-    /// where a groove is cut along a hole's mouth, is stopped by nothing there, nor one that
-    /// comes out into what's cut in it, the rest of the hole or anything else that's round.
-    fn far_side(&self, by: u32, axis: &Axis, radius: f64, out: [f64; 3]) -> Option<f64> {
-        let surface = self.surface(by)?;
-        let its = match surface {
-            Surface::Cylinder { axis: its, .. } if !parallel(its.direction, out) => Some(its),
-            Surface::Sphere { .. } => None,
+    /// `face` as what a rod of `radius` about `axis` may go out into along `out`: none if it's no
+    /// port or ball, nor round about the axis, or is nowhere near the rod.
+    fn hollow(&self, face: u32, axis: &Axis, radius: f64, out: [f64; 3]) -> Option<Hollow<'a>> {
+        let surface = self.surface(face)?;
+        let (its, off) = match surface {
+            Surface::Cylinder { axis: its, radius } => (its, apart(axis, its) - radius),
+            Surface::Sphere { axis: its, .. } => (its, 0.0),
+            Surface::Cone { axis: its, .. } if one_line(axis, its) => (its, 0.0),
             _ => return None,
         };
-        // Its edges that go farther along `out` than this from its middle.
-        let edges_past = |least: i64| -> Vec<u32> {
-            let goes = |edge: &u32| {
-                let mut places = self.places(slice::from_ref(edge));
-                places.any(|at| past_middle(surface, at, out).is_some_and(|by| nm(by) > least))
+        if off > radius {
+            return None;
+        }
+        let is_ball = matches!(surface, Surface::Sphere { .. });
+        let is_along = !is_ball && parallel(its.direction, out);
+        let way = if is_along { out } else { its.direction };
+        let faces = self.merged.iter().filter_map(|face| face.pieces.first());
+        let is_part = |other: u32| !is_along && self.one_cylinder(face, other);
+        let is_its = |&other: &u32| self.one(face, other) || is_part(other);
+        let walls: Vec<u32> = faces.copied().filter(is_its).collect();
+        let back = out.map(|c| -c);
+        let span = |&wall: &u32| {
+            if is_ball {
+                return [f64::NEG_INFINITY, f64::INFINITY];
+            }
+            // More of a hole, with no edge of its own at its near end, is open from the far side
+            // of whatever cut that.
+            let is_open = is_along
+                && self.far_end(wall, its, back).is_err_and(|ends| {
+                    let mut ends = ends.into_iter();
+                    ends.all(|edge| self.circle(edge, its).is_none())
+                });
+            let from = if is_open {
+                f64::NEG_INFINITY
+            } else {
+                self.starts(wall, its, way)
             };
-            let edges = self.edges(by).iter().copied();
-            edges.filter(goes).collect()
+            [from, self.goes(wall, its, way)]
         };
+        let spans = walls.iter().map(span).collect();
         // One that's all before the middle, as the hole's own is, goes round none of its far
         // side.
-        let round = edges_past(-MEETS);
-        let past = edges_past(MEETS);
-        // Each with how far it goes.
-        let into: Vec<(&Surface, i64)> = self
-            .all_past(&past, by)
-            .into_iter()
-            .filter_map(|face| Some((self.surface(face)?, nm(self.goes(face, axis, out)))))
-            .collect();
+        let goes = |edge: &u32| {
+            let mut places = self.places(slice::from_ref(edge));
+            places.any(|at| past_middle(surface, at, out).is_some_and(|past| nm(past) > -MEETS))
+        };
+        let edges = walls.iter().flat_map(|&wall| self.edges(wall)).copied();
+        let turns = edges.filter(goes).filter_map(|edge| self.turn(edge, its));
+        let turns = turns.collect();
+        Some(Hollow {
+            walls,
+            surface,
+            axis: its,
+            is_along,
+            way,
+            spans,
+            turns,
+        })
+    }
+
+    /// What `from`, a port or a ball that a rod of `radius` about `axis` goes across along `out`,
+    /// opens into where the rod may go on. Not a ball, since what's left of one doesn't say how
+    /// much of it there was.
+    ///
+    /// Nor the outside of a body or a boss, which is round too. That's told by what's in it:
+    /// nothing is in what's been taken out of a body, so what an edge of `from` is well inside,
+    /// between its ends, is solid.
+    fn opens_into(
+        &self,
+        from: &Hollow,
+        axis: &Axis,
+        radius: f64,
+        out: [f64; 3],
+    ) -> Vec<Hollow<'a>> {
+        /// So far in, in nanometres, isn't on its side, however an edge there was worked out.
+        const WELL_IN: i64 = 1_000;
+        let walls = from.walls.iter();
+        let past = walls.flat_map(|&wall| self.all_past(self.edges(wall), wall));
+        let past: BTreeSet<u32> = past.collect();
+        let into = past.into_iter().filter_map(|face| {
+            let into = self.hollow(face, axis, radius, out)?;
+            let (its, way) = (into.axis, into.way);
+            let (starts, goes) = (self.starts(face, its, way), self.goes(face, its, way));
+            let is_in = |at: [f64; 3]| {
+                let along = dot(sub(at, its.origin), way);
+                nm(within(into.surface, at)) > WELL_IN && along > starts && along < goes
+            };
+            let mut others = from.walls.iter().flat_map(|&wall| {
+                let edges = self.edges(wall).iter().copied();
+                edges.filter(move |&edge| self.past(edge, wall) != Some(face))
+            });
+            let is_solid = self.is_shaft(face, its)
+                || others.any(|edge| self.places(&[edge]).any(is_in));
+            let is_ball = matches!(into.surface, Surface::Sphere { .. });
+            (!is_ball && !is_solid).then_some(into)
+        });
+        into.collect()
+    }
+
+    /// How far along `out` a rod of `radius` about `axis`, gone into `by`, a port or a ball
+    /// across it, meets that one's far side, or the far side of what it goes on into from there:
+    /// none if it isn't one, or doesn't stop it.
+    ///
+    /// It's the least, round the rod's side, of where its lines come out: those in from its side
+    /// come out of what's round farther on. A line that comes out where there's none of that
+    /// side, as where a groove is cut along a hole's mouth, is stopped by nothing there, nor one
+    /// that comes out into more of the hole; and one that comes out in another port goes on to
+    /// the far side of that. One past the end of a port's own wall, over a drill's point, goes
+    /// no farther than the port's middle: it does, but by how much isn't worked out.
+    fn far_side(&self, by: u32, axis: &Axis, radius: f64, out: [f64; 3]) -> Option<f64> {
+        let first = self.hollow(by, axis, radius, out);
+        // With what that opens into, and what each of those does, each once.
+        let mut hollows = vec![first.filter(|by| !by.is_along)?];
+        let mut asked = 0;
+        while let Some(from) = hollows.get(asked) {
+            asked += 1;
+            if from.is_along {
+                continue;
+            }
+            let into = self.opens_into(from, axis, radius, out).into_iter();
+            let is_new = |into: &Hollow| {
+                let mut met = hollows.iter().flat_map(|met| &met.walls);
+                !met.any(|wall| into.walls.contains(wall))
+            };
+            let into: Vec<Hollow> = into.filter(is_new).collect();
+            hollows.extend(into);
+        }
         let rod = Ruled::rod(axis, radius, out);
         let leaves = |part: f64| {
             let turn = part * TAU;
-            let Some([_, far]) = rod.meets(surface, turn) else {
-                return f64::INFINITY;
-            };
             let [start, up] = rod.line(turn);
-            let at = [0, 1, 2].map(|i| start[i] + far * up[i]);
-            let is_there = its.is_none_or(|its| {
-                let to = sub(at, its.origin);
-                round.iter().any(|&edge| self.turns_past(edge, its, to))
-            });
-            let goes_on =
-                |&(face, to): &(&Surface, i64)| nm(far) - to <= MEETS && is_within(face, at);
-            if is_there && !into.iter().any(goes_on) {
-                far
-            } else {
-                f64::INFINITY
+            let on = |far: f64| [0, 1, 2].map(|i| start[i] + far * up[i]);
+            let mut left: Vec<&Hollow> = hollows.iter().rev().collect();
+            let mut next = left.pop();
+            let mut reached: Option<f64> = None;
+            while let Some(hollow) = next {
+                // One it's in by a hair may be missed by a hair.
+                let meets = rod.meets(hollow.surface, turn);
+                let Some([near, far]) = meets.or(reached.map(|far| [far, far])) else {
+                    return f64::INFINITY;
+                };
+                let is_beside = hollow.is_beside(on(far));
+                let far = if is_beside { far } else { near.midpoint(far) };
+                let far = reached.map_or(far, |reached| far.max(reached));
+                reached = Some(far);
+                let into = left.iter().position(|into| into.holds(on(far)));
+                next = into.map(|into| left.remove(into));
+                match next {
+                    Some(into) if into.is_along => return f64::INFINITY,
+                    None if is_beside && !hollow.is_there(on(far)) => return f64::INFINITY,
+                    _ => {}
+                }
             }
+            reached.unwrap_or(f64::INFINITY)
         };
         let far = least(leaves, true);
         far.is_finite().then_some(far)
@@ -1729,10 +1877,12 @@ impl<'a> Read<'a> {
         let faces = self.merged.iter().filter_map(|face| face.pieces.first());
         let meets = faces.filter_map(|&face| {
             let is_round = is_about(self.surface(face)?, axis);
+            let starts = self.starts(face, axis, out);
             let starts = if is_round {
-                self.starts(face, axis, out)
+                starts
             } else if self.faces_back(face, out) {
-                self.begins(face, axis, radius, out)?
+                // The plane of one that leans may meet the rod's side before any of it does.
+                self.begins(face, axis, radius, out)?.max(starts)
             } else {
                 return None;
             };

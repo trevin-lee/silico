@@ -2047,6 +2047,8 @@ fn a_relief_that_narrows_closes_a_hole_unless_all_of_it_as_narrow_as_that_is_cut
         // √((5.26² − 3.4²)/3)/3.4 = 0.6815 from the way it leans.
         ("leaning", leaning(5.24), Some(16.0)),
         ("leaning", leaning(5.26), Some(27.613_427)),
+        // By a ball, 1 aside too.
+        ("a ball", ball([20.0, 21.0, -33.6], 5.94), Some(16.0)),
         // 0.7 + 3.4. It goes on out below.
         ("from below", below(4.09), Some(16.0)),
         ("from below", below(4.11), None),
@@ -2181,6 +2183,7 @@ fn a_hole_is_as_deep_as_where_a_rod_as_wide_meets_the_far_side_of_what_took_its_
             ("along y", along_y(0.0), 22.947_881),
             ("near y", along_y(0.006), 22.947_881),
             ("near y the other way", along_y(-0.006), 22.947_881),
+            ("farther from y", along_y(-0.012_2), 22.947_881),
             ("aside", port(20.5, -30.0, 4.5), 22.244_994),
             ("aside the other way", port(19.5, -30.0, 4.5), 22.244_994),
         ] {
@@ -2195,6 +2198,7 @@ fn a_hole_is_as_deep_as_where_a_rod_as_wide_meets_the_far_side_of_what_took_its_
         let pointed = blind.less(&cone(AT, (-37.0, 0.0), (-30.0, 3.4)));
         let ball = ball([20.0, 21.0, -29.0], 4.8);
         is("a ball", &pointed.less(&ball), 20.918_333);
+        is("a ball, no point", &blind.less(&ball), 20.918_333);
     }
 
     // Through one wall of a tube, 30 across inside, its axis 30 down: as far as the other, whose
@@ -2249,6 +2253,103 @@ fn a_hole_is_as_deep_as_where_a_rod_as_wide_meets_the_far_side_of_what_took_its_
 }
 
 #[test]
+fn a_hole_is_no_deeper_for_what_the_port_that_took_its_end_meets() {
+    let port = |y: f64, z: f64, radius: f64| rod([-1.0, y, z], [61.0, y, z], radius);
+    let is = |what: &str, base: &Part, want: f64| {
+        let got = goes_down(base);
+        let is_it = got.is_some_and(|got| near(got, want));
+        assert!(is_it, "{what}: {got:?}, and it's {want}");
+    };
+    // All of them on the hole tapped 20 deep into a port 9 across: √(4.5² − 3.4²) under 20.
+    let far = 22.947_881;
+    let blind = blind(40.0, 20.0);
+    let holed = blind.less(&port(20.0, -30.0, 4.5));
+
+    // A port that ends in a drill's point of 118°, 4.5/tan 59° = 2.70387 long, 27 past the hole.
+    let drilled = |to: f64| {
+        let points = vec![
+            [-1.0, 20.0, -30.0],
+            [to + 2.703_87, 20.0, -30.0],
+            [to, 20.0, -25.5],
+            [-1.0, 20.0, -25.5],
+        ];
+        let along = Axis {
+            origin: points[0],
+            direction: [1.0, 0.0, 0.0],
+        };
+        revolve(&Profile { points }, &along, 360.0).unwrap().shape
+    };
+    is("a point far past", &blind.less(&drilled(47.0)), far);
+    // And 2 past its axis, so some of the rod's side is over the point: that's stopped at 22.17
+    // there, and it's said to be at the port's middle.
+    is("over a point", &blind.less(&drilled(22.0)), 20.0);
+
+    // Through the side of a round body, 60 across, the hole about its axis or 8 to one side, and
+    // through a round bar that lies along x, with a flat along its top. Each is round outside
+    // the port, and solid.
+    for x in [20.0, 28.0] {
+        let body = Part::rod([x, 20.0, -60.0], [x, 20.0, -10.0], 30.0);
+        let body = body.bored(AT, 3.4, -30.0, -9.0);
+        let through = rod([-11.0, 20.0, -30.0], [59.0, 20.0, -30.0], 4.5);
+        is("a round body", &body.less(&through), far);
+    }
+    let bar = Part::rod([0.0, 20.0, -35.0], [60.0, 20.0, -35.0], 26.0);
+    let above = Part::block([-1.0, -10.0, -10.0], [62.0, 60.0, 5.0]);
+    let bar = bar.less(&above.shape).bored(AT, 3.4, -30.0, -9.0);
+    let across_it = rod([20.0, -10.0, -30.0], [20.0, 50.0, -30.0], 4.5);
+    is("a bar with a flat", &bar.less(&across_it), far);
+
+    // Another that comes in from one side and ends in it, as wide or wider: past its end the
+    // first one's far side is whole.
+    let main = blind.less(&rod([20.0, -1.0, -30.0], [20.0, 41.0, -30.0], 4.5));
+    for wide in [4.5, 6.0] {
+        let branch = rod([-1.0, 20.0, -30.0], [20.0, 20.0, -30.0], wide);
+        is("a branch", &main.less(&branch), far);
+    }
+    // A hole from below on the same line that ends 23.5 down, so it breaks the port's foot, 24.5
+    // down, but not its far side at the rod's; and a wider one that starts and ends in the port.
+    is("from below", &holed.bored(AT, 3.4, -51.0, -33.5), far);
+    is("inside it", &holed.bored(AT, 4.2, -32.9, -30.5), far);
+    // Parted by a slot along its middle, 1 high and wider than it is.
+    let slot = Part::block([-1.0, 14.5, -30.5], [62.0, 11.0, 1.0]);
+    is("a slot along it", &holed.less(&slot.shape), far);
+
+    // One port over another, 18 and 22 down: each line down the rod's side comes out of the
+    // first in the second, so it's stopped by that one's far side, or by a third's, 26 down.
+    let over = |x: f64, z: f64, radius: f64| rod([x, -1.0, z], [x, 41.0, z], radius);
+    let first = blind.less(&port(20.0, -28.0, 4.5));
+    let two = first.less(&over(20.0, -32.0, 4.5));
+    is("one over another", &two, 24.947_881);
+    is("three", &two.less(&port(20.0, -36.0, 4.5)), 28.947_881);
+    // The first aside by 1, and one 8 across 1.5 under it, along it: √(4² − 3.4²) under 19.5.
+    let beside = blind.less(&port(19.0, -28.0, 4.5));
+    is(
+        "one beside another",
+        &beside.less(&port(20.0, -29.5, 4.0)),
+        21.607_131,
+    );
+    // How much there was of a ball isn't known, so the first's far side stands over one.
+    let into_ball = first.less(&ball([21.0, 20.0, -34.0], 6.0));
+    is("over a ball", &into_ball, 20.947_881);
+
+    // Tapped through an ear 6 thick, over a leg whose top is a ridge 8 down, falling 45° either
+    // way: the plane of each side meets the rod's side at 8 − 3.4, in the ear. It stops a rod
+    // at 8, and is said to where the ear ends.
+    let ridge = across(&[
+        [0.0, -60.0],
+        [60.0, -60.0],
+        [60.0, -10.0],
+        [0.0, -10.0],
+        [0.0, -16.0],
+        [50.0, -16.0],
+        [50.0, -48.0],
+        [20.0, -18.0],
+        [0.0, -38.0],
+    ]);
+    is("a ridge", &ridge.bored(AT, 3.4, -17.0, -9.0), 6.0);
+}
+
+#[test]
 fn a_hole_is_no_deeper_than_what_stands_past_an_end_that_nothing_leads_on_from() {
     // Tapped through one ear of a channel, a groove across the hole's far edge, over the other
     // ear, whose face falls 1 in 5: 20 under the lid at the axis, and 3.4/5 less at the hole's
@@ -2264,7 +2365,11 @@ fn a_hole_is_no_deeper_than_what_stands_past_an_end_that_nothing_leads_on_from()
         [0.0, -34.0],
     ]);
     let groove = |x: f64| rod([x, -1.0, -20.0], [x, 41.0, -20.0], 1.0);
-    let got = goes_down(&ears.bored(AT, 3.4, -21.0, -9.0).less(&groove(23.4))).unwrap();
+    let ears = ears.bored(AT, 3.4, -21.0, -9.0).less(&groove(23.4));
+    let got = goes_down(&ears).unwrap();
+    assert!(near(got, 19.32), "{got:?}");
+    // Nor is a pilot hole 4 across in it any matter.
+    let got = goes_down(&ears.bored(AT, 2.0, -55.0, -25.0)).unwrap();
     assert!(near(got, 19.32), "{got:?}");
     // One that falls 1 in 1 from 2 down, 18 along from the axis: 20 down there, and 3.4 less at
     // the hole's side. The hole's relieved 10 across from 6 down, farther than that starts, and
