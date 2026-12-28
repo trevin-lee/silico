@@ -16,7 +16,7 @@ use proptest::test_runner::RngSeed;
 use silico_core::document::sketch_edit::{Edited, Split, Trim, join, merge, split, trim};
 use silico_core::document::{
     Coordinate, Direction, Document, ElementId, Form, Operation, Reference, Sketch,
-    SketchConstraint, TangentSide, read, validate,
+    SketchConstraint, SketchPoint, TangentSide, read, validate,
 };
 use silico_core::{Error, ErrorCode};
 
@@ -619,6 +619,454 @@ fn a_circle_split_at_two_held_points_is_refused_at_the_one_thats_wrong() {
             "k0000001",
         );
     }
+}
+
+// ---- a held contact the solve left the end beside (#844)
+
+/// s, and the points of the arcs that start there, m and [`any_of`]'s n.
+const WITH_S: [&str; 5] = ["s0000000", "m0000001", "m0000002", "n0000001", "n0000002"];
+
+/// `before` with s, and the arcs that start there whole, `d` mm along a: along the line, or
+/// turned about (0, −10), the centre of a's round, clockwise. So s is on a, those arcs touch a
+/// there and nowhere else, and y still touches it at the origin, as a solve leaves an end held
+/// on both, up to √(2r · 1e-10) mm along from where they touch.
+fn slid(mut before: Document, a: Kind, d: f64) -> Document {
+    let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+        panic!("not a sketch");
+    };
+    for p in &mut sketch.points {
+        if WITH_S.contains(&p.id.as_str()) {
+            let (x, y) = (p.x.mm(), p.y.mm());
+            let (x, y) = if a == Kind::Line {
+                (x + d, y)
+            } else {
+                let (sin, cos, up) = (libm::sin(d / 10.0), libm::cos(d / 10.0), y + 10.0);
+                (x * cos + up * sin, up * cos - x * sin - 10.0)
+            };
+            (p.x, p.y) = (Coordinate::new(x).unwrap(), Coordinate::new(y).unwrap());
+        }
+    }
+    gated(&before, sketch_of(&before));
+    before
+}
+
+/// Fails unless every point of `before` still in `after` is where it was, bit for bit.
+#[track_caller]
+fn nothing_moved(before: &Document, after: &Sketch) {
+    for was in &sketch_of(before).points {
+        if let Some(now) = after.points.iter().find(|p| p.id == was.id) {
+            let bits = |p: &SketchPoint| (p.x.mm().to_bits(), p.y.mm().to_bits());
+            assert_eq!(bits(was), bits(now), "{} moved", was.id);
+        }
+    }
+}
+
+/// How far along a from where y touches it the held end is drawn, either way: past the
+/// 1e-7 mm of one place, at a solve's most (3.2e-4 mm at a radius of 500), and as a file no
+/// solve has met.
+const ALONG: [f64; 6] = [3e-5, -3e-5, 3e-4, -3e-4, 0.5, -0.5];
+
+#[test]
+fn a_trim_back_to_a_held_contact_ends_at_the_held_end_from_either_side() {
+    // y is held tangent to a, so the two touch at one place, and s, which m starts at, is held
+    // on both, so s is that place, wherever it's drawn. A trim from either side ends a there,
+    // and at no new point beside it: what it gives where s is drawn on the contact exactly.
+    for (a, y) in PAIRS {
+        for hold in [held_by_m(), MIDPOINT.to_owned()] {
+            if hold == MIDPOINT && y != Kind::Line {
+                continue;
+            }
+            for d in ALONG {
+                let before = slid(touching(a, y, true, Some(&hold), false), a, d);
+                for (_, _, direction, result) in cut_at_s(&before, a).into_iter().skip(1) {
+                    let case = format!("{a:?} with {y:?}, {d} along, {direction:?}, {hold}");
+                    let done = result.unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                    gated(&before, &done.sketch);
+                    nothing_moved(&before, &done.sketch);
+                    assert_eq!(
+                        form(&done.sketch, "k0000000"),
+                        &tangent_there("a0000000", "s0000000", "y0000000", direction),
+                        "{case}"
+                    );
+                    assert_eq!(
+                        form(&done.sketch, "k0000001"),
+                        form(sketch_of(&before), "k0000001"),
+                        "{case}"
+                    );
+                    assert!(done.removed.contains(&id("h0000000")), "{case}");
+                    // The circle's other end is a new point, on j; a line and an arc have none.
+                    let new = if a == Kind::Circle { 2 } else { 0 };
+                    assert_eq!(done.added.len(), new, "{case}: {:?}", done.added);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_trim_back_to_a_contact_an_on_holds_the_end_at_is_refused_from_either_side() {
+    // The same with an `on` holding s on y: from either side the piece ends at s, where that
+    // `on` and the tangency are one tangent_on, in the words of the exact drawing.
+    for (a, y) in PAIRS {
+        let held = on("k0000001", "s0000000", "y0000000");
+        for d in ALONG {
+            let before = slid(touching(a, y, true, Some(&held), false), a, d);
+            for (edit, parameter, _, result) in cut_at_s(&before, a).into_iter().skip(1) {
+                refused(
+                    &before,
+                    &result.unwrap_err(),
+                    edit,
+                    parameter,
+                    ["k0000000", "a0000000", "y0000000"],
+                    "k0000001",
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_line_trimmed_back_to_its_own_middle_held_on_its_tangent_ends_there() {
+    // s at the middle of a, the line trimmed, by a midpoint, and held on y by m. The midpoint
+    // holds s on a as an `on` does, so s is where y touches a. It goes with the end trimmed
+    // away, as a midpoint does (`f0d30cb570`).
+    for d in ALONG {
+        let mut before = touching(Kind::Line, Kind::Circle, true, Some(&held_by_m()), false);
+        let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+            panic!("not a sketch");
+        };
+        sketch.constraints.retain(|c| c.id != id("h0000000"));
+        let middle = MIDPOINT
+            .replace("k0000001", "h0000000")
+            .replace("y0000000", "a0000000");
+        insert(&mut before, 0, &middle);
+        let before = slid(before, Kind::Line, d);
+        for (_, _, direction, result) in cut_at_s(&before, Kind::Line).into_iter().skip(1) {
+            let done = result.unwrap_or_else(|e| panic!("{d} along: {e:?}"));
+            gated(&before, &done.sketch);
+            nothing_moved(&before, &done.sketch);
+            assert_eq!(
+                form(&done.sketch, "k0000000"),
+                &tangent_there("a0000000", "s0000000", "y0000000", direction),
+                "{d} along"
+            );
+            assert!(done.removed.contains(&id("h0000000")), "{d} along");
+            assert!(done.added.is_empty(), "{d} along: {:?}", done.added);
+        }
+    }
+}
+
+#[test]
+fn a_circle_whose_one_cut_is_a_held_contact_is_removed_whole() {
+    // Circle a touches y at one place, where m starts, held on both: one cut, so a goes whole
+    // (`testTrimCircleEnd`), and isn't left as the arc between the end and the contact.
+    for y in [Kind::Line, Kind::Arc, Kind::Circle] {
+        for d in ALONG {
+            let mut before = touching(Kind::Circle, y, true, Some(&held_by_m()), false);
+            let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+                panic!("not a sketch");
+            };
+            sketch.lines.retain(|l| l.id != id("j0000000"));
+            let before = slid(before, Kind::Circle, d);
+            let done = trim_at(&before, [0.0, -20.0], &[]).unwrap();
+            assert!(
+                done.pieces.is_empty(),
+                "{y:?}, {d} along: {:?}",
+                done.pieces
+            );
+            assert!(
+                done.edited
+                    .sketch
+                    .circles
+                    .iter()
+                    .all(|c| c.id != id("a0000000"))
+            );
+            gated(&before, &done.edited.sketch);
+        }
+    }
+}
+
+/// `before` trimmed back to y from the side of a where the contact, the origin, is nearer the
+/// pick than s, `d` along: the new end's place, which is the one new point, and the edited
+/// sketch, in which that end is a's, tangent on y.
+#[track_caller]
+fn ends_at_the_contact(before: &Document, a: Kind, d: f64) -> ([f64; 2], Sketch) {
+    let y = if a == Kind::Line { 0.0 } else { -2.0 };
+    let x = if a == Kind::Line { 10.0 } else { 6.0 };
+    let done = trim_at(before, [-x * d.signum(), y], &["w0000000"]).unwrap();
+    let sketch = done.edited.sketch;
+    gated(before, &sketch);
+    nothing_moved(before, &sketch);
+    let Form::TangentOn {
+        a: piece, at, b, ..
+    } = form(&sketch, "k0000000")
+    else {
+        panic!("{:?}", form(&sketch, "k0000000"));
+    };
+    assert_eq!(
+        (piece, at, b),
+        (
+            &element("a0000000"),
+            &element("w0000000"),
+            &element("y0000000")
+        )
+    );
+    let new = sketch
+        .points
+        .iter()
+        .find(|p| p.id == id("w0000000"))
+        .unwrap();
+    ([new.x.mm(), new.y.mm()], sketch.clone())
+}
+
+#[test]
+fn a_point_no_curve_ends_at_or_an_end_held_on_one_curve_alone_ends_no_piece_at_the_contact() {
+    // Without all three, that s ends a curve, is held on a, and is held on y, nothing says s is
+    // where the two touch: the trim ends at the contact, the origin, at a new point, tangent on
+    // y there, and s is as it was.
+    let held = on("k0000001", "s0000000", "y0000000");
+    for (a, y) in [
+        (Kind::Line, Kind::Circle),
+        (Kind::Arc, Kind::Line),
+        (Kind::Arc, Kind::Circle),
+    ] {
+        for d in ALONG {
+            for case in ["no curve ends there", "not on y", "not on a"] {
+                let hold = (case != "not on y").then_some(held.as_str());
+                let mut before = touching(a, y, true, hold, false);
+                let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+                    panic!("not a sketch");
+                };
+                match case {
+                    "no curve ends there" => sketch.arcs.retain(|c| c.id != id("m0000000")),
+                    "not on a" => sketch.constraints.retain(|c| c.id != id("h0000000")),
+                    _ => {}
+                }
+                let before = slid(before, a, d);
+                let (at, after) = ends_at_the_contact(&before, a, d);
+                assert!(
+                    libm::hypot(at[0], at[1]) < 1e-12,
+                    "{a:?} with {y:?}, {d} along, {case}: {at:?}"
+                );
+                for k in ["h0000000", "k0000001"] {
+                    let was = sketch_of(&before)
+                        .constraints
+                        .iter()
+                        .find(|c| c.id == id(k));
+                    let now = after.constraints.iter().find(|c| c.id == id(k));
+                    assert_eq!(was, now, "{a:?} with {y:?}, {d} along, {case}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_end_held_on_both_but_drawn_off_the_trimmed_curve_leaves_the_contacts_cut() {
+    // s is drawn 2e-7 mm off the line, past the 1e-7 mm of an end's cut, so it's no cut as
+    // drawn: ending a there would draw the piece elsewhere. The contact's cut stands.
+    for d in ALONG {
+        let mut before = slid(
+            touching(Kind::Line, Kind::Circle, true, Some(&held_by_m()), false),
+            Kind::Line,
+            d,
+        );
+        let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+            panic!("not a sketch");
+        };
+        for p in &mut sketch.points {
+            if WITH_S.contains(&p.id.as_str()) {
+                p.y = Coordinate::new(p.y.mm() - 2e-7).unwrap();
+            }
+        }
+        let (at, _) = ends_at_the_contact(&before, Kind::Line, d);
+        assert_eq!(at, [0.0, 0.0], "{d} along");
+    }
+}
+
+/// Line a from (0, 0) to (40, 0), touched from above by the circle c about (10, 5), radius 5,
+/// at (10, 0) (`k0000000`), and from below by the circle e about (30, −4), radius 4, at (30, 0)
+/// (`k0000001`). m, an arc a quarter turn from s, (`s` , 0), about (`s`, −3), is tangent on c
+/// at s; n, one from t, (`t`, 0), about (`t`, 3), is tangent on e at t; s and t are held on a.
+fn two_contacts(s: f64, t: f64) -> Document {
+    doc(
+        &[
+            point("p0000000", 0.0, 0.0),
+            point("p0000001", 40.0, 0.0),
+            point("q0000000", 10.0, 5.0),
+            point("q0000001", 30.0, -4.0),
+            point("s0000000", s, 0.0),
+            point("m0000001", s, -3.0),
+            point("m0000002", s - 3.0, -3.0),
+            point("t0000000", t, 0.0),
+            point("n0000001", t, 3.0),
+            point("n0000002", t + 3.0, 3.0),
+        ],
+        &[line("a0000000", "p0000000", "p0000001")],
+        &[
+            circle("c0000000", "q0000000", 5.0),
+            circle("e0000000", "q0000001", 4.0),
+        ],
+        &[
+            arc("m0000000", "m0000001", "s0000000", "m0000002"),
+            arc("n0000000", "n0000001", "t0000000", "n0000002"),
+        ],
+        &[
+            on("h0000000", "s0000000", "a0000000"),
+            on("h0000001", "t0000000", "a0000000"),
+            tangent("k0000000", "c0000000", "a0000000", "left"),
+            tangent("k0000001", "a0000000", "e0000000", "right"),
+            tangent_on("k0000002", "m0000000", "s0000000", "c0000000", "opposite"),
+            tangent_on("k0000003", "n0000000", "t0000000", "e0000000", "opposite"),
+        ],
+    )
+}
+
+#[test]
+fn each_of_two_tangent_cutters_gives_way_to_its_own_held_end_alone() {
+    // Picked at (20, 0), a is cut back to s on one side and t on the other. c runs along +x at
+    // s, where a's first piece leaves it back along −x: opposite; e runs along −x at t (it's
+    // about a centre below), where the second piece leaves t along +x: opposite too.
+    for (s, t) in [
+        (10.00003, 29.99997),
+        (9.9997, 30.0003),
+        (10.5, 29.5),
+        (9.5, 30.5),
+    ] {
+        let before = two_contacts(s, t);
+        let done = trim_at(&before, [20.0, 0.0], &["w0000000"]).unwrap();
+        let sketch = &done.edited.sketch;
+        gated(&before, sketch);
+        nothing_moved(&before, sketch);
+        assert_eq!(done.pieces, ids(&["a0000000", "w0000000"]), "{s}, {t}");
+        for (k, piece, at, b) in [
+            ("k0000000", "a0000000", "s0000000", "c0000000"),
+            ("k0000001", "w0000000", "t0000000", "e0000000"),
+        ] {
+            assert_eq!(
+                form(sketch, k),
+                &tangent_there(piece, at, b, Direction::Opposite),
+                "{s}, {t}"
+            );
+        }
+        // Without t on e, e gives way to nothing: its contact, (30, 0), is its cut, where that's
+        // nearer the pick than t; and c still gives way to s.
+        if t > 30.0 {
+            let mut before = before;
+            let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+                panic!("not a sketch");
+            };
+            sketch.constraints.retain(|c| c.id != id("k0000003"));
+            let done = trim_at(&before, [20.0, 0.0], &["w0000000", "w0000001"]).unwrap();
+            let sketch = &done.edited.sketch;
+            gated(&before, sketch);
+            assert_eq!(
+                form(sketch, "k0000000"),
+                &tangent_there("a0000000", "s0000000", "c0000000", Direction::Opposite),
+                "{s}, {t}"
+            );
+            assert_eq!(
+                form(sketch, "k0000001"),
+                &tangent_there("w0000001", "w0000000", "e0000000", Direction::Opposite),
+                "{s}, {t}"
+            );
+            let new = sketch
+                .points
+                .iter()
+                .find(|p| p.id == id("w0000000"))
+                .unwrap();
+            assert_eq!((new.x.mm(), new.y.mm()), (30.0, 0.0), "{s}, {t}");
+        }
+    }
+}
+
+#[test]
+fn of_two_ends_held_on_both_the_nearer_the_pick_is_the_end() {
+    // s and t both held on a and on c, tangent there: each is a cut, the contact between them
+    // none. A trim from the left ends at s, one from the right at t, and one between takes a's
+    // part between them out, though c touches it there.
+    let mut before = two_contacts(9.99997, 10.00003);
+    let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+        panic!("not a sketch");
+    };
+    sketch
+        .constraints
+        .retain(|c| !["k0000001", "k0000003"].contains(&c.id.as_str()));
+    insert(
+        &mut before,
+        3,
+        &tangent_on("k0000003", "n0000000", "t0000000", "c0000000", "same"),
+    );
+    gated(&before, sketch_of(&before));
+    for (pick, ends) in [
+        (5.0, vec![("s0000000", "p0000001")]),
+        (20.0, vec![("p0000000", "t0000000")]),
+        (
+            10.0,
+            vec![("p0000000", "s0000000"), ("t0000000", "p0000001")],
+        ),
+    ] {
+        let new: &[&str] = if ends.len() == 2 { &["w0000000"] } else { &[] };
+        let done = trim_at(&before, [pick, 0.0], new).unwrap();
+        let sketch = &done.edited.sketch;
+        gated(&before, sketch);
+        nothing_moved(&before, sketch);
+        for (piece, (from, to)) in done.pieces.iter().zip(&ends) {
+            let line = sketch.lines.iter().find(|l| &l.id == piece).unwrap();
+            assert_eq!(
+                (line.from.as_str(), line.to.as_str()),
+                (*from, *to),
+                "{pick}"
+            );
+        }
+        assert_eq!(done.pieces.len(), ends.len(), "{pick}");
+    }
+}
+
+#[test]
+fn rounds_drawn_on_one_circle_touch_at_no_one_place_so_the_cutters_ends_still_cut() {
+    // Arc a, the half of the circle of radius 10 about (0, −10) over the origin, and arc y, of
+    // the same circle about the same centre, from (10 sin θ, 10 cos θ − 10) at θ = −0.3 round to
+    // (−10, −10), said to be tangent. s, held on both, is on the circle anywhere, so it isn't
+    // where they touch, and y's end on a cuts it, as an overlap's does.
+    let end = [-10.0 * libm::sin(0.3), 10.0 * libm::cos(0.3) - 10.0];
+    let mut before = touching(Kind::Arc, Kind::Arc, true, Some(&held_by_m()), false);
+    let Operation::Sketch(sketch) = &mut before.features[0].operation else {
+        panic!("not a sketch");
+    };
+    for (p, at) in [
+        ("q0000000", [0.0, -10.0]),
+        ("q0000001", end),
+        ("q0000002", [-10.0, -10.0]),
+    ] {
+        let p = sketch.points.iter_mut().find(|q| q.id == id(p)).unwrap();
+        (p.x, p.y) = (
+            Coordinate::new(at[0]).unwrap(),
+            Coordinate::new(at[1]).unwrap(),
+        );
+    }
+    // Picked between y's end and (−10, −10): a runs up to y's end, not on to s.
+    let at = [-10.0 * libm::sin(0.8), 10.0 * libm::cos(0.8) - 10.0];
+    let done = with_ids(|ids| trim(sketch_of(&before), &id("a0000000"), at, ids)).unwrap();
+    let a = done
+        .edited
+        .sketch
+        .arcs
+        .iter()
+        .find(|c| c.id == id("a0000000"))
+        .unwrap();
+    assert_ne!(a.end, id("s0000000"));
+    let new = done
+        .edited
+        .sketch
+        .points
+        .iter()
+        .find(|p| p.id == a.end)
+        .unwrap();
+    assert!(
+        libm::hypot(new.x.mm() - end[0], new.y.mm() - end[1]) < 1e-12,
+        "{new:?}"
+    );
 }
 
 // ---- the direction is the side's
@@ -1619,5 +2067,68 @@ proptest! {
             refused_or_gated(document, "split", parameter, result.map(|s| s.edited.sketch))
         });
         prop_assert_eq!(one?, other?, "split");
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 1000,
+        failure_persistence: None,
+        rng_seed: RngSeed::Fixed(0x844),
+        ..ProptestConfig::default()
+    })]
+
+    /// The same constraints, with s drawn along a from where y touches it (#844): a trim back
+    /// to it from either side is refused in its own words or gives a sketch the gate takes, and
+    /// where s is held on a and on y, and the two are held tangent, a piece ends at s.
+    #[test]
+    fn any_trim_back_to_a_held_contact_is_refused_or_ends_at_the_held_end(
+        pair in 0..PAIRS.len(),
+        held in any::<bool>(),
+        picks in prop::collection::vec((0u8..10, any::<bool>(), any::<bool>()), 0..=8),
+        along in 0..ALONG.len(),
+    ) {
+        let (a, y) = PAIRS[pair];
+        let before = slid(any_of(a, y, held, &picks), a, ALONG[along]);
+        let constraints = &sketch_of(&before).constraints;
+        let held_on = |curve: &str| constraints.iter().any(|c| match &c.form {
+            Form::On { point, curve: on }
+            | Form::Midpoint { point, line: on }
+            | Form::TangentOn { at: point, b: on, .. } => {
+                *point == element("s0000000") && *on == element(curve)
+            }
+            _ => false,
+        });
+        let tangent = constraints.iter().any(|c| match &c.form {
+            Form::Tangent { a: x, b: z, .. } => {
+                let pair = [element("a0000000"), element("y0000000")];
+                pair.contains(x) && pair.contains(z)
+            }
+            _ => false,
+        });
+        let ends_there = tangent && held_on("a0000000") && held_on("y0000000");
+        let y_at = |x: f64| if a == Kind::Line { 0.0 } else { libm::sqrt(100.0 - x * x) - 10.0 };
+        for x in [-6.0, 4.0] {
+            let result = with_ids(|ids| {
+                trim(sketch_of(&before), &id("a0000000"), [x, y_at(x)], ids)
+            });
+            let pieces = result.as_ref().map(|t| t.pieces.clone()).unwrap_or_default();
+            let after = refused_or_gated(&before, "trim", "pick", result.map(|t| t.edited.sketch))?;
+            let Some(after) = after.filter(|_| ends_there) else {
+                continue;
+            };
+            let s = id("s0000000");
+            let ends = after
+                .lines
+                .iter()
+                .map(|l| (&l.id, [&l.from, &l.to]))
+                .chain(after.arcs.iter().map(|c| (&c.id, [&c.start, &c.end])));
+            prop_assert!(
+                ends.into_iter().any(|(c, ends)| pieces.contains(c) && ends.contains(&&s)),
+                "trimmed at {}: {:?}",
+                x,
+                after
+            );
+        }
     }
 }

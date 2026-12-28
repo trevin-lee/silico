@@ -557,3 +557,81 @@ fn a_cut_tangent_to_two_curves_at_once_repeats_a_tangency_and_is_refused_naming_
         assert_eq!(f.saved_sketch(), before, "{edit} {place}");
     }
 }
+
+/// The line `na000001` from (0, 0) to (60, 0), level and on the x axis, touched from above by
+/// the construction circle `ca000001`, radius 5, whose centre is `kd000001`, 20 mm, from the
+/// origin along x. ps000001, the contact as drawn, (20, 0), is held on the line (`kh000001`)
+/// and ends the arc `ma000001`, a quarter turn about (20, -3) from (23, -3), tangent on the
+/// circle there (`km000001`); and the line `nb000001` runs from the arc's start back to (0, 0).
+/// So the line's part to the contact, the arc, and that line close a profile.
+const A_PROFILE_CLOSED_AT_A_CONTACT: &str = r#"{"id": "s0000001", "type": "sketch", "v": 1, "name": "Contact", "plane": "xy", "points": [{"id": "pa000001", "x": 0, "y": 0, "construction": false}, {"id": "pa000002", "x": 60, "y": 0, "construction": false}, {"id": "pc000001", "x": 20, "y": 5, "construction": true}, {"id": "pm000001", "x": 20, "y": -3, "construction": false}, {"id": "pm000002", "x": 23, "y": -3, "construction": false}, {"id": "ps000001", "x": 20, "y": 0, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}, {"id": "nb000001", "from": "pm000002", "to": "pa000001", "construction": false}], "circles": [{"id": "ca000001", "center": "pc000001", "radius": 5, "construction": true}], "arcs": [{"id": "ma000001", "center": "pm000001", "start": "pm000002", "end": "ps000001", "construction": false}], "constraints": [{"id": "kd000001", "type": "distance_x", "a": "origin", "b": "pc000001", "value": 20, "driving": true}, {"id": "kg000001", "type": "horizontal", "line": "na000001"}, {"id": "kh000001", "type": "on", "point": "ps000001", "curve": "na000001"}, {"id": "km000001", "type": "tangent_on", "a": "ma000001", "at": "ps000001", "b": "ca000001", "direction": "opposite"}, {"id": "kr000001", "type": "radius", "curve": "ca000001", "value": 5, "driving": true}, {"id": "kt000001", "type": "tangent", "a": "ca000001", "b": "na000001", "side": "left"}, {"id": "kx000001", "type": "on", "point": "pa000001", "curve": "x_axis"}]}"#;
+
+#[test]
+fn a_trim_back_to_a_contact_a_solve_left_the_end_beside_ends_at_the_end_from_either_side() {
+    // #844: the circle's distance changed, the solve leaves ps000001, held on the line and on
+    // the circle, up to sqrt(2 * 5 * 1e-10) = 3.2e-5 mm along from where they touch, and more
+    // where the solve stops short of that: past the 1e-7 mm of one place. The line trimmed back
+    // to it ends at it from either side, tangent on the circle there, and no point is added
+    // beside it; reopened, no drift. From the right, what's left closes the profile, which a
+    // pad then takes.
+    let pad = r#"{"id": "p0000001", "type": "pad", "v": 1, "name": "Pad", "sketch": "s0000001", "extent": {"type": "one_side", "length": 5, "reversed": false}}"#;
+    for to in [26.5, 31.0, 42.0] {
+        for (side, end, direction) in [(1.0, "to", "opposite"), (-1.0, "from", "same")] {
+            let case = format!("{to}, {side}");
+            let f = opened(&document(&[A_PROFILE_CLOSED_AT_A_CONTACT]));
+            f.ran(
+                "set_field",
+                &json!({"session": "s1", "revision": 1, "feature": "s0000001", "field": "constraints.kd000001.value", "value": to}).to_string(),
+            );
+            let solved = f.saved_sketch();
+            let x = |sketch: &Value, id: &str| member(sketch, "points", id)["x"].as_f64().unwrap();
+            let beside = (x(&solved, "ps000001") - x(&solved, "pc000001")).abs();
+            assert!(
+                beside > 1e-6,
+                "{case}: {beside} mm along, so nothing to tell apart"
+            );
+            let trimmed = f.ran(
+                "sketch_trim",
+                &json!({"session": "s1", "revision": 2, "sketch": "s0000001", "curve": "na000001", "pick": [to + side * 10.0, 0], "ids": null}).to_string(),
+            );
+            assert_eq!(trimmed["added"], json!([]), "{case}: {trimmed}");
+            assert_eq!(f.problems(), json!([]), "{case}");
+            f.close();
+            f.open();
+            assert_eq!(f.problems(), json!([]), "{case}: reopened");
+            let saved = f.saved_sketch();
+            assert_eq!(
+                member(&saved, "lines", "na000001")[end],
+                "ps000001",
+                "{case}: {saved}"
+            );
+            let tangent = member(&saved, "constraints", "kt000001");
+            for (key, value) in [
+                ("type", "tangent_on"),
+                ("a", "na000001"),
+                ("at", "ps000001"),
+                ("b", "ca000001"),
+                ("direction", direction),
+            ] {
+                assert_eq!(tangent[key], value, "{case}: {saved}");
+            }
+            // The solve then draws the end on the contact: no farther than it was from it.
+            for point in saved["points"].as_array().unwrap() {
+                let id = point["id"].as_str().unwrap();
+                let (was, now) = (member(&solved, "points", id), point);
+                for axis in ["x", "y"] {
+                    let moved = (was[axis].as_f64().unwrap() - now[axis].as_f64().unwrap()).abs();
+                    assert!(moved < 2.0 * beside, "{case}: {id} moved {moved} mm");
+                }
+            }
+            if side > 0.0 {
+                f.close();
+                let mut padded: Value = serde_json::from_str(&document(&["{}", pad])).unwrap();
+                padded["features"][0] = saved;
+                std::fs::write(f.path(), padded.to_string()).unwrap();
+                f.open();
+                assert_eq!(f.problems(), json!([]), "{case}: padded");
+            }
+        }
+    }
+}
