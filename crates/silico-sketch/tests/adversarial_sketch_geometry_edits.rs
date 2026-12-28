@@ -676,3 +676,78 @@ fn a_trim_by_an_arc_a_solve_left_leaning_over_its_held_end_adds_no_point_beside_
         }
     }
 }
+
+#[test]
+fn a_second_trim_before_the_first_is_committed_leaves_nothing_beside_the_end_they_share() {
+    // The line trimmed back to the arc's end shares it, and its `on` goes as implied. Inside a
+    // transaction the file's coordinates stay as they were, so the arc still touches the line
+    // 2.31e-5 mm from that end; what's left of the line goes whole, and so does the arc.
+    for (curve, list, pick) in [
+        ("na000001", "lines", [10.0, 0.0]),
+        ("ma000001", "arcs", [24.579_849, 6.266_735]),
+    ] {
+        let f = opened(&document(&[AN_ARC_A_SOLVE_LEFT_LEANING]));
+        f.ran("begin", r#"{"session": "s1"}"#);
+        for (revision, curve, pick) in [(1, "na000001", [50.0, 0.0]), (2, curve, pick)] {
+            let trimmed = f.ran(
+                "sketch_trim",
+                &json!({"session": "s1", "revision": revision, "sketch": "s0000001", "curve": curve, "pick": pick, "ids": null}).to_string(),
+            );
+            assert_eq!(
+                trimmed["added"],
+                json!([]),
+                "{curve} at {pick:?}: {trimmed}"
+            );
+        }
+        f.ran(
+            "commit",
+            r#"{"session": "s1", "path": null, "replace": false}"#,
+        );
+        assert_eq!(f.problems(), json!([]), "{curve}");
+        assert_eq!(f.saved_sketch()[list], json!([]), "{curve}");
+    }
+}
+
+/// The line `na000001` along the x axis from the origin to (80, 0); the construction circle
+/// `ca000001`, radius 5, that a dimension puts 5 from it, no `tangent` said; and the line
+/// `nb000001`, starting at ps000001, held on both, where they touch.
+const A_LINE_ENDING_WHERE_DIMENSIONS_MAKE_A_TOUCH: &str = r#"{"id": "s0000001", "type": "sketch", "v": 1, "name": "Dimensions", "plane": "xy", "points": [{"id": "pa000001", "x": 0, "y": 0, "construction": false}, {"id": "pa000002", "x": 80, "y": 0, "construction": false}, {"id": "pb000001", "x": 20, "y": -5, "construction": false}, {"id": "pc000001", "x": 20, "y": 5, "construction": true}, {"id": "ps000001", "x": 20, "y": 0, "construction": false}], "lines": [{"id": "na000001", "from": "pa000001", "to": "pa000002", "construction": false}, {"id": "nb000001", "from": "ps000001", "to": "pb000001", "construction": false}], "circles": [{"id": "ca000001", "center": "pc000001", "radius": 5, "construction": true}], "arcs": [], "constraints": [{"id": "kd000001", "type": "distance_x", "a": "origin", "b": "pc000001", "value": 20, "driving": true}, {"id": "kg000001", "type": "horizontal", "line": "na000001"}, {"id": "kh000001", "type": "on", "point": "ps000001", "curve": "na000001"}, {"id": "km000001", "type": "on", "point": "ps000001", "curve": "ca000001"}, {"id": "kp000001", "type": "point_line_distance", "point": "pc000001", "line": "na000001", "value": 5, "side": "left", "driving": true}, {"id": "kr000001", "type": "radius", "curve": "ca000001", "value": 5, "driving": true}, {"id": "kx000001", "type": "on", "point": "pa000001", "curve": "x_axis"}]}"#;
+
+#[test]
+fn a_trim_back_to_a_touch_dimensions_make_ends_at_the_end_held_on_both_from_either_side() {
+    // The circle's distance changed, the solve leaves ps000001 beside the touch as drawn, as it
+    // does beside a tangency's. The trim ends there from either side, adding nothing; reopened,
+    // no drift.
+    for to in [26.5, 31.0, 42.0] {
+        for (side, end) in [(1.0, "to"), (-1.0, "from")] {
+            let case = format!("{to}, {side}");
+            let f = opened(&document(&[A_LINE_ENDING_WHERE_DIMENSIONS_MAKE_A_TOUCH]));
+            f.ran(
+                "set_field",
+                &json!({"session": "s1", "revision": 1, "feature": "s0000001", "field": "constraints.kd000001.value", "value": to}).to_string(),
+            );
+            let solved = f.saved_sketch();
+            let x = |id: &str| member(&solved, "points", id)["x"].as_f64().unwrap();
+            let beside = (x("ps000001") - x("pc000001")).abs();
+            assert!(
+                beside > 1e-6,
+                "{case}: {beside} mm along, so nothing to tell apart"
+            );
+            let trimmed = f.ran(
+                "sketch_trim",
+                &json!({"session": "s1", "revision": 2, "sketch": "s0000001", "curve": "na000001", "pick": [to + side * 10.0, 0], "ids": null}).to_string(),
+            );
+            assert_eq!(trimmed["added"], json!([]), "{case}: {trimmed}");
+            assert_eq!(f.problems(), json!([]), "{case}");
+            let saved = f.saved_sketch();
+            assert_eq!(
+                member(&saved, "lines", "na000001")[end],
+                "ps000001",
+                "{case}: {saved}"
+            );
+            f.close();
+            f.open();
+            assert_eq!(f.problems(), json!([]), "{case}: reopened");
+        }
+    }
+}
