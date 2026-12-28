@@ -12,14 +12,21 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "`set_field`'s request: set one field of one feature.",
+    "description": "`set_field`'s request: set one field of one feature or material, or the part's material.",
     "properties": {
       "feature": {
-        "$ref": "#/$defs/FeatureId",
-        "description": "The feature, by ID."
+        "anyOf": [
+          {
+            "$ref": "#/$defs/FeatureId"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "The feature or the material, by ID, or null for the part's own `material`."
       },
       "field": {
-        "description": "The field's dotted path (`extent.length`, `position.2`, `note`): a sketch's points,\nlines, circles, arcs, and constraints by their IDs (`constraints.g4h5j6k7.value`),\nany other list's items by place, from 0. A feature's id, type, v, and fingerprint\ncan't be set.",
+        "description": "The field's dotted path (`extent.length`, `position.2`, `note`): a sketch's points,\nlines, circles, arcs, and constraints by their IDs (`constraints.g4h5j6k7.value`),\nany other list's items by place, from 0. A feature's id, type, v, and fingerprint,\nand a material's id, can't be set.",
         "type": "string"
       },
       "revision": {
@@ -34,7 +41,7 @@
       },
       "value": {
         "$ref": "#/$defs/FieldValue",
-        "description": "The field's whole new value, read as the document reads that field: to add a circle\nto a sketch, set its `circles`. Null takes out a member the feature may leave out,\nsuch as its note or its material."
+        "description": "The field's whole new value, read as the document reads that field: to add a circle\nto a sketch, set its `circles`. Null takes out a member that may be left out,\nsuch as a note or a material."
       }
     },
     "required": [
@@ -49,6 +56,44 @@
   },
   "result": {
     "$defs": {
+      "BodyMaterial": {
+        "additionalProperties": false,
+        "description": "A body whose material an edit changed without naming one.",
+        "properties": {
+          "feature": {
+            "$ref": "#/$defs/FeatureId",
+            "description": "The body, by its last feature."
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MaterialId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The material it had: its own or the part's, null where it had neither."
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MaterialId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The material it has: its own or the part's, null where it has neither."
+          }
+        },
+        "required": [
+          "feature",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
       "CommitResult": {
         "additionalProperties": false,
         "description": "What a commit did: `commit`'s result, and the commit an edit made outside a transaction\nholds (each such edit is saved as its own transaction).",
@@ -235,6 +280,11 @@
       "FieldValue": {
         "description": "A field's value, as the document writes that field: a number, a string, true or false, a list, an object, or null (for a field the feature hasn't, or one it may leave out). Where the field takes an expression, a string starting with = is one."
       },
+      "MaterialId": {
+        "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
+        "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+        "type": "string"
+      },
       "Nearest": {
         "additionalProperties": false,
         "description": "A candidate's element numbered nearest a broken name by number.",
@@ -326,12 +376,26 @@
         "description": "Outside a transaction, the commit that saved the edit; null inside one, or if\nnothing changed."
       },
       "feature": {
-        "$ref": "#/$defs/FeatureId",
-        "description": "The feature, as the request named it."
+        "anyOf": [
+          {
+            "$ref": "#/$defs/FeatureId"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "The feature or the material, or null for the part, as the request named it."
       },
       "field": {
         "description": "The field, as the request named it.",
         "type": "string"
+      },
+      "materials": {
+        "description": "Each body whose material the edit changed without naming one, by the body's last\nfeature, in timeline order: from the material it had and to the one it has, each by ID\n(the part's where the body's start holds none; null for none). Empty for an edit that\nnames a material: its before and after say it.",
+        "items": {
+          "$ref": "#/$defs/BodyMaterial"
+        },
+        "type": "array"
       }
     },
     "required": [
@@ -340,7 +404,8 @@
       "changed",
       "commit",
       "feature",
-      "field"
+      "field",
+      "materials"
     ],
     "title": "SetFieldResult",
     "type": "object"

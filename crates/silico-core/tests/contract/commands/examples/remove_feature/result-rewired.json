@@ -8,10 +8,12 @@
     "sketch": "s0000002",
     "extent": {"type": "through_all", "reversed": true}
   },
+  "material": null,
   "index": 3,
   "rewired": [
     {"feature": "h0000002", "field": "base", "from": "h0000001", "to": "p0000001"}
   ],
+  "material_moved": null,
   "changed": true,
   "commit": null
 }

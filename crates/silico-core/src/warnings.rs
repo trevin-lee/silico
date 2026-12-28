@@ -3,7 +3,7 @@
 //! its own ([`WarningCode`]). A warning never refuses a command, blocks a save, or sets an
 //! exit code.
 //!
-//! Six codes, each from the model alone, so a gate's refusal (no model) has none:
+//! Eight codes, each from the model alone, so a gate's refusal (no model) has none:
 //! - `ends_not_joined` (M3.2's D2): ends of a sketch's profile curves (lines and arcs that
 //!   aren't construction geometry) that are separate points FreeCAD would join, on the sketch
 //!   as it solved: points strictly closer than FreeCAD's joining distance, 1e-7 mm, grouped
@@ -79,11 +79,17 @@
 //!   each such hole's point by its ID, bare, as a sketch feature's errors name a sketch's
 //!   members, in ID order, the first hundred and their total; its parameter `sketch`. Not
 //!   spared inside a transaction, as `instances_changed_nothing` isn't.
+//! - `tool_material_dropped` (docs/design/quantities-and-materials.md, section 3.4): a `fuse`
+//!   or `common` that built, whose tool's body has a material in force, its own or the part's,
+//!   that isn't its base's body's: the body they make is of its base's, so nothing of it is
+//!   said to be of the tool's. By each material's ID, from the model's document alone; a tool
+//!   with none has none to drop, and what's left after a `cut` is its base's. Its parameter
+//!   `tool`. Not spared inside a transaction: no commit mends it.
 //!
 //! **Order:** by timeline (the document's features, in order), then by code, in
 //! [`WarningCode`]'s order (`ends_not_joined`, `constraints_redundant`,
 //! `fingerprint_missing`, `constraints_partially_redundant`, `fingerprint_incomplete`,
-//! `instances_changed_nothing`, `holes_changed_nothing`), then,
+//! `instances_changed_nothing`, `holes_changed_nothing`, `tool_material_dropped`), then,
 //! for a sketch's `ends_not_joined`, by cluster, by its least point ID. The first
 //! [`PROBLEMS_LISTED`](crate::document::PROBLEMS_LISTED) are listed, all counted, as
 //! problems are. Nothing depends on the order the file lists a sketch's members in.
@@ -93,8 +99,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use silico_protocol::{LENGTH_TOLERANCE, format_number};
 
 use crate::document::{
-    ElementId, Feature, FeatureId, Fingerprint, Made, Operation, PROBLEMS_LISTED, PatternFeature,
-    Sketch,
+    BodyMaterials, Document, ElementId, Feature, FeatureId, Fingerprint, Made, Operation,
+    PROBLEMS_LISTED, PatternFeature, Sketch,
 };
 use crate::pattern::{Nothing, StepVerdict, StepWords};
 use crate::profile::{
@@ -167,9 +173,11 @@ impl Warnings {
 pub fn of(model: &Model, spared: &BTreeSet<FeatureId>) -> Warnings {
     let _span = tracing::info_span!("warnings").entered();
     let mut warnings = Warnings::none();
+    let materials = body_materials(model.document());
     // The model's features are its document's, in order.
     for (feature, (_, outcome)) in model.document().features.iter().zip(model.features()) {
-        of_feature(model, feature, outcome, spared, &mut warnings);
+        let materials = materials.as_ref();
+        of_feature(model, feature, outcome, spared, materials, &mut warnings);
     }
     tracing::debug!(total = warnings.total(), "warned");
     warnings
@@ -179,6 +187,7 @@ pub fn of(model: &Model, spared: &BTreeSet<FeatureId>) -> Warnings {
 /// counted whole (where [`of`] lists the document's first [`PROBLEMS_LISTED`]): what the
 /// timeline marks each feature with. `spared` as [`of`]'s.
 pub fn per_feature(model: &Model, spared: &BTreeSet<FeatureId>) -> Vec<(FeatureId, u64)> {
+    let materials = body_materials(model.document());
     model
         .document()
         .features
@@ -186,18 +195,27 @@ pub fn per_feature(model: &Model, spared: &BTreeSet<FeatureId>) -> Vec<(FeatureI
         .zip(model.features())
         .map(|(feature, (_, outcome))| {
             let mut warnings = Warnings::none();
-            of_feature(model, feature, outcome, spared, &mut warnings);
+            let materials = materials.as_ref();
+            of_feature(model, feature, outcome, spared, materials, &mut warnings);
             (feature.id.clone(), warnings.total())
         })
         .collect()
 }
 
-/// `feature`'s warnings, built as `outcome` says, added to `warnings`.
+/// What each of `document`'s bodies is made of, or none for a document of no materials, as
+/// most are, none of whose bodies has any.
+fn body_materials(document: &Document) -> Option<BodyMaterials<'_>> {
+    (!document.materials.is_empty()).then(|| BodyMaterials::of(document))
+}
+
+/// `feature`'s warnings, built as `outcome` says, added to `warnings`; `materials` what each
+/// body of the model's document is made of ([`body_materials`]).
 fn of_feature(
     model: &Model,
     feature: &Feature,
     outcome: &FeatureOutcome,
     spared: &BTreeSet<FeatureId>,
+    materials: Option<&BodyMaterials<'_>>,
     warnings: &mut Warnings,
 ) {
     match (&feature.operation, outcome) {
@@ -216,7 +234,56 @@ fn of_feature(
     if let FeatureOutcome::Built { built, .. } = outcome {
         instances_changed_nothing(model, feature, warnings);
         holes_changed_nothing(model, feature, built, warnings);
+        if let Some(materials) = materials {
+            tool_material_dropped(model.document(), feature, materials, warnings);
+        }
     }
+}
+
+/// `tool_material_dropped` (docs/design/quantities-and-materials.md, section 3.4), of a
+/// boolean that built: its message says the rule, that the body is of its base's material, and
+/// its suggestion where each of the two bodies' is set.
+fn tool_material_dropped(
+    document: &Document,
+    feature: &Feature,
+    materials: &BodyMaterials<'_>,
+    warnings: &mut Warnings,
+) {
+    let (Operation::Fuse { base, tool } | Operation::Common { base, tool }) = &feature.operation
+    else {
+        return;
+    };
+    let (Some(base_start), Some(tool_start)) = (materials.start(base), materials.start(tool))
+    else {
+        return;
+    };
+    let kept = materials.in_force(base);
+    let Some(dropped) = materials
+        .in_force(tool)
+        .filter(|dropped| Some(*dropped) != kept)
+    else {
+        return;
+    };
+    warnings.push_with(|| {
+        let kept = kept.map_or_else(
+            || "and its base has none".to_owned(),
+            |kept| document.material_named(kept),
+        );
+        Warning::new(
+            WarningCode::ToolMaterialDropped,
+            format!(
+                "{}'s body takes its base's material, {kept}, so its tool's, {}, is dropped",
+                feature.id,
+                document.material_named(dropped)
+            ),
+        )
+        .with_feature(feature.id.as_str())
+        .with_parameter("tool")
+        .with_suggestion(format!(
+            "give both one material, set where each body starts ({} and {}) or on the part; or, if it's made of two, leave them two bodies",
+            base_start.id, tool_start.id
+        ))
+    });
 }
 
 /// `holes_changed_nothing` (docs/ports/hole.md, section 7.5), of a hole that built, from its

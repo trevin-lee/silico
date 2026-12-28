@@ -11,9 +11,9 @@ use silico_core::command::export::{Export, Exported};
 use silico_core::command::wire::Named;
 use silico_core::command::{
     Added, Begun, Cancellable, CheckAnswer, CheckModel, Closed, Committed, DiffAnswer, ExtendBy,
-    FieldSet, ModelChoice, Moved, NewMembers, Problems, RebuildState, Removed, Replaced, Response,
-    Revision, RolledBack, Running, SessionId, SessionInfo, Sessions, SketchCut, SketchEdited,
-    SketchJoined, Status, StepState, Stepped, Suppressed, TextAnswer, TimelineAnswer,
+    FieldOf, FieldSet, ModelChoice, Moved, NewMembers, Problems, RebuildState, Removed, Replaced,
+    Response, Revision, RolledBack, Running, SessionId, SessionInfo, Sessions, SketchCut,
+    SketchEdited, SketchJoined, Status, StepState, Stepped, Suppressed, TextAnswer, TimelineAnswer,
 };
 use silico_core::disk::Disk;
 use silico_core::document::json::{At, Node, Plain, Value};
@@ -24,7 +24,7 @@ use silico_core::sketch_tools::{AddToken, OfferChoice, OfferRequest, RelateEdit,
 use silico_core::timeline::{Entry, Health};
 use silico_ui::words::{nothing_to_save_words, saved_words};
 
-pub use silico_ui::words::said;
+pub use silico_ui::words::{LOOK_AT_NO_FACE, LOOK_AT_UNMEASURABLE, LOOK_AT_UNMEASURED, said};
 
 use crate::changes::{self, Changes};
 use crate::dialog::{Dialog, Kind, Standing, feature_node, quoted};
@@ -739,20 +739,6 @@ pub(crate) const CLOSE_DIALOG_TO_MEND: &str = "Close the dialog before mending a
 /// feature's menu's items and the toolbar's dialogs say it.
 pub const UNMENDED: &str =
     "The document has problems of its own: no feature changes until they're mended";
-
-/// What Look At says with no flat face to look at ([`Tab::look_at`]): nothing selected,
-/// several things, one that isn't a face, or a face the core measured not planar. The
-/// prototype's words.
-pub const LOOK_AT_NO_FACE: &str = "Look At: select a flat face first.";
-
-/// What Look At says of the one face selected while the core's measures of it haven't come:
-/// its `elements` read is out, or, while a dialog is open, not asked until the dialog closes
-/// (`Tab::measure`).
-pub const LOOK_AT_UNMEASURED: &str = "Look At: the face selected isn't measured yet.";
-
-/// What Look At says of the one face selected when the core's measures of it failed: the
-/// selection view says why.
-pub const LOOK_AT_UNMEASURABLE: &str = "Look At: the face selected couldn't be measured.";
 
 /// The view as sketch mode found it: the camera it was heading for (a transition's end), or
 /// none if no camera had been chosen yet (the view not yet placed by its first read); and
@@ -1839,13 +1825,16 @@ fn made_by(feature: &silico_core::document::Feature) -> (Words, Effect) {
 
 /// What a rename's answer says of the step it made, and does to the names of the state it
 /// made from: "Rename" and the name it replaced, as the session held it there (`before`),
-/// and the feature named as it set it (`after`). None for an edit of another field, or of
-/// a value that isn't a name.
+/// and the feature named as it set it (`after`). None for an edit of another field, of a
+/// value that isn't a name, or of a material, whose name no step shows.
 fn renaming(set: &FieldSet) -> Option<(Words, Effect)> {
+    let FieldOf::Feature(feature) = &set.of else {
+        return None;
+    };
     match (set.field.as_str(), &set.before, &set.after) {
         ("name", Plain::String(before), Plain::String(after)) => Some((
             Words::Text(format!("Rename {}", step_name(before))),
-            Effect::Names(set.feature.clone(), after.clone()),
+            Effect::Names(feature.clone(), after.clone()),
         )),
         _ => None,
     }
@@ -2651,14 +2640,11 @@ impl Tab {
         }
     }
 
-    /// The view square to a planar face from `toward`, its outward unit normal, up as the
-    /// named views have it ([`silico_core::views::up_across`]): Look At's turn to a face, from
-    /// the face selected (Ctrl+8) or the one under the canvas menu.
+    /// The view square to a planar face from `toward`, its outward unit normal
+    /// ([`ViewAsk::face`](crate::viewport::ViewAsk::face)): Look At's turn to a face, from the
+    /// face selected (Ctrl+8) or the one under the canvas menu.
     pub fn look_at_face(&mut self, toward: [f64; 3]) {
-        self.view.ask(crate::viewport::ViewAsk::LookAt {
-            toward,
-            up: silico_core::views::up_across(toward),
-        });
+        self.view.ask(crate::viewport::ViewAsk::face(toward));
     }
 
     /// The view as sketch mode opens on it kept, to go back to as sketch mode leaves
@@ -4279,18 +4265,15 @@ impl Tab {
             } => match running.try_take() {
                 Ok(response) => {
                     self.took_session(&response);
-                    // "Delete" and the feature's name, as the session held it.
+                    // The feature's name, as the session held it.
                     let words = response.result.as_ref().ok().map(|removed| {
-                        Words::Text(format!(
-                            "Delete {}",
-                            step_name(removed.feature.name.as_str())
-                        ))
+                        Words::Text(format!("Delete {}", step_name(removed.item.name())))
                     });
                     self.applied_as(&sending, &response, words, Effect::Same);
                     match response.result {
                         Ok(removed) => {
                             // Selected no longer: its properties have nothing to show.
-                            if self.selection.has_feature(&removed.feature.id) {
+                            if self.selection.has_feature(&feature) {
                                 self.selection.clear();
                             }
                             self.edit_words.told =
@@ -16588,10 +16571,11 @@ mod tests {
         // A boolean's `tool` set (a string, as a name is) is no rename: its answer says nothing of
         // a name, nor names the state it made. A name's is one.
         let set = |field: &str| FieldSet {
-            feature: FeatureId::new("m3tq8v0z").unwrap(),
+            of: FieldOf::Feature(FeatureId::new("m3tq8v0z").unwrap()),
             field: field.to_owned(),
             before: Plain::String("a91cw0de".to_owned()),
             after: Plain::String("k7f2qx3m".to_owned()),
+            materials: Vec::new(),
             changed: true,
             commit: None,
         };
@@ -16603,6 +16587,14 @@ mod tests {
                 Effect::Names(FeatureId::new("m3tq8v0z").unwrap(), "k7f2qx3m".to_owned())
             ))
         );
+        // Of a material, or of the part, there's no feature to name.
+        for of in [
+            FieldOf::Material(silico_core::document::MaterialId::new("s355j216").unwrap()),
+            FieldOf::Part,
+        ] {
+            let set = FieldSet { of, ..set("name") };
+            assert_eq!(renaming(&set), None, "{set:?}");
+        }
     }
 
     #[test]

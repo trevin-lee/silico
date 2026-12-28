@@ -17,7 +17,6 @@
 //! ([`dimension`]).
 
 pub mod bar;
-pub mod bounds;
 pub mod boxing;
 pub mod dimension;
 pub mod drag;
@@ -43,6 +42,7 @@ use silico_core::sketch_states::{MemberState, SketchState};
 use silico_core::sketch_tools::{
     Axes, DimensionEvent, Event, Modifiers, Offer, OfferChoice, OfferRequest,
 };
+use silico_ui::sketch::bounds;
 
 use crate::selection::How;
 use crate::tab::{Row, Said, said};

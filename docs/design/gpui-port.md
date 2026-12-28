@@ -188,12 +188,24 @@ or keyboard focus (a plain `NSView` doesn't accept first responder), so no key g
   on. **Pan**: the middle button. **Zoom**: the wheel or a trackpad's scroll, toward the pointer.
   Each is the egui app's arithmetic, which both apps read from `silico_ui::navigate`, and
   a camera that makes no frame at the pane's size is refused, the view staying as it was. A
+  zoom in stops at the least view the bodies allow, the point under the pointer kept. A
   drag is followed across the whole window (`Window::on_mouse_event` from the viewport's paint)
   and ends wherever it's released.
+- **The views** (step 3): Fit, Home, the named views, and Look At, each worked out and eased to
+  over the prototype's 200 ms by the state both apps share (`silico_ui::view_camera`), on GPUI's
+  clock (`BackgroundExecutor::now`), the window asked for each frame till it's there and for none
+  after. A press on the pane ends one where it was last drawn, so the press is on what's seen; the
+  wheel and a drag go on from where it had reached. Where GPUI is told to reduce motion
+  (`App::reduce_motion`) a view is there at once; GPUI 0.3.0 doesn't read the system's setting, so
+  nothing tells it yet (section 9). A middle double-click that isn't dragged fits, as Fusion's and
+  SolidWorks' do.
 - **Overlays**: Home (the ViewCube's stand-in, top right), the nav bar's Orbit, and a right
-  click's menu (Home View, Clear Selection), each an element over the view that occludes it, so
-  a press on one is its own and never picks. The spike's test presses each.
-- **Keys** stay GPUI's: the view never has focus. Were a later native view to take keys, its
+  click's menu (Fit, Home view, Clear selection), each an element over the view that occludes it,
+  so a press on one is its own and never picks. The spike's test presses each.
+- **Keys** stay GPUI's: the view never has focus. F6 fits, Home is the named view, Ctrl+1 to
+  Ctrl+7 (Cmd on macOS) the front, back, left, right, top, bottom, and isometric, and Ctrl+8 Look
+  At, the egui app's keys, each an action the View menu lists too; none does anything while the
+  person is asked something, or with no document. Were a later native view to take keys, its
   must-win shortcuts would use `NativeView::reserve_action`.
 
 ### Resizing
@@ -248,9 +260,31 @@ no fork.
   click or a hover asks the next frame to pick a 7×7 square about the pixel; the answer (an edge
   in the square before the face under the centre, as the egui app's click) is the element's name
   from the read that drew the frame, the selection drawn back as a tinted face or an outlined
-  edge, the hover as a lighter one. A stale answer (a body replaced since) asks again. Its camera
-  is the read's until it's orbited, panned, or zoomed (section 3), and Home's again after. A lost
+  edge, the hover as a lighter one. A stale answer (a body replaced since) asks again. A document's
+  first read places its camera at the pane's named view of the bodies it read, fitted to the pane
+  as it is when the answer comes: the read's own camera is of the pane as it was when it was asked,
+  which a window resized meanwhile, or its side panes laid out at their kept widths, no longer is
+  (the egui app takes the read's). No read after it moves it: from then on it's the person's
+  (section 3), kept with whatever is under way of it while another document is shown. A model with
+  nothing for a named view to fit (an empty part) opens in the isometric view of a 100 mm cube about
+  the origin, with nothing said, as the egui app shows it. Both were otherwise till step 3's views:
+  a view never moved followed each read, and an empty part said that it had nothing to fit. Till a
+  document's first read the pane is drawn with the camera of the one shown before, and nothing
+  turns it; a view asked for then is given once the read has placed it. A lost
   device, a refused frame, or a read's error is said over the pane.
+  *Not yet*: the egui app reads the meshes again for the view it's zoomed to, so a curve stays
+  smooth close up; this one reads for its named view alone. Nor does it read the published model,
+  as the app is to (docs/design/m4.1-command-api.md, *Reading the current or the published
+  model*): the meshes, the shown sketches, and the timeline are still read of the current one, as
+  the spike read them, so they wait for its rebuild. They move to the published model before the
+  first edits are ported (step 4).
+- **Look At** (`silico_app_gpui::look_at`) reads the selected face's entry (`elements` of the
+  published model, through `silico_ui::element`) as it's selected, so the turn waits for nothing,
+  a rebuild included, and a file since refused leaves the faces shown measured; it turns square to
+  the face from its outward normal. With no flat face selected, or one not measured yet, it says so
+  in the egui app's words, in the status bar till toasts come (step 9), and till another thing is
+  selected, the face is measured, the model is read again, another view asked for, or another
+  document shown.
 - **The timeline** (`silico_app_gpui::timeline`): `timeline`'s features in order along the bar
   at the window's foot, each a list item labelled with its name, its type, and its health (the
   egui app's words), coloured by its health, asked again when the session's revision moves
@@ -310,9 +344,16 @@ no fork.
   types replaced as it goes. Step 3's first part moved the camera arithmetic, in one place:
   `navigate` (orbit, pan, and zoom, from `silico-render`; the fits, named views, Look At, the
   projection's switch, and `screen_offset`, which turns the ViewCube and the triad, from the
-  egui app) and `transition` (how a view eases to another). The GPUI app reads only orbit,
-  pan, and zoom until the rest of step 3 is built. How a view moves comes from each app's own
-  clock and motion setting (`transition::Motion`; the egui app's `motion_of`).
+  egui app) and `transition` (how a view eases to another). How a view moves comes from each app's
+  own clock and motion setting (`transition::Motion`; the egui app's `motion_of`). Its second part
+  moved what a viewport keeps of its view (`view_camera`: `ViewCamera`, the camera drawn, the view
+  asked for, the transition under way, the least view, and the projection, given the boxes to fit
+  and those drawn as arguments); the paged read of one element's entry (`element`), which the egui
+  app's measures and both apps' Look At take; and what a shown sketch is fitted by, its geometry
+  and its box (`sketch::geometry`, `sketch::bounds`), with the words of Fit, Home, and Look At. The
+  six camera tests that need no egui (`adversarial_navigate.rs`) moved beside the arithmetic they
+  test. Two sets haven't: `sketch::geometry`'s are in the egui app's sketch tests, and an element
+  found by its alias in its `measures.rs`; both move before that app is removed (step 11).
 - **`silico-render`**: both apps draw through its frame API. It holds no camera controls: the
   spike put them here (`navigate`: orbit, pan, and zoom), and step 3's first part moved them to
   `silico-ui` with the rest of the egui app's `navigate` and its view transitions, so the
@@ -377,9 +418,10 @@ and checks:
   and 100 off the centre keep the point under the pointer under it; Shift and the middle button
   dragged 180 points turn the view's up from +y to +x (half a degree a point, a quarter turn
   about z); the middle button alone pans (40, 20) points' worth along the view's right and up;
-  the nav bar's Orbit makes a primary drag orbit another quarter turn; Home gives back the
-  read's camera exactly;
-- a right click opens the menu over the view, and its Clear Selection clears the selection;
+  the nav bar's Orbit makes a primary drag orbit another quarter turn; the first view and
+  Home's are both the plate's from the top by hand (to a millionth of a millimetre), and Home gives
+  the same camera each time it's pressed;
+- a right click opens the menu over the view, and its Clear selection clears the selection;
 - the fillet removed through the core: the model read again, the moved camera kept, and the
   back edge still selected by its name though its number changed; the boss removed, its top's
   selection dropped;
@@ -392,7 +434,15 @@ opened is the shell's problem in the core's words, the viewport draws at the sca
 (its frame three pixels a point at 3, where GPUI's test window is 2), and a refused mesh read is
 asked again when its delay is up by the window's own timer, with no frame asked for by the test;
 a body the model no longer has is let go by the device (`Renderer::holds`, a two-block document
-with one block removed); a block's faces made one a frame when the upload budget is one face
+with one block removed); each view of a block by its key, the View menu, and the right click's
+menu, its camera worked by hand from the block's 40 × 20 × 10 mm and the canvas's 800 × 540; one
+asked for by its key alone, drawn with no frame asked for by the test; one
+eased to, on the test's clock, at 50, 100, and 200 ms, the window asking for each frame and then
+resting, a press ending it and the wheel going on from it; Look At, square to a slanted normal the
+fake kernel is told to give, and in words with no face selected, or one not measured yet (its read
+held), the words gone with the answer in the frames the window asks for alone; the keys doing
+nothing with no document or while the person is asked something; an empty part's view; a block's
+faces made one a frame when the upload budget is one face
 (`Gpu::set_upload_budget`), the viewport asking for each frame till they're all made, as many
 frames as the block has faces, with no frame asked for by the test; and a move that an element
 over the viewport keeps (stopping its propagation) never turns the view, while a release there
@@ -406,11 +456,14 @@ kernel.
 missing. On Linux it has no screen; on macOS it opens its window, so it runs only in the app's
 macOS lane on GitHub's runners, behind the Metal window's opt-in (`SILICO_METAL_WINDOW=1`),
 where the window closes itself (`SILICO_MISSING_CLOSES=1`) and the lane checks that it opened.
-The viewport's rules that need no device are its unit tests, on a
-device that never starts: a picking taken only from the frame that asked, and let go after eight
-paints with nothing on the GPU, none counted while it's busy; the picking square and its centre;
-the tints' order; the bodies a read drops; a read for a pane of no pixels; a view never
-navigated following each read, one navigated kept; and what a frame given to the device became
+The viewport's rules that need no device are its unit tests, on a device that never starts: a
+picking taken only from the frame that asked, and let go after eight paints with nothing on the
+GPU, none counted while it's busy; the picking square and its centre; the tints' order; the
+bodies a read drops; a read for a pane of no pixels; a document's first read placing its view,
+fitted to the pane as it is when it answers, and no later one moving it, a view asked for before
+it given after it, a part with nothing to fit, a view kept mid-transition while another document
+is shown, a fit taking the shown sketches, and a zoom in stopped at the least the bodies and the
+sketches drawn allow; and what a frame given to the device became
 (`Viewport::after_draw`): one deferred while the GPU is busy keeps its click to ask at the next,
 one drawn takes it and awaits its picking.
 
@@ -509,9 +562,13 @@ app keeps working throughout.
 3. **The viewport, whole**: the navigation (orbit, pan, zoom, the ViewCube, the triad, the
    navigation bar, the view label, Look At, the eased jumps), hover pre-selection, the selection
    rules (Ctrl, the filters, Select Other), box selection, the ground grid, the origin planes,
-   and the canvas's menu, hint, and arrows.
+   and the canvas's menu, hint, and arrows. In parts, each a PR a person can read: the arithmetic
+   moved (section 5); Fit, Home, the named views, Look At, and the eased jumps; then the ViewCube,
+   the triad, the view label, and the rest of the navigation bar; then the selection's and the
+   canvas's.
 4. **The timeline**: its edits (insert, move, remove), its menus and keys, its marks, hover
-   linking with the canvas.
+   linking with the canvas. Before the first edit: the meshes, the shown sketches, and the
+   timeline read of the published model (section 4).
 5. **The browser** (the tree view, section 7), its collapse, its menus.
 6. **The properties pane** and the measures.
 7. **The feature dialogs** (pad, pocket, revolve, groove, fillet, chamfer, the booleans,
@@ -540,6 +597,9 @@ here:
   GPUI places as it places an `NSView`, which the viewport's wgpu device draws into.
 - **A vertical `SplitView`** and **a tree view** in gpui-core: Silico builds its own meanwhile
   (section 7).
+- **The system's Reduce Motion.** GPUI keeps the setting (`App::reduce_motion`) but 0.3.0 reads it
+  from no platform, so a view eases whatever the system says; the egui app has no such setting
+  either. `silico-surface` could read AppKit's (`accessibilityDisplayShouldReduceMotion`).
 - **One-axis scrolling** is still broken upstream; gpui-core's `Scroller` stands in where a pane
   scrolls one way (the browser, the properties).
 

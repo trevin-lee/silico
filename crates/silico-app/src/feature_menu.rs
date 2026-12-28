@@ -614,13 +614,20 @@ pub fn suppressed_words(done: &Suppressed, name: impl Fn(&FeatureId) -> String) 
     ))
 }
 
-/// What the status bar says a deletion did: the feature deleted, then each feature rewired
-/// in its place, by `name`.
+/// What the status bar says a deletion did: what was deleted, by the name the document gave
+/// it, then each feature rewired in its place, and the one its body's material went to, by
+/// `name`.
 pub fn removed_words(removed: &Removed, name: impl Fn(&FeatureId) -> String) -> String {
-    let mut words = format!("Deleted {}", removed.feature.name);
+    let mut words = format!("Deleted {}", removed.item.name());
     for rewired in &removed.rewired {
         words.push_str(" · ");
         words.push_str(&rewired_words(rewired, &name));
+    }
+    if let Some(moved) = &removed.material_moved {
+        words.push_str(&format!(
+            " · {} now holds its body's material",
+            name(&moved.to)
+        ));
     }
     words
 }
@@ -638,6 +645,9 @@ fn rewired_words(rewired: &Rewired, name: impl Fn(&FeatureId) -> String) -> Stri
 
 #[cfg(test)]
 mod tests {
+    use silico_core::command::RemovedItem;
+    use silico_core::document::chain::MaterialMoved;
+
     use super::*;
 
     mod drawn {
@@ -1390,6 +1400,42 @@ mod tests {
         assert_eq!(
             rewired_words(&rewired("tool", None), named),
             "Bore has no tool now"
+        );
+    }
+
+    #[test]
+    fn a_deletion_says_what_was_deleted_what_was_rewired_and_where_its_material_went() {
+        let document = silico_core::document::read(
+            br#"{"silico": 1, "units": {"length": "mm", "resolution": "1nm"}, "naming": 11, "materials": [{"id": "s355j216", "name": "S355J2"}], "features": [{"id": "a0000001", "type": "sphere", "v": 1, "name": "Block", "position": [0, 0, 0], "radius": 5}]}"#,
+        )
+        .unwrap();
+        let block = document.features[0].clone();
+        let mut removed = Removed {
+            item: RemovedItem::Feature(Box::new(block)),
+            index: 0,
+            rewired: Vec::new(),
+            material_moved: None,
+            changed: true,
+            commit: None,
+        };
+        let words = |removed: &Removed| removed_words(removed, named);
+        assert_eq!(words(&removed), "Deleted Block");
+        removed.rewired.push(Rewired {
+            feature: fid("d0000001"),
+            field: "base",
+            from: Some(fid("a0000001")),
+            to: None,
+        });
+        assert_eq!(words(&removed), "Deleted Block · Bore now begins a body");
+        // The body's material goes with its start: said last, by the feature that holds it.
+        removed.material_moved = Some(MaterialMoved {
+            material: document.materials[0].id.clone(),
+            from: fid("a0000001"),
+            to: fid("d0000001"),
+        });
+        assert_eq!(
+            words(&removed),
+            "Deleted Block · Bore now begins a body · Bore now holds its body's material"
         );
     }
 }
