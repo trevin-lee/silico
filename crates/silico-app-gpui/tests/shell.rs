@@ -1943,6 +1943,27 @@ fn a_click_on_the_cubes_face_edge_or_corner_gives_its_view_and_so_does_a_key() {
             assert_eq!(focused(vcx).as_deref(), Some("View cube options"));
             vcx.simulate_keystrokes("tab");
             assert_eq!(focused(vcx).as_deref(), Some("Front"));
+
+            // A menu gives the keyboard back to what had it. Where that's gone as the menu goes,
+            // its document closed for the block, seen from the front, Tab goes on from the
+            // window's first button.
+            let block = read(vcx, &shell, |s, _| s.session().copied());
+            command(vcx, "n");
+            until(vcx, &shell, "the empty part is read", |s, _| {
+                s.session().copied() != block && s.viewport().camera().is_some()
+            });
+            tab_to(vcx, "Top");
+            vcx.simulate_mouse_down(spot(CUBE), MouseButton::Right, Modifiers::none());
+            vcx.simulate_mouse_up(spot(CUBE), MouseButton::Right, Modifiers::none());
+            step(vcx, &shell);
+            assert!(read(vcx, &shell, |s, _| s.menu_open()));
+            command(vcx, "w");
+            until(vcx, &shell, "the block is shown again", |s, _| {
+                s.session().copied() == block
+            });
+            assert!(node(vcx, "Button", "Top").is_none());
+            vcx.simulate_keystrokes("tab");
+            assert_eq!(focused(vcx).as_deref(), Some("New"));
             close(cx, shell);
         },
     );
@@ -2057,13 +2078,14 @@ fn nothing_over_the_view_reaches_the_part_under_it_and_a_drag_on_the_cube_orbits
             assert!((0..3).all(|k| (turned.up[k] - [-r, r, 0.0][k]).abs() < 1e-9));
             assert_eq!(turned.target, panned.target);
             assert_eq!(turned.projection, panned.projection);
-            // A right press meanwhile is no click, on the cube or on the view, and ends nothing.
+            // A right press meanwhile is no click, on the cube, on the view, or on another pane,
+            // and ends nothing.
             for (button, from) in [
                 (MouseButton::Left, from),
                 (MouseButton::Middle, spot([400.0, 380.0])),
             ] {
                 vcx.simulate_mouse_down(from, button, Modifiers::none());
-                for at in [spot(CUBE), spot([400.0, 380.0])] {
+                for at in [CUBE, [400.0, 380.0], [100.0, 300.0]].map(spot) {
                     vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
                     vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
                     assert!(!read(vcx, &shell, |s, _| s.menu_open()));
@@ -2077,11 +2099,27 @@ fn nothing_over_the_view_reaches_the_part_under_it_and_a_drag_on_the_cube_orbits
                 rest(vcx, &shell);
             }
             assert!(!picked(vcx));
-            // Let go, it's over.
+            // Let go, it's over: as the secondary too, which macOS makes of a primary button let
+            // go with Ctrl held, its press the primary's if Ctrl came after it. So it is after a
+            // click with Ctrl let go first: the secondary's press and the primary's release.
+            for clicked in [false, true] {
+                if clicked {
+                    let on_the_view = spot([400.0, 380.0]);
+                    vcx.simulate_mouse_down(on_the_view, MouseButton::Right, Modifiers::none());
+                    vcx.simulate_mouse_up(on_the_view, MouseButton::Left, Modifiers::none());
+                    vcx.simulate_keystrokes("escape");
+                }
+                let before = camera(vcx, &shell);
+                vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+                vcx.simulate_mouse_move(by(-90.0), MouseButton::Left, Modifiers::none());
+                vcx.simulate_mouse_up(by(-90.0), MouseButton::Right, Modifiers::none());
+                let let_go = camera(vcx, &shell);
+                assert_ne!(let_go, before);
+                hover(vcx, by(-120.0));
+                step(vcx, &shell);
+                assert_eq!(camera(vcx, &shell), let_go);
+            }
             let turned = camera(vcx, &shell);
-            hover(vcx, by(-120.0));
-            step(vcx, &shell);
-            assert_eq!(camera(vcx, &shell), turned);
             // Dragged round and back to where it was pressed, on the top: no click on it.
             vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
             for x in [-90.0, 0.0] {

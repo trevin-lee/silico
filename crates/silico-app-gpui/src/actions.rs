@@ -66,7 +66,7 @@ macro_rules! keys {
 }
 
 /// The app's keys, the egui app's: Cmd on macOS, Ctrl elsewhere.
-fn keys() -> [KeyBinding; 16] {
+pub(crate) fn keys() -> [KeyBinding; 16] {
     [
         KeyBinding::new(keys!("n"), New, None),
         KeyBinding::new(keys!("o"), Open, None),
@@ -142,9 +142,18 @@ pub fn install<P: Clients + 'static>(shell: &Entity<Shell<P>>, window: &mut Wind
     cx.bind_keys(keys());
     shell.update(cx, |_, cx| {
         cx.on_focus_lost(window, |_, window, cx| {
-            if let Some(nearest) = window.focus_lost_restore_target(cx) {
-                window.focus(&nearest, cx);
-            }
+            let nearest = window.focus_lost_restore_target(cx);
+            // Once this frame is drawn: before that, a change asks for no other frame, and the
+            // accessibility tree has gone out without it. A menu or a dialog that closed has
+            // given the keyboard back by then, so only where that's gone too.
+            window.defer(cx, move |window, cx| {
+                let there = window
+                    .focused(cx)
+                    .is_some_and(|focused| focused.is_rendered(window));
+                if let Some(nearest) = nearest.filter(|_| !there) {
+                    window.focus(&nearest, cx);
+                }
+            });
         })
         .detach();
     });

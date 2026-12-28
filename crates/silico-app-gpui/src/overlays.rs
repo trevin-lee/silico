@@ -459,21 +459,25 @@ fn menu(id: &'static str) -> PopupMenu {
         })
 }
 
-/// The key `action` runs by, as it's shown ([`actions::key_of`]).
-fn key_of(action: &dyn Action, cx: &App) -> Option<SharedString> {
-    let key = actions::key_of(action, &cx.key_bindings().borrow());
+/// The action the menus' item `id` runs, for one that runs one, as a key or the menu bar does.
+fn action(id: &str) -> Option<Box<dyn Action>> {
+    match id {
+        FIT => Some(Fit.boxed_clone()),
+        HOME => Some(HomeView.boxed_clone()),
+        view => actions::action_of(NamedView::named(view)?),
+    }
+}
+
+/// The key that runs the item `id`'s action, as it's shown ([`actions::key_of`]).
+fn key_of(id: &str, cx: &App) -> Option<SharedString> {
+    let key = actions::key_of(&*action(id)?, &cx.key_bindings().borrow());
     key.map(SharedString::from)
 }
 
-/// A menu's item, with the key its `action` runs by.
-fn item(
-    id: &'static str,
-    label: impl Into<SharedString>,
-    action: &dyn Action,
-    cx: &App,
-) -> PopupMenuItem {
+/// A menu's item, with the key that runs its action, if one does.
+fn item(id: &'static str, label: impl Into<SharedString>, cx: &App) -> PopupMenuItem {
     let item = PopupMenuItem::new(id, label);
-    match key_of(action, cx) {
+    match key_of(id, cx) {
         Some(key) => item.shortcut(key),
         None => item,
     }
@@ -482,8 +486,8 @@ fn item(
 /// The canvas's menu.
 fn canvas_menu(cx: &App) -> PopupMenu {
     menu("canvas-menu")
-        .item(item(FIT, words::FIT, &Fit, cx))
-        .item(item(HOME, words::HOME_VIEW, &HomeView, cx))
+        .item(item(FIT, words::FIT, cx))
+        .item(item(HOME, words::HOME_VIEW, cx))
         .item(PopupMenuItem::new(CLEAR, words::CLEAR_SELECTION))
 }
 
@@ -495,14 +499,11 @@ fn cube_menu(perspective: bool, cx: &App) -> PopupMenu {
             ISOMETRIC => words::ISOMETRIC.to_owned(),
             view => view_words(view),
         };
-        match actions::action_of(view) {
-            Some(action) => item(view.name(), label, &*action, cx),
-            None => PopupMenuItem::new(view.name(), label),
-        }
+        item(view.name(), label, cx)
     });
     menu("cube-menu")
         .check_leading(true)
-        .item(item(HOME, words::HOME_VIEW, &HomeView, cx))
+        .item(item(HOME, words::HOME_VIEW, cx))
         .separator()
         .heading(words::VIEWS.to_uppercase())
         .items(views)
@@ -561,7 +562,7 @@ impl<P: Clients + 'static> Shell<P> {
     /// does at a right click on the cube.
     fn view_cube(&self, cx: &mut Context<Self>) -> AnyElement {
         let home = cube_button("view-cube-home", words::HOME_VIEW, Icon::Home)
-            .tooltip(tip(words::HOME_VIEW.into(), key_of(&HomeView, cx), None))
+            .tooltip(tip(words::HOME_VIEW.into(), key_of(HOME, cx), None))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.home(cx)));
         let open = self.cube_menu_open();
         let options = cube_button("view-cube-options", words::CUBE_MENU, Icon::Down)
@@ -626,7 +627,6 @@ impl<P: Clients + 'static> Shell<P> {
         let [left, top] = middle.map(|c| (theme::VIEW_CUBE_SIDE - side) / 2.0 + c);
         Self::on_the_cube(Press::new(view.name()), cx)
             .accessibility_label(words.clone())
-            .focus_on_press(false)
             .debug_selector(move || format!("view-cube-{}", view.name()))
             .absolute()
             .left(px(left))
@@ -765,26 +765,26 @@ impl<P: Clients + 'static> Shell<P> {
             .accessibility_label(label)
             .anchor(moved(open.at, [0.0, -POPOVER_GAP]))
             .child(
+                // In a window too short for it, scrolled to what's highlighted; before that, to
+                // what's checked.
                 menu.keep_highlight_in_view(&self.menu_scroll)
-                    .on_select(cx.listener(|this, chosen: &MenuSelect, _, cx| {
-                        this.chosen(&chosen.id, cx);
+                    .on_select(cx.listener(|this, chosen: &MenuSelect, window, cx| {
+                        this.chosen(&chosen.id, window, cx);
                     })),
             )
     }
 
     /// What the open menu's item `id` does, the menu closed.
-    fn chosen(&mut self, id: &str, cx: &mut Context<Self>) {
+    fn chosen(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         cx.notify();
         match id {
-            FIT => self.look(ViewAsk::Fit, cx),
-            HOME => self.home(cx),
             CLEAR => self.clear_selection(cx),
             ORTHOGRAPHIC => self.project(false, cx),
             PERSPECTIVE => self.project(true, cx),
-            view => {
-                if let Some(view) = NamedView::named(view) {
-                    self.look(ViewAsk::Named(view), cx);
+            id => {
+                if let Some(action) = action(id) {
+                    window.dispatch_action(action, cx);
                 }
             }
         }
@@ -793,7 +793,32 @@ impl<P: Clients + 'static> Shell<P> {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{TestAppContext, TestDispatcher};
+
     use super::*;
+
+    #[test]
+    fn a_menus_item_shows_the_key_that_runs_it() {
+        let held = if cfg!(target_os = "macos") {
+            "⌘"
+        } else {
+            "Ctrl+"
+        };
+        let cx = TestAppContext::build(TestDispatcher::new(0), None);
+        cx.update(|cx| {
+            cx.bind_keys(actions::keys());
+            for (id, key) in [
+                (FIT, Some("F6".to_owned())),
+                (HOME, Some("Home".to_owned())),
+                ("front", Some(format!("{held}1"))),
+                ("top_front_right", Some(format!("{held}7"))),
+                (CLEAR, None),
+                (PERSPECTIVE, None),
+            ] {
+                assert_eq!(key_of(id, cx).as_deref(), key.as_deref(), "{id}");
+            }
+        });
+    }
 
     #[test]
     fn what_is_written_over_the_view_stays_left_of_the_cube_and_its_buttons() {

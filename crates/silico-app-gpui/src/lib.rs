@@ -149,6 +149,8 @@ pub struct Shell<P: Clients + 'static> {
     drag: Option<Drag>,
     /// Whether the nav bar's Orbit is on, a primary drag orbiting.
     orbit_tool: bool,
+    /// Whether the secondary button is held, pressed anywhere in the window.
+    right_held: bool,
     /// Whether the last press on the ViewCube turned the view, so its release is no click.
     cube_turned: bool,
     /// The ViewCube's square, which has the keyboard once the part of it that had it has turned
@@ -228,6 +230,7 @@ impl<P: Clients + 'static> Shell<P> {
             scale: start.scale,
             drag: None,
             orbit_tool: false,
+            right_held: false,
             cube_turned: false,
             cube_focus: cx.focus_handle(),
             menu: None,
@@ -641,9 +644,12 @@ impl<P: Clients + 'static> Shell<P> {
 
     /// A button released anywhere in the window: a press that didn't move a click, its
     /// pixel picked at the next frame; and a middle double-click that didn't, a Fit (Fusion's
-    /// and SolidWorks'). The secondary's ends nothing: its press began no drag.
+    /// and SolidWorks'). The secondary's ends nothing, since its press began no drag; but macOS
+    /// gives the primary's as the secondary's while Ctrl is held, and that ends the primary's
+    /// drag, so the secondary's is the one that follows its press.
     fn released(&mut self, event: &MouseUpEvent, window: &Window, cx: &mut Context<Self>) {
-        if event.button == MouseButton::Right {
+        let right_held = std::mem::take(&mut self.right_held);
+        if event.button == MouseButton::Right && right_held {
             return;
         }
         let at = event.position;
@@ -897,6 +903,14 @@ impl<P: Clients + 'static> Render for Shell<P> {
                         window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
                             if phase == DispatchPhase::Bubble {
                                 moved.update(cx, |s, cx| s.dragged(event.position, cx));
+                            }
+                        });
+                        // The secondary's press, wherever it is and whatever takes it.
+                        let held = shell.clone();
+                        window.on_mouse_event(move |event: &MouseDownEvent, phase, _window, cx| {
+                            if phase == DispatchPhase::Capture && event.button == MouseButton::Right
+                            {
+                                held.update(cx, |s, _| s.right_held = true);
                             }
                         });
                         // A release ends the drag wherever it is, as SolidWorks' and Fusion's

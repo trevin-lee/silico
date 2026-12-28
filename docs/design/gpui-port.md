@@ -215,10 +215,11 @@ or keyboard focus (a plain `NSView` doesn't accept first responder), so no key g
   gpui-core's `PopupMenu` in its `Popover`, in the app's colours, moved in by the arrow keys and
   closed by Escape, each key in them read from the keymap. They open as the right button is pressed,
   as gpui-core's own and macOS's do, where the egui app's open as it's let go: a right drag, which
-  does nothing in either app, opens one here, so `a_right_drag_is_no_click_…` moves with that half
+  moves nothing in either app, opens one here, so `a_right_drag_is_no_click_…` moves with that half
   of it changed; a right press while another button drags is nothing in both. What the egui app's
   have and these don't yet: icons, keys drawn as caps, and, in the canvas's (step 3's last part),
-  Select Other, Create Sketch, Clear selection off with nothing selected, and an element's own menu.
+  Select Other, Create Sketch, Clear selection's Esc, it off with nothing selected, and an
+  element's own menu.
 - **Keys** stay GPUI's: the view never has focus. F6 fits, Home is the named view, Ctrl+1 to
   Ctrl+7 (Cmd on macOS) the front, back, left, right, top, bottom, and isometric, and Ctrl+8 Look
   At, the egui app's keys, each an action the View menu lists too; none does anything while the
