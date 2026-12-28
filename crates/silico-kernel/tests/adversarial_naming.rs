@@ -7,6 +7,8 @@
 //! between two recomputes, a cached one, or an edit that moves no element.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use super::outcomes::changed_nothing;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -457,7 +459,7 @@ fn every_map_a_recompute_publishes_names_each_element_once_for_hostile_layouts()
                 Some(FeatureOutcome::Failed(e))
                     if e.code() == silico_core::ErrorCode::KernelFailed
                         && e.feature() == Some("rrrrrrrr")
-                        && e.message().contains("nothing") => {}
+                        && changed_nothing(e.message()) => {}
                 other => failures.push(format!("{case}: not refused as a no-op: {other:?}")),
             }
             continue;

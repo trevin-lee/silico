@@ -1976,11 +1976,11 @@ mod tests {
 
     /// How every refused boolean's advice ends (`silico_protocol::boolean_advice`): a
     /// possibility, and what to do either way.
-    const LEVEL: &str = "happen where two faces are nearly level with each other, here or earlier in the part. If they're meant to be level, give both the same value: one parameter, expression, or dimension, or numbers typed to 6 decimals. If they're meant to be apart, set them further apart.";
+    const LEVEL: &str = "do this, here or earlier in the part. If they should be level, give both the same value, to 6 decimals; if not, set them further apart.";
 
     /// A refused boolean's whole advice, `first` what fits what came out.
     fn advice(first: &str) -> String {
-        format!("{first}. This can also {LEVEL}")
+        format!("{first}. Two nearly level faces can also {LEVEL}")
     }
 
     #[test]
@@ -2012,7 +2012,7 @@ mod tests {
                 ErrorCode::KernelFailed,
                 "pad p0000001 leaves nothing of its base b0000001: the result is no solid",
                 None,
-                format!("this can {LEVEL}"),
+                format!("two nearly level faces can {LEVEL}"),
             ),
             (
                 empty(BooleanOp::Cut),
@@ -2038,7 +2038,7 @@ mod tests {
                 ErrorCode::KernelFailed,
                 "pocket p0000001 couldn't be built with its base b0000001",
                 Some("StdFail_NotDone"),
-                format!("this can {LEVEL}"),
+                format!("two nearly level faces can {LEVEL}"),
             ),
         ] {
             // The step's own operation, `FuseCopies`, is nothing a person knows: never said.
@@ -2104,7 +2104,7 @@ mod tests {
         // A fuse's holds its base, unless OCCT loses it: nothing of the pattern's to try.
         assert_eq!(
             refused(CopiesOp::Fuse, measured(0.0, 0)).suggestion(),
-            Some(&*format!("this can {LEVEL}"))
+            Some(&*format!("two nearly level faces can {LEVEL}"))
         );
         let parted = refused(CopiesOp::Cut, measured(900.0, 2));
         assert_eq!(

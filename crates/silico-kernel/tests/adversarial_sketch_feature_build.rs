@@ -367,7 +367,7 @@ fn a_pad_thinner_than_the_fuzzy_value_onto_a_cube_is_refused_and_a_thicker_one_b
             );
             assert_eq!(
                 e.suggestion(),
-                Some(&*format!("this can {LEVEL}")),
+                Some(&*format!("two nearly level faces can {LEVEL}")),
                 "{length}"
             );
             assert!(e.cause().is_some(), "OCCT's words: {e:?}");
@@ -499,9 +499,9 @@ fn a_revolve_onto_a_pad_of_its_own_sketch_meeting_it_face_to_face_names_every_el
     );
     let error = failed(&model, "rrrrrrrr");
     assert!(
-        error
-            .message()
-            .starts_with("revolve rrrrrrrr leaves its base pppppppp no larger"),
+        error.message().starts_with(
+            "revolve rrrrrrrr adds nothing to its base pppppppp that its volume can tell: "
+        ),
         "{}",
         error.message()
     );

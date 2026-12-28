@@ -3639,7 +3639,7 @@ mod tests {
         use silico_protocol::{BooleanOp, Operation, Refusal};
 
         use super::KernelError;
-        let level = "happen where two faces are nearly level with each other, here or earlier in the part. If they're meant to be level, give both the same value: one parameter, expression, or dimension, or numbers typed to 6 decimals. If they're meant to be apart, set them further apart.";
+        let level = "do this, here or earlier in the part. If they should be level, give both the same value, to 6 decimals; if not, set them further apart.";
         let cut = Operation::Boolean { op: BooleanOp::Cut };
         let invalid = KernelError::new(Refusal::ResultInvalid {
             operation: cut.clone(),
@@ -3648,14 +3648,17 @@ mod tests {
         assert_eq!(
             invalid.suggestion(),
             Some(&*format!(
-                "if the shapes only just touch, move one so they clearly overlap or stay clearly apart. This can also {level}"
+                "if the shapes only just touch, move one so they clearly overlap or stay clearly apart. Two nearly level faces can also {level}"
             ))
         );
         let failed = KernelError::new(Refusal::Occt {
             operation: cut,
             edges: Vec::new(),
         });
-        assert_eq!(failed.suggestion(), Some(&*format!("this can {level}")));
+        assert_eq!(
+            failed.suggestion(),
+            Some(&*format!("two nearly level faces can {level}"))
+        );
     }
 
     #[test]

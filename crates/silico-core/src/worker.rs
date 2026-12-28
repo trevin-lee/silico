@@ -2365,7 +2365,7 @@ mod tests {
         // boolean it is, and keeps the worker's failure, so the feature that asked for it
         // says it as its own (`sketch_feature::boolean_refused`).
         use silico_protocol::{BooleanOp, Operation, Refusal};
-        let level = "happen where two faces are nearly level with each other, here or earlier in the part. If they're meant to be level, give both the same value: one parameter, expression, or dimension, or numbers typed to 6 decimals. If they're meant to be apart, set them further apart.";
+        let level = "do this, here or earlier in the part. If they should be level, give both the same value, to 6 decimals; if not, set them further apart.";
         let cut = Operation::Boolean { op: BooleanOp::Cut };
         let threw = Failure {
             refusal: Refusal::Occt {
@@ -2386,7 +2386,7 @@ mod tests {
                 "the cut's result is empty",
                 None,
                 format!(
-                    "if its tool covers all of its base, move or shrink it. This can also {level}"
+                    "if its tool covers all of its base, move or shrink it. Two nearly level faces can also {level}"
                 ),
             ),
             (
@@ -2394,7 +2394,7 @@ mod tests {
                 ErrorCode::KernelFailed,
                 "OCCT couldn't build the cut",
                 Some("StdFail_NotDone"),
-                format!("this can {level}"),
+                format!("two nearly level faces can {level}"),
             ),
             (
                 invalid,
@@ -2402,7 +2402,7 @@ mod tests {
                 "CutCopies gave an invalid result, which was refused",
                 Some("the cut's result isn't a valid solid"),
                 format!(
-                    "if the shapes only just touch, move one so they clearly overlap or stay clearly apart. This can also {level}"
+                    "if the shapes only just touch, move one so they clearly overlap or stay clearly apart. Two nearly level faces can also {level}"
                 ),
             ),
         ] {

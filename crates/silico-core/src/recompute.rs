@@ -14316,11 +14316,11 @@ mod tests {
         use silico_protocol::{BooleanOp, Failure, Refusal};
         let (plan, pattern, base, steps) = two_originals_plan();
         for (n, op, first) in [
-            (0, BooleanOp::Fuse, "this can happen where two faces"),
+            (0, BooleanOp::Fuse, "two nearly level faces can do this"),
             (
                 1,
                 BooleanOp::Cut,
-                "if the copies take all of the base, move or shrink them. This can also happen",
+                "if the copies take all of the base, move or shrink them. Two nearly level faces",
             ),
         ] {
             let empty = Failure::new(Refusal::BooleanResultEmpty { op });

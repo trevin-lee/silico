@@ -45947,10 +45947,9 @@ fn a_subtraction_whose_tool_misses_its_target_shows_the_cores_refusal_and_cancel
              and 8)"
         ),
         "if its tool misses its base, move it so they overlap, or remove or suppress the cut. \
-         This can also happen where two faces are nearly level with each other, here or \
-         earlier in the part. If they're meant to be level, give both the same value: one \
-         parameter, expression, or dimension, or numbers typed to 6 decimals. If they're \
-         meant to be apart, set them further apart."
+         Two nearly level faces can also do this, here or earlier in the part. If they \
+         should be level, give both the same value, to 6 decimals; if not, set them further \
+         apart."
             .to_owned(),
     ];
     step_until(&mut h, "the refusal in the dialog", |h| {

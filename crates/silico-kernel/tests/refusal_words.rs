@@ -127,7 +127,7 @@ fn boxes_that_overlap_with_tops_a_ten_thousandth_apart_arent_said_to_miss_each_o
     // As the command line and an agent's log give it, one sentence after another.
     assert_eq!(
         failure(&model, "c0000001").to_string(),
-        "kernel_failed: common c0000001 leaves nothing of its base b0000005: the result is no solid (feature c0000001). Suggestion: if its tool misses its base, move it so they overlap. This can also happen where two faces are nearly level with each other, here or earlier in the part. If they're meant to be level, give both the same value: one parameter, expression, or dimension, or numbers typed to 6 decimals. If they're meant to be apart, set them further apart."
+        "kernel_failed: common c0000001 leaves nothing of its base b0000005: the result is no solid (feature c0000001). Suggestion: if its tool misses its base, move it so they overlap. Two nearly level faces can also do this, here or earlier in the part. If they should be level, give both the same value, to 6 decimals; if not, set them further apart."
     );
 
     let model = built(&block_and_bar(28.5714, 11.4286, 17.1429));
@@ -228,7 +228,7 @@ fn stacked_pads_a_ten_thousandth_short_of_a_bars_top_arent_said_to_miss_it() {
         &model,
         "p0000003",
         "pad p0000003 leaves nothing of its base p0000002: the result is no solid",
-        &format!("this can {LEVEL}"),
+        &format!("two nearly level faces can {LEVEL}"),
     );
 }
 
@@ -256,7 +256,7 @@ fn a_mirror_that_meets_its_copy_but_for_a_hair_is_refused_by_what_came_out() {
         &model,
         "m0000001",
         "mirror m0000001 leaves nothing of its base p0000001: the result is no solid",
-        &format!("this can {LEVEL}"),
+        &format!("two nearly level faces can {LEVEL}"),
     );
 }
 

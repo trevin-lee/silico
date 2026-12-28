@@ -259,8 +259,14 @@ fn a_result_lost_or_parted_gives_each_features_own_advice() {
         ..cube()
     };
     for (kind, said) in [
-        (SketchFeature::Pad, format!("this can {LEVEL}")),
-        (SketchFeature::Revolve, format!("this can {LEVEL}")),
+        (
+            SketchFeature::Pad,
+            format!("two nearly level faces can {LEVEL}"),
+        ),
+        (
+            SketchFeature::Revolve,
+            format!("two nearly level faces can {LEVEL}"),
+        ),
         (
             SketchFeature::Pocket,
             advice("if the cut takes all of its base, move the sketch or shorten the cut"),
@@ -281,7 +287,10 @@ fn a_result_lost_or_parted_gives_each_features_own_advice() {
         ..result(900.0)
     };
     for (op, said) in [
-        (BooleanOp::Fuse, format!("this can {LEVEL}")),
+        (
+            BooleanOp::Fuse,
+            format!("two nearly level faces can {LEVEL}"),
+        ),
         (
             BooleanOp::Cut,
             advice("if its tool covers all of its base, move or shrink it"),
@@ -1093,7 +1102,10 @@ fn a_loft_or_loft_cuts_result_is_judged_by_s5_and_s7_in_its_own_words() {
     let nothing = "k0000001 leaves nothing of its base b0000001: the result is no solid";
     assert_eq!(
         said(true, lost),
-        (format!("loft {nothing}"), format!("this can {LEVEL}"))
+        (
+            format!("loft {nothing}"),
+            format!("two nearly level faces can {LEVEL}")
+        )
     );
     assert_eq!(
         said(false, lost),

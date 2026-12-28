@@ -1191,14 +1191,15 @@ impl DressingKind {
 /// or miss an overlap, where two faces are level but for about its fuzzy value
 /// (docs/ports/booleans.md, *Known wrong results*), and the result is the same as an honest
 /// one's: so it's said as a possibility, never as the cause, with what to do either way.
-/// Nothing measured the faces, so none is named, and no distance given.
+/// Nothing measured the faces, so none is named, and no distance given. Kept short: the app
+/// shows it in a card some 35 characters wide, above the feature's parameters and buttons.
 pub fn boolean_advice(first: Option<&str>) -> String {
     let start = first.map_or_else(
-        || "this can".to_owned(),
-        |first| format!("{first}. This can also"),
+        || "two nearly level faces can".to_owned(),
+        |first| format!("{first}. Two nearly level faces can also"),
     );
     format!(
-        "{start} happen where two faces are nearly level with each other, here or earlier in the part. If they're meant to be level, give both the same value: one parameter, expression, or dimension, or numbers typed to 6 decimals. If they're meant to be apart, set them further apart."
+        "{start} do this, here or earlier in the part. If they should be level, give both the same value, to 6 decimals; if not, set them further apart."
     )
 }
 
@@ -2086,16 +2087,23 @@ mod tests {
                 .suggestion
                 .unwrap()
         };
-        let level = "happen where two faces are nearly level with each other, here or earlier in the part. If they're meant to be level, give both the same value: one parameter, expression, or dimension, or numbers typed to 6 decimals. If they're meant to be apart, set them further apart.";
+        let level = "do this, here or earlier in the part. If they should be level, give both the same value, to 6 decimals; if not, set them further apart.";
         // No fuse of two solids is honestly empty, so it has no advice of its own.
-        assert_eq!(said(BooleanOp::Fuse), format!("this can {level}"));
+        assert_eq!(
+            said(BooleanOp::Fuse),
+            format!("two nearly level faces can {level}")
+        );
         assert_eq!(
             said(BooleanOp::Cut),
-            format!("if its tool covers all of its base, move or shrink it. This can also {level}")
+            format!(
+                "if its tool covers all of its base, move or shrink it. Two nearly level faces can also {level}"
+            )
         );
         assert_eq!(
             said(BooleanOp::Common),
-            format!("if its tool misses its base, move it so they overlap. This can also {level}")
+            format!(
+                "if its tool misses its base, move it so they overlap. Two nearly level faces can also {level}"
+            )
         );
     }
 
@@ -2348,15 +2356,15 @@ mod tests {
         assert_eq!(said(occt(Operation::Revolve)), revolve);
         assert_eq!(said(invalid(Operation::Revolve)), revolve);
         assert_eq!(said(occt(Operation::Tessellate)), UNUSABLE_GEOMETRY);
-        let level = "happen where two faces are nearly level with each other, here or earlier in the part. If they're meant to be level, give both the same value: one parameter, expression, or dimension, or numbers typed to 6 decimals. If they're meant to be apart, set them further apart.";
+        let level = "do this, here or earlier in the part. If they should be level, give both the same value, to 6 decimals; if not, set them further apart.";
         assert_eq!(
             said(occt(Operation::Boolean { op: BooleanOp::Cut })),
-            format!("this can {level}")
+            format!("two nearly level faces can {level}")
         );
         assert_eq!(
             said(invalid(Operation::Boolean { op: BooleanOp::Cut })),
             format!(
-                "if the shapes only just touch, move one so they clearly overlap or stay clearly apart. This can also {level}"
+                "if the shapes only just touch, move one so they clearly overlap or stay clearly apart. Two nearly level faces can also {level}"
             )
         );
         assert_eq!(
