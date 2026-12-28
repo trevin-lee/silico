@@ -53,7 +53,8 @@ jobs:
             case $which in more|last) secs=600 ;; esac
             ZZ_SECS=$secs pixi run -- cargo test -p silico-kernel --test all_geometry zz_$which -- --nocapture --test-threads 4 >"$RUNNER_TEMP/$which" 2>&1 || true
             grep -a '^error' -A 12 "$RUNNER_TEMP/$which" | head -100 || true
-            grep -a '^P \|test result\|panicked at crates' "$RUNNER_TEMP/$which" | cut -c1-2600 | sort | uniq -c | sort -rn | head -60
+            grep -a '^P [^n]\|test result\|panicked at crates' "$RUNNER_TEMP/$which" | cut -c1-2600 | sort | uniq -c | sort -rn | head -60
+            grep -a '^P near' "$RUNNER_TEMP/$which" | cut -c1-600 || true
           done
           git checkout -q $T/adversarial_bolted_holes.rs
       - name: The new tests without their fixes, which must fail

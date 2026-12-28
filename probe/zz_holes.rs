@@ -11,7 +11,7 @@ fn zz_many(seed: u8) {
     let mut runner = TestRunner::new_with_rng(Config::default(), rng);
     let mut wrong: std::collections::BTreeMap<String, (usize, Vec<(usize, String)>)> = Default::default();
     let mut tried = 0;
-    let (mut ported, mut opened) = (0, 0);
+    let (mut ported, mut opened, mut not_cut) = (0, 0, 0);
     let nuts = [8.6, 9.0, 10.5, 13.0, 16.0];
     while begun.elapsed() < limit {
         let Ok(tree) = made().new_tree(&mut runner) else {
@@ -30,6 +30,12 @@ fn zz_many(seed: u8) {
         });
         let what = match judged {
             Ok(Ok(())) => continue,
+            // OCCT's refusal, and no reading: counted apart.
+            Ok(Err(what)) if what == "not cut" => {
+                not_cut += 1;
+                println!("N not cut: {made:?}");
+                continue;
+            }
             Ok(Err(what)) => what,
             Err(panic) => format!(
                 "panicked: {}",
@@ -45,7 +51,7 @@ fn zz_many(seed: u8) {
         entry.1.sort();
         entry.1.truncate(12);
     }
-    println!("P seed {seed}: {tried} holes, {ported} with a port, {opened} opened by one, {} wrong", wrong.values().map(|w| w.0).sum::<usize>());
+    println!("P seed {seed}: {tried} holes, {ported} with a port, {opened} opened by one, {not_cut} not cut, {} read wrong", wrong.values().map(|w| w.0).sum::<usize>());
     for (kind, (count, said)) in wrong {
         for (_, said) in said {
             println!("P {count} of [{kind}]: {}", said.chars().take(2200).collect::<String>());
@@ -124,4 +130,40 @@ fn zz_last_19() {
 #[test]
 fn zz_last_20() {
     zz_many(20);
+}
+
+/// TEMPORARY: what OCCT leaves of an edge that a port's middle is all but level with.
+#[test]
+fn zz_last_near() {
+    let lid = bar(0.0, 10.0, 4.5);
+    for off in [-1e-3, -2.5e-4, -1.33e-4, 0.0, 1.33e-4, 2.5e-4, 1e-3] {
+        let made = Made {
+            lengths: vec![Turned { long: 20.5, from: R, to: R }],
+            bottom: Bottom::Neck,
+            ports: vec![Port {
+                level: -20.5 + off,
+                radius: 0.770_853,
+                aside: -1.073_044,
+                way: FRAC_PI_2,
+                through: true,
+            }],
+            ledge: None,
+        };
+        let part = made.build().unwrap();
+        for face in part.rounds_down(AT, R) {
+            for &edge in &part.topology.face_edges[face as usize - 1] {
+                let it = &part.description.edges[edge as usize - 1];
+                let levels = [it.start[2], it.middle[2], it.end[2]].map(|z| (z + 20.5) * 1e6);
+                println!("P near {off:e}: face {face} edge {edge} nm from the end {levels:.1?} {:.60}", format!("{:?}", it.curve));
+            }
+        }
+        let walls = [wall(0, lid.round(AT, 4.5)), wall(1, highest(&part).unwrap())];
+        let entries = walls.map(|wall| Entry::Walls(vec![wall]));
+        let parts = [&lid, &part];
+        let faults = read_across(&parts, &entries, 6.0, 12.0, Some(16.0)).map_err(|r| r.faults);
+        println!("P near {off:e}: clamped {:.300}", format!("{faults:?}"));
+        let stacks = read_across(&parts, &entries, 8.0, 12.0, None).unwrap();
+        let foot = tapped(&stacks[0]);
+        println!("P near {off:e}: tapped {:?} {:?}", whole_to(&parts, foot), end_of(&parts, foot));
+    }
 }
