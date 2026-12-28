@@ -251,7 +251,8 @@
               "constraints_partially_redundant",
               "fingerprint_incomplete",
               "instances_changed_nothing",
-              "holes_changed_nothing"
+              "holes_changed_nothing",
+              "tool_material_dropped"
             ],
             "type": "string"
           },

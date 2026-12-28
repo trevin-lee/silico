@@ -3,6 +3,7 @@
   "field": "extent.length",
   "before": 6,
   "after": 8,
+  "materials": [],
   "changed": true,
   "commit": {"written": true, "path": "bracket.silico", "outside": null, "refingerprinted": ["p0000001", "q7m2x9kd", "f0000003"], "resolved": [], "problems": [], "problems_total": 0}
 }
