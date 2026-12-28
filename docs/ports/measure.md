@@ -257,7 +257,7 @@ How often, at random, on OCCT 7.9.3 as Silico builds it (2026-12-25). A pair cou
 | A cylinder's face and a cone's | 144 | 5 | 0.724 |
 | A cone's face and a spline's; a plane's; a barrel's | 151, 152, 144 | 1, 1, 1 | 1.307, 0.303, 0.093 |
 | Two tori's faces | 132 | 1 | 0.164 |
-| A straight edge, a circle, or an arc, and a plane, a cylinder, a sphere, a torus, or a spline's face; an arc and a barrel's side | 21,706 | 0 | |
+| A straight edge, a circle, or an arc, and a plane, a cylinder, a sphere, a torus, or a spline's face; an arc and a barrel's side | 21,706 | 0 (a torus missed in 12 of 842 through its ring, above) | |
 | Two faces, of the other 21 pairings of these kinds (two splines' weren't asked) | 3,050 | 0 | |
 
 `Op::NearestFaces` (`silico_kernel::nearest_faces`, `KernelRequest::nearest_faces`; docs/design/bolted-joints.md, sections 4.3 and 5) gives the nearest face to each of a list of lines: how far a bolted joint's plates reach about their screws. A plate read wider than it is passes a joint that may not hold, so here too far isn't accepted. Beside a plane, a cylinder, or a sphere it makes `distance`'s call (of 12,600 lines at random beside a plane, 7,720 beside a cylinder, and 480 beside a sphere, each was right to 0.0001), the line going through no face, as a hole's axis goes through none of its plate's. Any other face is measured from points of the line instead (`crates/silico-kernel/src/nearest.rs`):
