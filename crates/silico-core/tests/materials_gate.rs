@@ -528,13 +528,13 @@ fn a_material_on_a_feature_with_a_base_is_refused_naming_where_its_body_starts()
                 Some("f0000002"),
                 "material",
                 "f0000002 builds on b0000002, where its body starts, and a body's material is set there",
-                "take f0000002's material out (set_field, null), and set it on b0000002"
+                "take f0000002's material out (set_field, null); the body's material is set on b0000002, which holds none"
             ),
             says(
                 Some("h0000001"),
                 "material",
                 "h0000001 builds on f0000002, in a body that starts at b0000002, whose material is the body's",
-                "take h0000001's material out (set_field, null), and set it on b0000002"
+                "take h0000001's material out (set_field, null); the body's material is set on b0000002, which holds none"
             ),
         ]
     );
@@ -554,7 +554,7 @@ fn a_material_on_a_feature_with_a_base_is_refused_naming_where_its_body_starts()
             Some("p0000001"),
             "material",
             "p0000001 builds on b0000002, where its body starts, and a body's material is set there",
-            "take p0000001's material out (set_field, null), and set it on b0000002"
+            "take p0000001's material out (set_field, null); the body's material is set on b0000002, which holds none"
         )]
     );
 }
@@ -619,7 +619,7 @@ fn a_material_on_a_feature_of_any_type_with_a_base_is_refused() {
                 Some("f0000001"),
                 "material",
                 "f0000001 builds on b0000001, where its body starts, and a body's material is set there",
-                "take f0000001's material out (set_field, null), and set it on b0000001"
+                "take f0000001's material out (set_field, null); the body's material is set on b0000001, which holds none"
             )],
             "{of}"
         );

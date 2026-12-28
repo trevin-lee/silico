@@ -736,7 +736,7 @@ fn a_stored_names_makers_are_every_feature_it_writes_once_each_in_order() {
 // after an edit each chain is its members in their new timeline order, each built on the
 // one before it, and a boolean's tool is the last of its tool's chain.
 
-mod hostile {
+pub(crate) mod hostile {
     use super::*;
 
     use std::collections::{BTreeMap, BTreeSet};
@@ -746,7 +746,7 @@ mod hostile {
     use silico_core::ErrorCode;
     use silico_core::document::Operation;
 
-    fn config(cases: u32) -> ProptestConfig {
+    pub(crate) fn config(cases: u32) -> ProptestConfig {
         ProptestConfig {
             cases,
             failure_persistence: None,
@@ -1484,7 +1484,7 @@ mod hostile {
     /// A document the gate takes, made from `choices`: boxes, pads and revolves (alone or on
     /// a body), pockets, grooves, fillets and chamfers of one to three edges of boxes and of
     /// pads (on a body or not), booleans of two bodies, and a second sketch.
-    fn generated(choices: &[(u8, u8, u8)]) -> Document {
+    pub(crate) fn generated(choices: &[(u8, u8, u8)]) -> Document {
         let mut texts = vec![S0000001.to_owned()];
         let mut sketches = vec!["s0000001"];
         let mut tips: Vec<String> = Vec::new();

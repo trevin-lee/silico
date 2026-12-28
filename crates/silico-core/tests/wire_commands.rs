@@ -2617,8 +2617,9 @@ fn every_examples_error_ranks_all_its_candidates_or_none() {
     // warning, `holes_changed_nothing`, Planes 2's plane's unplaced read and two refusals,
     // M6.16's draft's two refusals, and M7.5's nine: add_parameter's one, set_parameter's
     // two, rename_parameter's two, remove_parameter's three, and the one problem of a
-    // parameter in `parameters`' read of a refused document.
-    assert_eq!(errors, 97);
+    // parameter in `parameters`' read of a refused document; and QM.2's warning,
+    // `tool_material_dropped`.
+    assert_eq!(errors, 98);
     assert_eq!(
         ranked,
         [
@@ -2637,6 +2638,7 @@ fn every_examples_error_ranks_all_its_candidates_or_none() {
         "ends-not-joined",
         "instances-changed-nothing",
         "holes-changed-nothing",
+        "tool-material-dropped",
     ] {
         let warning: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(root.join(format!("warning/{name}.json"))).unwrap(),

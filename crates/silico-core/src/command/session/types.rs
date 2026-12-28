@@ -18,12 +18,13 @@ use crate::Error;
 use crate::disk::Disk;
 #[cfg(doc)]
 use crate::document;
-use crate::document::chain::Rewired;
+use crate::document::chain::{MaterialMoved, Rewired};
 use crate::document::json::{self, Node, Plain, Value};
 use crate::document::sketch_edit::Members;
 use crate::document::write::{self, Layout, Out};
 use crate::document::{
-    Angle, Coordinate, ElementId, Feature, FeatureId, Length, Parameter, Plane, Readers, Sketch,
+    Angle, Coordinate, ElementId, Feature, FeatureId, Length, Material, MaterialId, Parameter,
+    Plane, Readers, Sketch,
 };
 use crate::recompute::{FeatureStates, Model, StepCount};
 use crate::timeline::{Entry, Excepted, Timeline, timeline};
@@ -870,30 +871,65 @@ pub struct Reformatted {
 /// document now holds it (its ID, the one given or the one made, and its version; outside a
 /// transaction, as its commit saved it, with the fingerprint written), its place in the
 /// timeline, from 0, each feature whose `base` or `tool` now names it instead of the input it
-/// consumes ([`Rewired`], in timeline order), whether the document changed (always, a feature
-/// added), and, outside a transaction, the commit's result, none inside one.
+/// consumes ([`Rewired`], in timeline order), each body whose material the insert changed
+/// ([`BodyMaterial`]), whether the document changed (always, a feature added), and, outside a
+/// transaction, the commit's result, none inside one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Added {
     pub feature: Feature,
     pub index: usize,
     pub rewired: Vec<Rewired>,
+    pub materials: Vec<BodyMaterial>,
     pub changed: bool,
     pub commit: Option<Committed>,
 }
 
-/// What `set_field` did (the design's section 7): the feature and the field, as the request
-/// named them, the field's value before and after, each as the document's canonical form
-/// writes it (`null` for a field the feature hasn't, a note removed; after, outside a
-/// transaction, as its commit saved it, a sketch's solve and all), whether the document
-/// changed (not if the field was given the value it has: then there's no new revision and
-/// nothing is written), and, outside a transaction, the commit's result, none inside one or
-/// if nothing changed.
+/// A body whose material an edit changed without naming one
+/// (docs/design/quantities-and-materials.md, section 3.3): the body, by its last feature, and
+/// the material in force for it before the edit and after it, its own or else the part's, none
+/// where it had, or has, neither.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyMaterial {
+    pub feature: FeatureId,
+    pub from: Option<MaterialId>,
+    pub to: Option<MaterialId>,
+}
+
+/// What a field `set_field` set is of: what the ID its request gave is the ID of, or the part,
+/// for none, whose own `material` it set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldOf {
+    Part,
+    Feature(FeatureId),
+    Material(MaterialId),
+}
+
+impl FieldOf {
+    /// The ID, as the request named it; none for the part.
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            FieldOf::Part => None,
+            FieldOf::Feature(id) => Some(id.as_str()),
+            FieldOf::Material(id) => Some(id.as_str()),
+        }
+    }
+}
+
+/// What `set_field` did (the design's section 7): what the field is of ([`FieldOf`]) and the
+/// field, as the request named them, the field's value before and after, each as the document's
+/// canonical form writes it (`null` for a field the feature hasn't, a note removed; after, outside
+/// a transaction, as its commit saved it, a sketch's solve and all), each body whose material the
+/// edit changed without naming one, in timeline order ([`BodyMaterial`]), whether the document
+/// changed (not if the field was given the value it has: then there's no new revision and nothing
+/// is written), and, outside a transaction, the commit's result, none inside one or if nothing
+/// changed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldSet {
-    pub feature: FeatureId,
+    pub of: FieldOf,
     pub field: String,
     pub before: Plain,
     pub after: Plain,
+    pub materials: Vec<BodyMaterial>,
     pub changed: bool,
     pub commit: Option<Committed>,
 }
@@ -941,27 +977,55 @@ pub struct ParameterRenamed {
     pub commit: Option<Committed>,
 }
 
-/// What `remove_feature` did (the design's section 7, as M5.0's A9 amends it): the feature
-/// removed, as the document held it (its fingerprint too), its place in the timeline, from
-/// 0, the features whose `base` or `tool` took its base ([`Rewired`], in timeline order),
-/// whether the document changed (always), and, outside a transaction, the commit's result,
-/// none inside one. Its way back: the feature given to `add_feature` without its
-/// fingerprint, `before` the feature that followed it (inside a transaction, the
-/// fingerprint `begin`'s document stored is kept), then `base`
-/// set back with `set_field` on each rewired entry whose `to` is none; or `rollback`, of a
-/// removal made in a transaction.
+/// What `remove_feature` removed, as the document held it (a feature's fingerprint too).
+#[derive(Debug, Clone, PartialEq)]
+pub enum RemovedItem {
+    Feature(Box<Feature>),
+    Material(Box<Material>),
+}
+
+impl RemovedItem {
+    /// The feature removed; none where it was a material.
+    pub fn feature(&self) -> Option<&Feature> {
+        match self {
+            RemovedItem::Feature(feature) => Some(feature),
+            RemovedItem::Material(_) => None,
+        }
+    }
+
+    /// Its name.
+    pub fn name(&self) -> &str {
+        match self {
+            RemovedItem::Feature(feature) => feature.name.as_str(),
+            RemovedItem::Material(material) => &material.name,
+        }
+    }
+}
+
+/// What `remove_feature` did (the design's section 7, as M5.0's A9 amends it, and
+/// docs/design/quantities-and-materials.md): the feature or material removed, its place, from
+/// 0 (a feature's in the timeline, a material's among the materials in ID order), the features
+/// whose `base` or `tool` took its base ([`Rewired`], in timeline order), the body's
+/// `material` that went with the body's start ([`MaterialMoved`]), whether the document changed
+/// (always), and, outside a transaction, the commit's result, none inside one. A feature's way
+/// back: the feature given to `add_feature` without its fingerprint, `before` the feature that
+/// followed it (inside a transaction, the fingerprint `begin`'s document stored is kept); then,
+/// with `set_field`, the `material` taken out of the feature it moved to, and `base` set back
+/// on each rewired entry whose `to` is none; or `rollback`, of a removal made in a transaction.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Removed {
-    pub feature: Feature,
+    pub item: RemovedItem,
     pub index: usize,
     pub rewired: Vec<Rewired>,
+    pub material_moved: Option<MaterialMoved>,
     pub changed: bool,
     pub commit: Option<Committed>,
 }
 
 /// What `move_feature` did (docs/design/m5.0-app.md, section 7): the feature, where it was
 /// and where it is, from 0 (`to` counted after the move), each `base` and `tool` the move
-/// changed ([`Rewired`], in timeline order, after the move), whether the document changed
+/// changed ([`Rewired`], in timeline order, after the move), the body's `material` that went
+/// with the body's start ([`MaterialMoved`]), whether the document changed
 /// (not for a move to where it is: then there's no new revision and nothing is written), and,
 /// outside a transaction, the commit's result, none inside one or if nothing changed.
 #[derive(Debug, Clone, PartialEq)]
@@ -970,6 +1034,7 @@ pub struct Moved {
     pub from: usize,
     pub to: usize,
     pub rewired: Vec<Rewired>,
+    pub material_moved: Option<MaterialMoved>,
     pub changed: bool,
     pub commit: Option<Committed>,
 }
