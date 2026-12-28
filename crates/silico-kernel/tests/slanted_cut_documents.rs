@@ -6,9 +6,9 @@
 //! is taken too.
 
 use super::holes::{NONE, at, hole, through};
-use super::pattern_docs::summary;
+use super::pattern_docs::{published, summary};
 use super::plane_docs::{angled, offset, on_plane};
-use super::rebuilt::built;
+use super::rebuilt::{HANG, engine};
 use super::slanted::miss;
 use super::sweeps::{circles, pad, pocket};
 
@@ -122,11 +122,12 @@ fn misses(
         angled("w0000001", "xy", "y", "13"),
         offset("w0000002", "w0000001", "700"),
     ];
+    let engine = engine();
     ways(x, center)
         .into_iter()
         .take(count)
         .filter_map(|(way, tail)| {
-            let model = built(&[tube, &planes[..], &tail[..]].concat());
+            let model = published(&engine, &[tube, &planes[..], &tail[..]].concat(), HANG);
             let what = format!("{way}, x along {x}");
             miss(
                 &what,

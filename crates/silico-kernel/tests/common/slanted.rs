@@ -29,9 +29,10 @@ pub const ROD_LENGTH: f64 = 4000.0;
 /// The rod's lean from the tube's axis, in degrees.
 pub const LEAN: f64 = 13.0;
 
-/// How near a volume must be to its value by hand, relatively. OCCT's come within 6e-9, right
-/// and wrong alike; the least of the wrong ones is 6.7% off.
-const ASKED: f64 = 1e-7;
+/// How near a volume must be to its value by hand, relatively. With the rod slid to 121 places
+/// along the tube, OCCT's right ones came within 3e-5, inside what the fuzzy value allows
+/// (8.5e-4: its 4.05e-3 times the cut's area); the least of its wrong ones here is 6.7% off.
+const ASKED: f64 = 1e-4;
 
 /// The tube: π (75² − 65²) · 1000.
 pub fn tube_volume() -> f64 {

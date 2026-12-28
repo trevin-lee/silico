@@ -1,6 +1,6 @@
 //! A slanted hole through a tube, OCCT's own bugs/modalg_7/bug24905 drawn as Silico draws it
 //! (docs/ports/booleans.md, "Known wrong results"), through the kernel: right to its volume by
-//! hand (`common/slanted.rs`) wherever the seams lie, but for a tube whose bore was cut
+//! hand (`common/slanted.rs`) in each arrangement here, but for a tube whose bore was cut
 //! through a disc, less a rod whose seam is on its side away from the tube's axis, where
 //! OCCT's one known wrong answer is taken too.
 
@@ -143,8 +143,9 @@ fn a_bored_tube_and_a_slanted_rod_are_as_by_hand_or_are_occts_known_wrong_answer
 
 #[test]
 fn a_slanted_rod_slid_along_a_tube_cuts_it_as_by_hand_or_as_occts_known_wrong_answer() {
-    // Of 25 places 2.5 apart, the bored tube comes out right at −27.5 alone, by rounding, and
-    // the ring at every one.
+    // Of 25 places 2.5 apart, the ring comes out right at every one, and the bored tube at
+    // −27.5 alone, by rounding: it's held right there so that a change in OCCT's last bits is
+    // seen, and the known wrong answer there would be no new fault.
     let (ring, bored) = (ring(), bored());
     let mut missed = Vec::new();
     for along in [-30.0, -27.5, -12.5, 5.0, 27.5] {
