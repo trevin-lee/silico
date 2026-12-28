@@ -16,9 +16,12 @@ use silico_core::bolted::hole::{Hole, HolePart, Wall};
 use silico_core::bolted::reach::{Bound, Reach, neighbours};
 use silico_core::bolted::stack::{Entry, Fault, Foot, Side, Stack};
 use silico_core::document::Length;
-use silico_kernel::{Primitive, Shape, fillet, make, make_faces, nearest_faces, prism, translate};
+use silico_kernel::{
+    Primitive, Shape, boolean, fillet, make, make_faces, nearest_faces, prism, translate,
+};
 use silico_protocol::{
-    AxisLine, Curve, EdgeCurve, FaceDescription, FaceRegions, Region, SketchPlane, Surface,
+    AxisLine, BooleanOp, Curve, EdgeCurve, FaceDescription, FaceRegions, Region, SketchPlane,
+    Surface,
 };
 
 /// What a plate's reach says of its width.
@@ -2017,16 +2020,21 @@ fn a_relief_that_narrows_closes_a_hole_unless_all_of_it_as_narrow_as_that_is_cut
         assert_eq!(foot(&base), (!taken).then(|| mm(16.0)), "{level}");
     }
 
-    // One that narrows 1 in 4, from 14 across 18 down to 2 across 42 down, a port 14.4 across
-    // through where it starts, so it's cut away at both ends: 32.4 down it's as narrow as the
-    // hole, and what's drilled 4 under that takes it, 5.2498 off, or not. No screw goes farther
-    // than that.
+    // One that narrows 1 in 4, from 14 across 18 down to 2 across 42 down, so h under where it
+    // starts it's 7 − h/4 off the axis. A port 14.4 across through where it starts leaves what's
+    // under h = √(7.2² − y²) at y to the side: highest straight to the side, where
+    // y = 7 − h/4 too, so 17y² − 224y + 732.16 = 0, y = 6.008055, and h = 3.967779. 32.4 down
+    // it's as narrow as the hole, and what's drilled 4 under that takes it, 5.2498 off, or not.
     let long = relieved(60.0, -28.0).less(&cone(AT, (-52.0, 1.0), (-28.0, 7.0)));
     let long = long.less(&along_x(20.0, -28.0, 7.2));
-    let deep = foot(&long.less(&along_x(20.0, -46.4, 5.24)));
-    let deep = deep.unwrap();
-    assert!((mm(18.0)..=mm(32.4)).contains(&deep), "{deep:?}");
-    assert_eq!(foot(&long.less(&along_x(20.0, -46.4, 5.26))), None);
+    let deep = foot(&long.less(&along_x(20.0, -46.4, 5.24))).unwrap();
+    assert!(near(deep, 21.967_779), "{deep:?}");
+    // Then what's left is the tip of it, 0.34 of it under the port's foot and more to the side:
+    // under √(5.26² − y²), so 17y² − 76.8y + 64.4924 = 0, y = 1.114877, and h = 23.540491.
+    let deep = foot(&long.less(&along_x(20.0, -46.4, 5.26))).unwrap();
+    assert!(near(deep, 41.540_491), "{deep:?}");
+    // A little wider and there's none.
+    assert_eq!(foot(&long.less(&along_x(20.0, -46.4, 5.7))), None);
 
     // One whose corner is rounded by 5 narrows from 11 down, and how near what's left of that
     // comes isn't worked out: it closes the hole whether or not all of it as narrow is taken.
@@ -2050,6 +2058,75 @@ fn a_relief_that_narrows_closes_a_hole_unless_all_of_it_as_narrow_as_that_is_cut
         .unwrap()
         .remove(0);
     assert_eq!(tapped(&stack).deep, None);
+}
+
+#[test]
+fn a_hole_is_no_deeper_than_where_what_a_port_leaves_of_its_end_begins() {
+    let lid = lid();
+    let deep = |base: &Part| {
+        let walls = [wall(0, lid.round(AT, 4.5)), wall(1, base.round(AT, 3.4))];
+        let stacks = read(&[&lid, base], &walls.map(|wall| vec![wall]), 8.0, true);
+        tapped(&stacks.unwrap()[0]).deep.unwrap()
+    };
+    let port = |y: f64, z: f64, radius: f64| rod([-1.0, y, z], [61.0, y, z], radius);
+
+    // Tapped 20 deep, and on from there 4 across. A port 9 across takes all of the floor between
+    // them, and where the 4 begins again is highest farthest from over the port's own axis:
+    // √(4.5² − 2²) under it, or with the port 0.5 aside, √(4.5² − 2.5²). Along y that's on x,
+    // where the edge starts, and turned 0.006 from y it's a little to one side of that.
+    let stepped = blind(40.0, 20.0).bored(AT, 2.0, -40.0, -29.0);
+    let along_y = |turned: f64| {
+        let off = 21.0 * turned;
+        rod([20.0 - off, -1.0, -30.0], [20.0 + off, 41.0, -30.0], 4.5)
+    };
+    for (what, tool, want) in [
+        ("along x", port(20.0, -30.0, 4.5), 24.031_129),
+        ("along y", along_y(0.0), 24.031_129),
+        ("near y", along_y(0.006), 24.031_129),
+        ("near y the other way", along_y(-0.006), 24.031_129),
+        ("aside", port(20.5, -30.0, 4.5), 23.741_657),
+        ("aside the other way", port(19.5, -30.0, 4.5), 23.741_657),
+    ] {
+        let got = deep(&stepped.less(&tool));
+        assert!(near(got, want), "{what}: {got:?}, and it's {want}");
+    }
+
+    // Tapped through one ear of a channel, a groove across the hole's far edge, over the other
+    // ear, whose face falls 1 in 5: 20 under the lid at the axis, and 3.4/5 less at the hole's
+    // side. It goes on up from there, but not in a screw's way.
+    let ears = across(&[
+        [0.0, -60.0],
+        [60.0, -60.0],
+        [60.0, -10.0],
+        [0.0, -10.0],
+        [0.0, -20.0],
+        [50.0, -20.0],
+        [50.0, -24.0],
+        [0.0, -34.0],
+    ]);
+    let groove = rod([23.4, -1.0, -20.0], [23.4, 41.0, -20.0], 1.0);
+    let got = deep(&ears.bored(AT, 3.4, -21.0, -9.0).less(&groove));
+    assert!(near(got, 19.32), "{got:?}");
+
+    // What isn't worked out is said to begin sooner. A round bottom's at its ball's middle, 20
+    // down, where a port 7.8 across takes all of its edge; and a cavity's at the ball's top.
+    let under = Part::block([10.0, 10.0, -40.0], [20.0, 20.0, 10.0]).shape;
+    let bowl = boolean(BooleanOp::Common, &ball([20.0, 20.0, -30.0], 3.4), &under).unwrap();
+    let round = blind(40.0, 20.0).less(&bowl.shape);
+    let got = deep(&round.less(&port(20.0, -28.5, 3.9)));
+    assert_eq!(got, mm(20.0));
+    let cavity = blind(40.0, 12.0).less(&ball([20.0, 20.0, -26.0], 6.0));
+    let got = deep(&cavity.less(&port(20.0, -21.056, 3.6)));
+    assert_eq!(got, mm(10.0));
+    // A corner rounded by 5 at its rounding's middle, 11 down.
+    let relieved = blind(50.0, 10.0).bored(AT, 7.0, -26.0, -20.0);
+    let rounded = eased(&relieved, 7.0, -26.0, 5.0);
+    let got = deep(&rounded.less(&port(20.0, -19.5, 7.4)));
+    assert_eq!(got, mm(11.0));
+    // And a drill's point that a ball has cut, at the hole's own start.
+    let pointed = blind(40.0, 20.0).less(&cone(AT, (-37.0, 0.0), (-30.0, 3.4)));
+    let got = deep(&pointed.less(&ball([20.0, 21.0, -29.0], 4.8)));
+    assert_eq!(got, mm(0.0));
 }
 
 #[test]
