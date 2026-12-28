@@ -4412,6 +4412,11 @@ mod property_panel_drawn {
                 volume: Measure::from_millionths(volume),
                 area: Measure::from_millionths(area),
                 center_of_mass: [Length::from_nm(0); 3],
+                material: None,
+                mass: Err(silico_core::Error::new(
+                    silico_core::ErrorCode::InvalidInput,
+                    "it has no material",
+                )),
             }],
         }
     }

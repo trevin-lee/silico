@@ -33,6 +33,7 @@ mod validate;
 pub(crate) mod write;
 
 pub(crate) use body_material::BodyMaterials;
+pub use body_material::MaterialFrom;
 pub(crate) use decode::{
     angle_suggestion, area_suggestion, field_name, length_suggestion, shown_number,
 };
