@@ -85,3 +85,43 @@ fn zz_old_3() {
 fn zz_old_4() {
     zz_many(12);
 }
+
+#[test]
+fn zz_more_13() {
+    zz_many(13);
+}
+
+#[test]
+fn zz_more_14() {
+    zz_many(14);
+}
+
+#[test]
+fn zz_more_15() {
+    zz_many(15);
+}
+
+#[test]
+fn zz_more_16() {
+    zz_many(16);
+}
+
+#[test]
+fn zz_last_17() {
+    zz_many(17);
+}
+
+#[test]
+fn zz_last_18() {
+    zz_many(18);
+}
+
+#[test]
+fn zz_last_19() {
+    zz_many(19);
+}
+
+#[test]
+fn zz_last_20() {
+    zz_many(20);
+}
