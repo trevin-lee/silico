@@ -45,12 +45,14 @@
   function buildBracket(p) {
     const { W, H, tb, tu, D } = p;
     const r = p.r > 0 ? p.r : 0;
-    const hr = 2.75;
+    const hr = p.hr || 2.75;
+    // The holes' places from the parameters (M7.8): hole_y from the edge, pitch apart.
+    const hy = p.hy == null ? 12 : p.hy, hy2 = hy + (p.pitch == null ? 16 : p.pitch);
     const faces = [], edges = [], verts = [];
     const X = V3(1, 0, 0), Y = V3(0, 1, 0), Z = V3(0, 0, 1);
     const fits = (c) => c - hr >= 0 && c + hr <= D;
-    const baseHoles = p.baseHoles ? [[40, 12], [40, 28]].filter((h) => fits(h[1])) : [];
-    const upHoles = p.uprightHoles ? [[12, 35], [28, 35]].filter((h) => fits(h[0])) : [];
+    const baseHoles = p.baseHoles ? [[40, hy], [40, hy2]].filter((h) => fits(h[1])) : [];
+    const upHoles = p.uprightHoles ? [[hy, 35], [hy2, 35]].filter((h) => fits(h[0])) : [];
 
     // The profile in (x, z), as sketch "Bracket profile" draws it.
     const prof = new THREE.Shape();

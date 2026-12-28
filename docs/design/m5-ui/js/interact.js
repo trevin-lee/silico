@@ -69,6 +69,7 @@
       case 'pocket': case 'revolve': case 'groove': case 'chamfer': case 'union': case 'subtract': case 'intersect':
         A.toast(A.CMD[id].label + ' opens its dialog here, docked at the right, like Pad.'); return;
       case 'fillet': if (d && d.kind === 'bracket') A.openDialog('fillet', 'f0000001'); return;
+      case 'parameters': if (d && A.PX()) PARAMS.open(); return;
       case 'measure': A.toast('Measure: select two faces. The Properties panel shows their distance or angle.'); return;
       case 'filterFace': toggleFilter('face'); return;
       case 'filterEdge': toggleFilter('edge'); return;
@@ -184,7 +185,7 @@
     // Trevin's decision of 2026-11-09: solids are made sketch-first, as SolidWorks makes them, so
     // CREATE holds no primitives; a primitive a file holds is edited (editFeature), never made here.
     createMenu(el) { const r = el.getBoundingClientRect(); menu(r.left, r.bottom + 2, ['createSketch', 'sep', 'pad', 'pocket', 'revolve', 'groove'].map(cmdItem)); },
-    modifyMenu(el) { const r = el.getBoundingClientRect(); menu(r.left, r.bottom + 2, ['fillet', 'chamfer', 'sep', { head: 'Combine' }, 'union', 'subtract', 'intersect'].map(cmdItem)); },
+    modifyMenu(el) { const r = el.getBoundingClientRect(); menu(r.left, r.bottom + 2, ['fillet', 'chamfer', 'sep', { head: 'Combine' }, 'union', 'subtract', 'intersect', ...(A.PX() ? ['sep', 'parameters'] : [])].map(cmdItem)); },
     selectMenu(el) {
       const r = el.getBoundingClientRect();
       menu(r.left, r.bottom + 2, [{ head: 'Selection filters' },
@@ -473,6 +474,8 @@
   }
   function segD(p, a, b) { const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy; let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / L; t = Math.max(0, Math.min(1, t)); return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy); }
   VP.hooks.onPointerDown = function (e) {
+    // A distance an expression drives can't be dragged: its value is the expression's (M7.0 section 7).
+    if (arrowHit(e) && A.PX() && PARAMS.locked('p0000001:extent.length')) { A.toast(`Distance is driven by "${doc().fx['p0000001:extent.length']}". Edit the expression in the dialog, or replace it with a number there.`, 'fx'); return true; }
     if (arrowHit(e)) { const g = arrowGeom(); dragArrow = { x: e.clientX, y: e.clientY, D0: doc().p.D, g }; return true; }
     return false;
   };
@@ -494,14 +497,16 @@
     }
     const g = arrowGeom();
     if (g && !g.flat) {
-      const col = dragArrow ? '#ffffff' : '#4676ff';
+      const fxLocked = A.PX() && PARAMS.locked('p0000001:extent.length');
+      const col = dragArrow ? '#ffffff' : fxLocked ? '#827f7f' : '#4676ff';
       s += `<line x1="${g.a.x}" y1="${g.a.y}" x2="${g.tip.x}" y2="${g.tip.y}" stroke="${col}" stroke-width="2.5"/>`;
       const px = -g.uy, py = g.ux;
       s += `<path d="M${g.tip.x + g.ux * 12},${g.tip.y + g.uy * 12} L${g.tip.x + px * 6},${g.tip.y + py * 6} L${g.tip.x - px * 6},${g.tip.y - py * 6} Z" fill="${col}"/>`;
       s += `<circle cx="${g.a.x}" cy="${g.a.y}" r="3.5" fill="${col}"/>`;
       const lx = g.tip.x + g.ux * 22 + 6, ly = g.tip.y + g.uy * 22;
-      const lbl = A.fmt(doc().p.D) + ' mm';
-      s += `<rect x="${lx}" y="${ly - 10}" width="${lbl.length * 6.6 + 12}" height="20" rx="4" fill="#212121" stroke="${col}"/><text x="${lx + 6}" y="${ly + 4}" fill="#fff" font-size="11.5" font-family="Inter Silico, Inter">${lbl}</text>`;
+      const lbl = A.fmt(doc().p.D) + ' mm'; const fxw = fxLocked ? 16 : 0;
+      s += `<rect x="${lx}" y="${ly - 10}" width="${lbl.length * 6.6 + 12 + fxw}" height="20" rx="4" fill="#212121" stroke="${col}"/><text x="${lx + 6 + fxw}" y="${ly + 4}" fill="#fff" font-size="11.5" font-family="Inter Silico, Inter">${lbl}</text>`;
+      if (fxLocked) s += `<g transform="translate(${lx + 4},${ly - 7}) scale(0.7)" stroke="#adbbff" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS.fx}</g>`;
     }
     return s;
   };
@@ -648,6 +653,7 @@
   // ───────── Prototype states ─────────
   function proto(k) {
     S.proto.current = k; S.modal = null; S.menu = null; S.palette = null; S.slow = false;
+    if (window.PARAMS) { if (S.params) PARAMS.close(); PARAMS.setSeeded(/^1[789]/.test(k)); }
     if (S.sketch) SK.cancel();
     S.navMode = null; VP.navMode = null;
     $('#canvas-wrap').classList.remove('tool-line');
@@ -673,6 +679,7 @@
       case '6c': openBracket(true); setTimeout(() => agentEdit('radius'), 300); break;
       case '6d': openBracket(true); setTimeout(() => { A.edit((d) => { d.p.D = 45; }, { label: 'Legs: 40 mm → 45 mm' }); A.edit((d) => { d.p.r = 4; }, { label: 'Inside corner: 5 mm → 4 mm' }); setTimeout(() => agentEdit('radius'), 600); }, 300); break;
       case '7': openBracket(true); setTimeout(() => runCmd('shortcuts'), 300); break;
+      default: if (window.PARAMS) PARAMS.proto(k, { openBracket, editFeature, doc });
     }
     A.render();
   }

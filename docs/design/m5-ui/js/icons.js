@@ -85,6 +85,9 @@
     ortho: '<rect x="3.5" y="4.5" width="13" height="11"/>',
     agent: '<rect x="4" y="6" width="12" height="9.5" rx="2.5"/><path d="M10 3v3"/><circle cx="7.6" cy="10.6" r="1" fill="currentColor"/><circle cx="12.4" cy="10.6" r="1" fill="currentColor"/>',
     diff: '<path d="M6 3v8M2 7h8M12 15h6"/><path d="M14 3l-8 14" opacity=".35"/>',
+    // M7.8: a parameter or an expression (Fusion's fx), and removing one.
+    fx: '<path d="M9.5 4.2c-1.7-.5-2.8.3-3.1 2L4.9 14.6c-.3 1.6-1.2 2.3-2.4 1.9"/><path d="M3.8 8.4h5"/><path d="M11 9l5.5 6.5M16.5 9L11 15.5"/>',
+    trash: '<path d="M3.5 5.5h13M8 5.5V3.5h4v2M5.5 5.5l.8 11h7.4l.8-11"/><path d="M8.5 8.5v5.5M11.5 8.5v5.5"/>',
     logo: '<path d="M10 2l7 4v8l-7 4-7-4V6z"/><path d="M3 6l7 4 7-4M10 10v8" opacity=".6"/><path d="M10 10l7-4" stroke="#4676ff" stroke-width="1.8"/>',
   };
   window.icon = function (name, cls) {
