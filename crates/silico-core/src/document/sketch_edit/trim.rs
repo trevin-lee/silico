@@ -48,12 +48,12 @@ pub struct Trim {
 /// curve (an `on`, which then goes as implied, or a `tangent_on`, which becomes a
 /// `tangent_at`, as every curve's there does); else it's a new point, `on` the cutter
 /// (decision 5). Where a cutter touches the curve, held edge tangent or as drawn, a curve's end
-/// that the file has on both is the place, and nothing cuts beside it ([`cuts`]); there a
-/// `midpoint` holds an end as an `on` does. Every edge tangency with the cutter becomes an end
-/// tangency at a new point, with no `on`; and at a shared one, so does every one with a curve
-/// that another curve's `tangent_on`, or a `midpoint`, holds the point on already. Each keeps
-/// its `side`, as its `direction` (decision 8: the solve after the edit must agree, which is
-/// the command's).
+/// that the file has on both is the place, and the cutter's line or circle cuts the curve
+/// nowhere ([`cuts`]); there a `midpoint` holds an end as an `on` does. Every edge tangency
+/// with the cutter becomes an end tangency at a new point, with no `on`; and at a shared one,
+/// so does every one with a curve that another curve's `tangent_on`, or a `midpoint`, holds the
+/// point on already. Each keeps its `side`, as its `direction` (decision 8: the solve after the
+/// edit must agree, which is the command's).
 /// A new end is held on one cutter alone: of cuts within 1e-7 mm of one place,
 /// a held end's, then a held tangency's, then a crossing's, then a contact's or an
 /// overlap's end's; within a rank the nearest, then the first along the curve and by
@@ -893,19 +893,21 @@ fn cuts(sketch: &Sketch, curve: &ElementId, geo: &Geo) -> Vec<Cut> {
         .filter_map(|c| c.form.hold())
         .filter_map(|(point, on)| Some((point.element()?, on.element()?)))
         .collect();
-    // Whether the file has the point `end` on the curve `id`: an end of it, or held on it and,
-    // unless `as_held`, drawn on it.
-    let has_on = |end: &ElementId, id: &ElementId, geo: &Geo, as_held: bool| {
+    // Whether a constraint holds the point `end` on the curve `id`, and, unless `as_held`, it's
+    // drawn there.
+    let held_on = |end: &ElementId, id: &ElementId, geo: &Geo, as_held: bool| {
         let drawn = |xy| geo.off(xy) <= LENGTH_TOLERANCE && geo.spans(geo.project(xy));
-        end_ids(sketch, id).contains(&end)
-            || (holds.contains(&(end, id)) && (as_held || point_at(sketch, end).is_some_and(drawn)))
+        holds.contains(&(end, id)) && (as_held || point_at(sketch, end).is_some_and(drawn))
     };
     let others = super::curves(sketch);
-    // The curves' ends the file has on this one.
+    // The curves' ends the file has on this one: its own, and those held on it. (An arc whose
+    // ends are at one angle from its centre has no circle, and ends nothing.)
+    let own = end_ids(sketch, curve);
     let ends_on: BTreeSet<&ElementId> = others
         .iter()
+        .filter(|(_, id, _)| Geo::of(sketch, id).is_some())
         .flat_map(|(_, id, _)| end_ids(sketch, id))
-        .filter(|end| has_on(end, curve, geo, false))
+        .filter(|end| own.contains(end) || held_on(end, curve, geo, false))
         .collect();
     // Of those, each that's where a cutter touches the curve.
     let mut places: BTreeSet<&ElementId> = BTreeSet::new();
@@ -924,7 +926,8 @@ fn cuts(sketch: &Sketch, curve: &ElementId, geo: &Geo) -> Vec<Cut> {
         };
         let mut found: Vec<Cut> = Vec::new();
         // Its ends on the curve.
-        for end in end_ids(sketch, cutter).into_iter().cloned() {
+        let cutters_own = end_ids(sketch, cutter);
+        for end in cutters_own.iter().copied().cloned() {
             let Some(xy) = point_at(sketch, &end) else {
                 continue;
             };
@@ -946,15 +949,19 @@ fn cuts(sketch: &Sketch, curve: &ElementId, geo: &Geo) -> Vec<Cut> {
         // circle touches it at no one place.)
         let held_tangent = tangent && !along_it;
         if held_tangent || meet.iter().any(|(_, contact)| *contact) {
-            let touch: BTreeSet<&ElementId> = ends_on
+            let touch: Vec<&ElementId> = ends_on
                 .iter()
                 .copied()
-                .filter(|end| has_on(end, cutter, &other, held_tangent))
+                .filter(|end| {
+                    cutters_own.contains(end) || held_on(end, cutter, &other, held_tangent)
+                })
                 .collect();
             if !touch.is_empty() {
                 meet.clear();
                 if held_tangent {
-                    found.retain(|c| c.end.as_ref().is_some_and(|end| touch.contains(end)));
+                    // Nor does an end of its own: the gate takes no edge tangency of a curve
+                    // with an end held on the other, so the place is another curve's end.
+                    found.clear();
                 }
                 places.extend(touch);
             }
