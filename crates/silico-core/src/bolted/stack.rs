@@ -2,7 +2,7 @@
 //! screw goes through, each a face of a finished body, which walls take one screw, and along
 //! each screw what it clamps: how thick each plate is, where the head and the nut sit, and
 //! how much of a tapped plate has thread. Each hole is read first from its wall alone
-//! ([`hole`](super::hole)).
+//! ([`hole`](super::hole)). Whether anything stands in a screw's way isn't judged ([`Stack`]).
 //!
 //! No document is read and no kernel asked. A body is what its model keeps of it, each
 //! element's description and the topology of its last step, so a wall is a face's number,
@@ -65,7 +65,9 @@ pub struct Holes<'a> {
     pub nut: Option<Length>,
 }
 
-/// One screw's way through its plates.
+/// One screw's way through its plates. Whether anything stands in a screw's, a head's, or a nut's
+/// way isn't judged here: [`Fault::Closed`] is a refusal where the faces show it, and none isn't a
+/// pass.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stack {
     /// Out of the head, a unit vector.
@@ -187,9 +189,8 @@ impl Tapped {
 
     /// How far the thread is whole all round: to the wall's end, or to the nearest of
     /// [`cuts`](Tapped::cuts) and the face past it, `measured` being the least distance between
-    /// each of [`asks`](Tapped::asks) in turn. None if they aren't each measured. Past there,
-    /// and short of where the hole is [closed](HoleEnd::Closed), whether a screw fits isn't
-    /// known.
+    /// each of [`asks`](Tapped::asks) in turn. None if they aren't each measured. It says that
+    /// the wall is there, and not that nothing stands clear of it.
     pub fn whole_to(&self, measured: &[f64]) -> Option<(Length, Option<u32>)> {
         let cuts = self.places(measured)?.into_iter();
         let cuts = cuts.map(|(at, cut)| (at, Some(cut.past)));
@@ -305,7 +306,8 @@ pub enum Fault {
     OutOfOrder([Wall; 2]),
     /// The second's plate starts `by` past the first's end, or, below 0, before it.
     Apart { walls: [Wall; 2], by: Length },
-    /// The hole ends in its plate at that side, or narrows there, at `face`.
+    /// The hole ends in its plate at that side, or narrows there, at `face`: said where its own
+    /// faces show it, and where they don't, nothing is ([`Stack`]).
     Closed { wall: Wall, side: Side, face: u32 },
     /// The hole doesn't open there in a flat face square to it, its edge one whole circle, for
     /// a head or a nut to sit on or another plate to meet: `face` is what's past its edge.
