@@ -645,11 +645,13 @@ fn a_published_read_never_gives_a_model_newer_than_the_sessions_revision() {
     assert_eq!(lock(&session.rebuilds).running(), None);
 }
 
-/// The published read the app makes each frame, stopped once it has read what the session
-/// holds and before it has its model, and the session moved on by `moves_on`: there and
-/// then if anything can change what's held, as it could before #857's fix; and if nothing
-/// can (the read still has its lock), once the read has answered. The read's answer.
-/// `moves_on` makes no published read, which would stop where this one does.
+/// The published read the app makes each frame, stopped between its look at the session and
+/// its look at the models, and the session moved on by `moves_on`: once the read has
+/// answered, if it has both locks where it's stopped, so nothing can come between the two;
+/// or there and then, if it has neither, as it had before #857's fix. With one and not the
+/// other, the locks don't overlap where it's stopped, which is all that keeps the gap shut:
+/// the test fails. The read's answer. `moves_on` makes no published read, which would stop
+/// where this one does.
 fn read_as_the_session_moves_on(f: &Fixture, moves_on: impl Fn()) -> Response<Published> {
     let session = f.session();
     let (started, was_started) = mpsc::channel();
@@ -659,6 +661,11 @@ fn read_as_the_session_moves_on(f: &Fixture, moves_on: impl Fn()) -> Response<Pu
         let read = scope.spawn(|| f.sessions.published(&f.id));
         was_started.recv_timeout(WAIT).unwrap();
         let free = session.held.is_free();
+        let rebuilds_free = session.rebuilds.try_lock().is_ok();
+        assert_eq!(
+            free, rebuilds_free,
+            "the read has one of its two locks alone: is the held state's free, are the rebuilds'"
+        );
         if free {
             moves_on();
         }

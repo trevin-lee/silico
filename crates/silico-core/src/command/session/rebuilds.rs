@@ -704,11 +704,11 @@ impl<C: Kernel + 'static> Session<C> {
         // rebuild, or a rollback, could publish a newer revision's model in it, and the read,
         // which takes none newer than its own, would be refused as if none had ever been
         // published (#857); or a newer revision's rebuild could be stopped in it, and the
-        // start of this one's would lose the stop. The held state's is let go before a
-        // rebuild starts, so nothing that reads what's held waits on a start.
+        // start of this one's would lose the stop. The held state's is let go before this
+        // read starts a rebuild, so it's never held through the start.
+        let mut rebuilds = lock(&self.rebuilds);
         #[cfg(test)]
         self.taking.pass();
-        let mut rebuilds = lock(&self.rebuilds);
         drop(held);
         // Of a session not open, as every refusal of one is: no session.
         if self.closed() {
