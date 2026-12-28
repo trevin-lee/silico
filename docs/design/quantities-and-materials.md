@@ -262,7 +262,7 @@ By the tool ruling: a tool for a new kind of thing, and for a noun's read. The b
 | **In all** | **5,081** | of 6,000 |
 
 - **The allotment is new,** 6,000 bytes for materials and tables: three areas read materials, and charging one of them is arbitrary. `hole_sizes` stays as it is; folding it into `library` is a protected change for later.
-- **`set_field` and `remove_feature`** each gain a sentence: 184 bytes and 13 (QM.2, whose `remove_feature` says its refusals once, in its schema). The list is 171,925 bytes with them, under the 172,000.
+- **`set_field` and `remove_feature`** each gain a sentence: 184 bytes and 13 (QM.2, whose `remove_feature` says its refusals once, in its schema). The list is 171,940 bytes with them, under the 172,000.
 - **`add_feature`** gains one shared property, `material`: 429 bytes in QM.1, 94 of them taken back from the words beside it, so 52,351 in all, under the 52,450 Fable allowed it. `Expression`'s description, in `add_feature`, `sketch_add`, and `add_parameter`, gains about 150 for the unit words. All three are held at their own bytes by the ruling, so each step waits for its trims or asks for the bytes by name.
 - **In the server's `instructions`:** "A body's material gives its mass: add_material (a row of library's, or your own values), then set_field material on the part (feature: null) or on a body's first feature." (170 characters.)
 - **Once** M7.5's tools and the first trim have merged (#774, #828): the list is 171,743 bytes with QM.1 in it, of a ceiling of 172,000 ([m4.9-mcp.md](m4.9-mcp.md), *Size*), so this raises the ceiling by its own bytes, to 180,000 at most without the maintainer.
