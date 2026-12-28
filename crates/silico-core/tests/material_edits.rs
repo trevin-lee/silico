@@ -58,7 +58,10 @@ fn value(text: &str) -> Node {
 
 fn input<'a>(feature: &'a Feature, field: &str) -> Option<&'a FeatureId> {
     let inputs = feature.operation.inputs();
-    inputs.into_iter().find(|(f, _)| *f == field).map(|(_, i)| i)
+    inputs
+        .into_iter()
+        .find(|(f, _)| *f == field)
+        .map(|(_, i)| i)
 }
 
 fn feature<'a>(document: &'a Document, id: &str) -> Option<&'a Feature> {
@@ -174,8 +177,16 @@ fn edits(document: &Document) -> Vec<Edit> {
     }
     for material in [STEEL, ALUMINIUM, SPARE] {
         edits.push(Edit::Remove(material.to_owned()));
-        edits.push(Edit::Set(Some(material.to_owned()), "density", "1000".to_owned()));
-        edits.push(Edit::Set(Some(material.to_owned()), "note", r#""N""#.to_owned()));
+        edits.push(Edit::Set(
+            Some(material.to_owned()),
+            "density",
+            "1000".to_owned(),
+        ));
+        edits.push(Edit::Set(
+            Some(material.to_owned()),
+            "note",
+            r#""N""#.to_owned(),
+        ));
     }
     let ball = |held: &str| {
         format!(
@@ -211,7 +222,11 @@ fn edits(document: &Document) -> Vec<Edit> {
             ));
             for field in ["base", "tool"] {
                 if field == "base" || input(solid, "tool").is_some() {
-                    edits.push(Edit::Set(Some(of.to_owned()), field, quoted(other.id.as_str())));
+                    edits.push(Edit::Set(
+                        Some(of.to_owned()),
+                        field,
+                        quoted(other.id.as_str()),
+                    ));
                 }
             }
         }
@@ -228,7 +243,11 @@ fn edits(document: &Document) -> Vec<Edit> {
     }
     for this in &ids {
         edits.push(Edit::Remove(this.clone()));
-        edits.push(Edit::Set(Some(this.clone()), "name", r#""Other""#.to_owned()));
+        edits.push(Edit::Set(
+            Some(this.clone()),
+            "name",
+            r#""Other""#.to_owned(),
+        ));
         for before in ids.iter().map(Some).chain([None]) {
             edits.push(Edit::Move(this.clone(), before.cloned()));
         }
@@ -282,11 +301,18 @@ impl Fixture {
     }
 
     fn revision(&self) -> Revision {
-        self.sessions.status(&self.session).session.unwrap().revision
+        self.sessions
+            .status(&self.session)
+            .session
+            .unwrap()
+            .revision
     }
 
     fn document(&self) -> Document {
-        let text = answer(self.sessions.text(&self.session, None)).result.unwrap().text;
+        let text = answer(self.sessions.text(&self.session, None))
+            .result
+            .unwrap()
+            .text;
         read(text.as_bytes()).unwrap()
     }
 
@@ -325,37 +351,51 @@ impl Fixture {
                 }
             }
             Edit::Remove(item) => {
-                let removed = answer(sessions.remove_feature(s, at, id(&item))).result.ok()?;
+                let removed = answer(sessions.remove_feature(s, at, id(&item)))
+                    .result
+                    .ok()?;
                 Said {
-                    moved: removed.material_moved.map(|m| {
-                        (m.material.to_string(), m.from.to_string(), m.to.to_string())
-                    }),
+                    moved: removed
+                        .material_moved
+                        .map(|m| (m.material.to_string(), m.from.to_string(), m.to.to_string())),
                     gone: Some(removed.item),
                     ..bare(removed.changed)
                 }
             }
             Edit::Move(this, before) => {
                 let before = before.as_deref().map(id);
-                let moved = answer(sessions.move_feature(s, at, id(&this), before)).result.ok()?;
+                let moved = answer(sessions.move_feature(s, at, id(&this), before))
+                    .result
+                    .ok()?;
                 Said {
-                    moved: moved.material_moved.map(|m| {
-                        (m.material.to_string(), m.from.to_string(), m.to.to_string())
-                    }),
+                    moved: moved
+                        .material_moved
+                        .map(|m| (m.material.to_string(), m.from.to_string(), m.to.to_string())),
                     ..bare(moved.changed)
                 }
             }
-            Edit::Suppress(this, to) => {
-                bare(answer(sessions.suppress_feature(s, at, id(&this), to)).result.ok()?.changed)
-            }
+            Edit::Suppress(this, to) => bare(
+                answer(sessions.suppress_feature(s, at, id(&this), to))
+                    .result
+                    .ok()?
+                    .changed,
+            ),
             Edit::SketchAdd(sketch) => {
                 let members = NewMembers {
-                    points: value(r#"[{"id": "pz000001", "x": 90, "y": 90, "construction": true}]"#),
+                    points: value(
+                        r#"[{"id": "pz000001", "x": 90, "y": 90, "construction": true}]"#,
+                    ),
                     lines: value("[]"),
                     circles: value("[]"),
                     arcs: value("[]"),
                     constraints: value("[]"),
                 };
-                bare(answer(sessions.sketch_add(s, at, id(&sketch), members)).result.ok()?.changed)
+                bare(
+                    answer(sessions.sketch_add(s, at, id(&sketch), members))
+                        .result
+                        .ok()?
+                        .changed,
+                )
             }
             Edit::SketchRemove(sketch, member) => {
                 let members = vec![Reference::new(&member).unwrap()];
@@ -364,7 +404,12 @@ impl Fixture {
             }
             Edit::AddParameter => {
                 let new = value(r#"{"name": "h", "kind": "length", "value": 9}"#);
-                bare(answer(sessions.add_parameter(s, at, new, None)).result.ok()?.changed)
+                bare(
+                    answer(sessions.add_parameter(s, at, new, None))
+                        .result
+                        .ok()?
+                        .changed,
+                )
             }
             Edit::SetParameter => {
                 let (name, field) = ("w".to_owned(), "value".to_owned());
@@ -375,9 +420,12 @@ impl Fixture {
                 let renamed = sessions.rename_parameter(s, at, "w".to_owned(), "v".to_owned());
                 bare(answer(renamed).result.ok()?.changed)
             }
-            Edit::RemoveParameter => {
-                bare(answer(sessions.remove_parameter(s, at, "w".to_owned())).result.ok()?.changed)
-            }
+            Edit::RemoveParameter => bare(
+                answer(sessions.remove_parameter(s, at, "w".to_owned()))
+                    .result
+                    .ok()?
+                    .changed,
+            ),
         })
     }
 }
@@ -415,7 +463,10 @@ fn nothing_is_lost_unsaid(was: &Document, is: &Document, edit: &Edit, said: &Sai
             assert!(
                 now.is_none()
                     || named(Some(this), &held)
-                    || said.moved.as_ref().is_some_and(|(m, _, to)| to == this && Some(m) == given.as_ref()),
+                    || said
+                        .moved
+                        .as_ref()
+                        .is_some_and(|(m, _, to)| to == this && Some(m) == given.as_ref()),
                 "{this} was given {given:?} unsaid"
             );
             continue;
@@ -440,14 +491,24 @@ fn nothing_is_lost_unsaid(was: &Document, is: &Document, edit: &Edit, said: &Sai
         // is left without it.
         if gone && !moved {
             let base = |f: &Feature| input(f, "base").is_some_and(|b| b.as_str() == this);
-            assert!(!was.features.iter().any(base), "{this}'s body was left without {material}");
+            assert!(
+                !was.features.iter().any(base),
+                "{this}'s body was left without {material}"
+            );
         }
     }
     if parts(is) != parts(was) {
         assert!(named(None, &parts(was)), "the part's material went unsaid");
     }
     if let Some((_, from, to)) = &said.moved {
-        saw(seen, if matches!(edit, Edit::Remove(_)) { "moved by a removal" } else { "moved by a move" });
+        saw(
+            seen,
+            if matches!(edit, Edit::Remove(_)) {
+                "moved by a removal"
+            } else {
+                "moved by a move"
+            },
+        );
         assert_ne!(from, to);
     }
     // The materials themselves, by ID.
@@ -507,7 +568,12 @@ fn nothing_is_lost_unsaid(was: &Document, is: &Document, edit: &Edit, said: &Sai
     if matches!(edit, Edit::Remove(_) | Edit::Move(..)) {
         for feature in is.features.iter().filter(|f| f.operation.makes_solid()) {
             let before = self::feature(was, feature.id.as_str()).unwrap();
-            assert_eq!(in_force(was, before), in_force(is, feature), "{}'s", feature.id);
+            assert_eq!(
+                in_force(was, before),
+                in_force(is, feature),
+                "{}'s",
+                feature.id
+            );
         }
     }
 }
@@ -549,7 +615,10 @@ fn no_edit_takes_a_material_or_changes_a_bodys_without_saying_so() {
                 nothing_is_lost_unsaid(&was, &is, &edit, &said, &seen);
             });
             if let Err(why) = std::panic::catch_unwind(holds) {
-                eprintln!("{edit:?} on\n{}answered {said:?}", document::write(&was).unwrap());
+                eprintln!(
+                    "{edit:?} on\n{}answered {said:?}",
+                    document::write(&was).unwrap()
+                );
                 std::panic::resume_unwind(why);
             }
             if said.changed {

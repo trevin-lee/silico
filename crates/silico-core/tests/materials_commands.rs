@@ -762,7 +762,13 @@ fn a_materials_field_that_cant_be_set_is_refused_with_the_keys_it_has() {
         "library",
         "note",
     ];
-    for field in ["densty", "density.0", "", "material", "materials.s355j216.density"] {
+    for field in [
+        "densty",
+        "density.0",
+        "",
+        "material",
+        "materials.s355j216.density",
+    ] {
         let error = refused(&f.set("s355j216", field, "1"));
         assert_eq!(error.code(), ErrorCode::InvalidInput);
         assert_eq!(
@@ -771,7 +777,7 @@ fn a_materials_field_that_cant_be_set_is_refused_with_the_keys_it_has() {
                 format!(
                     "a material has no field {}",
                     // A key is shown as it's written; anything else quoted.
-                    if field == "" { "\"\"" } else { field }
+                    if field.is_empty() { "\"\"" } else { field }
                 )
                 .as_str(),
                 None,
@@ -836,9 +842,17 @@ fn a_feature_of_null_sets_the_parts_material_alone() {
         f.text(),
         canonical(&one_line(&[STEEL, ALUMINIUM], Some("s355j216"), ""))
     );
-    assert!(!f.set_part("material", r#""s355j216""#).result.unwrap().changed);
+    assert!(
+        !f.set_part("material", r#""s355j216""#)
+            .result
+            .unwrap()
+            .changed
+    );
     let set = f.set_part("material", "null").result.unwrap();
-    assert_eq!((json(&set.before), json(&set.after)), (r#""s355j216""#.into(), "null".into()));
+    assert_eq!(
+        (json(&set.before), json(&set.after)),
+        (r#""s355j216""#.into(), "null".into())
+    );
     let (text, revision) = (f.text(), f.revision());
     assert_eq!(text, canonical(&one_line(&[STEEL, ALUMINIUM], None, "")));
 
@@ -857,9 +871,12 @@ fn a_feature_of_null_sets_the_parts_material_alone() {
         );
     }
     // Every other field: what does set it.
-    let parameters = "use add_parameter, set_parameter, rename_parameter, or remove_parameter, or replace_text";
-    let features = "give feature the ID of the feature whose field you mean, or add one with add_feature";
-    let materials = "give feature the ID of the material whose key you mean, or add one with replace_text";
+    let parameters =
+        "use add_parameter, set_parameter, rename_parameter, or remove_parameter, or replace_text";
+    let features =
+        "give feature the ID of the feature whose field you mean, or add one with add_feature";
+    let materials =
+        "give feature the ID of the material whose key you mean, or add one with replace_text";
     let whole = "replace_text sets it, with the document's whole text";
     for (field, suggestion) in [
         (
@@ -910,11 +927,17 @@ fn a_feature_of_null_sets_the_parts_material_alone() {
 fn a_material_set_outside_a_transaction_is_saved_and_answered_as_saved() {
     let f = opened(&one_line(&[STEEL], None, ""));
     let set = f.set("s355j216", "density", "7860").result.unwrap();
-    assert_eq!((json(&set.before), json(&set.after)), ("7850".into(), "7860".into()));
+    assert_eq!(
+        (json(&set.before), json(&set.after)),
+        ("7850".into(), "7860".into())
+    );
     let commit = set.commit.unwrap();
     assert!(commit.written && commit.refingerprinted.is_empty());
     let set = f.set_part("material", r#""s355j216""#).result.unwrap();
-    assert_eq!((json(&set.before), json(&set.after)), ("null".into(), r#""s355j216""#.into()));
+    assert_eq!(
+        (json(&set.before), json(&set.after)),
+        ("null".into(), r#""s355j216""#.into())
+    );
     let commit = set.commit.unwrap();
     assert!(commit.written && commit.refingerprinted.is_empty());
     let denser = STEEL.replace("7850", "7860");
@@ -1062,9 +1085,13 @@ fn the_only_material_removed_undone_and_redone_is_the_document_byte_for_byte() {
         without,
         canonical(&one_line(&[], None, "").replace(r#""materials": [], "#, ""))
     );
-    answer(f.sessions.undo(&f.id, f.revision(), None)).result.unwrap();
+    answer(f.sessions.undo(&f.id, f.revision(), None))
+        .result
+        .unwrap();
     assert_eq!(f.text(), with);
-    answer(f.sessions.redo(&f.id, f.revision(), None)).result.unwrap();
+    answer(f.sessions.redo(&f.id, f.revision(), None))
+        .result
+        .unwrap();
     assert_eq!(f.text(), without);
 }
 
@@ -1121,9 +1148,10 @@ fn a_material_has_no_place_in_the_timeline_to_move_suppress_or_add_before() {
 
 /// The box and the pad, the pad as `pad` writes it, or without its base where it has none.
 fn pad_alone(part: Option<&str>, held: &str) -> String {
-    let pad = PADDED
-        .replace(r#""base": "k7f2qx3m", "#, "")
-        .replace(r#""reversed": false}}"#, &format!(r#""reversed": false}}{held}}}"#));
+    let pad = PADDED.replace(r#""base": "k7f2qx3m", "#, "").replace(
+        r#""reversed": false}}"#,
+        &format!(r#""reversed": false}}{held}}}"#),
+    );
     let part = part.map_or(String::new(), |p| format!(r#""material": "{p}", "#));
     format!(
         r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 11, "materials": [{STEEL}, {ALUMINIUM}], {part}"features": [{pad}]}}"#
@@ -1186,7 +1214,9 @@ fn a_material_goes_to_the_feature_its_body_starts_at_once_its_start_is_removed()
         assert_eq!(f.text(), before);
         // Or undone, in one step.
         f.remove("k7f2qx3m").result.unwrap();
-        answer(f.sessions.undo(&f.id, f.revision(), None)).result.unwrap();
+        answer(f.sessions.undo(&f.id, f.revision(), None))
+            .result
+            .unwrap();
         assert_eq!(f.text(), before);
     }
 }
@@ -1487,7 +1517,10 @@ fn a_body_joined_to_another_loses_its_own_material_only_as_an_answer_says() {
 #[test]
 fn a_body_cut_loose_from_its_start_is_listed_with_the_material_it_has_now() {
     for (part, listed) in [
-        (None, r#"{"feature": "p0000001", "from": "s355j216", "to": null}"#),
+        (
+            None,
+            r#"{"feature": "p0000001", "from": "s355j216", "to": null}"#,
+        ),
         (
             Some("a6082t05"),
             r#"{"feature": "p0000001", "from": "s355j216", "to": "a6082t05"}"#,
@@ -1508,6 +1541,59 @@ fn a_body_cut_loose_from_its_start_is_listed_with_the_material_it_has_now() {
 }
 
 #[test]
+fn each_answer_that_says_something_of_a_material_holds_to_the_schema_an_agent_is_given() {
+    let holds = |command: &str, text: &str| {
+        let schema = snapshot_value(command).unwrap();
+        let validator = jsonschema::validator_for(&schema["result"]).unwrap();
+        let value: serde_json::Value = serde_json::from_str(text).unwrap();
+        let errors: Vec<String> = validator
+            .iter_errors(&value)
+            .map(|e| e.to_string())
+            .collect();
+        assert!(errors.is_empty(), "{command}: {errors:?} of {text}");
+        // And to it alone: with a key it hasn't, it's refused.
+        let extra = text.replacen('{', r#"{"extra": null, "#, 1);
+        let extra: serde_json::Value = serde_json::from_str(&extra).unwrap();
+        assert!(!validator.is_valid(&extra), "{command}");
+    };
+    // The post on the plate, whose body holds the steel, in a part of aluminium: cut loose,
+    // it's listed; the part set to none; the plate, a start with nothing on it, taken out
+    // with its steel; and a material nothing names, the values it held in the answer.
+    let f = opened(&two(Some("a6082t05"), Some("s355j216"), None, true));
+    f.begin();
+    let set = f.set("p0000001", "base", "null").result.unwrap();
+    assert_eq!(set.materials.len(), 1);
+    holds("set_field", &wired(&set));
+    let set = f.set_part("material", "null").result.unwrap();
+    assert_eq!(set.feature, None);
+    holds("set_field", &wired(&set));
+    holds(
+        "set_field",
+        &wired(&f.set("s355j216", "density", "1").result.unwrap()),
+    );
+    let removed = f.remove("b0000001").result.unwrap();
+    assert!(removed.item.feature().is_some());
+    holds("remove_feature", &wired(&removed));
+    let removed = f.remove("s355j216").result.unwrap();
+    assert!(removed.item.feature().is_none());
+    holds("remove_feature", &wired(&removed));
+    // A start moved past its consumer, and one removed from under it: each says where its
+    // material went.
+    let chain = pads(&[
+        ("h0000001", None, true),
+        ("h0000002", Some("h0000001"), false),
+    ]);
+    let f = opened(&chain);
+    f.begin();
+    let moved = f.shift("h0000001", None).result.unwrap();
+    assert!(moved.material_moved.is_some());
+    holds("move_feature", &wired(&moved));
+    let removed = f.remove("h0000002").result.unwrap();
+    assert!(removed.material_moved.is_some());
+    holds("remove_feature", &wired(&removed));
+}
+
+#[test]
 fn a_union_inserted_on_another_body_lists_the_body_it_starts_elsewhere() {
     // The post on the plate of aluminium, and a block of steel before them: a union of the
     // block and the plate, inserted before the post, starts the post's body at the block.
@@ -1517,7 +1603,9 @@ fn a_union_inserted_on_another_body_lists_the_body_it_starts_elsewhere() {
     let f = opened(&format!(r#"{head}"features": [{block}, {rest}"#));
     f.begin();
     let union = |base: &str, tool: &str| {
-        format!(r#"{{"id": "u0000001", "type": "fuse", "name": "Both", "base": "{base}", "tool": "{tool}"}}"#)
+        format!(
+            r#"{{"id": "u0000001", "type": "fuse", "name": "Both", "base": "{base}", "tool": "{tool}"}}"#
+        )
     };
     let added = f
         .add_before(&union("k7f2qx3m", "b0000001"), "p0000001")
@@ -1527,18 +1615,25 @@ fn a_union_inserted_on_another_body_lists_the_body_it_starts_elsewhere() {
         wired(&added),
         r#"{"feature": {"id": "u0000001", "type": "fuse", "v": 1, "name": "Both", "base": "k7f2qx3m", "tool": "b0000001"}, "index": 3, "rewired": [{"feature": "p0000001", "field": "base", "from": "b0000001", "to": "u0000001"}], "materials": [{"feature": "p0000001", "from": "a6082t05", "to": "s355j216"}], "changed": true, "commit": null}"#
     );
+    let schema = snapshot_value("add_feature").unwrap();
+    let validator = jsonschema::validator_for(&schema["result"]).unwrap();
+    assert!(validator.is_valid(&serde_json::from_str(&wired(&added)).unwrap()));
     // The other way round the plate still starts it, and what's left at the end lists none: a
     // new body, of its base's.
-    answer(f.sessions.undo(&f.id, f.revision(), None)).result.unwrap();
+    answer(f.sessions.undo(&f.id, f.revision(), None))
+        .result
+        .unwrap();
     let added = f
         .add_before(&union("b0000001", "k7f2qx3m"), "p0000001")
         .result
         .unwrap();
     assert!(!added.rewired.is_empty() && added.materials.is_empty());
-    answer(f.sessions.undo(&f.id, f.revision(), None)).result.unwrap();
+    answer(f.sessions.undo(&f.id, f.revision(), None))
+        .result
+        .unwrap();
     let added = f.add(&union("k7f2qx3m", "p0000001")).result.unwrap();
     assert!(added.rewired.is_empty() && added.materials.is_empty());
-    // Nor does its tool set to another body: no body starts elsewhere.
+    // Its base set to the body it already takes as its tool is refused, as ever.
     let set = f.set("u0000001", "base", r#""p0000001""#);
     assert_eq!(refused(&set).parameter(), Some("tool"));
 }

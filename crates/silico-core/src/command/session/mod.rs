@@ -147,13 +147,13 @@ use transaction::{Claim, Held, Open, Reload, Rereads, SaveTo, transaction_open, 
 pub use transaction::{NOT_RELOADED, TOO_LONG};
 pub(crate) use types::SESSION_ID_PATTERN;
 pub use types::{
-    Added, Begun, BodyMaterial, CacheCleared, Cancelled, CheckAnswer, CheckModel, Closed, Committed,
-    DragBegun, DragEnded, DragFrame, DragGrab, DragOpen, ExtendBy, FieldSet, FoundOutside, FrameEnd,
-    ModelChoice, ModelRead, Moved, NewMembers, Opened, OutlineAnswer, ParameterPlaced,
-    ParameterRenamed, ParameterSet, Progress, Published, Read, ReadClient, Rebuild, RebuildState,
-    Reformatted, Removed, RemovedItem, Replaced, Response, Revision, RolledBack, Running, SessionId,
-    SessionInfo, SketchCut, SketchEdited, SketchJoined, Status, Stepped, Stopper, Suppressed,
-    TextAnswer, TimelineAnswer, Transaction,
+    Added, Begun, BodyMaterial, CacheCleared, Cancelled, CheckAnswer, CheckModel, Closed,
+    Committed, DragBegun, DragEnded, DragFrame, DragGrab, DragOpen, ExtendBy, FieldSet,
+    FoundOutside, FrameEnd, ModelChoice, ModelRead, Moved, NewMembers, Opened, OutlineAnswer,
+    ParameterPlaced, ParameterRenamed, ParameterSet, Progress, Published, Read, ReadClient,
+    Rebuild, RebuildState, Reformatted, Removed, RemovedItem, Replaced, Response, Revision,
+    RolledBack, Running, SessionId, SessionInfo, SketchCut, SketchEdited, SketchJoined, Status,
+    Stepped, Stopper, Suppressed, TextAnswer, TimelineAnswer, Transaction,
 };
 use types::{READ_STOPPED, SESSION_STOPPED};
 use waking::Waker;

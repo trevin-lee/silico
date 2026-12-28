@@ -43,9 +43,13 @@
 //!   document says what the file stores: none for a feature whose fingerprint a save since
 //!   stored (one that wrote a sketch's solve, so didn't publish), and still one for a
 //!   feature the file stores none for.
+//! - `tool_material_dropped` is once a union or an intersection that built whose tool's body
+//!   is of a material its base's isn't (docs/design/quantities-and-materials.md, section 3.4),
+//!   each body's worked out here by hand: its own, where it starts, or else the part's.
 //! - The first 100 are listed and all counted; the order is by timeline, then code
 //!   (`ends_not_joined`, `constraints_redundant`, `fingerprint_missing`,
-//!   `constraints_partially_redundant`), then, for ends, by cluster, by its least point ID.
+//!   `constraints_partially_redundant`, ..., `tool_material_dropped`), then, for ends, by
+//!   cluster, by its least point ID.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -55,7 +59,7 @@ use silico_core::cache::Cache;
 use silico_core::command::logs::{LogLevel, LogQuery};
 use silico_core::command::wire::{Layout, ToWire, write};
 use silico_core::command::{CheckAnswer, CheckModel, Revision, SessionId, Sessions};
-use silico_core::document::json::Node;
+use silico_core::document::json::{self, Node};
 use silico_core::fake::{FakeKernel, FakeSketches, Hold};
 use silico_core::kernel::{Op, Primitive};
 use silico_core::sketch::SketchSolver;
@@ -2207,4 +2211,235 @@ fn after_a_commit_that_wrote_nothing_and_a_reload_of_a_file_that_doesnt_read_a_p
     assert!(!session.transaction);
     assert_ne!(session.revision, kept);
     assert_eq!(said(&published_check(&f, kept)), std::slice::from_ref(&k7));
+}
+
+// `tool_material_dropped`: two bodies of two materials made one.
+
+/// A document of `features` with the aluminium and the steel, its part of `part`.
+fn of_materials(part: Option<&str>, features: &[String]) -> String {
+    let part = part.map_or(String::new(), |p| format!(r#""material": "{p}", "#));
+    format!(
+        r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 11, "materials": [{{"id": "a6082t05", "name": "EN AW-6082-T6"}}, {{"id": "s355j216", "name": "S355J2"}}], {part}"features": [{}]}}"#,
+        features.join(", ")
+    )
+}
+
+/// The box `id` at x `x` ([`block`]), of `material`.
+fn block_of(id: &str, x: u32, material: Option<&str>) -> String {
+    let held = material.map_or(String::new(), |m| format!(r#", "material": "{m}""#));
+    let block = block(id, x);
+    format!("{}{held}}}", block.strip_suffix('}').unwrap())
+}
+
+/// The boolean `id` of `base` and `tool`, a `of`.
+fn boolean(id: &str, of: &str, base: &str, tool: &str) -> String {
+    format!(
+        r#"{{"id": "{id}", "type": "{of}", "v": 1, "name": "B", "base": "{base}", "tool": "{tool}"}}"#
+    )
+}
+
+/// Each `tool_material_dropped` of `answer`, written: its message's and its suggestion's words.
+fn dropped(answer: &CheckAnswer) -> Vec<(String, String)> {
+    answer
+        .warnings
+        .listed()
+        .iter()
+        .filter(|w| w.code() == WarningCode::ToolMaterialDropped)
+        .map(|w| (w.message().to_owned(), w.suggestion().unwrap().to_owned()))
+        .collect()
+}
+
+const ALUMINIUM: Option<&str> = Some("a6082t05");
+const STEEL: Option<&str> = Some("s355j216");
+
+#[test]
+fn a_union_of_two_materials_warns_of_its_tools_word_for_word() {
+    // An aluminium box joined to a steel one: the design's example.
+    let checked = opened(&of_materials(
+        None,
+        &[
+            block_of("b0000001", 0, ALUMINIUM),
+            block_of("b0000002", 2, STEEL),
+            boolean("f0000003", "fuse", "b0000001", "b0000002"),
+        ],
+    ))
+    .check();
+    assert_eq!(checked.problems.total(), 0, "{:?}", checked.problems);
+    let warning = checked
+        .warnings
+        .listed()
+        .iter()
+        .find(|w| w.code() == WarningCode::ToolMaterialDropped)
+        .unwrap();
+    let example = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/contract/commands/examples/warning/tool-material-dropped.json"),
+    )
+    .unwrap();
+    assert_eq!(
+        format!(
+            "{}\n",
+            write(&warning.to_wire(), Layout::Canonical).unwrap()
+        ),
+        example
+    );
+    // Once, and last of the fuse's: after its `fingerprint_missing`.
+    let of_the_fuse: Vec<WarningCode> = checked
+        .warnings
+        .listed()
+        .iter()
+        .filter(|w| w.feature() == Some("f0000003"))
+        .map(|w| w.code())
+        .collect();
+    assert_eq!(
+        of_the_fuse,
+        [
+            WarningCode::FingerprintMissing,
+            WarningCode::ToolMaterialDropped
+        ]
+    );
+}
+
+#[test]
+fn a_boolean_warns_only_where_its_tools_body_has_a_material_its_bases_hasnt() {
+    let aluminium = r#"a6082t05 "EN AW-6082-T6""#;
+    let steel = r#"s355j216 "S355J2""#;
+    // The part's, the base's own, the tool's own, the boolean; and what's kept and dropped, by
+    // hand, or nothing.
+    for (part, base, tool, of, want) in [
+        (None, ALUMINIUM, STEEL, "fuse", Some((aluminium, steel))),
+        (None, STEEL, ALUMINIUM, "common", Some((steel, aluminium))),
+        // The part's against one of its own, each way round.
+        (STEEL, ALUMINIUM, None, "fuse", Some((aluminium, steel))),
+        (STEEL, None, ALUMINIUM, "fuse", Some((steel, aluminium))),
+        (None, None, STEEL, "fuse", Some(("none", steel))),
+        // One material, both ways it can be given, and the tool with none to drop.
+        (None, STEEL, STEEL, "fuse", None),
+        (STEEL, None, STEEL, "fuse", None),
+        (STEEL, STEEL, None, "common", None),
+        (STEEL, None, None, "fuse", None),
+        (None, STEEL, None, "fuse", None),
+        (None, None, None, "fuse", None),
+        // What a cut leaves is its base's.
+        (None, ALUMINIUM, STEEL, "cut", None),
+        (None, None, STEEL, "cut", None),
+    ] {
+        let checked = opened(&of_materials(
+            part,
+            &[
+                block_of("b0000001", 0, base),
+                block_of("b0000002", 2, tool),
+                boolean("f0000003", of, "b0000001", "b0000002"),
+            ],
+        ))
+        .check();
+        assert_eq!(checked.problems.total(), 0, "{:?}", checked.problems);
+        let want: Vec<(String, String)> = want
+            .into_iter()
+            .map(|(kept, dropped)| {
+                let kept = if kept == "none" {
+                    "and its base has none".to_owned()
+                } else {
+                    kept.to_owned()
+                };
+                (
+                    format!(
+                        "f0000003's body takes its base's material, {kept}, so its tool's, {dropped}, is dropped"
+                    ),
+                    "give both one material, set where each body starts (b0000001 and b0000002) or on the part; or, if it's made of two, leave them two bodies".to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(dropped(&checked), want, "{part:?} {base:?} {tool:?} {of}");
+    }
+}
+
+#[test]
+fn a_boolean_up_two_chains_names_where_each_of_its_bodies_starts() {
+    // Aluminium, cut by steel (which drops nothing); steel, joined to more of it; then the
+    // first body joined to the second: what's said of are the two starts, the first and third
+    // boxes, two features away from the union.
+    let checked = opened(&of_materials(
+        STEEL,
+        &[
+            block_of("b0000001", 0, ALUMINIUM),
+            block_of("b0000002", 2, STEEL),
+            block_of("b0000003", 1, None),
+            block_of("b0000004", 3, STEEL),
+            boolean("c0000001", "cut", "b0000001", "b0000002"),
+            boolean("f0000001", "fuse", "b0000003", "b0000004"),
+            boolean("f0000002", "fuse", "c0000001", "f0000001"),
+        ],
+    ))
+    .check();
+    assert_eq!(checked.problems.total(), 0, "{:?}", checked.problems);
+    assert_eq!(
+        dropped(&checked),
+        [(
+            "f0000002's body takes its base's material, a6082t05 \"EN AW-6082-T6\", so its tool's, s355j216 \"S355J2\", is dropped".to_owned(),
+            "give both one material, set where each body starts (b0000001 and b0000003) or on the part; or, if it's made of two, leave them two bodies".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn a_boolean_that_didnt_build_warns_of_no_dropped_material() {
+    let features = |state: &str| {
+        let fuse = boolean("f0000003", "fuse", "b0000001", "b0000002");
+        [
+            block_of("b0000001", 0, ALUMINIUM),
+            block_of("b0000002", 2, STEEL),
+            format!("{}{state}}}", fuse.strip_suffix('}').unwrap()),
+        ]
+    };
+    // Suppressed: two bodies, each of its own.
+    let checked = opened(&of_materials(None, &features(r#", "suppressed": true"#))).check();
+    assert_eq!(checked.problems.total(), 0, "{:?}", checked.problems);
+    assert_eq!(dropped(&checked), []);
+    // Failed: the kernel refuses it.
+    let f = opened(&of_materials(None, &features("")));
+    f.kernel.refuse(|op| match op {
+        Op::Boolean { .. } => Some(Error::new(ErrorCode::KernelFailed, "refused")),
+        _ => None,
+    });
+    let checked = f.check();
+    assert_eq!(checked.problems.total(), 1, "{:?}", checked.problems);
+    assert_eq!(checked.problems.errors()[0].feature(), Some("f0000003"));
+    assert_eq!(dropped(&checked), []);
+}
+
+#[test]
+fn a_tools_material_set_to_its_bases_ends_the_warning_and_asks_the_kernel_for_nothing() {
+    let f = opened(&of_materials(
+        None,
+        &[
+            block_of("b0000001", 0, ALUMINIUM),
+            block_of("b0000002", 2, STEEL),
+            boolean("f0000003", "fuse", "b0000001", "b0000002"),
+        ],
+    ));
+    assert_eq!(dropped(&f.check()).len(), 1);
+    let asked = f.kernel.calls().len();
+    assert!(asked > 0);
+    // Inside a transaction too, the warning is said, no commit mending it, and then not.
+    answer(f.sessions.begin(&s1())).result.unwrap();
+    assert_eq!(dropped(&f.check()).len(), 1);
+    let set = |to: &str| {
+        answer(f.sessions.set_field(
+            &s1(),
+            at(&f),
+            id("b0000002"),
+            "material".to_owned(),
+            json::read(to.as_bytes()).unwrap(),
+        ))
+        .result
+        .unwrap()
+    };
+    set(r#""a6082t05""#);
+    let checked = f.check();
+    assert_eq!(checked.problems.total(), 0, "{:?}", checked.problems);
+    assert_eq!(dropped(&checked), []);
+    set(r#""s355j216""#);
+    assert_eq!(dropped(&f.check()).len(), 1);
+    assert_eq!(f.kernel.calls().len(), asked);
 }

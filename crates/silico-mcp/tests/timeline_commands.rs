@@ -135,7 +135,7 @@ fn each_timeline_command_answers_as_the_core_does_and_holds_to_its_tool() {
     // The lug moved from 2 to 0, past features it's no part of: nothing rewired.
     assert_eq!(
         answers[2]["result"],
-        json!({"feature": "b0000002", "from": 2, "to": 0, "rewired": [], "changed": true, "commit": null})
+        json!({"feature": "b0000002", "from": 2, "to": 0, "rewired": [], "material_moved": null, "changed": true, "commit": null})
     );
     // The chamfer at 2 (after the move: lug, block, chamfer, fillet), the fillet on it.
     assert_eq!(answers[3]["result"]["index"], 2);

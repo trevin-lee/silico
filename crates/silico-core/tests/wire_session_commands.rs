@@ -547,7 +547,7 @@ fn the_designs_requests_are_read_written_back_byte_for_byte_and_hold_to_their_sc
                 request.feature.clone(),
                 request.field.as_str()
             ),
-            (s1(), revision(at), id(feature), field),
+            (s1(), revision(at), Some(id(feature)), field),
             "{name}"
         );
         assert_eq!(written(&request), text, "{name}");
@@ -779,18 +779,19 @@ fn each_requests_fields_are_of_their_types_and_null_only_where_the_shape_allows_
             ),
         ]
     );
-    // A feature by its ID, never null; a field's path and a text, strings.
+    // A feature or a material by its ID, or null for the part; a field's path and a text,
+    // strings.
     let set = example("set_field/request");
     assert_eq!(
         refused(
             "set_field",
-            &set.replace(r#""p0000001""#, "null")
+            &set.replace(r#""p0000001""#, "7")
                 .replace(r#""extent.length""#, r#"["extent", "length"]"#)
         ),
         [
             (
                 "feature".to_owned(),
-                "feature must be a feature's ID, got null".to_owned()
+                "feature must be a feature's or a material's ID, or null, got 7".to_owned()
             ),
             (
                 "field".to_owned(),
@@ -799,15 +800,19 @@ fn each_requests_fields_are_of_their_types_and_null_only_where_the_shape_allows_
         ]
     );
     let remove = example("remove_feature/request");
-    assert_eq!(
-        refused(
-            "remove_feature",
-            &remove.replace(r#""c0000001""#, r#""Bevel""#)
-        ),
-        [(
-            "feature".to_owned(),
-            r#"feature must be a feature's ID, got "Bevel""#.to_owned()
-        )]
+    for not in [r#""Bevel""#, "null"] {
+        assert_eq!(
+            refused("remove_feature", &remove.replace(r#""c0000001""#, not)),
+            [(
+                "feature".to_owned(),
+                format!("feature must be a feature's or a material's ID, got {not}")
+            )]
+        );
+    }
+    fails(
+        &schema_of("remove_feature", "request"),
+        &remove.replace(r#""c0000001""#, "null"),
+        "a removal of the part",
     );
     let replace = example("replace_text/request");
     let (head, _) = replace.split_once(r#""text": "#).unwrap();
@@ -818,6 +823,15 @@ fn each_requests_fields_are_of_their_types_and_null_only_where_the_shape_allows_
             "text must be a string, got null".to_owned()
         )]
     );
+    // Null sets the part's own field, read, written back, and held by the schema, as a
+    // material's ID, spelled as a feature's, is.
+    for (given, item) in [("null", None), (r#""s355j216""#, Some(id("s355j216")))] {
+        let text = set.replace(r#""p0000001""#, given);
+        let request = SetFieldRequest::read(&parsed(&text)).unwrap();
+        assert_eq!(request.feature, item);
+        assert_eq!(written(&request), text);
+        holds(&schema_of("set_field", "request"), &text, given);
+    }
     // `set_field`'s value is any JSON, read by the document's reader in the session: null
     // and a list are each taken as they are.
     for value in ["null", "[1, 2]", r#"{"a": {"b": "c"}}"#, r#""text""#, "1e3"] {
@@ -1262,7 +1276,7 @@ fn the_designs_added_and_removed_features_are_the_sessions_own() {
     assert_eq!(
         text,
         format!(
-            "{{\n  \"feature\": {},\n  \"index\": 4,\n  \"rewired\": [],\n  \"changed\": true,\n  \"commit\": null\n}}\n",
+            "{{\n  \"feature\": {},\n  \"material\": null,\n  \"index\": 4,\n  \"rewired\": [],\n  \"material_moved\": null,\n  \"changed\": true,\n  \"commit\": null\n}}\n",
             chamfer.trim_start()
         )
     );

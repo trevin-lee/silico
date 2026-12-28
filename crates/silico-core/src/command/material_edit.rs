@@ -9,7 +9,9 @@ use super::Problems;
 use super::edit::{Candidate, FieldValues, candidate, shown_field};
 use super::session::BodyMaterial;
 use crate::document::json::{self, Member, Node, Plain, Value};
-use crate::document::{self, BodyMaterials, Document, FeatureId, MATERIAL_KEYS, Material, MaterialId};
+use crate::document::{
+    self, BodyMaterials, Document, FeatureId, MATERIAL_KEYS, Material, MaterialId,
+};
 use crate::{Error, ErrorCode};
 
 /// The document's own field that `set_field` sets with `feature` null: the part's material.

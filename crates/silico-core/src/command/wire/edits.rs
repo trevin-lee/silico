@@ -158,7 +158,8 @@ impl ToWire for SuppressFeatureRequest {
 }
 
 /// A `set_field` request: the session, the revision the edit was made against, the feature
-/// or material (none for the part's own `material`), the field's path, and its value, read by the document's reader as that field is.
+/// or material (none for the part's own `material`), the field's path, and its value, read by
+/// the document's reader as that field is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SetFieldRequest {
     pub session: SessionId,

@@ -33,8 +33,8 @@ use crate::document::suppression;
 use crate::document::undo::Prepared;
 use crate::document::{
     self, AxisToken, Checked, Document, ElementId, ElementKind, Feature, FeatureId, FeatureVersion,
-    ID_ALPHABET, ID_LENGTH, Material, NamingScheme, Operation, PROBLEMS_LISTED, Reference,
-    Sketch, sketch_edit,
+    ID_ALPHABET, ID_LENGTH, Material, NamingScheme, Operation, PROBLEMS_LISTED, Reference, Sketch,
+    sketch_edit,
 };
 use crate::drag::DragStop;
 use crate::extend;
@@ -117,12 +117,9 @@ fn place_of<'a>(document: &'a Document, id: &FeatureId) -> Result<(usize, &'a Fe
         .enumerate()
         .find(|(_, feature)| feature.id == *id)
         .ok_or_else(|| {
-            Error::new(
-                ErrorCode::InvalidInput,
-                document.no_place(id, ""),
-            )
-            .with_parameter("feature")
-            .with_suggestion("name a feature by its ID, as the document holds it")
+            Error::new(ErrorCode::InvalidInput, document.no_place(id, ""))
+                .with_parameter("feature")
+                .with_suggestion("name a feature by its ID, as the document holds it")
         })
 }
 
@@ -293,7 +290,11 @@ fn landed(feature: &document::Feature, path: &str) -> String {
 /// The value of `field` of `item` as `document` holds it, as `set_field` finds a field's: how
 /// a commit's saved document gives back the value an edit set, with the solve it wrote. None
 /// if the document hasn't the item, or a feature the field.
-pub(super) fn value_of(document: &Document, item: Option<&FeatureId>, field: &str) -> Option<Plain> {
+pub(super) fn value_of(
+    document: &Document,
+    item: Option<&FeatureId>,
+    field: &str,
+) -> Option<Plain> {
     let Some(id) = item else {
         return Some(material_edit::reference(document.material.as_ref()));
     };
@@ -2071,7 +2072,7 @@ mod tests {
     fn set(document: &Document, field: &str, value: &str) -> (Plain, Plain, Option<String>) {
         let id = FeatureId::new("k7f2qx3m").unwrap();
         let value = json::read(value.as_bytes()).unwrap();
-        let (values, candidate) = set_field(document, &id, field, value).unwrap();
+        let (values, candidate) = set_field(document, Some(&id), field, value).unwrap();
         let text = candidate.map(|c| String::from_utf8(c.parts().0.to_vec()).unwrap());
         (values.before, values.after, text)
     }
@@ -2126,7 +2127,8 @@ mod tests {
             let document = document::read(text.as_bytes()).unwrap();
             let id = FeatureId::new("f0000001").unwrap();
             let value = json::read(b"false").unwrap();
-            let (values, candidate) = set_field(&document, &id, "extent.reversed", value).unwrap();
+            let (values, candidate) =
+                set_field(&document, Some(&id), "extent.reversed", value).unwrap();
             assert_eq!(
                 (values.before, values.after),
                 (Plain::Bool(true), Plain::Bool(false))
@@ -2141,7 +2143,7 @@ mod tests {
         let id = FeatureId::new("k7f2qx3m").unwrap();
         let refused = |document: &Document, field: &str, value: &str| {
             let value = json::read(value.as_bytes()).unwrap();
-            match set_field(document, &id, field, value) {
+            match set_field(document, Some(&id), field, value) {
                 Ok(_) => panic!("{field} = taken"),
                 Err(problems) => problems.errors()[0].clone(),
             }

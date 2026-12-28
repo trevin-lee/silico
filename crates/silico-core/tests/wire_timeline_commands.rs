@@ -1078,7 +1078,7 @@ fn a_move_to_where_a_feature_is_changes_nothing_and_a_move_to_the_end_takes_the_
         serde_json::from_str(&written(&f.moved("f0000001", None).result.unwrap())).unwrap();
     assert_eq!(
         value,
-        serde_json::json!({"feature": "f0000001", "from": 6, "to": 6, "rewired": [], "changed": false, "commit": null})
+        serde_json::json!({"feature": "f0000001", "from": 6, "to": 6, "rewired": [], "material_moved": null, "changed": false, "commit": null})
     );
     // h0000001 to the end (from 3 to 6): h0000002 takes p0000001, and h0000001 builds on
     // the fillet, the chain's last.

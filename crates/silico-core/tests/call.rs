@@ -1526,7 +1526,7 @@ fn the_timeline_commands_answer_by_name_as_their_typed_methods_do() {
     ));
     assert_eq!(
         moved["result"],
-        serde_json::json!({"feature": "b0000002", "from": 0, "to": 0, "rewired": [], "changed": false, "commit": null})
+        serde_json::json!({"feature": "b0000002", "from": 0, "to": 0, "rewired": [], "material_moved": null, "changed": false, "commit": null})
     );
     let text = envelope(&by_name.call(
         "text",

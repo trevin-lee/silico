@@ -1,7 +1,8 @@
-//! Hostile inputs for QM.1's materials (docs/design/quantities-and-materials.md, sections 3,
-//! 5, and 6): their reader, writer, and undo; their gate; and `outline` and `diff`. Each
-//! expected value comes from outside the code under test: the design's ranges and its order
-//! of a diff, re-implemented here, and decimals worked by hand.
+//! Hostile inputs for QM.1's and QM.2's materials (docs/design/quantities-and-materials.md,
+//! sections 3, 5, and 6): their reader, writer, and undo; their gate; `outline` and `diff`;
+//! and the edits that set, remove, and move one. Each expected value comes from outside the
+//! code under test: the design's ranges and its order of a diff, re-implemented here, and
+//! decimals worked by hand.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,16 +11,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use proptest::prelude::*;
-use silico_core::ErrorCode;
 use silico_core::cache::Cache;
 use silico_core::command::{Revision, SessionId, Sessions, outline};
-use silico_core::document::json::{MAX_DOCUMENT_LEN, Plain};
+use silico_core::document::chain::{self, MaterialMoved};
+use silico_core::document::json::{self, MAX_DOCUMENT_LEN, Plain};
 use silico_core::document::undo::{After, Prepared, UNDO_BYTES, UndoStack};
 use silico_core::document::{
     Checked, Density, Document, Expansion, Material, MaterialChange, MaterialId, Proportion,
     Stress, diff_materials, read, validate, write,
 };
 use silico_core::fake::FakeKernel;
+use silico_core::{Error, ErrorCode};
 use tempfile::TempDir;
 
 use crate::sessions::{answer, id};
@@ -690,4 +692,244 @@ fn a_features_suppression_undo_save_and_format_keep_every_material_byte_for_byte
     let f = Fixture::open(&given);
     answer(f.sessions.format(&f.id, None, true)).result.unwrap();
     assert!(f.disk().starts_with(&head), "{}", f.disk());
+}
+
+// ------------------------------------------------------- edits of a material (QM.2)
+
+impl Fixture {
+    /// A session of `text`, inside a transaction.
+    fn begun(text: &str) -> Fixture {
+        let f = Fixture::open(text);
+        answer(f.sessions.begin(&f.id)).result.unwrap();
+        f
+    }
+
+    /// The first refusal of `field`, of the feature or material `item` or of the part, set to
+    /// `to`: the one there is, and the document as it was.
+    fn refusal(&self, item: Option<&str>, field: &str, to: &str) -> Error {
+        let before = self.text();
+        let set = self.sessions.set_field(
+            &self.id,
+            before.1,
+            item.map(id),
+            field.to_owned(),
+            json::read(to.as_bytes()).unwrap(),
+        );
+        let problems = answer(set).result.unwrap_err();
+        assert_eq!(problems.total(), 1, "{:?}", problems.errors());
+        assert_eq!(self.text(), before);
+        problems.errors()[0].clone()
+    }
+}
+
+/// `words` as a message may have them: on one line, with nothing a terminal acts on, and no
+/// longer than a person reads.
+#[track_caller]
+fn readable(words: &str) {
+    assert!(words.chars().count() <= 400, "{} characters", words.len());
+    assert!(
+        !words
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202e}')),
+        "{words:?}"
+    );
+}
+
+#[test]
+fn a_path_that_names_no_field_of_a_material_or_the_part_is_refused_in_a_short_message() {
+    let f = Fixture::begun(&document_with(&[steel("density", "7850")], ""));
+    let megabyte = "density".repeat(150_000);
+    let nested = "materials.s355j216.density.".repeat(5_000);
+    for field in [
+        ".",
+        "..",
+        "density.",
+        ".density",
+        " density",
+        "Density",
+        "density\0",
+        "material.",
+        "materials.",
+        "materials..density",
+        "materials.s355j216.",
+        "materials.s355j216..density",
+        "materials.S355J216.density",
+        "materials.0.density",
+        "features.k7f2qx3m.material",
+        "\u{202e}\u{2028}\n\"",
+        &megabyte,
+        &nested,
+    ] {
+        for item in [Some("s355j216"), None] {
+            let error = f.refusal(item, field, "1");
+            assert_eq!(
+                (error.code(), error.feature(), error.parameter()),
+                (ErrorCode::InvalidInput, None, Some("field")),
+                "{field:?}"
+            );
+            readable(error.message());
+            readable(error.suggestion().unwrap());
+        }
+    }
+    // One the gate itself names, but of a material the document hasn't: no call that would be
+    // refused is offered.
+    let error = f.refusal(None, "materials.a6082t05.density", "1");
+    assert!(!error.suggestion().unwrap().contains("a6082t05"));
+    // And one it has: the call offered is taken.
+    let error = f.refusal(None, "materials.s355j216.density", "1");
+    assert_eq!(
+        error.suggestion(),
+        Some(
+            "give feature \"s355j216\" and field \"density\": a material's key is set by the material's ID"
+        )
+    );
+    let set = f.sessions.set_field(
+        &f.id,
+        f.text().1,
+        id("s355j216"),
+        "density".to_owned(),
+        json::read(b"1").unwrap(),
+    );
+    assert!(answer(set).result.unwrap().changed);
+}
+
+#[test]
+fn a_value_no_material_holds_is_refused_at_its_key_and_changes_nothing() {
+    let f = Fixture::begun(&document_with(&[steel("density", "7850")], ""));
+    let long = format!("\"{}\"", "n".repeat(1_000_000));
+    let deep = format!("{}1{}", "[".repeat(60), "]".repeat(60));
+    for (field, to) in [
+        ("density", "-1"),
+        ("density", "0.00000001"),
+        ("density", "1e-400"),
+        ("density", "\"=7850\""),
+        ("density", &long),
+        ("density", &deep),
+        ("poisson_ratio", "-1"),
+        ("poisson_ratio", "1e999"),
+        ("name", "\"\""),
+        ("name", &long),
+        ("note", &long),
+        ("source", "{\"name\": \"S\"}"),
+        ("library", "true"),
+    ] {
+        let error = f.refusal(Some("s355j216"), field, to);
+        let path = format!("materials.s355j216.{field}");
+        assert_eq!(
+            (error.code(), error.feature(), error.parameter()),
+            (ErrorCode::InvalidInput, None, Some(path.as_str())),
+            "{field}: {error:?}"
+        );
+        readable(error.message());
+    }
+}
+
+#[test]
+fn a_material_with_a_hostile_name_is_shown_on_one_line_in_every_refusal_that_names_it() {
+    // 64 bytes: a newline, a quote, a backslash, a line separator, and an override.
+    let name = "a\n\"\\\u{2028}\u{202e}";
+    let name = format!("{name}{}", "n".repeat(64 - name.len()));
+    assert_eq!(name.len(), 64);
+    let written = serde_json::to_string(&name).unwrap();
+    let hostile = format!(r#"{{"id": "s355j216", "name": {written}}}"#);
+    let text = document_with(&[hostile], r#", "material": "s355j216""#);
+    let end = text.strip_suffix("]}").unwrap();
+    let ball = |held: &str| {
+        format!(
+            r#"{end}, {{"id": "b0000001", "type": "sphere", "v": 1, "name": "B", "position": [0, 0, 0], "radius": 1}}, {{"id": "f0000001", "type": "fuse", "v": 1, "name": "F", "base": "k7f2qx3m", "tool": "b0000001"{held}}}]}}"#
+        )
+    };
+    let f = Fixture::begun(&ball(""));
+    // In use, so not removed.
+    let (before, revision) = f.text();
+    let problems = answer(f.sessions.remove_feature(&f.id, revision, id("s355j216")))
+        .result
+        .unwrap_err();
+    readable(problems.errors()[0].message());
+    assert!(
+        problems.errors()[0]
+            .message()
+            .starts_with("k7f2qx3m's material is s355j216 \"a")
+    );
+    // On a feature with a base, whose start's it is.
+    let error = f.refusal(Some("f0000001"), "material", "\"s355j216\"");
+    readable(error.suggestion().unwrap());
+    assert!(
+        error
+            .suggestion()
+            .unwrap()
+            .contains("set on k7f2qx3m, which holds s355j216 \"a")
+    );
+    assert_eq!(f.text().0, before);
+    // The start's own an ID no material has: said by the ID, as there's no name to show.
+    let unknown = ball(r#", "material": "s355j216""#).replacen(
+        r#""height": 10, "material": "s355j216""#,
+        r#""height": 10, "material": "zzzzzzzz""#,
+        1,
+    );
+    let invalid = validate(&read(unknown.as_bytes()).unwrap()).unwrap_err();
+    let misplaced = invalid
+        .errors()
+        .iter()
+        .find(|e| e.feature() == Some("f0000001"))
+        .unwrap();
+    assert_eq!(
+        misplaced.suggestion(),
+        Some(
+            "take f0000001's material out (set_field, null); the body's material is set on k7f2qx3m, which holds zzzzzzzz"
+        )
+    );
+}
+
+#[test]
+fn a_material_at_the_foot_of_a_long_chain_goes_up_one_and_down_it_and_back() {
+    // 3,000 pads of one sketch, each on the one before, the first holding the steel: its
+    // removal gives it to the second, a move to the end to the second too, and the move back
+    // to the first, the document then as it was.
+    let n = 3_000;
+    let pad = |i: usize| {
+        let on = if i == 0 {
+            String::new()
+        } else {
+            format!(r#""base": "p{:07}", "#, i - 1)
+        };
+        let held = if i == 0 {
+            r#", "material": "s355j216""#
+        } else {
+            ""
+        };
+        format!(
+            r#"{{"id": "p{i:07}", "type": "pad", "v": 1, "name": "P", {on}"sketch": "s0000001", "extent": {{"type": "one_side", "length": 5, "reversed": false}}{held}}}"#
+        )
+    };
+    let pads: Vec<String> = (0..n).map(pad).collect();
+    let text = format!(
+        r#"{{"silico": 1, "units": {{"length": "mm", "resolution": "1nm"}}, "naming": 11, "materials": [{}], "features": [{{"id": "s0000001", "type": "sketch", "v": 1, "name": "S", "plane": "xy", "points": [], "lines": [], "circles": [], "arcs": [], "constraints": []}}, {}]}}"#,
+        steel("density", "7850"),
+        pads.join(", ")
+    );
+    let checked = Checked::new(read(text.as_bytes()).unwrap()).unwrap();
+    let whole = write(checked.document()).unwrap();
+    let steel = MaterialId::new("s355j216").unwrap();
+    let holders = |document: &Document| -> Vec<String> {
+        let held = document.features.iter().filter(|f| f.material.is_some());
+        held.map(|f| f.id.to_string()).collect()
+    };
+    let moved_to = |from: &str, to: &str| {
+        Some(MaterialMoved {
+            material: steel.clone(),
+            from: id(from),
+            to: id(to),
+        })
+    };
+    let removed = chain::remove(&checked, &id("p0000000")).unwrap();
+    assert_eq!(removed.material_moved, moved_to("p0000000", "p0000001"));
+    assert_eq!(holders(&removed.document), ["p0000001"]);
+    let moved = chain::move_feature(&checked, &id("p0000000"), None).unwrap();
+    assert_eq!(moved.material_moved, moved_to("p0000000", "p0000001"));
+    assert_eq!(holders(&moved.document), ["p0000001"]);
+    let there = Checked::new(moved.document).unwrap();
+    let back = chain::move_feature(&there, &id("p0000000"), Some(&id("p0000001"))).unwrap();
+    assert_eq!(back.material_moved, moved_to("p0000001", "p0000000"));
+    assert_eq!(write(&back.document).unwrap(), whole);
 }
