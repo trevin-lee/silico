@@ -1919,6 +1919,35 @@ mod tests {
     }
 
     #[test]
+    fn a_view_easing_there_is_drawn_again_at_each_paint_that_has_moved_it_and_at_no_other() {
+        let refusing = Arc::new(AtomicBool::new(false));
+        let (_dir, sessions, session) = opened(&refusing);
+        let (_starting, mut viewport) = starting();
+        read_once(&mut viewport, &sessions, &session, [200, 100]);
+        viewport.hover_at = Some([3, 3]);
+        viewport.ask(ViewAsk::Named(NamedView::Right));
+        // Begun at 10 s where it was, halfway at 10.1, and there once its 0.2 s are up: at each
+        // paint that finds it moved, what's under the pointer is picked again too.
+        let paints = [
+            (10.0, false),
+            (10.1, true),
+            (10.1, false),
+            (10.3, true),
+            (10.3, false),
+        ];
+        for (at, (now, moved)) in paints.into_iter().enumerate() {
+            viewport.dirty = false;
+            viewport.hover_moved = false;
+            viewport.turn([200, 100], Motion { now, seconds: 0.2 });
+            let drawn = (viewport.dirty, viewport.hover_moved);
+            assert_eq!(drawn, (moved, moved), "paint {at}, at {now} s");
+        }
+        assert!(!viewport.turning());
+        let right = viewport.camera().cloned().unwrap();
+        assert!((right.eye[0] - (20.0 + 2100f64.sqrt())).abs() < 1e-9);
+    }
+
+    #[test]
     fn a_part_with_nothing_to_fit_is_read_for_its_camera_and_nothing_is_said() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("empty.silico");
