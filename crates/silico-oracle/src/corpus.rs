@@ -1,6 +1,7 @@
 //! The corpus of real parts (`pixi run corpus`, docs/roadmap/m1-kernel.md, M1.9): STEP
 //! files read by FreeCAD and written as OCCT text B-reps, each then a case for each side
-//! to read and measure, as it is and moved. Real geometry (splines, small features, loose
+//! to read and measure, as it is and moved; and read by Silico's own STEP worker
+//! ([`corpus_reads`](crate::corpus_reads)). Real geometry (splines, small features, loose
 //! tolerances) is what the generated cases lack.
 
 use std::path::{Path, PathBuf};
@@ -8,14 +9,15 @@ use std::path::{Path, PathBuf};
 use silico_core::kernel::KernelWorker;
 
 use crate::case::{Case, Shape};
+use crate::corpus_reads::Solid;
 use crate::freecad;
 use crate::silico;
 use crate::{Difference, Validity};
 
 /// The cases for every STEP file directly in `dir`, in name order, the files FreeCAD
-/// couldn't read (with why), and each B-rep FreeCAD wrote, with its SHA-256 (a part's
-/// B-rep is this platform's FreeCAD's reading of it, so two platforms' can differ). Each
-/// file's B-rep is written beside it, in `dir/brep/`.
+/// couldn't read (with why), the solids it read of the rest, and each B-rep it wrote, with
+/// its SHA-256 (a part's B-rep is this platform's FreeCAD's reading of it, so two platforms'
+/// can differ). Each file's B-rep is written beside it, in `dir/brep/`.
 pub fn cases(dir: &Path) -> Result<Corpus, String> {
     let entries =
         std::fs::read_dir(dir).map_err(|e| format!("can't read {}: {e}", dir.display()))?;
@@ -31,6 +33,7 @@ pub fn cases(dir: &Path) -> Result<Corpus, String> {
     let out = dir.join("brep");
     std::fs::create_dir_all(&out).map_err(|e| format!("can't make {}: {e}", out.display()))?;
     let (mut cases, mut unread, mut breps) = (Vec::new(), Vec::new(), Vec::new());
+    let mut read = Vec::new();
     for file in files {
         // Named for the whole file name, so `a.stp` and `a.step` don't share a case.
         let stem = file
@@ -54,14 +57,23 @@ try:
     if s.isNull() or not s.Solids:
         raise RuntimeError("it has no solid")
     s.exportBrep(target)
-    out = None
+    out = [
+        dict(volume=x.Volume, faces=len(x.Faces), edges=len(x.Edges), vertices=len(x.Vertexes))
+        for x in s.Solids
+    ]
 except Exception as e:
     out = str(e) or type(e).__name__
 print("SILICO_ORACLE " + json.dumps(out))
 "#
         );
         match freecad::script(&script)? {
-            serde_json::Value::Null => {
+            solids @ serde_json::Value::Array(_) => {
+                read.push(FileRead {
+                    name: stem.clone(),
+                    path: file,
+                    solids: serde_json::from_value(solids)
+                        .map_err(|e| format!("{stem}: FreeCAD's solids can't be read: {e}"))?,
+                });
                 let bytes = std::fs::read(&brep)
                     .map_err(|e| format!("can't read {}: {e}", brep.display()))?;
                 breps.push(format!("{stem}: B-rep SHA-256 {}", sha256(&bytes)));
@@ -82,6 +94,7 @@ print("SILICO_ORACLE " + json.dumps(out))
     Ok(Corpus {
         cases,
         unread,
+        read,
         breps,
     })
 }
@@ -91,8 +104,17 @@ pub struct Corpus {
     pub cases: Vec<Case>,
     /// The files FreeCAD couldn't read, with why.
     pub unread: Vec<String>,
+    /// The files it read, for Silico's own reading of them ([`corpus_reads`](crate::corpus_reads)).
+    pub read: Vec<FileRead>,
     /// Each B-rep FreeCAD wrote, `name: B-rep SHA-256 hex`.
     pub breps: Vec<String>,
+}
+
+/// A STEP file, and the solids FreeCAD read of it, in their order.
+pub struct FileRead {
+    pub name: String,
+    pub path: PathBuf,
+    pub solids: Vec<Solid>,
 }
 
 fn sha256(bytes: &[u8]) -> String {

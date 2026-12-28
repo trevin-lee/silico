@@ -5,6 +5,7 @@
 //! boundary from the design's own numbers: on a 1000 mm³ base, 1e-9 of it is 1e-6 mm³.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use super::advice::{LEVEL, advice};
 use super::draw;
 
 use silico_core::ErrorCode;
@@ -109,13 +110,13 @@ fn the_answer_is_the_volumes_whatever_the_counts() {
     let refused = check(SketchFeature::Pad, cube(), scarred).unwrap_err();
     assert_eq!(
         refused.message(),
-        "pad p0000001 adds nothing to its base b0000001: the result's volume is the base's, 1000 mm³ (7 faces, 15 edges, and 10 vertices, against the base's 6, 12, and 8)"
+        "pad p0000001 leaves its base b0000001 no larger: the result's volume is the base's, 1000 mm³ (7 faces, 15 edges, and 10 vertices, against the base's 6, 12, and 8)"
     );
     assert_eq!(
         refused.suggestion(),
-        Some(
-            "if the pad points into its base, reverse it; if it lies inside it, move its sketch; if neither, OCCT lost it: a thin wall of its profile flush with a face of the base can do this (docs/ports/sketch-features.md), so thicken it"
-        )
+        Some(&*advice(
+            "if the pad points into its base, reverse it; if it lies inside it, move its sketch"
+        ))
     );
     assert!(refused.elements().is_empty());
     assert_eq!(refused.parameter(), None);
@@ -140,13 +141,13 @@ fn the_answer_is_the_volumes_whatever_the_counts() {
     let removes = check(SketchFeature::Groove, cube(), cube()).unwrap_err();
     assert_eq!(
         removes.message(),
-        "groove p0000001 removes nothing from its base b0000001: the result's volume is the base's, 1000 mm³ (6 faces, 12 edges, and 8 vertices, against the base's 6, 12, and 8)"
+        "groove p0000001 leaves its base b0000001 no smaller: the result's volume is the base's, 1000 mm³ (6 faces, 12 edges, and 8 vertices, against the base's 6, 12, and 8)"
     );
-    assert!(
-        removes
-            .suggestion()
-            .unwrap()
-            .starts_with("if the groove points away from its base, reverse it")
+    assert_eq!(
+        removes.suggestion(),
+        Some(&*advice(
+            "if the groove points away from its base, reverse it; if it misses it, move its sketch"
+        ))
     );
 }
 
@@ -182,16 +183,18 @@ fn one_solid_passes_and_two_or_none_are_refused_naming_the_count() {
     assert_eq!(missed.feature(), Some(FEATURE));
     assert_eq!(
         missed.message(),
-        "pad p0000001 doesn't reach its base b0000001: the result is 2 solids"
+        "pad p0000001 makes 2 solids with its base b0000001, not one"
     );
     assert_eq!(
         missed.suggestion(),
-        Some("move the sketch or lengthen the pad, or pad it with no base")
+        Some(&*advice(
+            "if it doesn't touch its base, or meets it only along an edge or at a point, move the sketch or lengthen the pad, or pad it with no base"
+        ))
     );
     let revolve = check(SketchFeature::Revolve, cube(), solids(3)).unwrap_err();
     assert_eq!(
         revolve.message(),
-        "revolve p0000001 doesn't reach its base b0000001: the result is 3 solids"
+        "revolve p0000001 makes 3 solids with its base b0000001, not one"
     );
     let cut = Measured {
         solids: 2,
@@ -217,11 +220,11 @@ fn one_solid_passes_and_two_or_none_are_refused_naming_the_count() {
         solids: 2,
         ..cube()
     };
-    assert!(
+    assert_eq!(
         check(SketchFeature::Pad, cube(), both)
             .unwrap_err()
-            .message()
-            .ends_with("the result is 2 solids")
+            .message(),
+        "pad p0000001 makes 2 solids with its base b0000001, not one"
     );
     // None: the kernel refuses an empty boolean first; refused here too.
     for kind in SketchFeature::ALL {
@@ -245,9 +248,9 @@ fn one_solid_passes_and_two_or_none_are_refused_naming_the_count() {
 
 #[test]
 fn a_result_lost_or_parted_gives_each_features_own_advice() {
-    // What to try, in each feature's words, when the result is no solid or several: a sweep
-    // that adds was lost by OCCT with its base, one that cuts took all of its base; an M2
-    // boolean's tool is to move or shrink for either, and to move when it parts its base.
+    // What to try, in each feature's words, when the result is no solid or several. One that
+    // adds holds its base whatever it does, so OCCT lost it, and there's nothing of its own
+    // to try; one that cuts may have taken all of its base; a common's tool may miss it.
     use silico_core::sketch_feature::check_boolean_change;
     use silico_protocol::BooleanOp;
     let lost = Measured {
@@ -255,26 +258,26 @@ fn a_result_lost_or_parted_gives_each_features_own_advice() {
         volume: 0.0,
         ..cube()
     };
-    for (kind, advice) in [
+    for (kind, said) in [
         (
             SketchFeature::Pad,
-            "OCCT lost both shapes: move the sketch slightly",
+            format!("two nearly level faces can {LEVEL}"),
         ),
         (
             SketchFeature::Revolve,
-            "OCCT lost both shapes: move the sketch slightly",
+            format!("two nearly level faces can {LEVEL}"),
         ),
         (
             SketchFeature::Pocket,
-            "move the sketch or shorten the cut, so it leaves some of its base",
+            advice("if the cut takes all of its base, move the sketch or shorten the cut"),
         ),
         (
             SketchFeature::Groove,
-            "move the sketch or shorten the cut, so it leaves some of its base",
+            advice("if the cut takes all of its base, move the sketch or shorten the cut"),
         ),
     ] {
         let refused = check(kind, cube(), lost).unwrap_err();
-        assert_eq!(refused.suggestion(), Some(advice), "{kind:?}");
+        assert_eq!(refused.suggestion(), Some(&*said), "{kind:?}");
     }
     let boolean = |op, after: Measured| {
         check_boolean_change(&fid(FEATURE), op, &fid(BASE), &cube(), &after).unwrap_err()
@@ -283,7 +286,20 @@ fn a_result_lost_or_parted_gives_each_features_own_advice() {
         solids: 2,
         ..result(900.0)
     };
-    for op in [BooleanOp::Fuse, BooleanOp::Cut, BooleanOp::Common] {
+    for (op, said) in [
+        (
+            BooleanOp::Fuse,
+            format!("two nearly level faces can {LEVEL}"),
+        ),
+        (
+            BooleanOp::Cut,
+            advice("if its tool covers all of its base, move or shrink it"),
+        ),
+        (
+            BooleanOp::Common,
+            advice("if its tool misses its base, move it so they overlap"),
+        ),
+    ] {
         let none = boolean(op, lost);
         assert_eq!(none.code(), ErrorCode::KernelFailed);
         assert_eq!(
@@ -293,22 +309,21 @@ fn a_result_lost_or_parted_gives_each_features_own_advice() {
                 op.word()
             )
         );
-        assert_eq!(
-            none.suggestion(),
-            Some("move or shrink the tool, so the result keeps some of its base"),
-            "{op:?}"
-        );
+        assert_eq!(none.suggestion(), Some(&*said), "{op:?}");
         let two = boolean(op, parted);
         assert_eq!(two.code(), ErrorCode::KernelFailed);
-        assert_eq!(
-            two.suggestion(),
-            Some("move the tool so the result is one piece"),
-            "{op:?}"
-        );
+        // Whether a fuse's two touch isn't measured, so its advice asks.
+        let parts = match op {
+            BooleanOp::Fuse => advice(
+                "if it doesn't touch its base, or meets it only along an edge or at a point, move the tool so the result is one piece",
+            ),
+            _ => "move the tool so the result is one piece".to_owned(),
+        };
+        assert_eq!(two.suggestion(), Some(&*parts), "{op:?}");
     }
     assert_eq!(
         boolean(BooleanOp::Fuse, parted).message(),
-        "fuse p0000001 doesn't reach its base b0000001: the result is 2 solids"
+        "fuse p0000001 makes 2 solids with its base b0000001, not one"
     );
     assert_eq!(
         boolean(BooleanOp::Cut, parted).message(),
@@ -560,17 +575,58 @@ fn a_change_under_the_precision_is_said_as_the_change_and_the_limit() {
         refused.message(),
         "pocket p0000001 removes nothing from its base b0000001 that its volume can tell: the 1600000 mm³ it removes is no more than the 8000000 mm³ (1e-9 of the base's volume) the volume is measured to (10 faces, 20 edges, and 12 vertices, against the base's 6, 12, and 8)"
     );
-    assert!(
-        refused
-            .suggestion()
-            .unwrap()
-            .starts_with("make the pocket larger, or make it on a smaller part"),
-        "{:?}",
-        refused.suggestion()
+    assert_eq!(
+        refused.suggestion(),
+        Some(&*advice(
+            "if it really removes so little, make the pocket larger, or make it on a smaller part"
+        ))
     );
     // No change at all keeps the words it had: the volume is the base's.
     let same = check(SketchFeature::Pocket, base, result(8e15)).unwrap_err();
     assert!(same.message().contains("the result's volume is the base's"));
+    // A larger tool takes more in a cut, and less in a common: what's outside it is taken.
+    use silico_core::sketch_feature::check_boolean_change;
+    use silico_protocol::BooleanOp;
+    for (op, size) in [(BooleanOp::Cut, "larger"), (BooleanOp::Common, "smaller")] {
+        let (f, b, after) = (fid(FEATURE), fid(BASE), result(8e15 - 1.6e6));
+        let refused = check_boolean_change(&f, op, &b, &base, &after).unwrap_err();
+        assert_eq!(
+            refused.suggestion(),
+            Some(&*advice(&format!(
+                "if it really removes so little, make the tool {size}, or the {} on a smaller part",
+                op.word()
+            )))
+        );
+    }
+}
+
+#[test]
+fn a_volume_no_solid_has_is_said_with_whose_it_is_and_what_to_change() {
+    // A volume that isn't a number, or that's below none, is a broken shape's: of the base,
+    // or of the result, and nothing more is known, so neither is blamed on the other.
+    for (before, after, said) in [
+        (f64::NAN, 900.0, "the base's volume measured NaN"),
+        (-1000.0, 900.0, "the base's volume measured -1000"),
+        (1000.0, -5.0, "the result's volume measured -5"),
+    ] {
+        let base = Measured {
+            volume: before,
+            ..cube()
+        };
+        let refused = check(SketchFeature::Pocket, base, result(after)).unwrap_err();
+        assert_eq!(refused.code(), ErrorCode::KernelFailed);
+        assert_eq!(refused.feature(), Some(FEATURE));
+        assert_eq!(
+            refused.message(),
+            format!(
+                "pocket p0000001 can't be told to change its base b0000001: {said}, which no solid has"
+            )
+        );
+        assert_eq!(
+            refused.suggestion(),
+            Some("a shape that measures so is broken: change the base, or the pocket")
+        );
+    }
 }
 
 #[test]
@@ -626,7 +682,7 @@ fn a_change_the_wrong_way_says_both_volumes() {
     .unwrap_err();
     assert_eq!(
         fused.message(),
-        "fuse p0000001 adds nothing to its base b0000001: the result's volume, 999.5 mm³, is less than the base's, 1000 mm³ (10 faces, 20 edges, and 12 vertices, against the base's 6, 12, and 8)"
+        "fuse p0000001 leaves its base b0000001 no larger: the result's volume, 999.5 mm³, is less than the base's, 1000 mm³ (10 faces, 20 edges, and 12 vertices, against the base's 6, 12, and 8)"
     );
     let cut = check_boolean_change(
         &fid(FEATURE),
@@ -638,7 +694,7 @@ fn a_change_the_wrong_way_says_both_volumes() {
     .unwrap_err();
     assert_eq!(
         cut.message(),
-        "cut p0000001 removes nothing from its base b0000001: the result's volume, 1001 mm³, is more than the base's, 1000 mm³ (10 faces, 20 edges, and 12 vertices, against the base's 6, 12, and 8)"
+        "cut p0000001 leaves its base b0000001 no smaller: the result's volume, 1001 mm³, is more than the base's, 1000 mm³ (10 faces, 20 edges, and 12 vertices, against the base's 6, 12, and 8)"
     );
     let pad = check(SketchFeature::Pad, cube(), result(999.5)).unwrap_err();
     assert!(
@@ -658,17 +714,18 @@ fn a_change_the_wrong_way_says_both_volumes() {
     .unwrap_err();
     assert!(
         same.message()
-            .contains("common p0000001 removes nothing from its base b0000001: the result's volume is the base's, 1000 mm³"),
+            .contains("common p0000001 leaves its base b0000001 no smaller: the result's volume is the base's, 1000 mm³"),
         "{}",
         same.message()
     );
 }
 
 #[test]
-fn an_m2_boolean_of_more_than_one_solid_is_refused_naming_itself_and_the_cause() {
+fn an_m2_boolean_of_more_than_one_solid_is_refused_naming_itself_and_its_shapes() {
     // D2's letter for M2's booleans (Fable's decision; design S5), on histories written by
-    // hand: a result of one solid passes, of two or more is refused, `kernel_failed`, in
-    // the words Fable gave each operation.
+    // hand: a result of one solid passes, of two or more is refused, `kernel_failed`, each
+    // operation in its own words: a fuse's say how many solids came out, not that its two
+    // shapes don't touch, which nothing measured.
     use silico_core::kernel::{ElementCounts, History};
     use silico_core::sketch_feature::check_boolean_solids;
     use silico_protocol::BooleanOp;
@@ -708,8 +765,11 @@ fn an_m2_boolean_of_more_than_one_solid_is_refused_naming_itself_and_the_cause()
     assert_eq!(
         said(BooleanOp::Fuse, 2),
         (
-            "fuse f0000001 makes 2 solids: its base b0000001 and tool b0000002 don't touch, or meet only along an edge or at a point".to_owned(),
-            "move them to overlap or share a face; a solid nothing can address can't be made until bodies exist".to_owned()
+            "fuse f0000001 makes 2 solids of its base b0000001 and tool b0000002, not one"
+                .to_owned(),
+            advice(
+                "if they don't touch, or meet only along an edge or at a point, move them so they overlap or share a face"
+            )
         )
     );
     assert_eq!(
@@ -948,9 +1008,9 @@ fn a_holes_cut_is_judged_by_s5_and_s7_in_a_holes_words() {
     );
     assert_eq!(
         none.suggestion(),
-        Some(
-            "move the sketch's points or make the holes smaller, so the base keeps some of itself"
-        )
+        Some(&*advice(
+            "if the holes take all of the base, move the sketch's points or make the holes smaller"
+        ))
     );
     assert!(!hole_result_holds(&cube(), &lost));
     // Two pieces: section 7.5's example's words.
@@ -980,24 +1040,26 @@ fn a_holes_cut_is_judged_by_s5_and_s7_in_a_holes_words() {
     );
     assert_eq!(
         tiny.suggestion(),
-        Some("make the holes larger, or drill them in a smaller part")
+        Some(&*advice(
+            "if it really removes so little, make the holes larger, or drill them in a smaller part"
+        ))
     );
     assert!(!hole_result_holds(&cube(), &small));
-    // No change at all: S7's words, "removes nothing from its base".
+    // No change at all: S7's words, "leaves its base no smaller".
     let same = result(1000.0);
     let unchanged = hole(same);
     assert!(
         unchanged
             .message()
-            .starts_with("hole h0000001 removes nothing from its base b0000001: the result's volume is the base's, 1000 mm³"),
+            .starts_with("hole h0000001 leaves its base b0000001 no smaller: the result's volume is the base's, 1000 mm³"),
         "{}",
         unchanged.message()
     );
     assert_eq!(
         unchanged.suggestion(),
-        Some(
+        Some(&*advice(
             "if the holes go away from the base, reverse them; if their points miss it, move them onto it"
-        )
+        ))
     );
     assert!(!hole_result_holds(&cube(), &same));
 }
@@ -1042,21 +1104,23 @@ fn a_loft_or_loft_cuts_result_is_judged_by_s5_and_s7_in_its_own_words() {
         said(true, lost),
         (
             format!("loft {nothing}"),
-            "OCCT lost both shapes: move a section slightly".to_owned()
+            format!("two nearly level faces can {LEVEL}")
         )
     );
     assert_eq!(
         said(false, lost),
         (
             format!("loft_cut {nothing}"),
-            "move the sections, so the loft cut leaves some of its base".to_owned()
+            advice("if the loft cut takes all of its base, move its sections")
         )
     );
     assert_eq!(
         said(true, parted),
         (
-            "loft k0000001 doesn't reach its base b0000001: the result is 2 solids".to_owned(),
-            "move the sections so the loft reaches its base, or loft with no base".to_owned()
+            "loft k0000001 makes 2 solids with its base b0000001, not one".to_owned(),
+            advice(
+                "if it doesn't touch its base, or meets it only along an edge or at a point, move the sections so the loft reaches its base, or loft with no base"
+            )
         )
     );
     assert_eq!(
@@ -1068,23 +1132,23 @@ fn a_loft_or_loft_cuts_result_is_judged_by_s5_and_s7_in_its_own_words() {
     );
     // A change of a billionth of the base or less, each way.
     let (grown, shrunk) = (result(1000.0 + 0.99e-6), result(1000.0 - 0.99e-6));
-    for (adds, after, start, advice) in [
+    for (adds, after, start, tried) in [
         (
             true,
             grown,
             "loft k0000001 adds nothing to its base b0000001 that its volume can tell",
-            "make the loft larger, or make it on a smaller part",
+            "if it really adds so little, make the loft larger, or make it on a smaller part",
         ),
         (
             false,
             shrunk,
             "loft_cut k0000001 removes nothing from its base b0000001 that its volume can tell",
-            "make the loft cut larger, or make it on a smaller part",
+            "if it really removes so little, make the loft cut larger, or make it on a smaller part",
         ),
     ] {
         let (message, suggestion) = said(adds, after);
         assert!(message.starts_with(start), "{message}");
-        assert_eq!(suggestion, advice);
+        assert_eq!(suggestion, advice(tried));
     }
     // No change at all.
     let counts = "(10 faces, 20 edges, and 12 vertices, against the base's 6, 12, and 8)";
@@ -1092,19 +1156,18 @@ fn a_loft_or_loft_cuts_result_is_judged_by_s5_and_s7_in_its_own_words() {
         said(true, result(1000.0)),
         (
             format!(
-                "loft k0000001 adds nothing to its base b0000001: the result's volume is the base's, 1000 mm³ {counts}"
+                "loft k0000001 leaves its base b0000001 no larger: the result's volume is the base's, 1000 mm³ {counts}"
             ),
-            "if the loft lies inside its base, move its sections so it reaches out of it"
-                .to_owned()
+            advice("if the loft lies inside its base, move its sections so it reaches out of it")
         )
     );
     assert_eq!(
         said(false, result(1000.0)),
         (
             format!(
-                "loft_cut k0000001 removes nothing from its base b0000001: the result's volume is the base's, 1000 mm³ {counts}"
+                "loft_cut k0000001 leaves its base b0000001 no smaller: the result's volume is the base's, 1000 mm³ {counts}"
             ),
-            "if the loft cut misses its base, move its sections onto it".to_owned()
+            advice("if the loft cut misses its base, move its sections onto it")
         )
     );
     // And what passes: a loft adding 10 mm³, a loft cut taking 10 mm³.

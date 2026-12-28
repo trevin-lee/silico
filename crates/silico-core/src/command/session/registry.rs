@@ -294,6 +294,8 @@ pub(super) fn start<P: Clients + 'static>(
             #[cfg(test)]
             watching: super::Gate::default(),
             #[cfg(test)]
+            taking: super::Gate::default(),
+            #[cfg(test)]
             dragged: super::Gate::default(),
         });
         // Open from here: the commands sent while it opened are in its queue, ahead of any

@@ -8,6 +8,7 @@ use super::cpu_work;
 use super::example;
 use super::lateness;
 use super::model;
+use super::outcomes::changed_nothing;
 use super::recompute;
 use super::share;
 
@@ -1129,11 +1130,29 @@ enum Expected {
     /// before the verdict lands.
     Refused {
         shape: ShapeData,
-        /// Words its refusal says (`refusal`).
-        said: &'static str,
+        why: Unfit,
     },
     Failed(ErrorCode),
     Blocked(usize),
+}
+
+/// Why a boolean's result is refused for its change to its base (`refusal`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Unfit {
+    /// The base's volume, or the result's, is one no solid has.
+    NoSolidsVolume,
+    /// It changes nothing.
+    NoChange,
+}
+
+impl Unfit {
+    /// Whether `message` is the refusal's.
+    fn says(self, message: &str) -> bool {
+        match self {
+            Unfit::NoSolidsVolume => message.contains("which no solid has"),
+            Unfit::NoChange => changed_nothing(message),
+        }
+    }
 }
 
 /// Whether a step runs: its inputs all built and none refused (it does, unless kept); its
@@ -1185,11 +1204,11 @@ impl Reference {
     }
 
     /// Why `op`'s `result` is refused for its change to `base`, by S7's rule, worked from the
-    /// reference kernel's own measures, if it is (words its refusal says): a volume no solid
-    /// has (the base's at or below 0, the result's below 0), or a fuse that adds no more than
-    /// 1e-9 of the base's volume to it, a cut or common that takes no more than that (design
-    /// S7; docs/ports/booleans.md).
-    fn refusal(&self, op: BooleanOp, base: &ShapeData, result: &ShapeData) -> Option<&'static str> {
+    /// reference kernel's own measures, if it is: a volume no solid has (the base's at or
+    /// below 0, the result's below 0), or a fuse that adds no more than 1e-9 of the base's
+    /// volume to it, a cut or common that takes no more than that (design S7;
+    /// docs/ports/booleans.md).
+    fn refusal(&self, op: BooleanOp, base: &ShapeData, result: &ShapeData) -> Option<Unfit> {
         let volume = |shape: &ShapeData| {
             self.kernel
                 .submit(Generation(0), KernelRequest::summarize(shape))
@@ -1201,13 +1220,13 @@ impl Reference {
         };
         let (before, after) = (volume(base), volume(result));
         if !(before.is_finite() && before > 0.0 && after.is_finite() && after >= 0.0) {
-            return Some("which no solid has");
+            return Some(Unfit::NoSolidsVolume);
         }
         let change = match op {
             BooleanOp::Fuse => after - before,
             _ => before - after,
         };
-        (change <= 1e-9 * before).then_some("nothing")
+        (change <= 1e-9 * before).then_some(Unfit::NoChange)
     }
 
     /// Each feature's outcome, and every step the document has, with whether it runs and
@@ -1339,7 +1358,7 @@ impl Reference {
                                         step: identity.clone(),
                                         shape,
                                     },
-                                    Some(said) => Expected::Refused { shape, said },
+                                    Some(why) => Expected::Refused { shape, why },
                                 },
                                 (Err(c), Some(on)) => {
                                     code = Some(c);
@@ -1393,11 +1412,11 @@ fn check_model(model: &Model, kinds: &[Kind], expected: &[Expected]) -> Result<(
                 let named = fid(i);
                 prop_assert_eq!(e.feature(), Some(named.as_str()));
             }
-            (FeatureOutcome::Failed(e), Expected::Refused { said, .. }) => {
+            (FeatureOutcome::Failed(e), Expected::Refused { why, .. }) => {
                 prop_assert_eq!(e.code(), ErrorCode::KernelFailed, "feature {}", i);
                 let named = fid(i);
                 prop_assert_eq!(e.feature(), Some(named.as_str()));
-                prop_assert!(e.message().contains(*said), "feature {}: {:?}", i, e);
+                prop_assert!(why.says(e.message()), "feature {}: {:?}", i, e);
             }
             (FeatureOutcome::Blocked { on }, Expected::Blocked(root)) => {
                 prop_assert_eq!(on, &id(&fid(*root)), "feature {}", i);

@@ -5,6 +5,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 // Shared by the files below, each loaded once.
+#[path = "common/advice.rs"]
+mod advice;
 #[path = "common/profile.rs"]
 mod draw;
 #[path = "common/echo.rs"]
@@ -96,6 +98,8 @@ mod profile_tolerance;
 mod recompute_sweeps;
 #[path = "refusals.rs"]
 mod refusals;
+#[path = "step_read.rs"]
+mod step_read;
 #[path = "sweep_axis.rs"]
 mod sweep_axis;
 #[path = "sweep_names.rs"]

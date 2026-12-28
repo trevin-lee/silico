@@ -85,7 +85,7 @@ fn a_hole_on_a_polar_patterns_axis_is_copied_onto_itself_and_the_step_refused() 
     ));
     let message = refused(&model, "t0000001");
     assert!(
-        message.starts_with("polar_pattern t0000001 removes nothing from its base h0000001"),
+        message.starts_with("polar_pattern t0000001 leaves its base h0000001 no smaller"),
         "{message}"
     );
 }
@@ -102,7 +102,9 @@ fn a_hole_on_a_mirrors_plane_is_mirrored_onto_itself_and_the_step_refused() {
     ));
     let message = refused(&model, "m0000001");
     assert!(
-        message.starts_with("mirror m0000001 removes nothing from its base h0000001"),
+        message.starts_with(
+            "mirror m0000001 removes nothing from its base h0000001 that its volume can tell: "
+        ),
         "{message}"
     );
 }

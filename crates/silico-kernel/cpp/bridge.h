@@ -568,6 +568,11 @@ bool is_valid(const Shape &shape);
 
 // OCCT's binary B-rep format, which is how shapes cross the worker boundary.
 std::unique_ptr<std::string> shape_to_brep(const Shape &shape);
+
+// A shape's binary B-rep, as `shape_to_brep` writes it: without triangulations, so a mesh
+// made for display never changes a shape's bytes (nor which of two elements `distance`
+// gives OCCT first).
+std::string brep_bytes(const TopoDS_Shape &shape);
 std::unique_ptr<Shape> shape_from_brep(rust::Slice<const uint8_t> brep);
 // OCCT's text B-rep, as FreeCAD's Shape.exportBrep writes it.
 std::unique_ptr<Shape> shape_from_text_brep(rust::Slice<const uint8_t> brep);

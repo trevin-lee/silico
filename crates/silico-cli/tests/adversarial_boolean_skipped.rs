@@ -119,7 +119,7 @@ fn a_rod_padded_onto_a_pointed_cones_tip_is_refused_as_removing_nothing_never_fo
     // S7's words, the cone's volume, 125π/3, as the base's and the result's.
     assert!(
         stderr.contains(
-            "kernel_failed: cut hhhhhhhh removes nothing from its base kkkkkkkk: the result's volume is the base's, 130.89969"
+            "kernel_failed: cut hhhhhhhh leaves its base kkkkkkkk no smaller: the result's volume is the base's, 130.89969"
         ),
         "{stderr}"
     );

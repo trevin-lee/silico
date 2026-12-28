@@ -268,7 +268,8 @@ pub fn handle(op: Op) -> Result<Reply, Failure> {
         | Op::DragEnd
         | Op::MoveOnce { .. }
         | Op::Render(_)
-        | Op::ExportStep(_) => Err(Failure::new(Refusal::OtherWorkersOp {
+        | Op::ExportStep(_)
+        | Op::ReadStep { .. } => Err(Failure::new(Refusal::OtherWorkersOp {
             op: op.name().to_owned(),
         })),
         Op::Debug(_) => Err(Failure::new(Refusal::TestOperation {
@@ -312,7 +313,7 @@ fn built_data(built: crate::Built) -> Result<BuiltData, Failure> {
 }
 
 /// A shape OCCT read but can't integrate gives NaN or infinity: never a result.
-fn check_finite(summary: &ShapeSummary) -> Result<(), Failure> {
+pub fn check_finite(summary: &ShapeSummary) -> Result<(), Failure> {
     measures_finite(summary.volume, summary.area, summary.center, summary.bounds)
 }
 
@@ -370,7 +371,7 @@ fn described(first: u32, total: u32, description: Description) -> Result<Reply, 
 
 /// A description, its first of each kind numbered `first`, refused if a value isn't finite
 /// or is out of what any element has ([`described`]).
-fn check_description(first: u32, description: &Description) -> Result<(), Failure> {
+pub fn check_description(first: u32, description: &Description) -> Result<(), Failure> {
     if let Some((quantity, value)) = description.non_finite(first) {
         return Err(Failure::new(Refusal::NotFinite {
             quantity: quantity.to_string(),

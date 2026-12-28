@@ -4,6 +4,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 // Shared by the files below, each loaded once.
+#[path = "../../silico-core/tests/common/advice.rs"]
+mod advice;
 #[path = "common/cached.rs"]
 mod cached;
 #[path = "common/close.rs"]
@@ -107,6 +109,8 @@ mod pattern_read;
 mod patterns;
 #[path = "references.rs"]
 mod references;
+#[path = "refusal_words.rs"]
+mod refusal_words;
 #[path = "shell_documents.rs"]
 mod shell_documents;
 #[path = "sketch_edit_references.rs"]

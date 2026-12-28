@@ -522,10 +522,6 @@ DescribeOut describe(const Shape &shape, Kind kind, uint32_t first, uint32_t cou
   return out;
 }
 
-namespace {
-// A shape's binary B-rep, as `shape_to_brep` writes it: without triangulations, so a mesh
-// made for display never changes a shape's bytes (nor which of two elements `distance`
-// gives OCCT first).
 std::string brep_bytes(const TopoDS_Shape &shape) {
   std::ostringstream out(std::ios::binary);
   BinTools::Write(shape, out, false, false, BinTools_FormatVersion_CURRENT);
@@ -535,6 +531,7 @@ std::string brep_bytes(const TopoDS_Shape &shape) {
   return std::move(out).str();
 }
 
+namespace {
 // The shape type of a face, edge, or vertex; none for a solid, which distance doesn't take.
 bool element_type(Kind kind, TopAbs_ShapeEnum &type) {
   switch (kind) {

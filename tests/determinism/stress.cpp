@@ -5,10 +5,12 @@
 // then the sweeps (docs/ports/sweep.md, section 7, The stress test's sweeps),
 // swept by the kernel's recipe, then the lofts (docs/ports/loft.md, section 8, M6.L1),
 // each built by the kernel's recipe, then the drafts (M6.14, docs/ports/draft.md, section 8),
-// each made by the kernel's recipe.
-// Usage: stress <output.json> [cases]   (cases: how many of the 605; the helices, sweeps, lofts, and drafts follow)
+// each made by the kernel's recipe, then STEP files (docs/ports/step-import.md), each written
+// by OCCT and read by the STEP worker's recipe.
+// Usage: stress <output.json> [cases]   (cases: how many of the 605; the helices, sweeps, lofts, drafts, and STEP files follow)
 
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_BuilderAlgo.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
@@ -37,22 +39,31 @@
 #include <BRepPrimAPI_MakeSphere.hxx>
 #include <BRepPrimAPI_MakeTorus.hxx>
 #include <BRep_Tool.hxx>
+#include <BRep_Builder.hxx>
 #include <BinTools.hxx>
 #include <Bnd_Box.hxx>
+#include <DESTEP_Parameters.hxx>
 #include <Draft_ErrorStatus.hxx>
 #include <GProp_GProps.hxx>
 #include <GeomAPI_PointsToBSpline.hxx>
 #include <Geom_BezierCurve.hxx>
 #include <Geom_BSplineCurve.hxx>
 #include <Poly_Triangulation.hxx>
+#include <STEPControl_Writer.hxx>
 #include <Standard_Failure.hxx>
 #include <Standard_Transient.hxx>
+#include <StdFail_NotDone.hxx>
 #include <TColgp_Array1OfPnt.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopTools_ListOfShape.hxx>
+#include <TopLoc_Location.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
+#include <TopoDS_Shell.hxx>
+#include <TopoDS_Solid.hxx>
+#include <UnitsMethods_LengthUnit.hxx>
 #include <gp_Ax2.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Circ.hxx>
@@ -63,6 +74,7 @@
 #include "silico-kernel/cpp/draft.h"
 #include "silico-kernel/cpp/helix.h"
 #include "silico-kernel/cpp/loft.h"
+#include "silico-kernel/cpp/step_read.h"
 #include "silico-kernel/cpp/sweep.h"
 
 #include <Geom_Plane.hxx>
@@ -76,6 +88,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -2302,6 +2315,230 @@ std::string draftEntry(Make make) {
   }
 }
 
+// ---- STEP files (docs/ports/step-import.md) ----
+//
+// Each a shape OCCT writes as a STEP file, in memory, and the STEP worker's own recipe reads
+// (crates/silico-kernel/cpp/step_read.h), its healing on. An entry is the solids that came, in
+// their order, summarized together as every other case is, so their bytes hold their order too,
+// and besides: how many they are; which of the file's solids each is, by its rank among them;
+// what each of the file's solids that didn't come as one came as (solids, and shells, faces,
+// wires, edges, and vertices in none); what else came, in no solid; and of the shape that was
+// written, its volume, its solids, and whether it was valid. The healing goes through maps keyed by address (docs/ports/step-import.md, *What
+// was measured*), and voids27, voids27_turned, cells_one_shell, and checker_edges are made to
+// reach them. Seeded apart from every case before them, and written after them.
+
+struct StepCase {
+  TopoDS_Shape shape;
+  UnitsMethods_LengthUnit unit = UnitsMethods_LengthUnit_Millimeter;
+};
+
+// The file OCCT writes of `c`, set as the STEP worker's writer is (crates/silico-kernel/cpp/step.cpp).
+std::string stepFile(const StepCase& c) {
+  DESTEP_Parameters parameters;
+  parameters.WriteSchema = DESTEP_Parameters::WriteMode_StepSchema_AP214IS;
+  parameters.WriteUnit = c.unit;
+  parameters.WriteSurfaceCurMode = true;
+  parameters.WriteAssembly = DESTEP_Parameters::WriteMode_Assembly_Auto;
+  parameters.WritePrecisionMode = DESTEP_Parameters::WriteMode_PrecisionMode_Average;
+  STEPControl_Writer writer;
+  if (writer.Transfer(c.shape, STEPControl_AsIs, parameters) != IFSelect_RetDone) {
+    throw StdFail_NotDone("OCCT's STEP writer couldn't transfer the shape");
+  }
+  std::ostringstream out;
+  if (writer.WriteStream(out) != IFSelect_RetDone) throw StdFail_NotDone("OCCT's STEP writer couldn't write the file");
+  return out.str();
+}
+
+std::string stepCounts(const silico_step::Counts& c) {
+  std::ostringstream o;
+  o << c.solids << "/" << c.shells << "/" << c.faces << "/" << c.wires << "/" << c.edges << "/" << c.vertices;
+  return o.str();
+}
+
+template <typename Make>
+std::string stepEntry(Make make) {
+  try {
+    // OCCT's writer talks to stdout until the first of these.
+    silico_step::silence();
+    const StepCase c = make();
+    if (c.shape.IsNull()) return "{\"null\": 1}";
+    const std::string file = stepFile(c);
+    silico_step::Reading reading(file);
+    if (!reading.parsed()) return "{\"not_done\": \"parse\"}";
+    if (!reading.transfer(1000)) return "{\"not_done\": \"order\"}";
+    const silico_step::Counts counts = reading.counts();
+    // The solids where they stand; and each settled in its own frame, as the worker settles one.
+    TopoDS_Compound all, settled;
+    BRep_Builder().MakeCompound(all);
+    BRep_Builder().MakeCompound(settled);
+    std::map<int, int> ranks;  // by the entity's place, so in the file's order
+    const std::vector<silico_step::Placed> placed = reading.placed();
+    for (const silico_step::Placed& one : placed) ranks.emplace(one.entity, 0);
+    int rank = 0;
+    for (auto& [entity, its] : ranks) its = ++rank;
+    std::string of, came;
+    for (const silico_step::Placed& one : placed) {
+      of += (of.empty() ? "" : " ") + std::to_string(ranks[one.entity]);
+      if (one.solid.IsNull()) {
+        came += (came.empty() ? "" : " ") + stepCounts(reading.came_as(one.entity));
+      } else {
+        BRep_Builder().Add(all, one.solid);
+        BRep_Builder().Add(settled, silico_step::settled(one.solid.Located(TopLoc_Location())));
+      }
+    }
+    std::ostringstream blob;
+    BinTools::Write(settled, blob, false, false, BinTools_FormatVersion_CURRENT);
+    const std::string bytes = blob.str();
+    GProp_GProps written;
+    BRepGProp::VolumeProperties(c.shape, written);
+    int solids = 0;
+    for (TopExp_Explorer at(c.shape, TopAbs_SOLID); at.More(); at.Next()) ++solids;
+    std::string body = summarize(all, false);
+    body.pop_back();  // the closing brace
+    return body + ", \"solids\": " + std::to_string(placed.size()) + ", \"of\": \"" + of + "\", \"came_as\": \"" + came +
+           "\", \"loose\": \"" + stepCounts(counts) + "\", \"settled_bytes\": \"" + hex64(fnv1a(bytes.data(), bytes.size())) + "\", \"written\": \"" + hexd(written.Mass()) + "\", \"written_solids\": " + std::to_string(solids) +
+           ", \"written_valid\": " + (BRepCheck_Analyzer(c.shape).IsValid() ? "1" : "0") + "}";
+  } catch (const Standard_Failure& e) {
+    return "{" + failureOf(e) + "}";
+  } catch (const std::exception& e) {
+    return "{" + failureOf(e) + "}";
+  }
+}
+
+TopoDS_Shape boxAt(double x, double y, double z, double a, double b, double c) {
+  return BRepPrimAPI_MakeBox(gp_Pnt(x, y, z), a, b, c).Shape();
+}
+TopoDS_Shape shellOf(const TopoDS_Shape& solid) { return TopExp_Explorer(solid, TopAbs_SHELL).Current(); }
+
+TopoDS_Shape compoundOf(const std::vector<TopoDS_Shape>& shapes) {
+  TopoDS_Compound c;
+  BRep_Builder().MakeCompound(c);
+  for (const TopoDS_Shape& s : shapes) BRep_Builder().Add(c, s);
+  return c;
+}
+
+TopoDS_Shape solidOf(const std::vector<TopoDS_Shape>& shells) {
+  TopoDS_Solid solid;
+  BRep_Builder().MakeSolid(solid);
+  for (const TopoDS_Shape& s : shells) BRep_Builder().Add(solid, s);
+  return solid;
+}
+
+// A 100 cube with 27 voids, 5 cubes 30 apart; with `turned`, every other shell the other way
+// out, the cube's first right.
+TopoDS_Shape voids(bool turned) {
+  std::vector<TopoDS_Shape> shells{shellOf(boxAt(0, 0, 0, 100, 100, 100))};
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      for (int k = 0; k < 3; ++k) {
+        const TopoDS_Shape v = shellOf(boxAt(10 + 30 * i, 10 + 30 * j, 10 + 30 * k, 5, 5, 5));
+        shells.push_back(turned && shells.size() % 2 == 1 ? v : v.Reversed());
+      }
+    }
+  }
+  return solidOf(shells);
+}
+
+// Boxes glued where they touch, all their faces in one shell, called a solid.
+TopoDS_Shape oneShell(const std::vector<TopoDS_Shape>& boxes, bool closed) {
+  TopTools_ListOfShape arguments;
+  for (const TopoDS_Shape& b : boxes) arguments.Append(b);
+  BRepAlgoAPI_BuilderAlgo glue;
+  glue.SetArguments(arguments);
+  glue.Build();
+  TopTools_IndexedMapOfShape faces;
+  TopExp::MapShapes(glue.Shape(), TopAbs_FACE, faces);
+  TopoDS_Shell shell;
+  BRep_Builder().MakeShell(shell);
+  for (int i = 1; i <= faces.Extent(); ++i) BRep_Builder().Add(shell, faces(i));
+  shell.Closed(closed);
+  return solidOf({shell});
+}
+
+// A 10 cube but for its first face, called a solid.
+TopoDS_Shape openBox() {
+  TopoDS_Shell shell;
+  BRep_Builder().MakeShell(shell);
+  TopTools_IndexedMapOfShape faces;
+  TopExp::MapShapes(boxAt(0, 0, 0, 10, 10, 10), TopAbs_FACE, faces);
+  for (int i = 2; i <= faces.Extent(); ++i) BRep_Builder().Add(shell, faces(i));
+  return solidOf({shell});
+}
+
+struct StepRow {
+  const char* row;
+  StepCase (*make)();
+};
+const StepRow kStepRows[] = {
+    {"box", [] { return StepCase{boxAt(0, 0, 0, 10, 20, 30)}; }},
+    {"box_inch", [] { return StepCase{boxAt(0, 0, 0, 10, 20, 30), UnitsMethods_LengthUnit_Inch}; }},
+    {"box_metre", [] { return StepCase{boxAt(0, 0, 0, 10, 20, 30), UnitsMethods_LengthUnit_Meter}; }},
+    {"pin", [] { return StepCase{BRepPrimAPI_MakeCylinder(5, 40).Shape()}; }},
+    {"ball", [] { return StepCase{BRepPrimAPI_MakeSphere(5).Shape()}; }},
+    // A 60 x 40 x 10 plate with two holes of radius 3.
+    {"plate", [] {
+       TopoDS_Shape p = boxAt(0, 0, 0, 60, 40, 10);
+       for (const gp_Pnt& at : {gp_Pnt(10, 10, -1), gp_Pnt(50, 30, -1)}) {
+         p = BRepAlgoAPI_Cut(p, BRepPrimAPI_MakeCylinder(gp_Ax2(at, gp::DZ()), 3, 12).Shape()).Shape();
+       }
+       return StepCase{p};
+     }},
+    {"three_solids", [] {
+       return StepCase{compoundOf({boxAt(0, 0, 0, 10, 10, 10), boxAt(20, 0, 0, 20, 20, 20), boxAt(50, 0, 0, 30, 30, 30)})};
+     }},
+    // One unit cube placed 16 times, by four levels that each hold the last twice.
+    {"doubling4", [] {
+       TopoDS_Shape s = boxAt(0, 0, 0, 1, 1, 1);
+       for (int i = 0; i < 4; ++i) {
+         gp_Trsf t;
+         t.SetTranslation(gp_Vec(2 << i, 0, 0));
+         s = compoundOf({s, s.Moved(TopLoc_Location(t))});
+       }
+       return StepCase{s};
+     }},
+    {"voids27", [] { return StepCase{voids(false)}; }},
+    {"voids27_turned", [] { return StepCase{voids(true)}; }},
+    // 4 x 4 of a checkerboard, eight 10 cubes that meet along edges, called one solid; a cube
+    // standing after them.
+    {"checker_edges", [] {
+       std::vector<TopoDS_Shape> cubes;
+       for (int i = 0; i < 4; ++i) {
+         for (int j = 0; j < 4; ++j) {
+           if ((i + j) % 2 == 0) cubes.push_back(boxAt(10 * i, 10 * j, 0, 10, 10, 10));
+         }
+       }
+       return StepCase{compoundOf({oneShell(cubes, true), boxAt(100, 0, 0, 10, 10, 10)})};
+     }},
+    // 3 x 3 x 3 cells of 10 that share their walls, called one solid; a cube standing after them.
+    {"cells_one_shell", [] {
+       std::vector<TopoDS_Shape> cells;
+       for (int i = 0; i < 3; ++i) {
+         for (int j = 0; j < 3; ++j) {
+           for (int k = 0; k < 3; ++k) cells.push_back(boxAt(10 * i, 10 * j, 10 * k, 10, 10, 10));
+         }
+       }
+       return StepCase{compoundOf({oneShell(cells, false), boxAt(100, 0, 0, 10, 10, 10)})};
+     }},
+    // A cube with a face missing, called a solid, between two whole ones.
+    {"open_between", [] {
+       gp_Trsf t;
+       t.SetTranslation(gp_Vec(20, 0, 0));
+       return StepCase{compoundOf({boxAt(0, 0, 0, 10, 10, 10), openBox().Moved(TopLoc_Location(t)), boxAt(40, 0, 0, 20, 20, 20)})};
+     }},
+    // A cube, and in no solid: a face, a wire, an edge, and a vertex.
+    {"loose", [] {
+       auto first = [](double x, TopAbs_ShapeEnum what) { return TopExp_Explorer(boxAt(x, 0, 0, 10, 10, 10), what).Current(); };
+       return StepCase{compoundOf({boxAt(0, 0, 0, 10, 10, 10), first(40, TopAbs_FACE), first(60, TopAbs_WIRE),
+                                   first(80, TopAbs_EDGE), first(99, TopAbs_VERTEX)})};
+     }},
+};
+
+// The randomized ones: the stress test's own operations but its meshes, four of each.
+constexpr int kStepKinds = 10;
+constexpr int kStepReads = 40;
+constexpr uint64_t kStepSeed = 35184372088832ULL;  // 2^45: past every draft's
+constexpr uint64_t kStepStride = 1000000;
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2389,6 +2626,14 @@ int main(int argc, char** argv) {
   for (int k = 0; k < kHardDrafts; ++k) {
     Rng r{kDraftSeed + kDraftStride * static_cast<uint64_t>(kRandomDrafts + k)};
     std::fprintf(out, "  ,\"draft_hard%03d\": %s\n", k, draftEntry([&] { return hardDraft(k % 3, r); }).c_str());
+  }
+  // The STEP files, after the drafts, each leading with its comma as they do.
+  for (const StepRow& row : kStepRows) {
+    std::fprintf(out, "  ,\"step_%s\": %s\n", row.row, stepEntry(row.make).c_str());
+  }
+  for (int k = 0; k < kStepReads; ++k) {
+    Rng r{kStepSeed + kStepStride * static_cast<uint64_t>(k)};
+    std::fprintf(out, "  ,\"step%03d\": %s\n", k, stepEntry([&] { return StepCase{makeCase(k % kStepKinds, r)}; }).c_str());
   }
   std::fprintf(out, "}\n");
   std::fclose(out);

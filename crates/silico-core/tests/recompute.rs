@@ -631,7 +631,7 @@ fn a_step_only_a_feature_refused_mid_run_needs_is_counted_done_unrun_while_anoth
     assert_eq!(refused.code(), ErrorCode::KernelFailed);
     assert_eq!(
         refused.message(),
-        "fuse ffffffff makes 2 solids: its base aaaaaaaa and tool bbbbbbbb don't touch, or meet only along an edge or at a point"
+        "fuse ffffffff makes 2 solids of its base aaaaaaaa and tool bbbbbbbb, not one"
     );
     assert_eq!(
         model.outcome(&id("dddddddd")),

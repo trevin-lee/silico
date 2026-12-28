@@ -120,11 +120,11 @@ fn both_refused_and_the_fillet_blocked(model: &Model) {
     for (feature, words) in [
         (
             "qqqqqqqq",
-            "pocket qqqqqqqq removes nothing from its base bbbbbbbb",
+            "pocket qqqqqqqq leaves its base bbbbbbbb no smaller",
         ),
         (
             "kkkkkkkk",
-            "cut kkkkkkkk removes nothing from its base cccccccc",
+            "cut kkkkkkkk leaves its base cccccccc no smaller",
         ),
     ] {
         let Some(FeatureOutcome::Failed(error)) = model.outcome(&id(feature)) else {
@@ -222,8 +222,14 @@ fn robust_proof_an_m2_cuts_user_is_blocked_on_it_whatever_pocket_shares_its_step
         for run in ["fresh", "warm"] {
             let model = published(&engine, &refs);
             for (refused, words) in [
-                ("qqqqqqqq", "pocket qqqqqqqq removes nothing"),
-                ("cccccccc", "cut cccccccc removes nothing"),
+                (
+                    "qqqqqqqq",
+                    "pocket qqqqqqqq leaves its base dddddddd no smaller",
+                ),
+                (
+                    "cccccccc",
+                    "cut cccccccc leaves its base bbbbbbbb no smaller",
+                ),
             ] {
                 let Some(FeatureOutcome::Failed(error)) = model.outcome(&id(refused)) else {
                     panic!(

@@ -77,6 +77,14 @@ The kernel's loft (docs/ports/loft.md) is built after the sweeps by its own reci
 - **What's checked by hand.** `check-loft-hand.py`: every built fixed loft at its volume (by hand, or FreeCAD's), its faces, edges, and vertices, and its end faces' centres, every end face one of the solid's; every refusal by its whole words; every random loft a valid solid of positive volume.
 - **The bytes.** The 117 lofts before D3 gave the same bytes in 10 of 10 runs on Linux x86 (the CI VM) and in 10 of 10 on macOS ARM, and the two platforms the same bytes; every earlier line is unchanged. With D3, the 118 did again, in 10 of 10 runs on Linux x86 (talos) and in 10 of 10 on macOS ARM, the two platforms the same bytes, every earlier line unchanged. They take about 3 s of a run.
 
+## STEP files
+
+A STEP file is read (docs/ports/step-import.md) by OCCT's parser, its transfer, and its healing, none of which another case runs, and healing goes through maps keyed by address (`ShapeFix_Shell`, `ShapeFix_Solid`'s `CollectSolids`, `ShapeFix_Wireframe`). So 54 are read after the drafts, by the STEP worker's own recipe, `crates/silico-kernel/cpp/step_read.h`.
+
+- **What they are.** Each a shape OCCT's writer writes in memory, set as Silico's export sets it. 14 fixed: a box in millimetres, inches, and metres; a pin, a ball, and a drilled plate; three solids of one part; a cube placed 16 times by nested assemblies; a cube with 27 voids, and the same with half its voids' shells turned out; eight cubes that meet along edges in one shell, and 27 cells that share walls in one, each with a whole cube after it; a cube with a face missing between two whole ones; and a cube with loose elements beside it. And 40 random: the stress test's own operations but its meshes, four of each, seeded apart (2^45 on) from every case before them.
+- **What's written.** The usual summary of the solids that came, together and in their order, so the hash of their bytes holds their order; which of the file's solids each is; what each that isn't one solid came as; what's in no solid; the hash of the solids' bytes together, each settled in its own frame as the worker settles it; and the volume that was written, whether it was valid, and its solids.
+- **What's checked by hand.** `check-step-hand.py`: each fixed file's volume, area, centre, box, and counts by hand, and each random one that writes a valid solid (32 of them) read back as one, valid, of the volume written, to its area times 1e-8 mm: healing moves faces within the kernel's tolerance, 1e-7 mm, and the farthest they went, on average over a solid, is 6.1e-9.
+
 ## Diagnostics
 
 `diagnostics/occt-serial-hash.patch` hashes every handle and shape by a creation-order serial number instead of an address. It's written against OCCT 8.0.1's source layout (`src/FoundationClasses/TKernel/...`); rebase it onto 7.9.3's (`src/Standard/...`) before the sweep. It was the experiment's first fix for finding 3 and isn't used in builds. It's kept for a planned *scrambled hash* sweep: build OCCT with a deliberately different hash and rerun the stress test, so any other algorithm that depends on hash order shows up.
@@ -95,7 +103,7 @@ The experiment's original one-off scripts (macOS x86 builds under Rosetta, a sel
 
 ## Not covered
 
-- The corpus is 605 cases, 60 helices, 131 sweeps, 118 lofts, and 102 drafts, not all of OCCT. The math-import check covers code paths it doesn't reach.
+- The corpus is 605 cases, 60 helices, 131 sweeps, 118 lofts, 102 drafts, and 54 STEP files, not all of OCCT. The math-import check covers code paths it doesn't reach.
 - PlaneGCS, OndselSolver and the `cxx` shim get the same treatment and their own stress tests when they're built (M3 and later).
 - Windows is untested.
 

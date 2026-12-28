@@ -27,6 +27,7 @@ mod refusal;
 mod render;
 mod sketch;
 mod step;
+mod step_read;
 mod sweep;
 mod thick;
 pub mod vec3;
@@ -95,7 +96,7 @@ pub use profile::{
 };
 pub use refusal::{
     BrepDefect, ChamferKind, Described, DressingKind, EdgeTrouble, FACES_NAMED, HistoryDefect,
-    OUT_OF_MEMORY, Operation, REACHES_OUTSIDE, Refusal, Returned, Role, Trouble,
+    OUT_OF_MEMORY, Operation, REACHES_OUTSIDE, Refusal, Returned, Role, Trouble, boolean_advice,
 };
 pub use render::{
     Camera, Class, EDGE_BIT, F32_ROUNDING, Frame, HalfSpace, InView, InViewBody,
@@ -116,6 +117,13 @@ pub use sketch::{
 pub use step::{
     ExportStep, StepCount, StepFile, StepPart, StepUnwritten, is_step_encoded, step_decoded,
     step_encoded,
+};
+pub use step_read::{
+    LooseShapes, MAX_STEP_COORDINATE, MAX_STEP_FILE, MAX_STEP_KIND, MAX_STEP_NAMED,
+    MAX_STEP_PLACES, MAX_STEP_SOLIDS, MAX_STEP_TOLERANCE, MAX_STEP_UNKNOWN, ReadSolid,
+    STEP_ANGLE_UNITS, STEP_LENGTH_UNITS, ShapeCounts, SolidFault, StepCame, StepFault, StepLeftOut,
+    StepPlace, StepRead, StepShape, StepSolid, StepUnknown, StepUnknownKind, StepUses,
+    check_step_file, unsound,
 };
 pub use sweep::{
     ANGULAR_TOLERANCE, EndAtStart, MEASURE_PRECISION, SlitAt, SweepKind, THROUGH_ALL_FACTOR,
@@ -326,6 +334,10 @@ pub enum Op {
     /// part's shape, its strings checked by [`ExportStep::check`]. Replies with
     /// [`Reply::StepFile`].
     ExportStep(Box<ExportStep>),
+    /// A STEP file's solids, read by the STEP worker from its bytes, never from a path
+    /// (docs/ports/step-import.md, *The worker*), at most [`MAX_STEP_FILE`] of them. Replies
+    /// with [`Reply::StepRead`].
+    ReadStep { file: Blob },
     /// A scene drawn by the render worker, boxed, as it's every body's mesh. Replies with
     /// [`Reply::Rendered`].
     Render(Box<RenderScene>),
@@ -474,6 +486,7 @@ impl Op {
             Op::Distance { .. } => "Distance",
             Op::ExportMesh { .. } => "ExportMesh",
             Op::ExportStep(_) => "ExportStep",
+            Op::ReadStep { .. } => "ReadStep",
             Op::Render(_) => "Render",
             Op::Classify { .. } => "Classify",
             Op::PointDistance { .. } => "PointDistance",
@@ -544,6 +557,16 @@ impl BooleanOp {
             BooleanOp::Fuse => "Fuse",
             BooleanOp::Cut => "Cut",
             BooleanOp::Common => "Common",
+        }
+    }
+
+    /// What to try first when its result has nothing in it ([`boolean_advice`]): nothing for
+    /// a fuse, whose result holds both its shapes unless OCCT loses them.
+    pub fn when_empty(self) -> Option<&'static str> {
+        match self {
+            BooleanOp::Fuse => None,
+            BooleanOp::Cut => Some("if its tool covers all of its base, move or shrink it"),
+            BooleanOp::Common => Some("if its tool misses its base, move it so they overlap"),
         }
     }
 }
@@ -675,6 +698,8 @@ pub enum Reply {
     ExportMesh(Box<ExportMesh>),
     /// Bodies written as a STEP file ([`Op::ExportStep`]), boxed, as it's the file.
     StepFile(Box<StepFile>),
+    /// A STEP file read ([`Op::ReadStep`]), boxed, as it's every solid's shape.
+    StepRead(Box<StepRead>),
     /// A scene drawn ([`Op::Render`]): the image, an 8-bit sRGB PNG, and the ID buffer, one
     /// pair a pixel row by row from the top left, if the scene asked for it.
     Rendered {
@@ -709,6 +734,7 @@ impl Reply {
             Reply::Distance(_) => "Distance",
             Reply::ExportMesh(_) => "ExportMesh",
             Reply::StepFile(_) => "StepFile",
+            Reply::StepRead(_) => "StepRead",
             Reply::Rendered { .. } => "Rendered",
             Reply::Classified { .. } => "Classified",
             Reply::MeshAt { .. } => "MeshAt",

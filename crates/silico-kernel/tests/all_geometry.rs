@@ -4,6 +4,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 // Shared by the files below, each loaded once.
+#[path = "../../silico-core/tests/common/advice.rs"]
+mod advice;
 #[path = "common/box_edges.rs"]
 mod box_edges;
 #[path = "common/brep_fixture.rs"]
@@ -60,6 +62,8 @@ mod reach;
 mod share;
 #[path = "common/slanted.rs"]
 mod slanted;
+#[path = "common/step_text.rs"]
+mod step_text;
 #[path = "common/sweep_curves.rs"]
 mod sweep_curves;
 #[path = "../../silico-core/tests/common/sweeps.rs"]
@@ -119,6 +123,8 @@ mod adversarial_sketch_feature_build;
 mod adversarial_slender_line;
 #[path = "adversarial_step_export.rs"]
 mod adversarial_step_export;
+#[path = "adversarial_step_import.rs"]
+mod adversarial_step_import;
 #[path = "adversarial_sweep.rs"]
 mod adversarial_sweep;
 #[path = "adversarial_sweep_along.rs"]
@@ -185,6 +191,8 @@ mod revolution_measures;
 mod slanted_cut;
 #[path = "step_export.rs"]
 mod step_export;
+#[path = "step_import.rs"]
+mod step_import;
 #[path = "sweep.rs"]
 mod sweep;
 #[path = "sweep_along.rs"]

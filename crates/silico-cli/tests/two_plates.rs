@@ -660,18 +660,13 @@ fn the_two_plates_session_replays_drills_both_bodies_and_measures_as_by_hand() {
     // A slot that leaves the upper plate in two, and a lug that misses the lower.
     let two = &checks[5]["result"];
     assert_eq!(two["problems_total"], 2, "{two}");
-    for (problem, feature) in two["problems"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .zip(["q0000001", "p0000003"])
-    {
+    for (problem, (feature, said)) in two["problems"].as_array().unwrap().iter().zip([
+        ("q0000001", "the result is 2 solids"),
+        ("p0000003", "makes 2 solids with its base"),
+    ]) {
         assert_eq!(problem["code"], "kernel_failed", "{problem}");
         assert_eq!(problem["feature"], feature, "{problem}");
-        assert!(
-            problem.to_string().contains("the result is 2 solids"),
-            "{problem}"
-        );
+        assert!(problem.to_string().contains(said), "{problem}");
     }
 
     // The points' face gone: said, by its name, and both plates' holes blocked.

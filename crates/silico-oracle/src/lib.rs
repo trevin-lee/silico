@@ -16,6 +16,7 @@
 pub mod case;
 pub mod compare;
 pub mod corpus;
+pub mod corpus_reads;
 pub mod expressions;
 pub mod features;
 pub mod freecad;
@@ -291,13 +292,14 @@ mod tests {
         }
     }
 
+    /// Silico's refusal of an invalid cut: generated_15_96's, whose entry a test holds to
+    /// the words Silico says today.
     fn refused_invalid() -> Outcome {
-        Outcome::Failed(
-            "invalid_result: Cut gave an invalid result, which was refused: the cut's result \
-             isn't a valid solid. Suggestion: faces or edges of the two shapes nearly meet: move \
-             one so they clearly overlap or stay clearly apart."
-                .to_owned(),
-        )
+        let said = crate::generate::KNOWN[0].difference;
+        let ours = said
+            .strip_prefix("FreeCAD built it; Silico failed: ")
+            .unwrap();
+        Outcome::Failed(ours.to_owned())
     }
 
     #[test]

@@ -24687,13 +24687,9 @@ fn property_button<'a>(h: &'a AppHarness, label: &'a str) -> Option<egui_kittest
 
 /// The property panel's node of `role` labelled `label` scrolled into view, as a person
 /// scrolls the panel to it (the feature's cards can push it below the panel's foot), then
-/// clicked.
+/// clicked. What's read meanwhile (its parameters, its card) can push it down again after a
+/// scroll: whenever it's still with its middle outside the panel, it's scrolled to again.
 fn click_in_properties(h: &mut AppHarness, role: Role, label: &str) {
-    let find = |h: &AppHarness| {
-        h.get_by_role_and_label(Role::Pane, "Properties")
-            .get_by_role_and_label(role, label)
-            .rect()
-    };
     h.get_by_role_and_label(Role::Pane, "Properties")
         .get_by_role_and_label(role, label)
         .scroll_to_me();
@@ -24702,10 +24698,15 @@ fn click_in_properties(h: &mut AppHarness, role: Role, label: &str) {
     let last = std::cell::Cell::new(None);
     let what = format!("{label} scrolled into the panel, and stopped");
     step_until(h, &what, |h| {
-        let pane = h.get_by_role_and_label(Role::Pane, "Properties").rect();
-        let now = find(h);
+        let pane = h.get_by_role_and_label(Role::Pane, "Properties");
+        let target = pane.get_by_role_and_label(role, label);
+        let now = target.rect();
         let still = last.replace(Some(now)) == Some(now);
-        still && pane.contains(now.center())
+        let within = pane.rect().contains(now.center());
+        if still && !within {
+            target.scroll_to_me();
+        }
+        still && within
     });
     h.get_by_role_and_label(Role::Pane, "Properties")
         .get_by_role_and_label(role, label)
@@ -24843,8 +24844,12 @@ fn the_panels_edit_feature_and_suppress_do_what_the_feature_menus_items_do() {
     step_until(&mut h, "sketch mode", |h| sketch_mode(h).is_some());
     leave_sketch(&mut h, false);
     // Suppress: the pocket suppressed by `suppress_feature`, its health Suppressed, and
-    // the button Unsuppress, which unsuppresses it.
+    // the button Unsuppress, which unsuppresses it. Its four rows push the button down as
+    // they're read, so they're waited for: a click aimed before them could miss it.
     select(&mut h, "Bores");
+    step_until(&mut h, "the pocket's parameters", |h| {
+        parameter_rows(h).len() == 4
+    });
     click_in_properties(&mut h, Role::Button, "Suppress");
     step_until(&mut h, "suppressed", |h| {
         property(h, "State").as_deref() == Some("Suppressed")
@@ -45942,13 +45947,14 @@ fn a_subtraction_whose_tool_misses_its_target_shows_the_cores_refusal_and_cancel
     // kernel's cut holding both boxes' 6 faces, 12 edges, and 8 vertices.
     let lines = [
         format!(
-            "cut {id} removes nothing from its base k7f2qx3m: the result's volume is the \
+            "cut {id} leaves its base k7f2qx3m no smaller: the result's volume is the \
              base's, 8000 mm³ (12 faces, 24 edges, and 16 vertices, against the base's 6, 12, \
              and 8)"
         ),
-        "if its tool misses its base, move it so they overlap, or remove or suppress the cut; \
-         a boolean is built to a millionth of its size, so a tool that reaches less than that \
-         past or into its base is lost"
+        "if its tool misses its base, move it so they overlap, or remove or suppress the cut. \
+         Two nearly level faces can also do this, here or earlier in the part. If they \
+         should be level, give both the same value, to 6 decimals; if not, set them further \
+         apart."
             .to_owned(),
     ];
     step_until(&mut h, "the refusal in the dialog", |h| {
