@@ -2648,8 +2648,9 @@ fn every_examples_error_ranks_all_its_candidates_or_none() {
     // M6.16's draft's two refusals, and M7.5's nine: add_parameter's one, set_parameter's
     // two, rename_parameter's two, remove_parameter's three, and the one problem of a
     // parameter in `parameters`' read of a refused document; and QM.2's warning,
-    // `tool_material_dropped`.
-    assert_eq!(errors, 98);
+    // `tool_material_dropped`; and QM.3's one, the `mass_problem` of the body of
+    // mass_properties/every-body-measured, which has no material.
+    assert_eq!(errors, 99);
     assert_eq!(
         ranked,
         [

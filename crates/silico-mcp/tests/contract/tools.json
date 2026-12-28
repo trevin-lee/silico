@@ -19084,6 +19084,10 @@
             "description": "A length in millimetres: a number, to at most 6 decimals (nanometres). An exponent is read exactly; Silico writes plain decimals.",
             "type": "number"
           },
+          "Mass": {
+            "description": "A mass in grams: a number, to at most 6 decimals.",
+            "type": "number"
+          },
           "MassProperties": {
             "additionalProperties": false,
             "description": "A solid's mass properties, from OCCT's integration asked for a relative 1e-9: volume\nand area as its feature's rebuilt fingerprint holds them, to a millionth of a mm³ and\nmm²; the centre of mass rounded to the nanometre. None is more precise than it's\nwritten.",
@@ -19105,6 +19109,50 @@
                 "$ref": "#/$defs/FeatureId",
                 "description": "The feature whose solid it is."
               },
+              "mass": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Mass"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Its mass, in grams: `volume` times its material's density, rounded once, to a\nmillionth of a gram, ties to even. Null where it has no material, or its material no\ndensity: none is ever assumed."
+              },
+              "mass_problem": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Error"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Why `mass` is null, and what to set: its `feature` is the one the body starts at, and\nits `parameter` `material`, or the material's density\n(`materials.s355j216.density`). Null where there's a mass."
+              },
+              "material": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/MaterialId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The material it's made of, by its ID: the one set on the feature its body starts at,\nor else the part's. Null where neither is set."
+              },
+              "material_from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/MaterialFrom"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Where `material` is set. Null with it."
+              },
               "volume": {
                 "$ref": "#/$defs/Measure",
                 "description": "Its volume, in mm³."
@@ -19114,9 +19162,26 @@
               "area",
               "center_of_mass",
               "feature",
+              "mass",
+              "mass_problem",
+              "material",
+              "material_from",
               "volume"
             ],
             "type": "object"
+          },
+          "MaterialFrom": {
+            "description": "Where a body's material is set: feature (on the feature the body starts at, its own) or part (on the document, for every body with none of its own).",
+            "enum": [
+              "feature",
+              "part"
+            ],
+            "type": "string"
+          },
+          "MaterialId": {
+            "description": "A material's ID: 8 characters, as a feature's, which no feature and no other material has.",
+            "pattern": "^[0123456789abcdefghjkmnpqrstvwxyz]{8}$",
+            "type": "string"
           },
           "Measure": {
             "description": "A volume (mm³) or area (mm²): a number, to at most 6 decimals.",
