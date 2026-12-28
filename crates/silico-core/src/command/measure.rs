@@ -5,14 +5,24 @@
 //! kernel nothing: volume and area as the feature's rebuilt fingerprint holds them, as
 //! `format` writes it, to a millionth of a mm³ and mm² (a stored fingerprint that differs
 //! is `check`'s drift); the centre rounded to the nanometre, as the fingerprint's `center`
-//! holds it. `distance` between two elements by name, the least as OCCT
+//! holds it; and, from the model's own document, what the solid is made of and its mass, that
+//! volume by its material's density, or why it has none
+//! (docs/design/quantities-and-materials.md, sections 6 and 8).
+//! `distance` between two elements by name, the least as OCCT
 //! measures it, with their centres', normal, and centre-to-element distances; and `angle`
 //! between two, from their geometry.
+
+use std::cmp::Ordering;
+use std::fmt;
 
 use super::elements::summarized;
 use super::lookup::{Kinds, Lookup};
 use super::{ModelChoice, Problems, ReadCommand, Running, SessionId, Sessions};
-use crate::document::{Angle, ElementName, FeatureId, Fingerprint, Length, Measure};
+use crate::document::json::shown;
+use crate::document::{
+    Angle, BodyMaterials, Density, Document, ElementName, FeatureId, Fingerprint, Length,
+    MATERIAL_DECIMALS, MEASURE_DECIMALS, MaterialFrom, MaterialId, Measure, write_decimal,
+};
 use crate::error::article;
 use crate::kernel::{
     Clients, EdgeCurve, EdgeDescription, ElementKind, ElementRef, FaceDescription, Kernel,
@@ -69,14 +79,74 @@ impl<P: Clients + 'static> Sessions<P> {
 }
 
 /// A solid's mass properties: its volume (mm³) and area (mm²), to 6 decimals, as its
-/// fingerprint holds them, and its centre of mass, to the nanometre.
+/// fingerprint holds them; its centre of mass, to the nanometre; what it's made of; and its
+/// mass.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MassProperties {
     /// The feature whose solid it is.
     pub feature: FeatureId,
     pub volume: Measure,
     pub area: Measure,
+    /// Right whatever the solid is made of: a body is one material.
     pub center_of_mass: [Length; 3],
+    /// The material in force for it, in the document the model was built from, and where
+    /// that's set; none where neither its body nor the part has one.
+    pub material: Option<(MaterialId, MaterialFrom)>,
+    /// Its mass; or, where it has no material, or its material no density, why it has none
+    /// and what to do. No density is ever assumed.
+    pub mass: Result<Mass, Error>,
+}
+
+/// A mass's decimals, in grams: a millionth of a gram.
+const MASS_DECIMALS: u32 = 6;
+
+/// A mass in grams, to 6 decimals: millionths in an `i128`, as a [`Measure`] is held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mass(i128);
+
+/// 10¹²: a volume's millionths of a mm³ times a density's millionths of a kg/m³, over this,
+/// are a mass's millionths of a gram. 1 mm³ is 10⁻⁹ m³, so 1 mm³ of 1 kg/m³ is 10⁻⁹ kg,
+/// which is a millionth of a gram itself: what's left to divide by is the two millionths.
+const PER_MILLIONTH_OF_A_GRAM: i128 = 10_i128.pow(MEASURE_DECIMALS + MATERIAL_DECIMALS);
+
+impl Mass {
+    /// `millionths` of a gram.
+    pub const fn from_millionths(millionths: i128) -> Self {
+        Mass(millionths)
+    }
+
+    pub const fn millionths(self) -> i128 {
+        self.0
+    }
+
+    /// The mass of `volume` at `density`, worked out in integers and rounded once, to a
+    /// millionth of a gram, ties to even.
+    ///
+    /// Any volume a [`Measure`] holds has one: `density` is a document's, at most 100,000
+    /// kg/m³, a tenth of a gram a mm³, so a mass's number is at most a tenth of its volume's.
+    /// The product of the two needn't fit an `i128`, though (the gate bounds a length, never
+    /// what a body's mirrors and patterns add up to), so it's worked out in two parts.
+    pub fn of(volume: Measure, density: Density) -> Self {
+        let density = i128::from(density.millionths());
+        // The volume's whole 10¹²s, each a density of millionths of a gram; and the rest of
+        // it, never negative, so a tie is read alike on either side of 0.
+        let whole = volume.millionths().div_euclid(PER_MILLIONTH_OF_A_GRAM);
+        let rest = volume.millionths().rem_euclid(PER_MILLIONTH_OF_A_GRAM) * density;
+        // The whole millionth below the mass, and what's over that.
+        let below = whole * density + rest / PER_MILLIONTH_OF_A_GRAM;
+        let up = match (rest % PER_MILLIONTH_OF_A_GRAM).cmp(&(PER_MILLIONTH_OF_A_GRAM / 2)) {
+            Ordering::Less => false,
+            Ordering::Equal => below % 2 != 0,
+            Ordering::Greater => true,
+        };
+        Mass(below + i128::from(up))
+    }
+}
+
+impl fmt::Display for Mass {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&write_decimal(self.0, MASS_DECIMALS))
+    }
 }
 
 /// `mass_properties`' answer: each solid's, in timeline order.
@@ -90,7 +160,12 @@ pub struct Bodies {
 /// refuses a solid it can't read (naming `feature` if the request did), for each solid that
 /// can't be read, every one said; and for a solid that couldn't be measured, why, as
 /// `check` says it: the kernel's refusal of its values, or the worker's failure to measure
-/// it (`elements::summarized`).
+/// it (`elements::summarized`). A solid with no mass is no refusal: its `mass` says why.
+///
+/// What each is made of is read from the document `model` was built from, never the
+/// session's: a material reaches no feature, so an edit of one leaves the solids as they
+/// are, but it's a new revision, whose model is another. So a published model of an older
+/// revision gives that revision's masses.
 pub fn mass_properties(model: &Model, feature: Option<&FeatureId>) -> Result<Bodies, Problems> {
     let _span =
         tracing::debug_span!("mass_properties", feature = feature.map(FeatureId::as_str)).entered();
@@ -100,8 +175,9 @@ pub fn mass_properties(model: &Model, feature: Option<&FeatureId>) -> Result<Bod
         Some(id) => vec![(id, true)],
         None => model.bodies().iter().map(|id| (id, false)).collect(),
     };
+    let materials = BodyMaterials::of(model.document());
     for (id, asked) in asked {
-        match properties(model, id, asked) {
+        match properties(model, &materials, id, asked) {
             Ok(body) => bodies.push(body),
             Err(problems) => refused.absorb(problems),
         }
@@ -110,19 +186,31 @@ pub fn mass_properties(model: &Model, feature: Option<&FeatureId>) -> Result<Bod
     Ok(Bodies { bodies })
 }
 
-/// The feature `id`'s solid's mass properties, or why it has none.
-fn properties(model: &Model, id: &FeatureId, asked: bool) -> Result<MassProperties, Problems> {
+/// The feature `id`'s solid's mass properties, or why it has none; `materials` what each body
+/// of the model's document is made of.
+fn properties(
+    model: &Model,
+    materials: &BodyMaterials<'_>,
+    id: &FeatureId,
+    asked: bool,
+) -> Result<MassProperties, Problems> {
     let summary = summarized(model, id, asked)?;
     // The fingerprint's own rounding, so the two never disagree.
     let fingerprint = Fingerprint::of(summary);
     let center = summary.center.map(Length::rounded);
     match (fingerprint, center) {
-        (Some(fingerprint), [Some(x), Some(y), Some(z)]) => Ok(MassProperties {
-            feature: id.clone(),
-            volume: fingerprint.volume,
-            area: fingerprint.area,
-            center_of_mass: [x, y, z],
-        }),
+        (Some(fingerprint), [Some(x), Some(y), Some(z)]) => {
+            let material = materials.in_force_from(id);
+            let density = density(model.document(), materials, id, material.map(|(id, _)| id));
+            Ok(MassProperties {
+                feature: id.clone(),
+                volume: fingerprint.volume,
+                area: fingerprint.area,
+                center_of_mass: [x, y, z],
+                material: material.map(|(material, from)| (material.clone(), from)),
+                mass: density.map(|density| Mass::of(fingerprint.volume, density)),
+            })
+        }
         // The core refuses a summary that isn't finite when it's had, and the gate bounds a
         // solid to a kilometre: a finite value past what these hold is the worker's, a
         // summary no admitted solid has (as `check` takes it, never Silico's bug).
@@ -136,6 +224,56 @@ fn properties(model: &Model, id: &FeatureId, asked: bool) -> Result<MassProperti
         .with_suggestion("start a new kernel worker")
         .into()),
     }
+}
+
+/// The density of `material`, what `id`'s solid is made of in `document`, or why its mass
+/// can't be worked out: nothing is in force for it, or what is has no density
+/// (docs/design/quantities-and-materials.md, section 8). Either names the feature its body
+/// starts at, where a material of its own is set, as a study's needs do
+/// (docs/design/simulation.md, section 10.3).
+fn density(
+    document: &Document,
+    materials: &BodyMaterials<'_>,
+    id: &FeatureId,
+    material: Option<&MaterialId>,
+) -> Result<Density, Error> {
+    // Every solid's feature has a start: itself, if nothing before it.
+    let start = materials.start(id).map_or(id, |start| &start.id);
+    let needs = |message: String, parameter: String, suggestion: String| {
+        Error::new(ErrorCode::InvalidInput, message)
+            .with_feature(start.as_str())
+            .with_parameter(parameter)
+            .with_suggestion(suggestion)
+    };
+    let Some(material) = material.and_then(|material| document.material_of(material.as_str()))
+    else {
+        // SEAM (QM.4): `add_material` adds one, and this names it.
+        let first = if document.materials.is_empty() {
+            "add one, with its density in kg/m³, to the document's materials with replace_text, then set it"
+        } else {
+            "set one of the document's materials"
+        };
+        return Err(needs(
+            format!("{start} has no material, which its mass needs"),
+            "material".to_owned(),
+            format!(
+                "{first} with set_field: the part's (feature null, field material), or this body's own, where it starts (feature {start}, field material)"
+            ),
+        ));
+    };
+    material.density.ok_or_else(|| {
+        let held = &material.id;
+        needs(
+            format!(
+                "{start}'s material {held}, {}, has no density, which its mass needs",
+                shown(&material.name)
+            ),
+            format!("materials.{held}.density"),
+            format!(
+                "set it with set_field (feature {held}, field density), in kg/m³, from the material's data sheet"
+            ),
+        )
+    })
 }
 
 /// What `distance` answers (M4.5; Fable's decision, `m4-measure-fable.md`): the least

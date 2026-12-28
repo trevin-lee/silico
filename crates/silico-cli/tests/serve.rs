@@ -295,10 +295,32 @@ fn serve_writes_nothing_but_json_rpc_on_stdout_with_every_log_on() {
         "5",
     );
     assert_eq!(measured["result"]["isError"], false, "{measured}");
-    // 40 × 20 × 10: 8,000 mm³, 2 × (800 + 400 + 200) = 2,800 mm², its centre half of each.
+    // 40 × 20 × 10: 8,000 mm³, 2 × (800 + 400 + 200) = 2,800 mm², its centre half of each;
+    // of no material, so of no mass, and why.
     assert_eq!(
         measured["result"]["structuredContent"]["result"]["bodies"],
-        serde_json::json!([{"feature": "k7f2qx3m", "volume": 8000, "area": 2800, "center_of_mass": [20, 10, 5]}]),
+        serde_json::json!([{
+            "feature": "k7f2qx3m",
+            "volume": 8000,
+            "area": 2800,
+            "center_of_mass": [20, 10, 5],
+            "material": null,
+            "material_from": null,
+            "mass": null,
+            "mass_problem": {
+                "code": "invalid_input",
+                "message": "k7f2qx3m has no material, which its mass needs",
+                "feature": "k7f2qx3m",
+                "elements": [],
+                "elements_total": 0,
+                "parameter": "material",
+                "cause": null,
+                "suggestion": "add one, with its density in kg/m³, to the document's materials with replace_text, then set it with set_field: the part's (feature null, field material), or this body's own, where it starts (feature k7f2qx3m, field material)",
+                "candidates": [],
+                "ranking": [],
+                "advice": null
+            }
+        }]),
         "{measured}"
     );
     drop(stdin);

@@ -483,7 +483,18 @@ fn every_object_of_the_commands_snapshots_is_closed_and_requires_its_fields() {
     assert_eq!(mass["result"]["title"], "MassPropertiesResult");
     assert_eq!(
         defs(&mass["result"]),
-        ["FeatureId", "Length", "MassProperties", "Measure"]
+        [
+            "Error",
+            "FeatureId",
+            "Length",
+            "Mass",
+            "MassProperties",
+            "MaterialFrom",
+            "MaterialId",
+            "Measure",
+            "Nearest",
+            "Rank"
+        ]
     );
     let schema = snapshot_value("schema").unwrap();
     assert_eq!(schema["request"]["title"], "SchemaRequest");
@@ -588,7 +599,7 @@ fn the_examples_are_the_designs_own_text() {
             "### `mass_properties` (M4.5)",
             "### `distance` (M4.5)",
             "mass_properties",
-            &["every-body", "every-body-measured"],
+            &["every-body", "every-body-measured", "every-body-weighed"],
         ),
         (
             "### `distance` (M4.5)",
@@ -1456,12 +1467,31 @@ fn distances_refusals_are_the_commands_own_as_the_design_gives_them() {
 fn the_measures_examples_hold_to_their_results_schemas() {
     for (name, of) in [
         ("mass_properties/every-body-measured", "mass_properties"),
+        ("mass_properties/every-body-weighed", "mass_properties"),
         ("distance/box-bottom-and-top-measured", "distance"),
         ("distance/rims-measured", "distance"),
         ("distance/rim-and-top-measured", "distance"),
         ("angle/wedge-measured", "angle"),
     ] {
         holds(&schema_of(of, "result", None), &example(name), name);
+    }
+    // A solid's mass left out fails, and one with a word its material isn't set by.
+    let weighed = example("mass_properties/every-body-weighed");
+    let mass = schema_of("mass_properties", "result", None);
+    for (key, without) in [
+        (r#""mass": 64.8, "#, ""),
+        (r#""mass_problem": null"#, r#""mass_problems": null"#),
+        (
+            r#""material_from": "part""#,
+            r#""material_from": "document""#,
+        ),
+        (
+            r#""material": "a6082t05""#,
+            r#""material": "EN AW-6082-T6""#,
+        ),
+    ] {
+        assert!(weighed.contains(key), "{key}");
+        fails(&mass, &weighed.replace(key, without), key);
     }
     // And a vertex named, which no example writes; a field left out fails.
     let angle = schema_of("angle", "result", None);
@@ -2618,8 +2648,9 @@ fn every_examples_error_ranks_all_its_candidates_or_none() {
     // M6.16's draft's two refusals, and M7.5's nine: add_parameter's one, set_parameter's
     // two, rename_parameter's two, remove_parameter's three, and the one problem of a
     // parameter in `parameters`' read of a refused document; and QM.2's warning,
-    // `tool_material_dropped`.
-    assert_eq!(errors, 98);
+    // `tool_material_dropped`; and QM.3's one, the `mass_problem` of the body of
+    // mass_properties/every-body-measured, which has no material.
+    assert_eq!(errors, 99);
     assert_eq!(
         ranked,
         [

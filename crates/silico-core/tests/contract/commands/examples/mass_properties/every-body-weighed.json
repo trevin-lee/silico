@@ -1,0 +1,6 @@
+{
+  "bodies": [
+    {"feature": "b0000001", "volume": 24000, "area": 6800, "center_of_mass": [30, 20, 20], "material": "a6082t05", "material_from": "part", "mass": 64.8, "mass_problem": null},
+    {"feature": "b0000002", "volume": 36000, "area": 7800, "center_of_mass": [30, 20, 7.5], "material": "s355j216", "material_from": "feature", "mass": 282.6, "mass_problem": null}
+  ]
+}
