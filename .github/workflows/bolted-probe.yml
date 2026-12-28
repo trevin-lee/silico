@@ -10,128 +10,20 @@ env:
   NEXTEST_PROFILE: ci
   CARGO_INCREMENTAL: "0"
 jobs:
-  lint:
+  measure:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: ./.github/actions/prepare
-        with:
-          rust-key: gate-lint
-      - name: fmt and clippy
-        working-directory: ${{ env.SILICO_GATE_TREE }}
-        run: |
-          pixi run -- cargo fmt --check | head -150; fmt=${PIPESTATUS[0]}
-          pixi run -- cargo clippy --keep-going -p silico-core -p silico-protocol -p silico-kernel --all-targets --all-features -- -D warnings
-          test "$fmt" = 0 || { echo "FMT failed"; exit 1; }
-  test:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: ./.github/actions/prepare
         with:
           rust-key: gate
-      - name: The joints' tests
-        id: joints
-        working-directory: ${{ env.SILICO_GATE_TREE }}
-        env:
-          PROPTEST_RNG_SEED: "20261021"
-        run: |
-          pixi run -- cargo nextest run -p silico-core -p silico-protocol -p silico-kernel \
-            -E 'test(/bolted|nearest|joined|lines|frames|refusal|settled|barrel|^determinism/) & !test(/planegcs|bspline|every_face_that_cant_be_meshed/)' \
-            --no-fail-fast --status-level fail --final-status-level slow
-          md5sum tests/determinism/joint-reference.json
-      - name: Holes at random
-        if: ${{ !cancelled() }}
+      - name: How a cut's distance reads
         working-directory: ${{ env.SILICO_GATE_TREE }}
         run: |
           T=crates/silico-kernel/tests
-          cat probe/zz_holes.rs >>$T/adversarial_bolted_holes.rs
-          for which in new old more last; do
-            secs=900
-            case $which in more|last) secs=600 ;; esac
-            ZZ_SECS=$secs pixi run -- cargo test -p silico-kernel --test all_geometry zz_$which -- --nocapture --test-threads 4 >"$RUNNER_TEMP/$which" 2>&1 || true
-            grep -a '^error' -A 12 "$RUNNER_TEMP/$which" | head -100 || true
-            grep -a '^P [^n]\|test result\|panicked at crates' "$RUNNER_TEMP/$which" | cut -c1-2600 | sort | uniq -c | sort -rn | head -60
-            grep -a '^P near' "$RUNNER_TEMP/$which" | cut -c1-600 || true
-          done
-          git checkout -q $T/adversarial_bolted_holes.rs
-  proof:
-    needs: lint
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: ./.github/actions/prepare
-        with:
-          rust-key: gate
-      - name: The new tests on the code before their fixes, which must fail
-        working-directory: ${{ env.SILICO_GATE_TREE }}
-        env:
-          PROPTEST_RNG_SEED: "20261021"
-        run: |
-          T=crates/silico-kernel/tests
-          CODE=crates/silico-core/src/bolted
-          missing=0
-          # What's run is in the tree; the tests that must fail in it follow its name.
-          prove() {
-            what=$1; shift
-            log="$RUNNER_TEMP/proof-$what"
-            echo "::group::$what"
-            git diff --stat HEAD
-            pixi run -- cargo nextest run -p silico-kernel -E 'test(/bolted/)' \
-              --no-fail-fast --status-level fail --final-status-level fail >"$log" 2>&1 || true
-            grep -a '^error' -A 12 "$log" | head -100 || true
-            grep -a 'FAIL\|Summary\|panicked at\|^  left\|^ right\|^assertion' -A 2 "$log" | cut -c1-700 | head -160 || true
-            echo "::endgroup::"
-            grep -a 'Summary' "$log" | head -1 || true
-            for name in "$@"; do
-              if grep -aq "FAIL.*$name" "$log"; then
-                echo "PROOF $what: $name fails, as it must"
-              else
-                echo "PROOF $what: $name DOESN'T FAIL"; missing=1
-              fi
-            done
-            git checkout -q HEAD -- "$T" "$CODE"
-          }
-          level=a_hole_whose_end_a_port_is_level_with_or_all_but_is_closed
-          relief=a_port_level_with_a_reliefs_end_or_all_but_lets_a_nut_in_to_its_floor
-          rises=a_bottom_that_rises_into_its_hole_refuses_it_and_no_other_does
-          tabs=what_stands_in_a_counterbore_keeps_a_nut_off_its_floor
-          nearer=a_face_closes_a_clamped_hole_where_it_comes_nearer_than_the_wall_and_nowhere_else
-
-          git fetch --quiet --depth 1 origin f957c8f7aa380ba9ba5bd5accd1aa0c484559d58
-          git checkout -q f957c8f7aa380ba9ba5bd5accd1aa0c484559d58 -- "$CODE"
-          prove last $level $relief $rises $tabs $nearer
-
-          git fetch --quiet --depth 1 origin 992651442f5bdb5f4221209e1c32207aa161ef0f
-          git checkout -q FETCH_HEAD -- "$CODE"
-          sed -i 's/is_open && both.all/both.all/' $T/adversarial_bolted_holes.rs
-          test "$(git diff --numstat -- $T | cut -f1)" = 1
-          prove pushed a_ledge_with_rounded_roots_closes_a_hole_as_a_plain_one_does $rises $tabs \
-            which_length_of_a_tapped_wall_holds_a_screw_turns_on_no_order \
-            a_reading_that_no_hole_has_is_caught
-
-          # The new code with no margin, then with one condition out.
-          sed -i 's/^const MARGIN: i64 = 10_000;/const MARGIN: i64 = MEETS;/' $CODE/hole.rs
-          test "$(git diff --numstat -- $CODE | cut -f1)" = 1
-          prove no-margin $level $relief $rises $tabs
-
-          sed -i 's/(!is_partway || nm(widest - wide) <= MEETS)/(!is_partway || nm(widest - wide) < i64::MAX)/' $CODE/hole.rs
-          test "$(git diff --numstat -- $CODE | cut -f1)" = 1
-          prove no-width a_ball_a_hole_is_drilled_into_isnt_in_its_way
-          exit $missing
-      - name: Holes at random on the code before its fixes, which must say some are closed by nothing
-        if: ${{ !cancelled() }}
-        working-directory: ${{ env.SILICO_GATE_TREE }}
-        run: |
-          T=crates/silico-kernel/tests
-          git checkout -q HEAD -- $T crates/silico-core/src/bolted
-          git checkout -q f957c8f7aa380ba9ba5bd5accd1aa0c484559d58 -- crates/silico-core/src/bolted
-          cat probe/zz_holes.rs >>$T/adversarial_bolted_holes.rs
-          ZZ_SECS=300 pixi run -- cargo test -p silico-kernel --test all_geometry zz_new -- --nocapture --test-threads 4 >"$RUNNER_TEMP/before" 2>&1 || true
-          grep -a '^error' -A 12 "$RUNNER_TEMP/before" | head -100 || true
-          grep -a '^P [^n]\|test result\|panicked at crates' "$RUNNER_TEMP/before" | cut -c1-900 | sort | uniq -c | sort -rn | head -40
-          grep -aq "nothing's there" "$RUNNER_TEMP/before" || { echo "PROOF at random: nothing said closed by what isn't there"; exit 1; }
+          cat probe/zz_measure.rs >>$T/adversarial_bolted_holes.rs
+          pixi run -- cargo test -p silico-kernel --test all_geometry zz_measure -- --nocapture --test-threads 4 >"$RUNNER_TEMP/out" 2>&1 || true
+          grep -a '^error' -A 12 "$RUNNER_TEMP/out" | head -100 || true
+          grep -a '^P \|test result\|panicked at' -A 1 "$RUNNER_TEMP/out" | cut -c1-1400 | head -200
+          ! grep -aq '^error' "$RUNNER_TEMP/out"
