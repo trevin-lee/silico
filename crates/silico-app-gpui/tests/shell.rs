@@ -1513,8 +1513,15 @@ fn look_at_turns_square_to_the_flat_face_selected_and_says_so_with_none() {
                 read(vcx, &shell, |s, _| s.viewport().selected().cloned()),
                 Some(picked)
             );
-            // Selected no longer, there's nothing to look at again.
-            vcx.update(|_, cx| shell.update(cx, |s, cx| s.clear_selection(cx)));
+            // A click clear of the block selects nothing, which is said with nothing else asking for
+            // a frame, and there's nothing to look at again.
+            vcx.simulate_click(centre() + point(px(-380.0), px(250.0)), Modifiers::none());
+            rest(vcx);
+            assert_eq!(
+                read(vcx, &shell, |s, _| s.viewport().selected().cloned()),
+                None
+            );
+            assert!(says(vcx, "Nothing selected"));
             command(vcx, "8");
             step(vcx, &shell);
             assert!(says(vcx, "Look At: select a flat face first."));
