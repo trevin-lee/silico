@@ -223,6 +223,85 @@ pub const VIEWPORT_SELECTION_EDGE_WIDTH: f32 = 3.5;
 /// whether the view moves at all (0: it jumps).
 pub const VIEW_TRANSITION_SECONDS: f64 = 0.2;
 
+// ---- The viewport's overlays: the ViewCube, the triad, and the view label ----
+
+/// The ViewCube's side, and its margin from the canvas's top and right (the prototype's
+/// viewport.js:101, `CUBE` and `CUBE_M`).
+pub const VIEW_CUBE_SIDE: f32 = 92.0;
+pub const VIEW_CUBE_MARGIN: f32 = 16.0;
+
+/// The ViewCube's two buttons, Home view and its options' ▾ (app.js's `renderCanvasUI`, the
+/// `home3d` and `cubeMenu` buttons): bar buttons (`.ab-btn`) in a column at the cube's left,
+/// its right 4 left of the cube (`right: 16 + 92 + 4`) and its top level with the cube's
+/// (`top: 16px`), 2 apart (`gap: 2px`), each filled Gray.200 at rest and hovered alike (an
+/// inline `background`, over `.ab-btn:hover`'s).
+pub const VIEW_CUBE_BUTTONS_GAP: f32 = 4.0;
+pub const VIEW_CUBE_BUTTONS_SPACING: f32 = 2.0;
+pub const VIEW_CUBE_BUTTON_BG: Rgba8 = GRAY_200;
+
+/// Where the ViewCube's menu opens, from the ▾'s bottom left corner (interact.js's
+/// `cubeMenu(r.left - 150, r.bottom + 2)`), and from a right click on the cube
+/// (`onCubeMenu`'s `e.clientX - 160, e.clientY`): its top left corner there.
+pub const VIEW_CUBE_MENU_FROM_BUTTON: [f32; 2] = [-150.0, 2.0];
+pub const VIEW_CUBE_MENU_FROM_CLICK: [f32; 2] = [-160.0, 0.0];
+
+/// The ViewCube's faces' fills (viewport.js's `buildCube`): the right and left alike
+/// (Gray.300), the top lightest, the bottom darkest (Gray.200), the front and back between.
+pub const VIEW_CUBE_SIDE_FILL: Rgba8 = GRAY_300;
+pub const VIEW_CUBE_TOP_FILL: Rgba8 = rgba8(0x363535);
+pub const VIEW_CUBE_BOTTOM_FILL: Rgba8 = GRAY_200;
+pub const VIEW_CUBE_FRONT_FILL: Rgba8 = rgba8(0x303030);
+pub const VIEW_CUBE_BACK_FILL: Rgba8 = rgba8(0x262626);
+/// The border just inside each face's edge, and its width as a part of the face's side: the
+/// prototype's face is a 128 px texture stroked 3 px wide at its rim in Gray.350
+/// (viewport.js's `label`: `strokeRect(1.5, 1.5, 125, 125)`, `lineWidth = 3`).
+pub const VIEW_CUBE_BORDER: Rgba8 = GRAY_350;
+pub const VIEW_CUBE_BORDER_WIDTH: f32 = 3.0 / 128.0;
+/// A face's label: its words in capitals in Gray.750, Inter Medium 21 px high on the
+/// face's 128, given as a part of the face's side, and its middle 2 px of the 128 below the
+/// face's (viewport.js's `label`: `fillText(text, 64, 66)`, its baseline `middle`).
+pub const VIEW_CUBE_LABEL: Rgba8 = GRAY_750;
+pub const VIEW_CUBE_LABEL_SIZE: f32 = 21.0 / 128.0;
+pub const VIEW_CUBE_LABEL_DROP: f32 = 2.0 / 128.0;
+/// The cube's edges, each drawn once over its faces: a WebGL line's 1 pixel, here 1 point,
+/// in Gray.500 (viewport.js's `buildCube`, its `EdgesGeometry` in `#827f7f`).
+pub const VIEW_CUBE_EDGE: Rgba8 = GRAY_500;
+pub const VIEW_CUBE_EDGE_WIDTH: f32 = 1.0;
+/// The cube's axis stubs at its corner, each in its axis's colour ([`AXIS_X`], [`AXIS_Y`],
+/// [`AXIS_Z`]), a WebGL line's 1 pixel, here 1 point (viewport.js's `buildCube`, `ax`).
+pub const VIEW_CUBE_STUB_WIDTH: f32 = 1.0;
+
+/// The triad's origin, as far in from the canvas's left as up from its bottom
+/// (viewport.js's `drawOverlay`: `ox = 44, oy = h - 44`).
+pub const TRIAD_INSET: f32 = 44.0;
+/// An axis's length on the screen square across the view, each shorter by how far it points
+/// along it (`L = 26`).
+pub const TRIAD_LENGTH: f32 = 26.0;
+/// An axis's stroke, in its colour ([`AXIS_X`], [`AXIS_Y`], [`AXIS_Z`]), its ends round
+/// (`stroke-width="2" stroke-linecap="round"`).
+pub const TRIAD_WIDTH: f32 = 2.0;
+/// How far past an axis's end its letter stands, along it (`L + 9`); how far below that the
+/// letter's baseline is (`ly + 3.5`), the letter's middle across there (`text-anchor:
+/// middle`); and its size (`font-size="10.5"`), in its axis's colour.
+pub const TRIAD_LABEL_PAST: f32 = 9.0;
+pub const TRIAD_LABEL_DROP: f32 = 3.5;
+pub const TRIAD_LABEL_SIZE: f32 = 10.5;
+/// The dot over the origin, drawn last: its radius and its fill (`<circle r="2"
+/// fill="#cfcfcf"/>`, Gray.750).
+pub const TRIAD_ORIGIN_RADIUS: f32 = 2.0;
+pub const TRIAD_ORIGIN_FILL: Rgba8 = GRAY_750;
+
+/// The view label beside the triad (styles.css's `.view-label`, at `left: 82px` as app.js's
+/// `renderCanvasUI` places it): its line's left, in from the canvas's left; its line's
+/// bottom, up from the canvas's bottom (`bottom: 12px`); and its line's height (the body's
+/// 16).
+pub const VIEW_LABEL_LEFT: f32 = 82.0;
+pub const VIEW_LABEL_BOTTOM: f32 = 12.0;
+pub const VIEW_LABEL_LINE_HEIGHT: f32 = 16.0;
+/// Its words: small text (`--fs-small`, 11) in Gray.500 (`--g500`).
+pub const VIEW_LABEL_SIZE: f32 = 11.0;
+pub const VIEW_LABEL_TEXT: Rgba8 = GRAY_500;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -14,7 +14,7 @@ use eframe::egui::{
 };
 
 use crate::bar;
-use crate::icons::{ICON_SIZE, Icon, IconSize};
+use crate::icons::{ICON_SIZE, Icon, IconImage as _, IconSize};
 use crate::modal;
 use crate::shortcuts::{self, Entry, GROUPS, Group, REGISTRY};
 use crate::start;

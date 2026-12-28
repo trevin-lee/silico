@@ -15,7 +15,7 @@ use eframe::egui::{
     Vec2, WidgetInfo, WidgetType, accesskit::Role, pos2, vec2,
 };
 
-use crate::icons::{ICON_SIZE, Icon, IconSize};
+use crate::icons::{ICON_SIZE, Icon, IconImage as _, IconSize};
 use crate::menu;
 use crate::shortcuts::{self, Command, Entry, REGISTRY};
 use crate::theme;
