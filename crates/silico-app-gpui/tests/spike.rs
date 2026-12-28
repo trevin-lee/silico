@@ -549,9 +549,7 @@ fn run() {
         "the edit didn't renumber the edge"
     );
     let named = read(vcx, &shell, |s, _| {
-        s.viewport()
-            .name_of(after.body, after.element)
-            .map(str::to_owned)
+        s.viewport().name_of(after.body, after.element)
     });
     assert_eq!(named.as_deref(), Some(BACK_EDGE));
     // And a selection the model no longer has is dropped: the boss's top, the boss removed.

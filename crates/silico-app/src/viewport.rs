@@ -2163,7 +2163,7 @@ pub fn show<P: Clients + 'static>(
                     navigate::drawable(
                         view.camera(),
                         view.looking.rows(),
-                        view.drawn_boxes().chain(std::iter::once(its)),
+                        view.drawn_boxes().into_iter().chain([its]),
                     )
                 })
         })
@@ -3198,7 +3198,7 @@ fn navigation_bar(ui: &mut Ui, viewport: Rect, view: &mut View, size_px: [u32; 2
                 let word = Command::Fit.label();
                 let fit = bar::styled_button(ui, &[Icon::Fit], None, word, true, None, style);
                 if bar::tooltip(fit, word, Command::Fit.shown(&ctx), None).clicked() {
-                    view.fit(size_px, motion_of(&ctx));
+                    view.give(ViewAsk::Fit, size_px, motion_of(&ctx));
                 }
                 let word = Command::LookAt.label();
                 let look = bar::styled_button(ui, &[Icon::LookAt], None, word, true, None, style);
